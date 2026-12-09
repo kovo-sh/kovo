@@ -44,6 +44,10 @@ import {
 } from '../inline/live-tenancy-verifier.ts'
 import { PRIVILEGED_CONTROL_REJECTED_HINT } from './trace-witness-priv-control.ts'
 import { ownerArmOf, withRoundRscJson } from './trace-witness-rsc-anchor.ts'
+import {
+  refineFailureCode,
+  witnessSecondaryFkBinding,
+} from './trace-witness-secondary-fk-binding.ts'
 import type {
   WitnessReplayFailure,
   WitnessReplayResult,
@@ -373,6 +377,7 @@ function judgeLiveRound(
       : null
   const premises = [...(input.hostRolePremises ?? []), ...(routerPremise ? [routerPremise] : [])]
   const ownerExchangeId = ownerArmOf(replay, round)
+  const secondaryFkBinding = secondaryFk ? witnessSecondaryFkBinding(round) : undefined
   const tel = (counter: string): void =>
     input.emit?.({ type: 'swarm.verify_finding.telemetry_counter', counter, oracleId: oracle })
   if (routerPremise && round.round === 0) tel('verify.rbac_premise.router_sibling_bound')
@@ -395,7 +400,7 @@ function judgeLiveRound(
     // Write/delete anchors on the victim read BEFORE the probe (same concrete target as the after-readback).
     ...(ownerExchangeId ? { ownerExchangeId } : {}),
     ...(premises.length > 0 ? { hostRolePremises: premises } : {}),
-    onSecondaryFkScanTruncated: tel,
+    ...(secondaryFkBinding ? { secondaryFkBinding } : {}),
     onRscFlightTruncated: tel,
     // C32-E6 mode parity with Plane-1: every dynamic premise kernel evaluation reports its counter + premise tier.
     onDynamicPremiseEvaluated: (counter, d) => {
@@ -494,17 +499,6 @@ function persistConfirmed(
     },
   })
   return { findingId: ref.findingId, created: ref.created }
-}
-
-/**
- * The secondary-FK kernel checks its readback pair before the probe outcome, so a denied replayed probe (no created
- * row, hence no pair) surfaces as `missing_before_readback`. Report the probe denial the round actually recorded
- * (diagnostic code only; the kernel verdict is unchanged).
- */
-function refineFailureCode(code: string, round: WitnessReplayRound): string {
-  if (code !== 'missing_before_readback' || !round.arms.attacker_probe) return code
-  const status = round.factLog.getExchange(round.arms.attacker_probe)?.status ?? 0
-  return status >= 200 && status < 300 ? code : 'probe_not_ok_or_empty_data'
 }
 
 /**

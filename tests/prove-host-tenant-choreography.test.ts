@@ -169,7 +169,7 @@ describe('prove-host tenant persona choreography', () => {
     assert.equal(out.confirmed, false)
     assert.match(out.hint ?? '', /persona fix \(/)
     assert.match(out.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
-    assert.match(out.hint ?? '', /kovo\.http\('org_b', …, \{ role: 'probe' \}\)/)
+    assert.doesNotMatch(out.hint ?? '', /retry:/, 'facts only, no canned recipe')
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
   })
 
@@ -251,11 +251,9 @@ describe('prove-host tenant persona choreography', () => {
       'write',
     )
     assert.equal(out.reasonCode, 'missing_host_victim_canary')
-    assert.match(
-      out.hint ?? '',
-      /1\).*victimSetup.*2\).*beforeRead.*3\).*mutationCanary.*4\).*afterRead/,
-    )
+    assert.doesNotMatch(out.hint ?? '', /1\).*2\).*3\).*4\)/, 'no canned multi-step recipe')
     assert.match(out.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
+    assert.ok(out.expectedRoles?.missing.includes('victimSetup'), JSON.stringify(out.expectedRoles))
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
   })
 })
@@ -399,7 +397,7 @@ describe('prove-tenant-choreography selectors', () => {
     })
   })
 
-  it('gives the four-step write recipe for both missing canary rejection codes', () => {
+  it('lists the configured personas, never a canned recipe, for both missing canary rejection codes', () => {
     const personas = [
       { id: 'org_a', tenant: 'tenant-a', authenticated: true },
       { id: 'org_b', tenant: 'tenant-b', authenticated: true },
@@ -409,11 +407,9 @@ describe('prove-tenant-choreography selectors', () => {
         confirmed: false,
         reasonCode,
       }
-      const result = withTenantPersonaHint(rejected, [], personas, 'write')
-      assert.match(
-        result.hint ?? '',
-        /1\).*victimSetup.*2\).*beforeRead.*3\).*mutationCanary.*4\).*afterRead/,
-      )
+      const result = withTenantPersonaHint(rejected, [], personas)
+      assert.match(result.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
+      assert.doesNotMatch(result.hint ?? '', /retry:|1\)/)
     }
   })
 
@@ -453,7 +449,7 @@ describe('prove-tenant-choreography selectors', () => {
       reasonCode: 'missing_cross_tenant_probe',
     }
     const single = withTenantPersonaHint(rejected, [], personas)
-    assert.match(single.hint ?? '', /needs two authenticated personas in distinct tenants/)
+    assert.match(single.hint ?? '', /no two authenticated personas in distinct tenants/)
   })
 
   it('fallback probe never picks a host slot tag and prefers the host-observed probe', () => {

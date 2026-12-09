@@ -963,7 +963,7 @@ test('Mode 2 plans a GraphQL list only when the verifier can harvest it (numeric
   assert.ok(planFor(undefined), 'an unfiltered GraphQL list is a clean Mode 2 anchor')
 })
 
-test('an id-only write on any transport is never a Mode 3 secondary-FK write; the verifier falls back cleanly', () => {
+test('an id-only write on any transport is never a Mode 3 secondary-FK write; an unbound FK verify fails closed', () => {
   const victimProject = BOARD_PROJECTS['org-a']!
   const planFor = (body: Rec) => {
     const log = new HostFactLog()
@@ -990,7 +990,7 @@ test('an id-only write on any transport is never a Mode 3 secondary-FK write; th
     'a write with a free text slot still plans Mode 3',
   )
 
-  // A requested secondary_fk_write with no resolvable FK plan settles on the probe-derived kernel mode.
+  // A requested secondary_fk_write without an explicit FK binding fails closed (never inferred from the body).
   const outcome = evaluateLiveTenancyOrRbac({
     oracle: 'tenancy_canary',
     mode: 'secondary_fk_write',
@@ -999,7 +999,7 @@ test('an id-only write on any transport is never a Mode 3 secondary-FK write; th
     terminalExchangeId: idOnly.term.fact.exchangeId,
   })
   assert.equal(outcome.confirmed, false)
-  assert.equal(outcome.evidence.mode, 'write', JSON.stringify(outcome))
+  assert.equal(outcome.rejectedBy, 'missing_secondary_fk_binding', JSON.stringify(outcome))
 })
 
 test('write-mode readbacks pair on the same GET: a victim create is never the before readback of a child listing', async t => {
