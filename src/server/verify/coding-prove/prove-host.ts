@@ -425,7 +425,7 @@ function tenancyVerdictResult(
     }
   }
   return {
-    confirmed: true,
+    confirmed: verdict.confirmed,
     pathTemplate,
     reasonCode: machineCode('kernel_confirmed', verdict.reason),
     receipt: {
