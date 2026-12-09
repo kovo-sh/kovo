@@ -34,7 +34,6 @@ import {
   recordPooledRequest,
   waitForBrowserSettle,
 } from './scoped-browser-context-capture.ts'
-import { traverseInteractive } from './scoped-browser-interactive.ts'
 import { raceDeadline } from './scoped-browser-deadline.ts'
 import {
   assemblePooledVisitResult,
@@ -52,7 +51,6 @@ import type { ScopedBrowserVisitHelpers } from './scoped-browser-isolated-visit.
 import type {
   BrowserCapturedFrame,
   BrowserHarvestMode,
-  BrowserInteractiveTraversalSummary,
   BrowserJsChunk,
   BrowserSessionBundle,
   BrowserVisitRequest,
@@ -73,18 +71,6 @@ const visitHarvestSites = new WeakMap<PooledVisitState, VisitHarvestSite>()
 
 /** Per-runtime abort for the visit currently leasing it: a renderer crash fails that visit immediately. */
 const activeVisitCrashAborts = new WeakMap<PooledRuntime, AbortController>()
-
-/** Per-runtime (`runId`, persona, origin) benign form-submit ledger: one submit per form fingerprint. */
-interface RuntimeFormLedger {
-  readonly fingerprints: Set<string>
-  submits: number
-}
-const runtimeFormLedgers = new WeakMap<PooledRuntime, RuntimeFormLedger>()
-// kovo-cap: physical:HARVEST_FORM_SUBMIT_GUARD — benign form submits per pooled (run, persona, origin) context.
-const formSubmitsPerOrigin = 12
-// kovo-cap: physical:HARVEST_FORM_SUBMIT_GUARD — default / hard ceiling of benign submits in one traversal.
-const formSubmitsPerTraversalDefault = 3
-const formSubmitsPerTraversalCeiling = 6
 
 /**
  * C5 + H-8: Dedicated per-context Proxy-Authorization credential + policy scoped strictly to THIS runtime, with
@@ -400,12 +386,9 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
     runtime: PooledRuntime,
     req: BrowserVisitRequest,
     state: PooledVisitState,
-    timing: { started: number; timeoutMs: number; secrets: NamedSecret[] },
-  ): Promise<{
-    navResponse: { status(): number } | null
-    interactiveTraversal: BrowserInteractiveTraversalSummary | undefined
-  }> {
-    const { started, timeoutMs, secrets } = timing
+    timing: { started: number; timeoutMs: number },
+  ): Promise<{ navResponse: { status(): number } | null }> {
+    const { started, timeoutMs } = timing
     let navResponse: { status(): number } | null
     try {
       navResponse = await runtime.page.goto(state.targetHref, {
@@ -433,48 +416,7 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
         deadline,
       )
     }
-    let interactiveTraversal: BrowserInteractiveTraversalSummary | undefined
-    const traversal = req.interactiveTraversal
-    if (traversal) {
-      const harvestMode = effectiveHarvestMode(req.harvestMode, state.tier)
-      // `safe_interactive` lifts read-only unless the caller pinned `readOnlyMode: true` explicitly.
-      const readOnlyMode =
-        req.readOnlyMode === true || (harvestMode === 'read_only' && req.readOnlyMode !== false)
-      const maxClicks =
-        typeof traversal === 'object' ? Math.max(1, Math.min(traversal.maxClicks ?? 6, 12)) : 6
-      const ledger = runtimeFormLedgers.get(runtime) ?? {
-        fingerprints: new Set<string>(),
-        submits: 0,
-      }
-      runtimeFormLedgers.set(runtime, ledger)
-      const requestedSubmits = typeof traversal === 'object' ? traversal.maxFormSubmits : undefined
-      const maxFormSubmits = Math.max(
-        0,
-        Math.min(
-          requestedSubmits ?? formSubmitsPerTraversalDefault,
-          formSubmitsPerTraversalCeiling,
-          formSubmitsPerOrigin - ledger.submits,
-        ),
-      )
-      interactiveTraversal = await raceDeadline(
-        traverseInteractive(runtime.page, {
-          maxClicks,
-          readOnlyMode,
-          timeoutMs: Math.max(1_000, timeoutMs - (Date.now() - started)),
-          secrets,
-          harvestMode,
-          maxFormSubmits,
-          submittedFormFingerprints: ledger.fingerprints,
-        }),
-        deadline,
-      )
-      ledger.submits += interactiveTraversal.formsSubmitted ?? 0
-      await raceDeadline(
-        waitForBrowserSettle(runtime.page, Math.max(500, timeoutMs - (Date.now() - started) - 250)),
-        deadline,
-      )
-    }
-    return { navResponse, interactiveTraversal }
+    return { navResponse }
   }
 
   /** Acquire the pooled runtime + exclusive per-runtime lease (retrying once if it closed mid-wait). */
@@ -607,12 +549,10 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
         runtime.lastUsed = Date.now()
         runtime.sockets.clear()
 
-        const { navResponse, interactiveTraversal } = await this.navigatePooledVisit(
-          runtime,
-          req,
-          state,
-          { started, timeoutMs, secrets },
-        )
+        const { navResponse } = await this.navigatePooledVisit(runtime, req, state, {
+          started,
+          timeoutMs,
+        })
         const snapshot = await capturePooledSnapshot(runtime.page, deadline)
 
         results.push(
@@ -625,7 +565,6 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
             initialOrigin,
             targetHref: targetUrl.href,
             navResponse,
-            interactiveTraversal,
             canaryToken: req.canaryToken ?? null,
             attestation: () => attestor.snapshot(),
             verifyTraceSinks: helpers.buildVerifiedTraceSinks,

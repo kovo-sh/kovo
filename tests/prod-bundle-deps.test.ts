@@ -333,15 +333,9 @@ test('Dockerfile COPY guard: fails closed on a dockerignored runtime file and on
   assert.equal(empty.stage, '(none)')
 })
 
-test('real repo Dockerfile: the runtime stage carries every repo-local runtime file (and the guard catches a dropped COPY like worker/analyzers.ts)', () => {
+test('real repo Dockerfile: the runtime stage carries every repo-local runtime file (and the guard catches a dropped scripts/ COPY)', () => {
   const scan = realRepoScanSources()
   assert.ok(scan.sources.some(s => s.rel === 'scripts/cli.ts'), 'scan set must include scripts/cli.ts')
-  // worker/analyzers.ts is reached only via parser-worker-entry.ts's lazy `import()` (the control-vs-variant
-  // diff lives host-side in core/text/response-diff.ts), so it is a recorded local import rather than a traversed source.
-  assert.ok(
-    scan.localImports.some(i => i.target === 'worker/analyzers.ts' && i.from === 'src/server/parser-worker-entry.ts'),
-    'scan must record the src/server/** import of worker/analyzers.ts',
-  )
   const fixed = checkRepoDockerfileCopies(ROOT, scan)
   assert.ok(fixed, 'repo root must have a Dockerfile')
   assert.equal(fixed.stage, 'runtime')
@@ -350,7 +344,7 @@ test('real repo Dockerfile: the runtime stage carries every repo-local runtime f
   assert.deepEqual(fixed.unmodelled, [])
 
   const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
-  const copyLine = /^COPY --from=builder \/app\/worker\/analyzers\.ts \.\/worker\/analyzers\.ts\n/m
+  const copyLine = /^COPY --from=builder \/app\/scripts \.\/scripts\n/m
   assert.match(dockerfile, copyLine)
   const broken = checkDockerfileCopies({
     dockerfile: dockerfile.replace(copyLine, ''),
@@ -359,10 +353,13 @@ test('real repo Dockerfile: the runtime stage carries every repo-local runtime f
     localImports: scan.localImports,
     isDirectory: rel => ['src', 'scripts', 'build', 'public', 'drizzle', 'worker', 'worker/kovo_verify'].includes(rel),
   })
-  assert.deepEqual(broken.violations.map(v => [v.file, v.reason, v.importedBy]), [
-    ['worker/analyzers.ts', 'not-copied', 'src/server/parser-worker-entry.ts'],
+  const brokenEntries = broken.violations.map(v => [v.file, v.reason, v.importedBy])
+  assert.deepEqual(brokenEntries.filter(([, , by]) => by === null), [
+    ['scripts/cli.ts', 'not-copied', null],
+    ['scripts/serve.ts', 'not-copied', null],
   ])
-  assert.match(broken.violations[0].detail, /COPY --from=builder \/app\/worker\/analyzers\.ts \.\/worker\/analyzers\.ts/)
+  assert.ok(broken.violations.every(v => v.file.startsWith('scripts/') && v.reason === 'not-copied'))
+  assert.match(broken.violations[0].detail, /COPY --from=builder \/app\/scripts\/cli\.ts \.\/scripts\/cli\.ts/)
 })
 
 test('real repo worker/Dockerfile: the worker image carries bridge.ts and its local import closure through worker/.dockerignore', () => {
@@ -385,11 +382,11 @@ test('real repo worker/Dockerfile: the worker image carries bridge.ts and its lo
   assert.deepEqual(report.unmodelled, [])
 
   // Guard sanity: dropping an allowlist entry for an imported module fails closed as `dockerignored`.
-  const reIncludeLine = /^!js-ast-api-explorer\.ts\n/m
+  const reIncludeLine = /^!shell-exec\.ts\n/m
   assert.match(dockerignore, reIncludeLine)
   const broken = checkDockerfileCopies({ ...input, dockerignore: dockerignore.replace(reIncludeLine, '') })
   assert.deepEqual(broken.violations.map(v => [v.file, v.reason, v.importedBy]), [
-    ['js-ast-api-explorer.ts', 'dockerignored', 'analyzers/js-harvest.ts'],
+    ['shell-exec.ts', 'dockerignored', 'bridge.ts'],
   ])
 })
 

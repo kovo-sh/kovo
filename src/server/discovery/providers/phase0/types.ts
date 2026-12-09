@@ -41,10 +41,6 @@ export interface Phase0ReconParams {
   onExchange?: (ex: BrokerExchangeResult) => string | void
   /** Passive CDN/static origins for browser asset hydration (never actively probed). */
   assetOrigins?: readonly string[]
-  /** Exercise non-destructive SPA navigation during the crawl. Defaults to true. */
-  interactiveTraversal?: boolean
-  /** Read-only traversal mode (no form submits). Defaults to true. */
-  readOnlyMode?: boolean
   /** Optional caller-owned eager slice budget (omitted = every route-bound hypothesis is sliced). */
   maxCodeSlices?: number
   /** Optional Phase A StaticWorkspaceSnapshot (reused across manifest, route, and graph extraction). */
@@ -216,10 +212,6 @@ export interface CrawlStateGraphParams {
   assignmentId?: string
   onExchange?: (ex: BrokerExchangeResult) => string | void
   assetOrigins?: readonly string[]
-  interactiveTraversal?: boolean
-  readOnlyMode?: boolean
-  /** Bundle-AST verified read-only APQ hashes, forwarded on every visit for the WireTap `apqVerifiedReadOnlyHashes` site. */
-  apqVerifiedReadOnlyHashes?: ReadonlySet<string>
 }
 
 export interface CrawlStateGraphResult {
@@ -246,9 +238,8 @@ export interface CrawlStateGraphResult {
   crawlPaged?: PagedReadMetric
   /** Structured SPA route summaries (route -> intercepted API calls + persona role gating). */
   spaRoutes?: RuntimeSpaRoute[]
-  /** C14 SPA state explorer: paired-differential `role_restricted` keys + novelty-explorer termination telemetry. */
+  /** Paired-differential `role_restricted` keys from the persona browser harvest. */
   roleRestrictedKeys?: string[]
-  spaExplorer?: { statesExplored: number; starvedPersonas: number }
 }
 
 export interface StaticExtractedRoute {

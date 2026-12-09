@@ -13,7 +13,6 @@ export type UntrustedTaskKind =
   | 'parse_compose_env'
   | 'parse_json'
   | 'parse_json_or_yaml'
-  | 'js_harvest'
   | 'extract_html'
   | 'extract_program_graph'
   | 'build_program_graph'
