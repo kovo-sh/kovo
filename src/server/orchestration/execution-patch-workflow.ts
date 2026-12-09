@@ -62,6 +62,8 @@ export interface PatchWorkflowHost {
   getLabTargetHandle: (runId: string) => LabTargetHandle | undefined
   approvedOriginsSet: (run: Run) => Set<string>
   buildGrant: (job: Active, run: Run, permittedAtAdmission: ReadonlySet<string>) => { grant: Grant }
+  /** Releases the temporary retest assignment's persona session clones once Gate 6 settles. */
+  disposeWorkerSessionClones: (assignmentId: string) => void
   safeEvent: SafeEvent
 }
 
@@ -115,6 +117,7 @@ export async function runExecutionPatchWorkflow(
   // A temporary `retest` assignment supplies the scoped grant (no interactive worker needed).
   let labRetest: Parameters<typeof generateAndReviewPatch>[0]['labRetest'] | undefined
   let retestClaim: ClaimHandle | null = null
+  let retestAssignmentId: string | null = null
   const labHandle = host.getLabTargetHandle(run.id)
   const findingSpecId = findingRow.replaySpecId ?? hydratedFinding.replaySpecId ?? null
   if (labHandle && findingSpecId) {
@@ -144,6 +147,7 @@ export async function runExecutionPatchWorkflow(
           origins: new Set(specRow.sourceOrigins),
           controller: new AbortController(),
         }
+        retestAssignmentId = claimedRetest.id
         const { grant: retestGrant } = host.buildGrant(retestJob, run, approvedOrigins)
         const controlStep =
           specRow.spec.kind === 'http_chain'
@@ -212,6 +216,7 @@ export async function runExecutionPatchWorkflow(
     })
   } finally {
     retestClaim?.settle({ status: 'complete', outcome: 'Patch Gate 6 retest finished.' })
+    if (retestAssignmentId) host.disposeWorkerSessionClones(retestAssignmentId)
   }
 
   const saved = host.storage.savePatchProposal({
