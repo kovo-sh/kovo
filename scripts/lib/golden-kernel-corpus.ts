@@ -6,8 +6,9 @@
  * `tests/parity/golden-oss-transcripts/`, validates their invariants, and replays every fixture through the
  * real synchronous confirmation kernel (`createKernel()` public facade) — no LLM, no network, no I/O beyond
  * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, K3 `intra_tenant_rbac` lattice, K4
- * `identity_binding`, M6b `anti_abuse_parity`) replay through the live `HostTranscriptAdjudicator`
- * (`adjudicateTranscript` + explicit `v11Claim`), the same seam live scans use.
+ * `identity_binding`, M6b `anti_abuse_parity`) replay through the pure v11 claim adjudicator (`evaluateV11Claim`
+ * over a host-built `HostFactLog`), the same oracle dispatch `adjudicateTranscript` runs for an explicit `v11Claim` —
+ * with zero dependency on the legacy `verify/compiler/*` trace-proof compiler tree.
  *
  * Fixtures are generic multi-tenant SaaS mechanisms (`org_a` / `org_b`, `workspace`, `project`, `document`,
  * `item`): zero target-app identifiers, zero secrets. `assertGenericVocabulary` enforces that statically.
@@ -22,8 +23,11 @@ import {
 } from '../../src/server/kernel/index.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../src/server/protocol/operation-ir.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import type { RecordedRequestExchange } from '../../src/server/trace-proof-compiler.ts'
-import { adjudicateTranscript, type V11OracleClaim } from '../../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { HostFactLog, type HostExchangeFact } from '../../src/server/host-fact-log.ts'
+import { classifyMissingFactSlot, describeMissingFactRecovery } from '../../src/server/verify/adjudicator/missing-fact-slot.ts'
+import {
+  evaluateV11Claim, hostTenantMembershipsFromFactLog, type V11ClaimOutcome, type V11OracleClaim,
+} from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 
 export const GOLDEN_CORPUS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tests', 'parity', 'golden-oss-transcripts')
 export const LEDGER_PATH = join(GOLDEN_CORPUS_DIR, 'stage-bitmask-ledger.json')
@@ -313,12 +317,29 @@ const withSessionHeader = (x: GoldenExchange): Readonly<Record<string, string>> 
   return { ...recorded, authorization: `Bearer session-${x.persona}` }
 }
 
+/** Host-recorded fixture exchange (structurally a `RecordedRequestExchange`, so callers may feed `adjudicateTranscript`). */
+export interface GoldenRecordedExchange {
+  exchangeId: string
+  origin: string
+  method: string
+  pathAndQuery: string
+  persona?: string
+  requestHeaders: Record<string, string>
+  requestBody?: string
+  requestJson?: unknown
+  status: number
+  responseHeaders: Record<string, string>
+  responseBody?: string
+  responseJson?: unknown
+  timestampMs: number
+}
+
 /**
- * Host-side adjudicator input for a fixture: seq-ordered `RecordedRequestExchange[]` (per-persona session headers),
+ * Host-side adjudicator input for a fixture: seq-ordered recorded exchanges (per-persona session headers),
  * vault personas, the host mint ledger (fixture seq re-based onto host-log seq) and host role premises.
  */
 export function buildAdjudicatorFixtureInput(f: GoldenFixture): {
-  readonly recordedExchanges: RecordedRequestExchange[]
+  readonly recordedExchanges: GoldenRecordedExchange[]
   readonly personas: Map<string, ResolvedPersona>
   readonly hostMintLedger: HostCanaryMintRecord[]
   readonly hostRolePremises: IntraTenantRolePremise[]
@@ -326,7 +347,7 @@ export function buildAdjudicatorFixtureInput(f: GoldenFixture): {
 } {
   const sorted = [...f.exchanges].sort((a, c) => a.seq - c.seq)
   const hostSeq = new Map(sorted.map((x, i) => [x.seq, i + 1]))
-  const recordedExchanges: RecordedRequestExchange[] = sorted.map((x, i) => ({
+  const recordedExchanges: GoldenRecordedExchange[] = sorted.map((x, i) => ({
     exchangeId: x.id, origin: f.origin, method: x.method, pathAndQuery: x.path, ...(x.persona ? { persona: x.persona } : {}),
     requestHeaders: withSessionHeader(x),
     ...(x.requestBody !== undefined ? { requestBody: JSON.stringify(x.requestBody), requestJson: x.requestBody } : {}),
@@ -366,13 +387,51 @@ export function buildAdjudicatorFixtureInput(f: GoldenFixture): {
   return { recordedExchanges, personas, hostMintLedger, hostRolePremises, v11Claim }
 }
 
-/** Adjudicate one v11 fixture through the live `HostTranscriptAdjudicator` seam (`adjudicateTranscript`). */
-export function adjudicateFixture(f: GoldenFixture, kernel: BoundKernel = createKernel()): ReturnType<typeof adjudicateTranscript> {
-  const inp = buildAdjudicatorFixtureInput(f)
-  return adjudicateTranscript({
-    recordedExchanges: inp.recordedExchanges, personas: inp.personas, hostMintLedger: inp.hostMintLedger,
-    hostRolePremises: inp.hostRolePremises, terminalExchangeId: f.bindings.probe, v11Claim: inp.v11Claim, kernel,
+/** Host-signed fact log over the fixture transcript: seq, actor, tenant and role are host facts (vault personas). */
+export function buildFixtureFactLog(
+  exchanges: readonly GoldenRecordedExchange[], personas: ReadonlyMap<string, ResolvedPersona>,
+): HostFactLog {
+  const factLog = new HostFactLog({})
+  exchanges.forEach((ex, i) => {
+    const p = ex.persona ? personas.get(ex.persona) : undefined
+    factLog.recordExchange({
+      seq: i + 1, exchangeId: ex.exchangeId, origin: ex.origin, method: ex.method, pathAndQuery: ex.pathAndQuery, status: ex.status,
+      requestHeaders: ex.requestHeaders, rawRequestBody: ex.requestBody ?? null,
+      responseHeaders: ex.responseHeaders,
+      rawResponseBody: ex.responseBody ?? (ex.responseJson !== undefined ? JSON.stringify(ex.responseJson) : null),
+      actor: ex.persona ?? null, ...(p?.tenantRef ? { actorTenant: p.tenantRef } : {}),
+      ...(p?.privilege ? { actorRole: p.privilege as HostExchangeFact['actorRole'] } : {}),
+      timestampMs: ex.timestampMs, startedAt: ex.timestampMs,
+    })
   })
+  return factLog
+}
+
+/** v11 adjudication of a golden fixture: the kernel outcome plus the typed missing-fact slot on a rejection. */
+export interface GoldenAdjudication extends Omit<V11ClaimOutcome, 'transport'> {
+  readonly transport: ProtocolTransport | 'unknown'
+  readonly missingFact: ReturnType<typeof classifyMissingFactSlot>
+  readonly recoveryHint?: string
+}
+
+/** Adjudicate one v11 fixture through the pure v11 claim adjudicator + `createKernel()` (no compiler / LLM / I/O). */
+export function adjudicateFixture(f: GoldenFixture, kernel: BoundKernel = createKernel()): GoldenAdjudication {
+  const inp = buildAdjudicatorFixtureInput(f)
+  const factLog = buildFixtureFactLog(inp.recordedExchanges, inp.personas)
+  const v = evaluateV11Claim(inp.v11Claim, {
+    kernel, factLog, personas: inp.personas, hostTenantMemberships: hostTenantMembershipsFromFactLog(factLog),
+    hostMintLedger: inp.hostMintLedger, hostRolePremises: inp.hostRolePremises,
+  })
+  const term = factLog.getExchange(f.bindings.probe)
+  const decoded = term ? decodeProtocolRequest({
+    origin: term.origin, method: term.method, path: term.pathAndQuery, headers: term.requestHeaders,
+    ...(term.rawRequestBody !== null ? { body: term.rawRequestBody } : {}),
+  }) : null
+  const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.oracleId, v.rejectedBy, v.reason)
+  return {
+    ...v, transport: v.transport ?? decoded?.transport ?? 'unknown', operationKey: v.operationKey ?? decoded?.operationKey ?? null,
+    missingFact, ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}),
+  }
 }
 
 /** Replay one fixture through the kernel facade (pure, synchronous); v11 oracles go through the adjudicator seam. */

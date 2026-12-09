@@ -8,7 +8,7 @@ import type { Store } from '../../store.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { validateReplayAgentScriptEnvelope } from '../../proof-receipt.ts'
 import type { ProofReceipt, ProofReceiptMode, ReceiptVerification } from '../../proof-receipt.ts'
-import { persistedAgentScriptOf, retestPersistedAgentScript } from '../script/agent-script-proof.ts'
+import { persistedAgentScriptOf } from '../script/agent-script-proof.ts'
 import { outcomeText, payloadSha256, retestPersistedProveArtifact } from './replay-prove-retest.ts'
 
 // Re-export stable verifier helpers so callers (`exec-verify.ts`, `replay-feedback.ts`, benchmarks) keep importing
@@ -180,8 +180,9 @@ export async function verifyReplaySpec(params: VerifyReplaySpecParams): Promise<
 }
 
 /**
- * Dynamic fix retest: a finding with a persisted prove artifact re-executes it through `retestProveScript`; a
- * host-persisted agent-script envelope re-runs its script; any other record is a pre-C42 record and `inconclusive`.
+ * Dynamic fix retest: a finding with a persisted prove artifact re-executes it through `retestProveScript`. Every
+ * other record — including a host-persisted legacy agent-script envelope — is a pre-C42 record and settles
+ * `inconclusive` (never `fixed`); an untrusted / out-of-scope agent-script envelope is still denied and audited first.
  */
 export async function retestReplaySpec(params: VerifyReplaySpecParams): Promise<RetestReplayResult> {
   const proved = await retestPersistedProveArtifact(params)
@@ -198,7 +199,6 @@ export async function retestReplaySpec(params: VerifyReplaySpecParams): Promise<
       params.grant.audit('denied', agentScript.origin)
       return { verdict: 'inconclusive', replay: inconclusiveResult(scriptCheck.reason, [], [], { kind: 'agent_script' }) }
     }
-    return retestPersistedAgentScript(agentScript.envelope, { ...params, origin: agentScript.origin } as VerifyReplaySpecParams & { origin?: string })
   }
   return legacyRecordRetest(params.spec, LEGACY_RECORD_REASON)
 }

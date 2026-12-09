@@ -62,8 +62,8 @@ describe('v7-agent-script-proofs', () => {
    *      anon-401 control for cross-tenant write, and unmapped claim classes).
    *   3. runAgentScriptProof() end-to-end over real VerifyRpcServer + RequestBroker + HMAC transcript
    *      + fresh double-run nonces, including fail-closed rejection when verifyReceipt() fails.
-   *   4. retestPersistedAgentScript() via retestReplaySpec() returning 'reproduced' (still vulnerable)
-   *      vs 'fixed' (after hardening) vs 'inconclusive' (backend failure), ignoring legacy assertionsJq.
+   *   4. retestReplaySpec() on a persisted legacy agent script: always 'inconclusive' (C45-S07: only a
+   *      coding-prove artifact re-executes), never 'fixed', ignoring legacy assertionsJq.
    */
 
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -793,10 +793,10 @@ describe('v7-agent-script-proofs', () => {
   })
 
   // ---------------------------------------------------------------------------
-  // 4. retestPersistedAgentScript via retestReplaySpec: reproduced vs fixed vs inconclusive
+  // 4. retestReplaySpec on a persisted legacy agent script: always inconclusive (C45-S07), never fixed
   // ---------------------------------------------------------------------------
 
-  test('v7 agent-script-proofs: retestReplaySpec runs persisted agent script (reproduced vs fixed vs inconclusive) and bypasses legacy assertionsJq', async (t) => {
+  test('v7 agent-script-proofs: retestReplaySpec settles persisted legacy agent scripts inconclusive and bypasses legacy assertionsJq', async (t) => {
     const fixture = await startTenantWriteFixture()
     t.after(() => fixture.close())
     const { storage } = makeStore(t)
@@ -827,7 +827,7 @@ describe('v7-agent-script-proofs', () => {
     assert.equal(proof.verdict.confirmed, true)
 
     // Host-persisted attribution spec carrying the agentScript envelope (the shape the retired
-    // persistence path wrote); retest must route strictly through retestPersistedAgentScript.
+    // persistence path wrote); retest must never re-run it or establish 'fixed'.
     const specRow = {
       spec: {
         kind: 'http_chain',
@@ -846,8 +846,7 @@ describe('v7-agent-script-proofs', () => {
       } as unknown as DeclarativeReplaySpec,
     }
     assert.ok(persistedAgentScriptOf(specRow.spec), 'fixture must parse as a persisted agentScript envelope')
-    // Sabotage assertionsJq to prove retestReplaySpec routes strictly through retestPersistedAgentScript
-    // and NEVER consults the legacy declarative VM.
+    // Sabotage assertionsJq to prove retestReplaySpec NEVER consults the legacy declarative VM.
     const sabotagedSpec = {
       ...specRow.spec,
       assertionsJq: '{ controlPassed: false, confirmed: false, observed: "legacy vm must not run", expected: "never" }',
@@ -867,38 +866,25 @@ describe('v7-agent-script-proofs', () => {
     assert.equal(untrusted.verdict, 'inconclusive')
     assert.equal(untrusted.replay.verdict, 'inconclusive')
 
-    // (a) Still vulnerable -> 'reproduced' with fresh confirmed receipt.
-    const stillVuln = await retestReplaySpec({
-      spec: sabotagedSpec,
-      broker,
-      backend,
-      grant,
-      signal: AbortSignal.timeout(20_000),
-      runId: run.id,
-      assignmentId: assignment.id,
-      envelopeTrust: 'host_persisted',
-    })
-    assert.equal(stillVuln.verdict, 'reproduced', stillVuln.replay.outcome.reason ?? stillVuln.replay.outcome.observed)
-    assert.equal(stillVuln.replay.verdict, 'confirmed')
-    assert.equal(stillVuln.replay.verificationTier, 'runtime_confirmed')
-    assert.equal(stillVuln.replay.receipt?.verification.confirmed, true)
-    assert.equal(stillVuln.replay.evidencePayload.mode, 'agent_script')
-
-    // (b) Patched / hardened -> 'fixed' (verdict 'dismissed').
-    fixture.hardened = true
-    const afterPatch = await retestReplaySpec({
-      spec: sabotagedSpec,
-      broker,
-      backend,
-      grant,
-      signal: AbortSignal.timeout(20_000),
-      runId: run.id,
-      assignmentId: assignment.id,
-      envelopeTrust: 'host_persisted',
-    })
-    assert.equal(afterPatch.verdict, 'fixed', afterPatch.replay.outcome.reason ?? afterPatch.replay.outcome.observed)
-    assert.equal(afterPatch.replay.verdict, 'dismissed')
-    assert.equal(afterPatch.replay.receipt, undefined)
+    // (a)/(b) C45-S07: a host-persisted legacy agentScript envelope is a pre-C42 record (no coding-prove artifact):
+    //     its retest settles 'inconclusive' whether the target is still vulnerable or hardened — never 'fixed'.
+    for (const hardened of [false, true]) {
+      fixture.hardened = hardened
+      const legacy = await retestReplaySpec({
+        spec: sabotagedSpec,
+        broker,
+        backend,
+        grant,
+        signal: AbortSignal.timeout(20_000),
+        runId: run.id,
+        assignmentId: assignment.id,
+        envelopeTrust: 'host_persisted',
+      })
+      assert.equal(legacy.verdict, 'inconclusive', `hardened=${hardened}`)
+      assert.equal(legacy.replay.verdict, 'inconclusive')
+      assert.match(legacy.replay.outcome.reason ?? '', /legacy_record_without_prove_artifact/)
+      assert.equal(legacy.replay.receipt, undefined)
+    }
 
     // (c) Script execution error -> 'inconclusive' (never falsely 'fixed').
     const failingSpec = {
