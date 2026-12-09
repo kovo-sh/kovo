@@ -30,10 +30,7 @@ const DISCOVERY_SIDE = [
     .filter(name => name.endsWith('.ts'))
     .map(name => `src/server/discovery/providers/phase0/${name}`),
 ]
-const DISCOVERY_FLAT_FILES = new Set([
-  'src/server/static-workspace-snapshot.ts',
-  'src/server/invariant-synthesizer.ts',
-])
+const DISCOVERY_FLAT_FILES = new Set(['src/server/static-workspace-snapshot.ts'])
 
 function importTargets(files: readonly string[]): Array<{ from: string; to: string }> {
   const config = loadResolverConfig(REPO_ROOT)

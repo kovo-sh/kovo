@@ -7,13 +7,13 @@ import type {
   RuntimeGraphqlCatalog,
   RuntimeOpenApiOperation,
   RuntimeSpaRoute,
-} from '../../../../invariant-synthesizer.ts'
+  Phase0ReconResult,
+} from '../types.ts'
 import { finalizePhase0DiscoverySurface } from '../../index.ts'
 import type { Phase0RunCtx } from '../context.ts'
 import { summarizeParamDiscovery } from '../param-discovery.ts'
-import { phase0MountedRepos } from '../repo-graph.ts'
+import { phase0MountedRepos } from '../repo-files.ts'
 import { listEndpointsPaged } from '../surface-catalog.ts'
-import type { Phase0ReconResult } from '../types.ts'
 
 export function phase0StaticOnlyResult(run: Phase0RunCtx): Phase0ReconResult | void {
   const { capStaticDynamicParams, capStaticDynamicPaths, emitStaticPhase0DiscoveryCounts } =
@@ -66,11 +66,6 @@ export function phase0StaticOnlyResult(run: Phase0RunCtx): Phase0ReconResult | v
       soft404Rejected: run.soft404Rejected,
       ...(run.declaredSurface ? { declaredSurface: run.declaredSurface } : {}),
       ...(run.repoStaticExtraction ? { repoStaticExtraction: run.repoStaticExtraction } : {}),
-      ...(run.codeToRuntimeHypotheses && run.codeToRuntimeHypotheses.length
-        ? { codeToRuntimeHypotheses: run.codeToRuntimeHypotheses }
-        : {}),
-      codeSlices: run.codeSlices,
-      ...(run.probePlan ? { probePlan: run.probePlan } : {}),
       visibleToPersonas: staticVisibility,
       ...(privilegedSurface.length > 0 ? { privilegedEndpoints: privilegedSurface } : {}),
       ...(truncations.length > 0 ? { truncations } : {}),
@@ -427,11 +422,6 @@ export async function phase0BuildResult(run: Phase0RunCtx): Promise<Phase0ReconR
     methodHints: run.methodHints,
     visibleToPersonas,
     ...(run.repoStaticExtraction ? { repoStaticExtraction: run.repoStaticExtraction } : {}),
-    ...(run.codeToRuntimeHypotheses && run.codeToRuntimeHypotheses.length
-      ? { codeToRuntimeHypotheses: run.codeToRuntimeHypotheses }
-      : {}),
-    codeSlices: run.codeSlices,
-    ...(run.probePlan ? { probePlan: run.probePlan } : {}),
     ...(privilegedSurface.length > 0 ? { privilegedEndpoints: privilegedSurface } : {}),
     ...(run.staticSnapshot ? { staticSnapshot: run.staticSnapshot } : {}),
     ...(runtimeSpaRoutes.length > 0 ? { runtimeSpaRoutes } : {}),

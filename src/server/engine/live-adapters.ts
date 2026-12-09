@@ -373,9 +373,9 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
   // REPL `ctx.captured()` / `ctx.replay()` AND verify-script `ctx.prove.*({ captureId })`.
   const capturedWireStore = capturedStoreFromVault(host.capturedWireVault, () => autorizeAnomalyTags(session.autorizeDossiers))
   const baseOracleHandlers = createV9LiveOracleHandlers({
-    host, run, assignment, grant, secrets, metrics, approvedOrigins: [...approvedOrigins], repoRoot: v9RepoDir,
+    host, run, assignment, grant, secrets, metrics, approvedOrigins: [...approvedOrigins],
     findingSink, verifyBackend, hostMintLedger, hostRolePremises: [...hostRolePremises], credentialProvenance, leadTap,
-    toolResultBytes: contextBudget.toolResultBytes, capturedWireStore,
+    capturedWireStore,
   })
   const v9OracleHandlers = baseOracleHandlers.mintCanary
     ? {

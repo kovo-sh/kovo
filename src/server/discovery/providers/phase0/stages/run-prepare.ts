@@ -8,17 +8,17 @@ import type {
   RuntimeGraphqlField,
   RuntimeOpenApiOperation,
   RuntimeSpaRoute,
-} from '../../../../invariant-synthesizer.ts'
+  EdgeProtectedOriginRecord,
+  Phase0TruncationRecord,
+} from '../types.ts'
 import { resolvePrepassRequestCeiling } from '../../../../run-safety-budgets.ts'
-import { getOrBuildStaticWorkspaceSnapshotInWorker } from '../../../../static-workspace-snapshot.ts'
+import { getOrBuildStaticWorkspaceSnapshot } from '../../../../static-workspace-snapshot.ts'
 import { NextServerActionLedger } from '../../../nextjs-server-actions.ts'
 import { resolvePhase0RequestTimeoutMs } from '../../phase0-timeout.ts'
 import type { Phase0RunCtx } from '../context.ts'
 import { computeAdaptivePhase0PerOriginCap } from '../origin-runtime.ts'
-import { MULTI_REPO_GRAPH_WORKER_TIMEOUT_MS } from '../program-graph-merge.ts'
 import { recordTruncationEntry } from '../repo-files.ts'
 import type { PagedReadMetric } from '../surface-catalog.ts'
-import type { EdgeProtectedOriginRecord, Phase0TruncationRecord } from '../types.ts'
 
 export function phase0PrepareRun(run: Phase0RunCtx): void {
   const { params } = run
@@ -235,22 +235,17 @@ export async function phase0PrepareRunTelemetry(run: Phase0RunCtx): Promise<void
   run.edgeProtectedOrigins = edgeProtectedOrigins
   run.skippedBrowserNonHtml = 0
 
-  // Build or reuse ONE StaticWorkspaceSnapshot per Phase 0 run so manifests, regex fallback routes,
-  // and ProgramGraph extraction all read from memory without redundant repo filesystem walks.
+  // Build or reuse ONE StaticWorkspaceSnapshot per Phase 0 run so manifests and GraphQL SDL routes
+  // read from memory without redundant repo filesystem walks.
   run.staticSnapshot = params.staticSnapshot
   if (!run.staticSnapshot && params.reposDir && existsSync(params.reposDir)) {
     try {
-      run.staticSnapshot = await getOrBuildStaticWorkspaceSnapshotInWorker(
-        params.reposDir,
-        undefined,
-        {
-          // Equals the snapshot builder's own hard clamp (`static-workspace-snapshot.ts`); byte caps bound the cache.
-          // kovo-cap: physical:STATIC_SNAPSHOT_MAX_FILES_CLAMP
-          maxFiles: 20_000,
-          workerTimeoutMs: MULTI_REPO_GRAPH_WORKER_TIMEOUT_MS,
-          signal,
-        },
-      )
+      run.staticSnapshot = getOrBuildStaticWorkspaceSnapshot(params.reposDir, undefined, {
+        // Equals the snapshot builder's own hard clamp (`static-workspace-snapshot.ts`); byte caps bound the cache.
+        // kovo-cap: physical:STATIC_SNAPSHOT_MAX_FILES_CLAMP
+        maxFiles: 20_000,
+        signal,
+      })
     } catch (err) {
       if (signal.aborted || err instanceof UntrustedComputeAbortedError) throw err
       run.staticSnapshot = undefined

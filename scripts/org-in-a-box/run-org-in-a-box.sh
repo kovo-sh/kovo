@@ -309,7 +309,6 @@ const checks = [
   ["kovo hardening: cap_drop ALL + seccomp profile + no-new-privileges + init", topo.capDropAll && topo.seccompProfile && topo.noNewPrivileges && topo.init, `capDrop=${topo.capDropAll} seccomp=${topo.seccompProfile} nnp=${topo.noNewPrivileges} init=${topo.init}`],
   ["run reaches terminal complete", inspect.status === "complete", `status=${inspect.status} phase=${inspect.phase} wait=${waitOut.ms ?? "?"}ms`],
   ["phase0CompletedAt != null", inspect.phase0Completed === true, `phase0Completed=${inspect.phase0Completed}`],
-  ["phase0.code_slices > 0 (bundled parser-worker)", (inspect.codeSlices ?? 0) > 0, `codeSlices=${inspect.codeSlices}`],
   ["seedInvariants failures == 0", inspect.seedInvariantFailures === 0, `seedInvariantFailures=${inspect.seedInvariantFailures}`],
   ["real kovo-worker containers spawned through docker-proxy (incl. swarm sandbox REPL)", workerStarts >= 1 && verifyWorkerStarts >= 1, `workerStarts=${workerStarts} engineSandboxStarts=${verifyWorkerStarts}`],
   ["0 \"SDK files are unavailable\" + 0 docker-proxy errors", (inspect.sdkUnavailable ?? 1) === 0 && logSdk === 0 && (inspect.dockerProxyErrors ?? 1) === 0 && logProxy === 0, `events sdk=${inspect.sdkUnavailable} proxy=${inspect.dockerProxyErrors}; logs sdk=${logSdk} proxy=${logProxy}`],

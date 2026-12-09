@@ -1,6 +1,6 @@
 /**
  * Prioritized, bounded workspace file selection shared by the repo walkers (StaticWorkspaceSnapshot and
- * the Phase 0 graph-input fallback).
+ * the worker `grep_source` scan).
  *
  * A lexicographic DFS that stops at a global file cap starves sibling packages of a large monorepo: a
  * 13k-file `packages/<web-client>` tree exhausted a 10k cap before `packages/<server>` was ever listed, so

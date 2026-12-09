@@ -2,7 +2,7 @@
  * Runtime GraphQL field catalogs built from introspection schemas, plus the declared-auth
  * requirement of an OpenAPI operation.
  */
-import type { RuntimeGraphqlCatalog, RuntimeGraphqlField } from '../../../invariant-synthesizer.ts'
+import type { RuntimeGraphqlCatalog, RuntimeGraphqlField } from './types.ts'
 import type { parseGraphqlIntrospection } from '../../../surface-engine.ts'
 import { phase0Host } from './host.ts'
 import { OPENAPI_AUTH_HEADER_RE } from './surface-catalog.ts'

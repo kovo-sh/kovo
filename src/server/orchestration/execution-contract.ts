@@ -24,7 +24,6 @@ export abstract class ExecutionContract {
   protected abstract readonly plannerTasks: Execution['plannerTasks']
   protected abstract readonly dryStreakObserved: Execution['dryStreakObserved']
   protected abstract readonly deferredAuditSuspects: Execution['deferredAuditSuspects']
-  protected abstract readonly programGraphLeadsSeeded: Execution['programGraphLeadsSeeded']
   protected abstract readonly dispatchFunnels: Execution['dispatchFunnels']
   protected abstract readonly strandedReadyEvents: Execution['strandedReadyEvents']
   protected abstract readonly reinvestigationGuards: Execution['reinvestigationGuards']

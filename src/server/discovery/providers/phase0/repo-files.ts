@@ -10,10 +10,13 @@ import {
 } from 'node:fs'
 import { extname, isAbsolute, join, relative, sep } from 'node:path'
 import type { Phase0TruncationRecord } from './types.ts'
-import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
+import {
+  listMountedRepos,
+  type StaticWorkspaceSnapshot,
+} from '../../../static-workspace-snapshot.ts'
 import type { ManifestFile } from '../../../../templates/tech-tags.ts'
 
-export const SKIP_DIRS = new Set([
+const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
   '.next',
@@ -132,36 +135,6 @@ export function walkRepoFiles(rootDir: string, maxFiles = PHASE0_REPO_WALK_MAX_F
   return out
 }
 
-// ============================================================================
-// Program Graph ingestion (AST-primary routes, guard chains, hypotheses, origins)
-// ============================================================================
-
-export const GRAPH_SOURCE_EXTENSIONS = new Set([
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.py',
-  '.java',
-  '.kt',
-  '.go',
-  '.rb',
-])
-
-export interface RepoGraphInputs {
-  sourceFiles: Array<{ path: string; content: string }>
-  dockerfiles: Array<{ path: string; content: string }>
-  manifests: Array<{ path: string; content: string }>
-  compose?: string
-  composeFiles: Array<{ path: string; content: string }>
-  ingress?: string
-  ingressFiles: Array<{ path: string; content: string }>
-  mountedRepos: string[]
-  truncations: Phase0TruncationRecord[]
-}
-
 export function recordTruncationEntry(
   list: Phase0TruncationRecord[],
   category: string,
@@ -185,20 +158,15 @@ export function recordTruncationEntry(
   })
 }
 
-export const COMPOSE_BASENAME_RE = /^(?:docker-)?compose(?:[._-][^/]*)?\.ya?ml$/i
-
-export const INGRESS_BASENAME_RE = /^ingress[^/]*\.ya?ml$/i
-
-export const isGraphInputFilename = (name: string): boolean =>
-  GRAPH_SOURCE_EXTENSIONS.has(extname(name).toLowerCase()) ||
-  COMPOSE_BASENAME_RE.test(name) ||
-  INGRESS_BASENAME_RE.test(name) ||
-  /^(?:dockerfile(?:\.[^/]*)?|package\.json)$/i.test(name) ||
-  /\.ya?ml$/i.test(name)
-
-export function repoBasename(path: string): string {
-  const parts = path.split('/').filter(Boolean)
-  return parts[parts.length - 1] ?? path
+/** Mounted repos as `owner/repo` (snapshot list when present, else the repos-dir listing without the `/repos/` mount root). */
+export function phase0MountedRepos(
+  reposDir: string | undefined,
+  snapshot: StaticWorkspaceSnapshot | undefined,
+): readonly string[] {
+  return (
+    snapshot?.mountedRepos ??
+    (reposDir ? listMountedRepos(reposDir).map(mounted => mounted.replace(/^\/repos\//, '')) : [])
+  ) // `owner/repo`
 }
 
 const MANIFEST_BASENAMES = new Set([

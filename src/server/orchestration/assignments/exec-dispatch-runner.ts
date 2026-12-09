@@ -119,7 +119,6 @@ export interface RunOrchestrationState {
   stagingGrant?: Grant
   // Sub-keyed run-scoped sets/maps (reclaimed in O(1) on disposeRun)
   prePhase0SeededSteps: Map<string, boolean>
-  programGraphLeadsSeeded: Set<string>
   circuitNotified: Set<string>
   agenticLaneCompleted: Set<string>
   emittedSealedHandleSets: Map<string, Set<string>>
@@ -138,7 +137,6 @@ export function createRunOrchestrationState(runId: string): RunOrchestrationStat
     agenticLaneStopping: false,
     verificationDraining: false,
     prePhase0SeededSteps: new Map(),
-    programGraphLeadsSeeded: new Set(),
     circuitNotified: new Set(),
     agenticLaneCompleted: new Set(),
     emittedSealedHandleSets: new Map(),

@@ -177,7 +177,6 @@ test('coordinator module never imports execution.ts (no cycle) or other server m
   assert.ok(!/from\s+['"][^'"]*execution\.ts['"]/.test(source), 'must not import execution.ts')
   assert.ok(!/from\s+['"][^'"]*store\.ts['"]/.test(source), 'must not import store.ts')
   assert.ok(!/from\s+['"][^'"]*agent-session\.ts['"]/.test(source), 'must not import agent-session.ts')
-  assert.ok(!/from\s+['"][^'"]*program-graph\.ts['"]/.test(source), 'stays standalone (graph passed via deps)')
   const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map(m => m[1])
   assert.ok(
     imports.every(spec => spec === './frontier-scheduler.ts'),

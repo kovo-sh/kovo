@@ -16,15 +16,10 @@ import {
   type ExecCoordinatorTask,
   type ExecCoreServices,
 } from '../exec-exchange.ts'
-import type { ProbePlanRegistry } from '../frontier/probe-plan.ts'
-import type {
-  CodeDataflowSlice,
-  CodeToRuntimeHypothesis,
-} from '../../discovery/graph/program-graph.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
 import type { findings } from '../../storage/schema.ts'
-import type { Assignment, ChainStep, Fact, Run } from '../../store.ts'
+import type { Assignment, Run } from '../../store.ts'
 
 export type Active = ExecActiveJob
 export type CoordinatorTask = ExecCoordinatorTask
@@ -37,7 +32,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
   runMaxDurationMs?: (run: { id: string; maxDurationMs?: number }) => number
   active: Map<string, Active>
   coordinator: Map<string, CoordinatorTask>
-  probePlans: ProbePlanRegistry
   plannerDoneRound: Map<string, number>
   dispatchFunnels: Map<string, DispatchFunnelCounts>
   detLeadConsumed: Set<string>
@@ -51,11 +45,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     permittedAtAdmission: ReadonlySet<string>,
   ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
-  seedCodeToRuntimeLeads: (
-    run: Run,
-    assignment: Assignment,
-    hypotheses: readonly CodeToRuntimeHypothesis[],
-  ) => number
   baselineFinding: (
     run: Run,
     asset: Candidate,
@@ -94,11 +83,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
       planned: number
     },
   ) => void
-  codeSliceForAssignment: (
-    run: Pick<Run, 'id'>,
-    step: Pick<ChainStep, 'title' | 'hypothesis'>,
-    parentFacts: readonly Fact[],
-  ) => CodeDataflowSlice | undefined
   shouldCoordinatorAnswer: (content: string) => boolean
   resetBoardHops: (run: Run) => void
   spawnRunTask?: <T = void>(

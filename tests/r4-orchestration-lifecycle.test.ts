@@ -14,7 +14,7 @@
  *  3. R4-H-13: Exhaustive `STEP_STATUS` terminal parent-status propagation in both `addChainStep`
  *     and `refreshReadyChainSteps`, multi-trial sibling preservation on `turn_capped` lineage,
  *     and permanently-blocked (cyclic) pending step detection.
- *  4. R4-H-16: `exec-recon-planner.ts` invokes `synthesizeInvariantsInWorker` off the host event loop.
+ *  4. R4-H-16: retired with the white-box invariant synthesizer (BL-R4); no host path synthesizes invariants.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

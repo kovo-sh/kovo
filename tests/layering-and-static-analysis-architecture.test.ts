@@ -2,9 +2,8 @@
  * Layering and static-analysis architecture suite.
  *
  * Consolidates former per-ticket architecture files covering the layer DAG + extension footprint gates,
- * the acyclic store import graph and leaf-module isolation, the single static workspace snapshot, and
- * the program-graph call graph with taint-qualified sink filtering. Each former file lives in its own
- * `describe` block with its original cases and assertions unchanged.
+ * the acyclic store import graph and leaf-module isolation, and the single static workspace snapshot.
+ * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
 
 import assert from 'node:assert/strict'

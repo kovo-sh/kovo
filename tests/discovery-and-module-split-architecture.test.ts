@@ -265,7 +265,6 @@ describe('discovery SPI and browser port', () => {
   })
 
   const W1D_MOVES = [
-    ['src/server/program-graph.ts', 'src/server/discovery/graph/program-graph.ts'],
     ['src/server/world-graph.ts', 'src/server/discovery/graph/world-graph.ts'],
     ['src/server/subdomain-discovery.ts', 'src/server/discovery/surface/subdomain-discovery.ts'],
     ['src/server/scoped-browser.ts', 'src/server/boundary/browser/scoped-browser.ts'],
@@ -321,7 +320,7 @@ describe('discovery engine providers', () => {
   }
 
   function delta(providerId: string, extra: Partial<SurfaceDelta> = {}): SurfaceDelta {
-    return { providerId, endpoints: [], params: [], schemas: [], origins: [], graphPatch: null, truncations: [], ...extra }
+    return { providerId, endpoints: [], params: [], schemas: [], origins: [], truncations: [], ...extra }
   }
 
   interface FakeBroker { broker: RequestBroker; calls: BrokerHttpRequest[] }
@@ -376,7 +375,6 @@ describe('discovery engine providers', () => {
         params: [param('GET', '/api/search', 'term', 'query', 0.9), param('GET', '/api/search', 'term', 'json', 0.1)],
         schemas: [{ kind: 'openapi', origin: ORIGIN, path: '/openapi.json' }],
         origins: [OTHER],
-        graphPatch: { routes: [], nodes: [], edges: [], warnings: ['w1'] },
         truncations: [{ providerId: 'b', budget: 'maxPages', limit: 3, dropped: 1 }],
       }),
     ])
@@ -391,8 +389,6 @@ describe('discovery engine providers', () => {
     assert.equal(merged.schemas.length, 1)
     assert.deepEqual(merged.origins, [OTHER, ORIGIN])
     assert.deepEqual(merged.truncations.map(t => t.providerId), ['a', 'b'])
-    assert.deepEqual(merged.graphPatch?.warnings, ['w1'])
-    assert.equal(mergeSurfaceDeltas([delta('x')]).graphPatch, null)
   })
 
   test('runDiscoveryProviders orders by stage, skips unmet requirements, and reports failures', async () => {
@@ -692,7 +688,6 @@ describe('lab-runner and github-connector module split', () => {
       'pollGithubDeviceFlow',
       'projectReposDir',
       'readGithubVaultCredential',
-      'readRepoCommitDiffs',
       'resolveGithubAppSlug',
       'resolveGithubClientId',
       'resolveGithubPatPath',
@@ -739,7 +734,6 @@ describe('lab-runner and github-connector module split', () => {
       'listMountedRepos',
       'parseDependenciesFromFile',
       'projectReposDir',
-      'readRepoCommitDiffs',
       'syncGithubRepos',
     ] as const
     for (const sym of syncSymbols) {

@@ -78,7 +78,6 @@ export const BASELINED_UNREGISTERED_RUN_SCOPED_STATE: readonly string[] = [
   'src/server/boundary/custody/derived.ts::runCustodyBudgets',
   'src/server/boundary/transport/canary-broker.ts::observedSecondOrderByRun',
   'src/server/orchestration/assignments/oob-drain.ts::activeFinalizingRuns',
-  'src/server/orchestration/frontier/probe-plan.ts::ProbePlanRegistry.plans',
   'src/server/orchestration/scope/active-clock.ts::assignmentClocks',
   'src/server/orchestration/scope/active-clock.ts::runClocks',
   'src/server/remediation/patch-workflow.ts::gate6RunLocks',

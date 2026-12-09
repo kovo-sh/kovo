@@ -142,7 +142,7 @@ The run must satisfy all of the following:
   - `cap_drop ALL`, seccomp profile, `no-new-privileges`, and `init` are all set.
 - **Run health:**
   - the run reaches `complete`;
-  - `phase0CompletedAt != null`, and `phase0.code_slices > 0` (catches the bundled `parser-worker-entry.ts` regression);
+  - `phase0CompletedAt != null`;
   - `seedInvariants` failures == 0, `working_board_member_idle` == 0, and `persona.refresh_failed` == 0.
 - **Real workers:**
   - real `kovo-worker` containers are spawned through `docker-proxy`, including the engine's sandbox REPL

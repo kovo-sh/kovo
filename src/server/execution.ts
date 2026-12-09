@@ -47,7 +47,6 @@ import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
-import { ProbePlanRegistry } from './orchestration/frontier/probe-plan.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
   PhaseRequestBudgetTracker,
@@ -78,7 +77,6 @@ import {
 } from './store.ts'
 import type { WorkerBackend } from './runtime/sandbox/worker-backend.ts'
 export { DEFAULT_OOB_DRAIN_MS, OOB_DRAIN_POLL_MS, resolveOobDrainMs } from './orchestration/assignments/oob-drain.ts'
-export { type Phase0GraphwireExtras, type Phase0ProbePlanSummary } from './orchestration/frontier/probe-plan.ts'
 export { extractResourceRefsFromExchange as extractPersonaResourcesFromExchange } from './store.ts'
 import {
   resolvePhaseRequestBudgets,
@@ -237,8 +235,6 @@ export class Execution extends ExecutionWake {
   protected readonly dryStreakObserved = this.runState.mapView('dryStreakObserved')
   protected readonly deferredAuditSuspects = this.runState.mapView('deferredAuditSuspects')
   /** Phase-0 ranked probe plans (probe breadth hint; the endpoint store stays lossless). */
-  private readonly probePlans = new ProbePlanRegistry()
-  protected readonly programGraphLeadsSeeded = this.runState.prefixedSetView('programGraphLeadsSeeded', '\0')
   protected readonly dispatchFunnels = this.runState.mapView('dispatchFunnel')
   protected readonly strandedReadyEvents = this.runState.mapView('strandedReadyEvents')
   protected readonly reinvestigationGuards = this.runState.mapView('reinvestigationGuard')
@@ -415,14 +411,13 @@ export class Execution extends ExecutionWake {
     this.reconPlanner = new ExecReconPlanner({
       ...core, runState: this.runState, maxDurationMs: this.maxDurationMs,
       runMaxDurationMs: run => this.runMaxDurationMs(run),
-      active: this.active, coordinator: this.coordinator, probePlans: this.probePlans,
+      active: this.active, coordinator: this.coordinator,
       plannerDoneRound: this.plannerDoneRound,
       dispatchFunnels: this.dispatchFunnels, detLeadConsumed: this.detLeadConsumed,
       tierAStepIds: this.tierAStepIds,
       approvedOriginsSet, buildGrant, projectReposMount, completeWorker,
       authorize: job => this.authorize(job),
       currentCoordinator: (runId, task) => this.currentCoordinator(runId, task),
-      seedCodeToRuntimeLeads: (run, assignment, hyps) => this.seedCodeToRuntimeLeads(run, assignment, hyps),
       baselineFinding: (r, a, rev) => this.baselineFinding(r, a, rev),
       saveBaselineFinding: (r, a, rev, st, reason, eIds, exId) => this.verifier.saveBaselineFinding(r, a, rev, st, reason, eIds, exId),
       endpointGraphCatalog: runId => this.endpointGraphCatalog(runId),
@@ -432,7 +427,6 @@ export class Execution extends ExecutionWake {
       noteCappedReinvestigation: (run, key, attempted) => this.noteCappedReinvestigation(run, key, attempted),
       recordDispatchFunnel: (runId, f) => this.recordDispatchFunnel(runId, f),
       noteStrandedReadySteps: (runId, d) => this.noteStrandedReadySteps(runId, d),
-      codeSliceForAssignment: (run, step, facts) => this.codeSliceForAssignment(run, step, facts),
       shouldCoordinatorAnswer: content => this.shouldCoordinatorAnswer(content),
       resetBoardHops: run => this.board.resetBoardHops(run),
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),

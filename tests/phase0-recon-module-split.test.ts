@@ -20,11 +20,7 @@ import * as openApiDoc from '../src/server/discovery/providers/phase0/openapi-do
 import * as paramDiscovery from '../src/server/discovery/providers/phase0/param-discovery.ts'
 import * as originRuntime from '../src/server/discovery/providers/phase0/origin-runtime.ts'
 import * as paramProvenance from '../src/server/discovery/providers/phase0/param-provenance.ts'
-import * as programGraphMerge from '../src/server/discovery/providers/phase0/program-graph-merge.ts'
 import * as repoFiles from '../src/server/discovery/providers/phase0/repo-files.ts'
-import * as repoGraph from '../src/server/discovery/providers/phase0/repo-graph.ts'
-import * as routeClusters from '../src/server/discovery/providers/phase0/route-clusters.ts'
-import * as routeRanking from '../src/server/discovery/providers/phase0/route-ranking.ts'
 import * as runtimeCatalogs from '../src/server/discovery/providers/phase0/runtime-catalogs.ts'
 import * as staticRoutes from '../src/server/discovery/providers/phase0/static-routes.ts'
 import * as surfaceCatalog from '../src/server/discovery/providers/phase0/surface-catalog.ts'
@@ -36,22 +32,17 @@ const ORIGIN = 'https://app.example.test'
 const FACADE_VALUE_EXPORTS = [
   'DEFAULT_TOLERANT_OP_CAP',
   'ENDPOINT_PAGE_SIZE',
-  'astRouteClusterSignature',
-  'attachCodeSlicesToPhase0Hypotheses',
   'bodyStructuralSignature',
   'buildRuntimeGraphqlCatalogFromSchema',
   'compareDiscoveredParams',
   'computeAdaptivePhase0PerOriginCap',
   'countTolerantOpenApiOperations',
-  'emptyCodeSliceSummary',
   'extractAssetReferences',
   'extractHtmlLinksAndScripts',
   'extractJsModuleImports',
   'extractJsonFieldNames',
   'extractJsonLinkTargets',
   'extractJsonRecordIds',
-  'extractRepoProgramGraph',
-  'extractRepoProgramGraphInWorker',
   'extractStaticSdlRoutes',
   'harvestAllowMethods',
   'harvestTolerantOpenApiOperations',
@@ -65,7 +56,6 @@ const FACADE_VALUE_EXPORTS = [
   'isUsefulParamForLocation',
   'isUsefulParamName',
   'listEndpointsPaged',
-  'mergeStaticRouteExtractions',
   'normalizeDiscoveryTemplate',
   'orderDiscoveredParams',
   'paramCandidatesFromRedirect',
@@ -75,12 +65,10 @@ const FACADE_VALUE_EXPORTS = [
   'parseJsonOrYaml',
   'parseOpenApiDoc',
   'parseYamlLikeDocument',
-  'rankAndClusterAstRoutes',
   'readRepoManifests',
   'resolveSpaCrawlMaxPages',
   'runPhase0Recon',
   'scoreEndpointRisk',
-  'sliceRouteOnDemand',
   'summarizeParamDiscovery',
 ] as const
 
@@ -124,12 +112,7 @@ describe('phase0-recon facade keeps its public surface', () => {
     )
     assert.equal(facade.resolveSpaCrawlMaxPages, originRuntime.resolveSpaCrawlMaxPages)
     assert.equal(facade.isSoftNotFound, paramProvenance.isSoftNotFound)
-    assert.equal(facade.mergeStaticRouteExtractions, programGraphMerge.mergeStaticRouteExtractions)
     assert.equal(facade.readRepoManifests, repoFiles.readRepoManifests)
-    assert.equal(
-      facade.attachCodeSlicesToPhase0Hypotheses,
-      routeRanking.attachCodeSlicesToPhase0Hypotheses,
-    )
     assert.equal(facade.listEndpointsPaged, surfaceCatalog.listEndpointsPaged)
     assert.equal(facade.ENDPOINT_PAGE_SIZE, surfaceCatalog.ENDPOINT_PAGE_SIZE)
   })
@@ -139,8 +122,6 @@ describe('extracted phase0 modules reach the facade-pinned helpers through the b
   test('moved functions are re-exported from the facade as the same bindings', () => {
     const pairs: Array<[unknown, unknown]> = [
       [facade.extractStaticSdlRoutes, staticRoutes.extractStaticSdlRoutes],
-      [facade.extractRepoProgramGraphInWorker, repoGraph.extractRepoProgramGraphInWorker],
-      [facade.rankAndClusterAstRoutes, routeClusters.rankAndClusterAstRoutes],
       [
         facade.buildRuntimeGraphqlCatalogFromSchema,
         runtimeCatalogs.buildRuntimeGraphqlCatalogFromSchema,

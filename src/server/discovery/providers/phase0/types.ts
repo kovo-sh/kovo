@@ -9,16 +9,10 @@ import type {
 import type { ScopedBrowser } from '../../../boundary/browser/scoped-browser.ts'
 import type { CanaryBroker } from '../../../boundary/transport/canary-broker.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
-import type {
-  RuntimeGraphqlCatalog,
-  RuntimeOpenApiOperation,
-  RuntimeSpaRoute,
-} from '../../../invariant-synthesizer.ts'
+import type { CapabilitySurface } from '../../../invariant-runtime-parity.ts'
 import type { NextServerActionHint } from '../../nextjs-server-actions.ts'
 import type { Phase0DiscoverySpiSummary, Phase0SurfacePersisted } from '../index.ts'
 import type { ParamDiscoverySummary } from './param-provenance.ts'
-import type { CodeSliceHypothesis, Phase0CodeSliceSummary } from './route-ranking.ts'
-import type { ServiceOriginMapping } from '../../graph/program-graph.ts'
 import type { PagedReadMetric } from './surface-catalog.ts'
 
 export interface Phase0ReconParams {
@@ -41,8 +35,6 @@ export interface Phase0ReconParams {
   onExchange?: (ex: BrokerExchangeResult) => string | void
   /** Passive CDN/static origins for browser asset hydration (never actively probed). */
   assetOrigins?: readonly string[]
-  /** Optional caller-owned eager slice budget (omitted = every route-bound hypothesis is sliced). */
-  maxCodeSlices?: number
   /** Optional Phase A StaticWorkspaceSnapshot (reused across manifest, route, and graph extraction). */
   staticSnapshot?: StaticWorkspaceSnapshot
   /** Optional explicit per-origin request cap override (bypasses adaptive multi-host scaling). */
@@ -93,27 +85,8 @@ export interface Phase0ReconResult {
     personas: string[]
     reason: string
   }>
-  /** Code-to-runtime hypotheses derived from the mounted Program Graph (planner/engine input). */
-  codeToRuntimeHypotheses?: CodeSliceHypothesis[]
-  /** Bounded attachment accounting for white-box dataflow slices stored on the hypotheses above (`codeSlice: 'unavailable'` = no graph/source; nothing fabricated). */
-  codeSlices?: Phase0CodeSliceSummary
-  /** Mounted-repo Program Graph extraction summary (AST primary, regex fallback). */
+  /** Workspace static route summary (GraphQL SDL operation routes). */
   repoStaticExtraction?: RepoStaticExtractionSummary
-  /**
-   * Ranked probe plan over the losslessly stored AST surface. Every route stays in the store;
-   * this only reports the prioritized/sampled subset a consumer may probe first.
-   */
-  probePlan?: {
-    totalRoutes: number
-    priority: number
-    schemaTyped: number
-    longTail: number
-    clusters: number
-    representatives: number
-    probeSubset: number
-    /** First probe-subset keys (`METHOD pathTemplate`), bounded for artifact size. */
-    sample: string[]
-  }
   /** Cached Phase A StaticWorkspaceSnapshot built or reused during Phase 0. */
   staticSnapshot?: StaticWorkspaceSnapshot
   /** Origins short-circuited early due to consecutive transport timeouts/errors or 520–526 responses. */
@@ -150,30 +123,11 @@ export interface EdgeProtectedOriginRecord {
 }
 
 export interface RepoStaticExtractionSummary {
-  astRoutes: number
   /** GraphQL SDL operation routes (schema documents in the mounted workspace). */
   sdlRoutes: number
   mergedRoutes: number
   duplicateRoutes: number
-  /** Count of multi-origin AST routes left explicitly unmapped instead of misattributing to origins[0]. */
-  unmappedRoutes?: number
   frameworks: string[]
-  /** Service -> origin resolution reused for AST route attribution. */
-  originMappings: ServiceOriginMapping[]
-  /** `METHOD pathTemplate` -> origin provenance for AST routes (multi-origin targets). */
-  routeOrigins: Record<
-    string,
-    {
-      origin?: string
-      pathPrefix?: string
-      confidence: ServiceOriginMapping['confidence']
-      service?: string
-      evidence: string[]
-    }
-  >
-  warnings: string[]
-  /** Truncation records from repo file/service discovery caps, if any were hit. */
-  truncations?: Phase0TruncationRecord[]
 }
 
 export interface CrawlStateGraphParams {
@@ -231,24 +185,8 @@ export interface StaticExtractedRoute {
   riskScore: number
   params: Array<{ name: string; location: ParamLocation; isObjectId: boolean }>
   codeLocation: CodeLocation
-  /** AST (Program Graph) extraction is authoritative; `regex` marks GraphQL SDL schema operation routes. */
-  extraction?: 'ast' | 'regex'
-  /** Resolved auth/RBAC/tenant class for this route. */
-  authClass?: 'admin' | 'tenant' | 'auth' | 'unguarded'
-  /** Effective guard chain (router global -> mount -> route). */
-  guards?: string[]
-  /** Full middleware chain in declaration order. */
-  middleware?: string[]
-  /** Mount prefixes resolved by the AST. */
-  mountedFrom?: string[]
-  /** Monorepo service root that owns this route file. */
-  service?: string
-  /** Target origin this route was attributed to (multi-origin targets). */
-  origin?: string
-  /** How the origin attribution was established. */
-  originConfidence?: ServiceOriginMapping['confidence']
-  /** Program Graph route id (links code-to-runtime hypotheses back to the route). */
-  routeId?: string
+  /** `regex` marks GraphQL SDL schema operation routes. */
+  extraction?: 'regex'
 }
 
 export type DeclaredSurfaceSummary = {
@@ -266,4 +204,51 @@ export type DeclaredSurfaceSummary = {
   openApiOperations?: RuntimeOpenApiOperation[]
   /** Parsed GraphQL SDL catalogs from project specs. */
   graphqlCatalogs?: RuntimeGraphqlCatalog[]
+}
+
+export interface RuntimeOpenApiOperation {
+  method: string
+  path: string
+  operationId?: string
+  security?: Array<Record<string, string[]>>
+  authRequirement?: string | null
+  tags?: readonly string[]
+  parameters?: string[]
+  requestBodyKeys?: string[]
+  serviceOrigin?: string
+}
+export interface RuntimeGraphqlField {
+  name: string
+  kind: 'query' | 'mutation' | 'subscription'
+  args?: string[]
+  returnType?: string
+  requiresAuth?: boolean
+  requiredRole?: string
+}
+export interface RuntimeGraphqlCatalog {
+  endpoint?: string
+  serviceOrigin?: string
+  fields: readonly RuntimeGraphqlField[]
+}
+export interface RuntimeSpaRoute {
+  path: string
+  serviceOrigin?: string
+  apiCalls?: ReadonlyArray<{
+    method: string
+    path: string
+    surface?: CapabilitySurface
+    serviceOrigin?: string
+  }>
+  stateActions?: readonly string[]
+  requiredRoles?: readonly string[]
+}
+export interface RuntimeApiDependency {
+  producer: string
+  consumer: string
+  resourceKey: string
+  producerOrigin?: string
+  consumerOrigin?: string
+  personaHandle?: string | null
+  observedTransitions?: readonly string[]
+  testedBola?: boolean
 }

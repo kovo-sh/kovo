@@ -6,25 +6,20 @@
  * behavioral tests simulate that bundle location and prove every critical runtime asset resolves
  * to an existing file via `resolveAppAsset`, that the `KOVO_APP_ROOT` override wins, that a real
  * worker round-trip and SDK read succeed from the simulated bundle URL, and that startup failures
- * are surfaced (never erased) by `verifyScript` and phase-0 graph extraction.
+ * are surfaced (never erased) by `verifyScript`.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { resolveAppAsset, resolveAppRoot } from '../src/server/runtime/app-paths.ts'
-import {
-  UntrustedComputePool,
-  closeSharedUntrustedComputePool,
-} from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { UntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { prepareVerifySdkMount, readVerifySdkFiles } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { readPtcClientSource } from '../src/server/runtime/tools/ptc-rpc.ts'
 import { verifyScript } from '../src/server/verify/script/verify-runner.ts'
-import { makeLabGrant, makeStore, setupApprovedRun, withEnv } from './v4-tier-helpers.ts'
+import { withEnv } from './v4-tier-helpers.ts'
 import { withEnv as withScopedEnv } from './helpers/with-env.ts'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -167,49 +162,5 @@ describe('startup failures are surfaced, not erased', () => {
       openAttempt: async () => { throw 'container launch refused' },
     })
     assert.ok(verdict.attempts[0]!.stderr?.includes('container launch refused'))
-  })
-
-  test('phase-0 emits phase0.graph_extraction_failed when worker entrypoints are missing', async t => {
-    // Reproduce the bundled-image failure: the app root lacks the `.ts` worker entrypoints.
-    const emptyRoot = mkdtempSync(join(tmpdir(), 'kovo-app-root-empty-'))
-    const reposDir = mkdtempSync(join(tmpdir(), 'kovo-app-paths-repo-'))
-    t.after(() => {
-      rmSync(emptyRoot, { recursive: true, force: true })
-      rmSync(reposDir, { recursive: true, force: true })
-    })
-    mkdirSync(join(reposDir, 'acme', 'svc'), { recursive: true })
-    writeFileSync(join(reposDir, 'acme', 'svc', 'package.json'), JSON.stringify({ name: 'svc', dependencies: { express: '4' } }))
-    writeFileSync(join(reposDir, 'acme', 'svc', 'routes.ts'), "const app = express()\napp.get('/items', listItems)\n")
-
-    const { storage } = makeStore(t, 'kovo-app-paths-phase0-')
-    const origin = 'https://svc.example.test'
-    const setup = await setupApprovedRun(storage, { seeds: [origin] })
-    await closeSharedUntrustedComputePool()
-    t.after(() => closeSharedUntrustedComputePool())
-    await withEnv({ KOVO_APP_ROOT: emptyRoot }, async () => {
-      await runPhase0Recon({
-        storage,
-        runId: setup.runId,
-        scopeRevision: setup.run.scopeRevision,
-        tier: 0,
-        origins: [origin],
-        reposDir,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
-        grant: makeLabGrant(origin, { tier: 0 }),
-        signal: AbortSignal.timeout(15_000),
-      })
-      await closeSharedUntrustedComputePool()
-    })
-    const events = storage.eventsAfter(setup.runId, 0, 500)
-    const failed = events.filter(ev => ev.kind === 'phase0.graph_extraction_failed')
-    assert.equal(failed.length, 1, 'graph extraction failure must be reported as a structured event')
-    const detail = failed[0]!.detail as { reason?: string; sdlOnly?: boolean; regexFallback?: boolean }
-    assert.ok(typeof detail.reason === 'string' && detail.reason.length > 0)
-    // The regex route scanner fallback is deleted: a failed AST extraction degrades to GraphQL SDL routes only.
-    assert.equal(detail.sdlOnly, true)
-    assert.equal(detail.regexFallback, undefined)
-    const slices = events.find(ev => ev.kind === 'phase0.code_slices')
-    assert.ok(slices, 'code slice telemetry is still emitted')
-    assert.equal((slices.detail as { graph_extraction_failed?: boolean }).graph_extraction_failed, true)
   })
 })

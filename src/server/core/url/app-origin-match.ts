@@ -132,30 +132,3 @@ export function matchAppToOrigins(input: AppOriginMatchInput): AppOriginMatch | 
   if (winners.length > 1 && winners.length >= shapes.length) return null
   return { origins: winners.map(w => w.origin), score: best, signals: [...new Set(winners.flatMap(w => w.signals))].slice(0, 6) }
 }
-
-/** Structural subset of the program-graph `ServiceOriginMapping` (kept local so this module never imports discovery). */
-export interface NamedServiceOriginMapping {
-  readonly service: string
-  readonly origin?: string
-  readonly confidence: string
-  readonly evidence: readonly string[]
-}
-
-/**
- * C10-A: second-chance binding for program-graph services left `unmapped` by compose / ingress / port evidence.
- * Uses the same generic {@link matchAppToOrigins} name-token matcher as the WB-3 auditor (org prefixes shared by
- * peer services stripped via {@link sharedNameTokens}) and binds only when exactly one in-scope origin wins, so a
- * repo such as `<org>-<service>` reaches `<service>.<domain>` instead of being stranded. Ambiguous ties stay
- * `unmapped` (never misattributed to `origins[0]`). Pure; returns the input array when nothing changes.
- */
-export function bindUnmappedServicesByName<T extends NamedServiceOriginMapping>(mappings: readonly T[], origins: readonly string[]): T[] {
-  if (origins.length < 2 || !mappings.some(m => m.confidence === 'unmapped' && !m.origin)) return [...mappings]
-  const sharedTokens = sharedNameTokens(mappings.map(m => m.service))
-  return mappings.map(m => {
-    if (m.confidence !== 'unmapped' || m.origin) return m
-    const match = matchAppToOrigins({ name: m.service.split('/').pop() ?? m.service, allowedOrigins: origins, sharedTokens })
-    const origin = match && match.origins.length === 1 ? origins.find(o => o.trim().toLowerCase() === match.origins[0]) : undefined
-    if (!origin) return m
-    return { ...m, origin, confidence: 'host', evidence: [`name-token binding (score ${match!.score}): ${match!.signals.join(', ')}`] } as T
-  })
-}

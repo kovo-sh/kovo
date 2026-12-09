@@ -1,6 +1,6 @@
 /**
- * Adversarial DoS, ReDoS, deep-nesting, OOM amplification, subprocess crash isolation,
- * and prototype-pollution ingress regression tests (`WS-19` / Move D: R2-H-23, R2-H-24, R2-H-25, R2-C-2).
+ * Subprocess crash isolation, static-snapshot abort propagation, and prototype-pollution ingress
+ * regression tests (`WS-19` / Move D: R2-H-23, R2-H-24, R2-C-2).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,8 +14,7 @@ import {
   hasPrototypePollutionSegment,
   isUsefulParamName,
 } from '../src/server/discovery/providers/phase0-recon.ts'
-import { extractProgramGraph } from '../src/server/discovery/graph/program-graph.ts'
-import { buildStaticWorkspaceSnapshotInWorker } from '../src/server/static-workspace-snapshot.ts'
+import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import {
   UntrustedComputeAbortedError,
   UntrustedComputePool,
@@ -26,30 +25,13 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 
 /**
- * CPU-load-resilient complexity guard (not a wall-clock benchmark). Every DoS case pairs
- * deterministic structural assertions (regex fallback, route/middleware/path caps, depth-cap and
- * self-reference warnings, PID reuse) with a best-of-N wall-clock backstop. The minimum of N samples
- * tracks true cost under 10-worker merge-gate contention (load ~12-20+), where a single sample can be
- * preempted for 5-10x its cost. Unloaded cost is ~1-35 ms per case; the original quadratic /
- * catastrophic-backtracking regressions took multiple seconds on these 80 KB-1 MB inputs, so the
- * backstop still fails loudly on a real blowup.
+ * CPU-load-resilient IPC guard (not a wall-clock benchmark): the deterministic PID-reuse assertion pairs
+ * with a best-of-N wall-clock backstop, since the minimum of N samples tracks true cost under 10-worker
+ * merge-gate contention where a single sample can be preempted for 5-10x its cost.
  */
 const TIMING_SAMPLES = 5
-/** Catastrophic-only backstop on best-of-N timings for synchronous parse/scan work. */
-const CATASTROPHIC_BACKSTOP_MS = 1_500
 /** Backstop on best-of-N warm IPC round-trips; a per-call process respawn is caught by the PID-reuse assertion. */
 const WARM_IPC_BACKSTOP_MS = 250
-
-/** Best-of-{@link TIMING_SAMPLES} wall time; `fn` must be pure/idempotent because it runs N times. */
-function measureMs(fn: () => void): number {
-  let best = Number.POSITIVE_INFINITY
-  for (let i = 0; i < TIMING_SAMPLES; i += 1) {
-    const start = performance.now()
-    fn()
-    best = Math.min(best, performance.now() - start)
-  }
-  return best
-}
 
 /** Async best-of-{@link TIMING_SAMPLES}; returns the last result and the minimum wall time. */
 async function measureAsyncMs<T>(fn: () => Promise<T>): Promise<{ result: T; elapsedMs: number }> {
@@ -137,107 +119,10 @@ describe('R2-H-23: child_process crash isolation', () => {
   })
 })
 
-describe('R2-H-24: ProgramGraph linear regexes & buildStaticWorkspaceSnapshotInWorker abort/timeout', () => {
-  test('adversarial Rails, Express, $ calls/guards, Django, Spring, Gin, and Chi files each stay under a best-of-N backstop', () => {
-    const cases: Array<{ path: string; content: string }> = [
-      {
-        path: 'config/routes.rb',
-        content: [
-          'Rails.application.routes.draw do',
-          `  namespace :a, ${' '.repeat(80_000)}`,
-          `  resources :users, ${'only: '.repeat(5_000)}`,
-          '  namespace :api do',
-          '    resources :orders, only: [:index, :show]',
-          '  end',
-          'end',
-        ].join('\n'),
-      },
-      {
-        path: 'src/express-evil.ts',
-        content: [
-          'const app = express()',
-          'a'.repeat(80_000),
-          "app.get('/api/ok', okHandler)",
-        ].join('\n'),
-      },
-      {
-        path: 'src/dollar-evil.ts',
-        content: [
-          'function checkAuth() {',
-          '  const x = ' + '$a'.repeat(25_000) + ';',
-          '  return verifyToken(x);',
-          '}',
-        ].join('\n'),
-      },
-      {
-        path: 'app/urls.py',
-        content: [
-          'urlpatterns = []',
-          '@login_required\n'.repeat(4_000),
-          '@login_required',
-          'def list_items(req): pass',
-          "urlpatterns = [path('items/<int:id>', list_items)]",
-        ].join('\n'),
-      },
-      {
-        path: 'src/EvilController.java',
-        content: [
-          '@RestController',
-          '@A\n'.repeat(4_000),
-          '@RequestMapping("/api/v1")',
-          'public class GoodController {',
-          '  @GetMapping("/health")',
-          '  public String health() { return "ok"; }',
-          '}',
-        ].join('\n'),
-      },
-      {
-        path: 'cmd/gin_evil.go',
-        content: [
-          'r := gin.Default()',
-          'a'.repeat(80_000),
-          'r.GET("/ping", pingHandler)',
-        ].join('\n'),
-      },
-      {
-        path: 'cmd/chi_evil.go',
-        content: [
-          'r := chi.NewRouter()',
-          '// ' + 'x'.repeat(80_000),
-          'r.Get("/ready", readyHandler)',
-        ].join('\n'),
-      },
-    ]
-
-    for (const c of cases) {
-      let graph!: ReturnType<typeof extractProgramGraph>
-      const elapsed = measureMs(() => {
-        graph = extractProgramGraph({ files: [c] })
-      })
-      assert.ok(elapsed < CATASTROPHIC_BACKSTOP_MS, `${c.path} took ${elapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-      if (c.path === 'config/routes.rb') {
-        assert.ok(graph.routes.some(r => r.path === '/api/orders' && r.method === 'GET'))
-        assert.ok(graph.routes.some(r => r.path === '/api/orders/:id' && r.method === 'GET'))
-      } else if (c.path === 'src/express-evil.ts') {
-        assert.ok(graph.routes.some(r => r.path === '/api/ok'))
-      } else if (c.path === 'app/urls.py') {
-        assert.ok(graph.routes.some(r => r.framework === 'django' && r.path === '/items/:id'))
-      } else if (c.path === 'src/EvilController.java') {
-        assert.ok(graph.routes.some(r => r.framework === 'spring' && r.path === '/api/v1/health'))
-      } else if (c.path === 'cmd/gin_evil.go') {
-        assert.ok(graph.routes.some(r => r.framework === 'gin' && r.path === '/ping'))
-      } else if (c.path === 'cmd/chi_evil.go') {
-        assert.ok(graph.routes.some(r => r.framework === 'chi' && r.path === '/ready'))
-      }
-    }
-  })
-
-  test('buildStaticWorkspaceSnapshotInWorker propagates AbortSignal cleanly', async t => {
+describe('R2-H-24: buildStaticWorkspaceSnapshot abort propagation', () => {
+  test('buildStaticWorkspaceSnapshot propagates AbortSignal cleanly', t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-ws19-snap-'))
-    t.after(async () => {
-      await closeSharedUntrustedComputePool()
-      rmSync(dir, { recursive: true, force: true })
-    })
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
     mkdirSync(join(dir, 'acme', 'svc'), { recursive: true })
     writeFileSync(
       join(dir, 'acme', 'svc', 'app.js'),
@@ -246,99 +131,13 @@ describe('R2-H-24: ProgramGraph linear regexes & buildStaticWorkspaceSnapshotInW
 
     const aborted = new AbortController()
     aborted.abort()
-    await assert.rejects(
-      () => buildStaticWorkspaceSnapshotInWorker(dir, { signal: aborted.signal }),
+    assert.throws(
+      () => buildStaticWorkspaceSnapshot(dir, { signal: aborted.signal }),
       err => err instanceof UntrustedComputeAbortedError,
     )
 
-    const snap = await buildStaticWorkspaceSnapshotInWorker(dir, { workerTimeoutMs: 5_000 })
-    assert.ok(snap.programGraph.routes.some(r => r.path === '/api/ping'))
-  })
-})
-
-describe('R2-H-25: ProgramGraph OOM amplification immunity (Gin, Rails, middleware fan-out, per-file budgets)', () => {
-  test('Gin self-referential groups, cyclic groups, and deep nesting stay under a best-of-N backstop with bounded paths', () => {
-    const lines = [
-      'r := gin.Default()',
-      'g := r.Group("/v1")',
-      ...Array.from({ length: 300 }, () => 'g = g.Group("/aaaaaaaaaaaaaaaaaaaaaaaa")'),
-      'a := r.Group("/a")',
-      'b := a.Group("/b")',
-      'a = b.Group("/cycle")',
-      ...Array.from({ length: 30 }, (_, i) => `d${i + 1} := ${i === 0 ? 'r' : `d${i}`}.Group("/lvl${i}")`),
-      'g.GET("/item", getItem)',
-      'd30.GET("/deep", getDeep)',
-    ]
-    let graph!: ReturnType<typeof extractProgramGraph>
-    const elapsed = measureMs(() => {
-      graph = extractProgramGraph({ files: [{ path: 'cmd/gin_amp.go', content: lines.join('\n') }] })
-    })
-    assert.ok(elapsed < CATASTROPHIC_BACKSTOP_MS, `Gin amplification took ${elapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-    assert.ok(graph.warnings.some(w => /self-referential Gin group/i.test(w)))
-    assert.ok(graph.warnings.some(w => /depth capped/i.test(w)))
-    for (const route of graph.routes) {
-      assert.ok(route.path.length <= 2048, `route path exceeded 2048: ${route.path.length}`)
-    }
-    const item = graph.routes.find(r => r.handler === 'getItem')
-    assert.equal(item?.path, '/v1/item', 'self-reassigned group must not amplify prefix')
-  })
-
-  test('unterminated Rails namespaces and deep nesting stay under a best-of-N backstop with bounded routes & paths', () => {
-    const unclosed = [
-      'Rails.application.routes.draw do',
-      ...Array.from({ length: 1_000 }, (_, i) => `  namespace :ns_${i}_segment_padding do`),
-      '  resources :items',
-    ].join('\n')
-
-    let graph!: ReturnType<typeof extractProgramGraph>
-    const elapsed = measureMs(() => {
-      graph = extractProgramGraph({ files: [{ path: 'config/routes.rb', content: unclosed }] })
-    })
-    assert.ok(elapsed < CATASTROPHIC_BACKSTOP_MS, `Unterminated Rails namespaces took ${elapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-    assert.ok(graph.warnings.some(w => /unterminated Rails namespace/i.test(w)))
-    for (const route of graph.routes) {
-      assert.ok(route.path.length <= 2048)
-    }
-    // Deep properly closed namespaces must cap at 12
-    const deepClosed = [
-      'Rails.application.routes.draw do',
-      ...Array.from({ length: 30 }, (_, i) => `${'  '.repeat(i + 1)}namespace :lvl${i} do`),
-      `${'  '.repeat(32)}get '/leaf', to: 'leaf#show'`,
-      ...Array.from({ length: 30 }, (_, i) => `${'  '.repeat(30 - i)}end`),
-      'end',
-    ].join('\n')
-    let deepGraph!: ReturnType<typeof extractProgramGraph>
-    const deepElapsed = measureMs(() => {
-      deepGraph = extractProgramGraph({ files: [{ path: 'config/deep_routes.rb', content: deepClosed }] })
-    })
-    assert.ok(deepElapsed < CATASTROPHIC_BACKSTOP_MS, `Deep closed Rails namespaces took ${deepElapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-    assert.ok(deepGraph.warnings.some(w => /depth capped/i.test(w)))
-    for (const route of deepGraph.routes) {
-      assert.ok(route.path.length <= 2048)
-    }
-  })
-
-  test('Express middleware fan-out shares references, caps middleware <= 64, and enforces per-file route cap', () => {
-    const mwLines = Array.from({ length: 400 }, (_, i) => `app.use(requireAuthMw_${i})`)
-    const routeLines = Array.from({ length: 1_500 }, (_, i) => `app.get('/api/items/${i}', handler_${i})`)
-    const code = ['const app = express()', ...mwLines, ...routeLines].join('\n')
-
-    let graph!: ReturnType<typeof extractProgramGraph>
-    const elapsed = measureMs(() => {
-      graph = extractProgramGraph({ files: [{ path: 'src/mw-fanout.ts', content: code }] })
-    })
-    assert.ok(elapsed < CATASTROPHIC_BACKSTOP_MS, `Middleware fan-out took ${elapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-    assert.ok(graph.routes.length > 0 && graph.routes.length <= 1_000, `expected per-file route cap <= 1000, got ${graph.routes.length}`)
-    assert.ok(graph.warnings.some(w => /middleware capped/i.test(w)))
-    assert.ok(graph.warnings.some(w => /Raw routes capped/i.test(w)))
-    for (const route of graph.routes) {
-      assert.ok(route.middleware.length <= 64, `middleware length ${route.middleware.length} > 64`)
-    }
-    // Reference sharing: routes without route-specific middleware share the exact same array reference.
-    if (graph.routes.length >= 2) {
-      assert.strictEqual(graph.routes[0].middleware, graph.routes[1].middleware)
-      assert.strictEqual(graph.routes[0].guards, graph.routes[1].guards)
-    }
+    const snap = buildStaticWorkspaceSnapshot(dir, { signal: new AbortController().signal })
+    assert.ok(snap.sourceByPath.get('acme/svc/app.js')?.includes('/api/ping'))
   })
 })
 

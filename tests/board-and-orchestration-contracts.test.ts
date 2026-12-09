@@ -2,7 +2,7 @@
  * Board and orchestration-throughput contract suite.
  *
  * Consolidates former per-ticket v5/v7 files (board guardrails and warm-specialist lifecycle, agentic
- * evidence brief and turn budgets, white-box brief slice + precision guard,
+ * evidence brief and turn budgets, diminishing-returns precision guard,
  * Tier-A multi-hop dispatch grounding, lift-baseline resolution). Each former file lives in its own
  * `describe` block with its original cases and assertions unchanged.
  */
@@ -27,9 +27,7 @@ import {
   boardPeerHopLimit,
   WarmSpecialistController,
 } from '../src/server/board-tools.ts'
-import type { CodeDataflowSlice, CodeToRuntimeHypothesis } from '../src/server/discovery/graph/program-graph.ts'
 import { evaluateDispatchStop, Execution, REINVESTIGATION_CAP, ReinvestigationGuard } from '../src/server/execution.ts'
-import { codeToRuntimeLead, DET_LEAD_CODE_SLICE_MAX_BYTES, seedCodeToRuntimeLeads } from '../src/server/graph-leads.ts'
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -138,17 +136,11 @@ describe('board guardrails and warm-specialist lifecycle', () => {
 
 // Consolidated from tests/v5-agentic-prompts.test.ts.
 // Consolidated from tests/v7-brief-slice.test.ts.
-describe('white-box brief slice and diminishing-returns precision guard', () => {
+describe('diminishing-returns precision guard', () => {
   /**
-   * v7 brief-slice + precision guard.
-   *
-   * Completes the white-box evidence hop and adds the reviewer's diminishing-returns guard:
-   *
-   *   1. Phase-0 `codeSlice` hypotheses persist a bounded slice (+ deduped `guardDiff`) on the
-   *      `det_lead` fact;
-   *   2. a `(normalizedRoute, vulnClass)` pair is re-investigated at most twice unless a chain
-   *      primitive / parent evidence unlocks another pass;
-   *   3. the deterministic floor's lead ranking is unchanged by the slice payload.
+   * v7 precision guard: a `(normalizedRoute, vulnClass)` pair is re-investigated at most twice unless a
+   * chain primitive / parent evidence unlocks another pass. (The Program-Graph code-slice `det_lead`
+   * persistence cases were retired with the Program-Graph crawlers, BL-R4.)
    *
    * No benchmark app, seed, route or truth file is consulted; fixtures are synthetic.
    */
@@ -158,54 +150,6 @@ describe('white-box brief slice and diminishing-returns precision guard', () => 
 
   function internals(execution: Execution): Record<string, any> {
     return execution as unknown as Record<string, any>
-  }
-
-  /** Deterministic four-hop slice with an explicit sibling `missing_guard` contrast. */
-  function adminSlice(overrides: Partial<CodeDataflowSlice> = {}): CodeDataflowSlice {
-    return {
-      route: ADMIN_ROUTE,
-      mounts: ['/v3'],
-      methods: ['PATCH'],
-      input: { params: ['role'] },
-      auth: 'unguarded',
-      guards: [],
-      root: 'services/admin/src/',
-      hops: [
-        { at: 'routes.ts:14', kind: 'route' },
-        { at: 'controllers/users.ts:5' },
-        { at: 'services/user-service.ts:4' },
-        { at: 'repos/user-repo.ts:4' },
-      ],
-      sink: { at: 'repos/user-repo.ts:4', kind: 'db_query' },
-      guardDiff: [{
-        kind: 'missing_guard',
-        guard: 'admin',
-        symbol: 'requireAdmin',
-        sibling: 'PATCH /v4/admin/resource-1/:id',
-        at: 'routes.generated.runtime.ts:5',
-      }],
-      ...overrides,
-    }
-  }
-
-  function adminHypothesis(index = 1): CodeToRuntimeHypothesis & { codeSlice?: CodeDataflowSlice } {
-    return {
-      id: `hyp-admin-${index}`,
-      kind: 'admin_route_missing_admin_guard',
-      severity: 'high',
-      confidence: 0.82,
-      framework: 'express',
-      method: 'PATCH',
-      path: '/v3/admin/users/:id',
-      file: 'services/admin/src/routes.ts',
-      line: 14,
-      sinkKind: 'db_query',
-      routeId: 'route-admin-1',
-      rationale: 'Privileged route has no admin/RBAC middleware in its mounted chain.',
-      evidence: ['missing_guard=admin requireAdmin@routes.generated.runtime.ts:5'],
-      probeClass: 'auth_bypass',
-      codeSlice: adminSlice(),
-    }
   }
 
   async function approvedRun(storage: Store) {
@@ -218,53 +162,6 @@ describe('white-box brief slice and diminishing-returns precision guard', () => 
     const assignment = storage.updateWorker(worker.id, { status: 'running', lease: randomUUID() })!
     return { runId: setup.runId, run: storage.run(setup.runId), assignment }
   }
-
-  // ============================================================================
-  // 1. Persistence: bounded slice + deduped guardDiff on the det_lead fact
-  // ============================================================================
-
-  test('phase-0 code slices persist bounded, deduped and idempotently on det_lead facts', async t => {
-    const { storage } = makeStore(t, 'kovo-v7-brief-db-')
-    const { run, assignment } = await approvedRun(storage)
-    const execution = new Execution(storage)
-    t.after(() => execution.stop())
-
-    const seeded = internals(execution).seedCodeToRuntimeLeads(run, assignment, [adminHypothesis()])
-    assert.equal(seeded, 1)
-
-    const fact = storage.listFacts(run.id, { includeTainted: false, limit: 20 })
-      .find(entry => entry.data?.hypothesisId === 'hyp-admin-1')
-    assert.ok(fact, 'the hypothesis became a det_lead fact')
-    const data = fact!.data as Record<string, unknown>
-    const slice = data.codeSlice as CodeDataflowSlice
-    assert.ok(slice, 'the fact carries the code slice')
-    assert.equal(slice.route, ADMIN_ROUTE)
-    assert.ok(slice.hops.length >= 4, 'the four-hop chain survives persistence')
-    assert.ok(Buffer.byteLength(JSON.stringify(slice), 'utf8') <= DET_LEAD_CODE_SLICE_MAX_BYTES)
-    assert.ok(Number(data.codeSliceBytes) <= DET_LEAD_CODE_SLICE_MAX_BYTES)
-    const guardDiff = data.guardDiff as Array<{ guard: string; symbol: string }> | undefined
-    const sliceDiffs = slice.guardDiff ?? []
-    assert.equal(sliceDiffs.length, 1, 'the slice keeps exactly one deduped guard diff')
-    assert.equal(sliceDiffs[0].guard, 'admin')
-    assert.equal(sliceDiffs[0].symbol, 'requireAdmin')
-    if (guardDiff) {
-      assert.equal(guardDiff.length, 1, 'the optional mirror is deduped too')
-      assert.equal(guardDiff[0].guard, 'admin')
-    }
-
-    // Duplicate guard-diff entries are deduped by the persistence helper.
-    const duplicated = codeToRuntimeLead({
-      ...adminHypothesis(2),
-      codeSlice: adminSlice({ guardDiff: [...adminSlice().guardDiff!, ...adminSlice().guardDiff!] }),
-    })
-    assert.equal((duplicated.data.codeSlice as CodeDataflowSlice).guardDiff?.length, 1)
-
-    assert.equal(
-      internals(execution).seedCodeToRuntimeLeads(run, storage.run(run.id), [adminHypothesis()]),
-      0,
-      're-seeding the same hypothesis never duplicates the lead',
-    )
-  })
 
   // ============================================================================
   // 3. Precision guard: cap third investigation without new evidence
@@ -295,41 +192,6 @@ describe('white-box brief slice and diminishing-returns precision guard', () => 
   })
 
   // ============================================================================
-  // 5. Floor unchanged: the slice payload does not alter lead ranking
-  // ============================================================================
-
-  test('persisted slices do not change the floor lead ranking', async t => {
-    const { storage } = makeStore(t, 'kovo-v7-brief-floor-db-')
-    const { run, assignment } = await approvedRun(storage)
-    const execution = new Execution(storage)
-    t.after(() => execution.stop())
-
-    const withSlice = adminHypothesis(1)
-    const withoutSlice = adminHypothesis(2)
-    delete (withoutSlice as { codeSlice?: CodeDataflowSlice }).codeSlice
-
-    const leadWith = codeToRuntimeLead(withSlice)
-    const leadWithout = codeToRuntimeLead(withoutSlice)
-    assert.deepEqual(
-      { runtime: leadWith.runtime, probeClass: leadWith.probeClass, summary: leadWith.summary },
-      { runtime: leadWithout.runtime, probeClass: leadWithout.probeClass, summary: leadWithout.summary },
-      'the slice is additive fact payload only',
-    )
-
-    internals(execution).seedCodeToRuntimeLeads(run, assignment, [withSlice, withoutSlice])
-  })
-
-  test('seedCodeToRuntimeLeads remains usable as a pure helper', async t => {
-    const { storage } = makeStore(t, 'kovo-v7-brief-pure-db-')
-    const { run, assignment } = await approvedRun(storage)
-    const seeded = new Set<string>()
-    const created = seedCodeToRuntimeLeads(storage, run, assignment, [adminHypothesis()], seeded, ORIGIN)
-    assert.equal(created, 1)
-    assert.equal(seeded.size, 1)
-    assert.equal(seedCodeToRuntimeLeads(storage, run, assignment, [adminHypothesis()], seeded, ORIGIN), 0)
-  })
-
-  // ============================================================================
   // 7b. Provider-stall metrics exposure
   // ============================================================================
 
@@ -356,72 +218,10 @@ describe('Tier-A multi-hop dispatch and proof grounding', () => {
   /**
    * v7 Realism #4 — Tier-A 4-hop dispatch and proof grounding.
    *
-   * Pins the in-lease conversion contract without a benchmark app, seed or truth file:
-   *
-   *   1. Program-Graph code-lead routes outrank generic schema-typed routes for the engine's bounded
-   *      risk prefix (`prioritizeCodeLeadTargets`);
-   *   2. a code-lead object route with no readable collection derives a bounded, deterministic set of
-   *      concrete identifier-form reads from the target's own tenant labels
-   *      (`deriveCodeLeadIdentifierTargets`) so the authz matrix has a real object to bind to;
-     *   4. the deterministic-engine lane assignment carries the Program-Graph lead facts it consumes,
-   *      so dispatch attribution is the hypothesis link, not a lucky route hit.
+   * Pins the in-lease dispatch-stop contract without a benchmark app, seed or truth file: a dry-round
+   * stop is deferred while first-pass or Tier-A work remains, and exhaustion still terminates the run.
+   * (The Program-Graph code-lead attribution case was retired with the Program-Graph crawlers, BL-R4.)
    */
-
-  const ORIGIN = 'https://realism4.convert.test'
-  const ADMIN_ROUTE = 'PATCH /v3/admin/users/:id'
-
-  function adminSlice(): CodeDataflowSlice {
-    return {
-      route: ADMIN_ROUTE,
-      mounts: ['/v3'],
-      methods: ['PATCH'],
-      input: { body: ['role'] },
-      auth: 'unguarded',
-      guards: [],
-      root: 'services/admin/src/',
-      hops: [
-        { at: 'routes.ts:14', kind: 'route' },
-        { at: 'controllers/users.ts:5' },
-        { at: 'services/user-service.ts:4' },
-        { at: 'repos/user-repo.ts:4' },
-      ],
-      sink: { at: 'repos/user-repo.ts:4', kind: 'db_query' },
-    }
-  }
-
-  function adminHypothesis(): CodeToRuntimeHypothesis & { codeSlice?: CodeDataflowSlice } {
-    return {
-      id: 'hyp-realism4-admin',
-      kind: 'admin_route_missing_admin_guard',
-      severity: 'high',
-      confidence: 0.82,
-      framework: 'express',
-      method: 'PATCH',
-      path: '/v3/admin/users/:id',
-      file: 'services/admin/src/routes.ts',
-      line: 14,
-      sinkKind: 'db_query',
-      routeId: 'route-realism4-admin',
-      rationale: 'Privileged route has no admin/RBAC middleware in its mounted chain.',
-      evidence: ['missing_guard=admin requireAdmin@routes.generated.runtime.ts:5'],
-      probeClass: 'auth_bypass',
-      codeSlice: adminSlice(),
-    }
-  }
-
-  // ============================================================================
-  // 4. Dispatch attribution
-  // ============================================================================
-
-  test('the engine lane assignment carries the Program-Graph lead facts it consumes', () => {
-    // The attribution contract is the fact-id list the lane attaches before dispatch; this pins the
-    // shape the funnel reads (`assignments.parent_fact_ids` → `det_lead` route).
-    const leadData = codeToRuntimeLead(adminHypothesis()).data
-    assert.equal(leadData.kind, 'det_lead')
-    assert.equal(leadData.source, 'program_graph')
-    assert.equal(leadData.method, 'PATCH')
-    assert.equal(leadData.endpoint, '/v3/admin/users/:id')
-  })
 
   test('a dry-round stop is deferred while first-pass or Tier-A work remains; exhaustion still stops', () => {
     const deferred = evaluateDispatchStop({
