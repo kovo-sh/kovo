@@ -5,13 +5,13 @@
  *   - mint attribution: only an authenticated, named-tenant persona can claim a `victimCanary` / `mutationCanary`
  *     mint, so an anonymous exchange that sends the handle first never blanks the owner tenant (the kernel's own
  *     provenance-taint veto still judges that earlier anonymous send);
- *   - probe selection: a `probe` tag on an unauthenticated exchange never shadows a recorded authenticated
- *     eligible exchange — the authenticated one becomes the probe and the anonymous one is retagged
- *     `unauth_control` (both stay in the transcript verbatim; nothing is fabricated);
- *   - observed victim binding: with no host-minted `victimCanary`, a host-observed server-generated object id that
- *     tenant A's authenticated response returned and tenant B's authenticated request later targeted binds as a
- *     `victim_baseline_id` mint anchored on tenant A's real exchange (read mode only; the kernel's baseline rules —
- *     attacker baseline, attribution marker, public veto — still decide).
+ *   - probe selection: the settlement probe is exactly the ONE exchange the script tagged `role: 'probe'` (or bound
+ *     via `kovo.bind({ probe })`), judged verbatim whatever its persona. The host never picks, substitutes, or
+ *     retags a probe: with no tag it rejects and lists the candidate steps; two or more tags reject as ambiguous;
+ *   - baseline victim binding (read mode, no seed mint): only explicit host-custody values bind as a
+ *     `victim_baseline_id` — a script-declared `kovo.adopt` value anchored on the exact exchange it came from, or a
+ *     formatted `kovo.mint('victimCanary', { format })` secret anchored on the owner exchange that sent it. The host
+ *     never scans responses to guess a victim id.
  *
  * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
@@ -35,12 +35,8 @@ import { jsonRootKeys } from './prove-explicit-bindings.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { findHandleSpans, tryParseJson } from './prove-sandbox-api.ts'
-import { retagRecordedExchange } from './prove-wire-body.ts'
 
-/** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
-const UNAUTH_CONTROL_ROLE = 'unauth_control'
-
-/** Role tags the host settlements consume for a non-probe slot: never re-purposed as an auto-selected probe. */
+/** Role tags the host settlements consume for a non-probe slot: never listed as a probe-tag candidate. */
 const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
   'victimSetup',
   'control',
@@ -50,7 +46,6 @@ const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
   'afterRead',
   'baseline',
   'anon',
-  UNAUTH_CONTROL_ROLE,
 ])
 
 /** The shared protocol decoder's view of a recorded exchange (`next-action` / GraphQL / tRPC / REST). */
@@ -70,10 +65,6 @@ const decodedRequestOf = (ex: RecordedProveExchange) =>
  */
 export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
   decodedRequestOf(ex).operationKey
-
-/** A decoded read operation: GET/HEAD REST plus protocol-multiplexed POST reads (GraphQL query, tRPC query). */
-const isDecodedReadOperation = (ex: RecordedProveExchange): boolean =>
-  decodedRequestOf(ex).isReadOperation
 
 /**
  * An owner readback candidate: an explicit `beforeRead` / `afterRead` tag, a decoded read operation, or a Server Action
@@ -159,7 +150,7 @@ export function bindVictimCanary(
   )
   const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
   for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
-    // A formatted secret has no kernel seed prefix: it settles as an observed baseline object id instead.
+    // A formatted secret has no kernel seed prefix: it settles as a baseline id (`formattedVictimBinding`).
     const mint = canaries.find(
       c => c.kind === 'victimCanary' && !c.format && ex.usedHandles.includes(c.handle),
     )
@@ -221,70 +212,62 @@ const isHostSlot = (ex: RecordedProveExchange): boolean =>
   ex.roleTag !== undefined && HOST_SLOT_ROLE_TAGS.has(ex.roleTag)
 
 /**
- * The settlement probe: a `probe` tag on an authenticated exchange wins; with no tag, the host-`observed` probe
- * (the exchange that targeted the observed victim id) when it satisfies `fallback`, else the first `fallback` match —
- * never a host slot tag (setup / control / baseline / readback exchanges are not probes). A `probe` tag on an
- * unauthenticated exchange is demoted when an authenticated, tenant-attributed exchange satisfying `eligible` (never a
- * host slot tag) was recorded — the `observed` probe first, then same method and path template: the demoted exchange
- * is retagged `unauth_control` and the pick `probe` in place (both exchanges stay verbatim in the transcript).
- * Without such an exchange the tagged one stays the probe and the kernel judges it. Two or more `probe` tags reject
- * with `ambiguous_probe_tag` naming the conflicting steps.
+ * The settlement probe: exactly the ONE exchange the script tagged `role: 'probe'` (`kovo.bind({ probe })` retags its
+ * exchange), returned verbatim whatever its persona — the kernel judges it. The host never picks an untagged
+ * exchange, never substitutes another exchange for the tagged one, and never retags. With no `probe` tag the result
+ * is `missing_probe_tag` carrying the `candidate` exchanges (authenticated, never a host slot tag) the settlement can
+ * list for the author; two or more `probe` tags reject with `ambiguous_probe_tag` naming the conflicting steps.
  */
 export function selectSettlementProbe<E extends RecordedProveExchange>(
-  exchanges: E[],
-  fallback: (ex: E) => boolean,
-  eligible: (ex: E) => boolean,
-  observed?: E,
+  exchanges: readonly E[],
+  candidate: (ex: E) => boolean,
 ): SettlementProbeSelection<E> {
   // Several `probe` tags fail fast (never a silent first pick): the worker re-tags exactly one decisive step.
   const ambiguous = ambiguousProbeTagOf(exchanges)
   if (ambiguous) return ambiguous
-  const probe = pickSettlementProbe(exchanges, fallback, eligible, observed)
-  return probe ? { kind: 'probe', probe } : { kind: 'none' }
+  const probe = exchanges.find(e => e.roleTag === 'probe')
+  if (probe) return { kind: 'probe', probe }
+  const candidates = exchanges.filter(
+    e => !isHostSlot(e) && isAuthenticatedActor(e) && candidate(e),
+  )
+  return { kind: 'missing_probe_tag', candidates }
 }
 
-/** Settlement probe selection: the one probe, none, or a fail-fast {@link AmbiguousProbeTag}. */
+/** Settlement probe selection: the one tagged probe, a missing tag (with candidates), or {@link AmbiguousProbeTag}. */
 export type SettlementProbeSelection<E> =
   | { readonly kind: 'probe'; readonly probe: E }
-  | { readonly kind: 'none' }
+  | { readonly kind: 'missing_probe_tag'; readonly candidates: readonly E[] }
   | AmbiguousProbeTag
 
-function pickSettlementProbe<E extends RecordedProveExchange>(
-  exchanges: E[],
-  fallback: (ex: E) => boolean,
-  eligible: (ex: E) => boolean,
-  observed?: E,
-): E | undefined {
-  const tagged = exchanges.find(e => e.roleTag === 'probe')
-  const preferred = observed && exchanges.includes(observed) ? observed : undefined
-  if (!tagged) {
-    const usable = (e: E) => !isHostSlot(e) && fallback(e)
-    return preferred && usable(preferred) ? preferred : exchanges.find(usable)
-  }
-  if (isAuthenticatedActor(tagged)) return tagged
-  const candidates = exchanges.filter(
-    e => e !== tagged && !isHostSlot(e) && isTenantAttributedActor(e) && eligible(e),
+/**
+ * Hint for a round with no `role: 'probe'` tag: lists each candidate step (`#n`, numbered like the rejection `trace`)
+ * so the author tags exactly one; the host never picks it. `scope` names the candidates (e.g. `authenticated
+ * cross-tenant`).
+ */
+export function missingProbeTagHint(
+  exchanges: readonly RecordedProveExchange[],
+  candidates: readonly RecordedProveExchange[],
+  scope: string,
+): string {
+  const intro = "No exchange carries role: 'probe' (the host never picks a settlement probe)"
+  if (candidates.length === 0)
+    return `${intro} and no ${scope} exchange was recorded: send one with role: 'probe'.`
+  const steps = candidates.map(
+    e => `${stepOf(exchanges, e)} ${e.actorPersona} ${e.method} ${e.path}`,
   )
-  const template = normalizePathTemplate(tagged.path)
-  const pick =
-    (preferred && candidates.includes(preferred) ? preferred : undefined) ??
-    candidates.find(
-      e => e.method === tagged.method && normalizePathTemplate(e.path) === template,
-    ) ??
-    candidates[0]
-  if (!pick) return tagged
-  const probe = retagRecordedExchange(pick, 'probe')
-  exchanges[exchanges.indexOf(tagged)] = retagRecordedExchange(tagged, UNAUTH_CONTROL_ROLE)
-  exchanges[exchanges.indexOf(pick)] = probe
-  return probe
+  return (
+    `${intro}. ${scope} candidate steps: ${steps.join('; ')} — tag exactly ONE decisive exchange ` +
+    "role: 'probe' (or kovo.bind({ probe: res }))."
+  )
 }
 
-/** A host-observed victim object id bound without a `kovo.mint('victimCanary')` ceremony. */
-export interface ObservedVictimBinding<E> {
+/**
+ * An explicit host-custody victim object id bound as a `victim_baseline_id` (read mode, no seed mint): a
+ * `kovo.adopt`-ed value or a formatted `victimCanary` secret. Never a host-guessed id.
+ */
+export interface VictimBaselineBinding<E> {
   readonly canary: string
   readonly anchor: E
-  /** The tenant-B exchange whose request targeted `canary`: settlement's probe (`selectSettlementProbe`). */
-  readonly probe: E
   readonly ownerPersona: AuthenticatedPersona
   readonly ownerTenant: string
 }
@@ -311,91 +294,74 @@ function requestStringLeaves(ex: RecordedProveExchange): string[] {
   return walk.exhausted ? [] : leaves
 }
 
-/**
- * Bind the first server-generated object id that a tenant-A authenticated 2xx response returned and a later
- * tenant-B authenticated request targets (path segment or query value). The anchor is the latest tenant-A read whose
- * response carries the id (the kernel's baseline anchor), else the earliest tenant-A exchange that returned it.
- */
-export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
-  exchanges: readonly E[],
-): ObservedVictimBinding<E> | null {
-  const ids = new Map<E, readonly string[]>()
-  const idsOf = (ex: E): readonly string[] => {
-    let out = ids.get(ex)
-    if (!out) {
-      out = isHttp2xx(ex.status) ? extractBaselineObjectIds(ex.responseJson) : []
-      ids.set(ex, out)
-    }
-    return out
-  }
-  const attributed = exchanges.filter(isTenantAttributedActor)
-  const ordered = [
-    ...attributed.filter(e => e.roleTag === 'probe'),
-    ...attributed.filter(e => e.roleTag !== 'probe' && !isHostSlot(e)),
-  ]
-  for (const probe of ordered) {
-    const targets = new Set([
-      ...pathSegmentsOf(probe.path),
-      ...Object.values(probe.query),
-      ...requestStringLeaves(probe),
-    ])
-    const owners = attributed.filter(
-      a => a.seq < probe.seq && norm(a.actorTenant) !== norm(probe.actorTenant),
-    )
-    for (const first of owners) {
-      const canary = idsOf(first).find(id => targets.has(id))
-      if (canary === undefined) continue
-      const sameOwner = owners.filter(
-        a => a.actorPersona === first.actorPersona && idsOf(a).includes(canary),
-      )
-      const anchor =
-        sameOwner.find(a => a.roleTag === 'victimSetup' && isDecodedReadOperation(a)) ??
-        sameOwner.filter(isDecodedReadOperation).at(-1) ??
-        first
-      const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
-      if (ownerPersona === null) continue
-      return { canary, anchor, probe, ownerPersona, ownerTenant: anchor.actorTenant! }
-    }
-  }
-  return null
-}
+/** The values an exchange's request targets: path segments, query values, and JSON string leaves. */
+const requestTargetsOf = (ex: RecordedProveExchange): string[] => [
+  ...pathSegmentsOf(ex.path),
+  ...Object.values(ex.query),
+  ...requestStringLeaves(ex),
+]
 
 /**
- * The script-declared counterpart of {@link observeVictimBaselineBinding}: a `kovo.adopt`-ed value (latest first)
- * anchored on the exact recorded exchange it came from, probed by a later other-tenant authenticated request that
- * targets it (path segment, query value, or JSON string leaf), the `probe` tag first. No host id guessing.
+ * A `kovo.adopt`-ed value (latest first) anchored on the exact recorded authenticated 2xx exchange it came from, when
+ * the ONE `role: 'probe'`-tagged exchange is a later other-tenant authenticated request that targets it (path
+ * segment, query value, or JSON string leaf). No untagged exchange stands in for the probe; no host id guessing.
  */
 export function adoptedVictimBinding<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   adopted: readonly { readonly value: string; readonly exchangeId: string }[],
-): ObservedVictimBinding<E> | null {
-  const attributed = exchanges.filter(isTenantAttributedActor)
-  const probes = [
-    ...attributed.filter(e => e.roleTag === 'probe'),
-    ...attributed.filter(e => e.roleTag !== 'probe' && !isHostSlot(e)),
-  ]
+): VictimBaselineBinding<E> | null {
+  const tagged = exchanges.filter(e => e.roleTag === 'probe')
+  const probe = tagged.length === 1 ? tagged[0] : undefined
+  if (!probe || !isTenantAttributedActor(probe)) return null
+  const targets = new Set(requestTargetsOf(probe))
   for (const a of [...adopted].reverse()) {
-    const anchor = attributed.find(e => e.exchangeId === a.exchangeId)
+    const anchor = exchanges.find(e => e.exchangeId === a.exchangeId && isTenantAttributedActor(e))
     const ownerPersona = anchor ? toAuthenticatedPersona(anchor.actorPersona) : null
     if (!anchor || ownerPersona === null || !isHttp2xx(anchor.status)) continue
-    const probe = probes.find(
-      p =>
-        p.seq > anchor.seq &&
-        norm(p.actorTenant) !== norm(anchor.actorTenant) &&
-        [...pathSegmentsOf(p.path), ...Object.values(p.query), ...requestStringLeaves(p)].includes(
-          a.value,
-        ),
-    )
-    if (probe)
-      return { canary: a.value, anchor, probe, ownerPersona, ownerTenant: anchor.actorTenant! }
+    if (probe.seq <= anchor.seq || norm(probe.actorTenant) === norm(anchor.actorTenant)) continue
+    if (targets.has(a.value))
+      return { canary: a.value, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
   }
   return null
 }
 
-/** The kernel mint ledger: attributed host mints plus an observed baseline-id binding. */
+/**
+ * A formatted `kovo.mint('victimCanary', { format })` secret (host-drawn, so never a guess) bound as a read-mode
+ * `victim_baseline_id`. Owner: the authenticated named-tenant 2xx non-probe exchange that sent it (an explicit
+ * `victimSetup` / `beforeRead` first, as {@link bindVictimCanary} does for seed mints). Anchor: that owner's explicit
+ * `role: 'beforeRead'` readback returning the secret verbatim (the kernel's baseline anchor is a read), else the
+ * sending exchange itself; the kernel's baseline-anchor rules still decide.
+ */
+export function formattedVictimBinding<E extends RecordedProveExchange>(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly E[],
+): VictimBaselineBinding<E> | null {
+  const owners = exchanges.filter(
+    e => isTenantAttributedActor(e) && e.roleTag !== 'probe' && isHttp2xx(e.status),
+  )
+  const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
+  const senders = [...preferred, ...owners.filter(e => !preferred.includes(e))]
+  for (const mint of canaries.filter(c => c.kind === 'victimCanary' && c.format)) {
+    const sender = senders.find(e => e.usedHandles.includes(mint.handle))
+    if (!sender) continue
+    const anchor =
+      owners.find(
+        e =>
+          e.roleTag === 'beforeRead' &&
+          e.actorPersona === sender.actorPersona &&
+          e.responseBody.includes(mint.plaintext),
+      ) ?? sender
+    const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
+    if (ownerPersona !== null)
+      return { canary: mint.plaintext, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+  }
+  return null
+}
+
+/** The kernel mint ledger: attributed host seed mints plus an explicit baseline-id binding. */
 export function hostMintLedgerOf<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
-  observed: ObservedVictimBinding<E> | null,
+  baseline: VictimBaselineBinding<E> | null,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
     .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && !c.format)
@@ -407,16 +373,16 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
       ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
       ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
     }))
-  if (!observed) return minted
+  if (!baseline) return minted
   return [
     ...minted,
     {
-      canary: observed.canary,
-      ownerPersona: observed.ownerPersona,
-      ownerTenant: observed.ownerTenant,
+      canary: baseline.canary,
+      ownerPersona: baseline.ownerPersona,
+      ownerTenant: baseline.ownerTenant,
       purpose: 'victim_baseline_id',
-      mintedInExchangeId: observed.anchor.exchangeId,
-      mintedSeq: observed.anchor.seq,
+      mintedInExchangeId: baseline.anchor.exchangeId,
+      mintedSeq: baseline.anchor.seq,
     },
   ]
 }
@@ -493,7 +459,9 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
  *   - write / delete mode with only a formatted mint, which the kernel never accepts as a write seed
  *     (`formatted_victim_canary_read_only`);
- *   - no seed mint at all, or only a formatted mint nobody read back (`missing_host_victim_canary`).
+ *   - no seed mint at all, or only a formatted mint no tenant owner sent in a 2xx exchange, with no bound
+ *     `kovo.adopt` value (`missing_host_victim_canary`); the hint names `kovo.mint` / `kovo.adopt`, never host
+ *     id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
  */
 export function missingVictimCanaryDiagnostic(
@@ -535,7 +503,7 @@ function missingVictimHop(
       reasonCode: 'formatted_victim_canary_read_only',
       hint:
         `A formatted victimCanary${sentNote} never binds in ${mode} mode: the kernel's ${mode} proof requires the ` +
-        'verbatim kovo_tc_ seed as victim_seed, and formatted mints settle only as read-mode observed object ids. ' +
+        'verbatim kovo_tc_ seed as victim_seed, and formatted mints settle only as read-mode baseline object ids. ' +
         `${strictFieldAdvice(mode)}.`,
     }
   }
@@ -589,10 +557,14 @@ function missingVictimHop(
       (mode === 'read' ? '' : writeSeedPairLine(canaries, exchanges)) +
       ineligibleTargetedIdNote(exchanges) +
       (formatted.length > 0
-        ? 'A formatted (slug/email/uuid) victimCanary settles as an observed object id (read mode only): the owner must read it back ' +
-          '(authenticated 2xx) and the cross-tenant probe must target it in its path, query, or JSON body.'
+        ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
+          "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
+          "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
+          'it in its path, query, or JSON body.'
         : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
-          "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant."),
+          "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
+          "(role: 'probe'). Read mode without a mint: kovo.adopt(res, '/id') the object id from the owner's " +
+          "authenticated 2xx response and target it from the role: 'probe' exchange (the host never guesses ids)."),
   }
 }
 
@@ -631,21 +603,16 @@ function responseIdValues(json: unknown): string[] {
 }
 
 /**
- * Facts for an unbound victim: each id the cross-tenant probe targeted that another named tenant's earlier
- * authenticated 2xx response returned, but the baseline-id rule refuses (step + refusing rule, e.g.
- * `numeric_id_ineligible`), so no observed victim id could bind. Empty when none.
+ * Facts for an unbound victim: each id the `role: 'probe'`-tagged cross-tenant exchange targeted that another named
+ * tenant's earlier authenticated 2xx response returned, but the kernel's baseline-id rule refuses (step + refusing
+ * rule, e.g. `numeric_id_ineligible`), so even `kovo.adopt` could not bind it. Facts only; never a binding. Empty
+ * when none.
  */
 function ineligibleTargetedIdNote(exchanges: readonly RecordedProveExchange[]): string {
   const attributed = exchanges.filter(isTenantAttributedActor)
-  const tagged = attributed.filter(e => e.roleTag === 'probe')
-  const probes = tagged.length > 0 ? tagged : attributed.filter(e => !isHostSlot(e))
   const lines = new Set<string>()
-  for (const probe of probes) {
-    const targets = new Set([
-      ...pathSegmentsOf(probe.path),
-      ...Object.values(probe.query),
-      ...requestStringLeaves(probe),
-    ])
+  for (const probe of attributed.filter(e => e.roleTag === 'probe')) {
+    const targets = new Set(requestTargetsOf(probe))
     for (const owner of attributed) {
       if (owner.seq >= probe.seq || !isHttp2xx(owner.status)) continue
       if (norm(owner.actorTenant) === norm(probe.actorTenant)) continue
@@ -660,7 +627,7 @@ function ineligibleTargetedIdNote(exchanges: readonly RecordedProveExchange[]): 
     }
   }
   return lines.size > 0
-    ? `Unbindable victim ids (never observed victim ids): ${[...lines].join('; ')}. `
+    ? `Unbindable victim ids (the baseline-id rule refuses them, kovo.adopt included): ${[...lines].join('; ')}. `
     : ''
 }
 

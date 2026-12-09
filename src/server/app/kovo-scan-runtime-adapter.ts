@@ -569,7 +569,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       : { kind: 'unavailable', reason: 'hosted_adapter_no_oob_broker' },
     personas: personaSummaries,
     evidence: { kind: 'recorded', factLog, recordedIds },
-    getRoleDenialWitnesses: filter => ledger.witnesses(filter),
+    getRoleDenialWitnesses: { kind: 'bound', witnesses: filter => ledger.witnesses(filter) },
     guardAnchors: camGuardAnchorPortOf(opts.repoDir ?? null, c => bump(c)),
     kernel,
     ...(opts.proveRoundTimeoutMs !== undefined
@@ -577,12 +577,18 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       : {}),
     onCounter: bump,
     onRejected: r => premiseGaps.observe(r),
-    ...(browser.kind === 'bound' ? { browserPort: browser.port } : {}),
-    sendWebsocket: runtimeWebsocketSend(
-      { allowedOriginSet, breaker, personasMap, bump, now },
-      persona => [personaCookies(persona), jarFor(csrfJars, persona)],
-      () => disposed,
-    ),
+    browserPort:
+      browser.kind === 'bound'
+        ? { kind: 'bound', port: browser.port }
+        : { kind: 'unavailable', reason: browser.reason },
+    sendWebsocket: {
+      kind: 'bound',
+      send: runtimeWebsocketSend(
+        { allowedOriginSet, breaker, personasMap, bump, now },
+        persona => [personaCookies(persona), jarFor(csrfJars, persona)],
+        () => disposed,
+      ),
+    },
   })
   const kernelPort = coverage.observeKernel(
     createRuntimeKernelPort({

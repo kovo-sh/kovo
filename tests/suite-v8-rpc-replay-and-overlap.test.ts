@@ -611,8 +611,8 @@ describe('v8-m2-sdk-rpc', async () => {
    * Stream B (v8 M2 SDK & RPC Ergonomics) behavioral regression tests.
    *
    * Covers:
-   *  1. `causalEdges[].kind` alias normalization (`type`, `bindingKind`, `binding`, shorthand literals)
-   *     plus actionable invalid-kind error listing all 4 valid literals.
+   *  1. `causalEdges[].kind` accepts exactly the 4 canonical literals; aliases (`type`, `bindingKind`, `binding`,
+   *     shorthand literals) are never guessed and fail with an actionable error listing all 4 valid literals.
    *  2. `ChainBuilder.build()` routing control-only hops into `preChainControlExchangeIds` instead of
    *     leaving orphaned control nodes in `hops[]`.
    *  3. Differentiated, zero-secret-leakage `capability.seal` failure diagnostics via `ctx.seal_capability`
@@ -750,7 +750,7 @@ describe('v8-m2-sdk-rpc', async () => {
     return { origin, server, ctx: new VerifyContext() }
   }
 
-  test('causalEdges[].kind normalizes aliases (type/bindingKind/binding/shorthands) and fails with all 4 valid kinds on unknown', async t => {
+  test('causalEdges[].kind accepts only the 4 canonical kinds; aliases and unknown kinds fail listing all 4', async t => {
     const { ctx } = await startFixture(t, 'run-sdk-rpc-edge-aliases')
 
     const ctrl = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'control' })
@@ -761,7 +761,7 @@ describe('v8-m2-sdk-rpc', async () => {
     const exp = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: { handle: cap.handle, target: 'bearer' } })
     assert.equal(exp.status, 200)
 
-    // 1) Alias `type: 'value'` + `edges` + top-level `controlExchanges` normalizes & confirms live
+    // 1) Canonical `kind: 'value_binding'` + `edges` + top-level `controlExchanges` normalizes & confirms live
     const confirmed = await ctx.prove_composite({
       chainId: 'chain-alias-value',
       terminalVulnClass: 'cross_tenant_read',
@@ -769,21 +769,21 @@ describe('v8-m2-sdk-rpc', async () => {
         { hopId: 'hop_1', target: 'POST /api/v1/mint', exchangeIds: [mint.exchangeId], claimedDelta: 'Minted token.', producedCapabilities: [cap.handle] },
         { hopId: 'hop_2', target: 'GET /api/v1/export', exchangeIds: [exp.exchangeId], claimedDelta: 'Read foreign tenant export.', consumedCapabilities: [cap.handle] },
       ],
-      edges: [{ type: 'value', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap.handle }],
+      edges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap.handle }],
       controlExchanges: [ctrl],
       terminalImpact: { terminalHopId: 'hop_2', claimedImpact: 'Cross-tenant read via aliased edge kind.', terminalExchangeId: exp.exchangeId },
     } as never)
-    assert.equal(confirmed.confirmed, true, `Expected aliased value edge to confirm: ${JSON.stringify(confirmed)}`)
+    assert.equal(confirmed.confirmed, true, `Expected canonical value edge to confirm: ${JSON.stringify(confirmed)}`)
 
-    // 2) ChainBuilder.edge() normalizes all 4 alias families cleanly and validates against compositeProofReceiptSchema
+    // 2) ChainBuilder.edge() with canonical kinds validates against compositeProofReceiptSchema
     const c = ctx.chain('chain-edge-norm', 'cross_tenant_read')
     c.recordHop({ hopId: 'h1', target: 'POST /api/v1/mint', exchangeIds: [mint.exchangeId], claimedDelta: 'h1', producedCapabilities: [cap.handle] })
     c.recordHop({ hopId: 'h2', target: 'GET /api/v1/export', exchangeIds: [exp.exchangeId], claimedDelta: 'h2', consumedCapabilities: [cap.handle] })
     c.recordHop({ hopId: 'h3', target: 'GET /api/v1/export', exchangeIds: [exp.exchangeId], claimedDelta: 'h3' })
     c.recordHop({ hopId: 'h4', target: 'GET /api/v1/export', exchangeIds: [exp.exchangeId], claimedDelta: 'h4' })
-    c.edge({ bindingKind: 'state_transition', fromHopId: 'h1', toHopId: 'h2', entityId: 'job-9001', ablationExchange: ctrl } as never)
-    c.edge({ binding: 'hmac_sign', fromHopId: 'h2', toHopId: 'h3', sourceCapabilityId: cap.handle } as never)
-    c.edge({ type: 'await_async', fromHopId: 'h3', toHopId: 'h4', correlationId: 'job-9001', channel: 'poll_convergence' } as never)
+    c.edge({ kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h2', entityId: 'job-9001', ablationExchange: ctrl } as never)
+    c.edge({ kind: 'derived_crypto_binding', fromHopId: 'h2', toHopId: 'h3', sourceCapabilityId: cap.handle } as never)
+    c.edge({ kind: 'async_pivot_binding', fromHopId: 'h3', toHopId: 'h4', correlationId: 'job-9001', channel: 'poll_convergence' } as never)
     const built = c.build({ control: ctrl })
     const parsed = compositeProofReceiptSchema.safeParse(built)
     assert.equal(parsed.success, true, `Normalized ChainBuilder receipt must pass schema: ${JSON.stringify(parsed)}`)
@@ -792,11 +792,21 @@ describe('v8-m2-sdk-rpc', async () => {
     assert.ok(kinds.includes('derived_crypto_binding'))
     assert.ok(kinds.includes('async_pivot_binding'))
 
-    // 3) Aliased state_transition_binding still enforces explicit entityId + ablationExchangeIds
+    // 3) state_transition_binding still enforces explicit entityId + ablationExchangeIds
     assert.throws(
-      () => c.edge({ type: 'state_transition', fromHopId: 'h1', toHopId: 'h2', entityId: 'job-9001' } as never),
+      () => c.edge({ kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h2', entityId: 'job-9001' } as never),
       /ablationExchangeIds/i,
     )
+
+    // 3b) Kind aliases are never guessed: `type` / `bindingKind` / `binding` fields and shorthand or mis-cased literals fail
+    const aliasEdges = [
+      { type: 'value_binding' }, { bindingKind: 'state_transition_binding' }, { binding: 'derived_crypto_binding' },
+      { kind: 'value' }, { kind: 'hmac_sign' }, { kind: 'await_async' }, { kind: 'Value_Binding' }, { kind: 'state-transition-binding' },
+    ]
+    for (const alias of aliasEdges) {
+      const bad = { ...alias, fromHopId: 'h1', toHopId: 'h2' } as never
+      assert.throws(() => c.edge(bad), /value_binding \| derived_crypto_binding/, JSON.stringify(alias))
+    }
 
     // 4) Unknown kind fails with actionable error listing all 4 canonical literals
     await assert.rejects(

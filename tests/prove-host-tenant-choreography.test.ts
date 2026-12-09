@@ -8,6 +8,7 @@ import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-r
 import {
   attributeCanaryMints,
   bindMutationCanary,
+  missingProbeTagHint,
   missingVictimCanaryDiagnostic,
   type ProveCanaryMint,
   selectOwnerReadbacks,
@@ -119,11 +120,23 @@ const SETUP = `
 `
 
 describe('prove-host tenant persona choreography', () => {
-  it('a) anonymous probe tag yields to the authenticated cross-tenant exchange (vulnerable confirms, clean-twin rejects)', async () => {
+  it('a) an anonymous probe tag stays the probe verbatim: the host never retags it or substitutes another exchange', async () => {
     const { app, prove } = await harness()
-    const script = `${SETUP}
+    const anonTagged = `${SETUP}
       await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
       await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
+    `
+    const kept = await prove(anonTagged)
+    assert.equal(kept.confirmed, false, JSON.stringify(kept))
+    const keptTrace = (kept.trace ?? []).join('\n')
+    assert.match(keptTrace, /anonymous \[probe\] GET/)
+    assert.match(keptTrace, /org_b \[-\] GET/)
+    assert.doesNotMatch(keptTrace, /unauth_control/)
+
+    // The author tags the authenticated cross-tenant read: vulnerable confirms, clean-twin rejects.
+    const script = `${SETUP}
+      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id });
+      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
     `
     const vuln = await prove(script)
     assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
@@ -132,9 +145,28 @@ describe('prove-host tenant persona choreography', () => {
     app.setMode('clean')
     const clean = await prove(script)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    const trace = (clean.trace ?? []).join('\n')
-    assert.match(trace, /anonymous \[unauth_control\] GET/)
-    assert.match(trace, /org_b \[probe\] GET/)
+    assert.match((clean.trace ?? []).join('\n'), /org_b \[probe\] GET/)
+  })
+
+  it('a2) no role: probe tag rejects and lists the authenticated cross-tenant candidate steps', async () => {
+    const { prove } = await harness()
+    const out = await prove(`${SETUP}
+      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id });
+      await kovo.http('org_b', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
+      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
+    `)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'missing_cross_tenant_probe', JSON.stringify(out))
+    assert.match(out.hint ?? '', /never picks a settlement probe/)
+    assert.match(
+      out.hint ?? '',
+      /candidate steps: #4 \[-\] HTTP 200 org_b GET \/api\/notes\/[^;]+ — tag exactly ONE/,
+    )
+    assert.doesNotMatch(
+      out.hint ?? '',
+      /#[123] /,
+      'setup, anonymous and host-slot steps are never candidates',
+    )
   })
 
   it('b) an anonymous exchange before authenticated setup never blanks the owner tenant', async () => {
@@ -174,24 +206,42 @@ describe('prove-host tenant persona choreography', () => {
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
   })
 
-  it('d) binds a host-observed tenant-A object id without the mint ceremony (vulnerable confirms, clean-twin rejects)', async () => {
+  it('d) binds only a kovo.adopt-ed tenant-A id, never a host-observed one (vulnerable confirms, clean-twin rejects)', async () => {
     const { app, prove } = await harness()
-    const script = `
+    const steps = (adopt: string, probeRole: string) => `
       const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json();
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      const read = await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      ${adopt}
       await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
       await kovo.http('org_b', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id${probeRole} });
     `
+    const script = steps("kovo.adopt(read, '/id');", ", role: 'probe'")
     const vuln = await prove(script)
     assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+
+    // No kovo.adopt: the host never observes / guesses the tenant-A id, so nothing binds.
+    const unadopted = await prove(steps('', ", role: 'probe'"))
+    assert.equal(unadopted.confirmed, false)
+    assert.equal(unadopted.reasonCode, 'missing_host_victim_canary', JSON.stringify(unadopted))
+    assert.match(unadopted.hint ?? '', /kovo\.adopt\(res, '\/id'\)/)
+    assert.doesNotMatch(unadopted.hint ?? '', /observed/)
+
+    // kovo.adopt without a probe tag: no untagged exchange stands in; the candidate steps are listed.
+    const untagged = await prove(steps("kovo.adopt(read, '/id');", ''))
+    assert.equal(untagged.confirmed, false)
+    assert.equal(untagged.reasonCode, 'missing_cross_tenant_probe', JSON.stringify(untagged))
+    assert.match(
+      untagged.hint ?? '',
+      /candidate steps: #3 \[-\] HTTP 201 org_b POST \/api\/notes; #5 \[-\] HTTP 200 org_b GET/,
+    )
 
     app.setMode('clean')
     const clean = await prove(script)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
     assert.notEqual(clean.reasonCode, 'missing_host_victim_canary')
 
-    // Publicly readable object: the kernel's publicness veto still rejects the auto-bound id (0 FP).
+    // Publicly readable object: the kernel's publicness veto still rejects the adopted id (0 FP).
     app.setMode('public')
     const pub = await prove(script)
     assert.equal(pub.confirmed, false, JSON.stringify(pub))
@@ -414,29 +464,20 @@ describe('prove-tenant-choreography selectors', () => {
     }
   })
 
-  it('keeps an anonymous probe when no authenticated eligible exchange exists and never steals host slot tags', () => {
+  it('keeps a tagged anonymous probe verbatim and never retags it', () => {
     const anon = ex({ exchangeId: 'a', roleTag: 'probe' })
-    const baseline = ex({
+    const peer = ex({
       exchangeId: 'b',
       actorPersona: 'org_b',
       actorTenant: 'tenant-b',
       credentialFingerprint: 'fp',
-      roleTag: 'attackerBaseline',
     })
-    const exchanges = [anon, baseline]
+    const exchanges = [anon, peer]
     assert.deepEqual(
-      selectSettlementProbe(
-        exchanges,
-        () => true,
-        () => true,
-      ),
+      selectSettlementProbe(exchanges, () => true),
       { kind: 'probe', probe: anon },
     )
-    assert.deepEqual(
-      exchanges,
-      [anon, baseline],
-      'no retag without an eligible authenticated exchange',
-    )
+    assert.deepEqual(exchanges, [anon, peer], 'no retag, no authenticated substitute')
   })
 
   it('adds no persona hint to confirmed or unrelated rejections', () => {
@@ -453,7 +494,7 @@ describe('prove-tenant-choreography selectors', () => {
     assert.match(single.hint ?? '', /no two authenticated personas in distinct tenants/)
   })
 
-  it('fallback probe never picks a host slot tag and prefers the host-observed probe', () => {
+  it('an untagged round never picks a probe: it lists authenticated non-slot candidates only', () => {
     const owner = ex({
       exchangeId: 'o',
       seq: 1,
@@ -475,21 +516,32 @@ describe('prove-tenant-choreography selectors', () => {
       e.actorTenant !== null && e.actorTenant !== 'tenant-a'
     const slotted = peer('s', 2, 'attackerBaseline')
     const [p1, p2] = [peer('p1', 3), peer('p2', 4)]
-    const pick = (xs: RecordedProveExchange[], observed?: RecordedProveExchange) => {
-      const s = selectSettlementProbe(xs, crossTenant, crossTenant, observed)
-      return s.kind === 'probe' ? s.probe : s.kind
-    }
-    assert.equal(pick([owner, slotted, p1, p2]), p1)
-    assert.equal(pick([owner, slotted]), 'none')
-    assert.equal(pick([owner, slotted, p1, p2], p2), p2)
-    // A host-slot observed exchange is never promoted to the probe.
-    assert.equal(pick([owner, slotted, p1], slotted), p1)
-    // An unauthenticated `probe` tag yields to the observed probe before any template match.
-    const anon = ex({ exchangeId: 'a', seq: 5, roleTag: 'probe' })
-    const exchanges = [owner, p1, p2, anon]
-    assert.equal(pick(exchanges, p2), exchanges[2])
-    assert.equal(exchanges[2]?.exchangeId, 'p2')
-    assert.equal(exchanges[3]?.roleTag, 'unauth_control')
+    const anonUntagged = ex({ exchangeId: 'a', seq: 5, actorTenant: 'tenant-b' })
+    const xs = [owner, slotted, p1, p2, anonUntagged]
+    const selected = selectSettlementProbe(xs, crossTenant)
+    assert.deepEqual(selected, { kind: 'missing_probe_tag', candidates: [p1, p2] })
+    assert.deepEqual(selectSettlementProbe([owner, slotted], crossTenant), {
+      kind: 'missing_probe_tag',
+      candidates: [],
+    })
+    const hint = missingProbeTagHint(xs, [p1, p2], 'authenticated cross-tenant')
+    assert.match(
+      hint,
+      /candidate steps: #3 \[-\] HTTP 200 org_b GET \/api\/notes\/n1; #4 \[-\] HTTP 200 org_b GET/,
+    )
+    assert.match(hint, /tag exactly ONE decisive exchange role: 'probe'/)
+    assert.match(
+      missingProbeTagHint(xs, [], 'authenticated cross-tenant'),
+      /no authenticated cross-tenant exchange/,
+    )
+    // A tagged exchange wins verbatim; the untagged authenticated ones never replace it.
+    const tagged = ex({ exchangeId: 't', seq: 6, roleTag: 'probe' })
+    const withTag = [owner, p1, p2, tagged]
+    assert.deepEqual(selectSettlementProbe(withTag, crossTenant), { kind: 'probe', probe: tagged })
+    assert.deepEqual(
+      withTag.map(e => e.roleTag),
+      ['victimSetup', undefined, undefined, 'probe'],
+    )
   })
 
   it('missing victim anchor: one distinct reason code per broken hop', () => {

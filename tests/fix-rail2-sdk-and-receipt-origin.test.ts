@@ -2,7 +2,8 @@
  * Rail-2 host seam regressions found by `mechanism-kit` cassette playback forensics:
  *  1. `ctx.http.get/.post/.put/.patch/.delete/.head/.options/.request/.send` were missing (`TypeError` → claims_missing).
  *  2. Descriptive arm roles (`anon_control`, `before_readback`, `victim_setup`, ...) were strict-rejected by the
- *     verify RPC instead of normalizing onto the canonical `setup|control|probe|cleanup` groups.
+ *     verify RPC instead of normalizing onto the canonical `setup|control|probe|cleanup` groups. The host owns that
+ *     mapping; the SDK never guesses — it canonicalizes only exact group names and forwards any other label raw.
  *  3. Signed host-transcript entries carry no origin, so transcript-adjudicated receipts carried `target.origin: ''`
  *     and failed schema validation before the kernel ever saw them.
  * (Signed entries still omit origin — populating it there wakes dormant kernel origin checks and needs kernel review — so
@@ -116,19 +117,23 @@ test('makeHttpApi: callable + request/send/verb helpers delegate to the same cal
   assert.equal('body' in (calls[11]!.options ?? {}), false)
 })
 
-test('session group roles: host normalizer maps descriptive arm labels, fails closed on the rest, and the SDK mirror agrees', () => {
-  for (const [raw, want] of ROLE_CASES) {
-    assert.equal(normalizeSessionGroupRole(raw), want, raw)
-    assert.equal(sdkNormalizeSessionGroupRole(raw), want, `sdk ${raw}`)
+test('session group roles: host normalizer maps descriptive arm labels and fails closed on the rest; the SDK accepts only canonical groups', () => {
+  for (const [raw, want] of ROLE_CASES) assert.equal(normalizeSessionGroupRole(raw), want, raw)
+  for (const raw of [...UNMAPPED_ROLES, undefined, 42]) assert.equal(normalizeSessionGroupRole(raw), null, String(raw))
+  // SDK: exact canonical group names only (trimmed); descriptive labels are never guessed onto a group.
+  for (const g of ['setup', 'control', 'probe', 'cleanup'] as const) {
+    assert.equal(sdkNormalizeSessionGroupRole(g), g)
+    assert.equal(sdkNormalizeSessionGroupRole(` ${g} `), g)
   }
-  for (const raw of [...UNMAPPED_ROLES, undefined, 42]) {
-    assert.equal(normalizeSessionGroupRole(raw), null, String(raw))
+  for (const [raw, want] of ROLE_CASES) if (raw !== want) assert.equal(sdkNormalizeSessionGroupRole(raw), null, `sdk must not guess ${raw}`)
+  for (const raw of [...UNMAPPED_ROLES, undefined, 42, 'Control', 'PROBE']) {
     assert.equal(sdkNormalizeSessionGroupRole(raw), null, `sdk ${String(raw)}`)
   }
-  // SDK preflight sends the canonical group (so the hop recorder classifies the arm exactly like the host).
-  assert.deepEqual(preflightHttpShape(opts({ role: 'anon_control' })), { arm: 'control', sessionGroupRole: 'control' })
-  assert.deepEqual(preflightHttpShape(opts({ role: 'victim_setup' })), { sessionGroupRole: 'setup' })
-  assert.deepEqual(preflightHttpShape(opts({ arm: 'privileged_control' })), { arm: 'control', sessionGroupRole: 'control' })
+  // SDK preflight forwards descriptive labels raw (the host maps or rejects them); canonical groups pass through.
+  assert.deepEqual(preflightHttpShape(opts({ role: 'anon_control' })), { sessionGroupRole: 'anon_control' })
+  assert.deepEqual(preflightHttpShape(opts({ role: 'victim_setup' })), { sessionGroupRole: 'victim_setup' })
+  assert.deepEqual(preflightHttpShape(opts({ arm: 'privileged_control' })), { arm: 'privileged_control', sessionGroupRole: 'privileged_control' })
+  assert.deepEqual(preflightHttpShape(opts({ role: ' control ' })), { arm: 'control', sessionGroupRole: 'control' })
   assert.deepEqual(preflightHttpShape({ role: 'readback' }), { arm: 'control', sessionGroupRole: 'control' })
   assert.deepEqual(preflightHttpShape(opts({ role: 'banana' })), { sessionGroupRole: 'banana' }, 'unmapped labels reach the host, which rejects them')
 })
@@ -149,7 +154,7 @@ test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and
   const anon = await ctx.http.get('/api/items/1', opts({ role: 'anon_control' }))
   const priv = await ctx.http.request('/api/items/1', opts({ as: 'member_a', role: 'privileged_control' }))
   const before = await ctx.http.send('/api/items/1', opts({ as: 'member_a', role: 'before_readback' }))
-  const patched = await ctx.http.patch('/api/items/1', opts({ json: { title: 'p' }, as: 'member_a', role: 'attack' }))
+  const patched = await ctx.http.patch('/api/items/1', { title: 'p' }, opts({ as: 'member_a', role: 'attack' }))
   const put = await ctx.http.put('/api/items/1', { title: 'q' }, { as: 'member_a' })
   const del = await ctx.http.delete('/api/items/2', opts({ as: 'member_a', role: 'teardown' }))
   const after = await ctx.http('/api/items/1', opts({ as: 'member_a', role: 'after_readback' }))

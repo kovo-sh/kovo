@@ -32,7 +32,6 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { buildProveResponseHelpers } from './prove-response-helpers.ts'
-import { runProveTraversal, type CodingProveTraversalInput } from './prove-ws-external.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
@@ -72,7 +71,6 @@ export function openRoundSandbox(
     booleanOperands: [],
     exchanges,
     deferred: [],
-    traversals: [],
     oobMints: [],
     seq: 0,
     signal: roundAbort.signal,
@@ -107,26 +105,6 @@ export function openRoundSandbox(
     ...kovoHttpVerbs(http, io.bundleArchive ?? null),
     mint: roundMintApi(core, state, usedPlaintexts, input.mode),
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
-    externalTraversal: (req: CodingProveTraversalInput) =>
-      callGate(async () => {
-        const witness = await runProveTraversal(core.targetOrigin, req, async (origin, path) => {
-          const ex = await dispatchExchange(core, state, 'anonymous', {
-            url: `${origin}${path}`,
-            role: 'anon',
-          })
-          return {
-            status: ex.status,
-            headers: ex.responseHeaders,
-            body: ex.responseBody,
-            receivedAt: Date.now(),
-          }
-        })
-        state.traversals.push(witness)
-        return Object.freeze({
-          differentialHeld: witness.differentialHeld,
-          rejections: [...witness.rejections],
-        })
-      }),
     defer: (fn: unknown) => {
       if (typeof fn !== 'function') {
         throw new ProveSandboxApiMisuseError('kovo.defer requires a function', KOVO_DEFER_USAGE)
@@ -143,7 +121,7 @@ export function openRoundSandbox(
         pointer,
         t => scrubMintedSecretsFromBody(t, state) !== t,
       ),
-    browser: roundBrowserApi(core.browserPort, op => callGate(op), io, {
+    browser: roundBrowserApi(core.browser, op => callGate(op), io, {
       origin: core.targetOrigin,
       origins: core.allowedOrigins,
       personas: [...core.personaMap.keys()],

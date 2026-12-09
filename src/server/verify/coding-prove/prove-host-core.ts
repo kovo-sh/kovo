@@ -24,7 +24,7 @@ import type {
 import type {
   ProveEvidenceBinding,
   ProveOobCustodyPort,
-  ProveRoleWitnesses,
+  ProveRoleWitnessPort,
   ProveSessionEnd,
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
@@ -68,6 +68,16 @@ export type ProveGuardAnchorPort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. */
+export type ProveBrowserBinding =
+  | { readonly kind: 'bound'; readonly port: ProveBrowserPort }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The run's brokered WebSocket port (`kovo.ws`); `unavailable` => every call fails closed. */
+export type ProveWebsocketPort =
+  | { readonly kind: 'bound'; readonly send: CodingProveWsSend }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 export interface CodingProveHostOptions {
   readonly runId: string
   readonly targetOrigin: string
@@ -89,7 +99,8 @@ export interface CodingProveHostOptions {
   readonly personas: readonly CodingProvePersonaInfo[]
   /** Fact-log custody terminal settlement reads (`unbound` => terminal rounds settle `fact_log_unbound`). */
   readonly evidence: ProveEvidenceBinding
-  readonly getRoleDenialWitnesses?: ProveRoleWitnesses
+  /** The run's live role-denial ledger (`unavailable` => RBAC rounds settle on declared premises only). */
+  readonly getRoleDenialWitnesses: ProveRoleWitnessPort
   /** The run's bound confirmation kernel (never a silently minted private instance). */
   readonly kernel: BoundKernel
   readonly catalog?: ProveDialectsCatalog
@@ -99,12 +110,12 @@ export interface CodingProveHostOptions {
   readonly onRejected?: (rejection: CodingProveRejection) => void
   /** Every settled proof-script verdict + its probe-tagged (else last) decisive host exchange id (coverage tap). */
   readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
-  /** Brokered WebSocket port (runtime `sendWebsocket`); absent => `kovo.ws` fails closed. */
-  readonly sendWebsocket?: CodingProveWsSend
+  /** Brokered WebSocket port (runtime `sendWebsocket`); `unavailable` => `kovo.ws` fails closed. */
+  readonly sendWebsocket: ProveWebsocketPort
   /** Round-end session-jar disposal (`NO_SESSION_JARS` when the transport owns every jar). */
   readonly endSession: ProveSessionEnd
-  /** The run's broker-proxied rendered browser (`kovo.browser`); absent => every `kovo.browser` call fails closed. */
-  readonly browserPort?: ProveBrowserPort
+  /** The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. */
+  readonly browserPort: ProveBrowserBinding
   /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
   readonly oobCustody: ProveOobCustodyPort
   /** Host source guard-anchor verifier (`mounted` over the run's repo) for `--guard-anchor` RBAC premises. */
@@ -117,19 +128,19 @@ export interface ProveHostCore {
   readonly targetOrigin: string
   readonly allowedOrigins: ReadonlySet<string>
   readonly sendFn: CodingProveHostOptions['send']
-  readonly browserPort: ProveBrowserPort | undefined
+  readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
   readonly guardAnchors: ProveGuardAnchorPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   readonly evidence: ProveEvidenceBinding
-  readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
+  readonly roleWitnesses: ProveRoleWitnessPort
   readonly kernel: BoundKernel
   readonly catalog: ProveDialectsCatalog
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
   readonly rwLock: RouteFamilyRwLock
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
   readonly mintOracle: HostMintedOracle
-  readonly wsSend: CodingProveWsSend | undefined
+  readonly ws: ProveWebsocketPort
   readonly wire: {
     readonly byteBodies: boolean
     readonly endSession: ProveSessionEnd
@@ -150,19 +161,19 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     targetOrigin,
     allowedOrigins: allowedSet,
     sendFn: opts.send,
-    browserPort: opts.browserPort,
+    browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     guardAnchors: opts.guardAnchors,
     wire: { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),
     evidence: opts.evidence,
-    getRoleDenialWitnesses: opts.getRoleDenialWitnesses,
+    roleWitnesses: opts.getRoleDenialWitnesses,
     kernel: opts.kernel,
     catalog: opts.catalog ?? DEFAULT_PROVE_DIALECTS_CATALOG,
     onCounter: opts.onCounter,
     rwLock: new RouteFamilyRwLock(),
     mintOracle: defaultHostMintedOracle,
-    wsSend: opts.sendWebsocket,
+    ws: opts.sendWebsocket,
   }
 }
 

@@ -159,7 +159,8 @@ test('sealed capability objects unwrap to .handle; blank/malformed handles are r
   const sealed = { handle: 'cap:hop_1:tok', meta: {}, exchangeId: 'ex_1', sealExchangeId: 'seal_1', scrubbedPreview: '' }
   assert.equal(preflightCapabilityInjection(sealed), 'cap:hop_1:tok')
   assert.equal(preflightCapabilityInjection('  cap:hop_1:tok '), 'cap:hop_1:tok')
-  assert.deepEqual(preflightCapabilityInjection({ handle: sealed, target: 'header', headerName: ' X-Api-Key ' }), { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Api-Key' })
+  const headerSpec = { handle: sealed.handle, target: 'header', headerName: ' X-Api-Key ' }
+  assert.deepEqual(preflightCapabilityInjection(headerSpec), { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Api-Key' })
   assert.equal(preflightCapabilityInjection(undefined), undefined)
 
   assertPreflight(catchSync(() => preflightCapabilityInjection('')), 'empty_capability_handle', 'capability')
@@ -167,11 +168,15 @@ test('sealed capability objects unwrap to .handle; blank/malformed handles are r
   assertPreflight(catchSync(() => preflightCapabilityInjection({ handle: '  ' })), 'empty_capability_handle')
   assertPreflight(catchSync(() => preflightCapabilityInjection({ bogus: 1 })), 'malformed_capability')
   assertPreflight(catchSync(() => preflightCapabilityInjection(['cap:a', 'cap:b'])), 'malformed_capability')
+  // Only the documented `handle` field is read: alias keys, nested handle objects, and arrays are never guessed.
+  for (const raw of [{ capability: 'cap:hop_1:tok' }, { sealedHandle: 'cap:hop_1:tok' }, { handle: sealed }, ['cap:hop_1:tok'], [sealed]]) {
+    assertPreflight(catchSync(() => preflightCapabilityInjection(raw)), 'malformed_capability', 'capability')
+  }
   assertPreflight(catchSync(() => preflightCapabilityInjection({ handle: 'cap:hop_1:tok', target: 'query' })), 'malformed_capability', 'capability.target')
 
   const host = await startMockHost(t)
   await host.ctx.http_send('/api/v1/export', { capability: sealed as never, role: 'probe' })
-  await host.ctx.http_send('/api/v1/export', { capability: { handle: sealed as never, target: 'bearer' }, role: 'probe' })
+  await host.ctx.http_send('/api/v1/export', { capability: { handle: sealed.handle, target: 'bearer' }, role: 'probe' })
   assert.deepEqual(host.ops('http.send').map(c => c.args.capability), ['cap:hop_1:tok', { handle: 'cap:hop_1:tok', target: 'bearer' }])
 
   const sentBefore = host.calls.length

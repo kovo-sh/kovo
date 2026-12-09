@@ -229,11 +229,7 @@ describe('missing_role_restriction_premise hint facts', () => {
         ...(roleTag ? { roleTag } : {}),
       }) as unknown as RecordedProveExchange
     const exchanges = [ex('a'), ex('b', 'probe'), ex('c'), ex('d', 'probe')]
-    const selected = selectSettlementProbe(
-      exchanges,
-      () => true,
-      () => true,
-    )
+    const selected = selectSettlementProbe(exchanges, () => true)
     assert.deepEqual(selected, { kind: 'ambiguous_probe_tag', steps: [2, 4] })
     assert.equal(ambiguousProbeTagOf([ex('a'), ex('b', 'probe')]), null)
   })

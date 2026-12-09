@@ -18,18 +18,19 @@ import {
   adoptedVictimBinding,
   bindMutationCanary,
   bindVictimCanary,
+  formattedVictimBinding,
   hostMintLedgerOf,
+  missingProbeTagHint,
   missingVictimCanaryDiagnostic,
-  observeVictimBaselineBinding,
   selectOwnerReadbacks,
   selectSettlementProbe,
+  type SettlementProbeSelection,
   strayMutationCanaryNote,
   taintedCanaryReuseNote,
   victimObjectBindingNote,
 } from './prove-tenant-choreography.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
-  booleanPairPivotHint,
   withTenantPersonaHint,
   type RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
@@ -48,7 +49,6 @@ import {
   toTenancyExchange,
 } from './prove-exchange-views.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
-import { traversalPreGate } from './prove-ws-external.ts'
 import {
   credentialFingerprintOf,
   kernelVulnClassOf,
@@ -72,12 +72,6 @@ export async function settleRound(
   input: ProofScriptInput,
   usedPlaintexts: Set<string>,
 ): Promise<RoundExecutionResult> {
-  const gate = traversalPreGate(state.traversals)
-  if (gate) {
-    core.onCounter?.(`coding_prove.external.${gate.reasonCode}`)
-    const pathTemplate = inferPathTemplate(input, state.exchanges)
-    return { confirmed: false, pathTemplate, failedStage: 'external_pre_gate', ...gate }
-  }
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
   // Settle strictly through the untouched confirmation kernel (script return value is ignored).
   switch (resolveOracleRoute(input.oracle)?.settlement) {
@@ -107,39 +101,48 @@ async function settleTenancy(
   const mode = (input.mode ?? 'read') as TenancyCanaryMode
   if (mode === 'secondary_fk_write') return settleSecondaryFk(core, state, pathTemplate)
   const victimMint = bindVictimCanary(state.canaries, state.exchanges)
-  // No seed mint: bind a `kovo.adopt`-ed (else host-observed) tenant-A object id tenant B later targeted (read only).
-  const observed =
+  // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
+  const baseline =
     victimMint || mode !== 'read'
       ? null
       : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
-        observeVictimBaselineBinding(state.exchanges))
-  if (!victimMint && !observed) {
+        formattedVictimBinding(state.canaries, state.exchanges))
+  const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
+  // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
+  const ownerTenants =
+    victimTenant !== null
+      ? [victimTenant]
+      : state.bindings.adopted.map(
+          a => state.exchanges.find(e => e.exchangeId === a.exchangeId)?.actorTenant ?? null,
+        )
+  // The probe is the script's ONE `role: 'probe'` exchange, verbatim; candidates are only listed, never picked.
+  const selected = selectSettlementProbe(
+    state.exchanges,
+    e => e.actorTenant !== null && ownerTenants.some(t => t !== null && t !== e.actorTenant),
+  )
+  const rejectProbe = (
+    s: Exclude<SettlementProbeSelection<RecordedRoundExchange>, { kind: 'probe' }>,
+  ): RoundExecutionResult =>
+    s.kind === 'ambiguous_probe_tag'
+      ? ambiguousProbeTagRejection(s, pathTemplate)
+      : {
+          confirmed: false,
+          pathTemplate,
+          failedStage: 'missing_cross_tenant_probe',
+          reasonCode: 'missing_cross_tenant_probe',
+          hint: missingProbeTagHint(state.exchanges, s.candidates, 'authenticated cross-tenant'),
+        }
+  if (!victimMint && !baseline) {
+    // `kovo.adopt` binds only against the ONE tagged probe: name that gap rather than a missing mint.
+    if (selected.kind !== 'probe' && mode === 'read' && state.bindings.adopted.length > 0)
+      return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
     return { confirmed: false, pathTemplate, failedStage: missing.reasonCode, ...missing }
   }
-  const victimTenant = (victimMint ? victimMint.ownerTenant : observed?.ownerTenant) ?? null
+  if (selected.kind !== 'probe') return rejectProbe(selected)
+  const probe = selected.probe
   const victimSetup =
-    observed?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
-  const crossTenant = (e: RecordedRoundExchange) =>
-    victimTenant !== null && e.actorTenant !== null && e.actorTenant !== victimTenant
-  const selected = selectSettlementProbe(
-    state.exchanges,
-    e => e.actorPersona !== 'anonymous' && crossTenant(e),
-    crossTenant,
-    observed?.probe,
-  )
-  if (selected.kind === 'ambiguous_probe_tag')
-    return ambiguousProbeTagRejection(selected, pathTemplate)
-  const probe = selected.kind === 'probe' ? selected.probe : undefined
-  if (!probe) {
-    return {
-      confirmed: false,
-      pathTemplate,
-      failedStage: 'missing_cross_tenant_probe',
-      reasonCode: 'missing_cross_tenant_probe',
-      hint: 'Execute a cross-tenant probe exchange using an attacker persona.',
-    }
-  }
+    baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
 
   const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
 
@@ -156,9 +159,9 @@ async function settleTenancy(
         e.exchangeId !== victimSetup?.exchangeId),
   )
 
-  const hostMintLedger = hostMintLedgerOf(state.canaries, observed)
+  const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
 
-  const victimCanary = victimMint ? victimMint.plaintext : observed!.canary
+  const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
   const verdict = core.kernel.evaluateTenancyCanary({
     mode,
     victimCanary,
@@ -200,7 +203,7 @@ async function settleIntraTenantRbac(
     personas: [...core.personaMap.values()],
     personaInfoOf: (p: string) => personaInfoOf(core, p),
     credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
-    getRoleDenialWitnesses: core.getRoleDenialWitnesses,
+    roleWitnesses: core.roleWitnesses,
     ensureAnonControl: (probe: RecordedRoundExchange) => ensureAnonControl(core, state, probe),
     guardAnchors: core.guardAnchors,
   }
@@ -435,14 +438,12 @@ async function settleQueryDifferential(
   })
   const resolvedPath = normalizePathTemplate(trueEx.path)
   if (!out.confirmed) {
-    const pivot = booleanPairPivotHint(out.reasonCode, state.booleanPairs, [trueEx, falseEx])
-    if (pivot) core.onCounter?.('coding_prove.query_diff.boolean_pair_pivot_hint')
     return {
       confirmed: false,
       pathTemplate: resolvedPath,
       failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
       reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
-      hint: pivot ? `${out.reason}\n${pivot}` : out.reason,
+      hint: out.reason,
     }
   }
   return {
