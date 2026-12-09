@@ -12,17 +12,18 @@ import {
 
 const personas = (entries: ReadonlyArray<[string, OobPersonaMetadata]>) => new Map(entries)
 
-test('ranks lowest privilege first and excludes elevated, revoked, multi-tenant, cap: and anonymous personas', () => {
+test('ranks lowest privilege first and excludes elevated, revoked, multi-tenant, untyped, cap: and anonymous personas', () => {
   const out = eligibleOobPersonaHandles(
     personas([
-      ['p_lead', { roleLabel: 'admin' }],
-      ['p_std', { roleLabel: 'member' }],
+      ['p_lead', { roleLabel: 'x', privilege: 'admin' }],
+      ['p_std', { roleLabel: 'x', privilege: 'member' }],
       ['p_ops', { roleLabel: 'x', privilege: 'owner' }],
       ['p_old', { roleLabel: 'member', privilege: 'revoked' }],
       ['p_span', { roleLabel: 'memberships=t1:member,t2:member' }],
-      ['cap:derived', { roleLabel: 'member' }],
-      ['anon', { roleLabel: 'member' }],
-      ['p_ro', { roleLabel: 'viewer' }],
+      ['p_untyped', { roleLabel: 'viewer' }],
+      ['cap:derived', { roleLabel: 'x', privilege: 'member' }],
+      ['anon', { roleLabel: 'x', privilege: 'member' }],
+      ['p_ro', { roleLabel: 'x', privilege: 'viewer' }],
     ]),
   )
   assert.deepEqual(out, { handles: ['p_ro', 'p_std'], omitted: 0 })
@@ -33,7 +34,7 @@ test('caps the named handles at the budget and reports the overflow count', () =
   const seeded = personas(
     Array.from({ length: max + 2 }, (_, i): [string, OobPersonaMetadata] => [
       `p${i}`,
-      { roleLabel: 'member' },
+      { roleLabel: 'member', privilege: 'member' },
     ]),
   )
   const out = eligibleOobPersonaHandles(seeded)
