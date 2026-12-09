@@ -7,9 +7,9 @@
 # adds ~0s to the critical path instead of lengthening the sequential static-checks runner (~2s warm / ~8s cold).
 #
 # Warm seed: when `.kovo/tsc-strict.tsbuildinfo` is missing or invalid it is seeded from the host cache
-# (`$KOVO_STRICT_CACHE_FILE`, default `$TSC_CACHE_DIR/strict.tsbuildinfo`), rebasing symlinked node_modules/ prefixes
-# to this worktree's depth; every PASS atomically refreshes that cache. TypeScript re-validates each file's version
-# hash, so a seed from another branch is only ever less warm, never wrong.
+# (`$KOVO_STRICT_CACHE_FILE`, default `$TSC_CACHE_DIR/strict.tsbuildinfo`) via scripts/lib/tsc-seed.mts (exact
+# `.origin.json` re-anchoring, TS version check); every PASS atomically republishes that cache + sidecar. TypeScript
+# re-validates each file's version hash, so a seed from another branch is only ever less warm, never wrong.
 #
 # Auto-serialize: with GATE_LOW_CPU=1 (<=4 CPUs / CI) or MemAvailable < 12 GiB (`KOVO_STRICT_MIN_FREE_MB`), the job
 # waits for the main tsc process to exit before starting, so two typecheckers never contend for CPU/RAM.
@@ -22,6 +22,7 @@
 
 STRICT_SCOPE_CACHE_FILE="${KOVO_STRICT_CACHE_FILE:-${TSC_CACHE_DIR:-${HOME}/.cache/kovo}/strict.tsbuildinfo}"
 STRICT_SCOPE_LOCAL="${ROOT}/.kovo/tsc-strict.tsbuildinfo"
+STRICT_SCOPE_SEED_MTS="$(dirname -- "${BASH_SOURCE[0]}")/tsc-seed.mts"
 STRICT_SCOPE_MIN_FREE_MB="${KOVO_STRICT_MIN_FREE_MB:-12288}"
 STRICT_SCOPE_LAUNCHED=0
 STRICT_SCOPE_SERIAL=0
@@ -47,29 +48,11 @@ strict_scope_plan() {
 strict_scope_seed() {
   [[ -f "$STRICT_SCOPE_CACHE_FILE" ]] || return 0
   if [[ -f "$STRICT_SCOPE_LOCAL" ]] && tsc_buildinfo_valid "$STRICT_SCOPE_LOCAL"; then return 0; fi
-  mkdir -p "$(dirname "$STRICT_SCOPE_LOCAL")"
-  node - "$ROOT" "$STRICT_SCOPE_CACHE_FILE" "$STRICT_SCOPE_LOCAL" <<'EOF' \
-    || { rm -f "$STRICT_SCOPE_LOCAL"; echo "strict-scope: seed rejected (cold run)"; }
-const fs = require('node:fs');
-const path = require('node:path');
-const [rootDir, seedFile, localFile] = process.argv.slice(2);
-const data = JSON.parse(fs.readFileSync(seedFile, 'utf8'));
-if (!data || !Array.isArray(data.fileNames) || data.fileNames.length === 0 || typeof data.version !== 'string') process.exit(1);
-const rel = (p) => fs.existsSync(p) ? path.relative(path.dirname(localFile), fs.realpathSync(p)).split(path.sep).join('/') : null;
-const nmRel = rel(path.join(rootDir, 'node_modules'));
-const wnmRel = rel(path.join(rootDir, 'worker', 'node_modules'));
-data.fileNames = data.fileNames.map((entry) => {
-  if (typeof entry !== 'string') return entry;
-  const wm = wnmRel && entry.match(/^(?:\.\.\/)+(?:.*?\/)?worker\/node_modules(\/.*)$/);
-  if (wm) return `${wnmRel}${wm[1]}`;
-  const nm = nmRel && entry.match(/^(?:\.\.\/)+(?:.*?\/)?node_modules(\/.*)$/);
-  return nm ? `${nmRel}${nm[1]}` : entry;
-});
-const tmp = `${localFile}.tmp.${process.pid}`;
-fs.writeFileSync(tmp, JSON.stringify(data));
-fs.renameSync(tmp, localFile);
-console.log(`strict-scope: seeded from ${path.basename(seedFile)}`);
-EOF
+  if node "$STRICT_SCOPE_SEED_MTS" install --root "$ROOT" --local "$STRICT_SCOPE_LOCAL" "$STRICT_SCOPE_CACHE_FILE" >/dev/null; then
+    echo "strict-scope: seeded from $(basename -- "$STRICT_SCOPE_CACHE_FILE")"
+  else
+    rm -f "$STRICT_SCOPE_LOCAL"; echo "strict-scope: seed rejected (cold run)"
+  fi
 }
 
 strict_scope_job() {
@@ -96,13 +79,11 @@ strict_scope_launch() {
   STRICT_SCOPE_LAUNCHED=1
 }
 
-# Atomically refresh the host seed cache from a valid local buildinfo.
+# Atomically refresh the host seed cache (+ `.origin.json` sidecar) from a valid local buildinfo.
 strict_scope_promote() {
   tsc_buildinfo_valid "$STRICT_SCOPE_LOCAL" || return 0
-  mkdir -p "$(dirname "$STRICT_SCOPE_CACHE_FILE")" 2>/dev/null || return 0
-  local tmp="${STRICT_SCOPE_CACHE_FILE}.tmp.$$"
-  cp "$STRICT_SCOPE_LOCAL" "$tmp" 2>/dev/null && mv -f "$tmp" "$STRICT_SCOPE_CACHE_FILE" 2>/dev/null \
-    || { rm -f "$tmp"; echo "strict-scope: host seed cache refresh failed (${STRICT_SCOPE_CACHE_FILE})" >&2; }
+  node "$STRICT_SCOPE_SEED_MTS" publish --root "$ROOT" --from "$STRICT_SCOPE_LOCAL" --to "$STRICT_SCOPE_CACHE_FILE" \
+    || echo "strict-scope: host seed cache refresh failed (${STRICT_SCOPE_CACHE_FILE})" >&2
 }
 
 strict_scope_report() {

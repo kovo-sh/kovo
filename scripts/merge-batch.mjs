@@ -39,15 +39,14 @@
  *        KOVO_GATE_STATE_DIR          dir holding main-red.lock + merge-logs (default ~/.config/kovo)
  *        KOVO_GATE_CACHE_BYPASS=1     ignore the tree-SHA refs/notes/gate-cache PASS cache (forced fresh gate run)
  *        KOVO_TSC_CACHE_DIR / KOVO_TSC_CACHE_FILE  host incremental-tsc seed a green local gate promotes its buildinfo to
- *                                     (default ~/.cache/kovo/main.tsbuildinfo; same seed as merge-stream.sh / wt-new.sh)
+ *                                     (default ~/.cache/kovo/main.tsbuildinfo; scripts/lib/tsc-seed.mts promoteMainSeed)
  *        KOVO_MERGE_LOCK_WAIT_SEC / KOVO_MERGE_LOCK_DIR  bounded wait (default 3600) / path of the repo-wide
  *                                     kovo-dispatch-merge.lock held across gate + landing (scripts/lib/merge-batch-build-cache.mts)
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import {
-  existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
-  unlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
@@ -62,6 +61,8 @@ import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-c
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
+import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
+import { promoteMainSeed } from './lib/tsc-seed.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -134,13 +135,6 @@ function defaultKernelReview({ worktree, base }) {
   return { ok: r.status === 0, note: r.status === 0 ? '' : `kernel review rc=${r.status}: ${tail.slice(0, 160)}` }
 }
 
-function linkInto(repo, wt, rel) {
-  const src = join(repo, rel)
-  if (existsSync(src) && existsSync(dirname(join(wt, rel))) && !existsSync(join(wt, rel))) {
-    try { symlinkSync(realpathSync(src), join(wt, rel)) } catch { /* best-effort warm deps */ }
-  }
-}
-
 function runLogged(cmd, args, { cwd, env, logPath }) {
   return new Promise((resolveP) => {
     const fd = openSync(logPath, 'a')
@@ -148,39 +142,6 @@ function runLogged(cmd, args, { cwd, env, logPath }) {
     child.on('error', () => { closeSync(fd); resolveP(127) })
     child.on('close', (code) => { closeSync(fd); resolveP(code ?? 1) })
   })
-}
-
-/**
- * Promote a green gate worktree's `.kovo/tsc.tsbuildinfo` to the host incremental-tsc seed (merge-stream.sh
- * refresh_tsc_seed parity; wt-new.sh + worker-gate.sh seed fresh worktrees from it). Only a real buildinfo
- * (TS `version` + NON-EMPTY `fileNames`) is promoted, by tmp + rename, with a `.sha` stamp of the gated tip.
- * Returns `{ promoted, reason, file }`; a failure is reported (never fails the gate).
- */
-export function promoteTscSeed(worktree, tipSha, base, env = process.env) {
-  if (base !== 'main' && !env.KOVO_TSC_CACHE_FILE) return { promoted: false, reason: 'non-main base', file: '' }
-  const file = env.KOVO_TSC_CACHE_FILE || join(env.KOVO_TSC_CACHE_DIR || join(homedir(), '.cache', 'kovo'), 'main.tsbuildinfo')
-  const src = join(worktree, '.kovo', 'tsc.tsbuildinfo')
-  if (!existsSync(src)) return { promoted: false, reason: 'no buildinfo', file }
-  const tmp = `${file}.tmp.${process.pid}`
-  try {
-    const raw = readFileSync(src, 'utf8')
-    const d = JSON.parse(raw)
-    if (!d || !Array.isArray(d.fileNames) || !d.fileNames.length || typeof d.version !== 'string' || !d.version) {
-      return { promoted: false, reason: 'degenerate buildinfo', file }
-    }
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(tmp, raw)
-    renameSync(tmp, file)
-    writeFileSync(`${tmp}.sha`, `${tipSha}\n`)
-    renameSync(`${tmp}.sha`, `${file}.sha`)
-    return { promoted: true, reason: '', file }
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    rmSync(`${tmp}.sha`, { force: true })
-    const msg = String(err?.message ?? err).split('\n')[0]
-    process.stderr.write(`merge-batch: tsc seed promotion failed (${err?.name || 'Error'}: ${msg})\n`)
-    return { promoted: false, reason: 'promotion failed', file }
-  }
 }
 
 /**
@@ -308,10 +269,9 @@ export function makeDefaultGate(opts, io = {}) {
     rmSync(wt, { recursive: true, force: true })
     try {
       git(opts.repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
-      for (const rel of ['node_modules', 'worker/node_modules']) linkInto(opts.repo, wt, rel)
       const reuse = buildReusable(opts.repo, baseSha, tipSha)
-      if (reuse.ok) linkInto(opts.repo, wt, 'build')
-      else if (existsSync(join(opts.repo, 'build'))) {
+      linkWorktreeDeps(opts.repo, wt, [...WORKTREE_DEP_LINKS, ...(reuse.ok ? ['build'] : [])])
+      if (!reuse.ok && existsSync(join(opts.repo, 'build'))) {
         process.stderr.write(`merge-batch: not sharing build/ with the gate worktree (${reuse.reason}); gate prebuilds fresh\n`)
       }
       const env = {
@@ -319,7 +279,7 @@ export function makeDefaultGate(opts, io = {}) {
       }
       const rc = await runGate('bash', ['-c', gateCmd], { cwd: wt, logPath, env })
       if (rc === 0) {
-        const seed = promoteTscSeed(wt, tipSha, opts.base)
+        const seed = promoteMainSeed({ root: wt, from: join(wt, '.kovo', 'tsc.tsbuildinfo') }, tipSha, opts.base)
         if (seed.promoted) process.stderr.write(`merge-batch: promoted the green gate tsc buildinfo to ${seed.file}\n`)
         // runMergeBatch owns the cache (promoted only once tipSha lands); bare makeDefaultGate callers never land.
         if (opts.buildCache && !opts.dryRun) opts.buildCache.stage(wt, tipSha)

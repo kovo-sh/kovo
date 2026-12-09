@@ -177,6 +177,8 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       'scripts/merge-stream.sh',
       'scripts/lib/kovo-dispatch-merge-lock.mjs',
       'scripts/lib/merge-early-layer1.sh',
+      'scripts/lib/tsc-seed.mts',
+      'scripts/lib/link-worktree-deps.mts',
       'scripts/run-fast-tests.sh',
       'scripts/test-tiers.ts',
       'scripts/runtime-profile.ts',

@@ -26,6 +26,7 @@ const pool = await import(pathToFileURL(SCHEDULER).href)
 const seed = await import(
   pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'remote-tsc-seed.mts')).href
 )
+const tscSeed = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'tsc-seed.mts')).href)
 
 const dirs: string[] = []
 const scratch = () => {
@@ -39,6 +40,10 @@ after(() => {
 
 const buildinfo = (marker: string) =>
   JSON.stringify({ version: '5.9.3', fileNames: [`../src/${marker}.ts`] })
+const ORIGIN = { dir: '/host/wt/.kovo', rootReal: '/host/wt', nmReal: '/host/nm', wnmReal: null }
+/** A host seed published the way a green local gate does (buildinfo + `.origin.json`). */
+const publishSeed = (file: string, marker: string) =>
+  assert.ok(tscSeed.publishRaw(buildinfo(marker), file, ORIGIN, null).ok)
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 
@@ -54,7 +59,13 @@ describe('remote-tsc-seed: staging and promotion never throw', () => {
         { slot: 'strict', file: join(cache, 'strict.tsbuildinfo'), reason: 'missing' },
       ],
     })
-    writeFileSync(join(cache, 'main.tsbuildinfo'), buildinfo('main-seed'))
+    writeFileSync(join(cache, 'main.tsbuildinfo'), buildinfo('legacy'))
+    assert.deepEqual(
+      seed.stageTscSeeds(stage, env).skipped.map((s: { reason: string }) => s.reason),
+      ['missing_origin', 'missing'],
+      'a seed without its .origin.json sidecar is never shipped',
+    )
+    publishSeed(join(cache, 'main.tsbuildinfo'), 'main-seed')
     writeFileSync(join(cache, 'strict.tsbuildinfo'), '{"version":') // truncated write
     const r = seed.stageTscSeeds(stage, env)
     assert.deepEqual(
@@ -62,6 +73,10 @@ describe('remote-tsc-seed: staging and promotion never throw', () => {
       ['main'],
     )
     assert.equal(readFileSync(join(stage, 'seed-tsc.tsbuildinfo'), 'utf8'), buildinfo('main-seed'))
+    assert.equal(
+      JSON.parse(readFileSync(join(stage, 'seed-tsc.tsbuildinfo.origin.json'), 'utf8')).nmReal,
+      '/host/nm',
+    )
     assert.deepEqual(
       r.skipped.map((s: { reason: string }) => s.reason),
       ['invalid_json'],
@@ -72,7 +87,7 @@ describe('remote-tsc-seed: staging and promotion never throw', () => {
       ['{"fileNames":["a.ts"]}', 'missing_version'],
       ['{"version":"5","fileNames":[]}', 'empty_file_names'],
     ])
-      assert.equal(seed.buildinfoDefect(raw), why)
+      assert.equal(tscSeed.buildinfoDefect(raw), why)
   })
 
   it('promotes a pulled-back buildinfo with a .sha stamp only for a main base', () => {
@@ -81,6 +96,14 @@ describe('remote-tsc-seed: staging and promotion never throw', () => {
     const env = { KOVO_TSC_CACHE_DIR: cache }
     const main = join(cache, 'main.tsbuildinfo')
     writeFileSync(pulled, buildinfo('gated'))
+    assert.equal(
+      seed.promotePulledTscSeed(pulled, 'a'.repeat(40), 'main', env).reason,
+      'pulled_unreadable:ENOENT',
+    )
+    writeFileSync(
+      `${pulled}.paths`,
+      'dir=/remote/wt/.kovo\nrootReal=/remote/wt\nnmReal=/remote/nm\nwnmReal=\n',
+    )
     assert.equal(
       seed.promotePulledTscSeed(pulled, 'a'.repeat(40), 'release', env).reason,
       'non_main_base',
@@ -92,6 +115,11 @@ describe('remote-tsc-seed: staging and promotion never throw', () => {
       file: main,
     })
     assert.equal(readFileSync(`${main}.sha`, 'utf8'), `${'a'.repeat(40)}\n`)
+    const origin = JSON.parse(readFileSync(`${main}.origin.json`, 'utf8'))
+    assert.deepEqual(
+      [origin.dir, origin.nmReal, origin.wnmReal],
+      ['/remote/wt/.kovo', '/remote/nm', null],
+    )
     writeFileSync(pulled, '{"version":"5","fileNames":[]}')
     const bad = seed.promotePulledTscSeed(pulled, 'b'.repeat(40), 'main', env)
     assert.equal(bad.reason, 'degenerate_buildinfo:empty_file_names')
@@ -162,10 +190,11 @@ function remoteGateFixture() {
 describe('pool-scheduler remote-gate: host tsc seeds in, green buildinfo out (real process)', () => {
   it('ships both seeds, points the gate at them, and promotes the stamped green buildinfo', () => {
     const fx = remoteGateFixture()
-    writeFileSync(join(fx.cache, 'main.tsbuildinfo'), buildinfo('main-seed'))
-    writeFileSync(join(fx.cache, 'strict.tsbuildinfo'), buildinfo('strict-seed'))
+    publishSeed(join(fx.cache, 'main.tsbuildinfo'), 'main-seed')
+    publishSeed(join(fx.cache, 'strict.tsbuildinfo'), 'strict-seed')
     const gate = [
       'grep -q main-seed "$KOVO_GATE_TSC_CACHE"',
+      'grep -q /host/nm "$KOVO_GATE_TSC_CACHE.origin.json"',
       'grep -q strict-seed "$KOVO_STRICT_CACHE_FILE"',
       'mkdir -p .kovo',
       `printf '%s' '${buildinfo('gated-tip')}' > .kovo/tsc.tsbuildinfo`,
@@ -180,6 +209,13 @@ describe('pool-scheduler remote-gate: host tsc seeds in, green buildinfo out (re
     assert.match(r.stderr, /tsc buildinfo: promoted=true/)
     assert.equal(readFileSync(join(fx.cache, 'main.tsbuildinfo'), 'utf8'), buildinfo('gated-tip'))
     assert.equal(readFileSync(join(fx.cache, 'main.tsbuildinfo.sha'), 'utf8'), `${fx.sha}\n`)
+    const origin = JSON.parse(readFileSync(join(fx.cache, 'main.tsbuildinfo.origin.json'), 'utf8'))
+    assert.match(
+      origin.dir,
+      /\/\.kovo$/,
+      'origin = the remote worktree realpaths from the .paths pull-back',
+    )
+    assert.equal(origin.dir, `${origin.rootReal}/.kovo`)
     assert.deepEqual(
       readdirSync(fx.kovoTmp),
       [],
@@ -189,7 +225,7 @@ describe('pool-scheduler remote-gate: host tsc seeds in, green buildinfo out (re
 
   it('a corrupt seed is skipped and an unstamped green gate never overwrites the host seed', () => {
     const fx = remoteGateFixture()
-    writeFileSync(join(fx.cache, 'main.tsbuildinfo'), buildinfo('main-seed'))
+    publishSeed(join(fx.cache, 'main.tsbuildinfo'), 'main-seed')
     writeFileSync(join(fx.cache, 'strict.tsbuildinfo'), 'not json')
     const gate =
       'test -n "$KOVO_GATE_TSC_CACHE" && test -z "${KOVO_STRICT_CACHE_FILE:-}" && mkdir -p .kovo && echo {} > .kovo/tsc.tsbuildinfo'

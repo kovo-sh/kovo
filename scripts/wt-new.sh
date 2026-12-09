@@ -8,13 +8,13 @@
 # Creates (or, with --reuse, re-attaches) a git worktree and makes it gate-ready in one step:
 #   1. `git worktree add -b <branch> <dir> <base-ref>` (existing branch requires --reuse, which then
 #      runs `git worktree add <dir> <branch>`, or is a no-op when <dir> is already that branch's worktree).
-#   2. Symlinks <main-repo>/node_modules and <main-repo>/worker/node_modules into the worktree and makes
-#      sure both (and the `.kovo/` tsc cache) stay excluded via <git-common-dir>/info/exclude
-#      (never `git add`-able, never untracked noise).
-#   3. Seeds <dir>/.kovo/tsc.tsbuildinfo from the newest valid cached buildinfo
-#      ($KOVO_TSC_CACHE_FILE, ${KOVO_TSC_CACHE_DIR:-~/.cache/kovo}/main.tsbuildinfo, <main-repo>/.kovo/tsc.tsbuildinfo),
-#      rebasing node_modules `fileNames` exactly like `run_typecheck_incremental` in scripts/worker-gate.sh,
-#      so the first `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo` is warm (~5s, not ~28s).
+#   2. Symlinks <main-repo>/node_modules and <main-repo>/worker/node_modules into the worktree and keeps them,
+#      `.kovo/` and `.kovo-handoff.json` excluded via <git-common-dir>/info/exclude (scripts/lib/link-worktree-deps.mts;
+#      never `git add`-able, never untracked noise).
+#   3. Seeds <dir>/.kovo/tsc.tsbuildinfo from the newest usable host seed ($KOVO_TSC_CACHE_FILE,
+#      ${KOVO_TSC_CACHE_DIR:-~/.cache/kovo}/{gate-tsc,main}.tsbuildinfo) via scripts/lib/tsc-seed.mts (the same
+#      installer worker-gate.sh uses), so the first `npx tsc --noEmit --incremental --tsBuildInfoFile
+#      .kovo/tsc.tsbuildinfo` is warm (~5s, not ~28s).
 #   4. Prints a 1-line summary with the incremental tsc command.
 #
 # --seed-only re-runs steps 2–3 on an existing worktree (e.g. a worker missing .kovo/tsc.tsbuildinfo).
@@ -23,7 +23,7 @@ set -euo pipefail
 
 TSC_CMD='npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo'
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'wt-new: %s\n' "$1" >&2; exit "${2:-1}"; }
 
 reuse=0
@@ -47,94 +47,35 @@ done
 common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || die "not inside a git repository"
 main_repo="$(cd "$common_dir/.." && pwd -P)"
 
-# Rebase + atomically install a tsbuildinfo seed. Mirrors scripts/worker-gate.sh run_typecheck_incremental.
+SCRIPT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib"
+
+# Install the newest usable host seed via scripts/lib/tsc-seed.mts (exact `.origin.json` re-anchoring + TS version
+# check). Prints the installed seed path, kept-local, none, or invalid-seed (every candidate rejected).
 seed_tsbuildinfo() {
-  local wt="$1" local_file="$1/.kovo/tsc.tsbuildinfo" cand best="" best_mtime=0 mtime
+  local wt="$1" out
   local candidates=()
   [[ -n "${KOVO_TSC_CACHE_FILE:-}" ]] && candidates+=("$KOVO_TSC_CACHE_FILE")
-  candidates+=("${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}/main.tsbuildinfo" "$main_repo/.kovo/tsc.tsbuildinfo")
-  for cand in "${candidates[@]}"; do
-    [[ -f "$cand" ]] || continue
-    [[ "$(cd "$(dirname "$cand")" && pwd -P)/$(basename "$cand")" == "$(cd "$wt" && pwd -P)/.kovo/tsc.tsbuildinfo" ]] && continue
-    mtime="$(stat -c %Y "$cand" 2>/dev/null || stat -f %m "$cand")"
-    if (( mtime > best_mtime )); then best="$cand"; best_mtime="$mtime"; fi
-  done
-  if [[ -z "$best" ]]; then echo "none"; return 0; fi
-  if [[ -f "$local_file" && ! "$best" -nt "$local_file" ]]; then echo "kept-local"; return 0; fi
-  mkdir -p "$wt/.kovo"
-  if node - "$wt" "$best" "$local_file" <<'EOF' 2>/dev/null; then echo "$best"; else rm -f "$local_file"; echo "invalid-seed"; fi
-const fs = require('node:fs');
-const path = require('node:path');
-
-const [rootDir, seedFile, localFile] = process.argv.slice(2);
-const raw = fs.readFileSync(seedFile, 'utf8');
-const data = JSON.parse(raw);
-if (!data || typeof data !== 'object' || !Array.isArray(data.fileNames)) {
-  process.exit(1);
-}
-
-const localDir = path.dirname(localFile);
-const toPosix = (p) => p.split(path.sep).join('/');
-const nmPath = path.join(rootDir, 'node_modules');
-const wnmPath = path.join(rootDir, 'worker', 'node_modules');
-const nmRel = fs.existsSync(nmPath) ? toPosix(path.relative(localDir, fs.realpathSync(nmPath))) : null;
-const wnmRel = fs.existsSync(wnmPath) ? toPosix(path.relative(localDir, fs.realpathSync(wnmPath))) : null;
-
-if (nmRel || wnmRel) {
-  data.fileNames = data.fileNames.map((entry) => {
-    if (typeof entry !== 'string') return entry;
-    if (wnmRel) {
-      const wm = entry.match(/^(?:\.\.\/)+.*?(?:^|\/)worker\/node_modules(\/.*)$/);
-      if (wm) return `${wnmRel}${wm[1]}`;
-    }
-    if (nmRel) {
-      const nm = entry.match(/^(?:\.\.\/)+.*?(?:^|\/)node_modules(\/.*)$/);
-      if (nm) return `${nmRel}${nm[1]}`;
-    }
-    return entry;
-  });
-}
-
-const tmpFile = `${localFile}.tmp.${process.pid}`;
-fs.writeFileSync(tmpFile, JSON.stringify(data));
-fs.renameSync(tmpFile, localFile);
-EOF
-}
-
-# Ensure `/<rel>` is excluded via the shared info/exclude (idempotent).
-ensure_excluded() {
-  local rel="$1" exclude="$common_dir/info/exclude"
-  mkdir -p "$common_dir/info"
-  touch "$exclude"
-  grep -qxF "/$rel" "$exclude" || printf '/%s\n' "$rel" >>"$exclude"
-}
-
-# Symlink <main-repo>/<rel> into the worktree. Prints linked|present|absent|conflict.
-link_modules() {
-  local wt="$1" rel="$2" src="$main_repo/$2" dst="$1/$2"
-  ensure_excluded "$rel"
-  if [[ ! -d "$src" ]]; then echo "absent"; return 0; fi
-  if [[ -L "$dst" ]]; then
-    [[ "$(readlink -f "$dst")" == "$(readlink -f "$src")" ]] && echo "linked" || echo "conflict"
-    return 0
-  fi
-  if [[ -e "$dst" ]]; then echo "present"; return 0; fi
-  [[ -d "$(dirname "$dst")" ]] || { echo "absent"; return 0; }
-  ln -s "$src" "$dst"
-  echo "linked"
+  candidates+=("${KOVO_GATE_TSC_CACHE:-${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}/gate-tsc.tsbuildinfo}")
+  candidates+=("${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}/main.tsbuildinfo")
+  out="$(node "$SCRIPT_LIB/tsc-seed.mts" install --root "$wt" --local "$wt/.kovo/tsc.tsbuildinfo" \
+    --keep-newer-local "${candidates[@]}")" || true
+  case "$out" in
+    installed=*) echo "${out#installed=}" ;;
+    kept-local|none) echo "$out" ;;
+    *) echo "invalid-seed" ;;
+  esac
 }
 
 prepare_worktree() {
-  local wt="$1" nm wnm seed="skipped"
-  nm="$(link_modules "$wt" node_modules)"
-  wnm="$(link_modules "$wt" worker/node_modules)"
-  [[ "$nm" == conflict ]] && printf 'wt-new: warning: %s/node_modules is a symlink to a different tree; left untouched\n' "$wt" >&2
-  [[ "$wnm" == conflict ]] && printf 'wt-new: warning: %s/worker/node_modules is a symlink to a different tree; left untouched\n' "$wt" >&2
-  if (( seed_tsc == 1 )); then
-    ensure_excluded ".kovo/" # local tsc cache; already in Kovo's .gitignore, enforced here for any checkout
-    seed="$(seed_tsbuildinfo "$wt")"
-  fi
-  PREP_SUMMARY="node_modules=$nm worker/node_modules=$wnm tsc-seed=$seed"
+  local wt="$1" links seed="skipped"
+  links="$(node "$SCRIPT_LIB/link-worktree-deps.mts" --source "$main_repo" --wt "$wt")" \
+    || die "linking node_modules into $wt failed"
+  [[ " $links " == *" node_modules=conflict "* ]] \
+    && printf 'wt-new: warning: %s/node_modules is a symlink to a different tree; left untouched\n' "$wt" >&2
+  [[ " $links " == *" worker/node_modules=conflict "* ]] \
+    && printf 'wt-new: warning: %s/worker/node_modules is a symlink to a different tree; left untouched\n' "$wt" >&2
+  (( seed_tsc == 1 )) && seed="$(seed_tsbuildinfo "$wt")"
+  PREP_SUMMARY="$links tsc-seed=$seed"
 }
 
 if (( seed_only == 1 )); then

@@ -703,8 +703,7 @@ if (( PREFLIGHT == 1 )); then
     "build-consumer ${PREFLIGHT_BUILD_DEFERRED}) — ${PREFLIGHT_TEST_REASON}"
 fi
 
-GATE_LOG_ROOT="$HOME/.cache/kovo/tmp"
-mkdir -p "$GATE_LOG_ROOT" && GATE_LOG_DIR="$(mktemp -d "$GATE_LOG_ROOT/kovo-worker-gate-XXXXXX")" || exit 2
+GATE_LOG_DIR="$(mktemp -d "$KOVO_TMPDIR/kovo-worker-gate-XXXXXX")" || exit 2
 
 # Every background check runs in its OWN process group (`set -m` while forking) so fail-fast can
 # kill a whole subtree (run-fast-tests.sh -> node --test -> suites) with one `kill -- -<pgid>`.
@@ -838,6 +837,7 @@ TSC_CACHE_DIR="${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}"
 TSC_CACHE_FILE="${KOVO_TSC_CACHE_FILE:-${TSC_CACHE_DIR}/main.tsbuildinfo}"
 TSC_GATE_CACHE_FILE="${KOVO_GATE_TSC_CACHE:-${TSC_CACHE_DIR}/gate-tsc.tsbuildinfo}"
 TSC_LOCAL_BUILDINFO="${ROOT}/.kovo/tsc.tsbuildinfo"
+TSC_SEED_MTS="$(dirname -- "$GATE_SELF")/lib/tsc-seed.mts"
 TSC_INCREMENTAL="${KOVO_TSC_INCREMENTAL:-1}"
 TSC_SEEDED=0
 TSC_PREPARE_RC=0
@@ -869,42 +869,9 @@ tsc_should_seed() {
   [[ -f "$TSC_CACHE_FILE" ]] && [[ ! -f "$TSC_LOCAL_BUILDINFO" || "$TSC_CACHE_FILE" -nt "$TSC_LOCAL_BUILDINFO" ]] \
     && ! tsc_local_warm "$TSC_CACHE_FILE"
 }
-# Rebase dependency paths when worktrees share node_modules at different relative depths.
+# Install a host seed re-anchored onto this worktree's realpaths (exact `.origin.json` mapping, TS version check).
 tsc_seed_buildinfo() {
-  node - "$ROOT" "$1" "$TSC_LOCAL_BUILDINFO" <<'EOF' 2>/dev/null
-const fs = require('node:fs');
-const path = require('node:path');
-const [rootDir, seedFile, localFile] = process.argv.slice(2);
-const raw = fs.readFileSync(seedFile, 'utf8');
-const data = JSON.parse(raw);
-if (!data || typeof data !== 'object' || !Array.isArray(data.fileNames) || data.fileNames.length === 0
-    || typeof data.version !== 'string' || data.version.length === 0) {
-  process.exit(1);
-}
-const localDir = path.dirname(localFile);
-const toPosix = (p) => p.split(path.sep).join('/');
-const nmPath = path.join(rootDir, 'node_modules');
-const wnmPath = path.join(rootDir, 'worker', 'node_modules');
-const nmRel = fs.existsSync(nmPath) ? toPosix(path.relative(localDir, fs.realpathSync(nmPath))) : null;
-const wnmRel = fs.existsSync(wnmPath) ? toPosix(path.relative(localDir, fs.realpathSync(wnmPath))) : null;
-if (nmRel || wnmRel) {
-  data.fileNames = data.fileNames.map((entry) => {
-    if (typeof entry !== 'string') return entry;
-    if (wnmRel) {
-      const wm = entry.match(/^(?:\.\.\/)+(?:.*?\/)?worker\/node_modules(\/.*)$/);
-      if (wm) return `${wnmRel}${wm[1]}`;
-    }
-    if (nmRel) {
-      const nm = entry.match(/^(?:\.\.\/)+(?:.*?\/)?node_modules(\/.*)$/);
-      if (nm) return `${nmRel}${nm[1]}`;
-    }
-    return entry;
-  });
-}
-const tmpFile = `${localFile}.tmp.${process.pid}`;
-fs.writeFileSync(tmpFile, JSON.stringify(data));
-fs.renameSync(tmpFile, localFile);
-EOF
+  node "$TSC_SEED_MTS" install --root "$ROOT" --local "$TSC_LOCAL_BUILDINFO" "$1" >/dev/null
 }
 
 tsc_clear_buildinfo() {
@@ -961,11 +928,9 @@ run_typecheck_incremental() {
   tsc_clear_buildinfo && "${tsc[@]}"
 }
 
+# Publish the local buildinfo (+ `.origin.json` sidecar, + `.sha` stamp when given) via scripts/lib/tsc-seed.mts.
 tsc_publish_buildinfo() {
-  local cache="$1" tmp="$1.tmp.$$"
-  mkdir -p -- "$(dirname -- "$cache")" && cp -- "$TSC_LOCAL_BUILDINFO" "$tmp" && mv -fT -- "$tmp" "$cache" && return 0
-  rm -f -- "$tmp"
-  return 1
+  node "$TSC_SEED_MTS" publish --root "$ROOT" --from "$TSC_LOCAL_BUILDINFO" --to "$1" ${2:+--sha "$2"}
 }
 
 tsc_pid=""
@@ -1235,10 +1200,10 @@ else
       if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO"; then
         tsc_publish_buildinfo "$TSC_GATE_CACHE_FILE" || echo "typecheck: could not update gate cache" >&2
         git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
-        if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" \
-          && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]] \
-          && tsc_publish_buildinfo "$TSC_CACHE_FILE" 2>/dev/null; then
-          cp "${TSC_LOCAL_BUILDINFO}.sha" "${TSC_CACHE_FILE}.sha" 2>/dev/null || rm -f "${TSC_CACHE_FILE}.sha"
+        if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" && -s "${TSC_LOCAL_BUILDINFO}.sha" \
+          && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]]; then
+          tsc_publish_buildinfo "$TSC_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha")" \
+            || echo "typecheck: could not update the main seed" >&2
         fi
       fi
     else

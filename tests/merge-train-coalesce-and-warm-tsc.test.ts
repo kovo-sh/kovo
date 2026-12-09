@@ -12,8 +12,10 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -25,6 +27,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url))
 const q = await import(pathToFileURL(join(SCRIPTS, 'lib/merge-train-queue.mjs')).href)
 const mb = await import(pathToFileURL(join(SCRIPTS, 'merge-batch.mjs')).href)
+const seeds = await import(pathToFileURL(join(SCRIPTS, 'lib/tsc-seed.mts')).href)
+const treeCache = await import(pathToFileURL(join(SCRIPTS, 'lib/gate-tree-cache.mts')).href)
 const pl = await import(pathToFileURL(join(SCRIPTS, 'lib/pool-leases.mjs')).href)
 const sched = await import(pathToFileURL(join(SCRIPTS, 'pool-scheduler.mjs')).href)
 const ph = await import(pathToFileURL(join(SCRIPTS, 'lib/pool-headroom.mjs')).href)
@@ -76,9 +80,11 @@ function gateFixture(t: TestContext) {
     'fixture',
   )
   git('update-ref', 'HEAD', head)
-  for (const d of ['scripts', 'bin', 'node_modules/.bin'])
+  for (const d of ['scripts/lib', 'bin', 'node_modules/.bin', 'node_modules/typescript'])
     mkdirSync(join(repo, d), { recursive: true })
   copyFileSync(join(SCRIPTS, 'worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
+  symlinkSync(join(SCRIPTS, 'lib/tsc-seed.mts'), join(repo, 'scripts/lib/tsc-seed.mts'))
+  writeFileSync(join(repo, 'node_modules/typescript/package.json'), '{"version":"5.9.3"}\n')
   writeFileSync(
     join(repo, 'scripts/run-static-checks.ts'),
     'throw new Error("serial runner must not run")\n',
@@ -142,14 +148,25 @@ printf '%s' '${buildinfo('green')}' > .kovo/tsc.tsbuildinfo
   }
   const attempts = () => readFileSync(join(repo, 'compiler-attempts'), 'utf8').trim().split('\n')
   const resetLocal = () => rmSync(join(repo, '.kovo'), { recursive: true, force: true })
-  return { cacheDir, local, run, attempts, resetLocal }
+  /** Publish `marker` as a host seed (+ `.origin.json`) the way a green gate in this checkout would. */
+  const publishSeed = (file: string, marker: string) => {
+    const real = realpathSync(repo)
+    const paths = {
+      dir: `${real}/.kovo`,
+      rootReal: real,
+      nmReal: `${real}/node_modules`,
+      wnmReal: null,
+    }
+    assert.ok(seeds.publishRaw(buildinfo(marker), file, paths, null).ok)
+  }
+  return { cacheDir, local, run, attempts, resetLocal, publishSeed }
 }
 
 test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through stale seeds, publishes atomically', async t => {
-  const { cacheDir, local, run, attempts, resetLocal } = gateFixture(t)
+  const { cacheDir, local, run, attempts, resetLocal, publishSeed } = gateFixture(t)
   const mainSeed = join(cacheDir, 'main.tsbuildinfo')
   const gateCache = join(cacheDir, 'gate-tsc.tsbuildinfo')
-  writeFileSync(mainSeed, buildinfo('main-seed'))
+  publishSeed(mainSeed, 'main-seed')
 
   // Fresh worktree, no gate cache yet: warm from the main seed; the green buildinfo lands in the SAME dir.
   const first = await run()
@@ -159,8 +176,13 @@ test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through 
   assert.equal(readFileSync(gateCache, 'utf8'), readFileSync(local, 'utf8'))
   assert.deepEqual(
     readdirSync(cacheDir).sort(),
-    ['gate-tsc.tsbuildinfo', 'main.tsbuildinfo'],
-    'no tmp leftovers',
+    [
+      'gate-tsc.tsbuildinfo',
+      'gate-tsc.tsbuildinfo.origin.json',
+      'main.tsbuildinfo',
+      'main.tsbuildinfo.origin.json',
+    ],
+    'no tmp leftovers; every published seed carries its origin sidecar',
   )
 
   // Fresh worktree + corrupt gate cache: falls through to the main seed (not cold), then republishes by rename.
@@ -185,35 +207,85 @@ test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through 
   assert.equal(markerOf(gateCache), 'green')
 })
 
-test('merge-batch promotes only a real green gate buildinfo into the host seed, stamped with the tip', t => {
+test('promoteMainSeed promotes only a real green gate buildinfo into the host seed, stamped with the tip', t => {
   const wt = tmp(t, 'kovo-coalesce-wt-')
   const cacheDir = join(tmp(t, 'kovo-coalesce-cache-'), 'nested')
   const env = { KOVO_TSC_CACHE_DIR: cacheDir }
   const seed = join(cacheDir, 'main.tsbuildinfo')
   const tip = 'c'.repeat(40)
-  assert.deepEqual(mb.promoteTscSeed(wt, tip, 'main', env), {
+  const src = { root: wt, from: join(wt, '.kovo/tsc.tsbuildinfo') }
+  assert.deepEqual(seeds.promoteMainSeed(src, tip, 'main', env), {
     promoted: false,
-    reason: 'no buildinfo',
+    reason: 'no_buildinfo',
     file: seed,
   })
   mkdirSync(join(wt, '.kovo'))
   writeFileSync(join(wt, '.kovo/tsc.tsbuildinfo'), buildinfo('tip'))
-  assert.deepEqual(mb.promoteTscSeed(wt, tip, 'main', env), {
+  assert.deepEqual(seeds.promoteMainSeed(src, tip, 'main', env), {
     promoted: true,
     reason: '',
     file: seed,
   })
   assert.equal(markerOf(seed), 'tip')
   assert.equal(readFileSync(`${seed}.sha`, 'utf8').trim(), tip)
-  assert.deepEqual(readdirSync(cacheDir).sort(), ['main.tsbuildinfo', 'main.tsbuildinfo.sha'])
+  assert.equal(JSON.parse(readFileSync(`${seed}.origin.json`, 'utf8')).rootReal, realpathSync(wt))
+  assert.deepEqual(readdirSync(cacheDir).sort(), [
+    'main.tsbuildinfo',
+    'main.tsbuildinfo.origin.json',
+    'main.tsbuildinfo.sha',
+  ])
 
   writeFileSync(
     join(wt, '.kovo/tsc.tsbuildinfo'),
     JSON.stringify({ version: '5.9.3', fileNames: [] }),
   )
-  assert.equal(mb.promoteTscSeed(wt, 'd'.repeat(40), 'main', env).reason, 'degenerate buildinfo')
+  assert.equal(
+    seeds.promoteMainSeed(src, 'd'.repeat(40), 'main', env).reason,
+    'degenerate_buildinfo:empty_file_names',
+  )
   assert.equal(markerOf(seed), 'tip', 'a degenerate buildinfo never clobbers the seed')
-  assert.equal(mb.promoteTscSeed(wt, tip, 'dev', env).reason, 'non-main base')
+  assert.equal(seeds.promoteMainSeed(src, tip, 'dev', env).reason, 'non_main_base')
+})
+
+test('gate PASS cache key binds the installed dependency lockfiles; a host npm ci invalidates the PASS', t => {
+  const repo = tmp(t, 'kovo-gate-cache-deps-')
+  const notes = new Map<string, string>()
+  // Injected git port: fixed trees, blob ids and an in-memory refs/notes/gate-cache.
+  const git = (_cwd: string, args: string[]) => {
+    if (args[0] === 'notes' && args.includes('show')) {
+      const note = notes.get(args.at(-1)!)
+      return note === undefined ? { ok: false, out: '' } : { ok: true, out: note }
+    }
+    if (args[0] === 'notes') {
+      notes.set(args.at(-1)!, args[args.indexOf('-m') + 1]!)
+      return { ok: true, out: '' }
+    }
+    const ref = String(args.at(-1))
+    return { ok: true, out: (ref.startsWith('base') ? 'b' : 'a').repeat(40) }
+  }
+  const req = { baseSha: 'base', tipSha: 'tip', gateCmd: 'bash scripts/worker-gate.sh' }
+  const lock = (rel: string, body: string) => {
+    mkdirSync(join(repo, rel, '..'), { recursive: true })
+    writeFileSync(join(repo, rel), body)
+  }
+  lock('node_modules/.package-lock.json', '{"packages":{"a":"1"}}')
+  const key = treeCache.gateCacheKey(git, repo, req)
+  assert.ok(treeCache.recordGatePass(git, repo, key))
+  assert.equal(
+    treeCache.lookupGateCache(git, repo, treeCache.gateCacheKey(git, repo, req), {}).hit,
+    true,
+  )
+  assert.match(notes.get('a'.repeat(40))!, new RegExp(` deps=${key.deps} host=local `))
+  lock('worker/node_modules/.package-lock.json', '{"packages":{}}')
+  assert.equal(
+    treeCache.lookupGateCache(git, repo, treeCache.gateCacheKey(git, repo, req), {}).hit,
+    false,
+  )
+  rmSync(join(repo, 'worker'), { recursive: true })
+  lock('node_modules/.package-lock.json', '{"packages":{"a":"2"}}')
+  const reinstalled = treeCache.gateCacheKey(git, repo, req)
+  assert.notEqual(reinstalled.deps, key.deps)
+  assert.equal(treeCache.lookupGateCache(git, repo, reinstalled, {}).hit, false)
 })
 
 // ------------------------------------------------------------------------------------------------
