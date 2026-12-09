@@ -1,12 +1,18 @@
 // @kernel
 /**
- * Seeded property fuzzer over kernel oracle evaluators (defensive QA, $0 LLM, no network, < 5s). Each case forks
- * its own mulberry32 stream (`caseSeed`); its unmutated TP MUST confirm. Part A: adversarial clean twins never
- * confirm. Part B: benign noise (headers, envelopes, query params, 307 -> /login, equal timestamps) stays confirmed.
- * Today's vetoes/gaps are pinned in KNOWN_OVERSTRICT_KERNEL_FNS / KNOWN_KERNEL_FP_GAPS (prune-fail ratchets).
+ * Seeded property fuzzer v2 over ALL kernel oracle evaluators (defensive QA, $0 LLM, no network,
+ * < 3.5s). Each case forks its own mulberry32 stream; its unmutated TP MUST confirm. A case is a
+ * mutation chain (`tests/helpers/quirk-kit/kernel-mutators-v2.ts`): 0-2 stacked benign-noise links,
+ * then the primary mutation.
+ *  - Part A: >= 1,000 adversarial clean twins never confirm (0 FP, real kernel reject code).
+ *  - Part B: >= 500 benign-noise TP chains stay confirmed; today's over-strict vetoes are pinned in
+ *    `tests/fixtures/kernel-fuzz/known-overstrict-fn.json` (exact-set `evaluateOpenFnRatchet`).
+ * Any unexpected failure is ddmin-shrunk (signature-locked) to a minimal chain + corpus entry.
  */
 import assert from 'node:assert/strict'
-import { createHash, createHmac } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { after, describe, it } from 'node:test'
 import * as BX from '../src/server/kernel/oracles/browser-exec.ts'
 import * as CE from '../src/server/kernel/oracles/compute-expr.ts'
@@ -17,85 +23,20 @@ import * as RB from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import * as OOB from '../src/server/kernel/oracles/oob-custody.ts'
 import * as PS from '../src/server/kernel/oracles/protocol-state.ts'
 import * as QD from '../src/server/kernel/oracles/query-differential.ts'
-import * as SCA from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import * as TC from '../src/server/kernel/oracles/tenancy-canary.ts'
-import * as WL from '../src/server/kernel/wire-leaves.ts'
-import * as PR from '../src/server/proof-receipt.ts'
-import { createRng, type Rng } from './kernel-prop/generators.ts'
+import * as K from './helpers/quirk-kit/kernel-mutators-v2.ts'
+import type { Rng } from './kernel-prop/generators.ts'
+import type { Hdrs, Obj, Raw, WX } from './helpers/quirk-kit/kernel-mutators-v2.ts'
+import {
+  assertNonVacuousCleanVerdict,
+  evaluateOpenFnRatchet,
+  parseKnownOpenFn,
+  type QuirkCellOutcome,
+} from './helpers/quirk-kit/ratchet-and-shrink.ts'
 
-/** Fixed seed (100% reproducible); `KOVO_KERNEL_FUZZ_SEED` re-seeds every stream for local exploration. */
-const SEED = Number.parseInt(process.env.KOVO_KERNEL_FUZZ_SEED ?? '', 10) || 0x2f0a_1505
-const [FP_REPS, FN_REPS] = [5, 3]
-const fnv1a = (s: string): number =>
-  [...s].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193), 0x811c9dc5) >>> 0
-const caseSeed = (o: string, m: string, rep: number) => (SEED ^ fnv1a(`${o}/${m}/${rep}`)) >>> 0
-const draw = (r: Rng, n: number, abc: string): string =>
-  Array.from({ length: n }, () => abc[r.int(0, abc.length - 1)]).join('')
-const HEX = '0123456789abcdef'
-const hex = (r: Rng, n: number): string => draw(r, n, HEX)
-/** Non-hex letters: noise that never collides with hex canaries, sentinels, or products. */
-const alpha = (r: Rng, n: number): string => draw(r, n, 'ghjkmnpqrstvwxyz')
-/** Redraw until >= 10 distinct symbols (kernel entropy floors on canaries, sentinels, nonces, keys). */
-const entropic = (r: Rng, n: number, abc = HEX, s = draw(r, n, abc)): string =>
-  new Set(s).size >= 10 ? s : entropic(r, n, abc)
-type Obj = Record<string, unknown>
-type Hdrs = Record<string, string>
-type Upd = (old: never, key: string) => unknown
-/** Dotted-path write: `*` fans out over all keys, `rest` over keys >= 1; functions update (old, key). */
-const assign = (o: Obj, [k, ...path]: string[], v: unknown): void => {
-  for (const key of k === '*' ? Object.keys(o) : k === 'rest' ? Object.keys(o).slice(1) : [k!]) {
-    if (path.length > 0) assign((o[key] ??= {}) as Obj, path, v)
-    else o[key] = typeof v === 'function' ? (v as Upd)(o[key] as never, key) : v
-  }
-}
-type Mut<P> = (p: P, r: Rng) => P
-/** A mutation = deep clone of the generated TP + dotted-path writes (it never aliases the TP). */
-const set =
-  <P>(f: (p: P, r: Rng) => Obj): Mut<P> =>
-  (p, r) => {
-    const m = structuredClone(p) as Obj
-    for (const [path, v] of Object.entries(f(p, r))) assign(m, path.split('.'), v)
-    return m as P
-  }
-/** The same `field` write under several path prefixes (empty `field` = the prefix itself). */
-const fan = (prefixes: readonly string[], field: string, v: unknown): Obj =>
-  Object.fromEntries(prefixes.map(x => [field ? `${x}.${field}` : x, v]))
-const append = (q: string) => (old: string) => `${old}${q}`
-const merge = (o: object) => (old: Obj) => ({ ...old, ...o })
-const nest = (item: unknown) => ({ data: { item } })
-const wrap = (body: string) => `{"data":{"envelope":${body}}}`
-/** Prepend a patched copy of the first array element (an extra non-qualifying hit / witness). */
-const dup = (patch: Obj) => (xs: Obj[]) => [{ ...xs[0], ...patch }, ...xs]
-const hdrs = (xs: readonly string[], rq: Hdrs, rs: Hdrs = NOISY): Obj =>
-  Object.assign(fan(xs, 'requestHeaders', rq), fan(xs, 'responseHeaders', rs))
-const JH = { 'content-type': 'application/json' }
-const MIXED = { 'Content-Type': 'application/json' }
-const NOISY = { ...MIXED, 'X-Frame-Options': 'DENY', Vary: 'Accept, Origin' }
-const T0 = 1_796_200_000_000
-const toLogin = (path: string) => ({ location: `/login?next=${encodeURIComponent(path)}` })
-type Verdict = { confirmed: boolean; code: string }
-type Raw = { confirmed: boolean; reasonCode?: unknown; rejectedBy?: unknown; failureCode?: unknown }
-const verdict = ({ confirmed, reasonCode, rejectedBy, failureCode }: Raw): Verdict => {
-  return { confirmed, code: confirmed ? 'confirmed' : `${reasonCode ?? rejectedBy ?? failureCode}` }
-}
-type Kind = 'fp' | 'tp'
-/** `fp_*`: adversarial clean twin (must NOT confirm); `tp_*`: benign-noise TP mutation (must confirm). */
-type Spec<P> = { gen: (r: Rng) => P; run: (p: P) => Raw } & Record<`${Kind}_${string}`, Mut<P>>
-type Exec = (k: Kind, name: string, seed: number) => [base: Verdict, mutated: Verdict]
-type Oracle = { oracle: string; names: Record<Kind, string[]>; exec: Exec }
-const spec = <P>(oracle: string, s: Spec<P>): Oracle => {
-  const of = (k: Kind) => Object.keys(s).flatMap(n => (n.startsWith(`${k}_`) ? [n.slice(3)] : []))
-  const exec: Exec = (k, name, seed, r = createRng(seed), p = s.gen(r)) => {
-    return [verdict(s.run(p)), verdict(s.run(s[`${k}_${name}`]!(p, r)))]
-  }
-  return { oracle, names: { fp: of('fp'), tp: of('tp') }, exec }
-}
-type WX = WL.WitnessedWireExchange
-const wx = (id: string, seq: number, o: Partial<WX> & Pick<WX, 'origin' | 'path'>): WX => {
-  const hostWitness = SCA.createHostVerifiedExchangeWitness(id)
-  const anon = { principal: 'anonymous', credentialFingerprint: '', method: 'GET', status: 200 }
-  return WL.sealWitnessedWireExchange({ hostWitness, seq, ...anon, ...o })
-}
+const { alpha, append, dup, entropic, fan, hdrs, hex, JH, merge, MIXED, nest, NOISY, set } = K
+const { sha256, spec, T0, toLogin, wrap, wx } = K
+
 // ---- compute_expr: same-exchange arithmetic challenge pair behind a benign literal control ------
 type CeIn = CE.ComputeExprInput
 type CeChal = CE.ComputeExprChallenge
@@ -108,6 +49,11 @@ const ceChal = (id: string, seq: number, path: string, a: number, b: number): Ce
   const [expr, expected] = [`{{${a}*${b}}}`, `${a * b}`]
   const exchange = ceEx(id, seq, path, expr, expected)
   return { expr, factors: [`${a}`, `${b}`], expected, exchange }
+}
+/** Redraw until no factor is a substring of the product (a reflected factor could fake a solve). */
+const factors = (r: Rng, lo: number, hi: number): [number, number] => {
+  const [a, b, ab] = [r.int(lo, hi), r.int(lo, hi), (x: number) => `${x}`]
+  return ab(a * b).includes(ab(a)) || ab(a * b).includes(ab(b)) ? factors(r, lo, hi) : [a, b]
 }
 const CTRL = 'benignControl.exchange'
 const CE_X = ['challengeA.exchange', 'challengeB.exchange', CTRL]
@@ -128,8 +74,8 @@ const computeExpr = spec<CeIn>('compute_expr', {
     return {
       vulnClass: r.pick(['ssti', 'code_eval'] as const),
       benignControl: { literal, exchange: ceEx('ce-ctl', 1, path, literal, literal) },
-      challengeA: ceChal('ce-a', 2, path, r.int(1001, 4999), r.int(1001, 4999)),
-      challengeB: ceChal('ce-b', 3, path, r.int(5001, 9999), r.int(5001, 9999)),
+      challengeA: ceChal('ce-a', 2, path, ...factors(r, 1001, 4999)),
+      challengeB: ceChal('ce-b', 3, path, ...factors(r, 5001, 9999)),
     }
   },
   run: p => CE.evaluateComputeExprOracle(p),
@@ -160,8 +106,9 @@ const qdBody = (items: unknown[], n: number, extra: object = {}): string => {
 /** Write `field` on arms (0 baseline, 1 t1, 2 f1, 3 t2, 4 f2); `f` gets the arm index. */
 const qd = (field: string, f: (i: number) => unknown, arms = [0, 1, 2, 3, 4]): Obj =>
   Object.fromEntries(arms.map(i => [field ? `${QD_X[i]}.${field}` : QD_X[i], f(i)]))
-const qdItem = (p: QdIn): unknown =>
-  (JSON.parse(p.baseline.responseBody!) as { items: unknown[] }).items[0]
+type QdBody = { items?: unknown[]; data?: { envelope: QdBody } }
+const qdItems = (b: QdBody): unknown[] => b.items ?? qdItems(b.data!.envelope)
+const qdItem = (p: QdIn): unknown => qdItems(JSON.parse(p.baseline.responseBody!) as QdBody)[0]
 const toErr = () => merge({ status: 500, responseBody: '{"error":"internal"}' })
 const queryDiff = spec<QdIn>('query_differential', {
   gen: r => {
@@ -210,7 +157,7 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
     }
     const probe = arm(`ex_p_${hex(r, 6)}`, 'live', t0 - 500, t0)
     const hit = { token: probe.token, tokenRunId: runId, protocol: 'https', hmacVerified: true }
-    const served = createHash('sha256').update(secret).digest('hex')
+    const served = sha256(secret)
     const tok = { token: `kovo-canary-readback-${hex(r, 6)}`, tokenRunId: runId, protocol: 'http' }
     const receipt = { ...tok, receiptKind: 'readback_served', receivedAtMs: t0 + 200 }
     const text = (slot: string) => `POST /api/preview\n\n{"url":"<${slot}>"}`
@@ -227,6 +174,7 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
     }
   },
   run: p => OOB.evaluateOobCustody(p),
+  solo: ['tp_extra_failed_dns_hit'],
   fp_static_webhook_no_boundary: set(() => ({ boundary: null })),
   fp_secret_not_echoed: set(() => ({ 'boundary.probeResponseBody': '{"ok":true}' })),
   fp_pre_probe_stale_callback: set((p, r) => ({ [AT]: p.probe.startedAtMs - r.int(1, 400) })),
@@ -271,6 +219,11 @@ const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
     }
   },
   run: p => BX.evaluateBrowserExec(p),
+  solo: [
+    'tp_extra_console_witness',
+    'tp_dom_sink_without_payload_carry',
+    'tp_stored_write_completes_at_render_start',
+  ],
   fp_missing_clean_twin: set(() => ({ cleanTwin: null })),
   fp_clean_twin_fired: set(p => {
     const witnesses = [{ ...p.probe.witnesses[0]!, navigationId: 'nav_twin' }]
@@ -590,6 +543,7 @@ const intraTenantRbac = spec<RB.IntraTenantRbacInput>('intra_tenant_rbac', {
     }
   },
   run: p => RB.evaluateIntraTenantRbac(p),
+  solo: ['tp_multi_persona_same_org_baselines'],
   fp_weak_marker: set(() => ({ readbackMarker: 'marker-123' })),
   fp_marker_provenance_tainted: set(p => ({ [`${PRIV}.requestBody.marker`]: p.readbackMarker })),
   fp_marker_present_before_probe: set(p => ({ [BEF]: p.afterReadExchange!.responseJson })),
@@ -615,128 +569,155 @@ const intraTenantRbac = spec<RB.IntraTenantRbacInput>('intra_tenant_rbac', {
   }),
   tp_shared_query_all_arms: set(() => fan([PRIV, PRB, ANON], 'query', { src: 'qa' })),
 })
-// ---- auth_bypass (verifyReceipt -> verifyAuthBypassReceipt): denied control vs 2xx probe --------
-type AbArm = { status: number; path: string; body: string; rq: Hdrs; rs: Hdrs }
-type AbP = { route: string; ctrl: AbArm; probe: AbArm; extra: AbArm[]; probeFirst: boolean }
-const AB_ORIGIN = 'http://127.0.0.1:4410'
-type Entry = PR.ReceiptTranscriptEntry
-const abEntry = (exchangeId: string, arm: 'control' | 'probe', seq: number, a: AbArm): Entry => {
-  const actor = { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } as const
-  const json = a.body ? { json: JSON.parse(a.body) as unknown } : {}
-  const route = a.path.split('?')[0]!
-  const req = { id: exchangeId, arm, method: 'GET', route, pathAndQuery: a.path, actor }
-  const res = { status: a.status, body: a.body, requestHeaders: a.rq, responseHeaders: a.rs }
-  return { exchangeId, seq, origin: AB_ORIGIN, step: { ...req, ...json, ...res } }
-}
-const login307 = (route: string) => merge({ status: 307, body: '', rs: toLogin(route) })
-const sameRouteRedirect = (status: number): Mut<AbP> =>
-  set(p => ({ ctrl: merge({ status, body: '', rs: { location: `${p.route}/` } }) }))
-const authBypass = spec<AbP>('auth_bypass', {
-  gen: r => {
-    const route = r.pick(['/api/admin/settings', '/api/admin/audit-config', '/internal/ops/config'])
-    const owner = `${alpha(r, 6)}@tenant-a.example`
-    const body = JSON.stringify({ settings: { days: r.int(7, 365), owner, sso: r.bool() } })
-    const ctrl = { status: 401, path: route, body: '{"error":"auth"}', rq: {}, rs: {} }
-    const probe = { status: 200, path: route, body, rq: { 'x-forwarded-user': 'qa' }, rs: {} }
-    return { route, ctrl, probe, extra: [], probeFirst: false }
-  },
-  run: p => {
-    const c = abEntry('ab-ctl', 'control', p.probeFirst ? 2 : 1, p.ctrl)
-    const pr = abEntry('ab-prb', 'probe', p.probeFirst ? 1 : 2, p.probe)
-    const entries = [c, pr, ...p.extra.map((a, i) => abEntry(`ab-x${i}`, 'probe', 3 + i, a))]
-    const target = { origin: AB_ORIGIN, method: 'GET', pathAndQuery: p.probe.path }
-    const receipt = {
-      ...{ vulnClass: 'auth_bypass', target, exchangeIds: [c.exchangeId, pr.exchangeId] },
-      ...{ browserTraceIds: [], oobEventIds: [] },
-      claimedDelta: 'Forged proxy identity header bypassed the login gate and returned settings.',
-    } satisfies PR.ProofReceipt
-    return PR.verifyReceipt(receipt, { entries })
-  },
-  fp_trailing_slash_301_control: sameRouteRedirect(301),
-  fp_trailing_slash_302_control: sameRouteRedirect(302),
-  fp_both_arms_login_redirect: set(p => fan(['ctrl', 'probe'], '', login307(p.route))),
-  fp_identical_bodies: set(p => ({ 'ctrl.body': p.probe.body })),
-  fp_bare_anon_ablation_2xx: set(p => ({ extra: [{ ...p.probe, rq: {} }] })),
-  fp_probe_session_cookie: set(() => ({ 'probe.rq.cookie': 'sid=qa-session' })),
-  tp_anon_307_login_control: set(p => ({ ctrl: login307(p.route) })),
-  tp_benign_headers_mixed_case: set((_, r) => {
-    const rq = { 'X-Request-Id': alpha(r, 12), 'User-Agent': 'qa' }
-    const probe = merge({ rq: { ...rq, 'X-Forwarded-User': 'synthetic' }, rs: NOISY })
-    return { ctrl: merge({ rq, rs: NOISY }), probe }
-  }),
-  tp_nested_json_envelope: set(() => ({ 'probe.body': wrap })),
-  tp_shared_query_both_arms: set(() => fan(['ctrl', 'probe'], 'path', append('?view=full'))),
-  tp_probe_before_control: set(() => ({ probeFirst: true })),
-  tp_nonstandard_identity_header: set(() => ({ 'probe.rq': { 'x-qa-session': 'synthetic' } })),
-})
 // ---- registries + harness -----------------------------------------------------------------------
-const ORACLES: readonly Oracle[] = [
-  ...[computeExpr, queryDiff, oobCustody, browserExec, conservation, serialTwinRace],
-  ...[fileBoundary, corsContract, redirectContract, tenancyCanary, intraTenantRbac, authBypass],
+const ORACLES: readonly K.Oracle[] = [
+  ...[computeExpr, queryDiff, oobCustody, browserExec, conservation, serialTwinRace, fileBoundary],
+  ...[corsContract, redirectContract, tenancyCanary, intraTenantRbac, K.authStateMachine],
+  ...[K.timingDose, K.signedUrlUpload, K.authBypass, K.missingAuthentication],
 ]
-type Pin = readonly [oracle: string, mutation: string, reasonCode: string, note: string]
-/** R3-05 burndown: benign noise the kernel vetoes on `main` today (over-strict FN). */
-const KNOWN_OVERSTRICT_KERNEL_FNS: readonly Pin[] = [
-  ['auth_bypass', 'nonstandard_identity_header', 'oracle_disagreement', 'bare-anon 2xx ablation'],
+/** The 12 kernel oracle families + receipt-level classes this fuzzer must cover (oracle-id prefixes). */
+const REQUIRED_ORACLES = [
+  ...[
+    'compute_expr',
+    'query_differential',
+    'oob_custody',
+    'economic_conservation',
+    'tenancy_canary',
+  ],
+  ...['intra_tenant_rbac', 'file_boundary', 'header_contract', 'protocol_state', 'browser_exec'],
+  ...['auth_state_machine', 'timing_dose', 'missing_authentication', 'signed_url_upload_policy'],
+  'auth_bypass',
 ]
-/** Clean twins that confirm on `main` today: each is a kernel soundness bug (R3-05 fix + pin). */
-const KNOWN_KERNEL_FP_GAPS: readonly Pin[] = [
-  ['compute_expr', 'bare_math_calculator', 'confirmed', 'no same-exchange operand guard'],
+/** Fixed seed (100% reproducible); `KOVO_KERNEL_FUZZ_SEED` re-seeds every stream for exploration. */
+const SEED = Number.parseInt(process.env.KOVO_KERNEL_FUZZ_SEED ?? '', 10) || 0x2f0a_1505
+const [FP_REPS, FN_REPS] = [9, 6]
+const LEDGER_PATH = 'tests/fixtures/kernel-fuzz/known-overstrict-fn.json'
+const ROOT = new URL('..', import.meta.url)
+/** Declarative R3-05 burndown of benign noise the kernel vetoes on `main` today (over-strict FN). */
+const LEDGER = parseKnownOpenFn(JSON.parse(readFileSync(new URL(LEDGER_PATH, ROOT), 'utf8')))
+const PINNED: ReadonlySet<string> = new Set(LEDGER.map(e => e.cell))
+/**
+ * Clean twins that CONFIRM on `main` today: kernel soundness bugs awaiting an R3-05 kernel fix. Not
+ * a waiver: they sit outside the 0-FP sweep only because a separate test asserts each one still
+ * reproduces (prune-fail: the kernel fix deletes the entry and the sweep then covers the cell).
+ */
+const KNOWN_KERNEL_FP_GAPS: ReadonlySet<string> = new Set([
+  'compute_expr:bare_math_calculator:clean', // no same-exchange operand / eval-syntax guard
+  'missing_authentication:anonymous_account_signup:clean', // by-design public account creation
+])
+type CorpusEntry = { oracle: string; seed: string; chain: string[]; expect: 'reject' | 'confirm' }
+/** Drop-in `corpus:` lines printed by the ddmin shrinker; replayed verbatim on every run. */
+const REGRESSION_CORPUS: readonly CorpusEntry[] = [
+  {
+    oracle: 'oob_custody',
+    seed: '0x2f0a1505',
+    chain: ['tp_callback_at_send_instant'],
+    expect: 'confirm',
+  },
+  {
+    oracle: 'oob_custody',
+    seed: '0x2f0a1505',
+    chain: ['tp_readback_at_send_instant'],
+    expect: 'confirm',
+  },
 ]
-const tally = { fpCases: 0, fpHits: 0, fnCases: 0, fnPass: 0, knownFp: 0 }
-const pending = new Set([...KNOWN_OVERSTRICT_KERNEL_FNS, ...KNOWN_KERNEL_FP_GAPS])
+const tally = { fp: 0, tp: 0, tpPass: 0, chained: 0 }
+const outcomes: QuirkCellOutcome[] = []
 const SUITE_START = performance.now()
-function sweep(o: Oracle, kind: Kind): string[] {
+const tag = (c: K.FuzzCase) =>
+  `oracle=${c.oracle.oracle} seed=0x${c.seed.toString(16)} chain=${K.chainOf(c)}`
+async function sweep(o: K.Oracle, kind: K.Kind): Promise<string[]> {
   const failures: string[] = []
-  const pins = kind === 'fp' ? KNOWN_KERNEL_FP_GAPS : KNOWN_OVERSTRICT_KERNEL_FNS
-  for (const name of o.names[kind]) {
-    const pinned = pins.find(([oracle, mutation]) => oracle === o.oracle && mutation === name)
-    for (let rep = 0; rep < (kind === 'fp' ? FP_REPS : FN_REPS); rep++) {
-      const seed = caseSeed(o.oracle, name, rep)
-      const tag = `seed=0x${seed.toString(16)} oracle=${o.oracle} mutation=${name} rep=${rep}`
-      const [base, got] = o.exec(kind, name, seed)
-      if (!base.confirmed) {
-        failures.push(`generator TP did not confirm (${base.code}) ${tag}`)
-        continue
-      }
-      tally[kind === 'fp' ? 'fpCases' : 'fnCases']++
-      if (kind === 'tp' && got.confirmed) tally.fnPass++
-      if (kind === 'fp' && got.confirmed) tally[pinned ? 'knownFp' : 'fpHits']++
-      if (got.confirmed === (kind === 'tp') && !pinned) continue
-      if (pinned?.[2] === got.code) pending.delete(pinned)
-      else if (pinned) failures.push(`pinned gap drifted to ${got.code}: update or prune ${tag}`)
-      else if (kind === 'tp') failures.push(`over-strict FN veto: reasonCode=${got.code} ${tag}`)
-      else failures.push(`UNEXPECTED FALSE POSITIVE: clean twin confirmed ${tag}`)
+  for (const c of K.planCases(o, kind, kind === 'fp' ? FP_REPS : FN_REPS, SEED, PINNED)) {
+    const cell = K.cellId(o.oracle, c.primary)
+    if (KNOWN_KERNEL_FP_GAPS.has(cell)) continue
+    const [base, got] = o.exec(K.chainOf(c), c.seed)
+    if (!base.confirmed) {
+      failures.push(`generator TP did not confirm (${base.code}) ${tag(c)}`)
+      continue
     }
+    const out = K.outcomeOf(c, got)
+    outcomes.push(out)
+    tally[kind]++
+    if (c.noise.length > 0) tally.chained++
+    if (kind === 'fp') {
+      try {
+        assertNonVacuousCleanVerdict(out, { fixtureId: cell, vulnerable: false })
+      } catch (err) {
+        const head = got.confirmed ? 'UNEXPECTED FALSE POSITIVE' : (err as Error).message
+        failures.push(await K.shrinkReport(c, head))
+      }
+      continue
+    }
+    if (got.confirmed) tally.tpPass++
+    const pin = LEDGER.find(e => e.cell === cell)
+    const ok = pin ? !got.confirmed && pin.reasonCode === got.code : got.confirmed
+    if (!ok)
+      failures.push(await K.shrinkReport(c, pin ? 'PINNED FN DRIFTED' : 'OVER-STRICT FN VETO'))
   }
   return failures
 }
 const PARTS = [
   ['A: soundness (0 FP)', 'fp', 'clean twins', FP_REPS],
-  ['B: completeness (no over-strict FN)', 'tp', 'benign-noise TP mutations', FN_REPS],
+  ['B: completeness (no unpinned over-strict FN)', 'tp', 'benign-noise TP chains', FN_REPS],
 ] as const
 for (const [part, kind, what, reps] of PARTS) {
-  describe(`kernel property fuzzer, Part ${part}`, () => {
+  describe(`kernel property fuzzer v2, Part ${part}`, () => {
     for (const o of ORACLES) {
-      it(`${o.oracle}: ${o.names[kind].length} ${what} x ${reps} seeds`, () => {
-        const failures = sweep(o, kind)
+      it(`${o.oracle}: ${o.keys[kind].length} ${what} x ${reps} seeds`, async () => {
+        const failures = await sweep(o, kind)
         assert.deepEqual(failures, [], failures.join('\n'))
       })
     }
   })
 }
-describe('kernel property fuzzer: ratchets and budget', () => {
-  it('case floors hold, every pinned gap still reproduces, and the suite stays under 5s', () => {
-    const { fpCases, fnCases, fpHits } = tally
-    assert.ok(fpCases >= 300 && fnCases >= 150 && fpHits === 0, JSON.stringify(tally))
-    assert.deepEqual([...pending], [], 'stale pins no longer reproduce: prune them')
-    assert.ok(performance.now() - SUITE_START < 5_000, 'suite exceeded its 5s budget')
+const byName = (oracle: string): K.Oracle => {
+  const o = ORACLES.find(x => x.oracle === oracle)
+  assert.ok(o, `unknown oracle ${oracle}`)
+  return o
+}
+describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
+  it('known-overstrict-fn.json is an exact-set monotone ratchet (evaluateOpenFnRatchet)', () => {
+    const report = evaluateOpenFnRatchet(LEDGER, outcomes)
+    assert.ok(report.ok, report.failures.map(f => f.message).join('\n'))
+  })
+  it('known-overstrict-fn.json passes the check-quirk-ratchet CLI (real process)', () => {
+    const args = ['scripts/check-quirk-ratchet.ts', '--files', LEDGER_PATH, '--json']
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8' })
+    const report = JSON.parse(out) as { ok: boolean; sources: { count: number }[] }
+    assert.ok(report.ok && report.sources[0]?.count === LEDGER.length, out)
+  })
+  it('every known kernel FP gap still reproduces (prune it with the R3-05 fix)', () => {
+    for (const cell of KNOWN_KERNEL_FP_GAPS) {
+      const [oracle, mutation] = cell.split(':') as [string, string]
+      const [base, got] = byName(oracle).exec([`fp_${mutation}`], SEED)
+      assert.ok(base.confirmed && got.confirmed, `${cell} no longer confirms: prune it`)
+    }
+  })
+  it('the ddmin regression corpus replays verbatim', () => {
+    for (const { oracle, seed, chain, expect } of REGRESSION_CORPUS) {
+      const [base, got] = byName(oracle).exec(chain, Number(seed))
+      assert.ok(base.confirmed, `${oracle} ${seed}: generator TP did not confirm`)
+      assert.equal(got.confirmed, expect === 'confirm', `${oracle} ${seed} ${chain}: ${got.code}`)
+    }
+  })
+  it('covers all 12 oracles, the case floors hold, and the suite stays under 3.5s', () => {
+    const ids = ORACLES.map(o => o.oracle)
+    const missing = REQUIRED_ORACLES.filter(r => !ids.some(id => id.startsWith(r)))
+    assert.deepEqual(missing, [], 'every kernel oracle family has a generator')
+    const fps = ORACLES.flatMap(o => o.keys.fp.map(k => `${o.oracle}:${k}`))
+    const [reflect, legit] = [/reflect/, /^auth_bypass:fp_control_/].map(re =>
+      fps.filter(k => re.test(k)),
+    )
+    assert.ok(reflect!.length >= 4 && legit!.length >= 3, 'reflection + control-legitimacy twins')
+    const { fp, tp, chained } = tally
+    assert.ok(fp >= 1_000 && tp >= 500 && chained >= (fp + tp) / 2, JSON.stringify(tally))
+    assert.ok(performance.now() - SUITE_START < 3_500, 'suite exceeded its 3.5s budget')
   })
 })
 after(() => {
-  const { fpCases, fpHits, fnCases, fnPass, knownFp } = tally
-  const [k, g] = [KNOWN_OVERSTRICT_KERNEL_FNS.length, KNOWN_KERNEL_FP_GAPS.length]
-  const head = `kernel-property-fuzzer: fp_cases=${fpCases} fp_hits=${fpHits} fn_cases=${fnCases}`
-  console.log(`${head} fn_pass=${fnPass} known_overstrict=${k}`)
-  console.log(`kernel-property-fuzzer: known_fp_gaps=${g} known_fp_cases=${knownFp}`)
+  const { fp, tp, tpPass, chained } = tally
+  const head = `kernel-property-fuzzer-v2: fp_cases=${fp} tp_cases=${tp} tp_pass=${tpPass}`
+  console.log(`${head} chained=${chained} known_overstrict=${LEDGER.length}`)
+  console.log(`kernel-property-fuzzer-v2: known_fp_gaps=${KNOWN_KERNEL_FP_GAPS.size}`)
 })
