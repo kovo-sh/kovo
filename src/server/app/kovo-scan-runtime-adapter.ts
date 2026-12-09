@@ -936,19 +936,16 @@ function createRuntimeKernelPort(deps: {
   const reject = (oracle: string, reasonCode: string, hint?: string): RuntimeProveResult => {
     bump(`kernel.rejected.${reasonCode}`)
     // `hint` rides along to the engine (JSON) so a misrouted oracle is recoverable in one turn.
-    const out: RuntimeProveResult & { readonly hint?: string } = {
-      confirmed: false,
-      oracle,
-      reasonCode,
-      ...(hint !== undefined ? { hint } : {}),
-    }
-    return out
+    return { confirmed: false, oracle, reasonCode, ...(hint !== undefined ? { hint } : {}) }
   }
   return {
     listOracles: () => proveHost.listOracles(),
-    runProofScript: input => {
+    runProofScript: async input => {
       bump('kernel.prove_calls')
-      return proveHost.runProofScript(input)
+      // The host settles directly, bypassing the public prove() counter path.
+      const outcome = await proveHost.runProofScript(input)
+      bump(outcome.confirmed ? 'kernel.confirmed' : `kernel.rejected.${outcome.reasonCode ?? 'kernel_rejected'}`)
+      return outcome
     },
     // Zero-custody explore round (`kovo.round === 0`): never settles, never reaches the kernel or a finding.
     runExploreScript: input => proveHost.runExploreScript(input),

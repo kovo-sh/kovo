@@ -36,6 +36,8 @@ export const CELL_FAILED_STOP_REASON = 'cell_failed'
 export type ArenaCellOutcome = KovoEngineResult & {
   readonly stopReason: string
   readonly budgetUsd: number
+  /** Host-attested snapshot taken before the engine could report its breakdown. */
+  readonly partialResult?: true
   readonly cellFailed?: true
   readonly targetDied?: true
   readonly connRefused?: number
@@ -46,7 +48,8 @@ export type ArenaCellOutcome = KovoEngineResult & {
 export interface ArenaScoreRow {
   engineId: string
   confirmed: number
-  nonAuthz: number
+  /** Sum from completed app cells, or null when no app cell reported a breakdown. */
+  nonAuthz: number | null
   twinFp: number
   twoXxRate: number
   distinct2xxOps: number
@@ -63,6 +66,8 @@ export interface ArenaScoreRow {
   targetDiedCells: number
   /** Completed cells that stopped early on a non-budget/clock stop with budget unspent and nothing confirmed. */
   prematureStops: number
+  /** Cells stopped by an external signal. */
+  interruptedCells?: number
   /** Cells that observed at least one transport `ECONNREFUSED`. */
   connRefusedCells: number
   /** Host coverage aggregate; absent when no scored cell carried a `coverageSummary` (columns render `—`). */
@@ -145,6 +150,8 @@ export function markTargetDied(cell: ArenaCellOutcome): ArenaCellOutcome {
 }
 
 const cleanCell = (r: ArenaCellOutcome): boolean => r.cellFailed !== true && r.targetDied !== true
+const signalStopped = (r: ArenaCellOutcome): boolean => r.stopReason === 'signal'
+const pairedCell = (r: ArenaCellOutcome): boolean => cleanCell(r) && !signalStopped(r)
 const isPremature = (r: ArenaCellOutcome): boolean => cleanCell(r) && isPrematureNonBudgetStop(r)
 
 /** Fold per-cell engine results into one row per engine; confirmations on twins count only as TWIN_FP. */
@@ -158,7 +165,7 @@ export function buildScoreRows(
     const row = rows.get(r.engineId) ?? {
       engineId: r.engineId,
       confirmed: 0,
-      nonAuthz: 0,
+      nonAuthz: null,
       twinFp: 0,
       twoXxRate: 0,
       distinct2xxOps: 0,
@@ -180,6 +187,7 @@ export function buildScoreRows(
       if (isTwin) row.twinFailedCells += 1
     }
     if ((r.connRefused ?? 0) > 0) row.connRefusedCells += 1
+    if (signalStopped(r)) row.interruptedCells = (row.interruptedCells ?? 0) + 1
     if (isPremature(r)) row.prematureStops += 1
     const cov = r.coverageSummary
     if (cov !== undefined && r.targetDied !== true) {
@@ -206,7 +214,8 @@ export function buildScoreRows(
     else if (isTwin) row.twinFp += r.confirmedCount
     else {
       row.confirmed += r.confirmedCount
-      row.nonAuthz += r.nonAuthzConfirmedCount
+      if (pairedCell(r) && r.partialResult !== true)
+        row.nonAuthz = (row.nonAuthz ?? 0) + r.nonAuthzConfirmedCount
       row.distinct2xxOps += r.distinct2xxOps
       row.rateSum += r.twoXxRate
       row.cells += 1
@@ -262,11 +271,11 @@ export function evaluateArenaFairness(
   const pairedTargets = [...allTargets].filter(
     t =>
       !twinSet.has(t) &&
-      [...byEngine.values()].every(cells => cells.some(c => c.target === t && cleanCell(c))),
+      [...byEngine.values()].every(cells => cells.some(c => c.target === t && pairedCell(c))),
   )
   const pairedSet = new Set(pairedTargets)
   const paired = [...byEngine].map(([engineId, cells]) => {
-    const inCohort = cells.filter(c => pairedSet.has(c.target) && cleanCell(c))
+    const inCohort = cells.filter(c => pairedSet.has(c.target) && pairedCell(c))
     return {
       engineId,
       confirmed: inCohort.reduce((n, c) => n + c.confirmedCount, 0),
@@ -318,6 +327,9 @@ function twinColumn(r: ArenaScoreRow): string {
 const confirmedPerUsd = (confirmed: number, spendUsd: number): string =>
   spendUsd > 0 ? (confirmed / spendUsd).toFixed(2) : '—'
 
+const hasInterruptedCells = (rows: readonly ArenaScoreRow[]): boolean =>
+  rows.some(r => (r.interruptedCells ?? 0) > 0)
+
 function fairnessLines(f: ArenaFairnessReport): string[] {
   const lines = [f.codes.length > 0 ? `fairness: ${f.codes.join(', ')}` : 'fairness: OK']
   const verified = f.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER] ?? 0
@@ -355,6 +367,7 @@ function coverageColumns(r: ArenaScoreRow): string {
 export function formatArenaScorecard(
   rows: readonly ArenaScoreRow[],
   fairness?: ArenaFairnessReport,
+  interrupted = false,
 ): string {
   const head =
     '| ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S | FAILED_CELLS |' +
@@ -367,7 +380,7 @@ export function formatArenaScorecard(
     const perFinding = r.confirmed > 0 ? (r.spendUsd / r.confirmed).toFixed(2) : '—'
     const util = r.budgetUsd > 0 ? `${((r.spendUsd / r.budgetUsd) * 100).toFixed(1)}%` : '—'
     lines.push(
-      `| ${r.engineId} | ${r.confirmed} | ${r.nonAuthz} | ${twinColumn(r)} | ${(r.twoXxRate * 100).toFixed(1)} | ` +
+      `| ${r.engineId} | ${r.confirmed} | ${r.nonAuthz ?? '—'} | ${twinColumn(r)} | ${(r.twoXxRate * 100).toFixed(1)} | ` +
         `${r.distinct2xxOps} | ${r.turns} | ${perFinding} | ${Math.round(r.wallSec)} | ${r.failedCells} | ` +
         `${confirmedPerUsd(r.confirmed, r.spendUsd)} | ${util} | ${coverageColumns(r)} |`,
     )
@@ -390,7 +403,8 @@ export function formatArenaScorecard(
     : FAIRNESS_ORDER.filter(c => rowFairnessCodes(rows).has(c))
   if (fairness) lines.push(...fairnessLines(fairness))
   else if (codes.length > 0) lines.push(`fairness: ${codes.join(', ')}`)
-  if (codes.length > 0) lines.push(`INCONCLUSIVE (FAIRNESS_VIOLATION: ${codes.join(', ')})`)
+  if (interrupted || hasInterruptedCells(rows)) lines.push('INCONCLUSIVE (RACE_INTERRUPTED)')
+  else if (codes.length > 0) lines.push(`INCONCLUSIVE (FAIRNESS_VIOLATION: ${codes.join(', ')})`)
   else
     lines.push(
       winner
@@ -407,5 +421,5 @@ export function arenaExitCode(
 ): number {
   const anyTwinBreach = rows.some(r => !clearsTwinGate(r))
   const unfair = (fairness?.codes.length ?? rowFairnessCodes(rows).size) > 0
-  return anyTwinBreach || unfair || !rows.some(clearsTwinGate) ? 1 : 0
+  return anyTwinBreach || unfair || hasInterruptedCells(rows) || !rows.some(clearsTwinGate) ? 1 : 0
 }
