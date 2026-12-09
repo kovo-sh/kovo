@@ -239,12 +239,13 @@ const DIGIT_KEY_RE = /^\d+$/
 /**
  * SL4-05: GraphQL / tRPC batch under-arity or JSON-RPC response ids != request ids fail closed (`error`). A
  * non-batch-shaped refusal without a JSON-RPC `id` keeps its decode; a non-batch-shaped `ok` fails closed.
+ * R3-05: the failure keeps `hasSubstantiveData` so an id-mismatched anon reply still feeds the public-route veto.
  */
 function guardBatchArity(
   transport: ProtocolTransport, decoded: DecodedRequest, json: unknown, body: CodecResponseDecode,
 ): CodecResponseDecode {
   if (json === undefined) return body
-  const failed: CodecResponseDecode = { outcome: 'error', hasSubstantiveData: false }
+  const failed: CodecResponseDecode = { outcome: 'error', hasSubstantiveData: body.hasSubstantiveData }
   if (transport === 'jsonrpc' && decoded.rpcIds !== undefined && decoded.rpcIds.length > 0) {
     if (!Array.isArray(json) && !(isRecord(json) && hasOwn.call(json, 'id')) && body.outcome !== 'ok') return body
     const want = decoded.rpcIds.filter(id => id !== '').sort(), got = (Array.isArray(json) ? json : [json]).map(rpcIdKey).sort()

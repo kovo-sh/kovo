@@ -723,6 +723,7 @@
     "r305-same-persona-bac-peer-decoy-control-fp",
     "r305-same-persona-bola-read-foreign-control-hop-decoy-fp",
     "r305-same-persona-bola-read-own-403-hop-decoy-fp",
+    "r305-vs5b-jsonrpc-anon-id-mismatch-public-veto-fp",
     "r4-h5-h6-rbac-fp",
     "role-mutation-anon-control-spoof-fp",
     "role-mutation-different-actor-readback-fp",

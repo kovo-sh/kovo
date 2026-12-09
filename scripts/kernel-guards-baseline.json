@@ -6,7 +6,7 @@
     "maxFileBytes": 45056
   },
   "totals": {
-    "totalBytes": 2954294,
+    "totalBytes": 2954427,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -707,7 +707,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/operation-ir.ts": {
-      "bytes": 31192,
+      "bytes": 31325,
       "longLines": 4,
       "maxLineLength": 173,
       "is2xxCopies": 0,

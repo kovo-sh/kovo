@@ -24,6 +24,7 @@
 | VS-FIX-5B-10 | `rawGqlEnvs` (`operation-ir.ts`)              | GraphQL multipart requests (`operations` field) failed the arg view and collection-selection match.         | Fall back to the sole `operations` multipart JSON field, the same envelope `parseGraphqlRequestView` reads.                                                                                       |
 | SL4-04       | `recordWebsocketExchange` exchange id         | The target-authored `x-kovo-exchange-id` upgrade header became the recorded exchange id.                    | The WS exchange id is always host-minted (`<runId>:r<round>:ws<seq>`), and the header is dropped from the recorded headers.                                                                       |
 | SL4-05       | `decodeProtocolResponse` (`operation-ir.ts`)  | Batch decoders accepted under-arity answers and JSON-RPC id mismatches.                                     | `guardBatchArity`: GraphQL / tRPC item count below the sub-operation count, or JSON-RPC response ids that are not exactly the request's non-notification ids -> `error`.                          |
+| VS-FIX-5B-11 | `guardBatchArity` (`operation-ir.ts`)          | R3-05 review: the arity / id failure also cleared `hasSubstantiveData`, so an anon reply whose id the server type-normalized (served data) dropped out of every public-route veto and the attacker probe confirmed. | The failure keeps the decoder's `hasSubstantiveData` (outcome stays `error`); pin `r305-vs5b-jsonrpc-anon-id-mismatch-public-veto-fp`. |
 
 ## Residuals
 
@@ -32,3 +33,5 @@
   `codecs/trpc.ts` still decodes them; reconciling that codec is a separate (non-kernel) stream.
 - `app/kovo-scan-runtime-ws.ts` counts `elapsed >= timeoutMs` as a tarpit timeout. A raw probe to a server that
   never answers a sent message now waits up to the caller `timeoutMs` (previously clipped at 1200ms).
+- R3-05 review: a Flight `T` text row is now a data row with no wordlist classification, so a long error/denial *text* result on a probe reads as `success` (inline string rows are classified). A confirm still needs victim-bound content.
+- R3-05 review: the multipart `operations` arg view ignores the `map` part, which can replace a mapped variable server-side.
