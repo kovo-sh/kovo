@@ -1,7 +1,6 @@
 /**
- * Scenario prompts and instructions for the coordinator chat (`agentTurn`) plus the planning
- * helpers the live recon planner uses (det-lead summaries, multi-hop step signals, wall-clock
- * settlement thresholds).
+ * Scenario prompts and instructions for the coordinator chat (`agentTurn`) plus the shared
+ * prompt-contract types (already-confirmed refs, code-audit suspects, persona resource queues).
  *
  * The v5–v8 worker-loop prompts, KOVO_VERIFY_* tool guidance, settlement / early-exit directives
  * and worker tool schemas were deleted with the v5–v8 host worker loop (KILL-DEAD-ENGINE Tier A).
@@ -22,25 +21,6 @@ export function truncateUtf8Head(text: string, maxBytes: number): string {
 export const defaultPlannerMaxTurns = 20
 export const defaultCodeAuditMaxTurns = 30
 export const defaultPatchMaxTurns = 20
-export const AGENTIC_DET_LEAD_LIMIT = 8
-
-const STANDARD_WALL_CLOCK_SETTLEMENT_BUFFER_MS = 15_000
-const STANDARD_WALL_CLOCK_SETTLEMENT_SHARE = 0.8
-const MULTIHOP_WALL_CLOCK_SETTLEMENT_BUFFER_MS = 25_000
-const MULTIHOP_WALL_CLOCK_SETTLEMENT_SHARE = 0.82
-
-/**
- * Single authoritative elapsed-ms threshold at which wall-clock settlement fires:
- *  - Multi-hop `chain` assignments settle at `max(wallClockMs - 25s, wallClockMs * 0.82)`.
- *  - Standard assignments settle at `max(wallClockMs - 15s, wallClockMs * 0.80)`.
- */
-export function wallClockSettlementMs(wallClockMs: number, isMultiHop = false): number {
-  const wall = Math.max(1, Math.floor(wallClockMs))
-  if (isMultiHop) {
-    return Math.max(1, Math.min(wall, Math.max(wall - MULTIHOP_WALL_CLOCK_SETTLEMENT_BUFFER_MS, Math.floor(wall * MULTIHOP_WALL_CLOCK_SETTLEMENT_SHARE))))
-  }
-  return Math.max(1, Math.min(wall, Math.max(wall - STANDARD_WALL_CLOCK_SETTLEMENT_BUFFER_MS, Math.floor(wall * STANDARD_WALL_CLOCK_SETTLEMENT_SHARE))))
-}
 
 export interface CodeAuditSuspectData {
   subkind: 'code_audit_suspect'; repo: string; file: string; line: number; routeOrAction: string
@@ -174,77 +154,6 @@ export interface AlreadyConfirmedRef {
   findingId?: string | null
 }
 
-export interface DetLeadSummary {
-  probeClass: string
-  endpoint?: string | null
-  method?: string | null
-  param?: string | null
-  exchangeId?: string | null
-  signalSummary?: string | null
-  verifyFailureReason?: string | null
-}
-
-function cleanPromptValue(value: unknown, maxBytes: number): string {
-  if (typeof value !== 'string') return ''
-  return truncateUtf8Head(value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(), maxBytes)
-}
-
-/**
- * Derive top-K det_lead summaries from facts already passed to the specialist prompt
- * (`parentFacts`). The deterministic engine persists these with `data.kind === 'det_lead'`;
- * no new storage or execution wiring is required.
- */
-export function detLeadsFromParentFacts(
-  parentFacts?: readonly { kind?: string; data?: Record<string, unknown> }[],
-): DetLeadSummary[] {
-  const leads: Array<DetLeadSummary & { signalScore: number }> = []
-  for (const fact of parentFacts ?? []) {
-    const data = fact.data
-    if (!data || data.kind !== 'det_lead') continue
-    const anomalies = Array.isArray(data.anomalies) ? data.anomalies : []
-    const anomalyTypes = anomalies
-      .map(a => (a && typeof a === 'object' && typeof (a as { type?: unknown }).type === 'string'
-        ? (a as { type: string }).type
-        : ''))
-      .filter(Boolean)
-    const reason = typeof data.reason === 'string'
-      ? data.reason
-      : typeof data.summary === 'string'
-        ? data.summary
-        : ''
-    const signalSummary = cleanPromptValue(
-      reason || anomalyTypes.join(', ') || `${String(data.probeClass ?? 'unknown')} lead`,
-      220,
-    )
-    const verifyFailureReason = typeof data.verifyFailureReason === 'string'
-      ? data.verifyFailureReason
-      : typeof data.failureReason === 'string'
-        ? data.failureReason
-        : typeof data.verdict === 'string' && data.verdict !== 'confirmed'
-          ? data.verdict
-          : null
-    leads.push({
-      probeClass: cleanPromptValue(data.probeClass, 48) || 'unknown',
-      ...(typeof data.endpoint === 'string' ? { endpoint: cleanPromptValue(data.endpoint, 160) } : {}),
-      ...(typeof data.method === 'string' ? { method: cleanPromptValue(data.method, 10).toUpperCase() } : {}),
-      ...(typeof data.param === 'string' ? { param: cleanPromptValue(data.param, 48) } : {}),
-      ...(typeof data.exchangeId === 'string' ? { exchangeId: cleanPromptValue(data.exchangeId, 64) } : {}),
-      signalSummary,
-      ...(verifyFailureReason ? { verifyFailureReason: cleanPromptValue(verifyFailureReason, 120) } : {}),
-      signalScore: anomalyTypes.length * 10 + (data.canaryId ? 6 : 0) + (data.exchangeId ? 2 : 0),
-    })
-  }
-  return leads
-    .sort((a, b) => {
-      if (a.signalScore !== b.signalScore) return b.signalScore - a.signalScore
-      const left = `${a.endpoint ?? ''} ${a.method ?? ''} ${a.probeClass}`
-      const right = `${b.endpoint ?? ''} ${b.method ?? ''} ${b.probeClass}`
-      return left < right ? -1 : left > right ? 1 : 0
-    })
-    .slice(0, Math.min(10, AGENTIC_DET_LEAD_LIMIT + 2))
-    .map(({ signalScore: _score, ...lead }) => lead)
-}
-
 // ---------------------------------------------------------------------------
 // Prompt Builders
 // ---------------------------------------------------------------------------
@@ -268,48 +177,6 @@ export function coordinatorPrompt(input: {
   turnsUsed?: number
 }): string {
   return JSON.stringify({ task: 'coordinator status', ...input })
-}
-
-export interface MultiHopStepMatchInput {
-  title: string
-  hypothesis?: string | null
-  category?: string | null
-  skills?: readonly string[]
-  dependsOnStepIds?: readonly string[]
-  dependsOnFactIds?: readonly string[]
-}
-
-const DET_LEAD_STEP_TITLE_RE = /\bdet[_ ]lead\b|\blead upgrade\b/i
-
-const MULTI_HOP_STEP_TEXT_RE =
-  /\[chain_hops=|\bhopCheckpoint\b|\bmulti[- ]?(?:hop|step|stage)\b|\bchain_step\b|\bchain_continuation\b|\bclean[- ]?session\s+chain\b|\bcompose\s+verified\s+intermediates\b|\bcausal\s+proof\b|\bproof\s+gap\b|\bfinal\s+confirm(?:ation)?\b|(?<![a-z0-9])(?:composite|prefix|startswith|edge|proxy|cross[- _]?tenant|cross[- _]?service|tenant[- _]?boundary|async(?:hronous)?|signed[- _]?urls?|readiness|cache)(?![a-z0-9])/i
-
-const MULTI_HOP_STAGE_ARROW_RE =
-  /(?:\/[A-Za-z0-9._:{}/-]+|[A-Za-z][A-Za-z0-9_./:-]{1,})(?:\s+[A-Za-z0-9_./:-]{1,24}){0,3}\s*(?:(?<!-)->|→)\s*(?:\d+[.)]\s*)?(?:\/[A-Za-z0-9._:{}/-]+|[A-Za-z][A-Za-z0-9_./:-]{1,})/
-
-/**
- * Shared multi-hop step matcher used by both `isMultiHopChainStep` (dispatch/wall-clock) and
- * `workerInvestigationPrompt` (`multiHopDirectives`) so late-wave planner multi-stage steps
- * and cross-service / proxy / edge-bypass / async / tenant-boundary / composite verification
- * steps receive both the scaled 270s–300s wall-clock window and full composite directives.
- */
-export function matchesMultiHopStepSignal(step: MultiHopStepMatchInput): boolean {
-  if ((step.dependsOnStepIds?.length ?? 0) > 0) return true
-  if ((step.dependsOnFactIds?.length ?? 0) >= 2) return true
-  if ((step.skills ?? []).some(skill =>
-    skill === 'multihop-chains'
-    || skill === 'chain-primitives'
-    || skill.startsWith('chain:')
-    || skill.startsWith('chain_continuation:')
-    || skill.startsWith('checkpoint_cap:'),
-  )) {
-    return true
-  }
-  if (DET_LEAD_STEP_TITLE_RE.test(step.title)) return false
-  const text = `${step.title} ${step.hypothesis ?? ''} ${step.category ?? ''}`
-  if (MULTI_HOP_STEP_TEXT_RE.test(text)) return true
-  if ((text.includes('->') || text.includes('→')) && MULTI_HOP_STAGE_ARROW_RE.test(text)) return true
-  return false
 }
 
 function transportEvidence(observation: PublicObservation) {

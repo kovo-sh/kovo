@@ -9,7 +9,6 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { buildWorldGraphSnapshot } from '../src/server/discovery/graph/world-graph.ts'
 import {
   buildAgentScriptReceipt,
   defaultHostMintedOracle,
@@ -625,31 +624,5 @@ console.log('confirmed: true')
       openAttempt: makeFactory(),
     })
     assert.equal(standaloneFnVerdict.confirmed, true, `${standaloneFnVerdict.reason}: ${standaloneFnVerdict.detail}`)
-  })
-
-  test('World Graph planner snapshot marks floor-confirmed routes confirmed without 10-item truncation', () => {
-    const confirmed = Array.from({ length: 14 }, (_, i) => ({
-      origin: 'http://127.0.0.1:4101',
-      method: 'GET',
-      path: `/api/v1/resource-${i + 1}/:id`,
-      cwe: 'CWE-639',
-      probeClass: 'broken-access-control',
-    }))
-
-    // The World Graph planner input marks every floor-confirmed template confirmed (no 10-item cap)
-    // and ranks the remaining unconfirmed surface first.
-    const snapshot = buildWorldGraphSnapshot({
-      runId: 'run-confirmed-refs',
-      approvedOrigins: ['http://127.0.0.1:4101'],
-      endpoints: [
-        ...confirmed.map(ref => ({ origin: ref.origin, method: ref.method, pathTemplate: ref.path })),
-        { origin: 'http://127.0.0.1:4101', method: 'POST', pathTemplate: '/api/v2/unconfirmed-action' },
-      ],
-      exchanges: [],
-      confirmedRefs: confirmed,
-    })
-    const confirmedGroups = snapshot.groups.filter(group => group.confirmed)
-    assert.equal(confirmedGroups.reduce((sum, group) => sum + group.endpointCount, 0), 14, 'must not truncate 14 floor hits at 10')
-    assert.equal(snapshot.groups[0]?.confirmed, false, 'unconfirmed surfaces must lead the planner snapshot')
   })
 })

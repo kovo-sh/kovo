@@ -42,7 +42,6 @@ import {
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { collectExchangeSecretMatches } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { buildWorldGraphSnapshot, serializeWorldGraph } from '../src/server/discovery/graph/world-graph.ts'
 import { Execution } from '../src/server/execution.ts'
 import { sha256Prefix } from '../src/server/redact.ts'
 import {
@@ -616,8 +615,6 @@ describe('run-id vault threading and batched flush', () => {
 
 // Consolidated from tests/fix-gb-secret-field-and-header-fidelity.test.ts.
 describe('exchange secret-field and header fidelity', () => {
-  const ORIGIN_A = 'https://app-a.example.invalid'
-
   test('Fix 1a: collectExchangeSecretMatches preserves exact sanitized JSON/text/header key names with zero raw secret leakage', () => {
     const rawSalt = 'synthetic_salt_value_9f2a4c8e1100'
     const rawWebhookSecret = 'synthetic_whsec_val_7b3e5d9a2200'
@@ -704,52 +701,6 @@ describe('exchange secret-field and header fidelity', () => {
     assert.equal(badJson.includes('invalid key/with spaces'), false)
     assert.equal(badJson.includes(rawNamedSecret), false)
     assert.equal(badJson.includes(badKeySecret), false)
-  })
-
-  test('Fix 2: world-graph projects observedHeaders and keeps them under tight serialization budgets', () => {
-    const runId = 'run-fidelity-1'
-
-      // Host-fact custom headers are surfaced verbatim in observedHeaders and survive budget pruning.
-      const snapWithHeaders = buildWorldGraphSnapshot({
-        runId: runId,
-        approvedOrigins: [ORIGIN_A],
-        endpoints: [],
-        exchanges: [],
-        // Host-promoted secret capabilities (signing_material field + scoped_token header) as the planner sees them.
-        capabilities: [
-          { capId: 'cap:secret:signing', kind: 'signing_material', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: 'unknown', endpoint: '/v1/jobs/:id/trace', producerRoute: 'GET /v1/jobs/:id/trace', field: 'webhookSigningSalt' },
-          { capId: 'cap:secret:token', kind: 'scoped_token', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: 'unknown', endpoint: '/public/profile/sample.css', producerRoute: 'GET /public/profile/sample.css', header: 'x-delegation-key' },
-          { capId: 'cap:hop_1:opaque_ref_1', kind: 'opaque_object_ref', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: 'tenant_a', endpoint: '/v1/items/:id' },
-        ],
-        facts: [
-          {
-            id: 'fact:hdr:1',
-            origin: ORIGIN_A,
-            kind: 'observation',
-            summary: 'custom header on a public cacheable asset',
-            data: { method: 'GET', route: '/public/profile/sample.css', header: 'x-delegation-key' },
-          },
-          // Prunable planner facts ahead of observedHeaders on the serialization ladder.
-          ...Array.from({ length: 12 }, (_, i) => ({
-            id: `fact:filler:${i}`,
-            origin: ORIGIN_A,
-            kind: 'observation',
-            summary: `filler observation ${i} on a tenant-scoped collection route`,
-            data: { method: 'GET', route: `/v1/collection-${i}/:id` },
-          })),
-        ],
-      })
-      assert.deepEqual(snapWithHeaders.observedHeaders, [
-        { origin: ORIGIN_A, route: 'GET /public/profile/sample.css', header: 'x-delegation-key' },
-      ])
-
-      // Even under a tight byte budget that prunes other planner lists, observedHeaders survives.
-      const fullBytes = Buffer.byteLength(JSON.stringify(snapWithHeaders), 'utf8')
-      const tightBudget = Math.max(1200, fullBytes - 200)
-      const tightJson = serializeWorldGraph(snapWithHeaders, tightBudget)
-      const parsedTight = JSON.parse(tightJson) as typeof snapWithHeaders
-      assert.ok(parsedTight.facts.length < snapWithHeaders.facts.length, 'tight budget pruned planner facts')
-      assert.ok(parsedTight.observedHeaders?.some(h => h.header === 'x-delegation-key' && h.route === 'GET /public/profile/sample.css'))
   })
 })
 

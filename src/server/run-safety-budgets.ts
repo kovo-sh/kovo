@@ -551,7 +551,6 @@ export const TEMPLATE_SINK_SCAN_BUDGETS = {
   maxTaintPasses: 2,
 } as const
 export const APP_KNOWLEDGE_BRIEFING_MAX_CHARS = 64_000
-export const OPENAPI_DECLARED_OPERATIONS_MAX = 2_000
 export const BRANCH_ECONOMY_DEFAULTS = {
   /** Finite branch turn curve: `baseTurns + turnsPerWorkloadUnit * workload`, clamped to the hard ceiling. */
   baseTurns: 24,
