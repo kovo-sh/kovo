@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Server as HttpsServer } from 'node:https'
 import { isIP, type Server as NetServer } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
+import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { redact } from '../../redact.ts'
 import { canaryListenerHosts, canaryUrlHost } from '../../core/config/canary-host.ts'
 import {
@@ -221,6 +222,8 @@ export abstract class CanaryBrokerListenerBase {
   protected readonly responsePlans = new Map<string, CanaryResponsePlan>()
   /** Active IMDS targets by run (one per run); the bare `/latest/...` route serves only a sole target. */
   protected readonly imdsTargets = new Map<string, CanaryImdsTarget>()
+  /** Persistent post-listen `error` sink: accept/recv faults are counted + logged, never uncaught. */
+  protected readonly listenerErrors = new CanaryListenerErrorSink()
 
   abstract relayProfile(): CanaryRelayProfile
   protected abstract appendHit(hit: CanaryHit, options?: { ipRateLimitChecked?: boolean }): void
@@ -445,6 +448,7 @@ export abstract class CanaryBrokerListenerBase {
     host: string,
     port: number,
     advertiseHost: string,
+    kind: 'http' | 'imds',
   ): Promise<{
     server: ReturnType<typeof createServer>
     address: string
@@ -454,6 +458,7 @@ export abstract class CanaryBrokerListenerBase {
     const server = createServer(handler)
     server.listen(port, host)
     await once(server, 'listening')
+    this.listenerErrors.attach(server, kind)
     server.unref()
     const addr = server.address()
     if (!addr || typeof addr === 'string') {
@@ -476,6 +481,7 @@ export abstract class CanaryBrokerListenerBase {
       host,
       options.port ?? 0,
       advertiseHost,
+      'imds',
     )
     if (!isPrivateOrInternalHost(new URL(bound.baseUrl).hostname)) {
       await new Promise<void>(resolve => bound.server.close(() => resolve()))

@@ -16,6 +16,7 @@ import type { EgressProxy, MtlsMaterial, TransportConfig } from './transport-con
 import { decompressStream } from './transport-h2.ts'
 import {
   connectTcp,
+  destroyOnHandshakeFailure,
   httpProxyTunnel,
   socks5Tunnel,
   tlsOptions,
@@ -79,8 +80,9 @@ export async function openProxyHttp1Route(
             signal,
           )
         : await httpProxyTunnel(raw, { host: url.hostname, port }, proxy, signal)
-    const tlsSocket = tlsConnect(tlsOptions(url, tlsAuth.rejectUnauthorized, tlsAuth.mtls, socket))
-    await waitForTls(tlsSocket, signal)
+    const tunnel = socket
+    const tlsSocket = tlsConnect(tlsOptions(url, tlsAuth.rejectUnauthorized, tlsAuth.mtls, tunnel))
+    await destroyOnHandshakeFailure(tunnel, () => waitForTls(tlsSocket, signal))
     socket = tlsSocket
     requestHost = url.hostname
     requestPort = port

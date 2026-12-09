@@ -21,12 +21,15 @@ export class SocketReader {
   private pending: (() => void) | undefined
   private ended = false
   private error: Error | undefined
+  private readonly socket: NetSocket
+  private readonly onData = (chunk: Buffer): void => {
+    this.buffer = Buffer.concat([this.buffer, chunk])
+    this.pending?.()
+  }
 
   constructor(socket: NetSocket) {
-    socket.on('data', (chunk: Buffer) => {
-      this.buffer = Buffer.concat([this.buffer, chunk])
-      this.pending?.()
-    })
+    this.socket = socket
+    socket.on('data', this.onData)
     socket.once('end', () => {
       this.ended = true
       this.pending?.()
@@ -67,7 +70,15 @@ export class SocketReader {
     }
   }
 
+  /**
+   * Hand the socket off to its next consumer: detach this reader's `data` listener (otherwise every
+   * later chunk is concatenated into an orphaned buffer, O(n^2) for long sessions, and an `unshift`
+   * of the leftover would be re-swallowed here) and reset flowing mode so the bytes reach whoever
+   * attaches next. Returns the bytes read past the handshake.
+   */
   takeBuffered(): Buffer<ArrayBufferLike> {
+    this.socket.removeListener('data', this.onData)
+    this.socket.readableFlowing = null
     const out = this.buffer
     this.buffer = Buffer.alloc(0)
     return out
@@ -118,7 +129,29 @@ export function connectTcp(host: string, port: number, signal: AbortSignal): Pro
   })
 }
 
-export async function socks5Tunnel(
+/** Run a proxy handshake on `socket`; on any failure (refusal, 407, abort) destroy it so no fd leaks. */
+export async function destroyOnHandshakeFailure<T>(
+  socket: NetSocket,
+  handshake: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await handshake()
+  } catch (err) {
+    socket.destroy()
+    throw err
+  }
+}
+
+export function socks5Tunnel(
+  socket: NetSocket,
+  target: { host: string; port: number; address?: string },
+  proxy: EgressProxy,
+  signal: AbortSignal,
+): Promise<NetSocket> {
+  return destroyOnHandshakeFailure(socket, () => socks5Handshake(socket, target, proxy, signal))
+}
+
+async function socks5Handshake(
   socket: NetSocket,
   target: { host: string; port: number; address?: string },
   proxy: EgressProxy,
@@ -195,7 +228,18 @@ export async function socks5Tunnel(
   return socket
 }
 
-export async function httpProxyTunnel(
+export function httpProxyTunnel(
+  socket: NetSocket,
+  target: { host: string; port: number },
+  proxy: EgressProxy,
+  signal: AbortSignal,
+): Promise<NetSocket> {
+  return destroyOnHandshakeFailure(socket, () =>
+    httpConnectHandshake(socket, target, proxy, signal),
+  )
+}
+
+async function httpConnectHandshake(
   socket: NetSocket,
   target: { host: string; port: number },
   proxy: EgressProxy,
@@ -270,8 +314,11 @@ export async function openStream(
     const proxyTls = tlsConnect({
       ...tlsOptions(new URL(`https://${proxy.host}`), opts.rejectUnauthorized, undefined, raw),
     })
-    await waitForTls(proxyTls, signal)
-    base = await httpProxyTunnel(proxyTls, { host: url.hostname, port }, proxy, signal)
+    // A failed proxy TLS handshake must release the raw TCP socket too, not just the TLS wrapper.
+    base = await destroyOnHandshakeFailure(raw, async () => {
+      await waitForTls(proxyTls, signal)
+      return httpProxyTunnel(proxyTls, { host: url.hostname, port }, proxy, signal)
+    })
   } else if (proxy) {
     // Every configured proxy must carry the traffic; never silently bypass it.
     throw new TransportConfigError(
@@ -287,7 +334,7 @@ export async function openStream(
     ...(opts.alpn ? { ALPNProtocols: opts.alpn } : {}),
   })
   tlsSocket.setTimeout(0)
-  await waitForTls(tlsSocket, signal)
+  await destroyOnHandshakeFailure(base, () => waitForTls(tlsSocket, signal))
   if (opts.alpn && tlsSocket.alpnProtocol !== 'h2') {
     tlsSocket.destroy()
     throw new H2UnavailableError('peer did not negotiate h2 via ALPN', true)
