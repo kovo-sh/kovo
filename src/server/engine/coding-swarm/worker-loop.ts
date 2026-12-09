@@ -130,11 +130,7 @@ export interface MinimalWorkerOptions {
 }
 
 /** `empty_response`: the provider kept returning empty turns (0 tool calls, 0 text) past the glitch retries. */
-export type MinimalWorkerStopReason =
-  | 'finished'
-  | 'budget'
-  | 'aborted'
-  | 'empty_response'
+export type MinimalWorkerStopReason = 'finished' | 'budget' | 'aborted' | 'empty_response'
 
 export interface MinimalWorkerResult {
   readonly workerId: string
