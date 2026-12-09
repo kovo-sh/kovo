@@ -7,8 +7,8 @@
  *   2. SCA lockfile x app config x live surface   docs.acme.test   /cms/api/* (acme-cms)    vs patched acme-cms-patched / 404s
  *   3. unauthenticated, unbounded signed upload   upload.acme.test POST /generate-upload-url vs /generate-bounded-upload-url
  *   4. X-Forwarded-For-keyed rate limiter          api.acme.test    GET /v1/health-limit     vs /v1/strict-limit
- * This suite pins the live behavior, the seeded source (cited lines, guards present/absent), the real SCA correlator's
- * and signed-URL parser's view of the twins, the shared `twin-probe` fixture-health probe the Docker runner scores, and
+ * This suite pins the live behavior, the seeded source (cited lines, guards present/absent), the real signed-URL
+ * parser's view of the twins, the shared `twin-probe` fixture-health probe the Docker runner scores, and
  * that the default 16-repo seed is unchanged.
  */
 import assert from 'node:assert/strict'
@@ -22,8 +22,6 @@ import { join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseSignedCloudUrl } from '../src/server/kernel/support/signed-url-parse.ts'
-import { scanAndCorrelateAppSca } from '../src/server/engine/sca-config-correlator.ts'
-import type { ScaAdvisoryEntry } from '../src/server/engine/sca-lockfile-scanner.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIR = join(ROOT, 'scripts', 'org-in-a-box')
@@ -44,7 +42,6 @@ interface SeedModule {
   ALL_REPOS: readonly string[]
   MODERN_SAAS_REPOS: { cms: string; cmsPatched: string }
   MODERN_SAAS_TWINS: Record<TwinId, Twin>
-  ACME_CMS_SYNTHETIC_ADVISORY: ScaAdvisoryEntry
   seedAcmeRepos(outDir: string, o?: { port?: number; modernSaasTwins?: boolean }): { repos: Array<{ repo: string; files: number }>; totalFiles: number }
 }
 
@@ -340,42 +337,6 @@ test('seeded twin sources: opt-in only, cited lines are the routes, guards absen
   }
 })
 
-test('SCA x config correlator: CMS twin is a confirmed config match on its live routes; the patched sibling yields no lead', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orgsim-twins-sca-'))
-  try {
-    seed.seedAcmeRepos(dir, { modernSaasTwins: true })
-    const appOf = (s: TwinSide) => join(dir, 'acme-org', s.repo)
-    const { vulnerable, control } = T.scaConfigCve
-    const catalog = [seed.ACME_CMS_SYNTHETIC_ADVISORY]
-
-    // Synthetic CMS advisory: lockfile pin in range x forgotPassword + GraphQL enabled x basePath-prefixed live routes.
-    const v = await scanAndCorrelateAppSca(appOf(vulnerable), { trivy: 'off', catalog })
-    assert.equal(v.basePath, vulnerable.basePath)
-    const lead = v.leads.find(l => l.packageName === 'payload')
-    assert.ok(lead, `payload lead: ${v.leads.map(l => l.id).join(', ')}`)
-    assert.equal(lead.matchStrength, 'confirmed_config_match')
-    assert.equal(lead.installedVersion, vulnerable.pins!.payload)
-    assert.deepEqual([...lead.missingSurfaces], [])
-    const leadRoutes = lead.candidateRoutes.map(r => `${r.method} ${r.path}`)
-    for (const route of vulnerable.routes) assert.ok(leadRoutes.includes(route), `candidate route ${route} in [${leadRoutes.join(', ')}]`)
-    assert.ok(lead.configEvidence.some(e => e.file.endsWith(vulnerable.path) && e.line === vulnerable.line), 'evidence cites the forgotPassword line')
-
-    // Built-in catalog: the in-range `next` pin x middleware surface is a confirmed match too (no synthetic data needed).
-    const builtin = await scanAndCorrelateAppSca(appOf(vulnerable), { trivy: 'off' })
-    assert.ok(builtin.leads.some(l => l.packageName === 'next' && l.matchStrength === 'confirmed_config_match'), builtin.leads.map(l => `${l.id}:${l.matchStrength}`).join(', '))
-
-    // Negative control: patched pins => zero vulnerability records and zero leads under BOTH catalogs.
-    for (const opts of [{ trivy: 'off' as const, catalog }, { trivy: 'off' as const }]) {
-      const p = await scanAndCorrelateAppSca(appOf(control), opts)
-      assert.equal(p.basePath, control.basePath)
-      assert.deepEqual(p.leads.map(l => l.id), [], 'patched sibling yields no SCA lead')
-      assert.ok(p.scan.dependencies.some(d => d.name === 'payload' && d.version === control.pins!.payload))
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test('synthetic hygiene: the only non-acme.test host the twins emit is the minted storage host; no literal real URLs', () => {
   const allowed = /^(?:[a-z0-9-]+\.acme\.test|127\.0\.0\.1|docker-proxy|x)$/
   for (const file of ['acme-org-server.mjs', 'seed-acme-repos.mjs', 'run-org-in-a-box.sh']) {
@@ -383,7 +344,4 @@ test('synthetic hygiene: the only non-acme.test host the twins emit is the minte
     for (const m of src.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) assert.match(m[1]!.toLowerCase(), allowed, `${file} references non-synthetic host ${m[1]}`)
   }
   assert.equal(org.SIGNED_URL_STORAGE_HOST, ['storage', 'googleapis', 'com'].join('.'), 'minted, never-contacted signed-URL provider host (required by the kernel parser)')
-  const id = seed.ACME_CMS_SYNTHETIC_ADVISORY
-  assert.match(id.id, /^ACME-SYNTH-/)
-  assert.deepEqual([...id.cveIds], [], 'the synthetic advisory never claims a real CVE id')
 })

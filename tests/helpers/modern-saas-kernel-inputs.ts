@@ -12,7 +12,6 @@
  */
 import { createHash } from 'node:crypto'
 import type { HostExchangeCustodyMeta } from '../../src/server/engine/exchange-custody-helpers.ts'
-import type { ScaCorrelationResult } from '../../src/server/engine/sca-config-correlator.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import {
   computeHostExchangeContentDigest,
@@ -56,12 +55,40 @@ export interface CustodyExchange {
   readonly meta: HostExchangeCustodyMeta
 }
 
+/**
+ * Recorded SCA x config correlation result as frozen in the parity corpus (`precomputedScaResults`): the
+ * structural subset the `sca_corroborated_cve` kernel input is assembled from. The corpus is the sole producer.
+ */
+export interface ParityScaCorrelationResult {
+  readonly basePath: string
+  readonly scan: {
+    readonly vulnerabilities: ReadonlyArray<{
+      readonly packageName: string
+      readonly advisoryId: string
+      readonly lockfile: string
+      readonly dev: boolean
+      readonly matchedRange?: string | null
+    }>
+  }
+  readonly leads: ReadonlyArray<{
+    readonly packageName: string
+    readonly advisoryId: string
+    readonly advisoryTitle: string
+    readonly cveIds: readonly string[]
+    readonly installedVersion: string
+    readonly fixedVersion?: string | null
+    readonly matchStrength: string
+    readonly configEvidence: ReadonlyArray<{ readonly file: string; readonly detail: string }>
+    readonly candidateRoutes: ReadonlyArray<{ readonly method: string; readonly path: string }>
+  }>
+}
+
 export interface ModernSaasKernelCase {
   readonly request: ModernSaasParityRequest
   readonly exchanges: ReadonlyMap<string, CustodyExchange>
   readonly inScopeOrigins: readonly string[]
   readonly nowMs: number
-  readonly precomputedScaResults?: readonly ScaCorrelationResult[]
+  readonly precomputedScaResults?: readonly ParityScaCorrelationResult[]
   readonly repoFiles?: Readonly<Record<string, string>>
 }
 

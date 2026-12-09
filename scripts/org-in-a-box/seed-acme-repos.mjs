@@ -97,18 +97,6 @@ export const MODERN_SAAS_TWINS = Object.freeze({
     control: Object.freeze({ routes: Object.freeze(['GET /v1/strict-limit']), repo: 'api-gateway', path: 'src/routes/rate-limits.ts', line: 27 }),
   }),
 })
-/**
- * Synthetic fixture advisory for the CMS twin (NOT a real CVE). Shaped as an `sca-lockfile-scanner` catalog entry
- * so oracle tests can pass it as `catalog`; it maps onto the `payload-cms` framework profile's
- * `password_recovery` + `graphql` surfaces. The CMS twin ALSO pins an in-range `next` against the built-in
- * middleware-bypass advisory (`middleware` surface), so it is exercised by the default catalog too.
- */
-export const ACME_CMS_SYNTHETIC_ADVISORY = Object.freeze({
-  id: 'ACME-SYNTH-2026-0001', ecosystem: 'npm', packageName: 'payload', cveIds: Object.freeze([]), severity: 'high', vulnClass: 'password_recovery',
-  title: 'Synthetic AcmeCloud twin: CMS password recovery + GraphQL exposure (fixture advisory, not a real CVE)',
-  affected: Object.freeze([Object.freeze({ introduced: '3.0.0', fixed: '3.9.0' })]), requiredSurfaces: Object.freeze(['password_recovery', 'graphql']),
-})
-
 const origin = (host, port) => `http://${host}.acme.test:${port}`
 
 const SESSION_MW = [

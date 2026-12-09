@@ -18,46 +18,6 @@ export function isHexActionId(raw: string | undefined): boolean {
   return typeof raw === 'string' && HEX_ACTION_ID_RE.test(raw.trim())
 }
 
-/** Normalize an app `basePath` (e.g. `"/hub/"` -> `"/hub"`; root `"/"` or blank -> `""`). */
-export function normalizeBasePath(raw: string | undefined): string {
-  if (typeof raw !== 'string') return ''
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return ''
-  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
-  const collapsed = withSlash.replace(REPEATED_SLASH_RE, '/')
-  const cleaned = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed
-  return cleaned === '/' ? '' : cleaned
-}
-
-/**
- * Prefix `rawPath` with `basePath` while preserving query strings, never stripping `basePath`,
- * never double-prefixing (`/hub/hub/...`), and leaving placeholders or `action:<name>` markers intact.
- */
-export function applyBasePath(basePath: string | undefined, rawPath: string): string {
-  const bp = normalizeBasePath(basePath)
-  if (!rawPath) return bp || '/'
-  if (rawPath.startsWith('{') && !rawPath.startsWith('{/')) return rawPath
-  if (rawPath.startsWith('action:') || rawPath.startsWith('/action:')) return rawPath
-  if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
-    try {
-      const u = new URL(rawPath)
-      return `${u.origin}${applyBasePath(bp, u.pathname)}${u.search}${u.hash}`
-    } catch {
-      return rawPath
-    }
-  }
-  const qIdx = rawPath.indexOf('?')
-  const pathPart = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath
-  const queryPart = qIdx >= 0 ? rawPath.slice(qIdx) : ''
-  const withSlash = pathPart.startsWith('/') ? pathPart : `/${pathPart}`
-  const collapsed = withSlash.replace(REPEATED_SLASH_RE, '/')
-  const p = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed
-  if (!bp) return `${p}${queryPart}`
-  if (p === bp || p.startsWith(`${bp}/`)) return `${p}${queryPart}`
-  const joined = p === '/' ? bp : `${bp}${p}`
-  return `${joined}${queryPart}`
-}
-
 /** Resolve the concrete page path on which a live Next.js Server Action is invoked (`POST <pagePath>`). */
 export function resolveServerActionPagePath(action: Pick<RuntimeServerAction, 'pagePath' | 'pageRoute'>): string {
   const raw = (action.pagePath ?? action.pageRoute ?? '/').trim()

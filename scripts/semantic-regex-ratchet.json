@@ -34,7 +34,6 @@
     "discovery/graph/program-graph-routes.ts": {"NO-SEMANTIC-REGEX": 1},
     "discovery/graph/world-graph-openapi.ts": {"NO-SEMANTIC-REGEX": 1},
     "discovery/nextjs-server-actions.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "discovery/providers/greybox-behavioral-dossier.ts": {"NO-SEMANTIC-REGEX": 8},
     "discovery/providers/phase0-recon.ts": {"NO-SEMANTIC-REGEX": 13},
     "engine/matrix-sweep-protocol-slots.ts": {"NO-SEMANTIC-REGEX": 2},
     "engine/matrix-sweep-tenant-headers.ts": {"NO-SEMANTIC-REGEX": 3},

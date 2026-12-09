@@ -142,9 +142,6 @@ const FACADE_RUNTIME_EXPORTS = [
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
   'AUTORIZE_HARVEST_NAV_BUDGET',
-  // C21 W1-A session SCA x config pass ceilings
-  'SESSION_SCA_APPS_MAX',
-  'SESSION_SCA_CONCURRENCY',
   'createAdaptiveLaneSet',
   'createAdaptiveWorkerConcurrency',
   'resolveNextPostHarvestPageLaneRequests',

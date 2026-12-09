@@ -85,8 +85,6 @@
     "src/server/discovery/graph/world-graph.ts::buildWorldGraphSnapshot",
     "src/server/discovery/graph/world-graph.ts::rankCapabilitiesForPlanner",
     "src/server/discovery/graph/world-graph.ts::serializeWorldGraph",
-    "src/server/discovery/providers/greybox-behavioral-dossier.ts::collectGreyBoxBehavioralDossier",
-    "src/server/discovery/providers/greybox-behavioral-dossier.ts::compactBehavioralDossierForPrompt",
     "src/server/discovery/providers/phase0-recon.ts::extractRepoProgramGraph",
     "src/server/discovery/providers/phase0-recon.ts::ingestDeclaredApiSurface",
     "src/server/discovery/providers/phase0-recon.ts::paramDiscoveryConfidence",
@@ -372,18 +370,6 @@
     },
     {
       "key": "src/server/discovery/graph/world-graph.ts::serializeWorldGraph",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/discovery/providers/greybox-behavioral-dossier.ts::collectGreyBoxBehavioralDossier",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/discovery/providers/greybox-behavioral-dossier.ts::compactBehavioralDossierForPrompt",
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"

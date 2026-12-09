@@ -1,7 +1,7 @@
 /**
  * Grey-box planner, World Graph, and persona-selection regression suite.
  *
- * Consolidates the former per-fix grey-box files (search-persona pinning, bearer/HMAC dossier
+ * Consolidates the former per-fix grey-box files (search-persona pinning, bearer/HMAC
  * guidance, dynamic step budgets and BOLA filtering, multi-hop chain hypotheses, per-origin quota
  * fairness, recall personas and preflight, World Graph planner serialization and replanning) and the
  * persona privilege ladder spine. Each former file lives in its own `describe` block with its original
@@ -13,7 +13,6 @@ import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
@@ -35,11 +34,6 @@ import type {
   WorldGraphExchangeInput,
   WorldGraphSnapshot,
 } from '../src/server/discovery/graph/world-graph.ts'
-import {
-  collectGreyBoxBehavioralDossier,
-  compactBehavioralDossierForPrompt,
-} from '../src/server/discovery/providers/greybox-behavioral-dossier.ts'
-import type { GreyBoxBehavioralDossier } from '../src/server/discovery/providers/greybox-behavioral-dossier.ts'
 import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0-recon.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { sortPersonasLowPrivFirst } from '../src/server/orchestration/planner/exec-recon-planner.ts'
@@ -169,101 +163,6 @@ describe('grey-box search-persona pinning and 28ms cancel', () => {
 // Consolidated from tests/fix-gb-bearer-hmac-and-search-persona.test.ts.
 describe('grey-box bearer/HMAC guidance and search persona', () => {
   const ORIGIN_API = 'https://api.example.invalid'
-
-  function makeGrant(origin: string): Grant {
-    return {
-      canRead: (o: string) => o === origin,
-      canWrite: (o: string) => o === origin,
-      canMutate: (o: string) => o === origin,
-    } as unknown as Grant
-  }
-
-  test('Fix 1a: dossier Wave-2 skips multiTenant (dual_member) on search/query/lookup GET routes when single-tenant primary exists', async () => {
-    const calls: Array<{ path: string; persona: string; headers?: Record<string, string> }> = []
-    const fakeBroker = {
-      executeHttp: async (req: { origin: string; method: string; pathAndQuery: string; persona?: string; headers?: Record<string, string> }): Promise<BrokerExchangeResult> => {
-        calls.push({ path: req.pathAndQuery, persona: req.persona ?? 'anonymous', headers: req.headers })
-        return {
-          exchangeId: `ex-${calls.length}`,
-          origin: req.origin,
-          method: req.method as BrokerExchangeResult['method'],
-          pathAndQuery: req.pathAndQuery,
-          status: 200,
-          body: JSON.stringify({ items: [{ id: 'p-1', name: 'beacon' }], org: 'org_a' }),
-          mediaType: 'application/json',
-          respHeaders: { 'content-type': 'application/json' },
-        } as unknown as BrokerExchangeResult
-      },
-    }
-
-    const dossier = await collectGreyBoxBehavioralDossier({
-      sourceMounted: false,
-      capabilityTier: 2,
-      noLlm: false,
-      approvedOrigins: [ORIGIN_API],
-      specs: [],
-      endpoints: [
-        { origin: ORIGIN_API, method: 'GET', pathTemplate: '/v1/search/projects' },
-        { origin: ORIGIN_API, method: 'GET', pathTemplate: '/v1/lookup/items' },
-        { origin: ORIGIN_API, method: 'GET', pathTemplate: '/v1/orgs/:orgId/settings' },
-      ],
-      personas: [
-        { handle: 'member_a', roleLabel: 'member (org_a)', tenantRef: 'org_a', privilege: 'member', originAllowlist: [ORIGIN_API] },
-        { handle: 'member_b', roleLabel: 'member (org_b)', tenantRef: 'org_b', privilege: 'member', originAllowlist: [ORIGIN_API] },
-        { handle: 'dual_member', roleLabel: 'memberships=org_a:member,org_b:viewer', tenantRef: null, privilege: null, originAllowlist: [ORIGIN_API] },
-      ],
-      broker: fakeBroker as unknown as Parameters<typeof collectGreyBoxBehavioralDossier>[0]['broker'],
-      grant: makeGrant(ORIGIN_API),
-      maxProbes: 80,
-    })
-    assert.ok(dossier)
-
-    const searchCalls = calls.filter(c => c.path.startsWith('/v1/search/projects') || c.path.startsWith('/v1/lookup/items'))
-    assert.ok(searchCalls.some(c => c.persona === 'member_a'), 'single-tenant member_a probes search routes')
-    assert.equal(
-      searchCalls.some(c => c.persona === 'dual_member'),
-      false,
-      'multi-tenant dual_member must NOT probe search/lookup routes in Wave-2 when single-tenant primary exists',
-    )
-    assert.equal(
-      searchCalls.some(c => c.persona === 'member_b'),
-      false,
-      'cross-tenant member_b must NOT probe search/lookup routes in Wave-2',
-    )
-    assert.ok(
-      calls.some(c => c.path.includes('/settings') && c.persona === 'dual_member'),
-      'dual_member still probes non-search tenant-scoped routes',
-    )
-
-    // Dossier compaction also caps noisy revoked_persona_2xx anomalies to <= 3
-    const bloated: GreyBoxBehavioralDossier = {
-      version: 1,
-      probesExecuted: 40,
-      budgetLimit: 100,
-      timedOut: false,
-      personaTiers: { primaryMember: 'member_a', revokedStale: 'revoked_a', elevatedExcluded: [] },
-      anomalies: [
-        ...Array.from({ length: 12 }, (_, i) => ({
-          kind: 'revoked_persona_2xx' as const,
-          origin: ORIGIN_API,
-          method: 'GET',
-          path: `/v1/items/${i}`,
-          persona: 'revoked_a',
-          status: 200,
-          detail: 'revoked 200',
-        })),
-        { kind: 'revoked_persona_2xx', origin: ORIGIN_API, method: 'GET', path: '/v1/events/stream', persona: 'revoked_a', status: 200, detail: 'revoked 200 on stream' },
-        { kind: 'public_cache_with_custom_header', origin: ORIGIN_API, method: 'GET', path: '/v1/cache/theme.css', persona: 'member_a', status: 200, detail: 'public cache' },
-      ],
-      routes: Array.from({ length: 25 }, (_, i) => ({ origin: ORIGIN_API, method: 'GET', path: `/v1/r/${i}`, statuses: { member_a: 200 }, elicitedError: `field_${i} required ${'x'.repeat(80)}` })),
-      graphql: [],
-      producerConsumerLinks: [],
-    }
-    const compacted = compactBehavioralDossierForPrompt(bloated, 2_048)
-    const revAnoms = compacted.anomalies.filter(a => a.kind === 'revoked_persona_2xx')
-    assert.ok(revAnoms.length >= 1 && revAnoms.length <= 3, `revoked_persona_2xx capped to 1..3 (got ${revAnoms.length})`)
-    assert.ok(revAnoms.some(a => a.path === '/v1/events/stream'), 'stream revoked anomaly prioritized')
-  })
 
   test('Fix 1b: generic investigation persona selection prefers single-tenant low-priv personas over multi-tenant/dual_member', () => {
     const personasWithDualFirst = [
