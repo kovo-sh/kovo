@@ -8,7 +8,6 @@ import type { RuntimeSandboxPort } from '../src/server/core/ports/kovo-scan-runt
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
-  ADVERTISED_CONTAINER_TOOLS,
   CODING_SWARM_TOOLS,
   dispatchCodingSwarmToolCall,
   type CodingSwarmToolHandlers,
@@ -173,7 +172,17 @@ test('every advertised container tool is executed by the worker image final-stag
   const finalStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '))
   const smoke = finalStage.split(/\n(?=RUN )/).find(run => run.includes('kovo-prove --list'))
   assert.ok(smoke, 'final-stage smoke RUN not found')
-  for (const tool of ADVERTISED_CONTAINER_TOOLS)
+  const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
+  const listed = /Available container tools: ([^.]+)\./.exec(bash)?.[1]
+  assert.ok(listed, 'advertised container tool list not found')
+  // `ast-grep (sg)` advertises the `sg` executable; every entry must be a bare executable name.
+  const advertised = listed.split(', ').map(t => /\((\w+)\)$/.exec(t)?.[1] ?? t)
+  assert.ok(
+    advertised.every(t => /^[\w-]+$/.test(t)),
+    advertised.join(','),
+  )
+  assert.ok(advertised.length >= 5, advertised.join(','))
+  for (const tool of advertised)
     assert.match(
       smoke,
       new RegExp(`(^|[\\s&])${tool} --version >/dev/null`),
