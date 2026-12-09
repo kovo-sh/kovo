@@ -267,7 +267,8 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
       // Per-pass telemetry: every finished pass, its posted leads, and whether it came back empty.
       rt.telemetry.recordCounter('coding_swarm_high_coord.planning_passes')
       rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', planning.posted)
-      if (planning.posted === 0) rt.telemetry.recordCounter('coding_swarm_high_coord.planning_passes_empty')
+      if (planning.posted === 0)
+        rt.telemetry.recordCounter('coding_swarm_high_coord.planning_passes_empty')
       emptyStreak = planning.posted > 0 ? 0 : emptyStreak + 1
       // Reached only after `project()` found no unvisited host operation: the surface itself is exhausted.
       if (emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) return 'planner_exhausted'

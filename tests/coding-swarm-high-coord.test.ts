@@ -1088,7 +1088,11 @@ describe('coding-swarm-high-coord engine', () => {
     // Both Server Actions on one URL are distinct operations, and the late template was projected before exhaustion.
     assert.deepEqual(workerOps(captured).sort(), ['GET /api/late/{id}', 'POST /settings'])
     assert.equal(counters['coding_swarm_high_coord.projected_leads'], 3)
-    assert.equal(counters['coding_swarm_high_coord.worker_sessions'], 3, 'one session per Server Action + late op')
+    assert.equal(
+      counters['coding_swarm_high_coord.worker_sessions'],
+      3,
+      'one session per Server Action + late op',
+    )
     // Decomposition + replan 1 are empty (the old run-start snapshot stopped here with the late op unvisited); the
     // late op projected during replan 1 resets the streak, so exhaustion needs replan 2 empty over the live surface.
     assert.equal(counters['coding_swarm_high_coord.planning_passes'], 3)
