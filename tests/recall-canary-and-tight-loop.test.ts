@@ -1,7 +1,8 @@
 /**
- * recall-canary + tight-loop: hermetic, $0-LLM, no network / ssh / Docker. Pure gate / plan / table helpers,
+ * recall-canary + tight-loop: hermetic, $0-LLM, no network / Docker. Pure gate / plan / table helpers,
  * the worker-side transcript collector over a synthetic durable-transcript SQLite, `runCanary` with injected
- * steps, both `--dry-run` CLIs, and `runTightLoop` with an injected step runner (green, fix -> green, kernel stop).
+ * steps, both `--dry-run` CLIs, `runTightLoop` with an injected step runner (green, fix -> green, kernel stop),
+ * and the remote guardianSha sync over `ssh` / `scp` shims that run against local "remote" git checkouts.
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -51,6 +52,13 @@ const tmp = () => {
 }
 
 const ENGINES = ['eng-a', 'eng-b']
+/** Canonical `syncRemote` port stub: a `--host local` race of an unknown local sha. */
+const LOCAL_SYNC = {
+  guardianSha: null,
+  remoteSync: { status: 'local' },
+  failures: [],
+  warnings: [],
+}
 const goodRow = (engine: string): Rec => ({
   engine,
   confirmed: 2,
@@ -540,6 +548,7 @@ describe('runCanary (injected steps)', () => {
     ],
   }
   const deps = (over: Rec = {}): Rec => ({
+    syncRemote: async () => LOCAL_SYNC,
     preflight: async () => ({ code: 0, stdout: GREEN_PREFLIGHT_STDOUT }),
     race: async () => ({ code: 0 }),
     readRace: () => race,
@@ -977,6 +986,7 @@ describe('recall-canary-collect: every prove wire format', () => {
       })),
     }
     const report = await rc.runCanary(plan, {
+      syncRemote: async () => LOCAL_SYNC,
       preflight: async () => ({
         code: 0,
         stdout: GREEN_PREFLIGHT_STDOUT,
@@ -1088,6 +1098,7 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
       { HOME: tmp() },
     )
     const report = await rc.runCanary(plan, {
+      syncRemote: async () => LOCAL_SYNC,
       preflight: async () => run,
       race: async () => ((raced = true), { code: 0 }),
     })
@@ -1432,5 +1443,210 @@ describe('loadTargetManifest / --engine parsing', () => {
     })
     assert.equal(bare.cassetteDir, '/h/.cache/kovo/canaries/r/cassettes')
     assert.deepEqual(bare.steps.race.slice(-2), ['--record-cassettes', bare.cassetteDir])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Remote guardianSha sync: `ssh` / `scp` shims execute against a local "remote" checkout (real git, real spawns).
+// ---------------------------------------------------------------------------------------------------------------
+
+const syncLib = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/recall-canary-sync.mts')).href
+)) as Rec
+const pool = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/pool-scheduler.mjs')).href
+)) as Rec
+
+const git = (cwd: string, ...args: string[]): string => {
+  const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+
+/** Fake farm: `ssh`/`scp` shims (scp calls logged), a fake remote $HOME, and the env pointing at both. */
+function fakeFarm() {
+  const root = tmp()
+  const home = join(root, 'home')
+  const bin = join(root, 'bin')
+  mkdirSync(home)
+  mkdirSync(bin)
+  const scpLog = join(root, 'scp.log')
+  const skipToArgs = 'while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift'
+  writeFileSync(join(bin, 'ssh'), `#!/bin/sh\n${skipToArgs}; shift; exec sh -c "$1"\n`, {
+    mode: 0o755,
+  })
+  writeFileSync(
+    join(bin, 'scp'),
+    `#!/bin/sh\n${skipToArgs}; echo "$2" >> '${scpLog}'; dst="\${2#*:}"\n` +
+      'case "$dst" in /*) ;; *) dst="$HOME/$dst" ;; esac\nexec cp "$1" "$dst"\n',
+    { mode: 0o755 },
+  )
+  const env: Rec = {
+    ...process.env,
+    HOME: home,
+    KOVO_SSH_BIN: join(bin, 'ssh'),
+    KOVO_SCP_BIN: join(bin, 'scp'),
+  }
+  delete env.KOVO_TMPDIR
+  const scpCalls = () => (existsSync(scpLog) ? readFileSync(scpLog, 'utf8').trim().split('\n') : [])
+  return { root, home, env, scpCalls }
+}
+
+/** Local repo with two commits + a remote clone detached at `remoteAt` (`HEAD` = synced, `HEAD~1` = stale). */
+function syncFixture(remoteAt: 'HEAD' | 'HEAD~1') {
+  const farm = fakeFarm()
+  const local = join(farm.root, 'local')
+  const remote = join(farm.root, 'remote')
+  mkdirSync(local)
+  git(local, 'init', '-q')
+  writeFileSync(join(local, 'a.txt'), 'one\n')
+  git(local, 'add', 'a.txt')
+  git(local, 'commit', '-q', '-m', 'one')
+  writeFileSync(join(local, 'a.txt'), 'two\n')
+  git(local, 'commit', '-q', '-am', 'two')
+  git(farm.root, 'clone', '-q', local, remote)
+  git(remote, 'checkout', '-q', '--detach', git(local, 'rev-parse', remoteAt))
+  const step = (mode: 'sync' | 'probe_only' = 'sync') =>
+    syncLib.canarySyncStep(
+      { host: 'farm-1', remoteRepo: remote, noSyncRemote: mode === 'probe_only' },
+      false,
+      pool.remotePathExpr,
+    )
+  const run = (mode?: 'sync' | 'probe_only') =>
+    syncLib.syncCanaryRemote(step(mode), { repoDir: local, env: farm.env })
+  return {
+    ...farm,
+    local,
+    remote,
+    run,
+    localSha: git(local, 'rev-parse', 'HEAD'),
+    staleSha: git(local, 'rev-parse', 'HEAD~1'),
+  }
+}
+
+describe('recall-canary remote guardianSha sync', () => {
+  it('already synced: no transfer, guardianSha = local HEAD', async () => {
+    const f = syncFixture('HEAD')
+    const out = await f.run()
+    assert.equal(out.remoteSync.status, 'already_synced')
+    assert.equal(out.guardianSha, f.localSha)
+    assert.deepEqual([out.failures, out.warnings, f.scpCalls()], [[], [], []])
+  })
+
+  it('stale remote: incremental bundle + scp + detached checkout of the local HEAD', async () => {
+    const f = syncFixture('HEAD~1')
+    const out = await f.run()
+    assert.deepEqual(out.failures, [])
+    assert.equal(out.guardianSha, f.localSha)
+    assert.deepEqual(
+      [out.remoteSync.status, out.remoteSync.mode, out.remoteSync.remoteShaBefore],
+      ['synced', 'incremental', f.staleSha],
+    )
+    assert.equal(git(f.remote, 'rev-parse', 'HEAD'), f.localSha)
+    assert.equal(readFileSync(join(f.remote, 'a.txt'), 'utf8'), 'two\n')
+    assert.equal(spawnSync('git', ['-C', f.remote, 'symbolic-ref', '-q', 'HEAD']).status, 1)
+    assert.equal(f.scpCalls().length, 1)
+    const scratch = join(f.home, '.cache', 'kovo', 'tmp')
+    assert.deepEqual(
+      readdirSync(scratch).filter(n => n.endsWith('.bundle')),
+      [],
+      'remote bundle removed',
+    )
+    assert.equal(readdirSync(scratch).filter(n => n.startsWith('kovo-canary-sync-')).length, 0)
+    assert.equal(git(f.local, 'for-each-ref', 'refs/kovo-canary-sync/'), '', 'local ref removed')
+  })
+
+  it('dirty tracked remote changes fail closed and leave the remote untouched', async () => {
+    const f = syncFixture('HEAD~1')
+    writeFileSync(join(f.remote, 'a.txt'), 'operator edit\n')
+    const out = await f.run()
+    assert.equal(out.guardianSha, null)
+    assert.equal(out.remoteSync.status, 'failed')
+    assert.deepEqual(out.failures, [
+      { engine: null, reason: 'remote_repo_dirty_or_stale', detail: 'dirty_tracked_changes' },
+    ])
+    assert.equal(git(f.remote, 'rev-parse', 'HEAD'), f.staleSha)
+    assert.equal(readFileSync(join(f.remote, 'a.txt'), 'utf8'), 'operator edit\n')
+    assert.deepEqual(f.scpCalls(), [])
+  })
+
+  it('--no-sync-remote reports the stale remote sha it races and warns', async () => {
+    const f = syncFixture('HEAD~1')
+    const out = await f.run('probe_only')
+    assert.equal(out.guardianSha, f.staleSha)
+    assert.deepEqual(out.warnings, ['remote_guardian_sha_stale'])
+    assert.equal(git(f.remote, 'rev-parse', 'HEAD'), f.staleSha)
+  })
+
+  it('runCanary: guardianSha is top-level; a sync failure stops before preflight and race', async () => {
+    const plan = rc.buildCanaryPlan(
+      rc.parseCanaryArgs(['--engines', 'eng-a', '--run-id', 'cs', '--foundry-dir', '/f']),
+      { HOME: tmp() },
+    )
+    assert.equal(plan.remoteSync.mode, 'sync')
+    const synced = {
+      ...LOCAL_SYNC,
+      guardianSha: 'a'.repeat(40),
+      remoteSync: { status: 'synced' },
+    }
+    let spent = 0
+    const deps = (sync: Rec): Rec => ({
+      syncRemote: async () => sync,
+      preflight: async () => ((spent += 1), { code: 1, stdout: '' }),
+      race: async () => ((spent += 1), { code: 0 }),
+    })
+    const ok = await rc.runCanary(plan, deps(synced))
+    assert.equal(ok.guardianSha, 'a'.repeat(40))
+    assert.equal(ok.remoteSync.status, 'synced')
+    assert.equal(spent, 1)
+    const failure = { engine: null, reason: 'remote_repo_dirty_or_stale', detail: 'x' }
+    const bad = await rc.runCanary(plan, deps({ ...LOCAL_SYNC, failures: [failure] }))
+    assert.deepEqual([bad.verdict, bad.failures, spent], ['FAIL', [failure], 1])
+  })
+
+  it('real process: recall-canary syncs a stale farm checkout and records guardianSha; dirty fails closed', () => {
+    const farm = fakeFarm()
+    const remote = join(farm.root, 'remote')
+    const head = git(REPO_ROOT, 'rev-parse', 'HEAD')
+    git(farm.root, 'clone', '-q', '--shared', '--no-checkout', REPO_ROOT, remote)
+    git(remote, 'sparse-checkout', 'set', '--no-cone', '/package.json')
+    git(remote, 'checkout', '-q', '--detach', `${head}~1`)
+    const foundry = join(farm.root, 'foundry')
+    mkdirSync(join(foundry, 'scripts'), { recursive: true })
+    // A legacy race runner without --playback-cassettes: the canary stops right after the sync, before any spend.
+    writeFileSync(join(foundry, 'scripts', 'arena-cluster-race.mjs'), "console.log('--out')\n")
+    const canary = (out: string) =>
+      spawnSync(
+        process.execPath,
+        [
+          CANARY,
+          ...['--host', 'farm-1', '--remote-repo', remote, '--foundry-dir', foundry],
+          ...['--playback-cassettes', join(farm.root, 'cassettes'), '--out', out],
+        ],
+        { encoding: 'utf8', env: farm.env, cwd: REPO_ROOT },
+      )
+    const stale = git(remote, 'rev-parse', 'HEAD')
+    writeFileSync(join(remote, 'package.json'), '{}\n')
+    const dirtyOut = join(farm.root, 'dirty.json')
+    assert.equal(canary(dirtyOut).status, 1)
+    const dirty = JSON.parse(readFileSync(dirtyOut, 'utf8'))
+    assert.deepEqual(
+      [dirty.guardianSha, dirty.failures[0].reason, git(remote, 'rev-parse', 'HEAD')],
+      [null, 'remote_repo_dirty_or_stale', stale],
+    )
+    git(remote, 'checkout', '-q', '--', 'package.json')
+    const outPath = join(farm.root, 'canary.json')
+    const r = canary(outPath)
+    assert.equal(r.status, 1, r.stderr)
+    const report = JSON.parse(readFileSync(outPath, 'utf8'))
+    assert.equal(report.guardianSha, head)
+    assert.deepEqual(
+      [report.remoteSync.status, report.remoteSync.remoteShaBefore],
+      ['synced', stale],
+    )
+    assert.equal(report.failures[0].reason, 'cassette_playback_unsupported')
+    assert.equal(git(remote, 'rev-parse', 'HEAD'), head)
   })
 })

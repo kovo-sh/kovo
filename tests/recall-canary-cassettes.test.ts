@@ -71,10 +71,11 @@ before(async () => {
   const stub = join(root, 'race-stub.ts')
   writeFileSync(stub, raceStub)
   symlinkSync(stub, join(foundry, 'scripts', 'arena-cluster-race.mjs'))
-  // Allow only the fixture SSH host and run its real collect command locally.
+  // Allow only the fixture SSH host and run its real remote-sync probe / collect commands locally.
   writeFileSync(
     join(bin, 'ssh'),
-    '#!/bin/sh\n[ "$4" = fixture-worker ] || exit 2\nexec sh -c "$5"\n',
+    '#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done\n' +
+      '[ "$2" = fixture-worker ] || exit 2\nexec sh -c "$3"\n',
     { mode: 0o755 },
   )
   // A babysitter regression must never dispatch a live diagnostic.

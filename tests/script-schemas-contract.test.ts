@@ -193,6 +193,12 @@ describe('recall-canary: the only preflight consumer fails closed', () => {
     it(`exit 0 with ${label} never reaches the race (parse=${parseError})`, async () => {
       let raced = false
       const report = await rc.runCanary(plan(), {
+        syncRemote: async () => ({
+          guardianSha: null,
+          remoteSync: null,
+          failures: [],
+          warnings: [],
+        }),
         preflight: async () => ({ code: 0, stdout }),
         race: async () => ((raced = true), { code: 0 }),
       })

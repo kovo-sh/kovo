@@ -6,7 +6,7 @@
  *     [--engine minimal | --engines coding-swarm-minimal,coding-swarm-coord-v2]
  *     [--timeout-sec 180] [--budget-usd 0.35] [--include-clean-twin | --no-clean-twin]
  *     [--record-cassettes [<dir>] | --no-record-cassettes | --playback-cassettes <dir>] [--foundry-dir <dir>]
- *     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
+ *     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <json>] [--dry-run] [--no-sync-remote]
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
  * Engines: `--engines <csv>` (default both) or the fast single-engine preset `--engine <minimal|coord-v2>`
@@ -60,6 +60,7 @@ import {
 } from './lib/recall-canary-collect.mjs'
 import { parseCellResultV1 } from './lib/harness-contracts.mts'
 import { canaryFairnessFromRace } from './lib/recall-canary-fairness.mts'
+import { canarySyncStep, syncCanaryRemote } from './lib/recall-canary-sync.mts'
 import { ENGINE_ALIASES, resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
 
@@ -94,7 +95,7 @@ export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--
     [--engine <minimal|coord-v2> | --engines <csv>]
     [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
-    [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
+    [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run] [--no-sync-remote]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
@@ -192,6 +193,7 @@ export function parseCanaryArgs(argv) {
         '--no-clean-twin': ['includeCleanTwin', false],
         '--no-record-cassettes': ['recordCassettes', false],
         '--dry-run': ['dryRun', true],
+        '--no-sync-remote': ['noSyncRemote', true],
       },
       optionals: { '--record-cassettes': ['recordCassettes', true, 'recordCassettesDir'] },
     },
@@ -326,6 +328,7 @@ export function buildCanaryPlan(opts, env = process.env) {
     cassetteFlag,
     foundryDir,
     targetLabels: opts.targetLabels ?? null,
+    remoteSync: canarySyncStep(opts, local, remotePathExpr),
     ...paths,
     steps: {
       raceHelp: cassetteFlag ? [process.execPath, raceScript, '--help'] : null,
@@ -584,6 +587,7 @@ export async function runPreflightOnSnapshot(step, run = runArgv) {
 }
 
 export const defaultCanaryDeps = () => ({
+  syncRemote: plan => syncCanaryRemote(plan.remoteSync, { repoDir: REPO_ROOT, env: process.env }),
   preflight: plan => runPreflightOnSnapshot(plan.steps.preflight),
   race: async plan => {
     let argv = plan.steps.race
@@ -639,9 +643,12 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
   mkdirSync(plan.runDir, { recursive: true, mode: 0o700 })
   if (plan.cassetteFlag !== '--playback-cassettes')
     mkdirSync(plan.cassetteDir, { recursive: true, mode: 0o700 })
+  const sync = await deps.syncRemote(plan) // stale/dirty remote guardian checkout: fail closed, no race
   const report = {
     schema: CANARY_SCHEMA,
     runId: plan.runId,
+    guardianSha: sync.guardianSha,
+    remoteSync: sync.remoteSync,
     target: plan.target,
     twin: plan.twin,
     host: plan.host,
@@ -654,11 +661,12 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     babysitPath: plan.babysitPath,
     verdict: 'FAIL',
     rows: [],
-    failures: [],
-    warnings: [],
+    failures: [...sync.failures],
+    warnings: [...sync.warnings],
     top_rejected_attempts: [],
     fairness: null,
   }
+  if (sync.failures.length > 0) return report
   report.providerPreflight = null
   if (plan.cassetteFlag !== '--playback-cassettes') {
     const pre = await deps.preflight(plan)
