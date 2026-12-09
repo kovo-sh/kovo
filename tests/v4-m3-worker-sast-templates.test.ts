@@ -107,7 +107,7 @@ test('M3-T2: worker/rules/opengrep contains >= 1,500 deduplicated rules across >
   t.after(() => session.close())
 
   const sast = await session.sast({ repo: 'app', engines: ['opengrep'] }, AbortSignal.timeout(90_000))
-  assert.equal(sast.engineStatus.opengrep?.ok, true, sast.engineStatus.opengrep?.note ?? '')
+  assert.equal(sast.engineStatus.opengrep?.status, 'ran', JSON.stringify(sast.engineStatus.opengrep))
   assert.ok(sast.findings.length >= 2, `Expected >= 2 Opengrep findings on TS+Python fixture, got ${sast.findings.length}`)
 })
 
@@ -137,7 +137,7 @@ test('M3-T3: trivy-fs runs offline CVE + misconfig scan against /opt/trivy-cache
   t.after(() => session.close())
 
   const res = await session.sast({ repo: 'app', engines: ['trivy-fs'] }, AbortSignal.timeout(60_000))
-  assert.equal(res.engineStatus['trivy-fs']?.ok, true, res.engineStatus['trivy-fs']?.note ?? '')
+  assert.equal(res.engineStatus['trivy-fs']?.status, 'ran', JSON.stringify(res.engineStatus['trivy-fs']))
   assert.ok(res.findings.some(f => /CVE-2021-23337|CVE-2020-8203|lodash/i.test(f.ruleId + f.message)), 'Expected Trivy offline DB to detect lodash 4.17.15 CVE')
   assert.ok(res.findings.some(f => f.file.includes('Dockerfile') || /DS-?0002|DS-?0026/i.test(f.ruleId)), 'Expected Trivy offline misconfig check on Dockerfile')
 })

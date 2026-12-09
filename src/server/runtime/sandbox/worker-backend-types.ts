@@ -112,19 +112,30 @@ export const sastScanRequestSchema = z.object({
   timeoutMs: z.number().int().min(5_000).max(120_000).optional(),
 })
 
+const sastEngineStatusBase = {
+  count: z.number().int().min(0),
+  durationMs: z.number().int().min(0),
+  toolVersion: z.string().optional(),
+}
+/** Mirrors `worker/protocol.ts` `SastEngineStatus`: a fallback/failed engine can never be reported as having run. */
+const sastEngineStatusSchema = z.discriminatedUnion('status', [
+  z.object({ ...sastEngineStatusBase, status: z.literal('ran') }).strict(),
+  z
+    .object({
+      ...sastEngineStatusBase,
+      status: z.literal('fallback'),
+      via: z.enum(['builtin-secret', 'offline-sca']),
+      reason: z.string(),
+    })
+    .strict(),
+  z.object({ ...sastEngineStatusBase, status: z.literal('skipped'), reason: z.string() }).strict(),
+  z.object({ ...sastEngineStatusBase, status: z.literal('failed'), reason: z.string() }).strict(),
+])
+
 export const sastScanResultSchema = z.object({
   repo: z.string(),
   enginesRun: z.array(sastEngineSchema),
-  engineStatus: z.record(
-    z.string(),
-    z.object({
-      ok: z.boolean(),
-      count: z.number().int().min(0),
-      durationMs: z.number().int().min(0),
-      toolVersion: z.string().optional(),
-      note: z.string().optional(),
-    }),
-  ),
+  engineStatus: z.record(z.string(), sastEngineStatusSchema),
   findings: z.array(sastFindingSchema),
   totalFindings: z.number().int().min(0),
   truncated: z.boolean(),
@@ -192,22 +203,40 @@ export const shellExecRequestSchema = z
   })
   .strict()
 const shellTextSchema = z.string().max(MAX_SHELL_INLINE_BYTES)
-export const shellExecResultSchema = z
-  .object({
-    exitCode: z.number().int(),
-    signal: z.string().nullable(),
-    timedOut: z.boolean(),
-    durationMs: z.number().int().min(0),
-    stdout: shellTextSchema,
-    stderr: shellTextSchema,
-    totalBytes: z.number().int().min(0),
-    truncated: z.boolean(),
-    head: shellTextSchema.optional(),
-    tail: shellTextSchema.optional(),
-    outputPath: z.string().startsWith('/').optional(),
-    spillTruncated: z.boolean().optional(),
-  })
-  .strict()
+const shellExecResultBase = {
+  exitCode: z.number().int(),
+  signal: z.string().nullable(),
+  timedOut: z.boolean(),
+  durationMs: z.number().int().min(0),
+  totalBytes: z.number().int().min(0),
+}
+/** Inline results cannot carry spill fields; spilled results MUST carry `outputPath` + `head` + `tail` + `spillTruncated`. */
+export const shellExecResultSchema = z.discriminatedUnion('truncated', [
+  z
+    .object({
+      ...shellExecResultBase,
+      truncated: z.literal(false),
+      stdout: shellTextSchema,
+      stderr: shellTextSchema,
+      head: z.never().optional(),
+      tail: z.never().optional(),
+      outputPath: z.never().optional(),
+      spillTruncated: z.never().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...shellExecResultBase,
+      truncated: z.literal(true),
+      stdout: z.literal(''),
+      stderr: z.literal(''),
+      head: shellTextSchema,
+      tail: shellTextSchema,
+      outputPath: z.string().startsWith('/'),
+      spillTruncated: z.boolean(),
+    })
+    .strict(),
+])
 export const astVerifyRequestSchema = z
   .object({
     repo: repoIdentifierSchema,

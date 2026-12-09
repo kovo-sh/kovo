@@ -172,10 +172,6 @@ class OutputCapture {
     this.fd = null
   }
 
-  get truncated(): boolean {
-    return this.outputPath !== undefined
-  }
-
   streamText(stream: 'stdout' | 'stderr'): string {
     return Buffer.concat(this.chunks.filter(c => c.stream === stream).map(c => c.data)).toString(
       'utf8',
@@ -273,11 +269,12 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
           timedOut,
           durationMs: Date.now() - startedAt,
           totalBytes: capture.totalBytes,
-          truncated: capture.truncated,
         }
-        if (!capture.truncated) {
+        const outputPath = capture.outputPath
+        if (outputPath === undefined) {
           resolve({
             ...base,
+            truncated: false,
             stdout: capture.streamText('stdout'),
             stderr: capture.streamText('stderr'),
           })
@@ -285,12 +282,13 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
         }
         resolve({
           ...base,
+          truncated: true,
           stdout: '',
           stderr: '',
           head: capture.headText(),
           tail: capture.tailText(),
-          outputPath: capture.outputPath,
-          ...(capture.spillTruncated ? { spillTruncated: true } : {}),
+          outputPath,
+          spillTruncated: capture.spillTruncated,
         })
       })
     })

@@ -20,6 +20,8 @@ import type {
   PtcExecRequest,
   PtcExecResult,
   SastEngine,
+  SastEngineOutcome,
+  SastEngineStatus,
   SastFinding,
   SastScanRequest,
   SastScanResult,
@@ -521,15 +523,17 @@ function versionAffected(version: string, ranges: Array<{ min: string; maxExclus
   return false
 }
 
-function runOfflineSca(repoRoot: string, targets: string[]): SastFinding[] {
+type OfflineScaRun = { kind: 'ran'; findings: SastFinding[] } | { kind: 'unavailable'; reason: string }
+
+function runOfflineSca(repoRoot: string, targets: string[]): OfflineScaRun {
   const advisoryPath = join(RULES_ROOT, 'sca-advisories.json')
-  if (!existsSync(advisoryPath)) return []
+  if (!existsSync(advisoryPath)) return { kind: 'unavailable', reason: `Missing ${advisoryPath}` }
   let advisories: ScaAdvisory[] = []
   try {
     const raw = JSON.parse(readFileSync(advisoryPath, 'utf8')) as { advisories?: ScaAdvisory[] }
     advisories = raw.advisories ?? []
-  } catch {
-    return []
+  } catch (err) {
+    return { kind: 'unavailable', reason: `Unreadable ${advisoryPath}: ${err instanceof Error ? err.message : 'parse error'}` }
   }
   const findings: SastFinding[] = []
   const files = walkFiles(targets, 1500)
@@ -714,7 +718,7 @@ function runOfflineSca(repoRoot: string, targets: string[]): SastFinding[] {
       })
     }
   }
-  return findings
+  return { kind: 'ran', findings }
 }
 
 const FALLBACK_SECRET_RULES: Array<{ ruleId: string; severity: SastSeverity; cwe: string; message: string; regex: RegExp }> = [
@@ -771,9 +775,9 @@ function runBuiltinSecretScan(repoRoot: string, targets: string[], engine: 'gitl
 // Engine Runners for op: 'sast'
 // ============================================================================
 
-async function runOpengrepEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<{ findings: SastFinding[]; ok: boolean; note?: string }> {
+async function runOpengrepEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
   const configDir = join(RULES_ROOT, 'opengrep')
-  if (!existsSync(configDir)) return { findings: [], ok: false, note: 'Missing /opt/kovo-rules/opengrep' }
+  if (!existsSync(configDir)) return { status: 'failed', reason: 'Missing /opt/kovo-rules/opengrep' }
   const interfileArgs = [
     'scan', '--config', configDir, '--enable-interfile', '--interfile-depth=3', '--interfile-timeout=30',
     '--max-memory=1024', '--json', '--no-git-ignore', '--quiet', ...targets,
@@ -786,7 +790,9 @@ async function runOpengrepEngine(repoRoot: string, targets: string[], timeoutMs:
     ], { cwd: repoRoot, timeoutMs })
   }
   if (!res.stdout.trim()) {
-    return { findings: [], ok: res.exitCode === 0, note: res.exitCode === 0 ? undefined : (res.stderr.trim().slice(0, 200) || `exit ${res.exitCode}`) }
+    return res.exitCode === 0
+      ? { status: 'ran', findings: [] }
+      : { status: 'failed', reason: res.stderr.trim().slice(0, 200) || `exit ${res.exitCode}` }
   }
   try {
     const parsed = JSON.parse(res.stdout) as {
@@ -816,23 +822,25 @@ async function runOpengrepEngine(repoRoot: string, targets: string[], timeoutMs:
     })
     const fatalErr = (parsed.errors ?? []).find(e => e.level === 'error')
     if (fatalErr && findings.length === 0) {
-      return { findings: [], ok: false, note: String(fatalErr.message ?? 'opengrep error').slice(0, 240) }
+      return { status: 'failed', reason: String(fatalErr.message ?? 'opengrep error').slice(0, 240) }
     }
-    return { findings, ok: true }
+    return { status: 'ran', findings }
   } catch (err) {
-    return { findings: [], ok: false, note: `Failed to parse opengrep JSON: ${err instanceof Error ? err.message : 'parse error'}` }
+    return { status: 'failed', reason: `Failed to parse opengrep JSON: ${err instanceof Error ? err.message : 'parse error'}` }
   }
 }
 
-async function runAstGrepEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<{ findings: SastFinding[]; ok: boolean; note?: string }> {
+async function runAstGrepEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
   const configFile = join(RULES_ROOT, 'ast-grep', 'sgconfig.yml')
-  if (!existsSync(configFile)) return { findings: [], ok: false, note: 'Missing /opt/kovo-rules/ast-grep/sgconfig.yml' }
+  if (!existsSync(configFile)) return { status: 'failed', reason: 'Missing /opt/kovo-rules/ast-grep/sgconfig.yml' }
   const res = await execTool('ast-grep', [
     'scan', '--config', configFile, '--include-metadata', '--json=compact', ...targets,
   ], { cwd: repoRoot, timeoutMs })
   const raw = res.stdout.trim()
   if (!raw) {
-    return { findings: [], ok: res.exitCode === 0 || res.exitCode === 1, note: res.exitCode > 1 ? res.stderr.trim().slice(0, 200) : undefined }
+    return res.exitCode === 0 || res.exitCode === 1
+      ? { status: 'ran', findings: [] }
+      : { status: 'failed', reason: res.stderr.trim().slice(0, 200) || `ast-grep exit ${res.exitCode}` }
   }
   try {
     const parsed = JSON.parse(raw) as Array<{
@@ -855,13 +863,13 @@ async function runAstGrepEngine(repoRoot: string, targets: string[], timeoutMs: 
       maskedPreview: secretMask(String(m.text ?? '').trim().replace(/\s+/g, ' ')).slice(0, 240),
       cwe: extractCwe(m.metadata),
     }))
-    return { findings, ok: true }
+    return { status: 'ran', findings }
   } catch (err) {
-    return { findings: [], ok: false, note: `Failed to parse ast-grep JSON: ${err instanceof Error ? err.message : 'parse error'}` }
+    return { status: 'failed', reason: `Failed to parse ast-grep JSON: ${err instanceof Error ? err.message : 'parse error'}` }
   }
 }
 
-async function runGitleaksEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<{ findings: SastFinding[]; ok: boolean; note?: string }> {
+async function runGitleaksEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
   const findings: SastFinding[] = []
   let binaryOk = true
   let note: string | undefined
@@ -915,18 +923,19 @@ async function runGitleaksEngine(repoRoot: string, targets: string[], timeoutMs:
   }
   if (!binaryOk) {
     const fallback = runBuiltinSecretScan(repoRoot, targets, 'gitleaks')
-    return { findings: fallback, ok: true, note: `Fallback offline secret detector used (${note ?? 'gitleaks unavailable'})` }
+    return { status: 'fallback', via: 'builtin-secret', reason: note ?? 'gitleaks unavailable', findings: fallback }
   }
-  return { findings, ok: true }
+  return { status: 'ran', findings }
 }
 
-async function runTrufflehogEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<{ findings: SastFinding[]; ok: boolean; note?: string }> {
+async function runTrufflehogEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
   const res = await execTool('trufflehog', [
     'filesystem', '--no-verification', '--no-update', '--json', ...targets,
   ], { cwd: repoRoot, timeoutMs })
   if (res.exitCode !== 0 && !res.stdout.trim()) {
     const fallback = runBuiltinSecretScan(repoRoot, targets, 'trufflehog')
-    return { findings: fallback, ok: true, note: `Fallback offline secret detector used (${res.stderr.trim().slice(0, 120) || 'exit ' + res.exitCode})` }
+    const reason = res.stderr.trim().slice(0, 120) || `trufflehog exit ${res.exitCode}`
+    return { status: 'fallback', via: 'builtin-secret', reason, findings: fallback }
   }
   const findings: SastFinding[] = []
   for (const line of res.stdout.split('\n')) {
@@ -955,10 +964,10 @@ async function runTrufflehogEngine(repoRoot: string, targets: string[], timeoutM
       })
     } catch { /* skip log lines */ }
   }
-  return { findings, ok: true }
+  return { status: 'ran', findings }
 }
 
-async function runTrivyFsEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<{ findings: SastFinding[]; ok: boolean; note?: string }> {
+async function runTrivyFsEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
   const findings: SastFinding[] = []
   let trivyOk = true
   let note: string | undefined
@@ -1035,27 +1044,33 @@ async function runTrivyFsEngine(repoRoot: string, targets: string[], timeoutMs: 
     }
   }
   // Complement with deterministic offline SCA lockfile scanner (deduplicated against Trivy CVEs)
-  const scaFindings = runOfflineSca(repoRoot, targets)
+  const sca = runOfflineSca(repoRoot, targets)
+  if (sca.kind === 'unavailable') {
+    if (trivyOk) return { status: 'ran', findings }
+    return { status: 'failed', reason: `${note ?? 'trivy failed'}; offline SCA unavailable: ${sca.reason}` }
+  }
   const seenKeys = new Set(findings.map(f => `${f.ruleId}|${f.file}|${f.maskedPreview}`))
-  for (const sf of scaFindings) {
+  for (const sf of sca.findings) {
     const key = `${sf.ruleId}|${sf.file}|${sf.maskedPreview}`
     if (!seenKeys.has(key)) {
       seenKeys.add(key)
       findings.push(sf)
     }
   }
-  return { findings, ok: trivyOk || scaFindings.length > 0, note }
+  return trivyOk
+    ? { status: 'ran', findings }
+    : { status: 'fallback', via: 'offline-sca', reason: note ?? 'trivy failed', findings }
 }
 
-async function runBanditEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<{ findings: SastFinding[]; ok: boolean; note?: string }> {
+async function runBanditEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
   const pyFiles = walkFiles(targets, 2000).filter(f => f.endsWith('.py'))
   if (pyFiles.length === 0) {
-    return { findings: [], ok: true, note: 'No Python files in target scope.' }
+    return { status: 'skipped', reason: 'No Python files in target scope.' }
   }
   const banditBin = existsSync(join(VENV_BIN, 'bandit')) ? join(VENV_BIN, 'bandit') : 'bandit'
   const res = await execTool(banditBin, ['-r', '-f', 'json', '-q', ...targets], { cwd: repoRoot, timeoutMs })
   if (res.exitCode > 1 && !res.stdout.trim()) {
-    return { findings: [], ok: false, note: res.stderr.trim().slice(0, 200) || `bandit exit ${res.exitCode}` }
+    return { status: 'failed', reason: res.stderr.trim().slice(0, 200) || `bandit exit ${res.exitCode}` }
   }
   try {
     const parsed = JSON.parse(res.stdout || '{}') as {
@@ -1081,13 +1096,11 @@ async function runBanditEngine(repoRoot: string, targets: string[], timeoutMs: n
       maskedPreview: secretMask(String(item.code ?? '').trim().replace(/\s+/g, ' ')).slice(0, 240),
       cwe: item.issue_cwe?.id ? `CWE-${item.issue_cwe.id}` : undefined,
     }))
-    return { findings, ok: true }
+    return { status: 'ran', findings }
   } catch (err) {
-    return { findings: [], ok: false, note: `Failed to parse bandit JSON: ${err instanceof Error ? err.message : 'parse error'}` }
+    return { status: 'failed', reason: `Failed to parse bandit JSON: ${err instanceof Error ? err.message : 'parse error'}` }
   }
 }
-
-type SastEngineOutcome = { findings: SastFinding[]; ok: boolean; note?: string }
 
 export interface SastEngineSpec {
   readonly id: SastEngine
@@ -1109,6 +1122,21 @@ export const SAST_ENGINES: Readonly<Record<SastEngine, SastEngineSpec>> = Object
 
 /** Every SAST engine id, in canonical order. */
 export const SAST_ENGINE_IDS: readonly SastEngine[] = Object.freeze(Object.keys(SAST_ENGINES) as SastEngine[])
+
+/** Project an engine outcome onto its wire status; exhaustive so a new outcome kind cannot be silently mislabelled. */
+export function sastEngineStatus(outcome: SastEngineOutcome, count: number, durationMs: number): SastEngineStatus {
+  switch (outcome.status) {
+    case 'ran': return { status: 'ran', count, durationMs }
+    case 'fallback': return { status: 'fallback', via: outcome.via, reason: outcome.reason, count, durationMs }
+    case 'skipped': return { status: 'skipped', reason: outcome.reason, count, durationMs }
+    case 'failed': return { status: 'failed', reason: outcome.reason, count, durationMs }
+    default: return assertNeverSastOutcome(outcome)
+  }
+}
+
+function assertNeverSastOutcome(value: never): never {
+  throw new Error(`Unhandled SAST engine outcome: ${JSON.stringify(value)}`)
+}
 
 async function runSastScan(
   req: SastScanRequest,
@@ -1139,7 +1167,7 @@ async function runSastScan(
     const spec = SAST_ENGINES[engine]
     const outcome = await spec.run(repoRoot, targets, spec.budget === 'dedicated' ? dedicatedBudgetMs : perEngineMs)
 
-    let filtered = outcome.findings
+    let filtered = outcome.status === 'ran' || outcome.status === 'fallback' ? outcome.findings : []
     if (req.ruleFilter) {
       const needle = req.ruleFilter.toLowerCase()
       filtered = filtered.filter(f =>
@@ -1153,12 +1181,7 @@ async function runSastScan(
       message: secretMask(f.message),
       maskedPreview: secretMask(f.maskedPreview),
     }))
-    engineStatus[engine] = {
-      ok: outcome.ok,
-      count: masked.length,
-      durationMs: Date.now() - t0,
-      ...(outcome.note ? { note: outcome.note } : {}),
-    }
+    engineStatus[engine] = sastEngineStatus(outcome, masked.length, Date.now() - t0)
     allFindings.push(...masked)
   }
 

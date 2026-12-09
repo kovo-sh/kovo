@@ -178,7 +178,9 @@ describe('worker shell_exec session op', () => {
     assert.ok(res.head?.startsWith('line-1\n'))
     assert.ok(res.tail?.endsWith('tail-marker\n'))
     assert.ok(Buffer.byteLength(res.head ?? '') + Buffer.byteLength(res.tail ?? '') <= 16_384)
-    assert.equal(res.spillTruncated, undefined)
+    assert.equal(res.spillTruncated, false)
+    // The live spilled envelope satisfies the host's strict discriminated schema verbatim.
+    assert.deepEqual(shellExecResultSchema.parse(res), res)
   })
 
   test('reaps backgrounded grandchildren via the process group (exit and timeout)', async () => {
@@ -813,6 +815,51 @@ describe('shell_exec registered budgets', () => {
     )
     assert.throws(() => shellExecRequestSchema.parse({ command: 'true', outputs: [] }))
     assert.throws(() => shellExecRequestSchema.parse({ command: '' }))
+  })
+})
+
+describe('shell_exec result is a discriminated union on truncated', () => {
+  const BASE = { exitCode: 0, signal: null, timedOut: false, durationMs: 1, totalBytes: 4 }
+  const INLINE = { ...BASE, truncated: false, stdout: 'ok\n', stderr: '' } satisfies ShellExecResult
+  const SPILLED = {
+    ...BASE,
+    truncated: true,
+    stdout: '',
+    stderr: '',
+    head: 'h',
+    tail: 't',
+    outputPath: '/tmp/kovo-scratch/outputs/turn-2.txt',
+    spillTruncated: false,
+  } satisfies ShellExecResult
+
+  test('legal inline / spilled envelopes parse unchanged', () => {
+    assert.deepEqual(shellExecResultSchema.parse(INLINE), INLINE)
+    assert.deepEqual(shellExecResultSchema.parse(SPILLED), SPILLED)
+  })
+
+  test('illegal envelope states fail closed on the host', () => {
+    const { outputPath: _path, ...spillNoPath } = SPILLED
+    const { spillTruncated: _flag, ...spillNoFlag } = SPILLED
+    const illegal = [
+      { ...INLINE, outputPath: '/tmp/x.txt' }, // inline results cannot point at a spill file
+      { ...INLINE, head: 'h', tail: 't' },
+      spillNoPath, // spilled results MUST carry the spill locator
+      spillNoFlag,
+      { ...SPILLED, stdout: 'leaked inline stream' },
+      { ...BASE, stdout: '', stderr: '' }, // no discriminant
+    ]
+    assert.deepEqual(
+      illegal.map(r => shellExecResultSchema.safeParse(r).success),
+      illegal.map(() => false),
+    )
+  })
+
+  test('compile-time: inline results cannot carry spill fields; spilled results must', () => {
+    // @ts-expect-error inline results cannot carry outputPath
+    const inlineWithPath: ShellExecResult = { ...INLINE, outputPath: '/tmp/x.txt' }
+    // @ts-expect-error spilled results MUST carry head/tail/outputPath/spillTruncated
+    const spillBare: ShellExecResult = { ...BASE, truncated: true, stdout: '', stderr: '' }
+    assert.equal([inlineWithPath, spillBare].length, 2)
   })
 })
 

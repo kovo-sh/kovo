@@ -1208,9 +1208,9 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     writeFileSync(join(appDir, 'src/guarded.ts'), `export function guardedRead(db: any, req: any) { requireTenant(req); return db.query("SELECT * FROM invoices WHERE id = '" + req.query.id + "'"); }`)
     writeFileSync(join(appDir, 'src/unguarded.ts'), `export function unguardedRead(db: any, req: any) { return db.query("SELECT * FROM orders WHERE id = '" + req.query.id + "'"); }`)
     const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['opengrep'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { ok: boolean }>; findings: Array<Record<string, unknown>>
+      engineStatus: Record<string, { status: string }>; findings: Array<Record<string, unknown>>
     }
-    assert.equal(res.engineStatus.opengrep.ok, true)
+    assert.equal(res.engineStatus.opengrep.status, 'ran')
     assert.ok(res.findings.some(f => JSON.stringify(f).includes('unguarded.ts')))
   })
 
@@ -3681,9 +3681,9 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const repoDir = makeTempDir(t, 'kovo-v4-sast-')
     writeLabRepoFixture(join(repoDir, 'app'), { withVulns: true })
     const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['opengrep'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { ok: boolean }>; findings: unknown[]
+      engineStatus: Record<string, { status: string }>; findings: unknown[]
     }
-    assert.equal(res.engineStatus.opengrep.ok, true)
+    assert.equal(res.engineStatus.opengrep.status, 'ran')
     assert.ok(res.findings.length >= 1)
   })
 
@@ -3702,9 +3702,9 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       },
     }))
     const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['trivy-fs'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { ok: boolean }>; findings: unknown[]
+      engineStatus: Record<string, { status: string }>; findings: unknown[]
     }
-    assert.equal(res.engineStatus['trivy-fs'].ok, true)
+    assert.equal(res.engineStatus['trivy-fs'].status, 'ran')
     assert.ok(res.findings.length >= 1, 'Expected offline Trivy DB to detect lodash 4.17.15 CVEs')
   })
 
@@ -3769,9 +3769,9 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     writeFileSync(join(appDir, 'src/repo.ts'), `export function findInvoice(db: any, id: string) { return db.query("SELECT * FROM invoices WHERE id = " + id) }`)
     writeFileSync(join(appDir, 'src/route.ts'), `import { findInvoice } from './repo.ts'\napp.get('/api/invoices', (req, res) => res.json(findInvoice(db, req.query.id)))`)
     const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['opengrep'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { ok: boolean }>; findings: unknown[]
+      engineStatus: Record<string, { status: string }>; findings: unknown[]
     }
-    assert.equal(res.engineStatus.opengrep.ok, true)
+    assert.equal(res.engineStatus.opengrep.status, 'ran')
     assert.match(JSON.stringify(res.findings), /invoices/i)
   })
 
@@ -5568,10 +5568,10 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       packages: { '': { dependencies: { lodash: '4.17.15' } }, 'node_modules/lodash': { version: '4.17.15' } },
     }))
     const res = await runWorkerSast(backend as never, { repo: 'svc', engines: ['opengrep', 'trivy-fs'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { ok: boolean }>; findings: unknown[]
+      engineStatus: Record<string, { status: string }>; findings: unknown[]
     }
-    assert.equal(res.engineStatus.opengrep.ok, true)
-    assert.equal(res.engineStatus['trivy-fs'].ok, true)
+    assert.equal(res.engineStatus.opengrep.status, 'ran')
+    assert.equal(res.engineStatus['trivy-fs'].status, 'ran')
     assert.ok(res.findings.length >= 2)
   })
 
