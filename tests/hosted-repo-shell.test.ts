@@ -1,6 +1,7 @@
 /**
- * Hosted white-box shell: `sandbox.execBash` has ONE backing path (a worker session's `shell_exec`); the hosted runner
- * binds it lazily over `--repo-dir` (no container until the first call) and never grants a host-side shell.
+ * Hosted worker shell: `sandbox.execBash` has ONE backing path (a worker session's `shell_exec`); the hosted runner
+ * binds it lazily for every cell (`--repo-dir` adds the `/repos` mount; no container until the first call) and never
+ * grants a host-side shell.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,18 +12,28 @@ import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapt
 import { createHostedRepoShell } from '../scripts/lib/hosted-repo-shell.ts'
 
 describe('hosted repo shell (single worker shell_exec path)', () => {
-  it('black-box cells bind no shell session and the runtime exposes no sandbox', async () => {
+  it('black-box cells (no --repo-dir) bind the same lazy worker toolchain with no /repos mount', async () => {
     const shell = createHostedRepoShell({ repoDir: null, runId: 'cell-bb' })
-    assert.equal(shell.shellSession, undefined)
-    assert.equal(shell.workspaceSessions, undefined)
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
+    assert.ok(shell.shellSession, 'black-box cells bind a worker shell session')
+    assert.ok(shell.workspaceSessions, 'black-box cells bind worker workspace sessions')
+    const rt = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      shellSession: shell.shellSession,
+      workspaceSessions: shell.workspaceSessions,
+    })
     try {
-      assert.equal(rt.sandbox, undefined)
-      assert.equal(rt.openWorkspace, undefined)
+      assert.ok(rt.sandbox, 'black-box hosted runtime exposes sandbox.execBash via the worker shell')
+      assert.equal(typeof rt.openWorkspace, 'function', 'black-box cells bind sticky workspaces')
+      assert.equal(rt.repo, null, 'black-box cells expose no repo port')
     } finally {
       rt.dispose()
       await shell.close()
     }
+    await shell.close() // idempotent
+    await assert.rejects(
+      shell.shellSession.shellExec!({ command: 'ls' }, new AbortController().signal),
+      /closed/,
+    )
   })
 
   it('white-box cells bind a lazy worker session: building and closing start no container; closed fails closed', async () => {
@@ -31,8 +42,8 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
     const rt = createKovoScanRuntime({
       target: 'http://127.0.0.1:9',
       repoDir: repo,
-      ...(shell.shellSession ? { shellSession: shell.shellSession } : {}),
-      ...(shell.workspaceSessions ? { workspaceSessions: shell.workspaceSessions } : {}),
+      shellSession: shell.shellSession,
+      workspaceSessions: shell.workspaceSessions,
     })
     try {
       assert.ok(
@@ -43,11 +54,11 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
       await shell.close()
       await shell.close() // idempotent
       await assert.rejects(
-        shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal),
+        shell.shellSession.shellExec!({ command: 'ls' }, new AbortController().signal),
         /closed/,
       )
       await assert.rejects(
-        shell.workspaceSessions!.open({ scratchDir: repo }, new AbortController().signal),
+        shell.workspaceSessions.open({ scratchDir: repo }, new AbortController().signal),
         /closed/,
       )
     } finally {
@@ -63,7 +74,7 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
     ac.abort(new Error('cell deadline'))
     try {
       await assert.rejects(
-        shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal),
+        shell.shellSession.shellExec!({ command: 'ls' }, new AbortController().signal),
         /closed/,
       )
     } finally {
