@@ -279,11 +279,16 @@ export function ingestDeclaredApiSurfaceWithDocs(
   }
 
   if (sdlParseErrors + sdlWithoutRootFields > 0) {
-    storage.event(runId, 'phase0.graphql_sdl_skipped', 'Some declared GraphQL schemas yielded no catalog.', {
-      origin,
-      parseErrors: sdlParseErrors,
-      withoutRootFields: sdlWithoutRootFields,
-    })
+    storage.event(
+      runId,
+      'phase0.graphql_sdl_skipped',
+      'Some declared GraphQL schemas yielded no catalog.',
+      {
+        origin,
+        parseErrors: sdlParseErrors,
+        withoutRootFields: sdlWithoutRootFields,
+      },
+    )
   }
 
   // Integrity read: `seen` must be fully visible through the same paged ingestion view.

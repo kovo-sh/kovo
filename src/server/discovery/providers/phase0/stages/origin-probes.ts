@@ -386,9 +386,15 @@ export async function phase0OriginNavigation(
     for (const id of boundedIds) {
       if (oc.originHalted || signal.aborted) break
       templateProbeCandidates += 1
-      if (templateProbeCandidates > MAX_TEMPLATE_PROBE_REQUESTS || oc.originUsed >= perOriginCap) continue
+      if (templateProbeCandidates > MAX_TEMPLATE_PROBE_REQUESTS || oc.originUsed >= perOriginCap)
+        continue
       await probeDiscovered(`${base}/${encodeURIComponent(id)}${rest}`)
     }
   }
-  noteTruncation('template_probe_candidates', MAX_TEMPLATE_PROBE_REQUESTS, templateProbeCandidates, origin)
+  noteTruncation(
+    'template_probe_candidates',
+    MAX_TEMPLATE_PROBE_REQUESTS,
+    templateProbeCandidates,
+    origin,
+  )
 }
