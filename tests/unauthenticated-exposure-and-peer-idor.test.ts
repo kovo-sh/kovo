@@ -117,6 +117,7 @@ function buildInput(c: CorpusCase): TenancyCanaryInput {
   const skip = new Set([anchor.exchangeId, probe.exchangeId])
   return {
     mode: w.mode,
+    priorRunGrants: [],
     victimCanary,
     hostMintLedger: [
       {

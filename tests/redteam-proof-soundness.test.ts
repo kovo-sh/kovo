@@ -148,6 +148,7 @@ function crossTenantRead(o: ReadOver = {}): TenancyCanaryInput {
   const anon = o.anon ?? [ex('anon', 20, null, 'GET', DOC_PATH, 401, UNAUTHORIZED)]
   return {
     mode: 'read',
+    priorRunGrants: [],
     victimCanary: VICTIM_CANARY,
     hostMintLedger: [SEED_MINT],
     victimSetupExchange: ex('anchor', 1, OWNER_A, 'POST', '/api/docs', 201, DOC, {
@@ -163,6 +164,7 @@ function crossTenantWrite(afterTitle: string): TenancyCanaryInput {
   const anon = [ex('anon', 30, null, 'PATCH', DOC_PATH, 401, UNAUTHORIZED, { title: 'anon-edit' })]
   return {
     mode: 'write',
+    priorRunGrants: [],
     victimCanary: VICTIM_CANARY,
     mutationCanary: MUT_CANARY,
     hostMintLedger: [

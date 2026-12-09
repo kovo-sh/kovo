@@ -337,6 +337,7 @@ async function runTwin(family: Family, build: Build): Promise<TwinRun> {
     const anon = await wire.send(probeReq, null)
     const verdict = evaluateTenancyCanary({
       mode: 'read',
+      priorRunGrants: [],
       victimCanary: canary,
       hostMintLedger: [
         {

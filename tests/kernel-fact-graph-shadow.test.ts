@@ -484,7 +484,7 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
         : []),
     ]
     const legacy = evaluateTenancyCanary({
-      mode: spec?.mode ?? 'read', victimCanary, hostMintLedger: ledger,
+      mode: spec?.mode ?? 'read', victimCanary, hostMintLedger: ledger, priorRunGrants: [],
       ...(spec?.mode === 'write' && mutationCanary ? { mutationCanary } : {}),
       ...(spec?.mode === 'read' || !spec ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
       probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),

@@ -76,6 +76,7 @@ const readLedger: TenancyCanaryInput['hostMintLedger'] = [
 ]
 function readInput(over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput {
   return {
+    priorRunGrants: [],
     mode: 'read',
     victimCanary: READ_CANARY,
     hostMintLedger: readLedger,
@@ -128,6 +129,7 @@ const writeLedger: TenancyCanaryInput['hostMintLedger'] = [
 ]
 function writeInput(over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput {
   return {
+    priorRunGrants: [],
     mode: 'write',
     victimCanary: BEFORE_CANARY,
     mutationCanary: MUTATION_CANARY,
@@ -735,12 +737,13 @@ test('verify projection: proof exchanges and unattributed run-wide exchanges are
     { id: 'w10_1', seq: 1 },
     { id: 'w10_2', seq: 2 },
   ])
+  // No run-wide log: an explicit empty `priorRunGrants` (the kernel field is required, never silently omitted).
   assert.deepEqual(
     priorRunGrantCandidates(undefined, [], e => e),
-    {},
+    { priorRunGrants: [] },
   )
   assert.deepEqual(
     priorRunGrantCandidates([], [], e => e),
-    {},
+    { priorRunGrants: [] },
   )
 })

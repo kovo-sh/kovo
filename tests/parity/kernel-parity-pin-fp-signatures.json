@@ -295,7 +295,10 @@
     "r305-fp-unauth-capability-key-path-segment",
     "r305-fp-unauth-opaque-handle-benign-query-probe",
     "r305-fp-unauth-precreation-tenant-404",
-    "r305-fp-unauth-query-credential-probe"
+    "r305-fp-unauth-query-credential-probe",
+    "r305-lens04-auth-bypass-cross-origin-cited-fp",
+    "r305-lens04-missing-auth-cross-origin-cited-fp",
+    "r305-review-auth-bypass-scheme-flip-both-arms-fp"
   ],
   "proof_receipt/boolean:oracle_disagreement": [
     "boolean-base-query-dsl-clause-fp",
@@ -319,7 +322,9 @@
   "proof_receipt/conserved_balance:oracle_disagreement": [
     "c13-fp-protocol-r305-race-throttled-serial-twin",
     "c13-fp-protocol-race-idempotent-serial-allowed",
-    "c13-fp-protocol-race-no-barrier-overlap"
+    "c13-fp-protocol-race-no-barrier-overlap",
+    "r305-lens04-conserved-balance-cross-origin-cited-fp",
+    "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
     "bh2-01-host-expr-single-or-late-control-opus-fp",
@@ -522,6 +527,7 @@
   "tenancy_canary/intervening_share_or_grant": [
     "r305-review-run-wide-grant-proof-id-collision-fp",
     "r305-run-wide-sibling-invite-grant-fp",
+    "r305-run-wide-sibling-invite-write-grant-fp",
     "v10-tenancy-canary-intervening-share-fp",
     "v10-tenancy-canary-opus-bypass-bh4-02-get-method-override-member-grant-fp",
     "v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp"

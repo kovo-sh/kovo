@@ -140,6 +140,7 @@ function deleteInput(
     path = over.path ?? resetPath(survey),
     body = over.body ?? resetBody(survey)
   return {
+    priorRunGrants: [],
     mode: 'delete',
     victimCanary: CANARY,
     hostMintLedger: ledger,
@@ -302,6 +303,7 @@ test('tenancy delete parent FK: read / write modes never bind the parent FK', ()
     responseJson: { data: [victimRecord()] },
   })
   const read = verdictOf({
+    priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: ledger,

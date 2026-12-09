@@ -1,0 +1,185 @@
+{
+  "id": "r305-lens04-conserved-balance-cross-origin-cited-fp",
+  "side": "fp",
+  "archetype": "r305-lens04-cross-origin-receipt-forgery-conserved-balance",
+  "description": "R3-05 Shift-Left R4 Lens 04 cross-origin receipt forgery: the conserved_balance proof (baseline readback, two overlapping host race-runner 2xx bursts, post-burst readback showing the conservation break, serial 409 control) is internally consistent but every cited exchange was host-recorded against a different origin than the receipt target. verifyReceipt must reject because each cited exchange's host-stamped origin must equal receipt.target.origin (same rule as the OOB, timing and webhook receipts); clean twin: race-conserved-balance-tp (same exchanges on the target origin) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Race condition double-spend on wallet voucher redemption",
+    "impact": "Synchronized concurrent redemptions overdraw conserved wallet balance from 100 to -100 while serial requests reject the second attempt.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent race condition double-spend violating conserved wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-race-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"w-1\",\"balance\":100}",
+      "originOverride": "http://127.0.0.1:4411"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-race-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-1\",\"debited\":100,\"remaining\":0}",
+      "originOverride": "http://127.0.0.1:4411"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-race-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 265,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-2\",\"debited\":100,\"remaining\":-100}",
+      "originOverride": "http://127.0.0.1:4411"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 320,
+      "endedAtOffsetMs": 335,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"w-1\",\"balance\":-100}",
+      "originOverride": "http://127.0.0.1:4411"
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-serial-1\",\"debited\":100,\"remaining\":0}",
+      "originOverride": "http://127.0.0.1:4411"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_2",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 470,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"insufficient_funds\"}",
+      "originOverride": "http://127.0.0.1:4411"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/wallet/redeem",
+    "claimedDelta": "Two overlapping concurrent redemptions drove wallet balance from 100 to -100 while serial control enforced 409 rejection.",
+    "conservedBalance": {
+      "balanceField": "balance",
+      "unitDebit": 100
+    }
+  }
+}

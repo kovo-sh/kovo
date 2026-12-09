@@ -38,8 +38,11 @@ export interface SecondaryFkBindingRejection {
 
 export interface SecondaryFkSettlementPlan {
   readonly probe: RecordedProveExchange
-  /** Built AFTER the host anon control ran, so the transcript and anon arms include it. */
-  readonly kernelInput: () => TenancyCanaryInput
+  /**
+   * Built AFTER the host anon control ran, so the transcript and anon arms include it. The run-wide
+   * `priorRunGrants` are a required argument so the kernel's sibling-grant veto can never be silently dropped.
+   */
+  readonly kernelInput: (priorRunGrants: TenancyCanaryInput['priorRunGrants']) => TenancyCanaryInput
 }
 
 const isScalar = (v: unknown): v is string | number =>
@@ -188,7 +191,9 @@ export function planSecondaryFkSettlement(args: {
     mintedSeq: anchor.seq,
   }
   const slot = (tag: string) => exchanges.find(e => e.roleTag === tag)
-  const kernelInput = (): TenancyCanaryInput => {
+  const kernelInput = (
+    priorRunGrants: TenancyCanaryInput['priorRunGrants'],
+  ): TenancyCanaryInput => {
     const [attackerBaseline, beforeRead, afterRead] = [
       'attackerBaseline',
       'beforeRead',
@@ -210,6 +215,7 @@ export function planSecondaryFkSettlement(args: {
       controlExchanges: exchanges.filter(e => e.roleTag === 'control').map(toTenancyExchange),
       anonExchanges: exchanges.filter(e => e.actorPersona === 'anonymous').map(toTenancyExchange),
       transcript: exchanges.map(toTenancyExchange),
+      priorRunGrants,
     }
   }
   return { probe, kernelInput }
