@@ -1068,6 +1068,8 @@ function isBridgeMainModule(): boolean {
 }
 
 if (isBridgeMainModule()) {
+  // Worker-written scratch stays owner + shared-group accessible so a non-root, different-UID host can read & reclaim it.
+  process.umask(0o007)
   const sessionMode = process.argv.includes('--session')
   ;(sessionMode ? runSession() : runOneShot()).catch(() => {
     process.stderr.write('The evidence worker could not execute the operation.\n')

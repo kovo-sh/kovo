@@ -14,6 +14,7 @@
  */
 import { resolve } from 'node:path'
 import { loadKovoConfig } from './app/config/index.ts'
+import { runtimeConfigEnv } from './core/config/index.ts'
 import {
   composeExecutionServices,
   type BrokerFactory,
@@ -32,6 +33,7 @@ import {
 } from './kill-switch.ts'
 import type { KillSwitchOptions, KillSwitchState } from './kill-switch.ts'
 import type { LabRecoveryResult } from './runtime/sandbox/container-supervisor.ts'
+import { resolveRunScratchParent } from './runtime/sandbox/worker-backend-mounts.ts'
 import { createKernel, type BoundKernel } from './kernel/index.ts'
 import { getSharedLabRunner, type LabRunner } from './lab-runner.ts'
 import {
@@ -276,6 +278,11 @@ export class AppRuntime {
       ttlPolicy: resolveStorageMaintenancePolicy(this.maintenanceOptions.ttlPolicy, this.maintenanceOptions.env),
       store: storeInstance,
       dataDir: this.dataDir,
+      // The DooD run-scratch parent (`<containerScratchDir>/runs`) is off the data dir: sweep + retain it too.
+      scratchDirs: [
+        ...(this.maintenanceOptions.scratchDirs ?? []),
+        resolveRunScratchParent(this.dataDir, this.maintenanceOptions.env ?? runtimeConfigEnv()),
+      ],
       getActiveRunIds: () => this.activeRunIds(),
     })
   }

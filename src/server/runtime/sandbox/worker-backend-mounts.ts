@@ -34,7 +34,11 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../../core/ports/runtime-and-boundary.ts'
 import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
-import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
+import {
+  ensureRunScratchRoot,
+  RUN_SCRATCH_DIRNAME,
+  runScratchRootIn,
+} from '../../core/scratch/run-scratch-root.ts'
 import {
   cleanupSessionSubdir,
   prepareSessionScratchDir,
@@ -53,6 +57,8 @@ export const WORKER_SCRATCH_MOUNT_TARGET = '/kovo-scratch'
 export const WORKER_SHARED_MOUNT_TARGET = '/kovo-shared'
 /** Directory name of the run-shared plane under the run scratch root (sibling of every `ws-*`, never nested). */
 const RUN_SHARED_DIRNAME = 'shared'
+/** Directory of run-keyed scratch roots under `KOVO_CONTAINER_SCRATCH_DIR` in DooD (Compose) mode. */
+const DOOD_RUN_SCRATCH_DIRNAME = 'runs'
 
 export interface WorkerScratchMountOptions {
   /** Private host directory mounted read/write for one container's lifetime. */
@@ -76,7 +82,31 @@ function workerScratchConfig(env: NodeJS.ProcessEnv) {
 }
 
 /**
- * The run scratch root (`<dataDir>/scratch/<runId>`) a sticky workspace can live under, or `null` when DooD scratch
+ * The parent of every run-keyed scratch root: `<containerScratchDir>/runs` when DooD scratch translation is configured
+ * (a `<dataDir>/scratch` root on the server's data volume is unreachable from sibling containers, so Compose runs
+ * would silently fall back to ephemeral scratch), else `<dataDir>/scratch`. The orphan sweep scans this parent.
+ */
+export function resolveRunScratchParent(dataDir: string, env: NodeJS.ProcessEnv): string {
+  const dood = resolveDoodScratchConfig(env)
+  return dood
+    ? join(dood.containerScratchDir, DOOD_RUN_SCRATCH_DIRNAME)
+    : join(dataDir, RUN_SCRATCH_DIRNAME)
+}
+
+/**
+ * The ONE DooD-aware run scratch root (`<parent>/<runId>`, see `resolveRunScratchParent`) shared by producers (sticky
+ * workspaces), the run-file viewer, and the orphan sweep; `null` when `runId` is not a custody token.
+ */
+export function resolveRunScratchRoot(
+  dataDir: string,
+  runId: string,
+  env: NodeJS.ProcessEnv,
+): string | null {
+  return runScratchRootIn(resolveRunScratchParent(dataDir, env), runId)
+}
+
+/**
+ * The run scratch root (`resolveRunScratchRoot`) a sticky workspace can live under, or `null` when DooD scratch
  * translation cannot reach it (it must sit inside `KOVO_CONTAINER_SCRATCH_DIR` to be mountable into a sibling).
  */
 function mountableRunScratchRoot(env: NodeJS.ProcessEnv, runScratchDir: string): string | null {

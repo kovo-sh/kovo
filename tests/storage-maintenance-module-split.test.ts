@@ -89,7 +89,7 @@ describe('storage-maintenance facade surface', () => {
       'StorageMaintenanceController',
       'resolveStorageMaintenancePolicy',
     ])
-    assert.deepEqual(Object.keys(orphans).sort(), ['sweepOrphansWithSnapshot'])
+    assert.deepEqual(Object.keys(orphans).sort(), ['sweepOrphansWithSnapshot', 'sweepStaleTree'])
     assert.deepEqual(Object.keys(reports).sort(), ['emptyOrphanSweepReport'])
   })
 
