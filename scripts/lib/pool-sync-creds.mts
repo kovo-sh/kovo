@@ -1,0 +1,324 @@
+/**
+ * pool-sync-creds: the model-profile + credential mirror half of scripts/kovo-pool-sync.mjs (`--with-creds`).
+ *
+ * Local side: `model_profiles` rows read from the local kovo.sqlite (read-only) plus owner-only credential files,
+ * digested so a key-free check runs first; key bytes are re-read only for the profiles a node is missing.
+ * Remote side: `REMOTE_CREDS_PROGRAM`, a self-contained program (serialized with `Function#toString`) that reads
+ * the JSON payload from ssh STDIN and mirrors `MIRRORED_ROW_FIELDS` + credential files through the product Store.
+ * Credentials named `*.pat` / `github*`, or under ~/.config/guardian-git, are structurally refused on both sides.
+ *
+ * Zero dependencies beyond node: builtins.
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+export const CREDS_RESULT_MARKER = '__KOVO_POOL_CREDS__='
+const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+export class PoolSyncError extends Error {
+  readonly code: string
+  constructor(code: string, message: string = code) {
+    super(message)
+    this.code = code
+  }
+}
+
+/**
+ * Row fields mirrored onto an existing remote profile (a missing row is inserted with every column). The model
+ * shape (context window, output cap, thinking level) and the cost columns are mirrored too, so a remote row left at
+ * a stale 32K window / NULL cost is drift in `--check` and converges on `--with-creds`.
+ */
+export const MIRRORED_ROW_FIELDS: readonly string[] = Object.freeze([
+  'priority',
+  'enabled',
+  'healthState',
+  'cooldownUntil',
+  'credentialId',
+  'endpoint',
+  'model',
+  'protocol',
+  'contextWindow',
+  'maxTokens',
+  'thinkingLevel',
+  'inputCostPerMtok',
+  'cachedInputCostPerMtok',
+  'outputCostPerMtok',
+])
+
+/** Local `model_profiles` select list: camelCase key -> SQLite column. */
+const PROFILE_COLUMNS = Object.freeze({
+  id: 'id', name: 'name', endpoint: 'endpoint', model: 'model', protocol: 'protocol', credentialId: 'credential_id',
+  priority: 'priority', enabled: 'enabled', contextWindow: 'context_window', maxTokens: 'max_tokens',
+  thinkingLevel: 'thinking_level', roleAffinity: 'role_affinity', inputCostPerMtok: 'input_cost_per_mtok',
+  cachedInputCostPerMtok: 'cached_input_cost_per_mtok', outputCostPerMtok: 'output_cost_per_mtok',
+  healthState: 'health_state', cooldownUntil: 'cooldown_until',
+}) // prettier-ignore
+
+export type ProfileRow = { id: string; name: string; credentialId: string } & Record<
+  string,
+  unknown
+>
+export type LocalProfile = { row: ProfileRow; credPath: string; sha256: string }
+export type LocalProfiles = {
+  profiles: LocalProfile[]
+  skipped: Array<{ name: string; reason: string }>
+}
+type RemoteProfileState = { name: string; row: string; cred: string; applied: string[] }
+type RemoteLoad = { enabledRows: number; loaded: number; errors: unknown[] }
+export type CredsResult = {
+  error?: string
+  code?: string
+  store?: 'ok' | 'missing'
+  profiles?: RemoteProfileState[]
+  load?: RemoteLoad | null
+}
+export type CredsState = {
+  state: 'ok' | 'synced' | 'drift' | 'error'
+  profiles: RemoteProfileState[]
+  load: RemoteLoad | null
+  error: string | null
+}
+
+/**
+ * Remote credential program (serialized with `Function#toString`, so it must stay self-contained). Reads the
+ * JSON payload from stdin; prints exactly one `<marker>{json}` line with structured states and NEVER echoes
+ * payload bytes, key material, or raw exception messages.
+ */
+async function remoteCredsMain(marker: string, fields: readonly string[]): Promise<void> {
+  const emit = (o: object): void => void process.stdout.write(`${marker}${JSON.stringify(o)}\n`)
+  try {
+    const { createHash: digest, randomBytes } = await import('node:crypto')
+    const fs = await import('node:fs')
+    const { join: joinPath } = await import('node:path')
+    const { pathToFileURL: toUrl } = await import('node:url')
+    const [dataDir, mode] = process.argv.slice(1)
+    const chunks: Buffer[] = []
+    for await (const c of process.stdin) chunks.push(c as Buffer)
+    let payload
+    try {
+      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+      return emit({ error: 'payload_unparseable' }) // the parser message could quote payload bytes
+    }
+    if (!payload || !Array.isArray(payload.profiles)) return emit({ error: 'payload_invalid' })
+    if (mode !== 'apply' && !fs.existsSync(joinPath(dataDir, 'kovo.sqlite')))
+      return emit({ store: 'missing', profiles: [], load: null })
+    const imp = (rel: string) => import(toUrl(joinPath(process.cwd(), rel)).href)
+    const { Store } = await imp('src/server/store.ts')
+    const settings = await imp('src/server/runtime/llm/model-settings.ts')
+    const credsMod = await imp('src/server/runtime/llm/model-settings-credentials.ts')
+    const storage = new Store(dataDir, { autoRecover: false })
+    try {
+      const credDir: string =
+        mode === 'apply' ? credsMod.ensureCredentialsDir(dataDir) : joinPath(dataDir, 'credentials')
+      const refused = (id: unknown) =>
+        typeof id !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) ||
+        /\.pat$/i.test(id) ||
+        /github/i.test(id)
+      const credState = (id: string, want: string) => {
+        const p = joinPath(credDir, id)
+        let st
+        try {
+          st = fs.lstatSync(p)
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return 'missing'
+          throw err
+        }
+        if (st.isSymbolicLink() || !st.isFile()) return 'unsafe'
+        if ((st.mode & 0o777) !== 0o600) return `mode_${(st.mode & 0o777).toString(8)}`
+        return digest('sha256').update(fs.readFileSync(p)).digest('hex') === want
+          ? 'ok'
+          : 'mismatch'
+      }
+      const out = []
+      for (const p of payload.profiles) {
+        const r = p?.row
+        if (!r || refused(r.credentialId)) {
+          out.push({ name: String(r?.name ?? ''), row: 'refused', cred: 'refused', applied: [] })
+          continue
+        }
+        const rows = storage.modelProfileRows.list()
+        let cur =
+          rows.find((x: ProfileRow) => x.id === r.id) ??
+          rows.find((x: ProfileRow) => x.name === r.name)
+        const rowState = () =>
+          !cur ? 'missing' : fields.every(f => cur[f] === r[f]) ? 'ok' : 'drift'
+        const applied = []
+        if (mode === 'apply') {
+          const before = credState(r.credentialId, p.sha256)
+          if (before !== 'ok' && before !== 'unsafe' && typeof p.keyB64 === 'string') {
+            const dest = joinPath(credDir, r.credentialId)
+            const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+            try {
+              fs.writeFileSync(tmp, Buffer.from(p.keyB64, 'base64'), { mode: 0o600, flag: 'wx' })
+              fs.chmodSync(tmp, 0o600)
+              fs.renameSync(tmp, dest)
+            } finally {
+              fs.rmSync(tmp, { force: true })
+            }
+            applied.push('cred')
+          }
+          if (
+            credState(r.credentialId, p.sha256) === 'ok' &&
+            !fs.existsSync(joinPath(credDir, `${r.credentialId}.pin`))
+          ) {
+            credsMod.writeCredentialPin(dataDir, r.credentialId, r.endpoint, r.protocol)
+            applied.push('pin')
+          }
+          if (rowState() !== 'ok') {
+            const mirrored = Object.fromEntries(fields.map(f => [f, r[f]]))
+            if (cur) storage.modelProfileRows.update(cur.id, { ...mirrored, updatedAt: Date.now() })
+            else {
+              const { id, ...columns } = r
+              storage.modelProfileRows.insert(id, {
+                ...columns,
+                lastError: null,
+                updatedAt: Date.now(),
+              })
+            }
+            cur = storage.modelProfileRows.find(cur?.id ?? r.id)
+            applied.push('row')
+          }
+        }
+        const cred = credState(r.credentialId, p.sha256)
+        out.push({ name: r.name, row: rowState(), cred, applied })
+      }
+      const load = settings.inspectModelProfileLoad(storage)
+      const { enabledRows, errors } = load // load.profiles carries key material: only its count leaves
+      emit({
+        store: 'ok',
+        profiles: out,
+        load: { enabledRows, loaded: load.profiles.length, errors },
+      })
+    } finally {
+      storage.close()
+    }
+  } catch (err) {
+    const e = err as { code?: unknown; name?: unknown } | null
+    emit({ error: 'remote_exception', code: String(e?.code ?? e?.name ?? 'Error') })
+  }
+}
+
+const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS].map(a => JSON.stringify(a)) // Array#toString joins with ','
+export const REMOTE_CREDS_PROGRAM = `await (${remoteCredsMain.toString()})(${REMOTE_ARGS})\n`
+
+export function parseCredsResult(stdout: string): CredsResult {
+  const line = String(stdout)
+    .split('\n')
+    .find(l => l.startsWith(CREDS_RESULT_MARKER))
+  if (!line) return { error: 'no_result' }
+  try {
+    return JSON.parse(line.slice(CREDS_RESULT_MARKER.length)) as CredsResult
+  } catch {
+    return { error: 'unparseable_result' }
+  }
+}
+
+/** Remote result -> component state. Drift outranks load errors: a drifted credential also fails the load. */
+export function classifyCreds(res: CredsResult, { changed }: { changed: boolean }): CredsState {
+  if (res.error) return { state: 'error', profiles: [], load: null, error: res.error }
+  if (res.store === 'missing')
+    return { state: 'drift', profiles: [], load: null, error: 'remote_store_missing' }
+  const profiles = res.profiles ?? []
+  const load = res.load ?? null
+  const bad = profiles.find(p => p.row === 'refused' || p.cred === 'unsafe' || p.cred === 'refused')
+  if (bad) {
+    const error = `profile_${bad.cred === 'ok' ? bad.row : bad.cred}`
+    return { state: 'error', profiles, load, error }
+  }
+  if (profiles.some(p => p.row !== 'ok' || p.cred !== 'ok'))
+    return { state: 'drift', profiles, load, error: null }
+  if (load?.errors?.length) return { state: 'error', profiles, load, error: 'load_errors' }
+  return { state: changed ? 'synced' : 'ok', profiles, load, error: null }
+}
+
+// --------------------------------------------------------------------------------------------- local credentials
+
+/** Structural refusal: only plain credential ids, never a `*.pat` / `github*` file (the git push PAT). */
+export function assertSyncableCredential(credentialId: unknown): string {
+  if (typeof credentialId !== 'string' || !SAFE_CREDENTIAL_ID_RE.test(credentialId))
+    throw new PoolSyncError('credential_refused', 'unsafe credential id')
+  if (/\.pat$/i.test(credentialId) || /github/i.test(credentialId))
+    throw new PoolSyncError('credential_refused', 'refusing a git PAT credential file')
+  return credentialId
+}
+
+function ownerOnlyFile(path: string): 'ok' | 'unconfigured' | 'unsafe' | 'local_mode' {
+  const st = lstatSync(path, { throwIfNoEntry: false })
+  if (!st) return 'unconfigured'
+  if (st.isSymbolicLink() || !st.isFile() || st.size === 0) return 'unsafe'
+  return (st.mode & 0o077) === 0 ? 'ok' : 'local_mode'
+}
+
+/** Local profiles (read-only SQLite) + credential digests. Key bytes are re-read only when a node needs them. */
+export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): LocalProfiles {
+  const dbPath = join(dataDir, 'kovo.sqlite')
+  if (!existsSync(dbPath))
+    throw new PoolSyncError('local_store_missing', `no kovo.sqlite in ${dataDir}`)
+  const credDir = join(dataDir, 'credentials')
+  const dirSt = lstatSync(credDir, { throwIfNoEntry: false })
+  if (!dirSt?.isDirectory() || dirSt.isSymbolicLink())
+    throw new PoolSyncError('local_credentials_dir_unsafe', `${credDir} is not a plain directory`)
+  const patDir = join(home, '.config', 'guardian-git')
+  const realCred = realpathSync(credDir)
+  const realPat = existsSync(patDir) ? realpathSync(patDir) : resolve(patDir)
+  if (realCred === realPat || realCred.startsWith(realPat + sep))
+    throw new PoolSyncError('credential_refused', 'credentials dir is the git PAT dir')
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  let rows: Array<Record<string, unknown>>
+  try {
+    const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) => `${c} AS ${k}`)
+    rows = db
+      .prepare(`SELECT ${cols.join(', ')} FROM model_profiles ORDER BY priority DESC, name`)
+      .all()
+  } finally {
+    db.close()
+  }
+  const profiles: LocalProfile[] = []
+  const skipped: LocalProfiles['skipped'] = []
+  for (const raw of rows) {
+    const name = String(raw.name)
+    let credentialId: string
+    try {
+      credentialId = assertSyncableCredential(raw.credentialId)
+    } catch (err) {
+      skipped.push({ name, reason: (err as PoolSyncError).code })
+      continue
+    }
+    const enabled = Boolean(raw.enabled)
+    const row: ProfileRow = { ...raw, id: String(raw.id), name, credentialId, enabled }
+    row.cooldownUntil = raw.cooldownUntil ?? null
+    const credPath = join(credDir, credentialId)
+    const state = ownerOnlyFile(credPath)
+    if (state !== 'ok') {
+      skipped.push({ name, reason: state })
+      continue
+    }
+    const sha256 = createHash('sha256').update(readFileSync(credPath)).digest('hex')
+    profiles.push({ row, credPath, sha256 })
+  }
+  return { profiles, skipped }
+}
+
+function readKeyB64(credPath: string): string {
+  if (ownerOnlyFile(credPath) !== 'ok')
+    throw new PoolSyncError('local_credential_unsafe', 'local credential changed mode/type mid-run')
+  return readFileSync(credPath).toString('base64')
+}
+
+/** Stdin document. `withKeys` (Set of profile ids) selects which profiles carry key bytes; null = digest-only. */
+export function buildCredsPayload(
+  local: Pick<LocalProfiles, 'profiles'>,
+  withKeys: ReadonlySet<string> | null = null,
+): string {
+  const profiles = local.profiles.map(p => {
+    assertSyncableCredential(p.row.credentialId)
+    const key = withKeys?.has(p.row.id) ? { keyB64: readKeyB64(p.credPath) } : {}
+    return { row: p.row, sha256: p.sha256, ...key }
+  })
+  return JSON.stringify({ profiles })
+}

@@ -5,9 +5,10 @@
  *   node scripts/kovo-pool-sync.mjs [--nodes w1,w2,w3] [--check] [--with-creds] [--with-image] [--json]
  *        [--branch main] [--data-dir <local kovo data dir>] [--remote-data-dir ~/guardian-data]
  *
- * Nodes: `--nodes` > `KOVO_POOL_CONFIG` (file) > `${KOVO_STATE_DIR:-~/.config/kovo}/pool.json` > the compute
- * pool registry (`KOVO_COMPUTE_POOL` / compute-pool.json / DEFAULT_POOL, via pool-scheduler `loadPoolConfig`).
- * The `local` node is never a target. Every ssh/scp call shares one SSH ControlMaster per node
+ * Nodes: `--nodes name[=host],...` > `KOVO_POOL_CONFIG` (file) > the compute pool registry (`KOVO_COMPUTE_POOL` /
+ * compute-pool.json / DEFAULT_POOL, via pool-scheduler `loadPoolConfig`). A legacy `${KOVO_STATE_DIR}/pool.json`
+ * never shadows the registry: it is ignored (warning) beside compute-pool.json / KOVO_COMPUTE_POOL and only read,
+ * with a rename warning, when it is the sole config. The `local` node is never a target. Every ssh/scp call shares one SSH ControlMaster per node
  * (`~/.cache/kovo/ssh-cm-%r@%h:%p`, never /tmp), closed with `ssh -O exit` at the end of the run.
  *
  * Per node (nodes in parallel, steps in sequence): (1) ONE state query: guardian + foundry HEAD / branch ref /
@@ -19,8 +20,9 @@
  * local `model_profiles` rows (read-only SQLite) + owner-only credential files. A key-free digest check runs
  * first; keys go ONLY to drifted credentials, base64 in a JSON document on ssh STDIN (never argv, never printed).
  * The remote side (product Store / writeCredentialPin / inspectModelProfileLoad, umask 077, atomic 0600 writes)
- * mirrors priority / enabled / health_state / cooldown_until plus the credential binding (credential_id /
- * endpoint / model / protocol; a missing row is inserted whole), matching rows by id then name. Pin ledgers and
+ * mirrors `MIRRORED_ROW_FIELDS` (scripts/lib/pool-sync-creds.mts: priority / enabled / health, the credential
+ * binding, context window / max tokens / thinking level, and the cost columns; a missing row is inserted whole),
+ * matching rows by id then name. Pin ledgers and
  * their HMAC keys stay node-local. Credentials named `*.pat` / `github*`, or under ~/.config/guardian-git, are
  * structurally refused on both sides; (5) a final re-query reports the verified post-sync state.
  *
@@ -29,11 +31,9 @@
  * Exit: 0 every node converged/synced, 1 drift or node error, 2 usage/config error.
  */
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as parseCliArgs } from 'node:util'
 import {
@@ -42,6 +42,7 @@ import {
   REMOTE_PATH_PREFIX,
   SSH_KEEPALIVE_OPTS,
   loadPoolConfig,
+  poolConfigPath,
   remotePathExpr,
   shellQuote,
   validateBranchName,
@@ -54,38 +55,45 @@ import {
   syncHost,
   syncHostCoalesced,
 } from './sync-remote-main.mjs'
+import {
+  CREDS_RESULT_MARKER,
+  PoolSyncError,
+  REMOTE_CREDS_PROGRAM,
+  buildCredsPayload,
+  classifyCreds,
+  parseCredsResult,
+  readLocalProfiles,
+} from './lib/pool-sync-creds.mts'
+
+export {
+  CREDS_RESULT_MARKER,
+  MIRRORED_ROW_FIELDS,
+  PoolSyncError,
+  REMOTE_CREDS_PROGRAM,
+  assertSyncableCredential,
+  buildCredsPayload,
+  parseCredsResult,
+  readLocalProfiles,
+} from './lib/pool-sync-creds.mts'
 
 export const SCHEMA = 'kovo-pool-sync/v1'
 export const USAGE_EXIT_CODE = 2
 export const WORKER_IMAGE_LABEL = 'kovo.worker.source_hash'
-export const CREDS_RESULT_MARKER = '__KOVO_POOL_CREDS__='
 export const REMOTE_DATA_DIR = '~/guardian-data'
 const CONTROL_PERSIST_MS = 60_000
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?$/
 const SHA_RE = /^[0-9a-f]{40}$/
-const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 /** Component states: errors need an operator, drift is fixable by a sync run. */
 const ERROR_STATES = new Set(['error', 'absent', 'nodocker'])
 const DRIFT_STATES = new Set(['drift', 'stale', 'missing'])
 const CHANGED_STATES = new Set(['synced', 'rebuilt'])
-/** Row fields mirrored onto an existing remote profile (a missing row is inserted with every column). */
-const MIRRORED_ROW_FIELDS = Object.freeze(
-  'priority enabled healthState cooldownUntil credentialId endpoint model protocol'.split(' '),
-)
 const STRING_ARGS = ['nodes', 'branch', 'data-dir', 'remote-data-dir']
 const BOOLEAN_ARGS = ['check', 'with-creds', 'with-image', 'json']
 const camel = k => k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
-const USAGE = `usage: node scripts/kovo-pool-sync.mjs [--nodes w1,w2] [--check] [--with-creds] [--with-image] [--json]
+const USAGE = `usage: node scripts/kovo-pool-sync.mjs [--nodes w1,w2=host] [--check] [--with-creds] [--with-image] [--json]
        [--branch main] [--data-dir <dir>] [--remote-data-dir ~/guardian-data]
 `
-
-export class PoolSyncError extends Error {
-  constructor(code, message = code) {
-    super(message)
-    this.code = code
-  }
-}
 
 /** `node:util` parseArgs; kebab-case options come back camelCase (`--with-creds` -> `withCreds`). */
 export function parseArgs(argv) {
@@ -100,33 +108,62 @@ export function parseArgs(argv) {
   } catch (err) {
     throw new PoolConfigError(err?.message ?? String(err))
   }
-  const nodes = (values.nodes ?? '').split(/\s*,\s*/).filter(Boolean)
-  for (const n of nodes)
-    if (!HOST_RE.test(n)) throw new PoolConfigError(`invalid --nodes entry ${JSON.stringify(n)}`)
+  // `name` or `name=host` (the compute-pool `{ name, host }` alias form); both parts must be plain host tokens.
+  const nodes = (values.nodes ?? '')
+    .split(/\s*,\s*/)
+    .filter(Boolean)
+    .map(entry => {
+      const [name, host = name, ...rest] = entry.split('=')
+      if (rest.length || !HOST_RE.test(name) || !HOST_RE.test(host))
+        throw new PoolConfigError(`invalid --nodes entry ${JSON.stringify(entry)}`)
+      return { name, host }
+    })
   const opts = Object.fromEntries(Object.entries(values).map(([k, v]) => [camel(k), v]))
   Object.assign(opts, { nodes, branch: validateBranchName(values.branch ?? 'main') })
   if (opts.remoteDataDir !== undefined) validateRemoteRepoDir(opts.remoteDataDir)
   return opts
 }
 
-/** Headless targets: --nodes, else pool.json (KOVO_POOL_CONFIG), else the compute pool registry. */
+/**
+ * Pool node list source. `KOVO_POOL_CONFIG` is an explicit file; otherwise the compute pool registry is
+ * authoritative and a legacy `<stateDir>/pool.json` is retired: ignored beside a registry, read only when alone.
+ */
+export function resolvePoolSource(env, exists = existsSync) {
+  if (env.KOVO_POOL_CONFIG) {
+    if (!exists(env.KOVO_POOL_CONFIG))
+      throw new PoolConfigError(
+        `KOVO_POOL_CONFIG ${JSON.stringify(env.KOVO_POOL_CONFIG)} does not exist`,
+      )
+    return { file: env.KOVO_POOL_CONFIG, warnings: [] }
+  }
+  const legacy = join(stateDir(env), 'pool.json')
+  if (!exists(legacy)) return { file: null, warnings: [] }
+  const registry = env.KOVO_COMPUTE_POOL?.trim() ? 'KOVO_COMPUTE_POOL' : poolConfigPath(env)
+  if (registry === 'KOVO_COMPUTE_POOL' || exists(registry))
+    return {
+      file: null,
+      warnings: [`legacy ${legacy} ignored: ${registry} is the pool registry; delete it`],
+    }
+  const warn = `legacy ${legacy} is deprecated: rename it to ${poolConfigPath(env)}`
+  return { file: legacy, warnings: [warn] }
+}
+
+/** Headless targets: --nodes, else KOVO_POOL_CONFIG, else the compute pool registry. */
 export function resolveNodes(
   opts,
   { env = process.env, readFile = p => readFileSync(p, 'utf8'), exists = existsSync } = {},
 ) {
   let nodes
-  if (opts.nodes.length)
-    nodes = opts.nodes.map(name => ({ name, host: name, local: name === 'local' }))
+  let warnings = []
+  if (opts.nodes.length) nodes = opts.nodes.map(n => ({ ...n, local: n.name === 'local' }))
   else {
-    const path = env.KOVO_POOL_CONFIG || join(stateDir(env), 'pool.json')
-    if (env.KOVO_POOL_CONFIG && !exists(path))
-      throw new PoolConfigError(`KOVO_POOL_CONFIG ${JSON.stringify(path)} does not exist`)
-    // pool.json shares the compute-pool schema: parse it through the one registry parser.
-    nodes = exists(path)
-      ? loadPoolConfig({ env: { ...env, KOVO_COMPUTE_POOL: readFile(path) } })
-      : loadPoolConfig({ env })
+    const source = resolvePoolSource(env, exists)
+    warnings = source.warnings
+    // A pool file shares the compute-pool schema: parse it through the one registry parser.
+    const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
+    nodes = loadPoolConfig({ env: poolEnv, readFile, exists })
   }
-  return nodes
+  const targets = nodes
     .filter(n => !n.local)
     .map(n => {
       const repoDir = n.repoDir ?? DEFAULT_REMOTE_REPO_DIR
@@ -137,6 +174,7 @@ export function resolveNodes(
         foundryDir: validateRemoteRepoDir(repoDir.replace(/\/[^/]+$/, '/foundry')),
       }
     })
+  return { nodes: targets, warnings }
 }
 
 /** Child-process runner: { code, stdout, stderr }, never rejects; `input` is written to the child's stdin. */
@@ -251,127 +289,6 @@ export function buildImageBuildScript({ dir, image }) {
   ].join('\n')
 }
 
-/**
- * Remote credential program (serialized with `Function#toString`, so it must stay self-contained). Reads the
- * JSON payload from stdin; prints exactly one `<marker>{json}` line with structured states and NEVER echoes
- * payload bytes, key material, or raw exception messages.
- */
-async function remoteCredsMain(marker, fields) {
-  const emit = o => process.stdout.write(`${marker}${JSON.stringify(o)}\n`)
-  try {
-    const { createHash: digest, randomBytes } = await import('node:crypto')
-    const fs = await import('node:fs')
-    const { join: joinPath } = await import('node:path')
-    const { pathToFileURL: toUrl } = await import('node:url')
-    const [dataDir, mode] = process.argv.slice(1)
-    const chunks = []
-    for await (const c of process.stdin) chunks.push(c)
-    let payload
-    try {
-      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    } catch {
-      return emit({ error: 'payload_unparseable' }) // the parser message could quote payload bytes
-    }
-    if (!payload || !Array.isArray(payload.profiles)) return emit({ error: 'payload_invalid' })
-    if (mode !== 'apply' && !fs.existsSync(joinPath(dataDir, 'kovo.sqlite')))
-      return emit({ store: 'missing', profiles: [], load: null })
-    const imp = rel => import(toUrl(joinPath(process.cwd(), rel)).href)
-    const { Store } = await imp('src/server/store.ts')
-    const settings = await imp('src/server/runtime/llm/model-settings.ts')
-    const credsMod = await imp('src/server/runtime/llm/model-settings-credentials.ts')
-    const storage = new Store(dataDir, { autoRecover: false })
-    try {
-      const credDir =
-        mode === 'apply' ? credsMod.ensureCredentialsDir(dataDir) : joinPath(dataDir, 'credentials')
-      const refused = id =>
-        typeof id !== 'string' ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) ||
-        /\.pat$/i.test(id) ||
-        /github/i.test(id)
-      const credState = (id, want) => {
-        const p = joinPath(credDir, id)
-        let st
-        try {
-          st = fs.lstatSync(p)
-        } catch (err) {
-          if (err?.code === 'ENOENT') return 'missing'
-          throw err
-        }
-        if (st.isSymbolicLink() || !st.isFile()) return 'unsafe'
-        if ((st.mode & 0o777) !== 0o600) return `mode_${(st.mode & 0o777).toString(8)}`
-        return digest('sha256').update(fs.readFileSync(p)).digest('hex') === want
-          ? 'ok'
-          : 'mismatch'
-      }
-      const out = []
-      for (const p of payload.profiles) {
-        const r = p?.row
-        if (!r || refused(r.credentialId)) {
-          out.push({ name: String(r?.name ?? ''), row: 'refused', cred: 'refused', applied: [] })
-          continue
-        }
-        const rows = storage.modelProfileRows.list()
-        let cur = rows.find(x => x.id === r.id) ?? rows.find(x => x.name === r.name)
-        const rowState = () =>
-          !cur ? 'missing' : fields.every(f => cur[f] === r[f]) ? 'ok' : 'drift'
-        const applied = []
-        if (mode === 'apply') {
-          const before = credState(r.credentialId, p.sha256)
-          if (before !== 'ok' && before !== 'unsafe' && typeof p.keyB64 === 'string') {
-            const dest = joinPath(credDir, r.credentialId)
-            const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-            try {
-              fs.writeFileSync(tmp, Buffer.from(p.keyB64, 'base64'), { mode: 0o600, flag: 'wx' })
-              fs.chmodSync(tmp, 0o600)
-              fs.renameSync(tmp, dest)
-            } finally {
-              fs.rmSync(tmp, { force: true })
-            }
-            applied.push('cred')
-          }
-          if (
-            credState(r.credentialId, p.sha256) === 'ok' &&
-            !fs.existsSync(joinPath(credDir, `${r.credentialId}.pin`))
-          ) {
-            credsMod.writeCredentialPin(dataDir, r.credentialId, r.endpoint, r.protocol)
-            applied.push('pin')
-          }
-          if (rowState() !== 'ok') {
-            const mirrored = Object.fromEntries(fields.map(f => [f, r[f]]))
-            if (cur) storage.modelProfileRows.update(cur.id, { ...mirrored, updatedAt: Date.now() })
-            else {
-              const { id, ...columns } = r
-              storage.modelProfileRows.insert(id, {
-                ...columns,
-                lastError: null,
-                updatedAt: Date.now(),
-              })
-            }
-            cur = storage.modelProfileRows.find(cur?.id ?? r.id)
-            applied.push('row')
-          }
-        }
-        const cred = credState(r.credentialId, p.sha256)
-        out.push({ name: r.name, row: rowState(), cred, applied })
-      }
-      const load = settings.inspectModelProfileLoad(storage)
-      const { enabledRows, errors } = load // load.profiles carries key material: only its count leaves
-      emit({
-        store: 'ok',
-        profiles: out,
-        load: { enabledRows, loaded: load.profiles.length, errors },
-      })
-    } finally {
-      storage.close()
-    }
-  } catch (err) {
-    emit({ error: 'remote_exception', code: String(err?.code ?? err?.name ?? 'Error') })
-  }
-}
-
-const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS].map(a => JSON.stringify(a)) // Array#toString joins with ','
-export const REMOTE_CREDS_PROGRAM = `await (${remoteCredsMain.toString()})(${REMOTE_ARGS})\n`
-
 export function buildCredsScript({ repoDir, dataDir, mode }) {
   if (mode !== 'check' && mode !== 'apply') throw new PoolSyncError('invalid_creds_mode')
   return [
@@ -380,104 +297,6 @@ export function buildCredsScript({ repoDir, dataDir, mode }) {
     `cd ${remotePathExpr(repoDir)} 2>/dev/null || { echo ${shellQuote(`${CREDS_RESULT_MARKER}{"error":"remote_repo_missing"}`)}; exit 0; }`,
     `exec node --input-type=module -e ${shellQuote(REMOTE_CREDS_PROGRAM)} ${remotePathExpr(dataDir)} ${mode}`,
   ].join('\n')
-}
-
-export function parseCredsResult(stdout) {
-  const line = lines(stdout).find(l => l.startsWith(CREDS_RESULT_MARKER))
-  if (!line) return { error: 'no_result' }
-  try {
-    return JSON.parse(line.slice(CREDS_RESULT_MARKER.length))
-  } catch {
-    return { error: 'unparseable_result' }
-  }
-}
-
-// --------------------------------------------------------------------------------------------- local credentials
-
-/** Structural refusal: only plain credential ids, never a `*.pat` / `github*` file (the git push PAT). */
-export function assertSyncableCredential(credentialId) {
-  if (typeof credentialId !== 'string' || !SAFE_CREDENTIAL_ID_RE.test(credentialId))
-    throw new PoolSyncError('credential_refused', 'unsafe credential id')
-  if (/\.pat$/i.test(credentialId) || /github/i.test(credentialId))
-    throw new PoolSyncError('credential_refused', 'refusing a git PAT credential file')
-  return credentialId
-}
-
-function ownerOnlyFile(path) {
-  const st = lstatSync(path, { throwIfNoEntry: false })
-  if (!st) return 'unconfigured'
-  if (st.isSymbolicLink() || !st.isFile() || st.size === 0) return 'unsafe'
-  return (st.mode & 0o077) === 0 ? 'ok' : 'local_mode'
-}
-
-const PROFILE_COLUMNS = Object.freeze({
-  id: 'id', name: 'name', endpoint: 'endpoint', model: 'model', protocol: 'protocol', credentialId: 'credential_id',
-  priority: 'priority', enabled: 'enabled', contextWindow: 'context_window', maxTokens: 'max_tokens',
-  thinkingLevel: 'thinking_level', roleAffinity: 'role_affinity', inputCostPerMtok: 'input_cost_per_mtok',
-  cachedInputCostPerMtok: 'cached_input_cost_per_mtok', outputCostPerMtok: 'output_cost_per_mtok',
-  healthState: 'health_state', cooldownUntil: 'cooldown_until',
-}) // prettier-ignore
-
-/** Local profiles (read-only SQLite) + credential digests. Key bytes are re-read only when a node needs them. */
-export function readLocalProfiles(dataDir, { home = homedir() } = {}) {
-  const dbPath = join(dataDir, 'kovo.sqlite')
-  if (!existsSync(dbPath))
-    throw new PoolSyncError('local_store_missing', `no kovo.sqlite in ${dataDir}`)
-  const credDir = join(dataDir, 'credentials')
-  const dirSt = lstatSync(credDir, { throwIfNoEntry: false })
-  if (!dirSt?.isDirectory() || dirSt.isSymbolicLink())
-    throw new PoolSyncError('local_credentials_dir_unsafe', `${credDir} is not a plain directory`)
-  const patDir = join(home, '.config', 'guardian-git')
-  const realCred = realpathSync(credDir)
-  const realPat = existsSync(patDir) ? realpathSync(patDir) : resolve(patDir)
-  if (realCred === realPat || realCred.startsWith(realPat + sep))
-    throw new PoolSyncError('credential_refused', 'credentials dir is the git PAT dir')
-  const db = new DatabaseSync(dbPath, { readOnly: true })
-  let rows
-  try {
-    const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) => `${c} AS ${k}`)
-    rows = db
-      .prepare(`SELECT ${cols.join(', ')} FROM model_profiles ORDER BY priority DESC, name`)
-      .all()
-  } finally {
-    db.close()
-  }
-  const profiles = []
-  const skipped = []
-  for (const raw of rows) {
-    const row = { ...raw, enabled: Boolean(raw.enabled), cooldownUntil: raw.cooldownUntil ?? null }
-    try {
-      assertSyncableCredential(row.credentialId)
-    } catch (err) {
-      skipped.push({ name: row.name, reason: err.code })
-      continue
-    }
-    const credPath = join(credDir, row.credentialId)
-    const state = ownerOnlyFile(credPath)
-    if (state !== 'ok') {
-      skipped.push({ name: row.name, reason: state })
-      continue
-    }
-    const sha256 = createHash('sha256').update(readFileSync(credPath)).digest('hex')
-    profiles.push({ row, credPath, sha256 })
-  }
-  return { profiles, skipped }
-}
-
-function readKeyB64(credPath) {
-  if (ownerOnlyFile(credPath) !== 'ok')
-    throw new PoolSyncError('local_credential_unsafe', 'local credential changed mode/type mid-run')
-  return readFileSync(credPath).toString('base64')
-}
-
-/** Stdin document. `withKeys` (Set of profile ids) selects which profiles carry key bytes; null = digest-only. */
-export function buildCredsPayload(local, withKeys = null) {
-  const profiles = local.profiles.map(p => {
-    assertSyncableCredential(p.row.credentialId)
-    const key = withKeys?.has(p.row.id) ? { keyB64: readKeyB64(p.credPath) } : {}
-    return { row: p.row, sha256: p.sha256, ...key }
-  })
-  return JSON.stringify({ profiles })
 }
 
 // --------------------------------------------------------------------------------------------- per-node sync
@@ -499,27 +318,6 @@ function classifyImage(value, expected) {
     return { state: value === expected ? 'ok' : 'stale', remoteHash: value, detail: null }
   const known = value === 'missing' || value === 'nodocker' || value === 'error'
   return known ? blankImage(value) : { ...blankImage('stale'), detail: 'unlabeled' }
-}
-
-function classifyCreds(res, { changed }) {
-  if (res.error) return { state: 'error', profiles: [], load: null, error: res.error }
-  if (res.store === 'missing')
-    return { state: 'drift', profiles: [], load: null, error: 'remote_store_missing' }
-  const profiles = res.profiles
-  const load = res.load
-  const bad = profiles.find(p => p.row === 'refused' || p.cred === 'unsafe' || p.cred === 'refused')
-  if (bad)
-    return {
-      state: 'error',
-      profiles,
-      load,
-      error: `profile_${bad.cred === 'ok' ? bad.row : bad.cred}`,
-    }
-  // Drift first: a drifted credential also fails the product load, and a sync run fixes both.
-  if (profiles.some(p => p.row !== 'ok' || p.cred !== 'ok'))
-    return { state: 'drift', profiles, load, error: null }
-  if (load?.errors?.length) return { state: 'error', profiles, load, error: 'load_errors' }
-  return { state: changed ? 'synced' : 'ok', profiles, load, error: null }
 }
 
 async function syncNodeCreds(node, ctx) {
@@ -645,9 +443,13 @@ async function localRepo(run, root, branch) {
   return { root, sha }
 }
 
-function localFoundryRoot(env, home) {
-  const candidates = [join(home, 'guardian-lab', 'foundry'), join(home, 'foundry')]
-  return env.KOVO_FOUNDRY_DIR || (candidates.find(d => existsSync(join(d, '.git'))) ?? null)
+/** Local foundry checkout: KOVO_FOUNDRY_DIR, else `<repo>/foundry`, the repo's sibling, then the home layouts. */
+export function localFoundryRoot(env, home, guardianRoot, exists = existsSync) {
+  if (env.KOVO_FOUNDRY_DIR) return env.KOVO_FOUNDRY_DIR
+  const repo = resolve(guardianRoot)
+  const candidates = [join(repo, 'foundry'), join(repo, '..', 'foundry')]
+  candidates.push(join(home, 'guardian-lab', 'foundry'), join(home, 'foundry'))
+  return candidates.find(d => exists(join(d, '.git'))) ?? null
 }
 
 export async function poolSync(opts, deps = {}) {
@@ -661,7 +463,7 @@ export async function poolSync(opts, deps = {}) {
   const baseRun = deps.run ?? ((cmd, args, o) => spawnRun(cmd, args, { env, ...o }))
   const controlPath = join(cacheDir, 'ssh-cm-%r@%h:%p')
   const run = controlMasterRun(baseRun, { sshBin, scpBin, controlPath })
-  const nodes = resolveNodes(opts, { env })
+  const { nodes, warnings } = resolveNodes(opts, { env })
   if (!nodes.length) throw new PoolConfigError('no headless pool nodes configured')
   const image = env.KOVO_WORKER_IMAGE || 'kovo-worker:v4'
   if (!IMAGE_RE.test(image))
@@ -669,7 +471,7 @@ export async function poolSync(opts, deps = {}) {
   const guardianRoot =
     deps.repoRoot ?? env.KOVO_SYNC_REPO ?? resolve(fileURLToPath(new URL('..', import.meta.url)))
   const guardian = await localRepo(run, guardianRoot, opts.branch)
-  const foundryRoot = localFoundryRoot(env, home)
+  const foundryRoot = localFoundryRoot(env, home, guardianRoot)
   const dataDir = opts.dataDir ?? env.KOVO_DATA_DIR ?? join(home, 'guardian-data')
   const local = {
     guardian,
@@ -716,6 +518,7 @@ export async function poolSync(opts, deps = {}) {
     schema: SCHEMA,
     mode: opts.check ? 'check' : 'sync',
     ok,
+    warnings,
     exitCode: ok ? 0 : 1,
     local: {
       branch: opts.branch,
@@ -784,6 +587,7 @@ async function main(argv = process.argv.slice(2)) {
     process.exitCode = USAGE_EXIT_CODE
     return
   }
+  for (const w of res.warnings) process.stderr.write(`[kovo-pool-sync] warning: ${w}\n`)
   process.stdout.write(opts.json ? `${JSON.stringify(res)}\n` : formatTable(res))
   process.exitCode = res.exitCode
 }
