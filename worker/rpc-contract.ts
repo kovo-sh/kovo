@@ -2,7 +2,8 @@
  * Unified host↔worker RPC contract (V9-A6) — worker copy (`worker/` is its own Docker build context).
  *
  * Single source of truth for the wire/type contract between the worker SDKs (`worker/kovo_verify/kovo_verify.ts`,
- * `worker/ptc_client.ts`) and the host (`VerifyRpcServer`, `PtcRpcServer`). Zero dependencies, zero `node:*` imports,
+ * `worker/ptc_client.ts`) and the host (`VerifyRpcServer`; the host `PtcRpcServer` is retired, so `ptc.*` ops are
+ * pinned to the worker SDK call sites). Zero dependencies, zero `node:*` imports,
  * no dynamic RegExp. Both SDKs import this file TYPE-ONLY (`import type` / `export type`, erased by Node type
  * stripping), so each SDK still executes standalone when staged alone into a temp dir or container.
  *

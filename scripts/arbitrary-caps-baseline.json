@@ -126,7 +126,7 @@
     "src/server/engine/seed-surface.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
     "src/server/engine/sibling-guard-diff.ts": { "ARBITRARY-SLICE": 5, "COUNT-CAP-CONST": 2 },
     "src/server/engine/verify-reject-telemetry.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/execution.ts": { "ARBITRARY-SLICE": 4, "UNPAGED-STORE-READ": 1 },
+    "src/server/execution.ts": { "ARBITRARY-SLICE": 3, "UNPAGED-STORE-READ": 1 },
     "src/server/frontier-scheduler.ts": { "COUNT-CAP-CONST": 6 },
     "src/server/github-auth.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 2 },
     "src/server/host-fact-log.ts": { "ARBITRARY-SLICE": 1 },

@@ -52,7 +52,6 @@ import { UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-r
 import { prepareVerifyScript } from '../src/server/verify/script/verify-runner.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 import { UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { createReproducerContext } from '../worker/kovo_verify/reproducer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -475,15 +474,25 @@ test(
   },
 )
 
-test('SDK surface parity: the staged-SDK bridge and the plain reproducer runtime expose the same ctx.prove.* methods', async () => {
+type RpcCall = { op: string; args: Record<string, unknown> }
+/** A staged-SDK `VerifyContext` whose brokered RPC is the given recorder (no socket, no container). */
+function stagedContext(rpc: (op: string, args: Record<string, unknown>) => unknown): VerifyContext {
+  const ctx = Object.create(VerifyContext.prototype) as VerifyContext
+  Object.assign(ctx, {
+    callRpc: async (op: string, args: Record<string, unknown>) => rpc(op, args),
+    recordProofClaims: () => {},
+  })
+  return ctx
+}
+
+test('SDK surface: the shim tables and the staged SDK forward every ctx.prove.* method to its prove.<method> op', async () => {
   for (const m of UNIVERSAL_PROVE_SDK_METHODS) {
     assert.equal(UNIVERSAL_PROVE_OPS[m], `prove.${m}`, `ctx.prove.${m} forwards to prove.${m}`)
   }
-  const calls: Array<{ op: string; args: Record<string, unknown> }> = []
-  const { ctx } = createReproducerContext({
-    context: { runId: 'run-parity', targetOrigins: ['http://127.0.0.1:9'] },
-    rpc: async (op, args) => (calls.push({ op, args }), { ok: true, arm: 'cap:hop_x:promoted_1' }),
-  })
+  const calls: RpcCall[] = []
+  const ctx = stagedContext(
+    (op, args) => (calls.push({ op, args }), { ok: true, arm: 'cap:hop_x:promoted_1' }),
+  )
   for (const m of UNIVERSAL_PROVE_SDK_METHODS) await ctx.prove[m]({ path: '/x' })
   await ctx.promoteCapability({
     exchange: { exchangeId: 'ex-1' } as never,
@@ -497,28 +506,25 @@ test('SDK surface parity: the staged-SDK bridge and the plain reproducer runtime
   assert.equal('exchange' in calls.at(-1)!.args, false)
 })
 
-test('reproducer ctx.prove.isolation / mutation share the staged SDK proof-call contract (normalize, hydrate, route aliases)', async () => {
+test('staged SDK ctx.prove.isolation / mutation proof-call contract (normalize, hydrate, route aliases)', async () => {
   const claim = (id: string) => ({ kind: 'status', exchangeId: id, expected: [200] }) as never
   let verdict = true
-  const calls: Array<{ op: string; args: Record<string, unknown> }> = []
-  const { ctx, collectOutput } = createReproducerContext({
-    context: { runId: 'run-claims', targetOrigins: ['http://127.0.0.1:9'] },
-    rpc: async (op, args) => {
-      calls.push({ op, args })
-      const n = calls.length
-      return op === 'prove.mutation'
-        ? {
-            ok: verdict,
-            claim: claim(`ex-m${n}`),
-            delta: { before: 1, after: 2 },
-            missingEvidence: [],
-          }
-        : {
-            ok: verdict,
-            control: { exchangeId: `ex-c${n}`, body: '{"a":1}' },
-            claims: [claim(`ex-i${n}`)],
-          }
-    },
+  const calls: RpcCall[] = []
+  const ctx = stagedContext((op, args) => {
+    calls.push({ op, args })
+    const n = calls.length
+    return op === 'prove.mutation'
+      ? {
+          ok: verdict,
+          claim: claim(`ex-m${n}`),
+          delta: { before: 1, after: 2 },
+          missingEvidence: [],
+        }
+      : {
+          ok: verdict,
+          control: { exchangeId: `ex-c${n}`, body: '{"a":1}' },
+          claims: [claim(`ex-i${n}`)],
+        }
   })
   verdict = false
   await ctx.prove.isolation({ route: '/a', probePersona: 'bob' })
@@ -542,11 +548,6 @@ test('reproducer ctx.prove.isolation / mutation share the staged SDK proof-call 
   assert.equal(calls[2]!.op, 'prove.mutation')
   assert.equal(calls[2]!.args.readRoute, '/r', 'persisted-mutation route aliases apply')
   assert.deepEqual(calls[2]!.args.mutation, { method: 'POST', path: '/w' })
-  assert.equal(
-    'proofClaims' in collectOutput(),
-    false,
-    'host-settled proofs are not re-transported in the transcript summary',
-  )
   await assert.rejects(() => ctx.prove.isolation([] as never), /requires an argument object/)
 })
 
@@ -819,7 +820,7 @@ test('identity_binding script transcript: K4 pointers come from the host ledger 
   assert.equal(clean.adj?.receiptRow, undefined)
 })
 
-test('callable ctx.canary / ctx.oast: staged SDK fallback, host-bridge wrapping and the plain reproducer runtime keep .mint/.check/.wait/.poll', async () => {
+test('callable ctx.canary / ctx.oast: staged SDK fallback and host-bridge wrapping keep .mint/.check/.wait/.poll', async () => {
   const rpcDir = mkdtempSync(join(tmpdir(), 'kovo-callable-oob-'))
   const env = { ctx: process.env.KOVO_RPC_CONTEXT_FILE, tok: process.env.KOVO_RPC_TOKEN_FILE }
   try {
@@ -896,26 +897,4 @@ test('callable ctx.canary / ctx.oast: staged SDK fallback, host-bridge wrapping 
     if (env.tok === undefined) delete process.env.KOVO_RPC_TOKEN_FILE
     rmSync(rpcDir, { recursive: true, force: true })
   }
-  const rcalls: Array<{ op: string; args: Record<string, unknown> }> = []
-  const { ctx, collectOutput } = createReproducerContext({
-    context: { runId: 'run-repro', targetOrigins: ['http://127.0.0.1:9'] },
-    rpc: async (op, args) => (
-      rcalls.push({ op, args }),
-      { token: `rt-${rcalls.length}`, exchangeId: 'x', url: '', dnsHost: '' }
-    ),
-  })
-  await ctx.canary('repro-canary')
-  await ctx.oast({ label: 'repro-oast' })
-  await ctx.oast.mint({ label: 'repro-mint' })
-  await ctx.canary.poll('rt-1', 5)
-  assert.deepEqual(
-    rcalls.map(c => [c.args.action, c.args.label ?? null, c.args.timeoutMs ?? null]),
-    [
-      ['mint', 'repro-canary', null],
-      ['mint', 'repro-oast', null],
-      ['mint', 'repro-mint', null],
-      ['wait', null, 5],
-    ],
-  )
-  assert.deepEqual(collectOutput().oobTokens, ['rt-1', 'rt-2', 'rt-3'])
 })

@@ -23,7 +23,7 @@ import type { AgentScriptProofResult, V8CompositeProofBundle } from '../src/serv
 import type { CompositeProofReceipt, HostSignedTranscript } from '../src/server/composite-receipt.ts'
 import {
   agentProofAttribution,
-  isCweConsistentWithReceiptClass,
+  cweFamilyForReceiptClass,
   replayUnclassifiedConfirmationNote,
   resolveAgentProofPersistenceGate,
   resolveVerifiedProofTerminal,
@@ -303,11 +303,11 @@ test('D1: the multi-class exemption is minimal and ratcheted; the audit flags dr
 
 test('D1: closure never widens a specific class into its umbrella siblings (attribution + dedupe soundness)', () => {
   // A SQL-injection receipt must not accept path-traversal / OS-command CWEs from the umbrella oracle.
-  assert.equal(isCweConsistentWithReceiptClass('CWE-22', 'sqli'), false)
-  assert.equal(isCweConsistentWithReceiptClass('CWE-78', 'blind_sqli'), false)
-  assert.equal(isCweConsistentWithReceiptClass('CWE-89', 'sqli'), true)
+  assert.equal(cweFamilyForReceiptClass('sqli').family.includes('CWE-22'), false)
+  assert.equal(cweFamilyForReceiptClass('blind_sqli').family.includes('CWE-78'), false)
+  assert.equal(cweFamilyForReceiptClass('sqli').family.includes('CWE-89'), true)
   // A cross-surface pivot may carry the access-control CWE its oracle confirms...
-  assert.equal(isCweConsistentWithReceiptClass('CWE-639', 'cross_surface_pivot'), true)
+  assert.equal(cweFamilyForReceiptClass('cross_surface_pivot').family.includes('CWE-639'), true)
   // ...while the SSRF and authorization dedupe families stay disjoint.
   assert.equal(cweFamiliesConflict('CWE-918', 'CWE-639'), true)
   assert.equal(cweFamiliesConflict('CWE-918', 'CWE-284'), true)

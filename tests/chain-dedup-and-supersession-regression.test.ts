@@ -24,7 +24,7 @@ import { eq } from 'drizzle-orm'
 import { newProject, newRun } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
+import { DerivedCapabilityVault, resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -61,6 +61,7 @@ import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
 import type { ExecVerifyHost } from '../src/server/verify/inline/exec-verify.ts'
+import { safeVaultRunId } from '../src/server/verify/script/agent-script-proof.ts'
 import {
   VERIFY_NONCE_ENV,
   VERIFY_RPC_CONTEXT_ENV,
@@ -814,6 +815,7 @@ describe('root-hop quotient wiring', () => {
   }
 
   function makeVerifier(storage: Store, board: ExecBoardManager, verdicts: Array<{ rootViolationKey?: string | null; findingId?: string | null }>): ExecVerifier {
+    const vaults = new Map<string, DerivedCapabilityVault>()
     const host: ExecVerifyHost = {
       storage,
       broker: new RequestBroker({ rejectUnauthorized: false }),
@@ -835,6 +837,13 @@ describe('root-hop quotient wiring', () => {
       completeWorker: () => undefined,
       recordSpecVerification: () => undefined,
       resolveInlineVerdictRow: (_runId, row) => row,
+      capabilityVaultFor: runId => {
+        const existing = vaults.get(runId)
+        if (existing) return existing
+        const vault = new DerivedCapabilityVault({ runId: safeVaultRunId(runId) })
+        vaults.set(runId, vault)
+        return vault
+      },
     }
     return new ExecVerifier(host)
   }

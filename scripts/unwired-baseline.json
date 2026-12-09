@@ -147,9 +147,6 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
-    "src/server/verify/inline/exec-verify.ts::IMMUTABLE_CONFIRMED_FINDING_FIELDS",
-    "src/server/verify/inline/exec-verify.ts::guardConfirmedFindingMutation",
-    "src/server/verify/inline/exec-verify.ts::isCweConsistentWithReceiptClass",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
     "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
@@ -513,18 +510,6 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/verify/inline/exec-verify.ts::guardConfirmedFindingMutation",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/verify/inline/exec-verify.ts::isCweConsistentWithReceiptClass",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",

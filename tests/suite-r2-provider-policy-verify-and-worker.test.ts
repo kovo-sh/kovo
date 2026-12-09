@@ -94,7 +94,6 @@ import {
   cweFamilyForReceiptClass,
   ExecVerifier,
   findOobMatchingReplaySpec,
-  isCweConsistentWithReceiptClass,
   isSensitiveRepoEntry,
   isSensitiveRepoRelativePath,
   probeCanaryClass,
@@ -112,6 +111,7 @@ import {
   PERSISTED_SCRIPT_INTEGRITY_ERROR,
   resolveVerifyRpcHostDir,
   retestPersistedAgentScript,
+  safeVaultRunId,
   verifyPersistedScriptIntegrity,
 } from '../src/server/verify/script/agent-script-proof.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -784,6 +784,14 @@ describe('R2-WS15 verify UX and script integrity', () => {
     const broker = new RequestBroker()
     const canaryBroker = opts.canaryBroker ?? new CanaryBroker({ storage })
     const backend = opts.backend ?? makeDummyBackend()
+    const vaults = new Map<string, DerivedCapabilityVault>()
+    const vaultFor = (runId: string): DerivedCapabilityVault => {
+      const existing = vaults.get(runId)
+      if (existing) return existing
+      const vault = new DerivedCapabilityVault({ runId: safeVaultRunId(runId) })
+      vaults.set(runId, vault)
+      return vault
+    }
     const host: ExecVerifyHost = {
       storage,
       broker,
@@ -809,7 +817,7 @@ describe('R2-WS15 verify UX and script integrity', () => {
       completeWorker: () => undefined,
       recordSpecVerification: () => undefined,
       resolveInlineVerdictRow: (_runId, row) => row,
-      ...(opts.vault ? { capabilityVaultFor: () => opts.vault! } : {}),
+      capabilityVaultFor: runId => opts.vault ?? vaultFor(runId),
     }
     return new ExecVerifier(host)
   }
@@ -902,9 +910,9 @@ describe('R2-WS15 verify UX and script integrity', () => {
     assert.equal(cweFamilyForReceiptClass('ssrf').cwe, 'CWE-918')
     assert.equal(cweFamilyForReceiptClass('xxe').cwe, 'CWE-611')
     assert.equal(cweFamilyForReceiptClass('open_redirect').cwe, 'CWE-601')
-    assert.equal(isCweConsistentWithReceiptClass('CWE-89', 'ssrf'), false)
-    assert.equal(isCweConsistentWithReceiptClass('CWE-918', 'ssrf'), true)
-    assert.equal(isCweConsistentWithReceiptClass('CWE-863', 'bola'), true)
+    assert.equal(cweFamilyForReceiptClass('ssrf').family.includes('CWE-89'), false)
+    assert.equal(cweFamilyForReceiptClass('ssrf').family.includes('CWE-918'), true)
+    assert.equal(cweFamilyForReceiptClass('bola').family.includes('CWE-863'), true)
 
     const existing: Finding = {
       id: randomUUID(),

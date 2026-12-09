@@ -64,12 +64,7 @@ import {
 import { HostFactLog } from '../host-fact-log.ts'
 import { createKernel } from '../kernel/index.ts'
 import { LlmBudgetExceededError } from '../core/ports/kovo-scan-runtime.ts'
-import {
-  createCodingProveHost,
-  createSwarmRpcServer,
-  type SwarmRpcBoardPort,
-  type SwarmRpcServer,
-} from '../verify/coding-prove/index.ts'
+import { createCodingProveHost } from '../verify/coding-prove/index.ts'
 import { camGuardAnchorPortOf } from '../discovery/audit/cam-guard-anchor-verifier.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 import {
@@ -101,7 +96,6 @@ import {
 } from './kovo-scan-runtime-broker-hop.ts'
 import {
   buildPersonaSummaries,
-  collectCredentialNeedles,
   inferPrivilege,
   inferTenant,
   personaSecretScrubber,
@@ -273,12 +267,6 @@ export interface KovoScanRuntimeOptions {
   readonly transcript?: RuntimeTranscriptPort
   /** Optional per-round timeout in ms for `CodingProveHost` (minimum 30_000 ms default). */
   readonly proveRoundTimeoutMs?: number
-  /** Optional Unix-domain socket path for lifecycle-managed `SwarmRpcServer`. */
-  readonly rpcSocketPath?: string
-  /** Per-worker bearer tokens required when `rpcSocketPath` is set. */
-  readonly rpcWorkerTokens?: Readonly<Record<string, string>>
-  /** Optional board port exposed through `SwarmRpcServer`. */
-  readonly boardPort?: SwarmRpcBoardPort
   /** Optional wire templates loaded from `--templates-json` to seed `vault.listTemplates()`. */
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
   /** Hard USD budget enforced by the LLM port (optional). */
@@ -314,7 +302,6 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
   openWorkspace?: RuntimeSandboxBinding['fields']['openWorkspace']
   /** Project the secret-free `/surface/` directory through this runtime's broker; `surface.read()` then serves it. */
   projectSurface(spec: RuntimeSurfaceSpec): Promise<ProjectCodingSurfaceResult>
-  readonly rpcServer: SwarmRpcServer | null
   /** Whether `rt.browser.visitPage` / `runSession` and the prove host's `kovo.browser` are bound. */
   readonly browserBinding: RuntimeBrowserBindingState
   readonly kernel: KovoScanRuntime['kernel'] & {
@@ -597,22 +584,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       bump,
     }),
   )
-  const rpcServer: SwarmRpcServer | null =
-    opts.rpcSocketPath && opts.rpcWorkerTokens
-      ? createSwarmRpcServer({
-          socketPath: opts.rpcSocketPath,
-          workerTokens: opts.rpcWorkerTokens,
-          sendHttp: (persona, req) => send(persona, req),
-          // The bridged kernel port: RPC proof scripts share the premise-gap re-settlement + coverage tap.
-          proveHost: {
-            listOracles: kernelPort.listOracles,
-            runProofScript: kernelPort.runProofScript,
-          },
-          ...(opts.boardPort ? { board: opts.boardPort } : {}),
-          credentialNeedles: collectCredentialNeedles(personasMap),
-          onCounter: bump,
-        })
-      : null
   const vaultPort = createRuntimeVaultPort(vault, seedTemplates, ledger)
   const surfaceDeps: RuntimeSurfaceDeps = {
     origin,
@@ -630,7 +601,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     allowedOrigins,
     personas: personaSummaries,
     llm,
-    rpcServer,
     browserBinding: runtimeBrowserBindingState(browser),
     ...observeRuntimeShell(shell.fields, coverage.observeSandbox),
     ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
@@ -665,7 +635,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       disposed = true
       shell.dispose()
       coverage.dispose()
-      if (rpcServer) void rpcServer.close()
       if (ownsBreaker) breaker.dispose()
       vault.dispose()
       premiseGaps.dispose()

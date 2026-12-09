@@ -1,9 +1,8 @@
 /**
  * Plain 5-primitive reproducer bridge for `submit_verify_script` (host-side script preparation, `verify` layer).
  *
- * The reference runtime `worker/kovo_verify/reproducer.ts` defines the plain primitives, but the worker image stages
- * ONLY `kovo_verify.ts` (and `src/` may not import `worker/`). This module carries the single host-side bridge that
- * makes those primitive names exist on the staged SDK's `VerifyContext`.
+ * The worker image stages ONLY `kovo_verify.ts` (and `src/` may not import `worker/`). This module carries the single
+ * host-side bridge that makes the plain primitive names exist on the staged SDK's `VerifyContext`.
  */
 /**
  * Live container bridge: the worker stages ONLY `kovo_verify.ts`, whose `VerifyContext` natively provides
@@ -15,7 +14,7 @@
  * Universal host-settled proofs: `ctx.prove.{isolation,mutation,headerContract,revocation,conservation}`, the high-impact
  * `ctx.prove.{fileBoundary,authTakeover}`, and
  * `ctx.promoteCapability` are native `VerifyContext` members of the staged SDK (`createVerifyProveApi` in
- * `kovo_verify.ts`, shared verbatim with the plain reproducer runtime), as are the non-AuthZ
+ * `kovo_verify.ts`), as are the non-AuthZ
  * `ctx.prove.{booleanDiff,timingDiff,injection,oob}` (the same host-based implementation behind the native `prove_*`
  * members), so this bridge never re-implements them. The host runs every arm, the kernel settles twice, and
  * confirmations persist through the run `FindingSink`.
