@@ -32,6 +32,7 @@ import {
   wireTemplateIdentity,
 } from '../core/coverage/obligation-priority.ts'
 import { indexSourceModules } from '../core/coverage/source-map-frontier.ts'
+import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
   RuntimeSurfaceMiningCoverage,
@@ -677,6 +678,7 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
     }),
   )
   const accelerated = target.mode === 'accelerated' && target.repoMounted === true
+  if (accelerated) templates.push(...routeIrTemplates(dir, templates))
   const sinkMap = accelerated ? readSurfaceDoc(dir, M) : null
   const testRoutes: RuntimeSurfaceTestRoute[] = sinkMap
     ? rows(sinkMap, 'routes', M).map(r => ({
@@ -695,6 +697,33 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
     miningCoverage: sinkMap ? miningCoverage(sinkMap, M) : null,
     priorityHints: readPriorityHints(dir, target),
   }
+}
+
+/**
+ * Repo-discovered `route-ir.json` operations missing from the wire templates, one per `opId || METHOD path`: REST
+ * routes plus every multiplexed op (`#action:<export>` Server Actions, `#trpc:` / `#gql:`) keyed by its full `opKey`
+ * path as `opId`. Static rows carry no live provenance (`sources: []`, never a captured / replayed claim).
+ */
+function routeIrTemplates(
+  dir: string,
+  wire: readonly RuntimeSurfaceTemplate[],
+): RuntimeSurfaceTemplate[] {
+  const I = 'route-ir.json'
+  const seen = new Set(wire.map(wireTemplateIdentity))
+  const out: RuntimeSurfaceTemplate[] = []
+  for (const r of rows(readSurfaceDoc(dir, I), 'records', I)) {
+    const method = str(r, 'method', I).toUpperCase()
+    const pathTemplate = str(r, 'pathTemplate', I)
+    const { path } = splitLeadOperationKey(str(r, 'opKey', I))
+    if (!path.startsWith(pathTemplate))
+      throw new Error(`coding surface: ${I} row 'opKey' must name its template`)
+    const opId = path === pathTemplate ? undefined : `${method} ${path}`
+    const key = opId ?? wireTemplateIdentity({ method, pathTemplate })
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ method, pathTemplate, ...(opId ? { opId } : {}), sources: [], personas2xx: [] })
+  }
+  return out
 }
 
 /** Reads back the priority docs `target.json` `priorityHints` says were written (a recorded doc must parse). */

@@ -40,6 +40,7 @@ import {
   isSwarmNonAuthzOracle,
   runSwarmDeterministicFloor,
 } from '../../engine/coding-swarm/swarm-floor.ts'
+import { coverageFrontierTemplates } from '../../engine/runtime-coverage-binding.ts'
 import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
@@ -103,8 +104,10 @@ interface ProjectedTemplate extends RuntimeWireTemplate {
 }
 
 /**
- * Vault + surface wire templates, one per operation identity (`wireTemplateIdentity`: `METHOD template` plus its
- * protocol opId, so distinct Server Actions / RPC operations on one URL never collapse), live 2xx personas merged.
+ * Vault + surface wire templates + the coverage ledger's open frontier (`coverageFrontierTemplates`: repo route IR and
+ * black-box response edges, e.g. `#next-action:<id>` ops), one per operation identity (`wireTemplateIdentity`:
+ * `METHOD template` plus its protocol opId, so distinct Server Actions / RPC operations on one URL never collapse),
+ * live 2xx personas merged.
  */
 function surfaceTemplates(rt: HighCoordRuntime): ProjectedTemplate[] {
   const byOp = new Map<string, ProjectedTemplate>()
@@ -117,6 +120,7 @@ function surfaceTemplates(rt: HighCoordRuntime): ProjectedTemplate[] {
   }
   for (const t of rt.vault.listTemplates()) add(t, [])
   for (const t of rt.surface.read()?.templates ?? []) add(t, t.personas2xx)
+  for (const t of coverageFrontierTemplates(rt.coverage)) add(t, [])
   return [...byOp.values()]
 }
 
@@ -246,7 +250,7 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
     }
     return posted
   }
-  let planning = trackPlanning(planner.decompose(rt.vault.listTemplates()))
+  let planning = trackPlanning(planner.decompose(discovered))
   let emptyStreak = 0
   const loop = async (): Promise<EngineStopReason> => {
     for (;;) {
