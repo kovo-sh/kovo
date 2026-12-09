@@ -501,9 +501,14 @@ describe('merge-batch landing guards (red main, build reuse, pool leases)', () =
 
     // Local placement still records a lease -> released; gate failure releases too.
     const loc = fakePool({ action: 'place', local: true, host: 'local', leaseId: 'L3' })
-    const g3 = mb.makeDefaultGate(opts, { spawnSync: loc.spawnSync, runLogged: async () => 1 })
+    // A `local` pick (host '') consults the headless rescue: stub it so a live pool node on the gate host never
+    // steals this local gate (and a real pool lease) via the real placeHeadlessRescue probe.
+    let rescueCalls = 0
+    const noRescue = async () => (rescueCalls++, { action: 'wait', reason: 'no_eligible_node', host: '', leaseId: '' })
+    const g3 = mb.makeDefaultGate(opts, { spawnSync: loc.spawnSync, runLogged: async () => 1, headlessRescue: noRescue })
     const r3 = await g3({ baseSha, tipSha, label: 'lbl', hint: 'any' })
     assert.deepEqual([r3.ok, r3.host], [false, 'local'])
+    assert.equal(rescueCalls, 1, 'the local pick consulted the (stubbed) headless rescue')
     assert.deepEqual(loc.released, ['L3'])
   })
 })

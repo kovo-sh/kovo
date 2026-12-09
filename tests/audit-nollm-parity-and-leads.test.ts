@@ -6,7 +6,8 @@
  *      policy model) into the matrix sweep, so a same-tenant member's privileged read confirms through the kernel on
  *      the vulnerable twin and the clean twin persists `0` findings (`0` FP).
  *   2. The null turn source closes its session with the sweep's executed exchanges (`sweep !== null`), so every probed
- *      origin gets its per-origin sweep coverage cell (`no_issue_found` when the sweep completed cleanly).
+ *      origin gets its per-origin sweep coverage cell, gated on >= 1 kernel-settled candidate (a zero-candidate
+ *      sweep is `needs_follow_up`, never `no_issue_found`).
  *   3. `runDetail` projects the SAME live `verification_leads` rows (and rollup `leadsCount`) the Leads tab lists.
  */
 import assert from 'node:assert/strict'
@@ -252,28 +253,46 @@ test('--no-llm threads hostRolePremises: same-tenant privileged read confirms on
   assert.equal(clean.storage.queryFindings(clean.run.id).length, 0, 'clean twin: 0 findings (0 FP)')
 })
 
-test('--no-llm closes the session with its sweep exchanges: the probed origin gets a per-origin sweep coverage cell', async t => {
+test('--no-llm closes each probed origin with a sweep cell gated on settled candidates (never a zero-candidate pass)', async t => {
   const prevLab = process.env.KOVO_ALLOW_LOCAL_LAB
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   t.after(() => {
     if (prevLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
     else process.env.KOVO_ALLOW_LOCAL_LAB = prevLab
   })
+  const sweepCells = (r: Awaited<ReturnType<typeof runNoLlm>>) =>
+    r.storage
+      .runDetail(r.run.id)
+      .coverageEntries.filter(
+        c => c.origin === r.origin && c.category === V9_SWEEP_COVERAGE_CATEGORY,
+      )
 
-  const { storage, run, origin, summary } = await runNoLlm(t, 'clean')
-  assert.ok(summary.probesSent > 0, 'the sweep probed the origin')
-  const cells = storage
-    .runDetail(run.id)
-    .coverageEntries.filter(c => c.origin === origin && c.category === V9_SWEEP_COVERAGE_CATEGORY)
+  const clean = await runNoLlm(t, 'clean')
+  assert.ok(clean.summary.probesSent > 0, 'the sweep probed the origin')
+  const cleanCells = sweepCells(clean)
   assert.equal(
-    cells.length,
+    cleanCells.length,
     1,
     'closeSweep wrote exactly one sweep coverage cell for the probed origin',
   )
   assert.equal(
-    cells[0]!.status,
-    'no_issue_found',
-    'a cleanly completed sweep closes the origin as clean',
+    cleanCells[0]!.status,
+    'needs_follow_up',
+    'a sweep that never settled a candidate on a kernel verdict is a proof gap, never `no_issue_found`',
+  )
+  assert.match(
+    cleanCells[0]!.proofGapReason ?? '',
+    /^v9_sweep_no_(candidate_formed|verify_attempt)$/,
+  )
+
+  const vuln = await runNoLlm(t, 'vulnerable')
+  assert.ok(vuln.summary.confirmedPersisted >= 1)
+  const vulnCells = sweepCells(vuln)
+  assert.equal(vulnCells.length, 1)
+  assert.notEqual(
+    vulnCells[0]!.status,
+    'needs_follow_up',
+    'a kernel-settled candidate closes the sweep cell (confirmed finding)',
   )
 })
 

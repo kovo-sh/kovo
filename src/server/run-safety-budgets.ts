@@ -582,6 +582,12 @@ export function resolveMatrixSweepConfirmReserveMs(laneWindowMs: number): number
 export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
 
 /**
+ * Physical disk / re-read ceiling for the run-shared `/kovo-shared/probe-coverage.jsonl` (4 MiB): every append re-reads
+ * the file to deduplicate. Records past it are dropped and counted in `coding_swarm.probe_coverage.dropped_at_ceiling`.
+ */
+export const PROBE_COVERAGE_PLANE_MAX_BYTES = 4 * 1024 * 1024
+
+/**
  * Physical browser-navigation ceilings for the stratified multi-persona Autorize harvest (`autorize-harvester.ts`):
  * bounds Chromium page visits per primary owner pass, per bootstrap persona pass, and link-expansion depth.
  */
