@@ -40,7 +40,8 @@ const tempDir = (): string => {
 }
 
 /**
- * Loopback target: `/api/me` answers 200 to the live bearer token or session cookie, else 401; `/` redirects every
+ * Loopback target: `/api/me` + `/api/user` answer 200 to the live bearer token or session cookie, else 401; `/`
+ * (an HTML root, blind to API headers) redirects every
  * caller without the live session cookie to the sign-in page (anonymous parity) and serves the app to the live one.
  */
 async function listenTarget(): Promise<{ url: string; hits: () => number }> {
@@ -50,7 +51,7 @@ async function listenTarget(): Promise<{ url: string; hits: () => number }> {
     const path = new URL(req.url ?? '/', 'http://t').pathname
     const bearerOk = req.headers.authorization === `Bearer ${LIVE}`
     const cookieOk = (req.headers.cookie ?? '').split('; ').includes(`session=${SESSION_LIVE}`)
-    if (path === '/api/me') {
+    if (path === '/api/me' || path === '/api/user') {
       res.writeHead(bearerOk || cookieOk ? 200 : 401, { 'content-type': 'application/json' })
       res.end('{}')
     } else if (path === '/') {
@@ -116,23 +117,87 @@ describe('arena persona auth liveness gate', () => {
     assert.deepEqual(live.notes, [])
   })
 
-  it('a cookie session bounced exactly like an anonymous caller is dead; a live session passes', async () => {
+  it('API-token persona: GET / -> 302 sign-in with no --auth-check-path is a diagnostic, never PERSONA_AUTH_DEAD', async () => {
+    const t = await listenTarget()
+    const logged: string[] = []
+    const origError = console.error
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(' '))
+    try {
+      for (const token of [LIVE, DEAD]) {
+        const r = await gate({
+          baseUrl: t.url,
+          checkPath: null,
+          personas: () => ({ owner: bearer(token) }),
+        })
+        assert.equal(r.cell, null, 'an HTML-root redirect cannot attest a dead API credential')
+        assert.deepEqual(r.notes, [])
+      }
+    } finally {
+      console.error = origError
+    }
+    assert.ok(
+      logged.some(l => l.includes('owner: unverified(302, liveness_probe_skipped_no_auth_path)')),
+      logged.join('\n'),
+    )
+  })
+
+  it('explicit --auth-check-path /api/me answering 401 fails closed with PERSONA_AUTH_DEAD', async () => {
+    const t = await listenTarget()
+    const r = await gate({
+      baseUrl: t.url,
+      checkPath: '/api/me',
+      personas: () => ({ owner: bearer(DEAD) }),
+    })
+    assert.equal(r.cell?.stopReason, 'persona_auth_dead')
+    assert.deepEqual(r.notes, [
+      'PERSONA_AUTH_DEAD {"target":"app","persona":"owner","status":401,"reason":"auth_status"}',
+    ])
+  })
+
+  it('cookie persona: GET /api/user 401 fails closed, 200 passes; a bare-root bounce is only a diagnostic', async () => {
     const t = await listenTarget()
     const dead = await gate({
       baseUrl: t.url,
+      checkPath: '/api/user',
+      personas: () => ({ owner: session('expired') }),
+    })
+    assert.equal(dead.cell?.stopReason, 'persona_auth_dead')
+    assert.match(dead.notes[0] ?? '', /"persona":"owner","status":401,"reason":"auth_status"/)
+    const live = await gate({
+      baseUrl: t.url,
+      checkPath: '/api/user',
+      personas: () => ({ owner: session(SESSION_LIVE) }),
+    })
+    assert.equal(live.cell, null)
+    const rootOnly = await gate({
+      baseUrl: t.url,
       checkPath: null,
+      personas: () => ({ owner: session('expired') }),
+    })
+    assert.equal(
+      rootOnly.cell,
+      null,
+      'no explicit check path: a root 302 is never PERSONA_AUTH_DEAD',
+    )
+    const rootLive = await gate({
+      baseUrl: t.url,
+      checkPath: null,
+      personas: () => ({ owner: session(SESSION_LIVE) }),
+    })
+    assert.equal(rootLive.cell, null)
+  })
+
+  it('an explicit check path that bounces the persona exactly like an anonymous caller is dead', async () => {
+    const t = await listenTarget()
+    const dead = await gate({
+      baseUrl: t.url,
+      checkPath: '/',
       personas: () => ({ owner: session('expired') }),
     })
     assert.match(
       dead.notes[0] ?? '',
       /"persona":"owner","status":302,"reason":"anonymous_redirect"/,
     )
-    const live = await gate({
-      baseUrl: t.url,
-      checkPath: null,
-      personas: () => ({ owner: session(SESSION_LIVE) }),
-    })
-    assert.equal(live.cell, null)
   })
 
   it('a public URL (credentials change nothing, 2xx) never reads as dead; no credentialed persona = no probe', async () => {
@@ -182,26 +247,7 @@ describe('arena persona auth liveness gate', () => {
 
   it('real arena-race process: a dead persona fails the cell before the engine binds, secret-free', async () => {
     const t = await listenTarget()
-    const dir = tempDir()
-    const personasJson = join(dir, 'personas.json')
-    writeFileSync(personasJson, JSON.stringify({ alice: bearer(LIVE), bob: bearer(DEAD) }))
-    const out = join(dir, 'race.json')
-    const env: NodeJS.ProcessEnv = { ...process.env, KOVO_TMPDIR: dir }
-    delete env.NODE_TEST_CONTEXT
-    const child = spawn(
-      process.execPath,
-      [
-        ...[ARENA, '--engines', 'coding-swarm-minimal', '--apps', 'app', '--target-urls'],
-        ...[`app=${t.url}`, '--personas-json', personasJson, '--auth-check-path', '/api/me'],
-        ...['--no-llm', '--budget', '1', '--local', '--skip-smoke', '--out', out],
-      ],
-      { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-    let stderr = ''
-    let stdout = ''
-    child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')))
-    child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')))
-    const [code] = (await once(child, 'close')) as [number | null]
+    const { code, stderr, stdout, out } = await runArena(t.url, ['--auth-check-path', '/api/me'])
     assert.equal(code, 1, `race is unfair (exit 1)\n${stderr}`)
     assert.match(stderr, /PERSONA_AUTH_DEAD \{"target":"app","persona":"bob","status":401/)
     assert.doesNotMatch(stderr, /coding-swarm-minimal@app: llm=/, 'the engine runtime never bound')
@@ -217,4 +263,48 @@ describe('arena persona auth liveness gate', () => {
     assert.equal(doc.results[0]!.spendUsd, 0)
     assert.ok(doc.errors.some(e => e.error.startsWith('PERSONA_AUTH_DEAD ')))
   })
+
+  it('real arena-race process: API-token personas behind a GET / -> 302 root, no --auth-check-path, are not dead', async () => {
+    const t = await listenTarget()
+    const { stderr, stdout, out } = await runArena(t.url, [])
+    assert.match(
+      stderr,
+      /persona-auth app alice: unverified\(302, liveness_probe_skipped_no_auth_path\)/,
+    )
+    assert.match(
+      stderr,
+      /persona-auth app bob: unverified\(302, liveness_probe_skipped_no_auth_path\)/,
+    )
+    assert.doesNotMatch(stderr, /PERSONA_AUTH_DEAD/)
+    for (const secret of [LIVE, DEAD])
+      assert.ok(!(stderr + stdout).includes(secret), 'credentials are never printed')
+    const doc = JSON.parse(readFileSync(out, 'utf8')) as { results: { stopReason: string }[] }
+    assert.equal(doc.results.length, 1)
+    assert.notEqual(doc.results[0]!.stopReason, 'persona_auth_dead')
+  })
 })
+
+/** Spawn the real `scripts/arena-race.ts` against `url` with a live + a dead bearer persona (no-LLM, local). */
+async function runArena(url: string, extra: readonly string[]) {
+  const dir = tempDir()
+  const personasJson = join(dir, 'personas.json')
+  writeFileSync(personasJson, JSON.stringify({ alice: bearer(LIVE), bob: bearer(DEAD) }))
+  const out = join(dir, 'race.json')
+  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_TMPDIR: dir }
+  delete env.NODE_TEST_CONTEXT
+  const child = spawn(
+    process.execPath,
+    [
+      ...[ARENA, '--engines', 'coding-swarm-minimal', '--apps', 'app', '--target-urls'],
+      ...[`app=${url}`, '--personas-json', personasJson, ...extra],
+      ...['--no-llm', '--budget', '1', '--local', '--skip-smoke', '--out', out],
+    ],
+    { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  let stderr = ''
+  let stdout = ''
+  child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')))
+  child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')))
+  const [code] = (await once(child, 'close')) as [number | null]
+  return { code, stderr, stdout, out }
+}
