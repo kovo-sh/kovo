@@ -146,6 +146,7 @@ function csrfMetaToken(html: string): string | null {
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(
       /(?<=\s)([^\s=/<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/g,
     )) {
+      if (name === undefined) continue
       const value = doubleQuoted ?? singleQuoted ?? unquoted ?? ''
       if (/^(?:name|property)$/i.test(name) && /^(?:csrf-token|xsrf-token|_csrf)$/i.test(value))
         isCsrf = true
