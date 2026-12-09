@@ -16,11 +16,14 @@ import type { OpenFrontierSnapshot } from '../ports/kovo-scan-runtime.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
 import {
   byString,
+  detectOperationProtocol,
   extractApiNamespace,
   extractRouteFamily,
   normalizeRouteShape,
+  operationProtocolOpId,
   SAFE_METHODS,
   type FamilyPriorityRanks,
+  type OperationProtocol,
 } from './obligation-priority.ts'
 
 /** One route family of the compact catalog (every distinct family is listed; no truncation). */
@@ -33,28 +36,59 @@ export interface RouteCatalogEntry {
   readonly parameterized: boolean
   readonly routeCount: number
   readonly sourceFiles?: string[]
+  /** Operation protocol (`detectOperationProtocol`); non-`rest` = multiplexed RPC / Server Action operations. */
+  readonly protocol: OperationProtocol
+  /** Distinct protocol opIds (`next-action:<id>`, `gql:…`) in the family; every one is listed (no truncation). */
+  readonly operationIds?: string[]
 }
 
 export interface RouteCatalogInput {
   readonly method?: string
   readonly pathTemplate: string
+  /** Operation identity (`METHOD /path#<opId>` key or bare protocol opId) when distinct from the path. */
+  readonly opId?: string
   readonly sourceFile?: string
+}
+
+interface CatalogGroup {
+  readonly methods: Set<string>
+  readonly shapes: Set<string>
+  readonly files: Set<string>
+  readonly opIds: Set<string>
+  readonly protocols: Set<OperationProtocol>
+  count: number
+}
+
+/** Namespace of a family string, keeping its `#<protocol>` multiplex marker. */
+const familyNamespace = (family: string): string => {
+  const hash = family.indexOf('#')
+  return hash === -1 ? extractApiNamespace(family) : `${extractApiNamespace(family)}${family.slice(hash)}`
+}
+
+/** A family's protocol: its single non-REST protocol, `rest` when none (or when RPC transports are mixed). */
+const familyProtocol = (protocols: ReadonlySet<OperationProtocol>): OperationProtocol => {
+  const rpc = [...protocols].filter(p => p !== 'rest')
+  return rpc.length === 1 ? rpc[0]! : 'rest'
 }
 
 /** Static-asset-free route families, grouped by `extractRouteFamily`, sorted by family (stable prompt bytes). */
 export function buildCompactRouteCatalog(
   routes: readonly RouteCatalogInput[],
 ): RouteCatalogEntry[] {
-  const groups = new Map<
-    string,
-    { methods: Set<string>; shapes: Set<string>; files: Set<string>; count: number }
-  >()
+  const groups = new Map<string, CatalogGroup>()
   for (const r of routes) {
     if (r.pathTemplate.length === 0 || hasStaticAssetExtension(r.pathTemplate)) continue
-    const family = extractRouteFamily(r.pathTemplate)
+    const family = extractRouteFamily(r.pathTemplate, r.opId)
     let g = groups.get(family)
     if (g === undefined) {
-      g = { methods: new Set(), shapes: new Set(), files: new Set(), count: 0 }
+      g = {
+        methods: new Set(),
+        shapes: new Set(),
+        files: new Set(),
+        opIds: new Set(),
+        protocols: new Set(),
+        count: 0,
+      }
       groups.set(family, g)
     }
     g.count += 1
@@ -62,6 +96,9 @@ export function buildCompactRouteCatalog(
     if (method) g.methods.add(method)
     g.shapes.add(normalizeRouteShape(r.pathTemplate))
     if (r.sourceFile) g.files.add(r.sourceFile)
+    g.protocols.add(detectOperationProtocol(r.pathTemplate, r.opId))
+    const opId = operationProtocolOpId(r.pathTemplate, r.opId)
+    if (opId) g.opIds.add(opId)
   }
   return [...groups.entries()]
     .sort((a, b) => byString(a[0], b[0]))
@@ -69,12 +106,14 @@ export function buildCompactRouteCatalog(
       const samplePaths = [...g.shapes].sort(byString)
       return {
         family,
-        namespace: extractApiNamespace(family),
+        namespace: familyNamespace(family),
         methods: [...g.methods].sort(byString),
         samplePaths,
         parameterized: samplePaths.some(p => p.split('/').includes('{id}')),
         routeCount: g.count,
         ...(g.files.size > 0 ? { sourceFiles: [...g.files].sort(byString) } : {}),
+        protocol: familyProtocol(g.protocols),
+        ...(g.opIds.size > 0 ? { operationIds: [...g.opIds].sort(byString) } : {}),
       }
     })
 }
@@ -137,7 +176,9 @@ You receive a catalog of route families observed on the application under test.
 Rank EVERY listed route family from highest to lowest verification priority, considering:
 multi-tenant object ownership (cross-tenant object references), cross-role privilege boundaries,
 mutating management or administration APIs, sensitive data export or configuration endpoints,
-and authentication / session boundaries. Use only family strings exactly as listed.
+and authentication / session boundaries. A family with protocol=next-action|graphql|trpc|jsonrpc holds
+multiplexed RPC operations (server actions / RPC procedures whose arguments ride in the request body), not a page
+read; operations= counts its distinct operations. Use only family strings exactly as listed.
 Reply with strict JSON only: {"rankedFamilies": ["<family>", "..."]}`
 
 /** The user turn: one line per family (compact; every family included). */
@@ -145,9 +186,14 @@ export function renderRouteCatalogPrompt(catalog: readonly RouteCatalogEntry[]):
   const lines = catalog.map(e => {
     const mutating = e.methods.some(m => !SAFE_METHODS.has(m))
     const files = e.sourceFiles?.length ? ` files=${e.sourceFiles.join(',')}` : ''
+    const ops = e.operationIds ?? []
+    const rpc =
+      e.protocol === 'rest' && ops.length === 0
+        ? ''
+        : ` | protocol=${e.protocol} | operations=${ops.length}${ops.length ? ` | ops=${ops.join(',')}` : ''}`
     return (
       `${e.family} | ns=${e.namespace} | methods=${e.methods.join(',') || '?'} | routes=${e.routeCount}` +
-      ` | objectRoutes=${e.parameterized} | mutating=${mutating} | shapes=${e.samplePaths.join(',')}${files}`
+      ` | objectRoutes=${e.parameterized} | mutating=${mutating}${rpc} | shapes=${e.samplePaths.join(',')}${files}`
     )
   })
   return `Route families (${catalog.length}):\n${lines.join('\n')}`

@@ -53,6 +53,7 @@ import { CSRF_HEADER_NAMES, CapturedWireVault } from '../engine/captured-wire-va
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
 import type { CoverageSummary } from '../core/coverage/coverage-summary.ts'
+import { wireTemplateIdentity } from '../core/coverage/obligation-priority.ts'
 import type { ResponseExchange } from '../discovery/blackbox/response-frontier-extractor.ts'
 import {
   createRuntimeCoverageBinding,
@@ -1183,22 +1184,19 @@ function createRuntimeVaultPort(
 ): KovoScanRuntime['vault'] {
   return {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[] {
+      // Keyed by `wireTemplateIdentity`: distinct multiplexed operations on one URL each keep their own row.
       const seen = new Map<string, RuntimeWireTemplate>()
       for (const t of seedTemplates) {
-        const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
+        const key = wireTemplateIdentity(t)
         if (!seen.has(key)) {
-          seen.set(key, {
-            method: t.method.toUpperCase(),
-            pathTemplate: t.pathTemplate,
-            opId: t.opId ?? key,
-          })
+          const method = t.method.toUpperCase()
+          seen.set(key, { method, pathTemplate: t.pathTemplate, opId: t.opId ?? `${method} ${t.pathTemplate}` })
         }
       }
       for (const f of vault.listTemplates(limit === undefined ? {} : { limit })) {
-        const key = `${f.method} ${f.pathTemplate}`
-        if (!seen.has(key)) {
-          seen.set(key, { method: f.method, pathTemplate: f.pathTemplate, opId: f.operationKey })
-        }
+        const t = { method: f.method, pathTemplate: f.pathTemplate, opId: f.operationKey }
+        const key = wireTemplateIdentity(t)
+        if (!seen.has(key)) seen.set(key, t)
       }
       const all = [...seen.values()]
       return limit !== undefined && limit >= 0 ? all.slice(0, limit) : all

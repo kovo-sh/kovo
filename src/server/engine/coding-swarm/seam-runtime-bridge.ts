@@ -35,6 +35,7 @@ import { relative } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
+import { wireTemplateIdentity } from '../../core/coverage/obligation-priority.ts'
 import type {
   KovoEngineConfig,
   KovoScanRuntime,
@@ -546,7 +547,7 @@ function createSeamRepoPort(
   }
 }
 
-/** Broker-observed wire templates (catalog first, then stored routes), de-duplicated by method + template. */
+/** Broker-observed wire templates (catalog first, then stored routes), de-duplicated by `wireTemplateIdentity`. */
 function createSeamVaultPort(
   st: BridgeState,
   allowedOrigins: readonly string[],
@@ -558,10 +559,9 @@ function createSeamVaultPort(
       const seen = new Set<string>()
       const out: RuntimeWireTemplate[] = []
       const add = (t: RuntimeWireTemplate): void => {
-        const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
-        if (seen.has(key)) return
+        const key = wireTemplateIdentity(t)
+        if (!seen.has(key)) out.push(t)
         seen.add(key)
-        out.push(t)
       }
       for (const t of fromCatalog) {
         add({
