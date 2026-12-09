@@ -1290,10 +1290,11 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     assert.equal(constantTimeStringEqual(null as unknown as string, 'a'), false)
     assert.equal(constantTimeStringEqual('a', undefined as unknown as string), false)
 
-    // Verify all 5 consolidated modules delegate to ./safety-primitives.ts with zero local definitions.
+    // Verify the consolidated modules delegate to ./safety-primitives.ts with zero local definitions.
+    // `runtime/sandbox/worker-backend.ts` left this list: staged `/repos` now filters through the canonical
+    // `core/repo-sensitive-filter.ts` (pinned by tests/filtered-repo-mount.test.ts).
     for (const rel of [
       'src/server/exec-recon-planner.ts',
-      'src/server/runtime/sandbox/worker-backend.ts',
       'src/server/browser-session-auth.ts',
       // W1-D move (scripts/path-moves.json): legacy `src/server/scoped-browser.ts` is a pure shim.
       'src/server/boundary/browser/scoped-browser.ts',
