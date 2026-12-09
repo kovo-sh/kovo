@@ -151,6 +151,7 @@
     "src/server/orchestration/planner/greybox-multihop.ts::hasAlnumBoundaryToken",
     "src/server/orchestration/planner/greybox-multihop.ts::selectGreyBoxChainPersonas",
     "src/server/orchestration/scope/active-clock.ts::getAssignmentClock",
+    "src/server/probes/context.ts::injectUniversalParam",
     "src/server/probes/context.ts::surfaceParamLocations",
     "src/server/proof-receipt.ts::safeRegexTest",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
@@ -333,6 +334,12 @@
     },
     {
       "key": "src/server/core/text/response-diff.ts::diffResponse",
+      "owner": "c42-w1-06-replay-floor-purge",
+      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/probes/context.ts::injectUniversalParam",
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
