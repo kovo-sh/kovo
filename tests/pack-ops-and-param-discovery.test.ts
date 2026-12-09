@@ -8,7 +8,6 @@
  */
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import {
   existsSync,
   mkdirSync,
@@ -20,7 +19,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,7 +60,6 @@ import {
   retestRuns,
 } from '../src/server/storage/schema.ts'
 import { Store, TenantIsolationError } from '../src/server/store.ts'
-import { probeDifferential } from '../src/server/surface-engine.ts'
 import { makeLabGrant, makeStore, setupApprovedRun, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
 
 describe('M4 operational hardening (formerly v7-m4-ops)', () => {
@@ -1199,62 +1197,6 @@ describe('structural parameter discovery (formerly v7-param-discovery)', () => {
           .map(row => `${row.endpoint}|${row.name}|${row.location}|${paramProvenanceOfSource(row.source)}`)
       }
       assert.deepEqual(snapshot(second), snapshot(first), 'identical crawl input yields identical ordered params')
-    })
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // Precision: a wrong inferred name must stay silent on a hardened route
-  // ---------------------------------------------------------------------------------------------
-
-  async function hardenedFixture(t: TestContext) {
-    const server = createServer((req, res) => {
-      const parsed = new URL(req.url ?? '/', 'http://x')
-      if (req.method === 'GET' && parsed.pathname === '/search') {
-        const q = parsed.searchParams.get('q') ?? ''
-        // Parameterized lookup: the real name reads, the injected inferred name is ignored.
-        const rows = ['alpha', 'beta'].filter(name => name.includes(q))
-        json(res, 200, { query: q, items: rows.map(name => ({ name })) })
-        return
-      }
-      res.statusCode = 404
-      res.end('not found')
-    }).listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    assert.ok(address && typeof address === 'object')
-    t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-    return `http://127.0.0.1:${address.port}`
-  }
-
-  function grant(origin: string): Grant {
-    return {
-      origin,
-      tier: 2,
-      maxRpsPerOrigin: 30,
-      allowLocalLab: true,
-      canRead: (candidate: string) => candidate === origin,
-      audit: () => {},
-    }
-  }
-
-  describe('v7 parameter discovery: precision guard', () => {
-    test('wrong inferred parameter on a hardened route yields no confirmation', async (t: TestContext) => {
-      const origin = await hardenedFixture(t)
-      await withLocalLab(async () => {
-        const broker = new RequestBroker({ rejectUnauthorized: false })
-        const res = await probeDifferential({
-          probeClass: 'sqli_boolean',
-          origin,
-          pathAndQuery: '/search',
-          method: 'GET',
-          param: 'query',
-          paramLocation: 'query',
-          baselineValue: 'alpha',
-        }, broker, grant(origin), undefined, AbortSignal.timeout(15_000))
-        assert.notEqual(res.verdict, 'signal', 'an inferred-but-wrong name cannot create a finding')
-        const hit = res.anomalies.find(anomaly => anomaly.type === 'boolean_differential')
-        assert.equal(hit, undefined, 'no boolean differential for an ignored parameter')
-      })
     })
   })
 })

@@ -91,7 +91,6 @@ export const PER_FILE_MAX_NON_LITERAL_REGEXP: Readonly<Record<string, number>> =
   'src/server/oracle-invariants.ts': 4,
   'src/server/patch-workflow.ts': 1,
   'src/server/phase0-recon.ts': 1,
-  'src/server/probes/mass-assignment.ts': 1,
   'src/server/proof-receipt.ts': 2,
   'src/server/replay-verifier.ts': 1,
   'src/server/surface-engine.ts': 2,

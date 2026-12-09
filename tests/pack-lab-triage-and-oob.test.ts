@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, test, type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import opsportal from '../benchmarks/realistic-bench/apps/opsportal/index.ts'
 import { blueprint as opsportalBlueprint } from '../benchmarks/realistic-bench/apps/opsportal/truth/blueprint.ts'
 import { makeClient } from '../benchmarks/realistic-bench/apps/opsportal/truth/matrix-helpers.ts'
@@ -38,12 +38,9 @@ import { startRealisticApp } from '../benchmarks/realistic-bench/run.ts'
 import { floorRecipeEnvelopeSchema, floorRecipeIds } from '../src/replay-spec.ts'
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import {
-  type BrokerExchangeResult,
-  type BrokerHttpRequest,
   type Grant,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type {
   CodeToRuntimeHypothesis,
   ProgramGraph,
@@ -58,9 +55,6 @@ import {
   runPhase0Recon,
   sliceRouteOnDemand,
 } from '../src/server/discovery/providers/phase0-recon.ts'
-import type { DiffContext, InjectedRequest } from '../src/server/probes/context.ts'
-import { ssrfProbe } from '../src/server/probes/ssrf.ts'
-import { xxeProbe } from '../src/server/probes/xxe.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
 import { browserSessionSeam, retestPersistedRecipe } from '../src/server/verify/floor/floor-recipe-engine.ts'
@@ -1416,170 +1410,6 @@ describe('out-of-band attribution probe lane (formerly v7-realism-oob)', () => {
    */
 
   const origin = 'http://127.0.0.1:46527'
-  const runId = 'run-realism-oob'
-  const assignmentId = 'asg-realism-oob'
-
-  const tempDirs: string[] = []
-  const brokers: CanaryBroker[] = []
-
-  afterEach(() => {
-    for (const broker of brokers.splice(0)) {
-      try { broker.closeOob() } catch { /* already closed */ }
-    }
-    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-  })
-
-  function localBroker(): CanaryBroker {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-realism-oob-'))
-    tempDirs.push(dir)
-    const broker = new CanaryBroker({ oobDirectory: dir })
-    brokers.push(broker)
-    return broker
-  }
-
-  /** Records every canary token a probe mints (the retired floor tracker used to wrap the broker). */
-  function recordMintedCanaries(broker: CanaryBroker): { broker: CanaryBroker; tokens: () => Set<string> } {
-    const minted = new Set<string>()
-    const recording = new Proxy(broker, {
-      get(target, prop) {
-        if (prop === 'mintCanary') {
-          return (...args: Parameters<CanaryBroker['mintCanary']>) => {
-            const canary = target.mintCanary(...args)
-            minted.add(canary.token)
-            return canary
-          }
-        }
-        const value = Reflect.get(target, prop, target)
-        return typeof value === 'function' ? value.bind(target) : value
-      },
-    })
-    return { broker: recording, tokens: () => minted }
-  }
-
-  function grant(): Grant {
-    return {
-      tier: 3,
-      allowLocalLab: true,
-      canRead: () => true,
-      audit: () => {},
-      scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin], routeDenylist: [], runId },
-    } as unknown as Grant
-  }
-
-  function okExchange(req: InjectedRequest): BrokerExchangeResult {
-    return {
-      origin: req.headers?.origin ?? origin,
-      finalOrigin: origin,
-      redirectOrigins: [],
-      finalPathAndQuery: req.pathAndQuery,
-      method: req.method ?? 'POST',
-      pathAndQuery: req.pathAndQuery,
-      personaHandle: null,
-      status: 202,
-      mediaType: 'application/json',
-      reqHeaders: req.headers ?? {},
-      respHeaders: { 'content-type': 'application/json' },
-      setCookies: [],
-      bodyPreview: '{"accepted":true}',
-      body: '{"accepted":true}',
-      bodySha256: 'sha256',
-      bodyBytes: 16,
-      bodyTruncated: false,
-      durationMs: 4,
-      secretMatches: [],
-    } as unknown as BrokerExchangeResult
-  }
-
-  function context(req: DiffContext['req'], sent: BrokerHttpRequest[]): DiffContext {
-    return {
-      req,
-      origin,
-      runner: {} as never,
-      notes: [],
-      anomalies: [],
-      send: async (r: InjectedRequest) => {
-        sent.push(r as BrokerHttpRequest)
-        return okExchange(r)
-      },
-    }
-  }
-
-  function tokenIn(value: string, tokens: ReadonlySet<string>): string | undefined {
-    for (const token of tokens) if (value.includes(token)) return token
-    return undefined
-  }
-
-  // ============================================================================
-  // SSRF — every injected canary names its own carrying exchange
-  // ============================================================================
-
-  test('the SSRF probe correlates every canary URL it injects with the carrying request', async () => {
-    const tracker = recordMintedCanaries(localBroker())
-    const sent: BrokerHttpRequest[] = []
-    const ctx = context({
-      probeClass: 'ssrf_canary',
-      origin,
-      pathAndQuery: '/v1/integrations/webhook-test',
-      method: 'POST',
-      param: 'url',
-      paramLocation: 'json',
-      ssrfParams: ['url'],
-      jsonBody: { url: 'http://kovo-control.invalid/' },
-      waitMs: 1,
-      runId,
-      assignmentId,
-    }, sent)
-
-    const outcome = await ssrfProbe.run(ctx, { grant: grant(), canaryBroker: tracker.broker, signal: new AbortController().signal })
-    assert.equal(outcome.verdict, 'no_signal', 'a 500 ms poll cannot see a callback that arrives 15–30 s later')
-
-    const tokens = tracker.tokens()
-    assert.ok(tokens.size >= 2, 'the http and dns canaries were each minted')
-
-    const carrying = sent.filter(req => typeof req.body === 'string' && tokenIn(req.body, tokens))
-    assert.ok(carrying.length >= 2, 'each canary URL is injected by a recorded request')
-    for (const req of carrying) {
-      const token = tokenIn(req.body as string, tokens)!
-      assert.equal(req.traceId, token,
-        'the carrying exchange records the canary token as its broker correlation id')
-    }
-    assert.equal(outcome.details.results && Array.isArray(outcome.details.results), true)
-  })
-
-  // ============================================================================
-  // XXE — entity payloads are XML and correlated the same way
-  // ============================================================================
-
-  test('the XXE probe correlates every entity canary and sends an XML body', async () => {
-    const tracker = recordMintedCanaries(localBroker())
-    const sent: BrokerHttpRequest[] = []
-    const ctx = context({
-      probeClass: 'xxe_canary',
-      origin,
-      pathAndQuery: '/v1/import/preview',
-      method: 'POST',
-      waitMs: 1,
-      runId,
-      assignmentId,
-    }, sent)
-
-    const outcome = await xxeProbe.run(ctx, { grant: grant(), canaryBroker: tracker.broker, signal: new AbortController().signal })
-    assert.equal(outcome.verdict, 'no_signal', 'the fixture resolves the entity after its 202')
-
-    const tokens = tracker.tokens()
-    assert.ok(tokens.size >= 3, 'every entity variant minted its own canary')
-
-    const payloads = sent.filter(req => typeof req.body === 'string' && req.body.includes('<!DOCTYPE'))
-    assert.ok(payloads.length >= 3, 'general, parameter and SVG entity payloads were sent')
-    const carrying = payloads.filter(req => tokenIn(req.body as string, tokens))
-    assert.ok(carrying.length >= 3, 'each entity payload names its canary URL')
-    for (const req of carrying) {
-      const token = tokenIn(req.body as string, tokens)!
-      assert.equal(req.traceId, token,
-        'the entity-carrying exchange records the canary token as its correlation id')
-      assert.equal(req.headers?.['Content-Type'], 'application/xml')
-    }
-  })
 
   // ============================================================================
   // Attribution — the recorded correlation header is what the drain can search

@@ -6,19 +6,13 @@ import {
   previewOf,
 } from './surface-engine-calibration.ts'
 import { safeProbePath } from './surface-engine-runner.ts'
-import type { SurfaceModeContext, SurfaceWordlistName } from './surface-engine-types.ts'
+import type { SurfaceModeContext } from './surface-engine-types.ts'
 
 export const maxWorkerPaths = 500
 
-/** probe_surface `paths` mode: worker paths + named wordlists, filtered against SPA catch-all calibration. */
-export async function probeSurfacePaths(
-  ctx: SurfaceModeContext,
-  surfaceWordlists: Readonly<Record<SurfaceWordlistName, readonly string[]>>,
-): Promise<void> {
+/** probe_surface `paths` mode: worker-supplied paths, filtered against SPA catch-all calibration. */
+export async function probeSurfacePaths(ctx: SurfaceModeContext): Promise<void> {
   const { req, origin, max, runner, anomalies, notes, recordTruncation, tally } = ctx
-  const wordlists = req.wordlists?.length
-    ? req.wordlists
-    : (Object.keys(surfaceWordlists) as SurfaceWordlistName[])
   const rawPaths = req.paths ?? []
   const supplied = rawPaths.slice(0, maxWorkerPaths).filter(safeProbePath)
   if (rawPaths.length > maxWorkerPaths) {
@@ -26,10 +20,6 @@ export async function probeSurfacePaths(
     recordTruncation('worker_paths', maxWorkerPaths, rawPaths.length)
   }
   const merged: string[] = [...supplied]
-  for (const name of wordlists) {
-    const list = surfaceWordlists[name]
-    if (list) merged.push(...list)
-  }
   const uniqueCandidates = [...new Set(merged)].filter(p => (p.split('?')[0] || '/') !== '/')
   const candidateCap = Math.max(0, max - 2)
   recordTruncation('path_candidates', candidateCap, uniqueCandidates.length)

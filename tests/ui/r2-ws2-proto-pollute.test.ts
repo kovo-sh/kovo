@@ -14,9 +14,7 @@ import {
   surfaceParamLocations,
   toSafeJsonContainer,
 } from '../../src/server/probes/context.ts'
-import type { DiffContext, ProbeRuntime } from '../../src/server/probes/context.ts'
-import { diffMassAssignment } from '../../src/server/probes/mass-assignment.ts'
-import { probeDifferential, probeSurface } from '../../src/server/surface-engine.ts'
+import { probeSurface } from '../../src/server/surface-engine.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const DUNDER_PROTO = `${'__'}proto${'__'}`
@@ -183,83 +181,6 @@ test('R2-C-2: injectUniversalParam rejects reserved prototype paths across all p
   assert.strictEqual(Object.getPrototypeOf(safeClone), null)
   assert.strictEqual(Object.hasOwn(safeClone, DUNDER_PROTO), false)
   assert.strictEqual(safeClone.existing, 'ok')
-  assertCleanObjectPrototype()
-})
-
-test('R2-C-2: probeDifferential and diffMassAssignment block reserved field names before any network send', async () => {
-  const { broker, grant, sent } = makeRecordingBroker()
-  const ac = new AbortController()
-
-  await assert.rejects(
-    () =>
-      probeDifferential(
-        {
-          probeClass: 'sqli_boolean',
-          origin: 'https://example.test',
-          pathAndQuery: '/api/items',
-          param: `${DUNDER_PROTO}.${MARKER}`,
-          paramLocation: 'json',
-        },
-        broker,
-        grant,
-        undefined,
-        ac.signal,
-      ),
-    BrokerDenied,
-  )
-  assert.strictEqual(sent.length, 0)
-
-  await assert.rejects(
-    () =>
-      probeDifferential(
-        {
-          probeClass: 'mass_assignment',
-          origin: 'https://example.test',
-          pathAndQuery: '/api/users/me',
-          candidateFields: [`${CTOR}.${PROTO}.isAdmin`],
-          paramLocation: 'json',
-        },
-        broker,
-        grant,
-        undefined,
-        ac.signal,
-      ),
-    BrokerDenied,
-  )
-  assert.strictEqual(sent.length, 0)
-
-  // Direct diffMassAssignment call also rejects reserved candidateFields without touching Object.prototype.
-  let directSends = 0
-  const fakeRunner: ProbeRuntime = {
-    stopReason: null,
-    async send() {
-      directSends += 1
-      return { ok: false, kind: 'error', message: 'unused' }
-    },
-    stage: () => undefined,
-    stop() {
-      throw new Error('stopped')
-    },
-  }
-  const directCtx: DiffContext = {
-    req: {
-      probeClass: 'mass_assignment',
-      origin: 'https://example.test',
-      pathAndQuery: '/api/users/me',
-      candidateFields: [`nested.${DUNDER_PROTO}.isAdmin`],
-      paramLocation: 'json',
-    },
-    origin: 'https://example.test',
-    runner: fakeRunner,
-    notes: [],
-    anomalies: [],
-    send: async () => {
-      directSends += 1
-      return null
-    },
-  }
-  await assert.rejects(() => diffMassAssignment(directCtx), BrokerDenied)
-  assert.strictEqual(directSends, 0)
   assertCleanObjectPrototype()
 })
 

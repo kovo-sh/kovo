@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { xmlCanaryPayloadViolation } from '../src/server/core/xml/xml-input-validate.ts'
 import { countDetectorHypotheses, DETECTORS } from '../src/server/discovery/detectors/index.ts'
 import type { ProgramGraph } from '../src/server/discovery/graph/program-graph.ts'
 import { createGraphView } from '../src/server/discovery/graph/view.ts'
@@ -243,21 +242,5 @@ describe('probe helper extraction', () => {
     )
     assert.equal(schema.types.Query![0]!.returnTypeName, 'Item')
     assert.equal(schema.types.Query![0]!.isList, true)
-  })
-
-  test('xmlCanaryPayloadViolation admits canary placeholders and names forbidden targets', () => {
-    assert.equal(
-      xmlCanaryPayloadViolation('<!DOCTYPE a [<!ENTITY e SYSTEM "{{canary_url}}">]><a>&e;</a>'),
-      null,
-    )
-    assert.equal(xmlCanaryPayloadViolation('<a host="{{canary_dns_host}}"/>'), null)
-    assert.match(
-      xmlCanaryPayloadViolation('<!ENTITY e SYSTEM "file:///etc/hostname"> {{canary_url}}') ?? '',
-      /forbidden local-file/,
-    )
-    assert.match(
-      xmlCanaryPayloadViolation('<a>no placeholder</a>') ?? '',
-      /must use \{\{canary_url\}\}/,
-    )
   })
 })
