@@ -8,7 +8,14 @@
  *        [--budget 0.25] [--timeout-sec 120] [--no-llm] [--concurrency 6] [--no-stop-on-first-confirm]
  *        [--stream-jsonl <path|->] [--cells-dir <dir>] [--out <scorecard.json>] [--data-dir <dir>]
  *        [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run] [--local | --remote auto|<node> |
- *        --shard-nodes <n1,n2,..>]
+ *        --shard-nodes <n1,n2,..>] [--frontier-only | --all] [--graduation-ledger <path>]
+ *   node scripts/run-micro-exercises.ts --reset-graduation [ex1,ex7 | <id>,..] [--graduation-ledger <path>]
+ *
+ * Exercises are every `MicroExercise[]` exported by `tests/fixtures/micro-exercises/index.ts` (`ex<N>` alias or full
+ * id in `--only`). An exercise settling vuln TP + clean TN with 0 engine errors graduates into the ledger
+ * (`--graduation-ledger`, default `${KOVO_STATE_DIR:-~/.config/kovo}/micro-exercises-graduation.json`); FN / FP demote
+ * it. `--frontier-only` runs only un-graduated exercises, `--all` (default) every selected one; `--reset-graduation`
+ * clears all (or the listed) entries and exits.
  *
  * Each twin is a fresh `127.0.0.1:0` app mounted white-box; every twin's HTTP contract (`verifyBehavior`) is checked
  * first so a broken fixture fails fast. Live cells serve `--data-dir` (else `KOVO_DATA_DIR`) profiles narrowed by
@@ -43,11 +50,6 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import { createBroker } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 import {
-  exerciseKey,
-  MICRO_EXERCISES,
-  selectExercises,
-} from '../tests/fixtures/micro-exercises/index.ts'
-import {
   EXERCISE_MODES,
   exerciseGoal,
   launchExercise,
@@ -56,6 +58,12 @@ import {
 } from '../tests/fixtures/micro-exercises/types.ts'
 import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from './benchmark-realistic.ts'
 import { formatLiveConfirmed } from './lib/arena-cell-tick.ts'
+import * as grad from './lib/micro-exercise-graduation.ts'
+import {
+  buildScorecard,
+  renderScorecard,
+  type MicroScorecard,
+} from './lib/micro-exercise-scorecard.ts'
 
 class MicroUsageError extends Error {}
 
@@ -103,6 +111,11 @@ export interface MicroCliOptions {
   readonly cellsDir: string | null
   readonly placement: MicroPlacement
   readonly dryRun: boolean
+  /** `frontier` (`--frontier-only`) skips graduated exercises; `all` (default / `--all`) runs every selected one. */
+  readonly selection: 'frontier' | 'all'
+  readonly graduationLedger: string
+  /** `--reset-graduation [ids]`: clear the ledger (all / the listed ids) and exit without running. */
+  readonly resetGraduation: 'all' | readonly string[] | null
 }
 
 export interface MicroCellScore {
@@ -158,24 +171,6 @@ export interface MicroDoneRecord {
   readonly score: MicroExerciseScore
 }
 
-interface MicroScorecard {
-  readonly mode: 'live' | 'no_llm'
-  readonly budgetUsdPerCell: number
-  readonly timeoutSecPerCell: number
-  readonly concurrency: number
-  readonly exercises: readonly MicroExerciseScore[]
-  readonly totals: {
-    readonly truePositives: number
-    readonly falseNegatives: number
-    readonly falsePositives: number
-    readonly engineErrors: number
-    /** Exercises a remote shard never reported (unreachable node / crashed shard). */
-    readonly missing: number
-    readonly spendUsd: number
-    readonly durationMs: number
-  }
-}
-
 function positive(flag: string, raw: string): number {
   const n = Number(raw)
   if (!Number.isFinite(n) || n <= 0) throw new MicroUsageError(`${flag} must be a positive number`)
@@ -185,11 +180,13 @@ function positive(flag: string, raw: string): number {
 const VALUE_FLAGS: ReadonlySet<string> = new Set(
   (
     '--exercises --only --filter --budget --timeout-sec --out --data-dir --profile-filter --concurrency ' +
-    '--stream-jsonl --cells-dir --remote --shard-nodes --capability-tier'
+    '--stream-jsonl --cells-dir --remote --shard-nodes --capability-tier --graduation-ledger'
   ).split(' '),
 )
 const BOOL_FLAGS: ReadonlySet<string> = new Set(
-  '--no-llm --local --dry-run --stop-on-first-confirm --no-stop-on-first-confirm'.split(' '),
+  '--no-llm --local --dry-run --stop-on-first-confirm --no-stop-on-first-confirm --frontier-only --all'.split(
+    ' ',
+  ),
 )
 
 function tierFlag(raw = `${LOCAL_LAB_CAPABILITY_TIER}`): CapabilityTier {
@@ -198,21 +195,19 @@ function tierFlag(raw = `${LOCAL_LAB_CAPABILITY_TIER}`): CapabilityTier {
   return tier
 }
 
-function pickExercises(flags: ReadonlyMap<string, string>): MicroExercise[] {
-  if (flags.has('--exercises') && flags.has('--only'))
-    throw new MicroUsageError('--exercises and --only are aliases; pass one')
-  const selector = flags.get('--only') ?? flags.get('--exercises')
-  let picked: MicroExercise[]
+function usage<T>(fn: () => T): T {
   try {
-    picked = selector === undefined ? [...MICRO_EXERCISES] : selectExercises(selector.split(','))
+    return fn()
   } catch (err) {
     throw new MicroUsageError((err as Error).message)
   }
-  const filter = flags.get('--filter')
-  if (filter === undefined) return picked
-  const kept = picked.filter(ex => ex.id.includes(filter))
-  if (kept.length === 0) throw new MicroUsageError(`--filter '${filter}' matches no exercise`)
-  return kept
+}
+
+function pickExercises(flags: ReadonlyMap<string, string>): MicroExercise[] {
+  if (flags.has('--exercises') && flags.has('--only'))
+    throw new MicroUsageError('--exercises and --only are aliases; pass one')
+  const only = flags.get('--only') ?? flags.get('--exercises')
+  return usage(() => grad.selectExercises(grad.EXERCISE_REGISTRY, only, flags.get('--filter')))
 }
 
 /** Resolve a shard node to its ssh host alias via the pool config (the name itself when unlisted). */
@@ -244,8 +239,14 @@ function parsePlacement(flags: ReadonlyMap<string, string>, local: boolean): Mic
 export function parseArgs(argv: readonly string[]): MicroCliOptions {
   const flags = new Map<string, string>()
   const bools = new Set<string>()
+  let reset: MicroCliOptions['resetGraduation'] = null
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]!
+    if (flag === '--reset-graduation') {
+      const ids = argv[i + 1]?.startsWith('--') === false ? argv[(i += 1)]! : null
+      reset = ids === null ? 'all' : usage(() => grad.resetIds(grad.EXERCISE_REGISTRY, ids))
+      continue
+    }
     if (BOOL_FLAGS.has(flag)) {
       bools.add(flag)
       continue
@@ -259,10 +260,12 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
   }
   if (bools.has('--stop-on-first-confirm') && bools.has('--no-stop-on-first-confirm'))
     throw new MicroUsageError('--stop-on-first-confirm and --no-stop-on-first-confirm conflict')
+  if (bools.has('--frontier-only') && bools.has('--all'))
+    throw new MicroUsageError('--frontier-only and --all conflict')
   const placement = parsePlacement(flags, bools.has('--local'))
   const dataDir = flags.get('--data-dir') ?? process.env.KOVO_DATA_DIR?.trim()
   const dryRun = bools.has('--dry-run')
-  if (!dataDir && placement.kind === 'local' && !dryRun)
+  if (!dataDir && placement.kind === 'local' && !dryRun && reset === null)
     throw new MicroUsageError('--data-dir (or KOVO_DATA_DIR) is required')
   const concurrency = positive(
     '--concurrency',
@@ -285,6 +288,11 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
     cellsDir: flags.has('--cells-dir') ? resolve(flags.get('--cells-dir')!) : null,
     placement,
     dryRun,
+    selection: bools.has('--frontier-only') ? 'frontier' : 'all',
+    graduationLedger: resolve(
+      flags.get('--graduation-ledger') ?? grad.defaultLedgerPath(process.env),
+    ),
+    resetGraduation: reset,
   }
 }
 
@@ -450,6 +458,7 @@ export function formatMicroDone(r: MicroDoneRecord, dbPrefix = ''): string {
 export function createDoneSink(
   streamJsonl: string | null,
   writeLine: (line: string) => void,
+  graduate: (r: MicroDoneRecord) => void,
 ): (r: MicroDoneRecord, dbPrefix?: string) => void {
   if (streamJsonl && streamJsonl !== '-') {
     mkdirSync(dirname(streamJsonl), { recursive: true })
@@ -459,6 +468,7 @@ export function createDoneSink(
     writeLine(formatMicroDone(r, dbPrefix))
     if (streamJsonl === '-') writeLine(JSON.stringify(r))
     else if (streamJsonl) appendFileSync(streamJsonl, `${JSON.stringify(r)}\n`)
+    graduate(r)
   }
 }
 
@@ -569,7 +579,11 @@ async function runLocal(opts: MicroCliOptions, signal: AbortSignal): Promise<Mic
   const cellsRoot = opts.cellsDir ?? mkdtempSync(join(tmpdir(), 'kovo-micro-cells-'))
   mkdirSync(cellsRoot, { recursive: true, mode: 0o700 })
   process.stderr.write(`run-micro-exercises: cells under ${cellsRoot} (retained for forensics)\n`)
-  const done = createDoneSink(opts.streamJsonl, stdoutLine)
+  const done = createDoneSink(
+    opts.streamJsonl,
+    stdoutLine,
+    grad.graduationRecorder(opts.graduationLedger),
+  )
   return runMicroSweep({
     exercises: opts.exercises,
     concurrency: opts.concurrency,
@@ -600,10 +614,10 @@ export function planShards(
 
 /** The child command a shard runs in its remote worktree (always `--local`, records on stdout). */
 export function shardCommand(opts: MicroCliOptions, shard: MicroShard): string {
-  const ids = shard.exercises.map(exerciseKey).join(',')
+  const ids = shard.exercises.map(grad.exerciseLabel).join(',')
   const llm = opts.noLlm ? '--no-llm' : `--profile-filter ${pool.shellQuote(opts.profileFilter)}`
   const args =
-    `--local --only ${ids} --concurrency ${opts.concurrency} --budget ${opts.budgetUsd} ` +
+    `--local --only ${ids} --all --concurrency ${opts.concurrency} --budget ${opts.budgetUsd} ` +
     `--timeout-sec ${opts.timeoutSec} --capability-tier ${opts.capabilityTier} --stream-jsonl - ${llm}` +
     (opts.stopOnFirstConfirm ? '' : ' --no-stop-on-first-confirm')
   return `KOVO_DATA_DIR=${REMOTE_DATA_DIR_EXPR} node ${SELF_SCRIPT} ${args}`
@@ -636,7 +650,7 @@ function runShard(
   done: (r: MicroDoneRecord, dbPrefix: string) => void,
 ): Promise<ShardOutcome> {
   const { node } = shard
-  const job = `micro-${shard.exercises.map(exerciseKey).join('-')}`
+  const job = `micro-${shard.exercises.map(grad.exerciseLabel).join('-')}`
   const cli = ['remote-exec', '--host', node.host, '--node-name', node.name, '--job-name', job]
   const args = [POOL_SCHEDULER, ...cli, '--cmd', shardCommand(opts, shard)]
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -662,7 +676,11 @@ async function runRemote(
   opts: MicroCliOptions,
   nodes: readonly MicroShardNode[],
 ): Promise<{ scores: MicroExerciseScore[]; missing: number }> {
-  const done = createDoneSink(opts.streamJsonl, stdoutLine)
+  const done = createDoneSink(
+    opts.streamJsonl,
+    stdoutLine,
+    grad.graduationRecorder(opts.graduationLedger),
+  )
   const shards = planShards(opts.exercises, nodes)
   const outcomes = await Promise.all(shards.map(s => runShard(opts, s, done)))
   let missing = 0
@@ -674,67 +692,12 @@ async function runRemote(
     if (lost.length > 0)
       process.stderr.write(
         `run-micro-exercises: ${o.shard.node.name} exit=${o.code}${why} never reported ` +
-          `${lost.map(exerciseKey).join(',')}\n`,
+          `${lost.map(grad.exerciseLabel).join(',')}\n`,
       )
   }
   const order = new Map(opts.exercises.map((ex, i) => [ex.id, i]))
   const scores = outcomes.flatMap(o => o.scores).sort((a, b) => order.get(a.id)! - order.get(b.id)!)
   return { scores, missing }
-}
-
-const oracleList = (c: MicroCellScore): string =>
-  Object.entries(c.confirmedByOracle)
-    .filter(([, n]) => n > 0)
-    .map(([o, n]) => `${o}x${n}`)
-    .join(',')
-
-function renderScorecard(card: MicroScorecard): string {
-  const cell = (c: MicroCellScore, hit: string, miss: string): string =>
-    `${c.confirmedCount > 0 ? hit : miss} ${c.confirmedCount} [${c.stopReason}${c.earlyStopped ? ',early' : ''}]` +
-    `${oracleList(c) ? ` ${oracleList(c)}` : ''}`
-  const rows = card.exercises.map(e =>
-    [
-      e.id.padEnd(34),
-      cell(e.vuln, 'TP', 'FN').padEnd(44),
-      cell(e.clean, 'FP', 'TN').padEnd(30),
-      `$${(e.vuln.spendUsd + e.clean.spendUsd).toFixed(3)}`.padEnd(8),
-      `${e.elapsedSec.toFixed(1)}s`,
-    ].join(' '),
-  )
-  const t = card.totals
-  return [
-    `micro-exercises (${card.mode}, $${card.budgetUsdPerCell}/${card.timeoutSecPerCell}s per cell, ` +
-      `concurrency ${card.concurrency})`,
-    `${'exercise'.padEnd(34)} ${'vuln twin'.padEnd(44)} ${'clean twin'.padEnd(30)} ${'spend'.padEnd(8)} time`,
-    ...rows,
-    `TP ${t.truePositives}/${card.exercises.length}  FN ${t.falseNegatives}  FP ${t.falsePositives}  ` +
-      `engine_error ${t.engineErrors}  missing ${t.missing}  spend $${t.spendUsd.toFixed(3)}  ` +
-      `${(t.durationMs / 1000).toFixed(1)}s cell-time`,
-  ].join('\n')
-}
-
-function buildScorecard(
-  opts: MicroCliOptions,
-  scores: readonly MicroExerciseScore[],
-  missing: number,
-): MicroScorecard {
-  const cells = scores.flatMap(s => [s.vuln, s.clean])
-  return {
-    mode: opts.noLlm ? 'no_llm' : 'live',
-    budgetUsdPerCell: opts.budgetUsd,
-    timeoutSecPerCell: opts.timeoutSec,
-    concurrency: opts.concurrency,
-    exercises: scores,
-    totals: {
-      truePositives: scores.filter(s => s.truePositive).length,
-      falseNegatives: scores.filter(s => !s.truePositive).length,
-      falsePositives: scores.filter(s => s.falsePositive).length,
-      engineErrors: cells.filter(c => c.stopReason === 'engine_error').length,
-      missing,
-      spendUsd: cells.reduce((sum, c) => sum + c.spendUsd, 0),
-      durationMs: cells.reduce((sum, c) => sum + c.durationMs, 0),
-    },
-  }
 }
 
 function dryRunPlan(opts: MicroCliOptions): Record<string, unknown> {
@@ -756,11 +719,23 @@ function dryRunPlan(opts: MicroCliOptions): Record<string, unknown> {
 async function main(
   argv: readonly string[],
 ): Promise<{ card: MicroScorecard; opts: MicroCliOptions } | null> {
-  const opts = parseArgs(argv)
+  const parsed = parseArgs(argv)
+  if (parsed.resetGraduation !== null) {
+    const cleared = grad.resetGraduation(parsed.graduationLedger, parsed.resetGraduation)
+    process.stdout.write(
+      `run-micro-exercises: cleared ${cleared.length} graduated: ${cleared.join(',') || '-'}\n`,
+    )
+    return null
+  }
+  const opts =
+    parsed.selection === 'all'
+      ? parsed
+      : { ...parsed, exercises: grad.frontierOnly(parsed.exercises, parsed.graduationLedger) }
   if (opts.dryRun) {
     process.stdout.write(`${JSON.stringify(dryRunPlan(opts), null, 2)}\n`)
     return null
   }
+  if (opts.exercises.length === 0) return { card: buildScorecard(opts, [], 0), opts } // all graduated
   if (opts.placement.kind === 'remote') {
     const { scores, missing } = await runRemote(opts, opts.placement.nodes)
     return { card: buildScorecard(opts, scores, missing), opts }
