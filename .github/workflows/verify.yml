@@ -330,6 +330,12 @@ jobs:
           sbom: false
           provenance: false
       - run: bash scripts/docker-smoke.sh
+      - name: Docker boundary fidelity (<8s; real kovo-worker:v4 umask-0077 multi-UID planes, toolchain, abort reaping)
+        # Fail-closed: a missing daemon/image fails instead of skipping. Host Chromium is not installed in this job,
+        # so only the browser leg skips; the merge-stream.sh lane runs the same suite on Docker merge hosts.
+        env:
+          KOVO_REQUIRE_DOCKER_TESTS: '1'
+        run: node --test tests/docker-boundary-fidelity.test.ts
       - name: Build production kovo image (Dockerfile with Buildx GHA cache)
         uses: docker/build-push-action@v6
         with:
