@@ -56,6 +56,7 @@ import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
+import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../host-timeout-breaker.ts'
@@ -232,7 +233,7 @@ function toRuntimeResponse(st: BridgeState, res: EngineHttpResponse): RuntimeHtt
   const view = projectExactScrubbedWireView(res)
   return {
     status: view.status,
-    headers: { ...(view.headers ?? {}), [EXCHANGE_ID_HEADER]: view.exchangeId },
+    headers: { ...view.headers, ...truncationMark(view), [EXCHANGE_ID_HEADER]: view.exchangeId },
     body: view.bodyText ?? '',
   }
 }

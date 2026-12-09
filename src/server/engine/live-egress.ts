@@ -645,6 +645,7 @@ function recordV9Exchange(
         exchangeId: saved.id,
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
+        bodyTruncated: res.bodyTruncated,
         durationMs: res.durationMs,
         stateMutated:
           MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,

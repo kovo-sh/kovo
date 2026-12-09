@@ -371,6 +371,10 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
 - await kovo.ws(persona, { url, protocol?, headers?, initMessage?, subscribeMessage?, messages?, role?, untilFirstNext?,
   timeoutMs? }) or kovo.ws({ persona?, url, ... }) -> { connected, upgradeStatus, subprotocol, frames: [{ direction,
   data }], closeCode, error, graphqlWs }. Unknown keys fail closed; role tags the exchange exactly like kovo.http.
+- await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? }) GETs a page
+  and its same-origin script assets -> { status, bundleUrls, bundles: [{ url, status, bytes, bodyTruncated }],
+  matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles }. Use it to
+  resolve unmapped routes, lazy chunks and compiled operation ids. A response with bodyTruncated hit the size cap.
 - kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
