@@ -27,6 +27,7 @@ export {
   oracleNotRoutableHint,
   resolveKernelVulnClass,
   resolveOracleRoute,
+  tenancyRouteForMethod,
 } from './prove-oracle-routing.ts'
 
 export {

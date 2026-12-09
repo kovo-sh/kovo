@@ -16,7 +16,6 @@
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
-import { SAFE_METHODS } from '../core/coverage/coverage-summary.ts'
 import {
   HostCompletionGate,
   HostCoverageLedger,
@@ -45,7 +44,7 @@ import {
 } from '../discovery/blackbox/response-frontier-extractor.ts'
 import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
 import { withOperationSuffix } from '../protocol/operation-key.ts'
-import { resolveOracleRoute } from '../verify/coding-prove/index.ts'
+import { resolveOracleRoute, tenancyRouteForMethod } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
 /** `rt.coverage`: the ledger port plus the completion barrier, summary, and resumable snapshot. */
@@ -97,13 +96,11 @@ const routedFamily = (name: string): string => {
   if (route === null) throw new Error(`coverage: '${name}' is not a routable prove oracle`)
   return route.canonical
 }
-const TENANCY_READ = routedFamily('cross_tenant_read')
-const TENANCY_WRITE = routedFamily('cross_tenant_write')
 const ROLE_GUARD = routedFamily('intra_tenant_rbac')
 
 /** Object-level isolation by method safety on every surface, plus the role guard where a guard chain exists. */
 const structuralFamilies: HostCoverageLedgerPorts['oracleFamiliesFor'] = surface => [
-  SAFE_METHODS.has(surface.method) ? TENANCY_READ : TENANCY_WRITE,
+  tenancyRouteForMethod(surface.method).canonical,
   ...(surface.guarded ? [ROLE_GUARD] : []),
 ]
 

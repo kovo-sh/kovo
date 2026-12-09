@@ -1,7 +1,8 @@
 /**
  * C3-P1 Kernel-Input Snapshot sink for live v11 claim adjudication, so live scans fill `kernel_input_snapshots` in
  * `kovo.sqlite` for offline `scripts/kovo-why.ts` counterfactual diffing. It uses a per-run monotone `attemptIndex`.
- * Persistence is best-effort, and failures surface as a secret-free `v11.kis.persist_failed` event.
+ * Persistence is best-effort, and failures surface as a secret-free `v11.kis.persist_failed` event. Every persisted
+ * capsule is written through the generic `KernelCallRecorder` codec and counted as `kis.generic_record.written`.
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
@@ -12,6 +13,10 @@ import type {
   V11OracleClaim,
 } from '../adjudicator/v11-claim-adjudicator.ts'
 import type { KisStoreLike } from './kernel-input-snapshot.ts'
+
+/** Run-event kind + counter for each capsule persisted through the generic `KernelCallRecorder`. */
+const KIS_TELEMETRY_COUNTER_KIND = 'v11.kis.telemetry_counter'
+const KIS_GENERIC_RECORD_WRITTEN = 'kis.generic_record.written'
 
 /** Minimal storage surface: structured run events (+ optional KIS table insert). */
 export interface LiveKisEventSink {
@@ -62,8 +67,10 @@ export function liveKisSink(
   opId?: string | null,
 ): V11KisSink | undefined {
   if (!hasKisStore(store)) return undefined
+  const countRecord = liveTelemetryCounterSink(store, runId, KIS_TELEMETRY_COUNTER_KIND)
   const onResult = (r: V11KisPersistResult): void => {
-    if (r.saved || typeof store.event !== 'function') return
+    if (r.saved) return countRecord(KIS_GENERIC_RECORD_WRITTEN)
+    if (typeof store.event !== 'function') return
     try {
       store.event(
         runId,

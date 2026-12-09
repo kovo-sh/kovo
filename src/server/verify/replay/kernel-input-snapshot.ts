@@ -22,6 +22,11 @@ import { redact } from '../../redact.ts'
 import type { KernelInputSnapshotRow } from '../../store.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
+/**
+ * `KernelCallRecorder` tagged-JSON codec id, stamped as `codec` on persisted rows only (Map / Set / byte values survive
+ * persistence); legacy rows carry no stamp and decode as plain JSON.
+ */
+export const KIS_RECORD_CODEC = 'kis-tagged/v1' as const
 /** Finite per-snapshot persisted JSON ceiling; an over-cap capsule is reported (`snapshot_over_cap`), never truncated. */
 const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024
 const FINGERPRINT_PREFIX = 'kis-fp:'
@@ -179,6 +184,36 @@ function personasFromFacts(facts: readonly KisFact[], extra: readonly KisPersona
 const idOf = (ex: { exchangeId: string } | undefined | null): string | null => ex?.exchangeId ?? null
 const outcomeOf = (confirmed: boolean): KisOutcome => (confirmed ? 'confirmed' : 'rejected')
 
+/** Shared tenancy / RBAC capture shape: control-list claim ids + the `rejectedBy`-keyed verdict. */
+interface ExchangeFamilyInput {
+  readonly controlExchanges?: readonly OracleExchange[]
+  readonly anonExchanges?: readonly OracleExchange[]
+  readonly transcript?: readonly OracleExchange[]
+}
+interface ExchangeFamilyVerdict {
+  readonly confirmed: boolean
+  readonly rejectedBy: string | null
+  readonly reason: string
+  readonly operationKey: string | null
+}
+const exchangeFamilyFacts = (input: ExchangeFamilyInput, anchors: ReadonlyArray<OracleExchange | undefined>): KisFact[] =>
+  collectFacts([anchors, input.controlExchanges ?? [], input.anonExchanges ?? [], input.transcript ?? []])
+const exchangeFamilyClaimLists = (input: ExchangeFamilyInput): Pick<KisClaims, 'anonControls' | 'controls' | 'transcript'> => ({
+  anonControls: (input.anonExchanges ?? []).map(e => e.exchangeId), controls: (input.controlExchanges ?? []).map(e => e.exchangeId),
+  transcript: Array.isArray(input.transcript) ? input.transcript.map(e => e.exchangeId) : null,
+})
+function exchangeFamilySnapshot(
+  oracle: KisOracle, verdict: ExchangeFamilyVerdict, meta: KisCaptureMeta, facts: KisFact[],
+  rest: Pick<KernelInputSnapshotV1, 'canaries' | 'policyPremise' | 'claims'>,
+): KernelInputSnapshotV1 {
+  return {
+    schemaVersion: KIS_SCHEMA_VERSION, oracle, opId: meta.opId ?? verdict.operationKey, outcome: outcomeOf(verdict.confirmed),
+    reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts, personas: personasFromFacts(facts, meta.personas),
+    ...rest,
+    verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
+  }
+}
+
 function flowFactsOf(factLog: FlowCanaryInput['factLog']): KisFact[] {
   return (Array.isArray(factLog) ? factLog : []).map((f: FlowCanaryFact) => {
     const sp = f.requestTarget.indexOf(' ')
@@ -221,51 +256,41 @@ export function captureTenancyCanarySnapshot(
   input: TenancyCanaryInput, verdict: TenancyCanaryVerdict, meta: KisCaptureMeta & { oracle?: 'tenancy_canary' | 'matrix_sweep' } = {},
 ): KernelInputSnapshotV1 {
   const anchor = input.mode === 'read' || input.mode === 'secondary_fk_write' ? input.victimSetupExchange : input.beforeReadExchange
-  const facts = collectFacts([[anchor, input.probeExchange, input.victimSetupExchange, input.beforeReadExchange, input.afterReadExchange,
-    input.attackerBaselineExchange], input.controlExchanges ?? [], input.anonExchanges ?? [], input.transcript ?? []])
+  const facts = exchangeFamilyFacts(input, [anchor, input.probeExchange, input.victimSetupExchange, input.beforeReadExchange,
+    input.afterReadExchange, input.attackerBaselineExchange])
   const canaries: KisCanary[] = (Array.isArray(input.hostMintLedger) ? input.hostMintLedger : []).map((m: HostCanaryMintRecord) => ({
     value: m.canary, purpose: m.purpose, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant,
     mintedInExchangeId: m.mintedInExchangeId ?? null, mintedSeq: m.mintedSeq ?? null,
   }))
-  return {
-    schemaVersion: KIS_SCHEMA_VERSION, oracle: meta.oracle ?? 'tenancy_canary', opId: meta.opId ?? verdict.operationKey,
-    outcome: outcomeOf(verdict.confirmed), reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null,
-    facts, personas: personasFromFacts(facts, meta.personas), canaries, policyPremise: null,
+  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
+    canaries, policyPremise: null,
     claims: {
       mode: input.mode, probe: input.probeExchange.exchangeId, anchor: idOf(anchor),
       before: input.mode === 'read' || input.mode === 'secondary_fk_write' ? idOf(input.beforeReadExchange) : null,
       after: idOf(input.afterReadExchange), attackerBaseline: idOf(input.attackerBaselineExchange),
-      anonControls: (input.anonExchanges ?? []).map(e => e.exchangeId), controls: (input.controlExchanges ?? []).map(e => e.exchangeId),
-      transcript: Array.isArray(input.transcript) ? input.transcript.map(e => e.exchangeId) : null, victimCanary: input.victimCanary,
+      ...exchangeFamilyClaimLists(input), victimCanary: input.victimCanary,
       ...(input.mutationCanary !== undefined ? { mutationCanary: input.mutationCanary } : {}),
       ...(input.secondaryFkField !== undefined ? { secondaryFkField: input.secondaryFkField } : {}),
     },
-    verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
-  }
+  })
 }
 
 export function captureIntraTenantRbacSnapshot(
   input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict, meta: KisCaptureMeta = {},
 ): KernelInputSnapshotV1 {
-  const facts = collectFacts([[input.probeExchange, input.privilegedControlExchange, input.beforeReadExchange, input.afterReadExchange,
-    input.capabilityUnlockBeforeExchange, input.capabilityUnlockAfterExchange], input.controlExchanges ?? [], input.anonExchanges ?? [],
-  input.transcript ?? []])
-  return {
-    schemaVersion: KIS_SCHEMA_VERSION, oracle: 'access_control', opId: meta.opId ?? verdict.operationKey,
-    outcome: outcomeOf(verdict.confirmed), reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null,
-    facts, personas: personasFromFacts(facts, meta.personas), canaries: [], policyPremise: input.premise ?? null,
+  const facts = exchangeFamilyFacts(input, [input.probeExchange, input.privilegedControlExchange, input.beforeReadExchange,
+    input.afterReadExchange, input.capabilityUnlockBeforeExchange, input.capabilityUnlockAfterExchange])
+  return exchangeFamilySnapshot('access_control', verdict, meta, facts, {
+    canaries: [], policyPremise: input.premise ?? null,
     claims: {
       probe: input.probeExchange.exchangeId, privilegedControl: idOf(input.privilegedControlExchange),
       before: idOf(input.beforeReadExchange), after: idOf(input.afterReadExchange),
       capabilityUnlockBefore: idOf(input.capabilityUnlockBeforeExchange), capabilityUnlockAfter: idOf(input.capabilityUnlockAfterExchange),
-      anonControls: (input.anonExchanges ?? []).map(e => e.exchangeId), controls: (input.controlExchanges ?? []).map(e => e.exchangeId),
-      transcript: Array.isArray(input.transcript) ? input.transcript.map(e => e.exchangeId) : null,
-      targetTenant: input.targetTenant ?? null,
+      ...exchangeFamilyClaimLists(input), targetTenant: input.targetTenant ?? null,
       ...(input.readbackMarker !== undefined ? { readbackMarker: input.readbackMarker } : {}),
       ...(input.readbackField !== undefined ? { readbackField: input.readbackField } : {}),
     },
-    verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
-  }
+  })
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -297,6 +322,20 @@ function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacEx
   }
 }
 
+/** Shared tenancy / RBAC hydrate: claim id -> fresh oracle exchange, plus the control / anon / transcript lists. */
+function exchangeResolver(s: KernelInputSnapshotV1) {
+  const byId = factIndex(s), c = s.claims
+  const ex = (id: string | null | undefined) => (id && byId.has(id) ? toOracleExchange(byId.get(id)!) : undefined)
+  const list = (ids: readonly string[]) => ids.flatMap(id => (byId.has(id) ? [toOracleExchange(byId.get(id)!)] : []))
+  return {
+    ex, probe: ex(c.probe) ?? toOracleExchange(absentFact(c.probe)),
+    lists: {
+      controlExchanges: list(c.controls), anonExchanges: list(c.anonControls),
+      ...(c.transcript !== null ? { transcript: list(c.transcript) } : {}),
+    },
+  }
+}
+
 export function hydrateFlowCanaryInput(s: KernelInputSnapshotV1): FlowCanaryInput {
   const factLog: FlowCanaryFact[] = s.facts.map(f => ({
     exchangeId: f.exchangeId, seq: f.seq ?? -1, principalId: f.actorPersona ?? '', tenantId: f.actorTenant,
@@ -318,10 +357,7 @@ export function hydrateFlowCanaryInput(s: KernelInputSnapshotV1): FlowCanaryInpu
 }
 
 export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCanaryInput {
-  const byId = factIndex(s), c = s.claims, mode = (c.mode ?? 'read') as TenancyCanaryMode
-  const get = (id: string | null | undefined) => (id ? byId.get(id) : undefined)
-  const ex = (id: string | null | undefined) => { const f = get(id); return f ? toOracleExchange(f) : undefined }
-  const list = (ids: readonly string[]) => ids.flatMap(id => (byId.has(id) ? [toOracleExchange(byId.get(id)!)] : []))
+  const c = s.claims, mode = (c.mode ?? 'read') as TenancyCanaryMode, { ex, probe, lists } = exchangeResolver(s)
   const anchor = ex(c.anchor), readLike = mode === 'read' || mode === 'secondary_fk_write'
   return {
     mode, victimCanary: c.victimCanary ?? '', ...(c.mutationCanary !== undefined ? { mutationCanary: c.mutationCanary } : {}),
@@ -334,26 +370,22 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
     ...(anchor ? (readLike ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }) : {}),
     ...(readLike && ex(c.before) ? { beforeReadExchange: ex(c.before)! } : {}),
     ...(ex(c.attackerBaseline) ? { attackerBaselineExchange: ex(c.attackerBaseline)! } : {}),
-    probeExchange: ex(c.probe) ?? toOracleExchange(absentFact(c.probe)),
+    probeExchange: probe,
     ...(ex(c.after) ? { afterReadExchange: ex(c.after)! } : {}),
-    controlExchanges: list(c.controls), anonExchanges: list(c.anonControls),
-    ...(c.transcript !== null ? { transcript: list(c.transcript) } : {}),
+    ...lists,
   }
 }
 
 export function hydrateIntraTenantRbacInput(s: KernelInputSnapshotV1): IntraTenantRbacInput {
-  const byId = factIndex(s), c = s.claims
-  const ex = (id: string | null | undefined) => (id && byId.has(id) ? toOracleExchange(byId.get(id)!) : undefined)
-  const list = (ids: readonly string[]) => ids.flatMap(id => (byId.has(id) ? [toOracleExchange(byId.get(id)!)] : []))
+  const c = s.claims, { ex, probe, lists } = exchangeResolver(s)
   const opt = <K extends string>(k: K, v: IntraTenantRbacExchange | undefined) => (v ? { [k]: v } as Record<K, IntraTenantRbacExchange> : {})
   return {
-    probeExchange: ex(c.probe) ?? toOracleExchange(absentFact(c.probe)),
+    probeExchange: probe,
     ...(s.policyPremise ? { premise: s.policyPremise } : {}),
     ...opt('privilegedControlExchange', ex(c.privilegedControl)), ...opt('beforeReadExchange', ex(c.before)),
     ...opt('afterReadExchange', ex(c.after)), ...opt('capabilityUnlockBeforeExchange', ex(c.capabilityUnlockBefore)),
     ...opt('capabilityUnlockAfterExchange', ex(c.capabilityUnlockAfter)),
-    controlExchanges: list(c.controls), anonExchanges: list(c.anonControls),
-    ...(c.transcript !== null ? { transcript: list(c.transcript) } : {}),
+    ...lists,
     ...(c.targetTenant ? { targetTenant: c.targetTenant } : {}),
     ...(c.readbackMarker !== undefined ? { readbackMarker: c.readbackMarker } : {}),
     ...(c.readbackField !== undefined ? { readbackField: c.readbackField } : {}),
@@ -381,11 +413,16 @@ function redactKeepingCanaries(text: string, canaries: readonly string[]): strin
 function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unknown {
   if (typeof v === 'string') return redactKeepingCanaries(v, canaries)
   if (depth > 32 || v === null || typeof v !== 'object') return v
+  const field = (k: unknown, x: unknown): unknown =>
+    typeof x === 'string' && typeof k === 'string' && SENSITIVE_FIELD_RE.test(k) && !canaries.includes(x) ? fingerprint(x)
+      : sanitizeValue(x, canaries, depth + 1)
   if (Array.isArray(v)) return v.map(x => sanitizeValue(x, canaries, depth + 1))
+  // Map / Set / byte values are persisted by `recordKernelCall`, so they are sanitized like plain objects / text.
+  if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, field(k, x)]))
+  if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, depth + 1)))
+  if (v instanceof Uint8Array) return Uint8Array.from(Buffer.from(redactKeepingCanaries(latin1(v)!, canaries), 'latin1'))
   const out: Record<string, unknown> = {}
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    out[k] = typeof x === 'string' && SENSITIVE_FIELD_RE.test(k) && !canaries.includes(x) ? fingerprint(x) : sanitizeValue(x, canaries, depth + 1)
-  }
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = field(k, x)
   return out
 }
 /**
@@ -430,10 +467,68 @@ export function sanitizeKernelInputSnapshot(s: KernelInputSnapshotV1): KernelInp
   }
 }
 
+// ------------------------------------------------------------------------------------------------
+// KernelCallRecorder: ONE generic Map/Set-aware codec for every kernel family's persisted capsule
+// ------------------------------------------------------------------------------------------------
+
+const KIS_TAG = '$kis'
+const tagged = (tag: string, body: Record<string, unknown>): Record<string, unknown> => ({ [KIS_TAG]: tag, ...body })
+
+/**
+ * Encode a kernel-call value as plain JSON: `Map` / `Set` / byte arrays become `$kis`-tagged records (nested at any depth),
+ * a plain object that itself carries a `$kis` key is escaped, `undefined` fields drop (JSON semantics). Cycles throw.
+ */
+export function recordKernelCall(value: unknown): unknown {
+  const open = new Set<object>()
+  const enc = (v: unknown): unknown => {
+    if (v === null || typeof v !== 'object') return v
+    if (open.has(v)) throw new TypeError('kis: cyclic kernel record')
+    open.add(v)
+    try {
+      if (v instanceof Map) return tagged('map', { entries: [...v].map(([k, x]) => [enc(k), enc(x)]) })
+      if (v instanceof Set) return tagged('set', { values: [...v].map(enc) })
+      if (v instanceof Uint8Array) return tagged('bytes', { latin1: latin1(v) })
+      const toJSON = (v as { toJSON?: unknown }).toJSON
+      if (typeof toJSON === 'function') return enc(toJSON.call(v))
+      if (Array.isArray(v)) return v.map(x => (x === undefined ? null : enc(x)))
+      const out: Record<string, unknown> = {}
+      for (const [k, x] of Object.entries(v)) if (x !== undefined && typeof x !== 'function') out[k] = enc(x)
+      return KIS_TAG in out ? tagged('object', { value: out }) : out
+    } finally {
+      open.delete(v)
+    }
+  }
+  return enc(value)
+}
+
+/** Exact inverse of `recordKernelCall`; a malformed `$kis` tag throws `TypeError` (fail closed, never guessed). */
+export function replayKernelRecord(value: unknown): unknown {
+  const fields = (o: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(o).map(([k, x]) => [k, replayKernelRecord(x)]))
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map(replayKernelRecord)
+  const rec = value as Record<string, unknown>
+  if (!(KIS_TAG in rec)) return fields(rec)
+  const tag = rec[KIS_TAG]
+  if (tag === 'map' && Array.isArray(rec.entries) && rec.entries.every(e => Array.isArray(e) && e.length === 2)) {
+    return new Map((rec.entries as Array<[unknown, unknown]>).map(([k, x]) => [replayKernelRecord(k), replayKernelRecord(x)]))
+  }
+  if (tag === 'set' && Array.isArray(rec.values)) return new Set(rec.values.map(replayKernelRecord))
+  if (tag === 'bytes' && typeof rec.latin1 === 'string') return Uint8Array.from(Buffer.from(rec.latin1, 'latin1'))
+  if (tag === 'object' && isRec(rec.value)) return fields(rec.value)
+  throw new TypeError(`kis: malformed ${KIS_TAG} record (${String(tag)})`)
+}
+
 /** Structural validation of a persisted capsule (fail-closed: unknown schema versions are refused, never coerced). */
 export function parseKernelInputSnapshot(json: string): KernelInputSnapshotV1 | null {
   let v: unknown
   try { v = JSON.parse(json) } catch (err) { if (err instanceof SyntaxError) return null; throw err }
+  if (isRec(v) && v.codec !== undefined) {
+    // Only codec-stamped capsules are tag-decoded: legacy rows stay byte-for-byte plain JSON.
+    if (v.codec !== KIS_RECORD_CODEC) return null
+    try { v = replayKernelRecord(v) } catch (err) { if (err instanceof TypeError) return null; throw err }
+    delete (v as Record<string, unknown>).codec
+  }
   if (!isRec(v) || v.schemaVersion !== KIS_SCHEMA_VERSION || typeof v.oracle !== 'string' || !Array.isArray(v.facts)) return null
   if (!isRec(v.claims) || typeof v.claims.probe !== 'string' || !Array.isArray(v.canaries) || !isRec(v.verdict)) return null
   return v as unknown as KernelInputSnapshotV1
@@ -449,7 +544,7 @@ export function saveKernelInputSnapshot(
   store: KisStoreLike, snapshot: KernelInputSnapshotV1, at: { readonly runId: string; readonly attemptIndex: number },
 ): SaveKernelInputSnapshotResult {
   const clean = sanitizeKernelInputSnapshot(snapshot)
-  const snapshotJson = JSON.stringify(clean)
+  const snapshotJson = JSON.stringify(recordKernelCall({ ...clean, codec: KIS_RECORD_CODEC }))
   const bytes = Buffer.byteLength(snapshotJson, 'utf8')
   if (bytes > KIS_SNAPSHOT_JSON_CEILING) return { saved: false, reason: 'snapshot_over_cap', bytes }
   const row = store.insertKernelInputSnapshot({
