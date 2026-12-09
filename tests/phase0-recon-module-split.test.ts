@@ -55,7 +55,6 @@ const FACADE_VALUE_EXPORTS = [
   'extractJsonRecordIds',
   'extractRepoProgramGraph',
   'extractRepoProgramGraphInWorker',
-  'extractRuntimeGraphqlFieldsFromJs',
   'extractRuntimeSpaRoutesFromJs',
   'extractStaticFrameworkRoutes',
   'extractXmlHintTags',

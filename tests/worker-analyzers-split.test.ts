@@ -17,7 +17,6 @@ import * as astUtils from '../worker/analyzers/ast-utils.ts'
 import * as callGraph from '../worker/analyzers/call-graph.ts'
 import { DEFAULT_GUARD_RE, isGuardLikeName } from '../worker/analyzers/call-graph-model.ts'
 import * as inspectors from '../worker/analyzers/inspectors.ts'
-import * as jsHarvestModule from '../worker/analyzers/js-harvest.ts'
 
 const WORKER_ROOT = resolve(import.meta.dirname, '..', 'worker')
 const SUB_MODULES = readdirSync(join(WORKER_ROOT, 'analyzers'))
@@ -33,7 +32,6 @@ test('facade keeps the exact runtime export surface, re-exporting each sub-modul
     'exceedsJsAstNestingDepth',
     'graphqlParse',
     'isAnalyzerName',
-    'jsHarvest',
     'jwtInspect',
     'openapiParse',
     'runAnalyzer',
@@ -41,7 +39,6 @@ test('facade keeps the exact runtime export surface, re-exporting each sub-modul
     'techFingerprint',
   ])
   assert.equal(facade.exceedsJsAstNestingDepth, astUtils.exceedsJsAstNestingDepth)
-  assert.equal(facade.jsHarvest, jsHarvestModule.jsHarvest)
   assert.equal(facade.buildCallGraphFromFiles, callGraph.buildCallGraphFromFiles)
   for (const name of [
     'secretScan',
@@ -54,7 +51,6 @@ test('facade keeps the exact runtime export surface, re-exporting each sub-modul
     assert.equal(facade[name], inspectors[name], name)
   }
   assert.deepEqual(facade.ANALYZER_NAMES, [
-    'js-harvest',
     'jwt-inspect',
     'graphql-parse',
     'openapi-parse',

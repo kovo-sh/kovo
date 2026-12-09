@@ -1,11 +1,12 @@
 /**
- * `<10s` hermetic 3-engine loopback bake-off smoke (FAST-BAKEOFF-UPGRADES #1, Rung 1): ONE real-process
- * `node scripts/arena-race.ts` (never stubbed, never `--dry-run`) races `coding-swarm-minimal`,
- * `coding-swarm-high-coord` and `coding-swarm-accelerated` against a vulnerable loopback multi-tenant Next.js-style
+ * `<10s` hermetic 2-engine loopback bake-off smoke (FAST-BAKEOFF-UPGRADES #1, Rung 1): ONE real-process
+ * `node scripts/arena-race.ts` (never stubbed, never `--dry-run`) races the surviving swarm engines
+ * `coding-swarm-minimal` and `coding-swarm-coord-v2` against a vulnerable loopback multi-tenant Next.js-style
  * app and its clean twin (`tests/helpers/arena-bakeoff-loopback.ts`), then reads every engine's cell through the
  * real consumers (`cell.json`, `[cell-tick]` lines, host runtime counters, `scripts/lib/recall-canary-collect.mjs`).
  *
- * Mode: `--no-llm` (the shared deterministic floor every engine runs in both modes). The agentic layer cannot be
+ * Mode: `--no-llm` (the shared deterministic floor every engine runs in both modes; coord-v2 runs
+ * `runSwarmDeterministicFloor` first and stops at `floor_complete` without a model). The agentic layer cannot be
  * driven hermetically from the real binary today: the runtime LLM port dials only through the egress gateway
  * pinned to the profile endpoint origin with no private-host allowance (`createOpenRouterLlmPort`), so a loopback
  * Responses-API mock is refused. The floor probes only parameter-free GETs (`swarm-floor.ts` `floorOps`), so the
@@ -38,7 +39,7 @@ const collect = (await import(
   pathToFileURL(join(ROOT, 'scripts', 'lib', 'recall-canary-collect.mjs')).href
 )) as Rec
 
-const ENGINES = ['coding-swarm-minimal', 'coding-swarm-high-coord', 'coding-swarm-accelerated']
+const ENGINES = ['coding-swarm-minimal', 'coding-swarm-coord-v2']
 const VULN = 'bake-vuln'
 const TWIN = 'bake-clean'
 const WALL_BUDGET_MS = 10_000
@@ -128,12 +129,12 @@ function runtimeCounters(engine: string, target: string): Record<string, number>
   >
 }
 
-describe('arena-race 3-engine loopback bake-off smoke (real process, $0, --no-llm floor)', () => {
-  it(`finishes the whole 3-engine x (vuln + clean twin) race in < ${WALL_BUDGET_MS}ms`, () => {
+describe('arena-race 2-engine loopback bake-off smoke (real process, $0, --no-llm floor)', () => {
+  it(`finishes the whole 2-engine x (vuln + clean twin) race in < ${WALL_BUDGET_MS}ms`, () => {
     assert.ok(wallMs < WALL_BUDGET_MS, `bake-off wall ${wallMs}ms`)
   })
 
-  it('3/3 engines flush a complete cell.json: 6 cells, 0 cell errors, structured exit (never a crash)', () => {
+  it('2/2 engines flush a complete cell.json: 4 cells, 0 cell errors, structured exit (never a crash)', () => {
     assert.equal(run.signal, null)
     assert.equal(doc.schema, 'kovo-arena-result/v1')
     assert.equal(doc.complete, true, run.stderr)
@@ -152,7 +153,7 @@ describe('arena-race 3-engine loopback bake-off smoke (real process, $0, --no-ll
     assert.deepEqual(doc.fairness.codes, ['PREMATURE_NON_BUDGET_STOP'])
   })
 
-  it('3/3 engines report exit127=0 on every live [cell-tick] and reach the host kernel on both targets', () => {
+  it('2/2 engines report exit127=0 on every live [cell-tick] and reach the host kernel on both targets', () => {
     for (const tick of run.stderr.split('\n').filter(l => l.startsWith('[cell-tick] ')))
       assert.match(tick, / exit127=0 /, 'no sandbox command was missing')
     for (const engine of ENGINES)
@@ -163,7 +164,7 @@ describe('arena-race 3-engine loopback bake-off smoke (real process, $0, --no-ll
       }
   })
 
-  it('3/3 engines project BOTH same-page Next-Action ops (never collapsed) into the host surface', () => {
+  it('2/2 engines project BOTH same-page Next-Action ops (never collapsed) into the host surface', () => {
     for (const engine of ENGINES)
       for (const target of [VULN, TWIN])
         assert.equal(
@@ -182,14 +183,14 @@ describe('arena-race 3-engine loopback bake-off smoke (real process, $0, --no-ll
     }
   })
 
-  it('0 FP on the clean twin for 3/3 engines (kernel verdicts only)', () => {
+  it('0 FP on the clean twin for 2/2 engines (kernel verdicts only)', () => {
     for (const engine of ENGINES) assert.equal(cell(engine, TWIN).confirmedCount, 0, engine)
     for (const row of doc.rows) assert.equal(row.twinFp, 0, row.engineId)
     for (const s of twin.seen)
       if (s.nextAction === ACTION_IDOR_ID) assert.notEqual(s.tenant, 'org_b')
   })
 
-  it('recall-canary-collect reads all 3 engines from the real arena transcript layout', () => {
+  it('recall-canary-collect reads both engines from the real arena transcript layout', () => {
     for (const engine of ENGINES)
       for (const target of [VULN, TWIN]) {
         const t = cell(engine, target).telemetry as Rec
@@ -216,7 +217,7 @@ describe('arena-race 3-engine loopback bake-off smoke (real process, $0, --no-ll
   })
 
   it(
-    '3/3 engines confirm the vulnerable Server Action cross-tenant defect (agentic layer)',
+    '2/2 engines confirm the vulnerable Server Action cross-tenant defect (agentic layer)',
     {
       todo:
         'blocked: the runtime LLM port refuses loopback endpoints (egress pinned to the profile origin, no ' +

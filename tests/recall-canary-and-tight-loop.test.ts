@@ -117,11 +117,11 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
   const env = { HOME: '/home/op' }
   const opts = rc.parseCanaryArgs(['--run-id', 'canary-t', '--foundry-dir', '/f'])
 
-  it('defaults: formbricks + clean twin on kovo-worker-1, 3 engines, 180s, $0.35, cassettes under ~/.cache', () => {
+  it('defaults: formbricks + clean twin on kovo-worker-1, 2 engines, 180s, $0.35, cassettes under ~/.cache', () => {
     const plan = rc.buildCanaryPlan(opts, env)
     assert.deepEqual(plan.targets, ['formbricks', 'formbricks-clean'])
     assert.equal(plan.host, 'kovo-worker-1')
-    assert.equal(plan.engines.length, 3)
+    assert.deepEqual(plan.engines, ['coding-swarm-minimal', 'coding-swarm-coord-v2'])
     assert.equal(plan.cassetteDir, '/home/op/.cache/kovo/canaries/canary-t/cassettes')
     const race = plan.steps.race as string[]
     assert.ok(race[1].endsWith('scripts/run-babysitter.mjs'))
@@ -132,7 +132,7 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
     const at = (f: string) => race[race.indexOf(f) + 1]
     assert.equal(at('--cell-timeout-sec'), '180')
     assert.equal(at('--budget'), '0.35')
-    assert.equal(at('--clones'), '3')
+    assert.equal(at('--clones'), '2')
     assert.deepEqual(JSON.parse(at('--hosts')), {
       'kovo-worker-1': ['formbricks', 'formbricks-clean'],
     })
@@ -314,10 +314,8 @@ it('every versioned harness parser has a production importer', () => {
   assert.deepEqual([...unimported], [])
 })
 
-it('the seam CLI rejects declaration-only wiring and experiment tools without matching handlers', () => {
+it('the seam CLI rejects declaration-only wiring', () => {
   const root = tmp()
-  const high = 'src/server/experiments/coding-swarm-high-coord'
-  const area = 'src/server/experiments/coding-swarm-accelerated/area-tools.ts'
   const files = {
     'scripts/pipeline-flags-baseline.json': JSON.stringify({
       pipelineFlags: [],
@@ -327,17 +325,6 @@ it('the seam CLI rejects declaration-only wiring and experiment tools without ma
     'src/server/execution.ts': `function evaluateDispatchStop() {}\n// evaluateDispatchStop('comment')`,
     'src/server/store.ts': `class Store { enforceConfirmationEvidence() {} }
 const trigger = ['invariant.confirmation_evidence', 'findings_confirmation_evidence_insert']`,
-    [area]: `const CODING_SWARM_ACCELERATED_TOOLS = Object.freeze([tool('offered_only')])
-function dispatch(name) {
-  switch ('irrelevant') { case 'offered_only': break }
-  switch (name) { case 'handled_only': return true }
-}`,
-    [`${high}/coordinator-tools.ts`]: `const PLAN_TOOLS = [ { name: 'emit_plan' } ]
-const REFINE_TOOLS = [ { name: 'refine_lead' } ]`,
-    [`${high}/lead-planner.ts`]: `class Planner {
-  planTurn(name) { if (name === 'emit_plan') return true }
-  diagnoseNow(calls) { return calls.find(c => c.function.name === 'handled_refine') }
-}`,
   }
   for (const [rel, source] of Object.entries(files)) {
     const target = join(root, rel)
@@ -357,18 +344,6 @@ const REFINE_TOOLS = [ { name: 'refine_lead' } ]`,
   assert.deepEqual(
     violations.filter(v => v.rule === 'missing_seam_call').map(v => v.file),
     ['src/server/execution.ts', 'src/server/store.ts'],
-  )
-  const toolViolations = violations.filter(v =>
-    ['undispatched_tool', 'unregistered_tool'].includes(v.rule),
-  )
-  assert.deepEqual(
-    toolViolations.map(v => [v.rule, v.detail.split("'")[1]]),
-    [
-      ['undispatched_tool', 'refine_lead'],
-      ['unregistered_tool', 'handled_refine'],
-      ['undispatched_tool', 'offered_only'],
-      ['unregistered_tool', 'handled_only'],
-    ],
   )
 })
 
@@ -728,7 +703,11 @@ const collect = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/recall-canary-collect.mjs')).href
 )) as Rec
 
-const ENGINE_IDS = ['coding-swarm-minimal', 'coding-swarm-high-coord', 'coding-swarm-accelerated']
+/**
+ * Engine labels per transcript wire format: bash `kovo-run --prove` (minimal; coord-v2 shares it) plus two direct-tool
+ * `PROVE_TOOL_NAMES` wires the collector still parses from archived transcripts.
+ */
+const ENGINE_IDS = ['coding-swarm-minimal', 'direct-prove', 'direct-script']
 const verdictJson = (oracle: string, reasonCode: string, extra: Rec = {}) =>
   JSON.stringify({ confirmed: false, oracle, reasonCode, receiptId: null, ...extra })
 
@@ -768,8 +747,8 @@ const ENGINE_TURNS: Record<string, Rec[][]> = {
     ]),
     turn([{ id: 'm4', name: 'bash', args: { command: 'kovo-x' }, result: 'exit=127\nnot found' }]),
   ],
-  // high-coord: direct run_proof_script + prove -> bare settled-outcome JSON (prove has no failedStage).
-  'coding-swarm-high-coord': [
+  // direct run_proof_script + prove -> bare settled-outcome JSON (prove has no failedStage).
+  'direct-prove': [
     turn([
       {
         id: 'h1',
@@ -791,8 +770,8 @@ const ENGINE_TURNS: Record<string, Rec[][]> = {
       },
     ]),
   ],
-  // accelerated: direct run_proof_script -> bare outcome JSON + scoring fields; one fenced, one ok:false only.
-  'coding-swarm-accelerated': [
+  // direct run_proof_script -> bare outcome JSON + scoring fields; one fenced, one ok:false only.
+  'direct-script': [
     turn([
       {
         id: 'a1',
@@ -842,7 +821,7 @@ const EXPECTED: Record<string, Rec> = {
     exit127: 1,
     rejects: [{ oracle: 'authz_diff', failedStage: 'round2', reasonCode: 'no_diff', count: 2 }],
   },
-  'coding-swarm-high-coord': {
+  'direct-prove': {
     proveCalls: 2,
     exit127: 0,
     rejects: [
@@ -850,7 +829,7 @@ const EXPECTED: Record<string, Rec> = {
       { oracle: 'tenant_read', failedStage: 'prove', reasonCode: 'script_oracle', count: 1 },
     ],
   },
-  'coding-swarm-accelerated': {
+  'direct-script': {
     proveCalls: 3,
     exit127: 0,
     rejects: [
@@ -860,14 +839,14 @@ const EXPECTED: Record<string, Rec> = {
   },
 }
 
-describe('recall-canary-collect: all three engine wire formats', () => {
+describe('recall-canary-collect: every prove wire format', () => {
   it('PROVE_TOOL_NAMES covers direct prove alongside run_proof_script', () => {
     for (const n of ['run_proof_script', 'prove'])
       assert.ok(collect.PROVE_TOOL_NAMES.includes(n), n)
     assert.equal(rc.PROVE_TOOL_NAMES, collect.PROVE_TOOL_NAMES)
   })
 
-  it('counts prove calls and rejection tuples for minimal, high-coord and accelerated', () => {
+  it('counts prove calls and rejection tuples for the bash and direct-tool prove wires', () => {
     const root = tmp()
     buildEngineTranscripts(root, 'formbricks')
     const t = collect.collectTranscriptTelemetry(root, {
@@ -901,7 +880,17 @@ describe('recall-canary-collect: all three engine wire formats', () => {
     assert.equal(child.status, 0, child.stderr)
     const { telemetry } = collect.lastJsonLine(child.stdout)
     const plan = rc.buildCanaryPlan(
-      rc.parseCanaryArgs(['--no-clean-twin', '--run-id', 'c-e2e', '--foundry-dir', '/f']),
+      rc.parseCanaryArgs([
+        ...[
+          '--engines',
+          ENGINE_IDS.join(','),
+          '--no-clean-twin',
+          '--run-id',
+          'c-e2e',
+          '--foundry-dir',
+          '/f',
+        ],
+      ]),
       { HOME: tmp() },
     )
     const race = {
@@ -1335,18 +1324,16 @@ describe('loadTargetManifest / --engine parsing', () => {
   })
 
   it('--engine resolves aliases, excludes --engines, and is the only flag that defaults to 120s', () => {
-    const o = rc.parseCanaryArgs(['--engine', 'high-coord'])
-    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-high-coord'], 120])
-    assert.equal(
-      rc.parseCanaryArgs(['--engine', 'accelerated', '--timeout-sec', '90']).timeoutSec,
-      90,
-    )
-    assert.deepEqual(
-      rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-accelerated']).engines,
-      ['coding-swarm-minimal', 'coding-swarm-accelerated'],
-    )
+    const o = rc.parseCanaryArgs(['--engine', 'coord-v2'])
+    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-coord-v2'], 120])
+    assert.equal(rc.parseCanaryArgs(['--engine', 'minimal', '--timeout-sec', '90']).timeoutSec, 90)
+    assert.deepEqual(rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-coord-v2']).engines, [
+      'coding-swarm-minimal',
+      'coding-swarm-coord-v2',
+    ])
+    assert.deepEqual(rc.parseCanaryArgs(['--engine', 'high-coord']).engines, ['high-coord'])
     assert.throws(
-      () => rc.parseCanaryArgs(['--engine', 'minimal', '--engines', 'accelerated']),
+      () => rc.parseCanaryArgs(['--engine', 'minimal', '--engines', 'coord-v2']),
       rc.CanaryUsageError,
     )
     const rec = rc.parseCanaryArgs([

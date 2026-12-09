@@ -17,8 +17,6 @@ import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-run
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
 import { buildAdvisorySurfaceMap } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import { coverageFrontierTemplates } from '../src/server/engine/runtime-coverage-binding.ts'
-import { seedSurface } from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
-import { prioritizeSurface } from '../src/server/experiments/coding-swarm-high-coord/surface-priority.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { startHttpFixture } from './v4-tier-helpers.ts'
 
@@ -35,15 +33,6 @@ function json(res: ServerResponse, body: unknown) {
 
 const sortedUnique = (values: readonly string[]) => [...new Set(values)].sort()
 const routeShape = (path: string) => normalizeRouteShape(normalizeRouteTemplate(path))
-
-// Accelerated templates normalize page IDs and may carry a separate tRPC procedure ID.
-// The canonical tRPC wire key already encodes the procedures in its path.
-function operationKey(row: RuntimeWireTemplate): string {
-  const pathTemplate = routeShape(row.pathTemplate)
-  return detectOperationProtocol(row.pathTemplate, row.opId) === 'trpc'
-    ? wireTemplateIdentity({ method: row.method, pathTemplate })
-    : wireTemplateIdentity({ ...row, pathTemplate, opId: wireTemplateIdentity(row) })
-}
 
 async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixture>[1]) {
   const server = await startHttpFixture(t, handler)
@@ -67,52 +56,38 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
       wireTemplates: wire,
       surfaceTemplates: surface.templates,
     })
-    const candidates = new Map(
+    // The merged candidate surface (captured wire + projected templates + coverage frontier), keyed by wire identity.
+    const candidates = new Map<string, RuntimeWireTemplate>(
       [
         ...wire,
         ...surface.templates,
         ...coverageFrontierTemplates(runtime.coverage, [...wire, ...surface.templates]),
       ].map(row => [wireTemplateIdentity(row), row] as const),
     )
-    const highCoord = prioritizeSurface([...candidates.values()])
-    const accelerated = seedSurface(runtime).packets.flatMap(packet => packet.ops)
 
     const minimalPaths = sortedUnique(
       minimal.families.flatMap(family => family.samplePaths.map(routeShape)),
     )
-    const highCoordPaths = sortedUnique(highCoord.map(row => routeShape(row.pathTemplate)))
-    const acceleratedPaths = sortedUnique(accelerated.map(row => routeShape(row.pathTemplate)))
-    assert.deepEqual(highCoordPaths, minimalPaths, 'high-coord and minimal route membership')
-    assert.deepEqual(acceleratedPaths, minimalPaths, 'accelerated and minimal route membership')
     assert.ok(
       minimalPaths.every(path => !hasStaticAssetExtension(path)),
       'static assets in the prioritized surface',
     )
     for (const asset of staticAssets)
       assert.ok(!minimalPaths.includes(asset), `${asset} is targetable`)
-    assert.deepEqual(
-      sortedUnique(accelerated.map(operationKey)),
-      sortedUnique(highCoord.map(operationKey)),
-      'prioritized operation keys',
-    )
 
     const minimalKeys = new Set(minimal.families.flatMap(family => family.opIds))
 
     function expectOperation(key: string, protocol: OperationProtocol, frontierOnly = false) {
-      const high = highCoord.find(row => wireTemplateIdentity(row) === key)
-      assert.ok(high, `high-coord is missing ${key}`)
-      const fast = accelerated.find(row => operationKey(row) === operationKey(high))
-      assert.ok(fast, `accelerated is missing ${key}`)
-      assert.equal(detectOperationProtocol(high.pathTemplate, high.opId), protocol, key)
-      assert.equal(fast.protocol, protocol === 'next-action' ? 'next_action' : protocol, key)
-      if (protocol === 'next-action') assert.equal(fast.opId, key)
+      const row = candidates.get(key)
+      assert.ok(row, `the candidate surface is missing ${key}`)
+      assert.equal(detectOperationProtocol(row.pathTemplate, row.opId), protocol, key)
       // Minimal renders passive frontier entries by route and method. Captured wire operations also retain their IDs.
       if (frontierOnly) {
         const method = key.split(' ', 1)[0]!
         assert.ok(
           minimal.families.some(
             family =>
-              family.samplePaths.includes(normalizeRouteShape(high.pathTemplate)) &&
+              family.samplePaths.includes(normalizeRouteShape(row.pathTemplate)) &&
               family.methods.includes(method),
           ),
           `minimal is missing ${key}`,

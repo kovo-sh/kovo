@@ -115,10 +115,17 @@ describe('host coverage summary verifier (one-finding early-stop loophole)', () 
     )
   })
 
-  it('legacy cells without a summary keep the confirmedCount === 0 rule', () => {
+  it('an absent summary never earns an early stop, confirmations or not', () => {
     assert.equal(verifyHostCoverageSummary(stop({ stopReason: 'done' })), 'absent')
-    assert.equal(isPrematureNonBudgetStop(stop({ stopReason: 'done', confirmedCount: 1 })), false)
+    assert.equal(isPrematureNonBudgetStop(stop({ stopReason: 'done', confirmedCount: 1 })), true)
     assert.equal(isPrematureNonBudgetStop(stop({ stopReason: 'done', confirmedCount: 0 })), true)
+    // Even a claimed convergence is unearned without the host summary that would prove it.
+    assert.equal(isPrematureNonBudgetStop(stop({ confirmedCount: 3 })), true)
+    assert.match(formatPrematureStop(stop({ stopReason: 'done' })), /"coverageSummary":"absent"/)
+    // Budget / clock / signal stops and fully spent budgets stay fair without a summary.
+    for (const s of ['usd_budget', 'wall_clock', 'signal'])
+      assert.equal(isPrematureNonBudgetStop(stop({ stopReason: s, confirmedCount: 1 })), false)
+    assert.equal(isPrematureNonBudgetStop(stop({ stopReason: 'done', spendUsd: BUDGET })), false)
   })
 })
 

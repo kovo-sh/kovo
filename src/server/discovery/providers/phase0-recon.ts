@@ -91,7 +91,7 @@ export {
   type CodeSliceHypothesis, type Phase0CodeSliceSummary, type RankedAstProbePlan,
 } from './phase0/route-ranking.ts'
 export {
-  buildRuntimeGraphqlCatalogFromSchema, extractRuntimeGraphqlFieldsFromJs, extractRuntimeSpaRoutesFromJs,
+  buildRuntimeGraphqlCatalogFromSchema, extractRuntimeSpaRoutesFromJs,
 } from './phase0/runtime-catalogs.ts'
 export { extractStaticFrameworkRoutes } from './phase0/static-routes.ts'
 export {
@@ -133,8 +133,6 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   spa_js_route_table: 24,
   spa_attached_calls: 6,
   spa_route_actions: 8,
-  graphql_js_field_names: 12,
-  graphql_js_field_args: 12,
   graphql_schema_fields: 64,
   graphql_schema_field_args: 16,
   open_api_tags: 8,
@@ -148,7 +146,6 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   root_html_links: 160,
   spec_route_map_entries: 120,
   seed_route_map_entries: 120,
-  js_body_keys: 48,
   next_server_actions: 10,
   unique_json_docs: 16,
   json_doc_list_items: 64,
@@ -247,8 +244,6 @@ const capSpaJsRequestSpecs = phase0ParseCeiling('spa_js_request_specs')
 const capSpaJsRouteTable = phase0ParseCeiling('spa_js_route_table')
 const capSpaAttachedCalls = phase0ParseCeiling('spa_attached_calls')
 const capSpaRouteActions = phase0ParseCeiling('spa_route_actions')
-const capGraphqlJsFieldNames = phase0ParseCeiling('graphql_js_field_names')
-const capGraphqlJsFieldArgs = phase0ParseCeiling('graphql_js_field_args')
 const capGraphqlSchemaFields = phase0ParseCeiling('graphql_schema_fields')
 const capGraphqlSchemaFieldArgs = phase0ParseCeiling('graphql_schema_field_args')
 const capOpenApiTags = phase0ParseCeiling('open_api_tags')
@@ -266,7 +261,6 @@ const capRecordedParams = phase0ParseCeiling('recorded_params')
 const capRootHtmlLinks = phase0ParseCeiling('root_html_links')
 const capSpecRouteMapEntries = phase0ParseCeiling('spec_route_map_entries')
 const capSeedRouteMapEntries = phase0ParseCeiling('seed_route_map_entries')
-const capJsBodyKeys = phase0ParseCeiling('js_body_keys')
 const capNextServerActions = phase0ParseCeiling('next_server_actions')
 const capNextActionId = (s: string): string => s.slice(0, 40)
 const capUniqueJsonDocs = phase0ParseCeiling('unique_json_docs')
@@ -623,8 +617,8 @@ const PHASE0_HOST = Object.freeze({
   astRouteClusterSignature, deleteDeadInferredParam, runWithPhase0TruncationSink,
   ADMIN_CHAIN_RE, ASYNC_JOB_PATH_RE, buildServerActionPageRouteInferer, capAllowMethods, capAsyncConsumers,
   capAttachedFieldNames, capAwsWafActionHeader, capCandidateFormInputs, capCandidateJsonLinks, capCandidateTargets,
-  capCfRayHeader, capEdgeAuthHeader, capFieldAttachTargets, capGraphqlJsFieldArgs, capGraphqlJsFieldNames,
-  capGraphqlRootArgs, capGraphqlSchemaFieldArgs, capGraphqlSchemaFields, capJsBodyKeys, capJsonDocListItems,
+  capCfRayHeader, capEdgeAuthHeader, capFieldAttachTargets,
+  capGraphqlRootArgs, capGraphqlSchemaFieldArgs, capGraphqlSchemaFields, capJsonDocListItems,
   capJsonDocRouteMapEntries, capJsonLinkWalkItems, capJsRequestParams, capLifecycleSubs, capMergedGraphqlArgs,
   capMergedSpaActions, capMergedSpaRoles, capNavCollectionIds, capNavQueue, capNavSeedPaths, capNextActionId,
   capNextServerActions, capOpenApiDeclaredParams, capOpenApiRoles, capOpenApiScopes, capOpenApiTags,

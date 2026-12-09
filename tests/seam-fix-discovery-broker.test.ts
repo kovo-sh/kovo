@@ -4,7 +4,6 @@
  * and the worker TS-AST `apiSurface` (tRPC link bases + read-only APQ hashes) reaching Phase-0.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -143,7 +142,7 @@ describe('discovery/broker seam wiring', () => {
     assert.deepEqual(fold, { rows: 5, endpoints: 3, params: 3, truncated: false })
   })
 
-  test('Phase-0 persists RouteGuardIR + ledger surface BEFORE completion, repo-relative codeLocations, AST tRPC bases + APQ hashes', async t => {
+  test('Phase-0 persists RouteGuardIR + ledger surface BEFORE completion, repo-relative codeLocations', async t => {
     const reposDir = makeTempDir(t, 'seam-repos-')
     writeTree(reposDir, {
       [`${MOUNT}/cmd/server/main.go`]: GIN_MAIN,
@@ -209,13 +208,8 @@ describe('discovery/broker seam wiring', () => {
     assert.ok(endpoints.some(ep => ep.method === 'PATCH' && ep.pathTemplate === '/api/ledger-only/:id' && ep.source === 'spa_crawl'))
     assert.ok((res.discoverySpi?.persisted.ledger.endpoints ?? 0) >= 1)
 
-    // (5) AST tRPC link base suppresses the legacy `/trpc/<router>.<proc>` guess; read-only APQ hashes reach the crawl.
-    const paths = endpoints.map(ep => ep.pathTemplate)
-    assert.ok(!paths.includes('/trpc/account.profile'), `legacy tRPC guess must be skipped: ${paths.join(' ')}`)
-    assert.ok(paths.includes('/api/trpc/account.profile'), 'AST-bound tRPC call kept')
+    // (5) The served bundle reaches the Phase-0 browser crawl.
     assert.ok(visits.length > 0, 'Phase-0 browser crawl ran')
-    const hashes = visits[0]!.apqVerifiedReadOnlyHashes as ReadonlySet<string> | undefined
-    assert.ok(hashes?.has(createHash('sha256').update(GQL_QUERY).digest('hex')), 'bundle-verified read-only APQ hash forwarded to the browser visit')
   })
 
   test('production createBroker constructs the run-scoped OriginBudgetBreaker (pre-dial wire budget + tarpit)', async t => {

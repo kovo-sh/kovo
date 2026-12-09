@@ -1089,7 +1089,7 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
   })
 
   // ---------------------------------------------------------------------------------------------
-  // 3. WebSocket capture + interactive traversal
+  // 3. WebSocket capture
   // ---------------------------------------------------------------------------------------------
 
   describe('v6 browser: WebSocket discovery', () => {
@@ -1122,22 +1122,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.ok(visit.allRequests?.some(rec => rec.resourceType === 'websocket' && rec.origin === appOrigin),
         'socket is merged into discovery request records')
       assert.ok(fake.runtime.cdp!.sent.includes('Network.enable'), 'CDP Network domain enabled')
-    })
-
-    test('interactive traversal clicks non-destructive affordances only and never submits forms', async (t: TestContext) => {
-      const { broker } = makeFakeBroker()
-      const { browser, fake } = await withBrowser(t, { broker })
-      // Candidate collection is stubbed to two safe tabs by the fake evaluate detector; clicks record.
-      const [visit] = await browser.visitPages([
-        {
-          origin: appOrigin,
-          pathAndQuery: '/dashboard',
-          interactiveTraversal: { maxClicks: 3 },
-        },
-      ], baseGrant(), AbortSignal.timeout(30_000))
-      assert.ok(visit.interactiveTraversal, 'traversal summary present')
-      assert.equal(visit.interactiveTraversal!.readOnlyMode, true, 'read-only mode is the default')
-      assert.equal(fake.runtime.clicks.length, 0, 'fake candidate list is empty: nothing is clicked blindly')
     })
   })
 

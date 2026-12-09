@@ -18,7 +18,7 @@ import {
 } from '../src/templates/loader.ts'
 import { MiniYamlError, parseMiniYaml } from '../src/templates/yaml.ts'
 import { transpileNucleiDirectory, transpileNucleiTemplate } from '../scripts/transpile-nuclei-templates.ts'
-import { buildCallGraphFromFiles, jsHarvest, runAnalyzer } from '../worker/analyzers.ts'
+import { buildCallGraphFromFiles } from '../worker/analyzers.ts'
 
 const execFile = promisify(execFileCb)
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -183,99 +183,8 @@ sock.on('connect', () => { process.stdout.write(JSON.stringify({ uid: process.ge
 })
 
 // ============================================================================
-// Suite 2: AST-Based JS/TS & Source-Map Harvester + Call-Graph Indexer
+// Suite 2: Call-Graph Indexer
 // ============================================================================
-
-test('M3-T5: jsHarvest AST extracts router tables, concats, fetch/axios/tRPC, Next-Action, gql, featureFlags, and postMessage origin audit', () => {
-  const hash = 'b'.repeat(40)
-  const bundle = `
-    const routes = [
-      { path: "/admin/users", component: AdminUsers },
-      { path: '/api/' + 'internal/flags' }
-    ];
-    router.push("/billing/invoices");
-    await fetch("/api/orders/export", { method: "POST", body: JSON.stringify({ orgId: 1, format: "csv" }) });
-    await axios.patch("/api/profile", { role: "admin" });
-    await trpc.billing.updatePlan.mutate({ planId: "pro" });
-    const headers = { "Next-Action": "${hash}" };
-    const doc = gql\`mutation RotateKey($id: ID!) { rotateKey(id: $id) { secret } }\`;
-    const enabled = useFeatureFlag("beta_billing_v2");
-    const FEATURE_ADMIN_IMPERSONATE = true;
-    window.addEventListener("message", (ev) => { el.innerHTML = ev.data.html; });
-    window.addEventListener("message", (ev) => { if (ev.origin !== "https://app.invalid") return; safe(ev.data); });
-  `
-  const out = jsHarvest(bundle, 'https://app.invalid/bundle.js')
-  const apiPaths = out.apiPaths as string[]
-  const adminPaths = out.adminPaths as string[]
-  const httpCalls = out.httpCalls as Array<{ client: string; url: string; method: string; bodyKeys: string[] }>
-  const graphqlDocs = out.graphqlDocs as Array<{ kind: string; name: string }>
-  const nextActions = out.nextActions as Array<{ id: string }>
-  const featureFlags = out.featureFlags as string[]
-  const domSinks = out.domSinks as string[]
-  const domSinkDetails = out.domSinkDetails as Array<{ kind: string; missingOriginCheck?: boolean }>
-
-  assert.ok(apiPaths.includes('/admin/users'))
-  assert.ok(apiPaths.includes('/api/internal/flags'))
-  assert.ok(apiPaths.includes('/billing/invoices'))
-  assert.ok(adminPaths.includes('/admin/users'))
-  assert.ok(adminPaths.includes('/api/internal/flags'))
-  assert.ok(httpCalls.some(c => c.client === 'fetch' && c.url === '/api/orders/export' && c.method === 'POST' && c.bodyKeys.includes('orgId')))
-  assert.ok(httpCalls.some(c => c.client === 'axios' && c.url === '/api/profile' && c.method === 'PATCH' && c.bodyKeys.includes('role')))
-  assert.ok(httpCalls.some(c => c.client === 'trpc' && c.url === '/trpc/billing.updatePlan' && c.method === 'POST' && c.bodyKeys.includes('planId')))
-  assert.ok(nextActions.some(a => a.id === hash))
-  assert.ok(graphqlDocs.some(d => d.kind === 'mutation' && d.name === 'RotateKey'))
-  assert.ok(featureFlags.includes('beta_billing_v2'))
-  assert.ok(featureFlags.includes('FEATURE_ADMIN_IMPERSONATE'))
-  assert.ok(domSinks.includes('innerHTML'))
-  assert.ok(domSinks.includes('message-listener-missing-origin'))
-  assert.ok(domSinkDetails.some(d => d.kind === 'message-listener' && d.missingOriginCheck === true))
-  assert.ok(domSinkDetails.some(d => d.kind === 'message-listener' && d.missingOriginCheck === false))
-})
-
-test('M3-T6: jsHarvest recovers .map source maps with size caps, masks secrets, and survives malformed JS', () => {
-  const mapJson = JSON.stringify({
-    version: 3,
-    sources: ['src/admin/secret-panel.ts'],
-    sourcesContent: [`export const k = "${TEST_STRIPE_KEY}"; export async function go() { return fetch("/api/internal/super-admin"); }`],
-    mappings: '',
-  })
-  const out = runAnalyzer('js-harvest', {
-    text: 'console.log(1)\n//# sourceMappingURL=app.js.map',
-    sourceMapContent: mapJson,
-  }, () => mapJson)
-  const serialized = JSON.stringify(out)
-  assert.ok(serialized.includes('/api/internal/super-admin'))
-  assert.ok(!serialized.includes(TEST_STRIPE_KEY), 'Source map secret leaked unmasked')
-
-  const oversized = jsHarvest('const a = 1;', 'big.js', {
-    sourceMapContent: mapJson,
-    maxMapBytes: 10,
-  })
-  const mapAnalysis = oversized.sourceMapAnalysis as { parsed: boolean; truncated: boolean }
-  assert.equal(mapAnalysis.parsed, false)
-  assert.equal(mapAnalysis.truncated, true)
-
-  const malformed = jsHarvest('function broken( { {{{ "/api/still-ok" const x = "', 'broken.js')
-  assert.equal(malformed.parserUsed, 'regex')
-  assert.ok((malformed.apiPaths as string[]).includes('/api/still-ok'))
-})
-
-test('M3-T7: live --network none --read-only session.analyze("js-harvest") executes @swc/core under UID 10001:10001', async (t) => {
-  if (!(await dockerHasImage('kovo-worker:v4'))) {
-    t.skip('kovo-worker:v4 image not built')
-    return
-  }
-  const backend = new LinuxWorkerBackend()
-  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000))
-  t.after(() => session.close())
-
-  const out = await session.analyze('js-harvest', {
-    text: `export const routes = [{ path: '/api/' + 'v4/internal-audit' }];`,
-    sourceName: 'https://app.invalid/ro.ts',
-  }, AbortSignal.timeout(15_000))
-  assert.equal(out.parserUsed, 'swc')
-  assert.ok((out.apiPaths as string[]).includes('/api/v4/internal-audit'))
-})
 
 test('M3-T8: buildCallGraphFromFiles & live session.callGraph trace multi-file route -> helper -> sink and guard dominance', async (t) => {
   const files = [

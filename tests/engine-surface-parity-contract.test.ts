@@ -1,13 +1,14 @@
 /**
  * Engine surface-parity contract (`SHIFT-LEFT-VERTICAL-LADDER: a`, AGENTS.md *One shared runtime spine*).
  *
- * The three coding-swarm engines (`minimal`, `high-coord`, `accelerated`) may differ only in coordination topology:
+ * The surviving coding-swarm engines (`minimal`, `coord-v2`) may differ only in coordination topology:
  * static-asset filtering, operation-protocol classification, route-family identity, and the 1-call model route
  * triage all come from the shared spine (`core/discovery/harvest-route-class.ts`, `core/coverage/obligation-priority.ts`,
  * `core/coverage/llm-route-triage.ts`). This file feeds one realistic multi-protocol template set plus one
- * deterministic triage reply through every engine's real ordering entry point and asserts identical surface
- * decisions; it also walks the experiment engines' TypeScript AST to reject hand-rolled static-asset / protocol
- * classifiers that would let the engines drift apart. Hermetic, `$0`, well under 5s.
+ * deterministic triage reply through the `minimal` engine's real ordering entry point (the shared catalog, triage,
+ * and ledger order) and asserts its surface decisions; it also walks the experiment engines' TypeScript AST to reject
+ * hand-rolled static-asset / protocol classifiers and to pin that `coord-v2` orders no host surface at all.
+ * Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,13 +34,6 @@ import type {
   CoverageObligation,
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { prioritizeSurface } from '../src/server/experiments/coding-swarm-high-coord/surface-priority.ts'
-import { stratifyOps } from '../src/server/experiments/coding-swarm-accelerated/surface-priority.ts'
-import {
-  seedSurface,
-  triageSeededSurface,
-  type SeederRuntime,
-} from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -62,8 +56,8 @@ const REST_FAMILY = '/api/v1/items'
 const ACTION_FAMILY = '/environments/env1/surveys#next-action'
 const GQL_FAMILY = '/graphql#graphql'
 /**
- * Deterministic triage reply. The top-ranked family is the unparameterized REST collection read, which no engine's
- * structural (`--no-llm`) order places first (mutating RPC ops lead) — so the rank map, not structure, must move it.
+ * Deterministic triage reply. The top-ranked family is the unparameterized REST collection read, which the
+ * structural (`--no-llm`) order never places first (mutating RPC ops lead) — so the rank map, not structure, must move it.
  */
 const RANKED_FAMILIES = [REST_FAMILY, ACTION_FAMILY, GQL_FAMILY]
 const TRIAGE_REPLY = JSON.stringify({ rankedFamilies: RANKED_FAMILIES })
@@ -71,7 +65,7 @@ const TRIAGE_REPLY = JSON.stringify({ rankedFamilies: RANKED_FAMILIES })
 /**
  * opId-only variant (vault / seed rows: `{ pathTemplate: '/graphql', opId: 'gql:...' }`): the multiplexed operations
  * carry their protocol opId ONLY in `opId`, never as a `#<opId>` path suffix. The triage ranks the GraphQL family
- * first, so an engine that keys a family without its opId (collapsing it into `/graphql` / the page family) misses
+ * first, so an ordering that keys a family without its opId (collapsing it into `/graphql` / the page family) misses
  * the rank and leads with the REST row instead.
  */
 const OPID_ONLY_TEMPLATES: readonly RuntimeWireTemplate[] = [
@@ -93,16 +87,8 @@ const OPID_ONLY_FIXTURE: Fixture = { templates: OPID_ONLY_TEMPLATES, reply: OPID
 
 const familyOf = (t: { readonly pathTemplate: string; readonly opId?: string }): string =>
   extractRouteFamily(t.pathTemplate, t.opId)
-const protocolOpIds = (
-  xs: readonly { readonly pathTemplate: string; readonly opId?: string }[],
-): string[] =>
-  xs
-    .flatMap(t =>
-      detectOperationProtocol(t.pathTemplate, t.opId) === 'next-action' ? [t.opId ?? ''] : [],
-    )
-    .sort()
 
-// ---- engine drivers (each through its real ordering entry point) ---------------------------------------------
+// ---- engine driver (through its real ordering entry point) ---------------------------------------------------
 
 /** `minimal`: shared catalog + `applyLlmRouteTriage` on a rank-accepting coverage port, then the shared ledger order. */
 async function minimalOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
@@ -144,36 +130,9 @@ async function minimalOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE
   return { ordered: orderObligationsByDiversity(pending, pending, ranks), ranks }
 }
 
-/** `high-coord`: `prioritizeSurface` over the raw host templates with the shared triage ranking. */
-async function highCoordOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
-  const ranks = useRanks ? (await minimalOrder(true, fx)).ranks : new Map<string, number>()
-  return prioritizeSurface(fx.templates, ranks)
-}
-
-function acceleratedRuntime(fx: Fixture): SeederRuntime {
-  const runtime = {
-    vault: { listTemplates: () => fx.templates, roleDenialCount: () => 0 },
-    surface: { read: () => null },
-    kernel: { listOracles: () => ['tenancy_canary', 'sqli_boolean'] },
-    telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 0 },
-    repo: null,
-    personas: [],
-  }
-  return runtime as unknown as SeederRuntime
-}
-
-/** `accelerated`: `seedSurface` -> `triageSeededSurface` (shared 1-call triage) -> `stratifyOps` over every packet. */
-async function acceleratedOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
-  const rt = acceleratedRuntime(fx)
-  const seeded = seedSurface(rt)
-  const triaged = useRanks ? await triageSeededSurface(rt, async () => fx.reply, seeded) : seeded
-  const ops = triaged.packets.flatMap(p => p.ops)
-  return { triaged, ops, ordered: stratifyOps(ops, new Set(), triaged.familyPriorityRanks) }
-}
-
 // ---- behavioral parity ---------------------------------------------------------------------------------------
 
-describe('engine surface parity: one shared spine, identical surface decisions in every engine', () => {
+describe('engine surface parity: the shared spine drives the minimal engine surface decisions', () => {
   test('shared catalog drops the build chunk and keeps both same-page Server Actions in one next-action family', () => {
     const catalog = buildCompactRouteCatalog(TEMPLATES)
     assert.deepEqual(
@@ -207,61 +166,19 @@ describe('engine surface parity: one shared spine, identical surface decisions i
     assert.equal(familyOf(ordered[0]!), REST_FAMILY)
   })
 
-  test('high-coord: static chunk dropped, both Server Actions kept as next-action, top-ranked family first', async () => {
-    const ordered = await highCoordOrder(true)
-    assert.equal(
-      ordered.some(t => t.pathTemplate === STATIC_CHUNK),
-      false,
-    )
-    assert.deepEqual(protocolOpIds(ordered), [ACTION_A, ACTION_B])
-    assert.equal(familyOf(ordered[0]!), REST_FAMILY)
-  })
-
-  test('accelerated: static chunk dropped, both Server Actions seeded as next_action, top-ranked family first', async () => {
-    const { triaged, ops, ordered } = await acceleratedOrder(true)
-    assert.deepEqual([...triaged.familyPriorityRanks.keys()], RANKED_FAMILIES)
-    assert.equal(
-      ops.some(o => hasStaticAssetExtension(o.pathTemplate)),
-      false,
-    )
-    assert.deepEqual(
-      ops
-        .filter(o => o.protocol === 'next_action')
-        .map(o => o.opId)
-        .sort(),
-      [ACTION_A, ACTION_B],
-    )
-    assert.deepEqual(
-      protocolOpIds(ops),
-      [ACTION_A, ACTION_B],
-      'shared detector agrees with the seeder enum',
-    )
-    assert.equal(familyOf(ordered[0]!), REST_FAMILY)
-    for (const p of triaged.packets) {
-      if (p.ops.some(o => familyOf(o) === REST_FAMILY))
-        assert.equal(familyOf(p.ops[0]!), REST_FAMILY, p.area)
-    }
-  })
-
-  test('all engines agree on the kept family set, and the rank map (not structure) leads with the REST family', async () => {
+  test('minimal keeps the ranked family set, and the rank map (not structure) leads with the REST family', async () => {
     const minimal = await minimalOrder(true)
-    const high = await highCoordOrder(true)
-    const accel = await acceleratedOrder(true)
     const families = (xs: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
       [...new Set(xs.map(familyOf))].sort()
     const expected = [...RANKED_FAMILIES].sort()
     assert.deepEqual(families(minimal.ordered), expected)
-    assert.deepEqual(families(high), expected)
-    assert.deepEqual(families(accel.ops), expected)
-    // Structural (`--no-llm`) tie-breaks are per-engine topology, but none leads with the unparameterized REST read:
+    // The structural (`--no-llm`) order does not lead with the unparameterized REST read:
     // the shared ranking, not structure, is what moves it first.
     assert.notEqual(familyOf((await minimalOrder(false)).ordered[0]!), REST_FAMILY)
-    assert.notEqual(familyOf((await highCoordOrder(false))[0]!), REST_FAMILY)
-    assert.notEqual(familyOf((await acceleratedOrder(false)).ordered[0]!), REST_FAMILY)
   })
 })
 
-describe('engine surface parity: opId-only multiplexed rows keep their triage rank in every engine', () => {
+describe('engine surface parity: opId-only multiplexed rows keep their triage rank', () => {
   const families = (xs: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
     [...new Set(xs.map(familyOf))].sort()
 
@@ -278,22 +195,11 @@ describe('engine surface parity: opId-only multiplexed rows keep their triage ra
     }
   })
 
-  test('minimal, high-coord, and accelerated agree on familyOf and lead with the top-ranked RPC family', async () => {
+  test('minimal keys opId-only rows by familyOf and leads with the top-ranked RPC family', async () => {
     const minimal = await minimalOrder(true, OPID_ONLY_FIXTURE)
-    const high = await highCoordOrder(true, OPID_ONLY_FIXTURE)
-    const accel = await acceleratedOrder(true, OPID_ONLY_FIXTURE)
     assert.deepEqual([...minimal.ranks.keys()], OPID_ONLY_RANKED)
-    assert.deepEqual([...accel.triaged.familyPriorityRanks.keys()], OPID_ONLY_RANKED)
-    const expected = [...OPID_ONLY_RANKED].sort()
-    assert.deepEqual(families(minimal.ordered), expected)
-    assert.deepEqual(families(high), expected)
-    assert.deepEqual(families(accel.ops), expected)
-    const tops = [minimal.ordered[0]!, high[0]!, accel.ordered[0]!].map(familyOf)
-    assert.deepEqual(
-      tops,
-      [GQL_FAMILY, GQL_FAMILY, GQL_FAMILY],
-      'top-ranked family in every engine',
-    )
+    assert.deepEqual(families(minimal.ordered), [...OPID_ONLY_RANKED].sort())
+    assert.equal(familyOf(minimal.ordered[0]!), GQL_FAMILY, 'top-ranked family')
   })
 
   test('minimal advisory map ranks opId-only rows under their triage family and resolves RPC focus families', async () => {
@@ -378,27 +284,6 @@ function findDuplicatedClassifiers(file: string, text: string): ClassifierHit[] 
   return hits
 }
 
-/** Named imports from each shared-spine module, across one engine's files. */
-function sharedImports(
-  files: readonly { readonly file: string; readonly text: string }[],
-): Set<string> {
-  const names = new Set<string>()
-  for (const { file, text } of files) {
-    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    for (const stmt of sf.statements) {
-      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
-      const spec = stmt.moduleSpecifier.text
-      const shared =
-        spec.endsWith('/core/discovery/harvest-route-class.ts') ||
-        spec.endsWith('/core/coverage/obligation-priority.ts')
-      const bindings = stmt.importClause?.namedBindings
-      if (!shared || !bindings || !ts.isNamedImports(bindings)) continue
-      for (const el of bindings.elements) names.add(el.name.text)
-    }
-  }
-  return names
-}
-
 function engineSources(engineDir: string): { file: string; text: string }[] {
   const root = join(REPO_ROOT, 'src', 'server', 'experiments', engineDir)
   return readdirSync(root, { recursive: true, encoding: 'utf8' })
@@ -434,11 +319,7 @@ describe('engine surface parity: experiment engines never duplicate shared class
   })
 
   test('every experiment engine is discovered', () => {
-    assert.deepEqual(ENGINE_DIRS.sort(), [
-      'coding-swarm-accelerated',
-      'coding-swarm-coord-v2',
-      'coding-swarm-high-coord',
-    ])
+    assert.deepEqual(ENGINE_DIRS.sort(), ['coding-swarm-coord-v2'])
   })
 
   // coord-v2 orders no host surface (its LLM coordinator chooses areas from source): it must import no host
@@ -463,14 +344,6 @@ describe('engine surface parity: experiment engines never duplicate shared class
         files.flatMap(f => findDuplicatedClassifiers(f.file, f.text)),
         [],
       )
-    })
-
-    if (dir === 'coding-swarm-coord-v2') continue
-    test(`${dir}: imports the shared static-asset classifier and route-family identity`, () => {
-      const imported = sharedImports(engineSources(dir))
-      for (const name of ['hasStaticAssetExtension', 'extractRouteFamily']) {
-        assert.ok(imported.has(name), `${dir} imports ${name} from the shared spine`)
-      }
     })
   }
 })
