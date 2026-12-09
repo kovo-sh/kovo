@@ -6,8 +6,16 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -22,6 +30,9 @@ type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/run-babysitter.mjs')
 const bs = (await import(pathToFileURL(SCRIPT).href)) as Rec
+const { lintWorkerBrief } = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/check-worker-brief.mjs')).href
+)) as Rec
 
 const roots: string[] = []
 after(() => {
@@ -313,6 +324,69 @@ describe('run-babysitter pure helpers', () => {
     )
   })
 
+  it('rewrites only whole home-dir path prefixes to $HOME', () => {
+    const home = '/home/qa-user'
+    assert.equal(
+      bs.sanitizeHomePaths(
+        `${home}/guardian-lab/x.mjs ${home}2/a /opt${home}/b "${home}" ${home}/.cache`,
+        `${home}/`,
+      ),
+      '$HOME/guardian-lab/x.mjs /home/qa-user2/a /opt/home/qa-user/b "$HOME" $HOME/.cache',
+    )
+    assert.equal(bs.sanitizeHomePaths(`${home}/a`, '/'), `${home}/a`)
+  })
+
+  it('diagnostic + fix briefs carry $HOME, never the os.homedir() prefix, and pass check-worker-brief', () => {
+    const home = homedir()
+    const command = [
+      'node',
+      `${home}/guardian/scripts/arena-cluster-race.mjs`,
+      '--out',
+      `${home}/foundry/r`,
+    ]
+    const logPath = `${home}/.cache/kovo/tmp/babysit-t1/run.log`
+    const briefs = [
+      bs.buildBabysitBrief({
+        tag: 'babysit-t1',
+        command,
+        nodes: [],
+        logPath,
+        event: {
+          kind: 'cell_failed',
+          code: 'x',
+          line: `[cell-done] dir=${home}/worktrees/w1 status=fail`,
+        },
+        model: bs.DEFAULT_DIAG_MODEL,
+      }),
+      bs.buildFixBrief({
+        tag: 'babysit-t1',
+        command,
+        logPath,
+        verdict: {
+          verdict: 'ABORT_SYSTEMIC',
+          rootCause: '',
+          fileLine: '',
+          fixSummary: 'f',
+          recommendedFixLease: ['a.ts'],
+        },
+      }),
+    ] as string[]
+    for (const brief of briefs) {
+      assert.ok(!brief.includes(`${home}/`), 'no host home prefix leaks into the prompt')
+      assert.match(brief, /\$HOME\/guardian\/scripts\/arena-cluster-race\.mjs/)
+      assert.match(brief, /\$HOME\/\.cache\/kovo\/tmp\/babysit-t1\/run\.log/)
+      assert.deepEqual(
+        lintWorkerBrief(brief).findings.filter((f: Rec) => f.id === 'hardcoded-home-repo-path'),
+        [],
+      )
+    }
+    // Teeth: the linter does reject the unsanitized repo path under a /home/<user> root.
+    assert.equal(
+      lintWorkerBrief('run `/home/qa-user/guardian/scripts/x.mjs`').findings[0]?.id,
+      'hardcoded-home-repo-path',
+    )
+  })
+
   it('stops an active kovo-run-<tag>.scope unless the babysitter lives inside it', () => {
     const seen: string[][] = []
     const run = (active: boolean) => (cmd: string, args: string[]) => {
@@ -353,9 +427,17 @@ describe('run-babysitter pure helpers', () => {
     const dispatch = (await import(
       pathToFileURL(join(REPO_ROOT, 'scripts/kovo-dispatch.mjs')).href
     )) as Rec
+    const opts = bs.parseArgs(['--', 'true'])
+    assert.equal(opts.model, 'sol', 'diagnostics default to local gpt-6.2-sol, never Opus')
+    assert.equal(
+      bs.parseArgs(['--model', 'opus', '--', 'true']).model,
+      'opus',
+      'explicit override kept',
+    )
+    assert.throws(() => bs.parseArgs(['--model', 'haiku', '--', 'true']), bs.BabysitterUsageError)
     const argv = bs.babysitDispatchArgv({
       tag: 'babysit-abc-1',
-      model: 'opus',
+      model: opts.model,
       reportPath: '/runs/r1/babysit-report.json',
       briefPath: '/runs/r1/babysit-brief.md',
     }) as string[]
@@ -373,6 +455,8 @@ describe('run-babysitter pure helpers', () => {
       return dispatch.buildJobPlan(opts.jobs[0], ctx, { prompt: 'brief', pool: opts.pool })
     }
     const job = plan(argv.slice(2))
+    assert.equal(argv[argv.indexOf('--model') + 1], 'sol')
+    assert.equal(argv[argv.indexOf('--pool') + 1], 'local')
     assert.equal(job.mode, 'research')
     assert.deepEqual(job.placement.candidates, ['local'])
     assert.equal(job.remote, null)
@@ -539,6 +623,52 @@ describe('run-babysitter end-to-end (dummy multi-cell child, stub babysitter)', 
     assert.equal(r.report.attempts[0].abort, null)
     assert.equal(r.report.attempts[0].childExit.code, 0)
     assert.match(readFileSync(r.report.attempts[0].logPath, 'utf8'), /cell=2/)
+  })
+
+  it('default diagnostic dispatch (real process, PATH `node` shim): --model sol --pool local, $HOME brief', async () => {
+    const home = setup()
+    const bin = join(home, 'bin')
+    mkdirSync(bin)
+    // Stands in for `node scripts/kovo-dispatch.mjs ...`: records argv + the brief, writes a CONTINUE verdict.
+    const shim = join(bin, 'node')
+    writeFileSync(
+      shim,
+      `#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${home}/dispatch-argv.txt"
+while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift;; --prompt-file) brief="$2"; shift;; esac; shift; done
+cp "$brief" "${home}/dispatch-brief.md"
+printf '\`\`\`json\\n%s\\n\`\`\`\\n' '{"verdict":"CONTINUE","isKernelFile":false}' > "$out"
+`,
+    )
+    chmodSync(shim, 0o755)
+    const out = join(home, 'incident.json')
+    const code = await new Promise<number | null>(res => {
+      const child = spawn(
+        process.execPath,
+        [SCRIPT, '--out', out, '--', process.execPath, join(home, 'child.cjs'), home, 'flake'],
+        {
+          env: {
+            ...process.env,
+            HOME: home,
+            KOVO_TMPDIR: join(home, 'scratch'),
+            PATH: `${bin}:${process.env.PATH}`,
+          },
+          stdio: ['ignore', 'ignore', 'ignore'],
+        },
+      )
+      child.on('close', res)
+    })
+    assert.equal(code, 0)
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).verdict, 'CONTINUE')
+    const argv = readFileSync(join(home, 'dispatch-argv.txt'), 'utf8').trim().split('\n')
+    assert.equal(argv[0], join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'))
+    assert.equal(argv[argv.indexOf('--model') + 1], 'sol')
+    assert.equal(argv[argv.indexOf('--pool') + 1], 'local')
+    assert.equal(argv[argv.indexOf('--mode') + 1], 'research')
+    const brief = readFileSync(join(home, 'dispatch-brief.md'), 'utf8')
+    assert.ok(!brief.includes(home), 'HOME prefix rewritten in argv + log path')
+    assert.match(brief, /\$HOME\/child\.cjs/)
+    assert.match(brief, /\$HOME\/scratch\//)
   })
 
   it('--auto-fix on a non-kernel lease runs the fix and re-launches under a fresh tag', async () => {
