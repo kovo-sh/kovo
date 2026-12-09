@@ -191,7 +191,7 @@ describe(
       const ms = await run('bash', [MERGE_STREAM_SH, '--help'], REPO_ROOT, process.env)
       assert.equal(ms.status, 0)
       assert.match(ms.stdout, /--merge-lock <dir\|off>/)
-      assert.match(ms.stdout, /speculative pre-gate/)
+      assert.match(ms.stdout, /KOVO_SERIALIZE_MAIN_GATE .*\(default: 1 on main, 0 elsewhere\)/)
     })
 
     test('--print-parallelism: low-CPU / CI guard caps fast-suite jobs; explicit env and NODE_OPTIONS win', async () => {
@@ -367,6 +367,7 @@ function createMergeRepo(t: TestCtx) {
     KOVO_MERGE_STREAM_VERBOSE: '1',
     KOVO_TSC_CACHE_FILE: join(dir, 'seed.tsbuildinfo'),
     KOVO_MERGE_LOCK_DIR: lockDir,
+    KOVO_SERIALIZE_MAIN_GATE: '0',
     GATE_TRACE: join(dir, 'gate-trace'),
   }
   delete env.KOVO_GATE_FULL

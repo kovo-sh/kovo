@@ -676,6 +676,7 @@ describe('pool-scheduler: remote PATH probe and remote-gate execution', () => {
       KOVO_MERGE_LOG_DIR: tmp(),
       KOVO_MERGE_SKIP_CI_CHECK: '1',
       KOVO_MERGE_SKIP_KERNEL_REVIEW: '1',
+      KOVO_GATE_LOCAL_FIRST: '0',
       KOVO_COMPUTE_POOL: 'local,kovo-worker-1',
       KOVO_SSH_BIN: sshPath,
       KOVO_SCP_BIN: scpPath,
@@ -784,6 +785,6 @@ describe('pool-scheduler: remote PATH probe and remote-gate execution', () => {
     const src = readFileSync(MERGE_STREAM_SH, 'utf8')
     assert.match(src, /pick --job merge-gate --lease-pid "\$\$" --json/)
     assert.match(src, /release --lease-id "\$id"/)
-    assert.match(src, /trap 'early_layer1_abort; cleanup; release_merge_gate_lease; release_merge_lock' EXIT/)
+    assert.match(src, /trap 'early_layer1_abort; release_merge_lock; cleanup; release_merge_gate_lease' EXIT/)
   })
 })
