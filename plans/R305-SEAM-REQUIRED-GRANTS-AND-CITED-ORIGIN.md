@@ -22,6 +22,20 @@
   the scheme differs from the target) and `r305-review-conserved-balance-off-origin-readbacks-fp` (only the balance
   readbacks are off-origin). The pre-change kernel confirms both; both now reject.
 
+## Second independent R3-05 review (claude-opus-5-5, 2026-12-09)
+
+- No defect found. The kernel diff adds two reject paths (`rejectOffOrigin` at the `auth_bypass` dispatch and in
+  `verifyConservedBalanceReceipt`, after the boundary check that every cited id exists) and makes
+  `TenancyCanaryInput.priorRunGrants` required at the type level. The rest of `proof-receipt.ts` is whitespace only
+  (checked with a token-level word diff). The receipt target origin is schema-normalized http(s), so an unparseable
+  entry origin normalizes to `''` and still rejects.
+- Bypass pin: `r305-r2-missing-auth-guard-only-host-alias-fp`. Only the cited denied-sibling guard is off-origin (a
+  host-alias spelling with the same scheme and port). Control/probe parity in `verifyMissingAuthenticationReceipt` does
+  not cover it, so the pre-change kernel confirms; HEAD rejects. A probe-only off-origin variant was already rejected
+  before this change (`operation_mismatch`).
+- Recall note (not an FP): receipts that legitimately cite exchanges from more than one origin (for example a separate
+  auth host) now reject for these rules, the same as OOB, timing and webhook.
+
 ## Residuals
 
 - The verify layer can still pass an empty run-wide log. `LiveTenancyVerifierInput.priorRunExchanges` and
