@@ -75,6 +75,7 @@ import {
   bindMutationCanary,
   bindVictimCanary,
   hostMintLedgerOf,
+  missingVictimCanaryDiagnostic,
   observeVictimBaselineBinding,
   type ProveCanaryMint,
   selectOwnerReadbacks,
@@ -129,6 +130,7 @@ import {
   kovoMintUsage,
   normalizeProveByteHttpCall,
   normalizeProveHttpCall,
+  parseStructuredProveResponse,
   ProveSandboxApiMisuseError,
   replaceHandlesRaw,
   substituteBodyHandles,
@@ -336,9 +338,15 @@ const PROTOCOL_CONTROL_HEADER_RE =
   /^(content-type|accept|next-action|next-router-state-tree|rsc|x-trpc-[a-z0-9-]+|trpc-accept|apollo-require-preflight|x-apollo-operation-name|graphql-[a-z0-9-]+)$/i
 
 /** `body` with every host-minted plaintext (canaries, arms, challenges) replaced by an empty string. */
-function blankMintedSecrets(body: string | undefined, state: RoundState): string | undefined {
+function blankMintedSecrets(
+  body: string | undefined,
+  state: RoundState,
+  keep?: string,
+): string | undefined {
   if (body === undefined) return undefined
-  const secrets = [...state.mints.values()].map(m => m.plaintext).filter(p => p.length >= 4)
+  const secrets = [...state.mints.values()]
+    .map(m => m.plaintext)
+    .filter(p => p.length >= 4 && p !== keep)
   return secrets.reduce((out, secret) => out.split(secret).join(''), body)
 }
 
@@ -569,16 +577,18 @@ export class CodingProveHost {
     return `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
   }
 
+  /** An empty `prefix` mints a lowercase-hex slug secret (same 128-bit entropy, no separator). */
   private mintUniqueSecret(prefix: string, usedPlaintexts: Set<string>, state: RoundState): string {
-    if (state.explore) prefix = 'kovo_exp'
+    if (state.explore && prefix) prefix = 'kovo_exp'
+    const shape = (body: string): string => (prefix ? `${prefix}_${body}` : body)
     for (let i = 0; i < 64; i += 1) {
-      const candidate = `${prefix}_${randomBytes(16).toString('hex')}`
+      const candidate = shape(randomBytes(16).toString('hex'))
       if (!usedPlaintexts.has(candidate)) {
         usedPlaintexts.add(candidate)
         return candidate
       }
     }
-    const fallback = `${prefix}_${randomUUID().replace(/-/g, '')}`
+    const fallback = shape(randomUUID().replace(/-/g, ''))
     usedPlaintexts.add(fallback)
     return fallback
   }
@@ -736,10 +746,10 @@ export class CodingProveHost {
     }
 
     const usedHandles = new Set<string>([
-      ...extractHandles(rawReq.url),
-      ...extractHandles(rawBody),
-      ...(wireBody ? extractHandles(proveWireBodyHandleCarrier(wireBody)) : []),
-      ...Object.values(rawHeaders).flatMap(v => extractHandles(v)),
+      ...extractHandles(rawReq.url, state.mints),
+      ...extractHandles(rawBody, state.mints),
+      ...(wireBody ? extractHandles(proveWireBodyHandleCarrier(wireBody), state.mints) : []),
+      ...Object.values(rawHeaders).flatMap(v => extractHandles(v, state.mints)),
     ])
 
     const resolvedHref = substituteUrlHandles(rawReq.url, this.targetOrigin, state.mints)
@@ -828,7 +838,7 @@ export class CodingProveHost {
       status: res.status,
       responseHeaders: resHeaders,
       responseBody: resBody,
-      responseJson: tryParseJson(resBody),
+      responseJson: parseStructuredProveResponse(resBody, resHeaders),
       actorPersona: persona,
       actorTenant: pInfo.tenant,
       actorRole: pInfo.role,
@@ -857,6 +867,7 @@ export class CodingProveHost {
     probe: RecordedRoundExchange,
     methodOverride?: string,
     afterProbe = false,
+    keepSecret?: string,
   ): Promise<void> {
     const targetMethod = (methodOverride ?? probe.method).toUpperCase()
     // Read-mode tenancy judges only a post-probe same-object anon replay: a script's earlier anon call never counts.
@@ -869,13 +880,14 @@ export class CodingProveHost {
     )
     if (hasSameOpAnon) return
     // Protocol-faithful control: the probe's protocol framing headers and its body envelope with every host-minted
-    // secret blanked, so framework legitimacy checks (Server Action ids, RPC content types) still pass anonymously.
+    // secret blanked (except `keepSecret`: the probe's own attacker mutation canary, which non-REST same-object
+    // controls need byte-identical), so framework legitimacy checks (Server Action ids, RPC content types) still pass.
     const headers = Object.fromEntries(
       Object.entries(probe.requestHeaders).filter(([k]) => PROTOCOL_CONTROL_HEADER_RE.test(k)),
     )
     const body = READ_METHODS.has(targetMethod)
       ? undefined
-      : blankMintedSecrets(probe.requestBody, state)
+      : blankMintedSecrets(probe.requestBody, state, keepSecret)
     try {
       await this.dispatchExchange(state, 'anonymous', {
         method: targetMethod,
@@ -898,17 +910,12 @@ export class CodingProveHost {
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const mode = (input.mode ?? 'read') as TenancyCanaryMode
     const victimMint = bindVictimCanary(state.canaries, state.exchanges)
-    // No mint ceremony: bind a host-observed tenant-A object id tenant B later targeted (read-mode baseline id).
+    // No seed mint: bind a host-observed tenant-A object id tenant B later targeted (the kernel's baseline is read-only).
     const observed =
       victimMint || mode !== 'read' ? null : observeVictimBaselineBinding(state.exchanges)
     if (!victimMint && !observed) {
-      return {
-        confirmed: false,
-        pathTemplate,
-        failedStage: 'missing_host_victim_canary',
-        reasonCode: 'missing_host_victim_canary',
-        hint: 'Mint victimCanary via kovo.mint("victimCanary") before creating or reading victim state.',
-      }
+      const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges)
+      return { confirmed: false, pathTemplate, failedStage: missing.reasonCode, ...missing }
     }
     const victimTenant = (victimMint ? victimMint.ownerTenant : observed?.ownerTenant) ?? null
     const victimSetup =
@@ -932,7 +939,7 @@ export class CodingProveHost {
 
     const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
 
-    await this.ensureAnonControl(state, probe, undefined, mode === 'read')
+    await this.ensureAnonControl(state, probe, undefined, mode === 'read', mutationMint?.plaintext)
 
     const { beforeRead, afterRead } = selectOwnerReadbacks(state.exchanges, probe, victimTenant)
     const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
@@ -1484,10 +1491,22 @@ export class CodingProveHost {
           )
         }
         if (kind === 'victimCanary' || kind === 'mutationCanary') {
-          const plaintext = this.mintUniqueSecret('kovo_tc', usedPlaintexts, state)
-          const handle = this.mintHandle()
+          // Slug mints are self-substituting (handle === plaintext) so strict identifier fields take them verbatim.
+          const slug = mintOpts?.format === 'slug'
+          if (mintOpts?.format !== undefined && !(slug && kind === 'victimCanary'))
+            throw new ProveSandboxApiMisuseError(
+              'kovo.mint: only victimCanary accepts { format: "slug" }',
+              kovoMintUsage(ALLOWED_MINT_KINDS),
+            )
+          const plaintext = this.mintUniqueSecret(slug ? '' : 'kovo_tc', usedPlaintexts, state)
+          const handle = slug ? plaintext : this.mintHandle()
           state.mints.set(handle, { handle, kind, plaintext })
-          state.canaries.push({ handle, kind, plaintext })
+          state.canaries.push({
+            handle,
+            kind,
+            plaintext,
+            ...(slug ? { format: 'slug' as const } : {}),
+          })
           return handle
         }
         if (kind === 'oobCanary' || kind === 'fsSentinel') {

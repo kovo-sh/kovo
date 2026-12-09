@@ -19,14 +19,17 @@
  */
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
   extractBaselineObjectIds,
   isNamedTenant,
   norm,
+  walkJsonBfs,
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { tryParseJson } from './prove-sandbox-api.ts'
 
 /** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
 const UNAUTH_CONTROL_ROLE = 'unauth_control'
@@ -44,13 +47,38 @@ const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
   UNAUTH_CONTROL_ROLE,
 ])
 
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+/** The shared protocol decoder's view of a recorded exchange (`next-action` / GraphQL / tRPC / REST). */
+const decodedRequestOf = (ex: RecordedProveExchange) =>
+  decodeProtocolRequest({
+    origin: ex.origin,
+    method: ex.method,
+    path: ex.path,
+    query: ex.query,
+    headers: ex.requestHeaders,
+    body: ex.requestJson ?? ex.requestBody,
+  })
+
+/** A decoded read operation: GET/HEAD REST plus protocol-multiplexed POST reads (GraphQL query, tRPC query). */
+const isDecodedReadOperation = (ex: RecordedProveExchange): boolean =>
+  decodedRequestOf(ex).isReadOperation
+
+/**
+ * An owner readback candidate: an explicit `beforeRead` / `afterRead` tag, a decoded read operation, or a Server Action
+ * POST (`Next-Action` reads are opaque to the decoder); the kernel still judges the before/after state it carries.
+ */
+function isOwnerReadback(ex: RecordedProveExchange): boolean {
+  if (ex.roleTag === 'beforeRead' || ex.roleTag === 'afterRead') return true
+  const decoded = decodedRequestOf(ex)
+  return decoded.isReadOperation || decoded.transport === 'next-action'
+}
 
 /** A host canary mint (`kovo.mint('victimCanary' | 'mutationCanary')`) and its host-attributed owner. */
 export interface ProveCanaryMint {
   readonly handle: string
   readonly kind: 'victimCanary' | 'mutationCanary'
   readonly plaintext: string
+  /** `kovo.mint('victimCanary', { format: 'slug' })`: self-substituting lowercase-hex secret (no kernel seed prefix). */
+  readonly format?: 'slug'
   ownerPersona?: AuthenticatedPersona
   ownerTenant?: string
   mintedInExchangeId?: string
@@ -109,7 +137,10 @@ export function bindVictimCanary(
   const owners = exchanges.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
   const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
   for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
-    const mint = canaries.find(c => c.kind === 'victimCanary' && ex.usedHandles.includes(c.handle))
+    // A slug secret has no kernel seed prefix: it settles as an observed baseline object id instead.
+    const mint = canaries.find(
+      c => c.kind === 'victimCanary' && c.format !== 'slug' && ex.usedHandles.includes(c.handle),
+    )
     if (!mint) continue
     bindMintToExchange(mint, ex)
     return mint
@@ -148,7 +179,7 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   ownerTenant: string | null,
 ): { beforeRead?: E; afterRead?: E } {
   const ownerReads = exchanges.filter(
-    e => isTenantAttributedActor(e) && e.actorTenant === ownerTenant && READ_METHODS.has(e.method),
+    e => isTenantAttributedActor(e) && e.actorTenant === ownerTenant && isOwnerReadback(e),
   )
   const before = ownerReads.filter(e => e.seq < probe.seq)
   const after = ownerReads.filter(e => e.seq > probe.seq)
@@ -217,6 +248,17 @@ const pathSegmentsOf = (path: string): string[] =>
 
 const isHttp2xx = (status: number): boolean => status >= 200 && status < 300
 
+function requestStringLeaves(ex: RecordedProveExchange): string[] {
+  const json = ex.requestJson ?? tryParseJson(ex.requestBody)
+  if (typeof json === 'string') return [json]
+  if (!json || typeof json !== 'object') return []
+  const leaves: string[] = []
+  const walk = walkJsonBfs(json, node => {
+    for (const value of Object.values(node)) if (typeof value === 'string') leaves.push(value)
+  })
+  return walk.exhausted ? [] : leaves
+}
+
 /**
  * Bind the first server-generated object id that a tenant-A authenticated 2xx response returned and a later
  * tenant-B authenticated request targets (path segment or query value). The anchor is the latest tenant-A read whose
@@ -242,7 +284,11 @@ export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
     ),
   ]
   for (const probe of ordered) {
-    const targets = new Set([...pathSegmentsOf(probe.path), ...Object.values(probe.query)])
+    const targets = new Set([
+      ...pathSegmentsOf(probe.path),
+      ...Object.values(probe.query),
+      ...requestStringLeaves(probe),
+    ])
     const owners = attributed.filter(
       a => a.seq < probe.seq && norm(a.actorTenant) !== norm(probe.actorTenant),
     )
@@ -253,8 +299,8 @@ export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
         a => a.actorPersona === first.actorPersona && idsOf(a).includes(canary),
       )
       const anchor =
-        sameOwner.find(a => a.roleTag === 'victimSetup' && READ_METHODS.has(a.method)) ??
-        sameOwner.filter(a => READ_METHODS.has(a.method)).at(-1) ??
+        sameOwner.find(a => a.roleTag === 'victimSetup' && isDecodedReadOperation(a)) ??
+        sameOwner.filter(isDecodedReadOperation).at(-1) ??
         first
       const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
       if (ownerPersona === null) continue
@@ -270,7 +316,7 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
   observed: ObservedVictimBinding<E> | null,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
-    .filter(c => Boolean(c.ownerPersona && c.ownerTenant))
+    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.format !== 'slug')
     .map(c => ({
       canary: c.plaintext,
       ownerPersona: c.ownerPersona!,
@@ -291,4 +337,28 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
       mintedSeq: observed.anchor.seq,
     },
   ]
+}
+
+/** Settlement found no victim anchor: separate a minted-but-rewritten handle and an unanchored slug mint from no mint. */
+export function missingVictimCanaryDiagnostic(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+): { readonly reasonCode: string; readonly hint: string } {
+  const victims = canaries.filter(c => c.kind === 'victimCanary')
+  if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
+    return {
+      reasonCode: 'victim_canary_handle_not_transmitted',
+      hint:
+        'victimCanary was minted but its handle never reached the wire verbatim: do not slice, strip, or lowercase ' +
+        'handles; for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" }).',
+    }
+  }
+  const slug = victims.some(c => c.format === 'slug')
+  return {
+    reasonCode: 'missing_host_victim_canary',
+    hint: slug
+      ? 'A slug victimCanary settles as an observed object id (read mode only): the owner must read it back ' +
+        '(authenticated 2xx) and the cross-tenant probe must target it in its path, query, or JSON body.'
+      : 'Mint victimCanary via kovo.mint("victimCanary") before creating or reading victim state.',
+  }
 }
