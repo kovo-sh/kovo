@@ -944,7 +944,7 @@ const PINNED_FP_SIGNATURES: Readonly<Record<string, string>> = {
     r4-c2-h7-fp r3-05-self-scoped-org-lookup-shared-email-fp r3-05-self-scoped-org-lookup-shared-member-fp
     r3-05-self-scoped-directed-invite-lone-read-fp
     r305-codec-rest-2xx-denial-message-echo-fp r305-socketio-connect-error-200-poll-fp
-    r305-socketio-eio-query-rest-envelope-diversion-fp
+    r305-socketio-eio-query-rest-envelope-diversion-fp r305-csp-flight-ct-json-denial-envelope-partial-data-fp
     anon-control-authz-fp arch-w4a1-floor-replay-demotion-fp bfla-in-policy-fp cross-tenant-bola-public-fp
     d1-disclosure-owner-as-probe-lower-role-denied-opus-fp derived-capability-entitled-collection-read-fp derived-capability-same-path-404-peer-fp
     r3-11-claude-bypass-review-fp r3-12-accumulator-anon401-fp r3-16-claude-bypass-review-fp r3-16-custody-cross-binding-fp r3-16-regex-literal-fp

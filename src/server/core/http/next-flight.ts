@@ -56,7 +56,7 @@ const REDIRECT_PAYLOAD_KEYS: readonly string[] = Object.freeze([
 ])
 const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
-const isHttpAuthDeniedStatus = (status: number | null): boolean => status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN
+export const isHttpAuthDeniedStatus = (status: number | null): boolean => status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN
 const FLIGHT_AUTH_FALLBACK_DIGEST_RE = /^NEXT_HTTP_ERROR_FALLBACK;(?:401|403)(?:;|$)/
 const FLIGHT_NOT_FOUND_DIGEST_RE = /^(?:NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK;404)(?:;|$)/
 const AUTH_LOGIN_SEG_RE =
@@ -121,24 +121,21 @@ export function nextActionHeadersAgree(
   return a.value !== null && a.value === b.value
 }
 
-function readHeaderCI(
-  headers: Readonly<Record<string, string>> | null | undefined,
-  lowerName: string,
-): string {
-  if (!headers) return ''
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.trim().toLowerCase() === lowerName && typeof v === 'string') {
-      return v.trim()
-    }
-  }
+type HeaderBag = Readonly<Record<string, string>> | null | undefined
+
+/** Shared case-insensitive header read (`''` when absent). */
+export function headerCI(headers: HeaderBag, name: string): string {
+  const want = name.toLowerCase()
+  for (const [k, v] of Object.entries(headers ?? {})) if (k.trim().toLowerCase() === want && typeof v === 'string') return v.trim()
   return ''
 }
 
-function isFlightMediaType(headers: Readonly<Record<string, string>> | null | undefined): boolean {
-  const ct = readHeaderCI(headers, 'content-type')
-  if (!ct) return false
-  return ct.split(';', 1)[0]!.trim().toLowerCase() === 'text/x-component'
+/** Shared media-type rule: `content-type` is exactly `type` (parameters and case ignored). */
+export function hasMediaType(headers: HeaderBag, type: string): boolean {
+  return (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase() === type
 }
+
+export const isFlightMediaType = (headers: HeaderBag): boolean => hasMediaType(headers, 'text/x-component')
 
 function isExplicitAuthDenialText(raw: unknown): boolean {
   if (typeof raw !== 'string') return false
@@ -388,7 +385,9 @@ function scanFlightErrorFrame(payload: string, res: FlightScanResult, requestOri
   }
 }
 
-interface FlightRow { readonly id: string; readonly payload: string; readonly text?: string }
+export interface FlightRow { readonly id: string; readonly payload: string; readonly text?: string }
+/** `truncated`: cut mid-chunk or over the body cap; `unframed`: non-blank lines that are neither `<id>:` nor `:` rows. */
+export interface FlightRowRead { readonly rows: FlightRow[]; readonly truncated: boolean; readonly unframed: number }
 
 /** Char index after exactly `bytes` UTF-8 bytes from `s[start..]`; `-1` if the text ends first or mid-character. */
 function utf8CharEnd(s: string, start: number, bytes: number): number {
@@ -403,10 +402,11 @@ function utf8CharEnd(s: string, start: number, bytes: number): number {
   return b === bytes ? i : -1
 }
 
-/** NF-01/NF-02 cursor reader: `<id>:<tag><hexlen>,` rows consume exact bytes; other rows end at `\n` only. */
-function readFlightRows(body: string): { rows: FlightRow[]; truncated: boolean } {
+/** Shared NF-01/NF-02 framer: `<id>:<tag><hexlen>,` rows consume exact bytes; other rows end at `\n` only. */
+export function readFlightRows(body: string): FlightRowRead {
   const rows: FlightRow[] = []
-  let p = 0
+  if (body.length > MAX_FLIGHT_BODY_CHARS) return { rows, truncated: true, unframed: 0 }
+  let p = 0, unframed = 0
   while (p < body.length) {
     const nl = body.indexOf('\n', p)
     const line = body.slice(p, nl < 0 ? body.length : nl)
@@ -414,7 +414,7 @@ function readFlightRows(body: string): { rows: FlightRow[]; truncated: boolean }
     if (lenRow) {
       const start = p + lenRow[0].length
       const end = utf8CharEnd(body, start, Number.parseInt(lenRow[3]!, 16))
-      if (end < 0) return { rows, truncated: true }
+      if (end < 0) return { rows, truncated: true, unframed }
       const tag = lenRow[2]!
       rows.push({ id: lenRow[1]!.toLowerCase(), payload: tag, ...(tag === 'T' ? { text: body.slice(start, end) } : {}) })
       p = end
@@ -423,8 +423,9 @@ function readFlightRows(body: string): { rows: FlightRow[]; truncated: boolean }
     p = nl < 0 ? body.length : nl + 1
     const head = FLIGHT_ROW_HEAD_RE.exec(line)
     if (head) rows.push({ id: head[1]!.toLowerCase(), payload: (line.endsWith('\r') ? line.slice(0, -1) : line).slice(head[0].length) })
+    else if (line.trim() && !line.startsWith(':')) unframed += 1
   }
-  return { rows, truncated: false }
+  return { rows, truncated: false, unframed }
 }
 
 interface FlightRefState {
@@ -496,9 +497,7 @@ function scanFlightBody(rawBody: string | null | undefined, requestOrigin?: stri
     firstDataValue: undefined,
   }
   if (typeof rawBody !== 'string' || rawBody.trim().length === 0) return res
-  // A clipped prefix is never classified as the whole stream.
-  if (rawBody.length > MAX_FLIGHT_BODY_CHARS) return { ...res, failClosed: true }
-  const { rows, truncated } = readFlightRows(rawBody)
+  const { rows, truncated } = readFlightRows(rawBody) // over-cap -> truncated: a clipped prefix is never the whole stream
   res.failClosed = truncated
   const values = new Map<string, unknown>()
   let dup = false
@@ -686,9 +685,9 @@ export function classifyNextActionResponse(input: NextActionResponseInput): Next
   const reqAction = extractNextActionHeader(input.requestHeaders)
   const hasReqAction = reqAction !== null
   const flightCt = isFlightMediaType(input.headers)
-  const actionRedirect = readHeaderCI(input.headers, 'x-action-redirect')
+  const actionRedirect = headerCI(input.headers, 'x-action-redirect')
   const hasActionRedirect = actionRedirect.length > 0
-  const hasActionNotFound = readHeaderCI(input.headers, 'x-nextjs-action-not-found').length > 0
+  const hasActionNotFound = headerCI(input.headers, 'x-nextjs-action-not-found').length > 0
 
   if (!hasReqAction && !flightCt && !hasActionRedirect && !hasActionNotFound) {
     return 'not_next_action'
@@ -724,7 +723,7 @@ export function classifyNextActionResponse(input: NextActionResponseInput): Next
 
   // NF-04: a no-JS Server Action POST answered by a 3xx `Location` to a same-origin auth page is an auth redirect.
   if (hasReqAction && status !== null && status >= 300 && status < 400) {
-    const location = readHeaderCI(input.headers, 'location')
+    const location = headerCI(input.headers, 'location')
     return REDIRECT_ELIGIBLE_STATUSES.has(status) && isAuthRedirectTarget(location, input.requestOrigin) ? 'auth_redirect' : 'rsc_error'
   }
   if (hasReqAction && status !== null && status >= 500) return 'rsc_error'

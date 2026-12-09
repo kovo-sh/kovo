@@ -9,7 +9,8 @@
  * tokenizer (no GraphQL library) and static regex literals only (WS-20).
  */
 import type { ArgSlot, CodecRequestMatch, CodecResponseDecode, ProtocolRequestView, ProtocolResponseView, SemanticOutcome } from '../operation-ir.ts'
-import { classifyErrorCode, classifyErrorObject, headerCI, isRecord, isSubstantive, outcomeFromHttpStatus, parseJsonLoose, slotsFromRecord, worstOutcome } from './rest.ts'
+import { classifyErrorCode, classifyErrorObject, headerCI, isRecord, isSubstantive, outcomeFromHttpStatus, parseJsonLoose } from './rest.ts'
+import { multipartJsonField, slotsFromRecord, worstOutcome } from './rest.ts'
 
 type GqlOpType = 'query' | 'mutation' | 'subscription'
 export interface GraphqlSlotSelection { readonly field: string; readonly responseKey: string }
@@ -20,6 +21,7 @@ export interface GraphqlSlotInfo {
   readonly normalizedQuery: string | null
   readonly persistedHash: string | null
   readonly canonicalSignature: string
+  readonly operationName: string | null
   /** True when the tokenizer hit `MAX_QUERY_CHARS`/`MAX_TOKENS` or fragment expansion hit `MAX_FRAG_DEPTH`/cycle (fail-closed). */
   readonly truncated: boolean
 }
@@ -242,22 +244,23 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   const segs = req.pathTemplate.toLowerCase().split('/').filter(Boolean)
   const gqlPath = segs.some(s => GRAPHQL_PATH_SEGMENTS.has(s))
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
+  const bodyJson = multipartJsonField(req, 'operations') ?? req.bodyJson // multipart upload
   let raws: unknown[]
   // For `application/graphql`, body ALWAYS wins over URL `?query=` so a query param cannot spoof a mutation as a read.
   // `application/graphql+json` / `-response+json` JSON bodies are envelopes; any other graphql-typed body is a raw document.
-  const jsonEnv = ct.split(';')[0]!.trim() !== 'application/graphql' && (isRecord(req.bodyJson) || Array.isArray(req.bodyJson))
+  const jsonEnv = ct.split(';')[0]!.trim() !== 'application/graphql' && (isRecord(bodyJson) || Array.isArray(bodyJson))
   if (ct.includes('application/graphql') && !jsonEnv && typeof req.bodyText === 'string') raws = [{ ...req.query, query: req.bodyText }]
-  else if (Array.isArray(req.bodyJson)) raws = req.bodyJson.slice(0, MAX_BATCH)
-  else if (isRecord(req.bodyJson)) raws = [req.bodyJson]
+  else if (Array.isArray(bodyJson)) raws = bodyJson.slice(0, MAX_BATCH)
+  else if (isRecord(bodyJson)) raws = [bodyJson]
   else raws = typeof req.query.query === 'string' || typeof req.query.extensions === 'string' ? [req.query] : []
   const envs = raws.map(envelopeOf)
   if (envs.length === 0 || envs.some(e => e === null)) return null
   // Oversized batches (> MAX_BATCH) are never silently sliced as if complete: every slot fails closed.
-  const overflow = Array.isArray(req.bodyJson) && req.bodyJson.length > MAX_BATCH
+  const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
   const pairs = (envs as GqlEnvelope[]).map(env => { const s = selectOperation(env); return { env, ...s, truncated: s.truncated || overflow } })
   if (pairs.some(p => p.op === null && (p.env.persistedHash === undefined || !gqlPath))) return null
   if (!gqlPath && pairs.some(p => p.op !== null && p.op.rootFields.length === 0)) return null
-  return { isBatch: Array.isArray(req.bodyJson), pairs, overflow }
+  return { isBatch: Array.isArray(bodyJson), pairs, overflow }
 }
 
 /** Per-slot GraphQL inspection for confirmation-kernel binding (per-slot query/hash signature + resolved root fields). */
@@ -271,15 +274,8 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
     const canonicalSignature = normalizedQuery !== null
       ? `q:${normalizedQuery}${opPart}${persistedHash ? `|p:${persistedHash}` : ''}`
       : `p:${persistedHash ?? 'unknown'}`
-    return {
-      opId: opIdOf(env, op),
-      type: op ? op.type : 'persisted',
-      rootSelections: op ? op.rootSelections : [],
-      normalizedQuery,
-      persistedHash,
-      canonicalSignature,
-      truncated,
-    }
+    return { opId: opIdOf(env, op), type: op ? op.type : 'persisted', rootSelections: op ? op.rootSelections : [],
+      normalizedQuery, persistedHash, canonicalSignature, truncated, operationName: op?.name ?? null }
   })
 }
 
