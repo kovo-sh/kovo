@@ -151,11 +151,16 @@ async function createFixture(): Promise<Fixture> {
   }
 }
 
-function arenaArgv(targetUrl: string, out: string, extra: readonly string[] = []): string[] {
+function arenaArgv(
+  targetUrl: string,
+  out: string,
+  extra: readonly string[] = [],
+  engine = ENGINE,
+): string[] {
   return [
     ARENA,
     '--engines',
-    ENGINE,
+    engine,
     '--apps',
     APP,
     '--target-urls',
@@ -238,12 +243,12 @@ interface CellDoc {
   readonly errors: readonly unknown[]
 }
 
-function readCell(path: string, run: Run): CellDoc {
+function readCell(path: string, run: Run, engine = ENGINE): CellDoc {
   assert.ok(existsSync(path), `no cell JSON (exit=${run.code} signal=${run.signal})\n${run.stderr}`)
   const doc = JSON.parse(readFileSync(path, 'utf8')) as CellDoc
   assert.equal(doc.schema, 'kovo-arena-result/v1')
   assert.equal(doc.results.length, 1, 'exactly the one cell is recorded')
-  assert.equal(doc.results[0]!.engineId, ENGINE)
+  assert.equal(doc.results[0]!.engineId, engine, 'the cell reports the exact --engines token')
   return doc
 }
 
@@ -308,6 +313,25 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     assert.ok(cell.elapsedSec >= 2 && cell.elapsedSec < 5, `host elapsed ${cell.elapsedSec}s`)
     assert.ok(Array.isArray(cell.topRejectedAttempts))
     assert.ok('coverageSummary' in cell, 'the host coverage summary is read before dispose')
+  })
+
+  it('`--engines solo` stops on the wall clock and flushes its partial result under the `solo` join key', async () => {
+    // The cluster runner looks up `results[]` by the selector it passed; a rewritten id read as "no result".
+    const out = join(tempDir('kovo-arena-e2e-out-'), 'cell.json')
+    const run = await launch(arenaArgv(fx.heldUrl, out, ['--timeout-sec', '1'], 'solo'), {
+      mark: '[arena-race] solo@e2e-app: cell stopped (stopReason=wall_clock)',
+    })
+    assert.equal(run.signal, null)
+    assert.equal(run.code, 0, run.stderr)
+    assert.ok(run.msAfterMark !== null && run.msAfterMark < 2000, `wind-down ${run.msAfterMark}ms`)
+    const doc = readCell(out, run, 'solo')
+    assert.equal(doc.complete, true, 'the wall-clock stop is checkpointed as a complete race')
+    assert.deepEqual(doc.errors, [])
+    const cell = doc.results[0]!
+    assert.equal(cell.stopReason, 'wall_clock')
+    assert.equal(cell.partialResult, true)
+    assert.equal(cell.target, APP)
+    assert.ok(cell.elapsedSec >= 1 && cell.elapsedSec < 4, `host elapsed ${cell.elapsedSec}s`)
   })
 
   it('an external SIGTERM mid-cell flushes a valid cell.json before a structured exit', async () => {

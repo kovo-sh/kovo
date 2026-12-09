@@ -98,7 +98,6 @@ import '../src/server/experiments/coding-swarm-coord-v2/index.ts'
 import {
   listExperimentEngines,
   registerExperimentEngine,
-  resolveExperimentEngine,
 } from '../src/server/experiments/registry.ts'
 import { formatExperimentsReport, validateExperimentsDir } from './check-experiments.ts'
 import {
@@ -159,6 +158,7 @@ export interface ArenaOptions {
 }
 
 export interface ArenaStep {
+  /** The `--engines` selector verbatim (`solo`, `coord-v2`, a full id): the `--out` join key callers look up. */
   engineId: string
   target: string
   role: 'app' | 'twin'
@@ -213,7 +213,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
       if (v === undefined || v.startsWith('--')) throw new ArenaUsageError(`${a} needs a value`)
       return v
     }
-    if (a === '--engines') opts.engines = csv(val()).map(arms.resolveArenaEngineSelector)
+    if (a === '--engines') opts.engines = csv(val()) // kept verbatim: each cell reports the selector it ran
     else if (a === '--apps') opts.apps = csv(val())
     else if (a === '--twins') opts.twins = csv(val())
     else if (a === '--budget') opts.budgetUsd = Number(val())
@@ -247,7 +247,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
   if (opts.apps.length === 0) throw new ArenaUsageError('--apps is required')
   if (!Number.isFinite(opts.budgetUsd) || opts.budgetUsd <= 0)
     throw new ArenaUsageError('--budget must be a positive USD amount')
-  if (new Set(opts.engines).size !== opts.engines.length)
+  if (new Set(opts.engines.map(arms.resolveArenaEngineSelector)).size !== opts.engines.length)
     throw new ArenaUsageError('duplicate --engines entry')
   try {
     opts.cassette = resolveArenaCassetteMode({ recordDir, playbackDir })
@@ -316,11 +316,8 @@ export function buildArenaPlan(
   topo: WarmFarmTopologyLib,
   topology: unknown,
 ): ArenaStep[] {
-  const experimental = new Set(
-    opts.engines
-      .filter(e => e !== DEFAULT_ENGINE_ID)
-      .map(e => resolveExperimentEngine(e).manifest.id),
-  )
+  const experimental = new Set(opts.engines.filter(e => e !== DEFAULT_ENGINE_ID))
+  for (const e of experimental) arms.resolveArenaEngine(e) // unknown selectors fail before any cell
   const targets = [
     ...opts.apps.map(t => ({ t, role: 'app' as const })),
     ...opts.twins.map(t => ({ t, role: 'twin' as const })),
@@ -434,7 +431,7 @@ export async function runExperimentStep(
   oob: Pick<ArenaOobBroker, 'runtimeOptions'> | null = null, // null: OOB rounds fail closed
 ): Promise<ArenaCellResult> {
   const url = experimentTargetUrl(opts, step.target)
-  const { engine } = resolveExperimentEngine(step.engineId)
+  const { engine } = arms.resolveArenaEngine(step.engineId)
   const personas = loadPersonasForTarget(opts, step.target)
   const seedTemplates = loadTemplatesForTarget(opts, step.target)
   const dataDir = resolveDataDirForRun(opts)
@@ -595,7 +592,7 @@ export async function runSmokePreflight(
     // evaluated vacuously here; the remaining five plumbing invariants are enforced.
     const smokeOpts = parseSmokeArgs([
       '--engine',
-      engineId,
+      arms.resolveArenaEngine(engineId).manifest.id,
       '--target',
       url,
       '--personas-json',

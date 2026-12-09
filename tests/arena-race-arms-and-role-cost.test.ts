@@ -13,6 +13,7 @@ import { buildArenaPlan, parseArenaArgs } from '../scripts/arena-race.ts'
 import {
   buildRoleCostRows,
   formatRoleCostLines,
+  resolveArenaEngine,
   SOLO_ENGINE_ID,
   soloSwarmEngine,
   withSingleLane,
@@ -139,15 +140,25 @@ describe('per-role LLM cost attribution', () => {
 })
 
 describe('solo baseline arm', () => {
-  it('resolves `solo` beside coord-v2 / minimal as an in-process arm registered under its own slug', () => {
+  it('resolves `solo` beside coord-v2 / minimal as an in-process arm; cells keep the selector as their id', () => {
     const opts = parseArenaArgs(['--engines', 'coord-v2,minimal,solo', '--apps', 'a', '--local'])
-    assert.deepEqual(opts.engines, [
-      'coding-swarm-coord-v2',
-      'coding-swarm-minimal',
-      SOLO_ENGINE_ID,
-    ])
-    assert.ok(buildArenaPlan(opts, topo, {}).every(s => s.benchCmd === null))
+    assert.deepEqual(
+      opts.engines,
+      ['coord-v2', 'minimal', 'solo'],
+      'never rewritten: callers join on it',
+    )
+    const plan = buildArenaPlan(opts, topo, {})
+    assert.ok(plan.every(s => s.benchCmd === null))
+    assert.deepEqual(
+      plan.map(s => s.engineId),
+      ['coord-v2', 'minimal', 'solo'],
+    )
+    assert.equal(resolveArenaEngine('solo').engine, soloSwarmEngine)
     assert.equal(resolveExperimentEngine(SOLO_ENGINE_ID).engine, soloSwarmEngine)
+    assert.throws(
+      () => parseArenaArgs(['--engines', `solo,${SOLO_ENGINE_ID}`, '--apps', 'a', '--local']),
+      /duplicate --engines entry/,
+    )
   })
 
   it('pins exactly one worker lane for the run and restores the operator value (re-entrant)', async () => {
@@ -277,12 +288,12 @@ describe('arena-race real process', { concurrency: true }, () => {
       results: { engineId: string; roleCost?: unknown; cellFailed?: boolean }[]
     }
     const ids = doc.results.map(r => r.engineId)
-    assert.deepEqual(ids, [SOLO_ENGINE_ID, 'coding-swarm-minimal'], run.stderr)
+    assert.deepEqual(ids, ['solo', 'minimal'], run.stderr)
     for (const r of doc.results) {
       assert.notEqual(r.cellFailed, true, run.stderr)
       assert.deepEqual(r.roleCost, swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN))
     }
-    assert.match(run.stdout, new RegExp(`${SOLO_ENGINE_ID}: COORD_USD=0\\.0000 .*metered=1/1`))
-    assert.match(run.stdout, /coding-swarm-minimal: COORD_USD=0\.0000 .*metered=1\/1/)
+    assert.match(run.stdout, /^ {2}solo: COORD_USD=0\.0000 .*metered=1\/1/m)
+    assert.match(run.stdout, /^ {2}minimal: COORD_USD=0\.0000 .*metered=1\/1/m)
   })
 })

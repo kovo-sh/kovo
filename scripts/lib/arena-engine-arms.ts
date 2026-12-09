@@ -7,6 +7,9 @@
  *     (`coding-swarm-solo`): the same production engine with ONE worker lane (`KOVO_WORKER_CONCURRENCY=1` pinned for
  *     the cell, so no ramp) and the cell's full budget / deadline, i.e. no coordinator tax. `coord-v2` vs `minimal`
  *     vs `solo` races out of the box (`--engines coord-v2,minimal,solo`).
+ *   - reported id: the `--engines` selector stays each cell's `engineId` verbatim (`solo` reports as `solo`, never
+ *     rewritten to `coding-swarm-solo`), so callers that join the `--out` JSON on the token they passed (the cluster
+ *     runner's per-cell `results[].engineId` lookup) find every cell, partial wall-clock results included.
  *   - role cost: every in-process cell meters its LLM turns per role (`src/server/engine/coding-swarm/types.ts`);
  *     the race prints one coordinator-vs-worker spend / cached-input line per engine under the scorecard.
  */
@@ -24,7 +27,11 @@ import {
   type SwarmRoleBreakdown,
   type SwarmRoleCost,
 } from '../../src/server/engine/coding-swarm/types.ts'
-import { registerExperimentEngine } from '../../src/server/experiments/registry.ts'
+import {
+  registerExperimentEngine,
+  resolveExperimentEngine,
+  type RegisteredExperiment,
+} from '../../src/server/experiments/registry.ts'
 import { RUN_WORKER_CONCURRENCY_ENV_KEYS } from '../../src/server/run-safety-budgets.ts'
 import { resolveEngineAlias } from './swarm-engine-aliases.ts'
 
@@ -35,6 +42,11 @@ const SOLO_ALIAS = 'solo'
 /** `--engines` selector -> arena engine id: `solo`, then the shared swarm aliases, else passed through. */
 export function resolveArenaEngineSelector(selector: string): string {
   return selector === SOLO_ALIAS ? SOLO_ENGINE_ID : resolveEngineAlias(selector)
+}
+
+/** The registered arm behind an `--engines` selector (throws on an unknown one); the selector stays the cell id. */
+export function resolveArenaEngine(selector: string): RegisteredExperiment {
+  return resolveExperimentEngine(resolveArenaEngineSelector(selector))
 }
 
 /** What the `default` arm's bench argv depends on. */
