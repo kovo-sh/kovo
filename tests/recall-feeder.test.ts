@@ -18,14 +18,12 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as aimd from '../scripts/lib/recall-aimd-controller.mts'
 
 type Mod = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FEEDER = join(REPO_ROOT, 'scripts/recall-feeder.mjs')
 const rf: Mod = await import(pathToFileURL(FEEDER).href)
-const aimd: Mod = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts/lib/recall-aimd-controller.mjs')).href
-)
 const { resolveKovoTmpDir }: Mod = await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-tmpdir.mjs')).href
 )

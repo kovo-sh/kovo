@@ -9,7 +9,7 @@
  * (`running` / `ready_to_merge`) and already-selected job as detached `kovo-dispatch.mjs --pool auto`
  * runs. `research` items hold no write lease; `implement` items yield while `main-red.lock` exists.
  *
- * Admission (Dynamic AIMD, scripts/lib/recall-aimd-controller.mjs): per-node physical health (free
+ * Admission (Dynamic AIMD, scripts/lib/recall-aimd-controller.mts): per-node physical health (free
  * RAM, load1 vs. cores, local `/proc/pressure/{memory,cpu}` PSI, gate shield from the repo merge lock
  * / local `pool-scheduler.mjs remote-gate --host <h>` processes) blocks ONLY the hot node, and a
  * global congestion window persisted as `aimdState` in the queue file halves (+60s cooldown) on >= 2
@@ -47,7 +47,7 @@ import {
   isRateLimitEvent,
   parseLinuxPsi,
   updateAimdState,
-} from './lib/recall-aimd-controller.mjs'
+} from './lib/recall-aimd-controller.mts'
 
 const SELF = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(SELF), '..')

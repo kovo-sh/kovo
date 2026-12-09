@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as outcome from '../scripts/lib/dispatch-outcome.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
@@ -35,9 +36,6 @@ interface AutoFallbackModule {
 }
 
 const mod = (await import(pathToFileURL(SCRIPT).href)) as AutoFallbackModule
-const outcome = (await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'dispatch-outcome.mjs')).href)) as {
-  violationSignal(kind: string, detail?: Record<string, unknown>): unknown
-}
 
 // ---------- fixtures ----------
 

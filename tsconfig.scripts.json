@@ -13,8 +13,6 @@
     "scripts/lib/kovo-tmpdir.mjs",
     "scripts/lib/cli-bridge-core.mjs",
     "scripts/lib/cli-bridge-providers.mjs",
-    "scripts/lib/dispatch-outcome.mjs",
-    "scripts/lib/recall-aimd-controller.mjs",
     "scripts/lib/fast-test-batches.mjs",
     "scripts/lib/pool-remote-repo-dir.mjs",
     "scripts/lib/recall-canary-collect.mjs",

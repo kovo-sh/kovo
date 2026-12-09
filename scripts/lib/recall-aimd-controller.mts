@@ -24,7 +24,72 @@ export const COOLDOWN_MS = 60_000
 export const CLEAN_INCREASE_INTERVAL_MS = 60_000
 export const ADDITIVE_INCREASE_STEP = 2
 
-export const DEFAULT_HEALTH_THRESHOLDS = Object.freeze({
+/** Per-node physical pressure thresholds (see `DEFAULT_HEALTH_THRESHOLDS`). */
+export interface HealthThresholds {
+  minFreeRamGB: number
+  maxPsiMem: number
+  maxPsiCpu: number
+  maxLoadFactor: number
+}
+
+/** Optional per-call overrides of the node health thresholds. */
+export type HealthThresholdOpts = Partial<HealthThresholds>
+
+/** Node health verdict: eligible for new spawns, else the blocking reasons. */
+export interface NodeHealth {
+  eligible: boolean
+  reasons: string[]
+}
+
+/** Untrusted per-node metrics (wire data); every metric is validated before use. */
+export type NodeMetrics = Record<string, unknown>
+
+/** Global AIMD congestion-window state persisted by the feeder between ticks. */
+export interface AimdState {
+  cwnd: number
+  hardCap: number
+  cooldownUntilMs: number
+  lastCleanIncreaseMs: number
+  recentRateLimits: number[]
+}
+
+/** AIMD options: an optional hard cap override (positive integer). */
+export interface AimdOpts {
+  hardCap?: number
+}
+
+/** A node blocked from new spawns, with the reasons. */
+export interface BlockedNode {
+  name: string
+  reasons: string[]
+}
+
+/** Input of `computeDynamicSlotBudget`. */
+export interface SlotBudgetInput {
+  nodes: Array<NodeMetrics & { name?: string }>
+  runningCount: number
+  aimdState: AimdState
+  nowMs: number
+  opts?: AimdOpts & HealthThresholdOpts
+}
+
+/** Spawn budget for the feeder right now. */
+export interface SlotBudget {
+  allowedNewSpawns: number
+  effectiveLimit: number
+  eligibleNodes: string[]
+  blockedNodes: BlockedNode[]
+  backoffActive: boolean
+  reason: string
+}
+
+/** A normalized congestion event: when it happened and its label. */
+interface NormalizedEvent {
+  atMs: number
+  label: string
+}
+
+export const DEFAULT_HEALTH_THRESHOLDS: Readonly<HealthThresholds> = Object.freeze({
   minFreeRamGB: 10,
   maxPsiMem: 15,
   maxPsiCpu: 60,
@@ -37,10 +102,8 @@ const RATE_LIMIT_STATUS_RE = /^(?:429|529)$/
 /**
  * Parse the `some avg10=<float>` value from `/proc/pressure/memory` or `/proc/pressure/cpu`.
  * Returns `null` when the input is missing, malformed, or lacks a `some` line.
- * @param {unknown} content
- * @returns {number | null}
  */
-export function parseLinuxPsi(content) {
+export function parseLinuxPsi(content: unknown): number | null {
   if (typeof content !== 'string' || content.length === 0) return null
   for (const rawLine of content.split('\n')) {
     const line = rawLine.trim()
@@ -53,35 +116,34 @@ export function parseLinuxPsi(content) {
   return null
 }
 
-/** @param {unknown} value */
-function finiteOrNull(value) {
+function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-/** @param {unknown} value @param {string} name */
-function assertPositiveInteger(value, name) {
-  if (!Number.isInteger(value) || /** @type {number} */ (value) < 1) {
+function assertPositiveInteger(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
     throw new RangeError(`[recall-aimd] ${name} must be a positive integer (got ${String(value)})`)
   }
-  return /** @type {number} */ (value)
+  return value
 }
 
 /**
  * Decide whether a single node may accept new spawns based on physical pressure signals.
  * Non-finite individual metrics (e.g. PSI on a kernel without /proc/pressure) skip that check;
  * a missing metrics object or an explicitly unreachable node fails closed.
- * @param {Record<string, unknown> | null | undefined} nodeMetrics
- * @param {{ minFreeRamGB?: number, maxPsiMem?: number, maxPsiCpu?: number, maxLoadFactor?: number }} [opts]
- * @returns {{ eligible: boolean, reasons: string[] }}
  */
-export function evaluateNodeHealth(nodeMetrics, opts = {}) {
+export function evaluateNodeHealth(
+  nodeMetrics: NodeMetrics | null | undefined,
+  opts: HealthThresholdOpts = {},
+): NodeHealth {
   if (!nodeMetrics || typeof nodeMetrics !== 'object')
     return { eligible: false, reasons: ['no_metrics'] }
-  const t = { ...DEFAULT_HEALTH_THRESHOLDS }
-  for (const key of /** @type {(keyof typeof t)[]} */ (Object.keys(t))) {
-    if (opts[key] !== undefined) t[key] = opts[key]
+  const t: HealthThresholds = { ...DEFAULT_HEALTH_THRESHOLDS }
+  for (const key of Object.keys(t) as Array<keyof HealthThresholds>) {
+    const override = opts[key]
+    if (override !== undefined) t[key] = override
   }
-  const reasons = []
+  const reasons: string[] = []
   if (nodeMetrics.reachable === false) reasons.push('unreachable')
   const freeRamGB = finiteOrNull(nodeMetrics.freeRamGB)
   if (freeRamGB !== null && freeRamGB < t.minFreeRamGB) reasons.push('low_ram')
@@ -103,13 +165,12 @@ export function evaluateNodeHealth(nodeMetrics, opts = {}) {
  * Normalize an event into `{ atMs, label }`. Accepts a status number (429), a string
  * ('529', 'model-mismatch:assistant:<synthetic>'), or an object with `status`/`code`/`type`/`reason`
  * and an optional `atMs` (defaults to `nowMs`).
- * @param {unknown} event @param {number} nowMs
  */
-function normalizeEvent(event, nowMs) {
+function normalizeEvent(event: unknown, nowMs: number): NormalizedEvent {
   if (typeof event === 'number' || typeof event === 'string')
     return { atMs: nowMs, label: String(event) }
   if (event && typeof event === 'object') {
-    const e = /** @type {Record<string, unknown>} */ (event)
+    const e = event as Record<string, unknown>
     const raw = e.status ?? e.code ?? e.type ?? e.reason ?? ''
     const atMs = finiteOrNull(e.atMs) ?? nowMs
     return { atMs, label: String(raw) }
@@ -117,27 +178,15 @@ function normalizeEvent(event, nowMs) {
   return { atMs: nowMs, label: '' }
 }
 
-/**
- * True for provider congestion signals: HTTP 429 / 529 and `<synthetic>` model handoffs.
- * @param {unknown} event
- */
-export function isRateLimitEvent(event) {
+/** True for provider congestion signals: HTTP 429 / 529 and `<synthetic>` model handoffs. */
+export function isRateLimitEvent(event: unknown): boolean {
   const { label } = normalizeEvent(event, 0)
   const trimmed = label.trim()
   return RATE_LIMIT_STATUS_RE.test(trimmed) || SYNTHETIC_HANDOFF_RE.test(trimmed)
 }
 
-/**
- * @typedef {{ cwnd: number, hardCap: number, cooldownUntilMs: number, lastCleanIncreaseMs: number,
- *   recentRateLimits: number[] }} AimdState
- */
-
-/**
- * @param {number} nowMs
- * @param {{ hardCap?: number }} [opts]
- * @returns {AimdState}
- */
-export function createInitialAimdState(nowMs, opts = {}) {
+/** Initial AIMD state: the window opens at the hard cap with no cooldown and no recent rate limits. */
+export function createInitialAimdState(nowMs: number, opts: AimdOpts = {}): AimdState {
   const hardCap = assertPositiveInteger(opts.hardCap ?? HARD_MAX_CONCURRENT, 'hardCap')
   return {
     cwnd: hardCap,
@@ -152,13 +201,13 @@ export function createInitialAimdState(nowMs, opts = {}) {
  * Pure AIMD transition. `prevState` may be null/undefined for the initial state.
  * Rate-limit timestamps that triggered a decrease are consumed so the next halving needs a fresh burst;
  * events arriving during cooldown are retained and can trigger the next decrease once it expires.
- * @param {AimdState | null | undefined} prevState
- * @param {unknown[] | null | undefined} events
- * @param {number} nowMs
- * @param {{ hardCap?: number }} [opts]
- * @returns {AimdState}
  */
-export function updateAimdState(prevState, events, nowMs, opts = {}) {
+export function updateAimdState(
+  prevState: AimdState | null | undefined,
+  events: readonly unknown[] | null | undefined,
+  nowMs: number,
+  opts: AimdOpts = {},
+): AimdState {
   if (!Number.isFinite(nowMs))
     throw new RangeError(`[recall-aimd] nowMs must be finite (got ${String(nowMs)})`)
   const base = prevState ?? createInitialAimdState(nowMs, opts)
@@ -195,23 +244,20 @@ export function updateAimdState(prevState, events, nowMs, opts = {}) {
   return { cwnd, hardCap, cooldownUntilMs, lastCleanIncreaseMs, recentRateLimits: recent }
 }
 
-/**
- * Fold node health + the AIMD window into the number of workers the feeder may spawn right now.
- * @param {{ nodes: Array<Record<string, unknown> & { name?: string }>, runningCount: number,
- *   aimdState: AimdState, nowMs: number,
- *   opts?: { hardCap?: number, minFreeRamGB?: number, maxPsiMem?: number, maxPsiCpu?: number, maxLoadFactor?: number } }} input
- * @returns {{ allowedNewSpawns: number, effectiveLimit: number, eligibleNodes: string[],
- *   blockedNodes: Array<{ name: string, reasons: string[] }>, backoffActive: boolean, reason: string }}
- */
-export function computeDynamicSlotBudget({ nodes, runningCount, aimdState, nowMs, opts = {} }) {
+/** Fold node health + the AIMD window into the number of workers the feeder may spawn right now. */
+export function computeDynamicSlotBudget({
+  nodes,
+  runningCount,
+  aimdState,
+  nowMs,
+  opts = {},
+}: SlotBudgetInput): SlotBudget {
   if (!aimdState || typeof aimdState !== 'object')
     throw new TypeError('[recall-aimd] aimdState is required')
   const running = Math.max(0, Math.floor(finiteOrNull(runningCount) ?? 0))
   const hardCap = assertPositiveInteger(opts.hardCap ?? HARD_MAX_CONCURRENT, 'hardCap')
-  /** @type {string[]} */
-  const eligibleNodes = []
-  /** @type {Array<{ name: string, reasons: string[] }>} */
-  const blockedNodes = []
+  const eligibleNodes: string[] = []
+  const blockedNodes: BlockedNode[] = []
   for (const [index, node] of (Array.isArray(nodes) ? nodes : []).entries()) {
     const name = node && typeof node.name === 'string' && node.name ? node.name : `node-${index}`
     const health = evaluateNodeHealth(node, opts)

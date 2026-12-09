@@ -1,5 +1,5 @@
 /**
- * `DispatchOutcome` discriminated union + `.kovo-handoff.json` v2 (`scripts/lib/dispatch-outcome.mjs`):
+ * `DispatchOutcome` discriminated union + `.kovo-handoff.json` v2 (`scripts/lib/dispatch-outcome.mts`):
  * every `stopKind` maps deterministically to an exit code and salvage eligibility, mixed `<synthetic>` /
  * refusal / downgrade stops fail closed, and legacy / unknown / corrupt handoff records are never
  * retried or salvaged. Also drives the real frame inspector + `runDispatch` so the written record is v2.
@@ -12,43 +12,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as du from '../scripts/lib/dispatch-outcome.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const EXPECTED = 'claude-opus-5-5'
 type Rec = Record<string, unknown>
-type Signal = { kind: string; detail: Rec }
-type Outcome = {
-  schemaVersion: number
-  stopKind: string
-  exitCode: number
-  salvageEligible: boolean
-  retryable: boolean
-  modelMismatch: number
-  stopClass: string | null
-  reasons: readonly string[]
-}
-type Parsed = {
-  ok: boolean
-  why: string
-  stopKind: string | null
-  salvageEligible: boolean
-  retryable: boolean
-}
-
-const du = (await import(pathToFileURL(join(ROOT, 'scripts/lib/dispatch-outcome.mjs')).href)) as {
-  STOP_KINDS: readonly string[]
-  violationSignal(kind: string, detail?: Rec): Signal
-  makeViolation(signals: Signal[]): { reason: string; signals: Signal[] }
-  classifyDispatchOutcome(facts: Rec): Outcome
-  exitCodeForOutcome(o: unknown): number
-  handoffOutcomeFields(o: Outcome): Rec
-  parseHandoffRecord(raw: unknown): Parsed
-}
 const worker = (await import(pathToFileURL(join(ROOT, 'scripts/dispatch-worker.mjs')).href)) as {
-  parseFrames(
-    text: string,
-    expected?: string,
-  ): Rec & { violation: { reason: string; signals: Signal[] } | null }
+  parseFrames(text: string, expected?: string): Rec & { violation: du.Violation | null }
   runDispatch(o: Rec, d: Rec): Promise<{ exitCode: number; action: string; handoffPath?: string }>
 }
 const helpers = (await import(
@@ -115,6 +85,7 @@ describe('DispatchOutcome union: variant -> exitCode + salvageEligible', () => {
       assert.equal(typeof du.exitCodeForOutcome({ stopKind: k }), 'number')
     assert.throws(() => du.exitCodeForOutcome({ stopKind: 'refusal' }), /unknown dispatch stopKind/)
     assert.throws(() => du.exitCodeForOutcome(null), /unknown dispatch stopKind/)
+    // @ts-expect-error -- an untyped reason string is rejected at runtime too
     assert.throws(() => du.violationSignal('reason-text'), /unknown dispatch violation signal/)
   })
 

@@ -20,7 +20,6 @@
     "scripts/lib/coverage-cluster-compiler.mjs": { "COUNT-CAP-CONST": 2 },
     "scripts/lib/coverage-gap-types.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/lib/coverage-overfit-guard.mjs": { "COUNT-CAP-CONST": 1 },
-    "scripts/lib/dispatch-preflight.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/fast-test-batches.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/lib/kovo-dispatch-dag-lease.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/kovo-dispatch-dag.mjs": { "COUNT-CAP-CONST": 4 },

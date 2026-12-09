@@ -81,7 +81,7 @@ import {
   createProgressPassthrough,
   timeoutCheckpointSubject,
 } from './lib/kovo-dispatch-timeout-rescue.mjs'
-import { applyPathPreflight, indexTrackedFiles, listTrackedFiles } from './lib/dispatch-preflight.mjs'
+import { applyPathPreflight, indexTrackedFiles, listTrackedFiles } from './lib/dispatch-preflight.mts'
 import { applyFileSizePreflight, buildPromoteCommand, ensureTargetBranch, fastMergeOntoTarget } from './lib/kovo-dispatch-helpers.mjs'
 import { classifySyntheticHandoff, formatTargetBranchPlan, readFreshHandoff, repoLineCounter } from './lib/kovo-dispatch-helpers.mjs'
 import { recordCooldownLease, retryPlacementLadder, targetBranchProblem, targetLockDir } from './lib/kovo-dispatch-helpers.mjs'

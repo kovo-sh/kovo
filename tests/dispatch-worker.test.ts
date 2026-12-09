@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as outcome from '../scripts/lib/dispatch-outcome.mts'
 import { createOpencodeResultCollector } from '../scripts/lib/opencode-json-events.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -134,10 +135,6 @@ interface DispatchModule {
 }
 
 const mod = (await import(pathToFileURL(SCRIPT).href)) as DispatchModule
-const outcome = (await import(pathToFileURL(join(dirname(SCRIPT), 'lib', 'dispatch-outcome.mjs')).href)) as {
-  violationSignal(kind: string, detail?: Record<string, unknown>): unknown
-  makeViolation(signals: unknown[]): { reason: string; signals: unknown[] }
-}
 
 // ---------- helpers ----------
 
@@ -778,9 +775,9 @@ describe('dispatch-worker: transient retry before handoff', () => {
   }
 
   it('classifies transient vs. safety/policy violations from typed signals', () => {
-    const v = (...signals: Array<[string, Record<string, unknown>?]>) =>
+    const v = (...signals: Array<[outcome.SignalKind, Record<string, unknown>?]>) =>
       outcome.makeViolation(signals.map(([k, d]) => outcome.violationSignal(k, d)))
-    const isErr = (subtype: string): [string, Record<string, unknown>] => ['is_error', { subtype }]
+    const isErr = (subtype: string): [outcome.SignalKind, Record<string, unknown>] => ['is_error', { subtype }]
     const transient = [
       v(isErr('error_during_execution')), v(isErr('unknown')), v(['no_result']), v(['spawn_error', { code: 'ENOENT' }]),
       v(['exit', { code: 1 }]), v(['exit', { code: 1 }], isErr('api_error')),

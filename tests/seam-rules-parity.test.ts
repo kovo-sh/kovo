@@ -1,5 +1,5 @@
 /**
- * One shared 8-rule seam contract (scripts/lib/seam-rules-contract.mjs) across the implement-worker preamble,
+ * One shared 8-rule seam contract (scripts/lib/seam-rules-contract.mts) across the implement-worker preamble,
  * the repair briefs, and the Opus reviewer's rule IDs; the target-branch preflight base; the fail-fast
  * preflight gate before an integration-branch fast-merge; and the concurrent salvage fork-join runner.
  * Hermetic: temp git repos, injected gate runners, zero LLM / network.
@@ -11,24 +11,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as contract from '../scripts/lib/seam-rules-contract.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
-const contract = await load('scripts/lib/seam-rules-contract.mjs')
 const vel = await load('scripts/lib/kovo-dispatch-velocity.mjs')
 const pr = await load('scripts/lib/kovo-dispatch-preflight-review.mjs')
 const opus = await load('scripts/opus-diff-review.mjs')
 
-type Rule = {
-  id: string
-  severity: string
-  title: string
-  advisory: boolean
-  worker: string
-  reviewer: string
-  allowlist: string
-}
-const RULES = contract.SEAM_RULES_CONTRACT as Rule[]
+const RULES = contract.SEAM_RULES_CONTRACT
 const IDS = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8']
 const BUDGET_PATHS = ['src/server/run-safety-budgets.ts', 'src/server/core/budgets/*.ts']
 /** Collapse the renderers' line wrapping so wrapped text compares word-for-word. */
@@ -97,7 +88,7 @@ describe('seam rules contract parity', () => {
     for (const r of RULES)
       assert.ok(flat(prompt).includes(flat(`${r.reviewer} Allowlist: ${r.allowlist}`)))
     const src = readFileSync(join(REPO_ROOT, 'scripts/opus-diff-review.mjs'), 'utf8')
-    assert.match(src, /from '\.\/lib\/seam-rules-contract\.mjs'/)
+    assert.match(src, /from '\.\/lib\/seam-rules-contract\.mts'/)
     assert.equal(opus.RULE_IDS, undefined, 'no reviewer-local rule ID table')
     assert.equal(opus.ADVISORY_RULES, undefined, 'no reviewer-local advisory table')
     // No hardcoded rule header (`R3 (P0) ...`) or reviewer/allowlist wording survives in the reviewer source.
@@ -119,7 +110,7 @@ describe('seam rules contract parity', () => {
           findings: [{ severity, ruleId, file: 'src/server/x.ts', line: 1, proof: 'p' }],
         }),
       )
-    for (const id of contract.SEAM_RULE_IDS as string[]) {
+    for (const id of contract.SEAM_RULE_IDS) {
       const sev = parse(id).findings[0].severity
       assert.equal(
         sev,
@@ -148,7 +139,7 @@ describe('seam rules contract parity', () => {
 
   test('R3 names BOTH budget registries everywhere (no core/budgets vs run-safety-budgets bounce)', () => {
     assert.deepEqual([...contract.SEAM_BUDGET_REGISTRY_PATHS], BUDGET_PATHS)
-    const r3 = RULES.find(r => r.id === 'R3') as Rule
+    const r3 = RULES.find(r => r.id === 'R3') as contract.SeamRule
     const surfaces = {
       worker: r3.worker,
       allowlist: r3.allowlist,

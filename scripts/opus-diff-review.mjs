@@ -39,7 +39,7 @@ import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
-import { SEAM_ADVISORY_RULE_IDS, SEAM_RULE_IDS, renderSeamReviewerRules } from './lib/seam-rules-contract.mjs'
+import { SEAM_ADVISORY_RULE_IDS, SEAM_RULE_IDS, renderSeamReviewerRules } from './lib/seam-rules-contract.mts'
 import { writeFileAtomic } from './sync-priorities.mjs'
 
 /** Per-shard runaway ceiling (`--timeout-sec`); merge-batch sizes its backstop from it. */
@@ -49,7 +49,7 @@ export const DEFAULT_STALL_SEC = STALL_TIMEOUT_SEC
 export const REVIEW_MODEL = DEFAULT_EXPECTED_MODEL
 /**
  * Rule IDs, severities, advisory rules, and reviewer wording all come from the shared seam contract
- * (`scripts/lib/seam-rules-contract.mjs`) — the same source the worker preamble renders from.
+ * (`scripts/lib/seam-rules-contract.mts`) — the same source the worker preamble renders from.
  */
 const REVIEWER_RULES_TEXT = renderSeamReviewerRules()
 /**

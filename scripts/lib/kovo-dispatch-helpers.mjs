@@ -19,8 +19,8 @@
 
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { extractCitedPaths, indexTrackedFiles, resolveCitedPath } from './dispatch-preflight.mjs'
-import { parseHandoffRecord } from './dispatch-outcome.mjs'
+import { extractCitedPaths, indexTrackedFiles, resolveCitedPath } from './dispatch-preflight.mts'
+import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { buildMergeCommand } from './kovo-dispatch-results.mjs'
 import { leasesDisabled, releasePlacementLease, transactPlacement } from './pool-leases.mjs'
 import { billedProfile } from './pool-headroom.mjs'

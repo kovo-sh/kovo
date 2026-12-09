@@ -20,6 +20,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { indexTrackedFiles } from '../scripts/lib/dispatch-preflight.mts'
 
 type Mod = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -28,7 +29,6 @@ const vel = await load('scripts/lib/kovo-dispatch-velocity.mjs')
 const cli = await load('scripts/kovo-dispatch.mjs')
 const dag = await load('scripts/lib/kovo-dispatch-dag.mjs')
 const results = await load('scripts/lib/kovo-dispatch-results.mjs')
-const preflight = await load('scripts/lib/dispatch-preflight.mjs')
 
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
@@ -97,7 +97,7 @@ describe('withSeamContractPreamble', () => {
       selfInHead: true,
     }
     const readFile = (p: string) => files[p]
-    const planDeps = { readFile, trackedFiles: preflight.indexTrackedFiles([]), lineCount: () => 0 }
+    const planDeps = { readFile, trackedFiles: indexTrackedFiles([]), lineCount: () => 0 }
     const batch = join(dir, 'jobs.json')
     writeFileSync(
       batch,

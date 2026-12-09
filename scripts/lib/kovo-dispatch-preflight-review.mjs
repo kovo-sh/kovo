@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import { REVIEW_MODEL } from '../opus-diff-review.mjs'
 import { buildReviewerArgv, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mjs'
+import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
 import {
   PREMERGE_NOTES_REF,
   enqueueBranch,

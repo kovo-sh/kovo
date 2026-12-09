@@ -3,20 +3,19 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-type Mod = Record<string, any>
-const load = async (rel: string): Promise<Mod> =>
-  (await import(new URL(rel, import.meta.url).href)) as Mod
-const preflight = await load('../scripts/lib/dispatch-preflight.mjs')
-const kernelReview = await load('../scripts/lib/kovo-dispatch-kernel-review.mjs')
-const results = await load('../scripts/lib/kovo-dispatch-results.mjs')
-const dispatch = await load('../scripts/kovo-dispatch.mjs')
-const {
+import {
   MAX_PREFLIGHT_NOTES,
   PREFLIGHT_HEADING,
   applyPathPreflight,
   extractCitedPaths,
   preflightPromptPaths,
-} = preflight
+} from '../scripts/lib/dispatch-preflight.mts'
+type Mod = Record<string, any>
+const load = async (rel: string): Promise<Mod> =>
+  (await import(new URL(rel, import.meta.url).href)) as Mod
+const kernelReview = await load('../scripts/lib/kovo-dispatch-kernel-review.mjs')
+const results = await load('../scripts/lib/kovo-dispatch-results.mjs')
+const dispatch = await load('../scripts/kovo-dispatch.mjs')
 const { KERNEL_REVIEW_FAILED, KERNEL_REVIEW_MODEL, buildKernelReviewPrompt, kernelFilesTouched } =
   kernelReview
 const { parseKernelManifest, runKernelReviewChain } = kernelReview

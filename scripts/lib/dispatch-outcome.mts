@@ -10,21 +10,7 @@
  * No imports from the other dispatch modules (they import this one).
  */
 
-/**
- * @typedef {'clean' | 'safety_stop' | 'model_downgrade' | 'transient_synthetic' | 'pre_routed'
- *   | 'fallback_credit' | 'oom' | 'cli_error'} StopKind
- * @typedef {'model_mismatch' | 'safety_stops' | 'fallback_credit' | 'refusal' | 'is_error' | 'result_error'
- *   | 'spawn_error' | 'exit' | 'signal' | 'no_result' | 'aborted'} SignalKind
- * @typedef {{ kind: SignalKind, detail: Readonly<Record<string, unknown>> }} ViolationSignal
- * @typedef {{
- *   schemaVersion: 2, stopKind: StopKind, exitCode: number, salvageEligible: boolean, retryable: boolean,
- *   safetyStops: number, modelMismatch: number, fallbackCredit: unknown, retried: boolean,
- *   stopClass: 'safety-stop' | 'refusal' | 'model-downgrade' | 'fallback-credit' | null, reasons: string[],
- * }} DispatchOutcome
- */
-
 export const HANDOFF_SCHEMA_VERSION = 2
-/** @type {readonly StopKind[]} */
 export const STOP_KINDS = Object.freeze([
   'clean',
   'safety_stop',
@@ -34,8 +20,7 @@ export const STOP_KINDS = Object.freeze([
   'fallback_credit',
   'oom',
   'cli_error',
-])
-/** @type {readonly SignalKind[]} */
+] as const)
 export const SIGNAL_KINDS = Object.freeze([
   'model_mismatch',
   'safety_stops',
@@ -48,68 +33,182 @@ export const SIGNAL_KINDS = Object.freeze([
   'signal',
   'no_result',
   'aborted',
-])
+] as const)
 export const OUTCOME_EXIT_CODES = Object.freeze({ clean: 0, handoff: 42, oom: 137 })
 /** The gateway placeholder model id a transient `<synthetic>` frame reports. */
 export const SYNTHETIC_MODEL = '<synthetic>'
 
-const KIND_SET = new Set(STOP_KINDS)
-const SIGNAL_SET = new Set(SIGNAL_KINDS)
+/** One `DispatchOutcome` variant (exactly one per dispatch). */
+export type StopKind = (typeof STOP_KINDS)[number]
+/** One typed violation signal kind (the frame inspector's vocabulary). */
+export type SignalKind = (typeof SIGNAL_KINDS)[number]
+/** Coarse stop class the auto-fallback ladder keys on (null for non-escalating variants). */
+export type StopClass = 'safety-stop' | 'refusal' | 'model-downgrade' | 'fallback-credit'
+
+/** One typed, frozen violation signal. */
+export interface ViolationSignal {
+  readonly kind: SignalKind
+  readonly detail: Readonly<Record<string, unknown>>
+}
+
+/** A violation: `reason` is the display-only comma-joined rendering of `signals`. */
+export interface Violation {
+  readonly reason: string
+  readonly signals: readonly ViolationSignal[]
+}
+
+/** Dispatch facts folded by `classifyDispatchOutcome` (all optional; absent means clean / zero). */
+export interface DispatchFacts {
+  readonly signals?: readonly ViolationSignal[] | null | undefined
+  readonly safetyStops?: number | null | undefined
+  readonly fallbackCredit?: unknown
+  readonly retried?: boolean | undefined
+  readonly oom?: boolean | undefined
+  readonly preRouted?: boolean | undefined
+}
+
+export interface DispatchOutcome {
+  schemaVersion: typeof HANDOFF_SCHEMA_VERSION
+  stopKind: StopKind
+  exitCode: number
+  salvageEligible: boolean
+  retryable: boolean
+  safetyStops: number
+  modelMismatch: number
+  fallbackCredit: unknown
+  retried: boolean
+  stopClass: StopClass | null
+  reasons: readonly string[]
+}
+
+/** The v2 outcome fields a `.kovo-handoff.json` record carries. */
+export interface HandoffOutcomeFields {
+  schemaVersion: typeof HANDOFF_SCHEMA_VERSION
+  stopKind: StopKind
+  salvageEligible: boolean
+  retryable: boolean
+  modelMismatch: number
+  reasons: string[]
+}
+
+/** Why `parseHandoffRecord` rejected a record (fail-closed: never retried or salvaged). */
+export type HandoffRejectReason =
+  | 'handoff-missing'
+  | 'handoff-unreadable'
+  | 'handoff-legacy-v1'
+  | 'handoff-unknown-schema'
+  | 'handoff-unknown-stop-kind'
+  | 'handoff-invalid-safety-stops'
+  | 'handoff-invalid-model-mismatch'
+  | 'handoff-inconsistent'
+  | 'handoff-not-a-handoff'
+
+/** Discriminated result of `parseHandoffRecord` (switch on `ok`). */
+export type HandoffParse =
+  | Readonly<{
+      ok: true
+      why: 'handoff-ok'
+      stopKind: StopKind
+      salvageEligible: boolean
+      retryable: boolean
+      safetyStops: number
+      modelMismatch: number
+      fallbackCredit: unknown
+      record: Record<string, unknown>
+    }>
+  | Readonly<{
+      ok: false
+      why: HandoffRejectReason
+      stopKind: StopKind | null
+      salvageEligible: false
+      retryable: false
+    }>
+
+/** True when `v` is one of STOP_KINDS. */
+export const isStopKind = (v: unknown): v is StopKind => STOP_KINDS.some(k => k === v)
+/** True when `v` is one of SIGNAL_KINDS. */
+export const isSignalKind = (v: unknown): v is SignalKind => SIGNAL_KINDS.some(k => k === v)
+
 // Frame-level `is_error` / `result-error` subtypes (a single typed field, never a joined reason string).
 const REFUSAL_SUBTYPE_RE = /refus|safety|policy/i
 const NON_TRANSIENT_SUBTYPE_RE = /refus|safety|policy|max_turns/i
-const TRANSIENT_KINDS = new Set(['no_result', 'spawn_error', 'exit'])
+const TRANSIENT_KINDS: ReadonlySet<SignalKind> = new Set<SignalKind>([
+  'no_result',
+  'spawn_error',
+  'exit',
+])
 
-const finite = v => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const finite = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null
 
-const RENDER = {
-  model_mismatch: d => `model-mismatch:${d.where}:${d.model}`,
-  safety_stops: d => `safety_stops:${d.count}`,
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** `v?.kind` of an untyped value (undefined when absent). */
+const kindOf = (v: unknown): unknown =>
+  typeof v === 'object' && v !== null && 'kind' in v ? v.kind : undefined
+
+const RENDER: Record<SignalKind, (d: Readonly<Record<string, unknown>>) => string> = {
+  model_mismatch: d => `model-mismatch:${String(d.where)}:${String(d.model)}`,
+  safety_stops: d => `safety_stops:${String(d.count)}`,
   fallback_credit: () => 'fallback_credit',
   refusal: () => 'stop_reason:refusal',
-  is_error: d => `is_error:${d.subtype}`,
-  result_error: d => `result-error:${d.subtype}`,
-  spawn_error: d => `claude-spawn-error:${d.code}`,
-  exit: d => `claude-exit:${d.code}`,
-  signal: d => `claude-signal:${d.signal}`,
+  is_error: d => `is_error:${String(d.subtype)}`,
+  result_error: d => `result-error:${String(d.subtype)}`,
+  spawn_error: d => `claude-spawn-error:${String(d.code)}`,
+  exit: d => `claude-exit:${String(d.code)}`,
+  signal: d => `claude-signal:${String(d.signal)}`,
   no_result: () => 'claude-no-result-frame',
   aborted: () => 'dispatcher-aborted',
 }
 
 /** Build one typed, frozen violation signal; an unknown kind throws (no silent untyped reasons). */
-export function violationSignal(kind, detail = {}) {
-  if (!SIGNAL_SET.has(kind))
+export function violationSignal(
+  kind: SignalKind,
+  detail: Readonly<Record<string, unknown>> = {},
+): ViolationSignal {
+  if (!isSignalKind(kind))
     throw new TypeError(`unknown dispatch violation signal kind: ${String(kind)}`)
   return Object.freeze({ kind, detail: Object.freeze({ ...detail }) })
 }
 
 /** Display-only text for one signal (the legacy reason token). */
-export const renderSignal = s => RENDER[s.kind](s.detail)
+export const renderSignal = (s: ViolationSignal): string => RENDER[s.kind](s.detail)
 
 /** A violation `{ reason, signals }`: `reason` is the comma-joined display text of `signals`. */
-export function makeViolation(signals) {
+export function makeViolation(signals: Iterable<ViolationSignal>): Violation {
   const list = Object.freeze([...signals])
   return { reason: list.map(renderSignal).join(', '), signals: list }
 }
 
-const isRefusal = s =>
+const isRefusal = (s: ViolationSignal): boolean =>
   s.kind === 'refusal' ||
   ((s.kind === 'is_error' || s.kind === 'result_error') &&
     REFUSAL_SUBTYPE_RE.test(String(s.detail.subtype)))
 
 /** A root `<synthetic>` gateway placeholder frame (deferred by the frame inspector), never a real model. */
-const isRootSynthetic = s =>
+const isRootSynthetic = (s: ViolationSignal): boolean =>
   s.kind === 'model_mismatch' &&
   s.detail.where === 'assistant' &&
   s.detail.model === SYNTHETIC_MODEL
+
+/** The `signals` list of an untyped violation value (anything else -> no signals). */
+function violationSignalsOf(violation: unknown): readonly ViolationSignal[] {
+  if (typeof violation !== 'object' || violation === null || !('signals' in violation)) return []
+  const { signals } = violation
+  return Array.isArray(signals) ? signals : []
+}
 
 /**
  * True when every signal is a transient CLI/network failure worth ONE retry (non-refusal / non-max-turns
  * `is_error`, no result frame, spawn error, non-zero exit, or an unrecovered root `<synthetic>` frame, never
  * mixed with another mismatch) and `safetyStops === 0`.
  */
-export function isTransientViolation(violation, { safetyStops = 0 } = {}) {
-  const signals = Array.isArray(violation?.signals) ? violation.signals : []
+export function isTransientViolation(
+  violation: unknown,
+  { safetyStops = 0 }: { readonly safetyStops?: unknown } = {},
+): boolean {
+  const signals = violationSignalsOf(violation)
   if (signals.length === 0 || (finite(safetyStops) ?? 0) !== 0) return false
   if (signals.every(isRootSynthetic)) return true
   return signals.every(
@@ -120,9 +219,11 @@ export function isTransientViolation(violation, { safetyStops = 0 } = {}) {
 }
 
 /** Variant -> process exit code (total over STOP_KINDS; an unknown variant throws). */
-export function exitCodeForOutcome(outcome) {
+export function exitCodeForOutcome(
+  outcome: { readonly stopKind?: unknown } | null | undefined,
+): number {
   const kind = outcome?.stopKind
-  if (!KIND_SET.has(kind)) throw new TypeError(`unknown dispatch stopKind: ${String(kind)}`)
+  if (!isStopKind(kind)) throw new TypeError(`unknown dispatch stopKind: ${String(kind)}`)
   if (kind === 'clean') return OUTCOME_EXIT_CODES.clean
   if (kind === 'oom') return OUTCOME_EXIT_CODES.oom
   // cli_error (persistent transient failure / max-turns / signal) keeps the exit-42 escalation ladder.
@@ -130,15 +231,33 @@ export function exitCodeForOutcome(outcome) {
 }
 
 /** Strict variant predicate: salvage ONLY a genuine safety stop authored entirely by the expected model. */
-const salvageFor = (stopKind, modelMismatch) => stopKind === 'safety_stop' && modelMismatch === 0
+const salvageFor = (stopKind: StopKind, modelMismatch: number): boolean =>
+  stopKind === 'safety_stop' && modelMismatch === 0
 
 const STOP_CLASS = {
   model_downgrade: 'model-downgrade',
   transient_synthetic: 'model-downgrade',
   fallback_credit: 'fallback-credit',
+} as const satisfies Partial<Record<StopKind, StopClass>>
+
+interface StopPick {
+  readonly stopKind: StopKind
+  readonly stopClass: StopClass | null
 }
 
-function pickStopKind({ oom, preRouted, signals, safetyStops, fallbackCredit }) {
+function pickStopKind({
+  oom,
+  preRouted,
+  signals,
+  safetyStops,
+  fallbackCredit,
+}: {
+  readonly oom: boolean
+  readonly preRouted: boolean
+  readonly signals: readonly ViolationSignal[]
+  readonly safetyStops: number
+  readonly fallbackCredit: unknown
+}): StopPick {
   if (oom) return { stopKind: 'oom', stopClass: null }
   if (preRouted) return { stopKind: 'pre_routed', stopClass: null }
   if (signals.length === 0) return { stopKind: 'clean', stopClass: null }
@@ -164,13 +283,14 @@ function pickStopKind({ oom, preRouted, signals, safetyStops, fallbackCredit }) 
  * Pure fold of dispatch facts into one frozen `DispatchOutcome`.
  * facts: `{ signals?, safetyStops?, fallbackCredit?, retried?, oom?, preRouted? }`. A non-finite
  * `safetyStops` on a violation fails closed to `safety_stop` (never salvageable when mixed with mismatches).
- * @returns {Readonly<DispatchOutcome>}
  */
-export function classifyDispatchOutcome(facts = {}) {
-  const signals = Array.isArray(facts.signals) ? facts.signals : []
+export function classifyDispatchOutcome(facts: DispatchFacts = {}): Readonly<DispatchOutcome> {
+  const signals: readonly ViolationSignal[] = Array.isArray(facts.signals) ? facts.signals : []
   for (const s of signals) {
-    if (!SIGNAL_SET.has(s?.kind))
-      throw new TypeError(`unknown dispatch violation signal kind: ${String(s?.kind)}`)
+    // Runtime guard for untyped (.mjs) callers: an unknown kind never folds silently.
+    const kind = kindOf(s)
+    if (!isSignalKind(kind))
+      throw new TypeError(`unknown dispatch violation signal kind: ${String(kind)}`)
   }
   const rawStops = facts.safetyStops ?? 0
   const safetyStops = finite(rawStops) ?? Number.POSITIVE_INFINITY
@@ -184,7 +304,7 @@ export function classifyDispatchOutcome(facts = {}) {
     safetyStops,
     fallbackCredit,
   })
-  const outcome = {
+  const outcome: DispatchOutcome = {
     schemaVersion: HANDOFF_SCHEMA_VERSION,
     stopKind,
     exitCode: 0,
@@ -202,7 +322,7 @@ export function classifyDispatchOutcome(facts = {}) {
 }
 
 /** The v2 fields a `.kovo-handoff.json` record carries for `outcome`. */
-export function handoffOutcomeFields(outcome) {
+export function handoffOutcomeFields(outcome: Readonly<DispatchOutcome>): HandoffOutcomeFields {
   return {
     schemaVersion: outcome.schemaVersion,
     stopKind: outcome.stopKind,
@@ -213,14 +333,13 @@ export function handoffOutcomeFields(outcome) {
   }
 }
 
-const reject = (why, extra = {}) =>
+const reject = (why: HandoffRejectReason, stopKind: StopKind | null = null): HandoffParse =>
   Object.freeze({
     ok: false,
     why,
-    stopKind: null,
+    stopKind,
     salvageEligible: false,
     retryable: false,
-    ...extra,
   })
 
 /**
@@ -231,9 +350,9 @@ const reject = (why, extra = {}) =>
  * A legacy v1 record (no schemaVersion) is `ok: false, why: 'handoff-legacy-v1'` — its free-text
  * `reason` is never inspected.
  */
-export function parseHandoffRecord(raw) {
+export function parseHandoffRecord(raw: unknown): HandoffParse {
   if (raw == null) return reject('handoff-missing')
-  let record = raw
+  let record: unknown = raw
   if (typeof raw === 'string') {
     try {
       record = JSON.parse(raw)
@@ -241,26 +360,24 @@ export function parseHandoffRecord(raw) {
       return reject('handoff-unreadable')
     }
   }
-  if (!record || typeof record !== 'object' || Array.isArray(record))
-    return reject('handoff-unreadable')
+  if (!isRecord(record)) return reject('handoff-unreadable')
   if (record.schemaVersion === undefined) return reject('handoff-legacy-v1')
   if (record.schemaVersion !== HANDOFF_SCHEMA_VERSION) return reject('handoff-unknown-schema')
-  if (!KIND_SET.has(record.stopKind)) return reject('handoff-unknown-stop-kind')
+  const { stopKind } = record
+  if (!isStopKind(stopKind)) return reject('handoff-unknown-stop-kind')
   const safetyStops = finite(record.safetyStops)
   const modelMismatch = record.modelMismatch
   if (safetyStops === null || safetyStops < 0) return reject('handoff-invalid-safety-stops')
-  if (!Number.isInteger(modelMismatch) || modelMismatch < 0)
+  if (typeof modelMismatch !== 'number' || !Number.isInteger(modelMismatch) || modelMismatch < 0)
     return reject('handoff-invalid-model-mismatch')
-  const { stopKind } = record
   const fallbackCredit = record.fallbackCredit ?? null
   // Cross-field consistency: a variant that contradicts its own counters is corrupt, not trusted.
   if (
     stopKind === 'transient_synthetic' &&
     (safetyStops > 0 || fallbackCredit != null || modelMismatch === 0)
   )
-    return reject('handoff-inconsistent', { stopKind })
-  if (stopKind === 'clean' || stopKind === 'oom')
-    return reject('handoff-not-a-handoff', { stopKind })
+    return reject('handoff-inconsistent', stopKind)
+  if (stopKind === 'clean' || stopKind === 'oom') return reject('handoff-not-a-handoff', stopKind)
   return Object.freeze({
     ok: true,
     why: 'handoff-ok',

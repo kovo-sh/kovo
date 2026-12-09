@@ -10,17 +10,48 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process'
 import { basename, dirname, extname } from 'node:path'
 
+/** One backticked repo path cited in a brief, with the brief line it came from. */
+export interface CitedPath {
+  path: string
+  line: string
+  isNew: boolean
+}
+
+/** Basename / stem indexes over the files tracked at HEAD (built once per tracked-file list). */
+export interface TrackedIndex {
+  files: Set<string>
+  dirs: Set<string>
+  byBase: Map<string, string[]>
+  byStem: Map<string, string[]>
+}
+
+/** One `cited -> actual` correction appended to the brief. */
+export interface PreflightNote {
+  cited: string
+  actual: string
+}
+
+/** Injected `spawnSync` (string-encoded) used to list tracked files. */
+export type SpawnSyncText = (
+  command: string,
+  args: readonly string[],
+  options: SpawnSyncOptionsWithStringEncoding,
+) => Pick<SpawnSyncReturns<string>, 'status' | 'stdout'>
+
 export const PREFLIGHT_HEADING = '## Path Preflight Notes'
-export const MAX_PREFLIGHT_NOTES = 15
+/** Notes appended to one worker brief (prompt-render budget; the tail is never a work/recall cut). */
+// kovo-cap: render:lane=path-preflight-notes
+export const MAX_PREFLIGHT_NOTES: number = 15
 const ROOT_RE = /^(?:src|scripts|tests|packages)\/[A-Za-z0-9._@+\-/[\]()]+$/
 const NEW_MARK_RE = /\b(?:new|create[sd]?|creating)\b/i
 const TRAILING_RE = /(?::\d+(?:[:-]\d+)?|[.,;:)]+)$/
 
 /** Backticked repo-relative file paths cited in `prompt` -> [{ path, line }] (deduped, globs dropped). */
-export function extractCitedPaths(prompt) {
-  const out = new Map()
+export function extractCitedPaths(prompt: string): CitedPath[] {
+  const out = new Map<string, CitedPath>()
   for (const line of String(prompt).split('\n')) {
     for (const m of line.matchAll(/`([^`\n]+)`/g)) {
       for (let tok of m[1].split(/\s+/)) {
@@ -36,20 +67,20 @@ export function extractCitedPaths(prompt) {
   return [...out.values()]
 }
 
-const segments = p =>
+const segments = (p: string): string[] =>
   dirname(p)
     .split('/')
     .filter(s => s && s !== '.')
-const stem = p => basename(p, extname(p))
+const stem = (p: string): string => basename(p, extname(p))
 
 /** Shared directory segments (order-free) between two paths. */
-function closeness(a, b) {
+function closeness(a: string, b: string): number {
   const sb = new Set(segments(b))
   return segments(a).filter(s => sb.has(s)).length
 }
 
 /** Pick the single best candidate (unique, or uniquely closest by shared dir segments); else null. */
-function pickClosest(cited, candidates) {
+function pickClosest(cited: string, candidates: readonly string[]): string | null {
   if (candidates.length === 1) return candidates[0]
   if (candidates.length === 0) return null
   const scored = candidates.map(c => ({ c, s: closeness(cited, c) })).sort((x, y) => y.s - x.s)
@@ -57,14 +88,18 @@ function pickClosest(cited, candidates) {
 }
 
 /** Build basename + stem indexes once per tracked-file list. */
-export function indexTrackedFiles(tracked) {
+export function indexTrackedFiles(tracked: readonly string[]): TrackedIndex {
   const files = new Set(tracked)
-  const dirs = new Set()
-  const byBase = new Map()
-  const byStem = new Map()
+  const dirs = new Set<string>()
+  const byBase = new Map<string, string[]>()
+  const byStem = new Map<string, string[]>()
   for (const f of tracked) {
     for (let d = dirname(f); d && d !== '.'; d = dirname(d)) dirs.add(d)
-    const push = (m, k) => (m.get(k) ?? m.set(k, []).get(k)).push(f)
+    const push = (m: Map<string, string[]>, k: string) => {
+      const list = m.get(k)
+      if (list) list.push(f)
+      else m.set(k, [f])
+    }
     push(byBase, basename(f))
     push(byStem, `${dirname(f).split('/')[0]}:${stem(f)}`)
   }
@@ -72,7 +107,7 @@ export function indexTrackedFiles(tracked) {
 }
 
 /** `cited` -> the tracked file it most likely means, or null (exists / unknown / ambiguous). */
-export function resolveCitedPath(cited, index) {
+export function resolveCitedPath(cited: string, index: TrackedIndex): string | null {
   const clean = cited.replace(/\/+$/, '')
   if (index.files.has(clean) || index.dirs.has(clean)) return null
   if (cited.endsWith('/')) return null
@@ -83,10 +118,14 @@ export function resolveCitedPath(cited, index) {
 }
 
 /** [{ cited, actual }] for every resolvable missing citation (capped at MAX_PREFLIGHT_NOTES). */
-export function preflightPromptPaths(prompt, tracked) {
-  if (!tracked || tracked.length === 0) return []
-  const index = tracked.files instanceof Set ? tracked : indexTrackedFiles(tracked)
-  const notes = []
+export function preflightPromptPaths(
+  prompt: string,
+  tracked: readonly string[] | TrackedIndex | null | undefined,
+): PreflightNote[] {
+  if (!tracked) return []
+  const index = isTrackedIndex(tracked) ? tracked : indexTrackedFiles(tracked)
+  if (index.files.size === 0) return []
+  const notes: PreflightNote[] = []
   for (const { path, isNew } of extractCitedPaths(prompt)) {
     if (isNew) continue
     const actual = resolveCitedPath(path, index)
@@ -96,8 +135,12 @@ export function preflightPromptPaths(prompt, tracked) {
   return notes
 }
 
+function isTrackedIndex(tracked: readonly string[] | TrackedIndex): tracked is TrackedIndex {
+  return !Array.isArray(tracked) && (tracked as TrackedIndex).files instanceof Set
+}
+
 /** The appended section text ('' when there is nothing to note). */
-export function formatPreflightNotes(notes) {
+export function formatPreflightNotes(notes: readonly PreflightNote[]): string {
   if (notes.length === 0) return ''
   const lines = notes.map(n => `- \`${n.cited}\` -> \`${n.actual}\``)
   return [
@@ -108,7 +151,10 @@ export function formatPreflightNotes(notes) {
 }
 
 /** `{ prompt, notes }`: prompt with the notes section appended (unchanged when there are none). */
-export function applyPathPreflight(prompt, tracked) {
+export function applyPathPreflight(
+  prompt: string,
+  tracked: readonly string[] | TrackedIndex | null | undefined,
+): { prompt: string; notes: PreflightNote[] } {
   if (String(prompt).includes(PREFLIGHT_HEADING)) return { prompt, notes: [] }
   const notes = preflightPromptPaths(prompt, tracked)
   if (notes.length === 0) return { prompt, notes }
@@ -117,7 +163,7 @@ export function applyPathPreflight(prompt, tracked) {
 }
 
 /** Files tracked at HEAD in `repoRoot` ([] when git fails: the preflight degrades to a zero-op). */
-export function listTrackedFiles(repoRoot, spawn = spawnSync) {
+export function listTrackedFiles(repoRoot: string, spawn: SpawnSyncText = spawnSync): string[] {
   const r = spawn('git', ['-C', repoRoot, 'ls-tree', '-r', '--name-only', 'HEAD'], {
     encoding: 'utf8',
     maxBuffer: 64 << 20,

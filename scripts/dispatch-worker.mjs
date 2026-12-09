@@ -113,7 +113,7 @@ import {
 
 import {
   classifyDispatchOutcome, exitCodeForOutcome, handoffOutcomeFields, isTransientViolation, makeViolation, SYNTHETIC_MODEL, violationSignal,
-} from './lib/dispatch-outcome.mjs'
+} from './lib/dispatch-outcome.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }

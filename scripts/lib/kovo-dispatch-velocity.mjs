@@ -23,12 +23,12 @@ import {
 } from 'node:fs'
 import { basename, join } from 'node:path'
 import { HANDOFF_FILENAME } from '../dispatch-worker.mjs'
-import { parseHandoffRecord } from './dispatch-outcome.mjs'
+import { parseHandoffRecord } from './dispatch-outcome.mts'
 import {
   citedSeamRuleIds,
   renderSeamReviewerRules,
   renderSeamWorkerRules,
-} from './seam-rules-contract.mjs'
+} from './seam-rules-contract.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 
 // --- 1. seam-contract preamble ------------------------------------------------------------------
@@ -39,7 +39,7 @@ const SEAM_MERGE_ONLY_GATES = Object.freeze([
   'bash scripts/worker-gate.sh',
   'node scripts/opus-diff-review.mjs',
 ])
-/** Rendered from the ONE shared `SEAM_RULES_CONTRACT` (rule text never lives here; see seam-rules-contract.mjs). */
+/** Rendered from the ONE shared `SEAM_RULES_CONTRACT` (rule text never lives here; see seam-rules-contract.mts). */
 export const SEAM_CONTRACT_PREAMBLE = [
   SEAM_CONTRACT_SENTINEL,
   '## Seam contract (8-Rule Opus seam gate) — satisfy it up front to avoid merge bounces',

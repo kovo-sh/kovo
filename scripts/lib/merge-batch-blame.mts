@@ -17,9 +17,67 @@
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
+/** One `@@ -oldStart,oldLen +newStart,newLen @@` header of a `-U0` unified diff. */
+export interface Hunk {
+  oldStart: number
+  oldLen: number
+  newStart: number
+  newLen: number
+}
+
+/** Result of one injected git invocation. */
+export interface GitResult {
+  ok: boolean
+  out: string
+}
+
+/** Injected git runner: `git(cwd, args, { allowFail })` => `{ ok, out }`. */
+export type GitRunner = (cwd: string, args: string[], opts?: { allowFail?: boolean }) => GitResult
+
+/** One batch branch: its ref name and tip commit. */
+export interface BatchBranch {
+  name: string
+  sha: string
+}
+
+/** A blocking review finding; only `file` / `line` are read, every other field is carried through. */
+export interface Finding {
+  file?: string
+  line?: number
+  [key: string]: unknown
+}
+
+/** Evidence used to attribute a finding to a branch. */
+export type BlameMethod = 'blame' | 'hunk' | 'file'
+
+/** A finding attributed to a branch, tagged with the evidence used. */
+export type AttributedFinding = Finding & { blame: BlameMethod }
+
+/** Attribution of blocking findings to batch branches. */
+export interface Attribution {
+  byBranch: Map<string, AttributedFinding[]>
+  unattributed: Finding[]
+}
+
+/** The attribution view `planOpusEjection` reads (an `Attribution` or any read-only equivalent). */
+export interface EjectionAttribution {
+  byBranch: ReadonlyMap<string, readonly Finding[]>
+  unattributed: readonly Finding[]
+}
+
+/** Ejection plan for an Opus BLOCK on a batch group. */
+export interface OpusEjectionPlan<B extends BatchBranch = BatchBranch> {
+  ejected: Array<{ branch: B; findings: readonly Finding[] }>
+  rest: B[]
+  isolate: boolean
+}
+
+/** A finding citing a concrete positive line in a named file. */
+type LinedFinding = Finding & { file: string; line: number }
+
 /** Parse the `@@ -a,b +c,d @@` headers of a `-U0` unified diff. */
-export function parseHunks(diffText) {
-  const hunks = []
+export function parseHunks(diffText: string | null | undefined): Hunk[] {
+  const hunks: Hunk[] = []
   for (const line of String(diffText || '').split('\n')) {
     const m = HUNK_RE.exec(line)
     if (!m) continue
@@ -37,7 +95,7 @@ export function parseHunks(diffText) {
  * Map a line of the diff's NEW side back to its OLD side through `-U0` hunks (sorted, non-overlapping).
  * null when that new-side line was itself added or rewritten by the diff (it has no old-side twin).
  */
-export function mapNewLineToOld(hunks, line) {
+export function mapNewLineToOld(hunks: readonly Hunk[], line: number): number | null {
   let delta = 0
   for (const h of hunks) {
     const firstChanged = h.newLen > 0 ? h.newStart : h.newStart + 1
@@ -49,7 +107,7 @@ export function mapNewLineToOld(hunks, line) {
 }
 
 /** Does `line` (new-side coordinates) fall inside a hunk, or sit right next to a pure-deletion point? */
-export function lineInHunks(hunks, line) {
+export function lineInHunks(hunks: readonly Hunk[], line: number): boolean {
   return hunks.some(h =>
     h.newLen > 0
       ? line >= h.newStart && line < h.newStart + h.newLen
@@ -60,7 +118,13 @@ export function lineInHunks(hunks, line) {
 const BLAME_HEAD_RE = /^([0-9a-f]{40,64}) \d+ \d+/
 
 /** Commit that last touched `file:line` in `tipSha`, or '' when blame cannot resolve it. */
-export function blameCommit(git, repo, tipSha, file, line) {
+export function blameCommit(
+  git: GitRunner,
+  repo: string,
+  tipSha: string,
+  file: string,
+  line: number,
+): string {
   const r = git(repo, ['blame', '--porcelain', '-L', `${line},${line}`, tipSha, '--', file], {
     allowFail: true,
   })
@@ -69,19 +133,29 @@ export function blameCommit(git, repo, tipSha, file, line) {
   return m ? m[1] : ''
 }
 
+/** Memoized git views of the batch branches against one base/tip pair. */
+interface BranchView {
+  mergeBase: (b: BatchBranch) => string
+  touched: (b: BatchBranch) => Set<string>
+  hunks: (from: string, to: string, file: string) => Hunk[] | null
+  reaches: (b: BatchBranch, commit: string) => boolean
+  inBase: (commit: string) => boolean
+  tipSha: string
+}
+
 /** Per-call memo of merge-bases, touched-file sets and hunk lists (one attribution pass, then dropped). */
-function makeBranchView(git, repo, baseSha, tipSha) {
-  const memo = new Map()
-  const once = (key, fn) => {
+function makeBranchView(git: GitRunner, repo: string, baseSha: string, tipSha: string): BranchView {
+  const memo = new Map<string, unknown>()
+  const once = <T,>(key: string, fn: () => T): T => {
     if (!memo.has(key)) memo.set(key, fn())
-    return memo.get(key)
+    return memo.get(key) as T
   }
-  const mergeBase = b =>
+  const mergeBase = (b: BatchBranch): string =>
     once(
       `mb:${b.sha}`,
       () => git(repo, ['merge-base', baseSha, b.sha], { allowFail: true }).out || baseSha,
     )
-  const touched = b =>
+  const touched = (b: BatchBranch): Set<string> =>
     once(`files:${b.sha}`, () => {
       const r = git(repo, ['diff', '--name-only', '--no-renames', mergeBase(b), b.sha], {
         allowFail: true,
@@ -92,19 +166,19 @@ function makeBranchView(git, repo, baseSha, tipSha) {
         )
       return new Set(r.out.split('\n').filter(Boolean))
     })
-  const hunks = (from, to, file) =>
+  const hunks = (from: string, to: string, file: string): Hunk[] | null =>
     once(`hunks:${from}:${to}:${file}`, () => {
       const r = git(repo, ['diff', '-U0', '--no-renames', '--no-color', from, to, '--', file], {
         allowFail: true,
       })
       return r.ok ? parseHunks(r.out) : null
     })
-  const reaches = (b, commit) =>
+  const reaches = (b: BatchBranch, commit: string): boolean =>
     once(
       `anc:${commit}:${b.sha}`,
       () => git(repo, ['merge-base', '--is-ancestor', commit, b.sha], { allowFail: true }).ok,
     )
-  const inBase = commit =>
+  const inBase = (commit: string): boolean =>
     once(
       `base:${commit}`,
       () => git(repo, ['merge-base', '--is-ancestor', commit, baseSha], { allowFail: true }).ok,
@@ -116,7 +190,13 @@ function makeBranchView(git, repo, baseSha, tipSha) {
  * Branches owning the blamed commit of the tip line (reachable from the branch, not from the base);
  * null when blame cannot resolve the cited line in the tip at all.
  */
-function attributeByBlame(git, repo, view, group, f) {
+function attributeByBlame<B extends BatchBranch>(
+  git: GitRunner,
+  repo: string,
+  view: BranchView,
+  group: readonly B[],
+  f: LinedFinding,
+): B[] | null {
   const commit = blameCommit(git, repo, view.tipSha, f.file, f.line)
   if (!commit) return null
   if (view.inBase(commit)) return []
@@ -124,7 +204,11 @@ function attributeByBlame(git, repo, view, group, f) {
 }
 
 /** Branches whose own merge-base..branch hunks overlap the tip line, mapped into that branch's file version. */
-function attributeByHunks(view, group, f) {
+function attributeByHunks<B extends BatchBranch>(
+  view: BranchView,
+  group: readonly B[],
+  f: LinedFinding,
+): B[] {
   return group.filter(b => {
     if (!view.touched(b).has(f.file)) return false
     const toTip = view.hunks(b.sha, view.tipSha, f.file)
@@ -135,25 +219,45 @@ function attributeByHunks(view, group, f) {
   })
 }
 
+/** Does the finding cite a positive integer line in a named file? */
+function hasLine(f: Finding): f is LinedFinding {
+  return !!f.file && typeof f.line === 'number' && Number.isInteger(f.line) && f.line > 0
+}
+
 /**
  * Attribute blocking findings on the merged `tipSha` (built on `baseSha`) to the batch `group`.
  * Returns `{ byBranch: Map<name, finding[]>, unattributed: finding[] }`; each attributed finding carries
  * `blame: 'blame' | 'hunk' | 'file'` (the evidence used).
  */
-export function attributeFindings(git, repo, { baseSha, tipSha, group, findings }) {
+export function attributeFindings(
+  git: GitRunner,
+  repo: string,
+  {
+    baseSha,
+    tipSha,
+    group,
+    findings,
+  }: {
+    baseSha: string
+    tipSha: string
+    group: readonly BatchBranch[]
+    findings: readonly Finding[]
+  },
+): Attribution {
   const view = makeBranchView(git, repo, baseSha, tipSha)
-  const byBranch = new Map()
-  const unattributed = []
+  const byBranch = new Map<string, AttributedFinding[]>()
+  const unattributed: Finding[] = []
   for (const f of findings) {
-    const hasLine = !!f.file && Number.isInteger(f.line) && f.line > 0
-    const blamed = hasLine ? attributeByBlame(git, repo, view, group, f) : null
-    let method = 'blame'
+    const lined = hasLine(f) ? f : null
+    const blamed = lined ? attributeByBlame(git, repo, view, group, lined) : null
+    let method: BlameMethod = 'blame'
     let owners = blamed || []
-    if (blamed && !owners.length) {
-      owners = attributeByHunks(view, group, f)
+    if (lined && blamed && !owners.length) {
+      owners = attributeByHunks(view, group, lined)
       method = 'hunk'
     } else if (!blamed && f.file) {
-      owners = group.filter(b => view.touched(b).has(f.file))
+      const file = f.file
+      owners = group.filter(b => view.touched(b).has(file))
       method = 'file'
     }
     if (!owners.length) {
@@ -171,7 +275,11 @@ export function attributeFindings(git, repo, { baseSha, tipSha, group, findings 
  * when any finding stayed unattributed, the clean rest is isolated (per-branch re-test) instead of being
  * re-run combined — or, before exact blame, ejected wholesale. A single-branch group is always its own culprit.
  */
-export function planOpusEjection(group, blocking, attribution) {
+export function planOpusEjection<B extends BatchBranch>(
+  group: readonly B[],
+  blocking: readonly Finding[],
+  attribution: EjectionAttribution | null | undefined,
+): OpusEjectionPlan<B> {
   if (group.length <= 1 || !attribution) {
     return {
       ejected: group.map(b => ({ branch: b, findings: blocking })),
@@ -181,7 +289,7 @@ export function planOpusEjection(group, blocking, attribution) {
   }
   const ejected = group
     .filter(b => attribution.byBranch.has(b.name))
-    .map(b => ({ branch: b, findings: attribution.byBranch.get(b.name) }))
+    .map(b => ({ branch: b, findings: attribution.byBranch.get(b.name)! }))
   const out = new Set(ejected.map(e => e.branch.name))
   const rest = group.filter(b => !out.has(b.name))
   return { ejected, rest, isolate: attribution.unattributed.length > 0 && rest.length > 0 }

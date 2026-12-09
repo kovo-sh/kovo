@@ -24,13 +24,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as contract from '../scripts/lib/seam-rules-contract.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const WORKER = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const brief = await load('scripts/check-worker-brief.mjs')
 const pr = await load('scripts/lib/kovo-dispatch-preflight-review.mjs')
-const contract = await load('scripts/lib/seam-rules-contract.mjs')
 const vel = await load('scripts/lib/kovo-dispatch-velocity.mjs')
 
 const MODEL = 'claude-opus-5-5'

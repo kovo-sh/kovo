@@ -1,17 +1,11 @@
 /**
- * Unit tests for scripts/lib/recall-aimd-controller.mjs: Linux PSI parsing, per-node pressure
+ * Unit tests for scripts/lib/recall-aimd-controller.mts: Linux PSI parsing, per-node pressure
  * isolation (one hot node blocks only itself), AIMD multiplicative decrease on rate-limit /
  * `<synthetic>` handoff bursts, cooldown hold, and additive ramp-up capped at the hard cap.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const aimd = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'recall-aimd-controller.mjs')).href
-)
+import * as aimd from '../scripts/lib/recall-aimd-controller.mts'
 
 const T0 = 1_800_000_000_000
 const MIN = 60_000
@@ -284,7 +278,12 @@ describe('recall-aimd: updateAimdState', () => {
     assert.throws(() => aimd.updateAimdState(null, [], Number.NaN), RangeError)
     assert.throws(
       () =>
-        aimd.computeDynamicSlotBudget({ nodes: [], runningCount: 0, aimdState: null, nowMs: T0 }),
+        aimd.computeDynamicSlotBudget({
+          nodes: [],
+          runningCount: 0,
+          aimdState: null as unknown as aimd.AimdState,
+          nowMs: T0,
+        }),
       TypeError,
     )
   })

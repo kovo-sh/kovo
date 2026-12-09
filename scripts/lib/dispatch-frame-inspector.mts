@@ -12,7 +12,7 @@
  * clean). A root synthetic frame never followed by a real assistant frame (a bare result, or end of stream)
  * surfaces as the typed `model_mismatch:assistant:<synthetic>` signal (`transient_synthetic`).
  *
- * The typed violation builders come from `scripts/lib/dispatch-outcome.mjs` via `FrameInspectorDeps`
+ * The typed violation builders come from `scripts/lib/dispatch-outcome.mts` via `FrameInspectorDeps`
  * (dispatch-worker binds them), so this module stays dependency-free TypeScript.
  */
 import { StringDecoder } from 'node:string_decoder'

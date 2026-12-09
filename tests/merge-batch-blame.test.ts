@@ -9,12 +9,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as blameLib from '../scripts/lib/merge-batch-blame.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href)
-const blameLib = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-batch-blame.mjs')).href
-)
 
 const GIT_ENV = {
   ...process.env,

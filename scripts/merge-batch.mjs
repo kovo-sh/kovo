@@ -52,7 +52,7 @@ import { DEFAULT_TIMEOUT_SEC as OPUS_TIMEOUT_SEC, appendQueue, changedProdFiles 
 import { BUILD_SHA_STAMP, UI_BUILD_INPUT_RE_SRC } from './sync-remote-main.mjs'
 import { loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
 import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
-import { attributeFindings, planOpusEjection } from './lib/merge-batch-blame.mjs'
+import { attributeFindings, planOpusEjection } from './lib/merge-batch-blame.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 
@@ -376,7 +376,7 @@ async function defaultOpusReview({ repo, baseSha, tipSha, queueFile }) {
 
 /**
  * Map blocking findings on the merged `tipSha` to the batch branch(es) that introduced / modified the flagged
- * lines (git blame + commit reachability, then hunk line-range overlap; scripts/lib/merge-batch-blame.mjs).
+ * lines (git blame + commit reachability, then hunk line-range overlap; scripts/lib/merge-batch-blame.mts).
  * Returns { byBranch: name -> findings[], unattributed: findings[] }.
  */
 export function blameBranches(repo, baseSha, tipSha, group, blocking) {
