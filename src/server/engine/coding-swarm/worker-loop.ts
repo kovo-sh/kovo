@@ -27,10 +27,13 @@ import {
   type TurnProgress,
 } from '../../core/budgets/turn-gate.ts'
 import {
+  appendProbeCoverage,
   observedSurfaceLines,
   publishObservedSurface,
   renderSharedPlaneFacts,
+  type ProbeCoverageRecord,
 } from './shared-plane-surface.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import { buildWorkerSystemPrompt } from './swarm-prompt-doctrine.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
@@ -38,8 +41,10 @@ import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   parseKovoRunArgv,
   proveGuardAnchorOf,
+  renderExploreDifferentialFacts,
   renderExploreRun,
   renderProveRun,
+  statusBucketOf,
 } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
@@ -580,6 +585,14 @@ class MinimalCodingWorker {
           `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
         )
       }
+      // Fail fast before round 1 burns HTTP calls: `kovo.state` is explore-only (every call throws in a proving round).
+      if (source.includes('kovo.state.')) {
+        this.counter('kovo_run.from_state_unsupported')
+        return usageError(
+          `kovo-run --prove --from ${args.from}: the script calls kovo.state, which is explore-only (` +
+            'state_unavailable_in_prove); resubmit the proof script inline with those values as literals or re-read live',
+        )
+      }
     }
     if (source === undefined) {
       this.counter('tool.invalid_args')
@@ -608,12 +621,24 @@ class MinimalCodingWorker {
     }
     // Live recon = brokered HTTP exchanges + same-origin XHR / fetch the round's rendered browser visits captured.
     this.activity.liveProbes += out.exchanges.length + out.browserExchanges
-    this.recordRunExchanges(out.exchanges)
-    const text = renderExploreRun(id, out)
+    const coverage = this.recordRunExchanges(out.exchanges)
+    const diff = renderExploreDifferentialFacts(out.exchanges, rt.personas?.length ?? 0)
+    if (diff !== undefined) rt.telemetry.recordCounter('coding_swarm.explore.delta_surfaced')
+    const text =
+      diff === undefined ? renderExploreRun(id, out) : `${renderExploreRun(id, out)}\n${diff}`
     try {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
       this.counter('kovo_run.archive_share_error')
+      return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+    }
+    try {
+      const { appended, dropped } = appendProbeCoverage(this.scratch.shared, coverage)
+      if (appended > 0) rt.telemetry.recordCounter('coding_swarm.probe_coverage.appended', appended)
+      if (dropped > 0)
+        rt.telemetry.recordCounter('coding_swarm.probe_coverage.dropped_at_ceiling', dropped)
+    } catch (err) {
+      this.counter('kovo_run.probe_coverage_error')
       return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
     }
     return { exitCode: out.exitCode, text }
@@ -636,14 +661,18 @@ class MinimalCodingWorker {
     }
   }
 
-  /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */
-  private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): void {
+  /**
+   * Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`); returns the
+   * round's `/kovo-shared/probe-coverage.jsonl` records (method, id-folded path template, persona name, status class).
+   */
+  private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): ProbeCoverageRecord[] {
     const { ledger, target } = this.o
     const targetOrigin = new URL(target).origin
+    const coverage: ProbeCoverageRecord[] = []
     for (const ex of exchanges) {
       ledger.sends += 1
-      if (ex.status < 200 || ex.status >= 300) continue
-      ledger.sends2xx += 1
+      const ok = ex.status >= 200 && ex.status < 300
+      if (ok) ledger.sends2xx += 1
       let url: URL
       try {
         url = new URL(ex.path, target)
@@ -652,8 +681,17 @@ class MinimalCodingWorker {
         continue
       }
       const where = url.origin === targetOrigin ? '' : url.origin
-      ledger.ok2xxOps.add(`${ex.method.toUpperCase()} ${where}${url.pathname}`)
+      const method = ex.method.toUpperCase()
+      if (ok) ledger.ok2xxOps.add(`${method} ${where}${url.pathname}`)
+      const pathTemplate = `${where}${normalizePathTemplate(url.pathname)}`
+      coverage.push({
+        method,
+        pathTemplate,
+        persona: ex.persona,
+        statusBucket: statusBucketOf(ex.status),
+      })
     }
+    return coverage
   }
 
   private async kovoRunProve(
