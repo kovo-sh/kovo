@@ -709,7 +709,7 @@ function routeIrTemplates(
   wire: readonly RuntimeSurfaceTemplate[],
 ): RuntimeSurfaceTemplate[] {
   const I = 'route-ir.json'
-  const seen = new Set(wire.map(wireTemplateIdentity))
+  const seen = new Set<string>(wire.map(wireTemplateIdentity))
   const out: RuntimeSurfaceTemplate[] = []
   for (const r of rows(readSurfaceDoc(dir, I), 'records', I)) {
     const method = str(r, 'method', I).toUpperCase()
