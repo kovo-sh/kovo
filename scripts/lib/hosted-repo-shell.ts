@@ -1,8 +1,9 @@
 /**
- * White-box shell for hosted runners (`arena-race`, `experiment-smoke`): `createKovoScanRuntime` serves
- * `sandbox.execBash` ONLY through a worker session's `shell_exec` (one path, no host-side shell). A cell that stages
- * `--repo-dir` binds a lazy worker shell: the first `shellExec` opens ONE Docker worker session (`--network none
- * --read-only`, the staged `/repos` snapshot) and every later call reuses it. Building it is free (cells that never
+ * Worker shell for hosted runners (`arena-race`, `experiment-smoke`): `createKovoScanRuntime` serves
+ * `sandbox.execBash` ONLY through a worker session's `shell_exec` (one path, no host-side shell). EVERY cell binds a
+ * lazy worker shell (Harness Law 4: black-box and white-box cells share one toolchain): the first `shellExec` opens
+ * ONE Docker worker session (`--network none --read-only`; a `--repo-dir` cell also mounts the staged `/repos`
+ * snapshot, a black-box cell mounts no `/repos`) and every later call reuses it. Building it is free (cells that never
  * shell out start no container); a missing Docker worker image fails that call loudly (no source-blind fallback).
  * `workspaceSessions` opens one DEDICATED worker session per swarm workspace with its private scratch mounted at
  * `/kovo-scratch` (`createKovoScanRuntime({ workspaceSessions })` -> `rt.openWorkspace`); `close()` closes them all.
@@ -21,26 +22,24 @@ import { selectVerifierBackend } from '../benchmark-backend.ts'
 export const HOSTED_REPO_SHELL_ASSIGNMENT_ID = 'hosted-repo-shell'
 
 export interface HostedRepoShell {
-  /** Passed to `createKovoScanRuntime({ shellSession })`; `undefined` for black-box cells (no sandbox port). */
-  readonly shellSession: RuntimeShellSession | undefined
-  /** Passed to `createKovoScanRuntime({ workspaceSessions })`; `undefined` for black-box cells. */
-  readonly workspaceSessions: RuntimeWorkspaceSessions | undefined
+  /** Passed to `createKovoScanRuntime({ shellSession })`; bound for every cell (black-box: no `/repos` mount). */
+  readonly shellSession: RuntimeShellSession
+  /** Passed to `createKovoScanRuntime({ workspaceSessions })`; bound for every cell (black-box: no `/repos` mount). */
+  readonly workspaceSessions: RuntimeWorkspaceSessions
   /** Idempotent, never throws: aborts the session signal and closes the worker container (if one was opened). */
   close(): Promise<void>
 }
 
 type Opened = { readonly backend: WorkerBackend; readonly session: WorkerSession }
 
-/** Bind the white-box worker shell for one hosted cell; black-box cells (`repoDir === null`) get no session. */
+/** Bind the worker shell for one hosted cell; black-box cells (`repoDir === null`) open sessions without `/repos`. */
 export function createHostedRepoShell(input: {
   readonly repoDir: string | null
   readonly runId: string
   readonly signal?: AbortSignal
 }): HostedRepoShell {
   const { repoDir } = input
-  if (repoDir === null) {
-    return { shellSession: undefined, workspaceSessions: undefined, close: async () => undefined }
-  }
+  const reposMount = repoDir !== null ? { reposDir: repoDir } : {}
   const controller = new AbortController()
   const onAbort = (): void => controller.abort(input.signal?.reason)
   if (input.signal?.aborted) onAbort()
@@ -57,7 +56,7 @@ export function createHostedRepoShell(input: {
   const open = async (): Promise<Opened> => {
     const selected = await backend()
     const session = await selected.openSession(HOSTED_REPO_SHELL_ASSIGNMENT_ID, controller.signal, {
-      reposDir: repoDir,
+      ...reposMount,
       runId: input.runId,
     })
     if (typeof session.shellExec !== 'function') {
@@ -77,7 +76,7 @@ export function createHostedRepoShell(input: {
       const session = await (
         await backend()
       ).openSession(assignmentId, AbortSignal.any([signal, controller.signal]), {
-        reposDir: repoDir,
+        ...reposMount,
         runId: input.runId,
         ...mounts,
       })
