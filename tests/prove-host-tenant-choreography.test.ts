@@ -442,10 +442,13 @@ describe('prove-tenant-choreography selectors', () => {
       roleTag: 'probe',
     })
     const afterRead = ex({ ...owner, exchangeId: 'after', seq: 4, path: '/api/notes' })
-    assert.deepEqual(selectOwnerReadbacks([before, probe, afterRead], probe, 'tenant-a'), {
-      beforeRead: before,
-      afterRead,
-    })
+    assert.deepEqual(
+      selectOwnerReadbacks([before, probe, afterRead], probe, 'tenant-a', {
+        mode: 'write',
+        canary: null,
+      }),
+      { beforeRead: before, afterRead, beforeReadBasis: 'latest' },
+    )
   })
 
   it('lists the configured personas, never a canned recipe, for both missing canary rejection codes', () => {

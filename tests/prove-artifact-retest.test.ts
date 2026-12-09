@@ -142,25 +142,18 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
-          // The FindingSink stub: persists a confirmed finding row and reports its id.
-          verifyFinding: async ({ exchangeIds, oracle }) => {
+          verifyFinding: async () => {
+            throw new Error('a host-settled proof script is never re-replayed through verifyFinding')
+          },
+          // The FindingSink stub (C46 single settlement): persists the host's 2-round receipt as a finding row.
+          persistHostConfirmedReceipt: ({ oracle }) => {
             sinkFindingId = upsertConfirmedFinding(
               storage,
               runId,
               target.origin,
               `Confirmed ${oracle}`,
             )
-            return {
-              verified: true,
-              mode: 'A',
-              oracleId: oracle ?? 'query_differential',
-              vulnClass: oracle ?? 'query_differential',
-              reason: 'confirmed',
-              roundsConfirmed: 2,
-              exchangeIds: exchangeIds ?? [],
-              findingId: sinkFindingId,
-              findingCreated: true,
-            }
+            return { findingId: sinkFindingId, created: true }
           },
           // Production wiring (live-adapters.ts): the run's findings repo sidecar table.
           persistProveArtifact: (findingId, artifact) =>

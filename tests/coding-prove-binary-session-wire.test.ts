@@ -217,18 +217,11 @@ function seamRuntime(): RuntimeUnderTest {
         ['victim', {}],
         ['peer', {}],
       ]),
-      // The FindingSink settlement of a confirmed 2-round receipt (the kernel verdict itself is the prove host's).
-      verifyFinding: async (args: VerifyFindingArgs) => ({
-        verified: true,
-        oracleId: args.oracle ?? 'tenancy_canary',
-        vulnClass: 'tenancy',
-        reason: 'kernel_confirmed',
-        roundsConfirmed: 2,
-        exchangeIds: args.exchangeIds ?? [],
-        findingId: 'finding-binary-session',
-        findingCreated: true,
-        mode: 'A',
-      }),
+      // The FindingSink persistence of a confirmed 2-round receipt (the kernel verdict itself is the prove host's).
+      persistHostConfirmedReceipt: () => ({ findingId: 'finding-binary-session', created: true }),
+      verifyFinding: async (args: VerifyFindingArgs) => {
+        throw new Error(`a host-settled receipt is never re-replayed (${args.oracle})`)
+      },
       hostBreaker: { check: () => ({ quarantined: false }) },
       closeSandboxRepl: async () => {},
     },

@@ -240,8 +240,8 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
       `const r = await kovo.get('org_a', '/api/projects'); kovo.bind({ control: r })`,
       'read',
     )
-    assert.equal(control.reasonCode, 'sandbox_api_misuse')
-    assert.match(control.hint ?? '', /unknown key\(s\): control \(use controls: \[res\]\)/)
+    // C46: `control: res` is the single-exchange alias of `controls: [res]` (never a misuse).
+    assert.notEqual(control.reasonCode, 'sandbox_api_misuse', JSON.stringify(control))
   })
 
   it('kovo.adopt names a non-JSON Content-Type and says to omit it when a minted handle names the object', () => {
@@ -437,6 +437,8 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         roleWitnesses: { kind: 'bound', witnesses: () => witnesses },
         ensureAnonControl: async () => undefined,
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
+        scriptGuardAnchor: null,
+        onCounter: () => undefined,
       },
       [mk('x1', order[0], 1), mk('x2', order[1], 2, untagged ? undefined : 'probe')],
       { oracle: 'intra_tenant_rbac', script: '' },

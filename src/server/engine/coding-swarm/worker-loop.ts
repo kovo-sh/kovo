@@ -680,7 +680,10 @@ class MinimalCodingWorker {
       stateSnapshot = readExploreStateSnapshot(this.scratch.exploreArchive().scratchDir)
     } catch (err) {
       this.counter('prove.state_snapshot_error')
-      return { exitCode: 1, text: `kovo-run --prove: explore kovo.state unreadable: ${errorSummary(err)}` }
+      return {
+        exitCode: 1,
+        text: `kovo-run --prove: explore kovo.state unreadable: ${errorSummary(err)}`,
+      }
     }
     this.progress?.noteProve(this.turns)
     this.activity.proveCalls += 1

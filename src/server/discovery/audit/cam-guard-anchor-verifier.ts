@@ -690,11 +690,7 @@ function resolveCamGuardAnchor(
   if (hit.kind !== 'whitebox_guard_premise')
     return { kind: 'unresolved', reason: `premise_kind_${hit.kind}` }
   const anchor = `${hit.file}:${hit.line}`
-  const verdict = verifyCamGuardAnchor(
-    root,
-    { anchor, operationKey, scope: 'target' },
-    { count },
-  )
+  const verdict = verifyCamGuardAnchor(root, { anchor, operationKey, scope: 'target' }, { count })
   return verdict.verified
     ? { kind: 'resolved', anchor, verdict }
     : { kind: 'unresolved', reason: verdict.reason }

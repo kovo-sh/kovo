@@ -191,7 +191,9 @@ async function settleTenancy(
       ? ''
       : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
   const shadowed = victimMint ? state.bindings.adopted.length : 0
-  const anchorDiag = verdict.rejectedBy ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy) : undefined
+  const anchorDiag = verdict.rejectedBy
+    ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
+    : undefined
   if (anchorDiag) core.onCounter?.(anchorDiag)
   const note =
     verdict.rejectedBy === 'victim_object_binding_missing'

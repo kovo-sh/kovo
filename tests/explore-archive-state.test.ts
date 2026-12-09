@@ -5,8 +5,8 @@
  * (`runExploreRound` over a real `node:vm` realm + `VmRejectionScope`). The full exact-scrubbed body must land in
  * `<scratch>/exchanges/<runTag>-e1.body` with a matching SHA-256, while the fake sentinel credentials (request
  * `authorization` / `cookie`, response `set-cookie`, and their echoes in the body) never reach disk.
- * `openExploreState` must persist across two separate explore rounds; `createProveDisabledState` must refuse every
- * access inside `--prove` rounds.
+ * `openExploreState` must persist across two separate explore rounds; inside `--prove` rounds
+ * `createProveSnapshotState` reads a frozen snapshot whose writes stay round-local (C46).
  *
  * Defensive QA verification only: every exchange is a benign loopback GET against a test-owned fixture.
  */
@@ -22,14 +22,17 @@ import { after, before, describe, test } from 'node:test'
 
 import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
-  createProveDisabledState,
-  ExploreStateError,
   type ExploreRecordedExchange,
   type ExploreRoundIo,
-  openExploreState,
   type ProveExploreExchange,
   runExploreRound,
 } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  createProveSnapshotState,
+  ExploreStateError,
+  openExploreState,
+  readExploreStateSnapshot,
+} from '../src/server/verify/coding-prove/prove-explore-state.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -257,18 +260,33 @@ describe('explore-only kovo.state', () => {
     assert.deepEqual(s.get('k'), { v: 'id=kovo_exp_h1' })
   })
 
-  test('prove rounds fail closed on every operation (state_unavailable_in_prove)', () => {
-    for (const round of [1, 2] as const) {
-      const s = createProveDisabledState(round)
-      const refused = (e: unknown) =>
-        e instanceof ExploreStateError && e.reasonCode === 'state_unavailable_in_prove'
-      assert.throws(() => s.get('k'), refused)
-      assert.throws(() => s.set('k', 1), refused)
-      assert.throws(() => s.del('k'), refused)
-      assert.throws(() => s.keys(), refused)
-      assert.throws(() => s.all(), refused)
-      assert.ok(Object.isFrozen(s))
+  test('prove rounds read a frozen snapshot; writes stay round-local and never cross rounds', () => {
+    const snapshot = Object.freeze({ cursor: { page: 3 } })
+    const counters = new Map<string, number>()
+    const opts = {
+      realm: () => undefined,
+      onCounter: (n: string) => counters.set(n, (counters.get(n) ?? 0) + 1),
     }
+    const r1 = createProveSnapshotState(snapshot, opts)
+    const r2 = createProveSnapshotState(snapshot, opts)
+    assert.ok(Object.isFrozen(r1))
+    assert.deepEqual(r1.get('cursor'), { page: 3 })
+    r1.set('seen', [1])
+    assert.equal(r1.del('cursor'), true)
+    assert.deepEqual(r1.all(), { seen: [1] })
+    // Round 2 starts from the same frozen snapshot: Round 1's writes are discarded with it.
+    assert.deepEqual(r2.all(), { cursor: { page: 3 } })
+    assert.deepEqual(r2.keys(), ['cursor'])
+    assert.deepEqual(snapshot, { cursor: { page: 3 } })
+    assert.equal(counters.get('coding_prove.state.round_local_writes'), 2)
+    assert.throws(
+      () => r1.set('', 1),
+      (e: unknown) => e instanceof ExploreStateError && e.reasonCode === 'state_invalid_key',
+    )
+    assert.throws(
+      () => r1.set('n', 10n),
+      (e: unknown) => e instanceof ExploreStateError && e.reasonCode === 'state_not_serializable',
+    )
   })
 
   test('values read back are built inside the VM realm, never with the host Object.prototype', async () => {
@@ -307,7 +325,7 @@ describe('kovo.state through the real CodingProveHost', () => {
       }),
     })
 
-  test('explore rounds persist kovo.state; --prove rounds refuse it with a typed reason', async () => {
+  test('explore rounds persist kovo.state; --prove rounds read its frozen snapshot', async () => {
     const dir = scratch()
     const h = host()
     const first = await h.runExploreScript({
@@ -339,10 +357,16 @@ describe('kovo.state through the real CodingProveHost', () => {
 
     const prove = await h.runProofScript({
       oracle: 'tenancy_canary',
-      script: "kovo.state.get('cursor')",
+      script:
+        "console.log(JSON.stringify(kovo.state.get('cursor')), String(kovo.state.get('x')))\n" +
+        "kovo.state.set('x', kovo.round); console.log(String(kovo.state.get('x')))",
+      stateSnapshot: readExploreStateSnapshot(dir),
     })
     assert.equal(prove.confirmed, false)
-    assert.equal(prove.reasonCode, 'state_unavailable_in_prove', JSON.stringify(prove))
+    assert.notEqual(prove.errorClass, 'script_error', JSON.stringify(prove))
+    assert.deepEqual(prove.console?.round1, ['{"page":3} undefined', '1'])
+    // The explore file is never written by a proving round.
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')), { cursor: { page: 3 } })
   })
 
   test('explore exchanges archive under the host scratch dir with worker-readable modes', async () => {

@@ -17,7 +17,7 @@ import type {
   VerifyFindingArgs,
   VerifyFindingOutcome,
 } from '../src/server/engine/tools/verify-finding.ts'
-import { VERIFY_FINDING_ORACLES } from '../src/server/engine/coding-swarm/prove-premise-gap.ts'
+import { VERIFY_FINDING_ORACLES } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { CodingProveHost, resolveOracleRoute } from '../src/server/verify/coding-prove/index.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
@@ -253,17 +253,32 @@ test('clean twin: an oracle the host cannot route fails closed with oracle_not_r
   assert.equal(h.counters.get('kernel.script_sink_rejected.oracle_not_routable'), 1)
 })
 
-test('classes verify_finding knows still re-settle through verifyFinding (one authority)', async t => {
+test('C46 single settlement: classes verify_finding knows persist the host receipt, never re-replayed', async t => {
   stubHost(t, confirmed('cross_tenant_read'))
   const h = harness()
   const out = await h.kernel.runProofScript(proof('cross_tenant_read'))
   assert.equal(out.confirmed, true)
-  assert.equal(out.receiptId, 'vf-finding')
-  assert.equal(h.confirms.length, 0)
-  assert.deepEqual(
-    h.verifyCalls.map(c => [c.oracle, c.exchangeIds]),
-    [['tenancy_canary', ['r2-control', 'r2-probe']]],
-  )
+  assert.equal(out.receiptId, 'finding-1')
+  assert.equal(h.confirms.length, 1)
+  assert.equal(h.verifyCalls.length, 0, 'no Mode-A verifyFinding re-replay of a host-settled receipt')
+  assert.equal(h.confirms[0]!.vulnClass, resolveOracleRoute('cross_tenant_read')!.kernelVulnClass)
+  assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), 1)
+})
+
+test('C46 single settlement: the confirming round sub-class persists verbatim (sqli_error, not sqli)', async t => {
+  const oracle = 'query_differential'
+  stubHost(t, {
+    ...confirmed(oracle),
+    receipt: {
+      round1: { oracle, vulnClass: 'sqli_error', exchangeIds: ['r1-control', 'r1-probe'] },
+      round2: { oracle, vulnClass: 'sqli_error', exchangeIds: ['r2-control', 'r2-probe'] },
+    },
+  })
+  const h = harness()
+  const out = await h.kernel.runProofScript(proof(oracle))
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(h.verifyCalls.length, 0)
+  assert.equal(h.confirms[0]!.vulnClass, 'sqli_error')
 })
 
 test('relays the prove host verdict: a non-confirmed receipt never reaches the sink', () => {

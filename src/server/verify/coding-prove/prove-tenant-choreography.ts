@@ -213,7 +213,10 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
         ? [...before].reverse().find(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
         : undefined,
     ],
-    ['probe_path', [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path)],
+    [
+      'probe_path',
+      [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path),
+    ],
     ['latest', before.at(-1)],
   ]
   const picked = picks.find(([, e]) => e !== undefined)
@@ -829,7 +832,8 @@ export function tenancyAnchorFactsNote(
   const anchorStep = anchor
     ? `anchor=${stepOf(exchanges, anchor)} ${anchor.actorPersona} (tenant ${anchor.actorTenant ?? 'none'})`
     : 'anchor=none recorded'
-  const bound = boundObjectId === null ? 'seed canary (kernel-derived object)' : JSON.stringify(boundObjectId)
+  const bound =
+    boundObjectId === null ? 'seed canary (kernel-derived object)' : JSON.stringify(boundObjectId)
   const keys = anchor ? anchorObjectIdKeys(anchor.responseJson, canary) : []
   const earlier = exchanges.filter(
     e => e.seq < probe.seq && isAuthenticatedActor(e) && isHttp2xx(e.status),

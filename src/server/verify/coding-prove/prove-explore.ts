@@ -682,7 +682,12 @@ const KOVO_MATRIX_USAGE = 'await kovo.matrix(personas[], values[], async (person
 
 /** One `kovo.matrix` cell: the combination and its settled result (a failing cell never rejects the sweep). */
 export type KovoMatrixCell =
-  | { readonly persona: unknown; readonly value: unknown; readonly ok: true; readonly result: unknown }
+  | {
+      readonly persona: unknown
+      readonly value: unknown
+      readonly ok: true
+      readonly result: unknown
+    }
   | {
       readonly persona: unknown
       readonly value: unknown

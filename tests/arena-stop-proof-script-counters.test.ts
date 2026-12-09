@@ -100,6 +100,11 @@ test('signal stop counts final seam verdicts once, including a separate direct p
               findingCreated: true,
             }
           },
+          // C46 single settlement: a host-confirmed script persists its own 2-round receipt.
+          persistHostConfirmedReceipt: receipt => {
+            assert.equal(receipt.oracle, oracle)
+            return { findingId: 'host-finding', created: true }
+          },
         },
       },
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
@@ -141,7 +146,7 @@ test('signal stop counts final seam verdicts once, including a separate direct p
   const host = cell.hostStop(runtime.counters(), 4)
   assert.equal(host.stopReason, 'signal')
   assert.equal(result.confirmedCount, 2)
-  assert.equal(counters.get('kernel.script_persisted'), 1)
+  assert.equal(counters.get('kernel.script_host_receipt_persisted'), 1)
   assert.equal(counters.get('kernel.prove_calls'), 3)
   assert.deepEqual(host.topRejectedAttempts, [{ reasonCode: 'negative_control', count: 1 }])
 })

@@ -173,7 +173,9 @@ export function createProveSnapshotState(
   )
   const parse = (text: string): unknown => {
     const ctx = opts.realm()
-    return ctx === undefined ? JSON.parse(text) : (REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown)(text)
+    return ctx === undefined
+      ? JSON.parse(text)
+      : (REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown)(text)
   }
   const keyOf = (key: unknown): string => {
     if (typeof key !== 'string' || key.length === 0) {
@@ -205,7 +207,10 @@ export function createProveSnapshotState(
         if (prev === undefined) local.delete(k)
         else local.set(k, prev)
         opts.onCounter?.('coding_prove.explore.state_too_large')
-        throw new ExploreStateError('state_too_large', 'kovo.state: state exceeds the stateBytes bound')
+        throw new ExploreStateError(
+          'state_too_large',
+          'kovo.state: state exceeds the stateBytes bound',
+        )
       }
       opts.onCounter?.('coding_prove.state.round_local_writes')
     },
