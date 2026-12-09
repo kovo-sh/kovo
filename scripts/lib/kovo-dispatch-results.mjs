@@ -667,7 +667,10 @@ export async function runJobDone(argv, deps = {}) {
     }
   }
   const checked = parseJobDoneResultV1(result) // writer-side contract check: never emit an off-contract file
-  if (!checked.ok) throw new Error(`job-done: result for ${job.stream} violates JobDoneResultV1 (${checked.reason})`)
+  if (!checked.ok)
+    throw new Error(
+      `job-done: result for ${job.stream} violates JobDoneResultV1 (${checked.reason})`,
+    )
   writeFileSync(join(ctx.resultsDir, `${job.stream}.json`), JSON.stringify(checked.value))
   return 0
 }
