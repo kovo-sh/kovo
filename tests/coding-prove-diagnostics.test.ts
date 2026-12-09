@@ -403,7 +403,10 @@ describe('protocol-faithful ensureAnonControl', () => {
       personas: PERSONAS,
       send: async (persona, req) => {
         sent.push({ persona, req })
-        return { status: 403, headers: {}, body: '{}' }
+        // The probe must succeed: a target-denied probe settles as probe_denied_by_target before any anon replay.
+        return persona === 'anonymous'
+          ? { status: 403, headers: {}, body: '{}' }
+          : { status: 200, headers: {}, body: '{}' }
       },
     })
     await host.runProofScript({
