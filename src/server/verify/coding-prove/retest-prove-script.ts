@@ -5,7 +5,9 @@
  *
  * Verdicts are fail closed: `fixed` is returned ONLY when the script ran cleanly and the kernel refuted Round 1.
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap or glue-class
- * rejection, an unroutable oracle, an invalid artifact, or persona-binding drift are all `inconclusive`.
+ * rejection, an unroutable oracle, an invalid artifact, or persona-binding drift are all `inconclusive`. The retest's
+ * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
+ * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { classifyKernelRejectCode } from '../leads/reject-lattice.ts'
@@ -29,15 +31,18 @@ export interface ProveScriptRetestResult {
   readonly settled: ProofScriptOutcome | null
 }
 
-/** The retest's prove-host wiring (the target's single-hop brokered send and the current run personas). */
+/** The retest's prove-host wiring (the target's single-hop recording send, current run personas, explicit ports). */
 export interface RetestProveScriptDeps {
   readonly runId: string
+  /** Records every hop into `evidence`'s fact log (see `bindRecordedEvidence`). */
   readonly send: CodingProveHostOptions['send']
   readonly personas: readonly CodingProvePersonaInfo[]
   /** Defaults to the artifact's `targetOrigin` alone. */
   readonly allowedOrigins?: readonly string[]
-  readonly factLog?: CodingProveHostOptions['factLog']
-  readonly getRoleDenialWitnesses?: CodingProveHostOptions['getRoleDenialWitnesses']
+  readonly evidence: CodingProveHostOptions['evidence']
+  readonly getRoleDenialWitnesses: NonNullable<CodingProveHostOptions['getRoleDenialWitnesses']>
+  readonly kernel: CodingProveHostOptions['kernel']
+  readonly endSession: CodingProveHostOptions['endSession']
   readonly onCounter?: (name: string, delta?: number) => void
   /** Per-round timeout (host default when absent). */
   readonly timeoutMs?: number
@@ -112,8 +117,10 @@ export async function retestProveScript(
       : [artifact.targetOrigin, ...allowedOrigins],
     send: deps.send,
     personas: deps.personas,
-    ...(deps.factLog ? { factLog: deps.factLog } : {}),
-    ...(deps.getRoleDenialWitnesses ? { getRoleDenialWitnesses: deps.getRoleDenialWitnesses } : {}),
+    evidence: deps.evidence,
+    getRoleDenialWitnesses: deps.getRoleDenialWitnesses,
+    kernel: deps.kernel,
+    endSession: deps.endSession,
     ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
   })
   if (!host.routesOracle(artifact.oracle)) {

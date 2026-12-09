@@ -5,10 +5,18 @@
  *
  * Personas are projected with the seam principal projection's tenant / role rule (`classifyPersonaMetadata`), so a
  * changed tenant / role / auth binding surfaces as `role_binding_drift` (inconclusive), never a false `fixed`.
+ *
+ * Every retest hop is recorded into the trial's own `HostFactLog` (bound as `recorded` evidence), so terminal oracles
+ * settle through the kernel exactly as at confirmation instead of failing as an unbound fact log. The trial binds its
+ * own confirmation kernel, no live role-denial ledger (RBAC settles on the persisted role premise), and leaves session
+ * jars to the broker's per-run state.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
+import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
+import { HostFactLog } from '../host-fact-log.ts'
+import { createKernel } from '../kernel/index.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import type { Store } from '../store.ts'
@@ -18,6 +26,11 @@ import {
   type PersistedProveArtifact,
 } from '../verify/coding-prove/prove-artifact.ts'
 import type { CodingProvePersonaInfo } from '../verify/coding-prove/prove-host.ts'
+import {
+  bindRecordedEvidence,
+  NO_ROLE_DENIAL_WITNESSES,
+  NO_SESSION_JARS,
+} from '../verify/coding-prove/prove-host-ports.ts'
 import type { RetestProveScriptDeps } from '../verify/coding-prove/retest-prove-script.ts'
 
 /** The finding's stored prove artifact (`null` for findings confirmed without one); a malformed row throws. */
@@ -62,12 +75,18 @@ function grantProvePersonas(grant: Grant): CodingProvePersonaInfo[] {
 const brokerSessionHandle = (session: string): string =>
   `p-${createHash('sha256').update(session, 'utf8').digest('hex').slice(0, 24)}`
 
-/** Single-hop brokered send (never follows redirects) through the Gate-6 trial's scoped broker + grant. */
+/**
+ * Single-hop brokered send (never follows redirects) through the Gate-6 trial's scoped broker + grant; each hop is
+ * recorded into `factLog` under a trial-unique exchange id stamped on `x-kovo-exchange-id`.
+ */
 function brokerProveSend(
   broker: RequestBroker,
   grant: Grant,
   scope: { runId: string; assignmentId?: string },
+  factLog: HostFactLog,
+  tenantOf: (persona: string) => string | null,
 ): RetestProveScriptDeps['send'] {
+  let seq = 0
   return async (
     persona: string,
     req: RuntimeHttpRequest,
@@ -75,24 +94,28 @@ function brokerProveSend(
   ): Promise<RuntimeHttpResponse> => {
     const url = new URL(req.url)
     const anonymous = canonicalPersonaId(persona) === ANONYMOUS_PERSONA
-    const res = await broker.executeHttp(
-      {
-        origin: url.origin,
-        method: req.method.toUpperCase() as HttpMethod,
-        pathAndQuery: `${url.pathname}${url.search}`,
-        ...(req.headers ? { headers: { ...req.headers } } : {}),
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
-        ...(anonymous ? {} : { persona }),
-        ...(req.session ? { session: brokerSessionHandle(req.session) } : {}),
-        runId: scope.runId,
-        ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
-        followRedirects: false,
-      },
-      grant,
-      signal,
-    )
-    return { status: res.status, headers: { ...res.respHeaders }, body: res.body }
+    const brokerReq: BrokerHttpRequest = {
+      origin: url.origin,
+      method: req.method.toUpperCase() as HttpMethod,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      ...(req.headers ? { headers: { ...req.headers } } : {}),
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+      ...(anonymous ? {} : { persona }),
+      ...(req.session ? { session: brokerSessionHandle(req.session) } : {}),
+      runId: scope.runId,
+      ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
+      followRedirects: false,
+    }
+    const startedAt = Date.now()
+    const res = await broker.executeHttp(brokerReq, grant, signal)
+    const exchangeId = `${scope.runId}:g6:x${++seq}`
+    factLog.recordBrokerExchange(exchangeId, brokerReq, res, {
+      actorTenant: anonymous ? null : tenantOf(persona),
+      startedAt,
+    })
+    const headers = { ...res.respHeaders, 'x-kovo-exchange-id': exchangeId }
+    return { status: res.status, headers, body: res.body }
   }
 }
 
@@ -105,14 +128,29 @@ export function gate6ProveRetestDeps(input: {
   artifact: PersistedProveArtifact
   onCounter?: (name: string) => void
 }): RetestProveScriptDeps {
+  const personas = grantProvePersonas(input.grant)
+  const tenants = new Map(personas.map(p => [p.id, p.tenant]))
+  const factLog = new HostFactLog({
+    signingKey: randomBytes(32).toString('hex'),
+    runId: input.runId,
+  })
+  const scope = {
+    runId: input.runId,
+    ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
+  }
+  const recording = bindRecordedEvidence(
+    factLog,
+    brokerProveSend(input.broker, input.grant, scope, factLog, p => tenants.get(p) ?? null),
+  )
   return {
     runId: input.runId,
-    send: brokerProveSend(input.broker, input.grant, {
-      runId: input.runId,
-      ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
-    }),
-    personas: grantProvePersonas(input.grant),
+    send: recording.send,
+    personas,
     allowedOrigins: [input.artifact.targetOrigin],
+    evidence: recording.evidence,
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    kernel: createKernel(),
+    endSession: NO_SESSION_JARS,
     ...(input.onCounter ? { onCounter: input.onCounter } : {}),
   }
 }

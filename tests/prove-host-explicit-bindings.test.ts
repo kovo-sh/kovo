@@ -17,6 +17,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -92,6 +93,7 @@ async function harness() {
   const app = await startApp()
   const counters: string[] = []
   const host = createCodingProveHost({
+    ...proveHostTestPorts(),
     runId: `explicit-bindings-${randomUUID()}`,
     targetOrigin: app.origin,
     personas: [

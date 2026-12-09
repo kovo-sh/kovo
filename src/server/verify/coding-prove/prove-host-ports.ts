@@ -1,0 +1,86 @@
+/**
+ * Explicit `CodingProveHost` seam ports (SEAM-ADT-AUDIT): the fact-log evidence binding terminal settlement reads and
+ * the round session-jar disposal. Neither is optional: a caller either binds a recording fact log (plus the exchange ids
+ * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
+ * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
+ */
+import { assertNever } from '../../run-status.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type { CodingProveHostOptions } from './prove-host.ts'
+
+/** Host machine code for a terminal round settled without a bound fact log (host wiring defect, glue class). */
+export const FACT_LOG_UNBOUND = 'fact_log_unbound'
+
+/**
+ * The prove host's fact-log custody. `recorded`: the run fact log plus EXACTLY the exchange ids the host's transport
+ * recorded into it (terminal evidence only ever cites these). `unbound`: no recording fact log exists for this host.
+ */
+export type ProveEvidenceBinding =
+  | {
+      readonly kind: 'recorded'
+      readonly factLog: HostFactLog
+      readonly recordedIds: ReadonlySet<string>
+    }
+  | { readonly kind: 'unbound'; readonly reason: string }
+
+/** The bound fact log, else `undefined` for an `unbound` binding (exhaustive over the ADT). */
+export function evidenceFactLog(evidence: ProveEvidenceBinding): HostFactLog | undefined {
+  switch (evidence.kind) {
+    case 'recorded':
+      return evidence.factLog
+    case 'unbound':
+      return undefined
+    default:
+      return assertNever(evidence, 'ProveEvidenceBinding')
+  }
+}
+
+/** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
+export type ProveSessionEnd = (session: string) => void
+
+/**
+ * The prove host holds no session jars of its own: the transport (the run broker) owns every round session jar and
+ * releases it with its per-run state, so round end has nothing host-side to dispose.
+ */
+export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
+
+/** Host-recorded same-tenant role-denial witnesses (RBAC premise source when the script declares none). */
+export type ProveRoleWitnesses = (filter?: {
+  readonly origin?: string
+  readonly tenant?: string
+  readonly memberCredKey?: string
+}) => readonly LiveDynamicDenialWitness[]
+
+/**
+ * No live role-denial ledger backs this host: an RBAC round settles only on its declared (persisted) role premise, and
+ * without one the kernel's premise gap stays inconclusive (`premise_gap`), never a refutation.
+ */
+export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnesses = () => []
+
+/** Response header carrying the fact-log exchange id a recording transport assigned to the hop. */
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+type ProveSend = CodingProveHostOptions['send']
+
+/**
+ * Bind a transport that records every hop into `factLog` (and stamps its id on `x-kovo-exchange-id`) as `recorded`
+ * evidence: only ids the transport returned AND the fact log holds join `recordedIds`, so an unrecorded or synthesized
+ * exchange id can never become terminal evidence. The set lives exactly as long as the returned send / binding.
+ */
+export function bindRecordedEvidence(
+  factLog: HostFactLog,
+  send: ProveSend,
+): { readonly send: ProveSend; readonly evidence: ProveEvidenceBinding } {
+  const recordedIds = new Set<string>()
+  const recording: ProveSend = async (persona, req, signal, custody) => {
+    const res = await send(persona, req, signal, custody)
+    const id = res.headers[EXCHANGE_ID_HEADER]
+    if (id !== undefined && factLog.getExchange(id) !== undefined) recordedIds.add(id)
+    return res
+  }
+  return {
+    send: send.byteBodies === true ? Object.assign(recording, { byteBodies: true }) : recording,
+    evidence: { kind: 'recorded', factLog, recordedIds },
+  }
+}

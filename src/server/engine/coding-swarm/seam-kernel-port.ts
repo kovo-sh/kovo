@@ -45,6 +45,12 @@ import type {
   CodingProveRejection,
 } from '../../verify/coding-prove/prove-host.ts'
 import { buildPersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
+import {
+  bindRecordedEvidence,
+  NO_SESSION_JARS,
+  type ProveEvidenceBinding,
+} from '../../verify/coding-prove/prove-host-ports.ts'
+import { createKernel } from '../../kernel/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { classifyKernelRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -201,13 +207,22 @@ export function createSeamKernelPort(
     tapRoundRejection(st, r)
     if (r.probe && isPremiseGap(r)) pendingPremiseGaps.set(r.probe.exchangeId, r)
   }
+  // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
+  const factLog = st.seam.swarmRuntime?.factLog ?? null
+  const recording: { send: CodingProveHostOptions['send']; evidence: ProveEvidenceBinding } =
+    factLog
+      ? bindRecordedEvidence(factLog, proveSend)
+      : { send: proveSend, evidence: { kind: 'unbound', reason: 'seam_fact_log_absent' } }
   const proveHost = createCodingProveHost({
     runId: st.runId,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
-    send: proveSend,
+    send: recording.send,
     personas,
-    ...(st.seam.swarmRuntime?.factLog ? { factLog: st.seam.swarmRuntime.factLog } : {}),
+    evidence: recording.evidence,
+    // The port's one bound confirmation kernel; round session jars live in (and are released by) the run broker.
+    kernel: createKernel(),
+    endSession: NO_SESSION_JARS,
     ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected,

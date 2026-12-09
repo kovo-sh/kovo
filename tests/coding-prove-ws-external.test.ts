@@ -32,6 +32,7 @@ import {
   ProveWsRequestError,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-c38-9d1e7a4f2b'
@@ -177,9 +178,10 @@ type SendFn = (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpR
 function hostFor(
   origin: string,
   send: SendFn,
-  extra: Partial<CodingProveHostOptions> = {},
+  extra: Partial<Omit<CodingProveHostOptions, 'evidence' | 'kernel' | 'endSession'>> = {},
 ): ReturnType<typeof createCodingProveHost> {
   return createCodingProveHost({
+    ...proveHostTestPorts(),
     runId: 'run-c38',
     targetOrigin: origin,
     send,
