@@ -146,7 +146,7 @@ describe('kovo-dispatch --title / --why', () => {
     assert.match(job.runBatchJob.cmd, /^unset KOVO_WORKER_WHY$/m)
   })
 
-  it('--batch array accepts per-job title/why; object manifest { title, jobs } sets the wave title', async () => {
+  it('--dag array accepts per-job title/why; object manifest { title, jobs } sets the wave title', async () => {
     const { root, repo } = makeRepo()
     const jobs = [
       {
@@ -159,7 +159,7 @@ describe('kovo-dispatch --title / --why', () => {
       { stream: 'b-two', promptFile: 'brief.md', mode: 'research' },
     ]
     writeFileSync(join(root, 'arr.json'), JSON.stringify(jobs))
-    const a = await run(['--batch', join(root, 'arr.json'), '--dry-run'], repo)
+    const a = await run(['--dag', join(root, 'arr.json'), '--dry-run', '--json'], repo)
     assert.equal(a.code, 0, a.stderr)
     const pa = JSON.parse(a.stdout)
     assert.deepEqual(
@@ -169,17 +169,17 @@ describe('kovo-dispatch --title / --why', () => {
     assert.equal(pa.waveTitle, undefined)
 
     writeFileSync(join(root, 'obj.json'), JSON.stringify({ title: 'Activity\npanel wave', jobs }))
-    const o = await run(['--batch', join(root, 'obj.json'), '--dry-run'], repo)
+    const o = await run(['--dag', join(root, 'obj.json'), '--dry-run', '--json'], repo)
     assert.equal(o.code, 0, o.stderr)
     assert.equal(JSON.parse(o.stdout).waveTitle, 'Activity panel wave')
     const w = await run(
-      ['--batch', join(root, 'obj.json'), '--wave-title', 'CLI wins', '--dry-run'],
+      ['--dag', join(root, 'obj.json'), '--wave-title', 'CLI wins', '--dry-run', '--json'],
       repo,
     )
     assert.equal(JSON.parse(w.stdout).waveTitle, 'CLI wins')
 
     writeFileSync(join(root, 'bad.json'), JSON.stringify({ title: 'x', jobs, extra: 1 }))
-    const bad = await run(['--batch', join(root, 'bad.json'), '--dry-run'], repo)
+    const bad = await run(['--dag', join(root, 'bad.json'), '--dry-run'], repo)
     assert.equal(bad.code, 2)
     assert.match(bad.stderr, /unknown key\(s\): extra/)
   })
@@ -245,7 +245,7 @@ describe('kovo-dispatch --title / --why', () => {
         ],
       }),
     )
-    const batch = await run(['--batch', join(root, 'b.json')], repo, {
+    const batch = await run(['--dag', join(root, 'b.json')], repo, {
       runBatch,
       readUsageQuota: () => null,
     })

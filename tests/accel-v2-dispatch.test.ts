@@ -284,12 +284,12 @@ describe('kovo-dispatch --kernel-review flag', () => {
     const readFile = () =>
       JSON.stringify([{ stream: 'a', promptFile: 'p.md', kernelReview: 'yes' }])
     assert.throws(
-      () => parseDispatchArgs(['--batch', 'b.json'], { readFile }),
+      () => parseDispatchArgs(['--dag', 'b.json'], { readFile }),
       /kernelReview must be a boolean/,
     )
     const ok = () => JSON.stringify([{ stream: 'a', promptFile: 'p.md', kernelReview: true }])
     assert.equal(
-      parseDispatchArgs(['--batch', 'b.json'], { readFile: ok }).jobs[0].kernelReview,
+      parseDispatchArgs(['--dag', 'b.json'], { readFile: ok }).jobs[0].kernelReview,
       true,
     )
   })

@@ -108,7 +108,7 @@ describe('withSeamContractPreamble', () => {
       ]),
     )
     const plan = cli.buildDispatchPlan(
-      cli.parseDispatchArgs(['--batch', batch, '--pool', 'local'], { cwd: dir }),
+      cli.parseDispatchArgs(['--dag', batch, '--pool', 'local'], { cwd: dir }),
       ctx,
       planDeps,
     )
@@ -130,7 +130,7 @@ describe('withSeamContractPreamble', () => {
     assert.equal(big.seamPreamble, 'skipped:max-prompt-bytes')
     assert.equal(big.promptSha256, sha256(files[join(dir, 'big.md')]))
 
-    const off = cli.parseDispatchArgs(['--batch', batch, '--pool', 'local', '--no-seam-preamble'], {
+    const off = cli.parseDispatchArgs(['--dag', batch, '--pool', 'local', '--no-seam-preamble'], {
       cwd: dir,
     })
     const offPlan = cli.buildDispatchPlan(off, ctx, planDeps)

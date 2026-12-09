@@ -1,6 +1,6 @@
 /**
  * Human-readable dispatch labels (`ACT-TITLES: a`): an optional plain-English `title` and 1-line `why`
- * per dispatched job (plus an optional batch/DAG `wave_title`), so Pino's Activity panel can show what a
+ * per dispatched job (plus an optional DAG `wave_title`), so Pino's Activity panel can show what a
  * job does and why instead of a bare stream slug.
  *
  * Labels are display metadata only: they never affect placement, merging, or the worker prompt. They are
@@ -8,6 +8,8 @@
  * in `[kovo-dispatch] start` / `[dispatch-worker] start` lines and persisted on the worker-registry entry.
  * Omitting them keeps every existing caller byte-for-byte unchanged.
  */
+
+import { resolve } from 'node:path'
 
 export const WORKER_TITLE_ENV = 'KOVO_WORKER_TITLE'
 export const WORKER_WHY_ENV = 'KOVO_WORKER_WHY'
@@ -93,19 +95,25 @@ export function withoutLabelEnv(env = {}) {
 }
 
 /**
- * Unwrap a `--batch` / `--dag` manifest: a bare job array, or `{ "title"?: "...", "jobs": [...] }`.
- * Returns `{ list, waveTitle }` (`waveTitle` '' when absent).
+ * Read a DAG manifest as a bare job array or as jobs with an optional display title.
  */
-export function unwrapManifest(parsed, flag, UsageError = Error) {
-  if (Array.isArray(parsed)) return { list: parsed, waveTitle: '' }
-  if (!parsed || typeof parsed !== 'object') return { list: parsed, waveTitle: '' }
+export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
+  const path = resolve(cwd, file)
+  let parsed
+  try {
+    parsed = JSON.parse(readFile(path))
+  } catch (err) {
+    throw new UsageError(`cannot read --dag ${file}: ${err?.message ?? err}`)
+  }
+  if (Array.isArray(parsed) || !parsed || typeof parsed !== 'object')
+    return { path, list: parsed, waveTitle: '' }
   const unknown = Object.keys(parsed).filter(k => !MANIFEST_OBJECT_KEYS.has(k))
   if (unknown.length) {
     throw new UsageError(
-      `${flag} manifest object has unknown key(s): ${unknown.join(', ')} (allowed: title, jobs)`,
+      `--dag manifest object has unknown key(s): ${unknown.join(', ')} (allowed: title, jobs)`,
     )
   }
   if (parsed.title !== undefined && typeof parsed.title !== 'string')
-    throw new UsageError(`${flag} manifest title must be a string`)
-  return { list: parsed.jobs, waveTitle: sanitizeLabel(parsed.title) }
+    throw new UsageError('--dag manifest title must be a string')
+  return { path, list: parsed.jobs, waveTitle: sanitizeLabel(parsed.title) }
 }

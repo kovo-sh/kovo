@@ -139,7 +139,7 @@ describe('--target-branch / --promote-main planning', () => {
     )
   })
 
-  it('--dry-run --batch plans every job from the existing target tip; no main merge, a per-target fast-merge instead', () => {
+  it('--dry-run --dag plans every job from the existing target tip; no main merge, a per-target fast-merge instead', () => {
     const { root, repo, brief, head } = makeRepo()
     git(repo, 'checkout', '-q', '-b', 'agents/test-int')
     writeFileSync(join(repo, 'int.txt'), 'int\n')
@@ -157,13 +157,14 @@ describe('--target-branch / --promote-main planning', () => {
     )
     const r = cli(
       [
-        '--batch',
+        '--dag',
         manifest,
         '--auto-merge',
         '--target-branch',
         'agents/test-int',
         '--promote-main',
         '--dry-run',
+        '--json',
       ],
       repo,
     )
