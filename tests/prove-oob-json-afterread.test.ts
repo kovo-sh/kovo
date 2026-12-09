@@ -188,14 +188,14 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
   it('clean twin A: a blind webhook whose readback never echoes the secret rejects (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep('oob-json-blind', 'blind')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode, /oob_external_blind_webhook_only/)
+    assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
   it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_hit (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep('oob-json-blocked', 'blocked', 150)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode, /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })
