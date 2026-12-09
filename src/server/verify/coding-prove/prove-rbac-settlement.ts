@@ -1,15 +1,20 @@
 /**
  * `intra_tenant_rbac` settlement for `CodingProveHost` proof rounds (`layer: verify`, selection only).
  *
- * Privilege is RELATIVE and behavioral, never a fixed role-name cutoff: persona A outranks persona B in a tenant when
- *   - the operator-declared roles order them (`roleRank(A) > roleRank(B)`, both configured), or
+ * Privilege is RELATIVE and behavioral (`core/auth/persona-rank.ts`): persona A outranks persona B in a tenant when
+ *   - the operator-declared roles order them (ascending kernel-parity `rankRole`, both ranked), or
  *   - a host-recorded same-tenant denial witness (`getRoleDenialWitnesses`: A's request 2xx where B was denied) shows
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
  * configured persona outranks; the privileged control is the bound `privilegedControl` / `control` slot, else a
- * same-tenant exchange whose persona outranks the probe's. The untouched kernel judges premise, control and probe.
+ * same-tenant exchange whose persona outranks the probe's. `--guard-anchor` binds a host-verified source guard premise per
+ * round. The untouched kernel judges premise, control and probe.
  */
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { createPersonaRankPort } from '../../core/auth/persona-rank.ts'
+import type {
+  ProofScriptGuardAnchor,
+  ProofScriptInput,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { buildOracleFactGraph, oracleFactId } from '../../kernel/oracles/tenancy-visibility.ts'
@@ -19,15 +24,15 @@ import type {
   IntraTenantRbacInput,
   IntraTenantRolePremise,
 } from '../../kernel/index.ts'
-import { roleRank } from '../../oracle-invariants.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { findMarkerField, norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   resolveLiveDynamicRolePremise,
   type DynamicPremiseUnresolvedReason,
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
+import type { ProveGuardAnchorPort } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -39,40 +44,6 @@ export interface ProveRbacPersona {
   readonly id: string
   readonly tenant: string | null
   readonly role: string | null
-}
-
-/** Relative privilege order of the run's personas inside one tenant. */
-interface ProvePrivilegeOrder {
-  readonly outranks: (persona: string, than: string, tenant: string | null) => boolean
-}
-
-const declaredRankOf = (role: string | null | undefined): number | null => roleRank(role ?? '')
-
-/** Declared relative role order, plus non-contradicted host-recorded denial witnesses. */
-function provePrivilegeOrder(
-  witnesses: readonly LiveDynamicDenialWitness[],
-  roleOf: (persona: string) => string | null,
-): ProvePrivilegeOrder {
-  const key = (tenant: string | null, a: string, b: string): string =>
-    JSON.stringify([norm(tenant), norm(a), norm(b)])
-  const witnessed = new Set(
-    witnesses.flatMap(w =>
-      w.ownerExchange.persona && w.memberExchange.persona
-        ? [key(w.tenant, w.ownerExchange.persona, w.memberExchange.persona)]
-        : [],
-    ),
-  )
-  const declaredGt = (a: string, b: string): boolean => {
-    const ra = declaredRankOf(roleOf(a)),
-      rb = declaredRankOf(roleOf(b))
-    return ra !== null && rb !== null && ra > rb
-  }
-  return {
-    outranks: (persona, than, tenant) =>
-      norm(persona) !== norm(than) &&
-      (declaredGt(persona, than) ||
-        (witnessed.has(key(tenant, persona, than)) && !declaredGt(than, persona))),
-  }
 }
 
 export interface ProveRbacSettlementDeps {
@@ -87,6 +58,8 @@ export interface ProveRbacSettlementDeps {
       }) => readonly LiveDynamicDenialWitness[])
     | undefined
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
+  /** Host source guard-anchor verifier `input.guardAnchor` binds through (per round, re-validated by the kernel). */
+  readonly guardAnchors: ProveGuardAnchorPort
 }
 
 export interface ProveRbacSettlementResult {
@@ -131,6 +104,86 @@ function probeDeniedByTarget(
       probeDeniedNote(probe.status, fact.hasTypedDenialError) +
       ' The lower-role probe was refused, so no role premise or replay can confirm this operation for that persona;' +
       ' probe a different operation or pursue a different oracle.',
+  }
+}
+
+type GuardAnchorBinding =
+  | { readonly kind: 'bound'; readonly premise: IntraTenantRolePremise }
+  | { readonly kind: 'rejected'; readonly reasonCode: string; readonly hint: string }
+
+const isParamSeg = (seg: string): boolean => seg.startsWith(':') || seg.startsWith('{')
+const pathSegs = (p: string): string[] => (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)
+
+/**
+ * Bind a `--guard-anchor` to THIS round's probe: the host AST-verifies the anchor (`guardAnchors.verify`) keyed to the
+ * kernel's own operation key of the probe. `target` binds the guard to the probe operation; `sibling` hydrates the
+ * per-round lattice fields the kernel re-validates (`tenant_resource_admin`, the probe's last templated non-actor
+ * path subject, its router template, the probe persona as actor subject). A read probe, a probe whose only templated
+ * subject is the actor, or an unverified anchor binds nothing (fail closed, never a fallback premise).
+ */
+function bindProveGuardAnchor(
+  port: ProveGuardAnchorPort,
+  anchor: ProofScriptGuardAnchor,
+  probe: RecordedProveExchange,
+): GuardAnchorBinding {
+  const reject = (code: string, hint: string): GuardAnchorBinding => ({
+    kind: 'rejected',
+    reasonCode: `guard_anchor_${code}`,
+    hint,
+  })
+  if (port.kind === 'unavailable')
+    return reject(
+      'unavailable',
+      `no mounted source repository (${port.reason}); omit --guard-anchor`,
+    )
+  const view = toRbacExchange(probe)
+  const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
+  if (!fact) return reject('probe_unparsable', 'the probe exchange has no kernel fact view')
+  const scope = anchor.scope
+  if (scope === 'sibling' && fact.isReadOperation)
+    return reject(
+      'sibling_read_probe',
+      'a sibling guard never licenses a read probe; probe a mutation',
+    )
+  const res = port.verify({ anchor: anchor.anchor, operationKey: fact.operationKey, scope })
+  if (!res.verified)
+    return reject(
+      res.reason,
+      `--guard-anchor ${anchor.anchor} failed host AST verification (${res.reason})`,
+    )
+  const base = {
+    kind: 'whitebox_guard' as const,
+    hostVerified: true,
+    operationKey: fact.operationKey,
+    requiredRole: res.requiredRole,
+    file: res.file,
+    line: res.line,
+    symbol: res.symbol,
+    guardPattern: res.guardPattern,
+  }
+  if (scope === 'target') return { kind: 'bound', premise: { ...base, scope } }
+  const q = pathSegs(fact.pathTemplate),
+    c = pathSegs(fact.pathAndQuery)
+  const actor = probe.actorPersona.trim().toLowerCase()
+  const i =
+    q.length === c.length
+      ? q.findLastIndex((seg, k) => isParamSeg(seg) && c[k]!.toLowerCase() !== actor)
+      : -1
+  if (i < 1)
+    return reject(
+      'sibling_no_subject',
+      'the probe path carries no templated non-actor sibling subject',
+    )
+  return {
+    kind: 'bound',
+    premise: {
+      ...base,
+      scope,
+      routeTemplate: `/${q.slice(0, i + 1).join('/')}`,
+      effectKind: 'tenant_resource_admin',
+      targetSubject: c[i]!,
+      actorSubject: probe.actorPersona,
+    },
   }
 }
 
@@ -183,10 +236,10 @@ export async function settleProveIntraTenantRbac(
   pathTemplate: string | undefined,
   mutationMarker: string | undefined,
 ): Promise<ProveRbacSettlementResult> {
-  const order = provePrivilegeOrder(
-    deps.getRoleDenialWitnesses?.() ?? [],
-    p => deps.personaInfoOf(p).role,
-  )
+  const order = createPersonaRankPort({
+    witnesses: deps.getRoleDenialWitnesses?.() ?? [],
+    roleOf: p => deps.personaInfoOf(p).role,
+  })
   const outranked = (e: RecordedProveExchange): boolean =>
     e.actorPersona !== 'anonymous' &&
     deps.personas.some(
@@ -232,6 +285,19 @@ export async function settleProveIntraTenantRbac(
 
   let premise: IntraTenantRolePremise | null =
     (input.rolePremise as IntraTenantRolePremise | null | undefined) ?? null
+  if (!premise && input.guardAnchor) {
+    const anchored = bindProveGuardAnchor(deps.guardAnchors, input.guardAnchor, probe)
+    if (anchored.kind === 'rejected') {
+      return {
+        confirmed: false,
+        pathTemplate: normalizePathTemplate(probe.path),
+        failedStage: 'guard_anchor_unbound',
+        reasonCode: anchored.reasonCode,
+        hint: anchored.hint,
+      }
+    }
+    premise = anchored.premise
+  }
   const extraTranscript: IntraTenantRbacExchange[] = []
   // Host-recorded same-tenant denial witnesses consulted for the premise (surfaced on a missing-premise rejection).
   let denialWitnessCount = 0

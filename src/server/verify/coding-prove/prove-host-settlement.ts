@@ -202,6 +202,7 @@ async function settleIntraTenantRbac(
     credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
     getRoleDenialWitnesses: core.getRoleDenialWitnesses,
     ensureAnonControl: (probe: RecordedRoundExchange) => ensureAnonControl(core, state, probe),
+    guardAnchors: core.guardAnchors,
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext

@@ -133,6 +133,8 @@ export async function retestProveScript(
     endSession: deps.endSession,
     // A Gate-6 trial lab has no run canary broker: an OOB-rule retest settles glue (`inconclusive`), never `fixed`.
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
+    // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
+    guardAnchors: { kind: 'unavailable', reason: 'gate6_retest_replays_recorded_premise' },
     ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
   })
   if (!host.routesOracle(artifact.oracle)) {

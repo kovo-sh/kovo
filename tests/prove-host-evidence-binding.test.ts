@@ -170,6 +170,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       kernel,
       endSession: NO_SESSION_JARS,
       oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
+      guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     })
     await host.runProofScript({
       oracle: 'auth_state_machine',

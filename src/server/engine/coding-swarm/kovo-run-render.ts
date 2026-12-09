@@ -17,6 +17,7 @@
  */
 import type {
   ExploreScriptOutcome,
+  ProofScriptGuardAnchor,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
@@ -30,10 +31,33 @@ export interface KovoRunArgs {
   readonly op?: string
   readonly path?: string
   readonly hypothesis?: string
+  /** `--guard-anchor <relPath:line>`: a source role guard the host AST-verifies (validated by `proveGuardAnchorOf`). */
+  readonly guardAnchor?: string
+  /** `--guard-scope target|sibling` (default `target`); only valid with `--guard-anchor`. */
+  readonly guardScope?: string
 }
 
-const KOVO_RUN_FLAGS = ['prove', 'mode', 'from', 'op', 'path', 'hypothesis'] as const
+const KOVO_RUN_FLAGS = [
+  'prove',
+  'mode',
+  'from',
+  'op',
+  'path',
+  'hypothesis',
+  'guard-anchor',
+  'guard-scope',
+] as const
 type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]
+const ARG_KEY: Readonly<Record<KovoRunFlag, keyof KovoRunArgs>> = {
+  prove: 'prove',
+  mode: 'mode',
+  from: 'from',
+  op: 'op',
+  path: 'path',
+  hypothesis: 'hypothesis',
+  'guard-anchor': 'guardAnchor',
+  'guard-scope': 'guardScope',
+}
 
 /**
  * The ONE source of `kovo-run` flag documentation: every flag the parser accepts (`KOVO_RUN_FLAGS`) must have an entry
@@ -46,6 +70,14 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<Record<KovoRunFlag, { arg: string; hel
   op: { arg: '<opId>', help: 'operation id the proof targets' },
   path: { arg: '<targetPath>', help: 'target path the proof targets' },
   hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict' },
+  'guard-anchor': {
+    arg: '<relPath:line>',
+    help: 'intra_tenant_rbac: source role guard (decorator / middleware / role check) the host AST-verifies',
+  },
+  'guard-scope': {
+    arg: '<target|sibling>',
+    help: 'the anchored guard protects the probed route (target) or a non-self sibling resource router (sibling)',
+  },
 }
 
 /**
@@ -95,7 +127,31 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
       return `kovo-run: --${stray[0]} is only valid with --prove <oracle>\n${KOVO_RUN_USAGE}`
     }
   }
-  return out
+  const args: Partial<Record<keyof KovoRunArgs, string>> = {}
+  for (const f of KOVO_RUN_FLAGS) if (out[f] !== undefined) args[ARG_KEY[f]] = out[f]
+  return args
+}
+
+const GUARD_ANCHOR_RE = /^[^\s:][^\s]*:[1-9]\d*$/
+
+/**
+ * The validated `--guard-anchor` / `--guard-scope` pair for `ProofScriptInput.guardAnchor` (`{}` when absent), or a
+ * usage error: a scope without an anchor, a scope other than `target` / `sibling`, or an anchor not `relPath:line`.
+ */
+export function proveGuardAnchorOf(
+  args: KovoRunArgs,
+): { readonly guardAnchor?: ProofScriptGuardAnchor } | string {
+  const { guardAnchor: anchor, guardScope: scope } = args
+  if (anchor === undefined) {
+    return scope === undefined
+      ? {}
+      : `kovo-run: --guard-scope is only valid with --guard-anchor <relPath:line>\n${KOVO_RUN_USAGE}`
+  }
+  if (!GUARD_ANCHOR_RE.test(anchor.trim()))
+    return `kovo-run: --guard-anchor must be <relPath:line> (got '${anchor}')\n${KOVO_RUN_USAGE}`
+  if (scope !== undefined && scope !== 'target' && scope !== 'sibling')
+    return `kovo-run: --guard-scope must be target or sibling (got '${scope}')\n${KOVO_RUN_USAGE}`
+  return { guardAnchor: { anchor: anchor.trim(), scope: scope ?? 'target' } }
 }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()

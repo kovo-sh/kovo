@@ -41,6 +41,33 @@ export interface CodingProvePersonaInfo {
   readonly credentialFingerprint?: string | null
 }
 
+/** One host-verified source guard anchor (`kovo-run --prove --guard-anchor <relPath:line> --guard-scope <scope>`). */
+export type ProveGuardAnchorVerdict =
+  | {
+      readonly verified: true
+      readonly file: string
+      readonly line: number
+      readonly symbol: string
+      readonly requiredRole: string
+      readonly guardPattern: string
+    }
+  | { readonly verified: false; readonly reason: string }
+
+/**
+ * Source guard-anchor verifier the RBAC settlement binds `--guard-anchor` through (injected: `verify` never imports
+ * the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
+ */
+export type ProveGuardAnchorPort =
+  | {
+      readonly kind: 'mounted'
+      readonly verify: (input: {
+        readonly anchor: string
+        readonly operationKey: string
+        readonly scope: 'target' | 'sibling'
+      }) => ProveGuardAnchorVerdict
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 export interface CodingProveHostOptions {
   readonly runId: string
   readonly targetOrigin: string
@@ -80,6 +107,8 @@ export interface CodingProveHostOptions {
   readonly browserPort?: ProveBrowserPort
   /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
   readonly oobCustody: ProveOobCustodyPort
+  /** Host source guard-anchor verifier (`mounted` over the run's repo) for `--guard-anchor` RBAC premises. */
+  readonly guardAnchors: ProveGuardAnchorPort
 }
 
 /** The run-scoped host configuration shared by every round (immutable after construction). */
@@ -90,6 +119,7 @@ export interface ProveHostCore {
   readonly sendFn: CodingProveHostOptions['send']
   readonly browserPort: ProveBrowserPort | undefined
   readonly oobCustody: ProveOobCustodyPort
+  readonly guardAnchors: ProveGuardAnchorPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   readonly evidence: ProveEvidenceBinding
   readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
@@ -122,6 +152,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     sendFn: opts.send,
     browserPort: opts.browserPort,
     oobCustody: opts.oobCustody,
+    guardAnchors: opts.guardAnchors,
     wire: { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),
     evidence: opts.evidence,

@@ -191,6 +191,7 @@ async function proveOob(
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
     oobCustody: brokerPort(runId, drainMs),
+    guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
@@ -325,6 +326,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       kernel: createProveHostKernel(),
       endSession: NO_SESSION_JARS,
       oobCustody: brokerPort(runId, 150),
+      guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     })
     const script = `await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' }, role: 'probe' })`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
