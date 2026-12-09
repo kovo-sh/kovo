@@ -50,8 +50,11 @@ before(async () => {
       void (async () => {
         const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
         let fetched = ''
-        // The vulnerable / blind targets fetch any absolute URL server-side; the clean twin never does.
+        // The vulnerable / blind targets fetch any absolute URL server-side; the clean twin never does. The kernel
+        // window is strict (`receivedAtMs > probe.startedAtMs`, ms clocks): a few ms of server work keeps a
+        // loopback callback from landing in the probe's own start millisecond.
         if (mode !== 'clean' && /^https?:\/\//.test(url)) {
+          await new Promise(resolve => setTimeout(resolve, 5))
           fetched = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
         }
         res.writeHead(200, { 'content-type': 'application/json' })
@@ -123,11 +126,14 @@ describe('hosted runtime OOB custody through a real CanaryBroker', () => {
   it('(d) dispose() unsubscribes the run id from the shared broker', async t => {
     const unsubscribe = t.mock.method(broker, 'unsubscribeRun')
     const outcome = await proveOob('rt-oob-dispose', 'vulnerable')
-    assert.equal(outcome.confirmed, true)
-    assert.equal(unsubscribe.mock.callCount(), 1)
-    const call = unsubscribe.mock.calls[0]!
-    assert.deepEqual(call.arguments, ['rt-oob-dispose'])
-    assert.ok(call.result!.evictedCanaries >= 2, 'the live + inert canaries are evicted')
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    assert.deepEqual(
+      unsubscribe.mock.calls.map(c => c.arguments[0]),
+      ['rt-oob-dispose'],
+      'dispose() unsubscribes exactly its own run id',
+    )
+    const evicted = unsubscribe.mock.calls[0]!.result!.evictedCanaries
+    assert.ok(evicted >= 2, `the live + inert canaries are evicted (evicted=${evicted})`)
   })
 })
 
