@@ -7,6 +7,7 @@
  * value provenance, envelope shape), never wrapper-name allowlists, so novel wrappers type the same way.
  * Defensive QA framing: every rule is a precision falsifier over host-observed response records.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 export type TerminalEffectKind = 'capability_mint_only' | 'self_scoped_ack' | 'protected_data_exfiltration' | 'protected_state_mutation'
 
@@ -56,7 +57,6 @@ export const isVolatileStateKey = (raw: string): boolean => { const n = snakeKey
 const normStr = (v: string | null | undefined): string => (typeof v === 'string' ? v.trim() : '')
 const normRoute = (r: string | null | undefined): string => (normStr(r).split('?')[0] ?? '').replace(/\/+$/, '').toLowerCase()
 const isOk = (s: number | null | undefined): boolean => typeof s === 'number' && s >= 200 && s < 300
-const isReadMethodStr = (m: string | null | undefined): boolean => /^(?:GET|HEAD|OPTIONS)$/i.test(normStr(m))
 const parseJsonOrBody = (json: unknown, body?: string): unknown => { if (json !== undefined) return json; if (typeof body === 'string' && /^[\[{]/.test(body.trim())) try { return JSON.parse(body) } catch { return undefined }; return undefined }
 const snakeKey = (k: string): string => k.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase()
 const isPlainObj = (v: unknown): v is Record<string, unknown> => { if (v === null || typeof v !== 'object' || Array.isArray(v)) return false; const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null }
@@ -99,7 +99,7 @@ const isCitedMint = (m: MintRecordLike): boolean =>
   )
 /** 2xx read whose every non-volatile, non-wrapper leaf re-exposes a DIFFERENT cited capability/grant mint's own record (readback or listing of the minted handle itself — no new data). */
 export function isCapabilityMintReadback(rb: MintRecordLike, mints: Iterable<MintRecordLike | undefined>): boolean {
-  const pairs = isOk(rb.status) && isReadMethodStr(rb.method) ? mintLeafPairs(rb) : []
+  const pairs = isOk(rb.status) && isReplaySafeReadMethod(rb.method) ? mintLeafPairs(rb) : []
   return pairs.length > 0 && [...mints].some(m => Boolean(m && m !== rb && isCitedMint(m)) && pairs.every(p => mintLeafPairs(m!).includes(p)))
 }
 

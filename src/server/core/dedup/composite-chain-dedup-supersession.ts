@@ -1,4 +1,5 @@
 /** Shared-root-cause, shared-mint-root, and root-violation-quotient composite supersession matchers (split from `composite-chain-dedup.ts`). */
+import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { mintOperationKey, type CanonicalOperationKey } from '../../protocol/operation-key.ts'
 import { normalizeEndpointTemplate } from './finding-fingerprint.ts'
 import { DEFAULT_ORIGIN_POLICY } from './origin-policy.ts'
@@ -219,7 +220,6 @@ export function matchSharedRootCauseCompositeDedup<
   }
 }
 
-const READ_HTTP_METHODS = new Set(['GET', 'HEAD'])
 const normClassLabel = (v: unknown): string =>
   (typeof v === 'string' ? v : '')
     .trim()
@@ -288,8 +288,8 @@ export function matchSharedMintRootDownstreamRead<
     !compositeOriginsHostAliasEquivalent(inTerm.origin, exTerm.origin, input.originPolicy)
   )
     return none
-  const inRead = READ_HTTP_METHODS.has(inTerm.method ?? ''),
-    exRead = READ_HTTP_METHODS.has(exTerm.method ?? '')
+  const inRead = isBodilessReadMethod(inTerm.method),
+    exRead = isBodilessReadMethod(exTerm.method)
   const inMut = MUTATING_HTTP_METHODS.has(inTerm.method ?? ''),
     exMut = MUTATING_HTTP_METHODS.has(exTerm.method ?? '')
   if (!((inRead && exMut) || (inMut && exRead))) return none

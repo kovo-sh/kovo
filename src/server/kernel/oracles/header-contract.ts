@@ -14,6 +14,7 @@
  *     supplied by the variant probe and is absent from a benign control on the same path (which must not reach it).
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import {
   anonControlInconclusive, exchangeLocationOrigin, exchangePathname, exchangeSurface, isAnonymousExchange, exchangeSucceeded, normalizeWireOrigin,
   privateWireLeaves, requestHeaderValues, responseWireLeaves, wireLeafValueDigest, wireLeafValuesAt, wireOriginsRelated, witnessedExchangesError,
@@ -52,7 +53,6 @@ const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]
 const AMBIENT_AUTH_SCHEMES: ReadonlySet<string> = new Set(['basic', 'digest', 'negotiate', 'ntlm'])
 const DIGEST_HEX_RE = /^[0-9a-f]{64}$/
 /** Only a no-preflight GET/HEAD read can skip the browser witness: other methods need an (unwitnessed) CORS preflight. */
-const AMBIENT_READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
 
 const verdict = (confirmed: boolean, subRule: string | null, rejectedBy: string | null, reason: string,
   evidence: Record<string, unknown> = {}): HeaderContractVerdict =>
@@ -73,7 +73,7 @@ function canaryFor(raw: unknown, target: WitnessedWireExchange): string | null {
 }
 
 function ambientCredentialOnly(ex: WitnessedWireExchange): boolean {
-  if (requestHeaderValues(ex, 'cookie').length > 0 || !AMBIENT_READ_METHODS.has(ex.method)) return false
+  if (requestHeaderValues(ex, 'cookie').length > 0 || !isBodilessReadMethod(ex.method)) return false
   const auth = requestHeaderValues(ex, 'authorization')
   return auth.length === 1 && AMBIENT_AUTH_SCHEMES.has((auth[0]!.split(' ', 1)[0] ?? '').toLowerCase())
 }

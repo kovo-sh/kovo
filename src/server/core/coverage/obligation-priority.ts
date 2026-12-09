@@ -13,6 +13,7 @@
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
  */
+import { isStateChangingMethod } from '../http/method-semantics.ts'
 import {
   MULTIPLEXED_OP_ID_PROTOCOLS,
   operationProtocolOpId,
@@ -21,15 +22,6 @@ import {
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
 import type { OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
 import { normalizeRouteTemplate } from '../url/route-template.ts'
-
-/** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
-export const SAFE_METHODS: ReadonlySet<string> = new Set([
-  'GET',
-  'HEAD',
-  'OPTIONS',
-  'TRACE',
-  'QUERY',
-])
 
 export const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -166,7 +158,7 @@ export function computeObligationRiskScore(
   o: Pick<PrioritizedObligation, 'method' | 'pathTemplate'>,
 ): number {
   const parameterized = segmentsOf(o.pathTemplate).some(isObjectIdSegment)
-  const mutating = !SAFE_METHODS.has(o.method.trim().toUpperCase())
+  const mutating = isStateChangingMethod(o.method)
   const multiplexed = multiplexMarker(o.pathTemplate, undefined) !== ''
   return Number(parameterized) + Number(mutating) + Number(multiplexed)
 }

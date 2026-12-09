@@ -14,6 +14,7 @@
  * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence,
  * a sink hypothesis' compiled oracle), canonicalised through the prove oracle route table.
  */
+import { isStateChangingMethod } from '../core/http/method-semantics.ts'
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
@@ -29,7 +30,7 @@ import {
   type SinkSurfaceSeed,
 } from '../core/coverage/host-coverage-ledger.ts'
 import type { FamilyRankSink } from '../core/coverage/llm-route-triage.ts'
-import { operationProtocolOpId, SAFE_METHODS } from '../core/coverage/obligation-priority.ts'
+import { operationProtocolOpId } from '../core/coverage/obligation-priority.ts'
 import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
 import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
 import type {
@@ -366,7 +367,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
         guarded: false,
         callerControlledInput: false,
       }
-      const stateChanging = !SAFE_METHODS.has(method)
+      const stateChanging = isStateChangingMethod(method)
       for (const oracleFamily of ports.oracleFamiliesFor(surface)) {
         for (const actor of ports.actors) {
           const facts = {

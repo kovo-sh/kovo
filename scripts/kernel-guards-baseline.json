@@ -6,8 +6,8 @@
     "maxFileBytes": 35840
   },
   "totals": {
-    "manifestFiles": 105,
-    "totalBytes": 2910646,
+    "manifestFiles": 107,
+    "totalBytes": 2915349,
     "over35KB": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -71,7 +71,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/host-fact-log.ts": {
-      "bytes": 68053,
+      "bytes": 68325,
       "longLines": 0,
       "maxLineLength": 151,
       "is2xxCopies": 0,

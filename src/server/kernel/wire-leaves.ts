@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
+import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isHttp2xx, isHttpAuthDenied } from './fact-graph/predicates.ts'
 import { isHostVerifiedExchangeWitness, type HostVerifiedExchangeWitness } from './oracles/sca-corroborated-cve.ts'
 
@@ -547,7 +548,6 @@ export interface WitnessedWireExchange {
 
 const CTL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/
 const METHOD_TOKEN_RE = /^[A-Z]{3,10}$/
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 const ANONYMOUS_PRINCIPAL = 'anonymous'
 // kovo-cap: physical:PRIVATE_LEAF_MIN_CHARS — shorter values are too low-entropy to attribute to a victim.
 const MIN_PRIVATE_LEAF_CHARS = 4
@@ -568,7 +568,7 @@ export function wireOriginsRelated(a: string, b: string): boolean {
   return ha === hb || ha.endsWith(`.${hb}`) || hb.endsWith(`.${ha}`)
 }
 
-export const isReadMethod = (m: string): boolean => READ_METHODS.has(m)
+export const isReadMethod = (m: string): boolean => isReplaySafeReadMethod(m)
 export const isAnonymousExchange = (ex: WitnessedWireExchange): boolean =>
   !cleanText(ex.credentialFingerprint) && (cleanText(ex.principal) === '' || cleanText(ex.principal) === ANONYMOUS_PRINCIPAL)
     && requestHeaderValues(ex, 'authorization').length === 0 && requestHeaderValues(ex, 'cookie').length === 0

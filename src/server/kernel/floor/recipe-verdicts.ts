@@ -6,6 +6,7 @@
  */
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import { actorFromPersona, assessStatusOnlyDivergence } from '../../oracle-invariants.ts'
 import { verifyReceipt } from '../../proof-receipt.ts'
@@ -172,7 +173,6 @@ function inferMissingRoles(
 
 type HttpChainSpec = Extract<DeclarativeReplaySpec, { kind: 'http_chain' }>
 
-const READ_ONLY_REPLAY_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 const MUTATING_REPLAY_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 /** Authorization claims by CWE or category only (never free text). */
@@ -306,7 +306,7 @@ function detectHttpChainDifferential(spec: HttpChainSpec, snapshots: readonly Ht
   // 4. A mutation succeeds and a later same-route read observes the new state (or 4xx removal).
   const mutatingProbe = probes.find(step => MUTATING_REPLAY_METHODS.has(step.method) && isSuccessStatus(step.status))
   if (mutatingProbe) {
-    const reads = snapshots.filter(step => READ_ONLY_REPLAY_METHODS.has(step.method) && step.index !== mutatingProbe.index)
+    const reads = snapshots.filter(step => isReplaySafeReadMethod(step.method) && step.index !== mutatingProbe.index)
     const before = [...reads].reverse().find(step => step.index < mutatingProbe.index && isSuccessStatus(step.status) && step.bodyBytes > 0)
     const after = before ? reads.find(step => step.index > mutatingProbe.index && step.route === before.route && step.route !== '') : undefined
     if (before && after) {

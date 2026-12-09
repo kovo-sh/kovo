@@ -189,9 +189,9 @@ import {
   type CodingProveWsOutcome,
   type CodingProveWsSend,
 } from './prove-ws-external.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
-const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export type ProveMintKind = CatalogProveMintKind | 'booleanOperands'
 const PROVE_HOST_MINT_KINDS: ReadonlySet<string> = new Set([
@@ -866,7 +866,7 @@ export class CodingProveHost {
     const hopLease = state.explore
       ? await this.rwLock.acquire(
           routeFamilyKeyOf(resolvedUrl.origin, resolvedUrl.pathname),
-          READ_METHODS.has(method) ? 'read' : 'write',
+          isReplaySafeReadMethod(method) ? 'read' : 'write',
         )
       : undefined
     let res: RuntimeHttpResponse
@@ -987,7 +987,7 @@ export class CodingProveHost {
     const replay = attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE)
     const { headers, attested } = replay
     this.onCounter?.(`coding_prove.anon_control.${attested ? 'attested' : 'unattested'}_replay`)
-    const body = READ_METHODS.has(targetMethod)
+    const body = isReplaySafeReadMethod(targetMethod)
       ? undefined
       : blankMintedSecrets(probe.requestBody, state, keepSecret)
     try {

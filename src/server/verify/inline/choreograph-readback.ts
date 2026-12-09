@@ -90,7 +90,7 @@ export function hasReadbackBracket(factLog: HostFactLog, termFact: HostExchangeF
   return (
     facts.some(f => f.seq < termFact.seq && isOkReadFact(f, originLc)) &&
     facts.some(
-      f => f.seq > termFact.seq && norm(f.origin) === originLc && decodeFact(f).isReadOperation,
+      f => f.seq > termFact.seq && norm(f.origin) === originLc && f.operation.isReadOperation,
     )
   )
 }
@@ -128,7 +128,7 @@ export function resolveMutationReadbackPlan(
   const parentGet = parent ? restGet(parent) : undefined
   if (parentGet) return { primary: mkGet(parentGet.pathAndQuery), alt: mkGet(exact) }
   if (termDecoded.transport !== 'rest') {
-    const read = reads.find(f => decodeFact(f).transport === termDecoded.transport) ?? reads[0]
+    const read = reads.find(f => f.operation.transport === termDecoded.transport) ?? reads[0]
     if (read)
       return {
         primary: requestFromFact(read, 'before_readback', true, true, stripHeaders),
@@ -339,7 +339,7 @@ function unlockCandidates(
       (f.status !== 401 && f.status !== 403)
     )
       continue
-    if (decodeFact(f).operationKey !== termDecoded.operationKey) add(f.pathAndQuery)
+    if (f.operation.operationKey !== termDecoded.operationKey) add(f.pathAndQuery)
   }
   for (const w of witnesses)
     if (norm(w.origin) === originLc && w.method.toUpperCase() === 'GET') add(w.path)

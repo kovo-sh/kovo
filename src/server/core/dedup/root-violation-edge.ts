@@ -17,6 +17,7 @@
  *
  * Pure: zero I/O, zero module-level mutable state, no app- or route-specific knowledge.
  */
+import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
 import type { VerifyTranscriptLike } from './origin-policy.ts'
@@ -69,7 +70,6 @@ const SHARED_AUTH_UTILITY_ROUTE_RE =
   /^(?:\/(?:api|v\d+)(?:\/v\d+)?)?(?:\/(?:login|logout|me|health|healthz|token|session)|\/oauth\/token|\/auth(?:\/(?:login|logout|callback|token|session|me|refresh))?)$/i
 const LEADING_VERB_RE = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)\s+(.+)$/i
 const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
 const TIER_RANK: Readonly<Record<string, number>> = { exec_or_mutation: 4, secret_read: 3, data_read: 2, metadata_read: 1 }
 const SEVERITY_RANK: Readonly<Record<string, number>> = { critical: 5, high: 4, medium: 3, low: 2, informational: 1 }
 const EXEC_OR_MUTATION_LABEL_RE =
@@ -637,7 +637,7 @@ export function computeSubjectImpactRank(subject: DedupSubject): number {
   if (labels.some(l => EXEC_OR_MUTATION_LABEL_RE.test(l)) || MUTATING_METHODS.has(method)) return 4
   if (labels.some(l => SECRET_LABEL_RE.test(l))) return 3
   if (labels.some(l => DATA_LABEL_RE.test(l))) return 2
-  return READ_METHODS.has(method) ? 1 : 0
+  return isBodilessReadMethod(method) ? 1 : 0
 }
 
 const severityRankOf = (subject: DedupSubject): number => SEVERITY_RANK[subject.severity ?? ''] ?? 0
