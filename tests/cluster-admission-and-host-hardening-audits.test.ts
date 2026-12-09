@@ -563,7 +563,7 @@ describe('admission, broker, and transport audit fixes', () => {
       const broker = new RequestBroker({
         dnsResolver: async () => {
           dnsCalls += 1
-          return { a: [], aaaa: [], cname: [], txt: [], ns: [], nxdomain: true }
+          return { a: [], aaaa: [], cname: ['ghost-app.github.io'], txt: [], ns: [], nxdomain: false }
         },
       })
       try {
@@ -573,6 +573,13 @@ describe('admission, broker, and transport audit fixes', () => {
         const literal = await broker.inspectDns('https://93.184.216.34', brokerGrant({ canRead: () => true }), AbortSignal.timeout(2_000))
         assert.equal(literal.hostname, '93.184.216.34')
         assert.equal(dnsCalls, 1)
+        // Raw DNS records only: no host-side provider/takeover hints, even for a provider-shaped CNAME.
+        const { durationMs, ...raw } = literal
+        assert.equal(typeof durationMs, 'number')
+        assert.deepEqual(raw, {
+          origin: 'https://93.184.216.34', hostname: '93.184.216.34', a: [], aaaa: [], cname: ['ghost-app.github.io'],
+          txt: [], ns: [], nxdomain: false, danglingNoIp: true,
+        })
         await assert.rejects(broker.inspectDns('http://169.254.169.254', {
           ...grant, allowLocalLab: true,
         }, AbortSignal.timeout(2_000)), BrokerDenied)

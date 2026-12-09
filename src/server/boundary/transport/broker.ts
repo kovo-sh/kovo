@@ -58,7 +58,7 @@ export type {
 export { resolveJarKey } from './broker-jar.ts'
 export type { BrowserMirrorCookie, ResolvedJarKey } from './broker-jar.ts'
 export type {
-  BrokerRaceBurstResult, DnsDanglingHint, DnsInspectionResult, DnsRecordResolver, RaceBurstSummary,
+  BrokerRaceBurstResult, DnsInspectionResult, DnsRecordResolver, RaceBurstSummary,
   TlsInspectionResult, TlsInspector,
 } from './broker-race.ts'
 export type {
@@ -245,25 +245,6 @@ function extractHtmlAttr(tag: string, attrName: string): string | null {
   if (!m) return null
   return (m[1] ?? m[2] ?? m[3] ?? '').trim()
 }
-
-const danglingCnameProviders: Array<{ provider: string; cname: RegExp }> = [
-  { provider: 'GitHub Pages', cname: /\.github\.io\.?$/i },
-  { provider: 'Vercel', cname: /\.(?:vercel-dns(?:-\d+)?\.com|now\.sh)\.?$/i },
-  { provider: 'Netlify', cname: /\.netlify\.(?:app|com)\.?$/i },
-  { provider: 'AWS S3', cname: /\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com\.?$/i },
-  { provider: 'AWS CloudFront', cname: /\.cloudfront\.net\.?$/i },
-  { provider: 'Heroku', cname: /\.herokudns\.com\.?$|\.herokuapp\.com\.?$/i },
-  { provider: 'Fastly', cname: /\.fastly\.net\.?$/i },
-  { provider: 'Fly.io', cname: /\.fly\.dev\.?$/i },
-  { provider: 'Cloudflare Pages', cname: /\.pages\.dev\.?$/i },
-  { provider: 'Azure', cname: /\.(?:azurewebsites\.net|cloudapp\.net|blob\.core\.windows\.net)\.?$/i },
-  { provider: 'Shopify', cname: /\.myshopify\.com\.?$/i },
-  { provider: 'Ghost', cname: /\.ghost\.io\.?$/i },
-  { provider: 'Surge', cname: /\.surge\.sh\.?$/i },
-  { provider: 'Render', cname: /\.onrender\.com\.?$/i },
-  { provider: 'Railway', cname: /\.up\.railway\.app\.?$/i },
-  { provider: 'Webflow', cname: /\.webflow\.io\.?$|proxy-ssl\.webflow\.com\.?$/i },
-]
 
 function defaultTransport(
   url: URL,
@@ -667,11 +648,6 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   /** Persona, grant, and request secrets for one exchange (`collectSecrets`, kept here with its clone-baseline entry). */
   protected collectRequestSecrets(req: BrokerHttpRequest, grant: Grant): NamedSecret[] {
     return collectSecrets(req, grant)
-  }
-
-  /** Dangling-CNAME provider table read by `inspectDns` (the table itself stays in this module). */
-  protected danglingCnameSignatures(): typeof danglingCnameProviders {
-    return danglingCnameProviders
   }
 
   /** Double-submit CSRF value decoder (`decodeCsrfValue`, kept here with its clone-baseline entry). */
