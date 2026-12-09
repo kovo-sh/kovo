@@ -173,7 +173,11 @@ export function normalizeBooleanStyleArg(raw: unknown): BooleanStyleArgParse {
       }
     }
     if (folded === 'json_string' || folded === 'json_array_element' || folded === 'quoted') {
-      return { ok: true, style: null, sinkAlias: { sinkKind: null, ladderPreference: 'single_quote' } }
+      return {
+        ok: true,
+        style: null,
+        sinkAlias: { sinkKind: null, ladderPreference: 'single_quote' },
+      }
     }
     const { synonyms } = BOOLEAN_DIFF_STYLE_CATALOG
     candidate = Object.hasOwn(synonyms, folded) ? synonyms[folded] : folded
