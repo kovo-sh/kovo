@@ -59,13 +59,8 @@ interface CatalogGroup {
   count: number
 }
 
-/** Namespace of a family string, keeping its `#<protocol>` multiplex marker. */
-const familyNamespace = (family: string): string => {
-  const hash = family.indexOf('#')
-  return hash === -1
-    ? extractApiNamespace(family)
-    : `${extractApiNamespace(family)}${family.slice(hash)}`
-}
+/** Namespace of a family string, keeping its `#<protocol>` multiplex marker (family keys re-key idempotently). */
+const familyNamespace = (family: string): string => extractApiNamespace(family, undefined)
 
 /** A family's protocol: its single non-REST protocol, `rest` when none (or when RPC transports are mixed). */
 const familyProtocol = (protocols: ReadonlySet<OperationProtocol>): OperationProtocol => {

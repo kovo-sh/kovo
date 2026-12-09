@@ -272,7 +272,7 @@ describe('coding-swarm-minimal runs the 1-call route triage before any worker cl
     for (const s of seen)
       if (s.kind === 'worker' && !firstArea.has(s.workerId)) firstArea.set(s.workerId, s.area)
     const laneFamilies = [...firstArea.values()].map(a =>
-      extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a),
+      extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a, undefined),
     )
     assert.deepEqual(laneFamilies.sort(), ['/api/v1/charlie', '/api/v1/delta'])
     assert.equal(counters.get('coding_swarm_minimal.route_triage.applied'), 1)

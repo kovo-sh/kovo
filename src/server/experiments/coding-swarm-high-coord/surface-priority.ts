@@ -105,8 +105,8 @@ function interleave<T>(byNamespace: Map<string, Map<string, T[]>>): T[] {
 const NO_RANKS: FamilyPriorityRanks = new Map()
 
 /** Model rank of a route's family (`0` = highest); families the triage did not see sort after every ranked one. */
-function familyRank(ranks: FamilyPriorityRanks, pathTemplate: string): number {
-  return ranks.get(extractRouteFamily(pathTemplate)) ?? ranks.size
+function familyRank(ranks: FamilyPriorityRanks, route: RuntimeWireTemplate): number {
+  return ranks.get(extractRouteFamily(route.pathTemplate, route.opId)) ?? ranks.size
 }
 
 /**
@@ -122,7 +122,7 @@ export function prioritizeSurface<T extends RuntimeWireTemplate>(
   const structural = structuralOrder(templates)
   if (familyPriorityRanks.size === 0) return structural
   return structural
-    .map((t, i) => ({ t, i, rank: familyRank(familyPriorityRanks, t.pathTemplate) }))
+    .map((t, i) => ({ t, i, rank: familyRank(familyPriorityRanks, t) }))
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map(e => e.t)
 }
@@ -196,10 +196,10 @@ export class FamilyAwareLeadQueue {
     let bestLoad = Infinity
     let bestRank = Infinity
     for (let i = 0; i < this.leads.length; i += 1) {
-      const path = this.leads[i]!.pathTemplate
-      const load = this.active.get(leadFamilyOf(path)) ?? 0
+      const lead = this.leads[i]!
+      const load = this.active.get(leadFamilyOf(lead.pathTemplate)) ?? 0
       if (load > bestLoad) continue
-      const rank = this.ranks.size > 0 ? familyRank(this.ranks, path) : 0
+      const rank = this.ranks.size > 0 ? familyRank(this.ranks, lead) : 0
       if (load < bestLoad || rank < bestRank) [best, bestLoad, bestRank] = [i, load, rank]
     }
     return best < 0 ? undefined : this.leads.splice(best, 1)[0]

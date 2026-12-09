@@ -2,7 +2,7 @@
  * Experiment `coding-swarm-high-coord` — LeadCoordinator prompt text: the system prompt (incremental planning
  * contract), the host nudge / resume turns of a planning pass, and the `emit_plan` acknowledgement.
  */
-import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../engine/coding-swarm/swarm-floor.ts'
+import { codingSwarmProofApiPreamble } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 /** LeadCoordinator system prompt (messages[0], never mutated): mode, incremental planning contract, oracle catalog. */
@@ -27,9 +27,11 @@ export function buildSystemPrompt(rt: HighCoordRuntime, oracles: readonly string
     `Kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : '(host did not list oracles)'}.`,
     'When a worker escalates a stuck lead, read the exact { failedStage, reasonCode } history, diagnose the',
     'structural mismatch (wrong premise, wrong persona pair, wrong route shape, wrong oracle), and call refine_lead.',
-    // Workers settle through proof scripts: lead oracles must be canonical script oracles the host can route.
+    // Workers settle through proof scripts: lead oracles must be canonical script oracles the host can route. The
+    // API (incl. the verdict channel) is the execution workers' own (`worker-prompt.ts`), never the minimal shell.
     rt.kernel.runProofScript
-      ? `Pick lead oracles workers can settle by script; brief the matching skeleton.\n${CODING_SWARM_PROOF_API_PREAMBLE}`
+      ? 'Pick lead oracles workers can settle by script; brief the matching skeleton.\n' +
+        codingSwarmProofApiPreamble('run_proof_script+prove')
       : '',
   ]
     .filter(Boolean)

@@ -734,7 +734,7 @@ describe('codingSwarmMinimalEngine', () => {
       const firstAreas = new Map<string, string>()
       for (const c of llm.calls) if (!firstAreas.has(c.workerId)) firstAreas.set(c.workerId, c.area)
       const laneFamilies = [...firstAreas.values()].map(a =>
-        extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a),
+        extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a, undefined),
       )
       assert.equal(laneFamilies.length, 4)
       assert.equal(new Set(laneFamilies).size, 4, 'concurrent lanes never share a route family')

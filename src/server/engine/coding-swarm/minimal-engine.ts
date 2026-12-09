@@ -297,7 +297,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
       counter(`coverage.claimed.${first.work.kind}`)
       let suggestedFocusFamily: string | undefined
       if (first.work.kind === 'obligation') {
-        suggestedFocusFamily = extractRouteFamily(first.work.obligation.pathTemplate)
+        suggestedFocusFamily = extractRouteFamily(first.work.obligation.pathTemplate, undefined)
         board.touchFamily(workerId, suggestedFocusFamily)
         if (!laneFamilies.has(suggestedFocusFamily)) counter('coverage.lane_route_families')
         laneFamilies.add(suggestedFocusFamily)
@@ -351,7 +351,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
           continue
         }
         const suggestedFocusFamily = area.startsWith('http:/')
-          ? extractRouteFamily(area.slice('http:'.length))
+          ? extractRouteFamily(area.slice('http:'.length), undefined)
           : areaFocusQueue.shift()
         if (suggestedFocusFamily !== undefined) board.touchFamily(workerId, suggestedFocusFamily)
         await runWorker(workerId, area, {

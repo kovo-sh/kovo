@@ -165,7 +165,10 @@ export async function yieldToCoverage(
     }
     worker.board?.touchFamily(worker.workerId, untouched[0]!.family)
   } else if (work.kind === 'obligation') {
-    worker.board?.touchFamily(worker.workerId, extractRouteFamily(work.obligation.pathTemplate))
+    worker.board?.touchFamily(
+      worker.workerId,
+      extractRouteFamily(work.obligation.pathTemplate, undefined),
+    )
   }
   return {
     kind: 'work',

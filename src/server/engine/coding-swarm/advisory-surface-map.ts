@@ -38,7 +38,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import type { MinimalSwarmBoard } from './board.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE, type SwarmFloorPersona } from './swarm-floor.ts'
+import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 
 /** Minimal runtime surface needed to assemble the run-constant system prompt. */
 export interface AdvisoryPromptRuntime {
@@ -128,6 +128,8 @@ export function buildMinimalSwarmSystemPrompt(rt: AdvisoryPromptRuntime, target:
     'You are one autonomous worker in a concurrent defensive QA swarm verifying multi-tenant HTTP and RPC contracts of an authorized target.',
     'The Advisory Surface Map and starting focus in your opening brief are a starting hint and coverage tracker — NOT a rigid single-obligation lock-in.',
     'You are free to investigate the full repository and live target surface from first principles and pivot whenever you uncover stronger leads.',
+    'The map and /surface/ are NOT complete: when source reveals an operation whose live wire id or path ' +
+      'parameters are missing, resolve them live with kovo-run scripts (kovo.get), never with curl or wget.',
     `Target: ${target}`,
     `In-scope origins: ${(rt.allowedOrigins ?? [new URL(target).origin]).join(', ')}`,
     `Configured personas (never invent credentials): ${personaLine}`,
@@ -138,8 +140,8 @@ export function buildMinimalSwarmSystemPrompt(rt: AdvisoryPromptRuntime, target:
     'avoid duplicating the same route family or confirmed defect, and verify every real defect end-to-end through',
     'kovo-run --prove. Only the host confirmation-kernel verdict counts (never self-assert a finding); host coverage',
     'updates passively on every --prove. Reply without a tool call only when high-value leads are exhausted.',
-    // The script API contract is static per host capability (KV-prefix stable).
-    rt.kernel.runProofScript ? CODING_SWARM_PROOF_API_PREAMBLE : '',
+    // The script API contract is static per host capability (KV-prefix stable); minimal offers only `bash`.
+    rt.kernel.runProofScript ? codingSwarmProofApiPreamble('bash') : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -219,7 +221,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
     },
   ): void => {
     if (!pathTemplate || hasStaticAssetExtension(pathTemplate)) return
-    const family = extractRouteFamily(pathTemplate)
+    const family = extractRouteFamily(pathTemplate, opts?.opId)
     let g = groups.get(family)
     if (g === undefined) {
       g = {
@@ -273,7 +275,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
       input.workerId !== undefined ? touchedBy.filter(w => w !== input.workerId) : touchedBy
     return {
       family,
-      namespace: extractApiNamespace(family),
+      namespace: extractApiNamespace(family, undefined),
       rank: ranks?.get(family) ?? null,
       methods,
       samplePaths,
@@ -293,7 +295,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
 
   const focusKey =
     input.suggestedFocusFamily && input.suggestedFocusFamily.trim().length > 0
-      ? extractRouteFamily(input.suggestedFocusFamily)
+      ? extractRouteFamily(input.suggestedFocusFamily, undefined)
       : null
   const suggestedFocus =
     focusKey !== null ? (families.find(f => f.family === focusKey) ?? null) : null

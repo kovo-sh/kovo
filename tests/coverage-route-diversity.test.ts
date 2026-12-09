@@ -68,7 +68,7 @@ const API_ROUTES: RouteSurfaceSeed[] = [
   route('PATCH', '/api/v2/management/responses/[responseId]'),
   route('GET', '/api/v2/management/contacts/bulk'),
 ]
-const FAMILIES = new Set(API_ROUTES.map(r => extractRouteFamily(r.pathTemplate)))
+const FAMILIES = new Set(API_ROUTES.map(r => extractRouteFamily(r.pathTemplate, undefined)))
 
 const claimedObligation = (w: CoverageWorkItem | null) => {
   assert.equal(w?.kind, 'obligation')
@@ -157,16 +157,19 @@ describe('static build assets never become coverage obligations', () => {
 
 describe('route family, namespace, and structural risk', () => {
   test('object-id segments collapse into the resource family; namespaces stratify API versions', () => {
-    assert.equal(extractRouteFamily(`${V1}/surveys/[surveyId]`), `${V1}/surveys`)
-    assert.equal(extractRouteFamily(`${V1}/surveys`), `${V1}/surveys`)
-    assert.equal(extractRouteFamily('/items/:id/notes/{noteId}'), '/items/notes')
-    assert.equal(extractRouteFamily('/items/42'), '/items')
-    assert.equal(extractRouteFamily('/items/3f2b8c1e-0d4a-4c6b-9e2f-1a2b3c4d5e6f/'), '/items')
-    assert.equal(extractApiNamespace(`${V1}/surveys/[surveyId]`), '/api/v1')
-    assert.equal(extractApiNamespace('/api/v2/management/responses'), '/api/v2')
-    assert.equal(extractApiNamespace('/rest/wikis/xwiki'), '/rest')
-    assert.equal(extractApiNamespace('/graphql'), '/graphql')
-    assert.equal(extractApiNamespace('/'), '/')
+    assert.equal(extractRouteFamily(`${V1}/surveys/[surveyId]`, undefined), `${V1}/surveys`)
+    assert.equal(extractRouteFamily(`${V1}/surveys`, undefined), `${V1}/surveys`)
+    assert.equal(extractRouteFamily('/items/:id/notes/{noteId}', undefined), '/items/notes')
+    assert.equal(extractRouteFamily('/items/42', undefined), '/items')
+    assert.equal(
+      extractRouteFamily('/items/3f2b8c1e-0d4a-4c6b-9e2f-1a2b3c4d5e6f/', undefined),
+      '/items',
+    )
+    assert.equal(extractApiNamespace(`${V1}/surveys/[surveyId]`, undefined), '/api/v1')
+    assert.equal(extractApiNamespace('/api/v2/management/responses', undefined), '/api/v2')
+    assert.equal(extractApiNamespace('/rest/wikis/xwiki', undefined), '/rest')
+    assert.equal(extractApiNamespace('/graphql', undefined), '/graphql')
+    assert.equal(extractApiNamespace('/', undefined), '/')
   })
 
   test('parameterized / mutating routes outrank collection GETs; path words carry no risk', () => {
@@ -189,7 +192,7 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     const claims = Array.from({ length: FAMILIES.size }, (_, i) =>
       claimedObligation(gate.claim(`w${i}`)),
     )
-    const families = claims.map(o => extractRouteFamily(o.pathTemplate))
+    const families = claims.map(o => extractRouteFamily(o.pathTemplate, undefined))
     assert.equal(new Set(families).size, FAMILIES.size, 'one worker per route family')
     assert.ok(
       claims.filter(o => o.pathTemplate.includes('action-classes')).length === 1,
@@ -197,8 +200,8 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     )
     // The first two claims already span both API versions (namespace stratification).
     assert.notEqual(
-      extractApiNamespace(claims[0]!.pathTemplate),
-      extractApiNamespace(claims[1]!.pathTemplate),
+      extractApiNamespace(claims[0]!.pathTemplate, undefined),
+      extractApiNamespace(claims[1]!.pathTemplate, undefined),
     )
     // Within each family the handed-out row is a top-risk (parameterized and/or mutating) one: a collection GET is
     // only handed out first when its family has nothing else.
@@ -206,7 +209,9 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
       const familyRisks = ledger
         .frontier()
         .pending.filter(
-          p => extractRouteFamily(p.pathTemplate) === extractRouteFamily(o.pathTemplate),
+          p =>
+            extractRouteFamily(p.pathTemplate, undefined) ===
+            extractRouteFamily(o.pathTemplate, undefined),
         )
         .map(p => computeObligationRiskScore(p))
       assert.equal(computeObligationRiskScore(o), Math.max(...familyRisks))
@@ -238,10 +243,10 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     const w3 = claimedObligation(gate.claim('w3'))
     ledger.settle(w3.key, 'enforced_control', 'denied', null)
     // Every family now has one attempt; the alphabetically first remaining row is in a leased family.
-    const next = extractRouteFamily(claimedObligation(gate.claim('w3')).pathTemplate)
-    const leased = [w1, w2].map(o => extractRouteFamily(o.pathTemplate))
+    const next = extractRouteFamily(claimedObligation(gate.claim('w3')).pathTemplate, undefined)
+    const leased = [w1, w2].map(o => extractRouteFamily(o.pathTemplate, undefined))
     assert.ok(!leased.includes(next), `${next} is leased by a sibling`)
-    assert.equal(next, extractRouteFamily(w3.pathTemplate))
+    assert.equal(next, extractRouteFamily(w3.pathTemplate, undefined))
     gate.dispose()
     ledger.dispose()
   })
@@ -253,7 +258,7 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     const seen: string[] = []
     for (let i = 0; i < FAMILIES.size; i++) {
       const o = claimedObligation(gate.claim('w1'))
-      seen.push(extractRouteFamily(o.pathTemplate))
+      seen.push(extractRouteFamily(o.pathTemplate, undefined))
       ledger.settle(o.key, 'enforced_control', 'denied', null)
     }
     assert.equal(
@@ -269,7 +274,9 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     const ledger = newLedger()
     ledger.seedRouteIr(ORIGIN, [...API_ROUTES, route('GET', '/public/page')])
     const pending = ledger.frontier().pending
-    const head = pending.slice(0, FAMILIES.size).map(o => extractRouteFamily(o.pathTemplate))
+    const head = pending
+      .slice(0, FAMILIES.size)
+      .map(o => extractRouteFamily(o.pathTemplate, undefined))
     assert.equal(new Set(head).size, FAMILIES.size)
     const tiers = pending.map(o => o.tier)
     assert.deepEqual(
@@ -325,17 +332,17 @@ describe('model route-family ranks (llm-route-triage) drive within-tier claim or
     try {
       gate.setFamilyPriorityRanks(ranksOf(RANKED))
       const first = ['w1', 'w2', 'w3'].map(w =>
-        extractRouteFamily(claimedObligation(gate.claim(w)).pathTemplate),
+        extractRouteFamily(claimedObligation(gate.claim(w)).pathTemplate, undefined),
       )
       assert.deepEqual(first, RANKED, 'rank 0, 1, 2 families claimed first, one worker each')
       // Rank 0 is still leased by w1: the 4th concurrent worker goes to the next unleased ranked/unranked family.
-      const fourth = extractRouteFamily(claimedObligation(gate.claim('w4')).pathTemplate)
+      const fourth = extractRouteFamily(claimedObligation(gate.claim('w4')).pathTemplate, undefined)
       assert.ok(!RANKED.includes(fourth), 'no second worker piles onto a leased ranked family')
       assert.ok(FAMILIES.has(fourth))
       // The rendered frontier lists rows in rank order too (ledger-level ranks).
       const head = ledger.frontier().pending.slice(0, 3)
       assert.deepEqual(
-        head.map(o => extractRouteFamily(o.pathTemplate)),
+        head.map(o => extractRouteFamily(o.pathTemplate, undefined)),
         RANKED,
       )
     } finally {

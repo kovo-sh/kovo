@@ -47,7 +47,7 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
     needsFamily('/api/items')
     // @ts-expect-error raw string is not an OperationKey
     needsKey('GET /api/items')
-    assert.equal(needsFamily(extractRouteFamily('/api/items')), '/api/items')
+    assert.equal(needsFamily(extractRouteFamily('/api/items', undefined)), '/api/items')
     assert.equal(
       needsKey(wireTemplateIdentity({ method: 'get', pathTemplate: '/api/items' })),
       'GET /api/items',
@@ -78,10 +78,13 @@ describe('OperationKey / RouteFamilyKey / OperationProtocol', () => {
   })
 
   test('extractRouteFamily returns RouteFamilyKey assignable to string', () => {
-    const fam: RouteFamilyKey = extractRouteFamily('/api/items/[itemId]')
+    const fam: RouteFamilyKey = extractRouteFamily('/api/items/[itemId]', undefined)
     const asString: string = fam
     assert.equal(asString, '/api/items')
-    assert.equal(needsFamily(extractRouteFamily('/page#next-action:abc')), '/page#next-action')
+    assert.equal(
+      needsFamily(extractRouteFamily('/page#next-action:abc', undefined)),
+      '/page#next-action',
+    )
   })
 
   test('wireTemplateIdentity mints an OperationKey', () => {
