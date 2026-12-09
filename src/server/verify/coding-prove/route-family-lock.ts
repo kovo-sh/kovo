@@ -1,11 +1,14 @@
 /**
- * Per-(origin, routeFamily) FIFO read/write proof lease shared by every CodingProveHost round.
+ * Per-operation FIFO read/write proof lease shared by every CodingProveHost round.
  *
  * Ownership is accounted synchronously at grant time (inside {@link RouteFamilyRwLock.drain}) — never
  * in the waiter's resumed continuation — so there is no microtask gap in which a granted-but-not-yet-
  * resumed waiter is invisible to concurrent `acquire` calls or to map-entry disposal.
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { trpcProceduresOf } from '../../protocol/codecs/trpc.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 
 type LeaseMode = 'read' | 'write'
 
@@ -15,7 +18,7 @@ interface LeaseState {
   queue: Array<{ mode: LeaseMode; grant: () => void }>
 }
 
-/** Per-(origin, routeFamily) FIFO read/write proof lease. */
+/** FIFO read/write proof lease scoped to one operation or REST route family. */
 export class RouteFamilyRwLock {
   private readonly states = new Map<string, LeaseState>()
 
@@ -76,9 +79,21 @@ export class RouteFamilyRwLock {
   }
 }
 
-export function routeFamilyKeyOf(origin: string, rawPath: string): string {
-  const shape = normalizePathTemplate(rawPath)
+/** Accept a target path or `METHOD /path[#opId]` key. Read and write leases share the same key. */
+export function routeFamilyKeyOf(origin: string, target: string): string {
+  const { path, opId } = splitOperationSuffix(target.replace(/^[^/\s]+ +(?=\/)/, ''))
+  const originKey = origin.toLowerCase()
+
+  if (opId && opId !== OVERSIZED_OP_ID) {
+    const canonicalOpId = opId.startsWith('next-action:') ? opId.toLowerCase() : opId.replace(/^trpc:batch:/, 'trpc:')
+    return `${originKey}|${canonicalOpId}`
+  }
+
+  const procedures = trpcProceduresOf(path)
+  if (procedures) return `${originKey}|trpc:${procedures.join(',')}`
+
+  const shape = normalizePathTemplate(path)
   const parts = shape.split('/').filter(Boolean)
   const prefix = parts.length <= 2 ? shape : `/${parts[0]}/${parts[1]}`
-  return `${origin.toLowerCase()}|${prefix}`
+  return `${originKey}|${prefix}`
 }
