@@ -116,7 +116,7 @@ export function parsePackageLock(text: string, warnings: string[], label: string
   try {
     json = JSON.parse(text)
   } catch (err) {
-    warnings.push(`${label}: invalid JSON (${(err as Error).message.slice(0, 80)})`)
+    warnings.push(`${label}: invalid JSON (${(err as Error).message})`)
     return []
   }
   const out: RawDep[] = []
@@ -177,11 +177,9 @@ function parsePnpmKey(rawKey: string, legacySlashForm: boolean): { name: string;
 
 export function parsePnpmLock(text: string, appImporterKey: string): RawDep[] {
   const lines = text.split('\n')
-  let major = 9
-  for (const l of lines.slice(0, 5)) {
-    const m = /^lockfileVersion:\s*['"]?(\d+)/.exec(l)
-    if (m) { major = Number(m[1]); break }
-  }
+  // Top-level (unindented) `lockfileVersion:` key; pnpm writes it first, absent means the current v9 format.
+  const versionKey = /^lockfileVersion:\s*['"]?(\d+)/m.exec(text)
+  const major = versionKey ? Number(versionKey[1]) : 9
   const legacy = major < 6
   const deps = new Map<string, RawDep>()
   const importers = new Map<string, { prod: Set<string>; dev: Set<string> }>()
@@ -292,7 +290,7 @@ export function parsePackageJson(text: string, warnings: string[], label: string
   try {
     json = JSON.parse(text)
   } catch (err) {
-    warnings.push(`${label}: invalid JSON (${(err as Error).message.slice(0, 80)})`)
+    warnings.push(`${label}: invalid JSON (${(err as Error).message})`)
     return null
   }
   if (!json || typeof json !== 'object') return null
