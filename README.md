@@ -210,6 +210,8 @@ Built under the [Apache 2.0 License](LICENSE) by **Will Chen** (ex-Google Staff 
 
 ## Developing Kovo
 
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full workstation setup guide (prerequisites, supply-chain config, worker image, permissions, troubleshooting).
+
 ### Prerequisites & setup
 
 - **Node.js `>= 24.13.1`** and a local **Docker** daemon (`docker` CLI reachable by your shell, e.g. via the `docker` group)
