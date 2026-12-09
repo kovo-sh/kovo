@@ -22,12 +22,18 @@ export const DEFAULT_NO_TOKEN_WATCHDOG_MS = 28_000
 export const MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS = 45_000
 /** High-thinking / reasoning-model no-token watchdog window (ms). */
 export const REASONING_NO_TOKEN_WATCHDOG_MS = 60_000
-/** Fast first-byte switch window for a v9 turn attempt that still has a fallback profile queued (ms). */
-export const FAILOVER_FIRST_EVENT_SWITCH_MS = 15_000
+/** Fast first-substantive-token switch window for a v9 turn attempt that still has a fallback profile queued (ms). */
+export const FAILOVER_FIRST_EVENT_SWITCH_MS = 10_000
+/**
+ * Most uncached-prefill allowance a queued-backup attempt may add to `FAILOVER_FIRST_EVENT_SWITCH_MS` (ms): a cold
+ * prefill never holds the turn past 18s on a stalling profile when a backup could serve it (the last candidate keeps
+ * the full `MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS` allowance).
+ */
+export const FAILOVER_MAX_PREFILL_ALLOWANCE_MS = 8_000
 /** Fast first-byte switch window for a large one-shot planner attempt with a fallback queued (ms). */
 export const FAILOVER_PLANNER_FIRST_EVENT_SWITCH_MS = 20_000
 /** Per-chunk idle switch window for a v9 turn attempt with a fallback queued; the last candidate keeps the full window (ms). */
-export const FAILOVER_IDLE_SWITCH_MS = 25_000
+export const FAILOVER_IDLE_SWITCH_MS = 12_000
 
 export { CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW, MIN_EXPLICIT_CONTEXT_WINDOW }
 /** Largest explicit context window accepted for a profile (tokens). */
@@ -516,14 +522,16 @@ export interface TurnTimeouts {
   firstEventTimeoutMs: number
   idleTimeoutMs: number
   totalTimeoutMs: number
-  /** Extra first-event allowance granted for the uncached prefill (ms). */
+  /** Uncached-prefill allowance (ms) the total timeout honors; a `hasBackup` first-event window grants at most 8s of it. */
   prefillAllowanceMs: number
 }
 
 /**
  * Prefill-aware per-turn timeouts. The first-event window grows linearly with uncached prompt tokens
- * (`PREFILL_TOKENS_PER_SECOND`) so a 150K-token cold prefill never false-stalls at the 15s/28s switch windows; the
- * extension is capped at `MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS` and the total timeout always covers first-event + idle.
+ * (`PREFILL_TOKENS_PER_SECOND`) so a 150K-token cold prefill never false-stalls on the LAST candidate (extension capped
+ * at `MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS`); with a backup queued the first-substantive-token switch is
+ * `FAILOVER_FIRST_EVENT_SWITCH_MS` + at most `FAILOVER_MAX_PREFILL_ALLOWANCE_MS` (<= 18s), since failing over beats
+ * waiting out a stall. The total timeout always covers first-event + idle.
  */
 export function resolveTurnTimeouts(policy: ProviderRuntimePolicy, input: TurnTimeoutInput = {}): TurnTimeouts {
   const uncached = isPositiveFinite(input.uncachedPromptTokens) ? Math.floor(input.uncachedPromptTokens) : 0
@@ -531,9 +539,10 @@ export function resolveTurnTimeouts(policy: ProviderRuntimePolicy, input: TurnTi
   const baseFirstEvent = input.hasBackup
     ? Math.min(policy.firstEventTimeoutMs, FAILOVER_FIRST_EVENT_SWITCH_MS)
     : policy.firstEventTimeoutMs
+  const grantedPrefillMs = input.hasBackup ? Math.min(FAILOVER_MAX_PREFILL_ALLOWANCE_MS, prefillAllowanceMs) : prefillAllowanceMs
   const firstEventTimeoutMs = Math.max(
     baseFirstEvent,
-    Math.min(MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS, baseFirstEvent + prefillAllowanceMs),
+    Math.min(MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS, baseFirstEvent + grantedPrefillMs),
   )
   const idleTimeoutMs = input.hasBackup ? Math.min(policy.idleTimeoutMs, FAILOVER_IDLE_SWITCH_MS) : policy.idleTimeoutMs
   const totalTimeoutMs = Math.max(policy.totalTimeoutMs, firstEventTimeoutMs + idleTimeoutMs)

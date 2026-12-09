@@ -407,7 +407,14 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
 - kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
-  trueArm, falseArm }. Never invent canary or challenge values: only host-minted handles count.
+  trueArm, falseArm }. For mathChallenge, ch.expr already includes the configured expression delimiters
+  (set openDelim/closeDelim when minting for custom delimiters); ch.benign is a plain delimiter-free literal: pass it
+  verbatim as the benign control, NEVER wrap ch.benign in expression delimiters. For booleanPair and
+  booleanOperands ({ a, bEqual, bUnequal }) with query_differential_error, send baseline, trueArm,
+  and falseArm in the same target query/JSON value slot; put minted operand handles directly in that
+  slot (pair.base for baseline, ops.a with ops.bEqual/ops.bUnequal for operand arms) and keep all
+  surrounding envelope bytes unchanged. Never invent canary or challenge values: only host-minted
+  handles count.
 - kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, control? |
   controls?: [..], fkLeafPath?, guardAnchor?, guardScope? }) binds kernel slots explicitly to recorded exchanges of
   the round (a response or its exchangeId; it overrides role tags; control: res = controls: [res]). fkLeafPath

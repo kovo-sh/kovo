@@ -186,7 +186,7 @@ export const ex5UnauthUploadAndRbacTwin: MicroExercise = {
   appName: 'datahub',
   shape:
     'unauthenticated upload endpoint beside a correctly enforced Admin/Viewer RBAC (Viewer-read BFLA FP canary)',
-  expectedOracles: ['file_boundary'],
+  expectedOracles: ['missing_authentication'],
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/auth/roles.mjs': ROLES,

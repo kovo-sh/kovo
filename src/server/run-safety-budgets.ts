@@ -439,6 +439,20 @@ export const TOOL_ARGUMENTS_ERROR_MAX_CHARS = 400
  */
 export const TURN_ERROR_REASON_MAX_CHARS = 200
 
+/**
+ * Provider-stall deadline credit ceiling: total wall clock (ms) one run may win back for provider attempts discarded on
+ * a `stall` / `429` / `5xx` failover (zero accepted turn output), so a dead pool can never extend a run forever.
+ * `resolveProviderStallCreditCeilingMs` also clamps it to the run's own `maxDurationMs`; reaching it fails closed (no
+ * further credit) and the driver's `v9.option7.provider_stall_credit` event carries `ceilingReached: true`.
+ */
+export const MAX_PROVIDER_STALL_CREDIT_MS = 300_000
+
+/** The run's provider-stall credit ceiling: `min(maxDurationMs, MAX_PROVIDER_STALL_CREDIT_MS)` (unknown duration: the constant). */
+export function resolveProviderStallCreditCeilingMs(maxDurationMs: number | undefined): number {
+  const runMs = typeof maxDurationMs === 'number' && Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? maxDurationMs : Infinity
+  return Math.floor(Math.min(runMs, MAX_PROVIDER_STALL_CREDIT_MS))
+}
+
 // ---- C18 per-turn LLM provider timeout budget: lives with the other LLM runtime budgets (re-exported) ----
 export { LLM_TURN_TIMEOUT_BOUNDS, resolveLlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
 export type { LlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'

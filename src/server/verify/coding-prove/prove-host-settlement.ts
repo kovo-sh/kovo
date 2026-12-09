@@ -14,6 +14,13 @@ import {
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
 import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import {
+  settleAuthStateMachine,
+  settleFileBoundary,
+  settleHeaderContract,
+  settleMissingAuthentication,
+  settleSignedUrlUploadPolicy,
+} from './prove-nonauthz-extra-settlement.ts'
 import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
 import {
   adoptedVictimBinding,
@@ -90,6 +97,18 @@ export async function settleRound(
       return settleComputeExpr(core, state, input, usedPlaintexts)
     case 'query_differential':
       return settleQueryDifferential(core, state, input, usedPlaintexts)
+    case 'file_boundary':
+      return settleFileBoundary(core, state, input)
+    case 'auth_state_machine':
+      return (
+        settleAuthStateMachine(core, state, input) ?? settleTerminalFallback(core, state, input)
+      )
+    case 'header_contract':
+      return settleHeaderContract(core, state, input)
+    case 'missing_authentication':
+      return settleMissingAuthentication(core, state, input)
+    case 'signed_url_upload_policy':
+      return settleSignedUrlUploadPolicy(core, state, input)
     default:
       return settleTerminalFallback(core, state, input)
   }

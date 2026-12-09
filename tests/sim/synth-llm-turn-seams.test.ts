@@ -2,8 +2,8 @@
  * Synth-LLM turn-seam locks over the REAL `/v1/responses` SSE provider path (live `createV9TurnDriver`):
  *
  *   B2 (sibling liveness): a healthy sibling that is actively slow-dripping SSE frames is never preempted when another
- *      turn on the same profile trips a first-event stall (`attempt.live` flips on the first upstream frame, before
- *      the sanitized stream's end-of-turn buffering).
+ *      turn on the same profile trips a first-event stall (`attempt.live` flips on the first SUBSTANTIVE upstream frame,
+ *      before the sanitized stream's end-of-turn buffering; `response.created` / keepalives never count).
  *   B1 (E3 truncated JSON): an L2 `response.incomplete` truncated tool-argument stream reaches the host action with the
  *      provider's `argumentsError` repair hint (never silent `{}` args).
  */

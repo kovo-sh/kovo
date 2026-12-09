@@ -55,6 +55,15 @@ export interface TransientCooldownPolicy {
   readonly maxMs: number
 }
 
+/**
+ * Persisted `stall` quarantine: a profile that stalled (no substantive token inside its switch window) is `open`
+ * from the FIRST strike, so `selectProfilePool` routes concurrent / subsequent cells straight to the next profile in
+ * `priority DESC` instead of re-probing the stalling one. Strike N uses `escalationMs[min(N, length) - 1]`.
+ */
+export interface StallCooldownPolicy {
+  readonly escalationMs: readonly number[]
+}
+
 export interface FailurePolicy {
   readonly kinds: Readonly<Record<ProviderFailureCode, FailureKindPolicy>>
   readonly statuses: readonly FailureStatusRule[]
@@ -62,6 +71,7 @@ export interface FailurePolicy {
     readonly hardMs: number
     readonly rateLimit: RateLimitCooldownPolicy
     readonly transient: TransientCooldownPolicy
+    readonly stall: StallCooldownPolicy
   }
   readonly transport: {
     /** Longest provider `Retry-After` hint honored as a same-provider sleep. */
@@ -94,6 +104,7 @@ export const FAILURE_POLICY: FailurePolicy = Object.freeze({
     hardMs: 10 * 60_000,
     rateLimit: Object.freeze({ defaultMs: 15_000, minMs: 1_000, maxMs: 300_000 }),
     transient: Object.freeze({ firstFailureMs: 15_000, baseMs: 30_000, maxMs: 5 * 60_000 }),
+    stall: Object.freeze({ escalationMs: Object.freeze([60_000, 180_000, 300_000]) }),
   }),
   transport: Object.freeze({
     maxRetryAfterSleepMs: 10_000,
@@ -153,8 +164,9 @@ export interface ProfileCooldownDecision {
 
 /**
  * Persisted per-profile circuit decision (`recordProfileFailure`): hard -> long open circuit;
- * rate-limited / burst-exhausted -> bounded open cooldown honoring handed-off hints; other soft
- * failures -> half-open first, then exponential open backoff.
+ * rate-limited / burst-exhausted -> bounded open cooldown honoring handed-off hints; stall -> open
+ * from the first strike (`cooldown.stall` escalation); other soft failures -> half-open first, then
+ * exponential open backoff.
  */
 export function decideProfileCooldown(input: ProfileCooldownInput, policy: FailurePolicy = FAILURE_POLICY): ProfileCooldownDecision {
   const { now } = input
@@ -167,6 +179,11 @@ export function decideProfileCooldown(input: ProfileCooldownInput, policy: Failu
       ? Math.max(now + minMs, Math.min(now + maxMs, Math.floor(input.cooldownUntilMs)))
       : now + clampRateLimitCooldownMs(input.retryAfterMs, policy)
     return { healthState: 'open', cooldownUntil: until, countsTowardStreak: true }
+  }
+  if (input.kind === 'stall') {
+    const steps = policy.cooldown.stall.escalationMs
+    const stepMs = steps[Math.min(steps.length, Math.max(1, input.streak)) - 1] ?? policy.cooldown.transient.maxMs
+    return { healthState: 'open', cooldownUntil: now + stepMs, countsTowardStreak: true }
   }
   const { firstFailureMs, baseMs, maxMs } = policy.cooldown.transient
   if (input.streak <= 1) {

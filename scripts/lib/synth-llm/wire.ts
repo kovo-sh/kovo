@@ -380,10 +380,13 @@ export async function writeSseReply(
     const body = fault!.mode === 'crlf' ? frames.join('').split('\n').join('\r\n') : frames.join('')
     writeBytes(res, body, fault!.mode === 'utf8' ? 3 : 7)
   } else if (kind === 'idle_stall') {
-    for (const f of frames.slice(0, 2)) res.write(f)
+    // An IDLE stall pauses after output started: stream through the first token delta (a pause before any delta is a
+    // first-token stall, which `ttfb_stall` models), then go silent for `ms`.
+    const head = Math.max(2, frames.findIndex(f => /^event: [^\n]*\.delta\n/.test(f)) + 1)
+    for (const f of frames.slice(0, head)) res.write(f)
     await opts.sleep(fault!.ms)
-    if (res.destroyed) return { frames: 2, completed: false }
-    for (const f of frames.slice(2)) res.write(f)
+    if (res.destroyed) return { frames: head, completed: false }
+    for (const f of frames.slice(head)) res.write(f)
   } else if (kind === 'post_terminal_frame') {
     for (const f of frames.slice(0, -1)) res.write(f)
     res.write(

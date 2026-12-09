@@ -40,6 +40,7 @@ import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './en
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
+import { createProviderStallCreditLedger, PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
 import { readEngineRunConfig } from '../core/config/index.ts'
 import { LLM_COUNTERS, LLM_FINISH_COUNTERS } from '../core/ports/llm-telemetry.ts'
 import type { ProviderUsageTelemetryInput } from '../runtime/llm/token-telemetry.ts'
@@ -531,6 +532,8 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       })
     : null
   const circuitRouter = runProviderCircuit(deps.run.id)
+  // Provider-stall deadline credit: discarded stall / 429 / 5xx hops extend the deadline this driver enforces.
+  const stallCredit = createProviderStallCreditLedger({ baseDeadlineMs: deps.deadlineMs, maxDurationMs: deps.maxDurationMs })
   const kvPrefix = createKvPrefixGuard()
   /** Estimated prompt tokens of each conversation's last served request (bounded by the run's conversations). */
   const servedPromptTokens = new Map<string, number>()
@@ -630,7 +633,8 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
 
     for (let i = 0; i < plan.length; i += 1) {
       if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
-      const remainingMs = deps.deadlineMs - Date.now()
+      const attemptDeps: V9TurnDriverDeps = { ...deps, deadlineMs: stallCredit.effectiveDeadlineMs() }
+      const remainingMs = attemptDeps.deadlineMs - Date.now()
       if (remainingMs <= 0) { deps.metrics.terminationReason = 'timed_out'; return terminated() }
       if (i > 0 && !single && !allOpenFallback) {
         // Re-route the remaining hops through the shared run circuit: a sibling may have cooled one of them
@@ -658,7 +662,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       try {
         const hasBackup = !single && i + 1 < plan.length
         outcome = await runCandidateAttempt(
-          deps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, uncachedPromptTokens, tally,
+          attemptDeps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, uncachedPromptTokens, tally,
         )
       } finally {
         siblings.delete(attempt)
@@ -696,7 +700,12 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
         }, sessionKey)
         if (kind === 'stall_timeout' && circuitRouter.getProviderState(candidate.id) === 'OPEN') siblingsPreempted = preemptSilentSiblings(candidate.id, failureAtMs)
         if (!outcome.profileFailureRecorded) {
-          try { recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage) } catch { /* ignore */ }
+          // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
+          const failureKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
+          try {
+            const meta = { failureKind, status: outcome.status ?? null }
+            recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta)
+          } catch { /* ignore */ }
         }
       }
       failureSummaries.push(`${candidate.name} [${kind}, ${outcome.elapsedMs}ms]: ${cleanMsg}`)
@@ -704,10 +713,23 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       const nextCandidate = plan[i + 1]
       if (ordered.length === 1 && !outcome.retryable) break
       if (single && nextCandidate && outcome.retryAfterMs != null) {
-        tally.bump(LLM_COUNTERS.retryWaitMs, await waitRetryAfter(deps, req, candidate.id, kind, outcome.retryAfterMs))
+        tally.bump(LLM_COUNTERS.retryWaitMs, await waitRetryAfter(attemptDeps, req, candidate.id, kind, outcome.retryAfterMs))
       }
       // A single-profile plan re-sends to the SAME profile (a retry); a multi-profile plan hops to the next one.
       if (nextCandidate) tally.bump(single ? LLM_COUNTERS.retries : LLM_COUNTERS.profileFailovers)
+      const credit = nextCandidate ? stallCredit.credit({
+        failureKind: kind, status: outcome.status ?? null,
+        startedAtMs: attempt.startedAtMs, endedAtMs: attempt.startedAtMs + outcome.elapsedMs,
+      }) : null
+      if (credit && credit.creditedMs > 0) {
+        tally.bump(PROVIDER_STALL_CREDIT_COUNTER, credit.creditedMs)
+        try {
+          const message = `Option 7 v9 credited ${credit.creditedMs}ms of discarded ${candidate.name} (${kind}) wait to the deadline.`
+          deps.storage.event(deps.run.id, 'v9.option7.provider_stall_credit', message, {
+            assetId: req.asset.assetId, turn: req.turn, profileId: candidate.id, failureKind: kind, ...credit,
+          })
+        } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
+      }
       if (nextCandidate) {
         try {
           deps.storage.event(deps.run.id, 'v9.option7.provider_failover', `Option 7 v9 failover on ${req.asset.assetId} turn ${req.turn}: ${candidate.name} (${kind}) -> ${nextCandidate.name}.`, {

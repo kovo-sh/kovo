@@ -480,7 +480,8 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
     const toolPart = res1.content.find(part => part.type === 'toolCall') as { argumentsError?: string } | undefined
     assert.ok(toolPart?.argumentsError?.includes(TOOL_CALL_JSON_REPAIR_HINT), 'Q1 tool-call repair hint must stay intact')
 
-    // 2. Idle timeout stall after emitting partial message_start usage on Anthropic Messages
+    // 2. No-token stall after emitting partial message_start usage on Anthropic Messages (`message_start` is not
+    //    substantive output, so the first-substantive-token window owns the stall)
     const stallProv = provider({
       endpoint: 'https://stall.telemetry.test/v1',
       model: 'claude-stall',
@@ -491,7 +492,7 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
       outputCostPerMtok: 2.0,
     }, 'worker-investigation', {
       runId,
-      timeouts: { kind: 'explicit', firstEventMs: defaultFirstEventTimeoutMs, idleMs: 40, totalMs: defaultTotalTimeoutMs },
+      timeouts: { kind: 'explicit', firstEventMs: 40, idleMs: 40, totalMs: defaultTotalTimeoutMs },
       maxTransportRetries: 0,
     }, {
       fetch: async () => {
@@ -510,7 +511,7 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
                 },
               })}\n\n`,
             ))
-            // Leave stream open without closing to trigger idleTimeoutMs stall
+            // Leave stream open without closing to trigger the no-token stall
           },
         })
         return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })

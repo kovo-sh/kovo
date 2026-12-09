@@ -13,7 +13,13 @@ import { basename, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { exerciseKey, MICRO_EXERCISES, selectExercises } from './fixtures/micro-exercises/index.ts'
+import { EXERCISE_REGISTRY } from '../scripts/lib/micro-exercise-graduation.ts'
+import {
+  ALL_MICRO_EXERCISES,
+  exerciseKey,
+  MICRO_EXERCISES,
+  selectExercises,
+} from './fixtures/micro-exercises/index.ts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
 
 const dirs: string[] = []
@@ -42,12 +48,26 @@ describe('micro-exercise registry', () => {
     assert.equal(MICRO_EXERCISES.length, 5)
     assert.equal(new Set(MICRO_EXERCISES.map(e => e.appName)).size, 5)
     assert.deepEqual(MICRO_EXERCISES.map(exerciseKey), ['ex1', 'ex2', 'ex3', 'ex4', 'ex5'])
+    assert.deepEqual(MICRO_EXERCISES.find(ex => exerciseKey(ex) === 'ex5')?.expectedOracles, [
+      'missing_authentication',
+    ])
     assert.deepEqual(
       selectExercises(['ex3', 'ex1-two-step-oob-json']).map(e => e.id),
       ['ex3-cross-org-write-auth-trap', 'ex1-two-step-oob-json'],
     )
     assert.throws(() => selectExercises(['ex9']), /unknown exercise/)
     assert.throws(() => selectExercises(['ex2', 'ex2']), /selected twice/)
+  })
+
+  it('registers all 22 exercises (ex1..ex22) once each and the runner registry discovers exactly them', () => {
+    const keys = Array.from({ length: 22 }, (_, i) => `ex${i + 1}`)
+    assert.deepEqual(ALL_MICRO_EXERCISES.map(exerciseKey), keys)
+    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.id)).size, 22)
+    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.appName)).size, 22)
+    assert.deepEqual(
+      EXERCISE_REGISTRY.map(e => e.id),
+      ALL_MICRO_EXERCISES.map(e => e.id),
+    )
   })
 })
 
@@ -96,7 +116,12 @@ function runScript(
   args: readonly string[],
   dataDir: string,
 ): Promise<{ code: number | null; out: string; err: string }> {
-  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_DATA_DIR: dataDir, KOVO_SCA_TRIVY: 'off' }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    KOVO_DATA_DIR: dataDir,
+    KOVO_STATE_DIR: dataDir, // graduation ledger stays inside the temp dir
+    KOVO_SCA_TRIVY: 'off',
+  }
   delete env.NODE_TEST_CONTEXT
   const child = spawn(process.execPath, ['scripts/run-micro-exercises.ts', ...args], {
     env,
@@ -175,8 +200,8 @@ describe('scripts/run-micro-exercises.ts (real process)', () => {
   it('exits 2 on an unknown exercise selector before launching anything', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'micro-exercises-data-'))
     dirs.push(dataDir)
-    const r = await runScript(['--exercises', 'ex9', '--no-llm'], dataDir)
+    const r = await runScript(['--exercises', 'ex99', '--no-llm'], dataDir)
     assert.equal(r.code, 2)
-    assert.match(r.err, /unknown exercise 'ex9'/)
+    assert.match(r.err, /unknown exercise 'ex99'/)
   })
 })
