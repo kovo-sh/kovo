@@ -1165,6 +1165,59 @@ run_kernel_review() {
   return "$rc"
 }
 
+# Docker boundary fidelity lane (<8s, $0 LLM): a merged diff touching the host <-> worker-container boundary runs
+# tests/docker-boundary-fidelity.test.ts from the merged tree against the real kovo-worker:v4 image (umask-0077
+# multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, Chromium seccomp). Fail-closed
+# (KOVO_REQUIRE_DOCKER_TESTS=1) whenever this host has a Docker daemon + an image built from the merged worker/ tree;
+# a host without either (or with a stale image) only logs a notice (CI docker-smoke runs the suite fail-closed).
+DOCKER_FIDELITY_TEST="tests/docker-boundary-fidelity.test.ts"
+DOCKER_FIDELITY_IMAGE="kovo-worker:v4"
+DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|src/server/runtime/.+|(.+/)?chromium-seccomp\.json'
+DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/discovery/repo-topology\.ts'
+DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
+DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
+
+# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, else the
+# suite's exit code (a boundary diff with Docker present but no suite in the merged tree fails closed).
+run_docker_fidelity() {
+  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched
+  if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
+    echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; failing closed" >&2
+    return 1
+  fi
+  # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
+  touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
+  [[ -n "$touched" ]] || return 0
+  if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1 \
+    || ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
+    echo "merge-stream: notice — boundary diff (${touched}) but no Docker daemon / ${DOCKER_FIDELITY_IMAGE}" \
+      "on this host; docker boundary fidelity skipped" >&2
+    return 0
+  fi
+  # A stale image speaks an older worker wire envelope; its results attest nothing about the merged tree. Same
+  # identity as scripts/worker-source-hash.sh (git tree hash of worker/) vs the image's build-time label.
+  local want have
+  want="$(git -C "$dir" rev-parse --verify "${tip_sha}:worker" 2>/dev/null || true)"
+  have="$(docker image inspect -f '{{ index .Config.Labels "kovo.worker.source_hash" }}' "$DOCKER_FIDELITY_IMAGE" \
+    2>/dev/null || true)"
+  if [[ -z "$want" || "$have" != "$want" ]]; then
+    echo "merge-stream: notice — boundary diff (${touched}) but ${DOCKER_FIDELITY_IMAGE} is stale" \
+      "(source_hash ${have:-<none>} != merged worker/ ${want:-<none>}); docker boundary fidelity skipped" >&2
+    return 0
+  fi
+  if [[ ! -f "${dir}/${DOCKER_FIDELITY_TEST}" ]]; then
+    echo "merge-stream: ${DOCKER_FIDELITY_TEST} missing from the merged tree; failing closed" >&2
+    return 1
+  fi
+  echo "== merge-stream: docker boundary fidelity (${touched})" >&2
+  set +e
+  # `env -u NODE_TEST_CONTEXT`: an inherited node:test context makes `node --test` skip the file and exit 0 (silent pass).
+  (cd "$dir" && env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test --test-timeout=60000 "$DOCKER_FIDELITY_TEST") >&2
+  rc=$?
+  set -e
+  return "$rc"
+}
+
 # stamp_merge_gate_note <base_sha> <merged_sha>: `merge-gate: PASS <digest> <tree-sha>` on the
 # merged SHA BEFORE fast-forwarding so .githooks/reference-transaction accepts the update.
 stamp_merge_gate_note() {
@@ -1655,6 +1708,10 @@ if (( TRAIN == 1 )); then
       stamp_gate_build "$BUILT_TIP"
     fi
     release_merge_gate_lease
+    if ! run_docker_fidelity "$WORKTREE_DIR" "$CUR_BASE" "$BUILT_TIP"; then
+      echo "TRAIN_GATE FAIL [${label}] (docker boundary fidelity on merged range)" >&2
+      return 1
+    fi
     if [[ "$SKIP_KERNEL_REVIEW" != "1" ]] && ! JSON_OUT=1 run_kernel_review "$WORKTREE_DIR" "$CUR_BASE"; then
       echo "TRAIN_GATE FAIL [${label}] (kernel review lane on merged range)" >&2
       return 1
@@ -1909,6 +1966,15 @@ if (( l1_rc != 0 )); then
   emit_result "GATE_FAILED" "false" "${EARLY_L1_REASON}; '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" \
     "$BASE_SHA" "$MERGED_SHA" "$elapsed" "false"
   exit "$l1_rc"
+fi
+
+# 4.4 Docker boundary fidelity lane (boundary diffs only; fail-closed on a Docker host, notice-only without Docker).
+df_rc=0
+run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
+if (( df_rc != 0 )); then
+  df_reason="docker boundary fidelity (${DOCKER_FIDELITY_TEST}) exited ${df_rc}; '${BASE_REF}' left untouched at ${BASE_SHA:0:8}"
+  emit_result "GATE_FAILED" "false" "$df_reason" "$BASE_SHA" "$MERGED_SHA" "$(( $(date +%s) - t0 ))" "false"
+  exit "$df_rc"
 fi
 
 # 4.5 Independent kernel review lane check (R3-05).
