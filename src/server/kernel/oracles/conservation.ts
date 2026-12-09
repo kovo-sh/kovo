@@ -15,6 +15,12 @@
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
+ * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
+ * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
+ * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
+ * workloads need `committedAmountLeafPath` on EVERY accepted operation's witnessed response and reconcile exactly:
+ * the serial twin must satisfy `Δserial = ±Σcommitted`, and the burst confirms `lost_update` only for a non-zero
+ * residual with `0 <= effect < Σcommitted`. Unattributed heterogeneous commits fail closed.
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
@@ -34,6 +40,11 @@ export interface ConcurrentBurstTwin extends ConservationTwin {
 export interface EconomicConservationInput {
   /** Canonical wire-leaf path of the conserved balance / quota (e.g. `json:$.wallet.balance`). */
   readonly leafPath: string
+  /**
+   * Canonical wire-leaf path of the per-operation committed amount on each accepted mutation's witnessed RESPONSE.
+   * Required for heterogeneous workloads (absent => they fail closed as `unattributed_heterogeneous_commits`).
+   */
+  readonly committedAmountLeafPath?: string
   /** Host assertion: no mutation outside the twins touched the leaf during either window. */
   readonly zeroInterveningMutations: boolean
   readonly serialTwin: ConservationTwin
@@ -46,6 +57,8 @@ const MAX_TWIN_REQUESTS = 256
 const SETTLED_SUCCESS: ReadonlySet<number> = new Set([200, 201, 204])
 const LEAF_PATH_RE = /^(?:json|flight|form|multipart|xml|sse|hdr|cookie):\S+$/
 const MULTIPLE_EPSILON = 1e-9
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= MULTIPLE_EPSILON * Math.max(1, Math.abs(a), Math.abs(b))
+const settled = (m: WitnessedWireExchange): boolean => m.status !== null && SETTLED_SUCCESS.has(m.status)
 
 const verdict = (confirmed: boolean, subRule: string | null, rejectedBy: string | null, reason: string,
   evidence: Record<string, unknown> = {}): EconomicConservationVerdict =>
@@ -72,6 +85,40 @@ const mutationIdentity = (m: WitnessedWireExchange): string => JSON.stringify([
 ])
 const mutationMultiset = (t: ConservationTwin): string => t.mutations.map(mutationIdentity).sort().join('\n')
 const windowOf = (t: ConservationTwin): [number, number] => [t.before.seq, t.after.seq]
+
+/** Witnessed committed amount of one accepted operation: exactly one numeric response leaf at the path, else `null`. */
+function committedAmount(m: WitnessedWireExchange, path: string): number | null {
+  const set = responseWireLeaves(m)
+  return set.truncated ? null : wireLeafNumberAt(set.leaves, path)
+}
+
+/**
+ * Exact per-commit reconciliation of a workload with an attested committed-amount path. Returns `null` only when every
+ * accepted operation in both twins committed the SAME amount and the serial twin reconciles exactly (strictly
+ * homogeneous: the caller's unit-multiple logic is then sound); otherwise the final verdict.
+ */
+function reconcileCommitted(path: string, s: ConservationTwin, b: ConservationTwin, dS: number, dB: number,
+  ev: Record<string, unknown>): EconomicConservationVerdict | null {
+  const okS = s.mutations.filter(settled), okB = b.mutations.filter(settled)
+  const amtS = okS.map(m => committedAmount(m, path)), amtB = okB.map(m => committedAmount(m, path))
+  const all = [...amtS, ...amtB]
+  if (all.some(a => a === null || a === 0) || new Set(all.map(a => Math.sign(a as number))).size !== 1) {
+    return reject('unattributed_heterogeneous_commits', 'an accepted operation has no single non-zero, same-signed committed amount', ev)
+  }
+  const sum = (xs: readonly (number | null)[]): number => xs.reduce<number>((acc, x) => acc + (x as number), 0)
+  const cS = sum(amtS), cB = sum(amtB)
+  const sign = near(dS, cS) ? 1 : near(dS, -cS) ? -1 : 0
+  const evidence = { ...ev, committedAmountLeafPath: path, serialCommitted: cS, burstCommitted: cB }
+  if (sign === 0) return reject('serial_twin_unreconciled', 'the serial twin delta is not the exact sum of its committed amounts', evidence)
+  if (new Set(all).size === 1) return null
+  const effect = sign * dB, residual = effect - cB
+  const full = { ...evidence, burstEffect: effect, residual }
+  if (near(effect, cB)) return reject('burst_conserved', 'every committed burst amount reconciles exactly (zero residual)', full)
+  if (!(Math.sign(effect) !== -Math.sign(cB) && Math.abs(effect) < Math.abs(cB))) {
+    return reject('burst_delta_outside_admitted_range', 'the burst residual is not explained by lost committed amounts', full)
+  }
+  return verdict(true, 'lost_update', null, 'Concurrent burst lost committed value: delta falls short of the exact committed sum.', full)
+}
 
 function twinOrderError(t: ConservationTwin, label: string): string | null {
   let prev = t.before.seq
@@ -127,14 +174,24 @@ export function evaluateEconomicConservation(input: EconomicConservationInput): 
   if (vals.some(v => v === null)) return reject('conservation_leaf_missing_or_non_numeric', 'each read needs exactly one numeric leaf at the path')
   const [sb, sa, bb, ba] = vals as [number, number, number, number]
   if (sb !== bb) return reject('twins_start_state_mismatch', 'serial twin and burst start from different leaf values')
-  const sOk = s.mutations.filter(m => m.status !== null && SETTLED_SUCCESS.has(m.status)).length
-  const bOk = b.mutations.filter(m => m.status !== null && SETTLED_SUCCESS.has(m.status)).length
+  const sOk = s.mutations.filter(settled).length, bOk = b.mutations.filter(settled).length
   if (sOk < 1) return reject('serial_twin_no_success', 'the serial twin admitted no mutation')
   if (bOk < 2) return reject('burst_insufficient_successes', 'the burst needs >= 2 successful mutations')
+  // Equal success counts never imply equal committed value: only a strictly homogeneous workload may use the unit delta.
+  const amountPath = input.committedAmountLeafPath, base = { leafPath: input.leafPath, serialSuccesses: sOk, burstSuccesses: bOk }
+  if (amountPath !== undefined) {
+    if (typeof amountPath !== 'string' || !LEAF_PATH_RE.test(amountPath)) {
+      return reject('invalid_leaf_path', 'invalid committed-amount leaf path')
+    }
+    const settledVerdict = reconcileCommitted(amountPath, s, b, sa - sb, ba - bb, base)
+    if (settledVerdict) return settledVerdict
+  } else if (new Set(s.mutations.map(mutationIdentity)).size !== 1) {
+    return reject('unattributed_heterogeneous_commits', 'heterogeneous operations carry no host-witnessed committed amount', base)
+  }
   const unit = (sa - sb) / sOk
   if (!Number.isFinite(unit) || unit === 0) return reject('serial_twin_no_unit_effect', 'the serial twin established no per-unit delta')
   const k = (ba - bb) / unit, kr = Math.round(k)
-  const evidence = { leafPath: input.leafPath, serialSuccesses: sOk, burstSuccesses: bOk, unitMultiple: k, concurrency: b.concurrency }
+  const evidence = { ...base, unitMultiple: k, concurrency: b.concurrency }
   if (!Number.isFinite(k) || Math.abs(k - kr) > MULTIPLE_EPSILON * Math.max(1, Math.abs(k))) {
     return reject('burst_delta_not_unit_multiple', 'the burst delta is not explained by the per-unit delta (unattributed drift)', evidence)
   }

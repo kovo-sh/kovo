@@ -463,6 +463,7 @@
     "c13-fp-compute-query-trivial-or-error-challenge",
     "c13-fp-protocol-pp-server-defaulted",
     "c23-fp-conservation-burst-conserved-clean-twin",
+    "c23-fp-conservation-heterogeneous-reorder-equal-counts",
     "c23-fp-conservation-intervening-mutation",
     "c23-fp-conservation-missing-serial-twin",
     "c23-fp-conservation-non-numeric-leaf",

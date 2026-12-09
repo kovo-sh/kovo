@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 108,
-    "totalBytes": 2925816,
+    "totalBytes": 2930005,
     "overMaxFileBytes": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -218,7 +218,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/conservation.ts": {
-      "bytes": 10801,
+      "bytes": 14990,
       "longLines": 0,
       "maxLineLength": 155,
       "is2xxCopies": 0,
