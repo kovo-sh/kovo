@@ -34,7 +34,6 @@ const RULES: ReadonlyArray<readonly [Rule, RegExp]> = [
 
 /** Frozen down-only baseline (`<rule>:<repo-relative file>` -> occurrences). Never add entries; only lower them. */
 const BASELINE: Readonly<Record<string, number>> = Object.freeze({
-  'flight_media_compare:src/server/app/kovo-scan-next-action-harvest.ts': 1,
   'flight_media_compare:src/server/engine/captured-wire-vault.ts': 1,
   'flight_media_compare:src/server/engine/persona-tenant-headers.ts': 1,
   'flight_media_compare:src/server/engine/wire-template-catalog.ts': 1,

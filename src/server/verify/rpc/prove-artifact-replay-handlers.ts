@@ -41,11 +41,21 @@ const SAFE_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/
 const PLACEHOLDER_ARTIFACT = '{{artifact}}'
 const PLACEHOLDER_ROTATED2 = '{{rotatedArtifact2}}'
 const PLACEHOLDER_TOKEN = '{{token}}'
-const DEFAULT_LEAF_CANDIDATES: readonly string[] = [
-  'json:$.refreshToken',
-  'json:$.refresh_token',
-  'json:$.token',
-]
+
+/** Where the minted artifact X lives in the mint response; caller-declared, never guessed from token field names. */
+type ArtifactLocator =
+  | { readonly kind: 'leaf'; readonly leafPath: string }
+  | { readonly kind: 'location'; readonly param: string }
+
+/** Caller-declared artifact locator (`artifactLeafPath`/`leafPath`/`tokenLeafPath` win over `artifactLocationParam`), or `null`. */
+function artifactLocatorOf(args: Arm): ArtifactLocator | null {
+  const leafPath = canonicalLeafPath(
+    str(args.artifactLeafPath ?? args.leafPath ?? args.tokenLeafPath),
+  )
+  if (leafPath) return { kind: 'leaf', leafPath }
+  const param = str(args.artifactLocationParam)
+  return param ? { kind: 'location', param } : null
+}
 
 interface LiveCredUnmask {
   readonly exchangeId: string
@@ -135,21 +145,23 @@ function readLocationArtifact(host: UniversalProveHost, exchangeId: string, para
 function resolveArtifactFromExchange(
   host: UniversalProveHost,
   exchangeId: string,
-  explicitPath: string,
-  locationParam: string,
+  locator: ArtifactLocator,
 ): { readonly value: string; readonly leafPath: string } {
-  if (explicitPath) {
-    const path = canonicalLeafPath(explicitPath)
-    return { value: readUniqueLeaf(host, exchangeId, path), leafPath: path }
+  switch (locator.kind) {
+    case 'leaf':
+      return {
+        value: readUniqueLeaf(host, exchangeId, locator.leafPath),
+        leafPath: locator.leafPath,
+      }
+    case 'location':
+      return { value: readLocationArtifact(host, exchangeId, locator.param), leafPath: '' }
+    default:
+      return assertNeverLocator(locator)
   }
-  if (locationParam) {
-    return { value: readLocationArtifact(host, exchangeId, locationParam), leafPath: '' }
-  }
-  for (const cand of DEFAULT_LEAF_CANDIDATES) {
-    const val = readUniqueLeaf(host, exchangeId, cand)
-    if (val) return { value: val, leafPath: cand }
-  }
-  return { value: '', leafPath: DEFAULT_LEAF_CANDIDATES[2]! }
+}
+
+function assertNeverLocator(locator: never): never {
+  throw new Error(`prove.artifactReplay: unhandled artifact locator ${JSON.stringify(locator)}`)
 }
 
 function liveReadCarriesPlaceholder(spec: unknown): boolean {
@@ -288,16 +300,16 @@ async function runArtifactReplayRound(
   args: Arm,
   actor: { readonly args: Arm; readonly principal: string },
   liveReadSpec: unknown,
+  locator: ArtifactLocator,
   nonce: string,
 ): Promise<RoundOutcome> {
   const tsById = new Map<string, number>()
-  const explicitLeaf = str(args.artifactLeafPath ?? args.leafPath ?? args.tokenLeafPath)
   const locParam = str(args.artifactLocationParam)
 
   // Step 1 (serial): actor mints artifact X.
   const mintStep = await sendSerialArm(host, args.mint, 'POST', actor.args, 'control', nonce)
   tsById.set(mintStep.id, mintStep.startedAt)
-  const minted = resolveArtifactFromExchange(host, mintStep.id, explicitLeaf, locParam)
+  const minted = resolveArtifactFromExchange(host, mintStep.id, locator)
   const artifact = minted.value
   const rotatedLeaf = str(args.rotatedLeafPath) || minted.leafPath
 
@@ -514,6 +526,17 @@ export async function handleProveArtifactReplay(
     bumpOutcomeCounters(host, out)
     return out
   }
+  const locator = artifactLocatorOf(args)
+  if (!locator) {
+    const out = refusePreflight(
+      host,
+      'artifact_replay_locator_missing',
+      'prove.artifactReplay needs the minted artifact location: pass artifactLeafPath (e.g. "json:$.data.refreshToken", ' +
+        '"cookie:rt", "hdr:x-refresh-token") or artifactLocationParam (Location query/fragment param); no request was sent.',
+    )
+    bumpOutcomeCounters(host, out)
+    return out
+  }
   // A Location-carried artifact has no response leaf to seal: without a liveRead placeholder X2 is unbindable.
   const sealLeaf =
     str(args.rotatedLeafPath) || str(args.artifactLeafPath ?? args.leafPath ?? args.tokenLeafPath)
@@ -528,7 +551,7 @@ export async function handleProveArtifactReplay(
   }
   const out = await settleRounds(
     host,
-    () => runArtifactReplayRound(host, args, actor, liveReadSpec, nonce),
+    () => runArtifactReplayRound(host, args, actor, liveReadSpec, locator, nonce),
     ARTIFACT_REPLAY_ROUNDS,
   )
   bumpOutcomeCounters(host, out)

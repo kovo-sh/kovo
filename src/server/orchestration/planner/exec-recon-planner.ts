@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs'
-import { endpointSources, type Candidate } from '../../../domain.ts'
+import { endpointSources } from '../../../domain.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'; export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import {
@@ -9,25 +8,13 @@ import {
 } from '../assignments/exec-dispatch.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import { resolveRunPersonas } from '../../boundary/custody/vault.ts'
-import type { findings } from '../../storage/schema.ts'
 import type { ChainStep, Run, Store } from '../../store.ts'
-import {
-  VARIANT_SWEEP_MAX_FILE_BYTES,
-  collectVariantSweepSiblingHits,
-  resolveSafeVariantSweepLocation,
-} from './exec-recon-planner-variant-sweep.ts'
 import type { CoordinatorTask } from './exec-recon-planner-state.ts'
 import { ExecReconPlannerPhase0 } from './exec-recon-planner-phase0.ts'
 import { startReconCoordinatorChat } from './exec-recon-planner-coordinator.ts'
 
 // Facade: the planner is split into a class chain (state -> quarantine -> phase0 -> this) plus
 // free-function modules; every previously exported symbol is re-exported here unchanged.
-export {
-  VARIANT_SWEEP_MAX_FILE_BYTES,
-  collectVariantSweepSiblingHits,
-  resolveSafeVariantSweepFile,
-  resolveSafeVariantSweepLocation,
-} from './exec-recon-planner-variant-sweep.ts'
 export type { ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-planner-phase0.ts'
 
@@ -90,10 +77,6 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     this.stepIdsByRun.set(runId, stepIds)
   }
 
-  private approvedAsset(run: Run, origin: string): Candidate | undefined {
-    return run.candidates.find(c => c.origin === origin && run.approved.includes(c.id))
-  }
-
   /** Pre-v9 hook: Phase-0 for every unmapped live run (white-box included), then the fresh row so v9 bootstraps from the mapped surface. */
   async prepareRunForV9(run: Run, task: CoordinatorTask): Promise<ReturnType<Store['run']>> {
     if (this.needsPhase0BeforeV9(run)) await this.runPhase0IfNeeded(run, task)
@@ -129,80 +112,6 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     } finally {
       this.host.active.delete(claimed.id)
     }
-  }
-
-  async runPostConfirmationVariantSweep(
-    run: Run,
-    findingRow: typeof findings.$inferSelect,
-    reposDir: string,
-    mountedRepos: readonly string[],
-  ) {
-    const locs = findingRow.finding.codeLocations ?? []
-    const primaryLoc = locs[0]
-    if (!primaryLoc) return
-
-    const approvedOrigins = this.host.approvedOriginsSet(run)
-    const targetOrigin = approvedOrigins.has(findingRow.finding.origin)
-      ? findingRow.finding.origin
-      : [...approvedOrigins][0]
-    if (!targetOrigin) return
-    const asset = this.approvedAsset(run, targetOrigin) ?? run.candidates.find(c => run.approved.includes(c.id))
-    if (!asset) return
-
-    // Deterministic sibling sweep over mounted /repos: the static_ast_proof ruleOrPattern and the verbatim primary
-    // source line (language-agnostic; no call-shape extraction).
-    const searchTokens: string[] = []
-    if (findingRow.replaySpecId) {
-      try {
-        const sp = this.storage.getReplaySpec(run.id, findingRow.replaySpecId)
-        if (sp.spec.kind === 'static_ast_proof' && sp.spec.ruleOrPattern.trim()) {
-          searchTokens.push(sp.spec.ruleOrPattern.trim())
-        }
-      } catch { /* ignore */ }
-    }
-    const safePrimary = resolveSafeVariantSweepLocation(
-      reposDir,
-      primaryLoc.repo,
-      primaryLoc.file,
-      mountedRepos,
-      VARIANT_SWEEP_MAX_FILE_BYTES,
-    )
-    if (safePrimary) {
-      try {
-        const lines = readFileSync(safePrimary.realPath, 'utf8').split('\n')
-        const lineText = lines[Math.max(0, primaryLoc.startLine - 1)] ?? ''
-        const primaryLine = lineText.trim()
-        if (primaryLine && !searchTokens.includes(primaryLine)) searchTokens.push(primaryLine)
-      } catch { /* ignore */ }
-    }
-
-    const siblingHits = collectVariantSweepSiblingHits(reposDir, mountedRepos, searchTokens, locs)
-
-    if (siblingHits.length === 0) return
-
-    const currentRun = this.storage.run(run.id)
-    const existingSteps = this.storage.listChainSteps(currentRun.id, currentRun.goalRevision)
-    const existingTitles = new Set(existingSteps.map(s => s.title.trim().toLowerCase()))
-    for (const hit of siblingHits) {
-      const title = `Variant sweep · ${hit.file}:${hit.line} (sibling of ${findingRow.finding.title.slice(0, 60)})`
-      if (existingTitles.has(title.toLowerCase())) continue
-      this.storage.addChainStep(currentRun, {
-        title,
-        hypothesis: `Post-confirmation Variant Sweep matched sibling pattern of confirmed finding ${findingRow.id} (${findingRow.finding.title}) at ${hit.repo}/${hit.file}:${hit.line}: ${hit.preview}`,
-        category: findingRow.finding.category ?? 'broken-access-control',
-        priority: 92,
-        targetAssetIds: [asset.id],
-        skills: ['source-first-audit', 'false-positive-elimination'],
-        sourceOrigins: [targetOrigin],
-      })
-      existingTitles.add(title.toLowerCase())
-    }
-    this.storage.event(
-      currentRun.id,
-      'variant_sweep.complete',
-      `Variant sweep for finding "${findingRow.finding.title}" discovered ${siblingHits.length} sibling target(s).`,
-      { findingId: findingRow.id, siblingsFound: siblingHits.length },
-    )
   }
 
   /** Routes bound to the step via `registerStepTargets`; steps without structured targets name no routes (no prose parsing). */

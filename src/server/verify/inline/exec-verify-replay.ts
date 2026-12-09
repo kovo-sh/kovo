@@ -81,8 +81,6 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     )
     if (cancelSiblingStepId !== undefined)
       this.host.cancelSiblingTrialsOnConfirmation(run, cancelSiblingStepId, findingRow.id)
-    const refreshedRow = findFindingRow(this.storage, run.id, findingRow.id)
-    if (refreshedRow) this.host.scheduleVariantSweepForFinding(run, refreshedRow)
   }
 
   protected async ensureCanaryListenerForSpec(spec: DeclarativeReplaySpec): Promise<void> {

@@ -570,7 +570,7 @@ async function submitOobReproducer(fetches: boolean, persona: string) {
   const runId = `run-oob-e2e-${randomUUID().slice(0, 8)}`
   try {
     const proof = await runAgentScriptProof({
-      script: withReproducerPrimitives(script, { vulnClass: 'ssrf' }),
+      script: withReproducerPrimitives(script),
       runtime: 'ts',
       broker: new RequestBroker({ rejectUnauthorized: false }),
       grant,

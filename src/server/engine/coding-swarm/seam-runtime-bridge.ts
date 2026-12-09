@@ -29,6 +29,8 @@
  *   - `browser`          -> the run's real broker-proxied `ScopedBrowser` (`seam.browser`, `bindScopedBrowserGrant`):
  *                           rendered `navigate` / `visitPage` / `runSession` under the same persona gate as `broker.send`.
  *   - `repo`             -> jailed `readSlice` / `listFiles` + host-side `search` (`seam-repo-port.ts`).
+ *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
+ *                           digest mounted read-only at `/kovo-surface` (the app projector's SAME walker + writer).
  *   - `coverage`         -> the SAME earned-completion binding `createKovoScanRuntime` uses
  *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, `kernel.prove` /
  *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
@@ -76,6 +78,7 @@ import {
 } from '../runtime-coverage-binding.ts'
 import { createSeamSandbox } from './seam-workspace.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
+import { createSeamSurface } from './seam-surface.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import { SeamBrokerRefusal, type SeamBrokerRefusalCode } from './broker-refusal.ts'
@@ -688,15 +691,23 @@ export function buildCodingSwarmRuntimeFromSeam(
   const personaIds = new Set(personas.prove.map(p => p.id))
   const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
   const pool = seam.swarmRuntime?.sandboxReplPool ?? null
-  const surfaceDir = (): string | null => runtime.surfaceDir ?? null
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
+  const repoRoot = targetModeRepoRoot(contract.targetMode)
+  const vault = createSeamVaultPort(st, allowedOrigins)
+  const surface = createSeamSurface({
+    repoRoot,
+    runScratchDir,
+    listTemplates: vault.listTemplates,
+    rolePairs: () => seam.swarmRuntime?.liveRoleDenialLedger?.pairs() ?? [],
+    bump: st.bump,
+  })
   const sandbox = pool
     ? createSeamSandbox({
         pool,
         runScratchDir,
         ...(seam.signal ? { runSignal: seam.signal } : {}),
         bump: st.bump,
-        surfaceDir,
+        surfaceDir: surface.mountDir,
       })
     : null
   const observed = coverage.observeSandbox(sandbox ? { sandbox: sandbox.port } : {})
@@ -728,16 +739,10 @@ export function buildCodingSwarmRuntimeFromSeam(
     ),
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
-    vault: createSeamVaultPort(st, allowedOrigins),
+    vault,
     browser: createSeamBrowserPort(st, personaIds, contract.browser),
-    // The live seam has no `/surface/` projector yet: `surfaceDir` stays null and nothing is mounted at /kovo-surface.
-    surface: { read: () => null },
-    surfaceDir: null,
-    repo: createSeamRepoPort(
-      targetModeRepoRoot(contract.targetMode),
-      coverage.observeSourceRead,
-      st.bump,
-    ),
+    surface: surface.port,
+    repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead, st.bump),
     ...observed,
     ...(openWorkspace ? { openWorkspace } : {}),
     runScratchDir,
@@ -774,7 +779,8 @@ export function buildCodingSwarmRuntimeFromSeam(
       try {
         await transcript.close()
       } finally {
-        await Promise.all([sandbox?.dispose(), runtime.repo?.dispose()])
+        // The surface mount outlives no container: released once every workspace is down (even on a failed dispose).
+        await Promise.all([sandbox?.dispose(), runtime.repo?.dispose()]).finally(surface.dispose)
       }
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()

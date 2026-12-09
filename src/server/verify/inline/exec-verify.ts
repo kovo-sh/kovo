@@ -126,7 +126,6 @@ export interface ExecVerifyHost extends ExecCoreServices {
   waitForTier3Approval: (job: Active, input: ExecTier3ApprovalInput, signal: AbortSignal) => Promise<{ approved: boolean; deniedReason?: string }>
   postVerificationVerdict: (run: Run, opts: InlineVerificationVerdictPost) => BoardMessageRow | null
   cancelSiblingTrialsOnConfirmation: (run: Run, winningStepId: string | null, findingId?: string) => void
-  scheduleVariantSweepForFinding: (run: Run, findingRow: typeof findings.$inferSelect) => void
   completeWorker: (worker: Assignment, run: Run, outcome: string, evidenceIds: string[], checks?: CheckCoverage[], secrets?: readonly NamedSecret[]) => void
   recordSpecVerification: (runId: string, specId: string, feedback: InlineVerifyFeedback, summary: string) => void
   resolveInlineVerdictRow: (runId: string, findingRow: typeof findings.$inferSelect | undefined) => typeof findings.$inferSelect | undefined

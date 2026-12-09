@@ -29,6 +29,10 @@ describe('arena LLM latency telemetry', () => {
       stallsOver10s: 0,
       rateLimit429Count: 0,
       governorWaitMs: 0,
+      refusalCount: 0,
+      contentFilterCount: 0,
+      emptyResponseCount: 0,
+      finishLengthCount: 0,
     })
   })
 
@@ -46,6 +50,10 @@ describe('arena LLM latency telemetry', () => {
       stallsOver10s: 2,
       rateLimit429Count: 3,
       governorWaitMs: 4_200,
+      refusalCount: 0,
+      contentFilterCount: 0,
+      emptyResponseCount: 0,
+      finishLengthCount: 0,
     })
   })
 
@@ -80,6 +88,10 @@ describe('arena LLM latency telemetry', () => {
       stallsOver10s: 1,
       rateLimit429Count: 1,
       governorWaitMs: 0,
+      refusalCount: 0,
+      contentFilterCount: 0,
+      emptyResponseCount: 0,
+      finishLengthCount: 0,
     })
     for (const v of Object.values(back)) assert.equal(typeof v, 'number')
   })

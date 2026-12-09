@@ -1,10 +1,10 @@
 /**
- * Code-first GraphQL operations for the matrix sweep (layer `v9`).
- * NestJS / code-first schemas ship no SDL file, so their root operations reach the sweep only as operation suffixes on
- * AST routes and policy-lead route hints (`POST /graphql#gql:query:company`, `POST /metadata#deleteFoo`). This module
- * lifts those suffixes into SDL-equivalent `GraphqlSdlOperation`s (with the owning transport endpoint recorded in `file`)
- * and collapses suffixed routes onto one transport row per endpoint, so every sweep stage (baseline seeding, slot planning,
- * victim-canary seeding, confirmation) consumes one merged operation list instead of a per-stage reparse.
+ * Code-first GraphQL operations of the host protocol surface.
+ * NestJS / code-first schemas ship no SDL file, so their root operations reach the host only as typed operation suffixes
+ * on AST routes and policy-lead route hints (`POST /graphql#gql:query:company`, `POST /metadata#gql:mutation:deleteFoo`).
+ * This module lifts those suffixes into SDL-equivalent `GraphqlSdlOperation`s (owning transport endpoint recorded in
+ * `file`) and collapses suffixed routes onto one transport row per endpoint. Operation kinds come only from the typed
+ * suffix (never from operation-name vocabulary).
  */
 import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
@@ -13,14 +13,11 @@ import type { GridRoute } from './proxy-grid.ts'
 const GQL_TRANSPORT_PATH_RE = /^\/(?:api\/)?(?:graphql|gql|graphiql|graphql-api|metadata)$/i
 const GQL_OP_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const ROUTE_HINT_RE = /^(?:GET|POST)\s+(\/\S+)$/i
-const MUTATION_VERB_RE = /^(?:create|update|upsert|delete|remove|destroy|add|set|insert|invite|revoke|rotate|reset|enable|disable|activate|deactivate|archive|restore|transfer|assign|unassign)(?=[A-Z0-9_]|$)/
-const MUTATION_VERB_B_RE = /^(?:accept|approve|reject|generate|initiate|verify|validate|change|edit|save|submit|import|merge|move|duplicate|publish|unpublish|send|cancel|renew|link|unlink|grant|toggle|mark|upload|sync|connect|disconnect)(?=[A-Z0-9_]|$)/
 /** Upper bound on ops lifted from one route table (hostile / huge schemas stay bounded; SDL ops always win dedup). */
 export const MAX_SUFFIX_GRAPHQL_OPERATIONS = 5_000
 
-const isMutationName = (name: string): boolean => MUTATION_VERB_RE.test(name) || MUTATION_VERB_B_RE.test(name)
 
-/** Parse `<transport>#gql:<kind>:<f1>,<f2>` or `<transport>#<opName>` into ops; `null` when not a GraphQL operation suffix. */
+/** Parse `<transport>#gql:<kind>:<f1>,<f2>` into ops; `null` when not a typed GraphQL operation suffix. */
 export function parseGraphqlOperationSuffix(rawPath: string): { readonly transportPath: string; readonly ops: ReadonlyArray<{ type: 'Query' | 'Mutation'; field: string }> } | null {
   const hashIdx = rawPath.indexOf('#'); if (hashIdx <= 0) return null
   const transportPath = (rawPath.slice(0, hashIdx).split('?')[0] ?? '').trim(), suffix = rawPath.slice(hashIdx + 1).trim()
@@ -31,8 +28,8 @@ export function parseGraphqlOperationSuffix(rawPath: string): { readonly transpo
     const ops = fields.split(',').map(f => f.trim()).filter(f => GQL_OP_NAME_RE.test(f) && !f.startsWith('__')).map(field => ({ type: lk === 'query' ? 'Query' as const : 'Mutation' as const, field }))
     return ops.length > 0 ? { transportPath, ops } : null
   }
-  if (!GQL_OP_NAME_RE.test(suffix) || suffix.startsWith('__')) return null
-  return { transportPath, ops: [{ type: isMutationName(suffix) ? 'Mutation' : 'Query', field: suffix }] }
+  // A bare `<transport>#<opName>` suffix declares no operation kind; only the typed `#gql:<kind>:` form is lifted.
+  return null
 }
 
 /** Lift route / policy-lead operation suffixes into SDL-equivalent ops (`file` = owning transport path, e.g. `/metadata`). */

@@ -17,8 +17,6 @@ import {
   extractServerActionDeclarations,
 } from '../src/server/discovery/server-action-declarations.ts'
 import { pairStaticServerActions } from '../src/server/engine/app-knowledge-static-ops.ts'
-import { extractServerActionParamShapesFromRepo } from '../src/server/engine/next-action-hydrate.ts'
-import { staticCreateRecipesFromSurface } from '../src/server/orchestration/run-session-static-recipes.ts'
 
 const OPENAPI_JSON = JSON.stringify(
   {
@@ -273,8 +271,8 @@ describe('extractServerActionDeclarations', () => {
   })
 })
 
-describe('static server actions: repo declarations -> live pairing -> create recipe', () => {
-  it('pairs a live action by export name, attaches its colocated page and object fields, and mints a recipe', () => {
+describe('static server actions: repo declarations -> live pairing', () => {
+  it('pairs a live action by export name and attaches its colocated page', () => {
     using r = repo({
       'app/projects/[projectId]/actions.ts': [
         "'use server'",
@@ -304,30 +302,11 @@ describe('static server actions: repo declarations -> live pairing -> create rec
       exportName: 'createTask',
       pageRoute: '/projects/p-1',
     }
-    const paired = pairStaticServerActions(
-      [live],
-      declarations,
-      extractServerActionParamShapesFromRepo(r.root),
-    )
+    const paired = pairStaticServerActions([live], declarations)
     assert.equal(paired.live[0]!.source?.page, '/projects/:projectId')
-    assert.deepEqual(paired.live[0]!.source?.bodyParams, ['title', 'projectId'])
     assert.deepEqual(
       paired.sourceOnly.map(s => [s.symbol, s.pathTemplate]),
       [['archiveTask', '/projects/:projectId']],
-    )
-    const recipes = staticCreateRecipesFromSurface(
-      { routeIr: [], serverActions: paired },
-      'http://app.test',
-    )
-    assert.deepEqual(
-      recipes.map(rec => [rec.path, rec.body, rec.protocolHeaders]),
-      [
-        [
-          '/projects/p-1',
-          JSON.stringify([{ title: 'kovo', projectId: 'kovo' }]),
-          { 'next-action': actionId },
-        ],
-      ],
     )
   })
 })

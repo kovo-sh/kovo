@@ -6,7 +6,7 @@
  *   1. `graphql-multiplexed`  live loopback GraphQL app -> Operation IR (`decodeProtocolRequest` / `decodeProtocolResponse`):
  *                             `200 + errors[]` typed denials are never success, and distinct ops keep distinct keys.
  *   2. `monorepo-closure`     the hunters' repo-root source jail (`loadJailedSourceLines`) over a materialized workspace
- *                             repo with workspace detection + dependency closure (`packages/*` reads, escapes denied).
+ *                             repo (`packages/*` cross-package reads, escapes denied).
  *   3. `orm-obligations`      `collectDataAccessObligations` with every production ORM adapter + the sibling scoping
  *                             diff, over TS (Prisma / Zod), Python (Django), and Ruby (ActiveRecord) twins.
  *   4. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
@@ -25,7 +25,6 @@ import { pythonDjangoSqlaAdapter } from '../../src/server/discovery/audit/orm-ad
 import { tsPrismaTypeormAdapter } from '../../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import { diffOrmQueryScoping } from '../../src/server/engine/sibling-guard-diff.ts'
 import { loadJailedSourceLines } from '../../src/server/engine/source-tools.ts'
-import { detectWorkspaceApps, workspaceDependencyClosure } from '../../src/server/engine/workspace-apps.ts'
 import {
   MONOREPO, MONOREPO_OUTSIDE, ORM_PY_CLEAN, ORM_PY_VULNERABLE, ORM_RB_CLEAN, ORM_RB_VULNERABLE, ORM_TS_CLEAN, ORM_TS_VULNERABLE,
   withTempRepo, type FileMap,
@@ -78,13 +77,13 @@ export const LEDGER_ROWS: readonly LedgerRow[] = [
   // 2. Monorepo `../packages/*` cross-package audit closure
   {
     id: 'monorepo-closure-reads', scenario: 'monorepo-closure', bugClass: 'monorepo-packages-traversal-false-reject', variant: 'vulnerable', fixture: 'monorepo',
-    mustFind: ['mono:read:packages/trpc/src/root.ts', 'mono:read:apps/web/src/server.ts', 'mono:workspace-closure:packages/trpc'],
+    mustFind: ['mono:read:packages/trpc/src/root.ts', 'mono:read:apps/web/src/server.ts'],
     mustNotFind: ['mono:denied:packages/trpc/src/root.ts', 'mono:denied:apps/web/src/server.ts'],
   },
   {
     id: 'monorepo-jail-controls', scenario: 'monorepo-closure', bugClass: 'monorepo-packages-traversal-false-reject', variant: 'clean', fixture: 'monorepo',
     mustFind: ['mono:denied:../outside-ledger-note.txt', 'mono:denied:apps/web/../../../outside-ledger-note.txt'],
-    mustNotFind: ['mono:read:../outside-ledger-note.txt', 'mono:read:apps/web/../../../outside-ledger-note.txt', 'mono:workspace-closure:apps/admin'],
+    mustNotFind: ['mono:read:../outside-ledger-note.txt', 'mono:read:apps/web/../../../outside-ledger-note.txt'],
   },
   // 3. Unguarded ORM primary-key lookup (TS + Python + Ruby) + permissive schema + secondary FK
   {
@@ -220,12 +219,6 @@ const MONO_DENIALS = ['../outside-ledger-note.txt', 'apps/web/../../../outside-l
 async function runMonorepoScenario(): Promise<Set<string>> {
   return withTempRepo(MONOREPO, repoRoot => {
     const signals = new Set<string>()
-    const detection = detectWorkspaceApps(repoRoot, 'acme')
-    const web = detection.apps.find(a => a.relRoot === 'apps/web')
-    if (!web) { signals.add('mono:web-unit-missing'); return signals }
-    const relRootOf = new Map(detection.apps.map(a => [a.appId, a.relRoot] as const))
-    const closureRoots = workspaceDependencyClosure(detection.apps, web).map(id => relRootOf.get(id)).filter((r): r is string => r !== undefined)
-    for (const c of closureRoots) signals.add(`mono:workspace-closure:${c}`)
     for (const path of [...MONO_READS, ...MONO_DENIALS]) {
       // One read per path so each citation's outcome is attributable.
       signals.add(loadJailedSourceLines(repoRoot, path).ok ? `mono:read:${path}` : `mono:denied:${path}`)

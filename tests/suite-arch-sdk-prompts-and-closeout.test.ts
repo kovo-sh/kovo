@@ -839,109 +839,9 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
   // 1. Gate-6 Unblock for kovo_verify (agentScript) & FloorRecipeEnvelope Findings
   // ============================================================================
 
-  test('P2-1a: synthesizeGate6BaselineCaller derives safe read-only baselines for kovo_verify, FloorRecipeEnvelope, sql_*, browser_chain, and Phase-0 exchanges', (t) => {
+  test('P2-1a: synthesizeGate6BaselineCaller derives safe read-only baselines from FloorRecipeEnvelope and sql_* control steps', () => {
     const origin = 'http://127.0.0.1:4410'
     const grant = makeGrant(origin)
-    const { storage, run, worker } = makeStoreWithRun(t, origin)
-
-    // Record a mutating POST (must be skipped!), a probe-y GET with SQL metachars (must be skipped!),
-    // and a clean benign 200 GET control exchange from kovo_verify receipt.
-    const exBase = {
-      runId: run.id,
-      assignmentId: worker.id,
-      scopeRevision: run.scopeRevision,
-      origin,
-      finalOrigin: origin,
-      redirectOrigins: [] as string[],
-      mediaType: 'application/json',
-      reqHeaders: {},
-      respHeaders: {},
-      durationMs: 5,
-    }
-    const exMutate = storage.recordExchange({
-      ...exBase,
-      method: 'POST',
-      pathAndQuery: '/api/invoices/101/approve',
-      status: 200,
-      personaHandle: 'alice',
-      body: '{"ok":true}',
-    })
-    const exProbe = storage.recordExchange({
-      ...exBase,
-      method: 'GET',
-      pathAndQuery: "/api/invoices/101?q=' OR 1=1 --",
-      status: 200,
-      personaHandle: 'bob',
-      body: '{"rows":[]}',
-    })
-    const exBenign = storage.recordExchange({
-      ...exBase,
-      method: 'GET',
-      pathAndQuery: '/api/invoices/101',
-      status: 200,
-      personaHandle: 'alice',
-      body: '{"id":101,"owner":"alice"}',
-    })
-
-    const agentSpec: DeclarativeReplaySpec = {
-      version: 1,
-      kind: 'race_burst',
-      origin,
-      title: 'Agent-script verified bug',
-      category: 'broken-access-control',
-      cwe: 'CWE-639',
-      severity: 'high',
-      severityRationale: 'Confirmed by kovo_verify.',
-      impact: 'Unauthorized access.',
-      remediation: 'Enforce check.',
-      recheckInstructions: 'Re-run kovo_verify.',
-      assertionsJq: 'true',
-      burst: [
-        { origin, method: 'POST', pathAndQuery: '/api/invoices/101/approve', persona: 'bob', followRedirects: false },
-        { origin, method: 'POST', pathAndQuery: '/api/invoices/101/approve', persona: 'bob', followRedirects: false },
-      ],
-      agentScript: {
-        kind: 'agent_script',
-        runtime: 'ts',
-        script: 'console.log("ok")',
-        scriptSha256: 'a'.repeat(64),
-        verdict: 'confirmed',
-        vulnClass: 'bola',
-        exchangeIds: [exMutate.id, exProbe.id, exBenign.id],
-        transcriptDigests: [],
-        confirmedAt: Date.now(),
-      },
-    }
-
-    const fromReceipt = synthesizeGate6BaselineCaller({
-      replaySpec: agentSpec,
-      finding: makeFinding(origin, 'svc', 'src/app.ts'),
-      storage,
-      runId: run.id,
-      grant,
-    })
-    assert.ok(fromReceipt, 'kovo_verify finding must synthesize baseline from cited benign GET exchange')
-    assert.equal(fromReceipt.source, 'receipt_exchange')
-    assert.equal(fromReceipt.caller.method, 'GET')
-    assert.equal(fromReceipt.caller.pathAndQuery, '/api/invoices/101')
-    assert.equal(fromReceipt.caller.persona, 'alice')
-
-    // Phase-0 fallback when agentScript only cited a mutating POST.
-    const mutateOnlyAgentSpec: DeclarativeReplaySpec = {
-      ...agentSpec,
-      agentScript: { ...agentSpec.agentScript!, exchangeIds: [exMutate.id] },
-    }
-    const fromPhase0 = synthesizeGate6BaselineCaller({
-      replaySpec: mutateOnlyAgentSpec,
-      finding: makeFinding(origin, 'svc', 'src/app.ts'),
-      storage,
-      runId: run.id,
-      grant,
-    })
-    assert.ok(fromPhase0, 'must fall back to Phase-0 benign 2xx GET exchange when cited exchanges are mutating')
-    assert.equal(fromPhase0.source, 'phase0_exchange')
-    assert.equal(fromPhase0.caller.method, 'GET')
-    assert.equal(fromPhase0.caller.pathAndQuery, '/api/invoices/101')
 
     // FloorRecipeEnvelope persisted_mutation (POST mutation + GET readback -> picks GET readback, never POST!).
     const mutationRecipeSpec: DeclarativeReplaySpec = {
@@ -1183,12 +1083,12 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.equal(goRes.syntaxCheck.kind, 'toolchain_unavailable', 'missing go toolchain must NEVER report passed')
     assert.match(goRes.syntaxCheck.kind === 'toolchain_unavailable' ? goRes.syntaxCheck.reason : '', /toolchain_unavailable/i)
 
-    // Unbalanced Python delimiters caught directly by verifyStaticAstPostPatch.
+    // Unresolved git conflict hunks are caught directly by verifyStaticAstPostPatch in any language.
     const pyWork = makeTempDir('py-ast', t)
-    writeFileSync(join(pyWork, 'broken.py'), 'def check(x):\n    return (x + 1\n')
+    writeFileSync(join(pyWork, 'broken.py'), 'def check(x):\n<<<<<<< HEAD\n    return x\n=======\n    return x + 1\n>>>>>>> fix\n')
     const pyAst = verifyStaticAstPostPatch(pyWork, ['broken.py'])
     assert.equal(pyAst.ok, false)
-    assert.match(pyAst.issues[0] ?? '', /unclosed delimiter/i)
+    assert.match(pyAst.issues[0] ?? '', /merge-conflict marker/i)
   })
 
   test('P2-2b: extractFocusedFileContext keeps deep 16KB+ context for the author prompt; snippet diffs', async (t) => {
@@ -1210,7 +1110,9 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
 
     const excerpt = extractFocusedFileContext(repoDir, 'src/big.ts', [{ startLine: 972, endLine: 975 }])
     assert.equal(excerpt.truncated, true)
-    assert.ok(excerpt.content?.includes('import { auth }'), 'header imports preserved')
+    assert.deepEqual(excerpt.includedRanges, [[852, 975]], 'requested range padded by the fixed context window')
+    assert.ok(excerpt.content?.startsWith('--- lines 852-975 of 975 ---\n852: '), 'exact returned line range reported')
+    assert.ok(!excerpt.content?.includes('\n851: '), 'nothing outside the reported range is returned')
     assert.ok(excerpt.content?.includes('sensitiveBillingHandler'), 'deep target function preserved instead of byte-0 truncation')
 
     // The author prompt carries the deep target function; the host checks applicability without a backend syntax run.

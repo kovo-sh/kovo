@@ -568,3 +568,77 @@ describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof
     })
   }
 })
+
+/** Prober-issued (org-b) POST between the anchor and the probe: lands in the proof's own transcript. */
+const proberPost = (path: string, requestBody: unknown): TenancyCanaryExchange =>
+  kex({
+    exchangeId: 'ds',
+    seq: 2,
+    method: 'POST',
+    path,
+    ...kOwnerB,
+    requestBody,
+    responseJson: { id: 31, message: 'ok' },
+  })
+/** Seq: setup 1, prober POST 2, probe 3, anon 4. */
+const withTranscript = (ex: TenancyCanaryExchange): TenancyCanaryInput => {
+  const base = kInput(GRAFANA, [])
+  return {
+    ...base,
+    probeExchange: { ...base.probeExchange, seq: 3 },
+    anonExchanges: (base.anonExchanges ?? []).map(a => ({ ...a, seq: 4 })),
+    transcript: [ex],
+  }
+}
+
+describe('R305-GRANT-04: a bare `access` connection mode is not a share/grant', () => {
+  const MUST_REJECT: ReadonlyArray<[string, unknown]> = [
+    ['/api/datasources', { name: 'ds1', access: 'public' }],
+    ['/api/datasources', { name: 'ds1', access: 'write' }],
+    ['/api/datasources', { name: 'ds1', access: true }],
+    ['/api/datasources', { name: 'ds1', access: 'admin' }],
+    ['/api/datasources', { name: 'ds1', access: 2 }],
+    ['/api/datasources', { name: 'ds1', access: { users: [7] } }],
+    ['/api/datasources', { name: 'ds1', access: ['org_b_owner'] }],
+    ['/api/datasources', { name: 'ds1', access: 'proxy', role: 'Admin' }],
+    ['/api/datasources', { name: 'ds1', access_level: 'read' }],
+    ['/api/datasources', { name: 'ds1', accessLevel: 'proxy' }],
+    ['/api/permissions', { access: 'proxy' }],
+    ['/api/teams/7/access', { access: 'direct' }],
+    ['/api/delegations', { access: 'proxy', delegateEmail: PROBER_EMAIL }],
+    ['/api/delegations', { access: 'proxy', users: [7] }],
+    ['/api/projects', { access: 'direct', userIds: [7] }],
+    ['/api/projects', { access: 'direct', user: 7 }],
+    ['/api/projects', { access: 'direct', settings: { teamId: 'tm9' } }],
+    ['/api/datasources', '{"name":"ds1","access":"public","access":"proxy"}'],
+  ]
+  for (const [path, body] of MUST_REJECT) {
+    it(`MUST REJECT POST ${path} ${JSON.stringify(body)}`, () => {
+      const ex = proberPost(path, body)
+      assert.equal(effective(ex), true, 'grant-valued access stays an effective grant')
+      const v = evaluateTenancyCanary(withTranscript(ex))
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    })
+  }
+
+  for (const mode of ['proxy', 'direct', ' Proxy ']) {
+    const body = {
+      name: 'ds1',
+      type: 'prometheus',
+      access: mode,
+      url: 'http://127.0.0.1:9090',
+      jsonData: { httpMethod: 'POST' },
+    }
+    it(`MUST ALLOW POST /api/datasources access=${JSON.stringify(mode)} (no collateral veto)`, () => {
+      const ex = proberPost('/api/datasources', body)
+      assert.equal(effective(ex), false)
+      const v = evaluateTenancyCanary(withTranscript(ex))
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+      const run = evaluateTenancyCanary(
+        kInput(GRAFANA, [owner('g', 5, 'POST', '/api/datasources', body)]),
+      )
+      assert.equal(run.confirmed, true, `run-wide: ${run.rejectedBy}: ${run.reason}`)
+    })
+  }
+})

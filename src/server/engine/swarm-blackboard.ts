@@ -18,13 +18,7 @@
 import { structuralPriorityTier } from '../discovery/audit/sink-hypothesis-slices.ts'
 import type { RouteMatchTier } from '../discovery/audit/sink-template-compile.ts'
 import { MAX_SINK_CALL_DEPTH } from '../run-safety-budgets.ts'
-import {
-  SWARM_PROTOCOL_UNIT_PREFIX,
-  swarmClaimKey,
-  type SwarmModuleSignal,
-  type SwarmUnitTier,
-  type SwarmUnitTrack,
-} from './swarm-unit-planning.ts'
+import type { SwarmModuleSignal, SwarmUnitTier, SwarmUnitTrack } from './swarm-unit-planning.ts'
 
 /** Confirmation is decided by the kernel; the board only records and fans out kernel verdicts. */
 export interface SwarmConfirmedFinding {
@@ -59,7 +53,6 @@ export interface SwarmBlackboardSnapshot {
   readonly truncated: Readonly<Partial<Record<SwarmTruncationKind, number>>>
 }
 
-export { SWARM_PROTOCOL_UNIT_PREFIX, swarmClaimKey }
 export type { SwarmModuleSignal, SwarmUnitTier, SwarmUnitTrack }
 
 export interface SwarmWorkUnit {
@@ -79,12 +72,6 @@ export interface SwarmWorkUnit {
   /** Scheduling pass: `2` = a Pass-2 retry (`mintPass2FrontierUnits`); omitted = Pass 1 (runs first on every lane). */
   readonly pass?: 1 | 2
 }
-
-/** Prefix of the streaming Code Auditor's Exploit Blueprint units (claimed ahead of every planned unit). */
-export const SWARM_BLUEPRINT_UNIT_PREFIX = 'bp/'
-
-/** Prefix of the Tier-0 white-box sink-hypothesis units (one per sink family x route cluster). */
-export const SWARM_HYPOTHESIS_UNIT_PREFIX = 'hyp/'
 
 /** Structural view of a compiled sink hypothesis (`CompiledSinkHypothesis`; kernel lead, never a finding). */
 export interface SwarmSinkHypothesisRef {
@@ -114,6 +101,3 @@ export function sinkHypothesisRisk(
   const base = h.unboundParams.length * 2 + Math.max(0, MAX_SINK_CALL_DEPTH - h.hops)
   return structuralPriorityTier(h) + Math.floor((base / (base + 1)) * 1000) / 1000
 }
-
-export const isHypothesisUnitModule = (module: string): boolean =>
-  module.startsWith(SWARM_HYPOTHESIS_UNIT_PREFIX)

@@ -248,9 +248,10 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
   }
 
   // Strict JSON-RPC inspection: single, batch, destructive, duplicate/escaped keys
+  // A read-sounding method name never proves a read: it fails closed as a (non-destructive) mutation.
   const rpcRead = inspectJsonRpcPayload(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'users.getProfile', params: { id: 1 } }))
   assert.equal(rpcRead.isJsonRpc, true)
-  assert.equal(rpcRead.allReadNamed, true)
+  assert.equal(rpcRead.hasMutationMethod, true)
   assert.equal(rpcRead.hasDestructiveMethod, false)
 
   const rpcDestructive = inspectJsonRpcPayload(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'users.deleteAccount', params: { id: 1 } }))

@@ -2,6 +2,8 @@
  * C32 W1 Slice 2A: the duplicate Plane-1 confirmer is gone. Every Plane-1 anomaly is adjudicated through the ONE shared
  * `adjudicateTranscriptWithChoreography` path (`verifyPlane1Anomalies`), the outer concurrent pre-swarm stream settles
  * within its ceiling even when every later probe hangs, and `LiveRoleDenialLedger` records same-tenant role denials.
+ * The host never pre-synthesizes seed traffic: each stage case captures its owner-persona frames into the run's
+ * Plane-1 `CapturedWireVault` (through the session's brokered egress, as Phase 0 / the swarm would) before it starts.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -21,7 +23,7 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import { openRunSession } from '../src/server/orchestration/run-session.ts'
+import { openRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
 import {
   Plane1ExchangeCapture,
   raceStageSignal,
@@ -30,6 +32,7 @@ import {
 } from '../src/server/orchestration/run-session-plane1-verify.ts'
 import type { TranscriptAdjudicationOutcome } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import { startAsyncPreSwarmStream } from '../src/server/orchestration/run-session-pre-swarm.ts'
+import { autorizeSessionTransport } from '../src/server/orchestration/run-session-stage-transport.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
@@ -117,9 +120,42 @@ const eventsOf = (storage: Store, runId: string, kind: string) =>
     .filter(e => e.kind === kind)
     .map(e => e.detail as Record<string, unknown>)
 
+/** Capture owner-persona 2xx GET frames through the session's brokered egress into the run's Plane-1 vault. */
+async function captureOwnerFrames(session: RunSession, persona: string, paths: readonly string[]) {
+  const send = autorizeSessionTransport(session, [], { signal: new AbortController().signal })
+  const requestHeaders = { accept: 'application/json' }
+  for (const path of paths) {
+    const res = await send({
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: path,
+      headers: requestHeaders,
+      persona,
+    })
+    assert.ok(res && res.status === 200, `owner capture of ${path} answered 2xx`)
+    const frame = session.graph.capturedWireVault.record({
+      origin: ORIGIN,
+      method: 'GET',
+      path,
+      requestHeaders,
+      responseStatus: res.status,
+      responseHeaders: res.responseHeaders,
+      responseBody: res.responseBody,
+      personaLabel: persona,
+      hostExchangeId: res.hostExchangeId,
+      secrets: session.secrets,
+    })
+    assert.ok(frame, `owner frame ${path} captured into the vault`)
+  }
+}
+
+/** The victim (org-a) note every IDOR fixture serves; owner-a's captured collection + detail frames reference it. */
+const NOTE_A = '6f1c2d3e-4a5b-4c6d-8e7f-a1b2c3d4e5f6'
+const OWNER_NOTE_FRAMES = ['/api/notes', `/api/notes/${NOTE_A}`]
+
 /** IDOR fixture: any authenticated persona reads any note by id; anonymous denied. `hang` = later attacker reads hang. */
 function idorFixture(hang: boolean): Responder {
-  const noteA = '6f1c2d3e-4a5b-4c6d-8e7f-a1b2c3d4e5f6'
+  const noteA = NOTE_A
   const noteB = '7a2b3c4d-5e6f-4a7b-9c8d-b2c3d4e5f6a7'
   const owner = new Map<string, string>([
     [noteA, 'org-a'],
@@ -182,6 +218,7 @@ describe('Plane-1 collapse onto the shared host adjudication path', () => {
       storage.run(runId),
       createLlmTurnSource(),
     )
+    await captureOwnerFrames(session, 'owner-a', OWNER_NOTE_FRAMES)
     const { ceilingMs } = resolvePreSwarmWallclockCeiling(session.deadlineMs - Date.now())
     const startedAt = Date.now()
     const outcome = await startAsyncPreSwarmStream(session, []).settled()
@@ -220,6 +257,7 @@ describe('Plane-1 collapse onto the shared host adjudication path', () => {
       storage.run(runId),
       createLlmTurnSource(),
     )
+    await captureOwnerFrames(session, 'owner-a', OWNER_NOTE_FRAMES)
     const outcome = await startAsyncPreSwarmStream(session, []).settled()
     assert.ok(outcome.ok)
     assert.equal(outcome.handoff.matrixSweep?.anomaliesFound, 1)
@@ -282,8 +320,14 @@ describe('Plane-1 collapse onto the shared host adjudication path', () => {
         storage.run(runId),
         createLlmTurnSource(),
       )
+      // The same owner captures as the vulnerable twin: the replay really probes the tenant-scoped detail read.
+      await captureOwnerFrames(session, 'owner-a', OWNER_NOTE_FRAMES)
       const outcome = await startAsyncPreSwarmStream(session, []).settled()
       assert.ok(outcome.ok)
+      assert.ok(
+        Number(outcome.handoff.matrixSweep?.slotsExecuted) > 0,
+        'the clean twin replay sent arms',
+      )
       assert.equal(outcome.handoff.confirmed.length, 0)
       assert.equal(storage.queryFindings(runId, {}).filter(f => f.status === 'confirmed').length, 0)
       await session.dispose()
@@ -578,6 +622,7 @@ describe('LiveRoleDenialLedger (same-tenant live role denials)', () => {
       storage.run(runId),
       createLlmTurnSource(),
     )
+    await captureOwnerFrames(session, 'owner-a', ['/api/settings'])
     const outcome = await startAsyncPreSwarmStream(session, []).settled()
     assert.ok(outcome.ok)
     assert.ok(session.liveRoleDenialLedger.pairsRecorded > 0, 'same-tenant replay pair recorded')

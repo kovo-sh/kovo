@@ -235,7 +235,6 @@ function recordSessionProtocolSurface(session: RunSession): void {
     serverActions: session.runtimeServerActions,
     observedTenantHeaders: session.personaLedger.listTenantHeaders().map(h => h.headerName),
     hostRolePremises: session.hostRolePremises,
-    repoDir: session.repoDir,
   })
   const detail = {
     assignmentId: assignment.id,
@@ -303,7 +302,6 @@ async function driveMatrixSweep(session: RunSession): Promise<MatrixNoLlmRunSumm
         confirmRejected: confirm.rejected,
         confirmedPersisted: findingSink.confirmedPersisted,
         seededObjectsCount: sweep.seededObjectsCount ?? 0,
-        enrichedRoutesCount: sweep.enrichedRoutesCount ?? 0,
         probesSent: metrics.probesSent,
         obligationsCount: session.obligations.length,
         policyLeadsCount: session.policyLeads.length,

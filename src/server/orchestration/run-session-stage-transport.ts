@@ -31,10 +31,8 @@ export function sessionEventSink(session: RunSession): SessionStageEvent {
 }
 
 export interface SessionTransportOptions {
-  /** The stage's (or seed sweep's) child deadline signal: every broker call aborts with it. */
+  /** The stage's child deadline signal: every broker call aborts with it. */
   readonly signal: AbortSignal
-  /** Seed probes never trigger a persona re-login on an auth-shaped reply. */
-  readonly disableAutoReauth?: boolean
   readonly onRequest?: () => void
 }
 
@@ -86,7 +84,6 @@ export function autorizeSessionTransport(
               ...(req.body !== undefined ? { body: req.body } : {}),
               ...(req.persona ? { persona: req.persona } : {}),
               ...(req.csrfBind ? { csrfBind: true } : {}),
-              ...(opts.disableAutoReauth ? { disableAutoReauth: true } : {}),
               assignmentId: assignment.id,
               timeoutMs: breaker.requestTimeoutMs,
               secrets,

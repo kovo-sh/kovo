@@ -1,6 +1,6 @@
 /**
  * `RunEntityFactory` recipe learning (defensive control-vs-variant setup): every source a create recipe can come from
- * (lossless Plane-1 vault frames, Plane-2 catalog exemplars, host-derived static specs, untrusted Flash mint hints) and
+ * (lossless Plane-1 vault frames, Plane-2 catalog exemplars, untrusted Flash mint hints) and
  * the multi-recipe `RecipeBook` keyed by `(entityKind, recipeKey)`.
  *
  *   - Vault frames: only protocol MUTATIONS whose response names an entity id the request did not carry (whole-token
@@ -10,11 +10,10 @@
  *   - Replayed headers keep protocol framing, tenant-context headers (rebound to the minting tenant at mint time) and a
  *     protocol-negotiated `Accept` (`text/x-component` for Next-Actions).
  *   - `RecipeBook`: up to `MAX_RECIPES_PER_KIND` recipes per kind, observed creates ahead of catalog exemplars ahead of
- *     static specs; a vault frame replaces a lower-ranked recipe with the same `recipeKey`; overflow is counted.
+ *     explicit recipes; a vault frame replaces a lower-ranked recipe with the same `recipeKey`; overflow is counted.
  */
 import { ENTITY_FACTORY_MAX_LEAF_WALK_DEPTH } from '../core/budgets/run-safety-budgets-entity-factory.ts'
 import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
-import { decodeProtocolRequest } from '../protocol/index.ts'
 import { BidirectionalSlotCodec } from '../protocol/slot-codec.ts'
 import type { EntityRecipe } from './engine-types.ts'
 import {
@@ -24,7 +23,6 @@ import {
   isReadOnlyActionFrame,
   learnReadbackWire,
   parseJsonOrFlightBody,
-  PROTOCOL_HEADER_NAMES,
   protocolHeadersOf,
   protocolHeadersOfFrame,
   rankCanaryLeaves,
@@ -70,20 +68,6 @@ export interface ObservedCreate {
   readonly responseBody?: string
   readonly readbackBody?: string
   readonly contentType?: string
-  readonly entityKind?: string
-  readonly readbackPath?: string
-}
-/**
- * Static create-operation spec derived host-side from a schema / source route (REST POST, SDL Mutation, tRPC mutation,
- * Next.js Server Action): the encoded wire body + protocol framing headers. Unattested until a live create echoes a canary.
- */
-export interface StaticCreateRecipe {
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly body: string
-  readonly contentType?: string
-  readonly protocolHeaders?: Readonly<Record<string, string>>
   readonly entityKind?: string
   readonly readbackPath?: string
 }
@@ -246,37 +230,6 @@ export function recipeFromFrame(
       ? { readbackPath: `${pathOnly(f.pathAndQuery).replace(/\/+$/, '')}/${ID_PLACEHOLDER}` }
       : {}),
     ...passiveCanarySlot(f, new Set(idLiterals)),
-  }
-}
-
-export function recipeFromStatic(spec: StaticCreateRecipe): WireRecipe | null {
-  const method = spec.method.trim().toUpperCase()
-  if (!CREATE_METHODS.has(method) || !spec.body) return null
-  const wireHeaders = Object.fromEntries(
-    Object.entries(spec.protocolHeaders ?? {})
-      .filter(([k]) => lower(k) !== 'content-type' && PROTOCOL_HEADER_NAMES.includes(lower(k)))
-      .map(([k, v]) => [lower(k), v]),
-  )
-  const decoded = decodeProtocolRequest({
-    origin: spec.origin,
-    method,
-    path: spec.path,
-    body: spec.body,
-    headers: { ...wireHeaders, ...(spec.contentType ? { 'content-type': spec.contentType } : {}) },
-  })
-  return {
-    entityKind: spec.entityKind
-      ? kindOf(spec.entityKind)
-      : inferEntityKindFromPath(pathOnly(spec.path), decoded.opId),
-    origin: lower(spec.origin),
-    method,
-    path: spec.path,
-    source: 'explicit',
-    wireBody: spec.body,
-    recipeKey: `${method} ${pathOnly(spec.path)}#${decoded.opId}`,
-    contentType: spec.contentType ?? 'application/json',
-    ...(Object.keys(wireHeaders).length > 0 ? { wireHeaders } : {}),
-    ...(spec.readbackPath ? { readbackPath: spec.readbackPath } : {}),
   }
 }
 

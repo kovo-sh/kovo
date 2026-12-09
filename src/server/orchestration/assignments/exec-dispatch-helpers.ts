@@ -7,6 +7,7 @@ import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
 import { intentFamily } from '../../discovery/detectors/deterministic-engine.ts'
 import { classifyProviderFailure } from '../../runtime/llm/provider.ts'
 import { resolveRunSafetyBudgets } from '../../run-safety-budgets.ts'
+import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import type {
   DetectQuarantinedOriginsInput,
   DetectQuarantinedOriginsResult,
@@ -294,18 +295,6 @@ export function isDetLeadDispatchStep(
   )
 }
 
-/** Endpoint templates named inside free text (title/hypothesis), normalized. */
-export function templatesMentionedInText(text: string): string[] {
-  const routes = new Set<string>()
-  for (const match of text.matchAll(/(?:^|[\s`'"(,])((?:\/[A-Za-z0-9_\-.:{}[\]]+){2,})/g)) {
-    const raw = match[1].replace(/[),.;:'"`]+$/, '')
-    if (!raw.startsWith('/')) continue
-    if (/^\/(?:api|v\d+)$/i.test(raw)) continue
-    routes.add(normalizeEndpointTemplate(raw))
-  }
-  return [...routes]
-}
-
 /** A provider generation longer than this is recorded as a stall turn (flag threshold). */
 export const PROVIDER_STALL_TURN_MS = 10_000
 
@@ -409,23 +398,10 @@ export function dedupePromotableCodeAuditFacts<
   return out
 }
 
-const CONFIRMED_CATEGORY_FAMILY_RULES: ReadonlyArray<[RegExp, string]> = [
-  [/access-control|authz|bola|bfla|idor/, 'authz'],
-  [/injection/, 'sqli'],
-  [/xss/, 'xss'],
-  [/ssrf/, 'ssrf'],
-  [/xxe/, 'xxe'],
-  [/traversal/, 'traversal'],
-  [/redirect/, 'redirect'],
-  [/mass|overpost/, 'mass_assign'],
-  [/csrf/, 'csrf'],
-  [/logic|business/, 'logic'],
-  [/disclos|exposure/, 'disclosure'],
-  [/cmdi|command/, 'cmdi'],
-]
-
-/** v6 Phase 1: map a persisted finding category onto the engine family namespace. */
+/**
+ * v6 Phase 1: map a persisted finding category / step `vulnClass` onto a family key via the canonical
+ * `VULN_TAXONOMY` dedupe family (registered ids and aliases); unregistered labels keep the engine intent family.
+ */
 export function confirmedCategoryFamily(category: string): string {
-  const raw = category.toLowerCase()
-  return CONFIRMED_CATEGORY_FAMILY_RULES.find(([re]) => re.test(raw))?.[1] ?? intentFamily(category)
+  return lookupVulnTaxonomy(category)?.dedupeFamily ?? intentFamily(category)
 }

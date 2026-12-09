@@ -38,7 +38,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import { resolveFactorySeed } from '../src/server/verify/compiler/trace-witness-factory-seed.ts'
 import type { TraceStep } from '../src/server/verify/compiler/trace-witness-plan.ts'
-import { staticCreateRecipesFromSurface } from '../src/server/orchestration/run-session-static-recipes.ts'
 
 const ORIGIN = 'http://multiplexed.test'
 const OWNER_A = 'org_a_owner'
@@ -419,57 +418,6 @@ test('intra-tenant / anon terminals factory-seed a highest-privilege same-tenant
   // Cross-tenant victims still win when present.
   const cross = new Map([...personas, ['org_b_member', persona('org_b_member', 'org-b', 'member')]])
   assert.equal(resolveFactorySeed(cross, terminal, [])?.victimPersona, 'org_b_member')
-})
-
-test('static recipes cover observed tRPC + GraphQL mounts and parameterized REST POSTs', () => {
-  const surface = {
-    routeIr: [
-      {
-        protocol: 'http',
-        method: 'POST',
-        pathTemplate: '/api/projects/:projectId/tasks',
-        paramSlots: [{ name: 'title', location: 'body' }],
-      },
-      {
-        protocol: 'trpc',
-        method: 'MUTATION',
-        pathTemplate: '#trpc:post.create',
-        paramSlots: [{ name: 'title', location: 'input' }],
-      },
-      {
-        protocol: 'graphql',
-        method: 'MUTATION',
-        pathTemplate: '#gql:createWidget',
-        paramSlots: [{ name: 'label', location: 'input' }],
-      },
-    ],
-    serverActions: { live: [], sourceOnly: [] },
-  } as unknown as Parameters<typeof staticCreateRecipesFromSurface>[0]
-  const frames = [
-    {
-      transport: 'trpc',
-      pathTemplate: '/api/trpc/post.list',
-      pathAndQuery: '/api/trpc/post.list',
-      rawRequestBody: '{"json":{}}',
-    },
-    {
-      transport: 'graphql',
-      pathTemplate: '/graphql',
-      pathAndQuery: '/graphql',
-      rawRequestBody: '{}',
-    },
-  ] as const
-  const recipes = staticCreateRecipesFromSurface(surface, ORIGIN, frames)
-  assert.deepEqual(
-    recipes.map(r => r.path),
-    ['/api/projects/:projectId/tasks', '/api/trpc/post.create', '/graphql'],
-  )
-  assert.equal(recipes[1]!.body, JSON.stringify({ json: { title: 'kovo' } }))
-  assert.equal(
-    staticCreateRecipesFromSurface(surface, ORIGIN, []).length,
-    1,
-    'no guessed multiplexed mounts',
-  )
 })
 
 test('oversized factory body decode is counted in fixture.parse_body_truncated, never silent', () => {

@@ -61,13 +61,73 @@ function computeUsageUsd(
   return { inputTokens, cachedInputTokens, outputTokens, costUsd }
 }
 
+/** Fixed finish buckets metered as `llm.finish.<bucket>` (protocol enum values, never free text). */
+type RuntimeLlmFinishBucket = 'stop' | 'tool_calls' | 'length' | 'content_filter' | 'other'
+
+/** Structured per-call outcome signals handed to `onCall` beside the usage. */
+interface RuntimeLlmCallSignals {
+  readonly finish: RuntimeLlmFinishBucket
+  /** Explicit refusal (`message.refusal` / a `refusal` content part) or a `content_filter` finish. */
+  readonly refused: boolean
+  /** Neither text nor tool calls, and no refusal. */
+  readonly empty: boolean
+}
+
+interface ParsedLlmCall {
+  readonly response: RuntimeLlmResponse
+  readonly signals: RuntimeLlmCallSignals
+}
+
+/** Runtime counter names for the per-call finish / refusal / empty-response signals. */
+export const RUNTIME_LLM_SIGNAL_COUNTERS = {
+  refusals: 'llm.refusals',
+  emptyResponses: 'llm.empty_responses',
+  finishContentFilter: 'llm.finish.content_filter',
+  finishLength: 'llm.finish.length',
+} as const
+
+function chatFinishBucket(raw: unknown): RuntimeLlmFinishBucket {
+  switch (raw) {
+    case 'stop':
+    case 'tool_calls':
+    case 'length':
+    case 'content_filter':
+      return raw
+    default:
+      return 'other'
+  }
+}
+
+function responsesFinishBucket(
+  body: Record<string, unknown>,
+  hasToolCalls: boolean,
+): RuntimeLlmFinishBucket {
+  if (body.status === 'completed') return hasToolCalls ? 'tool_calls' : 'stop'
+  if (body.status !== 'incomplete') return 'other'
+  const details = (body.incomplete_details ?? {}) as Record<string, unknown>
+  if (details.reason === 'max_output_tokens') return 'length'
+  if (details.reason === 'content_filter') return 'content_filter'
+  return 'other'
+}
+
+function callSignals(
+  response: RuntimeLlmResponse,
+  finish: RuntimeLlmFinishBucket,
+  explicitRefusal: boolean,
+): RuntimeLlmCallSignals {
+  const refused = explicitRefusal || finish === 'content_filter'
+  const empty = !refused && response.text === '' && response.toolCalls.length === 0
+  return { finish, refused, empty }
+}
+
 function parseResponsesBody(
   config: RuntimeLlmProfileConfig,
   body: Record<string, unknown>,
-): RuntimeLlmResponse {
+): ParsedLlmCall {
   const output = Array.isArray(body.output) ? body.output : []
   const textParts: string[] = []
   const toolCalls: RuntimeLlmToolCall[] = []
+  let explicitRefusal = false
   for (const item of output) {
     if (!item || typeof item !== 'object') continue
     const rec = item as Record<string, unknown>
@@ -84,25 +144,28 @@ function parseResponsesBody(
       for (const part of rec.content) {
         if (!part || typeof part !== 'object') continue
         const p = part as Record<string, unknown>
-        if (typeof p.text === 'string') textParts.push(p.text)
+        if (p.type === 'refusal') explicitRefusal = true
+        else if (typeof p.text === 'string') textParts.push(p.text)
       }
     }
   }
   if (textParts.length === 0 && typeof body.output_text === 'string')
     textParts.push(body.output_text)
-  return {
+  const response: RuntimeLlmResponse = {
     text: textParts.join('\n').trim(),
     toolCalls,
     finishReason: typeof body.status === 'string' ? body.status : null,
     usage: computeUsageUsd(config, body.usage as Record<string, unknown> | undefined),
     model: typeof body.model === 'string' ? body.model : config.model,
   }
+  const finish = responsesFinishBucket(body, toolCalls.length > 0)
+  return { response, signals: callSignals(response, finish, explicitRefusal) }
 }
 
 function parseChatCompletionsBody(
   config: RuntimeLlmProfileConfig,
   body: Record<string, unknown>,
-): RuntimeLlmResponse {
+): ParsedLlmCall {
   const choices = Array.isArray(body.choices) ? body.choices : []
   const first = (choices[0] ?? {}) as Record<string, unknown>
   const message = (first.message ?? {}) as Record<string, unknown>
@@ -119,12 +182,17 @@ function parseChatCompletionsBody(
       },
     }
   })
-  return {
+  const response: RuntimeLlmResponse = {
     text: typeof message.content === 'string' ? message.content.trim() : '',
     toolCalls,
     finishReason: typeof first.finish_reason === 'string' ? first.finish_reason : null,
     usage: computeUsageUsd(config, body.usage as Record<string, unknown> | undefined),
     model: typeof body.model === 'string' ? body.model : config.model,
+  }
+  const explicitRefusal = typeof message.refusal === 'string' && message.refusal.trim() !== ''
+  return {
+    response,
+    signals: callSignals(response, chatFinishBucket(first.finish_reason), explicitRefusal),
   }
 }
 
@@ -144,7 +212,7 @@ export function createOpenRouterLlmPort(
     readonly budgetUsd?: number
     readonly fetchImpl?: typeof fetch
     readonly sleepMs?: (ms: number) => Promise<void>
-    readonly onCall?: (usage: RuntimeLlmUsage) => void
+    readonly onCall?: (usage: RuntimeLlmUsage, signals: RuntimeLlmCallSignals) => void
     /** One retried attempt: the failing status (0 = transport) and the backoff ms slept before the retry. */
     readonly onRetry?: (status: number, attempt: number, waitMs: number) => void
     readonly onBudgetExhausted?: () => void
@@ -235,13 +303,13 @@ export function createOpenRouterLlmPort(
           throw await upstreamProfileHttpError(config, res, 'rejected request with', errText)
         }
         const parsed = (await res.json()) as Record<string, unknown>
-        const out =
+        const { response: out, signals } =
           config.protocol === 'responses'
             ? parseResponsesBody(config, parsed)
             : parseChatCompletionsBody(config, parsed)
         callCount += 1
         totalSpendUsd += out.usage.costUsd
-        opts.onCall?.(out.usage)
+        opts.onCall?.(out.usage, signals)
         return out
       }
       throw lastErr ?? new Error('LLM request failed after retries')
@@ -268,11 +336,14 @@ export function resolveRuntimeLlm(
       createOpenRouterLlmPort(config, {
         ...(opts.llmFetchImpl ? { fetchImpl: opts.llmFetchImpl } : {}),
         ...(opts.llmSleepMs ? { sleepMs: opts.llmSleepMs } : {}),
-        onCall: usage => {
+        onCall: (usage, signals) => {
           bump('llm.calls')
           bump('llm.input_tokens', usage.inputTokens)
           bump('llm.cached_input_tokens', usage.cachedInputTokens)
           bump('llm.output_tokens', usage.outputTokens)
+          bump(`llm.finish.${signals.finish}`)
+          if (signals.refused) bump(RUNTIME_LLM_SIGNAL_COUNTERS.refusals)
+          if (signals.empty) bump(RUNTIME_LLM_SIGNAL_COUNTERS.emptyResponses)
         },
         onRetry: retryCounters.onRetry,
       }),

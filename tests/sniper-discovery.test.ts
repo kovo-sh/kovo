@@ -1,10 +1,10 @@
 /**
  * Framework route discovery: dynamic App Router `[param]` page materialization, full Next.js chunk-map harvest,
- * chained safe-action schema wrappers, canonical operation route identity (GraphQL / metadata plane / Next-Action),
+ * canonical operation route identity (GraphQL / metadata plane / Next-Action),
  * NestJS GraphQL mount resolution, and structural (target-noun-free) policy guard grammar.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -27,11 +27,6 @@ import {
 import { routeKey } from '../src/server/discovery/providers/phase0/route-ranking.ts'
 import { sdlRootOperationTemplates } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import type { StaticExtractedRoute } from '../src/server/discovery/providers/phase0/types.ts'
-import {
-  extractServerActionParamShapesFromRepo,
-  hydrateServerActionBody,
-  resolveNextActionPagePath,
-} from '../src/server/engine/next-action-hydrate.ts'
 import type { PersonaObjectEntry } from '../src/server/engine/persona-object-ledger.ts'
 import { DISCOVERY_PARSE_CEILINGS } from '../src/server/run-safety-budgets.ts'
 
@@ -120,42 +115,6 @@ test('dynamic [param] App Router page: repo seed keeps the template and material
       assert.deepEqual(visited, ['/dashboard', '/sa-1/settings'])
     },
   )
-})
-
-test('dynamic [param] actions.ts: chained .metadata().schema() wrapper parses, page template binds persona ids, body hydrates', () => {
-  withRepo({ 'app/[scopeAlphaId]/settings/actions.ts': SCOPED_ACTIONS }, root => {
-    const shape = extractServerActionParamShapesFromRepo(root).find(
-      s => s.actionName === 'rotateScopeKeyAction',
-    )
-    assert.ok(shape, 'multi-line chained safe-action wrapper is parsed')
-    assert.deepEqual(shape.paramNames, ['scopeAlphaId', 'label'])
-    assert.deepEqual(
-      shape.fkFields,
-      ['scopeAlphaId'],
-      'structural <entity>Id field is a foreign key without any noun table',
-    )
-    assert.equal(
-      shape.inferredPagePath,
-      undefined,
-      'the [param] segment is never silently dropped into a wrong static page',
-    )
-    assert.equal(shape.inferredPageTemplate, '/:scopeAlphaId/settings')
-
-    const victim = [entry('scopeAlphaId', 'scopeAlpha', 'sa-victim')]
-    assert.equal(resolveNextActionPagePath({}, shape, [], victim), '/sa-victim/settings')
-    assert.equal(
-      resolveNextActionPagePath({ pagePath: '/:scopeAlphaId/settings' }, shape, [], victim),
-      '/sa-victim/settings',
-    )
-    assert.equal(
-      resolveNextActionPagePath({}, shape, [], []),
-      '/',
-      'an unbound template is never POSTed',
-    )
-    const body = hydrateServerActionBody(shape, victim, [], { canary: 'kovo_canary_1' })
-    assert.equal(body.secondaryFkField, 'scopeAlphaId')
-    assert.equal(body.victimFkId, 'sa-victim')
-  })
 })
 
 test('Next.js chunk-map discovery: webpack runtime + build-manifest + flight chunk maps', () => {
@@ -389,7 +348,7 @@ test('NestJS GraphQL: GraphQLModule.forRoot({ path }) mount replaces the hardcod
   assert.equal(w.routes[0]!.path, '/graphql#gql:query:scopeInfo')
 })
 
-test('structural policy guards (role comparison / reversed comparison / role-list membership) replace target-app nouns', () => {
+test('structural policy guards (role comparison / reversed comparison / role-list membership) are recognized structurally', () => {
   const src = [
     `export const scopeRouter = router({`,
     `  updateScope: authenticatedProcedure`,
@@ -480,23 +439,4 @@ test('structural policy guards (role comparison / reversed comparison / role-lis
     2: 'admin',
     3: 'owner',
   })
-
-  const nouns = [
-    'WorkspacePermission',
-    'isTeamRoleWithinUserHierarchy',
-    'ROLE_PERMISSIONS_MAP',
-    'RoleWithinUser',
-    'workspaceAdmin',
-    'teamOwner',
-    'survid',
-    'survey',
-  ]
-  for (const file of [
-    'src/server/discovery/audit/policy-model-extractor.ts',
-    'src/server/engine/next-action-hydrate.ts',
-  ]) {
-    const text = readFileSync(join(import.meta.dirname, '..', file), 'utf8')
-    for (const noun of nouns)
-      assert.ok(!text.includes(noun), `${file} carries no target-app noun ${noun}`)
-  }
 })

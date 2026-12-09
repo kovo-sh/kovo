@@ -118,8 +118,9 @@ export interface SubmitVerifyScriptOutcome {
 
 const SUBMIT_SCRIPT_USAGE_HINT =
   'Export `export default async function (ctx) { await ctx.prove.isolation({...}) }` (no imports): settle via ctx.prove.' +
-  '{isolation,mutation,headerContract,revocation,conservation}; ctx.http / ctx.browser / ctx.canary(label) / ctx.oast(label) ' +
-  '/ ctx.race only gather host-recorded context.'
+  '{isolation,mutation,headerContract,revocation,conservation}; ctx.http / ctx.browser / ' +
+  "ctx.canary({ purpose: 'victim_seed'|'attacker_mutation', principalId }) / ctx.oast(label) / ctx.race only gather " +
+  'host-recorded context.'
 
 /** Host-preflight rejections that never reach the kernel (fixed codes, never derived from script or reason text). */
 const SUBMIT_PREFLIGHT_REJECT_CODES = {
@@ -335,7 +336,7 @@ export function createV9LiveOracleHandlers(deps: V9LiveOracleHandlerDeps): Optio
       scriptSubmissions += 1
       const title = (args.title ?? 'v11 plain brokered reproducer').trim().slice(0, 160)
       // The staged worker SDK is `kovo_verify.ts`; bridge the plain 5-primitive names onto it (persisted verbatim so retest replays identically).
-      const executedScript = withReproducerPrimitives(trimmedScript, { vulnClass: args.vulnClass ?? null }) // purpose-less ctx.canary.mint defaults per vulnClass
+      const executedScript = withReproducerPrimitives(trimmedScript) // ctx.canary mints require an explicit purpose
       const qdSink = queryDifferentialCustodySink(sink, args.vulnClass) // universal family verdicts never write a row
       const universal = createUniversalProveSinkTap(qdSink, secrets, (o, d) => emit(true, o.reason, false, null, null, o.findingId, d))
       try {

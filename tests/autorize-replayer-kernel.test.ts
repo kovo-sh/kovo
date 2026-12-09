@@ -1,5 +1,5 @@
 /**
- * Council 24 Pass 1: `$0` Autorize Replayer, 4-Gate Fail-Closed Classifier, Headless Fallback, and
+ * Council 24 Pass 1: `$0` Autorize Replayer, 4-Gate Fail-Closed Classifier, and
  * `PersonaObjectLedger.ingestCapturedFrame` — vulnerable + patched clean-twin loopback suite.
  */
 import assert from 'node:assert/strict'
@@ -16,8 +16,7 @@ import {
 } from '../src/server/engine/autorize-replay.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import type { GridPrincipal, GridRoute } from '../src/server/engine/proxy-grid.ts'
-import { runStaticObligationSweep } from '../src/server/engine/static-obligation-sweep.ts'
+import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
 
 const PRINCIPALS: readonly GridPrincipal[] = [
   {
@@ -522,59 +521,6 @@ describe('Council 24 Pass 1 — Autorize replay and 4-gate classifier', () => {
     assert.ok(ids.has('proj-alpha-77'))
     assert.ok(ids.has('inv-flight-881'))
   })
-
-  test('runStaticObligationSweep activates only on empty vault and populates replayable frames for headless targets', async t => {
-    const { origin } = await startAutorizeTwin(t, 'vulnerable')
-    const transport = makeLoopbackTransport()
-    const vault = new CapturedWireVault()
-    const ledger = new PersonaObjectLedger()
-    ledger.registerPrincipals(PRINCIPALS)
-    const routes: readonly GridRoute[] = [
-      {
-        routeKey: `${origin} GET /api/invoices`,
-        origin,
-        method: 'GET',
-        pathTemplate: '/api/invoices',
-        authSchemes: ['bearer'],
-        isMutation: false,
-        isAuthInfra: false,
-        authoritative: true,
-      },
-      {
-        routeKey: `${origin} GET /api/invoices/:id`,
-        origin,
-        method: 'GET',
-        pathTemplate: '/api/invoices/:id',
-        authSchemes: ['bearer'],
-        isMutation: false,
-        isAuthInfra: false,
-        authoritative: true,
-      },
-    ]
-    const first = await runStaticObligationSweep({
-      vault,
-      personaLedger: ledger,
-      principals: PRINCIPALS,
-      routes,
-      allowedOrigins: [origin],
-      transport,
-    })
-    assert.equal(first.activated, true)
-    assert.ok(
-      first.framesCaptured >= 2,
-      'headless sweep captures collection + materialized detail frames',
-    )
-    const second = await runStaticObligationSweep({
-      vault,
-      personaLedger: ledger,
-      principals: PRINCIPALS,
-      routes,
-      allowedOrigins: [origin],
-      transport,
-    })
-    assert.equal(second.activated, false, 'non-empty vault skips headless fallback')
-    assert.equal(second.requestsSent, 0)
-  })
 })
 
 describe('Autorize replay static-asset frame exclusion', () => {
@@ -716,91 +662,5 @@ describe('Autorize replay static-asset frame exclusion', () => {
       assert.ok(armsFor(path).has('org_b_owner'), `${path} reaches the cross-tenant arm`)
     }
     assert.equal(replay.framesSkippedNonApplication, STATIC_FRAMES.length)
-  })
-})
-
-describe('C25 W1-B — coverage-gap static obligation sweep', () => {
-  test('coverage-gap static-obligation-sweep seeds uncovered routes even when vault is non-empty and skips covered ones', async t => {
-    const { origin } = await startAutorizeTwin(t, 'vulnerable')
-    const sentPaths: string[] = []
-    const baseTransport = makeLoopbackTransport()
-    const transport: AutorizeReplayTransport = async req => {
-      sentPaths.push(`${req.method} ${req.pathAndQuery}`)
-      return baseTransport(req)
-    }
-    const vault = new CapturedWireVault()
-    const ledger = new PersonaObjectLedger({ principals: PRINCIPALS })
-    const seedRes = await baseTransport({
-      origin,
-      method: 'GET',
-      pathAndQuery: '/api/invoices',
-      headers: { accept: 'application/json' },
-      persona: 'org_a_owner',
-    })
-    assert.ok(seedRes)
-    const preFrame = vault.record({
-      origin,
-      method: 'GET',
-      path: '/api/invoices',
-      requestHeaders: { accept: 'application/json' },
-      responseStatus: seedRes.status,
-      responseHeaders: seedRes.responseHeaders,
-      responseBody: seedRes.responseBody,
-      personaLabel: 'org_a_owner',
-      hostExchangeId: seedRes.hostExchangeId,
-    })
-    assert.ok(preFrame)
-    ledger.ingestCapturedFrame(preFrame)
-
-    const routes: readonly GridRoute[] = [
-      {
-        routeKey: `${origin} GET /api/invoices`,
-        origin,
-        method: 'GET',
-        pathTemplate: '/api/invoices',
-        authSchemes: ['bearer'],
-        isMutation: false,
-        isAuthInfra: false,
-        authoritative: true,
-      },
-      {
-        routeKey: `${origin} GET /api/tenant-reports`,
-        origin,
-        method: 'GET',
-        pathTemplate: '/api/tenant-reports',
-        authSchemes: ['bearer'],
-        isMutation: false,
-        isAuthInfra: false,
-        authoritative: true,
-      },
-    ]
-    const gap = await runStaticObligationSweep({
-      vault,
-      personaLedger: ledger,
-      principals: PRINCIPALS,
-      routes,
-      allowedOrigins: [origin],
-      transport,
-    })
-    assert.equal(gap.activated, true, 'must activate for uncovered routes even on non-empty vault')
-    assert.ok(
-      sentPaths.some(p => p === 'GET /api/tenant-reports'),
-      `uncovered route must be seeded, sent=${sentPaths.join(',')}`,
-    )
-    assert.equal(
-      sentPaths.some(p => p === 'GET /api/invoices'),
-      false,
-      `already-covered route must not be re-seeded, sent=${sentPaths.join(',')}`,
-    )
-    const repeat = await runStaticObligationSweep({
-      vault,
-      personaLedger: ledger,
-      principals: PRINCIPALS,
-      routes,
-      allowedOrigins: [origin],
-      transport,
-    })
-    assert.equal(repeat.activated, false, 'once all routes are covered, sweep is a no-op')
-    assert.equal(repeat.requestsSent, 0)
   })
 })

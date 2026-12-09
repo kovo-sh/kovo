@@ -18,7 +18,6 @@ import {
   techTagsFromManifests,
   techTagsFromResponse,
 } from '../src/templates/tech-tags.ts'
-import { transpileNucleiTemplate } from '../scripts/transpile-nuclei-templates.ts'
 import { makeLabGrant, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -55,34 +54,6 @@ test('M4-T1: compiled corpus includes 2021+ CVEs and Express limit 60 selects 0 
   const firstLegacy = ranked.findIndex(t => t.cve && Number(t.cve.split('-')[1]) < 2021)
   const firstModern = ranked.findIndex(t => t.cve && Number(t.cve.split('-')[1]) >= 2021)
   if (firstLegacy >= 0 && firstModern >= 0) assert.ok(firstModern < firstLegacy, 'modern CVEs must rank ahead of legacy CVEs')
-})
-
-test('M4-T2: transpiler splits generic into generic-web-exposure and vendor appliance tags (AEM is not GraphQL)', () => {
-  const base = (id: string, name: string, path: string, tags: string) => [
-    `id: ${id}`,
-    'info:',
-    `  name: ${name}`,
-    '  severity: high',
-    `  tags: ${tags}`,
-    'http:',
-    '  - method: GET',
-    `    path: ["${path}"]`,
-    '    matchers:',
-    '      - type: word',
-    '        part: body',
-    '        words: [example]',
-  ].join('\n')
-
-  const aem = transpileNucleiTemplate(base('aem-querybuilder-bypass', 'AEM QueryBuilder Bypass', '/bin/querybuilder.json', 'aem,graphql'))
-  assert.equal(aem.ok, true)
-  if (aem.ok) {
-    assert.ok(aem.template.tech.includes('aem'), `AEM template tagged ${aem.template.tech.join(',')}`)
-    assert.ok(!aem.template.tech.includes('graphql'), 'AEM appliance template must not be mis-tagged as GraphQL')
-  }
-
-  const exposure = transpileNucleiTemplate(base('env-file-exposed-generic', 'Environment File Exposed', '/.env', 'exposure,misconfig'))
-  assert.equal(exposure.ok, true)
-  if (exposure.ok) assert.ok(exposure.template.tech.includes('generic-web-exposure'), `exposure template tagged ${exposure.template.tech.join(',')}`)
 })
 
 // ============================================================================

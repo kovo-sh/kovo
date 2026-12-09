@@ -2,15 +2,14 @@
  * C21 W1-A `SessionStaticSurface`: the run's ONE static white-box pass, built by `openRunSession` for BOTH turn sources
  * (`agentic` and `--no-llm` see the identical surface; `tests/mode-parity-run-session.test.ts`).
  *
- *   1. deployed workspace scope (`resolveWorkspaceRootScope` over the mounted repo(s), fails open);
- *   2. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once inside the deployed scope;
- *   3. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` declarations (scoped
- *      source walk; colocated `app/` page templates), plus the source-only declarations no live id paired with;
- *   4. policy model (walked ONCE inside the deployed scope and reused by `verify_finding` premise resolution) + ORM
- *      data-access obligations (+ disk GraphQL SDL operations);
- *   5. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR + scope;
- *   6. the repo Server Action shape projection the matrix sweep pairs actions from (held for the session);
- *   7. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
+ * Every workspace unit of the mounted repo(s) stays in scope (the host never guesses which sub-app an origin deploys).
+ *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once;
+ *   2. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` declarations (colocated
+ *      `app/` page templates), plus the source-only declarations no live id paired with;
+ *   3. policy model (walked ONCE and reused by `verify_finding` premise resolution) + ORM data-access obligations
+ *      (+ disk GraphQL SDL operations);
+ *   4. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR;
+ *   5. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
  * an empty slice. Telemetry is counts only (no routes, files, sink text, or source).
@@ -63,14 +62,12 @@ import {
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { extractRepoServerActionDeclarations } from '../discovery/server-action-declarations.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
-import { resolveWorkspaceRootScope, type WorkspaceRootScope } from '../discovery/workspace-scope.ts'
 import { pairStaticServerActions } from '../engine/app-knowledge-static-ops.ts'
 import type { CamAdvisoryLead } from '../engine/code-auditor-missions.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { RuntimeServerAction } from '../engine/probing-helpers.ts'
 import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
 import { diffOrmQueryScoping } from '../engine/sibling-guard-diff.ts'
-import { acquireStaticRouteProjection } from '../engine/static-route-projection.ts'
 import { attachSessionPolicySurface } from '../engine/tools/verify-finding-premises.ts'
 import {
   resolveDataAccessObligationScanBudgets,
@@ -104,16 +101,14 @@ const SESSION_FIELD_AUTHORITY_COLLECTORS: readonly FieldAuthorityCollector[] = [
 ]
 
 export interface SessionStaticSurface {
-  /** Deployed workspace scope of the mounted repo(s); `null` on black-box runs (no repo). */
-  readonly workspaceScope: WorkspaceRootScope | null
-  /** Declared-spec (OpenAPI / Swagger) route IR inside the deployed scope. */
+  /** Declared-spec (OpenAPI / Swagger) route IR of the mounted repo(s). */
   readonly routeIr: readonly RouteGuardIRRecord[]
   /** Live Phase-0 actions paired with their static export, and the static exports no live id paired with. */
   readonly serverActions: ReturnType<typeof pairStaticServerActions>
   readonly obligations: readonly DataAccessObligation[]
   readonly diskSdlOperations: readonly GraphqlSdlOperation[]
   /**
-   * From the run's ONE policy model, walked inside the deployed workspace scope; `verify_finding` premise resolution reads
+   * From the run's ONE policy model, walked once over the mounted repo(s); `verify_finding` premise resolution reads
    * that same model (`attachSessionPolicySurface`, detached on release), never a second repo walk.
    */
   readonly policyLeads: readonly MissingRoleGuardLead[]
@@ -128,7 +123,7 @@ export interface SessionStaticSurface {
   /** Read-only guarded / unguarded operation keys of the policy model (RBAC premise-miss coverage telemetry). */
   readonly policyOperationIndex: PolicyOperationIndex
   readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
-  /** Drop the session's hold on the repo static route projection (idempotent; called by session close). */
+  /** Detach the session policy surface and its funnel binding (idempotent; called by session close). */
   release(): void
 }
 
@@ -137,15 +132,13 @@ export interface BuildSessionStaticSurfaceInput {
   readonly run: Run
   readonly assignmentId: string
   readonly repoDir: string | null
-  readonly approvedOrigins: readonly string[]
-  /** Live (stored + Phase-0 catalog) route paths: deploy evidence for the workspace scope. */
+  /** Live (stored + Phase-0 catalog) route paths the sink compiler binds hypotheses to. */
   readonly livePaths: readonly string[]
   readonly runtimeServerActions: readonly RuntimeServerAction[]
 }
 
 function emptySurface(): SessionStaticSurface {
   return {
-    workspaceScope: null,
     routeIr: [],
     serverActions: { live: [], sourceOnly: [] },
     obligations: [],
@@ -173,40 +166,10 @@ export function buildSessionStaticSurface(
   const actions = input.runtimeServerActions
   const actionInput = actions.length > 0 ? { runtimeServerActions: actions } : {}
 
-  const scopeStage = degradeTo(
-    attempt('session.workspace_scope', () =>
-      resolveWorkspaceRootScope({
-        root: repoDir,
-        allowedOrigins: input.approvedOrigins,
-        liveRoutes: input.livePaths,
-        ...actionInput,
-      }),
-    ),
-    null,
-  )
-  const scope = scopeStage.value
-  if (scope) {
-    event(
-      'phase0.workspace_scope.resolved',
-      scope.allowedRelRoots
-        ? `Run session scoped to ${scope.counts.deployedApps} deployed workspace app(s); ` +
-            `quarantined ${scope.counts.quarantinedApps} sibling app(s).`
-        : 'Workspace scope not discriminated; the run session keeps every workspace unit.',
-      {
-        ...scope.counts,
-        scoped: scope.allowedRelRoots !== null,
-        reasons: [...new Set(scope.reasons)],
-        source: 'run_session',
-      },
-    )
-  }
-  const allowedRelRoots = scope?.allowedRelRoots ?? null
-  const scoped = allowedRelRoots ? { allowedRelRoots } : {}
-
   const routeIrStage = degradeTo(
     attempt('session.route_ir', () =>
       extractDeclaredRouteIR({
-        source: { kind: 'root', root: repoDir, allowedRelRoots },
+        source: { kind: 'root', root: repoDir, allowedRelRoots: null },
         signal: graph.signal,
       }),
     ),
@@ -215,21 +178,20 @@ export function buildSessionStaticSurface(
   const routeIr = routeIrStage.value?.records ?? []
   const actionDeclStage = degradeTo(
     attempt('session.server_action_declarations', () =>
-      extractRepoServerActionDeclarations({ root: repoDir, allowedRelRoots, signal: graph.signal }),
+      extractRepoServerActionDeclarations({
+        root: repoDir,
+        allowedRelRoots: null,
+        signal: graph.signal,
+      }),
     ),
     null,
   )
-  // The policy walk honors the deployed scope too: quarantined sibling apps never mint premises or leads.
   let mountPrefixes: readonly string[] = []
   const policyStage = degradeTo(
     attempt('session.policy_model', () => {
       const { env } = defaultRuntimeEnv() // the extractor's own budget source (operator `KOVO_POLICY_*` pins)
       const walk = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env }), env).walk
-      const index = walkRelRoots(
-        { repoDir, allowedRelRoots: allowedRelRoots ?? undefined },
-        walk,
-        buildPolicySourceIndex,
-      )
+      const index = walkRelRoots({ repoDir }, walk, buildPolicySourceIndex)
       mountPrefixes = buildMountPrefixResolver(index.files).prefixes
       return extractPolicyModel({ repoRoot: repoDir, index, ...actionInput })
     }),
@@ -239,16 +201,12 @@ export function buildSessionStaticSurface(
   const detachPolicy = policyModel
     ? attachSessionPolicySurface(repoDir, { policyModel, mountPrefixes })
     : () => {}
-  // Deployed roots only (the sink index's own walker): quarantined sibling apps never burn the obligation file budget.
+  // The sink index's own walker (one bounded walk of the mounted repo).
   const budgets = resolveDataAccessObligationScanBudgets({})
   let sourceIndex: RepoSourceIndex | null = null
   const dataStage = degradeTo(
     attempt('session.data_access_obligations', () => {
-      const index = walkRelRoots(
-        { repoDir, allowedRelRoots: allowedRelRoots ?? undefined },
-        budgets,
-        buildRepoSourceIndex,
-      )
+      const index = walkRelRoots({ repoDir }, budgets, buildRepoSourceIndex)
       sourceIndex = index
       return collectDataAccessObligations(repoDir, {
         adapters: SESSION_ORM_ADAPTERS,
@@ -283,27 +241,13 @@ export function buildSessionStaticSurface(
         routeIr,
         sdlOperations: diskSdlOperations,
         livePaths: input.livePaths,
-        ...scoped,
         ...actionInput,
       }),
     ),
     null,
   )
-  const projectionStage = degradeTo(
-    attempt('session.static_route_projection', () => acquireStaticRouteProjection(repoDir)),
-    null,
-  )
   reportDegradedStages(
-    [
-      scopeStage,
-      routeIrStage,
-      actionDeclStage,
-      policyStage,
-      dataStage,
-      premiseStage,
-      sinkStage,
-      projectionStage,
-    ],
+    [routeIrStage, actionDeclStage, policyStage, dataStage, premiseStage, sinkStage],
     (message, detail) => event('session.advisory_stage.degraded', message, detail),
   )
 
@@ -348,7 +292,6 @@ export function buildSessionStaticSurface(
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
         sliceHeadersTruncated: sinkReport.sliceHeadersTruncated,
-        scoped: allowedRelRoots !== null,
       },
     )
     // Route-bound 6-stack high-impact leads: counts by kind and CVSS potential tier only (no files, routes, or text).
@@ -366,19 +309,12 @@ export function buildSessionStaticSurface(
       },
     )
   }
-  const releaseProjection = projectionStage.value?.release
   const release = (): void => {
-    releaseProjection?.()
     detachPolicy()
     funnel.release()
   }
-  const serverActions = pairStaticServerActions(
-    actions,
-    actionDeclStage.value?.declarations ?? [],
-    projectionStage.value?.projection.serverActionShapes ?? [],
-  )
+  const serverActions = pairStaticServerActions(actions, actionDeclStage.value?.declarations ?? [])
   const surface: SessionStaticSurface = {
-    workspaceScope: scope,
     routeIr,
     serverActions,
     obligations: dataStage.value?.obligations ?? [],

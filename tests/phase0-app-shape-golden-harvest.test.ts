@@ -138,7 +138,6 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     }
     const { wire, expectOperation } = await project([asset])
     assert.ok(requests.some(req => req.url === '/' && req.headers.cookie === `session=${SESSION}`))
-    assert.ok(requests.some(req => req.url === '/' && req.headers.cookie === undefined))
     assert.equal(wire.filter(row => row.pathTemplate === asset).length, 1)
     assert.ok(
       requests.every(req => req.url !== '/account/preferences'),
@@ -146,55 +145,6 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     )
     expectOperation('GET /account/profile', 'rest', true)
     expectOperation('POST /account/preferences', 'rest', true)
-  })
-
-  test('App Router binds a nested authenticated page from an API collection and harvests its action', async t => {
-    const parent = '/orgs/org_1/items'
-    const collection = '/api/v1/items'
-    const settings = `${parent}/itm_42/settings`
-    const routeChunk =
-      '/_next/static/chunks/app/orgs/%5BorgId%5D/items/%5BitemId%5D/settings/page.js'
-    const settingsChunk = '/_next/static/chunks/settings.js'
-    const action = '40abcdef1234567890abcdef1234567890abcdef12'
-    const { origin, runtime, project, requests } = await fixture(t, (req, _body, res) => {
-      const owner = req.headers.cookie === `session=${SESSION}`
-      if (req.url === '/') return res.writeHead(307, { location: parent }).end()
-      if (req.url === parent) return html(res, `<script src="${routeChunk}"></script>`)
-      if (req.url === collection && owner) return json(res, { data: [{ id: 'itm_42' }] })
-      if (req.url === settings && owner)
-        return html(res, `<script src="${settingsChunk}"></script>`)
-      if (req.url === routeChunk)
-        return res.writeHead(200, { 'content-type': 'application/javascript' }).end()
-      if (req.url === settingsChunk) {
-        return res
-          .writeHead(200, { 'content-type': 'application/javascript' })
-          .end(`createServerReference("${action}",callServer,void 0,void 0,"saveSettings");`)
-      }
-      res.writeHead(404).end()
-    })
-
-    // The owner's collection read was observed at the broker wire boundary (as in a captured session).
-    const prime = await runtime.broker.send('owner', {
-      method: 'GET',
-      url: `${origin}${collection}`,
-    })
-    assert.equal(prime.status, 200)
-    const { surface, expectOperation } = await project([routeChunk, settingsChunk])
-    const key = `POST ${settings}#next-action:${action}`
-    assert.deepEqual(
-      requests.filter(req => req.url === collection).map(req => req.headers.cookie),
-      [`session=${SESSION}`],
-    )
-    assert.ok(
-      requests.some(req => req.url === settings && req.headers.cookie === `session=${SESSION}`),
-    )
-    assert.ok(requests.some(req => req.url === settingsChunk && req.headers.cookie === undefined))
-    assert.deepEqual(
-      surface.templates.filter(row => row.pathTemplate === settings).map(row => row.opId),
-      [key],
-    )
-    assert.ok(surface.templates.every(row => row.pathTemplate !== settingsChunk))
-    expectOperation(key, 'next-action')
   })
 
   test('single-endpoint GraphQL retains two operation keys', async t => {

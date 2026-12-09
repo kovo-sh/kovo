@@ -22,8 +22,6 @@ import {
 } from '../boundary/custody/principal.ts'
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
 import { redact, type NamedSecret } from '../redact.ts'
-import { findings } from '../storage/schema.ts'
-import { and, eq } from 'drizzle-orm'
 import {
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
   recordRunAssignmentMetrics,
@@ -290,61 +288,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
       )
     }
     return canceledStepIds
-  }
-
-  protected ensureVariantSweepsForConfirmedFindings(run: Run) {
-    const { reposDir, mountedRepos } = this.projectReposMount(run.projectId)
-    if (!reposDir || mountedRepos.length === 0) return
-
-    const confirmedRows = this.storage.db
-      .select()
-      .from(findings)
-      .where(and(eq(findings.runId, run.id), eq(findings.goalRevision, run.goalRevision)))
-      .all()
-      .filter(
-        row =>
-          (row.finding.status === 'confirmed' || row.finding.status === 'static_verified') &&
-          (row.finding.codeLocations?.length ?? 0) > 0 &&
-          !this.variantSweptFindings.has(row.id) &&
-          !this.variantSweepInFlight.has(row.id),
-      )
-
-    for (const row of confirmedRows) {
-      this.scheduleVariantSweepForFinding(run, row)
-    }
-  }
-
-  protected scheduleVariantSweepForFinding(run: Run, findingRow: typeof findings.$inferSelect) {
-    if (
-      this.variantSweptFindings.has(findingRow.id) ||
-      this.variantSweepInFlight.has(findingRow.id)
-    )
-      return
-    const { reposDir, mountedRepos } = this.projectReposMount(run.projectId)
-    if (!reposDir || mountedRepos.length === 0) return
-    const locs = findingRow.finding.codeLocations ?? []
-    if (locs.length === 0) return
-
-    this.variantSweepInFlight.add(findingRow.id)
-    const spawned = this.spawnRunTask(run.id, `variant-sweep:${findingRow.id}`, async () => {
-      try {
-        await this.reconPlanner.runPostConfirmationVariantSweep(
-          run,
-          findingRow,
-          reposDir,
-          mountedRepos,
-        )
-      } catch {
-        /* best-effort variant sweep */
-      } finally {
-        this.variantSweepInFlight.delete(findingRow.id)
-        this.variantSweptFindings.add(findingRow.id)
-        this.scheduleWake()
-      }
-    })
-    if (!spawned.started) {
-      this.variantSweepInFlight.delete(findingRow.id)
-    }
   }
 
   /** `min(75 s, 12% × maxDurationMs)` on agentic runs; `--no-llm` / deterministicOnly stays unrestricted. */

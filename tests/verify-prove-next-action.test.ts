@@ -1,7 +1,7 @@
 /**
  * Next.js App Router Server Action verification seams (non-kernel): `prove.accessBoundary` / `prove.persistedMutation`
  * Flight request framing + Flight readback decoding (incl. non-empty -> empty deletion, 0 FP on an unchanged clean
- * twin), live `file:line` / `paramShape` on the protocol surface, and on-demand role premises bound to
+ * twin), live Server Actions on the protocol surface, and on-demand role premises bound to
  * `POST <page>#next-action:<id>` through Phase-0 live Server Actions.
  */
 import { describe, it } from 'node:test'
@@ -10,7 +10,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { buildExploreProtocolSurface } from '../src/server/engine/app-knowledge-unit-dossier.ts'
-import { attachServerActionShapes } from '../src/server/engine/next-action-hydrate.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { autoResolvedRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
 import {
@@ -239,7 +238,7 @@ describe('handleProvePersistedMutation decodes Flight readbacks', () => {
   })
 })
 
-describe('protocol surface carries Server Action source + param shape', () => {
+describe('protocol surface carries live Server Actions', () => {
   const routes: GridRoute[] = [
     {
       routeKey: `GET ${ORIGIN}/`,
@@ -252,32 +251,19 @@ describe('protocol surface carries Server Action source + param shape', () => {
       authoritative: true,
     },
   ]
-  const actionFile =
-    'apps/web/app/(app)/environments/[environmentId]/surveys/[surveyId]/summary/actions.ts'
   const serverActions = [
     { origin: ORIGIN, actionId: ACTION_ID, exportName: 'deleteSurveyAction', pageRoute: PAGE },
   ]
 
-  it('buildExploreProtocolSurface attaches the static paramShape by export name', () => {
-    attachServerActionShapes(routes, [
-      {
-        actionName: 'deleteSurveyAction',
-        file: actionFile,
-        paramKind: 'object',
-        paramNames: ['surveyId'],
-        fkFields: ['surveyId'],
-        stringFields: [],
-        isMutating: true,
-      },
-    ])
+  it('buildExploreProtocolSurface lists the live action by id, export name, and page', () => {
     const surface = buildExploreProtocolSurface({ routes, serverActions })
     const action = surface.serverActions?.find(a => a.actionId === ACTION_ID)
-    assert.deepEqual(action?.paramShape, {
-      paramKind: 'object',
-      paramNames: ['surveyId'],
-      isMutating: true,
+    assert.deepEqual(action, {
+      actionId: ACTION_ID,
+      origin: ORIGIN,
+      exportName: 'deleteSurveyAction',
+      page: PAGE,
     })
-    assert.ok(!JSON.stringify(action).includes(actionFile), 'no source paths in the REPL catalog')
   })
 })
 

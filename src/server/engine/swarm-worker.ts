@@ -4,7 +4,6 @@ import {
   resolveToolOutputMaxBytes,
 } from '../core/budgets/run-safety-budgets-llm.ts'
 import { type ContextBudget } from '../provider-runtime-policy.ts'
-import type { TurnLeaseYieldReason } from './swarm-turn-leases.ts'
 
 export type SwarmWorkerRole = 'scout' | 'hunter' | 'sibling_sweep'
 
@@ -21,8 +20,6 @@ export type SwarmWorkerStopReason =
   | 'turn_budget'
   /** The turn driver terminated the turn (run deadline / abort / budget): the whole swarm stops. */
   | 'terminated'
-  /** Preempted by the run wind-down after its wrap-up turn (finite lease `wind_down` yield). */
-  | 'wind_down'
 
 export interface SwarmWorkerSummary {
   readonly workerId: string
@@ -34,8 +31,6 @@ export interface SwarmWorkerSummary {
   readonly stopReason: SwarmWorkerStopReason
   /** Set iff `stopReason === 'terminated'`: the driver's concrete reason (the coordinator stops on run stops only). */
   readonly terminationReason?: TurnTerminationReason
-  /** Set when the finite work-class lease ended the worker (exhausted, verify breaker, or wind-down). */
-  readonly leaseYield?: TurnLeaseYieldReason
 }
 
 /**

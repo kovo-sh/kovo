@@ -273,7 +273,7 @@ function plainReproducerBackend(
             assert.equal(r.ok, true, r.error ?? `${String(args.method)} failed`)
             return r.result!
           }
-          // `ownerlessMint`: `ctx.canary.mint({ label })` under the per-vulnClass shim default (no principalId) => ownerless mint.
+          // `ownerlessMint`: `ctx.canary.mint({ purpose: 'attacker_mutation' })` with no principalId => ownerless mint.
           const mint = await rpc(
             'mint_tenancy_canary',
             script.ownerlessMint

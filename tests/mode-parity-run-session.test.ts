@@ -328,8 +328,7 @@ test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, a
 
   const agenticGraph = composeRun(deps, storage.run(runId))
   assert.equal(agenticGraph.browser, fakeBrowser, 'RunGraph.browser binds composition-root browser')
-  // Pre-existing frame in vault + frame recorded after openRunSession must both hydrate personaLedger.
-  agenticGraph.capturedWireVault.record({
+  const listFrame = {
     origin: ORIGIN,
     method: 'GET',
     path: '/api/invoices',
@@ -341,9 +340,8 @@ test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, a
     }),
     personaLabel: 'org_a_owner',
     hostExchangeId: 'ex-pre-1',
-  })
-  const agentic = openRunSession(agenticGraph, storage.run(runId), createLlmTurnSource())
-  agenticGraph.capturedWireVault.record({
+  }
+  const readFrame = {
     origin: ORIGIN,
     method: 'GET',
     path: '/api/invoices/inv_a_7701',
@@ -353,7 +351,11 @@ test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, a
     responseBody: JSON.stringify({ id: 'inv_a_7701', tenant: 'org-a', total: 9900 }),
     personaLabel: 'org_a_owner',
     hostExchangeId: 'ex-pre-2',
-  })
+  }
+  // Pre-existing frame in vault + frame recorded after openRunSession must both hydrate personaLedger.
+  agenticGraph.capturedWireVault.record(listFrame)
+  const agentic = openRunSession(agenticGraph, storage.run(runId), createLlmTurnSource())
+  agenticGraph.capturedWireVault.record(readFrame)
   assert.ok(
     agentic.personaLedger
       .listTenantHeaders('org_a_owner')
@@ -365,6 +367,10 @@ test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, a
   await agentic.dispose()
 
   const nullGraph = composeRun(deps, storage.run(runId))
+  // The agentic session's dispose closed the run vault; the --no-llm run replays only frames already captured into
+  // its Plane-1 vault (the host never pre-synthesizes seed traffic), so capture the same frames for it.
+  nullGraph.capturedWireVault.record(listFrame)
+  nullGraph.capturedWireVault.record(readFrame)
   const nullSource = createNullTurnSource()
   let nullDigest: ReturnType<RunSession['digest']> | null = null
   let nullDossiers = 0

@@ -273,7 +273,6 @@ export abstract class ExecutionWake extends ExecutionScheduling {
       actor.reconcileWithPersisted(desiredState, `runnable:${run.status}:${run.phase}`)
       this.ensureEffectiveConfigRecorded(run, profiles)
       if (this.storage.checkBudgetExceeded(run.id)) continue
-      this.ensureVariantSweepsForConfirmedFindings(run)
       this.routeOperatorBoardMessages(run)
       this.reapOrphanedAssignments(run)
       this.emitRunLiveness(run)
