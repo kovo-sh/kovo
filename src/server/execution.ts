@@ -4,7 +4,6 @@ import { getAppRuntime, type AppRuntime, type KillSwitchState } from './app-runt
 import {
   maxWorkerConcurrency,
   type CheckCoverage,
-  type Finding,
 } from '../domain.ts'
 import {
   StateChangeApprovalLedger,
@@ -18,15 +17,14 @@ import {
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
 import { resetRunCustodyBudgets } from './boundary/custody/derived.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
-import { deferRunCleanup, disposeRunScope, settleOrReport, type RunScopeDisposeResult } from './run-disposers.ts'
+import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
 import { RunWallClockBudgets, type ExecutionWallClockOptions } from './orchestration/run-wallclock-helper.ts'
 import { readEngineRunConfig } from './core/config/index.ts'
 import { resolveLlmTurnTimeoutBudgets } from './run-safety-budgets.ts'
-import { AssignmentClaimRegistry, claimAssignment, purgeActiveJobsForRun, type ClaimHandle } from './assignment-claim.ts'
- import {
+import { AssignmentClaimRegistry, claimAssignment, purgeActiveJobsForRun } from './assignment-claim.ts'
+import {
   findFindingRow,
-  findPatchableFindingRow,
   type ExecActiveJob,
   type ExecCoordinatorTask,
   type ExecCoreServices,
@@ -45,8 +43,7 @@ import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
 import type { V9TurnTimeoutOverrides } from './engine/live-turn-driver.ts'
-import { privateModelProfiles, type ResolvedModelProfile } from './runtime/llm/model-settings.ts'
-import { generateAndReviewPatch } from './remediation/patch-workflow.ts'
+import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
@@ -56,9 +53,7 @@ import {
   PhaseRequestBudgetTracker,
   RunActor,
   RunTier3ApprovalCoordinator,
-  deriveRunActorState,
   pauseRunsForKillSwitch,
-  type TerminalRunActorState,
 } from './run-actor.ts'
 export {
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
@@ -100,21 +95,23 @@ import {
 export * from './orchestration/assignments/exec-dispatch.ts'
 import { ExecBoardManager } from './orchestration/frontier/exec-board.ts'
 import { getExecutionRegistry } from './orchestration/execution-run-lifecycle.ts'
-import { ExecutionScheduling } from './orchestration/execution-scheduling.ts'
+import { ExecutionWake } from './orchestration/execution-wake.ts'
 
 type Active = ExecActiveJob
 
 /** BH24-01: the one triage-aware Gate-6 advisory band (`false_positive`/`accepted_risk`/`severityOverride` honored). */
 export { gate6AdvisoryBand, isGate6AdvisoryEligible } from './core/dedup/gate6-advisory-band.ts'
-import { isGate6AdvisoryEligible } from './core/dedup/gate6-advisory-band.ts'
-import type { TriagedFinding } from './core/dedup/finding-codec.ts'
-/** Gate-6 certified patch: the post-patch dynamic retest no longer reproduces and the reviewer did not reject/withhold it. */
-export function isGate6CertifiedPatch(p: Pick<PatchProposal, 'status' | 'dynamicRetestVerdict'> | null | undefined): boolean {
-  return Boolean(p && p.dynamicRetestVerdict === 'fixed' && (p.status === 'draft' || p.status === 'approved'))
-}
-export type Gate6AdvisoryExportResult = { status: 'exported'; bundleId: string; bundleDir: string } | { status: 'skipped'; reason: string }
-/** Local human-review advisory exporter injected by the app layer (`exportAdvisoryBundle`); never an upstream submission. */
-export type Gate6AdvisoryExporter = (certified: { runId: string; findingId: string; patch: PatchProposal }) => Gate6AdvisoryExportResult
+export {
+  isGate6CertifiedPatch,
+  type Gate6AdvisoryExporter,
+  type Gate6AdvisoryExportResult,
+} from './orchestration/execution-patch-workflow.ts'
+import {
+  autoCertifyGate6Patch,
+  runExecutionPatchWorkflow,
+  type Gate6AdvisoryExporter,
+  type PatchWorkflowHost,
+} from './orchestration/execution-patch-workflow.ts'
 type CoordinatorTask = ExecCoordinatorTask
 
 export function createBroker(options: {
@@ -219,7 +216,7 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
 
 export type ExecutionCheckpoint = 'phase0' | 'deterministic-lane' | 'post-floor' | 'planner-round'
 
-export class Execution extends ExecutionScheduling {
+export class Execution extends ExecutionWake {
   protected readonly storage: Store
   readonly broker: RequestBroker
   readonly browser: ScopedBrowser
@@ -595,10 +592,6 @@ export class Execution extends ExecutionScheduling {
     return { grant, secrets, currentSecrets }
   }
 
-  /**
-   * Scan a brokered HTTP exchange (response body + headers) for second-order canary markers.
-   * Runs in Execution (not only inside RequestBroker) so injected/custom brokers are covered too.
-   */
   /** SQLite endpoint-parameter and API-dependency catalog, resolved to route/method display keys. */
   private endpointGraphCatalog(runId: string) {
     const byId = new Map(this.storage.listEndpoints(runId, { limit: 2000 }).map(ep => [ep.id, ep]))
@@ -624,213 +617,6 @@ export class Execution extends ExecutionScheduling {
     return { endpointParams, apiDependencies }
   }
 
-  // --- Event-Driven Scheduler ---
-
-  wake() {
-    if (this.stopped) return
-    // 0. Mirror roster state and retire warm members on stop/scope revocation.
-    this.board.syncTrackedRuns()
-
-    // 1. Revoke/abort any active job that lost authorization
-    for (const [id, job] of [...this.active.entries()]) {
-      if (this.authorize(job)) continue
-      job.controller.abort()
-      settleOrReport(job.assignment.runId, 'worker.cancel_unauthorized', () => {
-        const current = this.storage.worker(id)
-        if ((current.status === 'running' || current.status === 'waiting_approval') && current.lease === job.assignment.lease) {
-          this.storage.transaction(() => {
-            this.storage.updateWorker(id, { status: 'canceled', lease: null, leaseExpiresAt: null, outcome: 'Assignment authorization changed.' })
-            this.storage.event(current.runId, 'worker.canceled', 'Assignment canceled after scope or status change.', { assignmentId: id })
-          })
-        }
-      }, (rid, k, m, d) => this.safeEvent(rid, k, m, d), { assignmentId: id })
-      this.claimRegistry.unregister(id, job.assignment.lease ?? undefined)
-      this.active.delete(id)
-    }
-
-    for (const [runId, task] of this.coordinator) {
-      if (!this.currentCoordinator(runId, task)) task.controller.abort()
-    }
-    for (const [runId, task] of this.threatModeling) {
-      if (!this.currentCoordinator(runId, task)) task.controller.abort()
-    }
-    for (const [runId, task] of this.plannerTasks) {
-      if (!this.currentCoordinator(runId, task)) task.controller.abort()
-    }
-
-    // Slice 3: stop the concurrent deterministic lane as soon as its run leaves investigation or
-    // is no longer authorized. Tracked via maintenanceTasks; Phase-3 gates on the settle promise.
-    for (const [runId, lane] of this.agenticLaneJobs) {
-      try {
-        const current = this.storage.run(runId)
-        const active = current.status === 'running'
-          && (current.phase === 'investigation' || (Boolean(lane.allowThreatModelPhase) && current.phase === 'threat_model'))
-        if (!active) this.trackMaintenance(this.abortAgenticLane(current, 'run left investigation'))
-      } catch {
-        try { lane.controller.abort(new Error('run unavailable')) } catch { /* already aborted */ }
-        this.agenticLaneJobs.delete(runId)
-      }
-    }
-
-    // Stop background login-persona session refreshers for any run that paused, stopped, failed, or completed
-    for (const runId of [...this.runAuthStarted.keys()]) {
-      try {
-        const current = this.storage.run(runId)
-        if (current.status !== 'running' || current.phase === 'complete') {
-          this.personaAuth.stopRunRefreshers(runId)
-          this.runAuthStarted.delete(runId)
-        }
-      } catch {
-        this.personaAuth.stopRunRefreshers(runId)
-        this.runAuthStarted.delete(runId)
-      }
-    }
-    for (const [runId, ctrl] of [...this.runAuthInFlight.entries()]) {
-      try {
-        const current = this.storage.run(runId)
-        if (current.status !== 'running') {
-          ctrl.abort()
-        }
-      } catch {
-        ctrl.abort()
-      }
-    }
-
-    // Tear down LabRunner containers and dispose RunActors/RunContexts for runs no longer active
-    const trackedRunIds = new Set<string>([
-      ...this.actors.keys(),
-      ...this.startedLabRuns,
-      ...this.capabilityVaults.keys(),
-    ])
-    for (const runId of trackedRunIds) {
-      try {
-        const current = this.storage.run(runId)
-        if (current.status === 'complete' || current.status === 'failed' || current.status === 'stopped' || current.phase === 'complete') {
-          if ((current.status === 'complete' || current.phase === 'complete') && this.hasActiveRetest(runId)) {
-            continue
-          }
-          const terminalState: TerminalRunActorState = current.status === 'failed' ? 'failed' : current.status === 'stopped' ? 'canceled' : 'completed'
-          this.evictCapabilityVault(runId)
-          this.scheduleRunDisposal(runId, terminalState, `run ${current.status}`)
-        } else {
-          const actor = this.actors.get(runId)
-          if (actor && !actor.isTerminal && actor.state !== 'stopping') {
-            const targetState = deriveRunActorState(current)
-            actor.reconcileWithPersisted(targetState, `wake:${current.status}:${current.phase}`)
-            if (current.status === 'paused' || current.status === 'budget_paused') this.trackMaintenance(actor.context.reconcileResourcesForState(current.status))
-          }
-        }
-        this.emitRunLiveness(current)
-      } catch {
-        this.evictCapabilityVault(runId)
-        this.scheduleRunDisposal(runId, 'canceled', 'run unavailable')
-      }
-    }
-
-    // 2. Dispatch pending one-click Verify Fix retests (works even on completed runs, Zero-LLM!)
-    for (const run of this.storage.runsWithPendingRetests()) {
-      const tenantId = this.runTenantId(run)
-      if (this.runtime.killSwitch.isActive(tenantId)) continue
-      const draining = this.disposingRuns.get(run.id)
-      if (draining) {
-        this.trackMaintenance(draining.finally(() => this.scheduleWake()))
-        continue
-      }
-      const existingActor = this.actors.get(run.id)
-      if (existingActor && (existingActor.isDisposed || existingActor.isTerminal || existingActor.state === 'stopping' || existingActor.signal.aborted)) {
-        if (!existingActor.context.isDisposed) {
-          this.trackMaintenance(
-            this.scheduleRunDisposal(run.id, 'canceled', 'reset actor before retest').finally(() => this.scheduleWake()),
-          )
-          continue
-        }
-        this.actors.delete(run.id)
-      }
-      const existingCtx = this.runtime.getRunContext(run.id)
-      if (existingCtx && (existingCtx.isAborted || existingCtx.isDraining) && !existingCtx.isDisposed) {
-        this.trackMaintenance(
-          this.scheduleRunDisposal(run.id, 'canceled', 'reset aborted context before retest').finally(() => this.scheduleWake()),
-        )
-        continue
-      }
-      const retests = this.storage.workerList(run.id).filter(w => w.phase === 'retest' && w.status === 'queued')
-      for (const worker of retests) {
-        if (this.active.has(worker.id)) continue
-        this.startRetestWorker(run, worker)
-      }
-    }
-
-    // 3. Process runnable runs
-    const profiles = this.deterministicOnly ? [] : privateModelProfiles(this.storage) // `--no-llm` never loads a model profile
-    for (const run of this.storage.runnable()) {
-      const tenantId = this.runTenantId(run)
-      if (this.runtime.killSwitch.isActive(tenantId)) {
-        settleOrReport(run.id, 'run.kill_switch_pause', () => {
-          if (run.status === 'running') {
-            this.storage.updateRun(run.id, { status: 'paused' })
-            this.safeEvent(run.id, 'run.kill_switch_paused', 'Run paused because emergency kill switch is active.', { tenantId })
-          }
-        }, (rid, k, m, d) => this.safeEvent(rid, k, m, d), { tenantId })
-        this.scheduleRunDisposal(run.id, 'canceled', 'kill switch tripped')
-        continue
-      }
-      const draining = this.disposingRuns.get(run.id)
-      if (draining) {
-        this.trackMaintenance(draining.finally(() => this.scheduleWake()))
-        continue
-      }
-      const existingActor = this.actors.get(run.id)
-      if (existingActor && (existingActor.isDisposed || existingActor.isTerminal || existingActor.state === 'stopping' || existingActor.signal.aborted)) {
-        if (!existingActor.context.isDisposed) {
-          this.trackMaintenance(
-            this.scheduleRunDisposal(run.id, 'canceled', 'reset actor on resume').finally(() => this.scheduleWake()),
-          )
-          continue
-        }
-        this.actors.delete(run.id)
-      }
-      const existingCtx = this.runtime.getRunContext(run.id)
-      if (existingCtx && (existingCtx.isAborted || existingCtx.isDraining) && !existingCtx.isDisposed) {
-        this.trackMaintenance(
-          this.scheduleRunDisposal(run.id, 'canceled', 'reset aborted context on resume').finally(() => this.scheduleWake()),
-        )
-        continue
-      }
-      const actor = this.ensureRunActor(run)
-      const desiredState = deriveRunActorState(run)
-      actor.reconcileWithPersisted(desiredState, `runnable:${run.status}:${run.phase}`)
-      this.ensureEffectiveConfigRecorded(run, profiles)
-      if (this.storage.checkBudgetExceeded(run.id)) continue
-      this.ensureVariantSweepsForConfirmedFindings(run)
-      this.routeOperatorBoardMessages(run)
-      this.reapOrphanedAssignments(run)
-      this.emitRunLiveness(run)
-
-      if (profiles.length) {
-        this.reconPlanner.startCoordinator(run, profiles)
-      }
-
-      if (
-        run.capabilityTier >= 2 &&
-        run.approvedPersonaIds.length > 0 &&
-        (run.phase === 'threat_model' || run.phase === 'investigation' || run.phase === 'verification') &&
-        this.needsLoginPersonaAuth(run)
-      ) {
-        this.ensureRunPersonasAuthenticated(run)
-        continue
-      }
-
-      if (run.phase === 'threat_model' || run.phase === 'investigation') { // pure v9 owns live runs; the Recall v10 matrix sweep is the sole `--no-llm` path
-        if (!this.threatModeling.has(run.id)) this.startThreatModel(run, profiles)
-        continue
-      }
-
-      if (run.phase === 'verification') {
-        this.driveVerification(run)
-        continue
-      }
-    }
-  }
 
   // --- Phase 1: Round-0 Threat Model & Initial Baseline Checks ---
 
@@ -852,7 +638,7 @@ export class Execution extends ExecutionScheduling {
     }
   }
 
-  private startThreatModel(run: Run, profiles: readonly ResolvedModelProfile[]) {
+  protected startThreatModel(run: Run, profiles: readonly ResolvedModelProfile[]) {
     const useV9 = !this.deterministicOnly, controller = new AbortController() // pure v9 owns live runs; `--no-llm` always runs the Recall v10 matrix sweep (the sole `--no-llm` path)
     const task: CoordinatorTask = { controller, goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
     this.threatModeling.set(run.id, task)
@@ -950,146 +736,16 @@ export class Execution extends ExecutionScheduling {
     repoOverride?: string,
     signal?: AbortSignal,
   ): Promise<PatchProposal> {
-    const run = this.storage.run(runId)
-    const findingRow = findPatchableFindingRow(this.storage, run.id, findingId)
-
-    const hydratedFinding: Finding = {
-      ...findingRow.finding,
-      verificationTier: findingRow.verificationTier ?? findingRow.finding.verificationTier,
-      codeLocations: findingRow.codeLocations ?? findingRow.finding.codeLocations,
+    const host: PatchWorkflowHost = {
+      storage: this.storage, broker: this.broker, browser: this.browser, canaryBroker: this.canaryBroker,
+      backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry,
+      projectReposMount: projectId => this.projectReposMount(projectId),
+      getLabTargetHandle: id => this.getLabTargetHandle(id),
+      approvedOriginsSet: r => this.approvedOriginsSet(r),
+      buildGrant: (job, r, allowed) => this.buildGrant(job, r, allowed),
+      safeEvent: (id, k, m, d) => this.safeEvent(id, k, m, d),
     }
-    if (hydratedFinding.status !== 'confirmed' && hydratedFinding.status !== 'static_verified') {
-      throw new Error('Verified patch generation requires a confirmed or static_verified finding.')
-    }
-
-    const { reposDir, mountedRepos } = this.projectReposMount(run.projectId)
-    if (!reposDir || !mountedRepos.length) {
-      throw new Error('No mounted source repository found for this project. Sync a GitHub repo first.')
-    }
-    const repo = repoOverride?.trim() || hydratedFinding.codeLocations?.[0]?.repo || mountedRepos[0]
-    const profiles = privateModelProfiles(this.storage)
-    const personas = resolveRunPersonas(this.storage, run.projectId, run.approvedPersonaIds)
-    const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: this.storage.directory })
-    custody.registerPersonas(personas)
-    const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
-
-    // Gate 6: when a local-lab target exists, rebuild the patched lab and replay the finding's spec.
-    // A temporary `retest` assignment supplies the scoped grant (no interactive worker needed).
-    let labRetest: Parameters<typeof generateAndReviewPatch>[0]['labRetest'] | undefined
-    let retestClaim: ClaimHandle | null = null
-    const labHandle = this.getLabTargetHandle(run.id)
-    const findingSpecId = findingRow.replaySpecId ?? hydratedFinding.replaySpecId ?? null
-    if (labHandle && findingSpecId) {
-      try {
-        const specRow = this.storage.getReplaySpec(run.id, findingSpecId)
-        const approvedOrigins = this.approvedOriginsSet(run)
-        if (specRow.sourceOrigins.every(o => approvedOrigins.has(o))) {
-          const retestWorker = this.storage.makeWorker(
-            run, 'retest', run.candidates.find(c => c.id === findingRow.assetId),
-            `Patch Gate 6 retest · ${hydratedFinding.title.slice(0, 70)}`,
-            `Deterministic post-patch retest of replay spec ${specRow.id}.`,
-            { stepId: findingRow.id, sourceOrigins: specRow.sourceOrigins },
-          )
-          retestClaim = claimAssignment(this.storage, {
-            runId: run.id, assignmentId: retestWorker.id, leaseKind: 'patch_retest',
-            registry: this.claimRegistry, reportError: (id, k, m, d) => this.safeEvent(id, k, m, d),
-          })
-          const claimedRetest = retestClaim?.assignment ?? retestWorker
-          const retestJob: Active = { assignment: claimedRetest, origins: new Set(specRow.sourceOrigins), controller: new AbortController() }
-          const { grant: retestGrant } = this.buildGrant(retestJob, run, approvedOrigins)
-          const controlStep = specRow.spec.kind === 'http_chain'
-            ? specRow.spec.steps.find(step => step.role === 'control') ?? specRow.spec.steps[0]
-            : undefined
-          labRetest = {
-            labRunner: this.labRunner,
-            runId: run.id,
-            replaySpec: specRow.spec,
-            broker: this.broker,
-            browser: this.browser,
-            canaryBroker: this.canaryBroker,
-            backend: this.backend,
-            grant: retestGrant,
-            storage: this.storage,
-            assignmentId: claimedRetest.id,
-            ...(controlStep ? {
-              baselineCaller: {
-                origin: controlStep.request.origin,
-                method: controlStep.request.method,
-                pathAndQuery: controlStep.request.pathAndQuery,
-                persona: controlStep.request.persona,
-                ...(controlStep.request.headers ? { headers: controlStep.request.headers } : {}),
-                ...(controlStep.request.jsonBody !== undefined ? { body: JSON.stringify(controlStep.request.jsonBody) } : {}),
-              },
-              baselineExpectStatus: [200, 201, 204],
-            } : {}),
-            sanitizedRepoDir: labHandle.sanitizedRepoDir,
-          }
-        }
-      } catch {
-        // Gate 6 stays unverified when the spec/lab context cannot be resolved.
-      }
-    }
-
-    let result: Awaited<ReturnType<typeof generateAndReviewPatch>>
-    try {
-      result = await generateAndReviewPatch({
-        runId: run.id,
-        finding: hydratedFinding,
-        repo,
-        reposDir,
-        backend: this.backend,
-        modelProfiles: profiles,
-        signal,
-        secrets,
-        ...(labRetest ? { labRetest } : {}),
-        // Stored per-project `kovo.repoExec` Tier-2 opt-out → required policy, converted once here (absent = allowed).
-        registryPolicy:
-          this.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false ? 'offline_only' : 'allow_public',
-        onUsage: u => this.storage.recordLlmSpend(run.id, { usd: u.costUsd, tokens: u.inputTokens + u.outputTokens }),
-        onCounter: counter => this.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, { counter }),
-      })
-    } finally {
-      retestClaim?.settle({ status: 'complete', outcome: 'Patch Gate 6 retest finished.' })
-    }
-
-    const saved = this.storage.savePatchProposal({
-      id: result.id,
-      runId: run.id,
-      findingId: hydratedFinding.id,
-      repo: result.repo,
-      status: result.status,
-      callerCompatibility: result.callerCompatibility,
-      diff: result.diff,
-      codeLocations: result.codeLocations,
-      reviewNotes: result.reviewNotes,
-      dynamicRetestVerdict: result.dynamicRetestVerdict,
-      secrets,
-    })
-
-    const anchorWorker = this.storage.workerList(run.id).at(-1)
-    if (anchorWorker) {
-      this.storage.addArtifact(
-        run,
-        anchorWorker,
-        'patch',
-        `Patch proposal (${saved.status}) · ${hydratedFinding.title.slice(0, 80)}`,
-        JSON.stringify({
-          patchId: saved.id,
-          findingId: saved.findingId,
-          repo: saved.repo,
-          status: saved.status,
-          callerCompatibility: saved.callerCompatibility,
-          dynamicRetestVerdict: saved.dynamicRetestVerdict,
-          gates: result.gates,
-          reviewNotes: saved.reviewNotes,
-          diff: saved.diff,
-        }, null, 2),
-        undefined,
-        secrets,
-      )
-    }
-
-    return saved
+    return runExecutionPatchWorkflow(host, runId, findingId, repoOverride, signal)
   }
 
   /**
@@ -1098,21 +754,8 @@ export class Execution extends ExecutionScheduling {
    * Below-band findings return `null` untouched; nothing is ever submitted upstream.
    */
   async autoCertifyHighSeverityPatch(runId: string, findingId: string, exportBundle: Gate6AdvisoryExporter, signal?: AbortSignal) {
-    const row = findFindingRow(this.storage, runId, findingId)
-    if (!row) throw new Error('Finding not found.')
-    const { cvssScore, operatorTriage } = row.finding as TriagedFinding // BH24-01: operator triage gates the band too
-    const gate = {
-      status: row.status, cvssScore, supersededByFindingId: row.supersededByFindingId, verificationStatus: row.verificationClass,
-      operatorTriage,
-    }
-    if (!isGate6AdvisoryEligible(gate)) return null
-    const patch = await this.runPatchWorkflow(runId, findingId, undefined, signal)
-    const bundle = exportBundle({ runId, findingId, patch })
-    this.safeEvent(runId, 'remediation.gate6.auto_certified', `Gate-6 auto-certification ran for a CVSS ${cvssScore} finding.`, {
-      findingId, cvssScore, patchId: patch.id, patchStatus: patch.status, dynamicRetestVerdict: patch.dynamicRetestVerdict,
-      certified: isGate6CertifiedPatch(patch), bundle: bundle.status === 'exported' ? bundle.bundleId : null, autoSubmitted: false,
-    })
-    return { patch, bundle }
+    const host = { storage: this.storage, safeEvent: this.safeEvent.bind(this), runPatchWorkflow: this.runPatchWorkflow.bind(this) }
+    return autoCertifyGate6Patch(host, runId, findingId, exportBundle, signal)
   }
 
   private completeWorker(

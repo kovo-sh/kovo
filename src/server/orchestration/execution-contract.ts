@@ -2,7 +2,7 @@
  * Abstract member contract of the `Execution` scheduler class chain (`src/server/execution.ts`).
  *
  * `Execution` is split into layered abstract bases (contract -> run lifecycle -> grants -> lanes ->
- * scheduling -> `Execution`). Run state, constructor wiring and path-pinned methods stay on the
+ * scheduling -> wake -> `Execution`). Run state, constructor wiring and path-pinned methods stay on the
  * `Execution` facade; lower layers reach them through these `protected abstract` declarations,
  * typed off the facade so every signature has exactly one authoritative declaration.
  */

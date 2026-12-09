@@ -28,6 +28,7 @@ import { ExecutionGrants } from '../src/server/orchestration/execution-grants.ts
 import { ExecutionLanes } from '../src/server/orchestration/execution-lanes.ts'
 import { ExecutionRunLifecycle } from '../src/server/orchestration/execution-run-lifecycle.ts'
 import { ExecutionScheduling } from '../src/server/orchestration/execution-scheduling.ts'
+import { ExecutionWake } from '../src/server/orchestration/execution-wake.ts'
 import { proofReceiptMode } from '../src/server/proof-receipt.ts'
 import * as execVerify from '../src/server/verify/inline/exec-verify.ts'
 import * as verifyExchange from '../src/server/verify/inline/exec-verify-exchange.ts'
@@ -133,12 +134,13 @@ describe('moved modules re-export one authoritative binding', () => {
 })
 
 describe('Execution class chain', () => {
-  test('Execution -> Scheduling -> Lanes -> Grants -> RunLifecycle -> Contract', () => {
+  test('Execution -> Wake -> Scheduling -> Lanes -> Grants -> RunLifecycle -> Contract', () => {
     const chain: unknown[] = []
     for (let c: unknown = Execution; c && c !== Function.prototype; c = Object.getPrototypeOf(c))
       chain.push(c)
     assert.deepEqual(chain, [
       Execution,
+      ExecutionWake,
       ExecutionScheduling,
       ExecutionLanes,
       ExecutionGrants,
