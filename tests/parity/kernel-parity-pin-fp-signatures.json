@@ -240,6 +240,9 @@
   "intra_tenant_rbac_bfla/intervening_role_mutation": [
     "mk-c4a-rbac-303-intervening-delete-fp"
   ],
+  "intra_tenant_rbac_bfla/intervening_share_or_grant": [
+    "r305-review-rbac-prober-member-promotion-fp"
+  ],
   "intra_tenant_rbac_bfla/invalid_actor_attribution": [
     "c10-fp-rbac-placeholder-probe-role"
   ],

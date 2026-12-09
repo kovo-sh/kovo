@@ -525,6 +525,50 @@ test('kernel intra_tenant_rbac: a run-wide owner grant in the actor tenant vetoe
   )
   assert.equal(collided.confirmed, false)
   assert.equal(collided.rejectedBy, 'intervening_share_or_grant')
+  // R3-05 review (R305-GRANT-03): the prober is itself a pre-existing owner-tenant member, so the member-update /
+  // roster-upsert exemptions (sound only for a foreign-tenant prober) must not apply to intra-tenant RBAC.
+  const roster = rbacEx({
+    exchangeId: 'roster',
+    seq: 0,
+    method: 'GET',
+    path: '/api/org/users',
+    ...ownerA,
+    responseJson: [
+      { userId: 1, email: 'boss@org-a.example', role: 'owner' },
+      { userId: 17, email: 'member@org-a.example', role: 'member' },
+    ],
+  })
+  const ownerWrite = (exchangeId: string, method: string, path: string, requestBody: unknown) =>
+    rbacEx({
+      exchangeId,
+      seq: 1,
+      method,
+      path,
+      ...ownerA,
+      requestBody,
+      responseJson: { message: 'ok' },
+    })
+  for (const [label, grants] of [
+    [
+      'unseen-id member promotion',
+      [ownerWrite('g', 'PATCH', '/api/org/users/17', { role: 'Admin' })],
+    ],
+    [
+      'tenant default-role update',
+      [ownerWrite('g', 'PATCH', '/api/workspaces/ws_9f3a2c71', { defaultMemberRole: 'owner' })],
+    ],
+    [
+      'roster-attested upsert (values attested independently)',
+      [
+        roster,
+        ownerWrite('g', 'POST', '/api/org/users', { email: 'member@org-a.example', role: 'owner' }),
+      ],
+    ],
+  ] as const) {
+    const v = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [...grants] }))
+    assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+    assert.equal(v.reason, 'intervening_share_or_grant: run-wide grant g', label)
+  }
 })
 
 // --- Verify-layer threading (live verifier + witness settlement) -------------------------------------------------

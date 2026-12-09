@@ -70,3 +70,25 @@ On a clean multi-tenant twin, the scan ran several workers in parallel:
   - The prober self-grant exemption also exempts a prober persona attributed to the owner tenant (multi-org persona).
     Live `actorTenant` is static per persona (persona directory), so this cannot arise today. A per-exchange tenant
     attribution would have to revisit it for `tenancy_canary`, where such a grant evidences owner-tenant membership.
+
+## Independent R3-05 review of R305-GRANT-03 (claude-opus-5-5, 2026-12-09)
+
+- Finding (fixed, `R305-GRANT-03`): the entity-update and collection-add exemptions in `grantReachesProof` assumed that
+  a pre-existing owner-tenant member, or a value already in a pre-grant owner roster, is not the prober. For
+  `intra_tenant_rbac_bfla` the owning tenant is the prober's own tenant, so the prober is itself such a member. Three
+  owner grants that `main` vetoed then confirmed on a clean twin: a flat `PATCH <org>/users/<id> {role}` that promotes
+  the prober's own seat (an id the prober side never carried), a tenant-entity default-role update, and a roster upsert.
+  In the upsert, the prober's email and the target role are each attested by the roster independently, so the check
+  is value-set conflation, not per-record. Both principal exemptions now apply only when the probe actor is attributed
+  to a named tenant other than the owner (`ScopeCtx.proberForeign`). An owner-tenant or unattributed prober fails
+  closed. The resource-scoped sibling and DELETE-revocation exemptions are unchanged.
+- Pin: `tests/parity/corpus/r305-review-rbac-prober-member-promotion-fp.json` (an `INTRA_RBAC_PINS` entry, with the
+  RBAC parity harness now threading `priorRunGrants`). It confirms on the pre-review kernel and rejects with
+  `intra_tenant_rbac_bfla/intervening_share_or_grant`. Unit twins for all three variants are in
+  `tests/tenancy-run-wide-grant-poisoning.test.ts`.
+- Residuals (not fixed here):
+  - Cross-tenant: if the foreign prober already holds a role-less or pending seat in the owner tenant (a multi-org
+    persona), the same flat member update can activate that seat. This is live-unreachable while `actorTenant` is
+    static per persona.
+  - A DELETE that removes a deny or restriction entry (for example `DELETE …/share-restrictions`) is read as a
+    revocation and never vetoes.

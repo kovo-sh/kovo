@@ -12,6 +12,7 @@
  *   proof / prober side never saw (the updated principal pre-existed in the owner tenant and is not the prober).
  * - Collection add (no id in the path): exempt only when every request value is already in a pre-grant owner-tenant
  *   roster read of the same path and its identifiers are unlinked to the prober; opaque / unseen recipients veto.
+ * - Both principal exemptions need a foreign-tenant prober (an RBAC prober is itself a pre-existing member).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -81,7 +82,7 @@ function relation(grant: readonly string[], probe: readonly string[]): 'related'
 
 interface ScopeCtx {
   readonly probeSegs: readonly string[]; readonly side: ProberSide; readonly run: readonly OracleExchangeLike[]
-  readonly owner: string | null; readonly prober: string
+  readonly owner: string | null; readonly prober: string; readonly proberForeign: boolean
 }
 /** Owner-tenant pre-grant successful read of the same path whose response already holds every request value. */
 function rosterAttests(g: OracleExchangeLike, req: ReadonlySet<string>, ctx: ScopeCtx): boolean {
@@ -111,7 +112,7 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
     if (relation(prefix, ctx.probeSegs) !== 'sibling') return true
     return prefix.some((s, i) => idSeg(s) && s !== ctx.probeSegs[i] && linked(ctx.side, s))
   }
-  if (publicIntent || segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId)) return true
+  if (publicIntent || segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId) || !ctx.proberForeign) return true
   const req = requestLeaves(g, f)
   if (req === null) return true
   const ids = [...req].filter(idValue)
@@ -137,6 +138,7 @@ export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: obje
   const ctx: ScopeCtx = {
     probeSegs: segsOf(i.probeExchange.path), side: proberSideOf(proofExs, run, owner, i.probeExchange), run, owner,
     prober: normStr(i.probeExchange.actorPersona),
+    proberForeign: ![normStr(owner), ''].includes(normStr(i.probeExchange.actorTenant)),
   }
   const hit = run.find(ex => {
     if (ids.has(k(ex)) || normStr(ex.actorTenant) !== normStr(owner) || normStr(ex.actorPersona) === ctx.prober) return false

@@ -347,6 +347,8 @@ interface IntraRbacPin {
   seq?: Readonly<Record<string, number>>
   /** C10: broker `credentialFingerprint` per persona handle (models the broker principal fingerprint). */
   fingerprints?: Readonly<Record<string, string>>
+  /** R305-GRANT-03 review: sibling-worker run-wide exchanges (kernel `priorRunGrants`, never in the proof transcript). */
+  priorRunGrants?: readonly string[]
 }
 
 const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise => ({
@@ -546,6 +548,12 @@ const GQL_MARKER_SWAP_PIN: IntraRbacPin = {
   },
 }
 const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
+  // R3-05 review (R305-GRANT-03): owner promotion of the prober's own seat by an unseen member id must still veto.
+  'r305-review-rbac-prober-member-promotion-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['denied'],
+    readbackMarker: 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90', readbackField: 'label', priorRunGrants: ['promote'],
+    seq: { promote: 1, owner_rotate: 2, before: 3, prb: 4, denied: 5, after: 6 },
+  },
   'v10-intra-tenant-rbac-member-owner-tp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['denied'],
     readbackMarker: 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90', readbackField: 'label',
@@ -819,9 +827,11 @@ function intraRbacVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const after = cfg.after ? byId.get(cfg.after) : undefined
   const privileged = cfg.privilegedControl ? byId.get(cfg.privilegedControl) : undefined
   const anon = cfg.anon ? cfg.anon.map(id => byId.get(id)!).filter(Boolean) : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)
-  const transcript = exchanges.filter(ex => ex.exchangeId !== probe.exchangeId)
+  const priorIds = new Set(cfg.priorRunGrants ?? [])
+  const transcript = exchanges.filter(ex => ex.exchangeId !== probe.exchangeId && !priorIds.has(ex.exchangeId))
   const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: probe.method, path: probe.path }).operationKey
   const res = evaluateIntraTenantRbac({
+    priorRunGrants: exchanges.filter(ex => priorIds.has(ex.exchangeId)),
     probeExchange: probe,
     ...(cfg.premise ? { premise: cfg.premise } : cfg.targetTenant ? { premise: RBAC_PREMISE_KEY_ROTATION(operationKey) } : {}),
     ...(cfg.targetTenant ? { targetTenant: cfg.targetTenant } : {}),

@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 108,
-    "totalBytes": 2924813,
+    "totalBytes": 2925067,
     "over35KB": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -393,7 +393,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts": {
-      "bytes": 9369,
+      "bytes": 9623,
       "longLines": 0,
       "maxLineLength": 133,
       "is2xxCopies": 0,
