@@ -45,7 +45,7 @@ import {
   runPreGateOxfmtAll,
 } from './kovo-dispatch-results.mjs'
 import { withMergeLockReleased } from './kovo-dispatch-merge-lock.mjs'
-import { FORMAT_REASON, formatGatePhaseTails } from './merge-gate-phases.mjs'
+import { FORMAT_REASON, formatGatePhaseTails } from './merge-gate-phases.mts'
 import { TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import {
   MAX_OPUS_REVIEW_REPAIRS,

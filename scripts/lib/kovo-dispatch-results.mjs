@@ -27,8 +27,8 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
-import { classifyGatePhases } from './merge-gate-phases.mjs'
-import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mjs'
+import { classifyGatePhases } from './merge-gate-phases.mts'
+import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130
@@ -155,7 +155,7 @@ const MECHANICAL = [
 
 /**
  * -> { repairable, reason }: only mechanical gate/rebase failures are hot-resumed by --auto-repair. Hard
- * stops win; then the authoritative `worker-gate: FAILED_PHASES=` phases (merge-gate-phases.mjs); only a
+ * stops win; then the authoritative `worker-gate: FAILED_PHASES=` phases (merge-gate-phases.mts); only a
  * log without that line (rebase / merge-stream bounce) falls back to the MECHANICAL signal regexes.
  */
 export function classifyMergeFailure(text) {
@@ -455,7 +455,7 @@ export function planOxfmtFix(report, kernelFiles = new Set()) {
 
 /**
  * Zero-LLM pre-gate on a CLEAN implement worktree checked out on `job.branch`: if check-oxfmt-changed
- * (diffed against `oxfmtBase(job, deps.base)`) or the gate's Markdown check (pre-gate-markdown-fmt.mjs:
+ * (diffed against `oxfmtBase(job, deps.base)`) or the gate's Markdown check (pre-gate-markdown-fmt.mts:
  * changed `.md`, never agent docs) reports ANY oxfmt drift, run `--write` on ONLY the drifted files
  * (never non-drifted, never kernel files), re-check them, and commit `style: auto-oxfmt before merge
  * gate`. An unreadable kernel manifest fails closed before anything runs. Any failure after the write
@@ -506,7 +506,7 @@ export function runPreGateOxfmtAll(job, deps = {}) {
   const plan = codeClean ? planOxfmtFix(null) : planOxfmtFix(first.json, kernelFiles)
   legacy = plan.legacy
   const md = planMarkdownFix(wt, base, { git, spawnSync, env, kernelFiles })
-  if (md.error) return done(false, `markdown-${md.error}`)
+  if (!md.ok) return done(false, `markdown-${md.error}`)
   if (plan.drifted.length === 0 && md.drifted.length === 0)
     return done(false, codeClean ? 'clean' : plan.kernel ? 'kernel-only' : 'legacy-lines-only')
   const only = ['--files', plan.drifted.join(',')]
