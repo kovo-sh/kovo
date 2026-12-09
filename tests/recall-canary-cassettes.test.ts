@@ -60,7 +60,7 @@ const records = at('--engines').split(',').flatMap(engineId => at('--targets').s
   const db = new DatabaseSync(join(dir, 'session.sqlite'))
   db.exec('CREATE TABLE entries (record TEXT)')
   db.close()
-  return { engineId, role: twin ? 'twin' : 'vuln', result: { confirmedCount: twin ? 0 : 1, proveCalls: 1 } }
+  return { engineId, role: twin ? 'twin' : 'vuln', result: { confirmedCount: twin ? 0 : 1, spendUsd: 0, proveCalls: 1 } }
 }))
 writeFileSync(at('--out'), JSON.stringify({ records }))
 `
