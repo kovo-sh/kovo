@@ -39,12 +39,20 @@ test('docker-smoke.sh passes against a shim docker and probes only shipped worke
     const res = spawnSync('bash', ['scripts/docker-smoke.sh'], {
       encoding: 'utf8',
       timeout: 5_000,
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}`, DOCKER_SHIM_LOG: log, KOVO_WORKER_IMAGE: 'kovo-worker:shim' },
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH ?? ''}`,
+        DOCKER_SHIM_LOG: log,
+        KOVO_WORKER_IMAGE: 'kovo-worker:shim',
+      },
     })
     assert.equal(res.status, 0, `stdout=${res.stdout}\nstderr=${res.stderr}`)
     assert.match(res.stdout, /docker-smoke: PASS \(kovo-worker:shim\)/)
     const calls = readFileSync(log, 'utf8')
-    assert.match(calls, /test -r \/opt\/kovo-worker\/bridge\.ts && test -r \/opt\/kovo-worker\/shell-exec\.ts/)
+    assert.match(
+      calls,
+      /test -r \/opt\/kovo-worker\/bridge\.ts && test -r \/opt\/kovo-worker\/shell-exec\.ts/,
+    )
     assert.doesNotMatch(calls, /kovo-rules/)
   } finally {
     rmSync(dir, { recursive: true, force: true })

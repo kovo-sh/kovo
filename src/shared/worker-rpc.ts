@@ -198,7 +198,8 @@ export interface WorkerRpcResultMap {
   'crypto.hmac_sign': HmacSignResult; 'crypto.hash': HashResult; 'crypto.jwt_sign': JwtSignResult; 'async.await': AsyncAwaitResult
   'prove.access_boundary': AccessBoundaryProof; 'prove.persisted_mutation': PersistedMutationProof; 'prove.boolean_diff': DifferentialProof; 'prove.timing_diff': DifferentialProof
   'prove.oob_callback': OobCallbackProof; 'prove.race_burst': RaceBurstProof; 'prove.injection_diff': InjectionDifferentialProof; 'prove.signed_url_mint': SignedUrlMintProof; 'composite.verify': CompositeVerificationResult
-  'ptc.http': PtcHttpResponse; 'ptc.batch': PtcBatchResponse; 'ptc.race': PtcRaceResponse; 'ptc.browser': unknown; 'ptc.oob': unknown; 'ptc.probe': unknown
+  'ptc.http': PtcHttpResponse; 'ptc.batch': PtcBatchResponse; 'ptc.race': PtcRaceResponse
+  'ptc.browser': unknown; 'ptc.oob': unknown; 'ptc.probe': unknown
   'ptc.searchRun': unknown; 'ptc.repo': unknown; 'ptc.recordFact': unknown; 'ptc.queryCves': unknown
 }
 /** Discriminated union over every host↔worker RPC action (narrow on `op`). */

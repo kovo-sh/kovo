@@ -36,7 +36,8 @@ import {
   normalizeReposDirKey, warmNamespace, workerNamespace, workerOptionsSignature,
   type AstVerifyRequest, type AstVerifyResult, type ContainerArgsInput, type DockerRunner,
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
-  type InstalledLiveExitHooks, type LiveExitHookOptions, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits, type VerifyScriptRequest,
+  type InstalledLiveExitHooks, type LiveExitHookOptions, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult,
+  type StageReposLimits, type VerifyScriptRequest,
   type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
   type WorkerSessionOptions as BaseWorkerSessionOptions,
 } from './worker-backend-types.ts'
@@ -62,7 +63,18 @@ export { MAX_ACTIVE_WARM_POOLS } from './worker-backend-exec.ts'
 export { ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult }
 export { classifyOwnerLiveness, currentPidNamespace, isOwnerPidAlive, readProcStartTicks } from './worker-backend-owner.ts'
 import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile-time host <-> worker wire parity only (erased at runtime)
-type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[WorkerProtocol.ProtocolParity<WorkerJob, WorkerProtocol.WorkerJob>, WorkerProtocol.ProtocolParity<WorkerResult, WorkerProtocol.WorkerResult>, WorkerProtocol.ProtocolParity<OfflineScriptRequest, WorkerProtocol.OfflineScriptRequest>, WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>, WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>, WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>, WorkerProtocol.ProtocolParity<PtcExecRequest, WorkerProtocol.HostPtcExecRequest>, WorkerProtocol.ProtocolParity<PtcExecResult, WorkerProtocol.PtcExecResult>, WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>, WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>]>
+type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[
+  WorkerProtocol.ProtocolParity<WorkerJob, WorkerProtocol.WorkerJob>,
+  WorkerProtocol.ProtocolParity<WorkerResult, WorkerProtocol.WorkerResult>,
+  WorkerProtocol.ProtocolParity<OfflineScriptRequest, WorkerProtocol.OfflineScriptRequest>,
+  WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>,
+  WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>,
+  WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>,
+  WorkerProtocol.ProtocolParity<PtcExecRequest, WorkerProtocol.HostPtcExecRequest>,
+  WorkerProtocol.ProtocolParity<PtcExecResult, WorkerProtocol.PtcExecResult>,
+  WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>,
+  WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>,
+]>
 
 const processSessionId = randomUUID()
 const liveContainers = new Set<string>()
