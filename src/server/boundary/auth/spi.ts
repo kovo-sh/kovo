@@ -18,8 +18,17 @@ import type { PersonaLoginConfig } from '../../../domain.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
+import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { AuthenticateResult } from './persona-auth.ts'
+
+/** Response evidence from the same protected route before expiry and without a session. */
+export interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
+  requestOrigin?: string | undefined
+  loginUrl?: string | null | undefined
+  /** A saved DOM fingerprint needs recapture before it can establish liveness on this route. */
+  requiresWireCalibration?: true
+}
 
 /** Email+password (or Clerk `__client` cookie) login request for a credential strategy. */
 export interface CredentialAuthRequest {

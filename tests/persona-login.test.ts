@@ -463,6 +463,8 @@ test('JSON API (Set-Cookie & Bearer) and Supabase login + refresh rotation with 
     canaryMarkers: [],
   })
 
+  let invalidRefresh: string | undefined
+  let refreshStatus = 200
   const supaManager = new PersonaAuthManager({
     fetchImpl: async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -474,14 +476,17 @@ test('JSON API (Set-Cookie & Bearer) and Supabase login + refresh rotation with 
           access_token: supaAccess1,
           refresh_token: supaRefresh1,
           expires_in: 300,
+          user: { user_metadata: { help: 'Enable multi-factor authentication and hcaptcha.' } },
         }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
       if (url.includes('grant_type=refresh_token')) {
         assert.equal(parsed.refresh_token, supaRefresh1)
+        if (invalidRefresh !== undefined) return new Response(invalidRefresh, { status: refreshStatus })
         return new Response(JSON.stringify({
           access_token: supaAccess2,
           refresh_token: supaRefresh2,
           expires_in: 300,
+          user: { user_metadata: { help: 'Enable multi-factor authentication and hcaptcha.' } },
         }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
       return new Response('unexpected', { status: 404 })
@@ -499,6 +504,16 @@ test('JSON API (Set-Cookie & Bearer) and Supabase login + refresh rotation with 
     { Authorization: `Bearer ${supaAccess1}` },
   )
 
+  invalidRefresh = 'malformed-json-fixture'
+  await assert.rejects(resSupa.refresh!(), { message: 'Supabase refresh response was not valid JSON.' })
+  invalidRefresh = '{}'
+  await assert.rejects(resSupa.refresh!(), { message: 'Supabase refresh response missing access_token.' })
+  for (const [error_code, code] of [['captcha_failed', 'CAPTCHA_DETECTED'], ['insufficient_aal', 'MFA_REQUIRED']]) {
+    invalidRefresh = JSON.stringify({ error_code })
+    refreshStatus = 403
+    await assert.rejects(resSupa.refresh!(), { code })
+  }
+  invalidRefresh = undefined
   await resSupa.refresh!()
   assert.deepEqual(
     buildPersonaHeader(resolvedSupa.get('supa_user')!, targetOrigin),

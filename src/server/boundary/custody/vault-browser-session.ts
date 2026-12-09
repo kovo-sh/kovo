@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { z } from 'zod'
+import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type {
   BrowserStorageBundle,
   PlaywrightStorageCookie,
@@ -34,6 +36,16 @@ import {
 const MAX_STORAGE_STATE_COOKIES = 256
 const MAX_STORAGE_STATE_ORIGINS = 64
 const MAX_STORAGE_STATE_ITEMS_PER_ORIGIN = 256
+const BODY_FP = z.string().regex(/^[0-9a-f]{32}$/)
+const LIVENESS_CALIBRATION = z.object({
+  url: z.url(),
+  bodySource: z.literal('response').optional(),
+  expectedStatus: z.number().int().min(200).max(299),
+  anonymousStatus: z.number().int().min(200).max(499),
+  authenticatedBodyFp: BODY_FP,
+  loginShellFp: BODY_FP.optional(),
+  spaCatchallFp: BODY_FP.optional(),
+})
 
 /** Validate and sanitize an untrusted Playwright `storageState` object. */
 export function normalizePlaywrightStorageState(input: unknown): PlaywrightStorageState {
@@ -178,6 +190,28 @@ export function normalizeBrowserStorageBundle(
   const observedHeadersByOrigin = isWrapped
     ? sanitizeHeadersByOrigin(rec.observedHeadersByOrigin)
     : {}
+  const calibration =
+    isWrapped && rec.livenessCalibration !== undefined
+      ? LIVENESS_CALIBRATION.safeParse(rec.livenessCalibration)
+      : undefined
+  if (calibration && !calibration.success)
+    throw new Error('Invalid browser session liveness calibration.')
+  const livenessCalibration = calibration?.data
+  if (livenessCalibration) {
+    const url = new URL(livenessCalibration.url)
+    if (
+      url.origin !== targetOrigin ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      url.pathname.length + url.search.length > SESSION_LIVENESS_BUDGET.maxVerifyPathChars
+    ) {
+      throw new Error(
+        'Browser session liveness calibration must match the bundle origin and a valid verification path.',
+      )
+    }
+    livenessCalibration.url = url.href
+  }
   return {
     v: 1,
     kind: 'browser_session',
@@ -187,6 +221,7 @@ export function normalizeBrowserStorageBundle(
         ? Math.floor(rec.capturedAt)
         : Date.now(),
     storageState,
+    ...(livenessCalibration ? { livenessCalibration } : {}),
     ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
     ...(Object.keys(observedHeadersByOrigin).length ? { observedHeadersByOrigin } : {}),
   }

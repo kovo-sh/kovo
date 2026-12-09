@@ -4,11 +4,13 @@
  * login strategy with its single-flight refresh-token loop. The facade owns the inline config extractor and its
  * scan bound and hands them in through `ProviderDiscoveryHost`.
  */
+import { z } from 'zod'
+import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type * as PersonaAuthFacade from './persona-auth.ts'
 import {
-  checkResponseForCaptchaOrMfa,
+  captchaAbortMessage,
   decodeClerkPublishableKey,
   rejectUnexpectedRedirect,
   sanitizeErrorText,
@@ -254,6 +256,65 @@ export async function inspectProviderTargetOrigin(
   }
 }
 
+function parseTokenResponse(text: string): Record<string, unknown> | null {
+  const body: unknown = JSON.parse(text)
+  return body && typeof body === 'object' && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : null
+}
+
+function parseSuccessfulGrant(text: string, operation: 'login' | 'refresh') {
+  try {
+    return parseTokenResponse(text)
+  } catch {
+    // Native parse errors can include excerpts from the response, which may contain credentials.
+    throw new PersonaAuthError('AUTH_FAILED', `Supabase ${operation} response was not valid JSON.`)
+  }
+}
+
+const TOKEN_GRANT_CHALLENGE = z.enum(['captcha_failed', 'insufficient_aal'])
+const TOKEN_GRANT_ERROR = z.object({ error_code: TOKEN_GRANT_CHALLENGE })
+
+function tokenGrantChallenge(res: Response, text: string) {
+  if (res.status < 400 || res.status >= 500) return undefined
+  const header = res.headers.get('x-sb-error-code')
+  if (header !== null) return TOKEN_GRANT_CHALLENGE.safeParse(header).data
+  if (text.length > SESSION_LIVENESS_BUDGET.maxBodyChars) return undefined
+  try {
+    return TOKEN_GRANT_ERROR.safeParse(parseTokenResponse(text)).data?.error_code
+  } catch {
+    return undefined // A non-JSON error goes through the normal failed-grant path.
+  }
+}
+
+function tokenErrorMessage(text: string, status: number): string {
+  try {
+    const body = parseTokenResponse(text)
+    return String(body?.error_description || body?.msg || body?.error || `HTTP ${status}`)
+  } catch {
+    return `HTTP ${status} (non-JSON error response)`
+  }
+}
+
+function readTokenGrant(
+  body: Record<string, unknown> | null,
+  fallbackExpiresIn: number,
+  fallbackRefreshToken = '',
+) {
+  const accessToken = typeof body?.access_token === 'string' ? body.access_token : ''
+  const refreshToken =
+    typeof body?.refresh_token === 'string' && body.refresh_token
+      ? body.refresh_token
+      : fallbackRefreshToken
+  const expiresInSec =
+    typeof body?.expires_in === 'number' && body.expires_in > 0
+      ? body.expires_in
+      : fallbackExpiresIn
+  const expiresAt =
+    typeof body?.expires_at === 'number' ? body.expires_at * 1000 : Date.now() + expiresInSec * 1000
+  return { accessToken, refreshToken, expiresInSec, expiresAt }
+}
+
 export async function supabaseLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   discovery: ProviderDiscoveryHost,
@@ -340,11 +401,6 @@ export async function supabaseLoginStrategy(
   }
 
   const supabaseAllowlist = supabaseAuthAllowlist(persona, config, loginUrl)
-  const loginTarget = await deps.assertCredentialTarget(
-    loginUrl,
-    supabaseAllowlist,
-    'Supabase login URL',
-  )
   const baseHeaders: Record<string, string> = {
     ...safeCustomHeaders,
     'Content-Type': 'application/json',
@@ -352,54 +408,58 @@ export async function supabaseLoginStrategy(
     ...(apiKey ? { apikey: apiKey } : {}),
   }
 
-  const res = await deps.credentialFetch(
-    loginUrl,
-    {
-      method: 'POST',
-      headers: baseHeaders,
-      body: JSON.stringify({ email, password }),
-    },
-    loginTarget,
-    signal,
-    deps.timeoutMs,
-    tenantId,
-  )
-
-  const rawText = await res.text()
-  rejectUnexpectedRedirect(res, 'Supabase login')
-  checkResponseForCaptchaOrMfa(rawText, loginUrl, email, deps.mfaAbortMessage)
-
-  let body: Record<string, unknown> = {}
-  try {
-    body = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {}
-  } catch {
-    // handled below
+  const postTokenGrant = async (
+    url: string,
+    label: string,
+    grant: Record<string, string>,
+    requestSignal?: AbortSignal,
+  ) => {
+    const target = await deps.assertCredentialTarget(url, supabaseAllowlist, `${label} URL`)
+    const res = await deps.credentialFetch(
+      url,
+      { method: 'POST', headers: baseHeaders, body: JSON.stringify(grant) },
+      target,
+      requestSignal,
+      deps.timeoutMs,
+      tenantId,
+    )
+    const text = await res.text()
+    rejectUnexpectedRedirect(res, label)
+    const challenge = tokenGrantChallenge(res, text)
+    if (challenge === 'captcha_failed')
+      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(url))
+    if (challenge === 'insufficient_aal')
+      throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
+    return { res, text }
   }
 
+  const { res, text } = await postTokenGrant(
+    loginUrl,
+    'Supabase login',
+    { email, password },
+    signal,
+  )
   if (!res.ok) {
-    const msg = String(body.error_description || body.msg || body.error || `HTTP ${res.status}`)
-    const missingKeyHint =
-      !apiKey && /api\s*key|apikey|no api key/i.test(msg)
-        ? ' (configure loginConfig.apikey or ensure the Supabase public anon key is discoverable on the target origin)'
-        : ''
+    const msg = tokenErrorMessage(text, res.status)
     throw new PersonaAuthError(
       res.status === 400 || res.status === 401 ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED',
-      `Supabase login failed (${res.status}): ${sanitizeErrorText(msg, [password])}${missingKeyHint}`,
+      `Supabase login failed (${res.status}): ${sanitizeErrorText(msg, [password])}`,
     )
   }
 
-  const accessToken = typeof body.access_token === 'string' ? body.access_token : ''
+  const {
+    accessToken,
+    refreshToken: initialRefreshToken,
+    expiresAt,
+    expiresInSec,
+  } = readTokenGrant(parseSuccessfulGrant(text, 'login'), 3600)
   if (!accessToken) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
       'Supabase login response did not include access_token.',
     )
   }
-  let refreshToken = typeof body.refresh_token === 'string' ? body.refresh_token : ''
-  const expiresInSec =
-    typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : 3600
-  const expiresAt =
-    typeof body.expires_at === 'number' ? body.expires_at * 1000 : Date.now() + expiresInSec * 1000
+  let refreshToken = initialRefreshToken
 
   const session = deps.finishSession(
     persona.sessionPath,
@@ -435,51 +495,28 @@ export async function supabaseLoginStrategy(
       flightKey,
       async () => {
         refreshToken = latestPersonaRefreshToken(flightKey, refreshToken) ?? refreshToken
-        const refreshTarget = await deps.assertCredentialTarget(
+        const { res, text } = await postTokenGrant(
           refreshUrl,
-          supabaseAllowlist,
-          'Supabase refresh URL',
-        )
-        const rRes = await deps.credentialFetch(
-          refreshUrl,
-          {
-            method: 'POST',
-            headers: baseHeaders,
-            body: JSON.stringify({ refresh_token: refreshToken }),
-          },
-          refreshTarget,
+          'Supabase token refresh',
+          { refresh_token: refreshToken },
           refreshSignal,
-          deps.timeoutMs,
-          tenantId,
         )
-        const rText = await rRes.text()
-        rejectUnexpectedRedirect(rRes, 'Supabase token refresh')
-        checkResponseForCaptchaOrMfa(rText, refreshUrl, email, deps.mfaAbortMessage)
-        if (!rRes.ok) {
+        if (!res.ok) {
           throw new PersonaAuthError(
             'AUTH_FAILED',
-            `Supabase token refresh failed (${rRes.status}): ${sanitizeErrorText(rText, [password, refreshToken])}`,
+            `Supabase token refresh failed (${res.status}): ${sanitizeErrorText(text, [password, refreshToken])}`,
           )
         }
-        const rBody = JSON.parse(rText) as Record<string, unknown>
-        const nextAccess = typeof rBody.access_token === 'string' ? rBody.access_token : ''
+        const {
+          accessToken: nextAccess,
+          refreshToken: nextRefresh,
+          expiresAt: nextExpiresAt,
+        } = readTokenGrant(parseSuccessfulGrant(text, 'refresh'), expiresInSec, refreshToken)
         if (!nextAccess)
           throw new PersonaAuthError(
             'AUTH_FAILED',
             'Supabase refresh response missing access_token.',
           )
-        const nextRefresh =
-          typeof rBody.refresh_token === 'string' && rBody.refresh_token
-            ? rBody.refresh_token
-            : refreshToken
-        const nextExpIn =
-          typeof rBody.expires_in === 'number' && rBody.expires_in > 0
-            ? rBody.expires_in
-            : expiresInSec
-        const nextExpiresAt =
-          typeof rBody.expires_at === 'number'
-            ? rBody.expires_at * 1000
-            : Date.now() + nextExpIn * 1000
         refreshToken = nextRefresh
         recordPersonaRefreshToken(flightKey, nextRefresh, runId)
         writePersonaSessionFile(persona.sessionPath!, {

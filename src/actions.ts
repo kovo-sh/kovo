@@ -18,6 +18,7 @@ import {
   maxProjectSeeds,
   newProject,
   newRun,
+  personaLoginConfigSchema,
   projectAsset,
   providerSettings,
   runCommand,
@@ -237,7 +238,9 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
     projectId: id,
     personaId: id,
     origin: z.string().trim().min(1).max(253).optional(),
-    path: z.string().trim().startsWith('/').max(256).optional(),
+    path: personaLoginConfigSchema.shape.verifyPath.refine(
+      value => value === undefined || (value.length > 0 && !/[\t\r\n\\]/.test(value)),
+    ),
   }))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
 

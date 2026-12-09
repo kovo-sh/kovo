@@ -44,10 +44,16 @@ import {
   throwIfRefreshAborted,
 } from './refresh-abort.ts'
 import {
-  assertBrowserSessionLive,
+  calibrationForRequest,
   normalizeVerifyPath,
+  SessionLivenessError,
   wireTruthStorageBearer,
 } from './session-liveness.ts'
+import {
+  assertBrowserSessionLive,
+  mainFrameNavigationResponse,
+  type BrowserDocumentResponse,
+} from './browser-session-auth-document.ts'
 
 /** Facade-owned strict egress/scope guards and tunables the unattended refresher routes through. */
 export interface BrowserSessionRefreshHost {
@@ -122,7 +128,9 @@ export async function refreshBrowserSessionWith(
     )
   }
 
-  const visitUrl = `${targetUrl.origin}${verifyPath}`
+  const verifyUrl = new URL(verifyPath, targetUrl.origin)
+  const livenessCalibration =
+    options.livenessCalibration?.url === verifyUrl.href ? options.livenessCalibration : undefined
   const settleMs = Math.max(
     200,
     Math.min(10_000, Math.floor(options.settleMs ?? DEFAULT_REFRESH_SETTLE_MS)),
@@ -189,11 +197,28 @@ export async function refreshBrowserSessionWith(
     page = await context.newPage()
     throwIfRefreshAborted(signal, 'during page setup')
     page.on?.('request', onRequest)
+    const verifyPage = page
+    const tracksDocuments = Boolean(verifyPage.on && verifyPage.mainFrame)
+    let latestDocument: BrowserDocumentResponse | undefined
+    verifyPage.on?.('response', value => {
+      const document = mainFrameNavigationResponse(verifyPage, value)
+      if (document) latestDocument = document
+    })
+    let navigationEpoch = 0
+    verifyPage.on?.('framenavigated', frame => {
+      if (frame === verifyPage.mainFrame?.()) navigationEpoch += 1
+    })
 
-    const navResponse = await page.goto(visitUrl, {
+    const navResponse = await page.goto(verifyUrl.href, {
       waitUntil: 'domcontentloaded',
       timeout: timeoutMs,
     })
+    const verifyEpoch = navigationEpoch
+    const landedUrl = page.url()
+    const isNavigationCurrent = () =>
+      navigationEpoch === verifyEpoch &&
+      verifyPage.url() === landedUrl &&
+      (!tracksDocuments || latestDocument === navResponse)
     throwIfRefreshAborted(signal, 'during navigation')
 
     // Wait briefly for networkidle + client-side JS SDK background token refresh (e.g. Clerk/Auth0/Supabase/NextAuth).
@@ -205,10 +230,24 @@ export async function refreshBrowserSessionWith(
     await page.waitForTimeout(Math.min(settleMs, 1_500))
     throwIfRefreshAborted(signal, 'while settling')
     // Behavioral liveness: login redirect / login shell / 401 / GraphQL UNAUTHENTICATED / MFA never yield `refreshed`.
-    await assertBrowserSessionLive({ page, navResponse, verifyPath, isRevoked: options.isRevoked })
+    await assertBrowserSessionLive({
+      page,
+      navResponse,
+      verifyPath,
+      isRevoked: options.isRevoked,
+      isNavigationCurrent,
+      signature: {
+        ...calibrationForRequest(livenessCalibration, 'GET', verifyUrl),
+        requestOrigin: targetUrl.origin,
+        loginUrl: options.loginUrl,
+      },
+    })
 
     const rawFreshState = await context.storageState()
     throwIfRefreshAborted(signal, 'while reading storage state')
+    if (!isNavigationCurrent()) {
+      throw new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' })
+    }
     const normalizedFreshState = normalizePlaywrightStorageState(rawFreshState)
     const { storageState: freshStorageState } = filterStorageStateForRefresh(normalizedFreshState, {
       allowedOrigins: egressPolicy.allowedOrigins,
@@ -243,6 +282,7 @@ export async function refreshBrowserSessionWith(
         targetOrigin: targetUrl.origin,
         capturedAt: Date.now(),
         storageState: freshStorageState,
+        ...(livenessCalibration ? { livenessCalibration } : {}),
         ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
         ...(mergedByOrigin ? { observedHeadersByOrigin: mergedByOrigin } : {}),
       },

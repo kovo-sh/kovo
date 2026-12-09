@@ -31,6 +31,18 @@ export interface PlaywrightStorageState {
   origins: PlaywrightStorageOrigin[]
 }
 
+/** Paired GET observations from the same captured verification URL. */
+export interface BrowserLivenessCalibration {
+  url: string
+  /** Missing on older fingerprints produced from the rendered DOM. */
+  bodySource?: 'response' | undefined
+  expectedStatus: number
+  anonymousStatus: number
+  authenticatedBodyFp: string
+  loginShellFp?: string | undefined
+  spaCatchallFp?: string | undefined
+}
+
 /**
  * Storable universal browser session bundle persisted ONLY in the persona's mode-0600
  * credential file on disk (never in SQLite or PublicPersona).
@@ -41,6 +53,7 @@ export interface BrowserStorageBundle {
   targetOrigin: string
   capturedAt: number
   storageState: PlaywrightStorageState
+  livenessCalibration?: BrowserLivenessCalibration
   /** Optional Authorization / custom auth headers observed on target-origin requests. */
   observedHeaders?: Record<string, string>
   /** Q4: Optional per-origin observed auth headers when captured across sibling origins. */
@@ -69,6 +82,7 @@ export interface ResolvedPersona {
   authKind: PersonaAuthKind
   headerName: string | null
   loginConfig?: PersonaLoginConfig | null
+  livenessCalibration?: BrowserLivenessCalibration
   credentialId?: string
   secret: string
   canaryMarkers: string[]

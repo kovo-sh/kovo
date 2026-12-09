@@ -102,6 +102,7 @@ function makeStubBrowserLauncher(capture: {
           async goto(url: string) {
             currentUrl = url
             capture.visitedUrls.push(url)
+            return { url: () => url, status: () => 200, text: async () => '' }
           },
           async waitForLoadState() {},
           async waitForTimeout() {},

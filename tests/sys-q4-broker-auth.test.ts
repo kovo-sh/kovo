@@ -21,6 +21,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { createServer as createH2Server } from 'node:http2'
 import type { IncomingHttpHeaders as H2IncomingHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import type { AddressInfo } from 'node:net'
@@ -30,6 +31,7 @@ import test from 'node:test'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { importHar, importStorageState } from '../src/server/boundary/auth/persona-auth.ts'
+import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPersonaBrowserAttachment,
   buildPersonaHeader,
@@ -90,6 +92,55 @@ function makePersona(handle: string, overrides: Partial<ResolvedPersona> = {}): 
 // 1. Session-expiry auto-reauth via detectSessionExpiry() (HTTP/1.1 & HTTP/2)
 // ============================================================================
 
+test('broker keeper records only complete calibrated success on the exact wire target', async t => {
+  class ObservedBroker extends RequestBroker {
+    keeperStats() { return this.personaSessionKeeper().stats() }
+  }
+  const pathAndQuery = '/dashboard'
+  const wireAlias = '/./dashboard'
+  const body = '<html><body>Dashboard</body></html>'
+  let status = 204
+  let wireTarget: string | undefined
+  const server = createServer((req, res) => {
+    wireTarget = req.url
+    res.writeHead(status, { 'content-type': 'text/html' })
+    res.end(status === 200 ? body : undefined)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const labEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => labEnv[Symbol.dispose]())
+  const persona = makePersona('member', {
+    originAllowlist: [origin],
+    livenessCalibration: {
+      url: `${origin}${pathAndQuery}`, bodySource: 'response', expectedStatus: 200,
+      anonymousStatus: 403, authenticatedBodyFp: fingerprintLoginShell(body)!,
+    },
+  })
+  let refreshes = 0
+  const broker = new ObservedBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    reauth: async () => { refreshes += 1; return false },
+  })
+  t.after(() => broker.closeTransport())
+  const grant = makeGrant([origin], { allowLocalLab: true, personas: new Map([[persona.handle, persona]]) })
+  const request = { origin, method: 'GET' as const, pathAndQuery, persona: persona.handle }
+  const signal = AbortSignal.timeout(5_000)
+  await broker.executeHttp(request, grant, signal)
+  status = 200
+  const truncated = await broker.executeHttp({ ...request, maxBodyBytes: 10 }, grant, signal)
+  assert.equal(truncated.bodyTruncated, true)
+  assert.equal(broker.keeperStats().successes, 0)
+  status = 403
+  await broker.executeHttp({ ...request, pathAndQuery: wireAlias, rawWirePath: true }, grant, signal)
+  assert.equal(wireTarget, wireAlias)
+  assert.equal(refreshes, 0)
+  status = 200
+  await broker.executeHttp(request, grant, signal)
+  assert.equal(broker.keeperStats().successes, 1)
+})
+
 test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 session-expired, Clerk signed-out, and stays bounded', async t => {
   const seenPaths: string[] = []
   let activeToken = 'stale_tok_v1_abcdef1234'
@@ -98,6 +149,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
 
   const persona = makePersona('member_a', {
     authKind: 'login',
+    loginConfig: { adapter: 'json', loginUrl: `${APP_ORIGIN}/login` },
     secret: 'pw',
     session: { headerType: 'bearer', value: activeToken, adapterUsed: 'json' },
   })
@@ -275,6 +327,7 @@ test('Q4.1b: HTTP/2 executeHttp2Exchange auto-reauths on 403 session_expired and
     const persona = makePersona('h2_member', {
       originAllowlist: [origin],
       authKind: 'login',
+      loginConfig: { adapter: 'json', loginUrl: `${origin}/signin` },
       secret: 'pw',
       session: { headerType: 'bearer', value: expectedToken, adapterUsed: 'json' },
     })
@@ -364,6 +417,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
 
   const persona = makePersona('cookie_rot', {
     authKind: 'login',
+    loginConfig: { adapter: 'json', loginUrl: `${APP_ORIGIN}/login` },
     secret: 'pw',
     session: {
       headerType: 'cookie',

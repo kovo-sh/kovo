@@ -13,16 +13,18 @@
  * Recon-only prioritisation signal; never feeds confirmation.
  */
 import { detectSessionExpiry } from '../../boundary/auth/persona-auth.ts'
+import type { AuthLivenessCalibration } from '../../boundary/auth/spi.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 
-export type AccessClass = 'authorized' | 'login_shell' | 'soft404' | 'forbidden' | 'error'
+export type AccessClass = 'authorized' | 'login_shell' | 'soft404' | 'forbidden' | 'blocked' | 'error'
 
 /** The broker exchange fields classification reads (redirect truth + response). */
 export type AccessExchange = Pick<BrokerExchangeResult,
-  'origin' | 'method' | 'pathAndQuery' | 'status' | 'mediaType' | 'body' | 'respHeaders' | 'reqHeaders' | 'finalPathAndQuery' | 'redirectPaths'>
+  'origin' | 'method' | 'pathAndQuery' | 'status' | 'mediaType' | 'body' | 'bodyTruncated' |
+  'respHeaders' | 'reqHeaders' | 'finalOrigin' | 'finalPathAndQuery' | 'redirectOrigins' | 'redirectPaths'>
 
-export interface AccessCalibration {
+export interface AccessCalibration extends AuthLivenessCalibration {
   /** Calibrated `fingerprintLoginShell` of the target's unauthenticated login document. */
   readonly loginShellFingerprint?: string | null
   /** Calibrated soft-404 / catch-all matcher for this origin (omit for SPA navigations served by a catch-all shell). */
@@ -45,53 +47,53 @@ const ANONYMOUS = 'anonymous'
 const DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 407, 419, 440])
 const NOT_FOUND_STATUSES: ReadonlySet<number> = new Set([404, 410])
 
-/** True when `pathAndQuery` is a login / SSO entry route (shared recognizer from persona-auth). */
-function isLoginTarget(origin: string, pathAndQuery: string): boolean {
-  return detectSessionExpiry({ status: 302, headers: { location: pathAndQuery }, requestOrigin: origin }).reason === 'login_redirect'
-}
-
-function clientLanding(obs: AccessObservation): string[] {
-  if (!obs.finalUrl) return []
-  try {
-    const landed = new URL(obs.finalUrl, obs.origin)
-    const requested = new URL(obs.requestedPathAndQuery, obs.origin)
-    if (landed.origin === requested.origin && landed.pathname === requested.pathname) return []
-    return [`${landed.pathname}${landed.search}`]
-  } catch {
-    return []
-  }
-}
-
-/** Every hop the request actually landed on after the requested target (broker truth first, then client router). */
-function landingHops(obs: AccessObservation): string[] {
-  const ex = obs.exchange
-  const hops = [...(ex?.redirectPaths ?? [])]
-  if (ex?.finalPathAndQuery && ex.finalPathAndQuery !== ex.pathAndQuery) hops.push(ex.finalPathAndQuery)
-  return [...hops, ...clientLanding(obs)]
+function isLoginTarget(origin: string, pathAndQuery: string, loginUrl: AccessCalibration['loginUrl']): boolean {
+  return detectSessionExpiry({
+    status: 302, headers: { location: pathAndQuery }, requestOrigin: origin, loginUrl,
+  }).reason === 'login_redirect'
 }
 
 /** Classify one navigation / exchange into its access class from broker redirect truth + calibrated shells. */
 export function classifyAccess(obs: AccessObservation, calibration: AccessCalibration = {}): AccessClass {
   const ex = obs.exchange ?? null
-  if (!isLoginTarget(obs.origin, obs.requestedPathAndQuery) && landingHops(obs).some(hop => isLoginTarget(obs.origin, hop))) return 'login_shell'
   const status = ex?.status ?? obs.status ?? 0
   if (status <= 0 || status >= 500) return 'error'
-  if (NOT_FOUND_STATUSES.has(status)) return 'soft404'
-  if (DENIED_STATUSES.has(status)) return 'forbidden'
-  if (status >= 300) return 'error'
-  if (ex) {
-    const signal = detectSessionExpiry({
-      status,
-      headers: ex.respHeaders,
-      body: ex.body,
-      requestOrigin: obs.origin,
-      request: { method: ex.method, pathAndQuery: obs.requestedPathAndQuery, headers: ex.reqHeaders },
-      loginShellFingerprint: calibration.loginShellFingerprint ?? null,
-    })
-    if (signal.reason === 'spa_login_shell') return 'login_shell'
-    if (signal.expired) return 'forbidden'
-    if (calibration.isSoftNotFound?.(ex)) return 'soft404'
+  const finalUrl = ex
+    ? `${ex.finalOrigin}${ex.finalPathAndQuery ?? (ex.finalOrigin === obs.origin ? obs.requestedPathAndQuery : '/')}`
+    : obs.finalUrl ?? undefined
+  const crossOriginChain = ex?.redirectOrigins.some(origin => origin !== obs.origin)
+  const signal = detectSessionExpiry({
+    ...calibration,
+    status,
+    headers: ex?.respHeaders,
+    body: ex?.body,
+    bodyIncomplete: ex?.bodyTruncated,
+    requestOrigin: obs.origin,
+    request: {
+      method: ex?.method ?? 'GET',
+      pathAndQuery: obs.requestedPathAndQuery,
+      ...(ex?.reqHeaders ? { headers: ex.reqHeaders } : {}),
+    },
+    finalUrl,
+  })
+  if (signal.blocked) return 'blocked'
+  // Path-only history attests an origin only when every followed hop stayed on that origin.
+  const hops = [...(crossOriginChain ? [] : ex?.redirectPaths ?? []), obs.finalUrl]
+  if (!isLoginTarget(obs.origin, obs.requestedPathAndQuery, calibration.loginUrl) &&
+      hops.some(hop => hop && hop !== obs.requestedPathAndQuery && isLoginTarget(obs.origin, hop, calibration.loginUrl))) {
+    return 'login_shell'
   }
+  if (signal.reason === 'spa_login_shell' || signal.reason === 'rpc_login_redirect' || signal.reason === 'login_redirect') {
+    return 'login_shell'
+  }
+  if (crossOriginChain || (ex && ex.finalOrigin !== obs.origin)) return 'error'
+  if (signal.expired || DENIED_STATUSES.has(status)) return 'forbidden'
+  if (NOT_FOUND_STATUSES.has(status)) return 'soft404'
+  if (signal.inconclusive || status >= 300) return 'error'
+  if (obs.finalUrl && (!URL.canParse(obs.finalUrl, obs.origin) || new URL(obs.finalUrl, obs.origin).origin !== obs.origin)) {
+    return 'error'
+  }
+  if (ex && calibration.isSoftNotFound?.(ex)) return 'soft404'
   return 'authorized'
 }
 

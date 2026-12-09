@@ -15,7 +15,7 @@ import {
   bindWireTruthBearers,
   classifyStorageToken,
   collectStorageTokenCandidates,
-  fingerprintLivenessBody,
+  fingerprintLoginShell,
   observeWireBearer,
   selectLoginWireTruthBearers,
   selectWireTruthCredential,
@@ -27,12 +27,17 @@ import {
 } from '../src/server/boundary/auth/session-liveness.ts'
 import { isPersonaRevoked, personaRevocationEpoch, revokePersona } from '../src/server/boundary/custody/vault.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike, PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
+import { startInteractiveLoginCapture } from '../src/server/boundary/auth/browser-session-auth.ts'
+import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
+import { calibrationForRequest } from '../src/server/boundary/auth/session-liveness.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
 const APP = 'https://app.lab.example'
 const API = 'https://api.lab.example'
-const SIGNATURE: AuthLivenessSignature = { verifyMethod: 'GET', verifyPath: '/dashboard', expectedStatus: 200 }
+const SIGNATURE: AuthLivenessSignature = {
+  verifyMethod: 'GET', verifyPath: '/dashboard', expectedStatus: 200, requestOrigin: APP, loginUrl: `${APP}/login`,
+}
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const fakeJwt = (claims: Record<string, unknown>) => `${b64url({ alg: 'none', typ: 'JWT' })}.${b64url({ sub: 'canary-user', ...claims })}.c2lnbmF0dXJlLWNhbmFyeQ`
@@ -49,30 +54,42 @@ function probe(result: LivenessProbeResult) {
 
 test('liveness: login redirect, 200 login shell, 401 and GraphQL UNAUTHENTICATED are typed dead verdicts', async () => {
   const cases: Array<[LivenessProbeResult, string]> = [
-    [{ status: 200, finalUrl: `${APP}/login?next=%2Fdashboard`, renderedBody: LOGIN_SHELL_HTML }, 'redirect_login'],
-    [{ status: 302, location: '/users/sign_in', finalUrl: `${APP}/dashboard` }, 'redirect_login'],
-    [{ status: 200, finalUrl: `${APP}/dashboard`, renderedBody: LOGIN_SHELL_HTML }, 'login_shell'],
+    [
+      { status: 200, finalUrl: `${APP}/login?next=%2Fdashboard`, body: LOGIN_SHELL_HTML },
+      'redirect_login',
+    ],
+    [{ status: 302, location: '/login', finalUrl: `${APP}/dashboard` }, 'redirect_login'],
+    [{ status: 200, finalUrl: `${APP}/dashboard`, body: LOGIN_SHELL_HTML }, 'login_shell'],
     [{ status: 401, finalUrl: `${APP}/dashboard`, body: '{"error":"unauthorized"}' }, 'unauthorized_status'],
     [{ status: 200, finalUrl: `${APP}/dashboard`, body: '{"data":null,"errors":[{"message":"denied","extensions":{"code":"UNAUTHENTICATED"}}]}' }, 'graphql_unauthenticated'],
-    [{ status: 401, finalUrl: `${APP}/dashboard`, headers: { 'WWW-Authenticate': 'Bearer error="invalid_token", error_description="token revoked"' } }, 'revoked'],
+    [{ status: 401, finalUrl: `${APP}/dashboard`, headers: { 'WWW-Authenticate': 'Bearer error="token_revoked"' } }, 'revoked'],
   ]
   for (const [result, reason] of cases) {
-    assert.deepEqual(await verifySessionLiveness(probe(result), SIGNATURE), { status: 'dead', reason }, reason)
+    const signature = { ...SIGNATURE, loginShellFp: fingerprintLoginShell(LOGIN_SHELL_HTML)! }
+    assert.deepEqual(await verifySessionLiveness(probe(result), signature), {
+      status: 'dead', reason,
+    }, reason)
   }
   // Calibrated login-shell fingerprint matches even without heuristics (SPA shell with no password field rendered yet).
   const shell = '<html><body><div id="root" data-route="login">Welcome back</div></body></html>'
-  const calibrated = { ...SIGNATURE, loginShellFp: fingerprintLivenessBody(shell) }
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, renderedBody: shell }), calibrated), { status: 'dead', reason: 'login_shell' })
+  const calibrated = { ...SIGNATURE, loginShellFp: fingerprintLoginShell(shell)! }
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: shell }), calibrated),
+    { status: 'dead', reason: 'login_shell' },
+  )
   // A shell fingerprint equal to the SPA catch-all cannot discriminate and is ignored.
   const catchall = { ...calibrated, spaCatchallFp: calibrated.loginShellFp }
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, renderedBody: shell }), catchall), { status: 'alive' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: shell }), catchall),
+    { status: 'alive' },
+  )
 })
 
 test('liveness: MFA / CAPTCHA / lockout interstitials are typed blocked verdicts', async () => {
   const cases: Array<[LivenessProbeResult, string]> = [
-    [{ status: 200, finalUrl: `${APP}/account/mfa`, renderedBody: '<p>Enter your verification code</p>' }, 'mfa'],
-    [{ status: 200, finalUrl: `${APP}/dashboard`, renderedBody: '<input autocomplete="one-time-code">' }, 'mfa'],
-    [{ status: 403, finalUrl: `${APP}/dashboard`, body: '<title>Just a moment</title><p>Verify you are human</p>' }, 'captcha'],
+    [{ status: 200, finalUrl: `${APP}/account/mfa`, body: '{"ok":false,"error":"mfa_required"}' }, 'mfa'],
+    [{ status: 200, finalUrl: `${APP}/dashboard`, body: '{"ok":false,"code":"needs_second_factor"}' }, 'mfa'],
+    [{ status: 403, finalUrl: `${APP}/dashboard`, body: '{"code":"captcha_required"}' }, 'captcha'],
     [{ status: 423, finalUrl: `${APP}/dashboard` }, 'lockout'],
   ]
   for (const [result, reason] of cases) {
@@ -81,32 +98,64 @@ test('liveness: MFA / CAPTCHA / lockout interstitials are typed blocked verdicts
 })
 
 test('liveness: authenticated page is alive; settings pages with MFA copy and a sign-out link stay alive', async () => {
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, renderedBody: AUTHED_HTML }), SIGNATURE), { status: 'alive' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: AUTHED_HTML }), SIGNATURE),
+    { status: 'alive' },
+  )
   const settings = `${AUTHED_HTML}<section>Two-factor authentication: enter the 6-digit code from your app to enable</section>`
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, renderedBody: settings }), SIGNATURE), { status: 'alive' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: settings }), SIGNATURE),
+    { status: 'alive' },
+  )
   assert.deepEqual(await verifySessionLiveness(probe({ status: 502, finalUrl: `${APP}/dashboard` }), SIGNATURE), { status: 'inconclusive', reason: 'server_error' })
   let revoked = false
-  const flip = async () => { revoked = true; return { status: 200, finalUrl: `${APP}/dashboard`, renderedBody: AUTHED_HTML } }
+  const flip = async () => { revoked = true; return { status: 200, finalUrl: `${APP}/dashboard`, body: AUTHED_HTML } }
   assert.deepEqual(await verifySessionLiveness(flip, SIGNATURE, () => revoked), { status: 'dead', reason: 'revoked' }, 'mid-probe revocation fails closed')
 })
 
-function mockBrowser(nav: { status: number; finalUrl: string; html: string }, onGoto?: (fire: (url: string, headers: Record<string, string>) => void) => void, returnedState?: PlaywrightStorageState) {
+function mockBrowser(nav: {
+  status: number
+  finalUrl: string
+  html: string
+  onSettle?: (navigate: (url: string) => void) => void
+}, onGoto?: (fire: (url: string, headers: Record<string, string>) => void) => void, returnedState?: PlaywrightStorageState) {
   return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => ({
     async newContext(ctxOpts) {
       let listener: ((req: unknown) => void) | undefined
+      let frameListener: ((frame: unknown) => void) | undefined
+      let responseListener: ((response: unknown) => void) | undefined
       let currentUrl = ''
+      const frame = {}
+      const responseFor = (url: string) => ({
+        url: () => url, status: () => nav.status, headers: () => ({ 'content-type': 'text/html' }),
+        text: async () => nav.html,
+        request: () => ({ isNavigationRequest: () => true, frame: () => frame, method: () => 'GET' }),
+      })
       const page = {
         async goto(url: string) {
           currentUrl = nav.finalUrl
           onGoto?.((reqUrl, headers) => listener?.({ url: () => reqUrl, headers: () => headers }))
           void url
-          return { status: () => nav.status, headers: () => ({ 'content-type': 'text/html' }), text: async () => nav.html }
+          const response = responseFor(currentUrl)
+          responseListener?.(response)
+          return response
         },
-        async waitForLoadState() {},
+        async waitForLoadState() {
+          nav.onSettle?.(url => {
+            currentUrl = url
+            responseListener?.(responseFor(url))
+            frameListener?.(frame)
+          })
+        },
         async waitForTimeout() {},
         url: () => currentUrl,
+        mainFrame: () => frame,
         async content() { return nav.html },
-        on(event: string, fn: (...args: unknown[]) => void) { if (event === 'request') listener = fn as (req: unknown) => void },
+        on(event: string, fn: (...args: unknown[]) => void) {
+          if (event === 'request') listener = fn
+          if (event === 'framenavigated') frameListener = fn
+          if (event === 'response') responseListener = fn
+        },
         async close() {},
       }
       return {
@@ -133,6 +182,11 @@ const refresh = (launchBrowser: ReturnType<typeof mockBrowser>, extra: Partial<P
     targetOrigin: APP,
     originAllowlist: [APP, API],
     verifyPath: '/dashboard',
+    loginUrl: `${APP}/login`,
+    livenessCalibration: {
+      url: `${APP}/dashboard`, bodySource: 'response', expectedStatus: 200, anonymousStatus: 200,
+      authenticatedBodyFp: fingerprintLoginShell(AUTHED_HTML)!, loginShellFp: fingerprintLoginShell(LOGIN_SHELL_HTML)!,
+    },
     settleMs: 200,
     launchBrowser,
     resolveHost: async () => ['93.184.216.34'],
@@ -149,16 +203,127 @@ test('refreshBrowserSession never returns refreshed for login redirect / login s
     await assert.rejects(refresh(mockBrowser(nav)), (err: unknown) => {
       assert.ok(err instanceof SessionLivenessError, reason)
       assert.equal(err.code, 'SESSION_DEAD')
-      assert.deepEqual(err.verdict, { status: 'dead', reason })
+      assert.deepEqual(err.verdict, {
+        status: 'dead', reason,
+      })
       return true
     })
   }
-  await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/2fa`, html: '<p>Enter your verification code</p>' })), (err: unknown) =>
-    err instanceof SessionLivenessError && err.code === 'SESSION_BLOCKED' && err.verdict.reason === 'mfa')
+  await assert.rejects(
+    refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: '{"ok":false,"code":"mfa_required"}' })),
+    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_BLOCKED' && err.verdict.reason === 'mfa',
+  )
   await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), { isRevoked: () => true }), (err: unknown) =>
     err instanceof SessionLivenessError && err.verdict.reason === 'revoked')
   const alive = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }))
   assert.equal(alive.cookiesCount, 1)
+})
+
+test('scoped refresh consumes the paired status and body evidence only for the calibrated route', async () => {
+  const compared = {
+    bodySource: 'response' as const,
+    url: `${APP}/dashboard`, expectedStatus: 200, anonymousStatus: 403,
+    authenticatedBodyFp: fingerprintLoginShell(AUTHED_HTML)!,
+  }
+  await assert.rejects(
+    refresh(mockBrowser({ status: 403, finalUrl: `${APP}/dashboard`, html: '' }), { livenessCalibration: compared }),
+    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_DEAD',
+  )
+  await assert.rejects(
+    refresh(mockBrowser({ status: 403, finalUrl: `${APP}/settings`, html: '' }), {
+      verifyPath: '/settings', livenessCalibration: compared,
+    }),
+    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_INCONCLUSIVE',
+  )
+  const refreshed = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), {
+    livenessCalibration: { ...compared, loginShellFp: compared.authenticatedBodyFp },
+  })
+  assert.equal(refreshed.bundle.livenessCalibration?.authenticatedBodyFp, compared.authenticatedBodyFp)
+})
+
+test('uncalibrated refresh refuses a different route or a replaced document during settling', async () => {
+  const options = { loginUrl: undefined, livenessCalibration: undefined }
+  const verifyUrl = `${APP}/dashboard`
+  const nonVerifyUrl = `${APP}/account`
+  const cases = [
+    { status: 200, finalUrl: nonVerifyUrl, html: LOGIN_SHELL_HTML },
+    { status: 200, finalUrl: verifyUrl, html: AUTHED_HTML, onSettle: (navigate: (url: string) => void) => navigate(nonVerifyUrl) },
+    {
+      status: 200, finalUrl: verifyUrl, html: AUTHED_HTML,
+      onSettle: (navigate: (url: string) => void) => { navigate(nonVerifyUrl); navigate(verifyUrl) },
+    },
+  ]
+  for (const nav of cases) {
+    await assert.rejects(refresh(mockBrowser(nav), options), { code: 'SESSION_INCONCLUSIVE' })
+  }
+})
+
+test('interactive capture produces an exact-route calibration used by scoped refresh', async () => {
+  let signedIn = false
+  const frame = {}
+  const capture = await startInteractiveLoginCapture({
+    projectId: 'calibration-capture',
+    targetOrigin: APP,
+    resolveHost: async () => ['93.184.216.34'],
+    launchBrowser: async () => ({
+      async newContext() {
+        let current = ''
+        let onResponse: ((value: unknown) => void) | undefined
+        return {
+          async newPage() {
+            return {
+              async goto(url) {
+                current = url
+                const wireBody = signedIn ? AUTHED_HTML : LOGIN_SHELL_HTML
+                const response = {
+                  url: () => url,
+                  status: () => 200,
+                  text: async () => wireBody,
+                  headers: () => ({ 'content-type': 'text/html' }),
+                  request: () => ({ isNavigationRequest: () => true, frame: () => frame, method: () => 'GET' }),
+                }
+                onResponse?.(response)
+                return response
+              },
+              url: () => current,
+              mainFrame: () => frame,
+              on(event, callback) {
+                if (event === 'response') onResponse = callback
+              },
+              async content() { return '<html><body>Hydrated document</body></html>' },
+              async waitForTimeout() {},
+              async close() {},
+            }
+          },
+          async storageState() { return STATE },
+          async close() {},
+        }
+      },
+      async close() {},
+    }),
+  })
+  try {
+    signedIn = true
+    await capture.navigate(`${APP}/`)
+    const bundle = await capture.completeCapture()
+    assert.deepEqual(bundle.livenessCalibration, {
+      url: `${APP}/`, bodySource: 'response', expectedStatus: 200, anonymousStatus: 200,
+      authenticatedBodyFp: fingerprintLoginShell(AUTHED_HTML), loginShellFp: fingerprintLoginShell(LOGIN_SHELL_HTML),
+    })
+    await assert.rejects(
+      refresh(mockBrowser({ status: 200, finalUrl: `${APP}/`, html: LOGIN_SHELL_HTML }), {
+        verifyPath: '/', livenessCalibration: bundle.livenessCalibration!,
+      }),
+      (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_DEAD',
+    )
+    const http = detectSessionExpiry({
+      status: 200, body: LOGIN_SHELL_HTML, requestOrigin: APP, request: { pathAndQuery: '/' },
+      ...calibrationForRequest(bundle.livenessCalibration, 'GET', new URL(APP)),
+    })
+    assert.equal(http.reason, 'spa_login_shell')
+  } finally {
+    await capture.dispose()
+  }
 })
 
 test('refresh keeps a prior wire-observed opaque bearer over a storage id_token; storage-derived bearers still rotate', async () => {

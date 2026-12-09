@@ -1,0 +1,95 @@
+import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
+import { SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
+import type { AuthLivenessSignature, LivenessProbeFn } from './session-liveness.ts'
+
+export interface BrowserDocumentResponse {
+  url(): string
+  status(): number
+  text?(): Promise<string>
+  request(): { isNavigationRequest(): boolean; frame(): unknown; method(): string }
+}
+
+export function mainFrameNavigationResponse(
+  page: PlaywrightPageLike,
+  value: unknown,
+): BrowserDocumentResponse | undefined {
+  const response = value as BrowserDocumentResponse
+  const request = response.request()
+  if (!request.isNavigationRequest() || !page.mainFrame) return undefined
+  try {
+    return request.frame() === page.mainFrame() ? response : undefined
+  } catch {
+    // Early navigation requests can lack a Playwright frame and cannot attest the document.
+    return undefined
+  }
+}
+
+function navigationUrl(raw: string | undefined): URL | undefined {
+  return raw && URL.canParse(raw) ? new URL(raw) : undefined
+}
+
+interface NavigationRequest {
+  method?(): string
+  headers?(): Record<string, string>
+}
+
+/**
+ * Classify an already-settled refresh navigation (no second request) and throw `SessionLivenessError`
+ * unless the session is alive. Bind wire status and body to the current document before classifying.
+ */
+export async function assertBrowserSessionLive(params: {
+  page: { url(): string }
+  navResponse: unknown
+  verifyPath: string
+  isRevoked?: (() => boolean) | undefined
+  isNavigationCurrent?: () => boolean
+  signature: Partial<AuthLivenessSignature> & { requestOrigin: string }
+}): Promise<void> {
+  const { page } = params
+  const response = (
+    params.navResponse && typeof params.navResponse === 'object' ? params.navResponse : {}
+  ) as {
+    url?(): string
+    status?(): number
+    headers?(): Record<string, string>
+    text?(): Promise<string>
+    request?(): NavigationRequest
+  }
+  const request = response.request?.()
+  const signature: AuthLivenessSignature = {
+    verifyMethod: request?.method?.() ?? 'GET',
+    ...params.signature,
+    verifyPath: params.verifyPath,
+  }
+  const probeFn: LivenessProbeFn = async () => {
+    const startingUrl = page.url()
+    const documentUrl = navigationUrl(startingUrl)
+    if (documentUrl) documentUrl.hash = ''
+    const responseUrl = navigationUrl(response.url?.())
+    if (responseUrl) responseUrl.hash = ''
+    const belongsToDocument =
+      Boolean(documentUrl && responseUrl?.href === documentUrl.href) &&
+      params.isNavigationCurrent?.() !== false
+    const body = belongsToDocument ? await response.text?.().catch(() => undefined) : undefined
+    const finalUrl = page.url()
+    const navigationStable =
+      belongsToDocument && finalUrl === startingUrl && params.isNavigationCurrent?.() !== false
+    return {
+      request:
+        navigationStable && request && responseUrl
+          ? {
+              method: signature.verifyMethod,
+              pathAndQuery: `${responseUrl.pathname}${responseUrl.search}`,
+              ...(request.headers ? { headers: request.headers() } : {}),
+            }
+          : undefined,
+      status: navigationStable ? response.status?.() : undefined,
+      finalUrl,
+      headers: navigationStable ? response.headers?.() : undefined,
+      body: navigationStable ? body : undefined,
+      bodyIncomplete: body === undefined || !navigationStable,
+    }
+  }
+  const verdict = await verifySessionLiveness(probeFn, signature, params.isRevoked)
+  if (verdict.status !== 'alive') throw new SessionLivenessError(verdict)
+}

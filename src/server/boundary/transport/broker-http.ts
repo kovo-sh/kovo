@@ -9,7 +9,6 @@ import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import { cacheBusterValueRegex } from '../../../replay-spec.ts'
-import { detectSessionExpiry } from '../auth/persona-auth.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import {
   refreshBrokerPersonaHeadersForRetry,
@@ -25,7 +24,6 @@ import {
   SYNTHETIC_INVALID_BEARER_PREFIX,
 } from './request-admission.ts'
 import { createExchangeCtx, runExchangePipeline } from './pipeline.ts'
-import { isLogoutPath } from './session-destructive-path.ts'
 import type { ExchangeCtx, ExchangeHooks, ExchangeRequest } from './spi.ts'
 import { unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerAdmissionBase } from './broker-admission.ts'
@@ -38,12 +36,7 @@ import {
   decodeBrokerBodyBase64,
   stageBrokerRequestBody,
 } from './broker-request-body.ts'
-import {
-  BrokerDenied,
-  type BrokerHttpRequest,
-  type RawHttpResponse,
-  toBrokerDenied,
-} from './broker-types.ts'
+import { BrokerDenied, type BrokerHttpRequest, toBrokerDenied } from './broker-types.ts'
 import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
 
 const defaultRequestTimeoutMs = 30_000
@@ -74,31 +67,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   protected abstract collectRequestSecrets(
     ...args: Parameters<RequestBroker['collectRequestSecrets']>
   ): ReturnType<RequestBroker['collectRequestSecrets']>
-
-  protected shouldAutoReauthOnResponse(
-    response: RawHttpResponse,
-    url: URL,
-    personaHandle: string,
-    grant: Grant,
-  ): boolean {
-    const persona = grant.personas?.get(personaHandle)
-    const signal = detectSessionExpiry({
-      status: response.status,
-      headers: response.headers,
-      body: response.body,
-      requestOrigin: url.origin,
-      loginUrl: persona?.loginConfig?.loginUrl ?? null,
-    })
-    if (!signal.expired) return false
-    // Do not auto-reauth an intentional logout/signout redirect back to /login.
-    if (
-      (signal.reason === 'login_redirect' || signal.reason === 'clerk_signed_out') &&
-      isLogoutPath(url.pathname)
-    ) {
-      return false
-    }
-    return true
-  }
 
   protected prepareHttpRequest(
     req: BrokerHttpRequest,

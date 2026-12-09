@@ -245,6 +245,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh on HTTP/2: invoke rate-limited persona re-auth once, then retry.
         const refreshed = await this.refreshExchangePersona(
+          ctx,
           s,
           req,
           grant,

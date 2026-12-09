@@ -4,6 +4,7 @@
  */
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
+import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type {
   BrowserStorageBundle,
   MintedPersonaSession,
@@ -65,6 +66,7 @@ export interface PlaywrightPageLike {
   ): Promise<void>
   waitForTimeout(ms: number): Promise<void>
   url(): string
+  content?(): Promise<string>
   mainFrame?(): unknown
   title?(): Promise<string>
   on?(event: string, listener: (...args: unknown[]) => void): void
@@ -148,6 +150,8 @@ export interface RefreshBrowserSessionOptions {
   verifyPathModifiedByRun: boolean
   /** Optional path on targetOrigin to visit so client JS SDK refreshes tokens (default '/'). */
   verifyPath?: string
+  loginUrl?: string | undefined
+  livenessCalibration?: BrowserLivenessCalibration | undefined
   allowLocalLab?: boolean
   /** Brief wait after page load for client-side JS SDK token rotation (default 2500ms). */
   settleMs?: number

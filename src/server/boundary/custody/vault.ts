@@ -586,6 +586,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
           authKind: row.authKind,
           headerName: row.headerName,
           loginConfig: row.loginConfig ?? null,
+          ...(bundle.livenessCalibration ? { livenessCalibration: bundle.livenessCalibration } : {}),
           credentialId: row.credentialId,
           secret: sessionRead?.session.value ?? history[0] ?? 'browser_session',
           canaryMarkers: row.canaryMarkers,

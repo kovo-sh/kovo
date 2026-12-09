@@ -14,10 +14,12 @@
  *     {@link PairedAccessLedger}, the only source of `role_restricted` on this path.
  */
 import { affordanceFingerprint } from '../../boundary/browser/wire-tap.ts'
+import { calibrationForRequest } from '../../boundary/auth/session-liveness.ts'
+import type { Grant } from '../../boundary/transport/broker.ts'
 import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { accessKey, classifyAccess, PairedAccessLedger } from './access-verdict.ts'
-import type { AccessCalibration, AccessExchange } from './access-verdict.ts'
+import type { AccessCalibration, AccessExchange, AccessObservation } from './access-verdict.ts'
 import { foldOperationLedger } from './ledger-fold.ts'
 
 // kovo-cap: physical:SPA_STATE_EXPLOSION_GUARD — distinct UI variants admitted per route template.
@@ -50,6 +52,7 @@ export interface SpaStateExplorerOptions {
   /** Run OperationLedger rows (WireTap-recorded); omitted -> affordance-only novelty. */
   readonly ledgerRows?: () => readonly OperationLedgerRow[]
   readonly calibration?: AccessCalibration
+  readonly personas?: Grant['personas']
 }
 
 interface PersonaFrontier {
@@ -183,17 +186,55 @@ export class SpaStateExplorer {
   }
 
   private noteAccess(f: PersonaFrontier, item: ExplorerItem, visit: ExplorerVisit): void {
-    const { origin, calibration } = this.opts
+    const { origin } = this.opts
     const nav = visit.exchanges.find(ex => ex.origin === origin && ex.method.toUpperCase() === 'GET' && ex.pathAndQuery === item.pathAndQuery)
     if (nav || (visit.status ?? 0) > 0) {
-      const access = classifyAccess({ origin, requestedPathAndQuery: item.pathAndQuery, exchange: nav ?? null, status: visit.status ?? null, finalUrl: visit.finalUrl ?? null })
+      const access = this.classifyObservation(f, {
+        origin, requestedPathAndQuery: item.pathAndQuery, exchange: nav ?? null,
+        status: visit.status ?? null, finalUrl: visit.finalUrl ?? null,
+      })
       this.access.note(origin, accessKey('GET', normalizeRouteTemplate(item.pathAndQuery)), f.who, access)
     }
     for (const ex of visit.exchanges) {
       if (ex === nav) continue
-      const access = classifyAccess({ origin: ex.origin, requestedPathAndQuery: ex.pathAndQuery, exchange: ex }, ex.origin === origin ? calibration : {})
+      const access = this.classifyObservation(f, { origin: ex.origin, requestedPathAndQuery: ex.pathAndQuery, exchange: ex })
       this.access.note(ex.origin, accessKey(ex.method, normalizeRouteTemplate(ex.pathAndQuery)), f.who, access)
     }
+  }
+
+  private classifyObservation(f: PersonaFrontier, observation: AccessObservation) {
+    const { personas } = this.opts
+    const { origin, requestedPathAndQuery: path } = observation
+    const method = observation.exchange?.method ?? 'GET'
+    const url = urlOf(path, origin)
+    const calibration = origin === this.opts.origin ? this.opts.calibration : undefined
+    if (!url || !personas) return classifyAccess(observation, calibration)
+    if (f.persona) {
+      const persona = personas.get(f.persona)
+      if (!persona?.originAllowlist.includes(origin)) return classifyAccess(observation, calibration)
+      return classifyAccess(observation, {
+        loginUrl: persona.loginConfig?.loginUrl,
+        ...calibration,
+        ...calibrationForRequest(persona.livenessCalibration, method, url),
+      })
+    }
+    const access = classifyAccess(observation, calibration)
+    if (access === 'login_shell' || access === 'blocked') return access
+    // Anonymous observations can use admitted login URLs and route-paired shells from any persona.
+    // The authenticated status of another persona makes no assertion about anonymous access.
+    let requiresWireCalibration = false
+    for (const persona of personas.values()) {
+      if (!persona.originAllowlist.includes(origin)) continue
+      const evidence = calibrationForRequest(persona.livenessCalibration, method, url)
+      const { loginShellFp, authenticatedBodyFp, spaCatchallFp } = evidence
+      requiresWireCalibration ||= evidence.requiresWireCalibration === true
+      const loginUrl = persona.loginConfig?.loginUrl
+      if (!loginUrl && !loginShellFp) continue
+      if (classifyAccess(observation, { loginUrl, loginShellFp, authenticatedBodyFp, spaCatchallFp }) === 'login_shell') {
+        return 'login_shell'
+      }
+    }
+    return access === 'authorized' && requiresWireCalibration ? 'error' : access
   }
 
   /** New opKeys / argSlots / affordances this state contributed (0 = starved or over the template cap). */
