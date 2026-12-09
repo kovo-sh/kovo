@@ -1,13 +1,13 @@
 /**
  * C24 W0-B: stratified multi-persona browser harvest (Autorize-style pairing input).
  *
- * Drives a {@link ScopedBrowser}-shaped `visitPages` port through one {@link SpaStateExplorer}:
- *   1. `primary` personas (owner / admin): full novelty-driven crawl seeded with static router paths, in
- *      `safe_interactive` harvest mode at Tier >= 2 (navigation, tabs, modals, bounded benign form submits;
- *      DELETE and session-destructive operations are hard-aborted by the WireTap);
+ * Drives a {@link ScopedBrowser}-shaped `visitPages` port over one persona-scoped FIFO link frontier:
+ *   1. `primary` personas (owner / admin): page-budgeted link navigation seeded with static router paths, in
+ *      `safe_interactive` harvest mode at Tier >= 2 (DELETE and session-destructive operations are hard-aborted by
+ *      the WireTap). No click / form crawler runs: deep UI interaction is the agent's `kovo.browser` work;
  *   2. every other persona (`peer_tenant`, `low_priv`, `anonymous`): read-only context bootstrap over the seed
- *      paths plus the states the primary pass reached, so the shared {@link PairedAccessLedger} can pair the
- *      same routes across identities. Bootstrap passes never expand links and never submit forms.
+ *      paths plus the pages the primary pass reached, so the shared {@link PairedAccessLedger} can pair the
+ *      same routes across identities. Bootstrap passes never expand links.
  *
  * The optional harvest wall clock is split into per-pass slices proportional to each pass's page budget (unused time
  * rolls forward), so a slow primary crawl ends its own pass with `budget` and never starves the paired bootstrap
@@ -27,10 +27,8 @@ import type {
   BrowserVisitResult,
 } from '../../boundary/browser/scoped-browser-types.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
-import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { AUTORIZE_HARVEST_NAV_BUDGET } from '../../run-safety-budgets.ts'
-import { SpaStateExplorer } from './spa-state-explorer.ts'
-import type { ExplorerItem } from './spa-state-explorer.ts'
+import { notePersonaVisitAccess, PairedAccessLedger } from './access-verdict.ts'
 
 export const AUTORIZE_HARVEST_COUNTERS = {
   personasCrawled: 'autorize.harvest.personas_crawled',
@@ -38,7 +36,6 @@ export const AUTORIZE_HARVEST_COUNTERS = {
   bootstrapStatesVisited: 'autorize.harvest.bootstrap_states_visited',
   wireFramesCaptured: 'autorize.harvest.wire_frames_captured',
   jsChunksCaptured: 'autorize.harvest.js_chunks_captured',
-  formsSubmitted: 'autorize.harvest.forms_submitted',
   visitFailures: 'autorize.harvest.visit_failures',
   /** Document 3xx handed to Chromium and followed natively to an in-origin landing page (redirect truth). */
   documentRedirectPassthrough: 'autorize.harvest.document_redirect_passthrough',
@@ -67,8 +64,6 @@ export interface AutorizeHarvestPorts {
     grant: Grant,
     signal: AbortSignal,
   ): Promise<BrowserVisitResult[]>
-  /** Run OperationLedger rows (novelty signal for the explorer). */
-  readonly ledgerRows?: () => readonly OperationLedgerRow[]
   readonly onCounter?: (name: AutorizeHarvestCounter, delta: number) => void
   readonly onCapturedFrame?: (frame: BrowserCapturedFrame, ctx: AutorizeHarvestContext) => void
   readonly onJsChunk?: (chunk: BrowserJsChunk, ctx: AutorizeHarvestContext) => void
@@ -85,8 +80,6 @@ export interface AutorizeHarvestOptions {
   readonly maxDepth?: number
   /** Navigation budgets (physical request guards) per primary persona / per bootstrap persona. */
   readonly pageBudget?: { readonly primary?: number; readonly bootstrap?: number }
-  readonly maxClicks?: number
-  readonly maxFormSubmits?: number
   readonly assetOrigins?: readonly string[]
   /** Same-origin path sanitizer (defaults to a strict same-origin, non-static-asset filter). */
   readonly clean?: (raw: string) => string | null
@@ -103,7 +96,6 @@ export interface AutorizePersonaSummary {
   readonly statesVisited: number
   readonly visitedPaths: readonly string[]
   readonly framesCaptured: number
-  readonly formsSubmitted: number
   readonly stoppedReason: AutorizeStopReason
   /** The pass's wall-clock slice expired (`stoppedReason: 'budget'`). */
   readonly wallClockExpired?: true
@@ -121,8 +113,8 @@ export type AutorizeStopReason =
 export interface AutorizeHarvestResult {
   readonly personas: readonly AutorizePersonaSummary[]
   readonly counters: Readonly<Record<AutorizeHarvestCounter, number>>
+  /** Pages visited across every persona pass. */
   readonly statesExplored: number
-  readonly starvedPersonas: number
   /** Paired-proof `role_restricted` access keys on the harvested origin. */
   readonly roleRestrictedKeys: readonly string[]
   readonly stoppedReason: AutorizeStopReason
@@ -185,12 +177,46 @@ export function sameOriginHarvestPath(raw: string, origin: string): string | nul
 
 type PassOutcome = { summary: AutorizePersonaSummary; haltAll: boolean }
 
+interface FrontierItem {
+  readonly pathAndQuery: string
+  readonly depth: number
+}
+
+/** One persona pass's FIFO link frontier: `/` first, then `leads` at depth 0; every path is visited at most once. */
+class PersonaFrontier {
+  private readonly queue: FrontierItem[] = []
+  private head = 0
+  private readonly queued = new Set<string>()
+  private readonly clean: (raw: string) => string | null
+
+  constructor(clean: (raw: string) => string | null, leads: readonly string[]) {
+    this.clean = clean
+    this.enqueue('/', 0)
+    for (const lead of leads) this.enqueue(lead, 0)
+  }
+
+  enqueue(raw: string, depth: number): void {
+    const clean = this.clean(raw)
+    if (!clean || this.queued.has(clean)) return
+    this.queued.add(clean)
+    this.queue.push({ pathAndQuery: clean, depth })
+  }
+
+  next(): FrontierItem | null {
+    const item = this.queue[this.head]
+    if (!item) return null
+    this.head += 1
+    return item
+  }
+}
+
 class HarvestRun {
   readonly counters = Object.fromEntries(
     Object.values(AUTORIZE_HARVEST_COUNTERS).map(name => [name, 0]),
   ) as Record<AutorizeHarvestCounter, number>
-  readonly explorer: SpaStateExplorer
+  readonly access = new PairedAccessLedger()
   readonly origin: string
+  statesExplored = 0
   lastFailureReason: string | undefined
   readonly opts: AutorizeHarvestOptions
   readonly ports: AutorizeHarvestPorts
@@ -200,15 +226,7 @@ class HarvestRun {
     this.opts = opts
     this.ports = ports
     this.origin = new URL(opts.origin).origin
-    const clean = opts.clean ?? ((raw: string) => sameOriginHarvestPath(raw, this.origin))
-    this.clean = clean
-    this.explorer = new SpaStateExplorer({
-      origin: this.origin,
-      maxDepth: opts.maxDepth ?? AUTORIZE_HARVEST_NAV_BUDGET.maxDepth,
-      clean,
-      personas: opts.grant.personas,
-      ...(ports.ledgerRows ? { ledgerRows: ports.ledgerRows } : {}),
-    })
+    this.clean = opts.clean ?? ((raw: string) => sameOriginHarvestPath(raw, this.origin))
   }
 
   bump(name: AutorizeHarvestCounter, delta = 1): void {
@@ -222,7 +240,7 @@ class HarvestRun {
   }
 
   private visitRequest(
-    item: ExplorerItem,
+    item: FrontierItem,
     who: AutorizeHarvestPersona,
     harvestMode: BrowserHarvestMode,
     tally: { frames: number },
@@ -238,12 +256,6 @@ class HarvestRun {
       ...(opts.assignmentId ? { assignmentId: opts.assignmentId } : {}),
       harvestMode,
       readOnlyMode: !interactive,
-      interactiveTraversal: interactive
-        ? {
-            ...(opts.maxClicks !== undefined ? { maxClicks: opts.maxClicks } : {}),
-            ...(opts.maxFormSubmits !== undefined ? { maxFormSubmits: opts.maxFormSubmits } : {}),
-          }
-        : false,
       ...(opts.assetOrigins ? { assetOrigins: opts.assetOrigins } : {}),
       onCapturedFrame: frame => {
         tally.frames += 1
@@ -266,18 +278,17 @@ class HarvestRun {
   }
 
   /**
-   * Expand a novel primary state: links, GET form actions, and traversal URLs (the explorer adds the latter).
-   * Relative links resolve against the post-redirect page (`visit.finalUrl`), so `/` redirecting into the
-   * authenticated app expands the app's own links.
+   * Expand a primary page: links and GET form actions. Relative links resolve against the post-redirect page
+   * (`visit.finalUrl`), so `/` redirecting into the authenticated app expands the app's own links.
    */
-  private expand(item: ExplorerItem, visit: BrowserVisitResult): void {
+  private expand(frontier: PersonaFrontier, item: FrontierItem, visit: BrowserVisitResult): void {
     if (item.depth >= this.maxDepth()) return
     const base = this.pageBase(item, visit)
     const targets = [
       ...visit.links,
       ...visit.forms.filter(f => f.method.toUpperCase() === 'GET' && f.action).map(f => f.action),
     ]
-    for (const raw of targets) this.explorer.enqueue(this.resolveAgainst(raw, base), item.depth + 1)
+    for (const raw of targets) frontier.enqueue(this.resolveAgainst(raw, base), item.depth + 1)
   }
 
   private maxDepth(): number {
@@ -296,7 +307,7 @@ class HarvestRun {
   }
 
   /** Broker redirect truth: the navigation answered 3xx and Chromium landed on a different in-origin page. */
-  private noteRedirectPassthrough(item: ExplorerItem, visit: BrowserVisitResult): void {
+  private noteRedirectPassthrough(item: FrontierItem, visit: BrowserVisitResult): void {
     const nav = visit.exchanges.find(
       ex =>
         ex.origin === this.origin &&
@@ -309,7 +320,7 @@ class HarvestRun {
   }
 
   /** Same-origin URL of the page whose links were collected (the final post-redirect URL when available). */
-  private pageBase(item: ExplorerItem, visit: BrowserVisitResult): string {
+  private pageBase(item: FrontierItem, visit: BrowserVisitResult): string {
     const requested = `${this.origin}${item.pathAndQuery}`
     if (!visit.finalUrl) return requested
     try {
@@ -349,19 +360,18 @@ class HarvestRun {
     const visitSignal = deadline ? AbortSignal.any([opts.signal, deadline]) : opts.signal
     const sliceExpired = (): boolean => Boolean(deadline?.aborted) && !opts.signal.aborted
     let wallClockExpired = false
-    this.explorer.beginPersona(who.persona, frontier.leads)
+    const queue = new PersonaFrontier(this.clean, frontier.leads)
     let fallback: readonly string[] | null = frontier.fallback.length > 0 ? frontier.fallback : null
     let rootConsumed = false
     const flushFallback = (): boolean => {
       if (!fallback) return false
       const depth = Math.min(FALLBACK_SEED_DEPTH, this.maxDepth())
-      for (const seed of fallback) this.explorer.enqueue(seed, depth)
+      for (const seed of fallback) queue.enqueue(seed, depth)
       fallback = null
       return true
     }
     const visitedPaths: string[] = []
     const tally = { frames: 0 }
-    let formsSubmitted = 0
     let stoppedReason: AutorizeStopReason = 'exhausted'
     let haltAll = false
     while (true) {
@@ -382,7 +392,7 @@ class HarvestRun {
       }
       // The root item has been fully processed (visited + expanded, or failed): release the fallback seeds.
       if (rootConsumed) flushFallback()
-      const item = this.explorer.next()
+      const item = queue.next()
       if (!item) {
         if (flushFallback()) continue
         break
@@ -427,17 +437,21 @@ class HarvestRun {
         break
       }
       visitedPaths.push(item.pathAndQuery)
+      this.statesExplored += 1
       this.noteRedirectPassthrough(item, visit)
       this.bump(
         primary
           ? AUTORIZE_HARVEST_COUNTERS.ownerStatesVisited
           : AUTORIZE_HARVEST_COUNTERS.bootstrapStatesVisited,
       )
-      const submitted = visit.interactiveTraversal?.formsSubmitted ?? 0
-      formsSubmitted += submitted
-      this.bump(AUTORIZE_HARVEST_COUNTERS.formsSubmitted, submitted)
-      const expand = this.explorer.observe(item, visit)
-      if (primary && expand) this.expand(item, visit)
+      notePersonaVisitAccess(this.access, {
+        origin: this.origin,
+        persona: who.persona,
+        personas: opts.grant.personas,
+        pathAndQuery: item.pathAndQuery,
+        visit,
+      })
+      if (primary) this.expand(queue, item, visit)
     }
     if (visitedPaths.length > 0) this.bump(AUTORIZE_HARVEST_COUNTERS.personasCrawled)
     return {
@@ -448,7 +462,6 @@ class HarvestRun {
         statesVisited: visitedPaths.length,
         visitedPaths,
         framesCaptured: tally.frames,
-        formsSubmitted,
         stoppedReason,
         ...(wallClockExpired ? { wallClockExpired: true as const } : {}),
       },
@@ -490,7 +503,7 @@ function wallClockSlicer(
 }
 
 /**
- * Run the stratified harvest: every `primary` persona first (full interactive harvest), then every other persona
+ * Run the stratified harvest: every `primary` persona first (link-expanding harvest), then every other persona
  * as a read-only bootstrap over the primary-reached states, then the fallback seed paths.
  */
 export async function runAutorizeHarvest(
@@ -536,13 +549,11 @@ export async function runAutorizeHarvest(
   }
 
   if (!halted && summaries.some(s => s.wallClockExpired)) stoppedReason = 'budget'
-  const explorerSummary = run.explorer.summary()
   return {
     personas: summaries,
     counters: { ...run.counters },
-    statesExplored: explorerSummary.statesExplored,
-    starvedPersonas: explorerSummary.starvedPersonas,
-    roleRestrictedKeys: [...run.explorer.roleRestrictedKeys(run.origin)],
+    statesExplored: run.statesExplored,
+    roleRestrictedKeys: [...run.access.roleRestrictedKeys(run.origin)],
     stoppedReason,
     ...(run.lastFailureReason ? { lastFailureReason: run.lastFailureReason } : {}),
   }

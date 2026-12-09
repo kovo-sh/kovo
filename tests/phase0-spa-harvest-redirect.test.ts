@@ -1,13 +1,11 @@
 /**
  * Phase-0 SPA browser harvest truthfulness: document 3xx passthrough (Chromium follows the scope-validated redirect so
  * SPA routers hydrate at the real URL), Set-Cookie-gated jar mirroring, the per-run immutable JS chunk cache with
- * page-stamped chunks, opaque-origin-safe snapshots, the drained router-history trail feeding the frontier, the
- * modal-first click -> form harvest, per-pass wall-clock slices that keep bootstrap personas running, and ledger
- * novelty that keeps an identical SPA shell from starving the explorer.
+ * page-stamped chunks, opaque-origin-safe snapshots, the drained router-history trail feeding the frontier, per-pass
+ * wall-clock slices that keep bootstrap personas running, and the depth-bounded once-per-path link frontier.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { traverseInteractive } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
 import {
   assemblePooledVisitResult,
   capturePooledSnapshot,
@@ -24,10 +22,7 @@ import type {
   BrowserVisitResult,
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import {
-  affordanceFingerprint,
-  interceptBrowserRequest,
-} from '../src/server/boundary/browser/wire-tap.ts'
+import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapContext,
   WireTapDeps,
@@ -35,10 +30,6 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import {
-  decodeOperationIntent,
-  operationLedgerForRun,
-} from '../src/server/boundary/ledger/operation-ledger.ts'
 import type {
   BrokerExchangeResult,
   Grant,
@@ -498,7 +489,6 @@ describe('opaque-origin-safe snapshots + router-history trail', () => {
         initialOrigin: APP,
         targetHref: `${APP}/`,
         navResponse: { status: () => 200 },
-        interactiveTraversal: undefined,
         canaryToken: null,
         attestation: () =>
           ({ verified: false, nonce: 'n' }) as unknown as BrowserExecutionAttestation,
@@ -526,84 +516,6 @@ describe('opaque-origin-safe snapshots + router-history trail', () => {
       },
     )
     assert.ok(visited.includes('/app/reports'), `router-trail route visited: ${visited.join(',')}`)
-  })
-})
-
-describe('modal-first click -> form harvest', () => {
-  test('a form inside a dialog opened by click 1 is submitted before click 2 dismisses it', async () => {
-    const consent = new FakeInput('input', { name: 'terms', type: 'checkbox', required: '' })
-    const plan = [
-      new FakeInput('input', { name: 'plan', type: 'radio', value: 'a', required: '' }),
-      new FakeInput('input', { name: 'plan', type: 'radio', value: 'b' }),
-    ]
-    const dialogForm = new FakeEl('form', { method: 'post' }, '', [
-      new FakeInput('input', { name: 'title', type: 'text' }),
-      consent,
-      ...plan,
-      new FakeEl('button', { type: 'submit' }, 'Create project'),
-    ])
-    const dialog = new FakeEl('div', { role: 'dialog' }, '', [dialogForm])
-    const body = new FakeEl('body')
-    const open = new FakeEl('button', { id: 'new-project' }, 'New project')
-    const done = new FakeEl('button', { id: 'done' }, 'Done')
-    open.onClick = () => body.append(dialog)
-    done.onClick = () => dialog.remove()
-    body.append(new FakeEl('main', {}, '', [open, done]))
-    const restore = installFakeDom(body)
-    try {
-      const page = fakePage(body)
-      const summary = await traverseInteractive(page, {
-        maxClicks: 4,
-        readOnlyMode: false,
-        timeoutMs: 2_000,
-        secrets: [],
-        harvestMode: 'safe_interactive',
-        maxFormSubmits: 2,
-        submittedFormFingerprints: new Set(),
-      })
-      assert.deepEqual(page.clicked.slice(0, 2), ['new-project', 'done'])
-      assert.equal(
-        dialogForm.submits,
-        1,
-        'the dialog form is harvested before the dismissing click',
-      )
-      assert.equal(summary.formsSubmitted, 1)
-      assert.equal(consent.checked, true, 'required checkbox ticked')
-      assert.equal(plan[0]!.checked, true, 'first radio of a required group ticked')
-      assert.equal(plan[1]!.checked, undefined)
-    } finally {
-      restore()
-    }
-  })
-
-  test('structural candidates: main triggers clicked, disabled controls skipped, read-only clicks only tabs', async () => {
-    const body = new FakeEl('body', {}, '', [
-      new FakeEl('main', {}, '', [new FakeEl('button', { id: 'invite' }, 'Invite teammate')]),
-      new FakeEl('div', { role: 'tab', id: 'tab-usage' }, 'Usage'),
-      new FakeEl('button', { id: 'disabled-one', disabled: '' }, 'Export'),
-    ])
-    const restore = installFakeDom(body)
-    try {
-      const readOnly = fakePage(body)
-      await traverseInteractive(readOnly, {
-        maxClicks: 6,
-        readOnlyMode: true,
-        timeoutMs: 2_000,
-        secrets: [],
-      })
-      assert.deepEqual(readOnly.clicked, ['tab-usage'])
-      const interactive = fakePage(body)
-      await traverseInteractive(interactive, {
-        maxClicks: 6,
-        readOnlyMode: false,
-        timeoutMs: 2_000,
-        secrets: [],
-      })
-      assert.ok(interactive.clicked.includes('invite'), 'main creation trigger clicked')
-      assert.equal(interactive.clicked.includes('disabled-one'), false)
-    } finally {
-      restore()
-    }
   })
 })
 
@@ -636,7 +548,7 @@ function visitOf(
   } as unknown as BrowserVisitResult
 }
 
-describe('Autorize harvester: redirect truth, wall clock, ledger novelty', () => {
+describe('Autorize harvester: redirect truth, wall clock, link frontier', () => {
   test('a passed-through document redirect counts and expands relative links against the landing page', async () => {
     const visited: string[] = []
     const res = await runAutorizeHarvest(
@@ -718,66 +630,31 @@ describe('Autorize harvester: redirect truth, wall clock, ledger novelty', () =>
     )
   })
 
-  test('ledger novelty keeps an identical SPA shell expanding while new API operations appear', async () => {
-    async function crawl(withLedger: boolean): Promise<string[]> {
-      const runId = `run-ledger-${withLedger ? 'on' : 'off'}`
-      const visited: string[] = []
-      const ports: AutorizeHarvestPorts = {
-        visitPages: async requests => {
-          const req = requests[0]!
-          visited.push(req.pathAndQuery)
-          const n = req.pathAndQuery === '/' ? 0 : Number(req.pathAndQuery.split('/').pop())
-          // Every page renders the same shell: one `/items/:id` link (identical affordance fingerprint).
-          if (n > 0) {
-            const op = ['alpha', 'beta', 'gamma', 'delta'][n - 1] ?? 'omega'
-            operationLedgerForRun(runId).record(
-              decodeOperationIntent({
-                url: new URL(`${APP}/api/${op}`),
-                method: 'GET',
-                headers: {},
-                body: null,
-                secrets: [],
-              }),
-              {
-                persona: 'owner',
-                stateId: affordanceFingerprint(['owner', APP, req.pathAndQuery, '']),
-                disposition: 'sent',
-                source: 'wire',
-              },
-            )
-          }
-          return [visitOf(req, [`/items/${n + 1}`])]
-        },
-        ...(withLedger ? { ledgerRows: () => operationLedgerForRun(runId).snapshot().rows } : {}),
-      }
-      try {
-        await runAutorizeHarvest(
-          {
-            origin: APP,
-            runId,
-            grant: grantFor(1),
-            personas: [{ persona: 'owner', stratum: 'primary' }],
-            maxDepth: 6,
-            pageBudget: { primary: 8 },
-            signal: AbortSignal.timeout(5_000),
-          },
-          ports,
-        )
-      } finally {
-        runAllRunDisposers(runId)
-      }
-      return visited
+  test('the link frontier expands identical shells to maxDepth, visiting each path once', async () => {
+    const visited: string[] = []
+    const ports: AutorizeHarvestPorts = {
+      visitPages: async requests => {
+        const req = requests[0]!
+        visited.push(req.pathAndQuery)
+        const n = req.pathAndQuery === '/' ? 0 : Number(req.pathAndQuery.split('/').pop())
+        // Every page renders the same shell: a back link plus one `/items/:id` link.
+        return [visitOf(req, ['/', `/items/${n + 1}`])]
+      },
     }
-    const starved = await crawl(false)
-    const fed = await crawl(true)
-    assert.equal(
-      starved.includes('/items/2'),
-      false,
-      'affordance-only novelty starves the identical shell',
+    const result = await runAutorizeHarvest(
+      {
+        origin: APP,
+        runId: 'run-link-frontier',
+        grant: grantFor(1),
+        personas: [{ persona: 'owner', stratum: 'primary' }],
+        maxDepth: 3,
+        pageBudget: { primary: 8 },
+        signal: AbortSignal.timeout(5_000),
+      },
+      ports,
     )
-    assert.ok(
-      fed.includes('/items/2') && fed.includes('/items/3'),
-      `ledger novelty expands: ${fed.join(',')}`,
-    )
+    assert.deepEqual(visited, ['/', '/items/1', '/items/2', '/items/3'])
+    assert.equal(result.statesExplored, 4)
+    assert.equal(result.stoppedReason, 'exhausted')
   })
 })

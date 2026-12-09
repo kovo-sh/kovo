@@ -37,7 +37,6 @@ export type {
   BrowserSameSiteFetchRequest,
   BrowserSessionBundle,
   AssetOriginScope,
-  BrowserInteractiveTraversalSummary,
   BrowserInteractiveAction,
   BrowserDomSinkTrace,
   BrowserActionOutcome,

@@ -132,7 +132,7 @@ RUN chmod -R a+rX /opt/kovo-rules \
   && XDG_CACHE_HOME=/nonexistent node -e 'const swc = require("@swc/core"); const m = swc.parseSync("export const x: number = 1;", { syntax: "typescript" }); if (m.type !== "Module") process.exit(1);' \
   && rm -rf /tmp/rule-check /tmp/.config /tmp/.cache
 
-COPY analyzers.ts js-ast-api-explorer.ts bridge.ts shell-exec.ts ./
+COPY analyzers.ts bridge.ts shell-exec.ts ./
 COPY \
   analyzers/ast-utils.ts \
   analyzers/call-graph-model.ts \
@@ -140,9 +140,8 @@ COPY \
   analyzers/call-graph-text.ts \
   analyzers/call-graph.ts \
   analyzers/inspectors.ts \
-  analyzers/js-harvest.ts \
   ./analyzers/
-RUN chmod 0644 /opt/kovo-worker/analyzers.ts /opt/kovo-worker/analyzers/*.ts /opt/kovo-worker/js-ast-api-explorer.ts /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
+RUN chmod 0644 /opt/kovo-worker/analyzers.ts /opt/kovo-worker/analyzers/*.ts /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
   && chmod -R a+rX /opt/kovo-worker /opt/kovo-rules
 
 # Native-shell CLIs + canonical oracle examples live on the immutable rootfs (`/tmp` is tmpfs `noexec`).

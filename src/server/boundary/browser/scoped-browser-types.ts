@@ -46,19 +46,6 @@ export interface AssetOriginScope {
   allowlist?: (origin: string) => boolean
 }
 
-export interface BrowserInteractiveTraversalSummary {
-  candidates: number
-  clicked: number
-  skipped: number
-  visitedUrls: string[]
-  /** Non-destructive interactions only; forms/submits are never exercised in read-only mode. */
-  readOnlyMode: boolean
-  /** Benign deterministic form submits performed (only in `safe_interactive` mode). */
-  formsSubmitted?: number
-  /** Effective harvest mode of this traversal. */
-  harvestMode?: BrowserHarvestMode
-}
-
 export type BrowserInteractiveAction =
   | { type: 'fill'; selector: string; value: string }
   | { type: 'click'; selector: string }
@@ -120,8 +107,6 @@ export interface BrowserVisitRequest {
   sessionBundle?: BrowserSessionBundle
   /** Per-visit passive asset hydration origins (merged with ScopedBrowserOptions.assetOrigins). */
   assetOrigins?: readonly string[]
-  /** Interactive non-destructive traversal after load (tabs, drawers, pagination, filters, modals). */
-  interactiveTraversal?: boolean | { maxClicks?: number; maxFormSubmits?: number }
   /** Defaults to true: never click form submits or destructive controls. */
   readOnlyMode?: boolean
   /** Defaults to `read_only`; `safe_interactive` is honored at Tier >= 2 only (pooled visits). */
@@ -280,8 +265,6 @@ export interface BrowserVisitResult {
   redirectSummary?: BrowserRedirectSummary
   /** WebSocket traffic observed through CDP `Network.webSocket*` events (bounded previews). */
   webSockets?: BrowserWebSocketRecord[]
-  /** Non-destructive interactive traversal summary (only present when traversal ran). */
-  interactiveTraversal?: BrowserInteractiveTraversalSummary
   exchangeIds: string[]
   exchanges: BrokerExchangeResult[]
   durationMs: number

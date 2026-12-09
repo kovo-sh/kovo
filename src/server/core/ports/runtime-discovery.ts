@@ -32,7 +32,7 @@ export class UntrustedComputeAbortedError extends Error {
 /**
  * Pool lane a task runs on:
  * - `thread`: bounded `worker_threads` isolate with the default parser limits;
- * - `process`: disposable `child_process.fork` worker (native parsers, e.g. `js_harvest`);
+ * - `process`: disposable `child_process.fork` worker (native parsers);
  * - `host-compute`: post-ProgramGraph scanners (larger heap, 10s default deadline).
  */
 export type ComputeTaskLane = 'thread' | 'process' | 'host-compute'

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserVisitResult } from '../../../../boundary/browser/scoped-browser-types.ts'
-import { operationLedgerForRun } from '../../../../boundary/ledger/operation-ledger.ts'
 import type { BrokerExchangeResult } from '../../../../boundary/transport/broker.ts'
 import { bodyStructuralSignature } from '../param-provenance.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
@@ -365,7 +364,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
     browserSemaphore,
     emitPhase0Stage,
     hostsTotal,
-    apqReadOnlyHashes,
     mergeRuntimeSpaRoute,
     requestTimeoutMs,
   } = run
@@ -470,18 +468,12 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
             Math.min(Math.ceil(primaryBudget * 0.5), primaryBudget),
           )
           const visitPages: AutorizeHarvestPorts['visitPages'] = async (requests, g, sig) => {
-            // The harvester's per-stratum traversal stands; the caller can only switch it off.
-            const enriched = requests.map(req => ({
-              ...req,
-              apqVerifiedReadOnlyHashes: apqReadOnlyHashes,
-              ...(params.interactiveTraversal === false ? { interactiveTraversal: false } : {}),
-            }))
             const visits: BrowserVisitResult[] =
               typeof params.browser!.visitPages === 'function'
-                ? await params.browser!.visitPages(enriched, g, sig)
+                ? await params.browser!.visitPages(requests, g, sig)
                 : await (async () => {
                     const out: BrowserVisitResult[] = []
-                    for (const req of enriched) {
+                    for (const req of requests) {
                       if (sig.aborted) break
                       out.push(await params.browser!.visitPage(req, g, sig))
                     }
@@ -489,8 +481,8 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
                   })()
             for (let i = 0; i < visits.length; i += 1) {
               const visit = visits[i]!
-              const who = enriched[i]?.persona ?? 'anonymous'
-              const reqPath = enriched[i]?.pathAndQuery || '/'
+              const who = requests[i]?.persona ?? 'anonymous'
+              const reqPath = requests[i]?.pathAndQuery || '/'
               const pagePath = reqPath.split(/[?#]/, 1)[0] || '/'
               harvestedDocuments.add(reqPath)
               for (const ex of visit.exchanges ?? []) {
@@ -551,7 +543,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
             },
             {
               visitPages,
-              ledgerRows: () => operationLedgerForRun(runId).snapshot().rows,
               onCapturedFrame: (frame, ctx) => {
                 // A live `Next-Action` invocation names the action id even when no chunk carried it.
                 const observed = noteBrowserNextActionFrame(run, oc, frame)
@@ -595,7 +586,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
             {
               origin,
               statesExplored: harvestRes.statesExplored,
-              starvedPersonas: harvestRes.starvedPersonas,
               stoppedReason: harvestRes.stoppedReason,
               counters: harvestRes.counters,
               ...(harvestRes.lastFailureReason

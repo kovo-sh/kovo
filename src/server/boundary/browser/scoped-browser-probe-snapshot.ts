@@ -17,7 +17,6 @@ import type {
   BrowserDomSinkTrace,
   BrowserExecutionAttestation,
   BrowserFetchResult,
-  BrowserInteractiveTraversalSummary,
   BrowserRedirectSummary,
   BrowserSelectorResult,
   BrowserVisitResult,
@@ -507,7 +506,6 @@ export interface PooledVisitResultInput {
   initialOrigin: string
   targetHref: string
   navResponse: { status(): number } | null
-  interactiveTraversal: BrowserInteractiveTraversalSummary | undefined
   canaryToken: string | null
   attestation: () => BrowserExecutionAttestation
   verifyTraceSinks: VerifiedTraceSinkBuilder
@@ -518,7 +516,7 @@ export interface PooledVisitResultInput {
 export async function assemblePooledVisitResult(
   input: PooledVisitResultInput,
 ): Promise<BrowserVisitResult> {
-  const { page, snapshot, state, initialOrigin, navResponse, interactiveTraversal } = input
+  const { page, snapshot, state, initialOrigin, navResponse } = input
   const finalUrlRaw = page.url()
   const egress = createEgressSanitizer({ secrets: input.runtimeSecrets })
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
@@ -596,7 +594,6 @@ export async function assemblePooledVisitResult(
     attestation,
     attestedSinks,
     domSinkTraces: [],
-    ...(interactiveTraversal ? { interactiveTraversal } : {}),
     ...(webSockets.length > 0 ? { webSockets } : {}),
     selectorResult: null,
     fetchResult: null,

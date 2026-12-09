@@ -733,21 +733,6 @@ export async function stopExecution(engine: {
   await delay(50)
 }
 
-export async function runWorkerAnalyze(
-  backend: { openSession: (aid: string, signal: AbortSignal, opts?: { reposDir?: string }) => Promise<{ analyze: (tool: string, args: Record<string, unknown>, sig: AbortSignal) => Promise<Record<string, unknown>>; close: () => Promise<void> }> },
-  tool: string,
-  args: Record<string, unknown>,
-  reposDir?: string,
-) {
-  const sig = AbortSignal.timeout(45_000)
-  const session = await backend.openSession(randomUUID(), sig, reposDir ? { reposDir } : undefined)
-  try {
-    return await session.analyze(tool, args, sig)
-  } finally {
-    await session.close()
-  }
-}
-
 export async function runWorkerSast(
   backend: { openSession: (aid: string, signal: AbortSignal, opts?: { reposDir?: string }) => Promise<{ sast: (req: Record<string, unknown>, sig: AbortSignal) => Promise<Record<string, unknown>>; close: () => Promise<void> }> },
   req: { repo: string; engines: string[]; reposDir: string },

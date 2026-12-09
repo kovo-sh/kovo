@@ -26,12 +26,7 @@ import {
   UntrustedComputeWorkerError,
   closeSharedUntrustedComputePool,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { jsHarvestInWorker } from '../src/server/discovery/providers/phase0/untrusted-tasks.ts'
-import {
-  exceedsJsAstNestingDepth,
-  jsHarvest,
-  secretScan,
-} from '../worker/analyzers.ts'
+import { exceedsJsAstNestingDepth, secretScan } from '../worker/analyzers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 /**
@@ -72,75 +67,23 @@ async function measureAsyncMs<T>(fn: () => Promise<T>): Promise<{ result: T; ela
   return { result, elapsedMs }
 }
 
-describe('R2-H-23: jsHarvest nesting guard, iterative walk, linear regexes & child_process crash isolation', () => {
-  test('linear nesting-depth pre-scan rejects depth > 512 and deeply nested JS (2,000-5,000) returns cleanly under a best-of-N backstop', () => {
+describe('R2-H-23: nesting guard, linear regexes & child_process crash isolation', () => {
+  test('linear nesting-depth pre-scan rejects depth > 512', () => {
     assert.equal(exceedsJsAstNestingDepth('const x = (((1 + 2)));'), false)
     assert.equal(exceedsJsAstNestingDepth('('.repeat(600) + '1' + ')'.repeat(600)), true)
     assert.equal(exceedsJsAstNestingDepth("const r = /'/; " + '('.repeat(600) + '1' + ')'.repeat(600)), true)
-
-    const payloads = [
-      '('.repeat(2_500) + "fetch('/api/deep')" + ')'.repeat(2_500),
-      '{'.repeat(3_500) + '}'.repeat(3_500),
-      '['.repeat(5_000) + ']'.repeat(5_000),
-      "const q = /'/; " + '('.repeat(2_500) + '1' + ')'.repeat(2_500),
-    ]
-
-    for (const [idx, code] of payloads.entries()) {
-      let result!: Record<string, unknown>
-      const elapsed = measureMs(() => {
-        result = jsHarvest(code, `https://target.invalid/deep-${idx}.js`)
-      })
-      assert.ok(elapsed < CATASTROPHIC_BACKSTOP_MS, `Deep-nesting payload #${idx} took ${elapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-      assert.equal(result.parserUsed, 'regex', `Deep-nesting payload #${idx} must fall back to regex mode`)
-    }
   })
 
-  test('quadratic jsHarvest and secretScan regex blobs stay under a best-of-N backstop while preserving real matches', () => {
-    const graphqlEvil = 'query Ab '.repeat(110_000) // ~990 KB, no '{'
-    const nextDataEvil = '<script '.repeat(120_000) // ~960 KB, no id="__NEXT_DATA__"
+  test('quadratic secretScan regex blobs stay under a best-of-N backstop', () => {
     const jwtEvil = '-eyJ'.repeat(100_000) // 400 KB repeated hyphen + eyJ
-    const privKeyEvil = '-----BEGIN PRIVATE KEY----- '.repeat(25_000) // ~700 KB, no END
-
-    // Warm up regex engine once
-    jsHarvest('const a = 1;', 'warmup.js')
-
-    for (const [name, blob] of [
-      ['graphql-repeat', graphqlEvil],
-      ['next-data-repeat', nextDataEvil],
-      ['jwt-hyphen-repeat', jwtEvil],
-      ['privkey-unterminated', privKeyEvil],
-    ] as const) {
-      const elapsed = measureMs(() => {
-        jsHarvest(blob, `https://target.invalid/${name}.js`)
-      })
-      assert.ok(elapsed < CATASTROPHIC_BACKSTOP_MS, `jsHarvest ${name} took ${elapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-    }
-
     const secretElapsed = measureMs(() => {
       const scan = secretScan(jwtEvil, 'jwt-evil.js')
       assert.equal(scan.matches.length, 0)
     })
     assert.ok(secretElapsed < CATASTROPHIC_BACKSTOP_MS, `secretScan jwt-hyphen-repeat took ${secretElapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-
-    // Real matches still work cleanly.
-    const validJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.signature_segment_ok'
-    const validBlob = [
-      'const q = "query GetOrders { orders { id total } }";',
-      `<script id="__NEXT_DATA__" type="application/json">{"page":"/dash","buildId":"b123","props":{"ok":true}}</script>`,
-      `const tok = "${validJwt}";`,
-    ].join('\n')
-    const parsed = jsHarvest(validBlob, 'https://target.invalid/good.js') as {
-      graphqlDocs?: Array<{ name: string }>
-      nextMeta?: { page?: string; buildId?: string }
-      secretMatches?: Array<{ kind: string }>
-    }
-    assert.ok((parsed.graphqlDocs ?? []).some(d => d.name === 'GetOrders'))
-    assert.equal(parsed.nextMeta?.page, '/dash')
-    assert.equal(parsed.nextMeta?.buildId, 'b123')
-    assert.ok((parsed.secretMatches ?? []).some(m => m.kind === 'jwt-literal'))
   })
 
-  test('disposable child_process.fork pool isolates SIGSEGV crashes, strips env, enforces timeouts, and runs jsHarvestInWorker fast', async t => {
+  test('disposable child_process.fork pool isolates SIGSEGV crashes, strips env, and enforces timeouts', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-ws19-proc-'))
     t.after(async () => {
       await closeSharedUntrustedComputePool()
@@ -210,13 +153,6 @@ describe('R2-H-23: jsHarvest nesting guard, iterative walk, linear regexes & chi
     } finally {
       secretEnv[Symbol.dispose]()
     }
-
-    // 5. Real jsHarvestInWorker runs in the shared disposable child process pool
-    await jsHarvestInWorker("fetch('/api/warmup');", 'warmup.js')
-    const deepCode = '('.repeat(2_500) + "fetch('/api/nested')" + ')'.repeat(2_500)
-    const { result: deepOut, elapsedMs: deepMs } = await measureAsyncMs(() => jsHarvestInWorker(deepCode, 'https://target.invalid/deep.js'))
-    assert.equal(deepOut.parserUsed, 'regex')
-    assert.ok(deepMs < CATASTROPHIC_BACKSTOP_MS, `warm jsHarvestInWorker on deep nesting took ${deepMs.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
   })
 })
 

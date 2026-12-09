@@ -611,11 +611,6 @@ test('enforces --network none intent container, NDJSON staging, all offline anal
   )
 
   // Test ALL offline analyzers inside the persistent --network none container
-  const jsOut = await session.analyze('js-harvest', { file: 'bundle.js' }, AbortSignal.timeout(10_000))
-  assert.ok((jsOut.apiPaths as string[]).includes('/api/v2/admin/users'))
-  assert.ok((jsOut.sourceMaps as string[]).includes('bundle.js.map'))
-  assert.ok((jsOut.domSinks as string[]).includes('message-listener'))
-
   const secretOut = await session.analyze('secret-scan', { file: 'bundle.js' }, AbortSignal.timeout(10_000))
   assert.ok((secretOut.matches as Array<{ kind: string }>).some(m => m.kind === 'aws-access-key'))
 

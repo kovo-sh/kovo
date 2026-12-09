@@ -39,7 +39,6 @@ export type AssertProtocolParity<T extends readonly true[]> = T
 
 /** Offline analyzers runnable via the session `analyze` op (mirrors `worker/analyzers.ts`). */
 export type AnalyzerName =
-  | 'js-harvest'
   | 'jwt-inspect'
   | 'graphql-parse'
   | 'openapi-parse'

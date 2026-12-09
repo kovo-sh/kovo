@@ -474,8 +474,6 @@ describe('authenticated harvest structural frontier priority', () => {
       lastReached < firstPeerSeed,
       'bootstrap replays primary-reached states before static seeds',
     )
-    assert.equal(result.starvedPersonas, 0)
-    assert.equal(result.counters['autorize.harvest.forms_submitted'], 0)
   })
 
   test('a tight owner budget is spent on the dashboard, not on static seeds', async () => {

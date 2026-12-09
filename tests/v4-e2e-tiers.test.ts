@@ -74,7 +74,6 @@ import {
   repoRoot,
   requireExport,
   requireMethod,
-  runWorkerAnalyze,
   runWorkerSast,
   stopExecution,
   setupApprovedRun,
@@ -1028,75 +1027,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const deps = v4.listApiDependencies(runId)
     assert.equal(deps.length, 1)
     assert.equal(deps[0].resourceKey ?? deps[0].resource_key, 'orderId')
-  })
-
-  // --- Feature 11: AST-Based JS/TS & Source-Map Harvester ---
-
-  test('T1-11a: worker/analyzers.ts jsHarvest extracts React/Next router paths via AST', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => Record<string, unknown>>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const code = `const routes = [{ path: "/admin/audit-logs", element: el }, { path: '/api/' + 'internal/flags' }]; router.push("/billing/portal");`
-    const out = jsHarvest(code, 'https://app.invalid/bundle.js')
-    const serialized = JSON.stringify(out)
-    assert.match(serialized, /\/admin\/audit-logs/)
-    assert.match(serialized, /\/billing\/portal/)
-  })
-
-  test('T1-11b: worker/analyzers.ts jsHarvest extracts fetch/axios HTTP method and bodyKeys', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => Record<string, unknown>>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const code = `await fetch("/api/invoices/export", { method: "POST", body: JSON.stringify({ orgId: o, format: "csv" }) })`
-    const out = jsHarvest(code, 'https://app.invalid/chunk.js')
-    const serialized = JSON.stringify(out)
-    assert.match(serialized, /\/api\/invoices\/export/)
-    assert.match(serialized, /POST/)
-    assert.match(serialized, /orgId/)
-  })
-
-  test('T1-11c: worker/analyzers.ts jsHarvest extracts Next-Action IDs and gql documents', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => Record<string, unknown>>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const actionHash = 'a'.repeat(40)
-    const code = `const h = { "Next-Action": "${actionHash}" }; const q = gql\`query GetSecretInvoices($orgId: ID!) { invoices(orgId: $orgId) { id } }\`;`
-    const out = jsHarvest(code, 'https://app.invalid/next.js')
-    const serialized = JSON.stringify(out)
-    assert.ok(serialized.includes(actionHash))
-    assert.match(serialized, /GetSecretInvoices/)
-  })
-
-  test('T1-11d: worker/analyzers.ts parses .map source-maps within cap to recover hidden routes', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const runAnalyzer = requireExport<(tool: string, args: Record<string, unknown>, readEvidence: (name: string) => string) => Record<string, unknown>>(
-      mod, 'runAnalyzer', 'worker/analyzers.ts',
-    )
-    const mapJson = JSON.stringify({
-      version: 3,
-      sources: ['src/pages/internal/debug-panel.tsx'],
-      sourcesContent: [`export async function load() { return fetch('/api/internal/debug-dump') }`],
-      mappings: '',
-    })
-    const out = runAnalyzer('js-harvest', {
-      text: 'console.log(1)\n//# sourceMappingURL=app.js.map',
-      sourceMapContent: mapJson,
-    }, () => mapJson)
-    assert.match(JSON.stringify(out), /\/api\/internal\/debug-dump/)
-  })
-
-  test('T1-11e: worker/analyzers.ts flags DOM sinks and postMessage handlers missing event.origin checks', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => Record<string, unknown>>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const code = `window.addEventListener("message", (ev) => { document.getElementById("root").innerHTML = ev.data.html; });`
-    const out = jsHarvest(code, 'https://app.invalid/widget.js')
-    const serialized = JSON.stringify(out)
-    assert.match(serialized, /innerHTML|postMessage/i)
   })
 
   // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
@@ -3929,77 +3859,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.ok(Array.isArray(detail.apiDependencies), 'Expected runDetail().apiDependencies array')
   })
 
-  // --- Feature 11: AST-Based JS/TS & Source-Map Harvester ---
-
-  test('T2-11a: jsHarvest parses minified Webpack/Vite bundle syntax cleanly', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => { apiPaths?: string[] }>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const minified = `(()=>{var e="/api/v3/admin/users";fetch(e,{method:"DELETE"}).then(r=>r.json())})();`
-    const out = jsHarvest(minified, 'https://app.invalid/assets/index-9a8b.js')
-    assert.ok(Array.isArray(out.apiPaths) && out.apiPaths.includes('/api/v3/admin/users'))
-  })
-
-  test('T2-11b: LinuxWorkerBackend executes js-harvest analyzer inside --network none container', async () => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-11b')
-    const backend = new LinuxWorkerBackend()
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    assert.equal(typeof mod.jsHarvest, 'function')
-    const out = await runWorkerAnalyze(backend as never, 'js-harvest', {
-      text: `axios.post('/api/checkout', { couponCode: 'X', amount: 10 })`,
-      sourceName: 'https://app.invalid/bundle.js',
-    })
-    assert.match(JSON.stringify(out), /\/api\/checkout/)
-  })
-
-  test('T2-11c: jsHarvest masks inline secrets before returning harvested bundle artifacts', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => Record<string, unknown>>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const code = `const stripe="${RAW_STRIPE_SECRET}"; fetch("/api/pay");`
-    const out = jsHarvest(code, 'https://app.invalid/pay.js')
-    assert.ok(!JSON.stringify(out).includes(RAW_STRIPE_SECRET), 'jsHarvest leaked Stripe secret')
-  })
-
-  test('T2-11d: jsHarvest handles malformed JS syntax gracefully without crashing', async () => {
-    const mod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => Record<string, unknown>>(
-      mod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const out = jsHarvest(`function broken( { {{{ /api/still-ok`, 'https://app.invalid/broken.js')
-    assert.ok(out && typeof out === 'object')
-  })
-
-  test('T2-11e: jsHarvest output feeds Phase-0 dynamic wordlist for surface discovery', async (t) => {
-    const jsMod = await import('../worker/analyzers.ts') as Record<string, unknown>
-    const p0Mod = await loadV4Module('src/server/phase0-recon.ts')
-    const jsHarvest = requireExport<(content: string, sourceName?: string) => { apiPaths?: string[] }>(
-      jsMod, 'jsHarvest', 'worker/analyzers.ts',
-    )
-    const runPhase0Recon = requireExport<(opts: Record<string, unknown>) => Promise<Record<string, unknown>>>(
-      p0Mod, 'runPhase0Recon', 'src/server/phase0-recon.ts',
-    )
-    const harvested = jsHarvest(`fetch('/api/hidden-feature-flag')`, 'https://app.invalid/a.js')
-    assert.ok(harvested.apiPaths?.includes('/api/hidden-feature-flag'))
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<script src="/a.js"></script>'); return }
-      if (req.url === '/a.js') { res.setHeader('Content-Type', 'application/javascript'); res.end(`fetch('/api/hidden-feature-flag')`); return }
-      if (req.url === '/api/hidden-feature-flag') { res.setHeader('Content-Type', 'application/json'); res.end('{"ok":true}'); return }
-      res.statusCode = 404; res.end('404')
-    })
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
-    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runPhase0Recon({
-        storage, runId, origins: [fx.origin], broker: new RequestBroker({ rejectUnauthorized: false }),
-        grant: makeLabGrant(fx.origin), signal: AbortSignal.timeout(15_000),
-      }),
-    )
-    assert.ok((storage as unknown as V4StoreContract).listEndpoints(runId).some(e => String(e.pathTemplate ?? e.path_template).includes('/api/hidden-feature-flag')))
-  })
-
   // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
 
   test('T2-12a: kovo-worker:v4 runs curated offline Opengrep ruleset with --network none', async (t) => {
@@ -4033,16 +3892,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     }
     assert.equal(res.engineStatus['trivy-fs'].ok, true)
     assert.ok(res.findings.length >= 1, 'Expected offline Trivy DB to detect lodash 4.17.15 CVEs')
-  })
-
-  test('T2-12c: Tree-Sitter/SWC AST extraction executes cleanly inside --read-only container', async () => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-12c')
-    const backend = new LinuxWorkerBackend()
-    const out = await runWorkerAnalyze(backend as never, 'js-harvest', {
-      text: `export const ep = "/api/read-only-verified";`,
-      sourceName: 'https://app.invalid/ro.js',
-    })
-    assert.match(JSON.stringify(out), /read-only-verified/)
   })
 
   test('T2-12d: gitleaks/trufflehog SAST findings mask raw AWS/Stripe secrets in maskedPreview', async (t) => {
@@ -6246,43 +6095,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       }),
     )
     assert.equal(res.verdict, 'confirmed')
-  })
-
-  test('T3-11: Minified bundle + .map reveals hidden /api/internal/export route & body keys', async (t) => {
-    const mod = await loadV4Module('src/server/phase0-recon.ts')
-    const runPhase0 = requireExport<(p: Record<string, unknown>) => Promise<Record<string, unknown>>>(
-      mod, 'runPhase0Recon', 'src/server/phase0-recon.ts',
-    )
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      if (req.url === '/app.js') {
-        res.setHeader('Content-Type', 'application/javascript')
-        res.end('console.log("min");\n//# sourceMappingURL=/app.js.map')
-        return
-      }
-      if (req.url === '/app.js.map') {
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({
-          version: 3,
-          sources: ['src/admin.ts'],
-          sourcesContent: [`export function exportData() { return fetch('/api/internal/export', { method: 'POST', body: JSON.stringify({ orgSecretKey: '1' }) }) }`],
-          mappings: '',
-        }))
-        return
-      }
-      res.setHeader('Content-Type', 'text/html')
-      res.end('<html><script src="/app.js"></script></html>')
-    })
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
-    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runPhase0({
-        storage, runId, scopeRevision: 1, tier: 1, origins: [fx.origin],
-        broker: new RequestBroker({ rejectUnauthorized: false }), grant: makeLabGrant(fx.origin, { tier: 1 }),
-        signal: AbortSignal.timeout(20_000),
-      }),
-    )
-    const paths = (storage as unknown as V4StoreContract).listEndpoints(runId).map(e => String(e.pathTemplate ?? e.path_template))
-    assert.ok(paths.some(p => p.includes('/api/internal/export')))
   })
 
   test('T3-12: Offline worker detects planted CVE in package-lock.json via Trivy + Opengrep sink under --network none', async (t) => {

@@ -68,7 +68,6 @@ import {
   validateDiffPath,
   validateUnifiedDiff,
 } from '../src/server/unified-diff.ts'
-import { jsHarvest } from '../worker/analyzers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/audit-admission-fixes.test.ts.
@@ -901,46 +900,6 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
       assert.ok(out.includes('bare_nonce="<ephemeral>";'))
       assert.ok(out.includes('created=<ephemeral>'))
       assert.ok(out.includes('epoch=<ephemeral>'))
-    })
-  })
-
-  describe('H-35: worker/analyzers.ts jsHarvest O(log n) nodeLine on 50K-line JS', () => {
-    test('50,000-line JS file completes in < 100ms with accurate line numbers', () => {
-      const lines: string[] = []
-      lines.push("fetch('/api/first');")
-      for (let i = 2; i < 25_000; i += 1) {
-        if (i % 500 === 0) lines.push(`fetch('/api/step/${i}');`)
-        else if (i % 50 === 0) lines.push(`const r${i} = { path: '/api/route/${i}' };`)
-        else lines.push('// padding line')
-      }
-      lines.push("fetch('/api/middle');")
-      for (let i = 25_001; i < 50_000; i += 1) {
-        if (i % 500 === 0) lines.push(`fetch('/api/step/${i}');`)
-        else if (i % 50 === 0) lines.push(`const r${i} = { path: '/api/route/${i}' };`)
-        else lines.push('// padding line')
-      }
-      lines.push("fetch('/api/last');")
-      const largeJs = lines.join('\n')
-      assert.equal(lines.length, 50_000)
-
-      // Warm up lazy parser module load once so measurement reflects jsHarvest runtime.
-      jsHarvest("fetch('/api/warmup');", 'warmup.js')
-
-      let out!: Record<string, unknown>
-      const elapsed = measureMs(() => {
-        out = jsHarvest(largeJs, 'https://app.invalid/large-50k.js')
-      })
-      assert.ok(elapsed < MAX_100MS, `jsHarvest on 50K-line JS took ${elapsed.toFixed(2)}ms (expected < ${MAX_100MS}ms)`)
-      assert.ok(out.parserUsed === 'swc' || out.parserUsed === 'acorn', `expected AST parser, got ${String(out.parserUsed)}`)
-
-      const calls = out.httpCalls as Array<{ url: string; line?: number }>
-      assert.ok(Array.isArray(calls) && calls.length >= 100)
-      const first = calls.find(c => c.url === '/api/first')
-      const mid = calls.find(c => c.url === '/api/middle')
-      const last = calls.find(c => c.url === '/api/last')
-      assert.equal(first?.line, 1)
-      assert.equal(mid?.line, 25_000)
-      assert.equal(last?.line, 50_000)
     })
   })
 

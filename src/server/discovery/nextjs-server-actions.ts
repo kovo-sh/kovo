@@ -506,14 +506,10 @@ export class NextServerActionLedger {
    * `pageRoute` is inferred from an App Router page chunk path (`chunkPath`) first; the discovered HTML
    * page (`pageRoute`) is only the fallback for shared/layout chunks.
    */
-  add(input: { origin: string; pageRoute?: string; chunkPath?: string; code: string; harvestedIds?: readonly (string | undefined)[] }): NextServerActionHint[] {
+  add(input: { origin: string; pageRoute?: string; chunkPath?: string; code: string }): NextServerActionHint[] {
     const chunkRoute = inferAppRouterPageRoute(input.chunkPath)
     const pageRoute = resolvePageRoute(chunkRoute, input.pageRoute)
     const refs = extractNextServerActionRefs(input.code)
-    for (const raw of input.harvestedIds ?? []) {
-      const id = raw?.trim().toLowerCase()
-      if (id && ACTION_ID_RE.test(id) && !refs.some(r => r.actionId === id)) refs.push({ actionId: id })
-    }
     const bucket = this.byOrigin.get(input.origin) ?? new Map<string, NextServerActionHint>()
     this.byOrigin.set(input.origin, bucket)
     const out: NextServerActionHint[] = []
