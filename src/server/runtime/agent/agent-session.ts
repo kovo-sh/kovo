@@ -91,12 +91,21 @@ function assistantText(messages: readonly { role: string; content?: unknown }[])
     .trim()
 }
 
-function lastAssistantText(entries: readonly { model?: readonly { role: string; content?: unknown }[] }[]): string {
-  for (let i = entries.length - 1; i >= 0; i--) {
+/**
+ * Terminal text of a `turn_limit` run: the text of the run's FINAL assistant message, read only from entries after
+ * `inputEntry` (this job's placed input). An earlier job's answer on the durable transcript, or an earlier mid-run
+ * assistant turn, is never surfaced as the answer; `''` when the input is not in view or the final message has no text.
+ */
+export function turnLimitFinalText<Id>(
+  entries: readonly { id: Id; model?: readonly { role: string; content?: unknown }[] }[],
+  inputEntry: Id | undefined,
+): string {
+  const start = inputEntry === undefined ? -1 : entries.findIndex(entry => entry.id === inputEntry)
+  if (start < 0) return ''
+  for (let i = entries.length - 1; i > start; i--) {
     const msgs = entries[i].model ?? []
     for (let j = msgs.length - 1; j >= 0; j--) {
-      const text = assistantText([msgs[j]])
-      if (text) return text
+      if (msgs[j].role === 'assistant') return assistantText([msgs[j]])
     }
   }
   return ''
@@ -194,16 +203,19 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
       return waitOrAbort(submission.wait(context), job.signal)
     }
     let result = await submitAndWait({ ...input, requestId: job.requestId })
+    // This job's first placed input entry: the lower bound of the transcript a `turn_limit` answer may be read from.
+    let inputEntry = result.type === 'input' ? result.entry : undefined
     while (result.status === 'unanswered' && (result.reason === 'interrupted' || result.reason === 'aborted')) {
       job.signal.throwIfAborted()
       const requestId = job.requestId + ':resume:' + result.id
       const continuation = result.reason === 'interrupted' || result.type === 'continue'
       result = await submitAndWait(continuation ? { type: 'continue', requestId } : { ...input, requestId })
+      if (inputEntry === undefined && result.type === 'input') inputEntry = result.entry
     }
 
     if (result.status === 'unanswered' && result.reason === 'turn_limit') {
       const view = await conversation.context(context)
-      const lastText = lastAssistantText(view.entries)
+      const lastText = turnLimitFinalText(view.entries, inputEntry)
       return scrubForDisplay(lastText || `Reached maxTurns (${maxTurns}) without a final answer.`)
     }
 

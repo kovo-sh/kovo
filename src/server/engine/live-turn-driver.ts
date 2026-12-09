@@ -40,6 +40,7 @@ import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './en
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
+import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
 import { createProviderStallCreditLedger, PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
 import { readEngineRunConfig } from '../core/config/index.ts'
 import { LLM_COUNTERS, LLM_FINISH_COUNTERS } from '../core/ports/llm-telemetry.ts'
@@ -387,7 +388,7 @@ async function runCandidateAttempt(
   attempt: InFlightAttempt,
   hasBackup: boolean,
   prefill: CandidatePrefill,
-  tally: LlmTurnTally,
+  tally: LlmTurnTally, spend: LlmSpendLedger,
 ): Promise<CandidateAttemptOutcome> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
@@ -429,7 +430,7 @@ async function runCandidateAttempt(
         const costUsd = (usage?.costUsd ?? 0) + u.costUsd
         const cachedInputTokens = u.cachedInputTokens ?? 0
         usage = { actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd }
-        try { deps.storage.recordLlmSpend(deps.run.id, { usd: u.costUsd, tokens, turns: 1 }) } catch { /* ignore */ }
+        spend.record({ usd: u.costUsd, tokens, turns: 1 }) // a refused write stays in the fail-closed in-memory backlog
       },
       onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },
       onProfileFailure: (id, err, hard) => {
@@ -532,7 +533,9 @@ function resolveCassetteOrigins(deps: V9TurnDriverDeps): string[] {
 }
 
 /** Build the resilient Option 7 turn driver with circuit-breaker failover and bounded turn timeouts. */
-export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
+export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
+  const spend = createLlmSpendLedger(input.storage, input.run.id, f => bumpTraceCounter(input, LLM_SPEND_PERSIST_FAILED_COUNTER, f))
+  const deps: V9TurnDriverDeps = { ...input, ...spend.guardRunLimits(input) }
   const { llmCassettePlaybackPath: playbackPath, llmCassetteRecordPath: recordPath } = readEngineRunConfig()
   if (playbackPath) throw new Error('KOVO_LLM_CASSETTE_PLAYBACK in-process playback is retired: replay cassettes over the real /v1/responses SSE wire with Synth-LLM replayCassettePolicy.')
   const cassetteOrigins = recordPath ? resolveCassetteOrigins(deps) : []
@@ -675,7 +678,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
         const cachedPromptTokens = Math.min(promptTokens, servedPromptTokens.get(servedPrefixKey(sessionKey, candidate.id)) ?? 0)
         const prefill: CandidatePrefill = { cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens }
         outcome = await runCandidateAttempt(
-          attemptDeps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, prefill, tally,
+          attemptDeps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, prefill, tally, spend,
         )
       } finally {
         siblings.delete(attempt)
