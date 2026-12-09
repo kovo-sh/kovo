@@ -88,6 +88,7 @@ type EventInput = SwarmBoardEvent extends infer E
 
 export class SwarmBoard {
   private readonly log: SwarmBoardEvent[] = []
+  private readonly leases = new Map<string, string>()
   private readonly receipts = new Set<string>()
   private readonly operations = new Set<string>()
   private readonly onTruncated: (omittedBytes: number) => void
@@ -101,6 +102,33 @@ export class SwarmBoard {
   /** Current head sequence number (0 = empty board). */
   get head(): number {
     return this.log.length
+  }
+
+  /** Exclusive raw area labels; only the holder may reclaim or release an area. */
+  claimArea(workerId: string, area: string): boolean {
+    this.assertLive()
+    const owner = this.leases.get(area)
+    if (owner === workerId) return true
+    if (owner !== undefined) return false
+    this.leases.set(area, workerId)
+    return true
+  }
+
+  releaseArea(workerId: string, area: string): void {
+    this.assertLive()
+    if (this.leases.get(area) === workerId) this.leases.delete(area)
+  }
+
+  areaOwner(area: string): string | undefined {
+    this.assertLive()
+    return this.leases.get(area)
+  }
+
+  /** Keep lead target and text explicit, without inspecting words or route shapes. */
+  postLead(workerId: string, targetArea: string, text: string): SwarmBoardEvent {
+    if (targetArea.trim().length === 0)
+      throw new Error('SwarmBoard.postLead: target area is required')
+    return this.postNote(workerId, `lead -> ${targetArea}: ${text}`)
   }
 
   postNote(workerId: string, text: string): SwarmBoardEvent {
@@ -145,6 +173,7 @@ export class SwarmBoard {
   dispose(): void {
     this.disposed = true
     this.log.length = 0
+    this.leases.clear()
     this.receipts.clear()
     this.operations.clear()
   }

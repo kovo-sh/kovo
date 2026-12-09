@@ -11,6 +11,46 @@
  *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
  *      telemetry; the two universal research-workflow lines close the Coordinator prompt and the worker brief.
  */
+import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
+
+/** The host facts needed to build one run-constant worker prefix. */
+export interface WorkerPromptRuntime {
+  readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
+  readonly personas?: readonly SwarmFloorPersona[]
+  readonly repo: KovoScanRuntime['repo']
+  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+}
+
+export function personaPromptLabel(p: SwarmFloorPersona): string {
+  const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
+  return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
+}
+
+/** Build once per run: the first worker and every sibling receive the same byte-identical system prefix. */
+export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
+  const personas = rt.personas ?? []
+  const origins = rt.allowedOrigins ?? [new URL(target).origin]
+  const scope = [
+    `Target: ${target}`,
+    `In-scope origins: ${origins.join(', ')}`,
+    `Configured personas (never invent credentials): ${personas.length ? personas.map(personaPromptLabel).join(', ') : 'anonymous'}`,
+    `Confirmation-kernel oracles: ${rt.kernel.listOracles?.().join(', ') || 'host catalog'}`,
+    OBSERVED_SURFACE_SEED_NOTE,
+    rt.repo
+      ? 'A read-only source checkout is available in /repos; follow concrete handlers and data flows.'
+      : 'Black-box run: resolve live routes and state flows with kovo-run.',
+  ]
+  return [
+    'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
+    SWARM_IMPACT_GOAL,
+    ...scope,
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_TOOL_DOCS,
+    WORKER_WORKFLOW_LINE,
+    codingSwarmProofApiPreamble(rt.kernel.runProofScript ? 'bash' : 'brief'),
+  ].join('\n')
+}
 
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
@@ -57,16 +97,18 @@ export const COORDINATOR_WORKFLOW_LINE =
   'distinct surfaces and vulnerability classes rather than running 25+ solo bash calls while slots sit idle.\n' +
   'Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot a concrete boundary.\n' +
   "When a worker's facts show many sourceReads with liveProbes: 0, message_worker it to resolve live IDs and " +
-  'probe via kovo-run now.'
+  'probe via kovo-run now. A growing readsSinceLiveProbe after earlier probes calls for the same live check.'
 
 /** Research workflow (b): a worker. */
 export const WORKER_WORKFLOW_LINE =
-  'Research workflow: when you spot a concrete boundary in source or live traffic, run a live kovo-run probe ' +
-  'immediately and escalate straight to kovo-run --prove instead of batching 20+ static file reads first.'
+  'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers; ' +
+  'escalate a promising differential straight to kovo-run --prove.'
 
 /** Raw host telemetry the Coordinator reads every turn (facts only: never a quota or a phase gate). */
 export const COORDINATOR_TELEMETRY_DOCS =
   'Raw host telemetry: a [host progress] line with spend / budget, elapsed / deadline, slots busy, idle_slots, ' +
   'zero_worker_elapsed (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
-  'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }; a worker that exits without final text ' +
+  'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec, readsSinceLiveProbe, ' +
+  'browserExchanges, live2xx, live3xx, live4xx }; wait_for_workers also wakes on a physical host heartbeat; ' +
+  'a worker that exits without final text ' +
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'

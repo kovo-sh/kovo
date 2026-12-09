@@ -33,12 +33,44 @@ export type TextOnlyTurn =
   | { readonly kind: 'exhausted' }
 
 export class WorkerActivity {
-  sourceReads = 0
-  liveProbes = 0
+  private reads = 0
+  private probes = 0
+  readsSinceLiveProbe = 0
+  browserExchanges = 0
+  live2xx = 0
+  live3xx = 0
+  live4xx = 0
   proveCalls = 0
   /** Text of the worker's latest served turn ('' when that turn carried no prose), never an older turn's text. */
   lastText = ''
   private emptyStreak = 0
+
+  get sourceReads(): number {
+    return this.reads
+  }
+  set sourceReads(value: number) {
+    this.readsSinceLiveProbe += Math.max(0, value - this.reads)
+    this.reads = value
+  }
+
+  get liveProbes(): number {
+    return this.probes
+  }
+  set liveProbes(value: number) {
+    if (value > this.probes) this.readsSinceLiveProbe = 0
+    this.probes = value
+  }
+
+  /** Record attested exchange outcomes, including browser activity, without interpreting target vocabulary. */
+  noteExplore(exchanges: readonly { readonly status: number }[], browserExchanges: number): void {
+    this.browserExchanges += browserExchanges
+    for (const { status } of exchanges) {
+      if (status >= 200 && status < 300) this.live2xx += 1
+      else if (status >= 300 && status < 400) this.live3xx += 1
+      else if (status >= 400 && status < 500) this.live4xx += 1
+    }
+    if (exchanges.length > 0 || browserExchanges > 0) this.readsSinceLiveProbe = 0
+  }
 
   /** Record one served turn (its text replaces the previous one, empty or not). */
   noteTurn(res: { readonly text: string; readonly toolCalls: readonly unknown[] }): void {
@@ -59,8 +91,17 @@ export class WorkerActivity {
 
   /** `source_reads N · live_probes N · prove_calls N` for the worker `[host progress]` line. */
   progressFacts(): string {
-    const { sourceReads, liveProbes, proveCalls } = this
-    return `source_reads ${sourceReads} · live_probes ${liveProbes} · prove_calls ${proveCalls}`
+    const {
+      sourceReads,
+      readsSinceLiveProbe,
+      browserExchanges,
+      liveProbes,
+      live2xx,
+      live3xx,
+      live4xx,
+      proveCalls,
+    } = this
+    return `reads_since_live_probe ${readsSinceLiveProbe} · browser_exchanges ${browserExchanges} · live_2xx ${live2xx} · live_3xx ${live3xx} · live_4xx ${live4xx} · source_reads ${sourceReads} · live_probes ${liveProbes} · prove_calls ${proveCalls}`
   }
 
   /** The worker's report summary: its actual final text, else an explicit `empty_exit (...)` fact line. */

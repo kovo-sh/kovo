@@ -67,7 +67,12 @@ export function isolatableOutageStatus(error: unknown): number | null {
 }
 
 /** What woke `wait()` (a set per return: one entry per kind since the previous return). */
-export type SwarmWakeReason = 'worker_exit' | 'slot_unlocked' | 'board_post' | 'confirmed'
+export type SwarmWakeReason =
+  | 'worker_exit'
+  | 'slot_unlocked'
+  | 'board_post'
+  | 'confirmed'
+  | 'heartbeat'
 
 /** Board events the coordinated board reports to the pool. */
 type BoardSignal = (workerId: string, reason: 'board_post' | 'confirmed') => void
@@ -101,7 +106,7 @@ export class CoordinatedSwarmBoard extends MinimalSwarmBoard {
     text: string,
   ): MinimalBoardEntry {
     const e = super.postLead(workerId, area, targetArea, text)
-    this.facts.postNote(workerId, `lead -> ${e.targetArea}: ${e.text}`)
+    this.facts.postLead(workerId, e.targetArea!, e.text)
     this.signal(workerId, 'board_post')
     return e
   }
@@ -135,8 +140,13 @@ export interface SwarmWorkerFacts {
   readonly turns: number
   /** Executed non-`kovo-run` bash commands (source / scratch reads). */
   readonly sourceReads: number
+  readonly readsSinceLiveProbe: number
+  readonly browserExchanges: number
   /** Live HTTP exchanges of its `kovo-run` explore scripts. */
   readonly liveProbes: number
+  readonly live2xx: number
+  readonly live3xx: number
+  readonly live4xx: number
   /** `kovo-run --prove` calls. */
   readonly proveCalls: number
   readonly elapsedSec: number
@@ -308,7 +318,7 @@ export class SwarmWorkerPool {
 
   /** `true` when any running or queued worker holds `area`. */
   private areaBusy(area: string): boolean {
-    return [...this.running, ...this.queue].some(w => w.area === area)
+    return this.o.factsBoard.areaOwner(area) !== undefined || this.queue.some(w => w.area === area)
   }
 
   /** Spawn one worker on `area` with its full brief (queued FIFO when every slot is busy). */
@@ -361,11 +371,32 @@ export class SwarmWorkerPool {
    * Block until the next swarm event (immediately when one is pending, a free slot is unreported, or nothing runs),
    * then report raw facts. `slot_unlocked` is derived from the free-slot edge, never a stored stale reason.
    */
-  async wait(signal: AbortSignal): Promise<SwarmWaitResult> {
+  async wait(signal: AbortSignal, waitSec?: number, timeoutSec?: number): Promise<SwarmWaitResult> {
+    if (waitSec !== undefined && timeoutSec !== undefined)
+      throw new RangeError('wait_for_workers: supply waitSec or timeoutSec, not both')
+    for (const [name, seconds] of [
+      ['waitSec', waitSec],
+      ['timeoutSec', timeoutSec],
+    ] as const)
+      if (seconds !== undefined && (!Number.isFinite(seconds) || seconds <= 0))
+        throw new RangeError(`wait_for_workers: ${name} must be a positive finite number`)
+    const remainingMs =
+      this.o.deadlineMs === null ? Infinity : Math.max(0, this.o.deadlineMs - this.o.now())
+    const heartbeatMs = Math.min(
+      30_000,
+      remainingMs / 6,
+      (waitSec ?? timeoutSec ?? Infinity) * 1000,
+    )
+    let heartbeat = false
     this.reportedFreeSlots = Math.min(this.reportedFreeSlots, this.freeSlots)
     while (!this.wakePending() && !signal.aborted) {
       await new Promise<void>(resolve => {
+        const timer = setTimeout(() => {
+          heartbeat = true
+          release()
+        }, heartbeatMs)
         const release = (): void => {
+          clearTimeout(timer)
           this.waiters.delete(release)
           signal.removeEventListener('abort', release)
           resolve()
@@ -373,11 +404,13 @@ export class SwarmWorkerPool {
         this.waiters.add(release)
         signal.addEventListener('abort', release, { once: true })
       })
+      if (heartbeat) break
     }
     const free = this.freeSlots
     const wokeOn = [
       ...this.wakeReasons,
       ...(free > this.reportedFreeSlots ? ['slot_unlocked' as const] : []),
+      ...(heartbeat ? ['heartbeat' as const] : []),
     ]
     this.wakeReasons.clear()
     this.reportedFreeSlots = free
@@ -482,6 +515,8 @@ export class SwarmWorkerPool {
     w.status = 'running'
     w.startedMs = this.o.now()
     board.claimArea(w.workerId, w.area)
+    if (!factsBoard.claimArea(w.workerId, w.area))
+      throw new Error(`SwarmWorkerPool: area '${w.area}' was claimed before worker start`)
     factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'spawned', area: w.area })
     this.markIdle()
     this.running.add(w)
@@ -500,7 +535,7 @@ export class SwarmWorkerPool {
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, w.workerId)
       this.wireIndexFiles.add(sharedWireIndexFile(sharedPlaneOf(scratchDir, workspace)))
       const result = await runMinimalCodingWorker({
-        rt: this.observedRuntime(),
+        rt: this.observedRuntime(w),
         llm: this.meteredLlm(w),
         board: o.board,
         ledger: o.ledger,
@@ -545,6 +580,7 @@ export class SwarmWorkerPool {
     } finally {
       await workspace?.release()
       o.board.releaseArea(w.workerId, w.area)
+      o.factsBoard.releaseArea(w.workerId, w.area)
       const undelivered = w.inbox.splice(0).length
       if (undelivered > 0) o.counter('worker.steering_undelivered', undelivered)
       w.endedMs = o.now()
@@ -563,8 +599,31 @@ export class SwarmWorkerPool {
     const end = w.endedMs ?? this.o.now()
     const elapsedSec = w.startedMs === null ? 0 : Math.round((end - w.startedMs) / 1000)
     const { workerId, area, status, turns } = w
-    const { sourceReads, liveProbes, proveCalls } = w.activity
-    return { workerId, area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }
+    const {
+      sourceReads,
+      readsSinceLiveProbe,
+      browserExchanges,
+      liveProbes,
+      live2xx,
+      live3xx,
+      live4xx,
+      proveCalls,
+    } = w.activity
+    return {
+      workerId,
+      area,
+      status,
+      turns,
+      sourceReads,
+      readsSinceLiveProbe,
+      browserExchanges,
+      liveProbes,
+      live2xx,
+      live3xx,
+      live4xx,
+      proveCalls,
+      elapsedSec,
+    }
   }
 
   private report(w: PoolWorker): SwarmWorkerReport {
@@ -588,11 +647,18 @@ export class SwarmWorkerPool {
   }
 
   /** The worker's runtime view: identical ports, its kernel prove calls counted per oracle (results untouched). */
-  private observedRuntime(): MinimalSwarmRuntime {
+  private observedRuntime(w: PoolWorker): MinimalSwarmRuntime {
     const { rt } = this.o
     const { runProofScript: prove } = rt.kernel
     const byOracle = this.proveCallsByOracle
     const kernel = { ...rt.kernel }
+    const explore = rt.kernel.runExploreScript
+    if (explore !== undefined)
+      kernel.runExploreScript = async input => {
+        const outcome = await explore.call(rt.kernel, input)
+        w.activity.noteExplore(outcome.exchanges, outcome.browserExchanges)
+        return outcome
+      }
     if (prove !== undefined)
       kernel.runProofScript = (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
         byOracle.set(input.oracle, (byOracle.get(input.oracle) ?? 0) + 1)

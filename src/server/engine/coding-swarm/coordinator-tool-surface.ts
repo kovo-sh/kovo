@@ -44,14 +44,26 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   },
 }
 
-/** `wait_for_workers`: block until the next swarm event or an unreported free slot; raw reports + new board events. */
+/** `wait_for_workers`: next swarm event or a bounded host heartbeat with live worker facts. */
 export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Return reports of workers finished since your last check (waits for the next one when none has finished yet) ' +
     'plus new board events since your last cursor. Each report frees its slot for a follow-up worker. Returns at ' +
-    'once with wokeOn slot_unlocked while more worker slots are free than your previous call reported.',
-  parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+    'once with wokeOn slot_unlocked while more worker slots are free than your previous call reported. A physical ' +
+    'host heartbeat also returns live worker facts; waitSec or timeoutSec can request an earlier heartbeat.',
+  parameters: {
+    type: 'object',
+    properties: {
+      waitSec: {
+        type: 'number',
+        description: 'Optional positive seconds until an earlier host heartbeat.',
+      },
+      timeoutSec: { type: 'number', description: 'Alias for waitSec; use one or the other.' },
+    },
+    required: [],
+    additionalProperties: false,
+  },
 }
 
 /** `message_worker`: append one note to a running worker's next turn (never rewrites its earlier history). */
