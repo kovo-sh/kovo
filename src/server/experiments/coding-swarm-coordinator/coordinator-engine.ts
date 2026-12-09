@@ -55,7 +55,11 @@ import {
   type ObservedSurfaceSummary,
 } from './coordinator-prompts.ts'
 import { WorkerScratch, type SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
-import { assertNever, type RunTimeHorizon, type TargetMode } from '../../engine/coding-swarm/seam-contracts.ts'
+import {
+  assertNever,
+  type RunTimeHorizon,
+  type TargetMode,
+} from '../../engine/coding-swarm/seam-contracts.ts'
 import { resolveSwarmStartMode, runSoloLead } from './solo-lead.ts'
 import { SwarmBoard } from '../../engine/coding-swarm/swarm-board.ts'
 import {
@@ -71,7 +75,11 @@ import {
   type SwarmRoleCost,
 } from '../../engine/coding-swarm/types.ts'
 import { createSwarmRunLedger } from '../../engine/coding-swarm/worker-loop.ts'
-import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from '../../engine/coding-swarm/worker-loop.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmRunLedger,
+} from '../../engine/coding-swarm/worker-loop.ts'
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'
