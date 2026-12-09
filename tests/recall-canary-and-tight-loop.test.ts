@@ -73,6 +73,52 @@ const goodRow = (engine: string): Rec => ({
 })
 
 describe('evaluateCanaryGate', () => {
+  const scorecard = (codes: string[], engineId: string | null = 'eng-a'): Rec => ({
+    kind: 'scorecard',
+    verdict: 'INCONCLUSIVE',
+    reason: null,
+    codes,
+    violations: codes.map(code => ({ code, engineId, target: 't', host: 'h1', detail: 'd' })),
+    cells: [],
+  })
+
+  it('every blocking race fairness code fails the gate as fairness_violation (inconclusive never passes)', () => {
+    const rows = ENGINES.map(goodRow)
+    for (const code of [
+      'TARGET_LIVENESS_LOST',
+      'PREMATURE_NON_BUDGET_STOP',
+      'TWIN_CELL_FAILED',
+      'VULN_CELL_FAILED',
+      'COHORT_ASYMMETRY',
+    ]) {
+      const g = rc.evaluateCanaryGate(rows, { engines: ENGINES, fairness: scorecard([code]) })
+      assert.equal(g.pass, false, code)
+      assert.deepEqual(g.failures, [
+        { engine: 'eng-a', reason: 'fairness_violation', detail: `${code} target=t host=h1 d` },
+      ])
+    }
+    const race = rc.evaluateCanaryGate(rows, {
+      engines: ENGINES,
+      fairness: scorecard(['COHORT_ASYMMETRY'], null),
+    })
+    assert.deepEqual(
+      race.failures.map((f: Rec) => [f.engine, f.reason]),
+      [[null, 'fairness_violation']],
+    )
+  })
+
+  it('an empty or non-blocking fairness block leaves a green gate green', () => {
+    const rows = ENGINES.map(goodRow)
+    for (const fairness of [
+      undefined,
+      null,
+      scorecard([]),
+      scorecard(['ADVISORY_ONLY']),
+      { kind: 'unavailable', reason: 'race_scorecard_missing_violations' },
+    ])
+      assert.equal(rc.evaluateCanaryGate(rows, { engines: ENGINES, fairness }).pass, true)
+  })
+
   it('passes only when every engine is green', () => {
     const g = rc.evaluateCanaryGate(ENGINES.map(goodRow), { engines: ENGINES })
     assert.deepEqual(g, { pass: true, failures: [] })
@@ -625,6 +671,15 @@ describe('runCanary (injected steps)', () => {
     assert.equal(r.fairness.reason, doc.reason)
     assert.deepEqual(r.fairness.codes, ['TARGET_LIVENESS_LOST', 'TWIN_CELL_FAILED'])
     assert.deepEqual(r.fairness.violations, violations)
+    assert.equal(r.verdict, 'FAIL', 'an INCONCLUSIVE race never reads as RECALL_CANARY_PASS')
+    assert.deepEqual(
+      r.failures.map((f: Rec) => [f.engine, f.reason]),
+      [
+        ['eng-a', 'fairness_violation'],
+        ['eng-a', 'fairness_violation'],
+        ['eng-a', 'fairness_violation'],
+      ],
+    )
     assert.equal(r.fairness.cells.length, 2)
     assert.deepEqual(r.fairness.cells[0], {
       engineId: 'eng-a',
@@ -1142,7 +1197,8 @@ const records = at('--engines').split(',').flatMap(engineId => [
 ])
 const liveness = { ok: true, code: '302', redirect: 'http://127.0.0.1:1/login' }
 const cells = records.map(r => ({ ...r, liveness }))
-writeFileSync(at('--out'), JSON.stringify({ verdict: 'NO_WINNER', reason: 'stub', violations: [], records: cells }))
+const violations = JSON.parse(process.env.STUB_RACE_VIOLATIONS ?? '[]')
+writeFileSync(at('--out'), JSON.stringify({ verdict: 'NO_WINNER', reason: 'stub', violations, records: cells }))
 `
 
 describe('recall-canary real process: --engine fast canary + target manifest header', () => {
@@ -1254,7 +1310,12 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
   })
 
   /** In-process `runCanary` over production deps (real babysitter -> stub race); only the provider pool is replaced. */
-  const raceLocal = async (s: ReturnType<typeof setup>, runId: string, extra: string[]) => {
+  const raceLocal = async (
+    s: ReturnType<typeof setup>,
+    runId: string,
+    extra: string[],
+    violations: Rec[] = [],
+  ) => {
     const plan = rc.buildCanaryPlan(
       rc.parseCanaryArgs([
         '--host',
@@ -1273,11 +1334,13 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
       HOME: process.env.HOME,
       PATH: process.env.PATH,
       STUB: process.env.STUB_RACE_ARGV,
+      VIOLATIONS: process.env.STUB_RACE_VIOLATIONS,
     }
     Object.assign(process.env, {
       HOME: s.home,
       PATH: `${s.bin}:${process.env.PATH}`,
       STUB_RACE_ARGV: s.argvFile,
+      STUB_RACE_VIOLATIONS: JSON.stringify(violations),
     })
     try {
       return await rc.runCanary(plan, {
@@ -1292,6 +1355,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
         ['HOME', saved.HOME],
         ['PATH', saved.PATH],
         ['STUB_RACE_ARGV', saved.STUB],
+        ['STUB_RACE_VIOLATIONS', saved.VIOLATIONS],
       ] as const)
         if (v === undefined) delete process.env[k]
         else process.env[k] = v
@@ -1328,6 +1392,28 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.deepEqual(report.fairness.codes, [])
     assert.equal(report.fairness.cells[0].liveness.redirected, true)
     assert.equal(JSON.stringify(report).includes('127.0.0.1:1/login'), false)
+  })
+
+  it('a blocking scorecard fairness code fails an otherwise green race (real babysitter -> stub race)', async () => {
+    const s = setup(['coding-swarm-coordinator'], 'canary-unfair', null)
+    const violation = {
+      code: 'TARGET_LIVENESS_LOST',
+      engineId: 'coding-swarm-coordinator',
+      target: 'formbricks-clean',
+      host: 'local',
+      detail: 'post-cell probe refused',
+    }
+    const report = await raceLocal(s, 'canary-unfair', ['--engine', 'coordinator'], [violation])
+    assert.deepEqual(report.fairness.codes, ['TARGET_LIVENESS_LOST'])
+    assert.equal(report.rows[0].confirmed, 1, 'the per-engine rows alone would have passed')
+    assert.equal(report.verdict, 'FAIL')
+    assert.deepEqual(report.failures, [
+      {
+        engine: 'coding-swarm-coordinator',
+        reason: 'fairness_violation',
+        detail: 'TARGET_LIVENESS_LOST target=formbricks-clean host=local post-cell probe refused',
+      },
+    ])
   })
 
   it('--no-repo forwards black-box mode to the real race argv and records noRepo: true', async () => {

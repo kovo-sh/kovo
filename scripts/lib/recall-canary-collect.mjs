@@ -51,6 +51,15 @@ export function lastJsonLine(text) {
   return null
 }
 
+/** Parsed JSON file, or `null` when it is absent or unparseable (callers fail closed on `null`). */
+export const readJsonOrNull = path => {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
 const isKovoRunProve = command => {
   const c = typeof command === 'string' ? command.trimStart() : ''
   return c.startsWith('kovo-run') && c.includes('--prove')

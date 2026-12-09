@@ -127,8 +127,28 @@ describe('check-port-optionality.mts (real process)', () => {
 
     const bare = fixture(files, null)
     const missing = run(['--root', bare])
-    assert.equal(missing.status, 1)
+    assert.equal(missing.status, 2, 'a deleted baseline is a usage error (exit 2), never a pass')
     assert.match(missing.stderr, /baseline missing/)
     assert.equal(run(['--root', bare, '--write-baseline']).status, 0)
+  })
+
+  it('worker-gate registers the ratchet even when the baseline is deleted (fails closed, never skipped)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-port-optionality-gate-'))
+    tmps.push(root)
+    mkdirSync(join(root, 'scripts'))
+    for (const f of ['worker-gate.sh', 'check-port-optionality.mts'])
+      writeFileSync(join(root, 'scripts', f), readFileSync(join(REPO_ROOT, 'scripts', f)))
+    const gate = spawnSync('bash', ['scripts/worker-gate.sh', '--print-static-checks'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
+    assert.equal(gate.status, 0, gate.stderr)
+    const line = gate.stdout.split('\n').find(l => l.includes('scripts/check-port-optionality.mts'))
+    assert.ok(line, 'check-port-optionality must be registered without a baseline file')
+    assert.deepEqual(line.split('\t').slice(1), ['node', 'scripts/check-port-optionality.mts'])
+    const missing = run(['--root', root])
+    assert.equal(missing.status, 2, missing.stderr)
+    assert.match(missing.stderr, /baseline missing/)
   })
 })

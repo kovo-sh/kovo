@@ -14,6 +14,7 @@
  * Any fingerprint not in the baseline fails closed (exit 1). Baselined entries gone from code pass and are
  * reported so the baseline can shrink. `--write-baseline` (alias `--update-baseline`) initializes a missing
  * baseline or shrinks an existing one; it refuses (exit 1) while any new entry exists, so it never admits one.
+ * A missing baseline (without `--write-baseline`) exits 2.
  *
  *   node scripts/check-port-optionality.mts [--json] [--root <dir>] [--baseline <path>] [--write-baseline]
  */
@@ -204,6 +205,9 @@ function loadBaseline(path: string): string[] {
   return doc.entries
 }
 
+/** The baseline file is absent (exit 2): a deleted ratchet is a usage error, never a silent pass or skip. */
+class PortOptionalityBaselineMissing extends Error {}
+
 export function runCheckPortOptionality(opts: {
   rootDir: string
   baselinePath?: string
@@ -215,7 +219,7 @@ export function runCheckPortOptionality(opts: {
   const currentKeys = uniqueSorted(violations.map(v => v.fingerprint))
   const initializing = opts.writeBaseline === true && !existsSync(baselinePath)
   if (!initializing && !existsSync(baselinePath))
-    throw new Error(
+    throw new PortOptionalityBaselineMissing(
       `${relative(rootDir, baselinePath)}: baseline missing (initialize with --write-baseline)`,
     )
   const baseline = initializing ? currentKeys : loadBaseline(baselinePath)
@@ -285,7 +289,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): void {
     })
   } catch (err) {
     process.stderr.write(`${TAG}: FAIL ${(err as Error).message}\n`)
-    process.exit(1)
+    process.exit(err instanceof PortOptionalityBaselineMissing ? 2 : 1)
   }
   if (opts.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   else {
