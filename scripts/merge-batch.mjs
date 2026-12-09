@@ -40,6 +40,8 @@
  *        KOVO_GATE_CACHE_BYPASS=1     ignore the tree-SHA refs/notes/gate-cache PASS cache (forced fresh gate run)
  *        KOVO_TSC_CACHE_DIR / KOVO_TSC_CACHE_FILE  host incremental-tsc seed a green local gate promotes its buildinfo to
  *                                     (default ~/.cache/kovo/main.tsbuildinfo; same seed as merge-stream.sh / wt-new.sh)
+ *        KOVO_MERGE_LOCK_WAIT_SEC / KOVO_MERGE_LOCK_DIR  bounded wait (default 3600) / path of the repo-wide
+ *                                     kovo-dispatch-merge.lock held across gate + landing (scripts/lib/merge-batch-build-cache.mts)
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -52,7 +54,6 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_TIMEOUT_SEC as OPUS_TIMEOUT_SEC, appendQueue, changedProdFiles } from './opus-diff-review.mjs'
-import { BUILD_SHA_STAMP, UI_BUILD_INPUT_RE_SRC } from './sync-remote-main.mjs'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
@@ -60,7 +61,8 @@ import { attributeFindings, planOpusEjection } from './lib/merge-batch-blame.mts
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
-export { DEFAULT_GATE_CMD, fastForward }
+import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
+export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const REMOTE_UNREACHABLE = 75
@@ -146,25 +148,6 @@ function runLogged(cmd, args, { cwd, env, logPath }) {
     child.on('error', () => { closeSync(fd); resolveP(127) })
     child.on('close', (code) => { closeSync(fd); resolveP(code ?? 1) })
   })
-}
-
-const UI_BUILD_INPUT_RE = new RegExp(UI_BUILD_INPUT_RE_SRC)
-
-/**
- * BH16-03: may the main checkout's build/ be shared with a gate worktree for base..tip? Only when its
- * `.kovo-build-sha` stamp is exactly `baseSha` AND base..tip touches no UI/SSR build input (mirrors
- * merge-stream.sh prepare_build + pool-scheduler remote-gate). Otherwise worker-gate.sh prebuilds fresh.
- */
-export function buildReusable(repo, baseSha, tipSha) {
-  if (!existsSync(join(repo, 'build'))) return { ok: false, reason: 'no build/' }
-  let stamp = ''
-  try { stamp = readFileSync(join(repo, BUILD_SHA_STAMP), 'utf8').split('\n')[0].trim() } catch { /* unstamped */ }
-  if (!/^[0-9a-f]{40}$/.test(stamp)) return { ok: false, reason: `${BUILD_SHA_STAMP} missing` }
-  if (stamp !== baseSha) return { ok: false, reason: `${BUILD_SHA_STAMP} ${short(stamp)} != base ${short(baseSha)}` }
-  const diff = git(repo, ['diff', '--name-only', '--no-renames', baseSha, tipSha], { allowFail: true })
-  if (!diff.ok) return { ok: false, reason: 'base..tip diff failed' }
-  const hit = diff.out.split('\n').find((f) => f && UI_BUILD_INPUT_RE.test(f))
-  return hit ? { ok: false, reason: `UI/SSR build input changed (${hit})` } : { ok: true, reason: '' }
 }
 
 /**
@@ -338,6 +321,8 @@ export function makeDefaultGate(opts, io = {}) {
       if (rc === 0) {
         const seed = promoteTscSeed(wt, tipSha, opts.base)
         if (seed.promoted) process.stderr.write(`merge-batch: promoted the green gate tsc buildinfo to ${seed.file}\n`)
+        // runMergeBatch owns the cache (promoted only once tipSha lands); bare makeDefaultGate callers never land.
+        if (opts.buildCache && !opts.dryRun) opts.buildCache.stage(wt, tipSha)
       }
       return { ok: rc === 0, host: 'local', rc }
     } finally {
@@ -498,8 +483,17 @@ export function consumeMergeHookEnv(env = process.env) {
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
-  const envHooks = consumeMergeHookEnv()
   const repo = resolve(rawOpts.repo || git(process.cwd(), ['rev-parse', '--show-toplevel']).out)
+  const buildCache = createBuildCache(repo, (m) => process.stderr.write(`${m}\n`))
+  const run = async () => { try { return await runBatch({ ...rawOpts, repo }, deps, buildCache) } finally { buildCache.dispose() } }
+  // The merge lock is held across gate + landing so merge-stream.sh never lands underneath us (dry-runs never land).
+  const held = rawOpts.dryRun ? { acquired: true, value: await run() } : await withBatchMergeLock(repo, run, buildCache.log)
+  return held.acquired ? held.value : lockUnavailableSummary(repo, rawOpts, held.reason)
+}
+
+async function runBatch(rawOpts, deps, buildCache) {
+  const envHooks = consumeMergeHookEnv()
+  const repo = rawOpts.repo
   const opts = {
     repo, base: rawOpts.base || 'main', remoteGate: rawOpts.remoteGate || 'auto', clearRedLock: !!rawOpts.clearRedLock,
     push: !!rawOpts.push || envHooks.push,
@@ -507,6 +501,7 @@ export async function runMergeBatch(rawOpts, deps = {}) {
     dryRun: !!rawOpts.dryRun,
     stateDir: rawOpts.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
     opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1', integration: !!rawOpts.integration,
+    buildCache,
   }
   opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
   const now = deps.now || Date.now
@@ -674,6 +669,7 @@ export async function runMergeBatch(rawOpts, deps = {}) {
     if (ff.ok) {
       state.base = res.tip
       landings += 1
+      buildCache.promote(res.tip)
       for (const b of res.group) set(b.name, 'MERGED', res.tip, `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}${opusNote(b)}`)
       return
     }
