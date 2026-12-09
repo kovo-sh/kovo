@@ -13,7 +13,8 @@
  *   4. Pool placement: `retryPlacementLadder` orders the single retry's placements (a job that failed on a
  *      headless worker tries its headless siblings before the interactive `local` desktop), and
  *      `recordCooldownLease` holds a brief (POST_JOB_COOLDOWN_MS) pool-leases lease on a node whose job just
- *      ended so the next placement does not stack onto a node still cleaning up.
+ *      ended so the next placement does not stack onto a node still cleaning up; a `teardown` promise (or an
+ *      explicit `releaseCooldown(lease)`) drops it the moment cleanup finishes (the TTL is only a crash backstop).
  */
 
 import { readFileSync, statSync } from 'node:fs'
@@ -21,7 +22,7 @@ import { join } from 'node:path'
 import { extractCitedPaths, indexTrackedFiles, resolveCitedPath } from './dispatch-preflight.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mjs'
 import { buildMergeCommand } from './kovo-dispatch-results.mjs'
-import { leasesDisabled, transactPlacement } from './pool-leases.mjs'
+import { leasesDisabled, releasePlacementLease, transactPlacement } from './pool-leases.mjs'
 import { billedProfile } from './pool-headroom.mjs'
 import { JOB_PROFILES } from './pool-profiles.mjs'
 
@@ -362,7 +363,10 @@ export function repoLineCounter(repoRoot, readFile = p => readFileSync(p, 'utf8'
 // 4. Pool placement: cross-headless retry ladder + post-job cooldown lease
 // ---------------------------------------------------------------------------------------------
 
-/** How long a node stays (partially) leased after a dispatched job ends: worktree removal, pull-back, teardown. */
+/**
+ * Crash backstop for a cooldown lease nobody releases: how long a node stays (partially) leased after a dispatched
+ * job ends when no `teardown` completion / `releaseCooldown` call ends it first.
+ */
 export const POST_JOB_COOLDOWN_MS = 30_000
 /** Share of the finished job kind's JOB_PROFILES cost the cooldown lease reserves. */
 const COOLDOWN_COST_SHARE = 0.25
@@ -396,8 +400,10 @@ export function retryPlacementLadder({ node, pool, registry }) {
  * Hold a short cooldown placement lease on `node` after a dispatched job finished there, so the next placement
  * (any process sharing the pool-leases ledger) does not stack onto a node still doing post-job cleanup. The lease
  * reserves COOLDOWN_COST_SHARE of the kind's billed cost (pool-headroom `billedProfile`; no container slot), is owned by this process, and
- * expires after `ttlMs`. `registry` supplies the node's local/host fields. leaseOpts: pool-leases { env, store,
- * path, now }. Returns the lease, or null when leases are off (tests, KOVO_POOL_LEASES_OFF) or on a ledger error,
+ * expires after `ttlMs` unless released first. `teardown` (optional promise for the node's worktree removal /
+ * pull-back) releases the lease the moment it settles (fulfilled or rejected), so DAG waves never idle out the TTL.
+ * `registry` supplies the node's local/host fields. leaseOpts: pool-leases { env, store, path, now }. Returns the
+ * lease, or null when leases are off (tests, KOVO_POOL_LEASES_OFF) or on a ledger error,
  * which is reported as ONE `POOL_COOLDOWN_SKIPPED` stderr line and never thrown into the dispatch flow.
  */
 export function recordCooldownLease({
@@ -406,6 +412,7 @@ export function recordCooldownLease({
   ttlMs = POST_JOB_COOLDOWN_MS,
   registry = [],
   stderr = process.stderr,
+  teardown,
   ...leaseOpts
 }) {
   if (!node || typeof node !== 'string') return null
@@ -426,8 +433,9 @@ export function recordCooldownLease({
   const prof = JOB_PROFILES[jobKind]
     ? billedProfile(JOB_PROFILES[jobKind], jobKind)
     : { cores: 0, ramGb: 0 }
+  let lease
   try {
-    return transactPlacement({
+    lease = transactPlacement({
       ...leaseOpts,
       select: () => decision,
       lease: () => ({
@@ -445,5 +453,28 @@ export function recordCooldownLease({
       `[kovo-dispatch] POOL_COOLDOWN_SKIPPED node=${node} reason=${err?.name ?? 'Error'}\n`,
     )
     return null
+  }
+  if (lease && teardown) {
+    const release = () => releaseCooldown(lease, { stderr, ...leaseOpts })
+    Promise.resolve(teardown).then(release, release)
+  }
+  return lease
+}
+
+/**
+ * Teardown-complete hook: drop a `recordCooldownLease` lease now (worktree removal / pull-back finished) instead
+ * of waiting out its ttlMs. Idempotent (an already released / expired lease returns false). leaseOpts: the same
+ * pool-leases { env, store, path, now } the lease was recorded with, plus `stderr`. A ledger error is reported
+ * as ONE `POOL_COOLDOWN_RELEASE_FAILED` line (the TTL backstop still expires it) and never thrown.
+ */
+export function releaseCooldown(lease, { stderr = process.stderr, ...leaseOpts } = {}) {
+  if (!lease?.id) return false
+  try {
+    return releasePlacementLease(lease.id, leaseOpts)
+  } catch (err) {
+    stderr.write(
+      `[kovo-dispatch] POOL_COOLDOWN_RELEASE_FAILED node=${lease.node} reason=${err?.name ?? 'Error'}\n`,
+    )
+    return false
   }
 }

@@ -616,35 +616,43 @@ export function runBatch(opts, deps = {}) {
       if (running().length >= opts.maxParallel) return
       const state = await pool.state(pending)
       if (finished) return
+      // No head-of-line stall: an unplaceable job RESERVES its eligible nodes; later jobs backfill only the rest.
+      const reserved = new Set()
+      let blocked
       for (const job of pending) {
         if (finished || job.state !== 'pending') continue
         const live = running()
-        if (live.length >= opts.maxParallel) return
+        if (live.length >= opts.maxParallel) break
         job.kind ??= opts.jobKind ?? DEFAULT_JOB_KIND
-        const view = pool.view(state, job)
+        const eligible = pool.view(state, job)
+        const view = eligible.filter((n) => !reserved.has(n.name))
+        if (view.length === 0 && eligible.length > 0) continue // every eligible node is reserved ahead of it
         // One pool-leases transaction (all processes' leases folded in); lightweight jobs skip capacity waits.
         const { decision, activeLeases } = admitPending(ledger, job, view)
         const node = decision.action === 'place' ? decision.node : undefined
-        if (!node && live.length === 0 && !CAPACITY_WAIT_REASONS.includes(decision.reason)) {
+        const full = view.length === eligible.length
+        if (!node && full && live.length === 0 && !CAPACITY_WAIT_REASONS.includes(decision.reason)) {
           failUnplaceable(job, decision)
           continue
         }
         if (!node) {
-          const pendingN = jobs.filter((j) => j.state === 'pending').length
-          reporter.wait(job, decision, { activeLeases, pending: pendingN, pollMs: pool.pollMs })
-          if (!waitTimer) {
-            waitTimer = setTimeout(() => {
-              waitTimer = undefined
-              pool.invalidate()
-              schedulePool()
-            }, pool.pollMs)
-          }
-          return
+          for (const n of eligible) reserved.add(n.name)
+          blocked ??= { job, decision, activeLeases }
+          waitTimer ??= setTimeout(() => {
+            waitTimer = undefined
+            pool.invalidate()
+            schedulePool()
+          }, pool.pollMs)
+          continue
         }
+        if (blocked) stderr.write(`[run-batch] POOL_BACKFILL job=${job.name} node=${node} behind=${blocked.job.name}\n`)
         reporter.admit(job, decision)
         const target = view.find((n) => n.name === node)
         start(job, { node: target })
       }
+      // The head blocked job's wait streak is reported after backfills so a ledger release still re-runs placement.
+      const pendingN = jobs.filter((j) => j.state === 'pending').length
+      if (blocked && !finished) reporter.wait(blocked.job, blocked.decision, { ...blocked, pending: pendingN, pollMs: pool.pollMs })
     }
     const schedulePool = async () => {
       if (finished) return

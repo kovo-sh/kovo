@@ -821,13 +821,15 @@ slot_is_clean() {
   [[ -z "$porcelain" ]]
 }
 
-# Reset a worktree to <sha>: abort merges, force checkout, clean EVERYTHING except .kovo/ caches,
-# then assert a clean status and re-link node_modules. Works for slots and mktemp worktrees.
+# Reset a worktree to <sha>: abort merges, force checkout, clean EVERYTHING except .kovo/ caches and a
+# real build/ whose stamp is valid for <sha> (warm slots skip the `vite build` re-wipe), then assert a
+# clean status and re-link node_modules. Works for slots and mktemp worktrees.
 reset_worktree() {
-  local dir="$1" sha="$2"
+  local dir="$1" sha="$2" keep=()
   git -C "$dir" merge --abort >/dev/null 2>&1 || true
   git -C "$dir" checkout --quiet --detach -f "$sha" >/dev/null 2>&1 || return 1
-  git -C "$dir" clean -ffdxq -e /.kovo/ >/dev/null 2>&1 || return 1
+  [[ -d "$dir/build" && ! -L "$dir/build" ]] && build_stamp_matches "$dir/build" "$sha" && keep=(-e /build/)
+  git -C "$dir" clean -ffdxq -e /.kovo/ "${keep[@]}" >/dev/null 2>&1 || return 1
   slot_is_clean "$dir" || return 1
   link_node_modules "$dir"
 }
@@ -944,6 +946,9 @@ UI_BUILD_INPUT_RE='^src/(components|routes|styles|root\.tsx|app\.css|entry\.|fin
 # REPO_ROOT/build is reused only when its build/.kovo-build-sha stamp matches base_sha (equal, or an
 # ancestor with no UI/SSR build inputs changed since); an unstamped/stale root build is never linked.
 # A fresh worktree build is stamped with merged_sha. Returns the build exit code.
+# A preserved slot build/ (reset_worktree) is kept only while its stamp stays valid for merged_sha.
+# <defer>=1 (the default local worker-gate is build/'s only consumer): a needed build is NOT run here; worker-gate
+# builds it in the background (build-consumer suites wait for it) and stamp_gate_build stamps it after PASS.
 BUILD_STAMP_NAME=".kovo-build-sha"
 
 # build_stamp_matches <build_dir> <sha>: the bundle in <build_dir> is valid for <sha>.
@@ -957,7 +962,12 @@ build_stamp_matches() {
 }
 
 prepare_build() {
-  local base_sha="$1" merged_sha="$2" need_build=0 build_rc=0 build_target fast_mode="full" have_root_build=0
+  local base_sha="$1" merged_sha="$2" defer="${3:-0}" need_build=0 build_rc=0 build_target fast_mode="full" have_root_build=0
+  [[ "$GATE_CMD" == "$DEFAULT_GATE_CMD" ]] || defer=0 # a custom gate command owns no background prebuild
+  if [[ -d "${WORKTREE_DIR}/build" && ! -L "${WORKTREE_DIR}/build" ]] \
+    && ! build_stamp_matches "${WORKTREE_DIR}/build" "$merged_sha"; then
+    rm -rf "${WORKTREE_DIR}/build"
+  fi
   if [[ -f "${WORKTREE_DIR}/package.json" && -e "${WORKTREE_DIR}/node_modules" && ! -e "${WORKTREE_DIR}/build" ]]; then
     fast_mode="$(gate_scope_fast_test_mode "$base_sha")"
     if [[ -f "${REPO_ROOT}/build/server/server.js" && -d "${REPO_ROOT}/build/client" ]]; then
@@ -973,7 +983,9 @@ prepare_build() {
     elif (( have_root_build == 0 )) && [[ "$fast_mode" != "skip" ]]; then
       need_build=1
     fi
-    if (( need_build == 1 )); then
+    if (( need_build == 1 && defer == 1 )); then
+      say "== merge-stream: deferring client/SSR build to worker-gate's background prebuild"
+    elif (( need_build == 1 )); then
       set +e
       if (( JSON_OUT == 1 )); then
         (cd "$WORKTREE_DIR" && npm run build) >&2
@@ -995,6 +1007,14 @@ prepare_build() {
     fi
   fi
   return "$build_rc"
+}
+
+# stamp_gate_build <merged_sha>: after a PASSING local gate, stamp the unstamped build/ worker-gate's
+# prebuild produced, so the next warm-slot reset keeps it (reset_worktree).
+stamp_gate_build() {
+  local b="${WORKTREE_DIR}/build"
+  [[ -d "$b" && ! -L "$b" && -f "$b/server/server.js" && -d "$b/client" && ! -f "$b/${BUILD_STAMP_NAME}" ]] || return 0
+  printf '%s\n' "$1" >"$b/${BUILD_STAMP_NAME}" 2>/dev/null || true
 }
 
 # resolve_remote_gate_host [exclude]: returns "local" or a remote SSH host alias for the merged-tree gate
@@ -1638,7 +1658,7 @@ if (( TRAIN == 1 )); then
     if (( ran_remote == 0 )); then
       echo "== merge-train: gate #${TRAIN_GATE_RUNS} on ${BASE_REF}@${CUR_BASE:0:8} + [${label}] -> ${BUILT_TIP:0:8}" >&2
       set +e
-      prepare_build "$CUR_BASE" "$BUILT_TIP"
+      prepare_build "$CUR_BASE" "$BUILT_TIP" 1
       build_rc=$?
       set -e
       if (( build_rc != 0 )); then
@@ -1649,6 +1669,7 @@ if (( TRAIN == 1 )); then
         echo "TRAIN_GATE FAIL [${label}]" >&2
         return 1
       fi
+      stamp_gate_build "$BUILT_TIP"
     fi
     release_merge_gate_lease
     if [[ "$SKIP_KERNEL_REVIEW" != "1" ]] && ! JSON_OUT=1 run_kernel_review "$WORKTREE_DIR" "$CUR_BASE"; then
@@ -1864,7 +1885,10 @@ if (( gate_ran_remote == 0 )); then
   # 3b. Prepare build/ before worker-gate.sh.
   build_rc=0
   set +e
-  prepare_build "$BASE_SHA" "$MERGED_SHA"
+  # The parallel Layer-1 flip gate also consumes build/: only a gate-only merge defers the build to worker-gate.
+  defer_build=1
+  early_layer1_wanted "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" "${STREAM_REF:-$BASE_REF}" && defer_build=0
+  prepare_build "$BASE_SHA" "$MERGED_SHA" "$defer_build"
   build_rc=$?
   set -e
   if (( build_rc != 0 )); then
@@ -1888,6 +1912,7 @@ if (( gate_ran_remote == 0 )); then
     emit_result "GATE_FAILED" "false" "merged-tree gate exited ${gate_rc}; '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" "$BASE_SHA" "$MERGED_SHA" "$elapsed" "false"
     exit "$gate_rc"
   fi
+  stamp_gate_build "$MERGED_SHA"
 fi
 
 # Gate finished: free the merge-gate placement lease now (EXIT trap covers the early-exit paths).
