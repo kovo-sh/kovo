@@ -79,14 +79,30 @@ const BURST: readonly Op[] = [
   [2, 200],
   [4, 409],
 ]
+// A reconcilable lost update: serial and burst admit the SAME requests (1 and 2), the burst ends 5 instead of 3.
+const SUBSET: readonly Op[] = [
+  [1, 200],
+  [2, 200],
+  [4, 409],
+]
 const verdictOf = (i: EconomicConservationInput) => {
   const v = evaluateEconomicConservation(i)
   return [v.confirmed, v.subRule, v.rejectedBy]
 }
 
 describe('economic conservation exact per-commit reconciliation', () => {
-  it('rejects the legal heterogeneous reordering when committed amounts reconcile exactly (0 FP)', () => {
+  it('rejects the legal heterogeneous reordering even when committed amounts are attested (0 FP)', () => {
+    // The burst admits a request the serial twin never reconciled against the leaf: its leaf effect is unwitnessed.
     assert.deepEqual(verdictOf(input(SERIAL, 0, BURST, 3, 'json:$.debited')), [
+      false,
+      null,
+      'unattributed_heterogeneous_commits',
+    ])
+    assert.deepEqual(
+      verdictOf(input(SERIAL, 0, BURST, 5, 'json:$.debited'))[2],
+      'unattributed_heterogeneous_commits',
+    )
+    assert.deepEqual(verdictOf(input(SUBSET, 3, SUBSET, 3, 'json:$.debited')), [
       false,
       null,
       'burst_conserved',
@@ -132,7 +148,7 @@ describe('economic conservation exact per-commit reconciliation', () => {
   })
 
   it('confirms an attributed heterogeneous lost update (6 -> -1,-2 accepted, ends 5 instead of 3)', () => {
-    assert.deepEqual(verdictOf(input(SERIAL, 0, BURST, 5, 'json:$.debited')), [
+    assert.deepEqual(verdictOf(input(SUBSET, 3, SUBSET, 5, 'json:$.debited')), [
       true,
       'lost_update',
       null,
@@ -141,13 +157,64 @@ describe('economic conservation exact per-commit reconciliation', () => {
 
   it('rejects a burst residual that is not a shortfall of committed value', () => {
     assert.deepEqual(
-      verdictOf(input(SERIAL, 0, BURST, 7, 'json:$.debited'))[2],
+      verdictOf(input(SUBSET, 3, SUBSET, 7, 'json:$.debited'))[2],
       'burst_delta_outside_admitted_range',
     )
     assert.deepEqual(
-      verdictOf(input(SERIAL, 0, BURST, 1, 'json:$.debited'))[2],
+      verdictOf(input(SUBSET, 3, SUBSET, 1, 'json:$.debited'))[2],
       'burst_delta_outside_admitted_range',
     )
+  })
+
+  it('rejects a burst-only commit whose leaf effect the serial twin never witnessed (cross-account, 0 FP)', () => {
+    // Correct ledger, honest committed path: main 6 debits 5, transfers 1 to savings; a savings debit of 2 is refused
+    // serially (savings 1) but admitted in the burst after the transfer. The main balance moved 6 of 8 committed.
+    const op = (
+      id: string,
+      seq: number,
+      path: string,
+      body: object,
+      status: number,
+      debited: number,
+    ) =>
+      ex(id, seq, {
+        method: 'POST',
+        path,
+        status,
+        requestHeaders: JSON_H,
+        requestBody: JSON.stringify(body),
+        responseBody: JSON.stringify(
+          status === 200 ? { debited } : { error: 'insufficient_funds' },
+        ),
+      })
+    const r1 = ['/api/wallet/debit', { amount: 5 }] as const
+    const r2 = ['/api/wallet/transfer', { amount: 1, to: 'savings' }] as const
+    const r3 = ['/api/wallet/debit', { amount: 2, wallet: 'savings' }] as const
+    const v = evaluateEconomicConservation({
+      leafPath: 'json:$.wallet.balance',
+      committedAmountLeafPath: 'json:$.debited',
+      zeroInterveningMutations: true,
+      serialTwin: {
+        before: read('s-before', 1, 6),
+        mutations: [
+          op('s-m0', 2, ...r3, 409, 0),
+          op('s-m1', 3, ...r1, 200, 5),
+          op('s-m2', 4, ...r2, 200, 1),
+        ],
+        after: read('s-after', 5, 0),
+      },
+      concurrentBurst: {
+        concurrency: 3,
+        before: read('b-before', 10, 6),
+        mutations: [
+          op('b-m0', 11, ...r1, 200, 5),
+          op('b-m1', 12, ...r2, 200, 1),
+          op('b-m2', 13, ...r3, 200, 2),
+        ],
+        after: read('b-after', 14, 0),
+      },
+    })
+    assert.deepEqual([v.confirmed, v.rejectedBy], [false, 'unattributed_heterogeneous_commits'])
   })
 
   it('confirms a homogeneous lost update (two identical -2 debits on 6, ends 4 instead of 2)', () => {

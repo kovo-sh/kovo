@@ -19,8 +19,9 @@
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
  * workloads need `committedAmountLeafPath` on EVERY accepted operation's witnessed response and reconcile exactly:
- * the serial twin must satisfy `Δserial = ±Σcommitted`, and the burst confirms `lost_update` only for a non-zero
- * residual with `0 <= effect < Σcommitted`. Unattributed heterogeneous commits fail closed.
+ * the serial twin must satisfy `Δserial = ±Σcommitted`, every burst-accepted request must also be serial-accepted, and
+ * the burst confirms `lost_update` only for a non-zero residual with `0 <= effect < Σcommitted`. Unattributed
+ * heterogeneous commits fail closed.
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
@@ -114,6 +115,11 @@ function reconcileCommitted(path: string, s: ConservationTwin, b: ConservationTw
   if (sign === 0) return reject('serial_twin_unreconciled', 'the serial twin delta is not the exact sum of its committed amounts', evidence)
   // Identical amounts with DIFFERENT requests can still admit a different count under a legal reordering (R3-05 review).
   if (new Set(all).size === 1 && new Set(s.mutations.map(mutationIdentity)).size === 1) return null
+  // A request the serial twin never admitted has an unwitnessed leaf effect (another account, self-transfer, credit).
+  const seen = new Set(okS.map(mutationIdentity))
+  if (!okB.every(m => seen.has(mutationIdentity(m)))) {
+    return reject('unattributed_heterogeneous_commits', 'a burst-accepted request was never reconciled by the serial twin', evidence)
+  }
   const effect = sign * dB, residual = effect - cB
   const full = { ...evidence, burstEffect: effect, residual }
   if (near(effect, cB)) return reject('burst_conserved', 'every committed burst amount reconciles exactly (zero residual)', full)
