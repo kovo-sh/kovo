@@ -154,15 +154,14 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
       assert.ok(mentions(worker, 'prove'))
       assert.equal(mentions(worker, 'kovo-run'), false)
       assert.equal(mentions(worker, 'run_proof_script'), caps.scripts)
-      // The planner briefs the execution workers' own verdict channel next to its planning tools.
+      // The planner's own wakes only ever carry planning tools or refine_lead (`LeadPlanner.wake`): it briefs
+      // workers, so its prompt must not name a worker tool (http_request / run_proof_script / prove).
       const planner = buildSystemPrompt(rt, ORACLES)
-      const plannerOffered = [
-        ...names(planToolsFor(rt.repo)),
-        ...names(REFINE_TOOLS),
-        ...workerOffered,
-      ]
+      const plannerOffered = [...names(planToolsFor(rt.repo)), ...names(REFINE_TOOLS)]
       assert.deepEqual(unbacked(planner, plannerOffered), [])
-      assert.equal(mentions(planner, 'kovo-run'), false)
+      for (const n of ['kovo-run', 'http_request', 'run_proof_script', 'prove']) {
+        assert.equal(mentions(planner, n), false, n)
+      }
     })
 
     test(`accelerated (${label(caps)}): run_proof_script + prove_kernel, never kovo-run`, () => {

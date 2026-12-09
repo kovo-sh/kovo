@@ -384,6 +384,10 @@ describe('codingSwarmMinimalEngine', () => {
     ]
     const vault = { listTemplates: () => templates, roleDenialCount: () => 0 }
     assert.deepEqual(await areasFor({ repo: null, vault }), ['http:/orders', 'http:/users'])
+    // A Server Action whose opId rides beside the page path leases its own opId-aware area.
+    const action = [{ method: 'POST', pathTemplate: '/page', opId: 'next-action:00ab' }]
+    const actionVault = { listTemplates: () => action, roleDenialCount: () => 0 }
+    assert.deepEqual(await areasFor({ repo: null, vault: actionVault }), ['http:/page#next-action'])
     assert.deepEqual(await areasFor({ repo: null }), [`origin:${TARGET}`])
   })
 

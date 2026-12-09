@@ -227,9 +227,7 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
     const pending = unvisited()
     // Anti-pileup: one wave prefers families no open lead targets yet, even under a rank-major queue.
     const busy = new Set(
-      [...board.leads.values()]
-        .filter(l => l.status === 'open')
-        .map(l => leadFamilyOf(l.pathTemplate)),
+      [...board.leads.values()].filter(l => l.status === 'open').map(l => leadFamilyOf(l)),
     )
     let open = openLeadCount(board)
     let posted = 0
@@ -244,7 +242,7 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
         brief: projectedBrief(t),
       })
       rt.telemetry.recordCounter('coding_swarm_high_coord.projected_leads')
-      busy.add(leadFamilyOf(t.pathTemplate))
+      busy.add(leadFamilyOf(t))
       open += 1
       posted += 1
     }

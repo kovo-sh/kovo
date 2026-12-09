@@ -331,6 +331,35 @@ export function assignStartingFocusFamilies(
   return out
 }
 
+/** Board / lease label prefix of an area derived from broker-observed wire templates. */
+const HTTP_AREA_PREFIX = 'http:'
+
+/**
+ * Lease label of the HTTP area a wire template belongs to: the shared opId-aware API namespace of its route family,
+ * so object-id segments never lead an area and a Server Action / RPC op multiplexed on a page path gets its own
+ * `#<protocol>` area (`http:/page#next-action`) instead of collapsing into the bare page.
+ */
+export function httpAreaOf(template: {
+  readonly pathTemplate: string
+  readonly opId?: string
+}): string {
+  const family = extractRouteFamily(template.pathTemplate, template.opId)
+  return `${HTTP_AREA_PREFIX}${extractApiNamespace(family, undefined)}`
+}
+
+/**
+ * Take the next starting focus family for a leased area from a priority-ordered focus queue (the full
+ * `assignStartingFocusFamilies` order, mutated in place). An HTTP area takes the best remaining family inside its own
+ * opId-aware namespace (same key as `httpAreaOf` and `AdvisoryFamilyEntry.namespace`), so its focus is a family the
+ * advisory map actually lists; any other area takes the queue head. `undefined` when nothing matches.
+ */
+export function takeAreaFocusFamily(queue: string[], area: string): string | undefined {
+  if (!area.startsWith(`${HTTP_AREA_PREFIX}/`)) return queue.shift()
+  const namespace = extractApiNamespace(area.slice(HTTP_AREA_PREFIX.length), undefined)
+  const idx = queue.findIndex(f => extractApiNamespace(f, undefined) === namespace)
+  return idx < 0 ? undefined : queue.splice(idx, 1)[0]
+}
+
 /**
  * One compact, high-signal line per route/RPC family. `collapseStaticActions` replaces uncompiled `#action:<export>`
  * opIds with their count (used while compiled wire-ready actions are listed above the families).

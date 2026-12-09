@@ -28,10 +28,11 @@ export function buildSystemPrompt(rt: HighCoordRuntime, oracles: readonly string
     'When a worker escalates a stuck lead, read the exact { failedStage, reasonCode } history, diagnose the',
     'structural mismatch (wrong premise, wrong persona pair, wrong route shape, wrong oracle), and call refine_lead.',
     // Workers settle through proof scripts: lead oracles must be canonical script oracles the host can route. The
-    // API (incl. the verdict channel) is the execution workers' own (`worker-prompt.ts`), never the minimal shell.
+    // planner only holds planning tools / refine_lead (`LeadPlanner.wake`), so it gets the Script API core plus the
+    // `brief` channel, which names no request, script, or verdict tool (`tests/engine-prompt-tool-parity.test.ts`).
     rt.kernel.runProofScript
       ? 'Pick lead oracles workers can settle by script; brief the matching skeleton.\n' +
-        codingSwarmProofApiPreamble('run_proof_script+prove')
+        codingSwarmProofApiPreamble('brief')
       : '',
   ]
     .filter(Boolean)

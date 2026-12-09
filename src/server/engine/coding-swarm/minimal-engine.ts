@@ -48,7 +48,12 @@ import {
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
 import { MinimalSwarmBoard } from './board.ts'
-import { assignStartingFocusFamilies, buildAdvisorySurfaceMap } from './advisory-surface-map.ts'
+import {
+  assignStartingFocusFamilies,
+  buildAdvisorySurfaceMap,
+  httpAreaOf,
+  takeAreaFocusFamily,
+} from './advisory-surface-map.ts'
 import {
   awaitCoverageAssignment,
   coverageWorkLabel,
@@ -85,9 +90,6 @@ function upstreamOutageStatus(error: unknown): number | null {
     : null
 }
 
-const isParamSegment = (seg: string): boolean =>
-  seg.startsWith(':') || (seg.startsWith('{') && seg.endsWith('}'))
-
 /**
  * Areas from the repo's own directory structure: strip the single-child directory chain shared by every file
  * (structural, no name matching), then one area per remaining top-level entry.
@@ -112,14 +114,11 @@ function repoAreas(files: readonly string[]): string[] {
   return [...areas].sort()
 }
 
-/** Areas from broker-observed wire templates: first static path segment per template. */
-function templateAreas(templates: readonly { readonly pathTemplate: string }[]): string[] {
-  const areas = new Set<string>()
-  for (const t of templates) {
-    const seg = t.pathTemplate.split('/').find(s => s.length > 0 && !isParamSegment(s))
-    areas.add(`http:/${seg ?? ''}`)
-  }
-  return [...areas].sort()
+/** Areas from broker-observed wire templates: the opId-aware namespace of each template's family (`httpAreaOf`). */
+function templateAreas(
+  templates: readonly { readonly pathTemplate: string; readonly opId?: string }[],
+): string[] {
+  return [...new Set(templates.map(httpAreaOf))].sort()
 }
 
 async function discoverAreas(rt: MinimalSwarmRuntime, target: string): Promise<string[]> {
@@ -313,17 +312,19 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
       coverage?.yieldDecision() === 'continue' ? null : await discoverAreas(srt, cfg.target)
     const queue = [...(areas ?? [])]
     const queued = new Set(queue)
-    const areaFocusQueue =
+    // Full priority order of the opId-aware advisory families: HTTP areas take their focus from it by namespace.
+    const advisoryFamilies =
       areas !== null
-        ? assignStartingFocusFamilies(
-            buildAdvisorySurfaceMap({
-              wireTemplates: srt.vault.listTemplates(),
-              surfaceTemplates: srt.surface.read()?.templates ?? [],
-              board,
-            }).families,
-            Math.max(concurrency, queue.length),
-          ).filter((f): f is string => f !== null)
+        ? buildAdvisorySurfaceMap({
+            wireTemplates: srt.vault.listTemplates(),
+            surfaceTemplates: srt.surface.read()?.templates ?? [],
+            board,
+          }).families
         : []
+    const areaFocusQueue = assignStartingFocusFamilies(
+      advisoryFamilies,
+      advisoryFamilies.length,
+    ).filter((f): f is string => f !== null)
     let leadSeq = 0
     const pullLeads = () => {
       const delta = board.snapshotDelta(leadSeq)
@@ -350,9 +351,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
           counter('lease.collision')
           continue
         }
-        const suggestedFocusFamily = area.startsWith('http:/')
-          ? extractRouteFamily(area.slice('http:'.length), undefined)
-          : areaFocusQueue.shift()
+        const suggestedFocusFamily = takeAreaFocusFamily(areaFocusQueue, area)
         if (suggestedFocusFamily !== undefined) board.touchFamily(workerId, suggestedFocusFamily)
         await runWorker(workerId, area, {
           ...(suggestedFocusFamily !== undefined ? { suggestedFocusFamily } : {}),

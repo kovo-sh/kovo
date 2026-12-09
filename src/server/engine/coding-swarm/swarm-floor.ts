@@ -364,7 +364,7 @@ const BOOLEAN_STYLES_TEXT = quotedList(ALLOWED_BOOLEAN_STYLES, '|')
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verification scripts run in a host sandbox):
 - A script is the BODY of an async function with kovo as a global: use await and return directly. NEVER write
   top-level import / export statements or require() calls (there is no module loader; they fail to compile).
-- Every live HTTP request goes through kovo.http / kovo.get inside a script. Never shell out to curl or wget: worker
+- Inside a script every live HTTP request goes through kovo.http / kovo.get. Never shell out to curl or wget: worker
   sandboxes run with no network egress (--network none) and ship no curl (exit 127).
 - await kovo.http(persona, { url, method?, headers?, json?, body?, role? }) or kovo.http(persona, url, { method?, headers?, query?, json?, form?, body?, multipart?, bodyBase64?, role? }) -> { status, ok, headers, header(name), location, cookies, body, exchangeId, json(), match(), input(), meta() }. Verb shortcuts: kovo.get / kovo.post / kovo.put / kovo.patch / kovo.delete. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
   'beforeRead', 'probe', 'afterRead', 'attackerBaseline', 'control', 'privilegedControl', 'baseline'.
@@ -378,13 +378,15 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
 - kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 0 | 1 | 2;
   kovo.personas, kovo.origin, kovo.origins = read-only scope metadata.
 - kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
-  warn / error lines are buffered. Both are echoed by explore runs and by a rejected verdict.
+  warn / error lines are buffered. Both are echoed back by a rejected verdict (and by an explore run where the
+  channel section below offers one).
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
 Source-to-live discovery (first principles): the host surface index (/surface/, your packet, the wire-template
 digest) is an advisory starting point, NOT complete. Whenever source code reveals a handler, RPC, GraphQL operation,
-or Server Action whose live wire id or nested path parameters are missing from it, resolve them yourself in a script:
-kovo.get a live API collection as a credentialed persona for real object ids, and kovo.get the page that renders the
-operation, then each of its <script src> bundles (body / match()), to read the live wire id and request schema.
+or Server Action whose live wire id or nested path parameters are missing from it, resolve them with live reads
+before proving (the channel section below names how live reads are made): read a live API collection as a
+credentialed persona for real object ids, and read the page that renders the operation, then each of its
+<script src> bundles, to recover the live wire id and request schema.
 Canonical proof-script oracles (settle with exactly one oracle plus its mode; single-hop evidence cannot settle them):
 ${SCRIPT_ORACLE_LINES}
 Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal reads, anonymous control denied:
@@ -408,32 +410,42 @@ rejection read failedStage, reasonCode, trace, roundDiff, expectedRoles and hint
 resubmit.`
 
 /**
- * How an engine submits scripts and evidence to the host kernel, named after the tools it actually offers:
- * `bash` (`minimal`: the `kovo-run` shell command), `run_proof_script+prove` (`high-coord`),
- * `run_proof_script+prove_kernel` (`accelerated`).
+ * How an engine's prompt recipient explores and submits scripts / evidence, named after the tools it actually
+ * offers: `bash` (`minimal`: the `kovo-run` shell command), `run_proof_script+prove` (`high-coord` workers),
+ * `run_proof_script+prove_kernel` (`accelerated`), and `brief` (the `high-coord` LeadCoordinator: planning tools
+ * only, so its section names no request, script, or verdict tool and hands live reads to the execution workers).
  */
 export type ProofVerdictChannel =
   | 'bash'
   | 'run_proof_script+prove'
   | 'run_proof_script+prove_kernel'
+  | 'brief'
 
-const SCRIPT_TOOL_LINE =
+const SCRIPT_TOOL_LINES =
+  '- Live reads and exploration: http_request (ONE request per call; its x-kovo-exchange-id is evidence). Resolve\n' +
+  '  missing live ids with http_request reads BEFORE writing a script.\n' +
   '- run_proof_script({ oracle, mode, script, ... }) runs the script in two fresh isolated rounds settled ONLY by\n' +
-  '  the host kernel (its return value is ignored). Explore first with http_request; submit scripts only through\n' +
-  '  this tool (there is no shell wrapper for scripts).'
+  '  the host kernel. It needs an oracle and ignores the script return value: never use it to explore. Submit\n' +
+  '  scripts only through this tool (there is no shell wrapper for scripts).'
 const evidenceToolLine = (tool: string): string =>
   `- ${tool}({ oracle, hypothesis, evidenceRefs }) submits single-hop evidence: the x-kovo-exchange-id values of\n` +
   '  the control and variant http_request exchanges.'
 
 const VERDICT_CHANNEL_SECTIONS: Readonly<Record<ProofVerdictChannel, string>> = {
   bash: `Verdict channel (the kovo-run shell command inside the bash tool):
-- kovo-run <<'EOF' ... EOF explores: ONE round (kovo.round 0) that never settles; prints [r<N>], a table of every
-  exchange (persona, method, path, status, length, preview), console.* lines and the script's return value.
+- kovo-run <<'EOF' ... EOF explores (and makes every live read): ONE round (kovo.round 0) that never settles; prints
+  [r<N>], a table of every exchange (persona, method, path, status, length, preview), console.* lines and the
+  script's return value. Resolve missing live ids with kovo.get reads in an explore script BEFORE proving.
 - kovo-run --prove <oracle> --mode <mode> [--from r<N>] proves: the script (heredoc, or explore script r<N>) runs in
   two fresh isolated rounds settled ONLY by the host kernel; its return value is ignored.
 - Never call curl or wget in bash: use kovo-run with kovo.get(persona, path) / kovo.http(...) for every live request.`,
-  'run_proof_script+prove': `Verdict channel (tools):\n${SCRIPT_TOOL_LINE}\n${evidenceToolLine('prove')}`,
-  'run_proof_script+prove_kernel': `Verdict channel (tools):\n${SCRIPT_TOOL_LINE}\n${evidenceToolLine('prove_kernel')}`,
+  'run_proof_script+prove': `Verdict channel (tools):\n${SCRIPT_TOOL_LINES}\n${evidenceToolLine('prove')}`,
+  'run_proof_script+prove_kernel': `Verdict channel (tools):\n${SCRIPT_TOOL_LINES}\n${evidenceToolLine('prove_kernel')}`,
+  brief: `Briefing channel (you plan; execution workers act):
+- You never send requests, run scripts, or submit evidence yourself. Brief each lead with its oracle, mode, persona
+  pair, and the matching skeleton; execution workers make the live reads and submit the script with their own tools.
+- When source reveals an operation whose live wire id or path parameters are missing from the surface index, say so
+  in the brief (where the operation is rendered and which collection holds real ids) so the worker resolves it first.`,
 }
 
 /** Engine system-prompt preamble: the engine-neutral Script API core plus the engine's own verdict-channel section. */
