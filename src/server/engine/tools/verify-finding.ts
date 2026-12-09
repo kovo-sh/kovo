@@ -301,6 +301,8 @@ async function settleWitnessReplay(
     ...(deps.secrets ? { secrets: deps.secrets } : {}),
     ...(deps.emit ? { emit: ev => deps.emit?.(ev) } : {}),
     ...(deps.kisSink ? { kisSink: deps.kisSink } : {}),
+    // R305-GRANT-01: the run-wide log (sibling workers' grants) feeds the kernel's `priorRunGrants` veto.
+    runLog: deps.factLog,
   })
   return { ...verdict, mode: 'A' }
 }

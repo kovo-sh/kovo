@@ -104,6 +104,7 @@ import {
   type ProveSessionEnd,
 } from './prove-host-ports.ts'
 import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
+import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import {
   attestRoundOobCustody,
   isOobReceiptClass,
@@ -631,6 +632,14 @@ export class CodingProveHost {
     return createHash('sha256').update(`${this.runId}:${persona}`).digest('hex').slice(0, 24)
   }
 
+  /** R305-GRANT-01: run-wide fact-log exchanges outside this round (sibling workers' grants) for the kernel veto. */
+  private priorRunGrantsOf(state: RoundState): ReturnType<typeof provePriorRunGrants> {
+    return provePriorRunGrants(this.evidence, state.exchanges, {
+      personaInfoOf: p => this.personaInfoOf(p),
+      credentialFingerprintOf: p => this.credentialFingerprintOf(p),
+    })
+  }
+
   private personaInfoOf(persona: string): CodingProvePersonaInfo {
     const known = this.personaMap.get(persona) ?? this.personaMap.get(canonicalPersonaId(persona))
     if (known) return known
@@ -1098,6 +1107,7 @@ export class CodingProveHost {
       controlExchanges: controlExchanges.map(toTenancyExchange),
       anonExchanges: anonExchanges.map(toTenancyExchange),
       transcript: state.exchanges.map(toTenancyExchange),
+      ...this.priorRunGrantsOf(state),
     })
 
     const result = tenancyVerdictResult(verdict, probe.path, state.exchanges)
@@ -1126,6 +1136,7 @@ export class CodingProveHost {
       credentialFingerprintOf: (p: string) => this.credentialFingerprintOf(p),
       getRoleDenialWitnesses: this.getRoleDenialWitnesses,
       ensureAnonControl: (probe: RecordedRoundExchange) => this.ensureAnonControl(state, probe),
+      priorRunGrantsOf: () => this.priorRunGrantsOf(state),
     }
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
@@ -1148,7 +1159,7 @@ export class CodingProveHost {
       return { confirmed: false, pathTemplate, failedStage: plan.reasonCode, ...plan }
     // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
     await this.ensureAnonControl(state, plan.probe)
-    const verdict = this.kernel.evaluateTenancyCanary(plan.kernelInput())
+    const verdict = this.kernel.evaluateTenancyCanary({ ...plan.kernelInput(), ...this.priorRunGrantsOf(state) })
     return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
   }
 
