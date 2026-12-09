@@ -787,7 +787,7 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
     )
     await run(f.rt)
     assert.equal(c(f.counters, 'start_mode.coordinator'), 1)
-    assert.equal(c(f.counters, 'worker.started'), 3)
+    assert.equal(c(f.counters, 'worker.started'), 4, 'the t=0 warm lead + one worker per area')
     assert.equal(c(f.counters, 'llm.failure.isolated'), 1)
     assert.equal(c(f.counters, 'worker.failed_isolated.http_429'), 1)
     assert.equal(c(f.counters, 'worker.stop.failed_isolated'), 1)
@@ -801,9 +801,9 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
       run(outage.rt),
       (e: unknown) =>
         e instanceof AggregateError &&
-        /all 3 worker\(s\) failed on isolated provider outages/.test(e.message),
+        /all 4 worker\(s\) failed on isolated provider outages/.test(e.message),
     )
-    assert.equal(c(outage.counters, 'llm.failure.isolated'), 3)
+    assert.equal(c(outage.counters, 'llm.failure.isolated'), 4, 'the warm lead + 3 area workers')
     assert.equal(c(outage.counters, 'stop.worker_failed'), 1)
     const rejected = swarmRuntime(area =>
       area.endsWith('svc/web') ? new LlmUpstreamHttpError(400, 'HTTP 400') : null,

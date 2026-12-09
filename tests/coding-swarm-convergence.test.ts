@@ -216,7 +216,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
           // Steer only once w2's first turn is in flight, so the note lands at its NEXT turn boundary.
           await w2Serving.promise
           return reply('steer', [
-            ['message_worker', { workerId: 'w2', message: 'steer: compare bob against alice' }],
+            ['message_worker', { workerId: 'w3', message: 'steer: compare bob against alice' }],
           ])
         }
         if (turn === 2) steered.resolve() // the steering note is queued on w2's inbox by now
@@ -225,19 +225,22 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
           const body = JSON.parse(last.split('\n[host progress]')[0]!) as { reports: unknown[] }
           reports += body.reports.length
         }
-        if (reports < 2) return reply('collect', [['wait_for_workers', {}]])
+        if (reports < 3) return reply('collect', [['wait_for_workers', {}]])
         return reply('finish', [['finish_scan', { summary: 'done' }]])
       }
-      if (id === 'w1') {
+      // F1: the warm whole-target lead (w1) holds slot 1 from t=0; it settles at once here.
+      if (req.messages.some(m => m.content?.includes('[solo-lead brief]')))
+        return reply('lead done')
+      if (id === 'w2') {
         if (turn === 0) {
-          await w2Serving.promise // w2's opening is frozen before w1 posts
-          return reply('post', [bash('kovo-board fact w1 saw an owner check gap')])
+          await w2Serving.promise // w3's opening is frozen before w2 posts
+          return reply('post', [bash('kovo-board fact w2 saw an owner check gap')])
         }
         if (turn === 1) {
-          w1Posted.resolve() // the fact is on the board before w1's second turn
+          w1Posted.resolve() // the fact is on the board before w2's second turn
           return reply('explore', [explore()])
         }
-        return reply('w1 done')
+        return reply('w2 done')
       }
       if (turn === 0) {
         w2Serving.resolve()
@@ -245,7 +248,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
         return reply('explore', [explore()])
       }
       if (turn === 1) return reply('prove', [prove()])
-      return reply('w2 done')
+      return reply('w3 done')
     })
     const { rt, counters } = fakeRuntime(port)
     const result = await runEngine(rt, 2)
@@ -255,11 +258,11 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
 
     // The Coordinator session has its own system prompt: worker calls are filtered by conversation id.
     const workerCalls = calls.filter(c => !isCoordinator(c.id))
-    assert.deepEqual([...new Set(workerCalls.map(c => c.id))].sort(), ['w1', 'w2'])
+    assert.deepEqual([...new Set(workerCalls.map(c => c.id))].sort(), ['w1', 'w2', 'w3'])
     const coordinatorSystem = calls.find(c => isCoordinator(c.id))!.messages[0]!
     assert.equal(new Set(workerCalls.map(c => sha256(c.messages.slice(0, 1)))).size, 1)
     assert.notEqual(sha256(coordinatorSystem), sha256(workerCalls[0]!.messages[0]))
-    for (const id of ['w1', 'w2']) {
+    for (const id of ['w2', 'w3']) {
       const session = workerCalls.filter(c => c.id === id)
       assert.equal(new Set(session.map(c => sha256(c.messages.slice(0, 2)))).size, 1, id)
       assertAppendOnly(calls, id)
@@ -267,11 +270,11 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
     assertAppendOnly(calls, 'coordinator')
 
     // w2's sibling board delta and Coordinator steering land AFTER its first served turn (appended, not prepended).
-    const w2 = workerCalls.filter(c => c.id === 'w2')
-    const firstLen = w2[0]!.messages.length
-    const tail = w2[1]!.messages.slice(firstLen)
+    const w3 = workerCalls.filter(c => c.id === 'w3')
+    const firstLen = w3[0]!.messages.length
+    const tail = w3[1]!.messages.slice(firstLen)
     const boardAt = tail.findIndex(
-      m => m.role === 'user' && m.content?.includes('w1 saw an owner check gap'),
+      m => m.role === 'user' && m.content?.includes('w2 saw an owner check gap'),
     )
     const steerAt = tail.findIndex(
       m => m.role === 'user' && m.content?.includes('steer: compare bob against alice'),
@@ -279,7 +282,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
     assert.ok(boardAt >= 0, 'board delta appended after turn 0')
     assert.ok(tail[boardAt]!.content!.startsWith('Board update (seq '))
     assert.ok(steerAt >= 0, 'steering appended after turn 0')
-    for (const m of w2[0]!.messages)
+    for (const m of w3[0]!.messages)
       assert.ok(!m.content?.includes('steer: compare'), 'steering never enters the cached prefix')
   })
 })

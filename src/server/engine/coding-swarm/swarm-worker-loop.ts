@@ -8,11 +8,14 @@
  *     when every adaptive slot is busy the spawn waits in a FIFO queue and starts the moment a slot frees or unlocks.
  *   - `message()` appends a steering note to a running worker's inbox: delivered at its next turn boundary in the same
  *     session (its KV-cached prefix stays byte-identical; nothing restarts).
- *   - `wait()` wakes on ANY swarm event — a worker exits, the shared `AdaptiveWorkerConcurrency` unlocks a slot, a
- *     worker posts to the board, or a finding is confirmed — and returns raw per-worker facts
+ *   - `wait()` wakes on ANY swarm event — a worker exits, a free slot is available, a worker posts to the board, or a
+ *     finding is confirmed — and returns raw per-worker facts
  *     `{ workerId, area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }` (one shared
- *     `WorkerActivity` tally per worker: the same counts its own `[host progress]` line shows). A spawn that fills
- *     every slot clears a pending `slot_unlocked` wake, so `wait()` never returns a stale unlock while all are busy.
+ *     `WorkerActivity` tally per worker: the same counts its own `[host progress]` line shows). `slot_unlocked` is
+ *     edge-triggered on the raw free-slot count (`target - busy - queued`): `wait()` returns at once while more slots
+ *     are free than its previous return reported (a ramp, an exit, or slots the caller has not filled yet), and a
+ *     repeat call without a spawn blocks until the next event — never a busy-spin, never a stale unlock while all
+ *     slots are busy. `rearmSlotWake()` re-reports the current free slots to a fresh consumer (a new Coordinator).
  *   - A settled worker's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line —
  *     never an earlier turn's prose.
  *   - Isolated outage recovery (edge `C43-E7`): a worker whose LLM provider failed in a way the priority pool could not
@@ -210,6 +213,8 @@ export class SwarmWorkerPool {
   private readonly wakeReasons = new Set<SwarmWakeReason>()
   /** Pending `wait()` callers, each released once by the next swarm event (or its own abort signal). */
   private readonly waiters = new Set<() => void>()
+  /** Free slots the last `wait()` return reported (the `slot_unlocked` edge memory; lowered as slots fill). */
+  private reportedFreeSlots = 0
   private spawned = 0
   private isolated = 0
   /** Epoch ms since which no worker has been running (`null` while any runs). */
@@ -276,6 +281,11 @@ export class SwarmWorkerPool {
     return this.scratchDirs
   }
 
+  /** Raw free slots: adaptive target minus running and queued workers. */
+  get freeSlots(): number {
+    return Math.max(0, this.o.concurrency.target - this.running.size - this.queue.length)
+  }
+
   /** Workers retired by an isolated provider outage so far. */
   get isolatedFailures(): number {
     return this.isolated
@@ -326,8 +336,6 @@ export class SwarmWorkerPool {
     const busy = this.running.size
     if (busy < concurrency.target || this.ramp(busy)) {
       this.start(w)
-      // Every slot is now busy: an unlock signalled before this spawn is consumed, never a stale wake.
-      if (this.running.size >= concurrency.target) this.wakeReasons.delete('slot_unlocked')
       return { kind: 'started', workerId, busy: this.running.size, target: concurrency.target }
     }
     this.queue.push(w)
@@ -344,10 +352,13 @@ export class SwarmWorkerPool {
     return true
   }
 
-  /** Block until the next swarm event (immediately when one is pending or nothing runs), then report raw facts. */
+  /**
+   * Block until the next swarm event (immediately when one is pending, a free slot is unreported, or nothing runs),
+   * then report raw facts. `slot_unlocked` is derived from the free-slot edge, never a stored stale reason.
+   */
   async wait(signal: AbortSignal): Promise<SwarmWaitResult> {
-    const idle = this.running.size === 0 && this.queue.length === 0
-    if (this.wakeReasons.size === 0 && !idle && !signal.aborted) {
+    this.reportedFreeSlots = Math.min(this.reportedFreeSlots, this.freeSlots)
+    while (!this.wakePending() && !signal.aborted) {
       await new Promise<void>(resolve => {
         const release = (): void => {
           this.waiters.delete(release)
@@ -358,11 +369,21 @@ export class SwarmWorkerPool {
         signal.addEventListener('abort', release, { once: true })
       })
     }
-    const wokeOn = [...this.wakeReasons]
+    const free = this.freeSlots
+    const wokeOn = [
+      ...this.wakeReasons,
+      ...(free > this.reportedFreeSlots ? ['slot_unlocked' as const] : []),
+    ]
     this.wakeReasons.clear()
+    this.reportedFreeSlots = free
     const reports = this.unreported
     this.unreported = []
     return { wokeOn, reports, workers: this.activeFacts() }
+  }
+
+  /** A fresh `wait()` consumer (a new Coordinator session) has seen no free slot yet: its first wait reports them. */
+  rearmSlotWake(): void {
+    this.reportedFreeSlots = 0
   }
 
   /** Facts of every running and queued worker (the active handles a fresh Coordinator session is seeded with). */
@@ -404,8 +425,18 @@ export class SwarmWorkerPool {
     }
   }
 
-  private notify(reason: SwarmWakeReason): void {
+  /** A stored event, more free slots than the last return reported, or nothing running / queued at all. */
+  private wakePending(): boolean {
+    if (this.wakeReasons.size > 0 || this.freeSlots > this.reportedFreeSlots) return true
+    return this.running.size === 0 && this.queue.length === 0
+  }
+
+  private notify(reason: Exclude<SwarmWakeReason, 'slot_unlocked'>): void {
     this.wakeReasons.add(reason)
+    this.releaseWaiters()
+  }
+
+  private releaseWaiters(): void {
     for (const release of [...this.waiters]) release()
   }
 
@@ -422,7 +453,7 @@ export class SwarmWorkerPool {
     this.ramp(this.running.size)
     if (this.o.concurrency.target <= before) return
     if (this.queue.length > 0) this.startQueued()
-    else this.notify('slot_unlocked')
+    else this.releaseWaiters() // the new free slot is the `slot_unlocked` edge of the waiter's return
   }
 
   /** Fold the idle slots since the last mark into `idleSlotMs` (before any `busy` / `target` change). */
@@ -449,6 +480,7 @@ export class SwarmWorkerPool {
     factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'spawned', area: w.area })
     this.markIdle()
     this.running.add(w)
+    this.reportedFreeSlots = Math.min(this.reportedFreeSlots, this.freeSlots)
     this.zeroSinceMs = null
     concurrency.noteActive(this.running.size)
     counter('worker.started')
