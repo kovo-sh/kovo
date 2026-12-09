@@ -642,7 +642,8 @@ describe('coding swarm seam bridge: transcript and sandbox ports', () => {
     const snap = await bridge.close()
     assert.equal(snap.turnsExecuted, 2)
     assert.equal(snap.durableTranscriptTurns, 2)
-    assert.equal(snap.counters['llm.cached_input_tokens'], 42)
+    // LLM usage is metered once, by the seam LLM port off the turn driver (never re-read from transcript metadata).
+    assert.equal(snap.counters['llm.cached_input_tokens'], undefined)
     assert.ok(existsSync(h.sessionPath), 'agent-sessions/<sessionId>.sqlite exists')
   })
 

@@ -119,9 +119,8 @@ function seamPort(runId: string, pool: readonly ResolvedModelProfile[]): SwarmLl
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,
   })
-  return createSeamLlmPort({ turnDriver: driver, model: 'seam-model', contextWindow: 128_000 }, [
-    TARGET,
-  ])
+  const llm = { turnDriver: driver, model: 'seam-model', contextWindow: 128_000 }
+  return createSeamLlmPort(llm, [TARGET], () => undefined)
 }
 
 const done = (): SwarmLlmResponse => ({
