@@ -24,7 +24,6 @@
  *      undeclared_driver_tool — a provider schema the live turn driver can offer (`OPTION7_PI_TOOLS` in
  *                             `src/server/engine/live-turn-driver.ts`) that is not a `CODING_SWARM_TOOLS` schema (a
  *                             dead / retired tool schema can never sneak back onto a provider turn).
- *                             Both experiment engines also check their tool tables against their dispatchers.
  *      missing_seam_call    — an invariant has no AST call site, or a confirmation trigger marker is missing.
  *   C3 verdict_tool_orphan  — the unified `kovo-run` builtin (C40) is missing from the builtin dispatcher, or the
  *                             `bash` schema description never documents it together with its `--prove` verdict mode
@@ -258,7 +257,7 @@ function makeCtx(root: string): SeamCtx {
 type SchemaList = { names: Map<string, string>; lines: Map<string, number>; violations: SeamViolation[] }
 
 /** Tool names (+ literal description text) of the static schema array `constName` declared in `file`. */
-function collectSchemaList(ctx: SeamCtx, file: string, constName: string, factory?: string): SchemaList {
+function collectSchemaList(ctx: SeamCtx, file: string, constName: string): SchemaList {
   const names = new Map<string, string>(), lines = new Map<string, number>(), violations: SeamViolation[] = []
   const sf = ctx.source(file)
   const raw = sf ? findConstInit(sf, constName) : undefined
@@ -272,10 +271,6 @@ function collectSchemaList(ctx: SeamCtx, file: string, constName: string, factor
     return { names, lines, violations }
   }
   for (const el of init.elements) {
-    if (factory && ts.isCallExpression(el) && ts.isIdentifier(el.expression) && el.expression.text === factory) {
-      const name = resolveString(ctx, file, el.arguments[0])
-      if (name !== null) { names.set(name, ''); lines.set(name, lineOf(sf, el)); continue }
-    }
     const r = ts.isSpreadElement(el)
       ? { error: 'spread elements hide schema names from static review' }
       : resolveSchemaElement(ctx, file, el)
@@ -328,10 +323,9 @@ function comparedLiteral(node: ts.BinaryExpression, matches: (expr: ts.Expressio
   return null
 }
 
-const isName = (expr: ts.Expression): boolean => ts.isIdentifier(expr) && expr.text === 'name'
-
 /** Collect tool cases and selector comparisons from the dispatcher's AST. */
-function collectCaseLiterals(ctx: SeamCtx, fnName: string, file = TOOL_SURFACE_FILE, selector?: 'name' | 'function.name') {
+function collectCaseLiterals(ctx: SeamCtx, fnName: string) {
+  const file = TOOL_SURFACE_FILE
   const tools = new Map<string, number>()
   const sf = ctx.source(file)
   const body = sf && callableBody(sf, fnName)
@@ -340,17 +334,12 @@ function collectCaseLiterals(ctx: SeamCtx, fnName: string, file = TOOL_SURFACE_F
     const violations: SeamViolation[] = [{ rule: 'missing_seam_file', file, line: 0, detail }]
     return { tools, violations }
   }
-  const isSelector = (expr: ts.Expression): boolean => {
-    if (!selector) return memberName(expr) === 'tool'
-    if (selector === 'name') return isName(expr)
-    return ts.isPropertyAccessExpression(expr) && expr.name.text === 'name' && memberName(expr.expression) === 'function'
-  }
+  const isSelector = (expr: ts.Expression): boolean => memberName(expr) === 'tool'
   walkAst(body, node => {
-    const caseLit = ts.isCaseClause(node) && (!selector || isSelector(node.parent.parent.expression))
-      ? literalText(node.expression) : null
+    const caseLit = ts.isCaseClause(node) ? literalText(node.expression) : null
     if (caseLit !== null && !tools.has(caseLit)) tools.set(caseLit, lineOf(sf, node))
     if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-        (!selector && node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken))) {
+        node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)) {
       const lit = comparedLiteral(node, isSelector)
       if (lit !== null && !tools.has(lit)) tools.set(lit, lineOf(sf, node))
     }
@@ -387,54 +376,6 @@ function checkInvariantCalls(ctx: SeamCtx, completeRoot: boolean): SeamViolation
     }
   }
   return violations
-}
-
-function checkExperimentTools(ctx: SeamCtx, completeRoot: boolean): SeamViolation[] {
-  const high = 'src/server/experiments/coding-swarm-high-coord'
-  const area = 'src/server/experiments/coding-swarm-accelerated/area-tools.ts'
-  const coordinator = `${high}/coordinator-tools.ts`, planner = `${high}/lead-planner.ts`
-  const out: SeamViolation[] = []
-
-  function compare(file: string, table: string, dispatchFile: string, method: string, factory?: string): void {
-    if (!completeRoot && !ctx.source(file) && !ctx.source(dispatchFile)) return
-    const schema = collectSchemaList(ctx, file, table, factory)
-    const handled = collectCaseLiterals(ctx, method, dispatchFile, method === 'diagnoseNow' ? 'function.name' : 'name')
-    out.push(...schema.violations, ...handled.violations)
-    if (schema.violations.length || handled.violations.length) return
-    if (method === 'planTurn') {
-      const planSource = ctx.source(planner)!
-      const repoSource = ctx.source(coordinator)!
-      if (hasCall(callableBody(planSource, method), 'runCoordinatorRepoTool')) {
-        const repoTools = collectCaseLiterals(ctx, 'runCoordinatorRepoTool', coordinator, 'name')
-        out.push(...repoTools.violations)
-        for (const [name] of repoTools.tools) handled.tools.set(name, 0)
-        // The repo dispatcher handles read_repo_slice in its fallback branch.
-        const repoBody = callableBody(repoSource, 'runCoordinatorRepoTool')
-        if (repoBody) walkAst(repoBody, node => {
-          if (!ts.isIfStatement(node)) return
-          const condition = unwrapExpr(node.expression)
-          if (ts.isBinaryExpression(condition) && condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-              comparedLiteral(condition, isName) === 'list_repo_files' && hasCall(node.elseStatement, 'readSlice'))
-            handled.tools.set('read_repo_slice', 0)
-        })
-      }
-    }
-    for (const [name, line] of schema.lines) {
-      if (!handled.tools.has(name)) out.push({
-        rule: 'undispatched_tool', file, line, detail: `'${name}' in ${table} has no handler in ${method}`,
-      })
-    }
-    for (const [name, line] of handled.tools) {
-      if (!schema.names.has(name)) out.push({
-        rule: 'unregistered_tool', file: dispatchFile, line, detail: `'${name}' in ${method} has no schema in ${table}`,
-      })
-    }
-  }
-
-  compare(coordinator, 'PLAN_TOOLS', planner, 'planTurn')
-  compare(coordinator, 'REFINE_TOOLS', planner, 'diagnoseNow')
-  compare(area, 'CODING_SWARM_ACCELERATED_TOOLS', area, 'dispatch', 'tool')
-  return out
 }
 
 /** Tool literals dispatched by `dispatchCodingSwarmToolCall`. */
@@ -506,7 +447,7 @@ export function readBaseline(path: string): SeamBaseline {
 export function checkSeamReachability(root: string = REPO_ROOT, baseline: SeamBaseline = readBaseline(join(root, BASELINE_REL))): SeamReport {
   const ctx = makeCtx(root), violations: SeamViolation[] = []
   const completeRoot = existsSync(join(root, 'package.json')) // --root also supports sparse source fixtures.
-  violations.push(...checkInvariantCalls(ctx, completeRoot), ...checkExperimentTools(ctx, completeRoot))
+  violations.push(...checkInvariantCalls(ctx, completeRoot))
   const files = listScanFiles(root), texts: string[] = []
   const flagSites = new Map<string, { file: string; line: number }>()
   for (const rel of files) {

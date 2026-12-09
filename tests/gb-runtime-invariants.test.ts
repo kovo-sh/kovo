@@ -7,8 +7,8 @@
  *       overrides (`[]` -> `'none'`), role-scoped `security`, `operationId`, `requestBodyKeys`,
  *       and OpenAPI auth extension/header hints on both stored `EndpointRow.authRequirement` and
  *       returned `operations`.
- *     - `extractRuntimeSpaRoutesFromJs`, `extractRuntimeGraphqlFieldsFromJs`,
- *       `buildRuntimeGraphqlCatalogFromSchema`, and `runPhase0Recon` emit structured
+ *     - `extractRuntimeSpaRoutesFromJs`, `buildRuntimeGraphqlCatalogFromSchema`, and
+ *       `runPhase0Recon` emit structured
  *       `RuntimeSpaRoute[]`, `RuntimeGraphqlCatalog`, and `RuntimeOpenApiOperation[]` summary facts
  *       (`runtime_spa_routes`, `runtime_graphql_catalog`, `runtime_openapi_catalog`).
  *  (The real-repo anti-contamination scan is asserted in tests/v8-contamination.test.ts + scripts/check-v8-contamination.ts.)
@@ -20,7 +20,6 @@ import { test } from 'node:test'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   buildRuntimeGraphqlCatalogFromSchema,
-  extractRuntimeGraphqlFieldsFromJs,
   extractRuntimeSpaRoutesFromJs,
   parseOpenApiDoc,
   runPhase0Recon,
@@ -145,24 +144,9 @@ test('Phase-0 recon emits structured SPA route, GraphQL catalog, and OpenAPI cat
       return fetch('/api/v1/transfers/' + id + '/approve', { method: 'POST', body: JSON.stringify({ amount: 100 }) });
     }
   `
-  const extractedSpa = extractRuntimeSpaRoutesFromJs(
-    bundleJs,
-    {
-      routes: [{ path: '/admin/approvals' }, { path: '/billing/transfers' }],
-      adminPaths: ['/admin/approvals'],
-      httpCalls: [{ url: '/api/v1/transfers/:id/approve', method: 'POST', bodyKeys: ['amount'] }],
-    },
-    APP_ORIGIN,
-  )
+  const extractedSpa = extractRuntimeSpaRoutesFromJs(bundleJs, APP_ORIGIN)
   assert.ok(extractedSpa.length >= 2)
   assert.ok(extractedSpa.some(r => r.path === '/admin/approvals' && (r.requiredRoles?.includes('admin') ?? false)))
-
-  const jsGqlFields = extractRuntimeGraphqlFieldsFromJs([
-    { kind: 'mutation', name: 'ApprovePayout', fields: ['approvePayout'], preview: 'mutation ApprovePayout($payoutId: ID!) { approvePayout(payoutId: $payoutId) { id } }' },
-  ])
-  assert.equal(jsGqlFields.length, 1)
-  assert.equal(jsGqlFields[0]!.name, 'approvePayout')
-  assert.deepEqual(jsGqlFields[0]!.args, ['payoutId'])
 
   const gqlSchema = parseGraphqlIntrospection({
     queryType: { name: 'Query' },

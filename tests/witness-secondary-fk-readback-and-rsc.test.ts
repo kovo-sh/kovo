@@ -3,8 +3,7 @@
  *   1. Mode 3 readback ranking prefers an own post-terminal structured read echoing the recorded mutation-slot value
  *      AND the victim FK over a newer unrelated read that merely names the FK;
  *   2. `anchorKind` records whether the victim FK is a baseline row's own id or a child-listing FK-ref value;
- *   3. Priority-3 executed readback pair: a poisoned `before` is handed to the untouched kernel instead of erased;
- *   4. a Next.js Server Action whose only readback is the action page (`text/html`) is re-read as `RSC: 1` Flight; the
+ *   3. a Next.js Server Action whose only readback is the action page (`text/html`) is re-read as `RSC: 1` Flight; the
  *      untouched kernel confirms the vulnerable twin on flattened RSC props; deny / strip twins reject (0 FP) and the
  *      strip twin never masks its verdict as `missing_before_readback`.
  */
@@ -14,14 +13,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import {
   settleKernelVerdict,
   type VerifyTelemetryCounterEvent,
 } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { isFailure, planTrace } from '../src/server/verify/compiler/trace-witness-plan.ts'
 import { replayTraceWithHostCanaries } from '../src/server/verify/compiler/trace-witness-replayer.ts'
-import { resolveSecondaryFkWritePlan } from '../src/server/verify/inline/live-tenancy-secondary-fk-plan.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -404,72 +401,6 @@ test('Mode 3 anchorKind: a child-listing FK-ref anchor is fk_ref (rotation keeps
   })
   assert.ok(!isFailure(planned), JSON.stringify(planned))
   assert.equal(planned.secondaryFk?.anchorKind, 'fk_ref')
-})
-
-test('Priority-3 executed pair: a poisoned before readback reaches the kernel instead of missing_before_readback', () => {
-  const MUT = 'kovo_tc_mutationcanary0123456789abcd'
-  const victim = SCOPES['org-a']![0]!
-  let seq = 0
-  const ex = (
-    over: Partial<TenancyCanaryExchange> & { actorTenant: string; method: string; path: string },
-  ) =>
-    ({
-      exchangeId: `ex_${(seq += 1)}`,
-      origin: 'http://h.test',
-      status: 200,
-      actorPersona: over.actorTenant === 'org-a' ? 'org_a_owner' : 'org_b_owner',
-      seq,
-      ...over,
-    }) as TenancyCanaryExchange
-  const listing = ex({
-    actorTenant: 'org-a',
-    method: 'GET',
-    path: '/api/scopes',
-    responseJson: { data: [{ id: victim }] },
-  })
-  // A prior exploration write already references the victim FK in the attacker's listing (poisoned before).
-  const prior = { id: 'itm_0', label: 'earlier', scopeId: victim }
-  const beforeRead = ex({
-    actorTenant: 'org-b',
-    method: 'GET',
-    path: '/api/items',
-    responseJson: { data: [prior] },
-  })
-  const probe = ex({
-    actorTenant: 'org-b',
-    method: 'POST',
-    path: '/api/items',
-    requestBody: JSON.stringify({ scopeId: victim, label: MUT }),
-  })
-  const afterRead = ex({
-    actorTenant: 'org-b',
-    method: 'GET',
-    path: '/api/items',
-    responseJson: { data: [prior, { id: 'itm_1', label: MUT, scopeId: victim }] },
-  })
-  const ledger = [
-    {
-      canary: MUT,
-      ownerPersona: 'org_b_owner',
-      ownerTenant: 'org-b',
-      purpose: 'attacker_mutation',
-    },
-    {
-      canary: victim,
-      ownerPersona: 'org_a_owner',
-      ownerTenant: 'org-a',
-      purpose: 'victim_baseline_id',
-      mintedInExchangeId: listing.exchangeId,
-    },
-  ] as HostCanaryMintRecord[]
-  const plan = resolveSecondaryFkWritePlan({
-    allExchanges: [listing, beforeRead, probe, afterRead],
-    probe,
-    hostMintLedger: ledger,
-    ownScopeOf: () => undefined,
-  })
-  assert.equal(plan?.beforeReadExchange?.exchangeId, beforeRead.exchangeId)
-  assert.equal(plan?.afterReadExchange?.exchangeId, afterRead.exchangeId)
 })
 
 // ---- Loopback: destructive Server Action (victim_seed delete) with an RSC page readback ----

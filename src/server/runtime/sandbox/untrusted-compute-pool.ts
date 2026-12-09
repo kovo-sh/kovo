@@ -131,7 +131,7 @@ function getSharedHostComputePool(): UntrustedComputePool {
 
 /**
  * Shared pooled disposable child-process pool (`child_process.fork` + IPC) used for tasks that may
- * invoke native parsers (e.g. `@swc/core` in `js_harvest`) so even a native SIGSEGV/OOM is isolated
+ * invoke native parsers so even a native SIGSEGV/OOM is isolated
  * from the Kovo host process (`R2-H-23`).
  */
 export function getSharedUntrustedProcessPool(): UntrustedComputePool {
@@ -163,9 +163,6 @@ export function runUntrustedTask<TResult = unknown>(
   payload: unknown,
   opts?: UntrustedTaskOptions,
 ): Promise<TResult> {
-  if (kind === 'js_harvest') {
-    return getSharedUntrustedProcessPool().run<TResult>(kind, payload, opts)
-  }
   if (kind === 'search_repo') {
     return getSharedHostComputePool().run<TResult>(kind, payload, opts)
   }

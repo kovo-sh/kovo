@@ -65,17 +65,17 @@ describe('C7-B extractNextServerActionRefs', () => {
 })
 
 describe('C7-B NextServerActionLedger', () => {
-  it('merges harvester ids, keeps page routes, and persists one structured fact per origin', () => {
+  it('merges chunk action refs, keeps page routes, and persists one structured fact per origin', () => {
     const ledger = new NextServerActionLedger()
     const origin = 'https://shop.example.test'
-    const first = ledger.add({ origin, pageRoute: '/checkout', code: NEXT15_CHUNK, harvestedIds: [ID_ORDERS, 'masked-****', undefined] })
+    const first = ledger.add({ origin, pageRoute: '/checkout', code: NEXT15_CHUNK })
     assert.deepEqual(first.map(h => [h.actionId, h.exportName ?? null, h.pageRoute ?? null]), [
       [ID_CHECKOUT, 'postCheckoutAction', '/checkout'],
       [ID_PROFILE, 'updateProfileAction', '/checkout'],
-      [ID_ORDERS, null, '/checkout'],
     ])
-    // A later chunk that names the harvested-only id enriches the existing record (no duplicate).
+    // A later chunk adds its own action; re-seeing an id never duplicates the record.
     ledger.add({ origin, code: `export const listOrdersAction = createServerReference("${ID_ORDERS}", callServer)` })
+    ledger.add({ origin, code: `let q=(0,a.createServerReference)("${ID_ORDERS}",a.callServer);` })
     assert.equal(ledger.hints().length, 3)
     assert.equal(ledger.hints().find(h => h.actionId === ID_ORDERS)?.exportName, 'listOrdersAction')
 

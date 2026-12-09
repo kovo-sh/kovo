@@ -1,5 +1,5 @@
 /**
- * Patch workflow types, LLM author/reviewer output schemas, and the facade host port.
+ * Patch workflow types, the LLM author output schema, and the facade host port.
  *
  * Split from `patch-workflow.ts` (Council 15); public types are re-exported unchanged by the facade.
  */
@@ -46,7 +46,6 @@ import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import type { UsageCallback } from '../runtime/llm/provider.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../store.ts'
-import { PATCH_GATE_NAMES, REVIEWER_GATE_NAMES } from './spi.ts'
 
 /** `export_blocked`: the verified diff carries exact credential material, so it can never ship byte-identical. */
 export type PatchStatus = 'draft' | 'approved' | 'rejected' | 'withheld' | 'export_blocked'
@@ -113,7 +112,8 @@ export interface PatchGateResult {
   detail: string
   enforcingLocation?: string
 }
-export interface PatchReviewOutput {
+/** Host-decided gate rows for one authored patch (static gates 1/2/3/5; Gate 4 + 6 settle in the lab trial). */
+export interface PatchGateEvaluation {
   approved: boolean
   status: PatchStatus
   callerCompatibility: CallerCompatibility
@@ -177,7 +177,6 @@ export interface PatchWorkflowParams {
   reposDir: string
   backend?: WorkerBackend
   authorLlmCall?: PatchLlmCall
-  reviewerLlmCall?: PatchLlmCall
   modelProfiles?: readonly ResolvedModelProfile[]
   candidatePatch?: Partial<PatchAuthorOutput>
   labRetest?: PatchLabRetestContext
@@ -186,6 +185,8 @@ export interface PatchWorkflowParams {
   onUsage?: UsageCallback
   /** Run-scoped telemetry counter sink (e.g. `remediation.repo_exec.runs`). */
   onCounter?: (name: string) => void
+  /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry dependency installs (default ON). */
+  allowPublicRegistryDeps?: boolean
 }
 export interface FocusedFileContext {
   file: string
@@ -442,7 +443,7 @@ export interface LiveReboundValue {
 }
 
 // ============================================================================
-// LLM author / reviewer output schemas
+// LLM author output schema
 // ============================================================================
 
 export const authorOutputSchema = z.object({
@@ -477,77 +478,6 @@ export const authorOutputSchema = z.object({
   testCommand: z.string().min(1).optional(),
 })
 
-const reviewerGateSchema = z.object({ passed: z.boolean(), detail: z.string().min(1) })
-const reviewerGatesObjectSchema = z.object({
-  applicability: reviewerGateSchema,
-  security_closure: reviewerGateSchema.extend({ enforcingLocation: z.string().optional() }),
-  sibling_coverage: reviewerGateSchema,
-  caller_compatibility: reviewerGateSchema,
-  repo_conventions: reviewerGateSchema,
-})
-const reviewerGateArrayItemSchema = z.object({
-  gate: z.number().int().min(1).max(6).optional(),
-  name: z.enum(PATCH_GATE_NAMES),
-  passed: z.boolean(),
-  detail: z.string().min(1),
-  enforcingLocation: z.string().optional(),
-})
-function normalizeReviewerGates(
-  raw:
-    | z.output<typeof reviewerGatesObjectSchema>
-    | Array<z.output<typeof reviewerGateArrayItemSchema>>,
-  ctx: z.RefinementCtx,
-): z.output<typeof reviewerGatesObjectSchema> {
-  if (!Array.isArray(raw)) return raw
-  const byName = new Map<string, z.output<typeof reviewerGateArrayItemSchema>>()
-  for (const item of raw) {
-    if (byName.has(item.name)) {
-      ctx.addIssue({ code: 'custom', message: `Duplicate reviewer gate "${item.name}".` })
-      return z.NEVER
-    }
-    byName.set(item.name, item)
-  }
-  for (const name of REVIEWER_GATE_NAMES) {
-    if (!byName.has(name)) {
-      ctx.addIssue({ code: 'custom', message: `Missing required reviewer gate "${name}".` })
-      return z.NEVER
-    }
-  }
-  const sec = byName.get('security_closure')!
-  return {
-    applicability: {
-      passed: byName.get('applicability')!.passed,
-      detail: byName.get('applicability')!.detail,
-    },
-    security_closure: {
-      passed: sec.passed,
-      detail: sec.detail,
-      ...(sec.enforcingLocation ? { enforcingLocation: sec.enforcingLocation } : {}),
-    },
-    sibling_coverage: {
-      passed: byName.get('sibling_coverage')!.passed,
-      detail: byName.get('sibling_coverage')!.detail,
-    },
-    caller_compatibility: {
-      passed: byName.get('caller_compatibility')!.passed,
-      detail: byName.get('caller_compatibility')!.detail,
-    },
-    repo_conventions: {
-      passed: byName.get('repo_conventions')!.passed,
-      detail: byName.get('repo_conventions')!.detail,
-    },
-  }
-}
-export const reviewerOutputSchema = z.object({
-  approved: z.boolean(),
-  callerCompatibility: z.enum(['attacker_only', 'needs_operator_step', 'breaks_callers']),
-  enforcingLocation: z.string().optional(),
-  gates: z
-    .union([reviewerGatesObjectSchema, z.array(reviewerGateArrayItemSchema).min(5)])
-    .transform(normalizeReviewerGates),
-  reviewNotes: z.string().min(1),
-})
-
 // ============================================================================
 // Facade host port
 // ============================================================================
@@ -563,8 +493,8 @@ export interface HttpPreconditionDriftInput {
 /**
  * Capabilities owned by the `patch-workflow.ts` facade that the split stages call: the confirmation-kernel
  * primitives (bound from the verify-layer `patchRetestKernel` handoff; remediation never value-imports the
- * kernel), the facade-owned transcript classifiers, and the facade's ratchet-pinned context, caller-break, Gate-6
- * baseline, and per-run lock helpers. The facade binds the port once at module load; the stages are only
+ * kernel), the facade-owned transcript classifiers, and the facade's ratchet-pinned context, Gate-6 baseline, and
+ * per-run lock helpers. The facade binds the port once at module load; the stages are only
  * reachable through the facade, so an unbound port is a wiring bug and fails closed.
  */
 export interface PatchWorkflowHostPort {
@@ -584,12 +514,6 @@ export interface PatchWorkflowHostPort {
     targetRanges: ReadonlyArray<{ startLine: number; endLine?: number }>,
     maxChars?: number,
   ) => FocusedFileContext
-  readonly collectSiblingHints: (
-    repoRoot: string,
-    excludedFiles: ReadonlySet<string>,
-    searchTerms: readonly string[],
-  ) => Array<{ file: string; line: number; excerpt: string }>
-  readonly detectUnconditionalCallerBreak: (diff: string) => boolean
   readonly synthesizeGate6BaselineCaller: (
     params: Gate6BaselineCallerParams,
   ) => SynthesizedBaselineCaller | null

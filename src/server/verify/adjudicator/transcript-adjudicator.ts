@@ -86,7 +86,7 @@ export interface AdjudicateTranscriptInput {
   readonly mode?: LiveTenancyVerifyMode
   readonly vulnClassHint?: string
   readonly factLog?: HostFactLog | null; readonly hostTranscript?: HostSignedTranscript | null
-  readonly onSecondaryFkScanTruncated?: (counter: string) => void // scan-budget truncation sink (secondary-FK + RSC Flight props)
+  readonly onSecondaryFkScanTruncated?: (counter: string) => void // scan-budget truncation sink (RSC Flight props projection)
   readonly runId?: string
   readonly recordedExchanges?: readonly RecordedRequestExchange[]
   readonly personas?: ReadonlyMap<string, ResolvedPersona>
@@ -493,7 +493,6 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       oracle: targetOracle, ...(input.mode ? { mode: input.mode } : {}), recordedExchanges: exchanges, personas,
       ...(terminalExchangeId ? { terminalExchangeId } : {}), ...(input.ownerExchangeId ? { ownerExchangeId: input.ownerExchangeId } : {}),
       ...(input.controlExchangeId ? { controlExchangeId: input.controlExchangeId } : {}),
-      ...(input.onSecondaryFkScanTruncated ? { onSecondaryFkScanTruncated: input.onSecondaryFkScanTruncated } : {}),
       ...(input.onSecondaryFkScanTruncated ? { onRscFlightTruncated: input.onSecondaryFkScanTruncated } : {}),
       ...(input.hostMintLedger ? { hostMintLedger: input.hostMintLedger } : {}),
       ...(input.scopedMintLedger ? { scopedMintLedger: input.scopedMintLedger } : {}),

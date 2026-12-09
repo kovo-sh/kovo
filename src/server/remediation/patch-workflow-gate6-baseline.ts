@@ -1,7 +1,9 @@
 /**
- * Pure Gate-6 decision: fold the normalized dynamic retest verdict (single replay spec or composite
- * chain) and the authorized baseline-caller probe into one outcome. Fail closed: Gate 6 passes only
- * when the retest reports `fixed` AND a resolved baseline caller was probed and found healthy.
+ * Pure Gate-4 + Gate-6 decision: fold the normalized dynamic retest verdict (prove script, single replay spec, or
+ * composite chain) and the benign baseline caller replayed BEFORE and AFTER the patch into one outcome. Fail closed:
+ * Gate 6 passes only when the retest reports `fixed` AND the resolved baseline caller was healthy on both sides.
+ * Gate 4 (caller compatibility) is decided strictly by the before/after replay: healthy -> healthy is `attacker_only`,
+ * healthy -> unhealthy is `breaks_callers`, an unhealthy pre-patch baseline is `precondition_changed` (no verdict).
  * Summary text and persistence stay caller-owned.
  */
 
@@ -15,16 +17,16 @@ export type Gate6BaselineReasonCode =
   | 'fixed_baseline_healthy'
   | 'baseline_missing'
   | 'baseline_regressed'
+  | 'baseline_precondition_changed'
   | 'still_reproduced'
   | 'retest_inconclusive'
 export interface Gate6BaselineDecisionInput {
   readonly retestVerdict: Gate6RetestVerdict
-  /** A safe baseline caller was resolved and probed. */
+  /** A safe baseline caller was resolved and replayed before and after the patch. */
   readonly baselineObserved: boolean
-  /**
-   * The probed baseline caller returned an expected status. Ignored when `baselineObserved` is
-   * false.
-   */
+  /** The baseline caller returned an expected status on the UNPATCHED lab. Ignored when not observed. */
+  readonly baselineHealthyBefore: boolean
+  /** The baseline caller returned an expected status on the PATCHED lab. Ignored when not observed. */
   readonly baselineHealthy: boolean
 }
 export interface Gate6BaselineDecision {
@@ -33,48 +35,41 @@ export interface Gate6BaselineDecision {
   readonly dynamicRetestVerdict: 'fixed' | 'reproduced' | 'skipped'
   readonly gatePassed: boolean
   readonly reasonCode: Gate6BaselineReasonCode
+  /** Gate 4 from the before/after replay; `null` when it could not be decided (no baseline / drifted baseline). */
+  readonly callerCompatibility: 'attacker_only' | 'breaks_callers' | null
 }
 
 export function evaluateGate6BaselineDecision(
   input: Gate6BaselineDecisionInput,
 ): Gate6BaselineDecision {
-  if (input.retestVerdict === 'reproduced') {
-    return {
-      outcome: 'rejected',
-      dynamicRetestVerdict: 'reproduced',
-      gatePassed: false,
-      reasonCode: 'still_reproduced',
-    }
+  const callerCompatibility =
+    !input.baselineObserved || !input.baselineHealthyBefore
+      ? null
+      : input.baselineHealthy
+        ? 'attacker_only'
+        : 'breaks_callers'
+  const decide = (
+    outcome: Gate6BaselineOutcome,
+    dynamicRetestVerdict: Gate6BaselineDecision['dynamicRetestVerdict'],
+    reasonCode: Gate6BaselineReasonCode,
+  ): Gate6BaselineDecision => ({
+    outcome,
+    dynamicRetestVerdict,
+    gatePassed: reasonCode === 'fixed_baseline_healthy',
+    reasonCode,
+    callerCompatibility,
+  })
+  if (input.retestVerdict === 'reproduced')
+    return decide('rejected', 'reproduced', 'still_reproduced')
+  // Gate 4 is patch-attributable whatever the exploit retest says: a caller-breaking patch can also break the
+  // retest's own control (an "inconclusive" retest), which must never mask the regression as environment drift.
+  if (callerCompatibility === 'breaks_callers')
+    return decide('rejected', 'skipped', 'baseline_regressed')
+  if (input.retestVerdict !== 'fixed') return decide('withheld', 'skipped', 'retest_inconclusive')
+  // Never pass Gate 6 without a resolved baseline caller proven healthy before AND after the patch.
+  if (!input.baselineObserved) return decide('withheld', 'skipped', 'baseline_missing')
+  if (!input.baselineHealthyBefore) {
+    return decide('withheld', 'skipped', 'baseline_precondition_changed')
   }
-  if (input.retestVerdict !== 'fixed') {
-    return {
-      outcome: 'withheld',
-      dynamicRetestVerdict: 'skipped',
-      gatePassed: false,
-      reasonCode: 'retest_inconclusive',
-    }
-  }
-  // Never pass Gate 6 without a resolved, proven-healthy baseline caller.
-  if (!input.baselineObserved) {
-    return {
-      outcome: 'withheld',
-      dynamicRetestVerdict: 'skipped',
-      gatePassed: false,
-      reasonCode: 'baseline_missing',
-    }
-  }
-  if (!input.baselineHealthy) {
-    return {
-      outcome: 'rejected',
-      dynamicRetestVerdict: 'skipped',
-      gatePassed: false,
-      reasonCode: 'baseline_regressed',
-    }
-  }
-  return {
-    outcome: 'fixed',
-    dynamicRetestVerdict: 'fixed',
-    gatePassed: true,
-    reasonCode: 'fixed_baseline_healthy',
-  }
+  return decide('fixed', 'fixed', 'fixed_baseline_healthy')
 }

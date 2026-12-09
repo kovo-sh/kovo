@@ -8,10 +8,7 @@
 import type { CompiledRequestTemplate, VariantBinding } from '../../protocol/request-compiler.ts'
 import type { SlotNode } from '../../protocol/slot-codec.ts'
 import { isHostMarkerToken } from '../inline/choreograph-primitives.ts'
-import {
-  onceScanTruncatedSink,
-  type ScanTruncatedSink,
-} from '../inline/live-tenancy-secondary-fk-plan.ts'
+import { onceScanTruncatedSink, type ScanTruncatedSink } from '../inline/secondary-fk-child-refs.ts'
 import { baselineIdKeyKind } from '../inline/live-tenancy-baseline-helpers.ts'
 import { isPolyglotBaselineAnchor } from './trace-witness-baseline-pool.ts'
 import { isEntityRefSlotValue, secondaryFkWriteSlots } from './trace-witness-modes.ts'

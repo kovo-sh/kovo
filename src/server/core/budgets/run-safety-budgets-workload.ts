@@ -296,7 +296,7 @@ export interface AdaptiveWorkerConcurrencyInput extends RunWorkerConcurrencyInpu
   readonly counter: (name: string, delta: number) => void
 }
 
-/** Run-scoped adaptive lane target shared by every engine (and across high-coord waves). */
+/** Run-scoped adaptive lane target shared by every engine (and across coordinated waves). */
 export interface AdaptiveWorkerConcurrency {
   readonly initialConcurrency: number
   readonly maxConcurrency: number

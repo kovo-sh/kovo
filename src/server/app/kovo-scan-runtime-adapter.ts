@@ -1634,7 +1634,9 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     getCoverageSummary: () => coverage.port.getSummary(),
     vault: vaultPort,
     surface: { read: surface.read },
-    projectSurface: async spec => coverage.seedFromProjection(await surface.project(spec)),
+    // Static layers + the read-back snapshot's multiplexed wire templates (read after the projection resolves).
+    projectSurface: async spec =>
+      coverage.seedFromProjection(await surface.project(spec), surface.read()),
     browser: createRuntimeBrowserPort({
       targetUrl,
       allowedOriginSet,

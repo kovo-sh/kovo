@@ -5,7 +5,7 @@
  *
  * Tool-result wire formats covered (all from `agent-sessions/*.sqlite` `entries.record.model[]`):
  *   - bash `kovo-run --prove ...` (minimal): `exit=<n>\n<body>` where the body is (or embeds) the kernel verdict JSON;
- *   - direct `run_proof_script` / `prove` / `prove_kernel` (high-coord, accelerated): the bare kernel outcome JSON,
+ *   - direct `run_proof_script` / `prove` / `prove_kernel` (archived transcripts): the bare kernel outcome JSON,
  *     possibly wrapped in text or a fenced block.
  * Results are linked to their call through `toolCallId` (or `toolName`); only prove-call results yield rejects.
  * Only counts and code-shaped strings (`CODE_RE`) ever leave SQLite — never bodies, scripts, or free text.

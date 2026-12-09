@@ -9,8 +9,10 @@
  *     When the host attaches a `coverageSummary` (C39-W0-F), it is verified on EVERY cell, confirmed or not: an early
  *     stop is earned only on `coverage_converged` with zero open tier-0 / open-at-stop work (white-box: no
  *     uninspected critical frontier; black-box: saturated `gtC`). Any other early stop is premature even after a
- *     confirmation, closing the "confirm one easy bug and stop" loophole. Legacy cells without a summary keep the
- *     `confirmedCount === 0` rule.
+ *     confirmation, closing the "confirm one easy bug and stop" loophole. A cell WITHOUT a host summary cannot earn
+ *     an early stop at all: any non-budget/clock stop with budget unspent is premature, confirmations or not (an
+ *     absent summary is never a fairness escape hatch). Unattested stops (`unreported`, the seam's
+ *     `unknown_termination`) are non-budget stops: a missing termination reason never reads as `completed`.
  *   - `TARGET_LIVENESS_LOST` — the target answered the pre-cell probe but not the post-cell probe, or the cell's
  *     transport saw `ECONNREFUSED` (errno code on the error / cause chain).
  */
@@ -95,13 +97,14 @@ export interface CellStopAccounting {
   readonly spendUsd: number
   readonly budgetUsd: number
   readonly confirmedCount: number
-  /** Host coverage summary; absent on legacy cells (which keep the `confirmedCount === 0` rule). */
+  /** Host coverage summary; absent on cells whose host tracks no obligations (no early stop can be earned). */
   readonly coverageSummary?: HostCoverageSummary
 }
 
 /**
- * Verdict of a host coverage summary: `absent` (legacy cell), `not_early` (budget/clock stop, signal or budget spent),
- * `earned` (converged early stop with nothing open), `premature` (early stop with open work or no convergence).
+ * Verdict of a host coverage summary: `absent` (no summary to verify), `not_early` (budget/clock stop, signal or
+ * budget spent), `earned` (converged early stop with nothing open), `premature` (early stop with open work or no
+ * convergence). `absent` is NOT a pass: `isPrematureNonBudgetStop` still flags an absent-summary early stop.
  */
 export type CoverageVerdict = 'absent' | 'not_early' | 'earned' | 'premature'
 
@@ -114,26 +117,27 @@ export function coverageConverged(s: HostCoverageSummary): boolean {
   return s.mode === 'white_box' ? (s.uninspectedCriticalFrontier ?? 0) === 0 : gtCSaturated(s.gtC)
 }
 
+/** True when the cell ended on a non-budget/clock, non-signal stop with budget left unspent. */
+const stoppedEarly = (cell: CellStopAccounting): boolean =>
+  !isExpectedStop(cell.stopReason) && cell.spendUsd < cell.budgetUsd
+
 /** Verify a cell's host `coverageSummary` against its stop: applies to every cell, confirmed or not. */
 export function verifyHostCoverageSummary(cell: CellStopAccounting): CoverageVerdict {
   const s = cell.coverageSummary
   if (s === undefined) return 'absent'
-  if (isExpectedStop(cell.stopReason) || !(cell.spendUsd < cell.budgetUsd)) return 'not_early'
+  if (!stoppedEarly(cell)) return 'not_early'
   return cell.stopReason === COVERAGE_CONVERGED_STOP_REASON && coverageConverged(s)
     ? 'earned'
     : 'premature'
 }
 
 /**
- * `PREMATURE_NON_BUDGET_STOP`: non-budget/clock stop with budget unspent. With a host coverage summary the stop is
- * premature unless earned by convergence (regardless of confirmations); legacy cells: only when nothing confirmed.
+ * `PREMATURE_NON_BUDGET_STOP`: non-budget/clock stop with budget unspent, regardless of confirmations. Only a host
+ * coverage summary proving convergence earns such a stop; without a summary nothing can (absent = premature).
  */
 export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
   const verdict = verifyHostCoverageSummary(cell)
-  if (verdict !== 'absent') return verdict === 'premature'
-  return (
-    !isExpectedStop(cell.stopReason) && cell.spendUsd < cell.budgetUsd && cell.confirmedCount === 0
-  )
+  return verdict === 'absent' ? stoppedEarly(cell) : verdict === 'premature'
 }
 
 /** Secret-free one-line `PREMATURE_NON_BUDGET_STOP` report: `{ engine, target, stopReason, spend, budget, … }`. */
@@ -145,9 +149,10 @@ export function formatPrematureStop(cell: CellStopAccounting): string {
     stopReason: cell.stopReason,
     spendUsd: cell.spendUsd,
     budgetUsd: cell.budgetUsd,
+    confirmedCount: cell.confirmedCount,
     ...(s === undefined
-      ? {}
-      : { confirmedCount: cell.confirmedCount, tier0Open: s.tier0Open, openAtStop: s.openAtStop }),
+      ? { coverageSummary: 'absent' }
+      : { tier0Open: s.tier0Open, openAtStop: s.openAtStop }),
   })}`
 }
 

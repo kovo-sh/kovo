@@ -389,6 +389,11 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
   trueArm, falseArm }. Never invent canary or challenge values: only host-minted handles count.
+- kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, controls?: [..],
+  fkLeafPath? }) binds kernel slots explicitly to recorded exchanges of the round (a response or its exchangeId; it
+  overrides role tags). fkLeafPath ('/field' JSON pointer or 'a.b') names the probe body leaf carrying the other
+  tenant's id for mode 'secondary_fk_write'. kovo.adopt(res, '/json/pointer') returns an id from a recorded
+  authenticated tenant 2xx response and binds it as that tenant's object (no host guessing).
 - kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 0 | 1 | 2;
   kovo.personas, kovo.origin, kovo.origins = read-only scope metadata.
 - kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /

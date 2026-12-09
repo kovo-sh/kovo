@@ -1,9 +1,0 @@
-{
-  "id": "coding-swarm-high-coord",
-  "owner": "c38-challenger-high-coord",
-  "createdAt": "2026-12-08T00:00:00Z",
-  "hypothesis": "A high-reasoning LeadCoordinator that decomposes the architecture up front and re-plans stuck leads from exact kernel { failedStage, reasonCode } escalation packets, steering parallel medium-reasoning execution workers, converts more leads into kernel-proven findings per USD than workers that loop blindly on rejections.",
-  "winMetric": "kernel-confirmed findings per USD on dev targets at 0 clean-twin FP, strictly above the default engine on the same arena race",
-  "killCriterion": "no confirmed-per-USD lift over the default engine across two consecutive arena races, or any clean-twin FP",
-  "status": "active"
-}

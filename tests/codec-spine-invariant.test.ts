@@ -47,7 +47,6 @@ const BASELINE: Readonly<Record<string, number>> = Object.freeze({
   'flight_row_head_regex:src/server/verify/inline/rsc-flight-projection.ts': 1,
   'raw_trpc_graphql_includes:src/server/composite-receipt.ts': 1,
   'codec_import:src/server/boundary/auth/session-expiry.ts': 3,
-  'codec_import:src/server/experiments/coding-swarm-accelerated/surface-seeder.ts': 1,
   'codec_import:src/server/verify/compiler/trace-witness-outcome-classify.ts': 1,
 })
 

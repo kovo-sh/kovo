@@ -1,0 +1,187 @@
+/**
+ * The Patch Author's universal tools (`RETIRE-PATCH-REVIEWER: a`): `read` (line-windowed repo file), `rg` (ripgrep over
+ * the checkout), and `exec` (`kovo.repoExec` against the checkout with the author's latest diff applied). Every tool
+ * goes through the same jailed, H-39-filtered primitives the host gates use; results return verbatim up to the
+ * registered `PATCH_AUTHOR_BUDGETS.toolOutputBytes` ceiling (head kept, `truncated` marked, counter bumped).
+ */
+import { spawn } from 'node:child_process'
+import { z } from 'zod'
+import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
+import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { normalizeRepoRelPath, SKIP_SCAN_DIRS } from './patch-workflow-git.ts'
+import { patchWorkflowHost } from './patch-workflow-types.ts'
+import { execOnPatchedRepoCopy } from './patch-workflow-validate.ts'
+
+export const PATCH_AUTHOR_TOOL_TRUNCATED_COUNTER = 'remediation.patch_author.tool_output_truncated'
+
+export const authorToolRequestSchema = z.discriminatedUnion('tool', [
+  z.object({
+    tool: z.literal('read'),
+    file: z.string().min(1),
+    startLine: z.number().int().positive().optional(),
+    endLine: z.number().int().positive().optional(),
+  }),
+  z.object({
+    tool: z.literal('rg'),
+    pattern: z.string().min(1),
+    glob: z.string().min(1).optional(),
+  }),
+  z.object({ tool: z.literal('exec'), command: z.string().min(1) }),
+])
+export type AuthorToolRequest = z.output<typeof authorToolRequestSchema>
+
+/** What the tools act on: the jailed checkout, the author's latest diff, and the repo-exec wiring. */
+export interface AuthorToolContext {
+  readonly repoRoot: string
+  readonly currentDiff: () => string
+  readonly image: string
+  readonly allowPublicRegistryDeps?: boolean
+  readonly signal?: AbortSignal
+  readonly onCounter?: (name: string) => void
+}
+
+/** Bound one tool result to the registered inline byte ceiling (head kept), surfacing truncation. */
+function boundToolText(
+  text: string,
+  onCounter?: (name: string) => void,
+): { text: string; truncated: boolean } {
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= PATCH_AUTHOR_BUDGETS.toolOutputBytes) return { text, truncated: false }
+  onCounter?.(PATCH_AUTHOR_TOOL_TRUNCATED_COUNTER)
+  return {
+    text: bytes.subarray(0, PATCH_AUTHOR_BUDGETS.toolOutputBytes).toString('utf8'),
+    truncated: true,
+  }
+}
+
+/** Spawn ripgrep, collecting stdout up to the registered byte ceiling (the process is stopped past it). */
+function runRipgrep(
+  repoRoot: string,
+  pattern: string,
+  glob: string | undefined,
+  signal?: AbortSignal,
+): Promise<{ exitCode: number | null; stdout: string; stderr: string; overflow: boolean }> {
+  const args = [
+    '--line-number',
+    '--no-heading',
+    '--color',
+    'never',
+    ...[...SKIP_SCAN_DIRS].flatMap(dir => ['--glob', `!${dir}`]),
+    ...(glob ? ['--glob', glob] : []),
+    '-e',
+    pattern,
+    '--',
+    '.',
+  ]
+  return new Promise(resolve => {
+    const child = spawn('rg', args, {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(signal ? { signal } : {}),
+    })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    let held = 0
+    let overflow = false
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (overflow) return
+      out.push(chunk)
+      held += chunk.length
+      if (held > PATCH_AUTHOR_BUDGETS.toolOutputBytes) {
+        overflow = true
+        child.kill('SIGTERM')
+      }
+    })
+    child.stderr.on('data', (chunk: Buffer) => err.push(chunk))
+    child.once('error', e =>
+      resolve({ exitCode: null, stdout: '', stderr: e.message, overflow: false }),
+    )
+    child.once('close', code =>
+      resolve({
+        exitCode: overflow ? 0 : code,
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: Buffer.concat(err).toString('utf8'),
+        overflow,
+      }),
+    )
+  })
+}
+
+/** Execute one author tool request; failures are returned to the author as results, never swallowed. */
+export async function runAuthorTool(
+  ctx: AuthorToolContext,
+  req: AuthorToolRequest,
+): Promise<string> {
+  if (req.tool === 'read') {
+    const file = normalizeRepoRelPath(req.file)
+    if (!file || isSensitiveRepoRelativePath(file)) {
+      return JSON.stringify({
+        tool: 'read',
+        file: req.file,
+        error: 'path refused (sensitive or empty)',
+      })
+    }
+    const ranges = req.startLine
+      ? [{ startLine: req.startLine, endLine: req.endLine ?? req.startLine }]
+      : []
+    const context = patchWorkflowHost().extractFocusedFileContext(ctx.repoRoot, file, ranges)
+    if (context.content === null) {
+      return JSON.stringify({ tool: 'read', file, error: 'file not found or not a regular file' })
+    }
+    const bounded = boundToolText(context.content, ctx.onCounter)
+    return JSON.stringify({
+      tool: 'read',
+      file,
+      totalLines: context.totalLines,
+      includedRanges: context.includedRanges,
+      truncated: context.truncated || bounded.truncated,
+      content: bounded.text,
+    })
+  }
+  if (req.tool === 'rg') {
+    const res = await runRipgrep(ctx.repoRoot, req.pattern, req.glob, ctx.signal)
+    const visible = res.stdout
+      .split('\n')
+      .filter(line => {
+        if (!line) return false
+        const path = normalizeRepoRelPath(line.slice(0, line.indexOf(':')).replace(/^\.\//, ''))
+        return !isSensitiveRepoRelativePath(path)
+      })
+      .join('\n')
+    const bounded = boundToolText(visible, ctx.onCounter)
+    if (res.overflow && !bounded.truncated) ctx.onCounter?.(PATCH_AUTHOR_TOOL_TRUNCATED_COUNTER)
+    return JSON.stringify({
+      tool: 'rg',
+      pattern: req.pattern,
+      exitCode: res.exitCode,
+      matches: bounded.text,
+      truncated: bounded.truncated || res.overflow,
+      ...(res.exitCode !== 0 && res.exitCode !== 1 ? { error: res.stderr } : {}),
+    })
+  }
+  const exec = await execOnPatchedRepoCopy({
+    repoRoot: ctx.repoRoot,
+    diff: ctx.currentDiff(),
+    command: req.command,
+    image: ctx.image,
+    ...(ctx.allowPublicRegistryDeps !== undefined
+      ? { allowPublicRegistryDeps: ctx.allowPublicRegistryDeps }
+      : {}),
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    ...(ctx.onCounter ? { onCounter: ctx.onCounter } : {}),
+  })
+  const stdout = boundToolText(exec.stdout, ctx.onCounter)
+  const stderr = boundToolText(exec.stderr, ctx.onCounter)
+  return JSON.stringify({
+    tool: 'exec',
+    command: req.command,
+    patched: ctx.currentDiff().trim() !== '',
+    status: exec.status,
+    tier: exec.tier,
+    ...(exec.reason ? { reason: exec.reason } : {}),
+    exitCode: exec.exitCode,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    truncated: exec.outputTruncated || stdout.truncated || stderr.truncated,
+  })
+}

@@ -92,9 +92,11 @@
     "src/server/discovery/providers/phase0-recon.ts::paramDiscoveryConfidence",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
+    "src/server/engine/coding-swarm/swarm-floor.ts::scriptOracleRedirect",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/probing-helpers.ts::isHeaderPresenceOrGatewayHypothesis",
     "src/server/engine/probing-helpers.ts::resolveServerActionPagePath",
+    "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
     "src/server/github-auth.ts::DEFAULT_GITHUB_PAT_PATH",
     "src/server/github-auth.ts::resolveGithubPatPath",
@@ -757,6 +759,18 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/engine/coding-swarm/swarm-floor.ts::scriptOracleRedirect",
+      "owner": "coding-swarm",
+      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
+      "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
+      "owner": "coding-swarm",
+      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
+      "expires": "2027-01-15"
     }
   ]
 }

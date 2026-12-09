@@ -426,15 +426,6 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
   maxTurns: 6_000,
 } as const
 
-// ---- Option 7 branch stall guard (per-branch turn ceilings: `resolveBranchMaxTurns`, Council 12 below) ----
-
-/**
- * Consecutive zero-progress turns that end a branch as stalled. A turn makes progress when it issues any new distinct
- * call, sends a live request on the wire (identical live probes are legitimate rate-limit / race evidence), or runs a
- * verifier (a VerdictGate cooldown is a pivot hint, never a halt: C17); turns that only repeat already-answered source
- * calls or refused requests count toward the stall.
- */
-export const OPTION7_BRANCH_STALL_TURNS = 3
 export {
   WITNESS_CAPTURED_READBACK_MAX_CANDIDATES,
   TEMPLATE_SLICE_HEADER_BUDGETS,
@@ -506,11 +497,11 @@ export const WITNESS_RESPONSE_MAX_JSON_LEAVES = 4096
 /** Witness replay Flight walk: React element scaffolding nodes visited per response (fails closed, structured cause). */
 export const WITNESS_FLIGHT_MAX_STRUCTURAL_NODES = 131_072
 /**
- * Secondary-FK body walk (depth / array elements / pairs) + child-listing FK-ref walk (`maxListingDepth` depth,
- * `maxListingRefs` unique refs); a clipped walk emits `verify.secondary_fk.body_scan_truncated`.
+ * Secondary-FK body walk (`maxDepth` depth / `maxArrayElements` array elements) + child-listing FK-ref walk
+ * (`maxListingDepth` depth, `maxListingRefs` unique refs); a clipped walk emits `verify.secondary_fk.body_scan_truncated`.
  */
 export const SECONDARY_FK_SCAN_BUDGETS = {
-  maxDepth: 6, maxArrayElements: 64, maxPairs: 512, maxListingDepth: 8, maxListingRefs: 4096,
+  maxDepth: 6, maxArrayElements: 64, maxListingDepth: 8, maxListingRefs: 4096,
 } as const
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
 export { OOB_PERSONA_HINT_BUDGETS } from './core/budgets/run-safety-budgets-nonauthz.ts'

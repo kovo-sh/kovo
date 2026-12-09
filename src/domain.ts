@@ -606,6 +606,8 @@ export const labConfigSchema = z.object({
   seedCommand: z.string().trim().min(1).max(500).optional(),
   iastEnabled: z.boolean().optional(),
   iastRuntime: z.enum(iastRuntimes).optional(),
+  /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry dependency installs (absent = allowed). */
+  allowPublicRegistryDeps: z.boolean().optional(),
 })
 export type LabConfig = z.output<typeof labConfigSchema>
 

@@ -21,6 +21,7 @@
  * (`finding-fingerprint.ts`) can consume it without import cycles. Raw `${method} ${path}` identity keys
  * in dedup / fingerprint / trace-proof code are banned by `scripts/check-operation-identity.ts`.
  */
+import type { OperationKey as WireOperationKey, OperationProtocol } from '../core/ports/surface-types.ts'
 import type { DecodedRequest, OperationKey } from './operation-ir.ts'
 import { operationKeySuffixOf, serializeOperationKey, type CanonicalOperationKey } from './operation-key-serializer.ts'
 
@@ -113,4 +114,71 @@ export function mintOperationKey(source: OperationKeySource, options: MintOperat
   const opId = (key ? operationKeySuffixOf(key.transport, key.opId) : protocolOpIdOf(parts?.opId)) || split.opId
   const path = options.normalizePath ? options.normalizePath(split.path) : (split.path || '/')
   return serializeOperationKey(method, path, opId, key ? key.transport === 'socketio' : SOCKETIO_OP_ID_RE.test(opId))
+}
+
+// ---- wire-template identity (framework-agnostic; sole mint site of the ports `OperationKey` brand) -------------
+
+/**
+ * Multiplexed-operation opId prefix -> protocol: the canonical prefixes above plus the route-IR static Server Action
+ * symbol (`#action:<export>`) and the long-form GraphQL prefix (`#graphql:<op>`).
+ */
+export const MULTIPLEXED_OP_ID_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
+  ['next-action', 'next-action'],
+  ['action', 'next-action'],
+  ['gql', 'graphql'],
+  ['graphql', 'graphql'],
+  ['trpc', 'trpc'],
+  ['jsonrpc', 'jsonrpc'],
+])
+
+/** `<prefix>:<id>` when `candidate` is one whitespace-free opId whose prefix is a known multiplexed protocol. */
+const multiplexedOpId = (candidate: string): string => {
+  const colon = candidate.indexOf(':')
+  const ok = colon > 0 && colon < candidate.length - 1 && !/\s/.test(candidate)
+  return ok && MULTIPLEXED_OP_ID_PROTOCOLS.has(candidate.slice(0, colon)) ? candidate : ''
+}
+
+/** A bare multiplexed opId, else the first `#<prefix>:<id>` fragment (up to the next `#` / `?`) of a key / template. */
+function multiplexedFragmentOpId(s: string): string {
+  const bare = s.includes('#') ? '' : multiplexedOpId(s.trim())
+  if (bare) return bare
+  for (const fragment of s.split('#').slice(1)) {
+    const id = multiplexedOpId(fragment.split('?', 1)[0] ?? '')
+    if (id) return id
+  }
+  return ''
+}
+
+/**
+ * The protocol opId (`next-action:<id>`, `action:<export>`, `gql:…`) carried by an operation, read from the explicit
+ * `opId` first (full `METHOD /path#<opId>` key or a bare opId), then the template's `#<opId>` suffix; `''` for REST.
+ * Canonical opIds ({@link protocolOpIdOf}) win; a non-canonical multiplexed prefix is the fallback.
+ */
+export function operationProtocolOpId(pathTemplate: string, opId?: string): string {
+  for (const s of [opId ?? '', pathTemplate]) {
+    const id = splitOperationSuffix(s).opId || protocolOpIdOf(s) || multiplexedFragmentOpId(s)
+    if (id) return id
+  }
+  return ''
+}
+
+/** Non-blank `METHOD` token, one space, then the (possibly `#<opId>`-suffixed) path on a single line. */
+const WIRE_OPERATION_KEY_RE = /^\S+ [^\r\n]*$/
+
+/**
+ * Identity of a runtime wire template for de-duplication: `METHOD path` plus its protocol opId, so distinct
+ * multiplexed operations on one URL (Server Actions, GraphQL / tRPC / JSON-RPC ops) never collapse into one row,
+ * while REST rows keep their `METHOD path` identity (equal across catalog / vault / seed / browser-wiretap producers).
+ * Fail-closed: a malformed key throws instead of being branded.
+ */
+export function wireTemplateIdentity(t: {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly opId?: string
+}): WireOperationKey {
+  const opId = operationProtocolOpId(t.pathTemplate, t.opId)
+  const path = splitOperationSuffix(t.pathTemplate).path
+  const raw = `${t.method.toUpperCase()} ${path}${opId ? `#${opId}` : ''}`
+  if (!WIRE_OPERATION_KEY_RE.test(raw)) throw new TypeError('malformed operation key')
+  return raw as WireOperationKey
 }

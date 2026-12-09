@@ -7,16 +7,20 @@
  * lease counts) — never target names, semantic words, or numeric caps. Without a model ranking, tier semantics are
  * preserved: diversity only reorders rows inside one impact tier. An optional model-ranked family order
  * (`FamilyPriorityRanks`, produced once per run by `llm-route-triage.ts`) becomes the primary key right after the
- * anti-pileup family lease tally, ahead of the keyword tier and attempt tallies; the structural order is then only the
- * unranked tie-breaker (and the whole `--no-llm` order). Static build-asset
- * exclusion is not decided here: every coverage caller
- * routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
+ * anti-pileup family / protocol lease tallies, ahead of the keyword tier and attempt tallies; the structural order is
+ * then only the unranked tie-breaker (and the whole `--no-llm` order). Static build-asset exclusion is not decided
+ * here: every coverage caller routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
  */
-import { protocolOpIdOf, splitOperationSuffix } from '../../protocol/operation-key.ts'
+import {
+  MULTIPLEXED_OP_ID_PROTOCOLS,
+  operationProtocolOpId,
+  wireTemplateIdentity,
+} from '../../protocol/operation-key.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
-import type { OperationKey, OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
+import type { OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
+import { normalizeRouteTemplate } from '../url/route-template.ts'
 
 /** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
 export const SAFE_METHODS: ReadonlySet<string> = new Set([
@@ -43,16 +47,7 @@ const pathOnly = (path: string): string => {
   return cut === -1 ? path : path.slice(0, cut)
 }
 
-// ---- branded identity constructors (sole mint sites for OperationKey / RouteFamilyKey) ------------------------
-
-/** Non-blank `METHOD` token, one space, then the (possibly `#<opId>`-suffixed) path on a single line. */
-const OPERATION_KEY_RE = /^\S+ [^\r\n]*$/
-
-/** Fail-closed: throws on a malformed key instead of branding it. */
-function toOperationKey(raw: string): OperationKey {
-  if (!OPERATION_KEY_RE.test(raw)) throw new TypeError('malformed operation key')
-  return raw as OperationKey
-}
+// ---- branded identity constructors (`OperationKey` is minted by `protocol/operation-key.ts`) ------------------
 
 /** Fail-closed: a route family is always an absolute path (optionally `#<protocol>`-marked). */
 function toRouteFamilyKey(raw: string): RouteFamilyKey {
@@ -65,13 +60,9 @@ function toRouteFamilyKey(raw: string): RouteFamilyKey {
 /** Canonical protocol union lives at the ports boundary (`surface-types.ts`); re-exported for existing importers. */
 export type { OperationProtocol }
 
-/** Canonical protocol opId prefix (`operation-key.ts`) -> protocol. */
-const OP_ID_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
-  ['next-action', 'next-action'],
-  ['gql', 'graphql'],
-  ['trpc', 'trpc'],
-  ['jsonrpc', 'jsonrpc'],
-])
+/** Wire-template identity + protocol opId parsing live in the framework-agnostic `protocol/operation-key.ts`. */
+export { operationProtocolOpId, wireTemplateIdentity }
+
 /** Transport endpoint segment (`/graphql`, `/api/trpc/<proc>`, `/jsonrpc`) -> protocol. */
 const SEGMENT_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
   ['graphql', 'graphql'],
@@ -79,20 +70,8 @@ const SEGMENT_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
   ['jsonrpc', 'jsonrpc'],
 ])
 
-/**
- * The canonical protocol opId (`next-action:<id>`, `gql:…`) carried by an operation, read from the explicit `opId`
- * first (full `METHOD /path#<opId>` key or a bare opId), then the template's `#<opId>` suffix; `''` for REST.
- */
-export function operationProtocolOpId(pathTemplate: string, opId?: string): string {
-  for (const s of [opId ?? '', pathTemplate]) {
-    const id = splitOperationSuffix(s).opId || protocolOpIdOf(s)
-    if (id) return id
-  }
-  return ''
-}
-
 const suffixProtocolOf = (protocolOpId: string): OperationProtocol | undefined =>
-  OP_ID_PROTOCOLS.get(protocolOpId.slice(0, protocolOpId.indexOf(':')))
+  MULTIPLEXED_OP_ID_PROTOCOLS.get(protocolOpId.slice(0, protocolOpId.indexOf(':')))
 
 /**
  * Protocol of an operation: its protocol opId (explicit `opId` or `#<opId>` template suffix) wins, so
@@ -109,7 +88,7 @@ export function detectOperationProtocol(pathTemplate: string, opId?: string): Op
 }
 
 /** Protocols a minted family / namespace key may carry as its trailing `#<protocol>` marker. */
-const FAMILY_KEY_PROTOCOLS: ReadonlySet<string> = new Set(OP_ID_PROTOCOLS.values())
+const FAMILY_KEY_PROTOCOLS: ReadonlySet<string> = new Set(MULTIPLEXED_OP_ID_PROTOCOLS.values())
 
 /**
  * `#<protocol>` marker for an operation multiplexed behind its URL by a protocol opId (`''` otherwise). An input
@@ -124,33 +103,19 @@ const multiplexMarker = (pathTemplate: string, opId: string | undefined): string
   return FAMILY_KEY_PROTOCOLS.has(keyMarker) ? `#${keyMarker}` : ''
 }
 
-/**
- * Identity of a runtime wire template for de-duplication: `METHOD path` plus its protocol opId, so distinct
- * multiplexed operations on one URL (Server Actions, GraphQL / tRPC / JSON-RPC ops) never collapse into one row,
- * while REST rows keep their `METHOD path` identity (equal across catalog / vault / seed producers).
- */
-export function wireTemplateIdentity(t: {
-  readonly method: string
-  readonly pathTemplate: string
-  readonly opId?: string
-}): OperationKey {
-  const opId = operationProtocolOpId(t.pathTemplate, t.opId)
-  const path = splitOperationSuffix(t.pathTemplate).path
-  return toOperationKey(`${t.method.toUpperCase()} ${path}${opId ? `#${opId}` : ''}`)
-}
-
 // ---- route family / namespace --------------------------------------------------------------------------------
 
 /** Template placeholders: `:id`, `[id]`, `[...slug]`, `[[...slug]]`, `{id}`, `<id>`, `*` / `*rest`. */
 const TEMPLATE_PARAM_RE = /^(?::.+|\[{1,2}[^\]]+\]{1,2}|\{[^}]+\}|<[^>]+>|\*.*)$/
-/** Concrete object identifiers: UUIDs, decimal ids, 24-hex document ids. */
-const CONCRETE_ID_RE =
-  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|[0-9a-f]{24})$/i
 /** API version segment (`v1`, `v2beta`, `v1.2`). */
 const VERSION_SEGMENT_RE = /^v\d+(?:[.\w-]*)$/i
 
+/**
+ * Template placeholder, or a concrete object identifier per the canonical route normalizer (UUIDs, ULIDs, CUIDs and
+ * other opaque tokens, numeric / hex / prefixed ids), so every producer's concrete ids fold into one route family.
+ */
 const isObjectIdSegment = (s: string): boolean =>
-  TEMPLATE_PARAM_RE.test(s) || CONCRETE_ID_RE.test(s)
+  TEMPLATE_PARAM_RE.test(s) || normalizeRouteTemplate(`/${s}`) === '/:id'
 function segmentsOf(pathTemplate: string): string[] {
   return pathOnly(pathTemplate)
     .split('/')
@@ -215,16 +180,18 @@ const NO_RANKS: FamilyPriorityRanks = new Map()
 interface RouteShape {
   readonly family: string
   readonly namespace: string
+  readonly protocol: OperationProtocol
   readonly risk: number
 }
 
-/** Per-call family / namespace attempt and lease tallies (memoised route shapes; dropped when the call returns). */
+/** Per-call family / namespace / protocol attempt and lease tallies (memoised shapes; dropped when the call returns). */
 class DiversityIndex {
   private readonly shapes = new Map<string, RouteShape>()
   readonly familyAttempts = new Map<string, number>()
   readonly namespaceAttempts = new Map<string, number>()
   readonly familyLeases = new Map<string, number>()
   readonly namespaceLeases = new Map<string, number>()
+  readonly protocolLeases = new Map<string, number>()
 
   readonly ranks: FamilyPriorityRanks
 
@@ -243,6 +210,7 @@ class DiversityIndex {
       const s = this.shape(o)
       bump(this.familyLeases, s.family, 1)
       bump(this.namespaceLeases, s.namespace, 1)
+      bump(this.protocolLeases, s.protocol, 1)
     }
   }
 
@@ -254,6 +222,7 @@ class DiversityIndex {
         // Ledger obligations carry their protocol opId inside `pathTemplate` (`METHOD /path#<opId>` identity).
         family: extractRouteFamily(o.pathTemplate, undefined),
         namespace: extractApiNamespace(o.pathTemplate, undefined),
+        protocol: detectOperationProtocol(o.pathTemplate, undefined),
         risk: computeObligationRiskScore(o),
       }
       this.shapes.set(memoKey, s)
@@ -266,14 +235,20 @@ class DiversityIndex {
     const sa = this.shape(a)
     const sb = this.shape(b)
     const leases = tally(this.familyLeases, sa.family) - tally(this.familyLeases, sb.family)
+    // Protocol spread: an operation protocol no active lease holds first, so a parallel wave covers REST and every
+    // multiplexed RPC protocol with open work instead of piling onto the protocol with the most families.
+    const protocolHeld =
+      Number(tally(this.protocolLeases, sa.protocol) > 0) -
+      Number(tally(this.protocolLeases, sb.protocol) > 0)
     // Model triage ranked: anti-pileup, then the LLM rank, ahead of keyword tier and round-robin attempt tallies.
     if (this.ranks.size > 0) {
-      const ranked = leases || this.rank(sa.family) - this.rank(sb.family)
+      const ranked = leases || protocolHeld || this.rank(sa.family) - this.rank(sb.family)
       if (ranked !== 0) return ranked
     }
     return (
       a.tier - b.tier ||
       leases ||
+      protocolHeld ||
       tally(this.familyAttempts, sa.family) - tally(this.familyAttempts, sb.family) ||
       tally(this.namespaceLeases, sa.namespace) - tally(this.namespaceLeases, sb.namespace) ||
       tally(this.namespaceAttempts, sa.namespace) - tally(this.namespaceAttempts, sb.namespace) ||
@@ -298,10 +273,12 @@ const bump = (m: Map<string, number>, k: string, by: number): void => {
  * The next obligation to hand a worker from `candidates` (claimable rows), given every ledger obligation (attempt
  * history) and the obligations other workers currently hold (`activeLeases`). With a non-empty `familyPriorityRanks`
  * (LLM route triage) the order starts with fewest active leases on the route family (never pile two workers on one
- * family while an unleased family exists) then model family rank, so neither the keyword tier nor round-robin attempt
- * tallies demote the model's top family after one exploratory attempt. The rest (and the whole `--no-llm` order) is
- * structural: tier; fewest family leases; fewest attempts across the family; fewest leases / attempts across the API
- * namespace; fewest attempts on the row; highest structural risk; obligation key (final stable tie-break only).
+ * family while an unleased family exists), then an operation protocol no active lease holds (REST / Server Action /
+ * GraphQL / tRPC / JSON-RPC spread across the parallel wave), then model family rank, so neither the keyword tier nor
+ * round-robin attempt tallies demote the model's top family after one exploratory attempt. The rest (and the whole
+ * `--no-llm` order) is structural: tier; fewest family leases; unheld protocol; fewest attempts across the family;
+ * fewest leases / attempts across the API namespace; fewest attempts on the row; highest structural risk; obligation
+ * key (final stable tie-break only).
  */
 export function selectDiverseNextObligation<O extends PrioritizedObligation>(
   candidates: readonly O[],

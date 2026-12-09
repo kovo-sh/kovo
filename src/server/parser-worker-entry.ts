@@ -17,7 +17,6 @@ import {
 } from './core/ports/runtime-discovery.ts'
 
 const MAX_JSON_BYTES = 2 * 1024 * 1024
-const MAX_JS_BYTES = 2 * 1024 * 1024
 
 interface ParseComposePayload {
   yamlText: string
@@ -31,12 +30,6 @@ interface ParseComposeEnvPayload {
 interface ParseJsonPayload {
   text: string
   maxBytes?: number
-}
-
-interface JsHarvestPayload {
-  content: string
-  sourceName?: string
-  options?: Record<string, unknown>
 }
 
 async function executeTask(kind: string, payload: unknown): Promise<unknown> {
@@ -72,17 +65,6 @@ async function executeTask(kind: string, payload: unknown): Promise<unknown> {
         throw new Error(`JSON input exceeds maximum size of ${maxBytes} bytes`)
       }
       return JSON.parse(req.text) as unknown
-    }
-    case 'js_harvest': {
-      const req = (payload ?? {}) as JsHarvestPayload
-      if (typeof req.content !== 'string') {
-        throw new Error('js_harvest content must be a string')
-      }
-      if (Buffer.byteLength(req.content, 'utf8') > MAX_JS_BYTES) {
-        throw new Error(`JS input exceeds maximum size of ${MAX_JS_BYTES} bytes`)
-      }
-      const { jsHarvest } = await import('../../worker/analyzers.ts')
-      return jsHarvest(req.content, typeof req.sourceName === 'string' ? req.sourceName : '', req.options)
     }
     default:
       throw new Error(`Unsupported untrusted compute task kind: ${String(kind)}`)

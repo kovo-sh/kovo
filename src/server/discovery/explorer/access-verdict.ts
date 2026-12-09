@@ -13,8 +13,9 @@
  * Recon-only prioritisation signal; never feeds confirmation.
  */
 import { detectSessionExpiry } from '../../boundary/auth/persona-auth.ts'
+import { calibrationForRequest } from '../../boundary/auth/session-liveness.ts'
 import type { AuthLivenessCalibration } from '../../boundary/auth/spi.ts'
-import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 
 export type AccessClass = 'authorized' | 'login_shell' | 'soft404' | 'forbidden' | 'blocked' | 'error'
@@ -148,4 +149,86 @@ export function privilegeReasons(input: {
   const restricted = input.paired ? input.paired.has(input.key) : roleOnly && input.personas.length >= input.minPersonas
   if (restricted) reasons.push('role_restricted')
   return reasons
+}
+
+/** Per-persona calibrated access classification (persona login URL / liveness fingerprints from the grant). */
+function classifyPersonaObservation(
+  observation: AccessObservation,
+  persona: string | undefined,
+  personas: Grant['personas'] | undefined,
+): AccessClass {
+  const { origin, requestedPathAndQuery: path } = observation
+  const method = observation.exchange?.method ?? 'GET'
+  const url = URL.canParse(path, origin) ? new URL(path, origin) : null
+  if (!url || !personas) return classifyAccess(observation)
+  if (persona) {
+    const grantPersona = personas.get(persona)
+    if (!grantPersona?.originAllowlist.includes(origin)) return classifyAccess(observation)
+    return classifyAccess(observation, {
+      loginUrl: grantPersona.loginConfig?.loginUrl,
+      ...calibrationForRequest(grantPersona.livenessCalibration, method, url),
+    })
+  }
+  const access = classifyAccess(observation)
+  if (access === 'login_shell' || access === 'blocked') return access
+  // Anonymous observations can use admitted login URLs and route-paired shells from any persona.
+  // The authenticated status of another persona makes no assertion about anonymous access.
+  let requiresWireCalibration = false
+  for (const candidate of personas.values()) {
+    if (!candidate.originAllowlist.includes(origin)) continue
+    const evidence = calibrationForRequest(candidate.livenessCalibration, method, url)
+    const { loginShellFp, authenticatedBodyFp, spaCatchallFp } = evidence
+    requiresWireCalibration ||= evidence.requiresWireCalibration === true
+    const loginUrl = candidate.loginConfig?.loginUrl
+    if (!loginUrl && !loginShellFp) continue
+    const calibrated = { loginUrl, loginShellFp, authenticatedBodyFp, spaCatchallFp }
+    if (classifyAccess(observation, calibrated) === 'login_shell') return 'login_shell'
+  }
+  return access === 'authorized' && requiresWireCalibration ? 'error' : access
+}
+
+/** The visit fields persona access noting reads (structural subset of `BrowserVisitResult`). */
+export interface AccessVisit {
+  readonly finalUrl?: string
+  readonly status?: number | null
+  readonly exchanges: readonly AccessExchange[]
+}
+
+/**
+ * Note one persona page visit into the paired ledger: the navigation itself (broker redirect truth, falling back
+ * to the page status / landing URL) plus every exchange the page issued, each classified with that persona's
+ * calibration (`persona: undefined` = anonymous).
+ */
+export function notePersonaVisitAccess(
+  ledger: PairedAccessLedger,
+  input: {
+    readonly origin: string
+    readonly persona: string | undefined
+    readonly personas?: Grant['personas']
+    readonly pathAndQuery: string
+    readonly visit: AccessVisit
+  },
+): void {
+  const { origin, persona, personas, pathAndQuery, visit } = input
+  const who = persona ?? ANONYMOUS
+  const nav = visit.exchanges.find(
+    ex => ex.origin === origin && ex.method.toUpperCase() === 'GET' && ex.pathAndQuery === pathAndQuery,
+  )
+  if (nav || (visit.status ?? 0) > 0) {
+    const observation: AccessObservation = {
+      origin,
+      requestedPathAndQuery: pathAndQuery,
+      exchange: nav ?? null,
+      status: visit.status ?? null,
+      finalUrl: visit.finalUrl ?? null,
+    }
+    const access = classifyPersonaObservation(observation, persona, personas)
+    ledger.note(origin, accessKey('GET', normalizeRouteTemplate(pathAndQuery)), who, access)
+  }
+  for (const ex of visit.exchanges) {
+    if (ex === nav) continue
+    const observation: AccessObservation = { origin: ex.origin, requestedPathAndQuery: ex.pathAndQuery, exchange: ex }
+    const access = classifyPersonaObservation(observation, persona, personas)
+    ledger.note(ex.origin, accessKey(ex.method, normalizeRouteTemplate(ex.pathAndQuery)), who, access)
+  }
 }

@@ -1,6 +1,6 @@
 /**
  * Wave #8 Lane A — Mode 3 (`secondary_fk_write`) round isolation & FK lifecycle tests (hermetic, 0 network, 0 reset()):
- *   1. Stateful REST create (recorded POST + `entityFactory` pre-anchor mints, pure scoped ledger, clean twins 0 FP).
+ *   1. Stateful REST create (recorded POST pre-anchor mints only, pure scoped ledger, clean twins 0 FP).
  *   2. Stateful Server Action + REST singleton FK cleanup outside every round's `HostFactLog` (RSC + canary readback id, 0 FP).
  *   3. Planner ranking (creatable FK, echoing `isVic`) + latent pins (`attacker_own_fk_control`, `ctx.ambiguous`, cleanup cap).
  */
@@ -295,67 +295,45 @@ test('Stateful REST (1 static child, NO reset, victim POST): mints pre-anchor pe
   }
 })
 
-test('Stateful REST (1 static child, NO reset, entityFactory): mints pre-anchor per round with discard ledger', async t => {
-  for (const twin of ['vuln', 'enforced', 'shared_entitled'] as const) {
-    const origin = await startCreatableRestApp(t, twin)
-    const [transport, log, personas] = [makeTransport(), new HostFactLog(), personasFor(origin)]
-    const rec = makeRecorder(log, transport, origin)
-    const vicList = await rec('alpha_lead', 'GET', '/api/v1/children')
-    const probe = await rec(
-      'beta_lead',
-      'POST',
-      '/api/v1/links',
-      j({ childId: 'ch_al_1001x', label: 'Single' }),
-    )
-    const attRb = await rec('beta_lead', 'GET', '/api/v1/links')
-    const factory: WitnessEntityFactoryPort = {
-      async mintAndBind(persona, kind, purpose, _planId, opts) {
-        if (kind !== 'child') return { ok: false, reasonCode: 'no_recipe' }
-        const canary = opts.mintCanary(persona, purpose)
-        const res = await opts.transport({
-          origin,
-          method: 'POST',
-          path: '/api/v1/children',
-          headers: JSON_HDR,
-          body: JSON.stringify({ name: `Factory ${canary}` }),
-          principalId: persona,
-        })
-        if (res.status < 200 || res.status >= 300)
-          return { ok: false, reasonCode: 'create_failed', status: res.status }
-        const id = (JSON.parse(res.bodyText ?? '{}').data as Rec)?.id as string
-        return { ok: true, handle: { entityId: id, canary, createExchangeId: res.exchangeId } }
-      },
-    }
-    const counters: VerifyTelemetryCounterEvent[] = []
-    const replay = await replayTraceWithHostCanaries({
-      sourceLog: log,
-      exchangeIds: [vicList, probe, attRb],
-      terminalExchangeId: probe,
-      oracle: 'tenancy_secondary_fk',
-      personas,
-      transport,
-      entityFactory: factory,
-      emitTelemetryCounter: e => void counters.push(e),
-    })
-    assert.ok(replay.ok, `${twin}: ${JSON.stringify(replay)}`)
-    if (twin === 'vuln') {
-      assert.equal(
-        counters.filter(c => c.counter === 'verify.witness_replay.secondary_fk_victim_minted')
-          .length,
-        2,
-      )
-      for (const r of replay.rounds) {
-        const anchor = r.factLog.getExchange(r.arms.victim_baseline_read!)!
-        const createEx = r.factLog
-          .orderedExchanges()
-          .find(ex => ex.method === 'POST' && ex.pathAndQuery === '/api/v1/children')
-        assert.ok(createEx && createEx.seq < anchor.seq)
-        assert.ok(r.mintLedger.every(m => m.purpose !== 'victim_seed'))
-      }
-    }
-    const verdict = settleKernelVerdict({ replay, personas, oracle: 'tenancy_secondary_fk' })
-    assert.equal(verdict.verified, twin === 'vuln', `${twin}: ${JSON.stringify(verdict)}`)
+test('Stateful REST (1 static child, NO recorded victim create): the entity factory is never guessed from the FK name', async t => {
+  const origin = await startCreatableRestApp(t, 'vuln')
+  const [transport, log, personas] = [makeTransport(), new HostFactLog(), personasFor(origin)]
+  const rec = makeRecorder(log, transport, origin)
+  const vicList = await rec('alpha_lead', 'GET', '/api/v1/children')
+  const probe = await rec(
+    'beta_lead',
+    'POST',
+    '/api/v1/links',
+    j({ childId: 'ch_al_1001x', label: 'Single' }),
+  )
+  const attRb = await rec('beta_lead', 'GET', '/api/v1/links')
+  const kinds: string[] = []
+  const factory: WitnessEntityFactoryPort = {
+    async mintAndBind(_persona, kind) {
+      kinds.push(kind)
+      return { ok: false, reasonCode: 'no_recipe' }
+    },
   }
+  const counters: VerifyTelemetryCounterEvent[] = []
+  await replayTraceWithHostCanaries({
+    sourceLog: log,
+    exchangeIds: [vicList, probe, attRb],
+    terminalExchangeId: probe,
+    oracle: 'tenancy_secondary_fk',
+    personas,
+    transport,
+    entityFactory: factory,
+    emitTelemetryCounter: e => void counters.push(e),
+  })
+  assert.deepEqual(
+    kinds,
+    [],
+    'Mode 3 mints a fresh victim FK only by replaying a recorded victim create',
+  )
+  assert.ok(
+    !counters.some(c => c.counter === 'verify.witness_replay.secondary_fk_victim_minted'),
+    JSON.stringify(counters),
+  )
 })
 
 type ActionTwin = 'vuln' | 'enforced' | 'silent_strip' | 'preexisting_shared_record'

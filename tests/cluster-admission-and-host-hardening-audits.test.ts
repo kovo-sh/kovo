@@ -51,7 +51,7 @@ import {
   loadOrCreateReceiptSigningKeyPair,
   verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
-import { generateAndReviewPatch, runPatchReviewer } from '../src/server/remediation/patch-workflow.ts'
+import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import {
   checkModelConnection,
   computeCredentialEndpointPin,
@@ -68,7 +68,6 @@ import {
   validateDiffPath,
   validateUnifiedDiff,
 } from '../src/server/unified-diff.ts'
-import { jsHarvest } from '../worker/analyzers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/audit-admission-fixes.test.ts.
@@ -904,46 +903,6 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
     })
   })
 
-  describe('H-35: worker/analyzers.ts jsHarvest O(log n) nodeLine on 50K-line JS', () => {
-    test('50,000-line JS file completes in < 100ms with accurate line numbers', () => {
-      const lines: string[] = []
-      lines.push("fetch('/api/first');")
-      for (let i = 2; i < 25_000; i += 1) {
-        if (i % 500 === 0) lines.push(`fetch('/api/step/${i}');`)
-        else if (i % 50 === 0) lines.push(`const r${i} = { path: '/api/route/${i}' };`)
-        else lines.push('// padding line')
-      }
-      lines.push("fetch('/api/middle');")
-      for (let i = 25_001; i < 50_000; i += 1) {
-        if (i % 500 === 0) lines.push(`fetch('/api/step/${i}');`)
-        else if (i % 50 === 0) lines.push(`const r${i} = { path: '/api/route/${i}' };`)
-        else lines.push('// padding line')
-      }
-      lines.push("fetch('/api/last');")
-      const largeJs = lines.join('\n')
-      assert.equal(lines.length, 50_000)
-
-      // Warm up lazy parser module load once so measurement reflects jsHarvest runtime.
-      jsHarvest("fetch('/api/warmup');", 'warmup.js')
-
-      let out!: Record<string, unknown>
-      const elapsed = measureMs(() => {
-        out = jsHarvest(largeJs, 'https://app.invalid/large-50k.js')
-      })
-      assert.ok(elapsed < MAX_100MS, `jsHarvest on 50K-line JS took ${elapsed.toFixed(2)}ms (expected < ${MAX_100MS}ms)`)
-      assert.ok(out.parserUsed === 'swc' || out.parserUsed === 'acorn', `expected AST parser, got ${String(out.parserUsed)}`)
-
-      const calls = out.httpCalls as Array<{ url: string; line?: number }>
-      assert.ok(Array.isArray(calls) && calls.length >= 100)
-      const first = calls.find(c => c.url === '/api/first')
-      const mid = calls.find(c => c.url === '/api/middle')
-      const last = calls.find(c => c.url === '/api/last')
-      assert.equal(first?.line, 1)
-      assert.equal(mid?.line, 25_000)
-      assert.equal(last?.line, 50_000)
-    })
-  })
-
   describe('H-36: program-graph.ts router cycle & diamond OOM hardening', () => {
     test('self-mounting router with repeated self-mounts terminates in < 50ms without path blowup', () => {
       const selfMounts = Array.from({ length: 200 }, (_, i) => `r.use('/loop${i}', r)`).join('\n')
@@ -1259,10 +1218,10 @@ describe('medium-severity audit fixes', () => {
   })
 
   // ============================================================================
-  // M-22: Fail-Closed Patch Review
+  // M-22: Fail-Closed Patch Workflow (author + host static gates)
   // ============================================================================
 
-  test('M-22: LLM patch reviewer errors, malformed/truncated JSON, and missing verdict fields ALWAYS fail closed', async t => {
+  test('M-22: patch author errors, malformed/truncated JSON, missing fields, and failing host gates ALWAYS fail closed', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-m22-patch-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const repo = 'demo-app'
@@ -1289,65 +1248,41 @@ describe('medium-severity audit fixes', () => {
       rationale: 'Verify order ownership.',
     }
 
-    const failureCases: Array<{ name: string; reviewerLlmCall: () => Promise<string> }> = [
-      { name: 'provider 429 error', reviewerLlmCall: async () => { throw new Error('HTTP 429 rate limited') } },
-      { name: 'empty response', reviewerLlmCall: async () => '' },
-      { name: 'malformed JSON', reviewerLlmCall: async () => '{"approved": true, "gates": { broken' },
-      { name: 'truncated fenced JSON', reviewerLlmCall: async () => '```json\n{"approved": true, "callerCompatibility": "attacker_only"' },
+    // Author LLM failures never yield a patch: provider errors propagate; empty / malformed / truncated / schema-invalid
+    // replies are fed back once and the identical repeat ends the session ("produced no patch").
+    const failureCases: Array<{ name: string; authorLlmCall: () => Promise<string>; error: RegExp }> = [
+      { name: 'provider 429 error', authorLlmCall: async () => { throw new Error('HTTP 429 rate limited') }, error: /429/ },
+      { name: 'empty response', authorLlmCall: async () => '', error: /produced no patch/ },
+      { name: 'malformed JSON', authorLlmCall: async () => '{"fixBefore": "x", "diff": { broken', error: /produced no patch/ },
       {
-        name: 'missing verdict fields (missing approved & gates)',
-        reviewerLlmCall: async () => JSON.stringify({ callerCompatibility: 'attacker_only', reviewNotes: 'looks ok' }),
+        name: 'truncated fenced JSON',
+        authorLlmCall: async () => '```json\n{"fixBefore": "  return order", "fixAfter": "x"',
+        error: /produced no patch/,
       },
       {
-        name: 'non-boolean approved string',
-        reviewerLlmCall: async () => JSON.stringify({
-          approved: 'true',
-          callerCompatibility: 'attacker_only',
-          enforcingLocation: 'src/orders.ts:2',
-          gates: {
-            applicability: { passed: true, detail: 'ok' },
-            security_closure: { passed: true, detail: 'ok', enforcingLocation: 'src/orders.ts:2' },
-            sibling_coverage: { passed: true, detail: 'ok' },
-            caller_compatibility: { passed: true, detail: 'ok' },
-            repo_conventions: { passed: true, detail: 'ok' },
-          },
-          reviewNotes: 'ok',
-        }),
-      },
-      {
-        name: 'incomplete gate array (missing security_closure)',
-        reviewerLlmCall: async () => JSON.stringify({
-          approved: true,
-          callerCompatibility: 'attacker_only',
-          enforcingLocation: 'src/orders.ts:2',
-          gates: [
-            { gate: 1, name: 'applicability', passed: true, detail: 'ok' },
-            { gate: 3, name: 'sibling_coverage', passed: true, detail: 'ok' },
-            { gate: 4, name: 'caller_compatibility', passed: true, detail: 'ok' },
-            { gate: 5, name: 'repo_conventions', passed: true, detail: 'ok' },
-          ],
-          reviewNotes: 'ok',
-        }),
+        name: 'missing patch fields (no fixBefore / codeLocations / rationale)',
+        authorLlmCall: async () => JSON.stringify({ approved: true, callerCompatibility: 'attacker_only' }),
+        error: /produced no patch/,
       },
     ]
 
     for (const tc of failureCases) {
-      const res = await generateAndReviewPatch({
-        runId: randomUUID(),
-        finding,
-        repo,
-        reposDir: root,
-        candidatePatch,
-        reviewerLlmCall: tc.reviewerLlmCall,
-      })
-      assert.equal(res.status, 'rejected', `${tc.name} must fail closed as rejected (got ${res.status})`)
-      const gate2 = res.gates.find(g => g.gate === 2)!
-      assert.equal(gate2.passed, false, `${tc.name}: Gate 2 must not pass`)
-      assert.match(res.reviewNotes, /failed closed/i, `${tc.name}: reviewNotes must record fail-closed reason`)
+      await assert.rejects(
+        () => generateAndReviewPatch({ runId: randomUUID(), finding, repo, reposDir: root, authorLlmCall: tc.authorLlmCall }),
+        tc.error,
+        `${tc.name} must fail closed without a patch proposal`,
+      )
     }
 
-    // Gate 2 hardening: a diff touching ONLY an unrelated file (never modifying the cited file)
-    // MUST fail Gate 2 even in deterministic offline review!
+    // Host static gates: a well-formed patch is approved statically but Gate 4 stays unverified (no reviewer claims
+    // caller safety; only the Gate-6 before/after baseline replay can settle it).
+    const okRes = await generateAndReviewPatch({ runId: randomUUID(), finding, repo, reposDir: root, candidatePatch })
+    assert.equal(okRes.status, 'approved', okRes.reviewNotes)
+    assert.equal(okRes.callerCompatibility, 'needs_operator_step')
+    assert.equal(okRes.gates.find(g => g.gate === 4)?.passed, false)
+    assert.equal(okRes.gates.find(g => g.gate === 6)?.passed, false)
+
+    // Gate 2 hardening: a diff touching ONLY an unrelated file (never modifying the cited file) MUST fail Gate 2.
     const unrelatedDiff = [
       '--- a/src/unrelated.ts',
       '+++ b/src/unrelated.ts',
@@ -1356,24 +1291,32 @@ describe('medium-severity audit fixes', () => {
       '+export const VERSION = 2',
       '',
     ].join('\n')
-    const unrelatedRes = await runPatchReviewer({
+    const unrelatedRes = await generateAndReviewPatch({
+      runId: randomUUID(),
       finding,
       repo,
       reposDir: root,
-      authorOutput: {
-        repo,
-        coverageInventory: [{ file: 'src/orders.ts', line: 2, symbol: 'getOrder', role: 'primary_sink', coveredByPatch: true, notes: 'claimed' }],
-        fixBefore,
-        fixAfter,
-        diff: unrelatedDiff,
-        codeLocations: [{ repo, file: 'src/orders.ts', startLine: 2, endLine: 2 }],
-        rationale: 'Unrelated file edit.',
-        syntaxCheck: { ran: true, passed: true },
-      },
+      candidatePatch: { ...candidatePatch, diff: unrelatedDiff, rationale: 'Unrelated file edit.' },
     })
-    assert.equal(unrelatedRes.approved, false)
     assert.equal(unrelatedRes.status, 'rejected')
     assert.equal(unrelatedRes.gates.find(g => g.gate === 2)?.passed, false)
+
+    // Gate 3: an author-inventoried sibling route left uncovered MUST reject, whatever the rest of the patch claims.
+    const siblingRes = await generateAndReviewPatch({
+      runId: randomUUID(),
+      finding,
+      repo,
+      reposDir: root,
+      candidatePatch: {
+        ...candidatePatch,
+        coverageInventory: [
+          { file: 'src/orders.ts', line: 2, symbol: 'getOrder', role: 'primary_sink', coveredByPatch: true, notes: 'sink' },
+          { file: 'src/orders.ts', line: 9, symbol: 'listOrders', role: 'sibling_route', coveredByPatch: false, notes: 'open' },
+        ],
+      },
+    })
+    assert.equal(siblingRes.status, 'rejected')
+    assert.equal(siblingRes.gates.find(g => g.gate === 3)?.passed, false)
   })
 
   // ============================================================================
