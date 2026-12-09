@@ -6,23 +6,12 @@
 # fast-forwards `<base>` ONLY on PASS, and refuses merges while an external red-main lock file
 # exists unless `--clear-red-lock` is passed and the merged tree passes.
 #
-# Warm merge slots: the merged tree is built in a fixed, reusable, `flock`-guarded worktree
-# (`$KOVO_MERGE_SLOTS_DIR/<repo-key>/slot-<n>`) reset with `git checkout --detach -f <base>` +
-# `git clean -ffdx -e /.kovo/` + an empty-`git status --porcelain` assertion, so `.kovo/tsc.tsbuildinfo`
-# and the host NODE_COMPILE_CACHE stay warm across gates. All slots busy (or no `flock`) falls back
-# to a throw-away `mktemp` worktree under ${TMPDIR:-/tmp}.
+# Warm merge slots reuse flock-guarded worktrees and their .kovo/ caches. When slots are unavailable,
+# the script uses a temporary worktree.
 #
-# Merge train (`--train <b1> <b2> ...`): every branch is classified in parallel (resolvable, not
-# already in base, independent kernel review lane via `check-kernel-review.ts` — unreviewed
-# confirmation-kernel branches are excluded as `TRAIN_SKIP_KERNEL`, never gated around), merged
-# sequentially into the warm slot (conflicts ejected as `TRAIN_EJECT_CONFLICT`), and the merged tip
-# is gated ONCE (worker-gate + kernel review on the merged range). PASS stamps `refs/notes/merge-gate`
-# on the tip and fast-forwards `<base>` once. FAIL with >= 2 branches bisects (first half / second
-# half, max depth ceil(log2 N) + 1), landing every green subset (each landing is its own stamped
-# fast-forward) and ejecting offenders as `TRAIN_EJECT_FAILED` (every half is gated before it is
-# landed or ejected, so a transient flake never ejects an untested branch). Prints
-# `TRAIN_MERGED=... TRAIN_FAILED=... TRAIN_CONFLICT=... TRAIN_SKIP_KERNEL=...`; exits 0 only when
-# every requested branch landed (or was already in base).
+# Merge trains classify branches in parallel, then build and gate the combined tip. A failed gate
+# bisects the train, gating each subset before landing or ejecting it. The train exits 0 only when
+# every requested branch is in the base.
 #
 # Quiet output (default): progress, build, gate, and kernel-review output go to a log file OUTSIDE the
 # repo (`$KOVO_MERGE_LOG_DIR`, default `${KOVO_STATE_DIR:-$KOVO_GATE_STATE_DIR or ~/.config/kovo}/merge-logs/`);
@@ -47,16 +36,12 @@
 #   --skip-kernel-review     Skip independent kernel review lane check (unit tests only)
 #   --no-ff                  Create a merge commit even if fast-forward is possible
 #   --no-warm-slot           Use a throw-away mktemp worktree instead of a warm merge slot
-#   --merge-lock <dir|off>   Merge lock taken AFTER the speculative pre-gate passes, only for the
-#                            base compare + stamp + fast-forward (default: <git-common-dir>/kovo-dispatch-merge.lock)
+#   --merge-lock <dir|off>   Shared merge lock (default: <git-common-dir>/kovo-dispatch-merge.lock)
 #   --remote-gate <mode>     auto | local | <host> (default: auto for default gate outside CI, else local).
-#                            auto asks scripts/pool-scheduler.mjs pick --job merge-gate; remote hosts run
-#                            worker-gate.sh via git bundle + scp in an isolated remote worktree, fail-closed
-#                            on non-zero exit, and auto-fallback to local if SSH is unreachable. A transient
-#                            capacity wait (pool_saturated|insufficient_cores|insufficient_ram) re-picks every
-#                            KOVO_MERGE_GATE_PLACE_POLL_SEC up to KOVO_MERGE_GATE_PLACE_WAIT_SEC, then gates locally;
-#                            a remote gate renews its merge-gate lease every KOVO_MERGE_GATE_LEASE_RENEW_SEC.
-#                            Explicit auto resolves to local at once under KOVO_POOL_OFF=1, or CI without KOVO_COMPUTE_POOL.
+#                            auto prefers a healthy local node, then asks the pool scheduler for a gate host.
+#                            Remote gates use git bundle + scp and renew their placement lease while running.
+#                            Auto falls back to local on unavailable placement or unreachable remote hosts.
+#                            Explicit auto stays local under KOVO_POOL_OFF=1 or CI without KOVO_COMPUTE_POOL.
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
@@ -72,6 +57,7 @@
 #   KOVO_GATE_STATE_DIR      Directory for main-red.lock (default: $HOME/.config/kovo)
 #   KOVO_MERGE_GATE_CMD      Override default gate command
 #   KOVO_MERGE_REMOTE_GATE   Override --remote-gate default (auto | local | <host>)
+#   KOVO_GATE_LOCAL_FIRST   Prefer healthy local headroom in auto mode (default: 1)
 #   KOVO_REMOTE_REPO_DIR     Remote repo directory for remote-gate (default: ~/guardian-lab/repo)
 #   KOVO_MERGE_GATE_PLACE_WAIT_SEC  Bounded wait for a remote placement on transient capacity waits (default: 120)
 #   KOVO_MERGE_GATE_PLACE_POLL_SEC  Re-pick interval during that wait (default: 15)
@@ -92,8 +78,9 @@
 #   KOVO_MERGE_BASE_MOVED_RETRIES  Single-branch BASE_MOVED auto-retries (0|1, default 1; capped at 1)
 #   KOVO_REF_LOCK_WAIT_SEC   Max wait for the ref-update flock (default: 10)
 #   KOVO_MERGE_LOCK_DIR      Override --merge-lock (dir | off)
-#   KOVO_MERGE_LOCK_WAIT_SEC Max wait for the merge lock after a PASSing pre-gate (default: 3600)
+#   KOVO_MERGE_LOCK_WAIT_SEC Max wait for the shared merge lock (default: 3600)
 #   KOVO_MERGE_LOCK_HELD     Set to 1 when the caller already holds the merge lock (never re-acquired)
+#   KOVO_SERIALIZE_MAIN_GATE  Take the merge lock before reading the candidate base (default: 1 on main, 0 elsewhere)
 #   KOVO_DEFER_RED_LOCK_CLEAR With --clear-red-lock: bypass main-red.lock but leave it on disk (caller clears after push)
 #   KOVO_NO_REMOTE_SYNC      Set to 1 to skip the post-landing scripts/sync-remote-main.mjs --async hook
 #   KOVO_MERGE_AUTO_PUSH     Set to 1 for --push
@@ -101,22 +88,10 @@
 #   KOVO_SYNC_WARM_FARM_BIN  Override the --sync-warm-farm script (default: scripts/sync-warm-farm.sh)
 #   KOVO_WARM_FARM_HOST      Single host for --sync-warm-farm (unset: sync-warm-farm.sh --all-pool, every headless node)
 #
-# Concurrency (speculative pre-gate): the gate runs WITHOUT any serial lock (parallel merge-stream /
-# merge-batch runs gate concurrently). Single-branch mode records SPEC_BASE (= `<base>` at start), merges
-# + gates + kernel-reviews the stream on it lock-free, and reports any failure at once (zero lock
-# contention). Only on PASS does it take the repo-wide merge lock (`<git-common-dir>/kovo-dispatch-merge.lock`,
-# the mkdir lock shared with scripts/kovo-dispatch.mjs; `--merge-lock <dir|off>`), then compares
-# CURR_BASE = `<base>`:
-#   - CURR_BASE == SPEC_BASE: stamp `refs/notes/merge-gate` + CAS fast-forward immediately (<1s);
-#   - CURR_BASE != SPEC_BASE: re-exec ONCE while KEEPING the merge lock (same PID owns it) to re-merge
-#     onto CURR_BASE and re-gate under the lock (never lands an ungated tree; lock-respecting peers
-#     cannot move `<base>` again, so the retry converges).
-# A merge lock already held by an ancestor process (e.g. kovo-dispatch wrapping this script) is
-# inherited, never re-acquired (no self-deadlock). The CAS compare + ref update itself is additionally
-# serialized by a short `flock` on `<git-common-dir>/kovo-ref-update.lock` (shared with
-# scripts/merge-batch.mjs; held for milliseconds). After every successful fast-forward of `main`,
-# `scripts/sync-remote-main.mjs --async` is fired-and-forgotten (skipped when KOVO_NO_REMOTE_SYNC=1 or
-# the repo has no such script).
+# Concurrency: main gates take the dispatcher-compatible mkdir lock before building the candidate.
+# Speculative gates acquire it only to land. The short ref-update flock checks for outside movement
+# before stamping and advancing the base. A single-branch BASE_MOVED retry carries the merge lock
+# across exec to gate again on the latest base. An ancestor-held merge lock is inherited.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -526,7 +501,11 @@ if (( TRAIN == 0 )) && [[ -z "$STREAM_REF" && "$CLEAR_RED_LOCK" -eq 0 ]]; then
   exit 2
 fi
 
-BASE_SHA="$(git -C "$REPO_ROOT" rev-parse --verify "refs/heads/${BASE_REF}^{commit}" 2>/dev/null || git -C "$REPO_ROOT" rev-parse --verify "${BASE_REF}^{commit}" 2>/dev/null || true)"
+read_base_sha() {
+  git -C "$REPO_ROOT" rev-parse --verify "refs/heads/${BASE_REF}^{commit}" 2>/dev/null ||
+    git -C "$REPO_ROOT" rev-parse --verify "${BASE_REF}^{commit}" 2>/dev/null
+}
+BASE_SHA="$(read_base_sha || true)"
 if [[ -z "$BASE_SHA" ]]; then
   elapsed=$(( $(date +%s) - t0 ))
   emit_result "FAIL" "false" "base ref '${BASE_REF}' not found" "" "" "$elapsed" "false"
@@ -740,7 +719,7 @@ cleanup() {
     rm -rf "$RUN_TMPDIR" >/dev/null 2>&1 || true
   fi
 }
-trap 'early_layer1_abort; cleanup; release_merge_gate_lease; release_merge_lock' EXIT
+trap 'early_layer1_abort; release_merge_lock; cleanup; release_merge_gate_lease' EXIT
 
 if [[ -z "${TMPDIR:-}" ]]; then
   _kovo_tmp_base="${KOVO_TMPDIR:-${HOME:+${HOME}/guardian-bench-tmp}}"
@@ -1017,6 +996,16 @@ stamp_gate_build() {
   printf '%s\n' "$1" >"$b/${BUILD_STAMP_NAME}" 2>/dev/null || true
 }
 
+local_gate_has_headroom() {
+  local cores
+  cores="$(nproc 2>/dev/null)" || return 1
+  LC_ALL=C awk -v cores="$cores" '
+    FNR == NR && FNR == 1 && $1 ~ /^[0-9]+([.][0-9]+)?$/ { load_ok = $1 < 0.7 * cores }
+    $1 == "MemAvailable:" && $2 ~ /^[0-9]+$/ { memory_ok = $2 >= 12 * 1024 * 1024 }
+    END { exit !(load_ok && memory_ok) }
+  ' /proc/loadavg /proc/meminfo 2>/dev/null
+}
+
 # resolve_remote_gate_host [exclude]: returns "local" or a remote SSH host alias for the merged-tree gate
 # (a leased `pick`; `exclude` skips one node/host, used for the sibling retry after an unreachable remote gate).
 resolve_remote_gate_host() {
@@ -1027,6 +1016,11 @@ resolve_remote_gate_host() {
   fi
   if [[ "$REMOTE_GATE_MODE" != "auto" ]]; then
     echo "$REMOTE_GATE_MODE"
+    return 0
+  fi
+  if [[ -z "$exclude" && "${KOVO_GATE_LOCAL_FIRST:-1}" == "1" ]] && local_gate_has_headroom; then
+    echo "merge-stream: gate=local (local headroom ok)" >&2
+    echo "local"
     return 0
   fi
   if [[ ! -f "$POOL_SCHEDULER" ]] || ! command -v node >/dev/null 2>&1; then
@@ -1230,6 +1224,9 @@ fast_forward_base_locked() {
     FF_STATUS="BASE_MOVED"; FF_REASON="'${BASE_REF}' moved from ${old_sha:0:8} to ${current:0:8} while gate ran; re-run merge-stream.sh"
     return 1
   fi
+  if [[ "$SERIALIZE_GATE" != "1" ]] && (( TRAIN == 0 )); then
+    say "== merge-stream: speculative gate base ${old_sha:0:8} still current (merge lock: ${MERGE_LOCK_STATE:-disabled}, waited ${MERGE_LOCK_WAIT_S}s); stamping + fast-forwarding"
+  fi
   # Stamp refs/notes/merge-gate on the merged SHA BEFORE the ref update (the reference-transaction
   # hook verifies it) and only AFTER the CAS check, under the same ref-update lock, so a concurrent
   # lander can never interleave its note write with ours.
@@ -1273,7 +1270,7 @@ fast_forward_base_locked() {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Merge lock (speculative pre-gate): taken only AFTER the lock-free gate PASSED
+# Shared merge lock
 # ---------------------------------------------------------------------------------------------
 
 MERGE_LOCK_NAME="kovo-dispatch-merge.lock"
@@ -1326,7 +1323,7 @@ acquire_merge_lock() {
     MERGE_LOCK_STATE="inherited"
     return 0
   fi
-  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}" start me owner pid same_host stale mtime announced=0
+  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}" start me owner pid same_host stale mtime announced=0 prefix=""
   [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=3600
   me="$(uname -n 2>/dev/null || echo unknown)"
   start="$(date +%s)"
@@ -1372,7 +1369,8 @@ acquire_merge_lock() {
     # Announce BEFORE the timeout check: `date +%s` is whole-second, so a short wait can expire on
     # the first live-holder observation and must still report that it waited on the lock.
     if (( announced == 0 )); then
-      say "== merge-stream: speculative gate PASSED; waiting for merge lock ${MERGE_LOCK_PATH} (held by pid ${pid:-unknown})"
+      [[ "${SERIALIZE_GATE:-0}" != "1" ]] && prefix="speculative gate PASSED; "
+      say "== merge-stream: ${prefix}waiting for merge lock ${MERGE_LOCK_PATH} (held by pid ${pid:-unknown})"
       announced=1
     fi
     if (( $(date +%s) - start >= timeout )); then
@@ -1504,6 +1502,24 @@ merge_args_base() {
     MERGE_ARGS+=(--no-ff)
   fi
 }
+
+SERIALIZE_GATE="${KOVO_SERIALIZE_MAIN_GATE:-}"
+if [[ -z "$SERIALIZE_GATE" && "$BASE_REF" == "main" ]]; then SERIALIZE_GATE=1; fi
+resolve_merge_lock_path
+if [[ "$SERIALIZE_GATE" == "1" ]]; then
+  if ! acquire_merge_lock; then
+    emit_result "LOCK_TIMEOUT" "false" "merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s" \
+      "$BASE_SHA" "$BASE_SHA" "$(( $(date +%s) - t0 ))" "false"
+    exit 1
+  fi
+  BASE_SHA="$(read_base_sha || true)"
+  if [[ -z "$BASE_SHA" ]] || red_lock_present; then
+    status="FAIL"; reason="base ref '${BASE_REF}' not found"
+    if [[ -n "$BASE_SHA" ]]; then status="BLOCKED_RED_MAIN"; reason="main is locked red (${LOCK_FILE}: $(red_lock_summary))"; fi
+    emit_result "$status" "false" "$reason" "$BASE_SHA" "$BASE_SHA" "$(( $(date +%s) - t0 ))" "false"
+    exit 1
+  fi
+fi
 
 # =============================================================================================
 # --train mode
@@ -1677,9 +1693,7 @@ if (( TRAIN == 1 )); then
     local label
     label="$(join_csv "$@")"
     if (( DRY_RUN == 0 )); then
-      # Serialize the landing with kovo-dispatch / merge-batch / single-branch merge-stream on the
-      # repo-wide merge lock (held only for red re-check + stamp + fast-forward, never across a gate).
-      resolve_merge_lock_path
+      # Speculative trains take the shared lock here. Serialized trains already hold it.
       if ! acquire_merge_lock; then
         TRAIN_ABORT_STATUS="LOCK_TIMEOUT"
         TRAIN_ABORT_REASON="merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s; '${BASE_REF}' left at ${CUR_BASE:0:8}"
@@ -1699,7 +1713,7 @@ if (( TRAIN == 1 )); then
         TRAIN_ABORT_REASON="$FF_REASON"
         return 1
       fi
-      release_merge_lock
+      [[ "$SERIALIZE_GATE" == "1" ]] || release_merge_lock
       refresh_tsc_seed
     fi
     echo "TRAIN_LANDED ${BUILT_TIP} [${label}]" >&2
@@ -1764,6 +1778,7 @@ if (( TRAIN == 1 )); then
     rm -f "$LOCK_FILE"
     LOCK_CLEARED="true"
   fi
+  release_merge_lock
   if (( DRY_RUN == 0 && ${#TRAIN_LANDINGS[@]} > 0 )); then
     sync_priorities
     sync_remote_main "$CUR_BASE"
@@ -1940,31 +1955,14 @@ if (( DRY_RUN == 1 )); then
   exit 0
 fi
 
-# 5.2 Speculative pre-gate PASSED lock-free on SPEC_BASE. Only now take the merge lock, and only for
-#     the base compare + stamp + fast-forward. CURR_BASE == SPEC_BASE lands immediately; a moved base
-#     re-execs ONCE with the lock carried (re-merge + re-gate under the lock; never lands ungated).
-SPEC_BASE="$BASE_SHA"
-if [[ "$MERGED_SHA" != "$SPEC_BASE" ]]; then
-  resolve_merge_lock_path
-  if ! acquire_merge_lock; then
-    elapsed=$(( $(date +%s) - t0 ))
-    emit_result "LOCK_TIMEOUT" "false" "merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s (speculative gate PASSED); '${BASE_REF}' left untouched at ${SPEC_BASE:0:8}" "$SPEC_BASE" "$MERGED_SHA" "$elapsed" "false"
-    exit 1
-  fi
-  CURR_BASE="$(git -C "$REPO_ROOT" rev-parse --verify "refs/heads/${BASE_REF}^{commit}" 2>/dev/null || true)"
-  if [[ -n "$CURR_BASE" && "$CURR_BASE" != "$SPEC_BASE" ]]; then
-    FF_STATUS="BASE_MOVED"
-    FF_REASON="'${BASE_REF}' moved from ${SPEC_BASE:0:8} to ${CURR_BASE:0:8} while gate ran; re-run merge-stream.sh"
-    retry_on_base_moved
-    elapsed=$(( $(date +%s) - t0 ))
-    emit_result "$FF_STATUS" "false" "$FF_REASON" "$SPEC_BASE" "$MERGED_SHA" "$elapsed" "false"
-    exit 1
-  fi
-  say "== merge-stream: speculative gate base ${SPEC_BASE:0:8} still current (merge lock: ${MERGE_LOCK_STATE:-disabled}, waited ${MERGE_LOCK_WAIT_S}s); stamping + fast-forwarding"
+# 5.2 Speculative gates acquire the merge lock after PASS. The ref update checks the gated base.
+if [[ "$MERGED_SHA" != "$BASE_SHA" ]] && ! acquire_merge_lock; then
+  emit_result "LOCK_TIMEOUT" "false" "merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s" \
+    "$BASE_SHA" "$MERGED_SHA" "$(( $(date +%s) - t0 ))" "false"
+  exit 1
 fi
 
-# 5.3 Re-check main-red.lock AFTER the merge lock: main may have been locked red (CI failure,
-#     ci-auto-heal, --set-red-lock) while this branch gated lock-free. Never land onto red main.
+# 5.3 An external CI check can lock main red while the gate runs. Re-check before landing.
 if red_lock_present; then
   release_merge_lock
   elapsed=$(( $(date +%s) - t0 ))
@@ -1982,10 +1980,6 @@ if ! fast_forward_base "$BASE_SHA" "$MERGED_SHA" "${STREAM_REF:-$BASE_REF}"; the
   exit 1
 fi
 
-# 6.5 Atomically update host incremental `tsc` seed cache AFTER PASS + fast-forward
-#     so subsequent worktrees and merge-stream runs start warm from latest base.
-refresh_tsc_seed
-
 # 7. Clear red-main lock ONLY after verifying green (KOVO_DEFER_RED_LOCK_CLEAR=1: the caller, e.g.
 #    ci-auto-heal, clears it itself only after its `git push` succeeds).
 LOCK_CLEARED="false"
@@ -1993,6 +1987,8 @@ if (( CLEAR_RED_LOCK == 1 )) && [[ "${KOVO_DEFER_RED_LOCK_CLEAR:-0}" != "1" ]] &
   rm -f "$LOCK_FILE"
   LOCK_CLEARED="true"
 fi
+release_merge_lock
+refresh_tsc_seed
 
 # 8. Refresh the live status block of priorities.md (best-effort, never fails the merge), then
 #    fire-and-forget the incremental remote-pool sync of the new base (only when it actually moved).
