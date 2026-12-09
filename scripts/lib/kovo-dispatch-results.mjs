@@ -8,7 +8,8 @@
  *   - `classifyMergeFailure()`: mechanical (auto-repairable) bounces vs. hard stops (red main, R3-05);
  *   - `runPreGateOxfmtAll()`: the ONE PRE_GATE_OXFMT implementation (job-done default, worker-exec, scratch
  *     worktree) — formats + commits every oxfmt-drifted changed file before the merge gate, even alongside
- *     unfixable legacy >140-char line failures.
+ *     unfixable legacy >140-char line failures;
+ *   - then the pre-enqueue fast check (pre-enqueue-check.mts) before any merge is enqueued.
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
@@ -28,6 +29,7 @@ import {
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
 import { classifyGatePhases } from './merge-gate-phases.mts'
+import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 
 export const OOM_EXIT_CODE = 137
@@ -673,7 +675,15 @@ export async function runJobDone(argv, deps = {}) {
       result.exit = 1
       result.detail = review.detail
     } else if (job.autoMerge) {
-      ;(deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git: deps.git ?? defaultGit })
+      const git = deps.git ?? defaultGit
+      ;(deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+      // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
+      const pre = preEnqueueCheckJob(job, { git, say, env })
+      if (!pre.ok) {
+        const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
+        const line = `pre-enqueue: FAIL reason=${pre.reason} elapsed_ms=${pre.elapsedMs}`
+        Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge: { exit: 1, line, summary } })
+      }
     }
   }
 

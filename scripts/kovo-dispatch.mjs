@@ -184,7 +184,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --auto-merge           land successful implement branches. Multi-job DAGs use the rolling merge train.
                          Single-job DAGs and KOVO_MERGE_TRAIN=0 use merge-stream.sh --remote-gate ${MERGE_REMOTE_GATE}.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
-                         a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM).
+                         a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
+                         PRE_ENQUEUE_CHECK (incremental tsc + touched tests in the warm worktree; a failure
+                         goes straight to --auto-repair and never enters the merge train).
+  --no-pre-enqueue-check Skip the PRE_ENQUEUE_CHECK (debugging / tests).
   --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
                          fast tests, conflict / moved main) rebase agents/<stream> onto main and re-dispatch a
                          focused repair worker on the same local worktree, then re-merge, up to n times
@@ -324,6 +327,7 @@ Object.assign(SINGLE_FLAGS, { '--title': 'title', '--why': 'why' })
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble', '--json': 'jsonPlan' }, PREMERGE_FLAGS)
+BOOL_FLAGS['--no-pre-enqueue-check'] = 'noPreEnqueueCheck'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
 function intFlag(flag, v, min, max) {
@@ -1111,7 +1115,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         autoMerge: Boolean(j.autoMerge),
-        deferMerge: Boolean(j.autoMerge && deps.dagMergeTrain),
+        deferMerge: Boolean(j.autoMerge && deps.dagMergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
