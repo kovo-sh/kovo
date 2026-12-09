@@ -95,17 +95,31 @@ export function armRequestDocumentOf(
   return queryKeys.length > 0 ? { carrier: 'query_envelope', document: envelope, queryKeys } : null
 }
 
-/** Set one `a.b[0]` leaf in a cloned document; `null` when the path does not address an existing container. */
+/** Path segments that address an object's prototype chain instead of a document field. */
+const PROTOTYPE_SEGMENTS: readonly string[] = ['__proto__', 'constructor', 'prototype']
+
+/**
+ * Set one `a.b[0]` leaf in a cloned document; `null` when the path does not address an existing container.
+ * Traversal follows OWN properties only, and a prototype-chain segment throws (fail closed): a caller-supplied
+ * `body:__proto__.x` / `body:constructor.prototype.x` can never reach and mutate `Object.prototype`.
+ */
 function setLeaf(document: unknown, field: string, value: string): unknown {
   const segs = field
     .replace(/\[(\d+)\]/g, '.$1')
     .split('.')
     .filter(Boolean)
+  const forbidden = segs.find(s => PROTOTYPE_SEGMENTS.includes(s))
+  if (forbidden !== undefined) {
+    throw new Error(`body field "${field}" addresses prototype segment "${forbidden}"; refusing.`)
+  }
   if (segs.length === 0 || document === null || typeof document !== 'object') return null
   const clone = structuredClone(document) as Record<string, unknown>
   let cur: unknown = clone
   for (const seg of segs.slice(0, -1)) {
-    cur = cur !== null && typeof cur === 'object' ? (cur as Record<string, unknown>)[seg] : null
+    cur =
+      cur !== null && typeof cur === 'object' && Object.hasOwn(cur, seg)
+        ? (cur as Record<string, unknown>)[seg]
+        : null
   }
   if (cur === null || typeof cur !== 'object') return null
   ;(cur as Record<string, unknown>)[segs.at(-1)!] = value
