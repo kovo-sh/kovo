@@ -5,8 +5,7 @@
  * `{{boolTrue}}` / `{{boolFalse}}`); the host mints the pair and the untouched `query_differential` kernel decides.
  * Proves: (1) a depth-5 filter-array leaf survives `paramMapFromArmArgs` and resolves an object `booleanBase` by
  * parent-key + index, (2) sink-kind / embedding aliases coerce into the bounded 3-style ladder instead of failing
- * `boolean_style_invalid`, (3) surfaced ladder diagnostics carry only whole-leaf `{{bool}}` + `booleanBase` guidance,
- * and (4) clean twins, unpaired arms and junk styles still fail closed (0 FP).
+ * `boolean_style_invalid`, and (3) clean twins, unpaired arms and junk styles still fail closed (0 FP).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -18,11 +17,6 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import { normalizeBooleanDiffArgs } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
-import {
-  booleanDifferentialStyleDiagnostics,
-  booleanDifferentialStyleVariants,
-  booleanStyleSinkAlias,
-} from '../src/server/verify/inline/boolean-diff-sql-variants.ts'
 import {
   BOOLEAN_STYLE_INVALID_HINT,
   normalizeBooleanStyleArg,
@@ -210,7 +204,6 @@ async function runDiff(mode: SinkMode, args: Record<string, unknown>) {
 }
 
 const stats = (out: Record<string, unknown>) => (out.stats ?? {}) as Record<string, unknown>
-const OTHER_PLACEHOLDER_RE = /\{\{(?!bool\}\})[^}]*\}\}/
 
 describe('deep JSON filter-array leaves', () => {
   test('paramMapFromArmArgs keeps a depth-5 filter-array leaf', () => {
@@ -279,24 +272,9 @@ describe('booleanStyle sink-kind / embedding alias coercion', () => {
     }
     assert.deepEqual(normalizeBooleanStyleArg('numeric'), { ok: true, style: 'numeric' })
     for (const raw of ['bogus', '__proto__', 'toString', 'json_key', 7]) {
-      assert.equal(booleanStyleSinkAlias(String(raw)), null)
       const parsed = normalizeBooleanStyleArg(raw)
       assert.equal(parsed.ok, false, String(raw))
       if (!parsed.ok) assert.ok(parsed.reason.includes(BOOLEAN_STYLE_INVALID_HINT))
-    }
-  })
-
-  test('surfaced ladder diagnostics carry only whole-leaf {{bool}} + booleanBase guidance', () => {
-    const all = ['order_by', 'case_when', 'jsonb_key_path', 'hql_boolean'].flatMap(k =>
-      booleanDifferentialStyleDiagnostics(
-        booleanDifferentialStyleVariants({ arms: [], sqlContext: k }),
-      ),
-    )
-    assert.equal(new Set(all.map(d => d.kind)).size, 5)
-    for (const diag of all) {
-      assert.deepEqual(Object.keys(diag).sort(), ['hint', 'kind', 'preferredStyle'])
-      assert.ok(diag.hint.includes('{{bool}}') && diag.hint.includes('booleanBase'), diag.kind)
-      assert.doesNotMatch(diag.hint, OTHER_PLACEHOLDER_RE, diag.kind)
     }
   })
 })
@@ -329,7 +307,7 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     assert.equal(stats(out).sharedBase, '10')
   })
 
-  test('FP: clean twin with a style alias stays unconfirmed and surfaces only renderable hints', async () => {
+  test('FP: clean twin with a style alias stays unconfirmed', async () => {
     const { out, kernelConfirmed, factLogConfirmed } = await runDiff('clean_twin', {
       booleanBase: '10',
       booleanStyle: 'jsonb_key_path',
@@ -338,12 +316,6 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     assert.equal(out.confirmed, false)
     assert.equal(kernelConfirmed, false)
     assert.equal(factLogConfirmed, false)
-    const diags = stats(out).ladderContextVariants as Array<Record<string, unknown>> | undefined
-    assert.ok(Array.isArray(diags) && diags.some(d => d.kind === 'jsonb_key_path'))
-    for (const d of diags) {
-      assert.equal(d.template, undefined)
-      assert.doesNotMatch(String(d.hint), OTHER_PLACEHOLDER_RE)
-    }
   })
 
   test('FP: unpaired arms and junk styles fail closed with zero kernel confirmation', async () => {

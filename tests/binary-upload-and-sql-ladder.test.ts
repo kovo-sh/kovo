@@ -1,7 +1,7 @@
 /**
  * C27 W0D — binary upload ladder: zero-dependency ZIP/TAR archives over the real binary multipart transport,
  * the live upload→render `browser_exec` custody choreography (vulnerable vs attachment clean twin), path-segment
- * `{{expr}}` shaping, and ORM sort / JSONB / HQL boolean differential ladder generation.
+ * `{{expr}}` shaping.
  *
  * Defensive QA verification only: every exchange is a host-chosen benign canary through the brokered transport and
  * the confirmation kernel is untouched.
@@ -16,10 +16,6 @@ import {
   buildCanaryTar,
   buildCanaryZip,
 } from '../src/server/verify/inline/archive-fixture-builder.ts'
-import {
-  booleanDifferentialStyleLadderForContext,
-  booleanDifferentialStyleVariants,
-} from '../src/server/verify/inline/boolean-diff-sql-variants.ts'
 import { expandSingleTemplateInjectionArgs } from '../src/server/verify/inline/injection-arg-shaping.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import {
@@ -436,47 +432,5 @@ describe('C27 W0D injection path-segment shaping', () => {
     )
     assert.ok(shaped)
     assert.equal((shaped.control as { url: string }).url, '/t/a%2Fb?q=1')
-  })
-})
-
-describe('C27 W0D ORM sort / JSONB / HQL boolean differential ladder', () => {
-  test('detects ORM ORDER BY / CASE WHEN / JSONB key-path / HQL sink shapes', () => {
-    const orderBy = booleanDifferentialStyleVariants({
-      arms: [{ path: '/api/items?sort={{boolBase}} ORDER BY name' }],
-    })
-    assert.deepEqual(
-      orderBy.map(v => v.kind),
-      ['where_literal', 'order_by'],
-    )
-    assert.match(orderBy[1]!.template, /ORDER BY \(CASE WHEN \(/)
-
-    const caseWhen = booleanDifferentialStyleVariants({
-      arms: [{ body: '{"filter":"x AND (CASE WHEN ({{boolBase}}=1) THEN 1 ELSE 2 END)"}' }],
-    })
-    assert.ok(caseWhen.some(v => v.kind === 'case_when'))
-
-    const jsonb = booleanDifferentialStyleVariants({
-      arms: [{ path: '/api/items?filter=metadata->>{{boolBase}}' }],
-    })
-    assert.ok(jsonb.some(v => v.kind === 'jsonb_key_path'))
-    assert.equal(
-      booleanDifferentialStyleLadderForContext(
-        ['numeric', 'double_quote', 'single_quote'],
-        ['where_literal', 'jsonb_key_path'],
-      )[0],
-      'single_quote',
-    )
-
-    const hql = booleanDifferentialStyleVariants({
-      arms: [{ body: 'name={{boolBase}}' }],
-      sqlContext: 'hql_boolean',
-    })
-    assert.ok(hql.some(v => v.kind === 'hql_boolean'))
-    // Explicit context is validated: unknown values never add a variant.
-    const unknown = booleanDifferentialStyleVariants({ arms: [], sqlContext: 'not_a_style' })
-    assert.deepEqual(
-      unknown.map(v => v.kind),
-      ['where_literal'],
-    )
   })
 })

@@ -27,13 +27,6 @@ import {
 } from './boolean-diff-arm-normalizer.ts'
 import { checkBaselineArmIdentityParity } from './boolean-diff-placeholder-shaping.ts'
 import {
-  booleanDifferentialStyleDiagnostics,
-  booleanDifferentialStyleLadderForContext,
-  booleanDifferentialStyleVariants,
-  booleanStyleSinkAlias,
-  type BooleanStyleSinkAlias,
-} from './boolean-diff-sql-variants.ts'
-import {
   armPersonaOf,
   booleanStyleLadderForEmbedding,
   isPrivilegedDifferentialPersona,
@@ -142,7 +135,19 @@ const BOOLEAN_DIFF_STYLE_CATALOG = parseBooleanDiffStyleCatalog(booleanDiffStyle
 
 export const BOOLEAN_STYLE_INVALID_HINT = BOOLEAN_DIFF_STYLE_CATALOG.invalidHint
 
-/** `style: null` + `sinkAlias` = run the bounded 3-style ladder in the alias's preferred order. */
+const BOOLEAN_STYLE_SINK_PREFERENCES = {
+  where_literal: null,
+  order_by: 'numeric',
+  case_when: 'numeric',
+  jsonb_key_path: 'single_quote',
+  hql_boolean: 'single_quote',
+} as const
+type BooleanStyleSink = keyof typeof BOOLEAN_STYLE_SINK_PREFERENCES
+type BooleanStyleSinkAlias = {
+  readonly sinkKind: BooleanStyleSink | null
+  readonly ladderPreference: BooleanPairStyle | null
+}
+
 export type BooleanStyleArgParse =
   | {
       readonly ok: true
@@ -151,14 +156,7 @@ export type BooleanStyleArgParse =
     }
   | { readonly ok: false; readonly reason: string }
 
-/**
- * Single caller-facing `booleanStyle` / `boolean_style` normalizer: trims, lowercases, folds `-` / spaces
- * to `_`, maps obvious synonyms (`string` -> `single_quote`, `number` -> `numeric`, ...) and then defers to
- * the strict {@link parseExplicitBooleanStyle}. Sink kinds (`order_by`, `jsonb_key_path`, ...) and quoted leaf
- * embeddings (`json_string`, `quoted`, ...) are not styles: they coerce to `style: null` + a `sinkAlias` that only
- * orders the bounded ladder. Unrecognized values and non-strings still fail closed, with the actionable
- * {@link BOOLEAN_STYLE_INVALID_HINT} appended.
- */
+/** Normalize explicit styles and preserve the caller's ladder preference for legacy aliases. */
 export function normalizeBooleanStyleArg(raw: unknown): BooleanStyleArgParse {
   let candidate = raw
   if (typeof raw === 'string') {
@@ -166,8 +164,17 @@ export function normalizeBooleanStyleArg(raw: unknown): BooleanStyleArgParse {
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, '_')
-    const sinkAlias = booleanStyleSinkAlias(folded)
-    if (sinkAlias) return { ok: true, style: null, sinkAlias }
+    if (Object.hasOwn(BOOLEAN_STYLE_SINK_PREFERENCES, folded)) {
+      const sinkKind = folded as BooleanStyleSink
+      return {
+        ok: true,
+        style: null,
+        sinkAlias: { sinkKind, ladderPreference: BOOLEAN_STYLE_SINK_PREFERENCES[sinkKind] },
+      }
+    }
+    if (folded === 'json_string' || folded === 'json_array_element' || folded === 'quoted') {
+      return { ok: true, style: null, sinkAlias: { sinkKind: null, ladderPreference: 'single_quote' } }
+    }
     const { synonyms } = BOOLEAN_DIFF_STYLE_CATALOG
     candidate = Object.hasOwn(synonyms, folded) ? synonyms[folded] : folded
   }
@@ -611,17 +618,9 @@ export async function probeBooleanStyleLadder(
 > {
   const leaf = locatePlaceholderLeaf(args.control, args.variant, args.baseline)
   const baseLadder = booleanStyleLadderForEmbedding(leaf?.embedding)
-  const contextVariants = booleanDifferentialStyleVariants({
-    arms: [args.control, args.variant, args.baseline],
-    sqlContext: typeof args.sqlContext === 'string' ? args.sqlContext : null,
-  })
-  const contextualLadder = booleanDifferentialStyleLadderForContext(
-    baseLadder,
-    contextVariants.map(v => v.kind),
-  )
   const orderedLadder: readonly BooleanPairStyle[] = preferredStyle
-    ? [preferredStyle, ...contextualLadder.filter(s => s !== preferredStyle)]
-    : contextualLadder
+    ? [preferredStyle, ...baseLadder.filter(s => s !== preferredStyle)]
+    : baseLadder
   // Styles whose scalar base guard rejects `baseVal` are skipped; when none admit it, the first rejects.
   const admissible = orderedLadder.filter(s => booleanPairBaseValueRejection(baseVal, s) === null)
   const ladder = admissible.length > 0 ? admissible : orderedLadder
@@ -821,7 +820,7 @@ export async function probeBooleanStyleLadder(
           falseArms: [cx(twoXx[0]!.falseEx), cx(twoXx[1]!.falseEx)],
         })
       : null
-  const baseUnresolved = unresolvedBooleanStyleVerdict({
+  const verdict = unresolvedBooleanStyleVerdict({
     endpoint: lastEndpoint,
     rounds,
     differingParam: lastDiffParam,
@@ -832,16 +831,7 @@ export async function probeBooleanStyleLadder(
     kernelCustody: fallbackReq ? dispatchNonAuthzCustody(fallbackReq) : undefined,
     transcriptSummary: ladderSummary,
   })
-  // The unresolved rejection names the sink-appropriate differential shapes so the next attempt is not a repeat.
-  const unresolved = host.scrubRecord({
-    ...baseUnresolved,
-    stats: {
-      ...(typeof baseUnresolved.stats === 'object' && baseUnresolved.stats
-        ? baseUnresolved.stats
-        : {}),
-      ladderContextVariants: booleanDifferentialStyleDiagnostics(contextVariants),
-    },
-  })
+  const unresolved = host.scrubRecord(verdict)
   recordBooleanRejection(host, unresolved)
   return { ok: false, response: unresolved }
 }
