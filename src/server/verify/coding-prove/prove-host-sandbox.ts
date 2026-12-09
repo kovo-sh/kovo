@@ -34,7 +34,12 @@ import {
 } from './prove-sandbox-api.ts'
 import { buildProveResponseHelpers } from './prove-response-helpers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
+import {
+  closeRoundSockets,
+  newRoundExecLedgers,
+  scrubMintedSecretsFromBody,
+  type RoundState,
+} from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 
@@ -80,8 +85,11 @@ export function openRoundSandbox(
     notes,
     console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
     session: `${round === 0 ? 'explore' : `r${round}`}:${sessionSeq}`,
-    bindings: newProveRoundBindings(),
+    bindings: newProveRoundBindings(input.args ?? {}),
+    ...newRoundExecLedgers(),
   }
+  // Round teardown closes every websocket the round still holds (host cleanup, beside `kovo.defer`).
+  state.deferred.push(() => closeRoundSockets(state))
 
   const normalize = core.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
   const http = (...args: unknown[]) =>
