@@ -386,7 +386,7 @@ it('the real worker lists multiple repo paths and rejects operands outside the r
             if (message.role === 'tool') replies.push(message.content ?? '')
           }
           return {
-            text: '',
+            text: first ? '' : 'listed',
             toolCalls: first
               ? commands.map((command, i) => ({
                   id: `ls-${i}`,

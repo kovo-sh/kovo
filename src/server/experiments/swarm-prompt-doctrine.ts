@@ -1,0 +1,67 @@
+/**
+ * Operator-approved Bitter-Lesson prompt structure (`BITTER-LESSON-PROMPTS: a`) shared by the Coordinator prompts and
+ * worker briefs of every coding-swarm experiment (`coding-swarm-coordinator`, `coding-swarm-coord-v2`). Four parts, all
+ * run-constant text (KV-prefix stable) — never a ranked checklist, a protocol / framework hunting hint or a tenancy-only
+ * bias; the model decides what to do from raw host facts:
+ *
+ *   1. Goal — one sentence: Critical / High impact defects over low-impact or informational noise.
+ *   2. Scope & personas — rendered per run into the opening facts; {@link OBSERVED_SURFACE_SEED_NOTE} is its one
+ *      universal sentence about the observed-surface seed.
+ *   3. Non-destructive safety rules.
+ *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
+ *      telemetry; the two universal research-workflow lines close the Coordinator prompt and the worker brief.
+ */
+
+/** Part 1 — the one-sentence goal. */
+export const SWARM_IMPACT_GOAL =
+  'Goal: find and prove, through the host confirmation kernel, the Critical and High impact defects of the ' +
+  'authorized target (unauthorized cross-tenant data access or mutation, privilege escalation, authentication ' +
+  'bypass, arbitrary code / template / query execution, outbound server-side fetch settled via oob_custody, arbitrary ' +
+  'file read / write) before any low-impact or informational noise.'
+
+/** Part 2 — the observed-surface digest is a seed, never the whole surface. */
+export const OBSERVED_SURFACE_SEED_NOTE =
+  'observed-surface.jsonl is only an initial seed: apps also expose server-rendered pages, forms, search, RPC / ' +
+  'actions and websockets, discoverable with kovo.browser / kovo.get / the /repos source mount.'
+
+/** Part 3 — non-destructive safety rules. */
+export const NON_DESTRUCTIVE_SAFETY_RULES = `\
+Safety (non-destructive, authorized scope only):
+- act only inside the authorized scope: the in-scope origins and configured personas of the opening facts;
+- never delete, overwrite or corrupt pre-existing records you did not mint / create yourself;
+- no flooding, load or denial-of-service traffic: every live request is a benign control-vs-variant differential;
+- only the host confirmation-kernel verdict counts as a finding (never self-assert one).`
+
+/** `kovo.adopt` SDK rules (the exact host refusals: non-JSON responses and minted values). */
+export const KOVO_ADOPT_RULE =
+  "kovo.adopt(res, '/json/pointer') parses JSON responses only (for an XML / text response send Accept: " +
+  'application/json or omit kovo.adopt), and is omitted when a minted handle already names the object (the handle ' +
+  'already carries host custody).'
+
+/** Part 4 — what every spawned worker can do (the Coordinator plans against it; workers run it). */
+export const WORKER_TOOL_DOCS = `\
+Worker tools (every spawned worker has them in its own workspace):
+- bash: rg / jq / sed -n / ls / find over /repos (white-box source mount) and /kovo-scratch (spilled outputs,
+  browser HAR captures, page bundles, the shared observed surface).
+- kovo-run <<'EOF' ... EOF: one explore round of a kovo.* script (kovo.get / kovo.http / kovo.fetchPageBundles /
+  kovo.browser / kovo.ws); it prints every recorded exchange and never settles anything.
+- kovo-run --prove <oracle> --mode <mode> [--from r<N>]: two fresh isolated rounds settled ONLY by the kernel.
+- kovo-board fact <text> | kovo-board lead <area> <text>: the shared SwarmBoard (facts, leads, kernel confirmations).
+- ${KOVO_ADOPT_RULE}`
+
+/** Research workflow (a): the Coordinator. */
+export const COORDINATOR_WORKFLOW_LINE =
+  'Research workflow: orient quickly and fill idle worker slots across distinct surfaces and vulnerability classes ' +
+  'rather than spending 20+ solo recon turns while slots sit empty.'
+
+/** Research workflow (b): a worker. */
+export const WORKER_WORKFLOW_LINE =
+  'Research workflow: when you spot a concrete boundary in source or live traffic, run a live kovo-run probe ' +
+  'immediately and escalate straight to kovo-run --prove instead of batching 20+ static file reads first.'
+
+/** Raw host telemetry the Coordinator reads every turn (facts only: never a quota or a phase gate). */
+export const COORDINATOR_TELEMETRY_DOCS =
+  'Raw host telemetry: a [host progress] line with spend / budget, elapsed / deadline, slots busy, idle_slots, ' +
+  'zero_worker_elapsed_sec (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
+  'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }; a worker that exits without final text ' +
+  'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'

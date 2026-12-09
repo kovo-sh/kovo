@@ -1,0 +1,60 @@
+/**
+ * Structural LLM port of the shared coding worker (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import).
+ * Re-exported by `worker-loop.ts`, its historical home.
+ */
+export interface SwarmLlmToolCall {
+  readonly id: string
+  readonly type: 'function'
+  readonly function: { readonly name: string; readonly arguments: string }
+}
+
+export interface SwarmLlmMessage {
+  readonly role: 'system' | 'user' | 'assistant' | 'tool'
+  readonly content: string | null
+  readonly tool_call_id?: string
+  readonly tool_calls?: readonly SwarmLlmToolCall[]
+}
+
+export interface SwarmLlmToolDef {
+  readonly type: 'function'
+  readonly function: {
+    readonly name: string
+    readonly description: string
+    readonly parameters: Readonly<Record<string, unknown>>
+  }
+}
+
+export interface SwarmLlmRequest {
+  readonly messages: readonly SwarmLlmMessage[]
+  readonly tools?: readonly SwarmLlmToolDef[]
+  readonly toolChoice?: 'auto' | 'none' | 'required'
+  /**
+   * The append-only conversation this request extends (`id` changes on every checkpoint reset) and its 0-based turn:
+   * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it.
+   */
+  readonly conversation?: { readonly id: string; readonly turn: number }
+}
+
+export interface SwarmLlmResponse {
+  readonly text: string
+  /** Provider reasoning / thinking of the served turn (host-private: persisted to the durable transcript only). */
+  readonly thinking?: string
+  readonly toolCalls: readonly SwarmLlmToolCall[]
+  readonly finishReason: string | null
+  readonly usage: {
+    readonly inputTokens: number
+    readonly cachedInputTokens: number
+    readonly outputTokens: number
+    readonly costUsd: number
+  }
+  readonly model: string
+}
+
+export interface SwarmLlmPort {
+  readonly model: string
+  /** Effective context window of the serving profile pool (tokens); else resolved from `model`. */
+  readonly contextWindow?: number
+  complete(req: SwarmLlmRequest): Promise<SwarmLlmResponse>
+  calls(): number
+  spendUsd(): number
+}
