@@ -6,14 +6,14 @@
  */
 import { join } from 'node:path'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
-import { isLocalLabAllowed } from '../core/config/index.ts'
-import { resolveRunScratchRoot } from '../core/scratch/run-scratch-root.ts'
+import { isLocalLabAllowed, runtimeConfigEnv } from '../core/config/index.ts'
 import { countSeamCounter, isSeamCounter } from '../core/ports/run-graph.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
 import { SWARM_SURFACE_SCALED_CONCURRENCY } from '../core/budgets/run-safety-budgets-swarm.ts'
 import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { resolveAppAsset } from '../runtime/app-paths.ts'
+import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
@@ -517,7 +517,8 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
     swarmRuntime: {
       factLog,
       sandboxReplPool,
-      runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id), // worker scratch for the run-file viewer
+      // DooD-aware worker scratch for the run-file viewer
+      runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id, runtimeConfigEnv()),
       ...(sandboxReplPool ? { closeSandboxRepl: () => sandboxReplPool.close() } : {}),
       verifyFinding,
       hostBreaker: breaker,

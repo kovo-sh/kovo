@@ -1,8 +1,8 @@
 /**
  * Jailed, scrubbed, read-only run-file inspection for operators (`listRunFiles` / `readRunFileSlice`).
  *
- * A run owns exactly two run-keyed host roots under the data dir: `scratch/<runId>` (the run's `/kovo-scratch`
- * custody root, protected by the orphan sweep while the run row is retained) and `artifacts/<runId>` (the durable
+ * A run owns exactly two run-keyed host roots: `scratch/<runId>` (the run's `/kovo-scratch` custody root, under
+ * `KOVO_CONTAINER_SCRATCH_DIR/runs` in DooD mode via `resolveRunScratchRoot`, protected by the orphan sweep while the run row is retained) and `artifacts/<runId>` (the durable
  * artifact store). Every read is jailed by the ONE authoritative filesystem jail (`core/fs/scoped-path.ts`):
  *   - the run root itself must be a plain directory (a symlinked run root — e.g. pointing at another run — fails closed);
  *   - the relative path may not be absolute or contain `..`, and NO existing component may be a symlink;
@@ -33,8 +33,9 @@ import {
 } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import { mintScopedArtifactPath, mintScopedScratchPath } from '../../core/fs/scoped-path.ts'
 import { parseRunId } from '../../core/ids/custody-ids.ts'
-import { resolveRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { resolveRunScratchRoot } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import { scrubText } from '../export/receipt-export-common.ts'
 
 export const RUN_FS_ROOTS = ['scratch', 'artifacts'] as const
@@ -145,9 +146,11 @@ export function resolveRunFsDir(dataDir: string, root: RunFsRoot, runId: string)
   if (parsed === null || !RUN_FS_ROOTS.includes(root)) {
     reject('RUN_FS_PATH_REJECTED', 'run id or root is not a custody token')
   }
-  // `scratch` resolves through the producers' shared run-scratch primitive (one authoritative path).
+  // `scratch` resolves through the producers' shared DooD-aware run-scratch primitive (one authoritative path).
   const path =
-    root === 'scratch' ? resolveRunScratchRoot(dataDir, parsed) : join(dataDir, root, parsed)
+    root === 'scratch'
+      ? resolveRunScratchRoot(dataDir, parsed, runtimeConfigEnv())
+      : join(dataDir, root, parsed)
   if (path === null) reject('RUN_FS_PATH_REJECTED', 'run id is not a custody token')
   return { root, runId: parsed, path }
 }

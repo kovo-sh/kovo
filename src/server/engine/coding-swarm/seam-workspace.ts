@@ -176,6 +176,22 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       if (held)
         await held.then(l => l.release(broken)).catch(() => bump('workspace.lease_open_failed'))
     }
+    // Non-root worker files (`mkdtemp` 0o700 TMPDIRs, spills) would otherwise stay unreadable / unsweepable by a
+    // different-UID host: while the sticky container is still up, widen the scratch to the owner + shared group.
+    const openScratchForHost = async (): Promise<boolean> => {
+      const held = lease
+      if (!held) return false
+      const leased = await held.catch(() => null) // a failed open is reported by `dropLease`
+      if (!leased) return false
+      const out = await execOnLease(
+        leased,
+        { command: `chmod -R u+rwX,g+rwX ${WORKER_SCRATCH_MOUNT_TARGET}` },
+        new AbortController().signal, // never the (possibly aborted) lane signal; bounded by the shell deadline
+        bump,
+      )
+      if (out.err !== undefined || out.res?.exitCode !== 0) bump('workspace.scratch_chmod_failed')
+      return out.broken
+    }
     const workspace: SwarmWorkspace = {
       scratchDir: scratch.scratchDir,
       mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
@@ -207,15 +223,17 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         },
       },
       release() {
-        released ??= dropLease(false).finally(() => {
-          open.delete(workspace)
-          try {
-            scratch.cleanup()
-          } catch {
-            // Ephemeral scratch the host cannot unlink: unregistered, so the orphan sweeper reclaims it.
-            bump('workspace.scratch_cleanup_failed')
-          }
-        })
+        released ??= openScratchForHost()
+          .then(broken => dropLease(broken))
+          .finally(() => {
+            open.delete(workspace)
+            try {
+              scratch.cleanup()
+            } catch {
+              // Ephemeral scratch the host cannot unlink: unregistered, so the orphan sweeper reclaims it.
+              bump('workspace.scratch_cleanup_failed')
+            }
+          })
         return released
       },
     }
