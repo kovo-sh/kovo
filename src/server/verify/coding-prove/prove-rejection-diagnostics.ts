@@ -435,7 +435,7 @@ function histogramOf(values: readonly string[]): string {
 }
 
 /** Host-recorded counts of one round (`exchanges=6, personas=[..], roles=[untagged:6], statuses=[200:6], ...`). */
-export function roundObservationOf(record: RejectedRoundRecord): string {
+function roundObservationOf(record: RejectedRoundRecord): string {
   const ex = record.exchanges
   return [
     `exchanges=${ex.length}`,
@@ -478,7 +478,7 @@ function fixLinesOf(
 }
 
 /** The `hint`-embedded text of a `ProveDiagnostic`, each line clipped to the console line budget. */
-export function renderProveDiagnostic(d: ProveDiagnostic, clip: Clip): string {
+function renderProveDiagnostic(d: ProveDiagnostic, clip: Clip): string {
   return [
     `diagnostic ${d.code}${d.errorLine !== undefined ? ` (line ${d.errorLine})` : ''}`,
     clip(`  recorded: ${d.observed}`),
