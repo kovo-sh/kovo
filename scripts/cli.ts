@@ -90,6 +90,17 @@ export function cliExecutionDurationOptions(opts: Pick<CliOptions, 'timeoutSec' 
   return maxDurationMs !== undefined ? { maxDurationMs } : {}
 }
 
+/**
+ * Capability tier when `--tier` is omitted: `--local-lab` runs Tier 3 (lab state changes), a `--persona` scan Tier 2
+ * (authenticated HTTP / WS), an unauthenticated live-target scan Tier 1, and a source-only scan Tier 0.
+ */
+export function cliDefaultCapabilityTier(opts: Pick<CliOptions, 'tier' | 'localLab' | 'personas'>, hasLiveTarget: boolean): CapabilityTier {
+  if (opts.tier !== undefined) return opts.tier
+  if (opts.localLab) return 3
+  if (opts.personas.length > 0) return 2
+  return hasLiveTarget ? 1 : 0
+}
+
 /** `summary.json` spend: the run row's `spentUsd` when numeric and finite, else 0. */
 export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number {
   return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : 0
@@ -246,7 +257,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       ? (labHandle ? [...new Set([labHandle.origin, ...validatedOrigins])] : validatedOrigins)
       : (labHandle ? [labHandle.origin] : (opts.localLab ? ['http://127.0.0.1:8080'] : ['https://static-audit.invalid']))
 
-    const tier: CapabilityTier = opts.tier ?? (validatedOrigins.length > 0 || labHandle ? 1 : 0)
+    const tier = cliDefaultCapabilityTier(opts, validatedOrigins.length > 0 || Boolean(labHandle))
 
     const { id: projectId } = storage.createProject({
       requestId: randomUUID(),
@@ -347,7 +358,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       maxRpsPerOrigin: opts.maxRps,
     })
 
-    engine.start()
+    await engine.start() // local-lab: the OOB canary listener is bound before the first wake
     engine.wake()
 
     const deadline = Date.now() + opts.timeoutSec * 1000

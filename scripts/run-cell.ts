@@ -167,7 +167,13 @@ async function runBoundCell(
   // Playback: the replay lane's seeded `$0` data dir holds the cell's ONE (replay) model profile.
   const dataDir = cassette.runtimeOptions.dataDir ?? opts.dataDir
   const storage = new Store(dataDir)
-  const runtime = getAppRuntime({ dataDir, store: storage })
+  // One cell, no hosted maintenance: no DB maintenance timers outlive the cell (parity with `scripts/cli.ts`).
+  const runtime = getAppRuntime({
+    dataDir,
+    store: storage,
+    maintenance: false,
+    autoStartMaintenance: false,
+  })
   const services = runtime.composeExecutionServices(storage, {}, createBroker)
   const abort = new AbortController()
   const onSignal = (): void => abort.abort()
