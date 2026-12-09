@@ -23,7 +23,8 @@ moving — **not** doing hands-on codebase digging or editing yourself.
 - [`../room-manager/pino-protocol.md`](../room-manager/pino-protocol.md) — `@<room>` handoffs, `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>`.
 
 > **Room sessions:** the top-level room host also loads [`room-manager/SKILL.md`](../room-manager/SKILL.md).
-> **Go faster:** [`max-throughput/SKILL.md`](../max-throughput/SKILL.md). **Daily 06:00 hygiene / retro:**
+> **Go faster:** [`max-throughput/SKILL.md`](../max-throughput/SKILL.md). **Daily 05:00 shift-left sweep:**
+> [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md). **Daily 06:00 hygiene / retro:**
 > [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md). **Harness & engine doctrine:**
 > [`harness-design/SKILL.md`](../harness-design/SKILL.md) (law/compaction/concurrency/gating changes are human-only, never `recommended`).
 
