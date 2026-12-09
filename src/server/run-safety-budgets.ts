@@ -770,6 +770,8 @@ export function resolvePrepassRequestCeiling(input: PrepassRequestCeilingInput):
 }
 
 /** Compose a stage's `shouldStop` with the pre-investigator run-share ceiling (`withPrepassRequestCeilingWith`). */
-export function withPrepassRequestCeiling(input: PrepassRequestStopInput): { readonly shouldStop?: () => string | null } {
+export function withPrepassRequestCeiling<R extends string>(
+  input: PrepassRequestStopInput<R>,
+): { readonly shouldStop?: () => R | typeof PREPASS_REQUEST_CEILING_STOP_REASON | null } {
   return withPrepassRequestCeilingWith(WORKLOAD_TABLES, input)
 }

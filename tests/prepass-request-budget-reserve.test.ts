@@ -185,7 +185,7 @@ async function runPrepass(phase0Spent: number) {
     monoSends = 0,
     blindIdProbes = 0
   const events: string[] = []
-  const runStop = () => (spent >= RUN_BUDGET ? 'budget_exhausted' : null)
+  const runStop = () => (spent >= RUN_BUDGET ? ('timed_out' as const) : null)
   const onEvent = (kind: string) => {
     events.push(kind)
   }

@@ -74,7 +74,7 @@ import {
   LAB_OWNER_START_TIME_LABEL,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import {
-  isOwnerProvablyDead,
+  classifyOwnerLiveness,
   LinuxWorkerBackend,
   prepareSessionScratchDir,
   resolveDoodMountArg,
@@ -1509,7 +1509,7 @@ describe('R2-WS18 DooD worker and repo staging', () => {
   // 3. H-31: PID-namespace-safe sweep, take() inspect + cold fallback, ContainerSupervisor
   // ============================================================================
 
-  test('H-31: worker containers carry pid_ns + start_time + session labels and isOwnerProvablyDead respects namespaces', async t => {
+  test('H-31: worker containers carry pid_ns + start_time + session labels and classifyOwnerLiveness respects namespaces', async t => {
     const calls: string[][] = []
     const pool = new WarmWorkerPool({
       cell: 'cell-h31-labels',
@@ -1533,29 +1533,29 @@ describe('R2-WS18 DooD worker and repo staging', () => {
       assert.ok(createCall.some(a => a.startsWith(`${WORKER_OWNER_START_TIME_LABEL}=`)))
     }
 
-    // isOwnerProvablyDead unit checks:
+    // classifyOwnerLiveness unit checks:
     assert.equal(
-      isOwnerProvablyDead(
+      classifyOwnerLiveness(
         { pid: 999999, pidNs: 'pid:[4026539999]' },
         { currentPidNs: 'pid:[4026531836]', isPidAlive: () => false },
       ),
-      null,
-      'foreign PID namespace must return null (fall back to TTL), never treat ESRCH as dead',
+      'foreign_ns',
+      'foreign PID namespace must return foreign_ns (fall back to TTL), never treat ESRCH as dead',
     )
     assert.equal(
-      isOwnerProvablyDead(
+      classifyOwnerLiveness(
         { pid: 1234, pidNs: 'pid:[4026531836]', startTime: '100' },
         { currentPidNs: 'pid:[4026531836]', isPidAlive: () => true, readPidStartTime: () => '999' },
       ),
-      true,
+      'dead',
       'recycled PID in same namespace whose startTime changed must be provably dead',
     )
     assert.equal(
-      isOwnerProvablyDead(
+      classifyOwnerLiveness(
         { pid: 1234, pidNs: 'pid:[4026531836]', startTime: '100' },
         { currentPidNs: 'pid:[4026531836]', isPidAlive: () => true, readPidStartTime: () => '100' },
       ),
-      false,
+      'alive',
       'same namespace + live PID + matching startTime must be alive',
     )
 

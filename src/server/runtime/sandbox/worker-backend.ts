@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import type { z } from 'zod'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveAppAsset } from '../app-paths.ts'
+import { assertNever } from '../../run-status.ts'
 import { PTC_CONTAINER_DIR, ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
 import { SANDBOX_RUNTIMES } from './runtimes/index.ts' // W1-C SandboxRuntime SPI registry (docker + process)
 import { WORKER_IPC_CONTAINER_DIR } from './worker-ipc.ts'
@@ -24,7 +25,7 @@ import {
   resolveRpcMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
 } from './worker-backend-mounts.ts'
 import {
-  currentPidNamespace, inspectWorkerImageIdentity, isOwnerPidAlive, isOwnerProvablyDead, parseOwnerPid, readProcStartTicks,
+  classifyOwnerLiveness, currentPidNamespace, inspectWorkerImageIdentity, isOwnerPidAlive, parseOwnerPid, readProcStartTicks,
 } from './worker-backend-owner.ts'
 import * as sandboxHelpers from './worker-backend-helpers.ts'
 import { MAX_WARM_POOL_CAPACITY } from './worker-backend-helpers.ts'
@@ -63,7 +64,7 @@ export { DEFAULT_MAX_STAGE_BYTES, DEFAULT_MAX_STAGE_DEPTH, DEFAULT_MAX_STAGE_FIL
 export { MAX_WARM_POOL_CAPACITY }
 export { MAX_ACTIVE_WARM_POOLS } from './worker-backend-exec.ts'
 export { ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult }
-export { currentPidNamespace, isOwnerPidAlive, isOwnerProvablyDead, readProcStartTicks } from './worker-backend-owner.ts'
+export { classifyOwnerLiveness, currentPidNamespace, isOwnerPidAlive, readProcStartTicks } from './worker-backend-owner.ts'
 import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile-time host <-> worker wire parity only (erased at runtime)
 type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[WorkerProtocol.ProtocolParity<WorkerJob, WorkerProtocol.WorkerJob>, WorkerProtocol.ProtocolParity<WorkerResult, WorkerProtocol.WorkerResult>, WorkerProtocol.ProtocolParity<SastEngine, WorkerProtocol.SastEngine>, WorkerProtocol.ProtocolParity<SastSeverity, WorkerProtocol.SastSeverity>, WorkerProtocol.ProtocolParity<SastFinding, WorkerProtocol.SastFinding>, WorkerProtocol.ProtocolParity<SastScanRequest, WorkerProtocol.SastScanRequest>, WorkerProtocol.ProtocolParity<SastScanResult, WorkerProtocol.SastScanResult>, WorkerProtocol.ProtocolParity<OfflineScriptRequest, WorkerProtocol.OfflineScriptRequest>, WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>, WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>, WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>, WorkerProtocol.ProtocolParity<PtcExecRequest, WorkerProtocol.HostPtcExecRequest>, WorkerProtocol.ProtocolParity<PtcExecResult, WorkerProtocol.PtcExecResult>, WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>, WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>, WorkerProtocol.ProtocolParity<CallGraphRequest, WorkerProtocol.CallGraphRequest>, WorkerProtocol.ProtocolParity<CallGraphResult, WorkerProtocol.HostCallGraphResult>, WorkerProtocol.ProtocolParity<z.infer<typeof callGraphSinkKindSchema>, WorkerProtocol.CallGraphSinkKind>]>
 
@@ -655,15 +656,22 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
       const age = Number.isFinite(stamped) && stamped > 0 ? now - stamped : now - Date.parse(createdAt)
       const ownerPid = parseOwnerPid(ownerPidLabel)
       if (ownerPid !== null) {
-        const dead = isOwnerProvablyDead(
+        const liveness = classifyOwnerLiveness(
           { pid: ownerPid, pidNs: ownerPidNs, startTime: ownerStartTime },
           { currentPidNs: this.ownerPidNs, isPidAlive: this.isPidAlive, readPidStartTime: this.readPidStartTime },
         )
-        if (dead === true) {
-          stale.push(id)
-        } else if (dead === null) {
-          // Foreign PID namespace: fall back to foreign TTL instead of local kill(pid, 0).
-          if (Number.isFinite(age) && age >= this.foreignOwnerTtlMs) stale.push(id)
+        switch (liveness) {
+          case 'dead':
+            stale.push(id)
+            break
+          case 'alive':
+            break
+          case 'foreign_ns':
+            // Foreign PID namespace: fall back to foreign TTL instead of local kill(pid, 0).
+            if (Number.isFinite(age) && age >= this.foreignOwnerTtlMs) stale.push(id)
+            break
+          default:
+            assertNever(liveness, 'Unexpected OwnerLiveness')
         }
         continue
       }
@@ -697,17 +705,23 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
         if (this.activeContainers.has(name) || liveContainers.has(name) || session === processSessionId) return []
         const ownerPid = parseOwnerPid(ownerPidLabel)
         if (ownerPid !== null) {
-          const dead = isOwnerProvablyDead(
+          const liveness = classifyOwnerLiveness(
             { pid: ownerPid, pidNs: ownerPidNs, startTime: ownerStartTime },
             { currentPidNs: this.ownerPidNs, isPidAlive: this.isPidAlive, readPidStartTime: this.readPidStartTime },
           )
-          if (dead === false) return []
-          if (dead === null) {
-            const stamped = Number(createdLabel)
-            const age = Number.isFinite(stamped) && stamped > 0 ? now - stamped : now - Date.parse(createdAt)
-            return Number.isFinite(age) && age >= this.foreignOwnerTtlMs ? [id] : []
+          switch (liveness) {
+            case 'dead':
+              return [id]
+            case 'alive':
+              return []
+            case 'foreign_ns': {
+              const stamped = Number(createdLabel)
+              const age = Number.isFinite(stamped) && stamped > 0 ? now - stamped : now - Date.parse(createdAt)
+              return Number.isFinite(age) && age >= this.foreignOwnerTtlMs ? [id] : []
+            }
+            default:
+              return assertNever(liveness, 'Unexpected OwnerLiveness')
           }
-          return [id]
         }
         return [id]
       })
