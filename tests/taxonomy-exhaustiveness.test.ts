@@ -3,7 +3,7 @@
  *
  * `src/vuln-taxonomy.ts` is the single source of truth for class -> CWE / OWASP cell / label. This gate enforces:
  *   1. Zero `unclassified` fallbacks: every class emitted by the taxonomy itself, the trace compiler's terminal routing,
- *      the C17 `verify_finding` persist path (`live-tenancy-verifier.ts` / `non-authz-trace-verify.ts`, scanned statically
+ *      the C17 `verify_finding` persist path (`live-tenancy-verifier-shared.ts` / `non-authz-trace-verify.ts`, scanned statically
  *      to keep this suite fast), the modern-SaaS kernel oracle ids, and every registered oracle label
  *      resolves via `resolveVulnTaxonomy` AND `agentProofAttribution` to a concrete CWE, a real OWASP cell, a non-empty
  *      label, and a SARIF rule.
@@ -62,7 +62,7 @@ function emittedClassLiterals(body: string): string[] {
 
 /** C17 `verify_finding` persist path: tenancy/RBAC kernel outcome classes + every non-AuthZ oracle id persisted as `vulnClass`. */
 function verifyFindingClasses(): string[] {
-  const tenancy = /readonly vulnClass: ((?:'[a-z_]+'(?: \| )?)+)/.exec(src('src/server/verify/inline/live-tenancy-verifier.ts'))
+  const tenancy = /readonly vulnClass: ((?:'[a-z_]+'(?: \| )?)+)/.exec(src('src/server/verify/inline/live-tenancy-verifier-shared.ts'))
   assert.ok(tenancy, 'LiveTenancyVerificationOutcome vulnClass union not found')
   const nonAuthzSrc = src('src/server/verify/compiler/non-authz-trace-verify.ts')
   const nonAuthzTable = /export const NON_AUTHZ_ORACLE_FAMILY[^{]*\{([\s\S]*?)\}\)/.exec(nonAuthzSrc)
