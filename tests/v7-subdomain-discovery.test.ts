@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import test from 'node:test'
 import { Store } from '../src/server/store.ts'
 import {
@@ -135,15 +135,6 @@ test('numbered Vercel per-project DNS apexes (*.vercel-dns-NNN.com) stay first-p
   for (const cname of ['x.vercel-dns-evil.com', 'x.myvercel-dns-016.com', 'x.vercel-dns-016.net']) {
     assert.equal(classifyThirdPartyCname([cname], 'api.dyad-like.example').thirdParty, true, `${cname} is not Vercel`)
   }
-
-  // The broker's dangling-CNAME provider table must recognize the same numbered Vercel apexes.
-  const brokerSrc = readFileSync(resolve(import.meta.dirname, '..', 'src/server/boundary/transport/broker.ts'), 'utf8')
-  const literal = /provider: 'Vercel', cname: \/(.+)\/i \}/.exec(brokerSrc)
-  assert.ok(literal, 'expected the Vercel dangling-CNAME signature in broker.ts')
-  const vercelRe = new RegExp(literal[1]!, 'i')
-  assert.equal(vercelRe.test('05a3dddf27bd1086.vercel-dns-016.com'), true)
-  assert.equal(vercelRe.test('cname.vercel-dns.com.'), true)
-  assert.equal(vercelRe.test('x.vercel-dns-evil.com'), false)
 })
 
 test('Clerk auth proxies classify third-party: *.clerk.services CNAMEs and Cloudflare-flattened clerk.<apex>', () => {

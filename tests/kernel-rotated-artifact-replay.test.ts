@@ -718,6 +718,7 @@ async function withLoopbackTarget(
 test('live VerifyRpcServer prove.artifactReplay: vulnerable TP confirms (JSON + Cookie); every clean twin & decoy rejects', async t => {
   const jsonArgs = {
     persona: 'alice',
+    artifactLeafPath: 'json:$.refreshToken',
     mint: { method: 'POST', path: '/api/auth/tokens' },
     redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
     liveRead: { method: 'GET', path: '/api/me' },
@@ -789,6 +790,7 @@ test('live VerifyRpcServer prove.artifactReplay: vulnerable TP confirms (JSON + 
 test('live VerifyRpcServer prove.artifactReplay: unsealable X2 fails closed without an unauthenticated liveRead', async t => {
   const base = {
     persona: 'alice',
+    artifactLeafPath: 'json:$.refreshToken',
     mint: { method: 'POST', path: '/api/auth/tokens' },
     redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
     liveRead: { method: 'GET', path: '/api/me' },
@@ -813,10 +815,46 @@ test('live VerifyRpcServer prove.artifactReplay: unsealable X2 fails closed with
   const loc = await withLoopbackTarget(t, 'vuln')
   const locRes = await rpcCall(loc.rpc, 'prove.artifactReplay', {
     ...base,
+    artifactLeafPath: undefined,
     artifactLocationParam: 'code',
   })
   assert.equal(locRes.ok, true, JSON.stringify(locRes))
   assert.equal(locRes.result?.confirmed, false)
   assert.equal(locRes.result?.rejectedBy, 'artifact_replay_live_credential_unbindable')
   assert.equal(loc.requests(), 0)
+})
+
+test('live VerifyRpcServer prove.artifactReplay: no declared artifact locator refuses before any request (no token-name guessing)', async t => {
+  const env = await withLoopbackTarget(t, 'vuln')
+  const res = await rpcCall(env.rpc, 'prove.artifactReplay', {
+    persona: 'alice',
+    mint: { method: 'POST', path: '/api/auth/tokens' },
+    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
+    liveRead: { method: 'GET', path: '/api/me' },
+  })
+  assert.equal(res.ok, true, JSON.stringify(res))
+  assert.equal(res.result?.confirmed, false)
+  assert.equal(res.result?.rejectedBy, 'artifact_replay_locator_missing')
+  assert.match(String(res.result?.reason ?? ''), /artifactLeafPath/)
+  assert.match(String(res.result?.reason ?? ''), /artifactLocationParam/)
+  assert.equal(env.requests(), 0)
+
+  // A blank leaf path is not a locator either; the declared one (bare `refreshToken` → json:$.refreshToken) confirms.
+  const blank = await rpcCall(env.rpc, 'prove.artifactReplay', {
+    persona: 'alice',
+    leafPath: '   ',
+    mint: { method: 'POST', path: '/api/auth/tokens' },
+    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
+    liveRead: { method: 'GET', path: '/api/me' },
+  })
+  assert.equal(blank.result?.rejectedBy, 'artifact_replay_locator_missing')
+  assert.equal(env.requests(), 0)
+  const declared = await rpcCall(env.rpc, 'prove.artifactReplay', {
+    persona: 'alice',
+    leafPath: 'refreshToken',
+    mint: { method: 'POST', path: '/api/auth/tokens' },
+    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
+    liveRead: { method: 'GET', path: '/api/me' },
+  })
+  assert.equal(declared.result?.confirmed, true, JSON.stringify(declared.result))
 })

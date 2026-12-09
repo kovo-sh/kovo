@@ -44,11 +44,6 @@ export interface BrokerRaceBurstResult {
   summary: RaceBurstSummary
 }
 
-export interface DnsDanglingHint {
-  provider: string
-  cname: string
-}
-
 export interface DnsInspectionResult {
   origin: string
   hostname: string
@@ -59,7 +54,6 @@ export interface DnsInspectionResult {
   ns: string[]
   nxdomain: boolean
   danglingNoIp: boolean
-  danglingHints: DnsDanglingHint[]
   durationMs: number
 }
 
@@ -187,9 +181,6 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
   protected abstract isOfflineMode(
     ...args: Parameters<RequestBroker['isOfflineMode']>
   ): ReturnType<RequestBroker['isOfflineMode']>
-  protected abstract danglingCnameSignatures(
-    ...args: Parameters<RequestBroker['danglingCnameSignatures']>
-  ): ReturnType<RequestBroker['danglingCnameSignatures']>
 
   async readPublicRoot(grant: Grant, signal: AbortSignal): Promise<PublicObservation> {
     if (!grant.origin) throw new BrokerDenied('Grant origin is required for readPublicRoot.')
@@ -605,14 +596,6 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
       return resolved
     })
 
-    const danglingHints: DnsDanglingHint[] = []
-    for (const cname of records.cname) {
-      for (const sig of this.danglingCnameSignatures()) {
-        if (sig.cname.test(cname)) {
-          danglingHints.push({ provider: sig.provider, cname })
-        }
-      }
-    }
     const danglingNoIp =
       records.cname.length > 0 && records.a.length === 0 && records.aaaa.length === 0
     grant.audit('observed', parsed.origin)
@@ -627,7 +610,6 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
       ns: records.ns,
       nxdomain: records.nxdomain,
       danglingNoIp,
-      danglingHints,
       durationMs: Date.now() - started,
     }
   }

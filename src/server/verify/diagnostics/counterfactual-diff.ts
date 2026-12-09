@@ -19,7 +19,7 @@ import {
   hydrateFlowCanaryInput, hydrateIntraTenantRbacInput, hydrateTenancyCanaryInput, kernelFamilyOf,
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
-import { bindHostRolePremise } from '../leads/premise-substitution.ts'
+import { bindHostRolePremise, type HostRoleEffect } from '../leads/premise-substitution.ts'
 
 export const COUNTERFACTUAL_EDITS = [
   'backfillTenantRef', 'stripEnvelopeHeaders', 'freshPass2Canary', 'bindHostRolePremise', 'supplyPrivilegedControl',
@@ -104,12 +104,6 @@ export function evaluateSnapshot(s: KernelInputSnapshotV1): KisKernelResult | nu
 const ANON_HANDLES: ReadonlySet<string> = new Set(['anon', 'anonymous'])
 const ENVELOPE_HEADER_RE = /^(?:origin|referer|cookie|authorization|content-length|x-csrf-[a-z0-9-]*)$/i
 const TENANT_PREFIXED_HANDLE_RE = /^([a-z0-9][a-z0-9_.-]*):[a-z0-9_.-]+$/i
-const EFFECT_HINTS: ReadonlyArray<readonly [RoleDefiningEffect, RegExp]> = [
-  ['api_key_rotation', /(?:key|token|secret|credential|rotat)/i], ['role_change', /role/i],
-  ['billing_change', /(?:plan|billing|invoice|payment|subscription|seat)/i], ['sso_config_change', /(?:sso|saml|oidc|idp)/i],
-  ['owner_invite_or_remove', /(?:owner|member|collaborat|invite|membership)/i],
-]
-type RoleDefiningEffect = 'role_change' | 'owner_invite_or_remove' | 'billing_change' | 'org_delete' | 'sso_config_change' | 'api_key_rotation'
 
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const is2xx = (status: number): boolean => status >= 200 && status <= 299
@@ -207,14 +201,14 @@ function freshPass2Canary(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | nul
   return withClaims({ ...s, canaries }, claims)
 }
 
-function inferEffect(probe: KisFact): { effectKind: RoleDefiningEffect; changedField: string } | null {
-  const fields = [...(probe.requestBody && typeof probe.requestBody === 'object' ? Object.keys(probe.requestBody as object) : []),
-    ...(probe.path.split(/[?#]/)[0] ?? '').split('/').filter(Boolean)]
-  for (const [effectKind, re] of EFFECT_HINTS) {
-    const hit = fields.find(f => re.test(f))
-    if (hit) return { effectKind, changedField: hit }
-  }
-  return null
+/**
+ * Role-defining effect from the snapshot's RECORDED premise metadata only (`effectKind` + `changedField` the attempt
+ * already carried, e.g. unverified or bound to another operation); `null` (explicit unknown: the edit is inapplicable)
+ * when none was recorded. Field / path words never imply an effect.
+ */
+function recordedEffect(s: KernelInputSnapshotV1): HostRoleEffect | null {
+  const p = s.policyPremise
+  return p?.kind === 'role_defining_mutation' && p.changedField.trim() ? { effectKind: p.effectKind, changedField: p.changedField } : null
 }
 
 /** Pair an existing pre-probe, same-target, higher-role same-tenant 2xx exchange as the privileged control. */
@@ -236,7 +230,7 @@ function supplyPrivilegedControl(s: KernelInputSnapshotV1): KernelInputSnapshotV
 
 const EDIT_FNS: Readonly<Record<CounterfactualEdit, (s: KernelInputSnapshotV1) => KernelInputSnapshotV1 | null>> = {
   backfillTenantRef, stripEnvelopeHeaders, freshPass2Canary, supplyPrivilegedControl,
-  bindHostRolePremise: s => bindHostRolePremise(s, inferEffect),
+  bindHostRolePremise: s => bindHostRolePremise(s, () => recordedEffect(s)),
 }
 
 /** Apply edits in canonical lattice order; `null` when ANY edit is inapplicable (the set is then not a real variant). */

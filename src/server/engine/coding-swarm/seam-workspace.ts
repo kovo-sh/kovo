@@ -6,8 +6,9 @@
  *   - `openWorkspace` -> ONE dedicated (sticky) worker container per swarm worker: a private host scratch dir
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
  *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the ONE run-shared host-written
- *                        plane (`prepareRunSharedDir`: wire index + archived page bundles) read-only at `/kovo-shared`,
- *                        identical for the Coordinator and every worker. The container opens lazily on the
+ *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs)
+ *                        read-only at `/kovo-shared`, identical for the Coordinator and every worker. The container
+ *                        opens lazily on the
  *                        worker's first command; `release()` disposes it in `finally`. With a `runScratchDir` the
  *                        scratch lives under the run's persistent root (`<dataDir>/scratch/<runId>/ws-*`) and survives
  *                        release for the run-file viewer (the orphan sweep owns retention); without one (or when DooD
@@ -58,6 +59,11 @@ export interface SeamSandboxDeps {
   /** The run's abort signal: aborting it closes every port below. */
   readonly runSignal?: AbortSignal
   readonly bump: (name: string, delta?: number) => void
+  /**
+   * Host-side seeding of the run-shared plane, called once right after it is prepared (the live seam writes the `$0`
+   * repo topology docs here, `seam-surface.ts`); a throw fails the workspace open and releases the plane.
+   */
+  readonly seedSharedPlane: (sharedDir: string) => void
   /** The run's persistent scratch root (`resolveRunScratchRoot`); absent/null => ephemeral per-workspace scratch. */
   readonly runScratchDir?: string | null
 }
@@ -115,6 +121,12 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const sharedPlane = (): RunSharedPlane => {
     if (shared) return shared.plane
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
+    try {
+      deps.seedSharedPlane(dir.sharedDir)
+    } catch (err) {
+      dir.cleanup()
+      throw err
+    }
     shared = {
       plane: { hostDir: dir.sharedDir, mountedAt: WORKER_SHARED_MOUNT_TARGET },
       cleanup: dir.cleanup,

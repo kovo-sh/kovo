@@ -8,11 +8,11 @@
  *   V4-B4: Tier-2 sandboxWriteAllowlist (safe POST vs DELETE/multipart/non-allowlist/destructive)
  *   V4-B5: LabRunner multi-service --internal isolation, compose sanitization, egress/gateway/orphan checks
  *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
- *   V4-B7: Nuclei transpiler Zod rejection (TemplateValidationError) & src/templates/compiled/ gate
+ *   V4-B7: Template Zod rejection (TemplateValidationError) & src/templates/compiled/ gate
  *   V4-B8: verifyReplaySpecInline Zero-LLM integrity, sanitized feedback, retry cap
  *
  * Pre-merge TypeScript safety:
- *   Uses dynamic module loading (`loadV4Module`) + structural contract casts (`as unknown as ...`)
+ *   Uses structural contract casts (`as unknown as ...`)
  *   + `.safeParse(... as unknown)` + `storage.client` SQLite assertions so `npm run check` passes cleanly
  *   before M1–M6 merge, while failing loudly (NEVER skipping) if a required v4 export/module is missing.
  */
@@ -20,13 +20,12 @@ import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { newProject } from '../src/domain.ts'
 import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
@@ -163,20 +162,6 @@ interface V4StoreContract {
   }) => unknown
   listLabTelemetry?: (runId: string) => Array<Record<string, unknown>>
   createReplaySpec?: (input: Record<string, unknown>) => { id: string }
-}
-
-interface V4TranspilerModule {
-  transpileNucleiTemplate?: (yamlSource: string, opts?: Record<string, unknown>) => unknown
-  transpileNucleiDirectory?: (inputDir: string, outputDir: string, opts?: Record<string, unknown>) => Promise<{
-    transpiled: number
-    rejected: Array<{ file: string; reason: string }>
-  }>
-}
-
-async function loadV4Module<T>(relPathFromRepoRoot: string, description: string): Promise<T> {
-  const abs = join(repoRootDir, relPathFromRepoRoot)
-  assert.ok(existsSync(abs), `Required Kovo v4 module missing (${description}): ${abs}`)
-  return (await import(pathToFileURL(abs).href)) as T
 }
 
 function assertExportFn<T extends (...args: never[]) => unknown>(
@@ -1702,13 +1687,10 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
 })
 
 // ============================================================================
-// V4-B7: Nuclei transpiler Zod rejection (TemplateValidationError) & compiled pack
+// V4-B7: Template Zod rejection (TemplateValidationError) & compiled pack
 // ============================================================================
 
-test('V4-B7 Nuclei transpiler Zod rejection: blocks non-HTTP, 3rd-party OAST, metadata IP, destructive & unreviewed mutating; rewrites interactsh; verifies src/templates/compiled/', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b7-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-
+test('V4-B7 template Zod gate rejects OAST, metadata IP, destructive, unreviewed mutating & status-only; compiled pack loads', () => {
   // 1. Direct Zod gate checks via parseSafeTemplateYaml on dangerous Nuclei-derived shapes
   const dangerousCases: Array<{ label: string; yaml: string }> = [
     {
@@ -1827,67 +1809,7 @@ test('V4-B7 Nuclei transpiler Zod rejection: blocks non-HTTP, 3rd-party OAST, me
     )
   }
 
-  // 2. Transpiler module safety filter + {{interactsh-url}} -> {{kovo_canary_http}} rewrite
-  const transpiler = await loadV4Module<V4TranspilerModule>(
-    'scripts/transpile-nuclei-templates.ts',
-    'M3 Nuclei transpiler',
-  )
-  const inDir = join(dir, 'nuclei-in')
-  const outDir = join(dir, 'compiled-out')
-  mkdirSync(inDir, { recursive: true })
-  mkdirSync(outDir, { recursive: true })
-
-  writeFileSync(join(inDir, 'non-http-network.yaml'), 'id: net-probe\ninfo:\n  name: Raw TCP\n  severity: high\ntcp:\n  - host:\n      - "{{Hostname}}"\n    inputs:\n      - data: "HELLO"\n')
-  writeFileSync(join(inDir, 'headless-proto.yaml'), 'id: headless-probe\ninfo:\n  name: Headless\n  severity: medium\nheadless:\n  - steps:\n      - action: navigate\n')
-  writeFileSync(join(inDir, 'code-proto.yaml'), 'id: code-bad\ninfo:\n  name: Code Protocol\n  severity: critical\ncode:\n  - engine:\n      - sh\n    source: id\n')
-  writeFileSync(join(inDir, 'javascript-proto.yaml'), 'id: js-bad\ninfo:\n  name: JavaScript Protocol\n  severity: high\njavascript:\n  - code: "alert(1)"\n')
-  writeFileSync(join(inDir, 'third-party-oast.yaml'), 'id: oast-bad\ninfo:\n  name: OAST\n  severity: high\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/ssrf?u=https://test.interact.sh"\n    matchers:\n      - type: word\n        words:\n          - ok\n')
-  writeFileSync(join(inDir, 'metadata-ip.yaml'), 'id: meta-bad\ninfo:\n  name: Meta\n  severity: high\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/fetch?u=http://169.254.169.254/latest"\n    matchers:\n      - type: word\n        words:\n          - ami\n')
-  writeFileSync(join(inDir, 'loopback-ip.yaml'), 'id: loopback-bad\ninfo:\n  name: Loopback SSRF\n  severity: high\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/proxy?u=http://127.0.0.1:8080/admin"\n    matchers:\n      - type: word\n        words:\n          - admin\n')
-  writeFileSync(join(inDir, 'destructive.yaml'), 'id: dest-bad\ninfo:\n  name: Destructive\n  severity: critical\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/run?cmd=rm+-rf+/"\n    matchers:\n      - type: word\n        words:\n          - done\n')
-  writeFileSync(join(inDir, 'webshell-payload.yaml'), 'id: webshell-bad\ninfo:\n  name: Webshell Payload\n  severity: critical\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/upload?f=<?php system($_GET[\'c\']); ?>"\n    matchers:\n      - type: word\n        words:\n          - ok\n')
-  writeFileSync(join(inDir, 'delete-mutating.yaml'), 'id: mut-bad\ninfo:\n  name: Unreviewed Delete\n  severity: high\nhttp:\n  - method: DELETE\n    path:\n      - "{{BaseURL}}/api/users/1"\n    matchers:\n      - type: word\n        words:\n          - deleted\n')
-  writeFileSync(join(inDir, 'put-mutating.yaml'), 'id: put-bad\ninfo:\n  name: Unreviewed PUT\n  severity: medium\nhttp:\n  - method: PUT\n    path:\n      - "{{BaseURL}}/api/users/1"\n    matchers:\n      - type: word\n        words:\n          - updated\n')
-  writeFileSync(join(inDir, 'patch-mutating.yaml'), 'id: patch-bad\ninfo:\n  name: Unreviewed PATCH\n  severity: medium\nhttp:\n  - method: PATCH\n    path:\n      - "{{BaseURL}}/api/users/1"\n    matchers:\n      - type: word\n        words:\n          - patched\n')
-  writeFileSync(join(inDir, 'forbidden-header.yaml'), 'id: hdr-bad\ninfo:\n  name: Forbidden Headers\n  severity: medium\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/api/me"\n    headers:\n      Authorization: "Bearer leak"\n      Cookie: "sid=1"\n    matchers:\n      - type: word\n        words:\n          - me\n')
-  writeFileSync(
-    join(inDir, 'valid-interactsh.yaml'),
-    [
-      'id: cve-2024-99999-ssrf',
-      'info:',
-      '  name: Safe SSRF Canary Check',
-      '  severity: high',
-      '  description: Valid HTTP template rewriting interactsh-url to kovo_canary_http.',
-      '  tags: cve,nextjs,ssrf',
-      'http:',
-      '  - method: GET',
-      '    path:',
-      '      - "{{BaseURL}}/api/fetch?url={{interactsh-url}}"',
-      '    matchers:',
-      '      - type: word',
-      '        part: interactsh_protocol',
-      '        words:',
-      '          - http',
-    ].join('\n'),
-  )
-
-  const runTranspile = assertExportFn<NonNullable<V4TranspilerModule['transpileNucleiDirectory']>>(
-    transpiler as unknown as Record<string, unknown>,
-    'transpileNucleiDirectory',
-    'scripts/transpile-nuclei-templates.ts',
-  )
-  const report = await runTranspile(inDir, outDir)
-  assert.equal(report.transpiled, 1, `Expected transpiled === 1, got ${report.transpiled}`)
-  assert.ok(report.rejected.length >= 13, `Expected all 13 unsafe templates rejected, got ${report.rejected.length}`)
-  const emittedFiles = readdirSync(outDir).filter(f => /\.ya?ml$/i.test(f))
-  assert.equal(emittedFiles.length, 1, 'Only the single valid HTTP template may be emitted')
-  const emittedYaml = readFileSync(join(outDir, emittedFiles[0]), 'utf8')
-  assert.ok(emittedYaml.includes('{{kovo_canary_http}}'), 'Transpiler must rewrite {{interactsh-url}} -> {{kovo_canary_http}}')
-  assert.ok(!emittedYaml.includes('interactsh'), 'Transpiled YAML must not retain interactsh placeholder')
-  const parsedEmitted = parseSafeTemplateYaml(emittedYaml)
-  assert.equal(parsedEmitted.id, 'cve-2024-99999-ssrf')
-
-  // 3. Compiled pack in src/templates/compiled/ must load 1,000+ templates with 0 Zod errors
+  // 2. Compiled pack in src/templates/compiled/ must load 1,000+ templates with 0 Zod errors
   const compiledDir = join(repoRootDir, 'src', 'templates', 'compiled')
   assert.ok(existsSync(compiledDir), `Compiled template directory missing (M3): ${compiledDir}`)
   const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })

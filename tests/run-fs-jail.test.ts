@@ -293,6 +293,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     const sandbox = createSeamSandbox({
       pool: { acquire: () => Promise.reject(new Error('no container in this loopback')) },
       bump: name => void counters.push(name),
+      seedSharedPlane: () => undefined,
       runScratchDir: runRoot,
     })
     const ws = await sandbox.openWorkspace('w1', new AbortController().signal)

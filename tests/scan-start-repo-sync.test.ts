@@ -203,9 +203,9 @@ test('sync failure (offline origin / expired token / timeout) falls back to the 
   assert.deepEqual((pinned?.detail.repos as Array<{ commitSha: string }>).map(r => r.commitSha), [cachedSha])
   assert.equal(events.findIndex(e => e.kind === 'repo.scan_sync_warning') < events.findIndex(e => e.kind === 'repo.scan_synced'), true)
 
-  // Expired PAT: classified as auth, token never echoed.
+  // Rejected credential: classified from the typed HTTP status (wrapped in a `cause`), token never echoed.
   const expired = countingSyncer(async () => {
-    throw new Error('GitHub access token has expired and cannot be refreshed automatically. Please sign in with GitHub again.')
+    throw new Error('Repository sync failed.', { cause: Object.assign(new Error('Bad credentials'), { status: 401 }) })
   })
   const authOut = await syncLinkedReposAtScanStart(f.store, { id: newRunFor(f), projectId: f.projectId }, {
     resync: expired.fn, hasCredential: () => true, env: {},
@@ -213,6 +213,15 @@ test('sync failure (offline origin / expired token / timeout) falls back to the 
   assert.equal(expired.calls.length, 1)
   assert.equal(authOut.warnings[0]!.reasonCode, 'auth')
   assert.equal(authOut.warnings[0]!.fallbackCommitSha, cachedSha)
+
+  // Typed status / system-code fields classify; the redacted prose alone never does.
+  const reasonFor = async (error: Error) => (await syncLinkedReposAtScanStart(f.store, { id: newRunFor(f), projectId: f.projectId }, {
+    resync: countingSyncer(async () => { throw error }).fn, hasCredential: () => true, env: {},
+  })).warnings[0]!.reasonCode
+  assert.equal(await reasonFor(Object.assign(new Error('Too many requests'), { status: 429 })), 'rate_limited')
+  const dnsFailure = Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' })
+  assert.equal(await reasonFor(new TypeError('fetch failed', { cause: dnsFailure })), 'network')
+  assert.equal(await reasonFor(new Error('HTTP 401 unauthorized: token expired, rate limit, network unreachable')), 'error')
 
   // Hung GitHub: bounded by the per-repo timeout (the syncer honours the abort signal).
   const hung = countingSyncer((_p, _n, opts) => new Promise((_, reject) => {

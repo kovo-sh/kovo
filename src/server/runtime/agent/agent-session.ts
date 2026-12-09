@@ -40,14 +40,12 @@ import type { AgentScenario } from "./agent-prompts.ts"
 
 export {
   coordinatorPrompt,
-  detLeadsFromParentFacts,
   workerInput,
 } from "./agent-prompts.ts"
 export type {
   AgentScenario,
   AlreadyConfirmedRef,
   CodeAuditSuspectData,
-  DetLeadSummary,
   PersonaResourceQueueItem,
 } from "./agent-prompts.ts"
 
