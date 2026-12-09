@@ -52,65 +52,24 @@ import {
   type CodingSwarmToolOutput,
 } from './tool-surface.ts'
 import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
+import type {
+  SwarmLlmToolCall,
+  SwarmLlmMessage,
+  SwarmLlmToolDef,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+  SwarmLlmPort,
+} from './swarm-llm-types.ts'
 
-// ---- Structural LLM port (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import) ----
-
-export interface SwarmLlmToolCall {
-  readonly id: string
-  readonly type: 'function'
-  readonly function: { readonly name: string; readonly arguments: string }
-}
-
-export interface SwarmLlmMessage {
-  readonly role: 'system' | 'user' | 'assistant' | 'tool'
-  readonly content: string | null
-  readonly tool_call_id?: string
-  readonly tool_calls?: readonly SwarmLlmToolCall[]
-}
-
-export interface SwarmLlmToolDef {
-  readonly type: 'function'
-  readonly function: {
-    readonly name: string
-    readonly description: string
-    readonly parameters: Readonly<Record<string, unknown>>
-  }
-}
-
-export interface SwarmLlmRequest {
-  readonly messages: readonly SwarmLlmMessage[]
-  readonly tools?: readonly SwarmLlmToolDef[]
-  readonly toolChoice?: 'auto' | 'none' | 'required'
-  /**
-   * The append-only conversation this request extends (`id` changes on every checkpoint reset) and its 0-based turn:
-   * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it.
-   */
-  readonly conversation?: { readonly id: string; readonly turn: number }
-}
-
-export interface SwarmLlmResponse {
-  readonly text: string
-  /** Provider reasoning / thinking of the served turn (host-private: persisted to the durable transcript only). */
-  readonly thinking?: string
-  readonly toolCalls: readonly SwarmLlmToolCall[]
-  readonly finishReason: string | null
-  readonly usage: {
-    readonly inputTokens: number
-    readonly cachedInputTokens: number
-    readonly outputTokens: number
-    readonly costUsd: number
-  }
-  readonly model: string
-}
-
-export interface SwarmLlmPort {
-  readonly model: string
-  /** Effective context window of the serving profile pool (tokens); else resolved from `model`. */
-  readonly contextWindow?: number
-  complete(req: SwarmLlmRequest): Promise<SwarmLlmResponse>
-  calls(): number
-  spendUsd(): number
-}
+export type {
+  SwarmLlmToolCall,
+  SwarmLlmMessage,
+  SwarmLlmToolDef,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+  SwarmLlmPort,
+} from './swarm-llm-types.ts'
 
 export type SwarmPersonaSummary = SwarmFloorPersona
 
@@ -171,13 +130,21 @@ export interface MinimalWorkerOptions {
   readonly suggestedFocusFamily?: string
   /** Live steering queue (coordinator `message_worker`): drained at each turn boundary into one appended user turn. */
   readonly steeringInbox?: string[]
+  /** Live raw activity tally (`source_reads` / `live_probes` / `prove_calls`) a pool reads while the worker runs. */
+  readonly activity?: WorkerActivity
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
   readonly deadlineMs?: number
   readonly nowMs?: () => number
 }
 
-export type MinimalWorkerStopReason = 'finished' | 'budget' | 'aborted' | CoverageStopReason
+/** `empty_response`: the provider kept returning empty turns (0 tool calls, 0 text) past the glitch retries. */
+export type MinimalWorkerStopReason =
+  | 'finished'
+  | 'budget'
+  | 'aborted'
+  | 'empty_response'
+  | CoverageStopReason
 
 export interface MinimalWorkerResult {
   readonly workerId: string
@@ -237,6 +204,7 @@ class MinimalCodingWorker {
   private exploreSeq = 0
   /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
   private readonly progress: TurnProgress | null
+  private readonly activity: WorkerActivity
 
   private readonly o: MinimalWorkerOptions
   private readonly toolHandlers: CodingSwarmToolHandlers = {
@@ -254,6 +222,7 @@ class MinimalCodingWorker {
     this.systemPrompt = buildMinimalSwarmSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
     this.work = o.assignment
+    this.activity = o.activity ?? new WorkerActivity()
     const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
     this.progress = !bound
       ? null
@@ -295,7 +264,7 @@ class MinimalCodingWorker {
       // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
       // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
       if (this.progress && this.sessionTurns > 0) {
-        const content = this.progress.line(this.turns)
+        const content = `${this.progress.line(this.turns)} · ${this.activity.progressFacts()}`
         await this.append({ role: 'user', content }, { metadata: { hostProgress: true } })
       }
       let res: SwarmLlmResponse
@@ -324,6 +293,7 @@ class MinimalCodingWorker {
       this.counter('llm.cached_input_tokens', cachedInputTokens)
       this.pendingBytes = 0
       this.lastAssistantText = res.text
+      this.activity.noteTurn(res)
       await this.append(
         {
           role: 'assistant',
@@ -339,6 +309,14 @@ class MinimalCodingWorker {
         },
       )
       if (res.toolCalls.length === 0) {
+        // An empty glitch (0 tool calls, 0 text) is re-asked with one appended host notice, never a clean finish.
+        const textOnly = this.activity.textOnlyTurn()
+        if (textOnly.kind === 'retry') {
+          this.counter('llm.empty_response_retry')
+          const metadata = { emptyResponseNotice: true }
+          await this.append({ role: 'user', content: textOnly.notice }, { metadata })
+          continue
+        }
         // Text-only reply: the host barrier (if bound) steers toward untouched families or settles the worker.
         const next = await yieldToCoverage(
           {
@@ -349,7 +327,8 @@ class MinimalCodingWorker {
           this.toolHandlers.counter,
         )
         if (next.kind === 'stop') {
-          stopReason = next.reason
+          const empty = textOnly.kind === 'exhausted' && next.reason === 'finished'
+          stopReason = empty ? 'empty_response' : next.reason
           break
         }
         this.work = next.work
@@ -563,6 +542,7 @@ class MinimalCodingWorker {
       try {
         const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
         this.progress?.noteExplore() // an executed command (source read / probe) counts toward [host progress]
+        this.activity.sourceReads += 1
         return { exitCode: r.exitCode, text: renderSandboxResult(r) }
       } catch (err) {
         return this.sandboxError(err)
@@ -570,7 +550,10 @@ class MinimalCodingWorker {
     }
     this.counter('tool.read_only')
     const served = await this.scratch.readOnly(argv, rt.repo)
-    if (served !== null) this.progress?.noteExplore()
+    if (served !== null) {
+      this.progress?.noteExplore()
+      this.activity.sourceReads += 1
+    }
     return (
       served ?? {
         exitCode: 127,
@@ -658,6 +641,7 @@ class MinimalCodingWorker {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
     }
+    this.activity.liveProbes += out.exchanges.length
     this.recordRunExchanges(out.exchanges)
     const text = renderExploreRun(id, out)
     try {
@@ -717,6 +701,7 @@ class MinimalCodingWorker {
       return usageError('kovo-run --prove: script proofs are unavailable on this host')
     }
     this.progress?.noteProve(this.turns)
+    this.activity.proveCalls += 1
     let outcome: ProofScriptOutcome
     try {
       outcome = await rt.kernel.runProofScript({
@@ -757,23 +742,8 @@ class MinimalCodingWorker {
   }
 
   private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {
-    const { board, workerId, area } = this.o
-    const [kind, ...rest] = argv
     this.counter('tool.kovo_board')
-    if (kind === 'fact') {
-      const text = rest.join(' ') || stdin || ''
-      if (!text.trim()) return { exitCode: 2, text: 'kovo-board fact: empty text' }
-      const e = board.postFact(workerId, area, text)
-      return { exitCode: 0, text: `posted fact #${e.seq}` }
-    }
-    if (kind === 'lead' && rest.length >= 1) {
-      const [targetArea, ...words] = rest
-      const text = words.join(' ') || stdin || ''
-      if (!text.trim()) return { exitCode: 2, text: 'kovo-board lead: empty text' }
-      const e = board.postLead(workerId, area, targetArea!, text)
-      return { exitCode: 0, text: `posted lead #${e.seq} for area ${e.targetArea}` }
-    }
-    return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
+    return runKovoBoardCommand(this.o.board, this.o.workerId, this.o.area, argv, stdin)
   }
 
   /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */

@@ -229,9 +229,10 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.ok(progress.every(m => m.role === 'user' && m.content!.startsWith('[host progress]')))
     assert.equal(
       progress[0]!.content,
-      '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1',
+      '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1 · ' +
+        'source_reads 0 · live_probes 0 · prove_calls 0',
     )
-    assert.match(progress[2]!.content!, /turns 3 · explores_since_prove 0$/)
+    assert.match(progress[2]!.content!, /turns 3 · explores_since_prove 0 · source_reads \d+ · /)
     const sandboxResult = seen[2]!.find(m => m.role === 'tool' && m.tool_call_id === 'c2')
     assert.match(sandboxResult!.content!, /^exit=1\nbash: sandbox error: .*container went away/)
     assert.equal(counters.get('coding_swarm_minimal.tool.sandbox_error'), 1)

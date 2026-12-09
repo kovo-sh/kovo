@@ -371,7 +371,9 @@ describe('coding-swarm-coord-v2 engine', () => {
       assert.deepEqual(Object.keys(r).sort(), [
         'area',
         'confirmedCount',
+        'liveProbes',
         'proveAttempts',
+        'sourceReads',
         'spendUsd',
         'status',
         'summary',
@@ -592,6 +594,7 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
       'elapsedSec',
       'liveProbes',
       'proveCalls',
+      'sourceReads',
       'status',
       'turns',
       'workerId',
@@ -647,7 +650,57 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
     )
     assert.doesNotMatch(brief, /none assigned/)
     const full = w1[0]!.req.messages.find(m => m.content?.startsWith('[coordinator brief]'))
-    assert.match(full?.content ?? '', /send a live kovo-run probe right away/)
+    assert.match(full?.content ?? '', /run a live kovo-run probe\s+immediately/)
+  })
+
+  it('a spawn filling every slot clears slot_unlocked; footer idle_slots / zero_worker clock; empty exits are explicit', async () => {
+    const steered = (req: SwarmLlmRequest): boolean =>
+      req.messages.some(m => m.role === 'user' && m.content?.includes('[coordinator message]'))
+    const worker: Script = (turn, req) => {
+      if (areaOf(req) === 'items-api')
+        return steered(req) ? reply('items: done') : reply('hold', [bash('sleep 0.05')])
+      if (turn === 0) return reply('Turn-1 reasoning: reading billing handlers', [bash('ls api')])
+      return reply('')
+    }
+    const coordinator: Script = turn => {
+      if (turn === 0) return reply('orient', [bash('true')])
+      if (turn === 1) return reply('go', [['spawn_worker', { area: 'items-api', goal: 'g' }]])
+      if (turn === 2) return reply('let it ramp', [bash('sleep 0.05')])
+      if (turn === 3) return reply('fill', [['spawn_worker', { area: 'billing-api', goal: 'g' }]])
+      if (turn === 4) return reply('wait', [['wait_workers', {}]])
+      if (turn === 5)
+        return reply('stop', [['message_worker', { workerId: 'w1', message: 'wrap up' }]])
+      return reply('done', [['finish', { summary: 's' }]])
+    }
+    const { coord } = await steeredRun({
+      post: false,
+      rampOnCall: 1,
+      surface: false,
+      scripts: { coordinator, worker },
+    })
+    const progress = (i: number): string => JSON.parse(coord[i]!.snapshot.at(-1)!).content
+    assert.match(
+      progress(1),
+      /workers 0\/1 slots busy .* · idle_slots=1 · zero_worker_elapsed_sec=\d+/,
+    )
+    assert.match(progress(3), /workers 1\/2 slots busy .* · idle_slots=1 ·/)
+    assert.doesNotMatch(progress(3), /zero_worker_elapsed_sec/)
+    assert.match(toolResults(coord[4]!).at(-1)!.content, /^spawned w2 .*slots 2\/2 busy/)
+    const waited = JSON.parse(toolResults(coord[5]!).at(-1)!.content) as {
+      wokeOn: string[]
+      reports: Record<string, unknown>[]
+      running: Record<string, unknown>[]
+    }
+    assert.deepEqual(
+      waited.wokeOn,
+      ['worker_settled'],
+      'no stale slot_unlocked once every slot is busy',
+    )
+    const [billing] = waited.reports
+    assert.equal(billing!.status, 'empty_response')
+    assert.equal(billing!.summary, 'empty_exit (source_reads=1, live_probes=0, prove_calls=0)')
+    assert.deepEqual([billing!.sourceReads, billing!.liveProbes], [1, 0])
+    assert.ok((waited.running[0]!.sourceReads as number) >= 1, JSON.stringify(waited.running))
   })
 
   it('a >2500-byte worker brief reaches the spawned worker untruncated (board keeps only a short note)', async () => {
@@ -748,10 +801,7 @@ describe('coord-v2 coordinator oracle catalog', () => {
       for (const d of r.dialects)
         assert.ok(COORDINATOR_SYSTEM_PROMPT.includes(d.mode), `${r.canonical} mode ${d.mode}`)
     assert.match(COORDINATOR_SYSTEM_PROMPT, /secondary_fk_write/)
-    assert.match(
-      COORDINATOR_SYSTEM_PROMPT,
-      /2-4 quick bash turns.*\n?.*spawn parallel workers across ALL distinct/s,
-    )
+    assert.match(COORDINATOR_SYSTEM_PROMPT, /fill idle worker slots across distinct surfaces/)
   })
 })
 

@@ -13,6 +13,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import {
+  adoptRecordedValue,
+  newProveRoundBindings,
+} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -214,6 +218,64 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
       'read',
     )
     assert.match(missing.hint ?? '', /is not a non-empty string or number/)
+  })
+
+  it('kovo.adopt names a non-JSON Content-Type and says to omit it when a minted handle names the object', () => {
+    const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
+      exchangeId: 'x1',
+      seq: 1,
+      origin: 'http://o',
+      method: 'GET',
+      path: '/rest/pages',
+      pathAndQuery: '/rest/pages',
+      query: {},
+      rawRequestUrl: '/rest/pages',
+      rawRequestHeaders: {},
+      rawRequestBody: undefined,
+      requestHeaders: {},
+      requestBody: undefined,
+      requestJson: undefined,
+      status: 200,
+      responseHeaders: { 'Content-Type': 'application/xml; charset=UTF-8' },
+      responseBody: '<pages><page id="p1"/></pages>',
+      responseJson: undefined,
+      actorPersona: 'org_a',
+      actorTenant: 'tenant-a',
+      actorRole: 'owner',
+      credentialFingerprint: 'fp-a',
+      usedHandles: [],
+      ...over,
+    })
+    const adopt =
+      (ex: RecordedProveExchange, pointer: string, minted = false) =>
+      () =>
+        adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, () => minted)
+    assert.throws(
+      adopt(recorded({}), '/pages/0/id'),
+      (e: Error) =>
+        /x1 response is not JSON \(Content-Type: application\/xml; charset=UTF-8\)/.test(
+          e.message,
+        ) &&
+        /Accept: application\/json/.test(e.message) &&
+        /omit kovo\.adopt/.test(e.message),
+    )
+    const text = recorded({ responseHeaders: {}, responseBody: 'ok' })
+    assert.throws(adopt(text, ''), /response is not JSON \(Content-Type: \(none\)\)/)
+    const json = recorded({
+      responseHeaders: { 'content-type': 'application/json' },
+      responseJson: { id: 'p-1' },
+    })
+    assert.throws(
+      adopt(json, '/missing'),
+      /not a non-empty string or number \(Content-Type: application\/json\)/,
+    )
+    assert.throws(
+      adopt(json, '/id', true),
+      (e: Error) =>
+        /reflects a host-minted value; omit kovo\.adopt/.test(e.message) &&
+        /minted\s+handle already names this object and carries host custody/.test(e.message),
+    )
+    assert.equal(adopt(json, '/id')(), 'p-1')
   })
 
   it('adoptedVictimBinding anchors on the adopted exchange, never a later read that echoes the id', () => {
