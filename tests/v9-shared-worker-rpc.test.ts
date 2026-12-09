@@ -24,7 +24,7 @@ import * as workerContract from '../worker/rpc-contract.ts'
 import * as sharedContract from '../src/shared/worker-rpc.ts'
 import type {
   CompositeCausalEdge, CompositeReceiptStep, PtcHttpRequest, PtcHttpResponse, PtcRaceBurstRequest, PtcRaceBurstResponse,
-  WorkerRpcAction, WorkerRpcActionOf, WorkerRpcOp, WorkerRpcResult,
+  WorkerRpcAction, WorkerRpcActionOf, WorkerRpcOp, WorkerRpcResult, RpcEnvelope, AsyncAwaitResult,
 } from '../src/shared/worker-rpc.ts'
 import type { HmacSignInput as SdkHmacSignInput, PtcHttpResponse as SdkPtcHttpResponse } from '../worker/rpc-contract.ts'
 import { KovoSdkPreflightError, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
@@ -234,6 +234,30 @@ test('PTC HTTP + race-burst wire types and WorkerRpcAction union are shape-corre
   assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'shell.exec', args: {} })), /rpc\.op: unknown op "shell\.exec"/)
   assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'http.send', args: [] })), /http\.send\.args: expected a plain object; got array/)
   assert.match(errorOf(() => sharedContract.parseWorkerRpcAction(null)), /rpc\.action: expected \{ op, args \}; got null/)
+})
+
+test('RpcEnvelope + AsyncAwaitResult are discriminated unions: illegal reply states are unrepresentable', () => {
+  const okEnv: RpcEnvelope = { ok: true, result: { a: 1 } }
+  const errEnv: RpcEnvelope = { ok: false, error: 'denied' }
+  // @ts-expect-error a failed reply MUST carry its error
+  const missingError: RpcEnvelope = { ok: false }
+  // @ts-expect-error a successful reply cannot also carry an error
+  const okWithError: RpcEnvelope = { ok: true, result: 1, error: 'x' }
+  // @ts-expect-error a failed reply cannot also carry a result
+  const errWithResult: RpcEnvelope = { ok: false, error: 'x', result: 1 }
+  const unwrap = (e: RpcEnvelope): string => (e.ok ? JSON.stringify(e.result) : `error:${e.error}`)
+  assert.deepEqual([okEnv, errEnv].map(unwrap), ['{"a":1}', 'error:denied'])
+  assert.equal([missingError, okWithError, errWithResult].length, 3)
+
+  const poll = { pollRecordId: 'poll-1', evidence: {}, exchangeId: null, exchange: null } as const
+  const timeout: AsyncAwaitResult = { ...poll, converged: false, status: 'timeout' }
+  // @ts-expect-error a converged poll MUST carry its matching exchange
+  const convergedNoExchange: AsyncAwaitResult = { ...poll, converged: true, status: 'converged' }
+  // @ts-expect-error `converged: false` cannot report `status: 'converged'`
+  const contradictory: AsyncAwaitResult = { ...poll, converged: false, status: 'converged' }
+  const describePoll = (r: AsyncAwaitResult): string => (r.converged ? r.exchange.exchangeId : r.status)
+  assert.equal(describePoll(timeout), 'timeout')
+  assert.equal([convergedNoExchange, contradictory].length, 2)
 })
 
 test('wire op map is pinned to real SDK call sites and host dispatchers', () => {

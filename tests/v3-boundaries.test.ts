@@ -132,7 +132,7 @@ test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 
   assert.ok(sast.totalFindings > 0, 'SAST must report findings on the planted repo')
   for (const engine of ['gitleaks', 'opengrep', 'ast-grep'] as const) {
     assert.ok(sast.enginesRun.includes(engine), `${engine} must run`)
-    assert.equal(sast.engineStatus[engine]?.ok, true, `${engine} must succeed offline: ${sast.engineStatus[engine]?.note ?? ''}`)
+    assert.equal(sast.engineStatus[engine]?.status, 'ran', `${engine} must run offline: ${JSON.stringify(sast.engineStatus[engine])}`)
   }
   const secretHits = sast.findings.filter(f => f.engine === 'gitleaks' || f.engine === 'trufflehog')
   assert.ok(secretHits.length > 0, 'secret scanners must detect the planted fixture secrets')
