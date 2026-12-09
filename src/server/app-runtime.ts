@@ -284,6 +284,13 @@ export class AppRuntime {
         resolveRunScratchParent(this.dataDir, this.maintenanceOptions.env ?? runtimeConfigEnv()),
       ],
       getActiveRunIds: () => this.activeRunIds(),
+      // Required production sink: every WAL checkpoint / GC failure is logged (structured) + counted in `health()`.
+      onError: (stage, error, health) => {
+        const { code, errorName } = health.lastMaintenanceError ?? {}
+        const fields = { stage, code, errorName, errorCount: health.errorCount }
+        console.warn(`[kovo] storage-maintenance error ${JSON.stringify(fields)}`)
+        this.maintenanceOptions.onError?.(stage, error, health)
+      },
     })
   }
 
@@ -617,6 +624,8 @@ export class AppRuntime {
       try {
         maint.stop()
         maintenanceStopped = true
+        const { errorCount, lastMaintenanceError: last } = maint.health()
+        if (last) errors.push(`maintenance: ${errorCount} background error(s); last ${last.stage}/${last.code} at ${last.at}`)
       } catch (err) {
         errors.push(`maintenance-stop: ${err instanceof Error ? err.message : String(err)}`)
       }
