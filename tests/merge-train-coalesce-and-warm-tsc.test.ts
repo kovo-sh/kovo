@@ -50,8 +50,9 @@ const buildinfo = (marker: string) =>
 const markerOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')).marker as string
 
 // The cases are independent (own temp dirs / ledgers / repos): registered below, run concurrently (<5s Rung-1 file).
-const cases: [string, (t: TestContext) => unknown][] = []
-const test = (name: string, fn: (t: TestContext) => unknown) => void cases.push([name, fn])
+const cases: [string, (t: TestContext) => void | Promise<void>][] = []
+const test = (name: string, fn: (t: TestContext) => void | Promise<void>) =>
+  void cases.push([name, fn])
 // ------------------------------------------------------------------------------------------------
 // Warm tsbuildinfo: worker-gate.sh seed chain (real process) + merge-batch promotion
 // ------------------------------------------------------------------------------------------------
