@@ -74,7 +74,15 @@ export interface SessionJar {
   persona?: string
   scopeRevision: number
   cookies: Map<string, JarCookieEntry>
+  /** CSRF tokens this jar handle writes (a run-scoped jar handle's own per-worker sub-map). */
   csrfTokens: Map<string, StoredCsrfToken>
+  /**
+   * Per-worker CSRF sub-maps of a run-scoped baseline persona jar (`null` for every other jar): each worker
+   * (assignment) writes its own sub-map, so concurrent workers never clobber each other's synchronizer tokens.
+   */
+  csrfWorkers: Map<string, Map<string, StoredCsrfToken>> | null
+  /** Worker whose sub-map `csrfTokens` is (`null` = the jar's own map). */
+  csrfWorker: string | null
   /** Active slot-to-secret bindings owned by this jar in `redactedSecretsByRun` for lifecycle-aware release. */
   secretSlots: Map<string, string>
   /** Epoch ms when broker auto-reauth refreshed the owning persona's Vault credential. */
@@ -177,6 +185,41 @@ export function cookieDomainMatches(entry: JarCookieEntry, url: URL): boolean {
   return host === entry.domain || host.endsWith(`.${entry.domain}`)
 }
 
+/**
+ * One worker's handle on a run-scoped baseline jar: cookies, secret slots and identity are the shared jar's; CSRF
+ * writes land in the worker's own sub-map (created on first use) and freshness fields write through to the shared jar.
+ */
+function workerCsrfHandle(base: SessionJar, worker: string): SessionJar {
+  const workers = base.csrfWorkers
+  if (!workers) return base
+  const own = workers.get(worker) ?? new Map<string, StoredCsrfToken>()
+  workers.set(worker, own)
+  const handle: SessionJar = Object.create(base, {
+    csrfTokens: { value: own, enumerable: true },
+    csrfWorker: { value: worker, enumerable: true },
+    lastUsedAt: { get: () => base.lastUsedAt, set: (v: number) => void (base.lastUsedAt = v) },
+    scopeRevision: {
+      get: () => base.scopeRevision,
+      set: (v: number) => void (base.scopeRevision = v),
+    },
+    vaultRefreshedAt: {
+      get: () => base.vaultRefreshedAt,
+      set: (v: number | undefined) => void (base.vaultRefreshedAt = v),
+    },
+  })
+  return handle
+}
+
+/** Secret-slot key of a CSRF map key: per-worker sub-map tokens get worker-scoped slots. */
+function csrfSlotKey(worker: string | null, mapKey: string): string {
+  return worker === null ? mapKey : `${worker}\0${mapKey}`
+}
+
+/** Every CSRF map of a (shared) jar with its worker: the jar's own map, then each worker sub-map. */
+function csrfMapsOf(jar: SessionJar): Array<[string | null, Map<string, StoredCsrfToken>]> {
+  return [[jar.csrfWorker, jar.csrfTokens], ...(jar.csrfWorkers?.entries() ?? [])]
+}
+
 /** Path prefixes used to key CSRF tokens by `(origin, pathPrefix)` with origin fallback. */
 function csrfPathPrefixes(pathname: string): string[] {
   const out: string[] = []
@@ -188,6 +231,29 @@ function csrfPathPrefixes(pathname: string): string[] {
     cursor = idx <= 0 ? '/' : cursor.slice(0, idx)
   }
   return out
+}
+
+const newerCsrf = (a: StoredCsrfToken | undefined, b: StoredCsrfToken): boolean =>
+  !a || (b.generation ?? 0) > (a.generation ?? 0)
+
+/** Newest `(origin, pathPrefix)` token across `maps` (longest prefix first), else the newest same-origin token. */
+function newestCsrfToken(
+  maps: readonly Map<string, StoredCsrfToken>[],
+  url: URL,
+): StoredCsrfToken | undefined {
+  for (const prefix of csrfPathPrefixes(url.pathname)) {
+    let hit: StoredCsrfToken | undefined
+    for (const map of maps) {
+      const token = map.get(`${url.origin}\0${prefix}`)
+      if (token && newerCsrf(hit, token)) hit = token
+    }
+    if (hit) return hit
+  }
+  let latest: StoredCsrfToken | undefined
+  for (const map of maps)
+    for (const [key, token] of map.entries())
+      if (key.startsWith(`${url.origin}\0`) && newerCsrf(latest, token)) latest = token
+  return latest
 }
 
 export function parseSetCookieHeaderEntries(
@@ -432,11 +498,13 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
           jar.cookies.delete(ck)
         }
       }
-      for (const tokenKey of [...jar.csrfTokens.keys()]) {
-        if (tokenKey.startsWith(`${origin}\0`) || tokenKey === origin) {
-          this.releaseJarSecretSlot(jar, `csrf:${tokenKey}`)
-          this.releaseJarSecretSlot(jar, `csrf_raw:${tokenKey}`)
-          jar.csrfTokens.delete(tokenKey)
+      for (const [worker, tokens] of csrfMapsOf(jar)) {
+        for (const tokenKey of [...tokens.keys()]) {
+          if (tokenKey.startsWith(`${origin}\0`) || tokenKey === origin) {
+            this.releaseJarSecretSlot(jar, `csrf:${csrfSlotKey(worker, tokenKey)}`)
+            this.releaseJarSecretSlot(jar, `csrf_raw:${csrfSlotKey(worker, tokenKey)}`)
+            tokens.delete(tokenKey)
+          }
         }
       }
     }
@@ -469,7 +537,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       // Refresh LRU order
       this.sessionJars.delete(jarKey)
       this.sessionJars.set(jarKey, existing)
-      return existing
+      return resolved.runScoped ? workerCsrfHandle(existing, assignmentId) : existing
     }
 
     const maxJars = Math.max(1, Math.min(this.options.maxJarsPerAssignment ?? 12, 12))
@@ -517,11 +585,13 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       scopeRevision: effectiveRevision,
       cookies,
       csrfTokens,
+      csrfWorkers: resolved.runScoped ? new Map() : null,
+      csrfWorker: null,
       secretSlots,
       lastUsedAt: Date.now(),
     }
     this.sessionJars.set(jarKey, created)
-    return created
+    return resolved.runScoped ? workerCsrfHandle(created, assignmentId) : created
   }
 
   /**
@@ -545,17 +615,19 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       // re-inserting an existing key refreshes its LRU slot; otherwise evict oldest
       for (const oldest of jar.csrfTokens.keys()) {
         if (jar.csrfTokens.size < maxTokens) break
-        this.releaseJarSecretSlot(jar, `csrf:${oldest}`, bindOpts.retiredSecrets)
-        this.releaseJarSecretSlot(jar, `csrf_raw:${oldest}`, bindOpts.retiredSecrets)
+        const evicted = csrfSlotKey(jar.csrfWorker, oldest)
+        this.releaseJarSecretSlot(jar, `csrf:${evicted}`, bindOpts.retiredSecrets)
+        this.releaseJarSecretSlot(jar, `csrf_raw:${evicted}`, bindOpts.retiredSecrets)
         jar.csrfTokens.delete(oldest)
       }
     }
     const label = `csrf:${jar.session}:${token.detectedName ?? 'token'}`
-    const bound = this.bindJarSecretSlot(jar, `csrf:${mapKey}`, label, token.value, bindOpts)
+    const slot = csrfSlotKey(jar.csrfWorker, mapKey)
+    const bound = this.bindJarSecretSlot(jar, `csrf:${slot}`, label, token.value, bindOpts)
     let rawBound = true
     if (rawValue === token.value)
-      this.releaseJarSecretSlot(jar, `csrf_raw:${mapKey}`, bindOpts.retiredSecrets)
-    else rawBound = this.bindJarSecretSlot(jar, `csrf_raw:${mapKey}`, label, rawValue, bindOpts)
+      this.releaseJarSecretSlot(jar, `csrf_raw:${slot}`, bindOpts.retiredSecrets)
+    else rawBound = this.bindJarSecretSlot(jar, `csrf_raw:${slot}`, label, rawValue, bindOpts)
     if (!bound || !rawBound) return null
     const stored: StoredCsrfToken = {
       ...token,
@@ -566,18 +638,15 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     return stored
   }
 
-  /** Look up a CSRF token for a hop: `(origin, pathPrefix)` first, then most-recent origin fallback. */
+  /**
+   * Look up a CSRF token for a hop: `(origin, pathPrefix)` first, then most-recent origin fallback — in the handle's
+   * own map, then (run-scoped jar) the freshest sibling-worker token, so a Phase-0 harvest still serves later workers.
+   */
   protected lookupCsrfToken(jar: SessionJar, url: URL): StoredCsrfToken | undefined {
-    for (const prefix of csrfPathPrefixes(url.pathname)) {
-      const hit = jar.csrfTokens.get(`${url.origin}\0${prefix}`)
-      if (hit) return hit
-    }
-    let latest: StoredCsrfToken | undefined
-    for (const [key, token] of jar.csrfTokens.entries()) {
-      if (!key.startsWith(`${url.origin}\0`)) continue
-      if (!latest || (token.generation ?? 0) > (latest.generation ?? 0)) latest = token
-    }
-    return latest
+    const own = newestCsrfToken([jar.csrfTokens], url)
+    if (own || !jar.csrfWorkers) return own
+    const siblings = [...jar.csrfWorkers].filter(([w]) => w !== jar.csrfWorker).map(([, m]) => m)
+    return newestCsrfToken(siblings, url)
   }
 
   /** Internal helper for ScopedBrowser: non-HttpOnly jar cookies applicable to `origin` (never logged/serialized). */
