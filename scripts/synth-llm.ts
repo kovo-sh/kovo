@@ -69,9 +69,13 @@ function parsePolicy(raw: unknown, allowed: readonly string[]): SynthPolicyId {
 }
 
 /** Primary policy for an id; `chaos-fuzzer` layers seeded L1/L2/L3 faults over the adversarial liar. */
-export function buildSynthPolicy(id: SynthPolicyId, chaosRate = 0.3): P.SynthPolicy {
+export function buildSynthPolicy(
+  id: SynthPolicyId,
+  retryHop: P.ChaosRetryHop,
+  chaosRate = 0.3,
+): P.SynthPolicy {
   const base = BASE_POLICIES[id]!
-  return id === 'chaos-fuzzer' ? P.chaosFuzzerPolicy(base, { rate: chaosRate }) : base
+  return id === 'chaos-fuzzer' ? P.chaosFuzzerPolicy(base, { retryHop, rate: chaosRate }) : base
 }
 
 /** Coverage probe: records `(tool, param, reasonCode)` bits from the wire without drawing from the tape. */
@@ -176,7 +180,10 @@ async function runOnce(ctx: RunContext, policy: SynthPolicyId, seed: string, for
   const sid = `cli-${policy}-${seed}-${(ctx.seq += 1)}`
   const sessionIds = ctx.failover ? [`${sid}-a`, `${sid}-b`] : [`${sid}-a`]
   for (const [i, id] of sessionIds.entries()) {
-    const policyFor = i === 0 ? buildSynthPolicy(policy, ctx.chaosRate) : BASE_POLICIES[policy]!
+    const policyFor =
+      i === 0
+        ? buildSynthPolicy(policy, ctx.failover ? 'failover_peer' : 'same_profile', ctx.chaosRate)
+        : BASE_POLICIES[policy]!
     server.registerSession(id, {
       seed,
       manifest: handle.manifest,
@@ -523,7 +530,7 @@ async function cmdServe(values: CliValues, emit: Emit): Promise<number> {
   const policy =
     policyId === 'replay'
       ? replayCassettePolicy(String(values.cassette), manifest?.origins ?? [])
-      : buildSynthPolicy(policyId)
+      : buildSynthPolicy(policyId, 'same_profile')
   const bits = new Set<string>()
   const sessionId = typeof values.session === 'string' ? values.session : `warm-${seed}`
   const server = await createSynthLlmServer()
