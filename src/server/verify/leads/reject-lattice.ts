@@ -235,6 +235,15 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   v9_no_matched_host_exchanges: G,
   // A terminal prove round settled with no bound host fact log: host wiring, never a kernel refutation.
   fact_log_unbound: G,
+  // Prove-host settlement never reached a kernel verdict: the victim setup / canary plumbing broke (a non-2xx setup,
+  // an untransmitted or mis-owned canary) or settlement transport failed. Host glue, never a refutation (no poison).
+  setup_rejected_non2xx: G,
+  victim_canary_handle_not_transmitted: G,
+  victim_owner_not_tenant_attributed: G,
+  victim_canary_not_owner_sent: G,
+  formatted_victim_canary_read_only: G,
+  missing_host_victim_canary: G,
+  settlement_transport_error: G,
   singleton_destructive_unprovable: S,
   body_destructive_mutation: S,
   destructive_payload: S,
@@ -296,6 +305,15 @@ export function classifyKernelRejectCode(
   if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
   if (c.startsWith('preflight_')) return 'glue'
   return 'refuted'
+}
+
+/**
+ * True ONLY for an explicitly classified refutation (kernel refuted table or an explicit host `'refuted'` entry). The
+ * unknown -> `'refuted'` fallback above fails closed for LEADS (never admitted) but would fail OPEN for a retest
+ * (`fixed`), so retest verdicts gate on this: an unclassified host settlement / setup code is never a refutation.
+ */
+export function isKernelRefutation(code: string): boolean {
+  return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
 }
 
 /** Classes that can never become a lead regardless of witnesses. */
