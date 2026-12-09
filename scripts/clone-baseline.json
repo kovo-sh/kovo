@@ -4,17 +4,6 @@
   "minLines": 6,
   "groups": [
     {
-      "hash": "100955c7d08a3e5a",
-      "lines": 11,
-      "files": [
-        "src/server/verify/floor/floor-recipe-engine.ts",
-        "src/server/verify/script/verify-support.ts"
-      ],
-      "sampleNames": [
-        "<anonymous>"
-      ]
-    },
-    {
       "hash": "1eeeb2e21297fa4d",
       "lines": 7,
       "files": [
@@ -23,17 +12,6 @@
       ],
       "sampleNames": [
         "<anonymous>"
-      ]
-    },
-    {
-      "hash": "3a68cbf432ca8f36",
-      "lines": 7,
-      "files": [
-        "src/server/proof-receipt.ts",
-        "src/server/verify/floor/floor-recipes.ts"
-      ],
-      "sampleNames": [
-        "headerValue"
       ]
     },
     {
@@ -57,18 +35,6 @@
       ],
       "sampleNames": [
         "parseString"
-      ]
-    },
-    {
-      "hash": "662fdf0b7c39b6f1",
-      "lines": 14,
-      "files": [
-        "src/server/verify/floor/floor-recipe-engine.ts",
-        "src/server/verify/script/verify-support.ts"
-      ],
-      "sampleNames": [
-        "runnerSleepAbortable",
-        "sleepAbortable"
       ]
     },
     {
@@ -100,8 +66,7 @@
       "lines": 11,
       "files": [
         "src/server/boundary/browser/scoped-browser.ts",
-        "src/server/boundary/transport/request-admission.ts",
-        "src/server/verify/floor/floor-recipe-engine.ts"
+        "src/server/boundary/transport/request-admission.ts"
       ],
       "sampleNames": [
         "hasDestructiveContent",

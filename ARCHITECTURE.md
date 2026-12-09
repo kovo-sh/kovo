@@ -154,7 +154,8 @@ patterns, JS request shapes, tRPC procedures, OpenAPI/GraphQL specs and manifest
 - `--no-llm` (`Execution` `deterministicOnly`) runs the `$0`-LLM Recall v10 matrix sweep
   (`runV10MatrixNoLlmCutover` in `v9-cutover-helper.ts`) with no model; it is the sole `--no-llm` path and the
   product floor every agentic claim is reported against. The legacy `ExecFloorLane` / `runThreatModel` floor lane
-  was deleted in Tier-B PR-N3; `verify/floor/*` stays only to retest already-stored floor findings.
+  was deleted in Tier-B PR-N3, and `verify/floor/*` was deleted in C42 W1-06: Verify-Fix / Gate-6 retests re-execute a
+  finding's persisted coding-prove artifact (`retestProveScript`); stored floor findings without one retest `inconclusive`.
 
 **Phase B: dynamic multi-hop scheduler.** `FrontierWaveController` (`exec-dispatch.ts`) drives the
 pure primitives in `frontier-scheduler.ts`:

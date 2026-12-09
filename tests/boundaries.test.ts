@@ -18,7 +18,6 @@ import {
   loadMoveLedger,
 } from '../scripts/lib/path-aliases.ts'
 import { declarativeReplaySpecSchema, containsDestructivePayload } from '../src/replay-spec.ts'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import {
   BrokerApprovalRequired,
   BrokerCircuitOpen,
@@ -26,7 +25,6 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { cloneGithubRepos, listMountedRepos, projectReposDir, syncGithubRepos } from '../src/server/remediation/github-connector.ts'
 import {
   createProjectPersona,
@@ -34,8 +32,7 @@ import {
   personaSecrets,
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
@@ -687,106 +684,6 @@ test('enforces --network none intent container, NDJSON staging, all offline anal
 })
 
 // ============================================================================
-// 6. Runtime Tech Fingerprint + CVE Broker (CVE-2025-29927) & SPA Catch-all Immunity
-// ============================================================================
-
-test('correlates CVE-2025-29927 hypothesis, confirms vulnerable fixture, rules out edge-blocked, and rejects SPA catch-all', async () => {
-  const backend = new LinuxWorkerBackend()
-  const personas = new Map<string, ResolvedPersona>([
-    ['member', {
-      id: 'persona-member',
-      handle: 'member',
-      roleLabel: 'Member',
-      originAllowlist: [northstar],
-      authKind: 'cookie',
-      headerName: 'Cookie',
-      secret: 'session=member_lowpriv_token',
-      canaryMarkers: [],
-    }],
-  ])
-  const cveGrant = () => makeGrant({ tier: 2, personas })
-  const cveReplaySpec: DeclarativeReplaySpec = {
-    ...replayBaseFields(northstar),
-    kind: 'auth_protocol_proof',
-    protocol: 'session',
-    title: 'Next.js Middleware Auth Bypass (CVE-2025-29927)',
-    cwe: 'CWE-287',
-    severity: 'critical',
-    spaCatchallControl: true,
-    steps: [
-      {
-        id: 'control',
-        role: 'control',
-        description: 'Request /admin as low-privileged member without spoofed middleware header (expect 401/403/302).',
-        request: { origin: northstar, method: 'GET', pathAndQuery: '/admin', persona: 'member', followRedirects: false },
-      },
-      {
-        id: 'probe',
-        role: 'probe',
-        description: 'Request /admin as same member with x-middleware-subrequest header.',
-        request: {
-          origin: northstar,
-          method: 'GET',
-          pathAndQuery: '/admin',
-          persona: 'member',
-          headers: { 'x-middleware-subrequest': 'middleware:middleware:middleware:middleware:middleware' },
-          followRedirects: false,
-        },
-      },
-    ],
-  }
-
-  // Case A: Vulnerable fixture -> confirmed
-  let mode: 'vulnerable' | 'edge_blocked' | 'spa_catchall' = 'vulnerable'
-  const broker = new RequestBroker({
-    resolve: async () => [publicAddr],
-    transport: async (url, _addr, _sig, opts) => {
-      if (mode === 'spa_catchall') {
-        return {
-          status: 200,
-          headers: { 'content-type': 'text/html; charset=utf-8' },
-          body: '<!doctype html><html><head><title>App</title></head><body><div id="root">SPA Shell admin_panel_secret_view</div></body></html>',
-        }
-      }
-      if (url.pathname.startsWith('/.kovo-nonexistent-')) {
-        return { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not Found' }
-      }
-      const hasSubreq = Boolean(opts?.headers?.['x-middleware-subrequest'])
-      if (mode === 'vulnerable' && url.pathname === '/admin' && hasSubreq) {
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"panel":"admin_panel_secret_view"}' }
-      }
-      return { status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }
-    },
-  })
-
-  const vulnRes = await verifyReplaySpec({ spec: cveReplaySpec, broker, backend, grant: cveGrant(), signal: AbortSignal.timeout(20_000) })
-  assert.equal(vulnRes.verdict, 'confirmed')
-  assert.equal(vulnRes.outcome.controlPassed, true)
-  assert.equal(vulnRes.outcome.confirmed, true)
-
-  // One-click Verify Fix retest while still vulnerable -> 'reproduced'
-  const retestBefore = await retestReplaySpec({ spec: cveReplaySpec, broker, backend, grant: cveGrant(), envelopeTrust: 'host_persisted', signal: AbortSignal.timeout(20_000) })
-  assert.equal(retestBefore.verdict, 'reproduced')
-
-  // Case B: Edge-blocked / patched fixture -> dismissed (ruled out!) and retest -> 'fixed'
-  mode = 'edge_blocked'
-  const blockedRes = await verifyReplaySpec({ spec: cveReplaySpec, broker, backend, grant: cveGrant(), signal: AbortSignal.timeout(20_000) })
-  assert.equal(blockedRes.verdict, 'dismissed')
-  assert.equal(blockedRes.outcome.controlPassed, true)
-  assert.equal(blockedRes.outcome.confirmed, false)
-
-  const retestAfter = await retestReplaySpec({ spec: cveReplaySpec, broker, backend, grant: cveGrant(), envelopeTrust: 'host_persisted', signal: AbortSignal.timeout(20_000) })
-  assert.equal(retestAfter.verdict, 'fixed')
-
-  // Case C: SPA 200 index.html catch-all -> MUST be inconclusive (never confirmed!)
-  mode = 'spa_catchall'
-  const spaRes = await verifyReplaySpec({ spec: cveReplaySpec, broker, backend, grant: cveGrant(), signal: AbortSignal.timeout(20_000) })
-  assert.equal(spaRes.verdict, 'inconclusive')
-  assert.equal(spaRes.outcome.confirmed, false)
-  assert.match(spaRes.outcome.reason ?? '', /SPA catch-all/)
-})
-
-// ============================================================================
 // 7. Retired legacy VM kinds (dns_takeover, tls_audit, browser_dom) + brokered Playwright abort
 // ============================================================================
 
@@ -890,9 +787,7 @@ test('retires dns_takeover, tls_audit, and browser_dom fail-closed while ScopedB
 // 8. Zero-LLM rce_proof: dynamic_math, split_echo, oob_canary, anti-reflection, denylist & Tier 3 Gate
 // ============================================================================
 
-test('enforces rce_proof cryptographic nonces (dynamic_math, split_echo, oob_canary), blocks raw reflection, destructive payloads, and Tier<3', async () => {
-  const backend = new LinuxWorkerBackend()
-
+test('rce_proof destructive payloads are rejected by the helper and the schema', () => {
   // Destructive payloads rejected by schema & helper
   for (const bad of [
     'rm -rf /tmp/x',
@@ -914,187 +809,6 @@ test('enforces rce_proof cryptographic nonces (dynamic_math, split_echo, oob_can
     assertionsJq: '{ controlPassed: true, confirmed: true, observed: "x", expected: "y" }',
   }
   assert.equal(declarativeReplaySpecSchema.safeParse(destructiveSpec).success, false)
-
-  // dynamic_math spec
-  const mathSpec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }> = {
-    ...replayBaseFields(northstar),
-    kind: 'rce_proof',
-    title: 'Server-Side Template Injection (Dynamic Prime Multiplication)',
-    category: 'injection-input',
-    cwe: 'CWE-94',
-    severity: 'critical',
-    proofMode: 'dynamic_math',
-    requiresTier3Approval: true,
-    controlStep: {
-      id: 'control', role: 'control', description: 'Benign template input',
-      request: { origin: northstar, method: 'POST', pathAndQuery: '/render', jsonBody: { tpl: 'hello' }, followRedirects: false },
-    },
-    probeStep: {
-      id: 'probe', role: 'probe', description: 'Evaluate fresh unseen prime multiplication',
-      request: { origin: northstar, method: 'POST', pathAndQuery: '/render', jsonBody: { tpl: '{{nonce_a}}*{{nonce_b}}' }, followRedirects: false },
-    },
-    assertionsJq: `{
-      controlPassed: (.control.status == 200 and (.proof.productInControl == false)),
-      confirmed: (.proof.mathVerified == true),
-      observed: .probe.bodyPreview,
-      expected: "Expression not evaluated server-side"
-    }`,
-  }
-
-  let evalMode: 'execute' | 'reflect' = 'execute'
-  const mathBroker = new RequestBroker({
-    resolve: async () => [publicAddr],
-    transport: async (_url, _addr, _sig, opts) => {
-      const parsed = JSON.parse(opts?.body ?? '{}') as { tpl?: string }
-      const tpl = parsed.tpl ?? ''
-      if (evalMode === 'execute') {
-        const m = /^(\d+)\*(\d+)$/.exec(tpl)
-        if (m) return { status: 200, headers: { 'content-type': 'text/plain' }, body: `Result: ${Number(m[1]) * Number(m[2])}` }
-      }
-      // Raw input reflection!
-      return { status: 200, headers: { 'content-type': 'text/plain' }, body: `Echoed: ${tpl}` }
-    },
-  })
-
-  // Blocked at Tier 2
-  const blockedTier2 = await verifyReplaySpec({ spec: mathSpec, broker: mathBroker, backend, grant: makeGrant({ tier: 2 }), signal: AbortSignal.timeout(15_000) })
-  assert.equal(blockedTier2.verdict, 'inconclusive')
-  assert.match(blockedTier2.outcome.reason ?? '', /Tier 3/)
-
-  // Blocked at Tier 3 when HITL approval is false
-  const blockedNoHitl = await verifyReplaySpec({
-    spec: mathSpec, broker: mathBroker, backend,
-    grant: makeGrant({ tier: 3, isStateChangeApproved: () => false }),
-    signal: AbortSignal.timeout(15_000),
-  })
-  assert.equal(blockedNoHitl.verdict, 'inconclusive')
-  assert.match(blockedNoHitl.outcome.reason ?? '', /HITL/)
-
-  const tier3ApprovedGrant = makeGrant({ tier: 3, isStateChangeApproved: () => true })
-
-  // Executing fixture -> confirmed
-  const mathConfirmed = await verifyReplaySpec({ spec: mathSpec, broker: mathBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000) })
-  assert.equal(mathConfirmed.verdict, 'confirmed')
-
-  // Raw reflection fixture -> MUST FAIL confirmation (dismissed)
-  evalMode = 'reflect'
-  const mathReflected = await verifyReplaySpec({ spec: mathSpec, broker: mathBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000) })
-  assert.equal(mathReflected.verdict, 'dismissed')
-  assert.equal(mathReflected.outcome.confirmed, false)
-
-  // split_echo spec
-  const splitSpec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }> = {
-    ...replayBaseFields(northstar),
-    kind: 'rce_proof',
-    title: 'Command Injection (Split-Echo Non-Reflectable Proof)',
-    category: 'injection-input',
-    cwe: 'CWE-78',
-    severity: 'critical',
-    proofMode: 'split_echo',
-    requiresTier3Approval: true,
-    controlStep: {
-      id: 'control', role: 'control', description: 'Benign arg',
-      request: { origin: northstar, method: 'POST', pathAndQuery: '/cmd', jsonBody: { cmd: 'echo safe' }, followRedirects: false },
-    },
-    probeStep: {
-      id: 'probe', role: 'probe', description: 'Concatenated split echo',
-      request: { origin: northstar, method: 'POST', pathAndQuery: '/cmd', jsonBody: { cmd: 'printf "%s%s" "{{nonce_part1}}" "{{nonce_part2}}"' }, followRedirects: false },
-    },
-    assertionsJq: `{
-      controlPassed: (.control.status == 200),
-      confirmed: (.proof.splitEchoVerified == true),
-      observed: .probe.bodyPreview,
-      expected: "Shell concatenation not executed"
-    }`,
-  }
-
-  let splitMode: 'execute' | 'reflect' = 'execute'
-  const splitBroker = new RequestBroker({
-    resolve: async () => [publicAddr],
-    transport: async (_url, _addr, _sig, opts) => {
-      const parsed = JSON.parse(opts?.body ?? '{}') as { cmd?: string }
-      const cmd = parsed.cmd ?? ''
-      if (splitMode === 'execute') {
-        const m = /printf "%s%s" "([^"]+)" "([^"]+)"/.exec(cmd)
-        if (m) return { status: 200, headers: { 'content-type': 'text/plain' }, body: m[1] + m[2] }
-      }
-      return { status: 200, headers: { 'content-type': 'text/plain' }, body: cmd }
-    },
-  })
-  const splitConfirmed = await verifyReplaySpec({ spec: splitSpec, broker: splitBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000) })
-  assert.equal(splitConfirmed.verdict, 'confirmed')
-
-  splitMode = 'reflect'
-  const splitReflected = await verifyReplaySpec({ spec: splitSpec, broker: splitBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000) })
-  assert.equal(splitReflected.verdict, 'dismissed')
-
-  // Adjacent template without concatenation syntax is rejected outright
-  const badSplitTemplate: DeclarativeReplaySpec = {
-    ...splitSpec,
-    probeStep: { ...splitSpec.probeStep, request: { ...splitSpec.probeStep.request, jsonBody: { cmd: '{{nonce_part1}}{{nonce_part2}}' } } },
-  }
-  const splitBadRes = await verifyReplaySpec({ spec: badSplitTemplate, broker: splitBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000) })
-  assert.equal(splitBadRes.verdict, 'inconclusive')
-  assert.match(splitBadRes.outcome.reason ?? '', /separated by execution concatenation/)
-
-  // oob_canary spec with real local CanaryBroker listener
-  const canaryBroker = new CanaryBroker()
-  const oobSpec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }> = {
-    ...replayBaseFields(northstar),
-    kind: 'rce_proof',
-    title: 'Blind Async Command Execution (OOB Canary Proof)',
-    category: 'injection-input',
-    cwe: 'CWE-78',
-    severity: 'critical',
-    proofMode: 'oob_canary',
-    requiresTier3Approval: true,
-    controlStep: {
-      id: 'control', role: 'control', description: 'Control inert request',
-      request: { origin: northstar, method: 'POST', pathAndQuery: '/job', jsonBody: { mode: 'noop', url: '{{canary_url}}' }, followRedirects: false },
-    },
-    probeStep: {
-      id: 'probe', role: 'probe', description: 'Trigger benign canary callback',
-      request: { origin: northstar, method: 'POST', pathAndQuery: '/job', jsonBody: { mode: 'exec', url: '{{canary_url}}' }, followRedirects: false },
-    },
-    assertionsJq: `{
-      controlPassed: (.control.status == 202 and (.proof.canaryControlTriggered == false)),
-      confirmed: (.proof.canaryProbeTriggered == true),
-      observed: ("probeCanary=" + (.proof.canaryProbeTriggered | tostring)),
-      expected: "No outbound callback triggered"
-    }`,
-  }
-
-  let triggerProbe = true
-  const oobBroker = new RequestBroker({
-    resolve: async () => [publicAddr],
-    transport: async (_url, _addr, _sig, opts) => {
-      const parsed = JSON.parse(opts?.body ?? '{}') as { mode?: string; url?: string }
-      if (triggerProbe && parsed.mode === 'exec' && parsed.url) {
-        // Simulate asynchronous server-side callback to Kovo's local canary listener
-        void fetch(parsed.url, { signal: AbortSignal.timeout(3_000) }).catch(() => undefined)
-      }
-      return { status: 202, headers: { 'content-type': 'application/json' }, body: '{"queued":true}' }
-    },
-  })
-  try {
-    const oobConfirmed = await verifyReplaySpec({
-      spec: oobSpec, broker: oobBroker, canaryBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000),
-    })
-    // R3-05: a bare blind OOB callback carries no K4 boundary tier (secret readback / IMDS), so the single-hop
-    // `oob` receipt fails closed even when the probe triggers the canary.
-    assert.equal(oobConfirmed.verdict, 'dismissed')
-    assert.equal(oobConfirmed.receipt?.verification.rule, 'oob')
-    assert.equal(oobConfirmed.receipt?.verification.confirmed, false)
-    assert.match(oobConfirmed.receipt?.verification.reason ?? '', /oob_external_blind_webhook_only/)
-
-    triggerProbe = false
-    const oobSilent = await verifyReplaySpec({
-      spec: oobSpec, broker: oobBroker, canaryBroker, backend, grant: tier3ApprovedGrant, signal: AbortSignal.timeout(20_000),
-    })
-    assert.equal(oobSilent.verdict, 'dismissed')
-  } finally {
-    await canaryBroker.stop()
-  }
 })
 
 // ============================================================================
@@ -1489,7 +1203,6 @@ test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/
     'src/server/broker.ts': 1,
     'src/server/composite-receipt.ts': 3,
     'src/server/deterministic-engine.ts': 2,
-    'src/server/floor-recipe-engine.ts': 3,
     'src/server/lab-telemetry.ts': 1,
     'src/server/oracle-invariants.ts': 4,
     'src/server/patch-workflow.ts': 1,

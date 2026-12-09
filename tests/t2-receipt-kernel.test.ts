@@ -2,8 +2,8 @@
  * CLAUDE_AUDIT Tier 2 — Receipt Kernel & Verifier Hardening Tests:
  *  - C-5:  Conserved-balance / race receipt deterministic host ordering, host requestBody,
  *          temporal concurrency overlap, and host-derived/bounded unitDebit.
- *  - H-5:  Reject untrusted model-supplied recipe/agentScript envelopes & enforce scope/Tier-0/
- *          carrier boundaries on static_ast_proof.
+ *  - H-5:  Retire recipe envelopes, reject untrusted agentScript envelopes & enforce scope on
+ *          static_ast_proof.
  *  - H-13: Impact oracles derive requestBody, ambient auth, SameSite, and oracleEvents strictly
  *          from host-recorded exchanges/headers (never script-declared claims).
  *  - H-14: auth_bypass rejects sealed capabilities, session jars/cookies, admin/higher-role
@@ -225,7 +225,7 @@ test('C-5: conserved_balance confirms genuine overlapping burst with host reques
 // H-5: Untrusted recipe/agentScript envelopes & static_ast_proof boundaries
 // ============================================================================
 
-test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and enforces scope/Tier-0/carrier checks on static_ast_proof', async (t) => {
+test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScript, and enforces scope on static_ast_proof', async (t) => {
   let requestsSent = 0
   const server = createServer((req, res) => {
     requestsSent += 1
@@ -250,7 +250,6 @@ test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and en
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const backend = new LocalJqBackend()
   const grant = makeLabGrant(origin, { tier: 3 })
-  const tier0Grant = makeLabGrant(origin, { tier: 0 })
   const outOfScopeGrant = makeLabGrant(OTHER_ORIGIN, { tier: 3 })
   const signal = AbortSignal.timeout(10_000)
 
@@ -293,7 +292,7 @@ test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and en
     recipe: boolRecipe,
   }
 
-  // 1. Negative: Untrusted model-supplied recipe envelope is refused without sending live traffic
+  // 1. Negative: a retired floor recipe envelope is refused without sending live traffic
   const untrustedRes = await verifyReplaySpec({
     spec: sqlBoolSpec,
     broker,
@@ -303,7 +302,7 @@ test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and en
     envelopeTrust: 'untrusted',
   })
   assert.equal(untrustedRes.verdict, 'inconclusive')
-  assert.match(untrustedRes.outcome.reason ?? '', /Untrusted model-supplied recipe/i)
+  assert.match(untrustedRes.outcome.reason ?? '', /retired_legacy_spec_kind/i)
   assert.equal(requestsSent, 0)
 
   const staticBase = {
@@ -319,34 +318,7 @@ test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and en
     runtimeProofGap: 'Offline static check.',
   }
 
-  // 2a. Negative: static_ast_proof carrying a live recipe envelope with omitted trust is refused by the
-  //     default-deny untrusted-envelope gate (it runs before the carrier check).
-  const staticSmuggleRes = await verifyReplaySpec({
-    spec: { ...staticBase, recipe: boolRecipe },
-    broker,
-    backend,
-    grant,
-    signal,
-  })
-  assert.equal(staticSmuggleRes.verdict, 'inconclusive')
-  assert.match(staticSmuggleRes.outcome.reason ?? '', /Untrusted model-supplied recipe envelope rejected/i)
-  assert.equal(requestsSent, 0)
-
-  // 2b. Negative: even a host-persisted (trusted) recipe envelope cannot ride on static_ast_proof —
-  //     the static carrier check still rejects it without sending live traffic.
-  const staticTrustedSmuggleRes = await verifyReplaySpec({
-    spec: { ...staticBase, recipe: boolRecipe },
-    broker,
-    backend,
-    grant,
-    signal,
-    envelopeTrust: 'host_persisted',
-  })
-  assert.equal(staticTrustedSmuggleRes.verdict, 'inconclusive')
-  assert.match(staticTrustedSmuggleRes.outcome.reason ?? '', /static_ast_proof cannot carry/i)
-  assert.equal(requestsSent, 0)
-
-  // 3. Negative: static_ast_proof with out-of-scope origin is rejected by scope check
+  // 2. Negative: static_ast_proof with out-of-scope origin is rejected by scope check
   const staticScopeRes = await verifyReplaySpec({
     spec: staticBase,
     broker,
@@ -357,45 +329,7 @@ test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and en
   assert.equal(staticScopeRes.verdict, 'inconclusive')
   assert.match(staticScopeRes.outcome.reason ?? '', /not in approved scope/i)
 
-  // 4. Negative: recipe envelope blocked in Tier 0
-  const tier0Res = await verifyReplaySpec({
-    spec: sqlBoolSpec,
-    broker,
-    backend,
-    grant: tier0Grant,
-    signal,
-  })
-  assert.equal(tier0Res.verdict, 'inconclusive')
-  assert.match(tier0Res.outcome.reason ?? '', /Tier 0/i)
-  assert.equal(requestsSent, 0)
-
-  // 5. Negative: cross-route boolean_or_timing recipe args rejected even for a host-persisted (trusted)
-  //    envelope (untrusted envelopes are already refused earlier by the default-deny gate, see #1).
-  const crossRouteRecipeRes = await verifyReplaySpec({
-    spec: {
-      ...sqlBoolSpec,
-      recipe: {
-        recipeId: 'boolean_or_timing',
-        args: {
-          ...boolRecipe.args,
-          controlPathAndQuery: '/api/fast?q=ok',
-          probePathAndQuery: '/api/slow-export?q=ok',
-          mode: 'timing',
-          vulnClass: 'blind_sqli',
-        },
-      },
-    },
-    broker,
-    backend,
-    grant,
-    signal,
-    envelopeTrust: 'host_persisted',
-  })
-  assert.equal(crossRouteRecipeRes.verdict, 'inconclusive')
-  assert.match(crossRouteRecipeRes.outcome.reason ?? '', /control route.*does not match probe route/i)
-  assert.equal(requestsSent, 0)
-
-  // 6. Negative: retestReplaySpec rejects untrusted agentScript envelope (inconclusive, never 'fixed'!)
+  // 3. Negative: retestReplaySpec rejects untrusted agentScript envelope (inconclusive, never 'fixed'!)
   const untrustedScriptRetest = await retestReplaySpec({
     spec: {
       ...baseSpecFields,
@@ -423,48 +357,6 @@ test('H-5: replay-verifier rejects untrusted recipe/agentScript envelopes and en
   })
   assert.equal(untrustedScriptRetest.verdict, 'inconclusive')
   assert.match(untrustedScriptRetest.replay.outcome.reason ?? '', /Untrusted model-supplied agentScript/i)
-
-  // 7. Gate-admission control: a host-persisted (trusted) boolean_or_timing envelope on the same
-  //    route in Tier 3 clears every trust/scope/Tier-0/carrier gate above and reaches LIVE execution
-  //    (each gate rejection above sends zero requests). Uses `status` mode (per round: benign 2xx
-  //    baseline, 2xx true arm, 4xx contradiction arm, same request shape).
-  //    This case asserts gate admission only, NOT the final verdict (Verdict-flip, t2-p0):
-  //    - `boolean` mode lacks the per-round baseline arm the kernel triangle requires — tracked by
-  //      the tests/v7-floor-recipes.test.ts quarantine entry (owner triage-kernel-v7-floor-recipes).
-  //    - `status` mode is a KNOWN product TP loss: `executeFloorRecipeById`
-  //      (src/server/verify/floor/floor-recipe-engine.ts) re-evaluates the receipt through
-  //      `defaultTerminalOracleRegistry.evaluate(...)` without the transcript runId, so R4-C-1
-  //      hostBooleanPair verification rejects ("requires a host runId"). Owned by a kernel-lane
-  //      src/ stream; once fixed, restore `assert.equal(trustedRes.verdict, 'confirmed')` here.
-  const statusRecipe = {
-    recipeId: 'boolean_or_timing' as const,
-    args: {
-      ...boolRecipe.args,
-      controlPathAndQuery: '/search?q=ok',
-      probePathAndQuery: boolRecipe.args.controlPathAndQuery,
-      contradictionPathAndQuery: boolRecipe.args.probePathAndQuery,
-      mode: 'status',
-    },
-  }
-  const requestsBeforeTrusted = requestsSent
-  const trustedRes = await verifyReplaySpec({
-    spec: { ...sqlBoolSpec, recipe: statusRecipe },
-    broker,
-    backend,
-    grant,
-    signal,
-    runId: 'run-t2-h5-trusted-status',
-    envelopeTrust: 'host_persisted',
-  })
-  assert.equal(requestsBeforeTrusted, 0, 'every rejected envelope above must have sent zero live requests')
-  assert.ok(
-    requestsSent - requestsBeforeTrusted >= 6,
-    `trusted envelope must clear the envelope gates and send a 3-arm triangle in each of >=2 rounds (got ${requestsSent - requestsBeforeTrusted}; ${trustedRes.outcome.reason ?? ''})`,
-  )
-  const trustedReason = trustedRes.outcome.reason ?? ''
-  for (const gateRejection of ['Untrusted model-supplied', 'static_ast_proof cannot carry', 'not in approved scope', 'Tier 0', 'does not match probe route']) {
-    assert.equal(trustedReason.includes(gateRejection), false, `trusted envelope must not be rejected by an envelope gate: ${trustedReason}`)
-  }
 })
 
 // ============================================================================

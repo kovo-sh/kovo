@@ -39,7 +39,6 @@ import type { AdmissionGrant } from '../src/server/boundary/transport/request-ad
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { probeDifferential } from '../src/server/surface-engine.ts'
-import { floorRecipe, runFloorRecipe } from '../src/server/verify/floor/floor-recipes.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -1210,50 +1209,5 @@ describe('persona-scoped request binding', () => {
       broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'ghost' }, grant, AbortSignal.timeout(5_000)),
       BrokerDenied,
     )
-  })
-
-  test('an identity-assumption proof restores the actor baseline before the next persona probe', async () => {
-    // A session-scoped store: an act-as write pins the caller's *session* to the target store, and
-    // only a later write carrying the caller's own store puts it back (exactly the shape that made a
-    // viewer read another tenant after an authz proof).
-    const ACTOR_STORE = 'store-own'
-    const TARGET_STORE = 'store-victim'
-    const scopeByActor = new Map<string, string>()
-    const handle = (req: { actor: { handle: string }; jsonBody?: unknown; role: string }) => {
-      const actor = req.actor.handle
-      const store = (req.jsonBody as { store?: string } | undefined)?.store
-      if (store) {
-        scopeByActor.set(actor, store)
-        return { status: 200, json: { ok: true, actingAs: store }, body: JSON.stringify({ ok: true }), route: '/api/v1/admin/impersonate' }
-      }
-      const current = scopeByActor.get(actor) ?? ACTOR_STORE
-      return { status: 200, json: { actor, store: current }, body: JSON.stringify({ actor, store: current }), route: '/api/v1/session' }
-    }
-    const execution = await runFloorRecipe(floorRecipe('persisted_mutation', {
-      origin,
-      method: 'POST',
-      pathAndQuery: '/api/v1/admin/impersonate',
-      vulnClass: 'bfla',
-      actor: { handle: 'viewer', role: 'viewer', tenant: 'tenant-a', auth: 'cookie' },
-      body: { store: TARGET_STORE },
-      reset: { body: { store: ACTOR_STORE } },
-      baselineMethod: 'GET',
-      baselinePathAndQuery: '/api/v1/session',
-      readbackMethod: 'GET',
-      readbackPathAndQuery: '/api/v1/session',
-    }), {
-      runId: 'run-v7-persona-binding',
-      request: req => handle(req),
-      nextExchangeId: (() => { let n = 0; return () => `ex-${++n}` })(),
-    })
-
-    assert.equal(execution.result.verification.rule, 'impact')
-    assert.equal(scopeByActor.get('viewer'), ACTOR_STORE,
-      'the acting scope must be back to the actor own store after the proof')
-    assert.ok(execution.result.transcript.entries?.some(entry => entry.evidenceRole === 'state_restore'),
-      'the restore is recorded as its own cleanup exchange')
-    // The next persona read (a later credential-exposure probe) is served the actor's own tenant.
-    const nextRead = handle({ actor: { handle: 'viewer' }, role: 'control' }) as { json: { store: string } }
-    assert.equal(nextRead.json.store, ACTOR_STORE, 'the next read by this persona is served its own tenant')
   })
 })

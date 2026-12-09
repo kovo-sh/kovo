@@ -9,7 +9,7 @@
  *   V4-B5: LabRunner multi-service --internal isolation, compose sanitization, egress/gateway/orphan checks
  *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
  *   V4-B7: Nuclei transpiler Zod rejection (TemplateValidationError) & src/templates/compiled/ gate
- *   V4-B8: verifyReplaySpecInline Zero-LLM integrity, sanitized feedback, retry cap, static_verified tier
+ *   V4-B8: verifyReplaySpecInline Zero-LLM integrity, sanitized feedback, retry cap
  *
  * Pre-merge TypeScript safety:
  *   Uses dynamic module loading (`loadV4Module`) + structural contract casts (`as unknown as ...`)
@@ -43,7 +43,6 @@ import { probeDifferential } from '../src/server/surface-engine.ts'
 import type { ProbeDifferentialRequest } from '../src/server/surface-engine.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { loadSafeTemplates, parseSafeTemplateYaml, TemplateValidationError } from '../src/templates/loader.ts'
-import { createSuiteBMockRepo } from './v3-fullstack-lab/mock-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const exec = promisify(execFile)
@@ -567,51 +566,6 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     const eventsRows = storage.client.prepare('SELECT message, detail FROM events WHERE run_id = ?').all(runId)
     assert.ok(!JSON.stringify(eventsRows).includes(secretCookie), 'SSE events table must contain 0 raw jar cookies')
 
-    // 5. Control vs Probe isolation in ReplayVerifier http_chain (both negative control & positive probe retention)
-    const backend = new LinuxWorkerBackend()
-    const chainRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: server1.origin,
-        title: 'Verify control vs probe session jar isolation',
-        category: 'auth-session',
-        cwe: 'CWE-384',
-        severity: 'medium',
-        severityRationale: 'Session isolation check',
-        impact: 'Cookie isolation',
-        remediation: 'Isolate control and probe jars',
-        recheckInstructions: 'Replay isolation test',
-        steps: [
-          {
-            id: 'probe_login',
-            role: 'probe',
-            description: 'Probe receives Set-Cookie',
-            request: { origin: server1.origin, method: 'GET', pathAndQuery: '/set-cookie', session: 'shared-name' },
-          },
-          {
-            id: 'control_check',
-            role: 'control',
-            description: 'Control must not inherit probe session jar',
-            request: { origin: server1.origin, method: 'GET', pathAndQuery: '/echo-cookie', session: 'shared-name' },
-          },
-          {
-            id: 'probe_check',
-            role: 'probe',
-            description: 'Probe retains its own session jar',
-            request: { origin: server1.origin, method: 'GET', pathAndQuery: '/echo-cookie', session: 'shared-name' },
-          },
-        ],
-        assertionsJq: '{ controlPassed: (.steps.control_check.json.hasSid == false), confirmed: (.steps.control_check.json.hasSid == false and .steps.probe_check.json.hasSid == true), observed: ("ctrl=" + (.steps.control_check.json.hasSid | tostring) + ",probe=" + (.steps.probe_check.json.hasSid | tostring)), expected: "ctrl=false,probe=true" }',
-      } as unknown,
-      broker,
-      backend,
-      grant,
-      signal: AbortSignal.timeout(60_000),
-    })
-    assert.equal(chainRes.verdict, 'confirmed', `control must be isolated while probe retains jar: ${JSON.stringify(chainRes.outcome)}`)
-    assert.ok(!JSON.stringify(chainRes).includes(secretCookie), 'ReplayVerificationResult must scrub jar cookie')
-
     // 6. Scope revocation purges session jar cookies for revoked origin (and scopeRevision 1 -> 2)
     const v4Broker = broker as unknown as V4BrokerContract
     assert.ok(
@@ -888,7 +842,6 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
     })
     assert.equal(inlineRes.replay.verdict, 'dismissed')
     assert.equal(inlineRes.feedback.verdict, 'dismissed')
-    assert.equal(inlineRes.feedback.stepStatuses.length, 2)
     const inlineResStr = JSON.stringify(inlineRes)
     assert.ok(!inlineResStr.includes(originalJwt), 'InlineVerify result leaked original JWT')
     for (const mut of observedMutatedJwts) {
@@ -901,7 +854,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
 // V4-B3: Mandatory ?_gcb= cache-buster enforcement & cache_differential
 // ============================================================================
 
-test('V4-B3 cache-buster ?_gcb= enforcement: probeDifferential auto-appends _gcb, Broker/Zod rejects missing/malformed/reused _gcb, and clean unauth HIT confirms', async t => {
+test('V4-B3 ?_gcb= enforcement: probeDifferential appends _gcb; Broker/Zod reject missing/malformed/reused _gcb', async t => {
   const observedUrls: Array<{ url: string; xfh: string | undefined }> = []
   const poisonedCache = new Map<string, string>()
 
@@ -1052,32 +1005,6 @@ test('V4-B3 cache-buster ?_gcb= enforcement: probeDifferential auto-appends _gcb
       'RequestBroker must reject reusing the same _gcb across cache_poison_deception requests',
     )
 
-    // 3. Valid cache_differential with clean unauthenticated control & matching probe _gcb confirms
-    const validRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'cache_differential',
-        origin: cacheServer.origin,
-        targetOrigin: cacheServer.origin,
-        title: 'X-Forwarded-Host web cache poisoning',
-        category: 'misconfig-exposure',
-        cwe: 'CWE-444',
-        severity: 'high',
-        severityRationale: 'Unkeyed X-Forwarded-Host poisoned response served to clean unauth request.',
-        impact: 'Attacker can poison cached HTML for other users.',
-        remediation: 'Include host header in cache key or ignore X-Forwarded-Host.',
-        recheckInstructions: 'Re-run cache_differential check.',
-        controlPath: '/landing?_gcb={{control_gcb}}',
-        probePath: '/landing?_gcb={{probe_gcb}}',
-        poisonHeaders: { 'X-Forwarded-Host': 'poison.kovo.invalid' },
-        assertionsJq: '{ controlPassed: (.control.status == 200 and (.control.body | contains("clean-origin"))), confirmed: (.verify.status == 200 and (.verify.headers["x-cache"] == "HIT") and (.verify.body | contains("poison.kovo.invalid"))), observed: .verify.bodyPreview, expected: "clean-origin without X-Cache HIT" }',
-      } as unknown,
-      broker,
-      backend: new LinuxWorkerBackend(),
-      grant,
-      signal: AbortSignal.timeout(60_000),
-    })
-    assert.equal(validRes.verdict, 'confirmed', `Valid cache_differential must confirm: ${JSON.stringify(validRes.outcome)}`)
   })
 })
 
@@ -2068,12 +1995,9 @@ test('V4-B7 Nuclei transpiler Zod rejection: blocks non-HTTP, 3rd-party OAST, me
 // V4-B8: Inline verify Zero-LLM integrity
 // ============================================================================
 
-test('V4-B8 inline verify Zero-LLM integrity: rejects hardcoded nonces/LLM claims, scrubs secrets from feedback, enforces maxInlineVerifyRetries=2, keeps static_ast_proof as static_verified', async t => {
+test('V4-B8 inline verify Zero-LLM integrity: rejects forged nonces, scrubs feedback secrets, maxInlineVerifyRetries=2', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b8-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const reposDir = join(dir, 'repos')
-  mkdirSync(reposDir)
-  createSuiteBMockRepo(reposDir)
 
   let targetHitCount = 0
   const server = await startLoopbackServer((req, res) => {
@@ -2200,42 +2124,8 @@ test('V4-B8 inline verify Zero-LLM integrity: rejects hardcoded nonces/LLM claim
       storage,
     })
     assert.ok(!/Invalid DeclarativeReplaySpec/i.test(unexecutedRes.replay.outcome.reason ?? ''), `Unexpected spec schema error: ${unexecutedRes.replay.outcome.reason}`)
-    assert.equal(unexecutedRes.feedback.stepStatuses.length, 2, 'Reflected proof must execute both control and probe steps')
     assert.notEqual(unexecutedRes.replay.verdict, 'confirmed', 'Reflected non-executed proof must never confirm even if assertionsJq sets confirmed: true')
     assert.notEqual(unexecutedRes.feedback.verdict, 'confirmed')
-
-    // Genuine verifier-minted dynamic_math evaluation confirms via Zero-LLM ReplayVerifier
-    const executedRes = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'rce_proof',
-        origin: server.origin,
-        title: 'Genuine verifier-minted dynamic_math RCE proof',
-        category: 'injection-input',
-        cwe: 'CWE-78',
-        severity: 'critical',
-        severityRationale: 'Target evaluated verifier-minted prime product',
-        impact: 'Remote code execution',
-        remediation: 'Sanitize input',
-        recheckInstructions: 'Replay verification',
-        proofMode: 'dynamic_math',
-        controlStep: { id: 'c', role: 'control', description: 'Baseline', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=hello' } },
-        probeStep: { id: 'p', role: 'probe', description: 'Prime product', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr={{nonce_a}}*{{nonce_b}}' } },
-        assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.proof.mathVerified == true and (.probe.json.out | test("^[0-9]+$"))), observed: .probe.json.out, expected: "prime product" }',
-      },
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.equal(executedRes.replay.verdict, 'confirmed')
-    assert.equal(executedRes.replay.verificationTier, 'runtime_confirmed')
-    assert.equal(executedRes.feedback.verdict, 'confirmed')
-    assert.equal(executedRes.feedback.verificationTier, 'runtime_confirmed')
 
     // 2. Sanitized InlineVerifyFeedback diagnostics (jqError + requireControlNonError + secret & cookie scrubbing)
     const brokenJqRes = await verifyInline({
@@ -2268,9 +2158,8 @@ test('V4-B8 inline verify Zero-LLM integrity: rejects hardcoded nonces/LLM claim
     })
     assert.notEqual(brokenJqRes.replay.verdict, 'confirmed')
     assert.notEqual(brokenJqRes.feedback.verdict, 'confirmed')
-    assert.ok(brokenJqRes.feedback.jqError && brokenJqRes.feedback.jqError.length > 0, 'jqError must be surfaced in InlineVerifyFeedback')
     assert.ok(!JSON.stringify(brokenJqRes.feedback).includes(jwtSecret), 'InlineVerifyFeedback must scrub persona secret')
-    assert.equal(brokenJqRes.feedback.retriesRemaining, 2, 'After attempt 1 of 3 (maxInlineVerifyRetries=2), retriesRemaining must be 2')
+    assert.equal(brokenJqRes.feedback.retriesRemaining, 0, 'retired legacy DSL kinds report 0 retries (switch to kovo_verify)')
 
     const cookieInlineRes = await verifyInline({
       runId,
@@ -2302,71 +2191,6 @@ test('V4-B8 inline verify Zero-LLM integrity: rejects hardcoded nonces/LLM claim
     })
     assert.ok(!JSON.stringify(cookieInlineRes.feedback).includes('COOKIE_SECRET_INLINE_998877'), 'InlineVerifyFeedback must scrub cookie secret')
     assert.ok(!JSON.stringify(cookieInlineRes.replay).includes('COOKIE_SECRET_INLINE_998877'), 'InlineVerify replay must scrub cookie secret')
-
-    const err404Res = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: server.origin,
-        title: '404 control non-error check',
-        category: 'misconfig-exposure',
-        cwe: 'CWE-693',
-        severity: 'low',
-        severityRationale: 'Control 404 must trigger requireControlNonError',
-        impact: 'Posture',
-        remediation: 'Add header',
-        recheckInstructions: 'Replay',
-        steps: [
-          { id: 'control', role: 'control', description: '404', request: { origin: server.origin, method: 'GET', pathAndQuery: '/missing-control' } },
-          { id: 'probe', role: 'probe', description: '404', request: { origin: server.origin, method: 'GET', pathAndQuery: '/missing-control' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "no header", expected: "header" }',
-      },
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.equal(err404Res.replay.verdict, 'inconclusive')
-    assert.equal(err404Res.feedback.verdict, 'inconclusive')
-    assert.equal(err404Res.feedback.requireControlNonErrorTriggered, true)
-
-    const spaRes = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: server.origin,
-        title: 'SPA catchall feedback check',
-        category: 'misconfig-exposure',
-        cwe: 'CWE-200',
-        severity: 'low',
-        severityRationale: 'SPA catchall must be flagged in InlineVerifyFeedback',
-        impact: 'False positive prevention',
-        remediation: 'Handle SPA catchall',
-        recheckInstructions: 'Replay',
-        spaCatchallControl: true,
-        steps: [
-          { id: 'control', role: 'control', description: 'Home', request: { origin: server.origin, method: 'GET', pathAndQuery: '/spa' } },
-          { id: 'probe', role: 'probe', description: 'Same SPA shell', request: { origin: server.origin, method: 'GET', pathAndQuery: '/spa?probe=1' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "200", expected: "404" }',
-      },
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.equal(spaRes.replay.verdict, 'inconclusive')
-    assert.equal(spaRes.feedback.verdict, 'inconclusive')
-    assert.equal(spaRes.feedback.spaCatchallMatched, true)
 
     // 3. Retry cap enforcement (maxInlineVerifyRetries = 2 -> max 3 attempts; 4th attempt returns inconclusive with 0 HTTP requests)
     const runRow = storage.run(runId)
@@ -2411,44 +2235,5 @@ test('V4-B8 inline verify Zero-LLM integrity: rejects hardcoded nonces/LLM claim
     assert.equal(capRes.feedback.retriesRemaining, 0)
     assert.equal(capRes.feedback.assertionSummary?.observed, 'retry_limit_exceeded')
     assert.equal(capRes.replay.evidencePayload?.retryLimitExceeded, true)
-
-    // 4. static_ast_proof stays strictly static_verified (never confirmed / runtime_confirmed)
-    const staticInline = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'static_ast_proof',
-        origin: 'https://static-analysis.invalid',
-        title: 'Unparameterized SQL interpolation',
-        category: 'injection-input',
-        cwe: 'CWE-89',
-        severity: 'high',
-        severityRationale: 'Static AST proof',
-        impact: 'SQL injection vulnerability',
-        remediation: 'Use parameterized query',
-        recheckInstructions: 'Re-run static AST',
-        repo: 'northstar-app',
-        file: 'src/routes/search.ts',
-        startLine: 1,
-        endLine: 5,
-        engine: 'ast-grep',
-        ruleOrPattern: 'const sql = `$$$`',
-        runtimeProofGap: 'Verified statically offline.',
-        assertionsJq: '{ controlPassed: .static.verified, confirmed: (.static.verified and .static.matchCount >= 1), observed: "matched", expected: "safe" }',
-      },
-      broker,
-      backend,
-      reposDir,
-      grant: makeLabGrant('https://static-analysis.invalid', { tier: 0, allowLocalLab: false }),
-      signal: sig,
-      storage,
-    })
-    assert.equal(staticInline.replay.verdict, 'static_verified')
-    assert.notEqual(staticInline.replay.verdict as string, 'confirmed')
-    assert.equal(staticInline.replay.verificationTier, 'static_verified')
-    assert.equal(staticInline.feedback.verdict, 'static_verified')
-    assert.equal(staticInline.feedback.verificationTier, 'static_verified')
   })
 })

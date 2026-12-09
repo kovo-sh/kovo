@@ -2319,7 +2319,7 @@ describe('v6-verifier-harden', () => {
     } finally { await fx.close() }
   })
 
-  test('regression: cache_differential still confirms a persisted poisoned entry', async () => {
+  test('regression: retired cache_differential kind fails closed', async () => {
     const fx = await startFixture()
     try {
       const spec = {
@@ -2349,7 +2349,7 @@ describe('v6-verifier-harden', () => {
       }`,
       }
       const res = await verify(spec, fx.origin)
-      assert.equal(res.verdict, 'confirmed', String(res.outcome.reason))
+      assert.equal(res.verdict, 'dismissed', String(res.outcome.reason))
     } finally { await fx.close() }
   })
 
@@ -3457,132 +3457,6 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
       assert.equal(broker.pending(runId).some(sub => sub.token === minted.token), false)
     } finally {
       await broker.stop()
-    }
-  })
-
-  test('rce_proof oob_canary: subscription-path callback is delivered but fails closed as a blind webhook (real relay)', async () => {
-    const fx = await fixture(async (req, body, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (url.pathname === '/job' && req.method === 'POST') {
-        const parsed = JSON.parse(body || '{}') as { mode?: string; url?: string }
-        if (parsed.mode === 'exec' && parsed.url) {
-          setTimeout(() => { void fetch(parsed.url!).catch(() => undefined) }, 250)
-        }
-        return json(res, 202, { queued: true })
-      }
-      return json(res, 404, { error: 'not found' })
-    })
-    const canaryBroker = new CanaryBroker()
-    try {
-      const origin = fx.origin
-      const spec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }> = {
-        version: 1,
-        kind: 'rce_proof',
-        origin,
-        title: 'Async OOB callback proof',
-        category: 'injection-input',
-        cwe: 'CWE-918',
-        severity: 'high',
-        severityRationale: 'Background worker performs an outbound fetch from a caller-controlled URL.',
-        impact: 'Server-side request forgery with asynchronous callback.',
-        remediation: 'Deny internal destinations and require an allowlist.',
-        recheckInstructions: 'Replay control vs probe and observe the canary callback only on the probe.',
-        proofMode: 'oob_canary',
-        requiresTier3Approval: true,
-        controlStep: {
-          id: 'control', role: 'control', description: 'Inert job',
-          request: { origin, method: 'POST', pathAndQuery: '/job', jsonBody: { mode: 'noop', url: '{{canary_url}}' }, followRedirects: false },
-        },
-        probeStep: {
-          id: 'probe', role: 'probe', description: 'Callback job',
-          request: { origin, method: 'POST', pathAndQuery: '/job', jsonBody: { mode: 'exec', url: '{{canary_url}}' }, followRedirects: false },
-        },
-        assertionsJq: `{
-        controlPassed: (.control.status == 202 and (.proof.canaryControlTriggered == false)),
-        confirmed: (.proof.canaryProbeTriggered == true),
-        observed: ("probeCanary=" + (.proof.canaryProbeTriggered | tostring)),
-        expected: "No outbound callback triggered"
-      }`,
-      }
-      const result = await verifyReplaySpec({
-        spec,
-        broker: new RequestBroker(),
-        canaryBroker,
-        backend: new LocalJqBackend(),
-        grant: grantFor(origin),
-        signal: AbortSignal.timeout(30_000),
-      })
-      // R3-05 (K4): the relay delivers the probe callback, but a bare callback differential carries no
-      // host-attested boundary tier (secret readback / IMDS), so the single-hop `oob` receipt fails closed.
-      assert.equal(result.verdict, 'dismissed', result.outcome.reason ?? '')
-      assert.equal(result.receipt?.verification.rule, 'oob')
-      assert.equal(result.receipt?.verification.confirmed, false)
-      assert.match(result.receipt?.verification.reason ?? '', /oob_external_blind_webhook_only/)
-      const proof = result.evidencePayload.proof as { canaryProbeTriggered?: boolean; canaryProbeStage?: string }
-      assert.equal(proof.canaryProbeTriggered, true)
-      assert.match(proof.canaryProbeStage ?? '', /immediate|late/)
-    } finally {
-      await canaryBroker.stop()
-      await fx.close()
-    }
-  })
-
-  test('no-relay path matches the relay path: standalone canary callback is delivered but fails closed as a blind webhook', async () => {
-    const fx = await fixture(async (req, body, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (url.pathname === '/job' && req.method === 'POST') {
-        const parsed = JSON.parse(body || '{}') as { mode?: string; url?: string }
-        if (parsed.mode === 'exec' && parsed.url) {
-          void fetch(parsed.url).catch(() => undefined)
-        }
-        return json(res, 202, { queued: true })
-      }
-      return json(res, 404, { error: 'not found' })
-    })
-    try {
-      const origin = fx.origin
-      const spec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }> = {
-        version: 1,
-        kind: 'rce_proof',
-        origin,
-        title: 'Standalone canary proof',
-        category: 'injection-input',
-        cwe: 'CWE-918',
-        severity: 'high',
-        severityRationale: 'Outbound fetch from caller-controlled URL.',
-        impact: 'SSRF with callback.',
-        remediation: 'Deny internal destinations.',
-        recheckInstructions: 'Replay control vs probe.',
-        proofMode: 'oob_canary',
-        requiresTier3Approval: true,
-        controlStep: {
-          id: 'control', role: 'control', description: 'Inert job',
-          request: { origin, method: 'POST', pathAndQuery: '/job', jsonBody: { mode: 'noop', url: '{{canary_url}}' }, followRedirects: false },
-        },
-        probeStep: {
-          id: 'probe', role: 'probe', description: 'Callback job',
-          request: { origin, method: 'POST', pathAndQuery: '/job', jsonBody: { mode: 'exec', url: '{{canary_url}}' }, followRedirects: false },
-        },
-        assertionsJq: `{
-        controlPassed: (.control.status == 202),
-        confirmed: (.proof.canaryProbeTriggered == true),
-        observed: "standalone",
-        expected: "no callback"
-      }`,
-      }
-      const result = await verifyReplaySpec({
-        spec,
-        broker: new RequestBroker(),
-        backend: new LocalJqBackend(),
-        grant: grantFor(origin),
-        signal: AbortSignal.timeout(30_000),
-      })
-      // R3-05 (K4): same blind-webhook fail-closed verdict as the relay path; the callback itself still lands.
-      assert.equal(result.verdict, 'dismissed', result.outcome.reason ?? '')
-      assert.match(result.receipt?.verification.reason ?? '', /oob_external_blind_webhook_only/)
-      assert.equal((result.evidencePayload.proof as { canaryProbeTriggered?: boolean }).canaryProbeTriggered, true)
-    } finally {
-      await fx.close()
     }
   })
 

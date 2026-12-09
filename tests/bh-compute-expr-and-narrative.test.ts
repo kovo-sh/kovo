@@ -44,7 +44,6 @@ import {
   type V11FlowCanaryClaim,
   type V11OracleClaim,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { authProtocolTier1Decision } from '../src/server/verify/floor/floor-recipe-engine.ts'
 import { evaluateClaim, TranscriptStore } from '../src/server/verify-claims.ts'
 import {
   captureFlowCanarySnapshot,
@@ -610,23 +609,6 @@ test('BH4-07: GraphQL 200 + UNAUTHENTICATED and 302 -> /login are denied auth-by
     verifySignature: () => true,
   })
   assert.equal(prim.satisfied, true, prim.reason)
-
-  const decide = (c: BrokerExchangeResult, p: BrokerExchangeResult, body?: string) =>
-    authProtocolTier1Decision({
-      control: { exchange: c, exchangeId: 'ctl', ...(body ? { requestBody: body } : {}) },
-      probe: { exchange: p, exchangeId: 'prb', ...(body ? { requestBody: body } : {}) },
-      origin: ORIGIN,
-    })
-  const gql = decide(gqlControl, gqlProbe, GQL_BODY)
-  assert.equal(gql.satisfied, true, gql.reason)
-  const rest = decide(redirect, broker('/api/me', 'GET', 200, GQL_DATA))
-  assert.equal(rest.satisfied, true, rest.reason)
-  // 0-FP: the variant must still be a substantive 2xx — a second denial never confirms.
-  assert.equal(
-    decide(gqlControl, broker('/graphql', 'POST', 200, GQL_DENIED), GQL_BODY).satisfied,
-    false,
-  )
-  assert.equal(decide(redirect, redirect).satisfied, false)
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -773,21 +755,13 @@ const signed = (r: Record<string, unknown>): HostSignedRecord =>
     json: r.body ? JSON.parse(r.body as string) : undefined,
     ...r,
   }) as HostSignedRecord
-const brokerOf = (b: Record<string, unknown>): BrokerExchangeResult =>
-  broker(
-    b.pathAndQuery as string,
-    b.method as string,
-    b.status as number,
-    b.body as string,
-    (b.respHeaders ?? {}) as Record<string, string>,
-  )
-
 for (const caseId of [
   'bh2-01-host-expr-single-or-late-control-opus-fp',
   'bh4-07-typed-denial-op-mismatch-opus-fp',
 ]) {
   test(`R3-05 bypass pins: ${caseId} rejects every FP variant and keeps its confirming twin`, () => {
-    const pins = pinsOf(caseId)
+    // The floor authProtocolTier1 entry point is retired; its corpus pins have no live entry point.
+    const pins = pinsOf(caseId).filter(p => p.entryPoint !== 'authProtocolTier1')
     for (const ep of new Set(pins.map(p => p.entryPoint))) {
       const sides = new Set(pins.filter(p => p.entryPoint === ep).map(p => p.side))
       assert.ok(
@@ -800,23 +774,13 @@ for (const caseId of [
         reason = ''
       if (pin.entryPoint === 'verifyReceipt') confirmed = receiptScenario(pin.scenario!)
       else if (pin.entryPoint === 'evaluateClaim') confirmed = claimScenario(pin.scenario!)
-      else if (pin.entryPoint === 'access_differential') {
+      else {
         const d = evaluateUniversalPrimitive('access_differential', {
           control: signed(pin.control!),
           variant: signed(pin.variant!),
           bindRoute: true,
           requireChronology: true,
           verifySignature: () => true,
-        })
-        confirmed = d.satisfied
-        reason = d.reason
-      } else {
-        const body = (x: Record<string, unknown>) =>
-          typeof x.requestBody === 'string' ? { requestBody: x.requestBody } : {}
-        const d = authProtocolTier1Decision({
-          control: { exchange: brokerOf(pin.control!), exchangeId: 'ctl', ...body(pin.control!) },
-          probe: { exchange: brokerOf(pin.probe!), exchangeId: 'prb', ...body(pin.probe!) },
-          origin: ORIGIN,
         })
         confirmed = d.satisfied
         reason = d.reason

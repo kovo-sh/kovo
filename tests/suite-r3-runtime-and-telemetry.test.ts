@@ -33,7 +33,7 @@ import { FindingCodec } from '../src/server/core/dedup/finding-codec.ts'
 import { assessBooleanDifferential } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
-import { classifyAgentScriptOracleFailure, classifyRetestHealth } from '../src/server/retest-health.ts'
+import { classifyAgentScriptOracleFailure } from '../src/server/retest-health.ts'
 import type { RetestHealthAssessment } from '../src/server/retest-health.ts'
 import {
   deriveBooleanRemediationCode,
@@ -70,7 +70,6 @@ import type {
 import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { deleteProjectWithActiveGuard, deleteRunWithActiveGuard, Store } from '../src/server/store.ts'
 import type { DeleteExecutionControl, DeleteLabControl } from '../src/server/store.ts'
-import type { FloorRecipeExecution } from '../src/server/verify/floor/floor-recipes.ts'
 import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/replay/replay-verifier.ts'
 import {
   VERIFY_NONCE_HEADER,
@@ -96,8 +95,7 @@ describe('typed failure codes and transport retry helpers', () => {
    *      auth & quota outages still trip `provider_paused` with zero `model_failure` cascade.
    *   3. Fail-safe default in `agent-script-proof.ts` / `classifyAgentScriptOracleFailure` —
    *      unrecognized/unhealthy/empty-claim failures fail closed to inconclusive, NEVER `fixed`.
-   *   4. Typed `OracleFailureCode` switching in `retest-health.ts` — wording changes in
-   *      `verification.reason` preserve verdicts; unknown/missing codes fail closed.
+   *   4. Typed `OracleFailureCode` remediation predicates and real typed codes from `proof-receipt.ts`.
    *   5. Zero `RetryGovernor` symbols in `retry-backoff.ts` (the unused governor was deleted) and
    *      transport retry eligibility/backoff.
    *   6. TypeScript AST decision-module prose-regex guard (zero regexes over `reason`,
@@ -417,42 +415,10 @@ describe('typed failure codes and transport retry helpers', () => {
   })
 
   // ============================================================================
-  // 4. Typed OracleFailureCode in retest-health.ts (wording-change invariant)
+  // 4. Typed OracleFailureCode remediation predicates
   // ============================================================================
 
-  test('R3-14.4: classifyRetestHealth switches strictly on top-level host OracleFailureCode (immune to prose & forged evidence.failureCode) and proof-receipt emits real typed codes', () => {
-    const makeExec = (
-      recipeId: 'boolean_or_timing' | 'persisted_mutation' | 'conserved_balance',
-      rule: 'boolean' | 'timing' | 'impact' | 'conserved_balance',
-      reason: string,
-      failureCode?: OracleFailureCode,
-      extraEvidence?: Record<string, unknown>,
-    ): FloorRecipeExecution => ({
-      result: {
-        recipeId,
-        confirmed: false,
-        steps: [
-          { exchangeId: 'c1', role: 'benign_control', arm: 'control', method: 'GET', pathAndQuery: '/api/q', status: 200, durationMs: 5 },
-          { exchangeId: 'p1', role: 'probe_request', arm: 'probe', method: 'GET', pathAndQuery: '/api/q', status: 200, durationMs: 5 },
-        ],
-        exchangeIds: ['c1', 'p1'],
-        oobEventIds: [],
-        transcript: { entries: [] },
-        verification: {
-          confirmed: false,
-          vulnClass: 'sqli',
-          rule,
-          ...(failureCode ? { failureCode } : {}),
-          reason,
-          observed: '',
-          expected: '',
-          evidence: { ...(extraEvidence ?? {}) },
-        },
-      },
-      receipt: { vulnClass: 'sqli', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/q' }, exchangeIds: ['c1', 'p1'], oobEventIds: [], browserTraceIds: [], claimedDelta: '' } as never,
-      failure: { code: 'receipt_rejected', message: reason, missingRoles: [] },
-    } as unknown as FloorRecipeExecution)
-
+  test('R3-14.4: typed OracleFailureCode remediation predicates and proof-receipt emits real typed codes', () => {
     const typedPairs: ReadonlyArray<{
       recipeId: 'boolean_or_timing' | 'persisted_mutation' | 'conserved_balance'
       rule: 'boolean' | 'timing' | 'impact' | 'conserved_balance'
@@ -468,44 +434,7 @@ describe('typed failure codes and transport retry helpers', () => {
     for (const pair of typedPairs) {
       assert.equal(isTypedOracleRemediationCode(pair.recipeId, pair.rule, pair.code), true)
       assert.equal(isPositiveRemediationOracleCode(pair.code), true)
-      // Completely reworded prose with host top-level failureCode -> healthy / claim_not_reproduced!
-      const reworded = classifyRetestHealth(
-        makeExec(pair.recipeId, pair.rule, 'Arbitrary reworded diagnostic message #9981', pair.code),
-      )
-      assert.equal(reworded.healthy, true, `${pair.recipeId}/${pair.code} must remain healthy regardless of prose wording`)
-      assert.equal(reworded.failureReason, 'claim_not_reproduced')
-
-      // F3: Untrusted forged `evidence.failureCode` without top-level host `verification.failureCode` MUST FAIL CLOSED!
-      const forgedEvidence = classifyRetestHealth(
-        makeExec(pair.recipeId, pair.rule, pair.oldProse, undefined, { failureCode: pair.code }),
-      )
-      assert.equal(forgedEvidence.healthy, false, `${pair.recipeId} must ignore untrusted evidence.failureCode`)
-      assert.equal(forgedEvidence.code, 'oracle_disagreement')
-      assert.equal(forgedEvidence.failureReason, 'probe_unhealthy')
-
-      // Unknown typed code -> FAILS CLOSED!
-      const unknownCode = classifyRetestHealth(
-        makeExec(pair.recipeId, pair.rule, pair.oldProse, 'oracle_disagreement'),
-      )
-      assert.equal(unknownCode.healthy, false)
-      assert.equal(unknownCode.code, 'oracle_disagreement')
     }
-
-    // Typed composite stage rejection works regardless of prose wording.
-    const compTyped = classifyRetestHealth(
-      makeExec('persisted_mutation', 'impact', 'Reworded opaque rejection text', 'composite_stage_rejected', { failedStage: 'edge_binding' }),
-    )
-    assert.equal(compTyped.healthy, false)
-    assert.equal(compTyped.failureReason, 'composite_stage_rejected')
-
-    // F4: recipe_error with non-empty exchangeIds still fails closed to baseline_unhealthy (never healthy/fixed).
-    const recipeErrExec = {
-      ...makeExec('persisted_mutation', 'impact', 'Receipt unbuildable in harness'),
-      failure: { code: 'recipe_error', message: 'Receipt unbuildable in harness', missingRoles: [] },
-    } as unknown as FloorRecipeExecution
-    const recipeErrHealth = classifyRetestHealth(recipeErrExec)
-    assert.equal(recipeErrHealth.healthy, false)
-    assert.equal(recipeErrHealth.failureReason, 'baseline_unhealthy')
 
     // F3: Real host proof-receipt.ts verifyReceipt emits closed-union top-level failureCode!
     const cleanBolaVer = verifyReceipt(
@@ -795,7 +724,6 @@ describe('typed failure codes and transport retry helpers', () => {
   test('R3-14.6: AST guard bans prose regexes in decision modules, bans wallClockExhausted:false, and bans per-run retry maps', () => {
     // 1. Decision modules must have ZERO regex checks over reason / lastError / message / summary.
     const decisionTargets: Array<{ file: string; fnName?: string }> = [
-      { file: 'src/server/retest-health.ts', fnName: 'classifyRetestHealth' },
       { file: 'src/server/runtime/llm/provider.ts', fnName: 'evaluateRoleProviderCircuit' },
       { file: resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(process.cwd())), fnName: 'runAgentScriptProof' },
       { file: resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(process.cwd())), fnName: 'retestPersistedAgentScript' },

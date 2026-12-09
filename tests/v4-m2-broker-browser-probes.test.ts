@@ -8,7 +8,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import {
   browserChainReplaySpecSchema,
@@ -20,10 +19,6 @@ import {
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { floorRecipe, runFloorRecipe, brokerFloorRecipeDeps } from '../src/server/verify/floor/floor-recipes.ts'
-import type { BooleanOrTimingArgs, FloorArmRequest } from '../src/server/verify/floor/floor-recipes.ts'
-import { injectUniversalParam } from '../src/server/probes/context.ts'
-import type { SurfaceParamLocation } from '../src/server/probes/context.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec, verifyReplaySpecInline } from '../src/server/verify/replay/replay-verifier.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -630,15 +625,14 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
 // M2.5: ?_gcb= Cache-Buster Enforcement & cache_differential (#13)
 // ============================================================================
 
-test('M2.5 ?_gcb= enforcement and cache_differential (#13) confirms cached poison and dismisses MISS', async t => {
+test('M2.5 ?_gcb= enforcement and cache_differential (#13) schema rejects a duplicate cache buster', async t => {
   const poisoned = new Map<string, string>()
-  let serveHit = true
   const fx = await httpFixture((req, _b, res) => {
     const u = new URL(req.url ?? '/', 'http://127.0.0.1')
     const gcb = u.searchParams.get('_gcb') ?? ''
     const xfh = req.headers['x-forwarded-host']
     if (typeof xfh === 'string' && gcb) poisoned.set(gcb, xfh)
-    if (poisoned.has(gcb) && serveHit) {
+    if (poisoned.has(gcb)) {
       res.setHeader('X-Cache', xfh ? 'MISS' : 'HIT')
       if (!xfh) res.setHeader('Age', '8')
       res.end(`HOST=${poisoned.get(gcb)}`)
@@ -670,38 +664,6 @@ test('M2.5 ?_gcb= enforcement and cache_differential (#13) confirms cached poiso
       controlPath: `/home?_gcb=${dupGcb}`, probePath: `/home?_gcb=${dupGcb}`,
       assertionsJq: '{ controlPassed: true, confirmed: true, observed: "a", expected: "b" }',
     }).success, false)
-
-    // ReplayVerifier cache_differential confirms HIT and dismisses MISS
-    const ok = await verifyReplaySpec({
-      spec: {
-        version: 1, kind: 'cache_differential', origin: fx.origin, targetOrigin: fx.origin,
-        title: 'Cache poison hit', category: 'misconfig-exposure', cwe: 'CWE-444', severity: 'high',
-        severityRationale: 'Unkeyed X-Forwarded-Host poisoned shared cache.', impact: 'Cache poison',
-        remediation: 'Ignore X-Forwarded-Host', recheckInstructions: 'Replay',
-        controlPath: '/home?_gcb={{control_gcb}}',
-        probePath: '/home?_gcb={{probe_gcb}}',
-        poisonHeaders: { 'X-Forwarded-Host': 'evil-cache.invalid' },
-        assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.cacheProof.cacheHitObserved and .cacheProof.poisonPersistedToVictim), observed: .verify.bodyPreview, expected: "HOST=clean" }',
-      },
-      broker, backend: createJqBackend(), grant, signal: sig,
-    })
-    assert.equal(ok.verdict, 'confirmed')
-
-    serveHit = false
-    const miss = await verifyReplaySpec({
-      spec: {
-        version: 1, kind: 'cache_differential', origin: fx.origin, targetOrigin: fx.origin,
-        title: 'Cache poison miss', category: 'misconfig-exposure', cwe: 'CWE-444', severity: 'high',
-        severityRationale: 'Should dismiss on MISS.', impact: 'No poisoning observed on clean MISS.',
-        remediation: 'No action needed when uncached.', recheckInstructions: 'Replay',
-        controlPath: '/home?_gcb={{control_gcb}}',
-        probePath: '/home?_gcb={{probe_gcb}}',
-        poisonHeaders: { 'X-Forwarded-Host': 'evil-cache.invalid' },
-        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "clean" }',
-      },
-      broker, backend: createJqBackend(), grant, signal: sig,
-    })
-    assert.equal(miss.verdict, 'dismissed')
   })
 })
 
@@ -762,9 +724,8 @@ test('M2.6 ScopedBrowser.runBrowserSession: persistent page/localStorage across 
 // M2.7 & M2.8: Universal 7 Encodings, Expanded sqli_boolean & sql_time_diff (#14)
 // ============================================================================
 
-/** Shared M2.7/M2.8 loopback target: form/XML boolean SQL sinks and a conditional-delay `/time` sink. */
+/** Shared M2.7/M2.8 loopback target: form/XML boolean SQL sinks. */
 async function m27Fixture(t: { after: (fn: () => unknown) => void }) {
-  const state = { flip: 0, jitterMode: false }
   const seenSqlPayloads: string[] = []
   const fx = await httpFixture(async (req, body, res) => {
     const u = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -786,99 +747,14 @@ async function m27Fixture(t: { after: (fn: () => unknown) => void }) {
       res.end(JSON.stringify({ rows: isTrue ? ['row1', 'row2'] : [] }))
       return
     }
-    if (u.pathname === '/time') {
-      state.flip += 1
-      const id = u.searchParams.get('id') ?? ''
-      if (state.jitterMode) {
-        if (state.flip === 1) await delay(2200)
-      } else {
-        // A real database only stalls on a non-zero sleep; the zero-delay control construct returns promptly (>0ms).
-        const sleep = /(?:pg_sleep|SLEEP)\(([\d.]+)\)/i.exec(id)
-        if (sleep && Number(sleep[1]) > 0) await delay(1650)
-        else await delay(5)
-      }
-      res.end(JSON.stringify({ ok: true }))
-      return
-    }
     res.end('{}')
   })
   t.after(() => fx.close())
-  return { fx, state }
+  return { fx }
 }
 
-/** SQLi carrier hypothesis the floor engine forms from a signaled boolean/timing probe (test fixture). */
-interface SqliCarrierHyp {
-  origin: string
-  method: 'GET' | 'POST'
-  pathAndQuery: string
-  param: { name: string; location: SurfaceParamLocation }
-  baselineValue?: string
-  formBody?: Record<string, string>
-  xmlTemplate?: string
-}
-
-/** One injected arm through the live universal carrier injector, as a recipe arm request. */
-function sqliArmRequest(hyp: SqliCarrierHyp, value: string): FloorArmRequest & { method: string; pathAndQuery: string } {
-  const injected = injectUniversalParam({
-    pathAndQuery: hyp.pathAndQuery,
-    param: hyp.param.name,
-    paramLocation: hyp.param.location,
-    value,
-    method: hyp.method,
-    ...(hyp.formBody ? { formBody: hyp.formBody } : {}),
-    ...(hyp.xmlTemplate ? { xmlTemplate: hyp.xmlTemplate.replaceAll('{{value}}', '{{val}}') } : {}),
-  })
-  const textBody = typeof injected.body === 'string' && injected.body.length > 0 ? injected.body : undefined
-  return {
-    method: injected.method ?? hyp.method,
-    pathAndQuery: injected.pathAndQuery,
-    ...(textBody !== undefined ? { textBody } : {}),
-    ...(injected.headers ? { headers: injected.headers } : {}),
-  }
-}
-
-/**
- * `boolean_or_timing` recipe args for a SQLi carrier (the shape the retired floor planner derived):
- * a host-keyed single-quote true/false predicate pair, or one shared postgres `{{delayToken}}` template.
- */
-function sqliRecipeArgs(hyp: SqliCarrierHyp, mode: 'boolean' | 'timing', delayMs = 1600): BooleanOrTimingArgs {
-  const baseline = hyp.baselineValue ?? '1'
-  const key = 7_919
-  const [control, probe] = mode === 'timing'
-    ? [sqliArmRequest(hyp, `${baseline}' AND (SELECT 1 FROM {{delayToken}}) IS NULL-- -`), sqliArmRequest(hyp, `${baseline}' AND (SELECT 1 FROM {{delayToken}}) IS NULL-- -`)]
-    : [sqliArmRequest(hyp, `${baseline}' AND ${key}=${key}-- -`), sqliArmRequest(hyp, `${baseline}' AND ${key}=${key + 1}-- -`)]
-  const armOverride = (req: typeof control): FloorArmRequest | undefined => (req.textBody === undefined && !req.headers ? undefined : {
-    pathAndQuery: req.pathAndQuery,
-    ...(req.textBody !== undefined ? { textBody: req.textBody } : {}),
-    ...(req.headers ? { headers: req.headers } : {}),
-  })
-  const controlRequest = armOverride(control)
-  const probeRequest = armOverride(probe)
-  return {
-    mode,
-    origin: hyp.origin,
-    method: probe.method,
-    pathAndQuery: probe.pathAndQuery,
-    controlPathAndQuery: control.pathAndQuery,
-    probePathAndQuery: probe.pathAndQuery,
-    param: hyp.param.name,
-    vulnClass: 'sqli',
-    actor: { handle: 'anon', role: null, tenant: null, auth: 'unknown' },
-    ...(controlRequest ? { controlRequest } : {}),
-    ...(probeRequest ? { probeRequest } : {}),
-    baselineValue: baseline,
-    quoteStyle: 'single',
-    ...(mode === 'timing' ? { receiptClass: 'blind_sqli', timingDialect: 'postgres' as const, delayMs } : { rounds: 2 }),
-  }
-}
-
-/** Run the boolean_or_timing recipe through the broker-backed Layer-1 deps. */
-function runSqliRecipe(args: BooleanOrTimingArgs, broker: RequestBroker, grant: Grant, signal: AbortSignal) {
-  return runFloorRecipe(floorRecipe('boolean_or_timing', args), brokerFloorRecipeDeps({ broker, grant, signal, origin: args.origin, probeClass: args.mode === 'timing' ? 'sqli_time_diff' : 'sqli_boolean', runId: 'run-v4-m2-sqli-carrier' }))
-}
-
-/** Retired legacy replay of a boolean spec, then the wired floor recipe on the same carrier. */
-async function assertBooleanCarrierConfirms(
+/** Retired legacy replay of a boolean spec fails closed. */
+async function assertBooleanCarrierRetired(
   loc: 'form' | 'xml',
   fx: { origin: string },
   broker: RequestBroker,
@@ -898,36 +774,16 @@ async function assertBooleanCarrierConfirms(
   })
   assert.equal(legacyRv.verdict, 'dismissed')
   assert.equal(legacyRv.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
-
-  const hyp: SqliCarrierHyp = {
-    origin: fx.origin,
-    method: 'POST',
-    pathAndQuery: loc === 'form' ? '/bool-form' : '/bool-xml',
-    param: { name: loc === 'form' ? 'q' : 'id', location: loc },
-    baselineValue: '1',
-    ...(loc === 'form' ? { formBody: { q: '1' } } : { xmlTemplate: '<req><id>{{value}}</id></req>' }),
-  }
-  const exec = await runSqliRecipe(sqliRecipeArgs(hyp, 'boolean'), broker, grant, sig)
-  assert.equal(exec.result.confirmed, true, `Expected boolean recipe (${loc}) to confirm: ${exec.result.verification.reason}`)
 }
 
-// XML carrier boolean differential confirms via receipt kernel's XML request-param extractor
-// (duplicate-tag / comment-smuggling XML bodies fail closed; form and timing run below).
+// XML carrier boolean differential confirms via receipt kernel's XML request-param extractor.
 test('M2.7 & M2.8 universal encodings + expanded sqli_boolean + sql_time_diff (#14) non-overlap and public gate', async t => {
   const { fx } = await m27Fixture(t)
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(fx.origin, { tier: 3 })
   const sig = AbortSignal.timeout(45_000)
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assertBooleanCarrierConfirms('xml', fx, broker, grant, sig)
-    for (const badTemplate of ['<req><id>{{value}}</id><id>999</id></req>', '<!-- <id>{{value}}</id> --><req><x>1</x></req>']) {
-      const badHyp: SqliCarrierHyp = {
-        origin: fx.origin, method: 'POST', pathAndQuery: '/bool-xml',
-        param: { name: 'id', location: 'xml' }, baselineValue: '1', xmlTemplate: badTemplate,
-      }
-      const badExec = await runSqliRecipe(sqliRecipeArgs(badHyp, 'boolean'), broker, grant, sig)
-      assert.equal(badExec.result.confirmed, false, `Expected ambiguous/comment XML (${badTemplate}) to fail closed`)
-    }
+    await assertBooleanCarrierRetired('xml', fx, broker, grant, sig)
 
     // R3-05 Opus XML smuggling unit suite: verifyReceipt with real host-minted boolean pairs
     // exercises extractXmlParamValue directly across Unicode İ shift, >64KB, <!/<?pi, and <id/>.
@@ -1077,13 +933,13 @@ test('M2.7 & M2.8 universal encodings + expanded sqli_boolean + sql_time_diff (#
 })
 
 test('M2.7 & M2.8 form sqli_boolean + host-minted sql_time_diff (#14) non-overlap', async t => {
-  const { fx, state } = await m27Fixture(t)
+  const { fx } = await m27Fixture(t)
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(fx.origin, { tier: 3 })
   const sig = AbortSignal.timeout(45_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assertBooleanCarrierConfirms('form', fx, broker, grant, sig)
+    await assertBooleanCarrierRetired('form', fx, broker, grant, sig)
 
     // sql_time_diff schema bounds
     assert.equal(sqlTimeDiffReplaySpecSchema.safeParse({
@@ -1093,18 +949,6 @@ test('M2.7 & M2.8 form sqli_boolean + host-minted sql_time_diff (#14) non-overla
       pathAndQuery: '/time?id=1', paramName: 'id', paramLocation: 'query', delayMs: 400,
       assertionsJq: '{ controlPassed: true, confirmed: true, observed: "x", expected: "y" }',
     }).success, false)
-
-    // Local-lab clean non-overlapping delay confirms via wired floor recipe
-    state.jitterMode = false
-    const timeArgs = sqliRecipeArgs({ origin: fx.origin, method: 'GET', pathAndQuery: '/time?id=1', param: { name: 'id', location: 'query' }, baselineValue: '1' }, 'timing')
-    const timeOk = await runSqliRecipe(timeArgs, broker, grant, sig)
-    assert.equal(timeOk.result.confirmed, true, timeOk.result.verification.reason)
-
-    // Jittery/overlapping baseline does not confirm
-    state.jitterMode = true
-    state.flip = 0
-    const timeJitter = await runSqliRecipe(timeArgs, broker, grant, sig)
-    assert.equal(timeJitter.result.confirmed, false)
   })
 })
 
@@ -1195,11 +1039,8 @@ test('M2.9 & M2.10 new probe classes and auth_protocol_proof OOB jku_x5u_canary'
       } as unknown,
       broker, canaryBroker: canary, backend: createJqBackend(), grant, signal: sig, runId,
     })
-    // R3-05: a blind jku canary fetch carries no K4 boundary tier, so the `oob` receipt fails closed.
+    // The retired auth_protocol_proof runner never confirms a blind jku canary fetch.
     assert.equal(authProof.verdict, 'dismissed')
-    assert.equal(authProof.receipt?.verification.rule, 'oob')
-    assert.equal(authProof.receipt?.verification.confirmed, false)
-    assert.match(authProof.receipt?.verification.reason ?? '', /oob_external_blind_webhook_only/)
   })
 })
 

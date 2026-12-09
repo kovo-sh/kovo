@@ -1,36 +1,45 @@
 /**
  * v7 M0 — retest receipts (Cut 3 retest migration).
  *
- * A proof confirmed by a typed floor recipe persists `{ recipeId, args }` on its spec record, so a
- * retest re-runs that recipe and is judged by a fresh `verifyReceipt()` — not by re-interpreting the
- * legacy declarative shape. These tests pin:
- *   1. the envelope survives the persisted-spec schema,
- *   2. retest reproduces a still-vulnerable fixture and reports fixed after hardening,
- *   3. the declarative `assertionsJq` is NOT consulted for a recipe-owned proof (proves the legacy
- *      branch is bypassed),
- *   4. a spec without an envelope still retests through the legacy replay (agent-authored proofs).
+ * Typed floor recipe runners are retired. These tests pin:
+ *   1. a persisted `{ recipeId, args }` envelope still survives the persisted-spec schema,
+ *   2. a legacy recipe-owned record retests `inconclusive` (retired), never `reproduced`/`fixed`,
+ *   3. retired race_burst envelopes are not summarized as runtime-verified floor recipes.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
 import test from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { declarativeReplaySpecSchema, summarizeVerifiedReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { floorRecipe, runFloorRecipe, brokerFloorRecipeDeps } from '../src/server/verify/floor/floor-recipes.ts'
-import type { BooleanOrTimingArgs } from '../src/server/verify/floor/floor-recipes.ts'
-import { retestPersistedRecipe } from '../src/server/verify/floor/floor-recipe-engine.ts'
-import { baseFields } from '../src/server/floor-heuristics.ts'
 import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-/** Persisted record for a recipe-confirmed boolean SQLi proof (shape the floor recipe engine stored). */
+interface BooleanOrTimingArgs {
+  origin: string
+  method: string
+  pathAndQuery: string
+  param?: string
+  baselineValue?: string
+  quoteStyle?: string
+  [key: string]: unknown
+}
+
+/** Persisted record for a recipe-confirmed boolean SQLi proof (shape the retired floor recipe engine stored). */
 function booleanRecipeSpecRecord(origin: string, args: BooleanOrTimingArgs): Record<string, unknown> {
   return {
-    ...baseFields(origin, 'SQL injection differential', 'CWE-89', 'sqli', 'high'),
+    version: 1 as const,
+    origin,
+    title: 'SQL injection differential',
+    category: 'sqli',
+    cwe: 'CWE-89',
+    severity: 'high',
+    severityRationale: 'Deterministic differential evidence was reproduced by the Zero-LLM verifier.',
+    impact: 'Attacker-controlled input alters the SQL query.',
+    remediation: 'Use parameterized queries.',
+    recheckInstructions: 'Replay the control and probe requests and compare the responses.',
     kind: 'sql_boolean_diff',
     targetOrigin: origin,
     method: args.method.toUpperCase(),
@@ -43,53 +52,8 @@ function booleanRecipeSpecRecord(origin: string, args: BooleanOrTimingArgs): Rec
   }
 }
 
-interface Fixture {
-  origin: string
-  /** When true the injected predicate no longer separates (the "patched" fixture). */
-  hardened: boolean
-  close: () => Promise<void>
-}
-
-async function startBooleanFixture(): Promise<Fixture> {
-  const state = { hardened: false }
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname !== '/api/search') {
-      res.statusCode = 404
-      res.end('{}')
-      return
-    }
-    const q = url.searchParams.get('q') ?? ''
-    res.setHeader('content-type', 'application/json')
-    // A false injected predicate (`AND 1=2`, or the host-minted quoted pair `AND 'a'='b'`) empties
-    // the row set; the patched fixture parameterises the query so the same injected text is treated
-    // as data and returns the baseline rows.
-    const predicate = /\bAND\s+'?(\d+)'?\s*=\s*'?(\d+)'?/i.exec(q)
-    const injected = predicate !== null && predicate[1] !== predicate[2]
-    const rows = injected && !state.hardened ? [] : [{ id: 1, title: 'widget' }]
-    res.end(JSON.stringify({ rows }))
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const port = (server.address() as { port: number }).port
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    get hardened() { return state.hardened },
-    set hardened(value: boolean) { state.hardened = value },
-    close: async () => {
-      server.closeAllConnections()
-      await new Promise<void>(resolve => server.close(() => resolve()))
-    },
-  } as Fixture
-}
-
-test('v7 retest receipts: a recipe-confirmed spec persists its recipe envelope', async (t) => {
-  const fixture = await startBooleanFixture()
-  t.after(() => fixture.close())
-  const origin = fixture.origin
-  const grant = makeLabGrant(origin, { tier: 3 })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const signal = AbortSignal.timeout(20_000)
+test('v7 retest receipts: a recipe-confirmed spec persists its recipe envelope', () => {
+  const origin = 'http://127.0.0.1:9'
   const args: BooleanOrTimingArgs = {
     origin,
     method: 'GET',
@@ -101,9 +65,6 @@ test('v7 retest receipts: a recipe-confirmed spec persists its recipe envelope',
     mode: 'boolean',
     rounds: 2,
   }
-  const execution = await runFloorRecipe(floorRecipe('boolean_or_timing', args), brokerFloorRecipeDeps({ broker, grant, signal, origin, runId: 'run-v7-retest-receipts' }))
-  assert.equal(execution.result.confirmed, true, execution.failure?.message ?? execution.result.verification.reason)
-
   const parsed = declarativeReplaySpecSchema.safeParse(booleanRecipeSpecRecord(origin, args))
   assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues))
   if (!parsed.success) return
@@ -112,10 +73,8 @@ test('v7 retest receipts: a recipe-confirmed spec persists its recipe envelope',
   assert.equal(parsed.data.recipe?.args.vulnClass, 'sqli')
 })
 
-test('v7 retest receipts: retest re-runs the recipe and never consults the declarative assertion', async (t) => {
-  const fixture = await startBooleanFixture()
-  t.after(() => fixture.close())
-  const origin = fixture.origin
+test('v7 retest receipts: a legacy recipe record retests inconclusive (retired), never reproduced or fixed', async () => {
+  const origin = 'http://127.0.0.1:9'
   const grant = makeLabGrant(origin, { tier: 3 })
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const backend = new LocalJqBackend()
@@ -131,8 +90,6 @@ test('v7 retest receipts: retest re-runs the recipe and never consults the decla
     mode: 'boolean',
     rounds: 2,
   }
-  const execution = await runFloorRecipe(floorRecipe('boolean_or_timing', args), brokerFloorRecipeDeps({ broker, grant, signal, origin, runId: 'run-v7-retest-receipts' }))
-  assert.equal(execution.result.confirmed, true, execution.failure?.message ?? execution.result.verification.reason)
   // A deliberately false assertion proves retest does not fall back to the legacy replay verdict.
   const spec = { ...booleanRecipeSpecRecord(origin, args), assertionsJq: '{ controlPassed: false, confirmed: false, observed: "legacy assertion must not run", expected: "never" }' } as unknown as DeclarativeReplaySpec
 
@@ -140,45 +97,10 @@ test('v7 retest receipts: retest re-runs the recipe and never consults the decla
   const untrusted = await retestReplaySpec({ spec, broker, backend, grant, signal })
   assert.equal(untrusted.verdict, 'inconclusive', untrusted.replay.outcome.reason ?? 'no reason')
 
-  const before = await retestReplaySpec({ spec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
-  assert.equal(before.verdict, 'reproduced', before.replay.outcome.reason ?? 'no reason')
-  assert.equal(before.replay.receipt?.verification.confirmed, true)
-  assert.equal(before.replay.receipt?.receipt.exchangeIds.length, 6, 'two baseline/true/false boolean rounds make six exchanges')
-
-  fixture.hardened = true
-  const after = await retestReplaySpec({ spec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
-  assert.equal(after.verdict, 'fixed', after.replay.outcome.reason ?? 'no reason')
-  assert.notEqual(after.replay.receipt?.verification.confirmed, true)
-})
-
-test('v7 retest receipts: a recipe that cannot execute is inconclusive, never falsely fixed', async (t) => {
-  const fixture = await startBooleanFixture()
-  t.after(() => fixture.close())
-  const origin = fixture.origin
-  const grant = makeLabGrant(origin, { tier: 3 })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const args: BooleanOrTimingArgs = {
-    origin,
-    method: 'GET',
-    pathAndQuery: '/api/search?q=widget',
-    controlPathAndQuery: '/api/search?q=widget',
-    probePathAndQuery: `/api/search?q=${encodeURIComponent("widget' AND 1=2-- -")}`,
-    param: 'q',
-    vulnClass: 'sqli',
-    mode: 'boolean',
-    rounds: 2,
-  }
-  const result = await retestPersistedRecipe({
-    envelope: { recipeId: 'boolean_or_timing', args: args as unknown as Record<string, unknown> },
-    specKind: 'sql_boolean_diff',
-    vulnClass: 'sqli',
-    endpoint: '/api/search',
-    origin,
-    broker,
-    grant,
-    signal: AbortSignal.abort(),
-  })
-  assert.equal(result.verdict, 'inconclusive', result.replay.outcome.reason ?? 'no reason')
+  const retested = await retestReplaySpec({ spec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
+  assert.equal(retested.verdict, 'inconclusive', retested.replay.outcome.reason ?? 'no reason')
+  assert.equal(retested.replay.evidencePayload.retired, true)
+  assert.equal(retested.replay.exchangeIds.length, 0)
 })
 
 test('v7 retest receipts: retired race_burst floor envelopes are not summarized as runtime-verified floor recipes', () => {

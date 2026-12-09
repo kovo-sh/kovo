@@ -1,0 +1,230 @@
+/**
+ * Verify-Fix / Gate-6 retest of a confirmed `coding-prove` finding over the replay-verifier params: load the
+ * finding's `PersistedProveArtifact`, re-execute it through `retestProveScript` (fresh host mints, untouched
+ * kernel) with a single-hop broker send bound to the retest grant, and project the settled verdict onto the replay
+ * result shape. `null` means the record has no prove artifact (every pre-C42 record); the caller settles it
+ * `inconclusive`, never `fixed`.
+ */
+import { createHash } from 'node:crypto'
+import { httpMethods, type HttpMethod } from '../../../domain.ts'
+import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
+import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import { classifyPersonaMetadata } from '../../persona-privilege.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
+import type { PersistedProveArtifact } from '../coding-prove/prove-artifact.ts'
+import type { CodingProvePersonaInfo } from '../coding-prove/prove-host.ts'
+import {
+  retestProveScript,
+  type RetestProveScriptDeps,
+} from '../coding-prove/retest-prove-script.ts'
+import type {
+  ReplayVerificationResult,
+  RetestReplayResult,
+  VerifyReplaySpecParams,
+} from './replay-verifier.ts'
+
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+const OUTCOME_TEXT_MAX = replayAssertionOutcomeSchema.shape.observed.maxLength ?? 0
+
+/** Outcome text bounded to the replay outcome schema's own field limit. */
+export const outcomeText = (text: string): string => text.slice(0, OUTCOME_TEXT_MAX)
+export const payloadSha256 = (payload: unknown): string =>
+  createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+
+/**
+ * The run's credentialed prove personas, projected from the grant exactly as the live coding-swarm seam binds them
+ * at confirmation (handle id; host tenant ref, else the metadata tenant; privilege, else role label, else tier):
+ * a persona whose identity changed since confirmation drifts and the retest is `inconclusive`.
+ */
+export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProvePersonaInfo[] {
+  const out: CodingProvePersonaInfo[] = []
+  for (const [id, p] of grant.personas ?? new Map()) {
+    if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) continue
+    const cls = classifyPersonaMetadata({
+      handle: p.handle,
+      roleLabel: p.roleLabel,
+      privilege: p.privilege,
+      tenantRef: p.tenantRef,
+    })
+    const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
+    const role = p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member')
+    out.push({ id, tenant, role, authenticated: true })
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+function wireMethod(raw: string): HttpMethod {
+  const upper = raw.trim().toUpperCase()
+  const method = httpMethods.find(m => m === upper)
+  if (!method) throw new TypeError(`prove retest: unsupported HTTP method ${raw}`)
+  return method
+}
+
+/** Round-isolated jar key -> the broker's opaque session handle grammar (same digest as the live seam transport). */
+const brokerSessionHandle = (session: string): string =>
+  createHash('shake256', { outputLength: 16 }).update(session).digest('hex')
+
+/** Single-hop brokered send under the retest grant; every exchange is recorded through `params.onExchange`. */
+function brokerProveSend(
+  params: VerifyReplaySpecParams,
+  exchanges: BrokerExchangeResult[],
+  exchangeIds: string[],
+): RetestProveScriptDeps['send'] {
+  return Object.assign(
+    async (
+      persona: string,
+      req: RuntimeHttpRequest,
+      signal: AbortSignal,
+    ): Promise<RuntimeHttpResponse> => {
+      // Multipart proofs are not re-executable over this transport: refuse (the round settles `inconclusive`).
+      if (req.multipartParts !== undefined)
+        throw new TypeError('prove retest: multipart bodies are unsupported')
+      const url = new URL(req.url)
+      const credentialed = params.grant.personas?.has(persona) === true
+      if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA) {
+        throw new Error(`prove retest: persona ${persona} is not configured on the retest grant`)
+      }
+      // The round's timeout AND the retest job's own cancellation both abort the in-flight send.
+      const both = AbortSignal.any([signal, params.signal])
+      both.throwIfAborted()
+      const res = await params.broker.executeHttp(
+        {
+          origin: url.origin,
+          method: wireMethod(req.method),
+          pathAndQuery: `${url.pathname}${url.search}`,
+          headers: { ...(req.headers ?? {}) },
+          ...(req.body !== undefined ? { body: req.body } : {}),
+          ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+          ...(req.session !== undefined ? { session: brokerSessionHandle(req.session) } : {}),
+          ...(credentialed ? { persona } : {}),
+          followRedirects: false,
+          ...(params.runId ? { runId: params.runId } : {}),
+          ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
+        },
+        params.grant,
+        both,
+      )
+      exchanges.push(res)
+      const recordedId = params.onExchange?.(res)
+      if (typeof recordedId === 'string') exchangeIds.push(recordedId)
+      return {
+        status: res.status,
+        headers: {
+          ...res.respHeaders,
+          ...(typeof recordedId === 'string' ? { [EXCHANGE_ID_HEADER]: recordedId } : {}),
+        },
+        body: res.body,
+      }
+    },
+    { byteBodies: true as const },
+  )
+}
+
+const REPLAY_VERDICT = {
+  reproduced: 'confirmed',
+  fixed: 'dismissed',
+  inconclusive: 'inconclusive',
+} as const
+
+/** The finding's persisted prove artifact JSON, or `null` when the record predates prove artifacts. */
+function loadArtifact(params: VerifyReplaySpecParams): { runId: string; json: string } | null {
+  const { storage, runId, findingId } = params
+  if (!storage || !runId || !findingId) return null
+  const row = storage.findingsRepo.proveArtifact(runId, findingId)
+  return row ? { runId, json: row.artifactJson } : null
+}
+
+function refusal(
+  reasonCode: string,
+  observed: string,
+  payload: Record<string, unknown>,
+): RetestReplayResult {
+  const evidencePayload = { kind: 'prove_artifact', reasonCode, ...payload }
+  return {
+    verdict: 'inconclusive',
+    replay: {
+      verdict: 'inconclusive',
+      outcome: {
+        confirmed: false,
+        controlPassed: false,
+        observed: outcomeText(observed),
+        expected: outcomeText(EXPECTED),
+        reason: outcomeText(observed),
+      },
+      exchangeIds: [],
+      exchanges: [],
+      evidencePayload,
+      evidenceSha256: payloadSha256(evidencePayload),
+    },
+  }
+}
+
+const EXPECTED =
+  'Persisted proof script re-settled by the confirmation kernel against the current target.'
+
+/** Re-execute the finding's persisted proof script; `null` when the record carries no prove artifact. */
+export async function retestPersistedProveArtifact(
+  params: VerifyReplaySpecParams,
+): Promise<RetestReplayResult | null> {
+  const loaded = loadArtifact(params)
+  if (!loaded) return null
+  let raw: PersistedProveArtifact
+  try {
+    raw = JSON.parse(loaded.json) as PersistedProveArtifact
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return refusal(
+      'prove_artifact_unparseable',
+      `Persisted prove artifact is not valid JSON: ${err.message}`,
+      {},
+    )
+  }
+  const origin = typeof raw?.targetOrigin === 'string' ? raw.targetOrigin : ''
+  if (!origin || !params.grant.canRead(origin)) {
+    params.grant.audit('denied', origin || 'unknown')
+    return refusal(
+      'origin_out_of_scope',
+      `Prove artifact origin ${origin || '(missing)'} is not in approved scope.`,
+      { origin },
+    )
+  }
+  if ((params.grant.tier ?? 1) === 0) {
+    return refusal('live_retest_disabled', 'Live prove-script retest is disabled in Tier 0.', {
+      origin,
+    })
+  }
+  const exchanges: BrokerExchangeResult[] = []
+  const exchangeIds: string[] = []
+  const settled = await retestProveScript(raw, {
+    runId: loaded.runId,
+    send: brokerProveSend(params, exchanges, exchangeIds),
+    personas: provePersonasOfGrant(params.grant),
+  })
+  const verdict = REPLAY_VERDICT[settled.verdict]
+  const observed = `prove_script ${settled.verdict}: ${settled.reasonCode}`
+  const evidencePayload = {
+    kind: 'prove_artifact',
+    oracle: raw.oracle,
+    mode: raw.mode,
+    scriptSha256: raw.scriptSha256,
+    reasonCode: settled.reasonCode,
+    round: settled.settled?.round ?? null,
+  }
+  const replay: ReplayVerificationResult = {
+    verdict,
+    ...(verdict === 'confirmed' ? { verificationTier: 'runtime_confirmed' as const } : {}),
+    outcome: {
+      confirmed: settled.verdict === 'reproduced',
+      controlPassed: settled.verdict !== 'inconclusive',
+      observed: outcomeText(observed),
+      expected: outcomeText(EXPECTED),
+      reason: outcomeText(settled.reasonCode),
+    },
+    exchangeIds,
+    exchanges,
+    evidencePayload,
+    evidenceSha256: payloadSha256(evidencePayload),
+  }
+  return { verdict: settled.verdict, replay }
+}

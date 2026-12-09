@@ -1,13 +1,11 @@
 /**
- * Pack suite: Execution throughput (live SSE activity, stall watchdog, warm pool), typed multi-round chain hops,
- * and the strict-strangler recipe wiring path.
+ * Pack suite: Execution throughput (live SSE activity, stall watchdog, warm pool), and typed multi-round chain hops.
  *
  * Test-Suite v2 Phase 2 consolidation: folds these legacy ticket-named suites (one `describe`
  * block per former file; helpers and hooks stay scoped to their block):
  *   - tests/v7-exec-prep.test.ts
  *   - tests/v7-stall-warmpool.test.ts
  *   - tests/v7-m2-chains.test.ts
- *   - tests/v7-cut3a.test.ts
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawnSync } from 'node:child_process'
@@ -50,11 +48,6 @@ import {
   WarmWorkerPool,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { Store } from '../src/server/store.ts'
-import { wiredRecipeForSpecKind } from '../src/server/verify/floor/floor-recipes.ts'
-import {
-  assertNotRecipeWiredLegacyCall,
-  RecipeWiredLegacyCallError,
-} from '../src/server/verify/replay/replay-verifier.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -965,51 +958,5 @@ describe('white-box-first program analysis and typed chain hops (formerly v7-m2-
   })
 
   describe('v7 M2: white-box-first default when sourceDir / mountedRepos is mounted', () => {
-  })
-})
-
-describe('strict-strangler recipe wiring (formerly v7-cut3a)', () => {
-  /**
-   * v7 M0 Cut 3a — strict-strangler wiring tests: every wired spec-kind/class pair refuses the legacy
-   * declarative verifier (`assertNotRecipeWiredLegacyCall`), while unmapped kinds stay quiet.
-   */
-
-  // ============================================================================
-  // No-fallback assertion + explicit legacy path for unmapped kinds
-  // ============================================================================
-
-  test('the no-fallback assertion throws for every wired pair and stays quiet for unmapped kinds', () => {
-    for (const [kind, vulnClass] of [
-      ['sql_boolean_diff', 'sqli'],
-      ['sql_time_diff', 'sqli'],
-      ['race_burst', 'race_double_spend'],
-      ['http_chain', 'bola'],
-      ['http_chain', 'bfla'],
-      ['http_chain', 'cross_tenant_write'],
-      ['http_chain', 'mass_assignment'],
-      ['http_chain', 'info_disclosure'],
-      ['http_chain', 'xxe'],
-      ['browser_chain', 'xss_reflected'],
-    ] as const) {
-      assert.equal(wiredRecipeForSpecKind(kind, vulnClass) !== null, true, `${kind} must be wired`)
-      if (kind !== 'browser_chain') {
-        assert.throws(
-          () => assertNotRecipeWiredLegacyCall({ kind, category: vulnClass }),
-          (error: unknown) => error instanceof RecipeWiredLegacyCallError
-            && error.code === 'KOVO_RECIPE_WIRED_LEGACY_CALL'
-            && error.specKind === kind,
-        )
-      }
-    }
-    for (const [kind, category] of [
-      ['http_chain', 'path_traversal'],
-      ['http_chain', 'open_redirect'],
-      ['http_chain', 'xss_reflected'],
-      ['browser_chain', 'cors_client_side'],
-      ['rce_proof', 'ssti'],
-    ] as const) {
-      assert.equal(wiredRecipeForSpecKind(kind, category), null, `${kind}/${category} must stay legacy`)
-      assert.doesNotThrow(() => assertNotRecipeWiredLegacyCall({ kind, category }))
-    }
   })
 })

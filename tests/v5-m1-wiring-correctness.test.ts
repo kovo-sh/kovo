@@ -33,7 +33,6 @@ import {
 } from '../src/server/core/dedup/dedupe.ts'
 import { Execution } from '../src/server/execution.ts'
 import { assessBflaImpact } from '../src/server/kernel/floor/engine-verdicts.ts'
-import { wiredRecipeForSpecKind } from '../src/server/verify/floor/floor-recipes.ts'
 import { buildInlineVerifyFeedback } from '../src/server/verify/replay/replay-verifier.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
@@ -706,10 +705,6 @@ test('M1 precision: object-level BOLA (CWE-639) is not gated by the BFLA impact 
 })
 
 test('M1 precision: BFLA gate feeds the verdict and survives feedback enrichment', () => {
-  // Track D Cut 2: the declarative jq VM that consumed `bflaImpact` is deleted; the BFLA gate now
-  // feeds the typed floor recipe (access_boundary/persisted_mutation) and its Tier-1 authorization
-  // primitive. Pin the typed recipe wiring instead of a removed verifier call site.
-  assert.equal(wiredRecipeForSpecKind('http_chain', 'bfla'), 'access_boundary')
   const feedback = buildInlineVerifyFeedback(
     { kind: 'http_chain' },
     {

@@ -17,12 +17,8 @@ import {
   renderCodeDataflowSlice,
   renderCodeDataflowSliceText,
 } from '../src/server/discovery/graph/program-graph.ts'
-import { baseFields } from '../src/server/floor-heuristics.ts'
-import { injectUniversalParam, type ProbeDifferentialRequest } from '../src/server/probes/context.ts'
+import type { ProbeDifferentialRequest } from '../src/server/probes/context.ts'
 import { type DifferentialResult, probeDifferential } from '../src/server/surface-engine.ts'
-import { brokerFloorRecipeDeps, floorRecipe, runFloorRecipe, wiredRecipeForSpecKind } from '../src/server/verify/floor/floor-recipes.ts'
-import type { BooleanOrTimingArgs } from '../src/server/verify/floor/floor-recipes.ts'
-import { floorTimingTokens, isFloorTimingDialect } from '../src/server/verify/floor/floor-timing-construct.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 describe('capability misses and their general primitives (formerly v7-capability-misses)', () => {
@@ -32,7 +28,17 @@ describe('capability misses and their general primitives (formerly v7-capability
 
   describe('capability-misses: minted bearer headers', () => {
     const spec = (headers: Record<string, string>) => ({
-      ...baseFields('https://target.example.com', 'JWT signature verification bypass', 'CWE-347', 'jwt', 'high', '{ confirmed: true }'),
+      version: 1 as const,
+      origin: 'https://target.example.com',
+      title: 'JWT signature verification bypass',
+      category: 'jwt',
+      cwe: 'CWE-347',
+      severity: 'high' as const,
+      severityRationale: 'Deterministic differential evidence was reproduced by the Zero-LLM verifier.',
+      impact: 'An attacker can forge tokens that the target accepts without a valid signature.',
+      remediation: 'Reject unsigned tokens and pin the accepted signing algorithms server-side.',
+      recheckInstructions: 'Replay the control and probe requests and compare the responses.',
+      assertionsJq: '{ confirmed: true }',
       kind: 'auth_protocol_proof' as const,
       protocol: 'jwt' as const,
       tokenMints: [{ name: 'jwt_unsigned', header: { alg: 'none' }, payload: { sub: 'owner' }, signature: 'none' as const }],
@@ -56,14 +62,6 @@ describe('capability misses and their general primitives (formerly v7-capability
     test('rejects a literal token and a cookie header', () => {
       assert.equal(declarativeReplaySpecSchema.safeParse(spec({ Authorization: 'Bearer eyJhbGciOiJub25lIn0.e30.' })).success, false)
       assert.equal(declarativeReplaySpecSchema.safeParse(spec({ Cookie: 'session=abc' })).success, false)
-    })
-  })
-
-  describe('capability-misses: blind SQLi timing follow-up', () => {
-    test('sql_time_diff is wired to the timing recipe and only linear sleep dialects mint delay tokens', () => {
-      assert.equal(wiredRecipeForSpecKind('sql_time_diff', 'sqli'), 'boolean_or_timing')
-      assert.ok(floorTimingTokens('postgres', 2500)!.delayToken.startsWith('pg_sleep('))
-      assert.equal(isFloorTimingDialect('sqlite'), false, 'C13 timing-dose bans the non-linear SQLite busy-wait')
     })
   })
 
@@ -267,90 +265,6 @@ describe('SQLi boolean differential baseline grounding (formerly v7-sqli-baselin
     assert.notEqual(res.verdict, 'signal', res.summary)
     assert.equal(res.verdict, 'inconclusive', res.summary)
     assert.equal(res.anomalies.length, 0)
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // Cut 3a: the live confirmation paths must replay the grounded pair.
-  // ---------------------------------------------------------------------------------------------
-
-  /**
-   * `boolean_or_timing` args for the grounded `like_breakout` pair the probe proves (operand
-   * `baselineValue`, single template `{{baseline}}%' AND {{sql_expr}}-- -`, host key 7919).
-   */
-  function groundedRecipeArgs(baselineValue: string): BooleanOrTimingArgs {
-    const valueTemplate = "{{baseline}}%' AND {{sql_expr}}-- -"
-    const arm = (expr: string) => injectUniversalParam({
-      pathAndQuery: PATH,
-      param: 'query',
-      paramLocation: 'query',
-      value: valueTemplate.replaceAll('{{baseline}}', baselineValue).replaceAll('{{sql_expr}}', expr),
-      method: 'GET',
-    }).pathAndQuery
-    const probePathAndQuery = arm('7919=7920')
-    return {
-      mode: 'boolean',
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: probePathAndQuery,
-      controlPathAndQuery: arm('7919=7919'),
-      probePathAndQuery,
-      param: 'query',
-      vulnClass: 'sqli',
-      actor: { handle: 'anon', role: null, tenant: null, auth: 'unknown' },
-      rounds: 2,
-      baselineValue,
-      quoteStyle: 'single',
-      valueTemplate,
-    }
-  }
-
-  /** Run the grounded boolean recipe through the broker-backed Layer-1 deps. */
-  function runGroundedRecipe(broker: RequestBroker, recordPrefix: string) {
-    let n = 0
-    return runFloorRecipe(floorRecipe('boolean_or_timing', groundedRecipeArgs('Zephyr 9')), brokerFloorRecipeDeps({
-      broker,
-      grant,
-      signal: AbortSignal.timeout(10_000),
-      origin: ORIGIN,
-      probeClass: 'sqli_boolean',
-      runId: 'run-sql-baseline',
-      recordExchange: () => `${recordPrefix}-${++n}`,
-    }))
-  }
-
-  /** Echo-only target: every arm returns the same rows and only reflects the query back. */
-  function echoBroker(seen: string[] = []): RequestBroker {
-    return {
-      async executeHttp(request: { pathAndQuery: string }) {
-        const url = new URL(request.pathAndQuery, ORIGIN)
-        const q = url.searchParams.get('query') ?? ''
-        seen.push(q)
-        return exchange(request.pathAndQuery, JSON.stringify({
-          query: q,
-          results: [{ title: 'Zephyr 9' }, { title: 'Lumen 4' }],
-        }))
-      },
-    } as unknown as RequestBroker
-  }
-
-  test('sql-baseline: a wired recipe confirms on a catalog lacking the dev literal', async () => {
-    const seen: string[] = []
-    const execution = await runGroundedRecipe(fakeBroker(searchable({ catalog: ['Zephyr 9', 'Lumen 4'] }), seen), 'rx')
-    assert.equal(execution.result.confirmed, true, execution.failure?.message ?? 'unexpected rejection')
-    assert.ok(seen.every(q => q.startsWith('Zephyr 9%')), `every arm must be grounded (${seen.join(', ')})`)
-  })
-
-  test('sql-baseline: the same wired recipe rejects a hardened catalog', async () => {
-    const execution = await runGroundedRecipe(fakeBroker(searchable({ catalog: ['Zephyr 9', 'Lumen 4'], hardened: true })), 'hx')
-    assert.equal(execution.result.confirmed, false)
-    assert.equal(execution.failure?.code, 'receipt_rejected')
-  })
-
-  test('sql-baseline: an echo-only target is rejected by the receipt rule', async () => {
-    const seen: string[] = []
-    const execution = await runGroundedRecipe(echoBroker(seen), 'ex')
-    assert.equal(execution.result.confirmed, false)
-    assert.equal(execution.failure?.code, 'receipt_rejected')
   })
 })
 

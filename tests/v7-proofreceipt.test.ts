@@ -19,16 +19,11 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution, probeCanaryClass } from '../src/server/execution.ts'
 import type { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
-import { buildReplayReceipt } from '../src/server/verify/floor/floor-recipe-engine.ts'
-import { applyReceiptGate } from '../src/server/kernel/floor/engine-verdicts.ts'
 import {
   RETIRED_LEGACY_SPEC_REASON,
   proofReceiptMode,
-  retestReplaySpec,
   verifyReplaySpec,
 } from '../src/server/verify/replay/replay-verifier.ts'
-import { brokerFloorRecipeDeps, floorRecipe, runFloorRecipe } from '../src/server/verify/floor/floor-recipes.ts'
-import type { FloorRecipeExecution, PersistedMutationArgs } from '../src/server/verify/floor/floor-recipes.ts'
 import {
   HostMintedOracle,
   proofReceiptSchema,
@@ -39,7 +34,6 @@ import type { ImpactStep, ReceiptTranscript, ReceiptTranscriptEntry } from '../s
 import { Store } from '../src/server/store.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const executionSource = readFileSync(join(repoRoot, 'src/server/execution.ts'), 'utf8')
@@ -427,72 +421,6 @@ test('M0 receipt: mode env is off/shadow/strict, defaults to strict, and only NO
   }
 })
 
-test('M0 receipt: the floor adapter builds a receipt and strict mode can only downgrade', () => {
-  const spec = {
-    kind: 'http_chain',
-    origin: 'https://app.example.invalid',
-    title: 'Business logic owner reassignment',
-    category: 'business-logic-race',
-    cwe: 'CWE-840',
-    impact: 'A caller reassigns the object owner.',
-    expectedImpactEvents: ['invariant_violation'],
-    steps: [
-      { id: 'b1', role: 'control', request: { origin: 'https://app.example.invalid', method: 'GET', pathAndQuery: '/api/invoices/42' } },
-      { id: 'p1', role: 'probe', request: { origin: 'https://app.example.invalid', method: 'PATCH', pathAndQuery: '/api/invoices/42', jsonBody: { owner_id: 'u2' } } },
-      { id: 'a1', role: 'control', request: { origin: 'https://app.example.invalid', method: 'GET', pathAndQuery: '/api/invoices/42' } },
-    ],
-  } as unknown as DeclarativeReplaySpec
-  const exchangeIds = ['ex-b1', 'ex-p1', 'ex-a1']
-  const built = buildReplayReceipt({
-    spec,
-    evidencePayload: {
-      evidenceClass: 'mass_assignment',
-      impactGate: { required: true, satisfied: true },
-      steps: {
-        b1: { id: 'b1', role: 'control', exchangeId: 'ex-b1', status: 200, json: { owner_id: 'u1' }, actorRole: 'member' },
-        p1: { id: 'p1', role: 'probe', exchangeId: 'ex-p1', status: 200, json: { owner_id: 'u2' }, actorRole: 'member' },
-        a1: { id: 'a1', role: 'control', exchangeId: 'ex-a1', status: 200, json: { owner_id: 'u2' }, actorRole: 'member' },
-      },
-    },
-    exchangeIds,
-    exchanges: [],
-  })
-  assert.ok(built, 'adapter must produce a receipt for a persisted mutation')
-  const verification = verifyReceipt(built.receipt, built.transcript)
-  assert.equal(verification.confirmed, true, verification.reason)
-
-  assert.equal(built.receipt.vulnClass, 'mass_assignment', 'evidence class wins over the declared label')
-
-  // A class the verifier never gated (no impactGate) keeps its legacy evidence model.
-  assert.equal(buildReplayReceipt({
-    spec,
-    evidencePayload: { steps: { b1: { id: 'b1', role: 'control', exchangeId: 'ex-b1', status: 200 } } },
-    exchangeIds: ['ex-b1'],
-    exchanges: [],
-  }), null)
-
-  const strict = applyReceiptGate({
-    mode: 'strict',
-    verdict: 'confirmed',
-    outcome: { confirmed: true, controlPassed: true, observed: 'x', expected: 'y' },
-    receipt: built.receipt,
-    verification: { ...verification, confirmed: false, reason: 'transcript mismatch' },
-  })
-  assert.equal(strict.verdict, 'inconclusive')
-  assert.equal(strict.outcome.confirmed, false)
-  assert.ok(strict.check)
-
-  const shadow = applyReceiptGate({
-    mode: 'shadow',
-    verdict: 'confirmed',
-    outcome: { confirmed: true, controlPassed: true, observed: 'x', expected: 'y' },
-    receipt: built.receipt,
-    verification: { ...verification, confirmed: false, reason: 'transcript mismatch' },
-  })
-  assert.equal(shadow.verdict, 'confirmed')
-  assert.equal(shadow.outcome.confirmed, true)
-})
-
 test('M0: canary purpose classifier only accepts probe-minted ssrf/xxe canaries', () => {
   assert.deepEqual(probeCanaryClass('engine:ssrf:url (http://127.0.0.1:7777)'), { vulnClass: 'ssrf', origin: 'http://127.0.0.1:7777', param: 'url' })
   assert.deepEqual(probeCanaryClass('ssrf:callback:dns (https://api.example)'), { vulnClass: 'ssrf', origin: 'https://api.example', param: 'callback' })
@@ -506,49 +434,7 @@ test('M0: canary purpose classifier only accepts probe-minted ssrf/xxe canaries'
 // Cut 2 — real verify + patch retest carry the receipt
 // ============================================================================
 
-/**
- * Persisted floor-recipe record for a confirmed `persisted_mutation` execution: attribution-only
- * `http_chain` steps (the host-recorded exchanges), a fail-closed DSL assertion, and the
- * `{ recipeId, args }` envelope that owns verify/retest.
- */
-function persistedMutationRecipeSpec(origin: string, args: PersistedMutationArgs, execution: FloorRecipeExecution): DeclarativeReplaySpec {
-  const steps = (execution.result.transcript.entries ?? []).map((entry, index) => {
-    const step = entry.step
-    const persona = step.actor.handle && step.actor.handle !== 'anon' ? step.actor.handle : null
-    return {
-      id: `s${index + 1}`,
-      role: step.arm,
-      description: execution.result.steps[index]?.role ?? step.arm,
-      request: {
-        origin,
-        method: step.method,
-        pathAndQuery: step.pathAndQuery ?? step.route ?? '/',
-        ...(persona ? { persona } : {}),
-        ...(step.requestJson !== undefined ? { jsonBody: step.requestJson } : {}),
-        ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
-        followRedirects: false,
-      },
-    }
-  })
-  return {
-    version: 1,
-    origin,
-    title: 'Persisted unauthorized state change',
-    category: 'mass_assignment',
-    cwe: 'CWE-915',
-    severity: 'high',
-    severityRationale: 'Deterministic differential evidence was reproduced by the Zero-LLM verifier.',
-    impact: 'A caller changes a protected field and the change persists.',
-    remediation: 'Allowlist writable fields server-side.',
-    recheckInstructions: 'Replay the control and probe requests and compare the responses.',
-    assertionsJq: '{ controlPassed: false, confirmed: false, observed: "typed floor recipe: verdict owned by the recipe envelope", expected: "Tier-1 primitive and ProofReceipt verdict" }',
-    kind: 'http_chain',
-    steps,
-    recipe: { recipeId: 'persisted_mutation', args },
-  } as unknown as DeclarativeReplaySpec
-}
-
-test('M0: legacy http_chain replay is retired; verifyReplaySpec and retestReplaySpec confirm through the persisted_mutation recipe receipt on a real replay', async (t) => {
+test('M0: legacy http_chain replay is retired and sends no requests on a real replay', async (t) => {
   let state = { owner_id: 'u1', status: 'open' }
   const server = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/api/invoices/42') {
@@ -581,7 +467,6 @@ test('M0: legacy http_chain replay is retired; verifyReplaySpec and retestReplay
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const backend = new LocalJqBackend()
   const signal = AbortSignal.timeout(20_000)
-  const resetState = () => { state = { owner_id: 'u1', status: 'open' } }
 
   // The retired legacy jq `http_chain` VM fails closed: it never executes and never confirms.
   const legacySpec = {
@@ -610,52 +495,6 @@ test('M0: legacy http_chain replay is retired; verifyReplaySpec and retestReplay
   assert.equal(legacy.outcome.reason, RETIRED_LEGACY_SPEC_REASON)
   assert.equal(legacy.receipt, undefined, 'a retired legacy spec never carries a confirming receipt')
   assert.deepEqual(state, { owner_id: 'u1', status: 'open' }, 'the retired VM sends no requests')
-
-  // The product path: the `persisted_mutation` floor recipe confirms, persists `{ recipeId, args }`
-  // on the spec record, and verify/retest re-run it through a strict ProofReceipt.
-  const args: PersistedMutationArgs = {
-    origin,
-    method: 'PATCH',
-    pathAndQuery: '/api/invoices/42',
-    vulnClass: 'mass_assignment',
-    actor: { handle: 'anonymous', role: null },
-    body: { owner_id: 'u2' },
-  }
-  const execution = await runFloorRecipe(floorRecipe('persisted_mutation', args), brokerFloorRecipeDeps({ broker, grant, signal, origin, runId: 'run-v7-proofreceipt-replay' }))
-  assert.equal(execution.result.confirmed, true, execution.failure?.message ?? execution.result.verification.reason)
-  const params = { spec: persistedMutationRecipeSpec(origin, args, execution), broker, backend, grant, signal, envelopeTrust: 'host_persisted' as const }
-
-  resetState()
-  const verified = await verifyReplaySpec(params)
-  assert.equal(verified.verdict, 'confirmed', verified.outcome.reason ?? 'no reason')
-  assert.equal(verified.verificationTier, 'runtime_confirmed')
-  assert.ok(verified.receipt, 'a confirmed impact replay must carry a receipt')
-  assert.equal(verified.receipt!.verification.confirmed, true, verified.receipt!.verification.reason)
-  assert.equal(verified.receipt!.mode, 'strict')
-  assert.equal(verified.receipt!.receipt.exchangeIds.length, 3)
-
-  // A recipe-owned receipt is always strict: the legacy-DSL shadow override cannot relax it.
-  const env = withEnv({ KOVO_PROOF_RECEIPT: 'shadow' })
-  try {
-    resetState()
-    const shadow = await verifyReplaySpec(params)
-    assert.equal(shadow.verdict, 'confirmed', shadow.outcome.reason ?? 'no reason')
-    assert.equal(shadow.receipt?.mode, 'strict')
-    assert.equal(shadow.receipt?.verification.confirmed, true)
-  } finally {
-    env[Symbol.dispose]()
-  }
-
-  resetState()
-  const retest = await retestReplaySpec(params)
-  assert.equal(retest.verdict, 'reproduced', retest.replay.outcome.reason ?? 'no reason')
-  assert.equal(retest.replay.receipt?.verification.confirmed, true)
-
-  // H-5: the same envelope without host-persisted trust is default-denied, never confirmed.
-  resetState()
-  const untrusted = await verifyReplaySpec({ ...params, envelopeTrust: undefined })
-  assert.notEqual(untrusted.verdict, 'confirmed')
-  assert.equal(untrusted.outcome.confirmed, false)
 })
 
 // ============================================================================

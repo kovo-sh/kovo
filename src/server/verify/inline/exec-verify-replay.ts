@@ -181,6 +181,8 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
         createExchangeRecorder(this.storage, () => run, job.assignment.id, currentSecrets),
       ),
       envelopeTrust: hasHostTrustedEnvelope ? ('host_persisted' as const) : ('untrusted' as const),
+      // C42: the finding's persisted prove artifact (when present) is the retest's executable proof.
+      findingId: findingRow.id,
     }
     const retestRes = compiledPredicate
       ? await executeCompiledVerifyFixPredicate(compiledPredicate, retestParams)

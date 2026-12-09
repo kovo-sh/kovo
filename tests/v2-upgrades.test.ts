@@ -672,8 +672,7 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   assert.equal(outOfScopeBrowserRes.verdict, 'inconclusive')
   assert.match(outOfScopeBrowserRes.outcome.reason ?? '', /not in approved scope/i)
 
-  // The retired browser_chain VM never runs: the persisted browser_sink envelope confirms through
-  // the recipe's host-recorded canary trace.
+  // The retired browser_chain VM never runs and the persisted browser_sink envelope is retired fail-closed.
   const browserRes = await verifyReplaySpec({
     spec: browserSinkSpec,
     broker,
@@ -683,9 +682,8 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
     envelopeTrust: 'host_persisted',
     signal: AbortSignal.timeout(30_000),
   })
-  assert.equal(browserRes.verdict, 'confirmed', `Expected confirmed, got ${browserRes.verdict}: ${JSON.stringify(browserRes.outcome)}`)
-  assert.equal(browserRes.outcome.controlPassed, true)
-  assert.ok(browserRes.receipt?.verification.confirmed, 'the browser_sink receipt must verify')
+  assert.equal(browserRes.verdict, 'inconclusive')
+  assert.equal(browserRes.evidencePayload.retired, true)
   // Persona secret MUST NEVER leak into browser replay evidence payload
   assert.ok(!JSON.stringify(browserRes.evidencePayload).includes('opaque-browser-session-555'))
 

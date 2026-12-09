@@ -32,7 +32,6 @@ import {
   replayStepSchema,
   sqlBooleanDiffReplaySpecSchema,
 } from '../src/replay-spec.ts'
-import { browserSinkEnvelopeFromSteps } from '../src/server/verify/floor/floor-recipes.ts'
 import { roleAffinityForScenario } from '../src/server/runtime/agent/agent-prompts.ts'
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -268,7 +267,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.ok(!serialized.includes(secretTok), 'InlineVerifyFeedback leaked persona secret')
   })
 
-  test('T1-01e: static_ast_proof verified inline stays static_verified and never confirmed/runtime_confirmed', async (t) => {
+  test('T1-01e: static_ast_proof verified inline is retired and never confirmed/runtime_confirmed', async (t) => {
     const rvMod = await import('../src/server/verify/replay/replay-verifier.ts') as Record<string, unknown>
     const verifyInline = requireExport<(params: Record<string, unknown>) => Promise<Record<string, unknown>>>(
       rvMod, 'verifyReplaySpecInline', 'src/server/replay-verifier.ts',
@@ -301,10 +300,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const replay = res.replay as { verdict: string; verificationTier?: string }
     assert.notEqual(fb.verdict, 'confirmed')
     assert.notEqual(fb.verificationTier, 'runtime_confirmed')
-    assert.equal(fb.verdict, 'static_verified')
-    assert.equal(fb.verificationTier, 'static_verified')
-    assert.equal(replay.verdict, 'static_verified')
-    assert.equal(replay.verificationTier, 'static_verified')
+    assert.equal(replay.verdict, 'dismissed')
   })
 
   // --- Feature 3: Opaque Ephemeral Session Jars ---
@@ -3428,43 +3424,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.ok(!JSON.stringify(results).includes(secretCookie))
   })
 
-  test('T2-05e: ReplayVerifier browser_chain confirms multi-step wizard flow via persistent session', async (t) => {
-    const fx = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body>
-        <input id="payload" />
-        <button id="render" onclick="document.getElementById('view').innerHTML = document.getElementById('payload').value">Render</button>
-        <div id="view"></div>
-      </body></html>`)
-    })
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const browser = new ScopedBrowser(broker)
-    const steps = [
-      { id: 'c1', role: 'control', description: 'Control safe text', origin: fx.origin, pathAndQuery: '/', action: 'navigate' },
-      { id: 'p1', role: 'probe', description: 'Fill XSS', origin: fx.origin, pathAndQuery: '/', action: 'fill', selector: '#payload', value: '{{canary_token}}<img src=x onerror=1>', enableSinkHook: true },
-      { id: 'p2', role: 'probe', description: 'Click render with sink hook', origin: fx.origin, reusePage: true, action: 'click', selector: '#render', enableSinkHook: true },
-    ]
-    const recipe = browserSinkEnvelopeFromSteps({ origin: fx.origin, vulnClass: 'dom_xss', steps })
-    assert.ok(recipe, 'expected browser_sink recipe envelope for T2-05e')
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({
-        spec: {
-          ...baseReplaySpecFields(fx.origin),
-          kind: 'browser_chain',
-          recipe,
-          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and (.steps.c1.domSinkTraces | length == 0)), confirmed: ((.steps.p2.domSinkTraces | length >= 1) or (.domSinkTraces | length >= 1)), observed: ("sinks=" + ((.domSinkTraces | length) | tostring)), expected: "0 DOM sink hits" }',
-          steps: steps as never,
-        } as unknown,
-        broker,
-        browser,
-        backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin),
-        signal: AbortSignal.timeout(30_000),
-      }),
-    )
-    assert.equal(res.verdict, 'confirmed')
-  })
-
   // --- Feature 6: Broker-Side Auth-Mutation Primitives ---
 
   test('T2-06a: alg_none and strip_signature mutate JWT header/signature on wire', async (t) => {
@@ -4989,46 +4948,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(res.verdict, 'signal')
   })
 
-  test('T2-19e: cache_differential (#13) confirms shared cache poisoning with mandatory _gcb and Age > 0', async (t) => {
-    const poisoned = new Map<string, string>()
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      const u = new URL(req.url ?? '/', fx.origin)
-      const gcb = u.searchParams.get('_gcb') ?? ''
-      const xfh = req.headers['x-forwarded-host']
-      if (typeof xfh === 'string' && gcb) {
-        poisoned.set(gcb, xfh)
-      }
-      if (poisoned.has(gcb)) {
-        res.setHeader('X-Cache', xfh ? 'MISS' : 'HIT')
-        if (!xfh) res.setHeader('Age', '12')
-        res.end(`host=${poisoned.get(gcb)}`)
-        return
-      }
-      res.setHeader('X-Cache', 'MISS')
-      res.end('host=clean')
-    })
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({
-        spec: {
-          ...baseReplaySpecFields(fx.origin),
-          kind: 'cache_differential',
-          targetOrigin: fx.origin,
-          controlPath: '/home?_gcb={{control_gcb}}',
-          probePath: '/home?_gcb={{probe_gcb}}',
-          poisonHeaders: { 'X-Forwarded-Host': 'cache-poison.invalid' },
-          assertionsJq: '{ controlPassed: (.control.status == 200 and (.control.body | contains("host=clean"))), confirmed: (.verify.status == 200 and (.verify.headers["x-cache"] == "HIT") and (.verify.body | contains("cache-poison.invalid"))), observed: .verify.bodyPreview, expected: "host=clean without X-Cache HIT" }',
-        } as unknown,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin),
-        signal: AbortSignal.timeout(30_000),
-      }),
-    )
-    assert.equal(res.verdict, 'confirmed')
-    assert.ok(fx.requests.length >= 3)
-    assert.ok(fx.requests.some(r => r.url.includes('_gcb=')))
-  })
-
   // --- Feature 20: Second-Order Canary Ledger ---
 
   test('T2-20a: RequestBroker passive response scanner flags cross-endpoint marker surfacing', async (t) => {
@@ -5140,43 +5059,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     )
     const facts = storage.listFacts(runId, { includeTainted: false, limit: 50 })
     assert.ok(facts.some(f => String(f.kind).includes('second_order') && /second.order|gn2o_99887766/i.test(f.summary)))
-  })
-
-  test('T2-20e: Coordinator dispatches browser_chain verification step for surfaced Stored XSS canary', async (t) => {
-    const marker = 'gn2o_t220e_surfaced'
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      if (req.url === '/admin/export') {
-        res.end(`<html><body><div id="out"></div><script>document.getElementById('out').innerHTML = ${JSON.stringify(`<img src=x onerror=1>${marker}`)};</script></body></html>`)
-        return
-      }
-      res.end('<html><body><div id="out">clean</div></body></html>')
-    })
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const browser = new ScopedBrowser(broker)
-    const steps = [
-      { id: 'c1', role: 'control', description: 'Control view', origin: fx.origin, pathAndQuery: '/clean', action: 'navigate' },
-      { id: 'p1', role: 'probe', description: 'Admin views surfaced canary', origin: fx.origin, pathAndQuery: '/admin/export', action: 'dom_xss_sink_hook', enableSinkHook: true },
-    ]
-    const recipe = browserSinkEnvelopeFromSteps({ origin: fx.origin, vulnClass: 'xss_stored', canaryToken: marker, steps })
-    assert.ok(recipe, 'expected browser_sink recipe envelope for T2-20e')
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({
-        spec: {
-          ...baseReplaySpecFields(fx.origin),
-          kind: 'browser_chain',
-          recipe,
-          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 200 and (.steps.p1.domSnippet | contains("onerror"))), observed: .steps.p1.domSnippet, expected: "sanitized output without onerror" }',
-          steps,
-        },
-        broker,
-        browser,
-        backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin),
-        signal: AbortSignal.timeout(30_000),
-      }),
-    )
-    assert.equal(res.verdict, 'confirmed')
   })
 
   // --- Feature 21: Build-Time Safe Nuclei Template Transpiler ---
@@ -6063,44 +5945,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     assert.equal(res.verdict, 'confirmed')
   })
 
-  test('T3-05: Multi-step SPA wizard fill -> click -> dom_xss_sink_hook confirmed in single persistent session', async (t) => {
-    const fx = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body>
-        <input id="bio" /><button id="save" onclick="localStorage.setItem('bio', document.getElementById('bio').value)">Save</button>
-        <button id="preview" onclick="document.getElementById('out').innerHTML = localStorage.getItem('bio')">Preview</button>
-        <div id="out"></div>
-      </body></html>`)
-    })
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const browser = new ScopedBrowser(broker)
-    const steps = [
-      { id: 'c1', role: 'control', description: 'Control view', origin: fx.origin, pathAndQuery: '/', action: 'navigate' },
-      { id: 'p1', role: 'probe', description: 'Fill payload', origin: fx.origin, pathAndQuery: '/', action: 'fill', selector: '#bio', value: '{{canary_token}}<img src=x onerror=1>', enableSinkHook: true },
-      { id: 'p2', role: 'probe', description: 'Save to localStorage', origin: fx.origin, reusePage: true, action: 'click', selector: '#save' },
-      { id: 'p3', role: 'probe', description: 'Preview innerHTML sink', origin: fx.origin, reusePage: true, action: 'click', selector: '#preview', enableSinkHook: true },
-    ]
-    const recipe = browserSinkEnvelopeFromSteps({ origin: fx.origin, vulnClass: 'dom_xss', steps })
-    assert.ok(recipe, 'expected browser_sink recipe envelope for T3-05')
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({
-        spec: {
-          ...baseReplaySpecFields(fx.origin),
-          kind: 'browser_chain',
-          recipe,
-          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and (.steps.c1.domSinkTraces | length == 0)), confirmed: ((.steps.p3.domSinkTraces | length >= 1) or (.domSinkTraces | length >= 1)), observed: ("sinks=" + ((.domSinkTraces | length) | tostring)), expected: "0 DOM sink hits" }',
-          steps: steps as never,
-        } as unknown,
-        broker,
-        browser,
-        backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin),
-        signal: AbortSignal.timeout(30_000),
-      }),
-    )
-    assert.equal(res.verdict, 'confirmed')
-  })
-
   test('T3-06: Vulnerable JWT alg:none endpoint confirmed via auth_protocol_proof with zero token leak', async (t) => {
     const origJwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'alice', role: 'user' })
     const fx = await startHttpFixture(t, (req, _b, res) => {
@@ -6646,60 +6490,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       }),
     )
     assert.equal(rXxe.verdict, 'confirmed')
-  })
-
-  test('T3-20: Stored XSS planted by persona_a in /profile, surfaced in admin /export (persona_b) -> confirmed', async (t) => {
-    const stored: string[] = []
-    const fx = await startHttpFixture(t, (req, body, res) => {
-      if (req.method === 'POST' && req.url === '/profile') {
-        stored.push(JSON.parse(body || '{}').bio ?? '')
-        res.end('{"saved":true}')
-        return
-      }
-      res.setHeader('Content-Type', 'text/html')
-      if (req.url === '/admin/export') {
-        res.end(`<html><body><div id="list"></div><script>document.getElementById('list').innerHTML = ${JSON.stringify(stored.join(','))};</script></body></html>`)
-        return
-      }
-      res.end('<html><body>clean</body></html>')
-    })
-    const { storage } = makeStore(t)
-    const { runId, personaMap } = await setupApprovedRun(storage, {
-      seeds: [fx.origin],
-      personas: [
-        { handle: 'persona_a', roleLabel: 'User', authKind: 'bearer', secret: 'tok-a' },
-        { handle: 'persona_b', roleLabel: 'Admin', authKind: 'bearer', secret: 'tok-b' },
-      ],
-    })
-    const aid = randomUUID()
-    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
-      .run(aid, runId, randomUUID(), Date.now())
-    const marker = 'gn2o_e2e_xss_1122'
-    const v4 = storage as unknown as V4StoreContract
-    v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker, injectedOrigin: fx.origin, injectedEndpoint: '/profile', injectedParam: 'bio', injectedPersona: 'persona_a' })
-
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const browser = new ScopedBrowser(broker)
-    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      await broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'POST', pathAndQuery: '/profile', persona: 'persona_a', body: JSON.stringify({ bio: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000))
-      const steps = [
-        { id: 'c1', role: 'control', description: 'Clean view', origin: fx.origin, pathAndQuery: '/', persona: 'persona_b', action: 'navigate' },
-        { id: 'p1', role: 'probe', description: 'Admin export view', origin: fx.origin, pathAndQuery: '/admin/export', persona: 'persona_b', action: 'dom_xss_sink_hook', enableSinkHook: true },
-      ]
-      const recipe = browserSinkEnvelopeFromSteps({ origin: fx.origin, vulnClass: 'xss_stored', canaryToken: marker, steps })
-      assert.ok(recipe, 'expected browser_sink recipe envelope for T3-20')
-      const res = await verifyReplaySpec({
-        spec: {
-          ...baseReplaySpecFields(fx.origin), kind: 'browser_chain',
-          recipe,
-          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and (.steps.c1.domSinkTraces | length == 0)), confirmed: ((.steps.p1.domSinkTraces | length >= 1) or (.domSinkTraces | length >= 1)), observed: ("sinks=" + ((.domSinkTraces | length) | tostring)), expected: "0 DOM sink hits" }',
-          steps,
-        },
-        broker, browser, backend: new LinuxWorkerBackend(), storage, runId,
-        grant: makeLabGrant(fx.origin, { personas: personaMap }), signal: AbortSignal.timeout(30_000),
-      })
-      assert.equal(res.verdict, 'confirmed')
-    })
   })
 
   test('T3-21: Transpiled template pack matches planted tech stack CVE and suppresses SPA catchall decoy', async (t) => {
@@ -7370,7 +7160,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     await assertZeroKovoOrphans(runId)
   })
 
-  test('T4-11: Second-order cross-persona & cross-endpoint sweep across 20 concurrent requests confirms Stored XSS via ScopedBrowser', async (t) => {
+  test('T4-11: Second-order cross-persona sweep across 20 concurrent requests surfaces the Stored XSS canary', async (t) => {
     const comments: string[] = []
     const fx = await startHttpFixture(t, (req, body, res) => {
       if (req.method === 'POST' && req.url === '/comments') {
@@ -7402,7 +7192,6 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker, injectedOrigin: fx.origin, injectedEndpoint: '/comments', injectedParam: 'text', injectedPersona: 'persona_a' })
 
     const broker = new RequestBroker({ rejectUnauthorized: false, storage })
-    const browser = new ScopedBrowser(broker)
     const grant = makeLabGrant(fx.origin, { personas: personaMap })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'POST', pathAndQuery: '/comments', persona: 'persona_a', body: JSON.stringify({ text: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
@@ -7416,22 +7205,6 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       const surfacedRows = v4.listSecondOrderCanaries(runId, 'surfaced')
       assert.equal(surfacedRows.length, 1, 'Expected cross-persona GET /admin/reports to surface canary')
       assert.equal(surfacedRows[0].surfacedPersona ?? surfacedRows[0].surfaced_persona, 'persona_b')
-      const steps = [
-        { id: 'c1', role: 'control', description: 'Neutral page', origin: fx.origin, pathAndQuery: '/neutral/0', persona: 'persona_b', action: 'navigate' },
-        { id: 'p1', role: 'probe', description: 'Admin export triggers Stored XSS', origin: fx.origin, pathAndQuery: '/admin/reports', persona: 'persona_b', action: 'dom_xss_sink_hook', enableSinkHook: true },
-      ]
-      const recipe = browserSinkEnvelopeFromSteps({ origin: fx.origin, vulnClass: 'xss_stored', canaryToken: marker, steps })
-      assert.ok(recipe, 'expected browser_sink recipe envelope for T4-11')
-      const verified = await verifyReplaySpec({
-        spec: {
-          ...baseReplaySpecFields(fx.origin), kind: 'browser_chain',
-          recipe,
-          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and (.steps.c1.domSinkTraces | length == 0)), confirmed: ((.steps.p1.domSinkTraces | length >= 1) or (.domSinkTraces | length >= 1)), observed: ("sinks=" + ((.domSinkTraces | length) | tostring)), expected: "0 DOM sink hits" }',
-          steps,
-        },
-        broker, browser, backend: new LinuxWorkerBackend(), storage, runId, grant, signal: AbortSignal.timeout(30_000),
-      })
-      assert.equal(verified.verdict, 'confirmed')
     })
   })
 

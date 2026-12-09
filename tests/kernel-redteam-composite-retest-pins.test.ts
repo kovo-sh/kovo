@@ -7,7 +7,7 @@
  *     and never counts toward `hasExpEdge` / `hasTermEdge`.
  *  #1 verify-fix-predicate: a compiled retest whose probe is target-gone-shaped (404 / 409 / 400) is never `fixed`
  *     without a served entitled/liveness arm on the same target.
- *  #4 retest-health: declarative and agent-script adapters fail closed (`baseline_unhealthy`) on an all-404 access read.
+ *  #4 retest-health: the agent-script adapter fails closed (`baseline_unhealthy`) on an all-404 access read.
  *
  * Every rejecting pin has a vulnerable / clean-twin counterpart proving the guard is not a blanket reject.
  */
@@ -26,11 +26,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import {
-  assessDeclarativeRetestHealth,
-  assessRetestHealth,
-  buildAgentScriptRetestInputs,
-} from '../src/server/retest-health.ts'
+import { assessRetestHealth, buildAgentScriptRetestInputs } from '../src/server/retest-health.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import {
   compileVerifyFixPredicate,
@@ -595,46 +591,10 @@ test('#1 compiled Verify Fix: an already-consumed one-shot action (probe 409) is
   assert.notEqual(refused.health?.failureReason, 'baseline_unhealthy', refused.reason)
 })
 
-/* ───────────────────────── #4 declarative + agent-script adapters: all arms 404 ───────────────────────── */
+/* ───────────────────────── #4 agent-script adapter: all arms 404 ───────────────────────── */
 
 const ALL404 = loadCase('retest-declarative-all-arms-404-fp')
 
-function declarativeHealth(statusOf: (ex: CorpusExchange) => number) {
-  const steps = Object.fromEntries(
-    ALL404.exchanges.map(ex => [
-      ex.id,
-      {
-        role: ex.role ?? ex.arm,
-        status: statusOf(ex),
-        personaHandle: ex.persona,
-        method: ex.method,
-        pathAndQuery: ex.pathAndQuery,
-        body: ex.body,
-        headers: ex.responseHeaders,
-      },
-    ]),
-  )
-  const spec = {
-    kind: 'http_chain',
-    category: 'bola',
-    cwe: 'CWE-639',
-    title: 'Cross-tenant invoice read',
-    steps: ALL404.exchanges.map(ex => ({
-      id: ex.id,
-      role: ex.arm,
-      request: { method: ex.method, persona: ex.persona },
-    })),
-  }
-  return assessDeclarativeRetestHealth(
-    spec,
-    {
-      verdict: 'dismissed',
-      outcome: { confirmed: false, controlPassed: true },
-      evidencePayload: { steps },
-    },
-    { receiptBuildable: true },
-  )
-}
 function agentScriptHealth(statusOf: (ex: CorpusExchange) => number) {
   const exchanges: ScriptProofExchange[] = ALL404.exchanges.map(
     ex =>
@@ -660,41 +620,24 @@ function agentScriptHealth(statusOf: (ex: CorpusExchange) => number) {
   return assessRetestHealth(inputs.baseline, inputs.probeArms, inputs.session)
 }
 
-test('#4 declarative + agent-script retest: every arm 404 (target deleted) fails closed to baseline_unhealthy', () => {
+test('#4 agent-script retest: every arm 404 (target deleted) fails closed to baseline_unhealthy', () => {
   assert.equal(ALL404.retest?.expectedFailureReason, 'baseline_unhealthy')
-  for (const [name, health] of [
-    ['declarative', declarativeHealth(ex => ex.status)],
-    ['agent-script', agentScriptHealth(ex => ex.status)],
-  ] as const) {
+  for (const [name, health] of [['agent-script', agentScriptHealth(ex => ex.status)]] as const) {
     assert.equal(health.healthy, false, `${name}: all-404 access read must not be fixed-eligible`)
     assert.equal(health.failureReason, 'baseline_unhealthy', `${name}: ${health.reason}`)
   }
 })
 
-test('#4 twins: a served entitled control with a 404/403 probe stays fixed-eligible; denied-only 403 probe stays fixed-eligible', () => {
+test('#4 twins: a served entitled control with a 404/403 probe stays fixed-eligible', () => {
   const entitledServed = (ex: CorpusExchange) => (ex.id === 'entitled' ? 200 : ex.status)
-  const deniedOnly403 = (ex: CorpusExchange) =>
-    ex.id === 'prb' || ex.id === 'denied' ? 403 : ex.status
   for (const statusOf of [
     entitledServed,
     (ex: CorpusExchange) => (ex.id === 'entitled' ? 200 : 403),
   ]) {
-    assert.equal(
-      declarativeHealth(statusOf).healthy,
-      true,
-      declarativeHealth(statusOf).reason ?? '',
-    )
     assert.equal(
       agentScriptHealth(statusOf).healthy,
       true,
       agentScriptHealth(statusOf).reason ?? '',
     )
   }
-  // Typed 403 refusal on the probe, entitled arm absent from the retest (no served control): unchanged, still healthy.
-  const noEntitled = (ex: CorpusExchange) => (ex.id === 'entitled' ? 403 : deniedOnly403(ex))
-  assert.equal(
-    declarativeHealth(noEntitled).healthy,
-    true,
-    declarativeHealth(noEntitled).reason ?? '',
-  )
 })

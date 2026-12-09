@@ -29,7 +29,6 @@ import {
   extractSpecDedupeFields,
 } from '../src/server/core/dedup/dedupe.ts'
 import type { DedupeCandidate, ExistingFindingRef } from '../src/server/core/dedup/dedupe.ts'
-import { baseFields } from '../src/server/floor-heuristics.ts'
 import { assessHttpChainProofStrength } from '../src/server/kernel/floor/recipe-verdicts.ts'
 import {
   alignClaimClass,
@@ -797,14 +796,12 @@ describe('status-diff confirmation guard', () => {
 
   test('http_chain: a bare 200 -> 500 assertion is rejected for a non-authz (injection) claim', () => {
     const spec = {
-      ...baseFields(
-        'http://127.0.0.1:1',
-        'POST /api/journals/filter passes unrecognized caller keys',
-        'CWE-20',
-        'injection-input',
-        'high',
-        '{ confirmed: (.steps["probe"].status == 500) }',
-      ),
+      version: 1 as const,
+      origin: 'http://127.0.0.1:1',
+      title: 'POST /api/journals/filter passes unrecognized caller keys',
+      category: 'injection-input',
+      cwe: 'CWE-20',
+      severity: 'high' as const,
       kind: 'http_chain' as const,
       steps: [],
       assertionsJq: '{ confirmed: (.steps["probe"].status == 500) }',

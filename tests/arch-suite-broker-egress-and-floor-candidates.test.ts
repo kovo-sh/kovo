@@ -27,8 +27,8 @@ import { type NamedSecret, redact, redactHeaders } from '../src/server/redact.ts
 import { type PlaywrightBrowserLike, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { floorRecipeEnvelopeSchema, summarizeVerifiedReplaySpec } from '../src/replay-spec.ts'
-import { RECEIPT_EXEMPT_HOST_SPEC_KINDS, RETIRED_LEGACY_SPEC_REASON } from '../src/server/verify/floor/floor-recipe-engine.ts'
-import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { RECEIPT_EXEMPT_HOST_SPEC_KINDS } from '../src/server/kernel/floor/engine-verdicts.ts'
+import { RETIRED_LEGACY_SPEC_REASON, retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -783,54 +783,11 @@ describe('deterministic floor candidate enumeration', () => {
         const retest = await retestReplaySpec({ spec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
         assert.equal(retest.verdict, 'inconclusive', `${spec.kind} must never return fixed on retest`)
         assert.equal(retest.replay.outcome.confirmed, false)
-        assert.equal(retest.replay.outcome.reason, RETIRED_LEGACY_SPEC_REASON)
+        assert.match(retest.replay.outcome.reason ?? '', /^legacy_record_without_prove_artifact/)
         const health = retest.replay.evidencePayload.retestHealth as { failureReason?: string; code?: string } | undefined
         assert.equal(health?.failureReason, 'receipt_unbuildable')
         assert.equal(health?.code, 'receipt_unbuildable')
       }
-    })
-    test('retestReplaySpec persisted-recipe path rejects out-of-scope sibling step origins and destructive content', async () => {
-      const broker = new RequestBroker({ transport: async () => ({ status: 200, headers: {}, body: 'ok' }) })
-      const backend = new LocalJqBackend()
-      const grant = makeLabGrant(ORIGIN, { tier: 3, isStateChangeApproved: () => true })
-      const signal = AbortSignal.timeout(5_000)
-      const recipe = floorRecipeEnvelopeSchema.parse({
-        recipeId: 'redirect',
-        args: {
-          origin: ORIGIN,
-          method: 'GET',
-          pathAndQuery: '/login?next=/home',
-          controlPathAndQuery: '/login?next=/home',
-          probePathAndQuery: '/login?next=https://example.invalid/x',
-          vulnClass: 'open_redirect',
-          actor: { handle: 'anonymous', role: 'anonymous' },
-        },
-      })
-      const outOfScopeStepSpec = {
-        ...baseFields,
-        kind: 'http_chain' as const,
-        recipe,
-        steps: [
-          { id: 'c1', role: 'control' as const, description: 'ctl', request: { origin: 'http://127.0.0.1:49999', method: 'GET' as const, pathAndQuery: '/leak' } },
-          { id: 'p1', role: 'probe' as const, description: 'prb', request: { origin: ORIGIN, method: 'GET' as const, pathAndQuery: '/login' } },
-        ],
-      }
-      const scopeRes = await retestReplaySpec({ spec: outOfScopeStepSpec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
-      assert.equal(scopeRes.verdict, 'inconclusive')
-      assert.match(scopeRes.replay.outcome.reason ?? '', /not in approved scope/i)
-      const destructiveSpec = {
-        ...baseFields,
-        kind: 'http_chain' as const,
-        title: 'DROP TABLE users',
-        recipe,
-        steps: [
-          { id: 'c1', role: 'control' as const, description: 'ctl', request: { origin: ORIGIN, method: 'GET' as const, pathAndQuery: '/login' } },
-          { id: 'p1', role: 'probe' as const, description: 'prb', request: { origin: ORIGIN, method: 'GET' as const, pathAndQuery: '/login' } },
-        ],
-      }
-      const destRes = await retestReplaySpec({ spec: destructiveSpec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
-      assert.equal(destRes.verdict, 'inconclusive')
-      assert.match(destRes.replay.outcome.reason ?? '', /destructive-payload denylist/i)
     })
     test('summarizeVerifiedReplaySpec fails closed for unparsed specs, disallowed recipe pairings, and meta-only agent_script rows', () => {
       const validRecipe = floorRecipeEnvelopeSchema.parse({

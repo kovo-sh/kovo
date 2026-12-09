@@ -4,9 +4,8 @@
  * Replays recorded TP/FP host-exchange + claim-envelope transcripts from
  * `tests/parity/corpus/*.json` through ALL live confirmation entry points:
  *   1. `verifyReplaySpec` (strict receipt default, real loopback HTTP + RequestBroker + LocalJqBackend)
- *   2. Floor recipe engine (`receiptCheckForResult` + `runCut3Recipe('injection_fingerprint')`)
- *   3. `evaluateClaims` (`TranscriptStore` + `HostFactLog.fromTranscriptStore`)
- *   4. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
+ *   2. `evaluateClaims` (`TranscriptStore` + `HostFactLog.fromTranscriptStore`)
+ *   3. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
  *
  * Enforces label-permutation invariance (`canonical`, `'other'`, `CWE-20`, `CWE-only`,
  * `free-text title`) and pins all closed per-path fail-open seams.
@@ -23,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { newRun, type HttpMethod } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type BrokerExchangeResult, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
@@ -43,15 +42,7 @@ import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-auto
 import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
-import {
-  RECEIPT_EXEMPT_HOST_SPEC_KINDS,
-  buildReplayReceipt,
-  classifyRetestHealth,
-  isReceiptExemptHostSpec,
-  retestPersistedRecipe,
-} from '../src/server/verify/floor/floor-recipe-engine.ts'
-import { receiptCheckForResult } from '../src/server/kernel/floor/engine-verdicts.ts'
-import { cut3FloorRecipe, runCut3Recipe, type FloorRecipeExecution } from '../src/server/verify/floor/floor-recipes.ts'
+import { RECEIPT_EXEMPT_HOST_SPEC_KINDS, isReceiptExemptHostSpec } from '../src/server/kernel/floor/engine-verdicts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
@@ -71,8 +62,8 @@ import {
   type ReceiptTranscriptEntry,
   type ReceiptVerification,
 } from '../src/server/proof-receipt.ts'
-import { retestPersistedAgentScript, retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { assessDeclarativeRetestHealth, assessRetestHealth, type RetestFailureReason, type RetestHealthAssessment } from '../src/server/retest-health.ts'
+import { retestPersistedAgentScript, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import type { RetestFailureReason, RetestHealthAssessment } from '../src/server/retest-health.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,
@@ -159,10 +150,8 @@ interface ParityCase {
   freeTextLabel?: { title: string; impact?: string }
   paths: {
     replay: boolean
-    floorReceipt: boolean
     evaluateClaims: boolean
     composite: boolean
-    floorInjectionRecipe: boolean
     proofReceipt?: boolean
     retest?: boolean
     /** `buildAgentScriptReceipt` -> production single-hop envelope (`evaluateSingleHopProductionEnvelope`). */
@@ -200,12 +189,6 @@ interface ParityCase {
     resourceTenant?: string
     requiredRole?: RoleName
     expectedImpactEvents?: string[]
-  }
-  injectionRecipe?: {
-    param: string
-    controlValue: string
-    payload: string
-    family?: InjectionFamily
   }
   proofReceipt?: {
     vulnClass?: string
@@ -293,7 +276,6 @@ export const PERMUTATIONS: readonly PermutationKind[] = [
 
 export type ParityEntryPoint =
   | 'verifyReplaySpec'
-  | 'floor-recipe-engine'
   | 'evaluateClaims'
   | 'verifyCompositeReceipt'
 
@@ -308,7 +290,7 @@ export interface OtherLabelLayeringException {
 }
 
 /**
- * R2-11 explicit typed layering table documenting why strict declarative/floor receipt paths
+ * R2-11 explicit typed layering table documenting why strict declarative receipt paths
  * fail closed on unmodelled labels (`other`, `cwe_20`, and schema-required `CWE-0` in
  * `verifyReplaySpec` under `free_text`), while structured-claim (`evaluateClaims`) and
  * self-bound composite (`verifyCompositeReceipt`) entry points confirm genuine TPs.
@@ -339,40 +321,6 @@ export const OTHER_LABEL_EXCEPTION_TABLE: ReadonlyArray<OtherLabelLayeringExcept
     fpExpectedConfirmed: false,
     invariant: 'R2-H-14',
     rationale: 'declarativeReplaySpecSchema mandates /^CWE-\\d{1,5}$/; free-text-only specs carry placeholder CWE-0 which fails closed under CWE-first classification.',
-  },
-  {
-    entryPoint: 'floor-recipe-engine',
-    permutation: 'other',
-    tpExpectedConfirmed: false,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-H-14',
-    rationale: 'receiptCheckForResult has no strict receipt rule for generic "other" labels without CWE or class keywords.',
-  },
-  {
-    entryPoint: 'floor-recipe-engine',
-    permutation: 'cwe_20',
-    tpExpectedConfirmed: false,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-H-14',
-    rationale: 'receiptCheckForResult rejects unmodelled CWE-20 strictly (CWE-first classification forbids keyword bypass).',
-  },
-  {
-    entryPoint: 'floor-recipe-engine',
-    permutation: 'free_text',
-    impactFilter: 'non_injection',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-H-14',
-    rationale: 'When CWE is omitted on an in-memory floor spec, receiptVulnClassFor falls back to unambiguous free-text keywords for non-injection classes so valid TPs confirm while FPs fail closed.',
-  },
-  {
-    entryPoint: 'floor-recipe-engine',
-    permutation: 'free_text',
-    impactFilter: 'injection',
-    tpExpectedConfirmed: false,
-    fpExpectedConfirmed: false,
-    invariant: 'oracle-invariants:594',
-    rationale: 'classifyImpactDescriptor classifies injection strictly from CWE or category (never free-text prose alone) to prevent narrative rebranding; free-text-only injection specs fail closed in receiptCheckForResult.',
   },
   {
     entryPoint: 'evaluateClaims',
@@ -1060,10 +1008,11 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
     assert.ok(archetypes.has(requiredArchetype), `missing R2-11 required archetype: ${requiredArchetype}`)
   }
 
-  // R2-11: Every corpus case MUST assert at least TWO entry points (preventing single-path placeholders).
+  // R2-11: Every corpus case MUST assert at least one live entry point (the floor-recipe engine is deleted, so
+  // floor-only second paths no longer count).
   for (const c of corpus) {
     if (c.side === 'retest') {
-      assert.equal(c.paths.retest, true, `retest case ${c.id} must enable retest (3 engines: floor + declarative + agent-script)`)
+      assert.equal(c.paths.retest, true, `retest case ${c.id} must enable retest (agent-script engine)`)
       continue
     }
     if (c.paths.modernSaas) {
@@ -1072,16 +1021,14 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
     }
     const activeCount = [
       c.paths.replay,
-      c.paths.floorReceipt,
       c.paths.evaluateClaims,
       c.paths.composite,
-      c.paths.floorInjectionRecipe,
       Boolean(c.paths.proofReceipt),
       Boolean(c.paths.agentScriptReceipt),
     ].filter(Boolean).length
     assert.ok(
-      activeCount >= 2,
-      `R2-11: corpus case ${c.id} must assert at least 2 entry points, found ${activeCount}`,
+      activeCount >= 1,
+      `R2-11: corpus case ${c.id} must assert at least 1 live entry point, found ${activeCount}`,
     )
   }
 
@@ -1223,151 +1170,8 @@ test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and
       }
     }
   }
-  // TP/FP verdict parity for the same corpus is enforced through the typed floor-recipe receipt
-  // path (below) and `evaluateClaims`, which remain the live confirmation entry points.
-})
-
-// ============================================================================
-// 3. Entry point 2: Floor recipe engine (receiptCheckForResult + injection_fingerprint)
-// ============================================================================
-
-test('path parity [floor-recipe-engine]: receiptCheckForResult + injection_fingerprint enforce strict parity and echo stripping', async () => {
-  const origin = 'http://127.0.0.1:4100'
-  const corpus = loadCorpus()
-
-  for (const c of corpus.filter(x => x.paths.floorReceipt)) {
-    const personaByHandle = new Map(c.personas.map(p => [p.handle, p]))
-    const stepsOut: Record<string, unknown> = {}
-    const exchanges: BrokerExchangeResult[] = []
-    const exchangeIds: string[] = []
-    for (const [idx, ex] of c.exchanges.entries()) {
-      const exId = `floor-ex-${idx}`
-      const p = ex.persona ? personaByHandle.get(ex.persona) : undefined
-      const json = parseJsonSafe(ex.body)
-      stepsOut[ex.id] = {
-        id: ex.id,
-        role: ex.role,
-        status: ex.status,
-        body: ex.body,
-        ...(json !== undefined ? { json } : {}),
-        mediaType: ex.mediaType,
-        responseHeaders: ex.responseHeaders,
-        requestHeaders: {
-          ...(p ? { [p.headerName]: p.headerValue } : {}),
-          ...(ex.requestHeaders ?? {}),
-        },
-        ...(ex.requestJson !== undefined ? { requestBody: JSON.stringify(ex.requestJson) } : {}),
-        ...(p ? { personaHandle: p.handle, actorRole: p.role, actorTenant: p.tenant, ambientAuth: p.auth } : {}),
-        exchangeId: exId,
-        durationMs: 10,
-      }
-      exchanges.push({
-        exchangeId: exId,
-        origin,
-        method: ex.method,
-        pathAndQuery: ex.pathAndQuery,
-        status: ex.status,
-        headers: ex.responseHeaders,
-        body: ex.body,
-        bodyBytes: Buffer.byteLength(ex.body, 'utf8'),
-        bodySha256: sha256(ex.body),
-        mediaType: ex.mediaType,
-        durationMs: 10,
-        redirectChain: [],
-        secretMatches: [],
-      } as unknown as BrokerExchangeResult)
-      exchangeIds.push(exId)
-    }
-
-    for (const perm of PERMUTATIONS) {
-      const label = permuteLabel(c, perm)
-      const spec = buildReplaySpec(c, origin, label, { allowEmptyCwe: true })
-      const checked = receiptCheckForResult({
-        mode: 'strict',
-        verdict: 'confirmed',
-        outcome: { confirmed: true, controlPassed: true, observed: 'ok', expected: 'blocked' },
-        spec,
-        evidencePayload: {
-          steps: stepsOut,
-          impactGate: { required: true, satisfied: true },
-        },
-        exchangeIds,
-        exchanges,
-      }, buildReplayReceipt)
-      const wantConfirmed = expectedVerdictFor('floor-recipe-engine', c, perm)
-      if (wantConfirmed) {
-        assert.equal(
-          checked.verdict,
-          'confirmed',
-          `TP case ${c.id} MUST confirm in receiptCheckForResult under permutation "${perm}" (reason=${checked.outcome.reason ?? 'none'})`,
-        )
-      } else {
-        assert.notEqual(
-          checked.verdict,
-          'confirmed',
-          `${c.side.toUpperCase()} case ${c.id} MUST NOT confirm in receiptCheckForResult under permutation "${perm}"`,
-        )
-      }
-    }
-  }
-
-  // Floor `injection_fingerprint` recipe path: real fingerprint confirms; status-only, echoed-error, and cross-family mismatch reject!
-  for (const c of corpus.filter(x => x.paths.floorInjectionRecipe && x.injectionRecipe)) {
-    const ir = c.injectionRecipe!
-    const ctlEx = c.exchanges.find(e => e.arm === 'control')!
-    const prbEx = c.exchanges.find(e => e.arm === 'probe')!
-    const exec = await runCut3Recipe(
-      cut3FloorRecipe('injection_fingerprint', {
-        origin,
-        method: ctlEx.method,
-        pathAndQuery: ctlEx.pathAndQuery,
-        vulnClass: c.canonicalLabel.vulnClass ?? 'sqli',
-        param: ir.param,
-        controlValue: ir.controlValue,
-        payload: ir.payload,
-        ...(ir.family ? { family: ir.family } : {}),
-        actor: { handle: 'anonymous' },
-      }),
-      {
-        runId: `parity_floor_${c.id}`,
-        request: (req) => {
-          const ex = req.arm === 'control' ? ctlEx : prbEx
-          return {
-            status: ex.status,
-            body: ex.body,
-            json: parseJsonSafe(ex.body),
-            responseHeaders: ex.responseHeaders,
-          }
-        },
-      },
-    )
-    assert.equal(
-      exec.result.confirmed,
-      c.expected.confirmed,
-      `floor injection_fingerprint recipe mismatch for ${c.id}: expected ${c.expected.confirmed}, got ${exec.result.confirmed} (${exec.result.verification.reason})`,
-    )
-  }
-
-  // Cross-family mismatch in floor injection_fingerprint recipe (declared sqli, response carries shell error)
-  const crossFamily = await runCut3Recipe(
-    cut3FloorRecipe('injection_fingerprint', {
-      origin,
-      method: 'GET',
-      pathAndQuery: '/api/search?q=books',
-      vulnClass: 'sqli',
-      param: 'q',
-      controlValue: 'books',
-      payload: 'books;',
-      actor: { handle: 'anonymous' },
-    }),
-    {
-      runId: 'parity_floor_cross_family',
-      request: (req) => req.arm === 'control'
-        ? { status: 200, body: '{"items":[]}', json: { items: [] } }
-        : { status: 500, body: '{"error":"sh: 1: kovo_cmd: not found"}', json: { error: 'sh: 1: kovo_cmd: not found' } },
-    },
-  )
-  assert.equal(crossFamily.result.confirmed, false, 'sqli recipe must reject unrelated cmdi fingerprint via family binding')
+  // TP/FP verdict parity for the same corpus is enforced through `evaluateClaims` and
+  // `verifyCompositeReceipt`, which remain the live confirmation entry points.
 })
 
 // ============================================================================
@@ -1946,12 +1750,10 @@ test('isPureJobOrHandleStubChain: rejects pure job/handle stubs while preserving
   assert.equal(isPureJobOrHandleStubChain(persistedWithAck), false)
 })
 
-test('static hygiene guards: thin verifier LOC, typed Tier-1 recipe gate, and zero unstripped matchInjectionFingerprint', () => {
+test('static hygiene guards: thin verifier LOC and zero unstripped matchInjectionFingerprint', () => {
   const moveLedger = loadRepoMoveLedger(REPO_ROOT)
   const replayVerifier = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/replay-verifier.ts', moveLedger)), 'utf8')
   const verifyClaims = readFileSync(join(REPO_ROOT, 'src/server/verify-claims.ts'), 'utf8')
-  const floorRecipes = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/floor-recipes.ts', moveLedger)), 'utf8')
-  const floorRecipeEngine = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/floor-recipe-engine.ts', moveLedger)), 'utf8')
 
   const replayLines = replayVerifier.split('\n').length
   const verifyClaimsLines = verifyClaims.split('\n').length
@@ -1962,15 +1764,12 @@ test('static hygiene guards: thin verifier LOC, typed Tier-1 recipe gate, and ze
 
   // The retired jq VM must not return: no jq diff import, no assertion-outcome schema eval.
   assert.doesNotMatch(replayVerifier, /diffResponse|replayAssertionOutcomeSchema/, 'replay-verifier.ts must not regrow a jq assertion VM')
-  // Every typed floor recipe confirmation is gated by the Track A2 Tier-1 universal primitive.
-  assert.ok(floorRecipeEngine.includes('export function applyTier1Gate('), 'floor-recipe-engine.ts must own the Tier-1 recipe gate')
 
   assert.doesNotMatch(verifyClaims, /\bmatchInjectionFingerprint\s*\(/, 'verify-claims.ts must route all fingerprint matches through matchStrippedInjectionFingerprint')
-  assert.doesNotMatch(floorRecipes, /\bmatchInjectionFingerprint\s*\(/, 'floor-recipes.ts must route all fingerprint matches through matchStrippedInjectionFingerprint')
 })
 
 // ============================================================================
-// 7. R2-04: Three-Engine Retest Parity Corpus (floor, declarative, agent-script)
+// 7. R2-04: Retest Parity Corpus (agent-script engine)
 // ============================================================================
 
 async function parityRpcCall(
@@ -2118,7 +1917,7 @@ function makeRetestScriptBackend(
   }
 }
 
-test('R2-04 retest parity [floor + declarative + agent-script]: drifted session, unbuildable receipt, and composite stage rejection ALWAYS return inconclusive; genuine clean fix returns fixed', async (t) => {
+test('R2-04 retest parity [agent-script]: drift/unbuildable/composite-rejected stay inconclusive; clean fix is fixed', async t => {
   const retestCases = loadCorpus().filter(c => c.paths.retest && c.retest)
   assert.ok(retestCases.length >= 4, `expected >= 4 retest corpus cases, found ${retestCases.length}`)
   const scenarios = new Set(retestCases.map(c => c.retest!.scenario))
@@ -2151,140 +1950,13 @@ test('R2-04 retest parity [floor + declarative + agent-script]: drifted session,
     await new Promise<void>(resolveClose => server.close(() => resolveClose()))
   })
 
-  const jqBackend = new LocalJqBackend()
   const broker = new RequestBroker({ rejectUnauthorized: false })
 
   for (const c of retestCases) {
     const rt = c.retest!
     const grant = buildGrant(origin, c.personas)
 
-    // --- Engine 1: Floor recipe engine (retestPersistedRecipe / classifyRetestHealth) ---
-    if (rt.scenario === 'drifted_session' || rt.scenario === 'clean_fix') {
-      activeCase = c
-      stepCursor = 0
-      const floorRes = await retestPersistedRecipe({
-        envelope: {
-          recipeId: 'access_boundary',
-          args: {
-            origin,
-            method: 'GET',
-            pathAndQuery: '/api/invoices/inv_victim_9',
-            vulnClass: 'bola',
-            owner: { handle: 'owner_a', role: 'owner', tenant: 'tenant-a' },
-            denied: { handle: 'viewer_b', role: 'viewer', tenant: 'tenant-b' },
-            probe: { handle: 'member_b', role: 'member', tenant: 'tenant-b' },
-          },
-        },
-        specKind: 'http_chain',
-        vulnClass: 'bola',
-        endpoint: '/api/invoices/inv_victim_9',
-        origin,
-        broker,
-        grant,
-        signal: AbortSignal.timeout(10_000),
-      })
-      assert.equal(floorRes.verdict, rt.expectedVerdict, `floor verdict mismatch on ${c.id}: ${floorRes.replay.outcome.reason ?? ''}`)
-      const floorHealth = floorRes.replay.evidencePayload.retestHealth as RetestHealthAssessment
-      assert.equal(floorHealth.failureReason, rt.expectedFailureReason, `floor failureReason mismatch on ${c.id}`)
-      assert.equal(floorHealth.healthy, rt.expectedVerdict === 'fixed')
-    } else if (rt.scenario === 'unbuildable_receipt') {
-      const unbuildableExec = {
-        result: {
-          recipeId: 'persisted_mutation',
-          confirmed: false,
-          steps: c.exchanges.map((ex, i) => ({
-            exchangeId: `floor-ex-${i}`,
-            role: ex.role,
-            arm: ex.arm,
-            method: ex.method,
-            pathAndQuery: ex.pathAndQuery,
-            status: ex.status,
-            durationMs: 5,
-          })),
-          exchangeIds: ['floor-ex-0', 'floor-ex-1'],
-          oobEventIds: [],
-          transcript: { entries: [] },
-          verification: { confirmed: false, vulnClass: 'other', rule: 'none', reason: 'ProofReceipt could not be built.', observed: '', expected: '' },
-        },
-        receipt: { vulnClass: 'other', target: { origin, method: 'POST', pathAndQuery: '/api/inbox/alert-1/read' }, exchangeIds: [], oobEventIds: [], browserTraceIds: [], claimedDelta: '' },
-        failure: { code: 'recipe_error', message: 'ProofReceipt could not be built from mutating boundary without readback.', missingRoles: ['verified_proof_receipt'] },
-      } as unknown as FloorRecipeExecution
-      const floorHealth = classifyRetestHealth(unbuildableExec)
-      assert.equal(floorHealth.healthy, false, `floor must mark ${c.id} unhealthy`)
-      assert.equal(floorHealth.failureReason, 'receipt_unbuildable')
-    } else if (rt.scenario === 'composite_stage_rejected') {
-      const compHealth = assessRetestHealth(
-        { controlArms: [{ role: 'hop2_ctl', status: 403, authenticated: true, allowDenied: true }] },
-        { arms: [{ role: 'hop2_prb', status: 403, authenticated: true }] },
-        { compositeRejectedStage: rt.failedStage ?? 'edge_binding', failureDetail: 'Composite edge_binding stage rejected.' },
-      )
-      assert.equal(compHealth.healthy, false, `floor/shared assessor must mark ${c.id} unhealthy`)
-      assert.equal(compHealth.failureReason, 'composite_stage_rejected')
-    }
-
-    // --- Engine 2: Declarative replay engine (retestReplaySpec) ---
-    // Track D Cut 2: raw declarative `http_chain` is retired, so the declarative leg persists the
-    // same typed `access_boundary` recipe envelope as the floor engine. Retest then re-runs the
-    // recipe and validates a fresh ProofReceipt instead of the deleted jq VM.
-    activeCase = c
-    stepCursor = 0
-    const declSpec = {
-      ...buildReplaySpec(c, origin, c.canonicalLabel),
-      recipe: {
-        recipeId: 'access_boundary',
-        args: {
-          origin,
-          method: 'GET',
-          pathAndQuery: '/api/invoices/inv_victim_9',
-          vulnClass: 'bola',
-          owner: { handle: 'owner_a', role: 'owner', tenant: 'tenant-a' },
-          denied: { handle: 'viewer_b', role: 'viewer', tenant: 'tenant-b' },
-          probe: { handle: 'member_b', role: 'member', tenant: 'tenant-b' },
-        },
-      },
-    } as DeclarativeReplaySpec
-    if (rt.scenario === 'composite_stage_rejected') {
-      const declReplay = await verifyReplaySpec({ spec: declSpec, broker, backend: jqBackend, grant, signal: AbortSignal.timeout(10_000), envelopeTrust: 'host_persisted' })
-      const declHealth = assessDeclarativeRetestHealth(declSpec, {
-        ...declReplay,
-        evidencePayload: {
-          ...declReplay.evidencePayload,
-          compositeVerification: { confirmed: false, failedStage: rt.failedStage ?? 'edge_binding', reason: 'Edge hop_1 -> hop_2 missing consumed capability attestation.' },
-        },
-      }, { receiptBuildable: true })
-      assert.equal(declHealth.healthy, false, `declarative health must reject ${c.id}`)
-      assert.equal(declHealth.failureReason, 'composite_stage_rejected')
-    } else if (rt.scenario === 'unbuildable_receipt') {
-      // The declarative corpus case pins the shared health mapping: a replay with healthy
-      // baseline/probe arms but no buildable ProofReceipt is `receipt_unbuildable`, never `fixed`.
-      const declHealth = assessDeclarativeRetestHealth(declSpec, {
-        verdict: 'inconclusive',
-        outcome: { confirmed: false, controlPassed: true, reason: 'ProofReceipt could not be built.' },
-        evidencePayload: {
-          steps: {
-            entitled: { role: 'control', status: 200, personaHandle: 'owner_a', method: 'GET' },
-            probe: { role: 'probe', status: 403, personaHandle: 'member_b', method: 'GET' },
-          },
-        },
-      }, { receiptBuildable: false })
-      assert.equal(declHealth.healthy, false, `declarative health must reject ${c.id}`)
-      assert.equal(declHealth.failureReason, rt.expectedFailureReason, `declarative failureReason mismatch on ${c.id}`)
-    } else {
-      const declRetest = await retestReplaySpec({
-        spec: declSpec,
-        broker,
-        backend: jqBackend,
-        grant,
-        envelopeTrust: 'host_persisted',
-        signal: AbortSignal.timeout(10_000),
-      })
-      assert.equal(declRetest.verdict, rt.expectedVerdict, `declarative verdict mismatch on ${c.id}: ${declRetest.replay.outcome.reason ?? ''}`)
-      const declHealth = declRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment
-      assert.equal(declHealth.failureReason, rt.expectedFailureReason, `declarative failureReason mismatch on ${c.id}`)
-      assert.equal(declHealth.healthy, rt.expectedVerdict === 'fixed')
-    }
-
-    // --- Engine 3: Agent-script engine (retestPersistedAgentScript) ---
+    // --- Agent-script engine (retestPersistedAgentScript) ---
     activeCase = c
     stepCursor = 0
     const scriptText = `// parity retest script for ${c.id}\nexport default async () => ({ ok: true })\n`

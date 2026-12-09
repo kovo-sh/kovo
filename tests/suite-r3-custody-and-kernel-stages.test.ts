@@ -93,7 +93,6 @@ import {
   handleProveInjection,
 } from '../src/server/verify-prove-handlers.ts'
 import type { ProveHandlerHost, ProveHttpExchangeStamps } from '../src/server/verify-prove-handlers.ts'
-import { cut3FloorRecipe, runCut3Recipe } from '../src/server/verify/floor/floor-recipes.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/verify/script/verify-support.ts'
 
 // Consolidated from tests/r3-16-custody-nonce.test.ts.
@@ -845,7 +844,7 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
   //         + N3' Own-API-Key Self-Service FP Guard + bindStamp(payloadJson=null) Preservation
   // ============================================================================
 
-  test('R3-16 Test 9 (B1 E2E + N3\'): handler->transcript->verifyReceipt with real runId confirms timing/boolean/expression/redirect TPs and rejects E2/R2/runB/no-runId reuse', async () => {
+  test('R3-16 Test 9 (B1 E2E + N3\'): handler->transcript->verifyReceipt with real runId confirms timing/boolean/expression TPs and rejects E2/R2/runB/no-runId reuse', async () => {
     // Helper: build a ProveHandlerHost wired to a TranscriptStore that records stamps & returns them to HostFactLog
     const makeE2eHost = (
       runId: string,
@@ -988,36 +987,6 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     assert.equal(verifyReceipt(exprReceipt, { ...exprTx, runId: 'run-B' }, { runId: 'run-B' }).confirmed, false, 'expression stamp reused on run B must reject')
     assert.equal(verifyReceipt(exprReceipt, { entries: exprTx.entries }).confirmed, false, 'expression without host runId must reject')
 
-    // 4. REDIRECT E2E: cut3FloorRecipe('redirect') -> full tuple mint + post-send per-probe child stamp -> verifyReceipt
-    const redirRunId = 'run-e2e-redir-1'
-    const redirExec = await runCut3Recipe(cut3FloorRecipe('redirect', {
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: '/auth/Go?next=https://{{redirectHost}}/cb',
-      controlPathAndQuery: '/auth/Go?next=/dashboard',
-      probePathAndQuery: '/auth/Go?next=https://{{redirectHost}}/cb',
-      vulnClass: 'open_redirect',
-      actor: { handle: 'alice', role: 'member', tenant: 'acme', auth: 'cookie' },
-    }), {
-      runId: redirRunId,
-      request(spec) {
-        const next = new URL(spec.pathAndQuery, ORIGIN).searchParams.get('next') ?? '/home'
-        return { status: 302, responseHeaders: { location: next }, body: '' }
-      },
-    })
-    assert.equal(redirExec.result.confirmed, true, `Redirect E2E TP must confirm: ${redirExec.result.verification.reason}`)
-    const redirTx = redirExec.result.transcript
-    const redirProbeEntry = redirTx.entries!.find(e => e.step.arm === 'probe')!
-    assert.equal(redirProbeEntry.hostRedirectCanary?.nonceStamp?.exchangeId, redirProbeEntry.exchangeId, 'redirect probe must carry exchangeId-bound child stamp')
-    assert.equal(redirProbeEntry.hostRedirectCanary?.nonceStamp?.runId, redirRunId)
-    // Negatives: cite exact redirect stamp on E2, route R2, run B, or with no runId -> ALL REJECT
-    const e2RedirEntries = redirTx.entries!.map(e => e.step.arm === 'probe' ? { ...e, exchangeId: 'e2-other', step: { ...e.step, id: 'e2-other' } } : e)
-    assert.equal(verifyReceipt(buildProofReceipt({ ...redirExec.receipt, exchangeIds: e2RedirEntries.map(e => e.exchangeId) }), { ...redirTx, entries: e2RedirEntries }, { runId: redirRunId }).confirmed, false, 'redirect stamp reused on E2 must reject')
-    const r2RedirEntries = redirTx.entries!.map(e => ({ ...e, step: { ...e.step, route: '/auth/Other', pathAndQuery: e.step.pathAndQuery?.replace('/auth/Go', '/auth/Other') } }))
-    assert.equal(verifyReceipt(buildProofReceipt({ ...redirExec.receipt, target: { ...redirExec.receipt.target, pathAndQuery: redirExec.receipt.target.pathAndQuery?.replace('/auth/Go', '/auth/Other') } }), { ...redirTx, entries: r2RedirEntries }, { runId: redirRunId }).confirmed, false, 'redirect stamp reused on route R2 must reject')
-    assert.equal(verifyReceipt(redirExec.receipt, { ...redirTx, runId: 'run-B' }, { runId: 'run-B' }).confirmed, false, 'redirect stamp reused on run B must reject')
-    assert.equal(verifyReceipt(redirExec.receipt, { entries: redirTx.entries }).confirmed, false, 'redirect without host runId must reject')
-
     // 5. N3' Self-service own-API-key readback (no tenant field, non-admin route, anon 401) -> MUST REJECT
     const selfKeyReceipt = buildProofReceipt({
       vulnClass: 'info_disclosure',
@@ -1049,11 +1018,11 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
   })
 
   // ============================================================================
-  // Test 10 (R3-05 C1a, C1b, C2): Strict caller-omission rejection, strictly
-  // monotonic bindStamp (E1/R1 -> R2/E2 returns null), and mandatory FloorRecipeDeps.runId
+  // Test 10 (R3-05 C1a, C1b): Strict caller-omission rejection and strictly
+  // monotonic bindStamp (E1/R1 -> R2/E2 returns null)
   // ============================================================================
 
-  test('R3-16 Test 10 (C1a/C1b/C2): verifyStamp rejects omitted non-null dims, bindStamp is strictly monotonic, and floor recipes reject blank runId', async () => {
+  test('R3-16 Test 10 (C1a/C1b): verifyStamp rejects omitted non-null dims and bindStamp is strictly monotonic', () => {
     const ledger = new NonceLedger()
     const runId = 'run-c1-strict-1'
     const parent = ledger.mintStamp(
@@ -1090,17 +1059,6 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     assert.equal(ledger.bindStamp(bound, { armRole: 'control' }), null, 'overriding armRole must return null')
     assert.equal(ledger.bindStamp(bound, { route: null }), null, 'clearing non-null route to null must return null')
     assert.ok(ledger.bindStamp(bound, { route: '/api/R1', exchangeId: 'E1' }, 'E1'), 'idempotent repeat of identical parent dims succeeds')
-
-    // C2: FloorRecipeDeps.runId is mandatory (blank/missing throws fail-closed)
-    await assert.rejects(
-      () => runCut3Recipe(cut3FloorRecipe('redirect', {
-        origin: ORIGIN, method: 'GET', pathAndQuery: '/auth/Go?next=/home',
-        controlPathAndQuery: '/auth/Go?next=/home', probePathAndQuery: '/auth/Go?next=https://{{redirectHost}}/ok',
-        vulnClass: 'open_redirect', actor: { handle: 'alice', role: 'member', tenant: 'acme' },
-      }), { runId: '', request: () => ({ status: 302, body: '' }) }),
-      /runId/i,
-      'C2: runCut3Recipe must throw fail-closed when FloorRecipeDeps.runId is empty',
-    )
   })
 })
 

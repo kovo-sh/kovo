@@ -1,5 +1,5 @@
 /**
- * Typed semantic protocol outcomes (C8-S2) for retest health, Verify Fix predicates, floor recipes, and session expiry.
+ * Typed semantic protocol outcomes (C8-S2) for retest health, Verify Fix predicates, and session expiry.
  *
  *   - GraphQL / tRPC `200` FORBIDDEN / UNAUTHENTICATED envelopes are denials (patched), never a served bypass;
  *   - a 302 to the auth target (codec-recognized or calibrated against the anon control) is a healed boundary;
@@ -15,7 +15,6 @@ import { assessRetestHealth, calibrateAnonRedirects, classifyRetestArmOutcome, d
 import { compileVerifyFixPredicate, evaluateCompiledVerifyFixPredicate } from '../src/server/verify-fix-predicate.ts'
 import { detectSessionExpiry, fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
 import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-expiry.ts'
-import { floorRecipe, runFloorRecipe, type AccessBoundaryArgs, type FloorExchange, type FloorRecipeDeps, type FloorRequestSpec } from '../src/server/verify/floor/floor-recipes.ts'
 
 const KEY = 'c8-s2-signing-key-0123456789abcdef'
 const RETEST_KEY = 'c8-s2-retest-key-fedcba9876543210'
@@ -165,38 +164,6 @@ test('Verify Fix: still-vulnerable GraphQL probe -> reproduced; clean twin (200 
   assert.equal(vuln.verdict, 'reproduced', vuln.reason)
   const twin = evaluateCompiledVerifyFixPredicate(compileGql(), gqlRetest({ json: gqlDenied('FORBIDDEN') }), RETEST_KEY)
   assert.notEqual(twin.verdict, 'reproduced', 'a 200 status carrying a typed denial is never a bypass')
-})
-
-/* ───────────── floor recipe clean twin ───────────── */
-
-const TRPC_PATH = '/api/trpc/invoice.get?input=%7B%22id%22%3A42%7D'
-const trpcForbidden = { error: { json: { message: 'FORBIDDEN', code: -32003, data: { code: 'FORBIDDEN', httpStatus: 403 } } } }
-const trpcServed = { result: { data: { json: { id: 42, owner_id: 'u-owner', total: 1200 } } } }
-
-function trpcFloorDeps(probeJson: unknown): FloorRecipeDeps {
-  let seq = 0
-  return {
-    runId: 'run-c8-s2-trpc',
-    request: (spec: FloorRequestSpec): FloorExchange => {
-      const json = spec.role === 'entitled_read' ? trpcServed : spec.role === 'denied_control' ? trpcForbidden : probeJson
-      return { status: 200, json, body: JSON.stringify(json), responseHeaders: { 'content-type': 'application/json' } }
-    },
-    nextExchangeId: () => `c8-${++seq}`,
-  }
-}
-const trpcAccessArgs = (): AccessBoundaryArgs => ({
-  origin: ORIGIN, method: 'GET', pathAndQuery: TRPC_PATH, vulnClass: 'bola',
-  owner: { handle: 'owner', role: 'owner', tenant: 'acme' }, probe: { handle: 'viewer', role: 'viewer', tenant: 'acme' },
-  denied: { handle: 'peer', role: 'viewer', tenant: 'acme' }, requiredRole: 'admin',
-})
-
-test('floor access_boundary over tRPC: 200 FORBIDDEN control is a denial; clean twin (probe 200 FORBIDDEN) never confirms', async () => {
-  const roles = (run: Awaited<ReturnType<typeof runFloorRecipe>>) => (run.failure?.requireFailures ?? []).map(f => f.role)
-  const vuln = await runFloorRecipe(floorRecipe('access_boundary', trpcAccessArgs()), trpcFloorDeps(trpcServed))
-  assert.deepEqual(roles(vuln), [], 'served probe + 200-envelope denied control pass every recipe precondition (the kernel owns the verdict)')
-  const twin = await runFloorRecipe(floorRecipe('access_boundary', trpcAccessArgs()), trpcFloorDeps(trpcForbidden))
-  assert.equal(twin.result.confirmed, false, 'clean twin must stay reproduced=false')
-  assert.deepEqual(roles(twin), ['probe_request'], 'the 200 denial envelope is not a served probe')
 })
 
 /* ───────────── session expiry + typed re-auth ───────────── */

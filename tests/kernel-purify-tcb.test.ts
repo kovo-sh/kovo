@@ -10,9 +10,7 @@
  *   3. `hydrateCryptoScope` derives `persistedImpact` & `targetTenant` ONLY from a host-verified,
  *      target-bound, non-stub, non-masked `verifiedPostMutationReadbackId` (requiring a bracketing
  *      baseline delta or in-chain newly created entity when the replay response is a stub/thin ack).
- *   4. `runId` is forwarded through `executeFloorRecipeById` and `TranscriptStore`; `floor-recipes`
- *      emits 3-arm boolean triangles (`benign_baseline` + `boolean_control` + `boolean_probe`),
- *      >= 5 timing rounds, and optional `before_read`/`after_read` exchanges for `race_burst`.
+ *   4. `runId` is forwarded through `TranscriptStore`.
  *   5. Confirmation-kernel purity reaches strict zero (`0` violations) and all ejected non-verdict
  *      files stay outside `scripts/kernel-manifest.json`.
  */
@@ -34,8 +32,6 @@ import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.t
 import { isJobOrHandleStub } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { cut3FloorRecipe, floorRecipe, runCut3Recipe, runFloorRecipe } from '../src/server/verify/floor/floor-recipes.ts'
-import { executeFloorRecipeById } from '../src/server/verify/floor/floor-recipe-engine.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const ORIGIN = 'https://app.example.test'
@@ -276,95 +272,9 @@ test('Cut C2 #3 (B1/S8): hydrateCryptoScope requires target-bound non-stub readb
   assert.equal(s8Hydrated.targetTenant, 'tenant-a', 'S8: worker cannot steer targetTenant to an unregistered decoy tenant')
 })
 
-test('Cut C2 #4: runId forwarding and floor-recipes boolean 3-arm / timing >=5 / race_burst readbacks', async () => {
+test('Cut C2 #4: runId forwarding through TranscriptStore', () => {
   const store = new TranscriptStore(undefined, { runId: 'run-mk-c2-42' })
   assert.equal(store.runId, 'run-mk-c2-42')
-
-  let counter = 0
-  const fakeSend = async (spec: { method: string; pathAndQuery: string; role?: string }) => {
-    counter += 1
-    return {
-      exchangeId: `ex-${counter}`,
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ok: true, count: counter, role: spec.role }),
-      json: { ok: true, count: counter, role: spec.role },
-      durationMs: spec.role === 'timing_probe' ? 350 : 20,
-      timestampMs: 1_000 + counter * 10,
-    }
-  }
-
-  // Boolean mode emits 3 arms per round (benign_baseline, boolean_control, boolean_probe).
-  const boolRes = await runFloorRecipe(floorRecipe('boolean_or_timing', {
-    origin: ORIGIN,
-    vulnClass: 'sqli',
-    method: 'GET',
-    mode: 'boolean',
-    param: 'id',
-    pathAndQuery: '/api/items?id=1',
-    controlPathAndQuery: '/api/items?id=1',
-    probePathAndQuery: '/api/items?id=2',
-    rounds: 2,
-  }), { request: fakeSend, runId: 'run-mk-c2-bool' })
-  assert.equal(boolRes.result.steps.length, 6, '2 rounds x 3 arms (benign_baseline, boolean_control, boolean_probe)')
-  assert.deepEqual(boolRes.result.steps.slice(0, 3).map(s => s.role), ['benign_baseline', 'boolean_control', 'boolean_probe'])
-
-  // Timing mode emits >= 5 control/probe pairs (>= 10 exchanges).
-  const timingRes = await runFloorRecipe(floorRecipe('boolean_or_timing', {
-    origin: ORIGIN,
-    vulnClass: 'sqli_time',
-    method: 'GET',
-    mode: 'timing',
-    pathAndQuery: '/api/items?id=1',
-    controlPathAndQuery: '/api/items?id=1',
-    probePathAndQuery: '/api/items?id=1-delay',
-  }), { request: fakeSend, runId: 'run-mk-c2-time' })
-  assert.ok(timingRes.result.steps.length >= 10, `expected >= 10 timing exchanges (5 pairs), got ${timingRes.result.steps.length}`)
-
-  // conserved_balance emits baseline_read and post_read bracketing the burst + serial control.
-  let burstIdx = 0
-  const raceRes = await runCut3Recipe(cut3FloorRecipe('conserved_balance', {
-    origin: ORIGIN,
-    vulnClass: 'race_double_spend',
-    method: 'POST',
-    pathAndQuery: '/api/redeem',
-    burst: 3,
-    actor: { handle: 'member_a', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null },
-    body: { code: 'ONCE', amount: 10 },
-    readback: { method: 'GET', pathAndQuery: '/api/wallet' },
-    balanceField: 'balance',
-    unitDebit: 10,
-  }), {
-    runId: 'run-mk-c2-race',
-    request: async (spec) => {
-      burstIdx += 1
-      return {
-        exchangeId: `rx-${burstIdx}`,
-        status: spec.method === 'GET' ? 200 : (burstIdx <= 3 ? 200 : 409),
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(spec.method === 'GET' ? { balance: burstIdx === 1 ? 100 : 80 } : { accepted: burstIdx <= 3 }),
-        json: spec.method === 'GET' ? { balance: burstIdx === 1 ? 100 : 80 } : { accepted: burstIdx <= 3 },
-        durationMs: 10,
-        timestampMs: 2_000 + burstIdx * 10,
-      }
-    },
-  })
-  assert.equal(raceRes.result.steps[0]?.role, 'baseline_read')
-  assert.ok(raceRes.result.steps.some(s => s.role === 'post_read'))
-
-  // executeFloorRecipeById forwards runId through recipe execution cleanly without throwing.
-  const execRes = await executeFloorRecipeById('boolean_or_timing', {
-    origin: ORIGIN,
-    vulnClass: 'sqli',
-    method: 'GET',
-    mode: 'boolean',
-    param: 'id',
-    pathAndQuery: '/api/items?id=1',
-    controlPathAndQuery: '/api/items?id=1',
-    probePathAndQuery: '/api/items?id=2',
-    rounds: 2,
-  }, { request: fakeSend, runId: 'run-mk-c2-exec' })
-  assert.equal(execRes.result.steps.length, 6)
 })
 
 test('Cut C2 #5 (S4/S5/S6): TCB reaches 0 strict purity violations, includes safe-regex.ts, enforces updateHostStamps allowlist, and enforces autoDag edges-only', () => {

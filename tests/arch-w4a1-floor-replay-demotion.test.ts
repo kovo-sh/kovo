@@ -25,7 +25,6 @@ import {
   validateLedgerEntries,
 } from '../scripts/lib/path-aliases.ts'
 import type { DeclarativeReplaySpec, ReplayAssertionOutcome } from '../src/replay-spec.ts'
-import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   applyReceiptGate,
   assessBflaImpact,
@@ -37,22 +36,14 @@ import {
   type BuiltReplayReceipt,
   type ReceiptCheckInput,
 } from '../src/server/kernel/floor/engine-verdicts.ts'
-import * as engineVerdicts from '../src/server/kernel/floor/engine-verdicts.ts'
 import { assessHttpChainProofStrength, classifyHttpChainAssertion, settleFloorRecipeVerdict } from '../src/server/kernel/floor/recipe-verdicts.ts'
-import * as recipeVerdicts from '../src/server/kernel/floor/recipe-verdicts.ts'
 import { buildProofReceipt, type ProofReceipt, type ReceiptVerification } from '../src/server/proof-receipt.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import * as verifyEngine from '../src/server/verify/floor/floor-recipe-engine.ts'
-import * as verifyRecipes from '../src/server/verify/floor/floor-recipes.ts'
 import * as verifyReplay from '../src/server/verify/replay/replay-verifier.ts'
-import type { FloorExchange, FloorRecipeDeps, FloorRequestSpec, PersistedMutationArgs } from '../src/server/verify/floor/floor-recipes.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'https://app.example.invalid'
 
 const MOVES = [
-  ['src/server/floor-recipes.ts', 'src/server/verify/floor/floor-recipes.ts'],
-  ['src/server/floor-recipe-engine.ts', 'src/server/verify/floor/floor-recipe-engine.ts'],
   ['src/server/replay-verifier.ts', 'src/server/verify/replay/replay-verifier.ts'],
 ] as const
 const KERNEL_FLOOR_FILES = ['src/server/kernel/floor/recipe-verdicts.ts', 'src/server/kernel/floor/engine-verdicts.ts'] as const
@@ -61,9 +52,9 @@ const DEMOTED_FILES = MOVES.flatMap(([from, to]) => [from, to])
 const read = (rel: string): string => readFileSync(join(REPO_ROOT, rel), 'utf8')
 
 describe('1. Scoped W4 move-ledger entries + retired D3=A shims', () => {
-  test('exactly the 3 W4 verify/ moves, fingerprinted, resolvable, shim-expiring at W4-D', () => {
+  test('the W4 verify/replay move is fingerprinted, resolvable, shim-expiring at W4-D', () => {
     const ledger = loadRepoMoveLedger(REPO_ROOT)
-    const mine = ledger.moves.filter(m => m.wave === 'W4' && (m.to.startsWith('src/server/verify/floor/') || m.to.startsWith('src/server/verify/replay/')))
+    const mine = ledger.moves.filter(m => m.wave === 'W4' && m.to.startsWith('src/server/verify/replay/'))
     assert.deepEqual(mine.map(m => `${m.from}->${m.to}`).sort(), MOVES.map(([f, t]) => `${f}->${t}`).sort())
     for (const m of mine) {
       assert.equal(m.kind, 'move')
@@ -77,11 +68,7 @@ describe('1. Scoped W4 move-ledger entries + retired D3=A shims', () => {
   })
 
   test('each flat D3=A shim is retired (W4-D) and the verify/ module carries the runtime exports', () => {
-    const canonicals: Array<[string, Record<string, unknown>]> = [
-      ['floor-recipes', verifyRecipes],
-      ['floor-recipe-engine', verifyEngine],
-      ['replay-verifier', verifyReplay],
-    ]
+    const canonicals: Array<[string, Record<string, unknown>]> = [['replay-verifier', verifyReplay]]
     for (const [[from, to], [name, canonical]] of MOVES.map((m, i) => [m, canonicals[i]!] as const)) {
       assert.equal(existsSync(join(REPO_ROOT, from)), false, `${name}: flat D3=A shim must be deleted after W4-D`)
       assert.notEqual(read(to), `export * from './${to.slice('src/server/'.length)}'\n`, `${name} must be the real module`)
@@ -134,11 +121,6 @@ describe('2. Kernel membership, purity and layering', () => {
       assert.equal(existsSync(join(REPO_ROOT, from)), false, `${from}: retired shim must stay deleted`)
       assert.deepEqual(scanSourceForVerdictTripwires(to, read(to)), [], `${to} tripwire hits`)
     }
-    const verify = read('src/server/verify/floor/floor-recipe-engine.ts')
-    for (const moved of ['assessBflaImpact', 'assessHttpChainProofStrength', 'applyReceiptGate', 'receiptCheckForResult', 'assessRetestHealth']) {
-      assert.equal(Object.hasOwn(verifyEngine, moved), false, `verify engine must not export ${moved}`)
-    }
-    assert.equal(verify.includes('confirmed: true'), false)
     assert.equal(runVerdictTripwire(REPO_ROOT).ok, true)
   })
 
@@ -156,53 +138,7 @@ describe('2. Kernel membership, purity and layering', () => {
 // Behavioral parity
 // ---------------------------------------------------------------------------
 
-function fixtureDeps(handler: (spec: FloorRequestSpec) => FloorExchange): FloorRecipeDeps {
-  let seq = 0
-  return { runId: 'run-w4a1-parity', request: spec => handler(spec), nextExchangeId: () => `fx-${++seq}` }
-}
-
-function mutationArgs(): PersistedMutationArgs {
-  return {
-    origin: ORIGIN,
-    method: 'PATCH',
-    pathAndQuery: '/api/invoices/42',
-    vulnClass: 'mass_assignment',
-    actor: { handle: 'member', role: 'member', tenant: 'acme' },
-    body: { owner_id: 'u2' },
-  }
-}
-
-function mutationDeps(after: { owner_id: string }): FloorRecipeDeps {
-  return fixtureDeps(spec => {
-    if (spec.role === 'baseline_read') return { exchangeId: 'ex-before', status: 200, json: { owner_id: 'u1', status: 'open' } }
-    if (spec.role === 'mutation_probe') return { exchangeId: 'ex-write', status: 200, json: after }
-    return { exchangeId: 'ex-after', status: 200, json: { ...after, status: 'open' } }
-  })
-}
-
-describe('3. floor-recipes runner relays the kernel settlement', () => {
-  for (const [label, after, expectConfirmed] of [
-    ['variant persisted (TP)', { owner_id: 'u2' }, true],
-    ['readback unchanged vs control (FP)', { owner_id: 'u1' }, false],
-  ] as const) {
-    test(`persisted_mutation ${label}: runner verdict === settleFloorRecipeVerdict over the same receipt`, async () => {
-      for (const mod of [verifyRecipes]) {
-        const run = await mod.runFloorRecipe(mod.floorRecipe('persisted_mutation', mutationArgs()), mutationDeps(after))
-        assert.equal(run.result.confirmed, expectConfirmed)
-        const settled = settleFloorRecipeVerdict({
-          recipeId: run.result.recipeId,
-          receipt: run.receipt,
-          transcript: run.result.transcript,
-          runId: 'run-w4a1-parity',
-          missing: [],
-        })
-        assert.equal(settled.confirmed, run.result.confirmed)
-        assert.deepEqual(settled.verification, run.result.verification)
-        assert.deepEqual(settled.failure, run.failure)
-      }
-    })
-  }
-
+describe('3. kernel floor recipe settlement', () => {
   test('settlement: an abort or an unsatisfied precondition never confirms, roles are deduplicated', () => {
     const receipt = buildProofReceipt({
       vulnClass: 'mass_assignment',
@@ -266,42 +202,6 @@ describe('4. Typed-runner verdict builders', () => {
     assert.equal(miss.outcome.confirmed, false)
     assert.equal(miss.outcome.reason, 'Static AST re-verification failed: pattern not found in the cited range.')
   })
-
-  test('static_ast_proof replay through the verify runner relays the kernel decision', async () => {
-    const spec = {
-      version: 1,
-      kind: 'static_ast_proof',
-      origin: ORIGIN,
-      title: 'Static sink fixture',
-      category: 'xss',
-      cwe: 'CWE-79',
-      severity: 'medium',
-      severityRationale: 'Regression fixture.',
-      impact: 'Static verification parity.',
-      remediation: 'Encode output.',
-      recheckInstructions: 'Re-run static verification.',
-      repo: 'acme/app',
-      file: 'src/app.ts',
-      startLine: 10,
-      endLine: 12,
-      engine: 'opengrep',
-      ruleOrPattern: 'render($X)',
-      runtimeProofGap: 'Static sink verified without live execution.',
-    }
-    const grant = { tier: 1, canRead: () => true, audit: () => {} } as unknown as Grant
-    const broker = { getRegisteredSecrets: () => [] } as unknown as RequestBroker
-    for (const verified of [true, false]) {
-      const backend = {
-        verifyStaticAst: async () => ({ verified, matchCount: verified ? 2 : 0, matchedLines: verified ? [10, 11] : [], ...(verified ? {} : { reason: 'pattern absent' }) }),
-      } as unknown as WorkerBackend
-      const expected = staticAstProofDecision({ ...spec, verified, matchCount: verified ? 2 : 0, failureReason: verified ? undefined : 'pattern absent' })
-      for (const mod of [verifyReplay]) {
-        const res = await mod.verifyReplaySpec({ spec, broker, backend, grant, signal: new AbortController().signal, reposDir: '/repos' })
-        assert.equal(res.verdict, expected.verdict)
-        assert.deepEqual(res.outcome, expected.outcome)
-      }
-    }
-  })
 })
 
 describe('5. Receipt gate (kernel) + builder port', () => {
@@ -334,15 +234,6 @@ describe('5. Receipt gate (kernel) + builder port', () => {
     assert.equal(receiptCheckForResult(input({ envelopeTrust: 'host_persisted' }), none).verdict, 'confirmed')
     assert.equal(receiptCheckForResult(input({ mode: 'shadow' }), none).verdict, 'confirmed')
     assert.equal(calls, 3)
-  })
-
-  test('verify engine re-exports the kernel classification surface by identity', () => {
-    for (const key of ['CWE_TO_RECEIPT_CLASS', 'RECEIPT_EXEMPT_HOST_SPEC_KINDS', 'impactStepsFromStepsOut', 'isReceiptExemptHostSpec', 'receiptVulnClassFor'] as const) {
-      assert.equal((verifyEngine as Record<string, unknown>)[key], (engineVerdicts as Record<string, unknown>)[key], key)
-    }
-    for (const key of ['classifyHttpChainAssertion', 'isSuccessStatus'] as const) {
-      assert.equal((verifyEngine as Record<string, unknown>)[key], (recipeVerdicts as Record<string, unknown>)[key], key)
-    }
   })
 })
 
@@ -412,15 +303,7 @@ describe('7. R3-05 adversarial demotion & kernel fail-closed hardening', () => {
     ...overrides,
   } as unknown as Extract<DeclarativeReplaySpec, { kind: 'http_chain' }>)
 
-  test('recipeRetestResult and floorRecipeVerdictDecision never confirm a rejected, failed, or primitive-denied execution', async () => {
-    const rejectedRun = await verifyRecipes.runFloorRecipe(verifyRecipes.floorRecipe('persisted_mutation', mutationArgs()), mutationDeps({ owner_id: 'u1' }))
-    assert.equal(rejectedRun.result.confirmed, false)
-    const plan = { recipeId: 'persisted_mutation', specKind: 'http_chain', vulnClass: 'mass_assignment', endpoint: '/api/invoices/42', args: mutationArgs() } as const
-    const projected = verifyEngine.recipeRetestResult(plan, rejectedRun, rejectedRun.result.exchangeIds)
-    assert.notEqual(projected.verdict, 'confirmed')
-    assert.equal(projected.outcome.confirmed, false)
-    assert.equal(projected.verificationTier, undefined)
-
+  test('floorRecipeVerdictDecision never confirms a rejected, failed, or primitive-denied execution', () => {
     const okVerification: ReceiptVerification = { confirmed: true, vulnClass: 'mass_assignment', rule: 'impact', reason: 'ok', observed: 'delta', expected: 'delta' }
     assert.equal(floorRecipeVerdictDecision({ confirmed: false, verification: okVerification }).verdict, 'dismissed')
     assert.equal(floorRecipeVerdictDecision({ confirmed: true, verification: { ...okVerification, confirmed: false } }).verdict, 'dismissed')

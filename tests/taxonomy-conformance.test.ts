@@ -3,7 +3,7 @@
  *
  * Cross-checks all live vulnerability taxonomy tables read-only without introducing a single-source
  * refactor yet (`cq-10` remains decoupled):
- *   - `CWE_TO_RECEIPT_CLASS` (`src/server/floor-recipe-engine.ts`)
+ *   - `CWE_TO_RECEIPT_CLASS` (`src/server/kernel/floor/engine-verdicts.ts`)
  *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
  *   - `cweFamilyForReceiptClass` (`src/server/exec-verify.ts`)
  *   - `inferInjectionFamily` (`src/server/verify-claims.ts`)
@@ -16,8 +16,6 @@
  *   3. Every deterministic floor spec classifies strictly typed-first (`classifyImpactDescriptor`
  *      and `classifyBoundaryClaim`), specifically ensuring XXE, SSRF, path traversal, and JWT
  *      never relabel to `'authorization'` even if poisoned with legacy authorization prose.
- *   4. Per-class floor `baseFields` impact/remediation templates carry class-specific guidance
- *      without authorization boilerplate and preserve endpoint-bearing `title` verbatim.
  *   5. `inferInjectionFamily` is typed-first, fails closed to the typed family when prose
  *      disagrees, and fails closed to `'ambiguous'` (never `null` any-family widening) when
  *      untyped prose conflicts across multiple families.
@@ -33,7 +31,6 @@ import { classKey } from '../benchmarks/realistic-bench/grader/match.ts'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
-import { baseFields, type Severity } from '../src/server/floor-heuristics.ts'
 import {
   IMMUTABLE_CONFIRMED_FINDING_FIELDS,
   agentProofAttribution,
@@ -43,7 +40,7 @@ import {
   isSensitiveRepoEntry as execVerifyIsSensitiveRepoEntry,
   isSensitiveRepoRelativePath as execVerifyIsSensitiveRepoRelativePath,
 } from '../src/server/verify/inline/exec-verify.ts'
-import { CWE_TO_RECEIPT_CLASS, receiptVulnClassFor } from '../src/server/verify/floor/floor-recipe-engine.ts'
+import { CWE_TO_RECEIPT_CLASS, receiptVulnClassFor } from '../src/server/kernel/floor/engine-verdicts.ts'
 import {
   IMPACT_CLASS_CWES,
   classifyBoundaryClaim,
@@ -77,7 +74,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * All 12 `owasp-vs-exec-verify` disagreements and 15 `exec-verify-missing` disagreements were
  * eliminated by unifying `exec-verify.ts` and `coverage-category.ts` on `src/vuln-taxonomy.ts`.
  * Generic `injection` intentionally keeps a tight `['CWE-74']` family (F1 drift-gate invariant);
- * the remaining 14 entries live in `floor-recipe-engine.ts` / `oracle-invariants.ts` (scheduled
+ * the remaining 14 entries live in `kernel/floor/engine-verdicts.ts` / `oracle-invariants.ts` (scheduled
  * for R3-13 registry unification). Entries may only be removed, never added.
  */
 const KNOWN_TAXONOMY_DISAGREEMENTS: ReadonlySet<string> = new Set([
@@ -231,7 +228,7 @@ interface FloorSpecDescriptorCase {
   cwe: string
   category: string
   title: string
-  severity: Severity
+  severity: Finding['severity']
   expectedImpact: ImpactClass
   expectedBoundary: BoundaryClass
   expectedInjectionFamily: InjectionFamily | null
@@ -481,36 +478,11 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
   },
 ]
 
-test('R2-15 floor specs: typed-first classifyImpactDescriptor, classifyBoundaryClaim, and per-class baseFields templates', () => {
+test('R2-15 floor specs: typed-first classifyImpactDescriptor and classifyBoundaryClaim', () => {
   const LEGACY_AUTHZ_IMPACT = 'An attacker can read or alter data outside their authorization.'
   const NON_AUTHZ_FLOOR_CLASSES = new Set(['xxe', 'ssrf', 'path_traversal', 'jwt', 'webhook_forgery', 'open_redirect'])
 
   for (const tc of FLOOR_SPEC_CASES) {
-    const built = baseFields('https://app.example.test', tc.title, tc.cwe, tc.category, tc.severity, '{ controlPassed: true, confirmed: true }')
-
-    // Title must never be templated over (preserves endpoint information).
-    assert.equal(built.title, tc.title.slice(0, 200), `${tc.name}: baseFields must preserve title verbatim`)
-
-    // Legacy authorization boilerplate must never appear on non-authorization specs.
-    assert.notEqual(built.impact, LEGACY_AUTHZ_IMPACT, `${tc.name}: baseFields must not use legacy authorization boilerplate`)
-
-    // Typed-first classification from the built floor spec fields must match the expected table class.
-    const actualImpact = classifyImpactDescriptor({
-      cwe: built.cwe,
-      category: built.category,
-      title: built.title,
-      impact: built.impact,
-    })
-    assert.equal(actualImpact, tc.expectedImpact, `${tc.name}: classifyImpactDescriptor(baseFields) mismatch`)
-
-    const actualBoundary = classifyBoundaryClaim({
-      cwe: built.cwe,
-      category: built.category,
-      title: built.title,
-      impact: built.impact,
-    })
-    assert.equal(actualBoundary, tc.expectedBoundary, `${tc.name}: classifyBoundaryClaim(baseFields) mismatch`)
-
     // Even if poisoned with the old authorization boilerplate + adversarial title/description,
     // typed CWE/vulnClass MUST prevent relabelling XXE, SSRF, traversal, JWT, webhook, or redirect
     // into 'authorization' or 'disclosure'.
@@ -524,7 +496,6 @@ test('R2-15 floor specs: typed-first classifyImpactDescriptor, classifyBoundaryC
     })
     assert.equal(poisonedImpact, tc.expectedImpact, `${tc.name}: poisoned prose must not override typed impact class`)
     if (NON_AUTHZ_FLOOR_CLASSES.has(tc.vulnClass)) {
-      assert.notEqual(actualImpact, 'authorization', `${tc.name}: must NEVER classify as authorization`)
       assert.notEqual(poisonedImpact, 'authorization', `${tc.name}: poisoned prose must NEVER classify as authorization`)
     }
 
@@ -553,7 +524,9 @@ test('R2-15 floor specs: typed-first classifyImpactDescriptor, classifyBoundaryC
     // Receipt class parity on http_chain specs.
     if (tc.expectedReceiptClass !== undefined) {
       const dummySpec = {
-        ...built,
+        cwe: tc.cwe,
+        category: tc.category,
+        title: tc.title,
         kind: 'http_chain' as const,
         steps: [],
       } as unknown as DeclarativeReplaySpec
@@ -653,14 +626,12 @@ test('R2-15 severity derivation + IMMUTABLE_CONFIRMED_FINDING_FIELDS includes se
     findingKind: 'multi_step_chain',
   }
   const openRedirectSpec = {
-    ...baseFields(
-      'https://app.example.test',
-      'Unvalidated redirect target (off-origin navigation)',
-      'CWE-601',
-      'open-redirect',
-      'low',
-      '{ controlPassed: true, confirmed: true }',
-    ),
+    version: 1 as const,
+    origin: 'https://app.example.test',
+    title: 'Unvalidated redirect target (off-origin navigation)',
+    cwe: 'CWE-601',
+    category: 'open-redirect',
+    severity: 'low',
     kind: 'http_chain' as const,
     steps: [
       {
@@ -853,14 +824,12 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
     cwe: 'CWE-200',
   }
   const unknownSpec = {
-    ...baseFields(
-      'https://app.example.test',
-      'Novel boundary finding',
-      'CWE-200',
-      'misconfig-exposure',
-      'high',
-      '{ controlPassed: true, confirmed: true }',
-    ),
+    version: 1 as const,
+    origin: 'https://app.example.test',
+    title: 'Novel boundary finding',
+    cwe: 'CWE-200',
+    category: 'misconfig-exposure',
+    severity: 'high',
     kind: 'http_chain' as const,
     steps: [
       {

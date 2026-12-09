@@ -42,10 +42,8 @@ import { resolveCompositeTerminalExchange } from '../src/server/composite-termin
 import { conventionalWordlistEnabled } from '../src/server/discovery/detectors/deterministic-engine.ts'
 import { Execution } from '../src/server/execution.ts'
 import {
-  assessDeclarativeRetestHealth,
   assessRetestHealth,
   buildAgentScriptRetestInputs,
-  classifyRetestHealth,
   isFixedEligibleFailureReason,
 } from '../src/server/retest-health.ts'
 import type { RetestFailureReason, RetestHealthAssessment } from '../src/server/retest-health.ts'
@@ -59,17 +57,12 @@ import type {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { InvariantError } from '../src/server/storage/store-session.ts'
 import {
-  classifyRetestHealth as engineClassifyRetestHealth,
-  retestPersistedRecipe,
-} from '../src/server/verify/floor/floor-recipe-engine.ts'
-import {
   resolveCompositeTerminalExchange as execResolveCompositeTerminalExchange,
   inspectCompositeHostOrigin,
 } from '../src/server/verify/inline/exec-verify.ts'
 import type { HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
 import {
   retestPersistedAgentScript,
-  retestReplaySpec,
   runAgentScriptProof,
 } from '../src/server/verify/replay/replay-verifier.ts'
 import {
@@ -100,14 +93,12 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
    * (floor recipe engine, declarative replay verifier, and agent-script proof engine).
    *
    * Verifies:
-   *   1. Shared `assessRetestHealth(baseline, probeArms, session)` and re-exported `classifyRetestHealth`
-   *      enforce strict typed failure reasons (`claim_not_reproduced` is the ONLY reason eligible for `fixed`).
+   *   1. Shared `assessRetestHealth(baseline, probeArms, session)`
+   *      enforces strict typed failure reasons (`claim_not_reproduced` is the ONLY reason eligible for `fixed`).
    *   2. `receipt_unbuildable`, `composite_stage_rejected`, `session_drifted`, `probe_unhealthy`, and
    *      `baseline_unhealthy` ALWAYS map to `inconclusive` (NEVER `dismissed` / `fixed`).
    *   3. `runAgentScriptProof` emits typed reasons instead of overloaded `oracle_failed`, and
    *      `retestPersistedAgentScript` gates `fixed` strictly on `assessRetestHealth(...)`.
-   *   4. `retestReplaySpec` (declarative path) gates `fixed` on `assessRetestHealth(...)` + receipt
-   *      buildability, and `!deterministicProofPassed` maps to `inconclusive` even when `controlPassed=true`.
    */
 
   function sha256(s: string): string {
@@ -218,8 +209,7 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
     }
   }
 
-  test('R2-04: floor-recipe-engine re-exports canonical classifyRetestHealth and assessRetestHealth enforces strict reason allowlist', () => {
-    assert.equal(engineClassifyRetestHealth, classifyRetestHealth)
+  test('R2-04: assessRetestHealth enforces strict reason allowlist', () => {
     assert.equal(isFixedEligibleFailureReason('claim_not_reproduced'), true)
     const forbiddenReasons: readonly RetestFailureReason[] = [
       'receipt_unbuildable',
@@ -261,24 +251,7 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
     assert.equal(clean.failureReason, 'claim_not_reproduced')
   })
 
-  test('R2-04: assessRetestHealth rejects deterministicProofPassed=false, 5xx/429/302 probes, and authenticated 401 on setup/control/probe', () => {
-    const detFailed = assessDeclarativeRetestHealth(
-      { kind: 'http_chain', category: 'bola', cwe: 'CWE-639', steps: [{ id: 'c', role: 'control' }, { id: 'p', role: 'probe' }] },
-      {
-        verdict: 'dismissed',
-        outcome: { confirmed: false, controlPassed: true },
-        evidencePayload: {
-          steps: {
-            c: { id: 'c', role: 'control', status: 200, personaHandle: 'owner_a' },
-            p: { id: 'p', role: 'probe', status: 403, personaHandle: 'member_b' },
-          },
-        },
-      },
-      { deterministicProofPassed: false, proofFailureReason: 'Proof-of-execution check did not pass.', receiptBuildable: true },
-    )
-    assert.equal(detFailed.healthy, false)
-    assert.equal(detFailed.failureReason, 'probe_unhealthy')
-
+  test('R2-04: assessRetestHealth rejects 5xx/429/302 probes and authenticated 401 on setup/control/probe', () => {
     // Setup 401 -> session_drifted
     const setupDrift = assessRetestHealth(
       {
@@ -454,53 +427,6 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
     const compHealth = assessRetestHealth(compInputs.baseline, compInputs.probeArms, compInputs.session)
     assert.equal(compHealth.healthy, false)
     assert.equal(compHealth.failureReason, 'composite_stage_rejected')
-  })
-
-  test('R2-04: floor retestPersistedRecipe returns inconclusive with session_drifted on expired auth token and fixed on clean 403', async () => {
-    const origin = 'http://127.0.0.1:4599'
-    const grant = makeAuthGrant(origin)
-    const runWith = async (statuses: readonly number[]) => {
-      let idx = 0
-      const broker = new RequestBroker({
-        transport: async () => {
-          const status = statuses[idx++] ?? 500
-          return {
-            status,
-            headers: { 'content-type': 'application/json' },
-            body: status === 200 ? '{"id":"inv_1","owner_id":"owner_a","email":"a@tenant-a.example"}' : '{"error":"nope"}',
-          }
-        },
-      })
-      return retestPersistedRecipe({
-        envelope: {
-          recipeId: 'access_boundary',
-          args: {
-            origin,
-            method: 'GET',
-            pathAndQuery: '/api/invoices/inv_1',
-            vulnClass: 'bola',
-            owner: { handle: 'owner_a', role: 'owner', tenant: 'tenant-a' },
-            denied: { handle: 'viewer_b', role: 'viewer', tenant: 'tenant-b' },
-            probe: { handle: 'member_b', role: 'member', tenant: 'tenant-b' },
-          },
-        },
-        specKind: 'http_chain',
-        vulnClass: 'bola',
-        endpoint: '/api/invoices/inv_1',
-        origin,
-        broker,
-        grant,
-        signal: AbortSignal.timeout(5_000),
-      })
-    }
-
-    const drifted = await runWith([200, 403, 401])
-    assert.equal(drifted.verdict, 'inconclusive')
-    assert.equal((drifted.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'session_drifted')
-
-    const fixed = await runWith([200, 403, 403])
-    assert.equal(fixed.verdict, 'fixed')
-    assert.equal((fixed.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'claim_not_reproduced')
   })
 })
 

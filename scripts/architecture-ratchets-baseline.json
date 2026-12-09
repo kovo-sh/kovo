@@ -76,7 +76,6 @@
     "src/server/storage/oob-relay.ts": 2,
     "src/server/storage/storage-maintenance.ts": 1,
     "src/server/surface-engine.ts": 1,
-    "src/server/verify/floor/floor-recipe-engine.ts": 1,
     "src/server/verify/script/agent-script-proof.ts": 1,
     "src/server/verify/script/verify-runner.ts": 1
   },

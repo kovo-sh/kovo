@@ -31,7 +31,6 @@ import type { ExistingFindingRef } from '../src/server/core/dedup/dedupe.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
 import type { SarifFindingInput } from '../src/server/sarif-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -931,89 +930,6 @@ test('B4 dual HTTP + authoritative UDP DNS CanaryBroker receives both protocols 
   const after = canaryBroker.listenerInfo()
   assert.equal(after.running, false)
   assert.equal(after.dnsRunning, false)
-})
-
-test('B5 ReplayVerifier v3: static_ast_proof strictly static_verified (never confirmed); requireControlNonError returns inconclusive on unexpected 404/5xx', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-v3-ver-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const reposDir = join(root, 'repos')
-  mkdirSync(reposDir)
-  createSuiteBMockRepo(reposDir)
-
-  const backend = new LinuxWorkerBackend()
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const sig = AbortSignal.timeout(90_000)
-
-  // 1. static_ast_proof works in Tier 0 and NEVER produces verdict === 'confirmed'
-  const staticRes = await verifyReplaySpec({
-    spec: {
-      version: 1,
-      kind: 'static_ast_proof',
-      origin: 'https://static-analysis.invalid',
-      title: 'Unparameterized SQL string interpolation',
-      category: 'injection-input',
-      cwe: 'CWE-89',
-      severity: 'high',
-      severityRationale: 'Direct template interpolation into SQL query string.',
-      impact: 'Untrusted filter can alter SQL WHERE predicate.',
-      remediation: 'Use parameterized queries.',
-      recheckInstructions: 'Re-run static AST proof after parameterizing.',
-      repo: 'northstar-app',
-      file: 'src/routes/search.ts',
-      startLine: 1,
-      endLine: 5,
-      engine: 'ast-grep',
-      ruleOrPattern: 'const sql = `$$$`',
-      runtimeProofGap: 'Verified offline via AST re-execution without runtime execution.',
-      assertionsJq: '{ controlPassed: .static.verified, confirmed: (.static.verified and .static.matchCount >= 1), observed: ("matches=" + (.static.matchCount | tostring)), expected: "no SQL string interpolation" }',
-    },
-    broker,
-    backend,
-    reposDir,
-    grant: makeLabGrant('https://static-analysis.invalid', { tier: 0, allowLocalLab: false }),
-    signal: sig,
-  })
-  assert.equal(staticRes.verdict, 'static_verified', `static_ast_proof must return static_verified, got ${staticRes.verdict}: ${staticRes.outcome.observed}`)
-  assert.notEqual(staticRes.verdict as string, 'confirmed', 'static_ast_proof must NEVER promote to confirmed')
-  assert.equal(staticRes.verificationTier, 'static_verified')
-
-  // 2. requireControlNonError guardrail: unexpected 404 on a posture spec returns inconclusive (prevents dyad-v2-smoke 404 false retests)
-  const err404 = createServer((_req, res) => {
-    res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not Found')
-  }).listen(0, '127.0.0.1')
-  await once(err404, 'listening')
-  t.after(() => { err404.closeAllConnections(); return new Promise<void>(r => err404.close(() => r())) })
-  const addr404 = err404.address()
-  if (!addr404 || typeof addr404 === 'string') throw new Error('no address')
-  const origin404 = `http://127.0.0.1:${addr404.port}`
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const posture404 = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: origin404,
-        title: 'Header posture check on missing page',
-        category: 'misconfig-exposure',
-        cwe: 'CWE-693',
-        severity: 'low',
-        severityRationale: 'Missing security header.',
-        impact: 'Reduced browser hardening.',
-        remediation: 'Add security header.',
-        recheckInstructions: 'Verify header on 200 response.',
-        steps: [
-          { id: 'control', role: 'control', description: 'Baseline GET', request: { origin: origin404, method: 'GET', pathAndQuery: '/missing' } },
-          { id: 'probe', role: 'probe', description: 'Probe GET', request: { origin: origin404, method: 'GET', pathAndQuery: '/missing' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: ((.steps.probe.headers["content-security-policy"] // "") == ""), observed: "no csp", expected: "csp present" }',
-      },
-      broker,
-      backend,
-      grant: makeLabGrant(origin404, { tier: 1 }),
-      signal: sig,
-    })
-    assert.equal(posture404.verdict, 'inconclusive', `unexpected 404 posture check must return inconclusive, got ${posture404.verdict}`)
-  })
 })
 
 test('B6 v2->v3 SQLite auto-migration & Store 3-state closure persistence', async t => {

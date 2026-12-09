@@ -23,14 +23,11 @@ import {
   measureDirectoryBytes,
   projectReposDir,
 } from '../src/server/remediation/github-repo-sync.ts'
-import { runStaticAstProofRecipe } from '../src/server/verify/floor/floor-recipe-engine.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import {
   LinuxWorkerBackend,
   buildWarmPoolPolicy,
   type DockerRunner,
-  type WorkerBackend,
-  type WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 function makeTempDir(t: test.TestContext, prefix: string): string {
@@ -366,68 +363,8 @@ test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private 
   assert.equal(existsSync(runASnapDir), true, 'Run A snapshot remains intact')
 })
 
-test('R4-H-8: production callers thread explicit runId into verifyStaticAst and verifyBaselineJob', async () => {
-  const observedAstOpts: Array<WorkerSessionOptions | undefined> = []
-
-  const stubBackend: WorkerBackend = {
-    run: async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-    verifyStaticAst: async (_id, req, _signal, opts) => {
-      observedAstOpts.push(opts)
-      return {
-        verified: false,
-        engine: req.engine,
-        repo: req.repo,
-        file: req.file,
-        startLine: req.startLine,
-        endLine: req.endLine,
-        matchedLines: [],
-        codeExcerpt: '',
-        matchCount: 0,
-        durationMs: 1,
-      }
-    },
-    openSession: async () => {
-      throw new Error('openSession not expected')
-    },
-  }
-
-  // 1. floor-recipe-engine.ts: runStaticAstProofRecipe threads ctx.runId.
-  await runStaticAstProofRecipe(
-    {
-      version: 1,
-      kind: 'static_ast_proof',
-      title: 'Static test',
-      category: 'injection',
-      cwe: 'CWE-94',
-      severity: 'high',
-      severityRationale: 'Code evaluation sink in internal job.',
-      impact: 'Arbitrary code evaluation.',
-      remediation: 'Avoid dynamic code evaluation.',
-      description: 'Static AST verification fixture.',
-      origin: 'https://app.test',
-      repo: 'acme/app',
-      file: 'handler.ts',
-      startLine: 1,
-      endLine: 2,
-      engine: 'ast-grep',
-      ruleOrPattern: 'eval($X)',
-      runtimeProofGap: 'requires internal job',
-    } as never,
-    {
-      broker: {} as never,
-      backend: stubBackend,
-      reposDir: '/tmp/fake-repos',
-      grant: { secrets: [] } as never,
-      signal: AbortSignal.timeout(5_000),
-      runId: 'run-ast-threaded',
-      assignmentId: 'asgn-1',
-    },
-  )
-  assert.equal(observedAstOpts.length, 1)
-  assert.equal(observedAstOpts[0]?.runId, 'run-ast-threaded')
-  assert.equal(observedAstOpts[0]?.reposDir, '/tmp/fake-repos')
-
-  // 2. exec-verify.ts: verifyBaselineJob threads runId: run.id into backend.run().
+test('R4-H-8: production callers thread explicit runId into verifyBaselineJob', async () => {
+  // exec-verify.ts: verifyBaselineJob threads runId: run.id into backend.run().
   const execVerifySrc = readFileSync(join(process.cwd(), resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(process.cwd()))), 'utf8')
   assert.match(
     execVerifySrc,

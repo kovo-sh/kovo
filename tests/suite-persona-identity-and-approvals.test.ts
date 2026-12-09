@@ -15,7 +15,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -33,7 +32,6 @@ import {
 import { loadPersonaFile } from '../scripts/cli.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import type { ApprovedEndpointPattern } from '../src/domain.ts'
-import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
   createBrowserSessionPersona,
   createProjectPersona,
@@ -1100,29 +1098,11 @@ describe('v5.1 verifier Tier-3 approval consumption', () => {
   /**
    * v5.1 — Tier-3 approval consumption contract for the ReplayVerifier.
    *
-   * The verifier's pre-execution gate must reproduce the exact single-use fingerprint a Tier-3
-   * decision registered (origin/method/path/persona/body hash/flags). An approval without context can
-   * never be consumed; a matching operator endpoint pattern must never authorize an RCE/upload proof.
+   * Retired legacy declarative specs fail closed before any approval is consumed or transport is touched.
    */
 
   const RUN_ID = 'run-approvals'
   const SCOPE_REVISION = 11
-
-  async function fixture(handler: (req: IncomingMessage, res: ServerResponse) => unknown) {
-    const requests: string[] = []
-    const server = createServer((req, res) => {
-      requests.push(`${req.method} ${req.url}`)
-      void handler(req, res)
-    }).listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('fixture has no port')
-    return {
-      origin: `http://127.0.0.1:${address.port}`,
-      requests,
-      close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }),
-    }
-  }
 
   interface ApprovalHarness {
     ledger: StateChangeApprovalLedger
@@ -1179,112 +1159,6 @@ describe('v5.1 verifier Tier-3 approval consumption', () => {
       assertionsJq: '{ controlPassed: true, confirmed: true, observed: "proof", expected: "no execution" }',
     }
   }
-
-  async function verify(spec: Record<string, unknown>, grant: Grant) {
-    const parsed = declarativeReplaySpecSchema.safeParse(spec)
-    assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues))
-    return verifyReplaySpec({
-      spec,
-      broker: new RequestBroker({ rejectUnauthorized: false }),
-      backend: new LocalJqBackend(),
-      grant,
-      signal: AbortSignal.timeout(30_000),
-    })
-  }
-
-  function calcFixture() {
-    return fixture((req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const expr = url.searchParams.get('expr') ?? ''
-      const match = /^(\d{1,6})\*(\d{1,6})$/.exec(expr)
-      res.setHeader('Content-Type', 'text/plain')
-      res.end(match ? String(Number(match[1]) * Number(match[2])) : 'invalid')
-    })
-  }
-
-  function rceSpec(origin: string) {
-    return {
-      ...baseFields(origin),
-      kind: 'rce_proof',
-      proofMode: 'dynamic_math',
-      controlStep: {
-        id: 'c1', role: 'control', description: 'Static arithmetic control',
-        request: { origin, method: 'GET', pathAndQuery: '/calc?expr=2*3' },
-      },
-      probeStep: {
-        id: 'p1', role: 'probe', description: 'Dynamic nonce arithmetic probe',
-        request: { origin, method: 'GET', pathAndQuery: '/calc?expr={{nonce_a}}*{{nonce_b}}' },
-      },
-    }
-  }
-
-  const RCE_PROBE_PATH = '/calc?expr={{nonce_a}}*{{nonce_b}}'
-
-  test('rce_proof: an exact Tier-3 approval is consumed once and the replay fails on replay', async () => {
-    const fx = await calcFixture()
-    try {
-      const harness = approvalHarness()
-      harness.ledger.grant({
-        runId: RUN_ID,
-        origin: fx.origin,
-        method: 'GET',
-        pathAndQuery: RCE_PROBE_PATH,
-        scopeRevision: SCOPE_REVISION,
-        personaHandle: null,
-        bodyHash: null,
-        hasMultipart: false,
-        isRaceBurst: false,
-        isRceProof: true,
-      }, { expiresAt: Date.now() + 60_000 })
-
-      const first = await verify(rceSpec(fx.origin), harness.grant(fx.origin))
-      assert.equal(first.verdict, 'confirmed', String(first.outcome.reason))
-      assert.ok(harness.contexts.length >= 1, 'the verifier must call the approval hook with context')
-      assert.equal(harness.contexts[0]?.isRceProof, true, 'rce proofs must be flagged so patterns cannot authorize them')
-      assert.equal(harness.contexts[0]?.personaHandle, null)
-      assert.equal(harness.ledger.size, 0, 'the single-use grant must be consumed')
-
-      const requestsAfterFirst = fx.requests.length
-      const second = await verify(rceSpec(fx.origin), harness.grant(fx.origin))
-      assert.equal(second.verdict, 'inconclusive')
-      assert.match(second.outcome.reason ?? '', /requires explicit Tier 3 HITL operator approval/i)
-      assert.equal(fx.requests.length, requestsAfterFirst, 'a replay without a fresh approval must send no wire requests')
-    } finally { await fx.close() }
-  })
-
-  test('rce_proof: an operator endpoint pattern alone never authorizes the proof', async () => {
-    const fx = await calcFixture()
-    try {
-      const harness = approvalHarness()
-      const pattern: ApprovedEndpointPattern = { origin: fx.origin, method: 'GET', pathPattern: '/calc*', scopeRevision: SCOPE_REVISION }
-      const res = await verify(rceSpec(fx.origin), harness.grant(fx.origin, [pattern]))
-      assert.equal(res.verdict, 'inconclusive')
-      assert.match(res.outcome.reason ?? '', /requires explicit Tier 3 HITL operator approval/i)
-      assert.equal(fx.requests.length, 0, 'a pattern match must not send the rce proof')
-    } finally { await fx.close() }
-  })
-
-  test('rce_proof: an approval registered for a different body does not authorize the replay', async () => {
-    const fx = await calcFixture()
-    try {
-      const harness = approvalHarness()
-      harness.ledger.grant({
-        runId: RUN_ID,
-        origin: fx.origin,
-        method: 'GET',
-        pathAndQuery: RCE_PROBE_PATH,
-        scopeRevision: SCOPE_REVISION,
-        personaHandle: null,
-        body: '{"different":true}',
-        hasMultipart: false,
-        isRaceBurst: false,
-        isRceProof: true,
-      }, { expiresAt: Date.now() + 60_000 })
-      const res = await verify(rceSpec(fx.origin), harness.grant(fx.origin))
-      assert.equal(res.verdict, 'inconclusive')
-      assert.equal(fx.requests.length, 0)
-    } finally { await fx.close() }
-  })
 
   function fakeExchange(req: BrokerHttpRequest, durationMs: number): BrokerExchangeResult {
     const body = '{"rows":[{"id":1}]}'

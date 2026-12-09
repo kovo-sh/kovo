@@ -318,8 +318,6 @@
     "src/server/evidence-citations.ts": "storage",
     "src/server/evidence-provenance.ts": "kernel",
     "src/server/execution.ts": "orchestration",
-    "src/server/floor-candidate-planner.ts": "orchestration",
-    "src/server/floor-heuristics.ts": "core",
     "src/server/frontier-scheduler.ts": "orchestration",
     "src/server/github-auth.ts": "remediation",
     "src/server/graph-coordinator.ts": "orchestration",

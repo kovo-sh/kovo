@@ -4,7 +4,6 @@ import { eventsResponse as actionEventsResponse } from '../src/actions/run-event
 import { stripBracketsAndZone as gatewayStrip } from '../src/server/boundary/egress/gateway-address.ts'
 import { isLoopbackLiteral as gatewayIsLoopbackLiteral } from '../src/server/boundary/egress/gateway.ts'
 import { isLoopbackLiteral, stripBracketsAndZone } from '../src/server/core/ports/floor-and-load.ts'
-import { rolePrivilegeRank } from '../src/server/floor-heuristics.ts'
 import { classifyTargetClass, isLoopbackOrigin } from '../src/server/target-load-policy.ts'
 import { eventsResponse as routeEventsResponse } from '../src/routes/api.runs.$runId.events.ts'
 
@@ -47,15 +46,6 @@ describe('core floor/load primitives stay single-sourced below boundary', () => 
     assert.equal(isLoopbackOrigin('not a url'), false)
     assert.equal(classifyTargetClass('http://localhost:3000'), 'loopback')
     assert.equal(classifyTargetClass('https://example.test'), 'external')
-  })
-
-  test('rolePrivilegeRank ranks known role names and rejects unknown ones', () => {
-    assert.equal(rolePrivilegeRank(null), null)
-    assert.equal(rolePrivilegeRank('toString'), null)
-    assert.equal(rolePrivilegeRank('nonexistent-role'), null)
-    const viewer = rolePrivilegeRank('viewer')
-    const admin = rolePrivilegeRank('admin')
-    assert.ok(viewer !== null && admin !== null && admin > viewer)
   })
 })
 

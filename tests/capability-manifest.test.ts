@@ -4,7 +4,6 @@
  * Builds the real `AppRuntime` + `Execution` composition root for `docker`, `dood`, and
  * `local-jq` backends and snapshots:
  *   - registered live tools (the pure-v9 Option 7 investigator actions, AST-pinned to `executeInvestigatorAction`)
- *   - reachable floor recipe IDs (core + Cut 3 + persisted envelope + wired specKind mappings)
  *   - registered terminal oracle families (v8 families + single-hop rules)
  *   - live approval & scope binders wired onto `Grant`, `RequestBroker`, and `Execution`
  *
@@ -20,16 +19,9 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { runCommand } from '../src/domain.ts'
-import { floorRecipeIds } from '../src/replay-spec.ts'
 import { createAppRuntime } from '../src/server/app-runtime.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
-import {
-  CUT3_FLOOR_RECIPE_IDS,
-  FLOOR_RECIPE_IDS,
-  RETIRED_FLOOR_RECIPE_IDS,
-  wiredRecipeForSpecKind,
-} from '../src/server/verify/floor/floor-recipes.ts'
 import type { Assignment, Run, Store } from '../src/server/store.ts'
 import {
   defaultTerminalOracleRegistry,
@@ -53,12 +45,6 @@ export interface BackendCapabilitySnapshot {
   doodMode: 'none' | 'host_bind' | 'volume_subpath'
   supportsVerifyScript: boolean
   registeredTools: string[]
-  reachableRecipes: {
-    core: string[]
-    cut3: string[]
-    persisted: string[]
-    wiredSpecKinds: string[]
-  }
   oracleFamilies: {
     singleHopRules: string[]
     v8Families: string[]
@@ -249,12 +235,6 @@ async function emitBackendSnapshot(
       doodMode: doodConfig?.mode ?? 'none',
       supportsVerifyScript,
       registeredTools,
-      reachableRecipes: {
-        core: [...FLOOR_RECIPE_IDS].sort(),
-        cut3: [...CUT3_FLOOR_RECIPE_IDS].sort(),
-        persisted: [...floorRecipeIds].sort(),
-        wiredSpecKinds: wiredSpecKindRows(),
-      },
       oracleFamilies: {
         singleHopRules: [...defaultTerminalOracleRegistry.listRegisteredRules()].sort(),
         v8Families: [...defaultTerminalOracleRegistry.listRegisteredV8Families()].sort(),
@@ -317,10 +297,6 @@ export function diffCapabilityManifests(expected: CapabilityManifest, actual: Ca
       diff.changed.push(`${profile}.supportsVerifyScript:${exp.supportsVerifyScript}->${act.supportsVerifyScript}`)
     }
     diffStringList(`${profile}.registeredTools`, exp.registeredTools, act.registeredTools, diff)
-    diffStringList(`${profile}.reachableRecipes.core`, exp.reachableRecipes.core, act.reachableRecipes.core, diff)
-    diffStringList(`${profile}.reachableRecipes.cut3`, exp.reachableRecipes.cut3, act.reachableRecipes.cut3, diff)
-    diffStringList(`${profile}.reachableRecipes.persisted`, exp.reachableRecipes.persisted, act.reachableRecipes.persisted, diff)
-    diffStringList(`${profile}.reachableRecipes.wiredSpecKinds`, exp.reachableRecipes.wiredSpecKinds, act.reachableRecipes.wiredSpecKinds, diff)
     diffStringList(`${profile}.oracleFamilies.singleHopRules`, exp.oracleFamilies.singleHopRules, act.oracleFamilies.singleHopRules, diff)
     diffStringList(`${profile}.oracleFamilies.v8Families`, exp.oracleFamilies.v8Families, act.oracleFamilies.v8Families, diff)
     diffStringList(`${profile}.approvalBinders.grantBinders`, exp.approvalBinders.grantBinders, act.approvalBinders.grantBinders, diff)
@@ -346,29 +322,6 @@ let sharedManifest: Promise<CapabilityManifest> | null = null
 function liveCapabilityManifest(): Promise<CapabilityManifest> {
   sharedManifest ??= emitCapabilityManifest()
   return sharedManifest
-}
-
-/** Legacy floor spec kinds and vulnerability classes probed against the wired recipe guard. */
-const PROBED_SPEC_KINDS = ['http_chain', 'sql_boolean_diff', 'sql_time_diff', 'race_burst', 'browser_chain', 'rce_proof', 'auth_protocol_proof', 'cache_differential'] as const
-const PROBED_VULN_CLASSES = [
-  'authorization', 'bfla', 'bola', 'business_logic', 'command_injection', 'cross_tenant_read', 'cross_tenant_write', 'csrf', 'disclosure',
-  'dom_xss', 'idor', 'info_disclosure', 'injection', 'mass_assignment', 'open_redirect', 'path_traversal', 'price_tampering',
-  'race_double_spend', 'rce', 'secret_disclosure', 'sqli', 'ssrf', 'ssti', 'webhook_forgery', 'workflow_bypass', 'xss', 'xss_reflected',
-  'xss_stored', 'xxe',
-] as const
-
-/** Wired `specKind:recipe:[vulnClasses]` rows, derived through the exported `wiredRecipeForSpecKind` guard. */
-function wiredSpecKindRows(): string[] {
-  const rows = new Map<string, string[]>()
-  for (const specKind of PROBED_SPEC_KINDS) {
-    for (const vulnClass of PROBED_VULN_CLASSES) {
-      const recipe = wiredRecipeForSpecKind(specKind, vulnClass)
-      if (!recipe) continue
-      const key = `${specKind}:${recipe}`
-      rows.set(key, [...(rows.get(key) ?? []), vulnClass])
-    }
-  }
-  return [...rows].map(([key, classes]) => `${key}:[${classes.sort().join(',')}]`).sort()
 }
 
 test('Composition-root capability manifest matches checked-in fixture across docker, DooD, and local-jq', async () => {
@@ -412,17 +365,11 @@ test('verify-script support is PRESENT on docker and DooD and ABSENT on local-jq
   }
 })
 
-test('Reachable recipes, terminal oracle families, and approval binders are complete and aligned', async () => {
+test('Terminal oracle families and approval binders are complete and aligned', async () => {
   const manifest = await liveCapabilityManifest()
-  const unionRecipes = [...new Set([...FLOOR_RECIPE_IDS, ...CUT3_FLOOR_RECIPE_IDS, ...RETIRED_FLOOR_RECIPE_IDS])].sort()
 
   for (const profile of ['docker', 'dood', 'local-jq'] as const) {
     const snap = manifest.backends[profile]
-    assert.deepEqual(snap.reachableRecipes.persisted, unionRecipes, `${profile}: persisted recipe IDs must equal core ∪ cut3 ∪ retired`)
-    for (const retired of RETIRED_FLOOR_RECIPE_IDS) {
-      assert.equal(snap.reachableRecipes.core.includes(retired), false, `${profile}: retired recipe ${retired} must be absent from core`)
-      assert.equal(snap.reachableRecipes.cut3.includes(retired), false, `${profile}: retired recipe ${retired} must be absent from cut3`)
-    }
     assert.deepEqual(snap.oracleFamilies.v8Families, [...REGISTERED_V8_ORACLE_FAMILIES].sort())
     assert.deepEqual(snap.oracleFamilies.singleHopRules, [...SINGLE_HOP_ORACLE_RULES].sort())
     assert.equal(snap.approvalBinders.brokerReauthWired, true)

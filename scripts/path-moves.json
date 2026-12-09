@@ -459,28 +459,12 @@
       "astFingerprint": "97a1187532484805bec8bffa11e7c1e9cdf50516b26950a82af9e7410add56e9"
     },
     {
-      "from": "src/server/floor-recipes.ts",
-      "to": "src/server/verify/floor/floor-recipes.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "15044ecda7d68480fc0dae2d87b56efe6f48f4ef70cde5d498de80b445958a5f"
-    },
-    {
-      "from": "src/server/floor-recipe-engine.ts",
-      "to": "src/server/verify/floor/floor-recipe-engine.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "374ab2e09ffa317fc97ee450fab66173c6b0c5ea041d2d6efed08890e9d9462c"
-    },
-    {
       "from": "src/server/replay-verifier.ts",
       "to": "src/server/verify/replay/replay-verifier.ts",
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "fc4f30aa3581d55c1fd2943bb0b1b085b928bc44c2526ce8cd132845a8ba467c"
+      "astFingerprint": "68d54235fe73a3c803ca734902b735dc200640b35ad44e4c7b1b075bd06aee2a"
     },
     {
       "from": "src/server/exec-verify.ts",

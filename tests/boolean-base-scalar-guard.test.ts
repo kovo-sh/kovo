@@ -4,7 +4,7 @@
  * Defensive QA verification only. An intentional query-DSL endpoint legitimately evaluates a structured filter
  * clause, so a boolean pair whose base IS a filter clause produces a baseline / tautology / contradiction delta
  * that is documented DSL behavior, not an injection. The guard rejects such bases at every mint seam (kernel mint,
- * coding-prove `kovo.mint`, inline style ladder, deterministic floor) and in the kernel triangle binding, while plain
+ * coding-prove `kovo.mint`, inline style ladder) and in the kernel triangle binding, while plain
  * scalar data literals (numeric ids, UUIDs, slugs, words, emails, ISO dates, hyphenated names) stay admissible.
  */
 import assert from 'node:assert/strict'
@@ -19,7 +19,6 @@ import {
 import { mintHostBooleanPair } from '../src/server/kernel/support/boolean-pair.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
-import { extractFloorBooleanBaseAndStyle } from '../src/server/verify/floor/floor-boolean-carriers.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -143,32 +142,6 @@ describe('kernel triangle binding rejects a DSL-clause baseline', () => {
       param: 'q',
     })
     assert.equal(good.ok, true, good.reason)
-  })
-})
-
-describe('deterministic floor mint parity', () => {
-  it('drops a DSL-clause base and keeps a numeric scalar base', () => {
-    const clause = encodeURIComponent('status<>closed')
-    const t = encodeURIComponent(' AND 1=1')
-    assert.equal(
-      extractFloorBooleanBaseAndStyle(
-        'q',
-        `/s?q=${clause}${t}`,
-        `/s?q=${clause}${t}`,
-        undefined,
-        undefined,
-      ),
-      null,
-    )
-    const spec = extractFloorBooleanBaseAndStyle(
-      'q',
-      `/s?q=7${t}`,
-      `/s?q=7${t}`,
-      undefined,
-      undefined,
-    )
-    assert.equal(spec?.baseValue, '7')
-    assert.equal(spec?.style, 'numeric')
   })
 })
 

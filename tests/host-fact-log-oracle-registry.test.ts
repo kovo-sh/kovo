@@ -8,7 +8,7 @@
  *  3. Unified TerminalOracleRegistry dispatch across single-hop ProofReceipt rules (including
  *     1-hop CompositeProofReceipt custody boundary + form/xml boolean differentials) AND all 6
  *     v8 multi-hop oracle families.
- *  4. Fail-closed floor-recipe-engine behavior when a ProofReceipt cannot be constructed in
+ *  4. Fail-closed receipt-gate behavior when a ProofReceipt cannot be constructed in
  *     strict mode, plus strict-default proofReceiptMode parity and oracle-invariants fixes.
  *  5. Property-based mutation tests proving mutating untrusted worker-supplied claim scalars
  *     (`requiredRole`, `resourceTenant`, `requestBody`, `ambient`, `unitDebit`, `oracleEvents`)
@@ -20,10 +20,6 @@ import { test } from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
-import {
-  buildReplayReceipt,
-  proofReceiptMode as floorProofReceiptMode,
-} from '../src/server/verify/floor/floor-recipe-engine.ts'
 import { receiptCheckForResult } from '../src/server/kernel/floor/engine-verdicts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
@@ -410,13 +406,11 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
 })
 
 // ============================================================================
-// 4. Fail-closed floor-recipe-engine & oracle-invariants regressions
+// 4. Fail-closed receipt gate & oracle-invariants regressions
 // ============================================================================
 
-test('floor-recipe-engine: fails closed when strict receipt cannot be built, uses strict default proofReceiptMode, and fixes open_redirect / oracleDeclared', () => {
-  // Single strict-default proofReceiptMode (no stale shadow duplicate in floor-recipe-engine.ts)
-  assert.equal(floorProofReceiptMode, canonicalProofReceiptMode)
-  assert.equal(floorProofReceiptMode({} as NodeJS.ProcessEnv), 'strict')
+test('receipt gate: unbuildable strict receipt fails closed, strict default proofReceiptMode, open_redirect / oracleDeclared fixes', () => {
+  assert.equal(canonicalProofReceiptMode({} as NodeJS.ProcessEnv), 'strict')
 
   const unmodeledSpec = {
     version: 1,
@@ -437,7 +431,7 @@ test('floor-recipe-engine: fails closed when strict receipt cannot be built, use
     ],
   } as unknown as DeclarativeReplaySpec
 
-  // Strict mode MUST fail closed when buildReplayReceipt returns null!
+  // Strict mode MUST fail closed when the receipt builder returns null!
   const strictFailClosed = receiptCheckForResult({
     mode: 'strict',
     verdict: 'confirmed',
@@ -446,7 +440,7 @@ test('floor-recipe-engine: fails closed when strict receipt cannot be built, use
     evidencePayload: { steps: { c1: { id: 'c1', role: 'control', status: 200 }, p1: { id: 'p1', role: 'probe', status: 200 } } },
     exchangeIds: ['ex-1', 'ex-2'],
     exchanges: [],
-  }, buildReplayReceipt)
+  }, () => null)
   assert.equal(strictFailClosed.verdict, 'inconclusive', 'strict mode must fail closed when receipt cannot be built')
   assert.equal(strictFailClosed.outcome.confirmed, false)
   assert.match(strictFailClosed.outcome.reason ?? '', /fail-closed/i)
@@ -460,7 +454,7 @@ test('floor-recipe-engine: fails closed when strict receipt cannot be built, use
     evidencePayload: { steps: { c1: { id: 'c1', role: 'control', status: 200 }, p1: { id: 'p1', role: 'probe', status: 200 } } },
     exchangeIds: ['ex-1', 'ex-2'],
     exchanges: [],
-  }, buildReplayReceipt)
+  }, () => null)
   assert.equal(shadowMode.verdict, 'confirmed')
 
   // oracle-invariants: open_redirect (CWE-601) must never be misclassified as disclosure even with "exposure"/"leak" text
