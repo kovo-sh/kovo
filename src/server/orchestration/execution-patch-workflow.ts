@@ -1,0 +1,303 @@
+import type { Finding } from '../../domain.ts'
+import {
+  claimAssignment,
+  type AssignmentClaimRegistry,
+  type ClaimHandle,
+} from '../assignment-claim.ts'
+import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
+import {
+  getOrCreatePrincipalCustodyStore,
+  mergeRunSecretsWithCustody,
+} from '../boundary/custody/principal.ts'
+import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
+import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
+import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
+import type { TriagedFinding } from '../core/dedup/finding-codec.ts'
+import { isGate6AdvisoryEligible } from '../core/dedup/gate6-advisory-band.ts'
+import type { LabRunner } from '../lab-runner.ts'
+import { findFindingRow, findPatchableFindingRow, type ExecActiveJob } from './exec-exchange.ts'
+import { generateAndReviewPatch } from '../remediation/patch-workflow.ts'
+import type { LabTargetHandle } from '../lab-runner.ts'
+import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
+import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
+import type { PatchProposal, Run, Store } from '../store.ts'
+
+type Active = ExecActiveJob
+
+/** Gate-6 certified patch: the post-patch dynamic retest no longer reproduces and the reviewer did not reject/withhold it. */
+export function isGate6CertifiedPatch(
+  p: Pick<PatchProposal, 'status' | 'dynamicRetestVerdict'> | null | undefined,
+): boolean {
+  return Boolean(
+    p && p.dynamicRetestVerdict === 'fixed' && (p.status === 'draft' || p.status === 'approved'),
+  )
+}
+export type Gate6AdvisoryExportResult =
+  | { status: 'exported'; bundleId: string; bundleDir: string }
+  | { status: 'skipped'; reason: string }
+/** Local human-review advisory exporter injected by the app layer (`exportAdvisoryBundle`); never an upstream submission. */
+export type Gate6AdvisoryExporter = (certified: {
+  runId: string
+  findingId: string
+  patch: PatchProposal
+}) => Gate6AdvisoryExportResult
+
+type SafeEvent = (
+  runId: string,
+  kind: string,
+  message: string,
+  detail?: Record<string, unknown>,
+) => void
+
+/** `Execution` collaborators the on-demand verified patch workflow reads (bound by `Execution.runPatchWorkflow`). */
+export interface PatchWorkflowHost {
+  storage: Store
+  broker: RequestBroker
+  browser: ScopedBrowser
+  canaryBroker: CanaryBroker
+  backend: WorkerBackend
+  labRunner: LabRunner
+  claimRegistry: AssignmentClaimRegistry
+  projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
+  getLabTargetHandle: (runId: string) => LabTargetHandle | undefined
+  approvedOriginsSet: (run: Run) => Set<string>
+  buildGrant: (job: Active, run: Run, permittedAtAdmission: ReadonlySet<string>) => { grant: Grant }
+  safeEvent: SafeEvent
+}
+
+/** `Execution` collaborators the Gate-6 auto-certification reads (bound by `Execution.autoCertifyHighSeverityPatch`). */
+export interface Gate6AutoCertifyHost {
+  storage: Store
+  runPatchWorkflow: (
+    runId: string,
+    findingId: string,
+    repoOverride?: string,
+    signal?: AbortSignal,
+  ) => Promise<PatchProposal>
+  safeEvent: SafeEvent
+}
+
+// --- On-Demand / Opt-In Air-Gapped Verified Patch Workflow (§4.6) ---
+
+export async function runExecutionPatchWorkflow(
+  host: PatchWorkflowHost,
+  runId: string,
+  findingId: string,
+  repoOverride?: string,
+  signal?: AbortSignal,
+): Promise<PatchProposal> {
+  const run = host.storage.run(runId)
+  const findingRow = findPatchableFindingRow(host.storage, run.id, findingId)
+
+  const hydratedFinding: Finding = {
+    ...findingRow.finding,
+    verificationTier: findingRow.verificationTier ?? findingRow.finding.verificationTier,
+    codeLocations: findingRow.codeLocations ?? findingRow.finding.codeLocations,
+  }
+  if (hydratedFinding.status !== 'confirmed' && hydratedFinding.status !== 'static_verified') {
+    throw new Error('Verified patch generation requires a confirmed or static_verified finding.')
+  }
+
+  const { reposDir, mountedRepos } = host.projectReposMount(run.projectId)
+  if (!reposDir || !mountedRepos.length) {
+    throw new Error(
+      'No mounted source repository found for this project. Sync a GitHub repo first.',
+    )
+  }
+  const repo = repoOverride?.trim() || hydratedFinding.codeLocations?.[0]?.repo || mountedRepos[0]
+  const profiles = privateModelProfiles(host.storage)
+  const personas = resolveRunPersonas(host.storage, run.projectId, run.approvedPersonaIds)
+  const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: host.storage.directory })
+  custody.registerPersonas(personas)
+  const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
+
+  // Gate 6: when a local-lab target exists, rebuild the patched lab and replay the finding's spec.
+  // A temporary `retest` assignment supplies the scoped grant (no interactive worker needed).
+  let labRetest: Parameters<typeof generateAndReviewPatch>[0]['labRetest'] | undefined
+  let retestClaim: ClaimHandle | null = null
+  const labHandle = host.getLabTargetHandle(run.id)
+  const findingSpecId = findingRow.replaySpecId ?? hydratedFinding.replaySpecId ?? null
+  if (labHandle && findingSpecId) {
+    try {
+      const specRow = host.storage.getReplaySpec(run.id, findingSpecId)
+      const approvedOrigins = host.approvedOriginsSet(run)
+      if (specRow.sourceOrigins.every(o => approvedOrigins.has(o))) {
+        const retestWorker = host.storage.makeWorker(
+          run,
+          'retest',
+          run.candidates.find(c => c.id === findingRow.assetId),
+          // kovo-cap: render:assignment-title-label (display-only title preview)
+          `Patch Gate 6 retest · ${hydratedFinding.title.slice(0, 70)}`,
+          `Deterministic post-patch retest of replay spec ${specRow.id}.`,
+          { stepId: findingRow.id, sourceOrigins: specRow.sourceOrigins },
+        )
+        retestClaim = claimAssignment(host.storage, {
+          runId: run.id,
+          assignmentId: retestWorker.id,
+          leaseKind: 'patch_retest',
+          registry: host.claimRegistry,
+          reportError: (id, k, m, d) => host.safeEvent(id, k, m, d),
+        })
+        const claimedRetest = retestClaim?.assignment ?? retestWorker
+        const retestJob: Active = {
+          assignment: claimedRetest,
+          origins: new Set(specRow.sourceOrigins),
+          controller: new AbortController(),
+        }
+        const { grant: retestGrant } = host.buildGrant(retestJob, run, approvedOrigins)
+        const controlStep =
+          specRow.spec.kind === 'http_chain'
+            ? (specRow.spec.steps.find(step => step.role === 'control') ?? specRow.spec.steps[0])
+            : undefined
+        labRetest = {
+          labRunner: host.labRunner,
+          runId: run.id,
+          replaySpec: specRow.spec,
+          broker: host.broker,
+          browser: host.browser,
+          canaryBroker: host.canaryBroker,
+          backend: host.backend,
+          grant: retestGrant,
+          storage: host.storage,
+          assignmentId: claimedRetest.id,
+          ...(controlStep
+            ? {
+                baselineCaller: {
+                  origin: controlStep.request.origin,
+                  method: controlStep.request.method,
+                  pathAndQuery: controlStep.request.pathAndQuery,
+                  persona: controlStep.request.persona,
+                  ...(controlStep.request.headers ? { headers: controlStep.request.headers } : {}),
+                  ...(controlStep.request.jsonBody !== undefined
+                    ? { body: JSON.stringify(controlStep.request.jsonBody) }
+                    : {}),
+                },
+                baselineExpectStatus: [200, 201, 204],
+              }
+            : {}),
+          sanitizedRepoDir: labHandle.sanitizedRepoDir,
+        }
+      }
+    } catch {
+      // Gate 6 stays unverified when the spec/lab context cannot be resolved.
+    }
+  }
+
+  let result: Awaited<ReturnType<typeof generateAndReviewPatch>>
+  try {
+    result = await generateAndReviewPatch({
+      runId: run.id,
+      finding: hydratedFinding,
+      repo,
+      reposDir,
+      backend: host.backend,
+      modelProfiles: profiles,
+      signal,
+      secrets,
+      ...(labRetest ? { labRetest } : {}),
+      // Stored per-project `kovo.repoExec` Tier-2 opt-out → required policy, converted once here (absent = allowed).
+      registryPolicy:
+        host.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false
+          ? 'offline_only'
+          : 'allow_public',
+      onUsage: u =>
+        host.storage.recordLlmSpend(run.id, {
+          usd: u.costUsd,
+          tokens: u.inputTokens + u.outputTokens,
+        }),
+      onCounter: counter =>
+        host.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, {
+          counter,
+        }),
+    })
+  } finally {
+    retestClaim?.settle({ status: 'complete', outcome: 'Patch Gate 6 retest finished.' })
+  }
+
+  const saved = host.storage.savePatchProposal({
+    id: result.id,
+    runId: run.id,
+    findingId: hydratedFinding.id,
+    repo: result.repo,
+    status: result.status,
+    callerCompatibility: result.callerCompatibility,
+    diff: result.diff,
+    codeLocations: result.codeLocations,
+    reviewNotes: result.reviewNotes,
+    dynamicRetestVerdict: result.dynamicRetestVerdict,
+    secrets,
+  })
+
+  const anchorWorker = host.storage.workerList(run.id).at(-1)
+  if (anchorWorker) {
+    host.storage.addArtifact(
+      run,
+      anchorWorker,
+      'patch',
+      // kovo-cap: render:artifact-title-label (display-only title preview)
+      `Patch proposal (${saved.status}) · ${hydratedFinding.title.slice(0, 80)}`,
+      JSON.stringify(
+        {
+          patchId: saved.id,
+          findingId: saved.findingId,
+          repo: saved.repo,
+          status: saved.status,
+          callerCompatibility: saved.callerCompatibility,
+          dynamicRetestVerdict: saved.dynamicRetestVerdict,
+          gates: result.gates,
+          reviewNotes: saved.reviewNotes,
+          diff: saved.diff,
+        },
+        null,
+        2,
+      ),
+      undefined,
+      secrets,
+    )
+  }
+
+  return saved
+}
+
+/**
+ * Gate-6 auto-certification for confirmed CVSS >= 7.0 findings (`isGate6AdvisoryEligible`): run the verified patch
+ * workflow (Gate-6 lab retest when a lab is up), then hand the proposal to the configured local advisory exporter.
+ * Below-band findings return `null` untouched; nothing is ever submitted upstream.
+ */
+export async function autoCertifyGate6Patch(
+  host: Gate6AutoCertifyHost,
+  runId: string,
+  findingId: string,
+  exportBundle: Gate6AdvisoryExporter,
+  signal?: AbortSignal,
+) {
+  const row = findFindingRow(host.storage, runId, findingId)
+  if (!row) throw new Error('Finding not found.')
+  const { cvssScore, operatorTriage } = row.finding as TriagedFinding // BH24-01: operator triage gates the band too
+  const gate = {
+    status: row.status,
+    cvssScore,
+    supersededByFindingId: row.supersededByFindingId,
+    verificationStatus: row.verificationClass,
+    operatorTriage,
+  }
+  if (!isGate6AdvisoryEligible(gate)) return null
+  const patch = await host.runPatchWorkflow(runId, findingId, undefined, signal)
+  const bundle = exportBundle({ runId, findingId, patch })
+  host.safeEvent(
+    runId,
+    'remediation.gate6.auto_certified',
+    `Gate-6 auto-certification ran for a CVSS ${cvssScore} finding.`,
+    {
+      findingId,
+      cvssScore,
+      patchId: patch.id,
+      patchStatus: patch.status,
+      dynamicRetestVerdict: patch.dynamicRetestVerdict,
+      certified: isGate6CertifiedPatch(patch),
+      bundle: bundle.status === 'exported' ? bundle.bundleId : null,
+      autoSubmitted: false,
+    },
+  )
+  return { patch, bundle }
+}

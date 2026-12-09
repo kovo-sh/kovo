@@ -720,7 +720,9 @@ test('M1 worker reliability: docker failures report the real cause and never the
 // ============================================================================
 
 test('M4 wiring: Patch Gate 6 passes labRetest with an authorized baseline caller', () => {
-  assert.match(executionSource, /const labHandle = this\.getLabTargetHandle\(run\.id\)/)
-  assert.match(executionSource, /labRunner: this\.labRunner,[\s\S]{0,900}?baselineExpectStatus: \[200, 201, 204\]/)
-  assert.ok(executionSource.includes('...(labRetest ? { labRetest } : {}),'))
+  // The verified patch workflow body lives in its host-bound sibling module (Execution.runPatchWorkflow delegates).
+  const patchSource = readFileSync(join(repoRoot, 'src/server/orchestration/execution-patch-workflow.ts'), 'utf8')
+  assert.match(patchSource, /const labHandle = host\.getLabTargetHandle\(run\.id\)/)
+  assert.match(patchSource, /labRunner: host\.labRunner,[\s\S]{0,1200}?baselineExpectStatus: \[200, 201, 204\]/)
+  assert.ok(patchSource.includes('...(labRetest ? { labRetest } : {}),'))
 })
