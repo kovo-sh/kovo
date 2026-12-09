@@ -1,20 +1,19 @@
 /**
  * Discovery SPI (Wave 1 stream W1-D) — the contracts Wave 2-B (`phase0-recon` + `deterministic-engine`)
  * programs against. Type-only: every runtime piece lives behind a factory in its own module
- * (`graph/view.ts` -> `createGraphView`, `surface/http.ts` -> `createScopedHttpClient`,
- * `../boundary/browser/port.ts` -> `createBrowserPort`).
+ * (`surface/http.ts` -> `createScopedHttpClient`, `../boundary/browser/port.ts` -> `createBrowserPort`).
  *
  * Layer `discovery`: value-imports only `shared` / `core` / `boundary` / `discovery` (type-only
  * `storage`); never `kernel`, `runtime`, `verify`, `remediation`, `orchestration`, `app`, or `worker`.
  * This file is also the registry for the `discovery` extension seam (`scripts/layer-map.json`):
- * a new provider/detector lands as `discovery/providers/*.ts` or `discovery/detectors/*.ts` plus
+ * a new provider lands as `discovery/providers/*.ts` plus
  * at most four registry lines here.
  */
 import type { BrowserPort } from '../boundary/browser/port.ts'
-import type { DifferentialProbeClass, DifferentialResult, ProbeDifferentialRequest, SurfaceParamLocation } from '../probes/context.ts'
-import type { ProgramEdge, ProgramGraph, ProgramNode, ProgramRoute, ProgramSinkKind, RouteSinkPath } from './graph/program-graph.ts'
+import type { SurfaceParamLocation } from '../probes/context.ts'
+import type { ProgramEdge, ProgramNode, ProgramRoute } from './graph/program-graph.ts'
 
-export type { BrowserPort, DifferentialProbeClass, RouteSinkPath }
+export type { BrowserPort }
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers
@@ -117,19 +116,6 @@ export interface SurfaceDelta {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Program-graph view
-// ---------------------------------------------------------------------------------------------
-
-/** Read-only query surface over the static program graph. */
-export interface GraphView {
-  readonly graph: DeepReadonly<ProgramGraph>
-  /** Route -> sink paths for a route template (`/api/orders/:id`) or `METHOD /path`. */
-  routeSinks(routeTemplate: string): readonly RouteSinkPath[]
-  /** Route whose declaration/handler covers `file:line` (falls back to reverse call-graph walk). */
-  routeFor(file: string, line: number): ProgramRoute | null
-}
-
-// ---------------------------------------------------------------------------------------------
 // Scoped discovery HTTP
 // ---------------------------------------------------------------------------------------------
 
@@ -213,7 +199,6 @@ export interface DiscoveryEnv {
   readonly http: ScopedHttpClient
   readonly browser?: BrowserPort
   readonly artifacts: ArtifactParser
-  readonly graph: GraphView
   readonly signal: AbortSignal
 }
 
@@ -235,73 +220,4 @@ export interface DiscoveryProvider {
   readonly stage: DiscoveryStage
   readonly requires: readonly DiscoveryRequirement[]
   discover(target: DiscoveryTarget, env: DiscoveryEnv): Promise<SurfaceDelta>
-}
-
-// ---------------------------------------------------------------------------------------------
-// Detectors (hypothesis -> differential probe plan -> triage)
-// ---------------------------------------------------------------------------------------------
-
-/** A testable claim about one endpoint/parameter, generated from the graph and surface. */
-export interface EngineHypothesis {
-  readonly id: string
-  readonly probeClass: DifferentialProbeClass
-  readonly origin: string
-  readonly method: string
-  readonly routeTemplate: string
-  readonly param?: DiscoveredParamCandidate
-  /** Prior confidence in `[0, 1]`. */
-  readonly confidence: number
-  /** Short human-readable rationale (no raw probe strings). */
-  readonly rationale: string
-  /** Code anchor when derived from a route -> sink path. */
-  readonly code?: CodeLocation & { readonly sinkKind?: ProgramSinkKind }
-}
-
-/** Benign control-vs-variant probe plan executed by the engine through the broker. */
-export interface DifferentialProbePlan {
-  readonly hypothesisId: string
-  readonly probeClass: DifferentialProbeClass
-  readonly request: DeepReadonly<ProbeDifferentialRequest>
-  /** Hard request ceiling for this plan. */
-  readonly maxRequests: number
-}
-
-/** Result of executing a plan. */
-export interface ProbeObservation {
-  readonly hypothesisId: string
-  readonly result: DeepReadonly<DifferentialResult>
-}
-
-/** Read-only snapshot of the merged discovery surface. */
-export interface SurfaceView {
-  readonly origins: readonly string[]
-  readonly endpoints: readonly EndpointObservation[]
-  readonly params: readonly DiscoveredParamCandidate[]
-  readonly schemas: readonly ApiSchemaRef[]
-}
-
-/** A triaged lead handed to verification; never a confirmed finding on its own. */
-export interface LeadEvidence {
-  readonly hypothesisId: string
-  readonly detectorId: string
-  readonly probeClass: DifferentialProbeClass
-  readonly origin: string
-  readonly method: string
-  readonly routeTemplate: string
-  readonly param?: string
-  /** Posterior confidence in `[0, 1]`. */
-  readonly confidence: number
-  readonly summary: string
-  /** Anomaly categories observed (e.g. `status_split`, `length_delta`). */
-  readonly anomalyKinds: readonly string[]
-  readonly exchangeIds: readonly string[]
-  readonly code?: CodeLocation
-}
-
-export interface Detector<H extends EngineHypothesis = EngineHypothesis> {
-  readonly id: string
-  readonly probeClass: DifferentialProbeClass
-  hypotheses(view: GraphView, surface: SurfaceView): readonly H[]
-  plan(h: H): DifferentialProbePlan
-  triage(h: H, obs: ProbeObservation): LeadEvidence | null
 }

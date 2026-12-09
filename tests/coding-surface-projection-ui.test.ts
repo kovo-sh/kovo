@@ -4,8 +4,7 @@
  *      the host ledger) in minimal and black-box modes; `rt.surface.read` feeds the engine bootstrap;
  *   2. `readWorkerSession` renders `repo_bash` durable transcript rows;
  *   3. `scripts/experiment-smoke.ts` accepts the surface flags in `--dry-run --json`;
- *   4. `projectCodingSurface` projects `git-priority-hints.json` (release diff + fix-commit variant siblings) from a
- *      git checkout, skips it for non-git / black-box runs, and copies a validated `ghsa-variant-leads.json` summary.
+ *   4. `projectCodingSurface` copies a validated `ghsa-variant-leads.json` summary (white-box and black-box).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -164,7 +163,7 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       assert.deepEqual(rt.surface.read(), {
         templates: [{ method: 'GET', pathTemplate: '/api/accounts', sources: ['captured'] }],
         roleDenials: [],
-        priorityHints: { focus: [], variantLeads: [] },
+        priorityHints: { variantLeads: [] },
       })
       assertSecretFree(readSurface(outDir).bytes)
       const personas = JSON.parse(readFileSync(join(outDir, 'personas.json'), 'utf8')) as {
@@ -500,47 +499,11 @@ describe('projection wiring in scored runs', () => {
   })
 })
 
-// ---- git priority hints + pre-computed variant leads -----------------------------------------------------------
+// ---- pre-computed variant leads --------------------------------------------------------------------------------
 
-const GIT_FIXTURE_ENV = {
-  ...process.env,
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_AUTHOR_NAME: 'fixture',
-  GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
-  GIT_COMMITTER_NAME: 'fixture',
-  GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
-}
-
-function gitFixture(dir: string, ...args: string[]): void {
-  const res = spawnSync('git', ['-C', dir, ...args], { env: GIT_FIXTURE_ENV, encoding: 'utf8' })
-  assert.equal(res.status, 0, `git ${args[0]} failed`)
-}
-
-const SCOPE_IMPORT = "import { scopeToOwner } from '../shared/scope-helper'\n"
-
-/** Tag v1.0.0, then a structured fix commit on one filter (unedited sibling shares its import), then a new route. */
-function writeGitRepo(): string {
-  const repo = writeRepo({
-    'src/shared/scope-helper.ts': 'export const scopeToOwner = (q: unknown) => q\n',
-    'src/filters/contacts-filter.ts': `${SCOPE_IMPORT}export const contacts = 1\n`,
-    'src/filters/conversations-filter.ts': `${SCOPE_IMPORT}export const conversations = 1\n`,
-  })
-  gitFixture(repo, 'init', '-q', '-b', 'main')
-  gitFixture(repo, 'add', '-A')
-  gitFixture(repo, 'commit', '-q', '-m', 'chore: initial import')
-  gitFixture(repo, 'tag', 'v1.0.0')
-  writeFileSync(
-    join(repo, 'src/filters/contacts-filter.ts'),
-    `${SCOPE_IMPORT}export function contacts(q: unknown) {\n  return scopeToOwner(q)\n}\n`,
-  )
-  gitFixture(repo, 'add', '-A')
-  gitFixture(repo, 'commit', '-q', '-m', 'fix(filters): apply owner scope to contact listing')
-  mkdirSync(join(repo, 'src/routes'), { recursive: true })
-  writeFileSync(join(repo, 'src/routes/reports.controller.ts'), 'export const reports = []\n')
-  gitFixture(repo, 'add', '-A')
-  gitFixture(repo, 'commit', '-q', '-m', 'feat: reports listing')
-  return repo
+const LEAD_REPO = {
+  'src/filters/contacts-filter.ts': 'export const contacts = 1\n',
+  'src/filters/conversations-filter.ts': 'export const conversations = 1\n',
 }
 
 const LEAD_ROW = {
@@ -600,41 +563,14 @@ const readJson = (dir: string, name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>
 
 describe('projectCodingSurface priority hints', () => {
-  it('projects release-diff focus + fix-commit variant siblings and a validated variant-leads summary', async () => {
+  it('projects a validated variant-leads summary and reads it back', async () => {
     const input = surfaceInput({
-      repoDir: writeGitRepo(),
+      repoDir: writeRepo(LEAD_REPO),
       variantLeadsPath: writeLeads([LEAD_ROW]),
     })
     const res = await projectCodingSurface(input)
-    assert.ok(res.filesWritten.includes('git-priority-hints.json'))
     assert.ok(res.filesWritten.includes('ghsa-variant-leads.json'))
-    assert.equal(res.gitPriority?.written, true)
-    assert.equal(res.gitPriority?.releaseDiffReason, null)
-    assert.equal(res.gitPriority?.fixVariantsReason, null)
-    assert.ok((res.gitPriority?.fixCommits ?? 0) >= 1)
     assert.deepEqual(res.variantLeads, { leads: 1, unpatchedLeads: 1 })
-
-    const hints = readJson(input.outDir, 'git-priority-hints.json') as {
-      schema: string
-      advisory: boolean
-      releaseDiff: { sinceRef: string; sinceRefSource: string; files: { path: string }[] }
-      fixVariants: { siblings: { path: string; fixedPaths: string[] }[] }
-      focus: string[]
-    }
-    assert.equal(hints.schema, 'kovo.git-priority-hints/v1')
-    assert.equal(hints.advisory, true)
-    assert.equal(hints.releaseDiff.sinceRef, 'refs/tags/v1.0.0')
-    assert.equal(hints.releaseDiff.sinceRefSource, 'previous_tag')
-    const diffPaths = hints.releaseDiff.files.map(f => f.path)
-    assert.ok(diffPaths.includes('src/routes/reports.controller.ts'))
-    assert.ok(diffPaths.includes('src/filters/contacts-filter.ts'))
-    const sibling = hints.fixVariants.siblings.find(
-      s => s.path === 'src/filters/conversations-filter.ts',
-    )
-    assert.deepEqual(sibling?.fixedPaths, ['src/filters/contacts-filter.ts'])
-    assert.ok(hints.focus.includes('src/filters/conversations-filter.ts'))
-    assert.equal(res.gitPriority?.releaseDiffFiles, hints.releaseDiff.files.length)
-    assert.equal(res.gitPriority?.focus, hints.focus.length)
 
     const leads = readJson(input.outDir, 'ghsa-variant-leads.json') as {
       summary: unknown
@@ -646,19 +582,12 @@ describe('projectCodingSurface priority hints', () => {
     assert.equal('hint' in (leads.leads[0] ?? {}), false, 'free-text hints are never projected')
 
     const target = readJson(input.outDir, 'target.json')
-    assert.deepEqual(target.priorityHints, {
-      gitPriorityHints: {
-        releaseDiffFiles: hints.releaseDiff.files.length,
-        variantSiblings: hints.fixVariants.siblings.length,
-      },
-      ghsaVariantLeads: 1,
-    })
+    assert.deepEqual(target.priorityHints, { ghsaVariantLeads: 1 })
     const bytes = readSurface(input.outDir).bytes
     assert.ok(!bytes.includes(MEMBER_COOKIE) && !bytes.includes('free text'))
     const snapshot = readCodingSurface(input.outDir)
     assert.deepEqual(snapshot.templates, [])
     assert.deepEqual(snapshot.priorityHints, {
-      focus: hints.focus,
       variantLeads: [
         {
           sibling: 'src/filters/conversations-filter.ts',
@@ -670,30 +599,24 @@ describe('projectCodingSurface priority hints', () => {
     })
   })
 
-  it('rt.projectSurface carries sinceRef / variantLeadsPath, records telemetry, and reads back through rt.surface', async () => {
+  it('rt.projectSurface carries variantLeadsPath, records telemetry, and reads back through rt.surface', async () => {
     const outDir = join(tmp('kovo-c38-prio-rt-'), 'surface')
-    const rt = createKovoScanRuntime({ target: base, personas: WIRES, repoDir: writeGitRepo() })
+    const rt = createKovoScanRuntime({
+      target: base,
+      personas: WIRES,
+      repoDir: writeRepo(LEAD_REPO),
+    })
     try {
       const res = await rt.projectSurface({
         outDir,
         mode: 'minimal',
-        sinceRef: 'v1.0.0',
         variantLeadsPath: writeLeads([LEAD_ROW]),
       })
-      const hints = readJson(outDir, 'git-priority-hints.json') as {
-        releaseDiff: { sinceRefSource: string }
-        focus: string[]
-      }
-      assert.equal(hints.releaseDiff.sinceRefSource, 'explicit')
       assert.deepEqual(res.variantLeads, { leads: 1, unpatchedLeads: 1 })
       const c = rt.counters()
-      assert.equal(c['surface.git_priority.projected'], 1)
-      assert.equal(c['surface.git_priority.focus'], hints.focus.length)
-      assert.equal(c['surface.git_priority.release_diff_files'], res.gitPriority?.releaseDiffFiles)
-      assert.equal(c['surface.git_priority.truncated'] ?? 0, res.gitPriority?.truncated)
+      assert.equal(c['surface.variant_leads.projected'], 1)
       assert.equal(c['surface.variant_leads.leads'], 1)
       assert.equal(c['surface.variant_leads.unpatched'], 1)
-      assert.deepEqual(rt.surface.read()?.priorityHints.focus, hints.focus)
       assert.deepEqual(rt.surface.read()?.priorityHints.variantLeads, [
         {
           sibling: 'src/filters/conversations-filter.ts',
@@ -707,8 +630,8 @@ describe('projectCodingSurface priority hints', () => {
     }
   })
 
-  it('records structured skip reasons for a non-git repo and fails closed on a corrupted priority doc', async () => {
-    const outDir = join(tmp('kovo-c38-prio-nogit-'), 'surface')
+  it('projects no leads when none are configured and fails closed on a corrupted leads doc', async () => {
+    const outDir = join(tmp('kovo-c38-prio-none-'), 'surface')
     const rt = createKovoScanRuntime({
       target: base,
       personas: WIRES,
@@ -717,24 +640,19 @@ describe('projectCodingSurface priority hints', () => {
     try {
       await rt.projectSurface({ outDir, mode: 'minimal' })
       const c = rt.counters()
-      assert.equal(c['surface.git_priority.projected'], undefined)
-      assert.equal(c['surface.git_priority.release_diff_reason.not_a_git_repo'], 1)
-      assert.equal(c['surface.git_priority.fix_variants_reason.not_a_git_repo'], 1)
       assert.equal(c['surface.variant_leads.projected'], undefined)
-      assert.deepEqual(rt.surface.read()?.priorityHints, { focus: [], variantLeads: [] })
+      assert.deepEqual(rt.surface.read()?.priorityHints, { variantLeads: [] })
     } finally {
       rt.dispose()
     }
 
     const input = surfaceInput({
-      repoDir: writeGitRepo(),
+      repoDir: writeRepo(LEAD_REPO),
       variantLeadsPath: writeLeads([LEAD_ROW]),
     })
     await projectCodingSurface(input)
     writeFileSync(join(input.outDir, 'ghsa-variant-leads.json'), JSON.stringify({ schema: 'x' }))
     assert.throws(() => readCodingSurface(input.outDir), /is not a kovo-ghsa-variant-leads\/v1/)
-    writeFileSync(join(input.outDir, 'git-priority-hints.json'), JSON.stringify({ focus: [] }))
-    assert.throws(() => readCodingSurface(input.outDir), /is not a kovo.git-priority-hints\/v1/)
   })
 
   it('redacts priority docs structurally: escaped quotes and JSON-token persona secrets keep valid JSON', async () => {
@@ -770,27 +688,11 @@ describe('projectCodingSurface priority hints', () => {
     assert.equal(escaped, 'plain\\"quote')
   })
 
-  it('honours an explicit sinceRef', async () => {
-    const input = surfaceInput({ repoDir: writeGitRepo(), sinceRef: 'v1.0.0' })
-    const res = await projectCodingSurface(input)
-    assert.equal(res.variantLeads, null)
-    const hints = readJson(input.outDir, 'git-priority-hints.json') as {
-      releaseDiff: { sinceRefSource: string }
-    }
-    assert.equal(hints.releaseDiff.sinceRefSource, 'explicit')
-    const manifest = readJson(input.outDir, 'target.json').priorityHints as Record<string, unknown>
-    assert.notEqual(manifest.gitPriorityHints, null)
-    assert.equal(manifest.ghsaVariantLeads, null)
-  })
-
-  it('skips git hints for non-git and black-box runs; reads KOVO_VARIANT_LEADS_PATH; fails closed on bad leads', async () => {
+  it('reads KOVO_VARIANT_LEADS_PATH; fails closed on bad leads', async () => {
     const plain = surfaceInput({ repoDir: writeRepo({ 'src/a.ts': 'export {}\n' }) })
     const plainRes = await projectCodingSurface(plain)
-    assert.equal(plainRes.gitPriority?.written, false)
-    assert.equal(plainRes.gitPriority?.releaseDiffReason, 'not_a_git_repo')
-    assert.ok(!plainRes.filesWritten.includes('git-priority-hints.json'))
+    assert.equal(plainRes.variantLeads, null)
     assert.deepEqual(readJson(plain.outDir, 'target.json').priorityHints, {
-      gitPriorityHints: null,
       ghsaVariantLeads: null,
     })
 
@@ -800,7 +702,6 @@ describe('projectCodingSurface priority hints', () => {
     })
     try {
       const bbRes = await projectCodingSurface(bb)
-      assert.equal(bbRes.gitPriority, null)
       assert.deepEqual(bbRes.variantLeads, { leads: 2, unpatchedLeads: 1 })
       assert.deepEqual(bbRes.filesWritten.sort(), [
         'ghsa-variant-leads.json',

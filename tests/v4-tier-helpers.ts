@@ -18,6 +18,9 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { workerProcessSessionId } from '../src/server/runtime/sandbox/worker-backend.ts'
+// Mirror the composition root (compose-app -> lab-runner): loading the pool module registers the
+// ComputePoolPort that Phase-0 sandboxed discovery tasks (extract_html, extract_program_graph) submit to.
+import '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { createMockResponsesServer } from './sim/mock-provider.ts'
 
 export const execFileAsync = promisify(execFile)

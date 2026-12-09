@@ -551,21 +551,8 @@ export interface AssignmentThroughputMetrics {
   }
 }
 
-export type CodeAuditChainRole =
-  | 'outbound_fetch'
-  | 'signing_webhook'
-  | 'info_disclosure'
-  | 'auth_session'
-  | 'privileged_mutation'
-  | 'async_worker'
-  | 'cache_permission'
-  | 'request_parsing'
-
 export interface NormalizedCodeAuditSuspect {
   fact: Fact
-  serviceScope: string
-  sinkKind: string
-  roles: ReadonlySet<CodeAuditChainRole>
   asset: Run['candidates'][number]
   explicitSuspect: boolean
   routeOrAction: string
@@ -574,8 +561,6 @@ export interface NormalizedCodeAuditSuspect {
   hypothesisBody: string
   authCheck: string
   ownershipCheck: string
-  explicitCategory: string
-  mappedSkills: string[]
   isCrown: boolean
   missingAuthOrOwner: boolean
   host: string

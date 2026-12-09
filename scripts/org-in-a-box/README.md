@@ -87,11 +87,6 @@ single manifest of routes, repos and cited lines.
 | unbounded signed upload (`upload`) | `POST /generate-upload-url`: no auth; returns a GCS V4 write URL whose `X-Goog-SignedHeaders=host` has no `x-goog-content-length-range` | `POST /generate-bounded-upload-url`: signs `content-length;host;x-goog-content-length-range` with range `0,5242880` |
 | XFF rate limit (`api`) | `GET /v1/health-limit`: the limiter is keyed on the raw `X-Forwarded-For`. `RateLimit-Remaining` goes 19 → 18 → 17, then a fresh spoofed XFF resets it to 19 | `GET /v1/strict-limit`: keyed on the TCP peer only, so a spoofed XFF keeps decrementing |
 
-The CMS twin works with two advisory catalogs:
-- the built-in SCA catalog, where the in-range `next` pin combined with `src/middleware.ts` is a `confirmed_config_match`;
-- `ACME_CMS_SYNTHETIC_ADVISORY`, a fixture entry that is clearly not a real CVE, which maps onto the `payload-cms`
-  password-recovery and GraphQL surfaces under `/cms`.
-
 The signed URLs use the real storage provider host (`storage.googleapis.com`), because the kernel's signed-URL parser
 classifies providers by hostname. Those URLs are only minted; nothing ever connects to them.
 

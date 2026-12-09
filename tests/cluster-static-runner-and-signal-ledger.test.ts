@@ -500,7 +500,7 @@ describe('test-signal ledger guards', () => {
   /**
    * T2 signal ledger guards (Test-Suite v2 Move 4):
    *   1. the Bug Museum canary (`scripts/check-test-signal.ts`) catches 100% of its injected faults across >= 6 museum
-   *      exhibits spanning all five escaped v9 bug classes, never mutates the working tree, and fails closed on stale
+   *      exhibits spanning all four escaped v9 bug classes, never mutates the working tree, and fails closed on stale
    *      anchors (`not_applied`) and inert mutations (`escaped`) so the kill rate can never be vacuous;
    *   2. `scripts/check-unwired.ts` active-engine reachability flags a synthetic active-zone module that is only imported
    *      by a legacy module, a test, a script, or nothing — while product-reachable (static + dynamic import) modules and
@@ -511,14 +511,14 @@ describe('test-signal ledger guards', () => {
   const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
   const ESCAPED_V9_CLASSES = [
     'graphql-200-errors-typed-denial', 'monorepo-packages-traversal-false-reject', 'orm-unguarded-pk-lookup',
-    'sca-unused-subpath-false-confirmed', 'multiplexed-nk-isolation',
+    'multiplexed-nk-isolation',
   ] as const
 
   const sha = (rel: string): string => createHash('sha256').update(readFileSync(join(REPO_ROOT, rel))).digest('hex')
 
   // ---- 1. Bug Museum canary -------------------------------------------------------------------------------------
 
-  test('bug museum: >= 6 exhibits covering all five escaped classes; every exhibit names real ledger rows', () => {
+  test('bug museum: >= 6 exhibits covering all four escaped classes; every exhibit names real ledger rows', () => {
     assert.ok(BUG_MUSEUM_FAULTS.length >= 6, `need >= 6 exhibits, have ${BUG_MUSEUM_FAULTS.length}`)
     assert.equal(new Set(BUG_MUSEUM_FAULTS.map(f => f.id)).size, BUG_MUSEUM_FAULTS.length, 'duplicate exhibit id')
     const classes = new Set(BUG_MUSEUM_FAULTS.map(f => f.bugClass))
@@ -568,7 +568,7 @@ describe('test-signal ledger guards', () => {
       rows: LEDGER_ROWS.map(r => ({ id: r.id, ok: !failed.includes(r.id), missing: [], unexpected: [] })),
     })
     assert.equal(classifyFaultRun(fault, run(true, [fault.expectedRows[0]!])).verdict, 'caught')
-    assert.equal(classifyFaultRun(fault, run(true, ['sca-unused-subpath'])).verdict, 'escaped', 'an unrelated row failing is not a catch')
+    assert.equal(classifyFaultRun(fault, run(true, ['orm-py-vulnerable'])).verdict, 'escaped', 'an unrelated row failing is not a catch')
     assert.equal(classifyFaultRun(fault, run(true, [])).verdict, 'escaped')
     assert.equal(classifyFaultRun(fault, run(false, [fault.expectedRows[0]!])).verdict, 'not_applied')
   })

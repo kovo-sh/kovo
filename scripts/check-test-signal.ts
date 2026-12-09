@@ -120,13 +120,6 @@ export const BUG_MUSEUM_FAULTS: readonly BugMuseumFault[] = [
     replace: "(opKind === 'read' && op !== 'first' && !pkOnly)",
     expectedRows: ['orm-py-vulnerable'],
   },
-  {
-    id: 'sca-unused-subpath-false-confirmed', bugClass: 'sca-unused-subpath-false-confirmed',
-    file: 'src/server/engine/sca-config-correlator.ts',
-    find: "if (subpaths.length > 0 && !index.truncated) return { tier: 'not_applicable'",
-    replace: "if (subpaths.length < 0 && !index.truncated) return { tier: 'not_applicable'",
-    expectedRows: ['sca-unused-subpath'],
-  },
 ]
 
 /** Run the ledger in a fresh child process (optionally with one in-memory fault) and parse its JSON line. */

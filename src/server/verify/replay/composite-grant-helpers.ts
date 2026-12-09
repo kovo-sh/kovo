@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CompositeVerifyOptions } from '../../composite-receipt.ts'
 import { parsePersonaPrivilegeProfile } from '../../causal-proof-compiler.ts'
-import { parseRoleMemberships, resolvePersonaIdentity } from '../../oracle-invariants.ts'
+import { parseRoleMemberships, resolvePersonaIdentity, ROLE_RANK } from '../../oracle-invariants.ts'
 import { classifyPersonaMetadata, type PersonaMetadataInput } from '../../persona-privilege.ts'
 import { deriveAccountAliases } from './composite-grant-account-aliases.ts'
 
@@ -18,17 +18,7 @@ import { deriveAccountAliases } from './composite-grant-account-aliases.ts'
 const CROSS_TENANT_OWNER_CLASS_RE =
   /^(?:bola|idor|cross_tenant)(?:_[a-z0-9_]+)?$|^broken_access_control$/
 const CROSS_TENANT_OWNER_EXCLUDED_RE = /abac|cache|presign|export|stale|temporal/i
-const GLOBAL_AUTHORITY_TOKEN_RE =
-  /(?:^|[^a-z0-9])(?:super[_-]?admin|sys[_-]?admin|super[_-]?user|root|global|system|staff|operator|service|svc|bot|internal|platform)(?:[^a-z0-9]|$)/i
-const REVOKED_AUTHORITY_TOKEN_RE =
-  /(?:^|[^a-z0-9])(?:revoked|demoted|stale|disabled|suspended|former|expired)(?:[^a-z0-9]|$)/i
-const SINGLE_TENANT_OWNER_ROLE_RE =
-  /(?:^|[^a-z0-9])(?:owner|admin|org[_-]?admin|tenant[_-]?admin|workspace[_-]?admin)(?:[^a-z0-9]|$)/i
 const MULTI_TENANT_ALIAS_RE = /(?:^|[_-])(?:dual|multi[_-]?tenant|cross[_-]?tenant)(?:[_-]|$)|__/i
-const HANDLE_TENANT_PREFIX_RE =
-  /^((?:org|tenant|workspace|acct|account|team|company|ws|corp)[_-][a-z0-9]+)[_-](?:owner|admin|member|user|viewer|editor|manager|billing)$/i
-const HANDLE_TENANT_SUFFIX_RE =
-  /^(?:owner|admin|member|user|viewer|editor|manager|billing)[_-]((?:org|tenant|workspace|acct|account|team|company|ws|corp)[_-][a-z0-9]+)$/i
 const ROUTE_TARGET_TENANT_RE =
   /(?:^|\/)(?:tenants?|orgs?|organizations?|workspaces?|accounts?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)/gi
 const UNRESOLVED_TENANT_TOKENS: ReadonlySet<string> = new Set([
@@ -144,7 +134,38 @@ function isAnonCrossHandle(raw: string | null | undefined): boolean {
   return !n || n === 'anon' || n === 'anonymous' || n === 'unauthenticated' || n === 'guest'
 }
 
-/** True ONLY for strict cross-tenant authz classes (never bfla, privilege_escalation, dual_tenant_abac, temporal_revocation, cache_*, export_*, presign). */
+/**
+ * Revocation through the authoritative classifier. Its typed tier ignores label revocation on an elevated
+ * privilege (annotations must never lower a tier); as an eligibility veto the untyped annotations are also
+ * classified on their own, so they can only ever remove eligibility, never confer it.
+ */
+function isRevokedPersona(handle: string, c: CrossTenantOwnerCandidate): boolean {
+  if (
+    c.authState === 'revoked' ||
+    classifyPersonaMetadata(personaMetadataOf(handle, c)).revokedStale
+  )
+    return true
+  return [c.roleLabel ?? null, c.role ?? null].some(
+    roleLabel => classifyPersonaMetadata({ handle, roleLabel }).revokedStale,
+  )
+}
+
+/**
+ * True only when the typed `privilege` field is itself exactly a tenant-scoped owner/admin `RoleName` (per
+ * `resolvePersonaIdentity`). Any other typed spelling (super-/platform-/global admin, root, service, ...) and
+ * every untyped persona fail closed: free-text labels and handle spelling never confer owner standing.
+ */
+function hasTypedTenantOwnerPrivilege(actor: CrossTenantOwnerCandidate): boolean {
+  const typed = (actor.privilege ?? '').trim().toLowerCase()
+  if (!typed) return false
+  const { privilege } = resolvePersonaIdentity({ privilege: typed })
+  return privilege !== null && privilege === typed && ROLE_RANK[privilege] >= ROLE_RANK.admin
+}
+
+/**
+ * True ONLY for strict cross-tenant authz classes (never bfla, privilege_escalation, dual_tenant_abac,
+ * temporal_revocation, cache_*, export_*, presign).
+ */
 export function isCrossTenantOwnerAuthzClass(
   vulnClass: string | null | undefined,
   oracleFamily?: string | null,
@@ -170,21 +191,18 @@ export function isCrossTenantOwnerAuthzClass(
   )
 }
 
-/** Resolve a persona's single normalized tenant ID (returns `null` if unscoped, unresolved, or multi-tenant). */
-export function resolvePersonaCrossTenant(
-  actor: CrossTenantOwnerCandidate,
-  allowHandleFallback = true,
-): string | null {
+/**
+ * Resolve a persona's single normalized tenant ID from typed tenant fields and role-label memberships only
+ * (handle spelling never names a tenant). Returns `null` if unscoped, unresolved, or multi-tenant.
+ */
+export function resolvePersonaCrossTenant(actor: CrossTenantOwnerCandidate): string | null {
   const handle = (actor.handle ?? '').trim()
   if (isAnonCrossHandle(handle) || actor.multiTenant || MULTI_TENANT_ALIAS_RE.test(handle))
     return null
   const roleLabel = actor.roleLabel ?? actor.role ?? null
-  const rawExplicitTenant = actor.tenantRef ?? actor.tenant
-  const hasExplicitTenantField =
-    typeof rawExplicitTenant === 'string' && rawExplicitTenant.trim().length > 0
   const resolved = resolvePersonaIdentity({
     roleLabel,
-    tenantRef: rawExplicitTenant ?? null,
+    tenantRef: actor.tenantRef ?? actor.tenant ?? null,
     privilege: actor.privilege ?? null,
     handle,
   })
@@ -203,14 +221,14 @@ export function resolvePersonaCrossTenant(
   for (const t of actor.tenants ?? []) add(t)
   for (const t of profile.allTenants) add(t)
   for (const m of labelMemberships) add(m.tenant)
-  if (tenants.size > 1) return null
-  if (tenants.size === 1) return [...tenants][0]!
-  if (hasExplicitTenantField || !allowHandleFallback) return null
-  const m = HANDLE_TENANT_PREFIX_RE.exec(handle) ?? HANDLE_TENANT_SUFFIX_RE.exec(handle)
-  return m?.[1] ? normalizeCrossTenantId(m[1]) : null
+  return tenants.size === 1 ? [...tenants][0]! : null
 }
 
-/** Determine whether `actor` is a single-tenant, non-global, non-dual `owner`/`admin` persona with a known tenant. */
+/**
+ * Determine whether `actor` is a single-tenant, non-global, non-dual `owner`/`admin` persona with a known tenant.
+ * Owner standing comes only from a typed elevated classification whose typed privilege is exactly a tenant-scoped
+ * owner/admin role; untyped personas and any other typed authority (global/platform/service) are never owners.
+ */
 export function resolveSingleTenantOwner(actor: CrossTenantOwnerCandidate): {
   eligible: boolean
   tenant: string | null
@@ -219,21 +237,20 @@ export function resolveSingleTenantOwner(actor: CrossTenantOwnerCandidate): {
   if (
     isAnonCrossHandle(handle) ||
     actor.multiTenant ||
-    actor.authState === 'revoked' ||
-    MULTI_TENANT_ALIAS_RE.test(handle)
+    MULTI_TENANT_ALIAS_RE.test(handle) ||
+    isRevokedPersona(handle, actor)
   ) {
     return { eligible: false, tenant: null }
   }
-  const fields = [handle, actor.privilege, actor.role, actor.roleLabel]
-  if (
-    fields.some(
-      v =>
-        typeof v === 'string' &&
-        (v.includes('*') ||
-          GLOBAL_AUTHORITY_TOKEN_RE.test(v) ||
-          REVOKED_AUTHORITY_TOKEN_RE.test(v)),
-    )
-  ) {
+  const scopeFields = [
+    handle,
+    actor.privilege,
+    actor.role,
+    actor.roleLabel,
+    actor.tenantRef,
+    actor.tenant,
+  ]
+  if (scopeFields.some(v => typeof v === 'string' && v.includes('*'))) {
     return { eligible: false, tenant: null }
   }
   const roleLabel = actor.roleLabel ?? actor.role ?? null
@@ -257,14 +274,8 @@ export function resolveSingleTenantOwner(actor: CrossTenantOwnerCandidate): {
     return { eligible: false, tenant: null }
   }
   const cls = classifyPersonaMetadata(personaMetadataOf(handle, actor))
-  if (cls.multiTenant || cls.revokedStale) return { eligible: false, tenant: null }
-  const isOwnerOrAdmin =
-    resolved.privilege !== null
-      ? resolved.privilege === 'owner' || resolved.privilege === 'admin'
-      : [actor.role, actor.roleLabel, handle].some(
-          v => typeof v === 'string' && SINGLE_TENANT_OWNER_ROLE_RE.test(v),
-        )
-  if (!isOwnerOrAdmin) return { eligible: false, tenant: null }
+  if (cls.multiTenant || !cls.typed || !cls.elevated || !hasTypedTenantOwnerPrivilege(actor))
+    return { eligible: false, tenant: null }
   const tenant = resolvePersonaCrossTenant(actor)
   return tenant ? { eligible: true, tenant } : { eligible: false, tenant: null }
 }
@@ -290,7 +301,11 @@ export function isCrossTenantOwnerEligible(params: {
   return true
 }
 
-/** True iff two distinct named personas form a valid cross-tenant pair where any elevated side is a single-tenant non-global owner in a DIFFERENT known tenant. */
+/**
+ * True iff two distinct named personas form a valid cross-tenant pair where any elevated side is a single-tenant
+ * non-global owner in a DIFFERENT known tenant. Both sides must be typed: an untyped persona has no classified
+ * tier, so it could be a global/platform authority and never anchors either side of the pair (fail closed).
+ */
 export function isCrossTenantOwnerPair(
   owner: CrossTenantOwnerCandidate,
   attacker: CrossTenantOwnerCandidate,
@@ -299,32 +314,15 @@ export function isCrossTenantOwnerPair(
     ah = (attacker.handle ?? '').trim()
   if (isAnonCrossHandle(oh) || isAnonCrossHandle(ah) || oh.toLowerCase() === ah.toLowerCase())
     return false
-  if (
-    owner.multiTenant ||
-    attacker.multiTenant ||
-    owner.authState === 'revoked' ||
-    attacker.authState === 'revoked'
-  )
-    return false
+  if (owner.multiTenant || attacker.multiTenant) return false
   if (MULTI_TENANT_ALIAS_RE.test(oh) || MULTI_TENANT_ALIAS_RE.test(ah)) return false
-  const checkGlobalOrRevoked = (c: CrossTenantOwnerCandidate): boolean =>
-    [c.handle, c.privilege, c.role, c.roleLabel].some(
-      v =>
-        typeof v === 'string' &&
-        (GLOBAL_AUTHORITY_TOKEN_RE.test(v) || REVOKED_AUTHORITY_TOKEN_RE.test(v)),
-    )
-  if (checkGlobalOrRevoked(owner) || checkGlobalOrRevoked(attacker)) return false
+  if (isRevokedPersona(oh, owner) || isRevokedPersona(ah, attacker)) return false
   const ownerTenant = resolvePersonaCrossTenant(owner)
   const attackerTenant = resolvePersonaCrossTenant(attacker)
   if (!ownerTenant || !attackerTenant || ownerTenant === attackerTenant) return false
   const ownerCls = classifyPersonaMetadata(personaMetadataOf(oh, owner))
   const attackerCls = classifyPersonaMetadata(personaMetadataOf(ah, attacker))
-  if (
-    ownerCls.multiTenant ||
-    ownerCls.revokedStale ||
-    attackerCls.multiTenant ||
-    attackerCls.revokedStale
-  )
+  if (!ownerCls.typed || !attackerCls.typed || ownerCls.multiTenant || attackerCls.multiTenant)
     return false
   if (ownerCls.elevated && !resolveSingleTenantOwner(owner).eligible) return false
   if (attackerCls.elevated && !resolveSingleTenantOwner(attacker).eligible) return false

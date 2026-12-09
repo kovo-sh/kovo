@@ -371,7 +371,9 @@ describe('coding-swarm-coord-v2 engine', () => {
       assert.deepEqual(Object.keys(r).sort(), [
         'area',
         'confirmedCount',
+        'liveProbes',
         'proveAttempts',
+        'sourceReads',
         'spendUsd',
         'status',
         'summary',
@@ -468,6 +470,39 @@ describe('coding-swarm-coord-v2 engine', () => {
     assert.equal(workspaces.released, workspaces.opened.length)
     const w1 = seen.filter(s => s.id === 'w1')
     assert.match(w1.at(-1)!.snapshot.at(-1)!, /\[host progress\] spend .* elapsed \d+s\/\d+s/)
+  })
+
+  it('3 tool-less narration turns never finish: a [host notice] fact, then spawn_worker, and only finish ends', async () => {
+    const notices: string[] = []
+    const coordinator: Script = (turn, req) => {
+      if (turn > 0 && turn <= 3) notices.push(req.messages.at(-1)?.content ?? '')
+      if (turn < 3) return reply("I'll spawn w5 next")
+      if (turn === 3) return reply('spawn', [['spawn_worker', { area: 'items-api', goal: 'g' }]])
+      if (turn === 4) return reply('wait', [['wait_workers', {}]])
+      return reply('done', [['finish', { summary: 'items covered' }]])
+    }
+    const { port, seen } = scriptedLlm(coordinator, areaWorker)
+    const { rt, counters } = runtime(port)
+    await run(rt)
+    assert.equal(counters.get('coding_swarm_coord_v2.coordinator.narration_only'), 3)
+    assert.equal(notices.length, 3)
+    for (const n of notices) {
+      assert.match(
+        n,
+        /^\[host notice\] No tool called \(narration only\)\. active_workers=0 idle_slots=2 spend=\$0\.00\/\$50\.00 elapsed=\d+s\/\S+\. Call a tool \(spawn_worker \/ wait_workers \/ message_worker \/ bash\) or call finish when done\.\n\[host progress\]/,
+      )
+    }
+    assert.ok(
+      seen.some(s => s.id !== 'coordinator'),
+      'the worker spawned after the narration turns ran',
+    )
+    assert.equal(counters.get('coding_swarm_coord_v2.coordinator.stop.finished'), 1)
+    assert.equal(
+      seen.filter(s => s.id === 'coordinator').length,
+      6,
+      'ended by the finish tool call',
+    )
+    assertAppendOnly(seen)
   })
 
   it('--no-llm: the shared deterministic floor runs alone (mode parity)', async () => {
@@ -592,6 +627,7 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
       'elapsedSec',
       'liveProbes',
       'proveCalls',
+      'sourceReads',
       'status',
       'turns',
       'workerId',
@@ -647,7 +683,57 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
     )
     assert.doesNotMatch(brief, /none assigned/)
     const full = w1[0]!.req.messages.find(m => m.content?.startsWith('[coordinator brief]'))
-    assert.match(full?.content ?? '', /send a live kovo-run probe right away/)
+    assert.match(full?.content ?? '', /run a live kovo-run probe\s+immediately/)
+  })
+
+  it('a spawn filling every slot clears slot_unlocked; footer idle_slots / zero_worker clock; empty exits are explicit', async () => {
+    const steered = (req: SwarmLlmRequest): boolean =>
+      req.messages.some(m => m.role === 'user' && m.content?.includes('[coordinator message]'))
+    const worker: Script = (turn, req) => {
+      if (areaOf(req) === 'items-api')
+        return steered(req) ? reply('items: done') : reply('hold', [bash('sleep 0.05')])
+      if (turn === 0) return reply('Turn-1 reasoning: reading billing handlers', [bash('ls api')])
+      return reply('')
+    }
+    const coordinator: Script = turn => {
+      if (turn === 0) return reply('orient', [bash('true')])
+      if (turn === 1) return reply('go', [['spawn_worker', { area: 'items-api', goal: 'g' }]])
+      if (turn === 2) return reply('let it ramp', [bash('sleep 0.05')])
+      if (turn === 3) return reply('fill', [['spawn_worker', { area: 'billing-api', goal: 'g' }]])
+      if (turn === 4) return reply('wait', [['wait_workers', {}]])
+      if (turn === 5)
+        return reply('stop', [['message_worker', { workerId: 'w1', message: 'wrap up' }]])
+      return reply('done', [['finish', { summary: 's' }]])
+    }
+    const { coord } = await steeredRun({
+      post: false,
+      rampOnCall: 1,
+      surface: false,
+      scripts: { coordinator, worker },
+    })
+    const progress = (i: number): string => JSON.parse(coord[i]!.snapshot.at(-1)!).content
+    assert.match(
+      progress(1),
+      /workers 0\/1 slots busy .* · idle_slots=1 · zero_worker_elapsed=\d+s/,
+    )
+    assert.match(progress(3), /workers 1\/2 slots busy .* · idle_slots=1 ·/)
+    assert.doesNotMatch(progress(3), /zero_worker_elapsed=/)
+    assert.match(toolResults(coord[4]!).at(-1)!.content, /^spawned w2 .*slots 2\/2 busy/)
+    const waited = JSON.parse(toolResults(coord[5]!).at(-1)!.content) as {
+      wokeOn: string[]
+      reports: Record<string, unknown>[]
+      running: Record<string, unknown>[]
+    }
+    assert.deepEqual(
+      waited.wokeOn,
+      ['worker_settled'],
+      'no stale slot_unlocked once every slot is busy',
+    )
+    const [billing] = waited.reports
+    assert.equal(billing!.status, 'empty_response')
+    assert.equal(billing!.summary, 'empty_exit (source_reads=1, live_probes=0, prove_calls=0)')
+    assert.deepEqual([billing!.sourceReads, billing!.liveProbes], [1, 0])
+    assert.ok((waited.running[0]!.sourceReads as number) >= 1, JSON.stringify(waited.running))
   })
 
   it('a >2500-byte worker brief reaches the spawned worker untruncated (board keeps only a short note)', async () => {
@@ -750,7 +836,7 @@ describe('coord-v2 coordinator oracle catalog', () => {
     assert.match(COORDINATOR_SYSTEM_PROMPT, /secondary_fk_write/)
     assert.match(
       COORDINATOR_SYSTEM_PROMPT,
-      /2-4 quick bash turns.*\n?.*spawn parallel workers across ALL distinct/s,
+      /spawn initial workers immediately to fill idle slots across/,
     )
   })
 })

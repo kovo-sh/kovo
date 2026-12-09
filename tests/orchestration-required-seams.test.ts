@@ -1,6 +1,6 @@
 /**
- * SEAM-ADT orchestration seams (hermetic, <5s): required `FinalizeStore.workerList`/`db`, required
- * `EmitRunLivenessStore` approval/board listers, and the exhaustive `AssignmentOutcome` reducer union.
+ * SEAM-ADT orchestration seams (hermetic, <5s): required `FinalizeStore.workerList`/`db`, and required
+ * `EmitRunLivenessStore` approval/board listers.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -13,13 +13,6 @@ import {
   emitRunLivenessViolations,
   type EmitRunLivenessStore,
 } from '../src/server/orchestration/execution-liveness.ts'
-import {
-  createInitialRunState,
-  type AssignmentOutcome,
-  type Effect,
-  type RunState,
-} from '../src/server/orchestration/state/types.ts'
-import { planAssignments, reduceRunState } from '../src/server/orchestration/state/reduce.ts'
 import type { Assignment, Run } from '../src/server/store.ts'
 
 describe('FinalizeStore: failed verification workers always finalize partial', () => {
@@ -118,83 +111,5 @@ describe('EmitRunLivenessStore: approval leases are always inspected', () => {
       ['lease-1'],
     )
     assert.ok(emitted.some(e => e.kind === 'run.invariant_violation'))
-  })
-})
-
-describe('AssignmentOutcome: reducer handles every status exhaustively', () => {
-  const seeded = (): RunState =>
-    planAssignments(createInitialRunState('run-adt', { status: 'running' }), [
-      { id: 'a1', runId: 'run-adt', kind: 'investigation' },
-    ]).state
-  const settle = (outcome: AssignmentOutcome) =>
-    reduceRunState(seeded(), { type: 'assignment_settled', assignmentId: 'a1', outcome })
-  const settledEmit = (effects: readonly Effect[]) =>
-    effects.find(e => e.type === 'emit' && e.kind === 'assignment.settled')
-
-  test('completed emits verify effects for its candidates', () => {
-    const candidate = { id: 'c1', vulnClass: 'idor', target: '/api/a' }
-    const t = settle({
-      assignmentId: 'a1',
-      kind: 'investigation',
-      status: 'completed',
-      summary: 'done',
-      verifyCandidates: [candidate],
-    })
-    assert.equal(t.state.assignments.a1?.status, 'completed')
-    assert.deepEqual(
-      t.effects.filter(e => e.type === 'verify'),
-      [{ type: 'verify', candidate }],
-    )
-    const emit = settledEmit(t.effects)
-    assert.ok(emit?.type === 'emit')
-    assert.deepEqual(emit.detail, { assignmentId: 'a1', status: 'completed', summary: 'done' })
-  })
-
-  test('failed carries its error and cancelled carries its reason, with no verify effects', () => {
-    const failed = settle({
-      assignmentId: 'a1',
-      kind: 'investigation',
-      status: 'failed',
-      error: 'worker crashed',
-    })
-    const cancelled = settle({
-      assignmentId: 'a1',
-      kind: 'investigation',
-      status: 'cancelled',
-      reason: 'scope_disposed',
-    })
-    for (const [t, status, detail] of [
-      [failed, 'failed', { error: 'worker crashed' }],
-      [cancelled, 'cancelled', { reason: 'scope_disposed' }],
-    ] as const) {
-      assert.equal(t.state.assignments.a1?.status, status)
-      assert.equal(
-        t.effects.some(e => e.type === 'verify'),
-        false,
-      )
-      const emit = settledEmit(t.effects)
-      assert.ok(emit?.type === 'emit')
-      assert.deepEqual(emit.detail, { assignmentId: 'a1', status, ...detail })
-      const persist = t.effects.find(e => e.type === 'persist')
-      assert.ok(persist?.type === 'persist')
-      const expected = {
-        runId: 'run-adt',
-        assignmentId: 'a1',
-        kind: 'investigation',
-        staleRevision: false,
-        status,
-        ...detail,
-      }
-      assert.deepEqual(persist.payload, expected)
-    }
-  })
-
-  test('an out-of-union status fails closed via assertNever', () => {
-    const bogus = {
-      assignmentId: 'a1',
-      kind: 'investigation',
-      status: 'skipped',
-    } as unknown as AssignmentOutcome
-    assert.throws(() => settle(bogus), /Unhandled AssignmentOutcome status/)
   })
 })

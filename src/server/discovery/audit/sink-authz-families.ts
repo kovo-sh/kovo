@@ -426,7 +426,7 @@ export function stepUpFamily(e: Entry, g: cg.SinkCallGraph, emit: Emit): void {
   for (const sink of credentialSinks(sites, uniquesOf(g))) {
     if (steps.some(s => dominates(s, sink))) continue
     const why = `${sink.r.name} ${sink.what} without a dominating crypto-library verification (step-up) on every path`
-    return emit('step_up_factor_omission', sink.r, lineOf(sink.sf, sink.node), [], why)
+    emit('step_up_factor_omission', sink.r, lineOf(sink.sf, sink.node), [], why)
   }
 }
 
@@ -505,7 +505,7 @@ export function identityFamily(e: Entry, g: cg.SinkCallGraph, emit: Emit): void 
     if (!binds || verifiedAt(c, r.node) || steps.some(st => dominates(st, sink))) continue
     const keys = [...new Set(located.values())]
     const why = `${r.name} binds a row located by caller-supplied unique key(s) to caller identity data without verification`
-    return emit('unverified_identity_merge', r, lineOf(sf, c), keys, why)
+    emit('unverified_identity_merge', r, lineOf(sf, c), keys, why)
   }
 }
 

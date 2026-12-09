@@ -179,10 +179,18 @@ function valueAtPointer(root: unknown, segs: readonly string[]): unknown {
   return cur
 }
 
+/** The recorded response `Content-Type` (header names compared case-insensitively), else `(none)`. */
+function responseContentType(ex: RecordedProveExchange): string {
+  const hit = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')
+  return hit?.[1].trim() || '(none)'
+}
+
 /**
  * `kovo.adopt(exchange, pointer)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed 2xx
  * response of this round. A value carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption
- * never leaks a minted secret into the script realm.
+ * never leaks a minted secret into the script realm. Both refusals say what to do next: a response the host could
+ * not parse as structured JSON reports its actual `Content-Type`, and a minted value says to omit `kovo.adopt`
+ * because the minted handle already names the object under host custody.
  */
 export function adoptRecordedValue(
   bindings: ProveRoundBindings,
@@ -216,15 +224,25 @@ export function adoptRecordedValue(
   const v = valueAtPointer(ex.responseJson, segs)
   const value =
     typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
+  if (ex.responseJson === undefined) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); kovo.adopt reads ` +
+        'JSON responses only: resend the request with an Accept: application/json header, or omit kovo.adopt ' +
+        '(a minted handle or an id you already hold can name the object directly)',
+      KOVO_ADOPT_USAGE,
+    )
+  }
   if (value === null || value.length === 0) {
     throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${rawPointer || '""'} of ${id} is not a non-empty string or number`,
+      `kovo.adopt: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
+        `(Content-Type: ${responseContentType(ex)})`,
       KOVO_ADOPT_USAGE,
     )
   }
   if (carriesMintedSecret(value)) {
     throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${rawPointer} of ${id} reflects a host-minted value`,
+      `kovo.adopt: ${rawPointer} of ${id} reflects a host-minted value; omit kovo.adopt here — the minted ` +
+        'handle already names this object and carries host custody, so pass the handle itself',
       KOVO_ADOPT_USAGE,
     )
   }

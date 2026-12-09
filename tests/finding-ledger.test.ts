@@ -1,8 +1,8 @@
 /**
  * Finding Ledger (T3) — one `node:test` case per declarative `mustFind` / `mustNotFind` row in `./ledger.ts`.
  *
- * Exercises the live engine / protocol / audit / SCA primitives end to end over hermetic loopback apps and temp repos
- * ($0 LLM, 127.0.0.1 only, `<10s`). Each of the five escaped v9 bug classes has a vulnerable row and a clean twin.
+ * Exercises the live engine / protocol / audit primitives end to end over hermetic loopback apps and temp repos
+ * ($0 LLM, 127.0.0.1 only, `<10s`). Each of the four escaped v9 bug classes has a vulnerable row and a clean twin.
  * The Bug Museum canary (`scripts/check-test-signal.ts`) proves these rows actually fail when the guarded engine
  * behavior regresses.
  */
@@ -10,10 +10,10 @@ import assert from 'node:assert/strict'
 import { before, describe, test } from 'node:test'
 import { LEDGER_ROWS, runFindingLedger, type LedgerReport, type ScenarioId } from './scenarios/ledger.ts'
 
-const SCENARIOS: readonly ScenarioId[] = ['graphql-multiplexed', 'monorepo-closure', 'orm-obligations', 'sca-subpath', 'trpc-next-action']
+const SCENARIOS: readonly ScenarioId[] = ['graphql-multiplexed', 'monorepo-closure', 'orm-obligations', 'trpc-next-action']
 const MAX_LEDGER_MS = 10_000
 
-describe('finding ledger: five escaped v9 bug classes, vulnerable + clean twins', () => {
+describe('finding ledger: four escaped v9 bug classes, vulnerable + clean twins', () => {
   let report: LedgerReport
 
   before(async () => {

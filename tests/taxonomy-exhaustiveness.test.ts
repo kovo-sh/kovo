@@ -4,7 +4,7 @@
  * `src/vuln-taxonomy.ts` is the single source of truth for class -> CWE / OWASP cell / label. This gate enforces:
  *   1. Zero `unclassified` fallbacks: every class emitted by the taxonomy itself, the trace compiler's terminal routing,
  *      the C17 `verify_finding` persist path (`live-tenancy-verifier.ts` / `non-authz-trace-verify.ts`, scanned statically
- *      to keep this suite fast), the modern-SaaS kernel oracle ids, the SCA scanner's `ScaVulnClass`, and every registered oracle label
+ *      to keep this suite fast), the modern-SaaS kernel oracle ids, and every registered oracle label
  *      resolves via `resolveVulnTaxonomy` AND `agentProofAttribution` to a concrete CWE, a real OWASP cell, a non-empty
  *      label, and a SARIF rule.
  *   2. All 11 OWASP cells are populated and every display table (report, run state, run meta, UI, CLI) derives from or
@@ -77,21 +77,11 @@ function verifyFindingClasses(): string[] {
   return all
 }
 
-/** `ScaVulnClass` union members from the SCA lockfile scanner. */
-function scaVulnClasses(): string[] {
-  const m = /export type ScaVulnClass =([\s\S]*?)\n\n/.exec(src('src/server/engine/sca-lockfile-scanner.ts'))
-  assert.ok(m, 'ScaVulnClass union not found')
-  const classes = [...m[1]!.matchAll(/'([a-z_]+)'/g)].map(x => x[1]!)
-  assert.ok(classes.length >= 15 && classes.includes('dependency_vuln') && classes.includes('prototype_pollution'), `ScaVulnClass scan looks blind: ${classes.join(', ')}`)
-  return classes
-}
-
 const EMITTERS: Readonly<Record<string, readonly string[]>> = {
   'vuln-taxonomy': VULN_TAXONOMY.flatMap(e => [e.id, ...e.aliases]),
   'trace-proof-compiler': Object.entries(TRACE_TERMINAL_CLASS_ALIASES).flatMap(([terminal, aliases]) => [terminal, ...aliases]),
   'verify-finding': verifyFindingClasses(),
   'modern-saas-oracles': ['sca_corroborated_cve', 'signed_url_upload_policy', 'xff_ratelimit_bypass'],
-  'sca-lockfile-scanner': scaVulnClasses(),
   'oracle-spec': DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(spec => [spec.canonicalVulnClass, ...spec.labels]),
 }
 

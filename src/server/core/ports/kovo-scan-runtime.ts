@@ -96,10 +96,8 @@ export interface RuntimeSurfaceVariantLead {
   readonly score: number
 }
 
-/** Repo priority hints (`/surface/git-priority-hints.json` + `/surface/ghsa-variant-leads.json`); advisory only. */
+/** Repo priority hints (`/surface/ghsa-variant-leads.json`); advisory only. */
 export interface RuntimeSurfacePriorityHints {
-  /** Ordered repo-relative review focus: release-diff files, then unedited fix-commit variant siblings. */
-  readonly focus: readonly string[]
   readonly variantLeads: readonly RuntimeSurfaceVariantLead[]
 }
 
@@ -107,7 +105,7 @@ export interface RuntimeSurfacePriorityHints {
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  /** Empty lists when the repo is not a git checkout (or black-box) and no variant-leads file was configured. */
+  /** Empty `variantLeads` when no variant-leads file was configured. */
   readonly priorityHints: RuntimeSurfacePriorityHints
 }
 

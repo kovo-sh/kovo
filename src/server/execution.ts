@@ -10,7 +10,6 @@ import {
   StateChangeApprovalLedger,
 } from './boundary/transport/approval-judge.ts'
 import { WarmSpecialistController } from './board-tools.ts'
-import { RunSupervisorRegistry } from './orchestration/index.ts'
 import {
   RequestBroker,
   type BrokerOptions,
@@ -233,7 +232,6 @@ export class Execution extends ExecutionScheduling {
   protected readonly active = new Map<string, Active>()
   /** Unified per-run orchestration state (Move O5: single-call atomic cleanup on run disposal). */
   readonly runState = new RunOrchestrationStateStore()
-  readonly shadowRuns = new RunSupervisorRegistry({ onDiff: d => this.traceLifecycle(d.runId, 'checkpoint', { checkpoint: 'shadow_diff', ...d }) }) // W3-A2 shadow-observe FSM; diffs go to the opt-in run trace only
   // Live projection views over `runState` keeping legacy external hosts & test seams intact.
   protected readonly coordinator = this.runState.mapView('coordinatorTask')
   protected readonly threatModeling = this.runState.mapView('threatModelingTask')
@@ -309,7 +307,6 @@ export class Execution extends ExecutionScheduling {
   protected readonly detLeadConsumedByRun = this.runState.mapView('detLeadConsumedIds')
   /** Tier-A Program-Graph facts/steps: seeded first, exempt from the generic lead cap. */
   private readonly tierAStepIds = new Set<string>()
-  protected readonly runTraces = this.runState.mapView('runTrace')
   protected readonly onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
@@ -441,7 +438,6 @@ export class Execution extends ExecutionScheduling {
       noteCappedReinvestigation: (run, key, attempted) => this.noteCappedReinvestigation(run, key, attempted),
       recordDispatchFunnel: (runId, f) => this.recordDispatchFunnel(runId, f),
       noteStrandedReadySteps: (runId, d) => this.noteStrandedReadySteps(runId, d),
-      tracePlannerDecision: (runId, payload) => this.tracePlannerDecision(runId, payload),
       codeSliceForAssignment: (run, step, facts) => this.codeSliceForAssignment(run, step, facts),
       shouldCoordinatorAnswer: content => this.shouldCoordinatorAnswer(content),
       resetBoardHops: run => this.board.resetBoardHops(run),
@@ -477,7 +473,6 @@ export class Execution extends ExecutionScheduling {
     resetRunCustodyBudgets(runId)
     clearRunLivenessState(this.livenessEmittedByRun, runId)
     this.wallClock.dispose(runId)
-    this.shadowRuns.dispose(runId)
     if (!actor || this.actors.get(runId) === actor) this.actors.delete(runId)
     // fx-2: abort scope.signal → LIFO run-scoped resources → registerRunDisposer drain (errors reported, never thrown)
     return disposeRunScope(runId, (id, k, m, d) => this.safeEvent(id, k, m, d))
@@ -715,7 +710,6 @@ export class Execution extends ExecutionScheduling {
             continue
           }
           const terminalState: TerminalRunActorState = current.status === 'failed' ? 'failed' : current.status === 'stopped' ? 'canceled' : 'completed'
-          this.shadowRuns.observe(current, this.active.values())
           this.evictCapabilityVault(runId)
           this.scheduleRunDisposal(runId, terminalState, `run ${current.status}`)
         } else {
@@ -805,7 +799,6 @@ export class Execution extends ExecutionScheduling {
       const actor = this.ensureRunActor(run)
       const desiredState = deriveRunActorState(run)
       actor.reconcileWithPersisted(desiredState, `runnable:${run.status}:${run.phase}`)
-      this.shadowRuns.observe(run, this.active.values())
       this.ensureEffectiveConfigRecorded(run, profiles)
       if (this.storage.checkBudgetExceeded(run.id)) continue
       this.ensureVariantSweepsForConfirmedFindings(run)

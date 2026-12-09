@@ -2,7 +2,7 @@
  * Discovery and module-split architecture suite.
  *
  * Consolidates former per-ticket architecture files covering the discovery SPI + browser port, the
- * discovery engine providers/detectors, the lab-runner / github-connector module split, and the
+ * discovery engine providers, the lab-runner / github-connector module split, and the
  * verify-rpc decomposition (LOC ceilings, acyclic verify module graph, export parity). Each former file
  * lives in its own `describe` block with its original cases and assertions unchanged.
  */
@@ -31,12 +31,8 @@ import type {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { countDetectorHypotheses, DETECTORS } from '../src/server/discovery/detectors/index.ts'
-import type { ProgramGraph, ProgramRoute } from '../src/server/discovery/graph/program-graph.ts'
-import { createGraphView } from '../src/server/discovery/graph/view.ts'
 import { createDiscoveryEnv, DiscoveryArtifactParserUnavailableError } from '../src/server/discovery/providers/env.ts'
 import {
-  DISCOVERY_PROVIDERS,
   mergeSurfaceDeltas,
   runDiscoveryProviders,
   runPhase0DiscoverySpi,
@@ -50,14 +46,12 @@ import type {
   DiscoveryTarget,
   EndpointObservation,
   SurfaceDelta,
-  SurfaceView,
 } from '../src/server/discovery/spi.ts'
 import { createScopedHttpClient } from '../src/server/discovery/surface/http.ts'
 import * as githubAuth from '../src/server/github-auth.ts'
 import * as labProxy from '../src/server/lab-proxy.ts'
 import * as labRunner from '../src/server/lab-runner.ts'
 import type { DockerRunner, LabContainerStore } from '../src/server/lab-runner.ts'
-import type { DifferentialResult } from '../src/server/probes/context.ts'
 import * as githubConnector from '../src/server/remediation/github-connector.ts'
 import * as githubRepoSync from '../src/server/remediation/github-repo-sync.ts'
 import type { Store } from '../src/server/store.ts'
@@ -71,85 +65,13 @@ import { withEnv } from './helpers/with-env.ts'
 // Consolidated from tests/arch-w1d-discovery-browser.test.ts.
 describe('discovery SPI and browser port', () => {
   /**
-   * W1-D discovery SPI + browser port: GraphView, ScopedHttpClient, BrowserPort, the moved
+   * W1-D discovery SPI + browser port: ScopedHttpClient, BrowserPort, the moved
    * route-template / passive-dns primitives, and shim/ledger parity for all six W1-D moves.
    * Hermetic: no network, no DNS, no Chromium launch.
    */
 
   const REPO_ROOT = resolve(import.meta.dirname, '..')
   const ORIGIN = 'https://app.fixture.test'
-
-  // ---------------------------------------------------------------------------------------------
-  // GraphView
-  // ---------------------------------------------------------------------------------------------
-
-  function route(id: string, method: string, path: string, file: string, line: number, extra: Partial<ProgramRoute> = {}): ProgramRoute {
-    return {
-      id, framework: 'express', method, path, file, line, handler: `${id}Handler`,
-      input: { params: [], query: [], body: [], schemas: [] },
-      middleware: [], guards: [], mountedFrom: [], extraction: 'ast', ...extra,
-    }
-  }
-
-  function fixtureGraph(): ProgramGraph {
-    const routes = [
-      route('r_order', 'GET', '/api/orders/:orderId', 'src/routes/orders.ts', 10, { handlerFile: 'src/controllers/orders.ts', handlerLine: 40 }),
-      route('r_order_del', 'DELETE', '/api/orders/:orderId', 'src/routes/orders.ts', 12),
-      route('r_users', 'GET', '/users', 'src/routes/users.ts', 5),
-    ]
-    return {
-      filesScanned: 4, frameworks: ['express'], routes, globalMiddleware: [], warnings: [],
-      nodes: [
-        ...routes.map(r => ({ id: r.id, kind: 'route' as const, symbol: r.handler, file: r.file, line: r.line, guards: [], calls: [] })),
-        { id: 'fn_get', kind: 'function', symbol: 'getOrder', file: 'src/controllers/orders.ts', line: 40, endLine: 60, guards: [], calls: [] },
-        { id: 'sink_db', kind: 'sink', symbol: 'db.query', file: 'src/controllers/orders.ts', line: 55, sinkKind: 'db_query', guards: [], calls: [] },
-        { id: 'sink_tpl', kind: 'sink', symbol: 'render', file: 'src/controllers/orders.ts', line: 58, sinkKind: 'template', guards: [], calls: [] },
-        { id: 'sink_del', kind: 'sink', symbol: 'db.delete', file: 'src/routes/orders.ts', line: 13, sinkKind: 'db_query', guards: [], calls: [] },
-      ],
-      edges: [
-        { fromId: 'r_order', toId: 'fn_get', file: 'src/routes/orders.ts', line: 10, kind: 'route_handler' },
-        { fromId: 'fn_get', toId: 'sink_tpl', file: 'src/controllers/orders.ts', line: 58, kind: 'sink' },
-        { fromId: 'fn_get', toId: 'sink_db', file: 'src/controllers/orders.ts', line: 55, kind: 'sink' },
-        { fromId: 'r_order_del', toId: 'sink_del', file: 'src/routes/orders.ts', line: 13, kind: 'sink' },
-      ],
-    }
-  }
-
-  test('GraphView.routeSinks matches concrete and parameterized templates deterministically', () => {
-    const view = createGraphView(fixtureGraph())
-    const concrete = view.routeSinks('/api/orders/123')
-    assert.deepEqual(concrete.map(p => `${p.routeId}->${p.sinkId}`), ['r_order->sink_db', 'r_order->sink_tpl', 'r_order_del->sink_del'])
-    assert.deepEqual(view.routeSinks('/api/orders/{id}').map(p => p.sinkId), concrete.map(p => p.sinkId))
-    assert.deepEqual(view.routeSinks('https://app.fixture.test/api/orders/9?x=1').map(p => p.sinkId), concrete.map(p => p.sinkId))
-    assert.deepEqual(view.routeSinks('GET /api/orders/7').map(p => p.sinkId), ['sink_db', 'sink_tpl'])
-    assert.deepEqual(view.routeSinks('delete /api/orders/:id').map(p => p.sinkId), ['sink_del'])
-    assert.deepEqual(view.routeSinks('/users'), [])
-    assert.deepEqual(view.routeSinks('/nope'), [])
-    assert.ok(Object.isFrozen(concrete))
-    assert.equal(concrete[0]!.chain.at(-1)!.line, 55)
-  })
-
-  test('GraphView.routeFor resolves declarations, enclosing handlers, and normalized paths', () => {
-    const view = createGraphView(fixtureGraph())
-    assert.equal(view.routeFor('src/routes/orders.ts', 10)?.id, 'r_order')
-    assert.equal(view.routeFor('src/routes/orders.ts', 12)?.id, 'r_order_del')
-    assert.equal(view.routeFor('./src/controllers/orders.ts', 40)?.id, 'r_order', 'handler declaration line')
-    assert.equal(view.routeFor('src\\controllers\\orders.ts', 50)?.id, 'r_order', 'line inside the enclosing handler span')
-    assert.equal(view.routeFor('/abs/checkout/src/controllers/orders.ts', 55)?.id, 'r_order', 'unique suffix match')
-    assert.equal(view.routeFor('src/routes/users.ts', 7)?.id, 'r_users', 'nearest preceding route fallback')
-    assert.equal(view.routeFor('src/unknown.ts', 10), null)
-    assert.equal(view.routeFor('src/routes/users.ts', 2), null, 'no route before the first declaration')
-    assert.equal(view.routeFor('src/routes/orders.ts', 0), null)
-    assert.equal(view.routeFor('src/routes/orders.ts', 1.5), null)
-  })
-
-  test('GraphView exposes the same graph read-only and is itself frozen', () => {
-    const graph = fixtureGraph()
-    const view = createGraphView(graph)
-    assert.equal(view.graph, graph)
-    assert.deepEqual(view.graph, fixtureGraph())
-    assert.ok(Object.isFrozen(view))
-  })
 
   // ---------------------------------------------------------------------------------------------
   // ScopedHttpClient
@@ -375,11 +297,10 @@ describe('discovery SPI and browser port', () => {
 })
 
 // Consolidated from tests/arch-w2b-discovery-engine.test.ts.
-describe('discovery engine providers and detectors', () => {
+describe('discovery engine providers', () => {
   /**
-   * W2-B discovery engine: `DISCOVERY_PROVIDERS` + `mergeSurfaceDeltas`, the declarative `DETECTORS`
-   * table, `createDiscoveryEnv` wiring of the W1-D SPI factories (`createGraphView`,
-   * `createScopedHttpClient`, `createBrowserPort`), the Phase-0 SPI pass, and shim/ledger parity
+   * W2-B discovery engine: `mergeSurfaceDeltas` + `runDiscoveryProviders`, `createDiscoveryEnv` wiring of
+   * the W1-D SPI factories (`createScopedHttpClient`, `createBrowserPort`), the Phase-0 SPI pass, and shim/ledger parity
    * for the W2-B moves. Hermetic: fake broker/browser ports, no network, no DNS, no Chromium.
    */
 
@@ -390,36 +311,6 @@ describe('discovery engine providers and detectors', () => {
   // ---------------------------------------------------------------------------------------------
   // Fixtures
   // ---------------------------------------------------------------------------------------------
-
-  function route(id: string, method: string, path: string, file: string, line: number, extra: Partial<ProgramRoute> = {}): ProgramRoute {
-    return {
-      id, framework: 'express', method, path, file, line, handler: `${id}Handler`,
-      input: { params: [], query: [], body: [], schemas: [] },
-      middleware: [], guards: [], mountedFrom: [], extraction: 'ast', ...extra,
-    }
-  }
-
-  function fixtureGraph(): ProgramGraph {
-    const routes = [
-      route('r_search', 'GET', '/api/search', 'src/routes/search.ts', 4, { input: { params: [], query: ['term'], body: [], schemas: [] } }),
-      route('r_order', 'GET', '/api/orders/:orderId', 'src/routes/orders.ts', 10, { handlerFile: 'src/controllers/orders.ts', handlerLine: 40, input: { params: ['orderId'], query: [], body: [], schemas: [] } }),
-      route('r_order_upd', 'PATCH', '/api/orders/:orderId', 'src/routes/orders.ts', 12, { extraction: 'regex', input: { params: ['orderId'], query: [], body: ['note'], schemas: [] } }),
-    ]
-    return {
-      filesScanned: 3, frameworks: ['express'], routes, globalMiddleware: [], warnings: [],
-      nodes: [
-        ...routes.map(r => ({ id: r.id, kind: 'route' as const, symbol: r.handler, file: r.file, line: r.line, guards: [], calls: [] })),
-        { id: 'fn_search', kind: 'function', symbol: 'search', file: 'src/controllers/search.ts', line: 7, endLine: 20, guards: [], calls: [] },
-        { id: 'sink_search_db', kind: 'sink', symbol: 'db.query', file: 'src/controllers/search.ts', line: 15, sinkKind: 'db_query', guards: [], calls: [] },
-        { id: 'sink_order_db', kind: 'sink', symbol: 'db.query', file: 'src/controllers/orders.ts', line: 55, sinkKind: 'db_query', guards: [], calls: [] },
-      ],
-      edges: [
-        { fromId: 'r_search', toId: 'fn_search', file: 'src/routes/search.ts', line: 4, kind: 'route_handler' },
-        { fromId: 'fn_search', toId: 'sink_search_db', file: 'src/controllers/search.ts', line: 15, kind: 'sink' },
-        { fromId: 'r_order', toId: 'sink_order_db', file: 'src/controllers/orders.ts', line: 55, kind: 'sink' },
-      ],
-    }
-  }
 
   function endpoint(method: string, routeTemplate: string, extra: Partial<EndpointObservation> = {}): EndpointObservation {
     return { origin: ORIGIN, method, path: routeTemplate, routeTemplate, source: 'fixture', ...extra }
@@ -461,27 +352,15 @@ describe('discovery engine providers and detectors', () => {
     return { browser, closed: () => closed }
   }
 
-  function envWith(graph: ProgramGraph, extra: Partial<DiscoveryEnv> = {}): DiscoveryEnv {
+  function envWith(extra: Partial<DiscoveryEnv> = {}): DiscoveryEnv {
     const { broker } = fakeBroker()
-    return { ...createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal: new AbortController().signal, graph }), ...extra }
+    const signal = new AbortController().signal
+    return { ...createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal }), ...extra }
   }
 
   // ---------------------------------------------------------------------------------------------
-  // DISCOVERY_PROVIDERS + mergeSurfaceDeltas
+  // mergeSurfaceDeltas + runDiscoveryProviders
   // ---------------------------------------------------------------------------------------------
-
-  test('DISCOVERY_PROVIDERS is a frozen registry of uniquely-identified SPI providers', () => {
-    assert.ok(Object.isFrozen(DISCOVERY_PROVIDERS))
-    assert.ok(DISCOVERY_PROVIDERS.length >= 1)
-    const ids = DISCOVERY_PROVIDERS.map(p => p.id)
-    assert.equal(new Set(ids).size, ids.length, 'provider ids are unique')
-    assert.ok(ids.includes('program-graph'))
-    for (const provider of DISCOVERY_PROVIDERS) {
-      assert.ok(['static', 'passive', 'active', 'crawl'].includes(provider.stage), provider.id)
-      for (const req of provider.requires) assert.ok(['repo', 'browser', 'personas'].includes(req), `${provider.id} requires ${req}`)
-      assert.equal(typeof provider.discover, 'function')
-    }
-  })
 
   test('mergeSurfaceDeltas dedupes endpoints/params/schemas/origins deterministically', () => {
     const merged = mergeSurfaceDeltas([
@@ -526,8 +405,8 @@ describe('discovery engine providers and detectors', () => {
         return delta(id, { endpoints: [endpoint('GET', `/${id}`)] })
       },
     })
-    const target: DiscoveryTarget = { runId: 'run-1', origins: [ORIGIN] }
-    const res = await runDiscoveryProviders(target, envWith(fixtureGraph()), [
+    const target: DiscoveryTarget = { runId: 'run-1', origins: [ORIGIN], repoSnapshotId: 'run-1:static-workspace' }
+    const res = await runDiscoveryProviders(target, envWith(), [
       mk('crawl-z', 'crawl', ['browser']),
       mk('active-a', 'active', []),
       mk('static-b', 'static', ['repo']),
@@ -544,101 +423,11 @@ describe('discovery engine providers and detectors', () => {
 
     const aborted = new AbortController()
     aborted.abort(new Error('stop'))
-    await assert.rejects(runDiscoveryProviders(target, envWith(fixtureGraph(), { signal: aborted.signal })), /stop/)
-  })
-
-  test('program-graph provider projects routes for a single origin and reports multi-origin attribution', async () => {
-    const provider = DISCOVERY_PROVIDERS.find(p => p.id === 'program-graph')!
-    const env = envWith(fixtureGraph())
-    const single = await provider.discover({ runId: 'r', origins: [`${ORIGIN}/`] }, env)
-    assert.deepEqual(single.endpoints.map(e => `${e.method} ${e.routeTemplate}`), ['GET /api/search', 'GET /api/orders/:id', 'PATCH /api/orders/:id'])
-    assert.deepEqual(single.endpoints[1]!.code, { file: 'src/controllers/orders.ts', line: 40 }, 'handler location is the code anchor')
-    assert.ok(single.params.some(p => p.name === 'term' && p.location === 'query'))
-    assert.ok(single.params.some(p => p.name === 'orderId' && p.location === 'path'))
-    const note = single.params.find(p => p.name === 'note')!
-    assert.equal(note.location, 'json')
-    assert.ok(note.confidence < single.params.find(p => p.name === 'term')!.confidence, 'regex extraction ranks below AST')
-    assert.equal(single.truncations.length, 0)
-
-    const multi = await provider.discover({ runId: 'r', origins: [ORIGIN, OTHER] }, env)
-    assert.equal(multi.endpoints.length, 0, 'never misattributed to the first origin')
-    assert.equal(multi.truncations[0]!.budget, 'originAttribution')
-    assert.equal(multi.truncations[0]!.dropped, 3)
+    await assert.rejects(runDiscoveryProviders(target, envWith({ signal: aborted.signal }), [mk('active-a', 'active', [])]), /stop/)
   })
 
   // ---------------------------------------------------------------------------------------------
-  // DETECTORS
-  // ---------------------------------------------------------------------------------------------
-
-  function fixtureSurface(): SurfaceView {
-    return {
-      origins: [ORIGIN],
-      endpoints: [
-        endpoint('GET', '/api/search'), endpoint('GET', '/api/orders/:id'), endpoint('PATCH', '/api/orders/:id'),
-        endpoint('POST', '/webhooks/billing'), endpoint('GET', '/missing', { soft404: true }),
-      ],
-      params: [param('GET', '/api/search', 'term', 'query'), param('GET', '/api/fetch', 'callbackUrl', 'query')],
-      schemas: [],
-    }
-  }
-
-  test('detector hypotheses gate on method/location/route and score name shape + sink reachability', () => {
-    const view = createGraphView(fixtureGraph())
-    const surface = fixtureSurface()
-    const byClass = (cls: string) => DETECTORS.find(d => d.probeClass === cls)!
-    const sqli = byClass('sqli_boolean').hypotheses(view, surface)
-    const term = sqli.find(h => h.param?.name === 'term')!
-    const url = sqli.find(h => h.param?.name === 'callbackUrl')!
-    assert.deepEqual(term.code, { file: 'src/controllers/search.ts', line: 15, sinkKind: 'db_query' })
-    assert.ok(term.confidence > url.confidence, 'text param reaching a db sink outranks an unrelated url param')
-    const ssrf = byClass('ssrf_canary').hypotheses(view, surface)
-    assert.ok(ssrf.find(h => h.param?.name === 'callbackUrl')!.confidence > ssrf.find(h => h.param?.name === 'term')!.confidence)
-
-    const authz = byClass('authz_matrix').hypotheses(view, surface)
-    assert.deepEqual(authz.map(h => `${h.method} ${h.routeTemplate}`).sort(), ['GET /api/orders/:id', 'PATCH /api/orders/:id'])
-    assert.deepEqual(byClass('webhook_signature_bypass').hypotheses(view, surface).map(h => h.routeTemplate), ['/webhooks/billing'])
-    assert.ok(byClass('cache_poison_deception').hypotheses(view, surface).every(h => h.routeTemplate !== '/missing'), 'soft-404 endpoints are skipped')
-    assert.equal(byClass('graphql_audit').hypotheses(view, surface).length, 0)
-  })
-
-  test('detector plan builds a benign differential request and triage only promotes signal verdicts', () => {
-    const view = createGraphView(fixtureGraph())
-    const authz = DETECTORS.find(d => d.probeClass === 'authz_matrix')!
-    const h = authz.hypotheses(view, fixtureSurface()).find(x => x.method === 'GET')!
-    const plan = authz.plan(h)
-    assert.equal(plan.hypothesisId, h.id)
-    assert.equal(plan.request.probeClass, 'authz_matrix')
-    assert.equal(plan.request.pathAndQuery, '/api/orders/{{id}}')
-    assert.equal(plan.request.method, 'GET')
-    assert.ok(plan.maxRequests > 0 && Number.isFinite(plan.maxRequests))
-
-    const result = (verdict: DifferentialResult['verdict']): DifferentialResult => ({
-      probeClass: 'authz_matrix', origin: ORIGIN, pathAndQuery: '/api/orders/7', verdict, summary: 'cross-persona read differs from control',
-      anomalies: [{ kind: 'status_split' }, { kind: 'status_split' }, { kind: 42 }], details: {}, requestsSent: 4,
-      exchangeIds: ['ex-1', 'ex-2'], stoppedReason: null, notes: [], durationMs: 5,
-    })
-    const lead = authz.triage(h, { hypothesisId: h.id, result: result('signal') })
-    assert.ok(lead)
-    assert.equal(lead.detectorId, authz.id)
-    assert.deepEqual(lead.anomalyKinds, ['status_split'])
-    assert.deepEqual(lead.exchangeIds, ['ex-1', 'ex-2'])
-    assert.ok(lead.confidence > h.confidence && lead.confidence <= 1)
-    assert.equal(authz.triage(h, { hypothesisId: h.id, result: result('no_signal') }), null)
-    assert.equal(authz.triage(h, { hypothesisId: h.id, result: result('inconclusive') }), null)
-    assert.equal(authz.triage(h, { hypothesisId: 'other', result: result('signal') }), null)
-  })
-
-  test('countDetectorHypotheses bounds each detector and reports overflow', () => {
-    const view = createGraphView(fixtureGraph())
-    const surface: SurfaceView = { ...fixtureSurface(), params: Array.from({ length: 5 }, (_, i) => param('GET', '/api/search', `q${i}`, 'query')) }
-    const plan = countDetectorHypotheses(view, surface, DETECTORS.filter(d => d.probeClass === 'sqli_boolean'), 2)
-    assert.equal(plan.total, 2)
-    assert.deepEqual(plan.byProbeClass, { sqli_boolean: 2 })
-    assert.deepEqual(plan.truncations.map(t => [t.budget, t.limit, t.dropped]), [['maxHypothesesPerDetector', 2, 3]])
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // createDiscoveryEnv wiring (createScopedHttpClient / createBrowserPort / createGraphView)
+  // createDiscoveryEnv wiring (createScopedHttpClient / createBrowserPort)
   // ---------------------------------------------------------------------------------------------
 
   test('createDiscoveryEnv routes provider HTTP through the scoped, budgeted broker port', async () => {
@@ -663,11 +452,12 @@ describe('discovery engine providers and detectors', () => {
     assert.throws(() => createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: ['ftp://x.test'], maxRequests: 0, signal: new AbortController().signal }), /http\(s\)/)
   })
 
-  test('createDiscoveryEnv exposes a GraphView, leases the run browser without closing it, and fails fast on artifacts', async () => {
+  test('createDiscoveryEnv leases the run browser without closing it and fails fast on artifacts', async () => {
     const { broker } = fakeBroker()
     const run = fakeBrowser()
-    const env = createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal: new AbortController().signal, graph: fixtureGraph(), browser: run.browser })
-    assert.equal(env.graph.routeSinks('GET /api/search')[0]!.sinkId, 'sink_search_db')
+    const env = createDiscoveryEnv({
+      broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal: new AbortController().signal, browser: run.browser,
+    })
     assert.ok(env.browser)
     const lease = await env.browser.open({ allowedOrigins: [ORIGIN], scopePolicy: undefined })
     assert.equal(lease.browser, run.browser)
@@ -678,25 +468,26 @@ describe('discovery engine providers and detectors', () => {
 
     const bare = createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal: new AbortController().signal })
     assert.equal(bare.browser, undefined)
-    assert.equal(bare.graph.graph.routes.length, 0)
   })
 
-  test('runPhase0DiscoverySpi summarizes providers + detectors with zero network traffic', async () => {
+  test('runPhase0DiscoverySpi summarizes providers with zero network traffic', async () => {
     const { broker, calls } = fakeBroker()
+    const sourceFiles = new Map([['openapi.json', JSON.stringify({
+      openapi: '3.0.0', info: { title: 'fixture', version: '1' },
+      paths: { '/api/search': { get: { responses: {} } }, '/api/orders/{orderId}': { patch: { responses: {} } } },
+    })]])
     const summary = await runPhase0DiscoverySpi({
       runId: 'run-1', origins: [ORIGIN, 'chrome://ignored'], broker, grant: grantFor(ORIGIN), signal: new AbortController().signal,
-      maxRequests: 50, graph: fixtureGraph(), browser: fakeBrowser().browser,
+      maxRequests: 50, browser: fakeBrowser().browser, sourceFiles,
     })
     assert.equal(calls.length, 0, 'the Phase-0 SPI pass issues no requests')
-    assert.deepEqual(summary.providers.ran, ['program-graph'])
+    assert.deepEqual(summary.providers.ran, ['code-routes'])
     assert.deepEqual(summary.providers.failed, [])
-    assert.equal(summary.surface.endpoints, 3)
-    assert.ok(summary.hypotheses.total > 0)
-    assert.ok((summary.hypotheses.byProbeClass.authz_matrix ?? 0) >= 2)
+    assert.equal(summary.surface.endpoints, 2)
 
     const noRepo = await runPhase0DiscoverySpi({ runId: 'run-2', origins: [ORIGIN], broker, grant: grantFor(ORIGIN), signal: new AbortController().signal, maxRequests: 0 })
-    assert.deepEqual(noRepo.providers.skipped, [{ providerId: 'program-graph', missing: ['repo'] }])
-    assert.equal(noRepo.hypotheses.total, 0)
+    assert.deepEqual(noRepo.providers, { ran: [], skipped: [], failed: [] })
+    assert.equal(noRepo.surface.endpoints, 0)
   })
 
   // ---------------------------------------------------------------------------------------------

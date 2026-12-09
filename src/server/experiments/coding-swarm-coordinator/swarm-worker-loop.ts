@@ -10,7 +10,11 @@
  *     session (its KV-cached prefix stays byte-identical; nothing restarts).
  *   - `wait()` wakes on ANY swarm event — a worker exits, the shared `AdaptiveWorkerConcurrency` unlocks a slot, a
  *     worker posts to the board, or a finding is confirmed — and returns raw per-worker facts
- *     `{ workerId, area, status, turns, liveProbes, proveCalls, elapsedSec }`.
+ *     `{ workerId, area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }` (one shared
+ *     `WorkerActivity` tally per worker: the same counts its own `[host progress]` line shows). A spawn that fills
+ *     every slot clears a pending `slot_unlocked` wake, so `wait()` never returns a stale unlock while all are busy.
+ *   - A settled worker's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line —
+ *     never an earlier turn's prose.
  *   - Isolated outage recovery (edge `C43-E7`): a worker whose LLM provider failed in a way the priority pool could not
  *     route around (typed `ProviderFailureError` / `LlmUpstreamHttpError` with a failover status, or a status-less
  *     transport-retryable kind) retires ALONE (`llm.failure.isolated`) and wakes the Coordinator; siblings keep going.
@@ -20,12 +24,7 @@
  * (drained by the Coordinator footer and the passive run-facts ledger) and wakes `wait()`.
  */
 import { join } from 'node:path'
-import type {
-  ExploreScriptInput,
-  ExploreScriptOutcome,
-  ProofScriptInput,
-  ProofScriptOutcome,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   isProfileFailoverStatus,
   LlmUpstreamHttpError,
@@ -40,6 +39,7 @@ import {
 } from '../../engine/coding-swarm/board.ts'
 import { errorSummary, type SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
 import type { SwarmBoard } from '../../engine/coding-swarm/swarm-board.ts'
+import { WorkerActivity } from '../../engine/coding-swarm/worker-activity.ts'
 import { runMinimalCodingWorker } from '../../engine/coding-swarm/worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -129,12 +129,16 @@ export interface SwarmWorkerFacts {
   readonly area: string
   readonly status: SwarmWorkerStatus
   readonly turns: number
+  /** Executed non-`kovo-run` bash commands (source / scratch reads). */
+  readonly sourceReads: number
+  /** Live HTTP exchanges of its `kovo-run` explore scripts. */
   readonly liveProbes: number
+  /** `kovo-run --prove` calls. */
   readonly proveCalls: number
   readonly elapsedSec: number
 }
 
-/** A settled worker: its final facts plus confirmations and its last reply. */
+/** A settled worker: its final facts plus confirmations and its final reply (or an explicit `empty_exit` line). */
 export interface SwarmWorkerReport extends SwarmWorkerFacts {
   readonly confirmed: number
   readonly summary: string
@@ -190,12 +194,15 @@ interface PoolWorker {
   startedMs: number | null
   endedMs: number | null
   turns: number
-  liveProbes: number
-  proveCalls: number
+  /** Live raw activity tally shared with the worker session (its `[host progress]` counts). */
+  readonly activity: WorkerActivity
   confirmed: number
   summary: string
   done: Promise<void>
 }
+
+/** Raw `ramp=` fact of the `[host progress]` footer ({@link SwarmWorkerPool.rampFact}). */
+export type SwarmRampFact = 'at_max' | 'need_full_slots' | 'declined' | 'ready'
 
 export class SwarmWorkerPool {
   private readonly o: SwarmWorkerPoolOptions
@@ -209,9 +216,20 @@ export class SwarmWorkerPool {
   private readonly waiters = new Set<() => void>()
   private spawned = 0
   private isolated = 0
+  /** Epoch ms since which no worker has been running (`null` while any runs). */
+  private zeroSinceMs: number | null
+  /** Integrated idle slot-milliseconds (`(target - busy) * dt`) up to `idleMarkMs`. */
+  private idleSlotMs = 0
+  private idleMarkMs: number
+  /** The controller declined the last ramp check while every slot was busy. */
+  private rampDeclined = false
+  /** Host scratch dir of every started worker (its `shared/wire-index.jsonl` holds its browser frames). */
+  private readonly scratchDirs: string[] = []
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
+    this.zeroSinceMs = o.now()
+    this.idleMarkMs = this.zeroSinceMs
     o.board.listen((workerId, reason) => {
       if (workerId !== COORDINATOR_BOARD_ID) this.notify(reason)
     })
@@ -231,6 +249,35 @@ export class SwarmWorkerPool {
 
   get maxSlots(): number {
     return this.o.concurrency.maxConcurrency
+  }
+
+  /** Seconds the pool has had zero running workers (`null` while any worker runs). */
+  get zeroWorkerElapsedSec(): number | null {
+    if (this.zeroSinceMs === null) return null
+    return Math.max(0, Math.round((this.o.now() - this.zeroSinceMs) / 1000))
+  }
+
+  /** Integrated idle slot-seconds of the run so far (one idle slot for one second = 1). */
+  get idleSlotSeconds(): number {
+    this.markIdle()
+    return Math.round(this.idleSlotMs / 1000)
+  }
+
+  /**
+   * What the adaptive controller's last decision means right now (raw, never a gate): `at_max` (target reached the
+   * workload ceiling), `need_full_slots` (a ramp only adds a lane once every slot is busy), `declined` (all slots busy
+   * and the last burn-rate / runway check refused a lane) or `ready` (all slots busy; checked at the next boundary).
+   */
+  get rampFact(): SwarmRampFact {
+    const { target, maxConcurrency } = this.o.concurrency
+    if (target >= maxConcurrency) return 'at_max'
+    if (this.running.size < target) return 'need_full_slots'
+    return this.rampDeclined ? 'declined' : 'ready'
+  }
+
+  /** Host scratch dirs of every worker started so far (run-scoped; cleared by `dispose()`). */
+  workerScratchDirs(): readonly string[] {
+    return this.scratchDirs
   }
 
   /** Workers retired by an isolated provider outage so far. */
@@ -274,16 +321,17 @@ export class SwarmWorkerPool {
       startedMs: null,
       endedMs: null,
       turns: 0,
-      liveProbes: 0,
-      proveCalls: 0,
+      activity: new WorkerActivity(),
       confirmed: 0,
       summary: '',
       done: Promise.resolve(),
     }
     this.workers.set(workerId, w)
     const busy = this.running.size
-    if (busy < concurrency.target || concurrency.tryRamp(busy)) {
+    if (busy < concurrency.target || this.ramp(busy)) {
       this.start(w)
+      // Every slot is now busy: an unlock signalled before this spawn is consumed, never a stale wake.
+      if (this.running.size >= concurrency.target) this.wakeReasons.delete('slot_unlocked')
       return { kind: 'started', workerId, busy: this.running.size, target: concurrency.target }
     }
     this.queue.push(w)
@@ -347,6 +395,7 @@ export class SwarmWorkerPool {
     this.queue.length = 0
     this.unreported = []
     this.proveCallsByOracle.clear()
+    this.scratchDirs.length = 0
     this.wakeReasons.clear()
     for (const release of [...this.waiters]) release()
   }
@@ -374,10 +423,26 @@ export class SwarmWorkerPool {
   /** A worker turn boundary: live burn-rate ramp; an unlocked slot starts the next queued spawn or wakes `wait()`. */
   private boundary(): void {
     const before = this.o.concurrency.target
-    this.o.concurrency.tryRamp(this.running.size)
+    this.ramp(this.running.size)
     if (this.o.concurrency.target <= before) return
     if (this.queue.length > 0) this.startQueued()
     else this.notify('slot_unlocked')
+  }
+
+  /** Fold the idle slots since the last mark into `idleSlotMs` (before any `busy` / `target` change). */
+  private markIdle(): void {
+    const now = this.o.now()
+    const idle = Math.max(0, this.o.concurrency.target - this.running.size)
+    this.idleSlotMs += idle * Math.max(0, now - this.idleMarkMs)
+    this.idleMarkMs = now
+  }
+
+  /** One controller ramp check; its outcome is the `ramp=` fact while every slot stays busy. */
+  private ramp(busy: number): boolean {
+    this.markIdle()
+    const ramped = this.o.concurrency.tryRamp(busy)
+    this.rampDeclined = !ramped && busy >= this.o.concurrency.target
+    return ramped
   }
 
   private start(w: PoolWorker): void {
@@ -386,7 +451,9 @@ export class SwarmWorkerPool {
     w.startedMs = this.o.now()
     board.claimArea(w.workerId, w.area)
     factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'spawned', area: w.area })
+    this.markIdle()
     this.running.add(w)
+    this.zeroSinceMs = null
     concurrency.noteActive(this.running.size)
     counter('worker.started')
     w.done = this.runWorker(w)
@@ -397,8 +464,10 @@ export class SwarmWorkerPool {
     let workspace: SwarmWorkspace | undefined
     try {
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(w.workerId, o.signal) : undefined
+      const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, w.workerId)
+      this.scratchDirs.push(scratchDir)
       const result = await runMinimalCodingWorker({
-        rt: this.observedRuntime(w),
+        rt: this.observedRuntime(),
         llm: this.meteredLlm(w),
         board: o.board,
         ledger: o.ledger,
@@ -407,8 +476,9 @@ export class SwarmWorkerPool {
         target: o.target,
         suggestedFocusFamily: w.area,
         steeringInbox: w.inbox,
+        activity: w.activity,
         sessionId: `${o.sessionPrefix}:${w.workerId}`,
-        scratchDir: workspace?.scratchDir ?? join(o.scratchRoot, w.workerId),
+        scratchDir,
         ...(workspace ? { workspace } : {}),
         signal: o.signal,
         admitTurn: () => {
@@ -424,6 +494,7 @@ export class SwarmWorkerPool {
       })
       w.status = result.stopReason
       w.confirmed = result.confirmed.length
+      w.summary = w.activity.exitSummary()
     } catch (err) {
       o.counter('worker.failed')
       const outage = isolatableOutageStatus(err)
@@ -445,7 +516,9 @@ export class SwarmWorkerPool {
       if (undelivered > 0) o.counter('worker.steering_undelivered', undelivered)
       w.endedMs = o.now()
       o.factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'stopped', reason: w.status })
+      this.markIdle()
       this.running.delete(w)
+      if (this.running.size === 0) this.zeroSinceMs = o.now()
       o.counter(`worker.stop.${w.status}`)
       this.unreported.push(this.report(w))
       this.startQueued()
@@ -456,15 +529,16 @@ export class SwarmWorkerPool {
   private facts(w: PoolWorker): SwarmWorkerFacts {
     const end = w.endedMs ?? this.o.now()
     const elapsedSec = w.startedMs === null ? 0 : Math.round((end - w.startedMs) / 1000)
-    const { workerId, area, status, turns, liveProbes, proveCalls } = w
-    return { workerId, area, status, turns, liveProbes, proveCalls, elapsedSec }
+    const { workerId, area, status, turns } = w
+    const { sourceReads, liveProbes, proveCalls } = w.activity
+    return { workerId, area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }
   }
 
   private report(w: PoolWorker): SwarmWorkerReport {
     return { ...this.facts(w), confirmed: w.confirmed, summary: w.summary }
   }
 
-  /** The worker's LLM port: every served turn counted and its latest prose kept as the report summary. */
+  /** The worker's LLM port: every served turn counted (the summary comes from its `WorkerActivity`). */
   private meteredLlm(w: PoolWorker): SwarmLlmPort {
     const { llm } = this.o
     return {
@@ -473,7 +547,6 @@ export class SwarmWorkerPool {
       async complete(req) {
         const res = await llm.complete(req)
         w.turns += 1
-        if (res.text.trim()) w.summary = res.text.trim()
         return res
       },
       calls: () => llm.calls(),
@@ -481,25 +554,16 @@ export class SwarmWorkerPool {
     }
   }
 
-  /** The worker's runtime view: identical ports, its kernel prove / explore calls counted (results untouched). */
-  private observedRuntime(w: PoolWorker): MinimalSwarmRuntime {
+  /** The worker's runtime view: identical ports, its kernel prove calls counted per oracle (results untouched). */
+  private observedRuntime(): MinimalSwarmRuntime {
     const { rt } = this.o
-    const { runProofScript: prove, runExploreScript: explore } = rt.kernel
+    const { runProofScript: prove } = rt.kernel
     const byOracle = this.proveCallsByOracle
     const kernel = { ...rt.kernel }
     if (prove !== undefined)
       kernel.runProofScript = (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
-        w.proveCalls += 1
         byOracle.set(input.oracle, (byOracle.get(input.oracle) ?? 0) + 1)
         return prove.call(rt.kernel, input)
-      }
-    if (explore !== undefined)
-      kernel.runExploreScript = async (
-        input: ExploreScriptInput,
-      ): Promise<ExploreScriptOutcome> => {
-        const outcome = await explore.call(rt.kernel, input)
-        w.liveProbes += outcome.exchanges.length
-        return outcome
       }
     return { ...rt, kernel }
   }

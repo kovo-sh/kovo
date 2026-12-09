@@ -10,7 +10,7 @@
  *     fetches, all dialed through the same scope-jailed broker and fact-logged;
  *   - role denials: `role-denials.json` is written from the ledger's pairs, never re-classified here;
  *   - telemetry: `surface.landing_exchanges`, `surface.route_ir.records`, `surface.sink_hypotheses`,
- *     `surface.source_modules` (+ per-layer truncation counters), git priority hints and variant leads;
+ *     `surface.source_modules` (+ per-layer truncation counters) and variant leads;
  *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents.
  */
 import type {
@@ -33,8 +33,6 @@ import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 export interface RuntimeSurfaceSpec {
   readonly outDir: string
   readonly mode: SurfaceMode
-  /** Release-diff base ref for `git-priority-hints.json`; omitted => the nearest tag strictly before HEAD. */
-  readonly sinceRef?: string
   /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
   readonly variantLeadsPath?: string
 }
@@ -88,7 +86,6 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         repoDir: deps.repoDir,
         mode: spec.mode,
         capturedWireTemplates,
-        ...(spec.sinceRef !== undefined ? { sinceRef: spec.sinceRef } : {}),
         ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
         harvestNextActions: nextActions.harvest,
         readRoleDenials: () =>
@@ -104,7 +101,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       deps.bump('surface.projected')
       deps.bump('surface.templates_projected', result.templatesProjected)
       deps.bump('surface.role_denial_pairs', result.roleDenialPairs)
-      bumpPriorityHints(deps.bump, result)
+      bumpVariantLeads(deps.bump, result)
       bumpDiscoveryLayers(deps.bump, result)
       return result
     },
@@ -112,27 +109,11 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
   }
 }
 
-/**
- * Secret-free priority-hint telemetry: projection counts, every git-hint ceiling truncation, and each structured
- * skip reason (`surface.git_priority.<stage>_reason.<reason>`) so an unprojected release diff is never silent.
- */
-function bumpPriorityHints(
+/** Secret-free variant-lead telemetry: projected lead counts (none when no leads file is configured). */
+function bumpVariantLeads(
   bump: RuntimeSurfaceDeps['bump'],
   result: ProjectCodingSurfaceResult,
 ): void {
-  const git = result.gitPriority
-  if (git) {
-    if (git.written) bump('surface.git_priority.projected')
-    bump('surface.git_priority.release_diff_files', git.releaseDiffFiles)
-    bump('surface.git_priority.fix_commits', git.fixCommits)
-    bump('surface.git_priority.variant_siblings', git.variantSiblings)
-    bump('surface.git_priority.focus', git.focus)
-    bump('surface.git_priority.truncated', git.truncated)
-    if (git.releaseDiffReason !== null)
-      bump(`surface.git_priority.release_diff_reason.${git.releaseDiffReason}`)
-    if (git.fixVariantsReason !== null)
-      bump(`surface.git_priority.fix_variants_reason.${git.fixVariantsReason}`)
-  }
   if (result.variantLeads) {
     bump('surface.variant_leads.projected')
     bump('surface.variant_leads.leads', result.variantLeads.leads)
