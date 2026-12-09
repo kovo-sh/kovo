@@ -77,6 +77,8 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
   }
   return {
     async project(spec) {
+      // Snapshot the vault BEFORE the landing probe: the host's own surface exchange is never projected as a target op.
+      const capturedWireTemplates = deps.listTemplates()
       await observeLanding()
       const result = await projectCodingSurface({
         outDir: spec.outDir,
@@ -85,7 +87,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         personas: deps.personas,
         repoDir: deps.repoDir,
         mode: spec.mode,
-        capturedWireTemplates: deps.listTemplates(),
+        capturedWireTemplates,
         ...(spec.sinceRef !== undefined ? { sinceRef: spec.sinceRef } : {}),
         ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
         harvestNextActions: nextActions.harvest,
