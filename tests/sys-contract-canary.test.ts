@@ -116,12 +116,9 @@ import {
   type LiveVerifyFindingDeps,
 } from '../src/server/engine/tools/verify-finding.ts'
 import { PROMOTE_CAPABILITY_RPC_OP, UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import {
-  NON_AUTHZ_PROVE_SDK_METHODS,
-  UNIVERSAL_PROVE_SDK_METHODS,
-  withReproducerPrimitives,
-} from '../src/server/verify/script/plain-reproducer-shim.ts'
-import { NON_AUTHZ_ORACLE_IDS, nonAuthzScriptUsageHint } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
+import { NON_AUTHZ_PROVE_SDK_METHODS, UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
+import { NON_AUTHZ_ORACLE_FAMILY, NON_AUTHZ_ORACLE_IDS } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
+import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import {
   BOOLEAN_DIFF_EXAMPLE_ARGS,
   BOOLEAN_DIFF_SCRIPT_EXAMPLE,
@@ -1620,9 +1617,7 @@ test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINA
 })
 
 test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plain runtime <-> VerifyRpcServer never drift', async () => {
-  const bridged = withReproducerPrimitives('export default async function (ctx) { return ctx.summary({ title: "t" }) }')
-  // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (shared with reproducer.ts).
-  assert.ok(!bridged.includes('prove.') && !bridged.includes(PROMOTE_CAPABILITY_RPC_OP), 'the bridge never re-implements ctx.prove.*')
+  // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (staged kovo_verify.ts SDK).
   assert.ok(Object.getOwnPropertyDescriptor(VerifyContext.prototype, 'prove')?.get, 'the staged SDK serves ctx.prove natively')
   assert.equal(typeof VerifyContext.prototype.promoteCapability, 'function', 'the staged SDK serves ctx.promoteCapability natively')
   assert.deepEqual([...UNIVERSAL_PROVE_SDK_METHODS], Object.keys(UNIVERSAL_PROVE_OPS), 'prompt methods mirror the SDK op table')
@@ -1652,13 +1647,15 @@ test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plai
 
 test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host differential arm shaping never drift', () => {
   const declared = new Set<string>([...UNIVERSAL_PROVE_SDK_METHODS, ...NON_AUTHZ_PROVE_SDK_METHODS])
+  // The recovery hint verify_finding returns for a non-AuthZ oracle rejection (`verifyNonAuthzFinding` nextHint).
+  const nonAuthzHint = (oracle: string): string => nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
   for (const oracle of NON_AUTHZ_ORACLE_IDS) {
-    const hint = nonAuthzScriptUsageHint(oracle)
+    const hint = nonAuthzHint(oracle)
     assert.ok(hint && hint.length <= 320, `${oracle}: class hint exists and fits the 320-char tool bound`)
     for (const authz of ['prove_access_boundary', 'ctx.prove.isolation']) assert.equal(hint.includes(authz), false, `${oracle} never teaches ${authz}`)
     for (const m of hint.matchAll(/ctx\.prove\.([A-Za-z_]\w*)/g)) assert.ok(declared.has(m[1]!), `${oracle}: ctx.prove.${m[1]} is a declared SDK method`)
   }
-  assert.ok(nonAuthzScriptUsageHint('sqli_boolean')!.includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), 'sqli_boolean teaches the exact booleanDiff example')
+  assert.ok(nonAuthzHint('sqli_boolean').includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), 'sqli_boolean teaches the exact booleanDiff example')
   // The documented example must be accepted verbatim by the host executor's shaping + arm identity parity.
   const shaped = shapeDifferentialArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS })
   assert.equal(shaped.ok, true, 'documented booleanDiff example shapes cleanly')
@@ -1673,7 +1670,7 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
   }
   // compute_expr: every class hint teaches the exact ctx.prove.injection example, which the host executor accepts verbatim.
   for (const oracle of ['ssti', 'cmdi', 'code_eval']) {
-    assert.ok(nonAuthzScriptUsageHint(oracle)!.includes(INJECTION_SCRIPT_EXAMPLE), `${oracle} teaches the exact injection example`)
+    assert.ok(nonAuthzHint(oracle).includes(INJECTION_SCRIPT_EXAMPLE), `${oracle} teaches the exact injection example`)
   }
   const injection = shapeInjectionArgs({ ...INJECTION_EXAMPLE_ARGS })
   assert.equal(injection.ok, true, 'documented injection example shapes cleanly')
@@ -1711,23 +1708,9 @@ test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }', async 
 
 type RequiredKeysOf<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
 
-test('Check 18: C32 seam audit — live verify_finding premise deps, repo-root rebind normalization', async () => {
+test('Check 18: C32 seam audit — live verify_finding premise deps', () => {
   // Compile-time seam pin (`satisfies LiveVerifyFindingDeps` in live-adapters): the live seam MUST forward the run's
   // LiveRoleDenialLedger, projected CAM guard anchors and trace counter sink (optional only on the isolated deps).
   const liveRequired: readonly RequiredKeysOf<LiveVerifyFindingDeps>[] = ['liveRoleDenialLedger', 'camGuardAnchors', 'count']
   assert.equal(liveRequired.length, 3)
-  // A trimmed / untrimmed / relative-vs-absolute repo root share ONE live rebinder slot.
-  const { registerLiveActionRebinder, rebindLiveServerAction } = await import('../src/server/verify/inline/role-premise-projection.ts')
-  const root = mkdtempSync(join(tmpdir(), 'kovo-rebind-key-'))
-  const unregister = registerLiveActionRebinder(`  ${root}/  `, () => 1)
-  try {
-    const pairing = { actionId: 'abc123', exportName: 'doThing', pageRoute: '/p' }
-    assert.equal(rebindLiveServerAction(root, pairing), 1)
-    assert.equal(rebindLiveServerAction(` ${root} `, pairing), 1)
-    assert.equal(rebindLiveServerAction(relative(process.cwd(), root), pairing), 1)
-    assert.equal(rebindLiveServerAction('   ', pairing), 0)
-  } finally {
-    unregister()
-    rmSync(root, { recursive: true, force: true })
-  }
 })

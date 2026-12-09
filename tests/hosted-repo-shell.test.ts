@@ -61,7 +61,10 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
         /closed/,
       )
       await assert.rejects(
-        shell.workspaceSessions.open({ scratchDir: repo }, new AbortController().signal),
+        shell.workspaceSessions.open(
+          { scratchDir: repo, sharedDir: repo },
+          new AbortController().signal,
+        ),
         /closed/,
       )
     } finally {

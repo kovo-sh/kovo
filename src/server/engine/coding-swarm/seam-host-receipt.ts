@@ -1,13 +1,15 @@
 /**
- * Direct `FindingSink` persistence of a `CodingProveHost` 2-round kernel confirmation (Bitter-Lesson Purge #3 Lens 02).
- * Any canonical prove route (`cross_tenant_read` ... `auth_state_machine`) persists under the class the confirming
- * round settled — the route's kernel vulnClass or a host-settled sub-class (`sqli_error`, `nosqli`, `cmdi`, ...) —
+ * Direct `FindingSink` persistence of a `CodingProveHost` kernel confirmation (Bitter-Lesson Purge #3 Lens 02): a
+ * 2-round proof-script confirmation (`settlement: 'two_round'`) or a single-hop `kernel.prove` confirmation
+ * (`settlement: 'single_hop'`) — the seam's ONE settlement path (no `verifyFinding` re-settlement).
+ * Any canonical prove route (`cross_tenant_read` ... `auth_state_machine`) persists under the class the kernel
+ * settled — the route's kernel vulnClass or a host-settled sub-class (`sqli_error`, `nosqli`, `cmdi`, ...) —
  * attributed verbatim; an exact-id kernel class the host settles outside the route table (registered v8 family or
- * terminal oracle spec) persists under its own id. The prove host's untouched confirmation kernel already confirmed BOTH isolated rounds over
+ * terminal oracle spec) persists under its own id. The untouched confirmation kernel already confirmed over
  * host-recorded fact-log exchanges, so this projects that receipt onto the run's one persistence authority. It never
  * adjudicates and never mints a verdict: the kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did
- * not confirm, naming no canonical route, citing no exchange, or citing ANY Round-1 / Round-2 exchange (or a decisive
- * probe) absent from the run fact log fails closed (`null`, nothing persisted).
+ * not confirm, naming no canonical route, citing no exchange, or citing ANY exchange (or a decisive probe) absent from
+ * the run fact log fails closed (`null`, nothing persisted).
  */
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -38,6 +40,36 @@ export interface HostConfirmedProofReceipt {
   /** Decisive probe exchange of the confirming round (null: last cited exchange is the target); must be recorded. */
   readonly probeExchangeId: string | null
   readonly hypothesis?: string
+  /** How the kernel confirmed it: 2 isolated proof-script rounds, or one single-hop `kernel.prove` settlement. */
+  readonly settlement: HostReceiptSettlement
+}
+
+export type HostReceiptSettlement = 'two_round' | 'single_hop'
+
+/** Receipt prose for each settlement kind (reason / severity rationale / recheck), never a hard-coded round count. */
+function settlementCopy(r: HostConfirmedProofReceipt): {
+  readonly confirmedBy: string
+  readonly rationale: string
+  readonly recheck: string
+} {
+  switch (r.settlement) {
+    case 'two_round':
+      return {
+        confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in 2 isolated rounds`,
+        rationale: `Confirmed 2x by the coding prove host confirmation kernel (${r.oracle}).`,
+        recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) for two isolated host rounds.`,
+      }
+    case 'single_hop':
+      return {
+        confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in a single-hop settlement`,
+        rationale: `Confirmed by the coding prove host confirmation kernel (${r.oracle}) over recorded exchanges.`,
+        recheck: `Re-send the cited exchanges and re-settle them with kernel.prove (${r.oracle}).`,
+      }
+    default: {
+      const unknown: never = r.settlement
+      throw new Error(`Unknown host receipt settlement: ${String(unknown)}`)
+    }
+  }
 }
 
 export type PersistHostConfirmedReceipt = (
@@ -93,10 +125,8 @@ function persistHostConfirmedReceipt(
   if (!(httpMethods as readonly string[]).includes(upper)) return null
   const method = upper as HttpMethod
   const attribution = agentProofAttribution(r.vulnClass)
-  const reason = redact(
-    `Confirmed by the coding prove host kernel (${r.oracle}) in 2 isolated rounds: ${r.reasonCode}`,
-    secrets,
-  )
+  const copy = settlementCopy(r)
+  const reason = redact(`${copy.confirmedBy}: ${r.reasonCode}`, secrets)
   const title = redact(
     r.hypothesis?.trim() || `${attribution.label} on ${method} ${pathAndQuery.split('?')[0]}`,
     secrets,
@@ -124,10 +154,10 @@ function persistHostConfirmedReceipt(
       receipt,
       hostCustody: true,
     }),
-    severityRationale: `Confirmed 2x by the coding prove host confirmation kernel (${r.oracle}).`,
+    severityRationale: copy.rationale,
     impact: attribution.impact || reason,
     remediation: attribution.remediation,
-    recheckInstructions: `Re-run the stored proof script (kovo.prove ${r.oracle}) for two isolated host rounds.`,
+    recheckInstructions: copy.recheck,
   })
   return deps.sink.confirm({
     kind: 'kernel',
@@ -139,7 +169,13 @@ function persistHostConfirmedReceipt(
     receipt,
     artifact: {
       title: `coding prove host · ${r.oracle} · ${method} ${pathAndQuery}`,
-      payload: { oracle: r.oracle, vulnClass: r.vulnClass, reasonCode: r.reasonCode, exchangeIds },
+      payload: {
+        oracle: r.oracle,
+        vulnClass: r.vulnClass,
+        reasonCode: r.reasonCode,
+        settlement: r.settlement,
+        exchangeIds,
+      },
     },
     replaySpec,
     finding: {

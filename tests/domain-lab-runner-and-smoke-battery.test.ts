@@ -798,6 +798,9 @@ services:
       listLabContainers(runId) {
         return [...rows.values()].filter(row => row.runId === runId)
       },
+      listOrphanedLabContainers() {
+        return [...rows.values()].filter(row => row.status === 'running' || row.status === 'orphaned')
+      },
       deleteLabContainer(runId, containerName) {
         rows.delete(key(runId, containerName))
       },

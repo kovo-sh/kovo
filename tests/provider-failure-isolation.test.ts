@@ -33,6 +33,7 @@ import {
 import { classifyProviderFailure } from '../src/server/runtime/llm/provider.ts'
 import * as retryBackoff from '../src/server/runtime/llm/retry-backoff.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const dataDir = mkdtempSync(join(tmpdir(), 'kovo-provider-failure-isolation-'))
 // Loopback plaintext providers are a local-lab model endpoint (the egress gate refuses them otherwise).
@@ -150,15 +151,14 @@ function swarmRuntime(llm: SwarmLlmPort) {
       }),
       factLogCount: () => sends,
     },
-    kernel: {
-      runProofScript: async () => ({ confirmed: false }) as never,
+    kernel: testKernelPort({
       prove: async i => ({
         confirmed: false,
         oracle: i.oracle,
         reasonCode: 'insufficient_evidence',
       }),
       listOracles: () => ['bola'],
-    },
+    }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     browser: { navigate: async () => ({ status: 200 }) },
     repo: {

@@ -9,18 +9,17 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import {
-  adjudicateScriptProofTranscript,
-  type ScriptProofTranscriptView,
-} from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
-import {
-  nonAuthzScriptUsageHint,
+  NON_AUTHZ_ORACLE_FAMILY,
   verifyNonAuthzFinding,
 } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import { BOOLEAN_DIFF_SCRIPT_EXAMPLE } from '../src/server/verify/inline/differential-arg-shaping.ts'
 
 const ORIGIN = 'http://127.0.0.1:4731'
 const AUTHZ_HELPERS = ['prove_access_boundary', 'ctx.prove.isolation', 'controlPersona']
+const classHint = (oracle: string): string =>
+  nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
 
 function assertSqliErrorSteer(hint: string, where: string): void {
   assert.ok(hint.includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), `${where}: exact booleanDiff example`)
@@ -54,12 +53,11 @@ function errorOnlyLog(runId: string): HostFactLog {
 
 describe('non-AuthZ class hints (pure)', () => {
   test('sqli_error relabels to sqli_boolean booleanDiff (or blind_time_sqli timingDiff) within 320 chars', () => {
-    const hint = nonAuthzScriptUsageHint('sqli_error')
-    assert.ok(hint)
+    const hint = classHint('sqli_error')
     assertSqliErrorSteer(hint, 'sqli_error')
     assert.ok(hint.length <= 320, `${hint.length} chars`)
     assert.equal(
-      nonAuthzScriptUsageHint('sqli_boolean')!.includes('error-only'),
+      classHint('sqli_boolean').includes('error-only'),
       false,
       'sqli_boolean keeps its own hint',
     )
@@ -67,8 +65,7 @@ describe('non-AuthZ class hints (pure)', () => {
 
   test('ssrf / xxe / blind_oob teach the object-form ctx.prove.oob with {{canaryUrl}}, vulnClass and a non-owner persona', () => {
     for (const oracle of ['ssrf', 'xxe', 'blind_oob']) {
-      const hint = nonAuthzScriptUsageHint(oracle)
-      assert.ok(hint, oracle)
+      const hint = classHint(oracle)
       for (const h of [
         `oracle: "${oracle}"`,
         'ctx.prove.oob(',
@@ -85,7 +82,7 @@ describe('non-AuthZ class hints (pure)', () => {
         assert.equal(hint.includes(h), false, `${oracle}: never teaches ${h}`)
       assert.ok(hint.length <= 320, `${oracle}: ${hint.length} chars`)
     }
-    assert.ok(nonAuthzScriptUsageHint('ssrf')!.includes("body: { url: '{{canaryUrl}}' }"))
+    assert.ok(classHint('ssrf').includes("body: { url: '{{canaryUrl}}' }"))
   })
 })
 
@@ -124,48 +121,5 @@ describe('verify_finding direct path rejections', () => {
     if (verdict.verified) return
     for (const h of ['{{canaryUrl}}', "vulnClass: 'ssrf'", 'persona'])
       assert.ok(verdict.nextHint.includes(h), `ssrf nextHint names ${h}: ${verdict.nextHint}`)
-  })
-})
-
-describe('generic transcript adjudication of claim-less scripts', () => {
-  const proofOf = (log: HostFactLog): ScriptProofTranscriptView => {
-    const hostTranscript = log.toHostSignedTranscript()
-    return {
-      verdict: { confirmed: false, reason: 'claims_missing', rejectedBy: null },
-      receipt: null,
-      compositeReceipt: null,
-      hostTranscript,
-      transcriptRecords: (hostTranscript.entries ?? []).map(e => ({
-        exchangeId: e.exchangeId,
-        request: { origin: ORIGIN },
-      })),
-    }
-  }
-
-  test('sqli_error error-only transcript stays rejected and its recovery hint is the class steer', () => {
-    const runId = 'run-sqli-error-adj'
-    const adj = adjudicateScriptProofTranscript({
-      proof: proofOf(errorOnlyLog(runId)),
-      runId,
-      vulnClassHint: 'sqli_error',
-    })
-    assert.ok(adj)
-    // sqli_error is a query_differential class: judged by its host custody kernel, never single-hop error matching.
-    assert.equal(adj.trigger, 'non_authz_custody_class')
-    assert.equal(adj.confirmed, false, 'error-only evidence never confirms (0 FP)')
-    assert.notEqual(adj.receiptRow?.verification.confirmed, true)
-    assertSqliErrorSteer(adj.recoveryHint ?? '', `adjudicated ${adj.rejectedBy}`)
-  })
-
-  test('AuthZ classes keep the adjudicator hint (never a non-AuthZ steer)', () => {
-    const runId = 'run-authz-adj'
-    const adj = adjudicateScriptProofTranscript({
-      proof: proofOf(errorOnlyLog(runId)),
-      runId,
-      vulnClassHint: 'tenancy_canary',
-    })
-    assert.ok(adj)
-    assert.equal(adj.confirmed, false)
-    assert.equal((adj.recoveryHint ?? '').includes('ctx.prove.booleanDiff'), false)
   })
 })

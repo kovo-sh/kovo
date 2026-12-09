@@ -766,6 +766,12 @@ describe('lab-runner and github-connector module split', () => {
       listLabContainers(runId) {
         return [...rows.values()].filter(r => r.runId === runId)
       },
+      listOrphanedLabContainers() {
+        return [...rows.values()].filter(r => r.status === 'running' || r.status === 'orphaned')
+      },
+      deleteLabContainer(runId, containerName) {
+        rows.delete(`${runId}/${containerName}`)
+      },
     }
 
     const live = new Map<string, string>()

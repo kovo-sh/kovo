@@ -6,7 +6,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { settleVerifyFindingRejection } from '../src/server/engine/verify-reject-leads.ts'
-import { VERIFY_REJECT_CODE_RE } from '../src/server/engine/verify-reject-telemetry.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
 import {
@@ -121,14 +120,6 @@ test('policy operation index: bindable role premises are guarded, weak permissio
     classifyPremiseCoverage(rest('GET', '/api/projects/4021/report'), null),
     'op_unbound',
   )
-  for (const c of [
-    'op_guarded',
-    'op_guarded_unbindable',
-    'op_unguarded',
-    'op_unbound',
-    'premise_not_applicable',
-  ])
-    assert.match(c, VERIFY_REJECT_CODE_RE)
 })
 
 test('policy operation index: unguardedOperations (plain reads, generic-name REST writes) are unguarded; guarded still wins', () => {

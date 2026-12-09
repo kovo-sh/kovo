@@ -67,10 +67,21 @@ export type ProveRoleWitnesses = (filter?: {
 }) => readonly LiveDynamicDenialWitness[]
 
 /**
+ * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses; `unavailable` means an
+ * RBAC round settles only on its declared role premise (no silent empty-ledger fallback).
+ */
+export type ProveRoleWitnessPort =
+  | { readonly kind: 'bound'; readonly witnesses: ProveRoleWitnesses }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
  * No live role-denial ledger backs this host: an RBAC round settles only on its declared (persisted) role premise, and
  * without one the kernel's premise gap stays inconclusive (`premise_gap`), never a refutation.
  */
-export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnesses = () => []
+export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnessPort = {
+  kind: 'unavailable',
+  reason: 'no_live_role_denial_ledger',
+}
 
 /** Response header carrying the fact-log exchange id a recording transport assigned to the hop. */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'

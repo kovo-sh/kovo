@@ -18,7 +18,10 @@ import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.t
 import * as facade from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { scanTrustedLabRunRecords } from '../src/server/runtime/sandbox/container-supervisor-records.ts'
 import { readRegularFile } from '../src/server/core/fs/read-regular-file.ts'
-import { executeSearchRepoScan } from '../src/server/runtime/sandbox/untrusted-compute-pool-search-repo.ts'
+import {
+  executeSearchRepoScan,
+  resolveSearchRepoWorkerRequest,
+} from '../src/server/runtime/sandbox/untrusted-compute-pool-search-repo.ts'
 
 function withEnv(key: string, value: string | undefined, fn: () => Promise<void>): Promise<void> {
   const prev = process.env[key]
@@ -119,23 +122,27 @@ describe('search_repo O_NOFOLLOW reads', () => {
       assert.equal(fileRead.ok ? fileRead.bytes.toString() : null, 'needle-inside\n')
 
       // Direct-file target that is a symlink is also refused (swap after host canonicalization).
-      const direct = executeSearchRepoScan({
-        realTarget: join(repo, 'b.txt'),
-        relPosix: 'b.txt',
-        query: 'needle',
-        regex: false,
-        caseSensitive: false,
-        maxMatches: 10,
-      })
+      const direct = executeSearchRepoScan(
+        resolveSearchRepoWorkerRequest({
+          realTarget: join(repo, 'b.txt'),
+          relPosix: 'b.txt',
+          query: 'needle',
+          regex: false,
+          caseSensitive: false,
+          maxMatches: 10,
+        }),
+      )
       assert.equal(direct.matchCount, 0)
-      const walk = executeSearchRepoScan({
-        realTarget: repo,
-        relPosix: '',
-        query: 'needle',
-        regex: false,
-        caseSensitive: false,
-        maxMatches: 10,
-      })
+      const walk = executeSearchRepoScan(
+        resolveSearchRepoWorkerRequest({
+          realTarget: repo,
+          relPosix: '',
+          query: 'needle',
+          regex: false,
+          caseSensitive: false,
+          maxMatches: 10,
+        }),
+      )
       assert.deepEqual(
         walk.matches.map(m => m.path),
         ['/repos/a.txt'],

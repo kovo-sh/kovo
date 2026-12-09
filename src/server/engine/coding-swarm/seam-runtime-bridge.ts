@@ -22,7 +22,7 @@
  *                           JWTs, reset tokens and cookies stay readable; persisted surfaces keep heuristic redaction.
  *   - `transcript`       -> `createV9DurableTranscriptWriter(seam.transcript)` (`agent-sessions/<sessionId>.sqlite`);
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
- *   - `sandbox`          -> `seam.swarmRuntime.sandboxReplPool` leases (`<assignmentId>-repl-<slot>` sessions),
+ *   - `sandbox`          -> `seam.swarmRuntime.workerShellPool` leases (`<assignmentId>-shell-<slot>` sessions),
  *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe);
  *                           `openWorkspace` gives each swarm worker ONE dedicated container with its private scratch
  *                           mounted read/write at `/kovo-scratch` (`seam-workspace.ts`).

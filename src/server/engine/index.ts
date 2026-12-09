@@ -30,11 +30,10 @@ import type {
 import type { AssetFrontierStoreOptions, CodeAuditHypothesis } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
 import type { Option7TurnRecord } from './live-transcript-writer.ts'
-import type { Option7OracleHandlers } from './oracle-tool-handlers.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridPrincipal, GridRoute, PrincipalScopePolicy } from './proxy-grid.ts'
-import type { SandboxReplPool } from './sandbox-repl.ts'
+import type { WorkerShellPool } from './worker-shell-pool.ts'
 import type { SwarmQuarantineView } from './swarm-wind-down.ts'
 import type { VerifyFindingArgs, VerifyFindingOutcome } from './tools/verify-finding.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
@@ -96,7 +95,6 @@ export interface V9Option7ExecutionSeam {
   readonly wireCatalog?: WireTemplateCatalog | null
   readonly credentialProvenance?: CredentialProvenanceStore | null
   readonly frontierStore?: AssetFrontierStoreOptions
-  readonly v9OracleHandlers?: Option7OracleHandlers | null
   /**
    * C24 pre-swarm `$0` Autorize / matrix-sweep stage: a frozen result, or the live concurrent-stage handle (agentic
    * `RunSession`) + the run's Plane-1 captured wire (`RunSession` / `RunGraph`).
@@ -121,10 +119,11 @@ export interface V9Option7ExecutionSeam {
   readonly edgeProtectedOrigins?: readonly string[]
   readonly swarmRuntime?: {
     readonly factLog?: HostFactLog | null
-    readonly sandboxReplPool?: SandboxReplPool | null
+    /** The run's pure `shell_exec` worker pool (`/repos` + sticky `/kovo-scratch` / `/kovo-shared`; no `/kovo-rpc`). */
+    readonly workerShellPool?: WorkerShellPool | null
     /** The run's persistent `/kovo-scratch` root (`<dataDir>/scratch/<runId>`), read by the operator run-file viewer. */
     readonly runScratchDir?: string | null
-    readonly closeSandboxRepl?: () => Promise<void>
+    readonly closeWorkerShellPool?: () => Promise<void>
     readonly verifyFinding?: ((args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>) | null
     readonly hostBreaker?: SwarmQuarantineView | null
     readonly personas?: ReadonlyMap<string, ResolvedPersona>

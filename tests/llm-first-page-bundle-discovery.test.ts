@@ -179,7 +179,7 @@ function seamRuntime(): RuntimeUnderTest {
       personas: new Map([['principal_a', {}]]),
       verifyFinding: async () => ({ verified: false, reason: 'explore_only' }),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      closeSandboxRepl: async () => {},
+      closeWorkerShellPool: async () => {},
     },
     transcript: { directory: dir, sessionId: 'session-page-bundles' },
     getMetrics: () => ({ probesSent: n, costUsd: 0, tokens: 0, elapsedMs: 1 }),

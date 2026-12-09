@@ -13,7 +13,16 @@ export const LAB_OWNER_SESSION_LABEL = 'dev.kovo.owner-session'
 export type LabContainerStatus = 'running' | 'orphaned' | 'reclaimed'
 
 /**
- * Narrow structural view of the merged v6 Store lab-container registry.
+ * Names per `docker volume rm` / `container rm` / `inspect` argv. Recovery drains EVERY owned
+ * resource in batches of this size (never truncating the listing); it only bounds one exec's argv
+ * (128-char names x 50 stays far below Linux ARG_MAX / Docker API request limits).
+ */
+// kovo-cap: physical:LAB_DOCKER_ARGV_GUARD — bounds one docker exec argv; callers loop until drained.
+export const LAB_DOCKER_ARGV_BATCH_SIZE = 50
+
+/**
+ * Narrow structural view of the merged v6 Store lab-container registry. Every member is required:
+ * the supervisor never probes private SQL clients or in-memory Maps behind this port.
  */
 export interface LabContainerStore {
   recordLabContainer(input: {
@@ -25,7 +34,10 @@ export interface LabContainerStore {
   }): unknown
   markLabContainerOrphaned(runId: string, containerName: string): void
   listLabContainers(runId: string): Array<{ containerName: string; status?: string }>
-  listOrphanedLabContainers?(): Array<{ runId: string; containerName: string; status?: string }>
+  /** Rows across all runs still `'running'` or `'orphaned'` (crash survivors to reap). */
+  listOrphanedLabContainers(): Array<{ runId: string; containerName: string; status?: string }>
+  /** Delete one registry row once Docker confirms the container is removed or absent. */
+  deleteLabContainer(runId: string, containerName: string): void
 }
 
 export interface PersistedLabContainerRef {
@@ -66,7 +78,21 @@ export interface LabRecoveryResult {
   recoveredFromRecord: boolean
   /** Docker verbs (e.g. `network rm`) a socket proxy refused with HTTP 403; resources may remain. */
   proxyDenied?: string[]
+  /** Present when some owned resources could not be removed; the run record was retained with exactly these. */
+  residual?: { containers: number; networks: number; volumes: number }
 }
+
+/** Owned resources a recovery/stop pass could not confirm removed; persisted so a later sweep resumes. */
+export interface LabRunResidual {
+  containerNames: string[]
+  networkName: string
+  volumes: string[]
+  /** A label listing / registry read failed, so completion is unprovable: the record is retained even if empty. */
+  listingIncomplete: boolean
+}
+
+/** Outcome of removing one Docker object: `absent` (already gone) completes cleanup like `removed`. */
+export type DockerRemovalOutcome = 'removed' | 'absent' | 'retained'
 
 export interface SupervisedTargetHandle {
   targetId: string

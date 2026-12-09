@@ -32,6 +32,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const scratchDirs: string[] = []
@@ -127,7 +128,7 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
       { id: 'anonymous', authenticated: false },
     ],
     broker: { send, factLogCount: () => sends.length },
-    kernel: {
+    kernel: testKernelPort({
       prove: async input => {
         proves.push(input)
         return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
@@ -168,7 +169,7 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
           browserExchanges: 0,
         }
       },
-    },
+    }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
@@ -522,17 +523,18 @@ describe('codingSwarmEngine: floor + agentic scoring', () => {
     // Adversarial kernel: echoes the caller's alias spelling; the receipt is canonical over sorted evidence refs, and
     // every `kovo-run --prove` script settles the same two exchanges (the floor's ex-1 + ex-2) whatever alias it names.
     const canonical = { confirmed: true, round: 2, receiptId: 'run:ex-1+ex-2' } as const
-    const aliasKernel = (floorConfirms: boolean): MinimalSwarmRuntime['kernel'] => ({
-      prove: async input => {
-        const isFloor = input.hypothesis.startsWith('persona differential')
-        if (isFloor && !floorConfirms)
-          return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
-        const receiptId = `run:${[...input.evidenceRefs].sort().join('+')}`
-        return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
-      },
-      runProofScript: async ({ oracle }) => ({ ...canonical, oracle }),
-      listOracles: () => ['bola'],
-    })
+    const aliasKernel = (floorConfirms: boolean): MinimalSwarmRuntime['kernel'] =>
+      testKernelPort({
+        prove: async input => {
+          const isFloor = input.hypothesis.startsWith('persona differential')
+          if (isFloor && !floorConfirms)
+            return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
+          const receiptId = `run:${[...input.evidenceRefs].sort().join('+')}`
+          return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
+        },
+        runProofScript: async ({ oracle }) => ({ ...canonical, oracle }),
+        listOracles: () => ['bola'],
+      })
     for (const floorConfirms of [true, false]) {
       const llm = scriptedLlm(c =>
         c.turn === 0

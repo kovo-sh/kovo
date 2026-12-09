@@ -80,20 +80,10 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
   })
 
   test('a runtime missing any required worker fact fails closed', () => {
-    const full = runtime(runA.origin, 'p', ['bola'], false) as unknown as {
-      kernel: Record<string, unknown>
-    } & Record<string, unknown>
+    const full = runtime(runA.origin, 'p', ['bola'], false) as unknown as Record<string, unknown>
     const drops: readonly [string, () => unknown][] = [
       ['allowedOrigins', () => ({ ...full, allowedOrigins: undefined })],
       ['personas', () => ({ ...full, personas: undefined })],
-      [
-        'kernel.listOracles',
-        () => ({ ...full, kernel: { ...full.kernel, listOracles: undefined } }),
-      ],
-      [
-        'kernel.runProofScript',
-        () => ({ ...full, kernel: { ...full.kernel, runProofScript: undefined } }),
-      ],
     ]
     for (const [field, make] of drops) {
       assert.throws(

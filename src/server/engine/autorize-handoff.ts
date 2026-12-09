@@ -1,16 +1,11 @@
 /**
  * C24 Pass 2: the `$0` Autorize -> swarm handoff. The engine reads the shared Autorize stage's
- * `AutorizeAnomalyDossier[]` + the run's Plane-1 `CapturedWireVault`:
+ * `AutorizeAnomalyDossier[]`:
  *
- *   - `autorizeAnomalyTags`: unconfirmed dossiers as `ctx.captured({ anomalyOnly: true })` tags;
- *   - `capturedTrpcProtocolFrames`: captured tRPC frames for the Turn-1 `trpcSuperjson` detection.
  *   - `unreachedAnomalyDossiers` / `autorizeDifferentialLeads` (C32 W1): EVERY unconfirmed Plane-1 anomaly survives a
  *     deadline-cut stage as a dossier (the confirmation stage never reached it) and as an `ExecutableLeadInput`.
  * Pure structural logic over host-recorded state (never a model claim, zero app vocabulary).
  */
-import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
-import type { CapturedAnomalyTag } from '../verify/rpc/explore-rpc-captured.ts'
-import type { ExploreProtocolFrame } from '../verify/rpc/explore-rpc-protocol.ts'
 import { makeAutorizeDossier, type AutorizeAnomalyDossier } from './autorize-dossier.ts'
 import type { AutorizeAnomaly, AutorizeAnomalyKind } from './autorize-diff.ts'
 import type { ExecutableLeadInput } from './engine-types.ts'
@@ -19,30 +14,6 @@ import type { ExecutableLeadInput } from './engine-types.ts'
 const unconfirmedAutorizeDossiers = (
   dossiers: readonly AutorizeAnomalyDossier[],
 ): AutorizeAnomalyDossier[] => dossiers.filter(d => d.status !== 'confirmed')
-
-/** `ctx.captured({ anomalyOnly: true })` tags: the dossier's captured owner frame and its anomaly kind. */
-export function autorizeAnomalyTags(
-  dossiers: readonly AutorizeAnomalyDossier[],
-): CapturedAnomalyTag[] {
-  return unconfirmedAutorizeDossiers(dossiers).map(d => ({
-    captureId: d.captureId,
-    diffClass: d.kind,
-  }))
-}
-
-/** Captured tRPC templates as protocol-detection frames (`detectTrpcSuperjson` input). */
-export function capturedTrpcProtocolFrames(
-  vault: Pick<CapturedWireVaultPort, 'listTemplates'>,
-): ExploreProtocolFrame[] {
-  return vault.listTemplates({ transport: 'trpc' }).map(f => ({
-    method: f.method,
-    pathAndQuery: f.pathAndQuery,
-    headers: f.requestHeaders,
-    body: f.rawRequestBody,
-    responseBody: f.rawResponseBody,
-    transport: 'trpc',
-  }))
-}
 
 /** Rejection code of a dossier the confirmation stage never reached (stage deadline / stop before its attempt). */
 export const AUTORIZE_UNREACHED_REJECTION = 'pre_swarm_confirm_unreached'

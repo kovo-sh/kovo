@@ -10,7 +10,7 @@
  *      attestation, appends `query`, and attaches `redactedSentinelWarning` only when a literal redaction placeholder
  *      was sent (json / body / headers / query).
  *   4. Worker SDK: `ctx.hash` object + positional overloads, `ctx.digest` alias, blank-handle preflight, `json`/`query`
- *      HTTP options, and `hash`/`sha256`/`digest` edge-kind normalization to `derived_crypto_binding`.
+ *      HTTP options, and `hash`/`sha256`/`digest` edge kinds rejected (only canonical `derived_crypto_binding`).
  *   5. Argument-alias normalization for `ctx.hmac_sign` / `crypto.hmacSign` (handle / payload / alg aliases, exact string
  *      bytes vs JSON auto-stringify) and `ctx.hash` / `ctx.digest` / `crypto.hash` / `crypto.digest` (handle / alg aliases),
  *      plus missing-handle diagnostics that list the expected key shape AND the keys actually received (SDK + raw RPC).
@@ -370,16 +370,17 @@ test('SDK http_send json/query options reach the host as a JSON body + query (no
   assert.equal(calls.at(-1)!.args.body, '{"a":1}', 'inline target object honours json too')
 })
 
-test('edge-kind normalization maps hash / sha256 / digest to derived_crypto_binding', () => {
+test('edge kinds are never guessed: hash / sha256 / digest are rejected, only derived_crypto_binding is accepted', () => {
+  const normWith = (kind: string) => normalizeCompositeReceipt({
+    chainId: 'c', terminalVulnClass: 'auth_bypass', hops: [{ hopId: 'hop_1', exchangeIds: ['e1'] }, { hopId: 'hop_2', exchangeIds: ['e2'] }],
+    causalEdges: [{ kind, fromHopId: 'hop_1', toHopId: 'hop_2', sourceCapabilityId: 'cap:hop_1:invite' }],
+    terminalImpact: { terminalHopId: 'hop_2', claimedImpact: 'x' },
+  }, 'http://app.hash.test')
   for (const kind of ['hash', 'sha256', 'digest', 'Digest', 'crypto-hash']) {
-    const norm = normalizeCompositeReceipt({
-      chainId: 'c', terminalVulnClass: 'auth_bypass', hops: [{ hopId: 'hop_1', exchangeIds: ['e1'] }, { hopId: 'hop_2', exchangeIds: ['e2'] }],
-      causalEdges: [{ kind, fromHopId: 'hop_1', toHopId: 'hop_2', sourceCapabilityId: 'cap:hop_1:invite' }],
-      terminalImpact: { terminalHopId: 'hop_2', claimedImpact: 'x' },
-    }, 'http://app.hash.test')
-    const edges = (norm.receipt as { causalEdges: Array<{ kind: string }> }).causalEdges
-    assert.equal(edges[0]!.kind, 'derived_crypto_binding', kind)
+    assert.throws(() => normWith(kind), /Valid causalEdges\[\]\.kind values: value_binding \| derived_crypto_binding/, kind)
   }
+  const edges = (normWith(' derived_crypto_binding ').receipt as { causalEdges: Array<{ kind: string }> }).causalEdges
+  assert.equal(edges[0]!.kind, 'derived_crypto_binding')
 })
 
 // ---------------------------------------------------------------------------

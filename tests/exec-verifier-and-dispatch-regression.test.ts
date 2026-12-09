@@ -52,7 +52,6 @@ import { retestCompositeChainPatch } from '../src/server/remediation/patch-workf
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
-import { syncVerifyArtifactsToLedger } from '../src/server/verify/inline/exec-verify.ts'
 import {
   buildCompositeVerifyOptionsFromGrant,
   extractHopActors,
@@ -209,24 +208,6 @@ describe('unauthenticated hop actors and CWE mapping', () => {
     assert.ok(unauth.every(s => s.persona !== UNAUTHENTICATED_HOP_ACTOR), 'the marker is never sent to the broker')
     // Unknown (null) keeps the legacy default-attacker fallback.
     assert.equal((await replay({ h1: null, h2: 'alice' }))[0]!.persona, 'alice')
-  })
-
-  test('1a2: ledger sync never records the unauthenticated marker as a capability or edge persona', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-fix-p2-unauth-ledger-'))
-    const storage = new Store(dir)
-    t.after(() => {
-      storage.close()
-      try { rmSync(dir, { recursive: true, force: true }) } catch { /* temp dir cleanup is best-effort */ }
-    })
-    const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN], environment: 'local-lab', tier: 3 })
-    const ledger = storage.capabilityLedger(runId)
-    const rec = unauthChain('c-ledger', '/v1/workspaces/1/members')
-    const proof = { sealedCapabilities: [], transcriptRecords: [], hostTranscript: null, compositeReceipt: { receipt: rec, verification: { confirmed: true }, hopActors: { h1: UNAUTHENTICATED_HOP_ACTOR, h2: UNAUTHENTICATED_HOP_ACTOR } } }
-    const res = syncVerifyArtifactsToLedger({ ledger, proof: proof as never, defaultOrigin: ORIGIN, defaultPersona: 'member_b' })
-    assert.ok(res.newCapabilityCount >= 1 && res.newEdgeCount >= 1)
-    const personas = [...ledger.listCapabilities({}).map(c => c.actorPersona), ...ledger.listCausalEdges().map(e => e.actorContext.persona)]
-    assert.ok(personas.length >= 2)
-    assert.deepEqual([...new Set(personas)], ['member_b'], 'falls back to the default persona')
   })
 
   // ---------------------------------------------------------------------------------------------

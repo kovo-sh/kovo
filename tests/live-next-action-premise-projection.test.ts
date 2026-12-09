@@ -1,9 +1,5 @@
 /**
- * Live on-demand Next.js Server Action premise write-back (control vs. variant, framework grammar only):
- *   - a session policy surface frozen at T=0 (no Phase-0 pairing for an export) binds nothing on the export's live
- *     `POST <page>#next-action:<id>` key; after `rebindLiveServerAction` (CAM on-demand pairing / REPL `ctx.nextAction`)
- *     the export's own white-box premise binds that key, a repeat pairing is a
- *     no-op, a shared export name / a different Phase-0 id fails closed, and session release detaches the rebinder;
+ * Next.js Server Action role premises (control vs. variant, framework grammar only):
  *   - bounded 2-hop structural wrapper forwarding guards (3 hops and other-slot forwarding mint nothing);
  *   - the role-premise projection keeps an attested sibling premise on any resource name, with no resource-name
  *     vocabulary (unattested sibling inference with no role-defining effect still binds nothing);
@@ -16,13 +12,7 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import type { NextServerActionBinding } from '../src/server/discovery/audit/policy-schema-premises.ts'
 import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import {
-  attachSessionPolicySurface,
-  autoResolvedRolePremises,
-  rebindLiveServerAction,
-} from '../src/server/engine/tools/verify-finding-premises.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type PolicyRolePremiseInput,
@@ -39,21 +29,13 @@ const indexOf = (files: Files): RepoSourceIndex => ({
   truncated: false,
   bytesRead: 0,
 })
-const modelOf = (
-  files: Files,
-  runtimeServerActions?: readonly NextServerActionBinding[],
-): PolicyModel =>
-  extractPolicyModel({
-    index: indexOf(files),
-    env: {},
-    ...(runtimeServerActions ? { runtimeServerActions } : {}),
-  })
+const modelOf = (files: Files): PolicyModel =>
+  extractPolicyModel({ index: indexOf(files), env: {} })
 
 // ---- fixtures ------------------------------------------------------------------------------------------------------
 
 const MIDDLEWARE = 'apps/web/lib/utils/action-client-middleware.ts'
 const ACTIONS = 'apps/web/modules/webhooks/actions.ts'
-const OTHER_ACTIONS = 'apps/web/modules/integrations/actions.ts'
 const HELPERS = 'apps/web/lib/organization/access.ts'
 const DELETE_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00'
 const UPDATE_ID = 'beef0000beef0000beef0000beef0000beef0000'
@@ -69,107 +51,10 @@ export const checkAuthorizationUpdated = async ({ userId, organizationId, access
   throw new AuthorizationError('Not authorized')
 }
 `
-const guardedAction = (name: string, roles: string): string => `
-export const ${name} = authenticatedActionClient
-  .inputSchema(ZWebhookInput)
-  .action(async ({ ctx, parsedInput }) => {
-    await checkAuthorizationUpdated({
-      userId: ctx.user.id,
-      organizationId: parsedInput.organizationId,
-      access: [{ type: 'organization', roles: [${roles}] }],
-    })
-    return await removeWebhook(parsedInput.webhookId)
-  })
-`
-const unguardedAction = (name: string, sink: string): string => `
-export const ${name} = authenticatedActionClient
-  .inputSchema(ZWebhookInput)
-  .action(async ({ ctx, parsedInput }) => {
-    return await ${sink}(parsedInput.webhookId, parsedInput.data)
-  })
-`
 const actionsFile = (...bodies: string[]): string =>
   `'use server'\nimport { authenticatedActionClient } from '@/lib/utils/action-client'\n${bodies.join('')}`
 
-const FROZEN: Files = {
-  [MIDDLEWARE]: middleware,
-  [ACTIONS]: actionsFile(guardedAction('deleteWebhookAction', `'owner', 'manager'`)),
-}
-
-// ---- 1. live write-back -------------------------------------------------------------------------------------------
-
-test('a T=0 frozen surface binds the live next-action key only after rebindLiveServerAction (idempotent, detached)', () => {
-  const root = `/virtual/kovo-live-rebind-${process.pid}-1`
-  const detach = attachSessionPolicySurface(root, {
-    policyModel: modelOf(FROZEN),
-    mountPrefixes: [],
-  })
-  const pairing = { actionId: DELETE_ID, exportName: 'deleteWebhookAction', pageRoute: PAGE }
-  try {
-    assert.equal(autoResolvedRolePremises(root, KEY(DELETE_ID)).premises.length, 0, 'frozen at T=0')
-    assert.ok(rebindLiveServerAction(root, pairing) > 0, 'live write-back re-binds the export')
-    const after = autoResolvedRolePremises(root, KEY(DELETE_ID))
-    assert.equal(after.kind, 'whitebox_guard_premise')
-    assert.ok(after.premises.length > 0)
-    for (const p of after.premises) {
-      assert.equal(p.operationKey, KEY(DELETE_ID))
-      assert.equal(p.requiredRole, 'manager', 'any-of list binds its least privileged role')
-    }
-    assert.equal(rebindLiveServerAction(root, pairing), 0, 'a repeated pairing re-binds nothing')
-    assert.equal(
-      autoResolvedRolePremises(root, KEY(UPDATE_ID)).premises.length,
-      0,
-      'other ids stay unbound',
-    )
-  } finally {
-    detach()
-  }
-  assert.equal(
-    rebindLiveServerAction(root, { ...pairing, actionId: UPDATE_ID }),
-    0,
-    'released session',
-  )
-})
-
-test('a shared export name binds only with its declaring file; a different Phase-0 id fails closed', () => {
-  const shared: Files = {
-    ...FROZEN,
-    [OTHER_ACTIONS]: actionsFile(guardedAction('deleteWebhookAction', `'owner'`)),
-  }
-  const root = `/virtual/kovo-live-rebind-${process.pid}-3`
-  const detach = attachSessionPolicySurface(root, {
-    policyModel: modelOf(shared),
-    mountPrefixes: [],
-  })
-  const pairing = { actionId: DELETE_ID, exportName: 'deleteWebhookAction', pageRoute: PAGE }
-  try {
-    assert.equal(rebindLiveServerAction(root, pairing), 0, 'ambiguous export name: fail closed')
-    assert.ok(rebindLiveServerAction(root, { ...pairing, filePath: ACTIONS }) > 0)
-    assert.equal(
-      autoResolvedRolePremises(root, KEY(DELETE_ID)).premises[0]?.requiredRole,
-      'manager',
-    )
-  } finally {
-    detach()
-  }
-  const phase0 = modelOf(FROZEN, [
-    { actionId: UPDATE_ID, exportName: 'deleteWebhookAction', pageRoute: PAGE },
-  ])
-  const root2 = `/virtual/kovo-live-rebind-${process.pid}-4`
-  const detach2 = attachSessionPolicySurface(root2, { policyModel: phase0, mountPrefixes: [] })
-  try {
-    assert.equal(
-      rebindLiveServerAction(root2, pairing),
-      0,
-      'already paired to another id: fail closed',
-    )
-    assert.equal(autoResolvedRolePremises(root2, KEY(DELETE_ID)).premises.length, 0)
-  } finally {
-    detach2()
-  }
-})
-
-// ---- 2. bounded 2-hop wrapper forwarding --------------------------------------------------------------------------
+// ---- 1. bounded 2-hop wrapper forwarding --------------------------------------------------------------------------
 
 const helpers = `
 export async function requireOrgRole(userId: string, organizationId: string, allowed: string[]) {
@@ -215,7 +100,7 @@ test('2-hop wrapper forwarding of the role-set slot guards; 3 hops and other-slo
   ])
 })
 
-// ---- 3. projection without a resource-name wordlist ------------------------------------------------------------------
+// ---- 2. projection without a resource-name wordlist ------------------------------------------------------------------
 
 const premise = (over: Partial<PolicyRolePremiseInput>): PolicyRolePremiseInput => ({
   kind: 'whitebox_guard_premise',
@@ -249,7 +134,7 @@ test('the projection keeps an attested sibling premise on any resource name; una
   assert.deepEqual(buildHostRolePremisesFromPolicy([read]), [], 'never on a read')
 })
 
-// ---- 4. multiplexed action module: one guarded sibling + lone weak mutation ---------------------------------------
+// ---- 3. multiplexed action module: one guarded sibling + lone weak mutation ---------------------------------------
 
 type PremiseModel = Parameters<typeof resolveVerifiedRolePremise>[0]
 const weakLead = (

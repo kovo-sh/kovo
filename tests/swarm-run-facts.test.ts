@@ -23,6 +23,7 @@ import type {
   SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
   const counters: Record<string, number> = {}
@@ -40,10 +41,10 @@ function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
 function runtime(confirmed: boolean): { rt: KovoScanRuntime; calls: string[] } {
   const calls: string[] = []
   const rt = {
-    kernel: {
+    kernel: testKernelPort({
       prove: async () => (calls.push('prove'), { confirmed } as never),
       runProofScript: async () => (calls.push('script'), { confirmed } as never),
-    },
+    }),
     telemetry: telemetry().port,
     marker: 'kept',
   } as unknown as KovoScanRuntime
@@ -197,11 +198,10 @@ describe('production coding swarm emits the passive host summary', () => {
       llm,
       personas: [],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
-      kernel: {
+      kernel: testKernelPort({
         prove: async () => ({ confirmed: false, oracle: 'bola' }) as never,
         listOracles: () => ['bola'],
-        runProofScript: async () => ({ confirmed: false }) as never,
-      },
+      }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
       repo: {

@@ -265,7 +265,7 @@ function bridgeSeam(pool: unknown, turns: number[]) {
       personas: new Map([['alice', {}]]),
       verifyFinding: async () => ({ verified: false, failureCode: 'x', rejectedBy: 'k' }),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      sandboxReplPool: pool,
+      workerShellPool: pool,
     },
     transcript: { directory: fresh('bridge-close-'), sessionId: 'close-1' },
     onTurn: (record: { turnsExecuted: number }) => void turns.push(record.turnsExecuted),
@@ -280,7 +280,6 @@ describe('seam bridge deadline + shutdown order', () => {
     const hang = () => (closing ? new Promise<never>(() => {}) : Promise.resolve())
     const pool = {
       acquire: async () => ({
-        server: {},
         session: {
           close: hang,
           shellExec: async () => ({

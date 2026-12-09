@@ -3,7 +3,6 @@
  * the typed `CapabilityLedgerError`, and the node / edge / hop-checkpoint brief shapes.
  * Re-exported verbatim by the `src/server/capability-ledger.ts` facade.
  */
-import { createHash } from 'node:crypto'
 
 export const CAPABILITY_KINDS = [
   'identity_session',
@@ -342,16 +341,6 @@ export interface CapabilityLedgerOptions {
 export function fail(code: CapabilityLedgerErrorCode, message: string): never {
   throw new CapabilityLedgerError(code, message)
 }
-
-export function formatDerivedCapabilityHandle(hopId: string, slot: string): string {
-  const handle = `cap:hop_${hopId.trim()}:${slot.trim()}`
-  if (!DERIVED_CAPABILITY_HANDLE_RE.test(handle))
-    fail('INVALID_HANDLE', `Invalid DerivedCapabilityHandle (hopId='${hopId}', slot='${slot}').`)
-  return handle
-}
-
-export const computeArtifactDigest = (input: string | Uint8Array): string =>
-  createHash('sha256').update(input).digest('hex')
 
 export const canonicalPreconditionKey = (capIds: readonly string[]): string =>
   JSON.stringify([...new Set(capIds.map(id => id.trim()).filter(Boolean))].sort())

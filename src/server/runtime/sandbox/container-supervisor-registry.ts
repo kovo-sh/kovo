@@ -15,10 +15,12 @@ import {
 import type {
   LabContainerStatus,
   LabContainerStore,
+  LabRecoveryResult,
   LabRunRecord,
+  LabRunResidual,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
-import { writeLabRunRecord } from './container-supervisor-records.ts'
+import { removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'
 
 const SUPERVISOR_SESSION_ID = randomUUID()
 
@@ -156,42 +158,74 @@ export abstract class ContainerSupervisorRegistry {
   protected collectStoreOrphanRunIds(storage: LabContainerStore | undefined): string[] {
     if (!storage) return []
     const runIds = new Set<string>()
-    const addValid = (raw: unknown) => {
-      if (typeof raw === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(raw)) {
-        runIds.add(raw)
-      }
-    }
     try {
-      if (typeof storage.listOrphanedLabContainers === 'function') {
-        for (const row of storage.listOrphanedLabContainers()) {
-          addValid(row.runId)
+      for (const row of storage.listOrphanedLabContainers()) {
+        if (
+          typeof row.runId === 'string' &&
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.runId)
+        ) {
+          runIds.add(row.runId)
         }
       }
-      const extended = storage as unknown as {
-        rows?: Map<string, { runId: string; status?: string }>
-        client?: {
-          prepare: (sql: string) => { all: (...params: unknown[]) => Array<{ run_id?: string }> }
-        }
-      }
-      if (extended.client) {
-        const rows = extended.client
-          .prepare(
-            "SELECT DISTINCT run_id FROM lab_containers WHERE status IN ('orphaned', 'running')",
-          )
-          .all()
-        for (const row of rows) {
-          addValid(row.run_id)
-        }
-      } else if (extended.rows instanceof Map) {
-        for (const row of extended.rows.values()) {
-          if (!row.status || row.status === 'orphaned' || row.status === 'running') {
-            addValid(row.runId)
-          }
-        }
-      }
-    } catch {
-      // Best-effort store scan.
+    } catch (err) {
+      console.warn(`[container-supervisor] lab registry orphan scan failed: ${errorText(err)}`)
     }
     return [...runIds]
   }
+
+  /**
+   * Settle a run's crash-recovery record after a cleanup pass: removed only once every owned
+   * resource is gone; otherwise rewritten with exactly the residual so a later sweep resumes. The
+   * residual record carries no live owner identity (pid 0), so `recoverAll()` always reclaims it.
+   */
+  settleRunRecord(
+    runId: string,
+    residual: LabRunResidual,
+    base: Pick<LabRunRecord, 'sanitizedRepoDir' | 'proxyDir' | 'startedAt'> | null,
+  ): LabRecoveryResult['residual'] {
+    const containers = new Set(residual.containerNames)
+    const volumes = new Set(residual.volumes)
+    const networks = residual.networkName ? 1 : 0
+    if (
+      containers.size === 0 &&
+      volumes.size === 0 &&
+      networks === 0 &&
+      !residual.listingIncomplete
+    ) {
+      removeLabRunRecord(this.stateDir, runId)
+      return undefined
+    }
+    const counts = { containers: containers.size, networks, volumes: volumes.size }
+    console.warn(
+      `[container-supervisor] lab run ${runId} cleanup incomplete; retaining recovery record with ` +
+        `${counts.containers} container(s), ${counts.networks} network(s), ${counts.volumes} volume(s)` +
+        (residual.listingIncomplete ? ' (label listing incomplete)' : ''),
+    )
+    try {
+      writeLabRunRecord(this.stateDir, {
+        version: 1,
+        runId,
+        networkName: residual.networkName,
+        containerNames: [...containers],
+        containerIds: [],
+        volumes: [...volumes],
+        ...(base?.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
+        ...(base?.proxyDir ? { proxyDir: base.proxyDir } : {}),
+        startedAt: base?.startedAt ?? Date.now(),
+        updatedAt: Date.now(),
+        pid: 0,
+        pidNs: null,
+        pidStartTime: null,
+      })
+    } catch (err) {
+      console.warn(
+        `[container-supervisor] could not persist residual record for lab run ${runId}: ${errorText(err)}`,
+      )
+    }
+    return counts
+  }
+}
+
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
 }

@@ -28,6 +28,7 @@ import {
   type WorkerTaskRequest,
   type WorkerTaskResponse,
 } from './untrusted-compute-pool-contract.ts'
+import { resolveSearchRepoWorkerRequest } from './untrusted-compute-pool-search-repo.ts'
 
 interface PendingTask {
   id: string
@@ -103,6 +104,14 @@ function estimateBoundedPayloadBytes(value: unknown, limit: number): number {
     if (total > limit) return total
   }
   return total
+}
+
+/**
+ * Workers run with `env: {}`, so env-derived budgets must be resolved here on the host and carried in the payload.
+ * Kinds without host-resolved budgets cross unchanged.
+ */
+function resolveHostTaskPayload(kind: string, payload: unknown): unknown {
+  return kind === 'search_repo' ? resolveSearchRepoWorkerRequest(payload) : payload
 }
 
 function reconstructWorkerError(errInfo: NonNullable<WorkerTaskResponse['error']>): Error {
@@ -202,7 +211,7 @@ export class UntrustedComputePool {
 
   run<TResult = unknown>(
     kind: UntrustedTaskKind | string,
-    payload: unknown,
+    rawPayload: unknown,
     opts: UntrustedTaskOptions = {},
   ): Promise<TResult> {
     if (this.closed) {
@@ -212,6 +221,13 @@ export class UntrustedComputePool {
     }
     if (opts.signal?.aborted) {
       return Promise.reject(new UntrustedComputeAbortedError())
+    }
+
+    let payload: unknown
+    try {
+      payload = resolveHostTaskPayload(kind, rawPayload)
+    } catch (err) {
+      return Promise.reject(err)
     }
 
     const maxPayloadBytes = clampInt(

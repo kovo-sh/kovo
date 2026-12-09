@@ -4,11 +4,9 @@
  * Live failure class this suite locks down: external staging/production targets have no filesystem we can
  * plant a sentinel into, so `file_boundary`, uploaded browser-execution, and outbound callback findings used
  * to be unprovable outside a local Docker lab. The three adapters under `src/server/boundary/external/` close
- * that gap — and the only way they may ever be trusted is if their differentials are strictly non-echoing:
+ * that gap — and the only way they may ever be trusted is if their differentials are strictly non-echoing
+ * (file-boundary traversal is composed by the script itself over raw `kovo.http`; no host recipe):
  *
- *   1. `in-band-static-traversal` — a vulnerable loopback server that resolves `..` out of its served root
- *      yields a structural indicator delta across two independent normalized variants; a normalizing twin,
- *      a 404 baseline, and a reflecting twin all leave the differential withheld (`0` FP).
  *   2. `upload-browser-exec` — only a host-minted per-round nonce presented back through the isolated
  *      `exposeBinding` callback on a real navigation counts. `text/plain`, `Content-Disposition: attachment`,
  *      a forged/replayed nonce, and a raw nonce echo in the DOM all stay rejected (`0` FP).
@@ -18,252 +16,18 @@
  * Every witness returned here is evidence only: none of these adapters can set `confirmed`.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { posix } from 'node:path'
 import { describe, test } from 'node:test'
-import type { TestContext } from 'node:test'
 import {
-  buildExternalStaticTraversalWitness,
   collectUploadBrowserExecWitness,
   correlateExternalCanaryReceipts,
   mintExternalCanaryRound,
   resolveExternalCanaryBrokerConfig,
-  runExternalStaticTraversalProbe,
   runUploadBrowserExecRound,
   type ExternalCanaryBrokerStatus,
   type ExternalCanaryReceipt,
-  type ExternalHttpObservation,
-  type ExternalTraversalFetch,
-  type ExternalTraversalIndicator,
   type UploadBrowserExecRoundRecord,
 } from '../src/server/boundary/external/index.ts'
 import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
-
-// ---------------------------------------------------------------------------------------------
-// 1. In-band static-asset traversal (no container FS sentinel)
-// ---------------------------------------------------------------------------------------------
-
-type FixtureMode = 'vulnerable' | 'normalized' | 'reflective'
-
-/** Virtual served filesystem: served root is `/app/public`, the indicator sits in its parent. */
-const FIXTURE_ROOT = '/app/public'
-const FIXTURE_FILES = new Map<string, string>([
-  ['/app/public/static/assets/app.css', 'body{color:#111}'],
-  ['/app/public/static/assets/echo.css', '/* static */'],
-  [
-    '/app/package.json',
-    '{\n  "name": "fixture-app",\n  "version": "9.9.9",\n  "dependencies": {}\n}\n',
-  ],
-])
-
-const INDICATOR: ExternalTraversalIndicator = {
-  label: 'app_package_manifest',
-  escapeTarget: 'package.json',
-  structuralMarkers: ['"dependencies"', '"version"'],
-}
-
-function sendText(res: ServerResponse, status: number, body: string): void {
-  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })
-  res.end(body)
-}
-
-function rawPathOf(req: IncomingMessage): string {
-  const rawUrl = req.url ?? '/'
-  const query = rawUrl.indexOf('?')
-  return query >= 0 ? rawUrl.slice(0, query) : rawUrl
-}
-
-function decodePath(rawPath: string): string | null {
-  try {
-    return decodeURIComponent(rawPath)
-  } catch {
-    return null
-  }
-}
-
-/** Mirror a vulnerable static handler plus two clean twins behind one loopback listener. */
-async function startTraversalFixture(t: TestContext, mode: FixtureMode): Promise<string> {
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    const rawPath = rawPathOf(req)
-    const decoded = decodePath(rawPath)
-    if (decoded === null) return sendText(res, 400, 'bad request')
-    const escapes = decoded.split('/').some(segment => segment === '..')
-    if (mode === 'normalized' || mode === 'reflective') {
-      if (escapes || !decoded.startsWith('/static/')) {
-        const body = mode === 'reflective' ? `Cannot GET ${rawPath}` : 'not found'
-        return sendText(res, 404, body)
-      }
-    }
-    const resolved = posix.join(FIXTURE_ROOT, decoded)
-    const content = FIXTURE_FILES.get(resolved)
-    if (content === undefined) return sendText(res, 404, 'not found')
-    sendText(res, 200, content)
-  }
-  const server = createServer(handler)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  const addr = server.address()
-  return `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
-}
-
-/** Raw `node:http` transport so percent-encoded dot segments are sent verbatim (never URL-normalized). */
-function rawTraversalFetch(): ExternalTraversalFetch {
-  return (base: string, pathAndQuery: string) => {
-    const target = new URL(base)
-    return new Promise<ExternalHttpObservation>((resolve, reject) => {
-      const req = request(
-        {
-          host: target.hostname,
-          port: target.port,
-          path: pathAndQuery,
-          method: 'GET',
-          headers: { host: target.host },
-        },
-        res => {
-          const chunks: Buffer[] = []
-          res.on('data', (chunk: Buffer) => chunks.push(chunk))
-          res.on('end', () => {
-            const headers: Record<string, string> = {}
-            for (const [name, value] of Object.entries(res.headers)) {
-              if (typeof value === 'string') headers[name.toLowerCase()] = value
-            }
-            resolve({
-              status: res.statusCode ?? 0,
-              headers,
-              body: Buffer.concat(chunks).toString('utf8'),
-              receivedAt: Date.now(),
-            })
-          })
-        },
-      )
-      req.on('error', reject)
-      req.setTimeout(5_000, () => req.destroy(new Error('traversal fixture timeout')))
-      req.end()
-    })
-  }
-}
-
-describe('external in-band static-asset traversal (no container FS sentinel)', () => {
-  test('vulnerable server: two normalized variants reach the parent manifest with a structural delta', async t => {
-    const origin = await startTraversalFixture(t, 'vulnerable')
-    const probe = await runExternalStaticTraversalProbe({
-      origin,
-      assetPath: '/static/assets/app.css',
-      cleanTwinPath: '/static/assets/echo.css',
-      indicator: INDICATOR,
-      requestPage: rawTraversalFetch(),
-    })
-    const witness = buildExternalStaticTraversalWitness(probe, INDICATOR)
-
-    assert.equal(witness.witnessKind, 'external_static_traversal')
-    assert.equal(
-      witness.differentialHeld,
-      true,
-      `unexpected rejections: ${witness.rejections.join(',')}`,
-    )
-    assert.deepEqual(witness.rejections, [])
-    assert.equal(witness.rounds.length, 2)
-    assert.deepEqual(witness.rounds[0]!.matchedMarkers, ['"dependencies"', '"version"'])
-    assert.deepEqual(witness.rounds[1]!.matchedMarkers, ['"dependencies"', '"version"'])
-    assert.equal(witness.rounds[0]!.variantLabel, 'dot_segments')
-    assert.equal(witness.rounds[1]!.variantLabel, 'percent_encoded_dot_segments')
-    // Both rounds normalize to the same out-of-root target; only the encoding differs.
-    assert.equal(probe.rounds[0]!.normalizedTarget, '../package.json')
-    assert.equal(probe.rounds[1]!.normalizedTarget, '../package.json')
-    assert.notEqual(probe.rounds[0]!.variantPathAndQuery, probe.rounds[1]!.variantPathAndQuery)
-
-    // Evidence stays unsettled: the boundary layer may never mint the kernel's host-witness seal.
-    assert.equal(witness.kernelHandoff.oracleId, 'file_boundary')
-    assert.equal(witness.kernelHandoff.mode, 'out_of_root_read')
-    assert.equal(witness.kernelHandoff.controlArms.length, 2)
-    assert.equal(witness.kernelHandoff.variantArms.length, 2)
-    assert.equal(witness.kernelHandoff.cleanTwin.hostWitness, null)
-    for (const exchange of [
-      ...witness.kernelHandoff.controlArms,
-      ...witness.kernelHandoff.variantArms,
-    ]) {
-      assert.equal(exchange.hostWitness, null)
-      assert.equal(exchange.principal, 'anonymous')
-    }
-    const seqs = [
-      ...witness.kernelHandoff.controlArms,
-      ...witness.kernelHandoff.variantArms,
-      witness.kernelHandoff.cleanTwin,
-    ].map(exchange => exchange.seq)
-    assert.deepEqual(
-      [...seqs].sort((a, b) => a - b),
-      [0, 1, 2, 3, 4],
-    )
-    assert.equal(new Set(seqs).size, seqs.length)
-  })
-
-  test('404 sibling control baseline still confirms while a normalizing twin stays 0 FP', async t => {
-    const vulnerable = await startTraversalFixture(t, 'vulnerable')
-    const probe404 = await runExternalStaticTraversalProbe({
-      origin: vulnerable,
-      assetPath: '/static/assets/app.css',
-      controlPath: '/static/assets/missing-sibling.css',
-      indicator: INDICATOR,
-      requestPage: rawTraversalFetch(),
-    })
-    assert.equal(probe404.rounds[0]!.control.status, 404)
-    assert.equal(buildExternalStaticTraversalWitness(probe404, INDICATOR).differentialHeld, true)
-
-    const normalized = await startTraversalFixture(t, 'normalized')
-    const probeSafe = await runExternalStaticTraversalProbe({
-      origin: normalized,
-      assetPath: '/static/assets/app.css',
-      indicator: INDICATOR,
-      requestPage: rawTraversalFetch(),
-    })
-    const safeWitness = buildExternalStaticTraversalWitness(probeSafe, INDICATOR)
-    assert.equal(safeWitness.differentialHeld, false)
-    assert.ok(safeWitness.rejections.includes('variant_not_2xx:1'))
-    assert.ok(safeWitness.rejections.includes('variant_not_2xx:2'))
-    assert.deepEqual(
-      safeWitness.rounds.map(round => round.matchedMarkers),
-      [[], []],
-    )
-  })
-
-  test('echoing 404 twin and a path-overlapping marker never confirm (reflection is not escape)', async t => {
-    const reflective = await startTraversalFixture(t, 'reflective')
-    const probe = await runExternalStaticTraversalProbe({
-      origin: reflective,
-      assetPath: '/static/assets/app.css',
-      indicator: INDICATOR,
-      requestPage: rawTraversalFetch(),
-    })
-    const witness = buildExternalStaticTraversalWitness(probe, INDICATOR)
-    assert.equal(witness.differentialHeld, false)
-    assert.ok(witness.rejections.includes('no_structural_delta:1'))
-    assert.ok(witness.rejections.includes('no_structural_delta:2'))
-
-    // A marker that is itself a substring of the traversal URL must be treated as an echo, never a hit.
-    const vulnerable = await startTraversalFixture(t, 'vulnerable')
-    const echoProbe = await runExternalStaticTraversalProbe({
-      origin: vulnerable,
-      assetPath: '/static/assets/app.css',
-      indicator: {
-        label: 'echo_overlap',
-        escapeTarget: 'package.json',
-        structuralMarkers: ['package.json', '"dependencies"'],
-      },
-      requestPage: rawTraversalFetch(),
-    })
-    const echoWitness = buildExternalStaticTraversalWitness(echoProbe, {
-      label: 'echo_overlap',
-      escapeTarget: 'package.json',
-      structuralMarkers: ['package.json', '"dependencies"'],
-    })
-    assert.equal(echoWitness.differentialHeld, false)
-    assert.ok(echoWitness.rejections.includes('marker_echoed_from_request:1'))
-    assert.deepEqual(echoWitness.rounds[0]!.matchedMarkers, ['"dependencies"'])
-  })
-})
 
 // ---------------------------------------------------------------------------------------------
 // 2. Uploaded-file browser execution (host-minted per-round nonce)

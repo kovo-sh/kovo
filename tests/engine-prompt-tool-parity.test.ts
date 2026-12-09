@@ -30,18 +30,14 @@ const SHELL_COMMANDS = ['kovo-run', 'kovo-board'] as const
 const ORACLES = ['bola', 'tenancy_canary', 'query_differential']
 
 interface Capabilities {
-  readonly scripts: boolean
   readonly repo: boolean
   readonly sandbox: boolean
 }
 const CAPABILITY_MATRIX: readonly Capabilities[] = [
-  { scripts: true, repo: true, sandbox: true },
-  { scripts: true, repo: false, sandbox: false },
-  { scripts: false, repo: true, sandbox: true },
-  { scripts: false, repo: false, sandbox: false },
+  { repo: true, sandbox: true },
+  { repo: false, sandbox: false },
 ]
-const label = (c: Capabilities): string =>
-  `scripts=${c.scripts} repo=${c.repo} sandbox=${c.sandbox}`
+const label = (c: Capabilities): string => `repo=${c.repo} sandbox=${c.sandbox}`
 
 const names = (tools: readonly { readonly function: { readonly name: string } }[]): string[] =>
   tools.map(t => t.function.name)
@@ -89,7 +85,7 @@ function fakeRuntime(c: Capabilities) {
     kernel: {
       listOracles: () => ORACLES,
       prove: async () => ({ confirmed: false, oracle: 'bola', reasonCode: 'x' }),
-      ...(c.scripts ? { runProofScript: async () => ({ confirmed: false }) } : {}),
+      runProofScript: async () => ({ confirmed: false }),
     },
   }
 }
@@ -129,14 +125,6 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
   for (const caps of CAPABILITY_MATRIX) {
     test(`shared worker (${label(caps)}): bash + kovo-run only`, () => {
       const rt = fakeRuntime(caps)
-      if (!caps.scripts) {
-        // No runProofScript: fail closed (never a silent script-less prompt variant).
-        assert.throws(
-          () => buildWorkerSystemPrompt(rt as never, TARGET),
-          /missing required worker facts: kernel\.runProofScript/,
-        )
-        return
-      }
       const prompt = buildWorkerSystemPrompt(rt as never, TARGET)
       const offered = names(CODING_SWARM_TOOLS)
       assert.deepEqual(unbacked(prompt, offered), [])
