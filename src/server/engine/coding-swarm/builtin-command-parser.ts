@@ -305,7 +305,12 @@ function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string
 }
 
 /** `timeout` options that take no operand / one operand (GNU coreutils grammar). */
-const TIMEOUT_FLAGS: ReadonlySet<string> = new Set(['--preserve-status', '--foreground', '-v', '--verbose'])
+const TIMEOUT_FLAGS: ReadonlySet<string> = new Set([
+  '--preserve-status',
+  '--foreground',
+  '-v',
+  '--verbose',
+])
 const TIMEOUT_OPERAND_FLAGS: ReadonlySet<string> = new Set(['-k', '-s'])
 const TIMEOUT_INLINE_OPTION = /^(?:--kill-after=|--signal=|-k\S|-s\S)/
 const TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/

@@ -257,7 +257,10 @@ export function settleTerminalOracle(
   exchanges: readonly TerminalEvidenceExchange[],
   pathTemplate: string | undefined,
   /** Host OOB attestation of the round (`prove-oob-custody.ts`): its fact-log OOB event ids join the receipt. */
-  oob: { readonly oobEventIds: readonly string[]; readonly carrierExchangeId: string } | null = null,
+  oob: {
+    readonly oobEventIds: readonly string[]
+    readonly carrierExchangeId: string
+  } | null = null,
 ): TerminalSettlementResult {
   const { evidence } = deps
   switch (evidence.kind) {

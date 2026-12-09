@@ -67,7 +67,9 @@ before(async () => {
           fetched = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
         }
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ ok: true, ...(mode === 'vulnerable' ? { preview: fetched } : {}) }))
+        res.end(
+          JSON.stringify({ ok: true, ...(mode === 'vulnerable' ? { preview: fetched } : {}) }),
+        )
       })()
     })
   })
@@ -118,7 +120,11 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
       } as never,
       { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
     )
-    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body }
+    return {
+      status: res.status,
+      headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
+      body,
+    }
   }
 }
 
@@ -129,7 +135,10 @@ function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oo
   return {
     ...port,
     drainOobEvents: (tokens, bound) =>
-      port.drainOobEvents(tokens, { ...bound, deadlineMs: Math.min(bound.deadlineMs, Date.now() + drainMs) }),
+      port.drainOobEvents(tokens, {
+        ...bound,
+        deadlineMs: Math.min(bound.deadlineMs, Date.now() + drainMs),
+      }),
   }
 }
 
@@ -166,7 +175,10 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('a vulnerable fetcher confirms oob_custody with host-recorded oobEventIds on the receipt', async () => {
     const { outcome, factLog } = await proveOob('oob-vuln', 'vulnerable')
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<string, unknown>
+    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
+      string,
+      unknown
+    >
     const ids = round['oobEventIds'] as string[]
     assert.equal(ids.length, 1)
     const event = factLog.listOobEvents().find(e => e.id === ids[0])
@@ -276,7 +288,10 @@ describe('(b) single-hop receipt target + auxiliary tag arms', () => {
       ex('c1', 'GET', '/api/docs/1/raw', 401, 'control'),
     ])
     assert.ok(ref)
-    assert.equal((ref.receipt as { target: { pathAndQuery: string } }).target.pathAndQuery, '/api/docs/1/raw')
+    assert.equal(
+      (ref.receipt as { target: { pathAndQuery: string } }).target.pathAndQuery,
+      '/api/docs/1/raw',
+    )
     assert.equal(ref.armOverrides?.get('v1'), 'setup')
     assert.equal(ref.armOverrides?.get('a1'), 'setup')
     assert.equal(ref.armOverrides?.get('k1'), 'cleanup')
@@ -308,11 +323,18 @@ describe('(c) shell wrapper prefixes before a host builtin', () => {
 
   it('a wrapped non-builtin stays a shell command; a malformed timeout prefix is not peeled', () => {
     assert.equal(parseCodingSwarmCommand('timeout 120 ls -la', undefined, 'execute').kind, 'shell')
-    assert.equal(parseCodingSwarmCommand('timeout kovo-run --help', undefined, 'execute').kind, 'shell')
+    assert.equal(
+      parseCodingSwarmCommand('timeout kovo-run --help', undefined, 'execute').kind,
+      'shell',
+    )
   })
 
   it('a wrapped builtin keeps the chaining refusal', () => {
-    const parsed = parseCodingSwarmCommand('timeout 120 kovo-run --help && ls', undefined, 'execute')
+    const parsed = parseCodingSwarmCommand(
+      'timeout 120 kovo-run --help && ls',
+      undefined,
+      'execute',
+    )
     assert.equal(parsed.kind, 'error')
   })
 })

@@ -84,11 +84,13 @@ function observedCallbacks(
   tokens: readonly string[],
 ): ProveOobCallback[] {
   return tokens.flatMap(token =>
-    broker.checkCanary(token, { runId }).hits.flatMap(h =>
-      typeof h.timestamp === 'number' && Number.isSafeInteger(h.timestamp)
-        ? [{ token, protocol: h.protocol, receivedAtMs: h.timestamp }]
-        : [],
-    ),
+    broker
+      .checkCanary(token, { runId })
+      .hits.flatMap(h =>
+        typeof h.timestamp === 'number' && Number.isSafeInteger(h.timestamp)
+          ? [{ token, protocol: h.protocol, receivedAtMs: h.timestamp }]
+          : [],
+      ),
   )
 }
 
@@ -218,8 +220,11 @@ export async function attestRoundOobCustody(args: {
   const sentAt = carrier ? factStartMs(carrier) : Number.NaN
   const carried = carrier
     ? live.filter(m =>
-        [carrier.pathAndQuery, ...Object.values(carrier.requestHeaders), carrier.rawRequestBody ?? '']
-          .some(v => v.toLowerCase().includes(m.token)),
+        [
+          carrier.pathAndQuery,
+          ...Object.values(carrier.requestHeaders),
+          carrier.rawRequestBody ?? '',
+        ].some(v => v.toLowerCase().includes(m.token)),
       )
     : []
   const hit = callbacks

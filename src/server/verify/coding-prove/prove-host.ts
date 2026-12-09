@@ -1380,14 +1380,25 @@ export class CodingProveHost {
     const vulnClass = this.kernelVulnClassOf(input.oracle)
     const oob = await (vulnClass !== null && isOobReceiptClass(vulnClass)
       ? attestRoundOobCustody({
-          ...{ port: this.oobCustody, evidence: this.evidence, runId: this.runId, mode: input.mode },
+          ...{
+            port: this.oobCustody,
+            evidence: this.evidence,
+            runId: this.runId,
+            mode: input.mode,
+          },
           ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
           onCounter: this.onCounter,
         })
       : NO_OOB_ATTESTATION)
     if (oob.kind === 'rejected') {
       const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
-      return { confirmed: false, pathTemplate, failedStage: 'oob_custody', reasonCode, hint: oob.hint }
+      return {
+        confirmed: false,
+        pathTemplate,
+        failedStage: 'oob_custody',
+        reasonCode,
+        hint: oob.hint,
+      }
     }
     const cited = oob.kind === 'attested' ? oob : null
     return settleTerminalOracle(deps, input, state.exchanges, pathTemplate, cited)
@@ -1493,7 +1504,8 @@ export class CodingProveHost {
         if (kind === 'oobCanary' || kind === 'fsSentinel') {
           // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
           const carrier = kind === 'oobCanary' ? oobMintCarrierOf(mintOpts) : null
-          const oob = carrier && !state.explore ? mintRoundOobCanary(this.oobCustody, carrier) : null
+          const oob =
+            carrier && !state.explore ? mintRoundOobCanary(this.oobCustody, carrier) : null
           if (oob) state.oobMints.push(oob)
           const prefix = kind === 'oobCanary' ? 'kovo_oob' : 'kovo_fs'
           const plaintext = oob?.value ?? this.mintUniqueSecret(prefix, usedPlaintexts, state)
