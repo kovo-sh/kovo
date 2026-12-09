@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 108,
-    "totalBytes": 2929218,
+    "totalBytes": 2929720,
     "overMaxFileBytes": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -610,7 +610,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-kernel/control-legitimacy.ts": {
-      "bytes": 39115,
+      "bytes": 39617,
       "longLines": 0,
       "maxLineLength": 157,
       "is2xxCopies": 0,

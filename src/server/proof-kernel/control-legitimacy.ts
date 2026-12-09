@@ -283,7 +283,8 @@ function canonicalPathSegments(pathname: string): string[] | null {
  * Structural (wordlist-free) anonymous login-redirect control: a strictly anonymous `301/302/303/307/308` on the probe's
  * exact method + route whose single resolved http(s) `Location` leaves the probed path. Fails closed on a missing/duplicate/
  * unparseable/non-http(s) `Location` and on canonicalization redirects that never prove an authentication gate: same path,
- * descendant (trailing-slash / index) or any target ending in the probed final segment (prefix insert / strip / swap).
+ * descendant (trailing-slash / index) or any target path segment carrying the probed final segment as a delimited token
+ * (prefix insert / strip / swap, slug or format suffix, re-root + slug append).
  */
 export function isAnonymousPathLeavingRedirect(entry: ControlLegitimacyExchange, probe: ControlLegitimacyExchange): boolean {
   if (typeof entry.status !== 'number' || !PATH_LEAVING_REDIRECT_STATUSES.has(entry.status)) return false
@@ -301,8 +302,16 @@ export function isAnonymousPathLeavingRedirect(entry: ControlLegitimacyExchange,
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
   const from = canonicalPathSegments(source.pathname), to = canonicalPathSegments(target.pathname)
   if (!from || !to || from.length === 0) return false
-  const staysUnder = from.every((seg, i) => to[i] === seg)
-  return !staysUnder && to[to.length - 1] !== from[from.length - 1]
+  const last = from[from.length - 1]!
+  return !from.every((seg, i) => to[i] === seg) && !to.some(seg => carriesDelimitedToken(seg, last))
+}
+
+/** `seg` equals `token` or embeds it between non-alphanumeric bounds (slug `123-title`, format `123.json`, `title-123`). */
+function carriesDelimitedToken(seg: string, token: string): boolean {
+  for (let i = seg.indexOf(token); i >= 0; i = seg.indexOf(token, i + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(seg[i - 1] ?? '') && !/[\p{L}\p{N}]/u.test(seg[i + token.length] ?? '')) return true
+  }
+  return false
 }
 
 type AuthBypassControlEntry = Parameters<typeof transcriptEntryToControlExchange>[0]

@@ -61,7 +61,11 @@ function verdict(exchanges: readonly Ex[]): { confirmed: boolean; reason: string
   })
   const receipt: ProofReceipt = {
     vulnClass: 'auth_bypass',
-    target: { origin: ORIGIN, method: 'GET', pathAndQuery: ROUTE },
+    target: {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: exchanges.find(e => e.arm === 'probe')?.path ?? ROUTE,
+    },
     exchangeIds: entries.map(e => e.exchangeId),
     browserTraceIds: [],
     oobEventIds: [],
@@ -160,6 +164,24 @@ test('R3-05 review: prefix-strip/swap, path-param, trailing-junk, double-encoded
       probe,
     ])
     assert.equal(v.confirmed, false, `${location}: ${v.reason}`)
+    assert.match(v.reason, /path-leaving 3xx/)
+  }
+})
+
+test('R3-05 review 2: slug / format canonicalization redirects carrying the probed final segment => REJECTED', () => {
+  for (const [route, location] of [
+    ['/p/123', '/posts/123/launch-notes'],
+    ['/posts/123', '/posts/123-launch-notes'],
+    ['/posts/123', '/posts/launch-notes-123'],
+    ['/api/posts/123', '/api/posts/123.json'],
+    ['/files/abc', 'https://storage.example.test/bucket/abc?sig=fixture'],
+  ] as const) {
+    const v = verdict([
+      { id: 'ctl', arm: 'control', path: route, ...redirectTo(location, 301) },
+      { ...bypassProbe, path: route },
+    ])
+    assert.equal(v.confirmed, false, `${route} -> ${location}: ${v.reason}`)
+    assert.match(v.reason, /path-leaving 3xx/)
   }
 })
 
