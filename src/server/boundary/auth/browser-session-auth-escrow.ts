@@ -225,6 +225,10 @@ export function getCaptureEscrowStore(): CaptureEscrowStore {
 
 export class BrowserCaptureManager {
   private readonly sessions = new Map<string, InteractiveLoginCaptureSession>()
+  /** Slots reserved synchronously by in-flight `startCapture` calls; counted against `maxConcurrent`. */
+  private pendingStarts = 0
+  /** Bumped by `disposeAll` so a start that resolves after disposal is torn down instead of registered. */
+  private disposeEpoch = 0
   private readonly maxConcurrent: number
   readonly escrow: CaptureEscrowStore
 
@@ -250,17 +254,33 @@ export class BrowserCaptureManager {
   ): Promise<InteractiveLoginCaptureSession> {
     const { startInteractiveLoginCapture } = captureEscrowHost()
     this.pruneInactive()
-    if (this.sessions.size >= this.maxConcurrent) {
+    if (this.sessions.size + this.pendingStarts >= this.maxConcurrent) {
       throw new Error(
         `Maximum concurrent browser sign-in sessions (${this.maxConcurrent}) reached. Close an existing capture first.`,
       )
     }
-    const session = await startInteractiveLoginCapture({
-      ...options,
-      onClosed: id => {
-        this.sessions.delete(id)
-      },
-    })
+    // Reserve the slot synchronously (before the first await) so concurrent callers observe it; the
+    // reservation is released on every exit path, and the success path registers the session in the
+    // same synchronous continuation so no caller can slip in between release and registration.
+    this.pendingStarts += 1
+    const epoch = this.disposeEpoch
+    let session: InteractiveLoginCaptureSession
+    try {
+      session = await startInteractiveLoginCapture({
+        ...options,
+        onClosed: id => {
+          this.sessions.delete(id)
+        },
+      })
+    } finally {
+      this.pendingStarts -= 1
+    }
+    if (epoch !== this.disposeEpoch) {
+      await session.dispose()
+      throw new Error(
+        'Browser sign-in capture manager was disposed while the session was starting.',
+      )
+    }
     this.sessions.set(session.id, session)
     return session
   }
@@ -308,6 +328,7 @@ export class BrowserCaptureManager {
   }
 
   async disposeAll(): Promise<void> {
+    this.disposeEpoch += 1
     const active = [...this.sessions.values()]
     this.sessions.clear()
     await Promise.all(active.map(s => s.dispose().catch(() => undefined)))
