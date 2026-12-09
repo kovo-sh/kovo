@@ -392,7 +392,9 @@ const stepOf = (exchanges: readonly RecordedProveExchange[], ex: RecordedProveEx
  * the worker decides at once whether to pivot instead of retrying a setup for an access-controlled endpoint.
  */
 function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
-  const denied = exchanges.filter(e => e.roleTag === 'probe' && (e.status === 401 || e.status === 403))
+  const denied = exchanges.filter(
+    e => e.roleTag === 'probe' && (e.status === 401 || e.status === 403),
+  )
   if (denied.length === 0) return ''
   const steps = denied.map(e => {
     const anon = e.credentialFingerprint === null ? ', unauthenticated' : ''
@@ -430,7 +432,8 @@ function missingVictimHop(
 ): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
   const victims = canaries.filter(c => c.kind === 'victimCanary')
   const seeds = victims.filter(c => !c.format)
-  const carriesSeed = (e: RecordedProveExchange) => seeds.some(c => e.usedHandles.includes(c.handle))
+  const carriesSeed = (e: RecordedProveExchange) =>
+    seeds.some(c => e.usedHandles.includes(c.handle))
   const mangledSetups = exchanges.filter(
     e => e.roleTag === 'victimSetup' && !carriesSeed(e) && carriesMangledHandle(e),
   )

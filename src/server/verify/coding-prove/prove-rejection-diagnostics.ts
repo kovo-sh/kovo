@@ -219,7 +219,10 @@ function roundErrorScrubOf(
       )
     if (!aligned) return null
   }
-  const secrets: NamedSecret[] = [...subs].map(([handle, value]) => ({ value, placeholder: handle }))
+  const secrets: NamedSecret[] = [...subs].map(([handle, value]) => ({
+    value,
+    placeholder: handle,
+  }))
   return text => redact(text, secrets)
 }
 
@@ -260,7 +263,9 @@ function jsonErrorLeavesOf(root: object): string {
 function plainErrorTextOf(ex: RecordedProveExchange): string {
   const media = mediaTypeOf(ex.responseHeaders)
   const text =
-    media === 'html' || media === 'xml' ? ex.responseBody.replace(/<[^<>]*>/g, ' ') : ex.responseBody
+    media === 'html' || media === 'xml'
+      ? ex.responseBody.replace(/<[^<>]*>/g, ' ')
+      : ex.responseBody
   const collapsed = text.replace(/\s+/g, ' ').trim()
   return collapsed ? JSON.stringify(collapsed) : ''
 }

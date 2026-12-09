@@ -559,7 +559,11 @@ async function startValidationFixture() {
         tenant: 'tenant-a',
         role: 'admin',
       },
-      peer: { headers: { authorization: 'Bearer sess-peer-2m8x4w' }, tenant: 'tenant-b', role: 'admin' },
+      peer: {
+        headers: { authorization: 'Bearer sess-peer-2m8x4w' },
+        tenant: 'tenant-b',
+        role: 'admin',
+      },
     },
   })
   disposers.push(() => rt.dispose())
@@ -585,17 +589,25 @@ describe('non-2xx structural error tags', () => {
     assert.match(trace[0] ?? '', / -> 500 json \| .* err:\{error="internal"\}$/)
     assert.match(
       trace[1] ?? '',
-      /err:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16}__\\" for .*", issues\.0\.message="Required", issues\.0\.path\.0="slug"\}$/,
+      /err:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16}__\\" for .*", /,
     )
-    assert.match(trace[2] ?? '', /#3 peer \[probe\] GET \/api\/projects\/1 -> 401 .* err:\{error="unauthorized"\}$/)
+    assert.match(trace[1] ?? '', /, issues\.0\.message="Required", issues\.0\.path\.0="slug"\}$/)
+    assert.match(
+      trace[2] ?? '',
+      /#3 peer \[probe\] GET \/api\/projects\/1 -> 401 .* err:\{error="unauthorized"\}$/,
+    )
     const all = `${trace.join('\n')}\n${out.hint ?? ''}`
     assert.doesNotMatch(all, /kovo_tc_/, 'no minted plaintext in the trace or hint')
     assert.ok(!all.includes('sess-owner-7f3k9q'), 'no persona credential in the trace or hint')
     assert.match(
       out.hint ?? '',
-      /owner setup carrying victimCanary \(#2 \[victimSetup\] HTTP 422; other owner sends carrying it \(not the setup\): #1 \[baseline\] HTTP 500\)/,
+      /owner setup carrying victimCanary \(#2 \[victimSetup\] HTTP 422; other owner sends carrying it /,
     )
-    assert.match(out.hint ?? '', /probe_already_denied: #3 \[probe\] HTTP 401 \(peer\) — endpoint appears access-controlled/)
+    assert.match(out.hint ?? '', /\(not the setup\): #1 \[baseline\] HTTP 500\)/)
+    assert.match(
+      out.hint ?? '',
+      /probe_already_denied: #3 \[probe\] HTTP 401 \(peer\) — endpoint appears access-controlled/,
+    )
   })
 
   it('fails closed (err:withheld) when a mint substitution cannot be recovered; markup collapses to text', () => {
@@ -623,9 +635,10 @@ describe('non-2xx structural error tags', () => {
       credentialFingerprint: 'fa',
       usedHandles: [],
     }
-    assert.deepEqual(traceOf([base], t => t), [
-      '#1 alice [-] POST /api/a -> 403 html | sent:[] seen:[] err:"Forbidden no access"',
-    ])
+    assert.deepEqual(
+      traceOf([base], t => t),
+      ['#1 alice [-] POST /api/a -> 403 html | sent:[] seen:[] err:"Forbidden no access"'],
+    )
     const handle = '__KOVO_MINT_0123456789abcdef__'
     const unaligned: RecordedProveExchange = {
       ...base,

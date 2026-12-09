@@ -583,17 +583,24 @@ describe('prove-tenant-choreography selectors', () => {
       out.hint,
       /\(#2 \[victimSetup\] HTTP 422; other owner sends carrying it \(not the setup\): #1 \[baseline\] HTTP 500\)/,
     )
-    assert.match(out.hint, /\nprobe_already_denied: #3 \[probe\] HTTP 401 \(org_b\) — endpoint appears access-controlled/)
+    assert.match(
+      out.hint,
+      /\nprobe_already_denied: #3 \[probe\] HTTP 401 \(org_b\) — endpoint appears access-controlled/,
+    )
 
     const allowed = missingVictimCanaryDiagnostic(canaries, [
       ex({ ...owner, roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
       ex({ roleTag: 'probe', status: 403 }),
       ex({ ...owner, roleTag: 'probe', status: 200 }),
     ])
-    assert.match(allowed.hint, /probe_already_denied: #2 \[probe\] HTTP 403 \(anonymous, unauthenticated\)/)
+    assert.match(
+      allowed.hint,
+      /probe_already_denied: #2 \[probe\] HTTP 403 \(anonymous, unauthenticated\)/,
+    )
     assert.doesNotMatch(allowed.hint, /#3 \[probe\]/, 'a 2xx probe is never reported as denied')
     assert.doesNotMatch(
-      missingVictimCanaryDiagnostic(canaries, [ex({ ...owner, status: 500, usedHandles: ['h1'] })]).hint,
+      missingVictimCanaryDiagnostic(canaries, [ex({ ...owner, status: 500, usedHandles: ['h1'] })])
+        .hint,
       /probe_already_denied/,
     )
   })
@@ -626,8 +633,18 @@ describe('prove-tenant-choreography selectors', () => {
     }
     const verbatim = missingVictimCanaryDiagnostic(canaries, [
       baseline,
-      ex({ ...owner, roleTag: 'victimSetup', status: 400, rawRequestBody: `{"a":"${handle}"}`, usedHandles: [handle] }),
+      ex({
+        ...owner,
+        roleTag: 'victimSetup',
+        status: 400,
+        rawRequestBody: `{"a":"${handle}"}`,
+        usedHandles: [handle],
+      }),
     ])
-    assert.equal(verbatim.reasonCode, 'setup_rejected_non2xx', 'a verbatim handle is never called mangled')
+    assert.equal(
+      verbatim.reasonCode,
+      'setup_rejected_non2xx',
+      'a verbatim handle is never called mangled',
+    )
   })
 })
