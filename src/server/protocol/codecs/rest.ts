@@ -37,9 +37,9 @@ const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'type', 'instance', 'success', 'ok', 'data', 'timestamp', 'path', 'requestId', 'traceId',
 ])
 const FALSY_ERROR_VALUES: readonly unknown[] = [undefined, null, false, '', 0, '0', 'false']
-const MULTIPART_BOUNDARY_RE = /;\s*boundary\s*=\s*(?:"([^"]{1,200})"|([^\s;]{1,200}))/i
-const MULTIPART_NAME_RE = /\bname\s*=\s*"([^"]{0,256})"/i
-const MULTIPART_FILENAME_RE = /;\s*filename\*?=/i
+const MULTIPART_BOUNDARY_RE = /;\s*boundary\s*=\s*(?:"([^"]{1,200})"|([^\s;"]{1,200}))/i
+const PART_NAME_RE = /(?:^|;)\s*name\s*=\s*(?:"([^"]*)"|([^;\s"]+))/i
+const PART_FILENAME_RE = /(?:^|;)\s*filename\*?\s*=\s*(?:"([^"]*)"|([^;\s"]+))/i
 
 export { hasMediaType, headerCI }
 
@@ -166,22 +166,114 @@ export function classifyErrorObject(input: unknown): { outcome: SemanticOutcome;
   return textOutcome ? { outcome: textOutcome, reason: 'message' } : null
 }
 
-/** Bounded `multipart/form-data` fields (`null` when not multipart or no boundary); `files` collects `filename=` part names. */
+/** One RFC 2046 body part: raw framing (byte-exact re-encode) plus its RFC 7578 `Content-Disposition` / `Content-Type`. */
+export interface MultipartPart {
+  readonly rawHeaders: string
+  readonly headerSeparator: string
+  readonly rawBody: string
+  /** `null` when the part declares no `name` (never a form field). */
+  readonly name: string | null
+  readonly filename?: string
+  readonly partContentType?: string
+}
+
+/** Decoded `multipart/*` envelope; `boundarySource` is wire provenance (`body` = inferred from a header-less capture). */
+export interface MultipartEnvelope {
+  readonly boundary: string
+  readonly boundarySource: 'header' | 'body'
+  readonly eol: '\r\n' | '\n'
+  readonly preamble: string
+  readonly epilogue: string
+  readonly parts: readonly MultipartPart[]
+}
+
+/** Declared `boundary=` parameter, else the first `--<token>` line of a header-less body. */
+export function multipartBoundaryOf(contentType: string | undefined, body: string | undefined): string | null {
+  return resolveBoundary(contentType, body)?.boundary ?? null
+}
+
+function resolveBoundary(contentType: string | undefined, body: string | undefined): Pick<MultipartEnvelope, 'boundary' | 'boundarySource'> | null {
+  const declared = MULTIPART_BOUNDARY_RE.exec(contentType ?? '')
+  if (declared) return { boundary: (declared[1] ?? declared[2])!, boundarySource: 'header' }
+  const dash = body ? body.indexOf('--') : -1, nl = dash >= 0 ? body!.indexOf('\n', dash) : -1
+  const line = nl > dash + 2 ? body!.slice(dash + 2, nl).replace(/\r$/, '').trimEnd() : ''
+  return line && !line.endsWith('--') ? { boundary: line, boundarySource: 'body' } : null
+}
+
+/** After a boundary marker: `'close'` (`--`), the part start past RFC 2046 LWSP + EOL, or `-1` (not a delimiter). */
+function delimiterTail(raw: string, pos: number, eol: string): number | 'close' {
+  if (raw.startsWith('--', pos)) return 'close'
+  let p = pos
+  while (raw[p] === ' ' || raw[p] === '\t') p += 1
+  return raw.startsWith(eol, p) ? p + eol.length : raw.startsWith('\n', p) ? p + 1 : -1
+}
+
+function decodePart(chunk: string, eol: string): MultipartPart | null {
+  const crlf = chunk.indexOf('\r\n\r\n'), lf = chunk.indexOf('\n\n')
+  const useLf = lf >= 0 && (crlf < 0 || (eol === '\n' && lf < crlf))
+  const at = useLf ? lf : crlf, headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
+  if (at < 0) return null
+  const rawHeaders = chunk.slice(0, at)
+  let name: string | null = null, filename: string | undefined, partContentType: string | undefined
+  for (const line of rawHeaders.split(/\r?\n/)) {
+    const colon = line.indexOf(':'), h = line.slice(0, Math.max(colon, 0)).trim().toLowerCase(), v = line.slice(colon + 1).trim()
+    if (h === 'content-type') partContentType = v
+    if (h !== 'content-disposition') continue
+    const nm = PART_NAME_RE.exec(v), fn = PART_FILENAME_RE.exec(v)
+    if (nm) name = (nm[1] ?? nm[2])!
+    if (fn) filename = (fn[1] ?? fn[2])!
+  }
+  return {
+    rawHeaders, headerSeparator, rawBody: chunk.slice(at + headerSeparator.length), name,
+    ...(filename !== undefined ? { filename } : {}), ...(partContentType !== undefined ? { partContentType } : {}),
+  }
+}
+
+/**
+ * THE RFC 2046 `multipart/*` envelope decoder shared by the Operation IR and the bidirectional slot codec. Only a marker
+ * followed by `--` or LWSP* EOL delimits; a longer `--boundaryX` line is body text, parts after the close delimiter are
+ * epilogue, and a missing close delimiter or part header block makes the whole envelope `null` (never a partial field set).
+ */
+export function decodeMultipartEnvelope(contentType: string | undefined, body: string | undefined): MultipartEnvelope | null {
+  const b = typeof body === 'string' ? resolveBoundary(contentType, body) : null
+  if (!b || typeof body !== 'string') return null
+  const marker = `--${b.boundary}`, first = body.indexOf(marker)
+  if (first < 0) return null
+  let pos = first + marker.length, p0 = pos, epilogue = ''
+  while (body[p0] === ' ' || body[p0] === '\t') p0 += 1
+  const eol: MultipartEnvelope['eol'] = body.startsWith('\r\n', p0) ? '\r\n' : '\n', next = `${eol}${marker}`
+  const parts: MultipartPart[] = []
+  for (;;) {
+    const tail = delimiterTail(body, pos, eol)
+    if (tail === 'close') { epilogue = body.slice(pos + 2); break }
+    if (tail < 0) return null
+    let at = body.indexOf(next, tail)
+    while (at >= 0 && delimiterTail(body, at + next.length, eol) === -1) at = body.indexOf(next, at + 1)
+    const part = at < 0 ? null : decodePart(body.slice(tail, at), eol)
+    if (!part) return null
+    parts.push(part)
+    pos = at + next.length
+  }
+  return { ...b, eol, preamble: body.slice(0, first), epilogue, parts }
+}
+
+/**
+ * Named `multipart/form-data` fields of a header-declared envelope (`null` when not multipart, body-inferred, over the parse
+ * bound, or unparseable). No part-count cap (the char bound is the bound): a dropped tail could hide an `$ACTION_ID_` field.
+ */
 export function parseMultipartFields(
   req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
   files?: Set<string>,
 ): Array<[string, string]> | null {
-  const boundary = MULTIPART_BOUNDARY_RE.exec(headerCI(req.headers, 'content-type'))
   const body = req.bodyText
-  if (!hasMediaType(req.headers, 'multipart/form-data') || !boundary || typeof body !== 'string' || body.length > MAX_JSON_PARSE_CHARS) return null
+  if (!hasMediaType(req.headers, 'multipart/form-data') || typeof body !== 'string' || body.length > MAX_JSON_PARSE_CHARS) return null
+  const env = decodeMultipartEnvelope(headerCI(req.headers, 'content-type'), body)
+  if (env?.boundarySource !== 'header') return null
   const out: Array<[string, string]> = []
-  // No part-count cap (the char bound is the bound): a dropped tail could hide a second `$ACTION_ID_` field.
-  for (const part of body.split(`--${boundary[1] ?? boundary[2]}`).slice(1)) {
-    const sep = part.includes('\r\n\r\n') ? '\r\n\r\n' : '\n\n'
-    const at = part.indexOf(sep)
-    const name = at >= 0 ? MULTIPART_NAME_RE.exec(part.slice(0, at)) : null
-    if (name) out.push([name[1]!, part.slice(at + sep.length).replace(/\r?\n$/, '')])
-    if (name && MULTIPART_FILENAME_RE.test(part.slice(0, at))) files?.add(name[1]!)
+  for (const part of env.parts) {
+    if (part.name === null) continue
+    out.push([part.name, part.rawBody])
+    if (part.filename !== undefined) files?.add(part.name)
   }
   return out
 }

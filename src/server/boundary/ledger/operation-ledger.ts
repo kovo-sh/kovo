@@ -12,6 +12,7 @@
  * (`registerRunDisposer`).
  */
 import { createHash } from 'node:crypto'
+import { decodeMultipartEnvelope } from '../../protocol/index.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { ArgSlot, ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { mintOperationKey } from '../../protocol/operation-key.ts'
@@ -44,20 +45,14 @@ export interface OperationIntent {
   readonly headerNames: readonly string[]
 }
 
-const MULTIPART_PART_NAME_RE = /content-disposition:\s*form-data;([^\r\n]*)/gi
-const MULTIPART_NAME_RE = /(?:^|;)\s*name="([^"\r\n]*)"/i
-const MULTIPART_FILENAME_RE = /(?:^|;)\s*filename\*?=/i
-
-/** Shape-only multipart slots: part names + `file`/`string` value type (part bodies are never read). */
-function multipartSlots(body: string): ArgSlot[] {
+/** Shape-only multipart slots over THE shared RFC 2046 decoder: part names + `file`/`string` value type (bodies never read). */
+function multipartSlots(contentType: string, body: string): ArgSlot[] {
   const out: ArgSlot[] = []
   const seen = new Set<string>()
-  for (const match of body.matchAll(MULTIPART_PART_NAME_RE)) {
-    const params = match[1] ?? ''
-    const name = MULTIPART_NAME_RE.exec(params)?.[1]
-    if (!name || seen.has(name)) continue
-    seen.add(name)
-    out.push({ name, location: 'body', valueType: MULTIPART_FILENAME_RE.test(params) ? 'file' : 'string' })
+  for (const part of decodeMultipartEnvelope(contentType, body)?.parts ?? []) {
+    if (part.name === null || seen.has(part.name)) continue
+    seen.add(part.name)
+    out.push({ name: part.name, location: 'body', valueType: part.filename !== undefined ? 'file' : 'string' })
   }
   return out
 }
@@ -91,7 +86,7 @@ export function decodeOperationIntent(input: {
   const mediaType = headerValueCI(input.headers, 'content-type').split(';', 1)[0]!.trim().toLowerCase()
   const decodedSlots = decoded.argSlots
   const bodyShape = decodable && body !== undefined && mediaType.startsWith('multipart/') && !decodedSlots.some(s => s.location === 'body')
-    ? [...decodedSlots, ...multipartSlots(body)]
+    ? [...decodedSlots, ...multipartSlots(headerValueCI(input.headers, 'content-type'), body)]
     : decodedSlots
   const clean = (text: string) => redact(text, input.secrets)
   return {
