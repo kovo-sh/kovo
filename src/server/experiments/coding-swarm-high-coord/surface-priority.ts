@@ -5,45 +5,22 @@
  * Host wire templates arrive in raw discovery order, so one large crawled block (a single API version, an auth
  * router, or frontend build chunks) used to fill every early worker wave and — because byte-bounded digests keep
  * the NEWEST lines — push the earliest-discovered namespaces out of the planner's view. This module:
- *   - drops frontend build assets (framework build output, script / style / source-map / image / font files) that
- *     are never server-side verification surfaces; routes under an API namespace are always kept;
- *   - ranks every remaining route into structural signal tiers (API vs. non-API, object-scoped or mutating vs.
- *     bare collection read) and, inside each tier, interleaves round-robin across API namespaces (`/api/v1`,
- *     `/api/v2`, `/rest`, `/graphql`, ...) and, inside each namespace, across resource families;
+ *   - drops persona-invariant frontend build assets through the shared structural classifier
+ *     (`hasStaticAssetExtension`, the same table discovery, Autorize replay, and the accelerated swarm use), so every
+ *     engine keeps or drops the same path;
+ *   - ranks every remaining route into structural signal tiers (API-shaped vs. not — a versioned namespace or a
+ *     nested path, never a segment wordlist — and object-scoped or mutating vs. bare collection read) and, inside
+ *     each tier, interleaves round-robin across namespaces (leading segments through the first version segment, or
+ *     the first segment) and, inside each namespace, across resource families;
  *   - lets workers claim leads on resource families no other active worker session is probing yet.
  * Pure ordering and filtering: no route is truncated here, and no numeric ceiling is introduced.
  */
+import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import type { RuntimeWireTemplate } from '../../core/ports/kovo-scan-runtime.ts'
 import type { EscalationBoard, VerificationLead } from './lead-planner.ts'
 
-/** Framework build-output prefixes served as static bundles (never server handlers). */
-const BUILD_OUTPUT_PREFIXES = ['/_next/static/', '/_next/image']
-/** File extensions of client-side build assets (scripts, styles, source maps, images, fonts). */
-const STATIC_ASSET_EXTENSIONS = new Set([
-  'js',
-  'mjs',
-  'cjs',
-  'css',
-  'map',
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'svg',
-  'webp',
-  'avif',
-  'ico',
-  'bmp',
-  'woff',
-  'woff2',
-  'ttf',
-  'otf',
-  'eot',
-])
-/** Conventional root segments of API protocol mounts (REST / GraphQL / RPC), independent of any target app. */
-const API_ROOT_SEGMENTS = new Set(['api', 'rest', 'graphql', 'trpc', 'rpc'])
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
-/** Signal tiers: API object/mutating, API collection read, non-API object/mutating, non-API read. */
+/** Signal tiers: API-shaped object/mutating, API-shaped collection read, then the same split for other routes. */
 const SIGNAL_TIERS = 4
 
 const VERSION_SEGMENT = /^v\d+(?:\.\d+)*$/i
@@ -67,11 +44,12 @@ function pathSegments(pathTemplate: string): string[] {
 }
 
 interface SurfaceKey {
-  /** Leading mount (`/api/v1`, `/rest/v2`, `/graphql`, `/api`, or a bare first segment). */
+  /** Leading mount: segments through the first version segment (`/api/v1`), else the bare first segment. */
   readonly namespace: string
   /** Static segments after the namespace up to the first path parameter (collection + item + sub-resources). */
   readonly family: string
-  readonly api: boolean
+  /** Structural API shape: a versioned namespace or a nested path (no root-segment wordlist). */
+  readonly apiShaped: boolean
   readonly objectScoped: boolean
 }
 
@@ -81,29 +59,18 @@ function surfaceKey(pathTemplate: string): SurfaceKey {
   const staticHead = firstParam < 0 ? segs : segs.slice(0, firstParam)
   const version = staticHead.findIndex(s => VERSION_SEGMENT.test(s))
   const nsLength = version >= 0 ? version + 1 : Math.min(1, staticHead.length)
-  const root = (segs[0] ?? '').toLowerCase()
   return {
     namespace: `/${staticHead.slice(0, nsLength).join('/')}`,
     family: staticHead.slice(nsLength).join('/'),
-    api: version >= 0 || API_ROOT_SEGMENTS.has(root),
+    apiShaped: version >= 0 || segs.length > 1,
     objectScoped: firstParam >= 0,
   }
 }
 
-/** True for frontend build assets: framework build output, or a non-API path ending in an asset extension. */
-function isStaticAssetPath(pathTemplate: string): boolean {
-  const path = pathTemplate.split(/[?#]/, 1)[0] ?? ''
-  if (BUILD_OUTPUT_PREFIXES.some(p => path.startsWith(p))) return true
-  if (surfaceKey(path).api) return false
-  const last = pathSegments(path).at(-1) ?? ''
-  const dot = last.lastIndexOf('.')
-  return dot > 0 && STATIC_ASSET_EXTENSIONS.has(last.slice(dot + 1).toLowerCase())
-}
-
-/** 0 = API object-scoped / mutating, 1 = API collection read, 2 / 3 = the same split for non-API routes. */
+/** 0 = API-shaped object-scoped / mutating, 1 = API-shaped collection read, 2 / 3 = the same split otherwise. */
 function signalTier(method: string, key: SurfaceKey): number {
   const highSignal = key.objectScoped || !SAFE_METHODS.has(method.toUpperCase())
-  return (key.api ? 0 : 2) + (highSignal ? 0 : 1)
+  return (key.apiShaped ? 0 : 2) + (highSignal ? 0 : 1)
 }
 
 /** Round-robin across namespaces (first-seen order), and across each namespace's families in turn. */
@@ -134,7 +101,7 @@ function interleave<T>(byNamespace: Map<string, Map<string, T[]>>): T[] {
 export function prioritizeSurface<T extends RuntimeWireTemplate>(templates: readonly T[]): T[] {
   const tiers = Array.from({ length: SIGNAL_TIERS }, () => new Map<string, Map<string, T[]>>())
   for (const t of templates) {
-    if (isStaticAssetPath(t.pathTemplate)) continue
+    if (hasStaticAssetExtension(t.pathTemplate)) continue
     const key = surfaceKey(t.pathTemplate)
     const byNamespace = tiers[signalTier(t.method, key)]!
     const fams = byNamespace.get(key.namespace) ?? new Map<string, T[]>()

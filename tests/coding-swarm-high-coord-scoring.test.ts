@@ -19,6 +19,7 @@ import {
   LeadPlanner,
 } from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
 import type { HighCoordRuntime } from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
+import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
 import {
   FamilyAwareLeadQueue,
   prioritizeSurface,
@@ -295,27 +296,51 @@ const isBareRead = (t: { method: string; pathTemplate: string }): boolean =>
   t.method === 'GET' && !/[[{:]/.test(t.pathTemplate)
 
 describe('coding-swarm-high-coord surface prioritization', () => {
-  it('drops static build assets and keeps API routes and server route files', () => {
-    const kept = prioritizeSurface([
-      { method: 'GET', pathTemplate: '/_next/static/chunks/app-1a2b.js' },
-      { method: 'GET', pathTemplate: '/_next/static/css/main.css' },
-      { method: 'GET', pathTemplate: '/_next/image?url=%2Flogo.png&w=64' },
-      { method: 'GET', pathTemplate: '/assets/fonts/inter.woff2' },
-      { method: 'GET', pathTemplate: '/static/js/bundle.mjs.map' },
-      { method: 'GET', pathTemplate: '/app/api/v1/items/[id]/route.ts' },
-      { method: 'GET', pathTemplate: '/api/v1/items/[id]' },
-      { method: 'GET', pathTemplate: '/api/v1/exports/report.js' },
-      { method: 'GET', pathTemplate: '/dashboard' },
-    ]).map(t => t.pathTemplate)
+  it('drops static build assets via the shared structural classifier (same verdict as every engine)', () => {
+    const paths = [
+      '/_next/static/chunks/app-1a2b.js',
+      '/_next/static/css/main.css',
+      '/_next/image?url=%2Flogo.png&w=64',
+      '/assets/fonts/inter.woff2',
+      '/assets/42',
+      '/static/js/bundle.mjs.map',
+      '/app/api/v1/items/[id]/route.ts',
+      '/api/v1/items/[id]',
+      '/api/v1/exports/report.js',
+      '/dashboard',
+    ]
+    const kept = prioritizeSurface(paths.map(pathTemplate => ({ method: 'GET', pathTemplate })))
     assert.deepEqual(
-      new Set(kept),
+      new Set(kept.map(t => t.pathTemplate)),
+      new Set(paths.filter(p => !hasStaticAssetExtension(p))),
+    )
+    assert.deepEqual(
+      new Set(kept.map(t => t.pathTemplate)),
       new Set([
+        '/_next/image?url=%2Flogo.png&w=64',
+        '/assets/42',
         '/app/api/v1/items/[id]/route.ts',
         '/api/v1/items/[id]',
-        '/api/v1/exports/report.js',
         '/dashboard',
       ]),
     )
+  })
+
+  it('tiers routes structurally: versioned or nested paths ahead of bare single-segment routes', () => {
+    const ranked = prioritizeSurface([
+      { method: 'GET', pathTemplate: '/dashboard' },
+      { method: 'POST', pathTemplate: '/login' },
+      { method: 'GET', pathTemplate: '/rest/things' },
+      { method: 'GET', pathTemplate: '/svc/v3/things/{id}' },
+      { method: 'GET', pathTemplate: '/zz/things/{id}' },
+    ]).map(t => `${t.method} ${t.pathTemplate}`)
+    assert.deepEqual(ranked, [
+      'GET /svc/v3/things/{id}',
+      'GET /zz/things/{id}',
+      'GET /rest/things',
+      'POST /login',
+      'GET /dashboard',
+    ])
   })
 
   it('interleaves v1 and v2 across families with object / mutating API routes first', () => {
