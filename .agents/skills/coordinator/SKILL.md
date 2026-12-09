@@ -6,7 +6,8 @@ description: >-
   file leases, merging, verification, and `DELEGATE: b` work orders from other
   rooms — never inline codebase exploration or code edits. Opus-first: every
   stream goes to a pinned Claude Code `opus` army via scripts/kovo-dispatch.mjs;
-  Gemini Neon ONLY on an `exit 42` safety stop; OpenCode as the final tier.
+  Codex `sol-fast` → `sol-6` on `exit 42` / quota / capacity; Gemini Neon, then
+  OpenCode as the final tiers; a rush fast-lane starts on Codex `sol`.
 ---
 
 # Swarm Coordinator Skill
@@ -16,7 +17,7 @@ structured summaries, merging verified branches, and keeping parallel streams
 moving — **not** doing hands-on codebase digging or editing yourself.
 
 **Shared rules live in three single-owner docs (read on demand; never restate them here):**
-- [`../room-manager/dispatch-and-routing.md`](../room-manager/dispatch-and-routing.md) — 3-tier ladder, `OPUS-GUARD: a`, bridge guarantees, memory caps, `SAFE-PROMPT-ENCODING: a`, Neon Medium host + `consult-neon`, R3-05 review.
+- [`../room-manager/dispatch-and-routing.md`](../room-manager/dispatch-and-routing.md) — 5-tier ladder + rush fast-lane, `OPUS-GUARD: a`, bridge guarantees, memory caps, `SAFE-PROMPT-ENCODING: a`, Neon Medium host + `consult-neon`, R3-05 review.
 - [`../room-manager/cadence-and-autonomy.md`](../room-manager/cadence-and-autonomy.md) — consult & push cadence, `PACE-RULES: a`, Anti-Debt execution, Proactive Reflexes, B1/B2/A1/A2, M1–M3, pulse, autonomous lease, priorities hygiene (`scripts/plans.mjs`), and the 6 wall-time velocity principles (`VELOCITY: a`, §2).
 - [`../room-manager/pino-protocol.md`](../room-manager/pino-protocol.md) — `@<room>` handoffs, `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>`.
 
@@ -72,17 +73,20 @@ according to this table (the `PreToolUse` hook hard-blocks violations):
 | Task Category | Route To | Scope & Output Contract |
 | :------------ | :------- | :---------------------- |
 | Trivial orchestration check (max **1** call/turn: `git status`/`log`, `kovo-bench` scorecard, `merge-stream.sh`, `parallel-pulse.sh`, `pool-scheduler.mjs status`, `npm run worker:build`, `manage_task`, `uptime`, `df`, `ls`) | **Coordinator (direct)** | Scorecard, merge, branch status, build, or host-health check only. Never chain inline digging after an orchestration check. |
-| Local codebase / benchmark / log forensics (`read_file` on `src/`/`worker/`/`benchmarks/`, `report.json` reject signatures, `.meta.json` details, deep code traces) | **Tier 1:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> --mode research --out <path>` (read-only Claude Code `opus`); Tier 2/3 only per the [ladder](../room-manager/dispatch-and-routing.md#5-tier-2--tier-3-escalation-same-preserved-worktree-throughout) | Read-only inspection; returns concise structural summary (files, line numbers, mechanism class, recommended lease split; zero raw bodies/probes). |
+| Local codebase / benchmark / log forensics (`read_file` on `src/`/`worker/`/`benchmarks/`, `report.json` reject signatures, `.meta.json` details, deep code traces) | **Tier 1:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> --mode research --out <path>` (read-only Claude Code `opus`); Tiers 2–5 only per the [ladder](../room-manager/dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) | Read-only inspection; returns concise structural summary (files, line numbers, mechanism class, recommended lease split; zero raw bodies/probes). |
 | Live VM / SSH / Docker / DB / network debugging (`ssh`, `docker exec`, `sqlite3`, container logs, port/network probes), `verify-flip-gates.sh`, benchmark race runners (`arena-cluster-race.mjs` under `run-babysitter.mjs`), live probes | **Tier 1:** `node scripts/kovo-dispatch.mjs --stream <slug> --mode ops --prompt-file <brief> --out <path>` (local Claude Code `opus`, `Bash,Read,Grep,Glob`, zero worktree); `invoke_subagent(typeName: "self")` ONLY on ops exit `42` or quota-gated exit `3` | Isolated shell/SSH/Docker/DB investigation (no repo edits, no commits); returns a **<=10-line** structured summary of findings and next action. |
-| Latency-sensitive quick research, factual questions, time-sensitive debugging (the user is waiting) | **Optional Codex sub-agent:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> --mode research --model sol --out <path>` (`gpt-6.2-sol`, `-c service_tier="ultrafast"`; `--model sol-61` = `gpt-6.1-sol` `priority`; `--mode ops` works too); always local, zero bundle, prompt on stdin | Same `--out` contract as Claude Tier 1. Claude Code `opus` stays the default for implementation, kernel work and deep forensics; codex failures re-dispatch on `opus` ([routing](../room-manager/dispatch-and-routing.md#3-tier-1--default-for-everything-claude-code-opus)). |
-| Code edits / fixes / tests / scripts / docs (kernel / security-adjacent included; zero "quick"/"tiny" exceptions) | `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>` (or `--batch`); ONLY on exit `42` with the [`exit=42` proof](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a): Gemini Neon `workspace="share"` | Exclusive disjoint file lease in an isolated worktree; commits locally and reports SHA + summary (OpenCode on a Neon content-safety block). |
+| Latency-sensitive quick research, factual questions, time-sensitive debugging, or any task while the operator is in a rush | **Rush fast-lane:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> [--mode research --out <path>] --model sol` (`gpt-6.2-sol`, effort `high`, `ultrafast`) → `--model sol-6` → Claude `opus` → Neon → OpenCode ([ladder](../room-manager/dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)); always local, zero bundle, prompt on stdin | Same `--out` / `agents/<stream>` contract as Claude Tier 1. Never for `--mode review` (R3-05 stays on fresh Claude Opus). |
+| Code edits / fixes / tests / scripts / docs (kernel / security-adjacent included; zero "quick"/"tiny" exceptions) | `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>` (or `--batch`); on exit `42` → `--model sol-fast` → `--model sol-6` (same `--stream`), then ONLY with the [`exit=42` proof](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a): Gemini Neon `workspace="share"` | Exclusive disjoint file lease in an isolated worktree; commits locally and reports SHA + summary (OpenCode on a Neon content-safety block). |
 
 ## Worker Dispatch & Model Routing
 
 Owner text: [`dispatch-and-routing.md`](../room-manager/dispatch-and-routing.md).
 Opus-first for every stream via `scripts/kovo-dispatch.mjs` (default
-`--fallback handoff`); Gemini Neon only on a proven `exit 42`; OpenCode only on a
-Neon content-safety block; never sticky; the coordinator stays on
+`--fallback handoff`); on Opus `exit 42` / quota / capacity → Codex `--model sol-fast`
+→ `--model sol-6` on the same `--stream`; Gemini Neon only after that with the proven
+Opus `exit 42`; OpenCode only on a Neon content-safety block. Rush fast-lane: `sol` →
+`sol-6` → Opus → Neon → OpenCode. R3-05 reviews stay on fresh Claude Opus (never
+Codex); never sticky; the coordinator stays on
 `gemini-4-neon-medium` and never `swarm(action="model")`s itself to High.
 
 ## Benchmark Snapshot Isolation
@@ -124,7 +128,7 @@ When a native worker hits a content-safety block, **never** inspect the file or 
 thread and never retry the blocked worker: kill/salvage it and run the scoped task through OpenCode
 (`opencode run -m opencode-go/deepseek-v4.1-flash --auto --archived`) on the preserved or an isolated worktree,
 then merge via `scripts/merge-stream.sh`. Exact recipe:
-[`dispatch-and-routing.md` §5 Tier 3](../room-manager/dispatch-and-routing.md#5-tier-2--tier-3-escalation-same-preserved-worktree-throughout).
+[`dispatch-and-routing.md` §5 Tier 5](../room-manager/dispatch-and-routing.md#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout).
 
 ## Per-Turn Coordinator Checklist
 
@@ -136,8 +140,8 @@ then merge via `scripts/merge-stream.sh`. Exact recipe:
    forensics? **Stop — scorecard-only; delegate.**
 3. All active writers (native swarm + OpenCode worktrees) on **100% disjoint leases**?
 4. Content-safety block or genuine raw truth/solver need? **Kill/salvage; OpenCode fallback.**
-5. Opus-first, no `--tier security-adjacent` pre-routing? `exit 42` → **Gemini Neon on that preserved worktree
-   citing the `exit=42` `log=` + `.kovo-handoff.json` paths** (any other `gemini-*` implementation spawn is
+5. Opus-first, no `--tier security-adjacent` pre-routing? `exit 42` → **Codex `sol-fast` → `sol-6`, then Gemini
+   Neon on that preserved worktree citing the `exit=42` `log=` + `.kovo-handoff.json` paths** (any other `gemini-*` implementation spawn is
    banned). Kernel diffs → **fresh Claude `opus` review** (sync or `Post-review: pending <review-id>`).
 6. Hard call (architecture, roadmap/priority, security-adjacent triage, irreversible design, "think hard")? →
    **one-shot read-only `consult-neon`, killed once it answers.**

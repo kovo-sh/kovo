@@ -8,11 +8,13 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -120,6 +122,18 @@ describe('codex model resolution', () => {
       Array(3).fill(['gpt-6.2-sol', 'ultrafast']),
     )
     assert.deepEqual([r('sol-61').model, r('sol-61').serviceTier], ['gpt-6.1-sol', 'priority'])
+    const tier = (m: string) => {
+      const x = r(m)
+      return [x.model, x.reasoningEffort, x.daybreak, x.serviceTier]
+    }
+    assert.deepEqual(tier('sol'), ['gpt-6.2-sol', 'high', false, 'ultrafast'])
+    assert.deepEqual(tier('sol-fast'), ['gpt-6.2-sol', 'high', false, 'fast'])
+    assert.deepEqual(tier('sol-6'), ['gpt-6-sol', 'high', true, 'fast'])
+    assert.deepEqual(tier('gpt-6-sol'), tier('sol-6'))
+    assert.throws(
+      () => r('sol-6', 'ultrafast'),
+      /gpt-6-sol does not support service tier ultrafast/,
+    )
     assert.deepEqual([r('astra').model, r('astra').serviceTier], ['gpt-6.2-astra', 'priority'])
     assert.equal(r('sol', 'priority').serviceTier, 'priority')
     assert.deepEqual(
@@ -175,7 +189,6 @@ describe('buildCodexExecArgv', () => {
   it('always passes the tier + approval policy explicitly, a sandbox per mode, and reads the prompt from stdin', () => {
     const sandboxes: Record<string, string> = {
       research: 'read-only',
-      review: 'read-only',
       ops: 'workspace-write',
       implement: 'workspace-write',
     }
@@ -184,20 +197,25 @@ describe('buildCodexExecArgv', () => {
         mode,
         model: 'gpt-6.2-sol',
         serviceTier: 'ultrafast',
+        reasoningEffort: 'high',
         cwd: '/w',
       })
       assert.deepEqual(argv.slice(0, 4), ['exec', '--ephemeral', '--skip-git-repo-check', '--json'])
       assert.equal(argv[argv.indexOf('-m') + 1], 'gpt-6.2-sol')
       assert.ok(argv.includes('service_tier="ultrafast"'))
       assert.ok(argv.includes('approval_policy="never"'))
+      assert.ok(argv.includes('model_reasoning_effort="high"'))
+      assert.equal(argv.includes('daybreak=true'), false)
       assert.equal(argv[argv.indexOf('-s') + 1], sandbox)
       assert.equal(argv[argv.indexOf('-C') + 1], '/w')
       assert.equal(argv.at(-1), '-', 'prompt is read from stdin, never argv')
       assert.equal(argv.includes('sandbox_workspace_write.network_access=true'), mode === 'ops')
     }
-    assert.throws(() =>
-      codex.buildCodexExecArgv({ mode: 'bogus', model: 'm', serviceTier: 't', cwd: '/w' }),
-    )
+    const base = { model: 'm', serviceTier: 't', reasoningEffort: 'high', cwd: '/w' }
+    assert.throws(() => codex.buildCodexExecArgv({ ...base, mode: 'bogus' }))
+    assert.throws(() => codex.buildCodexExecArgv({ ...base, mode: 'review' }), /R3-05/)
+    const db = codex.buildCodexExecArgv({ ...base, mode: 'research', daybreak: true })
+    assert.equal(db[db.indexOf('daybreak=true') - 1], '-c')
   })
 })
 
@@ -268,7 +286,7 @@ describe('runCodexWorker (fake codex binary)', () => {
       KOVO_DISPATCH_LOG_DIR: dir,
     }
     const res = await codex.runCodexWorker({
-      mode: 'review',
+      mode: 'research',
       model: 'astra',
       worktree: dir,
       prompt: 'x',
@@ -487,5 +505,171 @@ describe('CLI dry-runs', () => {
       r.stdout,
       /^\[dispatch-codex\] DONE status=clean exit=0 backend=codex mode=research/,
     )
+  })
+})
+
+/**
+ * 5-tier routing ladder (.agents/skills/room-manager/dispatch-and-routing.md): real `node scripts/kovo-dispatch.mjs`
+ * processes (worker-exec + run-batch + wt-new.sh), a stub `codex` on PATH (pinned through KOVO_DISPATCH_CODEX_BIN
+ * because a host mise wrapper outranks PATH) that logs `{ cwd, argv }` and edits its `-C` dir under workspace-write.
+ */
+describe('5-tier ladder: real-process kovo-dispatch + stub codex on PATH', () => {
+  function ladderRepo() {
+    const root = tmp()
+    const repo = join(root, 'repo')
+    const bin = join(root, 'bin')
+    mkdirSync(repo)
+    mkdirSync(bin)
+    git(repo, 'init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'x\n')
+    symlinkSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'))
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'init')
+    writeFileSync(join(root, 'brief.md'), 'Tidy the README. MARKER-7c1\n')
+    const stub = join(bin, 'codex')
+    writeFileSync(
+      stub,
+      `#!/usr/bin/env node
+const fs = require('node:fs'); const path = require('node:path')
+const argv = process.argv.slice(2)
+process.stdin.resume().on('end', () => {
+  const cwd = argv[argv.indexOf('-C') + 1]
+  fs.appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ cwd, argv }) + '\\n')
+  if (argv[argv.indexOf('-s') + 1] === 'workspace-write') fs.writeFileSync(path.join(cwd, 'codex-edit.txt'), 'edit\\n')
+  const evs = [{ type: 'item.completed', item: { type: 'agent_message', text: 'OK' } }, { type: 'turn.completed', usage: {} }]
+  for (const e of evs) process.stdout.write(JSON.stringify(e) + '\\n')
+})
+`,
+    )
+    chmodSync(stub, 0o755)
+    const state = join(root, 'state')
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      KOVO_DISPATCH_CODEX_BIN: stub,
+      FAKE_CODEX_LOG: join(root, 'codex.log'),
+      KOVO_COMPUTE_POOL: 'local',
+      KOVO_STATE_DIR: state,
+      KOVO_DISPATCH_LOG_DIR: join(state, 'logs'),
+      KOVO_WORKER_REGISTRY: '0',
+      KOVO_WORKER_MEM_CAP: '0',
+      KOVO_TSC_CACHE_DIR: join(root, 'no-tsc-cache'),
+      KOVO_TSC_CACHE_FILE: '',
+    }
+    const calls = () =>
+      readFileSync(env.FAKE_CODEX_LOG, 'utf8')
+        .trim()
+        .split('\n')
+        .map(l => JSON.parse(l) as { cwd: string; argv: string[] })
+    return { root, repo, env, brief: join(root, 'brief.md'), calls }
+  }
+  const cfg = (argv: string[]) =>
+    argv.flatMap((a, i) => (argv[i - 1] === '-c' ? [a] : [])).filter(a => !a.startsWith('approval'))
+
+  it('a/b/c: sol | sol-fast | sol-6 pass the exact model, high effort, daybreak and service tier', () => {
+    const { repo, env, brief, calls } = ladderRepo()
+    const cases: Array<[string, string, string[]]> = [
+      ['sol', 'gpt-6.2-sol', ['service_tier="ultrafast"', 'model_reasoning_effort="high"']],
+      ['sol-fast', 'gpt-6.2-sol', ['service_tier="fast"', 'model_reasoning_effort="high"']],
+      [
+        'sol-6',
+        'gpt-6-sol',
+        ['service_tier="fast"', 'model_reasoning_effort="high"', 'daybreak=true'],
+      ],
+    ]
+    for (const [alias, id, config] of cases) {
+      const out = join(repo, '..', `${alias}.md`)
+      const args = [
+        '--stream',
+        `r-${alias}`,
+        '--prompt-file',
+        brief,
+        '--model',
+        alias,
+        '--mode',
+        'research',
+      ]
+      const r = cli(KOVO_DISPATCH, [...args, '--out', out, '--pool', 'local'], repo, env)
+      assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
+      const { argv } = calls().at(-1)!
+      assert.equal(argv[argv.indexOf('-m') + 1], id)
+      assert.deepEqual(cfg(argv), config)
+      assert.equal(argv[argv.indexOf('-s') + 1], 'read-only')
+      assert.equal(argv.at(-1), '-')
+      assert.doesNotMatch(argv.join(' '), /MARKER-7c1/, 'brief rides stdin only')
+      assert.equal(readFileSync(out, 'utf8').trim(), 'OK')
+    }
+    assert.equal(git(repo, 'status', '--porcelain'), '')
+  })
+
+  it('d: --mode implement --model sol-fast reuses the preserved agents/<stream> worktree (Opus fallback) and exits 0', () => {
+    const { root, repo, env, brief, calls } = ladderRepo()
+    // An Opus exit-42 leaves a preserved WIP worktree on agents/<stream>; the codex fallback must continue there.
+    const preserved = join(root, 'preserved', 'lad-d')
+    git(repo, 'worktree', 'add', '-q', '-b', 'agents/lad-d', preserved, 'main')
+    writeFileSync(join(preserved, 'opus-wip.txt'), 'wip\n')
+    git(preserved, 'add', '-A')
+    git(preserved, 'commit', '-q', '-m', 'wip(lad-d): opus checkpoint')
+    const wip = git(repo, 'rev-parse', 'agents/lad-d')
+    const args = [
+      '--stream',
+      'lad-d',
+      '--prompt-file',
+      brief,
+      '--model',
+      'sol-fast',
+      '--pool',
+      'local',
+    ]
+    const r = cli(KOVO_DISPATCH, args, repo, env)
+    assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
+    assert.match(r.stdout, /lad-d \| implement \| sol-fast \| local \| 0 \| clean/)
+    const [{ cwd, argv }] = calls()
+    assert.equal(
+      cwd,
+      preserved,
+      'codex runs inside the preserved stream worktree, never the repo root',
+    )
+    assert.equal(argv[argv.indexOf('-s') + 1], 'workspace-write')
+    assert.deepEqual(cfg(argv), ['service_tier="fast"', 'model_reasoning_effort="high"'])
+    assert.equal(
+      git(repo, 'rev-parse', 'agents/lad-d~1'),
+      wip,
+      'codex commit lands on top of the Opus WIP',
+    )
+    assert.equal(
+      git(repo, 'log', '-1', '--format=%s', 'agents/lad-d'),
+      'chore(lad-d): codex gpt-6.2-sol implement',
+    )
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'main'), 'main untouched')
+    assert.equal(git(repo, 'status', '--porcelain'), '')
+  })
+
+  it('e: --mode review --model sol fails fast (R3-05 reviews stay pinned to fresh Claude Opus)', () => {
+    const { root, repo, env, brief } = ladderRepo()
+    const r = cli(
+      KOVO_DISPATCH,
+      ['--stream', 'lad-e', '--prompt-file', brief, '--model', 'sol', '--mode', 'review'],
+      repo,
+      env,
+    )
+    assert.equal(r.code, 2, `${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /codex models cannot run --mode review: R3-05 .*fresh Claude Opus/)
+    assert.equal(existsSync(join(root, 'codex.log')), false, 'codex never spawned')
+    const jobs = join(root, 'jobs.json')
+    writeFileSync(
+      jobs,
+      JSON.stringify([{ stream: 'lad-e2', promptFile: brief, model: 'sol-6', mode: 'review' }]),
+    )
+    const batch = cli(KOVO_DISPATCH, ['--batch', jobs, '--dry-run'], repo, env)
+    assert.equal(batch.code, 2)
+    assert.match(batch.stderr, /lad-e2\): codex models cannot run --mode review/)
+    const worker = cli(
+      DISPATCH_WORKER,
+      ['--model', 'sol', '--mode', 'review', '--prompt', 'x', '--dry-run'],
+      repo,
+      env,
+    )
+    assert.equal(worker.code, 2)
+    assert.match(worker.stderr, /R3-05/)
   })
 })

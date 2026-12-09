@@ -1,25 +1,55 @@
 # Dispatch & Routing (canonical owner)
 
 On-demand reference for [`room-manager/SKILL.md`](SKILL.md) and
-[`coordinator/SKILL.md`](../coordinator/SKILL.md). This file is the **one owner** of the 3-tier triage ladder,
+[`coordinator/SKILL.md`](../coordinator/SKILL.md). This file is the **one owner** of the 5-tier routing ladder (+ rush fast-lane),
 the `OPUS-GUARD: a` hard ban, `SAFE-PROMPT-ENCODING: a`, the host model, R3-05 kernel review dispatch, and
 per-worker memory caps. Every other skill links here and never restates these rules.
 
-## 1. 3-Tier triage ladder
+<a id="1-3-tier-triage-ladder"></a>
 
-Every room and the coordinator route every non-trivial task through this ladder (**Opus-first**, strict
-**`Claude Opus` → `Gemini Neon` → `OpenCode`** order). Every new task starts at Tier 1; tiers are **never
-sticky across tasks**. **NEVER pass `--auto-fallback opencode` in room sessions** (it skips Tier 2 Gemini Neon)
-— always use default `--fallback handoff` so `exit 42` escalates to `gemini-4-neon-high` on the preserved
-worktree first, and use OpenCode only if Neon also blocks. (`--auto-fallback opencode` is reserved strictly for
-headless CI/cron scripts where `swarm(...)` is unavailable.)
+## 1. 5-Tier routing ladder + rush fast-lane (`CODEX-5TIER-LADDER-V2: a`)
 
-| Route | When | Command |
-| :---- | :--- | :------ |
-| **Default — ALL streams** (product / infra / UI / tests / refactors / docs / research **and** confirmation kernel, verifier, probe/oracle internals, `trace-proof-compiler.ts`, `causal-autocompiler*`, replay forensics) | Always first | Claude Opus: `scripts/kovo-dispatch.mjs` (runs `scripts/dispatch-worker.mjs --tier standard` on the pool-placed node) |
-| **Fallback 1** | ONLY when a dispatch exits `42` (`safety_stops > 0`, cyber refusal, downgrade) **and** the brief cites that run's `exit=42` `log=` path + `.kovo-handoff.json` path | Gemini Neon: `swarm(action="add", model="gemini-4-neon-high")` on the preserved worktree |
-| **Fallback 2 (final)** | ONLY when Neon hits a content-safety block | OpenCode (`--tier security-adjacent --fallback opencode`) |
-| **Independent kernel review (R3-05)** | Behavioral kernel diffs | Fresh Claude Opus session (`claude-opus-5-5`): `scripts/kovo-dispatch.mjs --mode review`; same-family allowed, different-family optional |
+Every room and the coordinator route every non-trivial task through this ladder. Every new task starts at its
+lane's Tier 1; **every fallback is non-sticky** (the next task resets to Tier 1). Each step reuses the **same
+`--stream`**, so Tier 2–5 continue on the **preserved `agents/<stream>` worktree** (kovo-dispatch pins an
+existing branch to `local` and `wt-new.sh --reuse`s it; `.kovo-handoff.json` is never committed).
+
+**Default ladder (general tasks):**
+
+| Tier | Model | Escalate to the next tier when | Command |
+| :--- | :---- | :----------------------------- | :------ |
+| **1** | Claude Opus (`claude-opus-5-5`) | Opus exits `42` (`safety_stops > 0`, cyber refusal, downgrade), quota-gated exit `3`, or capacity | `node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF"` (default `--model opus`, `--fallback handoff`) |
+| **2** | Codex `gpt-6.2-sol`, effort `high`, `service_tier="fast"` | Codex exits non-zero (quota, failure, `codex-turn-failed`) or refuses | same command + `--model sol-fast` |
+| **3** | Codex `gpt-6-sol`, effort `high`, `daybreak=true`, `service_tier="fast"` | Codex exits non-zero or refuses | same command + `--model sol-6` |
+| **4** | Gemini Neon (`gemini-4-neon-high`) | Neon hits a content-safety block | `swarm(action="add", model="gemini-4-neon-high")` on the preserved worktree ([§5](#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout)); needs the Opus [`exit=42` proof](#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a) |
+| **5 (final)** | OpenCode (`opencode-go/deepseek-v4.1-flash`) | — | `--tier security-adjacent --fallback opencode` ([§5](#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout)) |
+
+**Rush / fast-lane** (the operator is in a rush or pushing for speed): **(1)** Codex `gpt-6.2-sol` effort `high`
+`service_tier="ultrafast"` (`--model sol`) → **(2)** Codex `gpt-6-sol` effort `high` + `daybreak` + `fast`
+(`--model sol-6`) → **(3)** Claude Opus → **(4)** Gemini Neon → **(5)** OpenCode. Neon still needs the Opus
+`exit=42` proof, so a rush-lane task reaches Neon only after its Tier 3 Opus run exits `42`.
+
+**Invariants:**
+
+- **R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session** (`--mode review`,
+  [§7](#7-r3-05-independent-kernel-review-fresh-opus-session)) — never routed to Codex, even in rush mode:
+  `kovo-dispatch.mjs` / `dispatch-worker.mjs` reject `--mode review` with any codex `--model` (usage exit `2`).
+  `--kernel-review` on a codex implement job still runs its R3-05 review on fresh Claude Opus.
+- **Non-sticky:** a fallback applies to that one task/stream only; never carry a tier across tasks.
+- **NEVER pass `--auto-fallback opencode` in room sessions** (it skips Tiers 2–4) — keep the default
+  `--fallback handoff`. (`--auto-fallback opencode` is reserved strictly for headless CI/cron scripts where
+  `swarm(...)` is unavailable.)
+
+```bash
+# Codex tiers (verified against codex-cli 0.174: `-c service_tier=`, `-c model_reasoning_effort=`, typed boolean
+# `-c daybreak=true`; gpt-6-sol offers no ultrafast tier). Every call passes tier + effort explicitly.
+node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF" --model sol-fast [--auto-merge|--enqueue-merge]  # default Tier 2
+node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF" --model sol-6    [--auto-merge|--enqueue-merge]  # Tier 3 / rush 2
+node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF" --model sol      [--auto-merge|--enqueue-merge]  # rush Tier 1
+#   argv: codex exec --ephemeral --json -m gpt-6.2-sol -c service_tier="ultrafast" -c model_reasoning_effort="high" ...
+#         (sol-fast: service_tier="fast"; sol-6: -m gpt-6-sol -c service_tier="fast" ... -c daybreak=true)
+#   --service-tier fast|ultrafast|priority overrides the alias default (gpt-6-sol / gpt-6.1-sol reject ultrafast).
+```
 
 ## 2. HARD BAN — no Gemini implementation spawn without `exit=42` proof (`OPUS-GUARD: a`)
 
@@ -80,37 +110,40 @@ node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" 
 
 # Parallel wave: ONE background task, ONE summary table
 node scripts/kovo-dispatch.mjs --batch jobs.json [--auto-merge] [--timeout-sec 5400]
-#   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable"|"sol"|"sol-61"|"astra","serviceTier"?,
+#   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable"|"sol"|"sol-fast"|"sol-6"|"sol-61"|"astra","serviceTier"?,
 #                 "mode"?: "implement"|"research"|"review"|"ops","out"?,"title"?,"why"?}]
 #   or {"title": "<wave title>", "jobs": [...]} (or --wave-title "<str>")
 
 # Readable Activity-panel labels (ACT-TITLES): ALWAYS pass --title "<= 8 plain words" --why "<= 15-word purpose"
 # (single job) or per-job "title"/"why" (batch/DAG); echoed on start lines + stored in worker-registry.json.
 
-# Optional Codex sub-agent (latency-sensitive quick research / factual answers / time-sensitive debugging)
+# Codex tiers ([§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)): also quick research / time-sensitive debugging
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode research --model sol --out "$OUT"
 ```
 
 - `--model opus` (default) pins `claude-opus-5-5`; `--model fable` pins `claude-fable-5-2` (`claude -p --model
-  fable`, same watchdog). Implementation streams stay on `opus`; `fable` is for read-only council / research seats.
-- **Optional Codex CLI sub-agent** (`scripts/lib/dispatch-codex.mjs`, `codex exec --ephemeral --json`, prompt on
-  stdin): `--model sol` (alias `sol-62`) = `gpt-6.2-sol` + `-c service_tier="ultrafast"`, the default pick for
-  **latency-sensitive quick research, factual questions and time-sensitive debugging**; `--model sol-61` =
-  `gpt-6.1-sol` + `priority` (it rejects `ultrafast`); `--model astra` = `gpt-6.2-astra` + `priority` (extra council
-  seat); any `gpt-6.<n>-*` id passes through on `priority`. `--service-tier <t>` / `"serviceTier"` overrides (codex
-  only). The tier is ALWAYS passed explicitly because `~/.codex/config.toml` pins a global one. Sandbox per mode:
-  research/review `read-only`; ops `workspace-write` + network (SSH); implement `workspace-write` in the stream
-  worktree, and the host commits the diff after a clean exit. Codex jobs always run **local** (codex CLI +
-  `~/.codex` auth live there; `--pool remote` rejects them), skip the Claude usage-quota gate, and relay the final
-  `agent_message` to `--out` exactly like Claude seats. No Claude watchdog or exit-42 ladder: a codex failure exits
-  non-zero, so re-dispatch it on `opus`. `--dry-run` shows `backend: "codex"`, `expectedModel`, `serviceTier`, `codexArgv`.
+  fable`, same watchdog). `fable` is for read-only council / research seats.
+- **Codex CLI backend** (`scripts/lib/dispatch-codex.mjs`, `codex exec --ephemeral --json`, prompt on stdin) for
+  the [§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) codex tiers: `--model sol` (alias
+  `sol-62`) = `gpt-6.2-sol` `ultrafast`; `--model sol-fast` = `gpt-6.2-sol` `fast`; `--model sol-6` = `gpt-6-sol`
+  `fast` + `-c daybreak=true`; `--model sol-61` = `gpt-6.1-sol` `priority` (rejects `ultrafast`); `--model astra` =
+  `gpt-6.2-astra` `priority` (extra council seat); any `gpt-6.<n>-*` id passes through on `priority`. Every call
+  passes `-c model_reasoning_effort="high"` and the tier (`--service-tier <t>` / `"serviceTier"` overrides; codex
+  only) explicitly because `~/.codex/config.toml` pins global ones. Modes: `research` `read-only`; `ops`
+  `workspace-write` + network (SSH); `implement` `workspace-write` in the stream worktree (`agents/<stream>`,
+  reused on fallback; `--auto-merge` / `--enqueue-merge` apply), and the host commits the diff after a clean
+  exit; **`review` is rejected** (R3-05 Opus pin). Codex jobs always run **local** (codex CLI + `~/.codex` auth
+  live there; `--pool remote` rejects them), skip the Claude usage-quota gate, and relay the final
+  `agent_message` to `--out` exactly like Claude seats. No Claude watchdog or exit-42 handoff: a codex failure
+  exits non-zero — take the next [§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) tier.
+  `--dry-run` shows `backend: "codex"`, `expectedModel`, `serviceTier`, `reasoningEffort`, `daybreak`, `codexArgv`.
 - `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. An existing local
   `agents/<stream>` branch pins its job to `local` (resume in place; a remote pull-back never overwrites it).
 - `--auto-merge`: each implement job that exits `0` runs `bash scripts/merge-stream.sh agents/<stream>
   --remote-gate auto` the moment it finishes, serialized by a repo-wide merge lock (parallel completions and
   concurrent dispatcher runs never collide). Kernel branches still stop at the R3-05 review lane inside
   `merge-stream.sh`.
-- **Exit `42` on a remote node** keeps the ladder intact: the worker's WIP is rescued into one commit, pulled
+- **Exit `42` on a remote node** keeps the [§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) ladder intact: the worker's WIP is rescued into one commit, pulled
   back to `agents/<stream>`, and the preserved worktree + `.kovo-handoff.json` are re-created locally; stderr
   prints `[kovo-dispatch] HANDOFF_IMMEDIATE job=<stream> exit=42 … worktree=<path> handoff=<path> log=<path>`
   right away (local placements print `[run-batch] HANDOFF_IMMEDIATE`).
@@ -162,27 +195,30 @@ The per-node engine under every Tier 1 job is a hard no-`opus-4-8`-fallback brid
   mem_cap=<size|off>`. No user bus (CI, macOS) -> one warning, uncapped; `KOVO_WORKER_MEM_CAP=0` opts out;
   `--dry-run` shows the wrapper under `memCap`.
 
-## 5. Tier 2 / Tier 3 escalation (same preserved worktree throughout)
+<a id="5-tier-2--tier-3-escalation-same-preserved-worktree-throughout"></a>
 
-**Tier 2 — Fallback ONLY on `exit 42`: Gemini Neon (`gemini-4-neon-high`).**
+## 5. Tiers 4-5: Gemini Neon / OpenCode (same preserved worktree throughout)
+
+**Tier 4 — Gemini Neon (`gemini-4-neon-high`), after the [§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)
+Codex tiers fail, and ONLY with an Opus `exit 42` proof.**
 
 - **No pre-routing.** Kernel (`scripts/kernel-manifest.json`), verifier, probe/oracle, and other
   security-adjacent streams start on Tier 1 Claude Opus like everything else; do not dispatch
   `--tier security-adjacent` up front.
-- **Reactive escalation:** when ANY Tier 1 dispatch exits `42` with a `.kovo-handoff.json` (cyber refusal,
-  `safety_stops > 0`, model downgrade), immediately escalate **that stream only** to Gemini Neon on the **exact
-  same preserved worktree** — `swarm(action="add", model="gemini-4-neon-high", workspace="share")` for writers,
+- **Reactive escalation:** when an Opus dispatch exits `42` with a `.kovo-handoff.json` (cyber refusal,
+  `safety_stops > 0`, model downgrade) **and** the stream's Codex tiers also failed / refused, escalate **that
+  stream only** to Gemini Neon on the **exact same preserved worktree** — `swarm(action="add", model="gemini-4-neon-high", workspace="share")` for writers,
   `workspace="inherit"` for read-only research (or `invoke_subagent(typeName: "research")` when no swarm is
   active). Pass the handoff `reason`, the same lease, and the `exit=42` proof (the failed run's `log=` path and
-  `.kovo-handoff.json` path, verbatim); do not re-dispatch Claude on that stream. No proof in the brief = no
+  `.kovo-handoff.json` path, verbatim, plus the failed codex `[dispatch-codex] DONE` lines); do not re-dispatch Claude on that stream. No proof in the brief = no
   Gemini spawn.
 - **Never sticky:** the next unrelated task starts back at Tier 1.
 - Switch a `waiting` native (fallback) worker on quota exhaustion or capacity limits via
   `swarm(action="model", name="<worker>", model="<model>")` (workers only — never the host itself).
 
-**Tier 3 — Final fallback: OpenCode (`opencode-go/deepseek-v4.1-flash`).**
+**Tier 5 — Final fallback: OpenCode (`opencode-go/deepseek-v4.1-flash`).**
 
-- Triggered ONLY when Tier 2 hits a content-safety filter block on that stream:
+- Triggered ONLY when Tier 4 hits a content-safety filter block on that stream:
   ```bash
   node "$DISPATCH" --tier security-adjacent --fallback opencode --worktree "$WT" --prompt-file "$BRIEF"
   ```
@@ -219,7 +255,7 @@ The per-node engine under every Tier 1 job is a hard no-`opus-4-8`-fallback brid
   (Medium)")**. Routine native subagents (`invoke_subagent`) use `Model: inherit` (Neon Medium). **Never** route
   routine native helpers to `flash` / `flash_lite` — native conversation-side interactions stay on Neon.
 - **Routine native spawns omit `model`** (they inherit `gemini-4-neon-medium`). Hardcode
-  `model="gemini-4-neon-high"` ONLY for: (a) the one-shot High consults below (`name="consult-neon"`), (b) Tier 2
+  `model="gemini-4-neon-high"` ONLY for: (a) the one-shot High consults below (`name="consult-neon"`), (b) Tier 4
   `exit 42` (`safety_stops`) fallback workers carrying the `exit=42` proof, (c) cross-family kernel reviews only
   as the proven `exit=42` fallback for a failed Opus review dispatch ([§7](#7-r3-05-independent-kernel-review-fresh-opus-session)),
   and (d) the always-on read-only `council-plan` `c<N>-neon` seat (which pins `gemini-4-neon-xhigh` first; its
@@ -247,6 +283,8 @@ Per AGENTS.md *Independent kernel review lane (R3-05)*, every behavioral confirm
 including Opus-authored) is reviewed by a **fresh, independent Claude Opus session (`claude-opus-5-5`)** that did
 not author the diff — same-family review is allowed (Opus may review Opus):
 
+- **Never Codex:** R3-05 reviews are pinned to fresh Claude Opus in every lane (rush included); a codex
+  `--model` with `--mode review` is a usage error ([§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)).
 - **Default (any author) → fresh Claude Opus reviewer** via `node scripts/kovo-dispatch.mjs --stream
   "review-$STREAM" --mode review --prompt-file "$BRIEF" --out "$OUT"` from the branch's worktree (new session;
   never reuse the author's session or transcript; read-only `--safe-mode --tools "Read,Grep,Glob"`).

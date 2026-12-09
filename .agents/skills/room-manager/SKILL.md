@@ -7,10 +7,11 @@ description: >-
   Names and renames the room's swarm, keeps the room a thin orchestrator
   (plan, lease, review summaries, merge, deploy), and routes every non-trivial
   task — implementation, tests, refactors, AND codebase research — through the
-  3-tier triage ladder: Claude Code `opus` via scripts/kovo-dispatch.mjs (the
+  5-tier routing ladder: Claude Code `opus` via scripts/kovo-dispatch.mjs (the
   pool-placed cluster dispatcher wrapping scripts/dispatch-worker.mjs; default
-  for ALL streams, including kernel / security-adjacent), Gemini Neon
-  (fallback ONLY on `exit 42` safety stops), OpenCode (final fallback).
+  for ALL streams, including kernel / security-adjacent), Codex `sol-fast`
+  then `sol-6` (fallback on `exit 42` / quota / capacity), Gemini Neon, then
+  OpenCode (final fallback); a rush fast-lane starts on Codex `sol`.
 ---
 
 # Room Manager Skill
@@ -33,7 +34,7 @@ multi-file implementation or deep codebase reading yourself.
 
 | Doc | Owns |
 | :-- | :--- |
-| [`dispatch-and-routing.md`](dispatch-and-routing.md) | 3-tier ladder, `OPUS-GUARD: a` hard ban, `kovo-dispatch.mjs` recipes, bridge guarantees, memory caps / OOM, `SAFE-PROMPT-ENCODING: a`, host model + Neon High consults, R3-05 review dispatch |
+| [`dispatch-and-routing.md`](dispatch-and-routing.md) | 5-tier ladder + rush fast-lane, `OPUS-GUARD: a` hard ban, `kovo-dispatch.mjs` recipes, bridge guarantees, memory caps / OOM, `SAFE-PROMPT-ENCODING: a`, host model + Neon High consults, R3-05 review dispatch |
 | [`cadence-and-autonomy.md`](cadence-and-autonomy.md) | consult & push cadence, parallelization, `PACE-RULES: a`, Anti-Debt execution + 4-lens seam audit, Proactive Reflexes, quiet wakeups (B1/B2/A1/A2), memory & compaction (M1–M3), parallel pulse, autonomous lease, priorities hygiene |
 | [`pino-protocol.md`](pino-protocol.md) | `@<room>` handoffs (`AI-RELAY: b`), `<pino-room>` (`ROOM-UX: a`), `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>` (`SECRET-TTL: c`) |
 
@@ -82,7 +83,7 @@ multi-file implementation or deep codebase reading yourself.
 copy/config/flag/merge-fixup touching **≤ 2 files and ≤ ~30 lines** may be done
 directly so it doesn't pay worktree + dispatch overhead. Anything larger —
 features, refactors, test buildouts, multi-file fixes, **and codebase research
-or forensics** — goes through the [triage ladder](#3-3-tier-room-triage-ladder).
+or forensics** — goes through the [routing ladder](#3-5-tier-room-routing-ladder).
 
 **The room manager NEVER:**
 - Deep-reads source across files to trace code paths (a quick `grep`/`rg`/
@@ -99,22 +100,27 @@ or forensics** — goes through the [triage ladder](#3-3-tier-room-triage-ladder
 - Pushes or touches `main` outside the merge path above, or prints/copies any
   credential.
 
-## 3. 3-Tier room triage ladder
+## 3. 5-Tier room routing ladder
 
-Full owner text: [`dispatch-and-routing.md`](dispatch-and-routing.md).
+Full owner text (tiers, rush fast-lane, Codex CLI recipes): [`dispatch-and-routing.md` §1](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
 <a id="safe-prompt-encoding-safe-prompt-encoding-a"></a>
 
-1. **Tier 1 — Claude Opus for EVERYTHING** (implementation, tests, docs,
+1. **Default ladder:** Tier 1 **Claude Opus for EVERYTHING** (implementation, tests, docs,
    research, kernel / security-adjacent included; no pre-routing):
    `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>`
    (`--mode research|review --out <path>`, `--batch jobs.json`, `--auto-merge`).
    Never `claude -p` directly, never `--fallback-model`, never `--auto-fallback opencode`.
-2. **Tier 2 — Gemini Neon ONLY on `exit 42`**, on the same preserved worktree,
-   with that run's `exit=42` `log=` + `.kovo-handoff.json` paths in the brief
-   (`OPUS-GUARD: a` — no proof, no Gemini spawn; counted as `unjustified_gemini_spawns`).
-3. **Tier 3 — OpenCode** only when Neon hits a content-safety block.
-4. Tiers are **never sticky**; `status=oom exit=137` is a memory-cap kill (split
-   or `--mem-tier heavy`), never an escalation.
+   On Opus `exit 42` / quota / capacity → Tier 2 Codex `--model sol-fast` → Tier 3
+   Codex `--model sol-6` (same `--stream`, same preserved worktree) → Tier 4 **Gemini
+   Neon** with that Opus run's `exit=42` `log=` + `.kovo-handoff.json` paths in the brief
+   (`OPUS-GUARD: a` — no proof, no Gemini spawn; counted as `unjustified_gemini_spawns`)
+   → Tier 5 **OpenCode** only when Neon hits a content-safety block.
+2. **Rush fast-lane** (operator pushing for speed): Codex `--model sol` → `--model sol-6`
+   → Claude Opus → Gemini Neon → OpenCode.
+3. **R3-05 reviews stay on fresh Claude Opus** in every lane; codex + `--mode review`
+   fails fast.
+4. Tiers are **never sticky** (the next task resets to Tier 1); `status=oom exit=137` is a
+   memory-cap kill (split or `--mem-tier heavy`), never an escalation.
 5. Briefs pass `scripts/check-worker-brief.mjs` (`SAFE-PROMPT-ENCODING: a`);
    the host stays on `gemini-4-neon-medium` and escalates hard calls to a
    one-shot read-only `consult-neon` (Neon High) that is killed once it answers.

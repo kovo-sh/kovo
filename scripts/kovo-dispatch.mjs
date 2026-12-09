@@ -88,7 +88,7 @@ import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from '.
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPinReason, isCodexModel } from './lib/dispatch-codex.mjs'
-import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
+import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 
@@ -129,7 +129,7 @@ const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kerne
 JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why')
 
 export const USAGE = `Usage:
-  node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|sol|sol-61|astra] [--service-tier <t>]
+  node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>] [--service-tier <t>]
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>]
@@ -144,10 +144,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2.
-  --model sol|sol-61|astra  Optional Codex CLI backend (scripts/lib/dispatch-codex.mjs; always local, prompt on stdin):
-                         sol (sol-62) -> gpt-6.2-sol ultrafast, sol-61 -> gpt-6.1-sol priority (latency-sensitive quick
-                         research / debugging); astra -> gpt-6.2-astra priority (council seat); gpt-6.<n>-* passes through.
-  --service-tier <t>     Codex only: override the model's default service tier (always passed as -c service_tier).
+  --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; local, stdin prompt, effort high):
+                         sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
+                         fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
+  --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
   --mode <m>             implement (default): own worktree + branch agents/<stream>;
                          research | review: read-only (Read,Grep,Glob), no commits;
                          ops: live SSH/Docker/SQLite/VM ops (${OPS_TOOLS}, never Edit/Write) in the repo root,
@@ -254,6 +254,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   if (typeof promptFile !== 'string' || !promptFile.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): promptFile is required`)
   const model = modelChoice(`${where} (${stream}) model`, raw.model ?? DEFAULT_MODEL)
   const mode = choice(`${where} (${stream}) mode`, raw.mode ?? DEFAULT_MODE, DISPATCH_MODES)
+  if (isCodexModel(model) && codexModeError(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${codexModeError(mode)}`)
   if (raw.serviceTier !== undefined) {
     if (!isCodexModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): serviceTier only applies to codex models`)
     resolveModel(model, raw.serviceTier)

@@ -1,16 +1,22 @@
 /**
- * Optional Codex CLI sub-agent backend for scripts/dispatch-worker.mjs + scripts/kovo-dispatch.mjs.
+ * Optional Codex CLI sub-agent backend for scripts/dispatch-worker.mjs + scripts/kovo-dispatch.mjs. Aliases
+ * follow the 5-tier routing ladder (.agents/skills/room-manager/dispatch-and-routing.md owns the ladder):
  *
- *  - `--model sol` (alias `sol-62`, id `gpt-6.2-sol`, tier `ultrafast`) / `--model sol-61` (`gpt-6.1-sol`, tier
- *    `priority`; it rejects `ultrafast`): latency-sensitive quick research, factual answers, time-sensitive debugging.
+ *  - `--model sol` (alias `sol-62`, id `gpt-6.2-sol`, effort `high`, tier `ultrafast`): rush fast-lane Tier 1.
+ *  - `--model sol-fast` (`gpt-6.2-sol`, effort `high`, tier `fast`): default-ladder Tier 2 (Opus fallback).
+ *  - `--model sol-6` (`gpt-6-sol`, effort `high`, `daybreak=true`, tier `fast`; it rejects `ultrafast`): Tier 3.
+ *  - `--model sol-61` (`gpt-6.1-sol`, tier `priority`; it rejects `ultrafast`): latency-sensitive quick research.
  *  - `--model astra` (`gpt-6.2-astra`, tier `priority`): an extra frontier council seat (`--mode research --out`).
  *  - Any other `gpt-6.<n>-<name>` id passes through with tier `priority`; `--service-tier <tier>` overrides.
  *
- * `~/.codex/config.toml` may pin a global `service_tier`, so every call passes `-c service_tier="<tier>"` explicitly,
- * plus `-c approval_policy="never"` (non-interactive) and an explicit `-s` sandbox per mode. The prompt is piped on
- * stdin (`-`), never on argv (no `ps` leak). `--json` events are folded by `createCodexEventCollector` into the final
- * `agent_message` text + token usage, which feeds the same `--out` / RESULT relay contract as Claude Code workers.
+ * `~/.codex/config.toml` may pin a global `service_tier` / `model_reasoning_effort`, so every call passes
+ * `-c service_tier="<tier>"` + `-c model_reasoning_effort="<effort>"` explicitly (plus `-c daybreak=true` for
+ * daybreak entries; a typed boolean config key), `-c approval_policy="never"` (non-interactive) and an explicit
+ * `-s` sandbox per mode. The prompt is piped on stdin (`-`), never on argv (no `ps` leak). `--json` events are
+ * folded by `createCodexEventCollector` into the final `agent_message` text + token usage, which feeds the same
+ * `--out` / RESULT relay contract as Claude Code workers.
  *
+ * `--mode review` is FORBIDDEN: R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session.
  * Codex jobs always run on the local node (the codex binary + `~/.codex` auth are local); implement jobs run in
  * the stream worktree under `workspace-write` and the host commits the worktree diff after a clean exit.
  */
@@ -31,35 +37,55 @@ export const CODEX_MISE_WRAPPER_REL = '.local/share/mise/command-wrappers/bin/co
 export const CODEX_PASSTHROUGH_TIER = 'priority'
 export const CODEX_DONE_PREFIX = '[dispatch-codex] DONE'
 
-const entry = (model, serviceTier, extra = {}) => Object.freeze({ model, serviceTier, ...extra })
+export const CODEX_REASONING_EFFORT = 'high'
+const entry = (model, serviceTier, extra = {}) =>
+  Object.freeze({ model, serviceTier, reasoningEffort: CODEX_REASONING_EFFORT, ...extra })
+const NO_ULTRAFAST = Object.freeze(['ultrafast'])
 const SOL_62 = entry('gpt-6.2-sol', 'ultrafast', { latencySensitive: true })
+const SOL_62_FAST = entry('gpt-6.2-sol', 'fast', { latencySensitive: true })
+const SOL_6 = entry('gpt-6-sol', 'fast', { daybreak: true, rejectsTiers: NO_ULTRAFAST })
 const SOL_61 = entry('gpt-6.1-sol', 'priority', {
   latencySensitive: true,
-  rejectsTiers: Object.freeze(['ultrafast']),
+  rejectsTiers: NO_ULTRAFAST,
 })
 const ASTRA = entry('gpt-6.2-astra', 'priority')
 
-/** Alias / exact id -> { model, default serviceTier, latencySensitive?, rejectsTiers? }. */
+/** Alias / exact id -> { model, default serviceTier, reasoningEffort, latencySensitive?, daybreak?, rejectsTiers? }. */
 export const CODEX_MODELS = Object.freeze({
   sol: SOL_62,
   'sol-62': SOL_62,
+  'sol-fast': SOL_62_FAST,
+  'sol-6': SOL_6,
   'sol-61': SOL_61,
   astra: ASTRA,
   'gpt-6.2-sol': SOL_62,
   'gpt-6.1-sol': SOL_61,
+  'gpt-6-sol': SOL_6,
   'gpt-6.2-astra': ASTRA,
 })
 export const CODEX_MODEL_ALIASES = Object.freeze(Object.keys(CODEX_MODELS))
 const CODEX_PASSTHROUGH_RE = /^gpt-6\.\d+(?:-[a-z0-9]+)+$/
 const SERVICE_TIER_RE = /^[a-z][a-z0-9_-]*$/
 
-/** Sandbox per dispatch mode: research/review read-only; ops + implement workspace-write (ops adds network for SSH). */
+/** Sandbox per dispatch mode: research read-only; ops + implement workspace-write (ops adds network for SSH). */
 export const CODEX_SANDBOX_BY_MODE = Object.freeze({
   research: 'read-only',
-  review: 'read-only',
   [OPS_MODE]: 'workspace-write',
   implement: 'workspace-write',
 })
+
+/** R3-05: review jobs (kernel / merge reviews) are pinned to a fresh Claude Opus session, never codex. */
+export const CODEX_REVIEW_FORBIDDEN =
+  'codex models cannot run --mode review: R3-05 reviews stay pinned to a fresh Claude Opus session ' +
+  '(claude-opus-5-5, --model opus), even in rush mode'
+
+/** Usage-error text when `mode` cannot run on the codex backend, else null. */
+export function codexModeError(mode) {
+  if (mode === 'review') return CODEX_REVIEW_FORBIDDEN
+  return Object.hasOwn(CODEX_SANDBOX_BY_MODE, mode)
+    ? null
+    : `invalid --mode ${JSON.stringify(mode)}`
+}
 
 const READ_ONLY_DIRECTIVE =
   'READ-ONLY TASK: inspect files and run read-only commands as needed, but do not create, modify, delete, ' +
@@ -70,7 +96,6 @@ const IMPLEMENT_DIRECTIVE =
   'changed and how you validated it.\n\n'
 const MODE_DIRECTIVES = Object.freeze({
   research: READ_ONLY_DIRECTIVE,
-  review: READ_ONLY_DIRECTIVE,
   [OPS_MODE]: OPS_OPENCODE_DIRECTIVE,
   implement: IMPLEMENT_DIRECTIVE,
 })
@@ -85,7 +110,7 @@ export function isCodexModel(model) {
 
 /**
  * Resolve a codex alias / id + optional `--service-tier` override. Returns null for non-codex models; throws
- * `UsageError` on an invalid tier or a tier the model is known to reject (gpt-6.1-sol + ultrafast).
+ * `UsageError` on an invalid tier or a tier the model is known to reject (gpt-6.1-sol / gpt-6-sol + ultrafast).
  */
 export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {}) {
   if (!isCodexModel(model)) return null
@@ -104,15 +129,28 @@ export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {
   if (known?.rejectsTiers?.includes(tier)) {
     throw new UsageError(`${id} does not support service tier ${tier} (use ${known.serviceTier})`)
   }
-  return { model: id, serviceTier: tier, latencySensitive: Boolean(known?.latencySensitive) }
+  return {
+    model: id,
+    serviceTier: tier,
+    reasoningEffort: known?.reasoningEffort ?? CODEX_REASONING_EFFORT,
+    daybreak: Boolean(known?.daybreak),
+    latencySensitive: Boolean(known?.latencySensitive),
+  }
 }
 
-/** `codex exec` argv (prompt on stdin via `-`); explicit tier, approval policy, and sandbox on every call. */
-export function buildCodexExecArgv({ mode, model, serviceTier, cwd }) {
-  const sandbox = CODEX_SANDBOX_BY_MODE[mode]
-  if (!sandbox) throw new Error(`codex backend: unsupported mode ${JSON.stringify(mode)}`)
-  if (!model || !serviceTier || !cwd)
-    throw new Error('codex backend: model, serviceTier and cwd are required')
+/** `codex exec` argv (prompt on stdin via `-`); explicit tier, effort, approval policy, and sandbox on every call. */
+export function buildCodexExecArgv({
+  mode,
+  model,
+  serviceTier,
+  reasoningEffort,
+  daybreak = false,
+  cwd,
+}) {
+  const modeError = codexModeError(mode)
+  if (modeError) throw new Error(`codex backend: ${modeError}`)
+  if (!model || !serviceTier || !reasoningEffort || !cwd)
+    throw new Error('codex backend: model, serviceTier, reasoningEffort and cwd are required')
   return [
     'exec',
     '--ephemeral',
@@ -125,15 +163,21 @@ export function buildCodexExecArgv({ mode, model, serviceTier, cwd }) {
     '-c',
     `service_tier="${serviceTier}"`,
     '-c',
+    `model_reasoning_effort="${reasoningEffort}"`,
+    ...(daybreak ? ['-c', 'daybreak=true'] : []),
+    '-c',
     'approval_policy="never"',
     '-s',
-    sandbox,
+    CODEX_SANDBOX_BY_MODE[mode],
     ...(mode === OPS_MODE ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
     '-C',
     cwd,
     '-',
   ]
 }
+
+/** buildCodexExecArgv for a resolved codex entry (resolveCodexModel output). */
+const codexArgvFor = (mode, c, cwd) => buildCodexExecArgv({ mode, cwd, ...c })
 
 /** The stdin prompt: per-mode directive + brief, behind the defensive-QA banner (same as Claude workers). */
 export function codexPrompt(mode, prompt) {
@@ -232,17 +276,14 @@ export function codexLocalPinReason(job) {
 export function codexJobPlanFields(job, { cwd, env = process.env }) {
   const c = resolveCodexModel(job.model, job.serviceTier)
   if (!c) return {}
-  const codexArgv = buildCodexExecArgv({
-    mode: job.mode,
-    model: c.model,
-    serviceTier: c.serviceTier,
-    cwd,
-  })
+  const codexArgv = codexArgvFor(job.mode, c, cwd)
   return {
     backend: CODEX_BACKEND,
     claudeModel: null,
     expectedModel: c.model,
     serviceTier: c.serviceTier,
+    reasoningEffort: c.reasoningEffort,
+    daybreak: c.daybreak,
     codexArgv,
     worker: {
       script: 'scripts/lib/dispatch-codex.mjs runCodexWorker',
@@ -322,12 +363,7 @@ export async function runCodexWorker(o) {
   } = o
   const c = resolveCodexModel(o.model, o.serviceTier)
   if (!c) throw new Error(`not a codex model: ${JSON.stringify(o.model)}`)
-  const argv = buildCodexExecArgv({
-    mode,
-    model: c.model,
-    serviceTier: c.serviceTier,
-    cwd: worktree,
-  })
+  const argv = codexArgvFor(mode, c, worktree)
   const bin = resolveCodexBin(env)
   const logPath = o.logPath ?? resolveWorkerLogPath({ worktree, branch: o.stream ?? null, env })
   const sink = createLogSink(logPath)
@@ -368,6 +404,8 @@ export async function runCodexWorker(o) {
       argv,
       model: c.model,
       serviceTier: c.serviceTier,
+      reasoningEffort: c.reasoningEffort,
+      daybreak: c.daybreak,
     }
   }
 }
@@ -379,7 +417,7 @@ export function formatCodexDone(res, { mode }) {
     res.exitCode === 0 ? 'clean' : res.exitCode === ABORT_EXIT_CODE ? 'aborted' : 'error'
   return [
     `${CODEX_DONE_PREFIX} status=${status} exit=${res.exitCode} backend=${CODEX_BACKEND} mode=${mode}`,
-    `model=${res.model} tier=${res.serviceTier}`,
+    `model=${res.model} tier=${res.serviceTier} effort=${res.reasoningEffort ?? '-'} daybreak=${res.daybreak ? 1 : 0}`,
     `tokens_in=${u.input_tokens ?? '-'} tokens_cached=${u.cached_input_tokens ?? '-'} tokens_out=${u.output_tokens ?? '-'}`,
     ...(mode === 'implement' ? [`committed=${res.committed ? 1 : 0}`] : []),
     ...(res.reason ? [`reason=${res.reason}`] : []),
@@ -424,15 +462,15 @@ export function parseCodexWorkerArgs(argv, { cwd = process.cwd() } = {}) {
     if (eq < 0 && i + 1 >= argv.length) throw new CodexUsageError(`${flag} requires a value`)
     o[key] = eq > 0 ? raw.slice(eq + 1) : argv[++i]
   }
-  if (!CODEX_SANDBOX_BY_MODE[o.mode])
-    throw new CodexUsageError(`invalid --mode ${JSON.stringify(o.mode)}`)
+  const modeError = codexModeError(o.mode)
+  if (modeError) throw new CodexUsageError(modeError)
   if (!isCodexModel(o.model))
     throw new CodexUsageError(`--model ${JSON.stringify(o.model)} is not a codex model`)
   if ((o.prompt === undefined) === (o.promptFile === undefined)) {
     throw new CodexUsageError('exactly one of --prompt / --prompt-file is required')
   }
   if (o.out !== undefined && o.mode === 'implement')
-    throw new CodexUsageError('--out applies to research/review/ops')
+    throw new CodexUsageError('--out applies to research/ops')
   o.codex = resolveCodexModel(o.model, o.serviceTier, { UsageError: CodexUsageError })
   o.worktree = resolve(cwd, o.worktree ?? '.')
   return o
@@ -458,14 +496,16 @@ export async function runCodexWorkerCli(argv, deps = {}) {
     stderr.write(`[dispatch-codex] error: ${err.message}\n`)
     return 2
   }
-  const { model, serviceTier } = o.codex
+  const { model, serviceTier, reasoningEffort, daybreak } = o.codex
   if (o.dryRun) {
-    const codexArgv = buildCodexExecArgv({ mode: o.mode, model, serviceTier, cwd: o.worktree })
+    const codexArgv = codexArgvFor(o.mode, o.codex, o.worktree)
     const plan = {
       backend: CODEX_BACKEND,
       mode: o.mode,
       model,
       serviceTier,
+      reasoningEffort,
+      daybreak,
       sandbox: CODEX_SANDBOX_BY_MODE[o.mode],
     }
     Object.assign(plan, {
