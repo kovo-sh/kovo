@@ -26,23 +26,12 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { extractPolicyModel, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const KEY = 'metamorphic-benign-twin-fp-fuzzer-key-0001'
 const ORIGIN = 'http://127.0.0.1:4330'
 const BAC_ALIASES = ['broken_access_control', 'access_control', 'authz_bypass', 'authorization_bypass', 'authorization'] as const
 
-/** Deterministic mulberry32 PRNG: every fuzz iteration is reproducible from its seed. */
-function prng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-const pick = <T>(rnd: () => number, xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!
 
 /* ───────────────────────────── Composite transcript model ───────────────────────────── */
 
@@ -261,7 +250,7 @@ for (const k of KERNEL_MUTATORS) {
   for (const transport of TRANSPORTS) {
     test(`metamorphic ${k.name} [${transport}]: confirmed seed -> benign-twin mutant rejects (fuzzed aliases, readbacks, encodings)`, () => {
       for (let seed = 1; seed <= FUZZ_ITERATIONS; seed += 1) {
-        const rnd = prng(seed * 7919 + k.name.length * 31 + transport.length)
+        const rnd = mulberry32(seed * 7919 + k.name.length * 31 + transport.length)
         const cls = pick(rnd, BAC_ALIASES), rb = rnd() < 0.5
         const base = seedChain(cls, rb, transport)
         const where = `${k.name}[${transport}]#${seed} (${cls}, rb=${rb})`
@@ -347,7 +336,7 @@ const OPT_OUT_GUARDS = ['NoPermissionGuard', 'PublicEndpointGuard', 'OptionalAut
 test('policy mutators: opt-out guards, grant-only admin fast-paths, and sibling @Roles(ADMIN) emit 0 hostVerified admin read premises', () => {
   let shapes = 0
   for (let seed = 1; seed <= 24; seed += 1) {
-    const rnd = prng(seed * 104729)
+    const rnd = mulberry32(seed * 104729)
     const adminTest = pick(rnd, ADMIN_TESTS), grant = pick(rnd, GRANT_ONLY_RETURNS), member = pick(rnd, MEMBER_CHECKS), optOut = pick(rnd, OPT_OUT_GUARDS)
     const variants: Readonly<Record<string, Files>> = {
       nest_opt_out_guard: { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [`@UseGuards(JwtAuthGuard, ${optOut})`], [])) },

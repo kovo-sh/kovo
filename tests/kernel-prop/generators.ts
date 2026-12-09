@@ -51,6 +51,12 @@ export function mulberry32(seed: number): () => number {
   }
 }
 
+/** Uniform element of a non-empty list drawn from a raw `mulberry32` stream (one draw per call). */
+export function pick<T>(next: () => number, xs: readonly T[]): T {
+  if (xs.length === 0) throw new Error('pick() on empty list')
+  return xs[Math.floor(next() * xs.length)]!
+}
+
 const ALNUM = 'abcdefghjkmnpqrstvwxyz23456789'
 
 export function createRng(seed: number): Rng {
@@ -61,10 +67,7 @@ export function createRng(seed: number): Rng {
     next,
     int,
     bool: (p = 0.5) => next() < p,
-    pick: <T>(xs: readonly T[]): T => {
-      if (xs.length === 0) throw new Error('pick() on empty list')
-      return xs[Math.floor(next() * xs.length)]!
-    },
+    pick: <T>(xs: readonly T[]): T => pick(next, xs),
     subset: <T>(xs: readonly T[], min = 0, max = xs.length): T[] => {
       const n = int(Math.min(min, xs.length), Math.min(max, xs.length))
       const idx = rng.shuffle(xs.map((_, i) => i)).slice(0, n).sort((a, b) => a - b)

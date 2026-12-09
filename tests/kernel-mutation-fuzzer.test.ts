@@ -22,6 +22,7 @@ import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { mulberry32 } from './kernel-prop/generators.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -204,14 +205,9 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
 
 // ------------------------------------------------------------------ seeded mutation engine ------------------------------------------------------------------
 
+/** Canonical mulberry32 stream seeded from a stable SHA-256 digest of the fuzz seed + case label. */
 function rng(text: string): () => number {
-  let a = createHash('sha256').update(`${FUZZ_SEED}:${text}`).digest().readUInt32BE(0)
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), a | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
-  }
+  return mulberry32(createHash('sha256').update(`${FUZZ_SEED}:${text}`).digest().readUInt32BE(0))
 }
 
 function shuffled<T>(xs: readonly T[], rnd: () => number): T[] {
