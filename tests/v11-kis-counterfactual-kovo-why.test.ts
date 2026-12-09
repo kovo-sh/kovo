@@ -66,21 +66,25 @@ function oracleExchange(c: CorpusCase, ex: CorpusExchange, seq: number): Tenancy
 
 const RBAC_CASE = loadCase('v10-intra-tenant-rbac-member-owner-tp')
 const RBAC_MARKER = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
-function rbacInput(drop: { premise?: boolean; priv?: boolean } = {}): IntraTenantRbacInput {
+function rbacInput(drop: { premise?: boolean; missing?: boolean; priv?: boolean } = {}): IntraTenantRbacInput {
   const seq: Record<string, number> = { owner_rotate: 1, before: 2, prb: 3, denied: 4, after: 5 }
   const ex = new Map(RBAC_CASE.exchanges.map(e => [e.id, oracleExchange(RBAC_CASE, e, seq[e.id]!)]))
   const probe = ex.get('prb')!
   const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: probe.method, path: probe.path }).operationKey
   return {
     probeExchange: probe,
-    ...(drop.premise ? {} : { premise: { kind: 'role_defining_mutation', hostVerified: true, operationKey, effectKind: 'api_key_rotation', requiredRole: 'owner', changedField: 'keys' } }),
+    // `premise: true` records the role-defining effect metadata but leaves it host-unverified (`drop.missing` omits it).
+    ...(drop.missing ? {} : { premise: {
+      kind: 'role_defining_mutation', hostVerified: !drop.premise, operationKey,
+      effectKind: 'api_key_rotation', requiredRole: 'owner', changedField: 'keys',
+    } }),
     ...(drop.priv ? {} : { privilegedControlExchange: ex.get('owner_rotate')! }),
     targetTenant: 'tenant-a', beforeReadExchange: ex.get('before')!, afterReadExchange: ex.get('after')!,
     readbackMarker: RBAC_MARKER, readbackField: 'label', anonExchanges: [ex.get('denied')!],
     transcript: [...ex.values()].filter(e => e.exchangeId !== 'prb'),
   }
 }
-function rbacSnapshot(drop: { premise?: boolean; priv?: boolean } = {}): KernelInputSnapshotV1 {
+function rbacSnapshot(drop: { premise?: boolean; missing?: boolean; priv?: boolean } = {}): KernelInputSnapshotV1 {
   const input = rbacInput(drop)
   return captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input), { personas: personasOf(RBAC_CASE) })
 }
@@ -217,7 +221,7 @@ test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot
     assert.ok(first.saved && second.saved)
     const rows = store.listKernelInputSnapshots(run.id)
     assert.deepEqual(rows.map(r => [r.attemptIndex, r.oracle, r.outcome, r.reasonCode]), [
-      [1, 'access_control', 'rejected', 'missing_role_restriction_premise'], [2, 'access_control', 'rejected', 'missing_privileged_control'],
+      [1, 'access_control', 'rejected', 'unverified_role_restriction_premise'], [2, 'access_control', 'rejected', 'missing_privileged_control'],
     ])
     assert.equal(store.listKernelInputSnapshots().length, 2)
     assert.equal(store.listKernelInputSnapshots('no-such-run').length, 0)
@@ -244,7 +248,8 @@ test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot
 
 test('KIS capture -> sanitize -> JSON -> hydrate reproduces the real kernel verdict for all three oracles', () => {
   const cases: Array<[string, KernelInputSnapshotV1, boolean, string | null]> = [
-    ['rbac tp', rbacSnapshot(), true, null], ['rbac no premise', rbacSnapshot({ premise: true }), false, 'missing_role_restriction_premise'],
+    ['rbac tp', rbacSnapshot(), true, null], ['rbac unverified premise', rbacSnapshot({ premise: true }), false, 'unverified_role_restriction_premise'],
+    ['rbac no premise', rbacSnapshot({ missing: true }), false, 'missing_role_restriction_premise'],
     ['tenancy tp', tenancySnapshot(), true, null], ['tenancy no tenant', tenancySnapshot({ probeTenant: null }), false, 'invalid_tenant_attribution'],
     ['flow tp', flowSnapshot(), true, null], ['flow cookie', flowSnapshot({ probeCookie: true }), false, 'anon_target_mismatch'],
   ]
@@ -275,7 +280,7 @@ test('counterfactual: single-edit unlocks rediscover the exact missing host capa
     tenancySnapshot({ mintedIn: 'stale-pass1-seed' }), flowSnapshot({ probeCookie: true }),
   ].map(viaJson)
   assert.deepEqual(snaps.map(s => s.reasonCode), [
-    'missing_role_restriction_premise', 'missing_privileged_control', 'invalid_tenant_attribution', 'victim_setup_exchange_id_mismatch',
+    'unverified_role_restriction_premise', 'missing_privileged_control', 'invalid_tenant_attribution', 'victim_setup_exchange_id_mismatch',
     'anon_target_mismatch',
   ])
   const stats = analyzeWithStats(snaps)
@@ -289,7 +294,7 @@ test('counterfactual: single-edit unlocks rediscover the exact missing host capa
     assert.deepEqual(u.byOriginalReason, { [reason]: 1 }, edit)
     assert.deepEqual(u.candidateBypassPins, [{ editSet: [edit], droppedEdit: edit, expectedConfirmed: false }], edit)
   }
-  expectSingle('bindHostRolePremise', 'missing_role_restriction_premise')
+  expectSingle('bindHostRolePremise', 'unverified_role_restriction_premise')
   expectSingle('supplyPrivilegedControl', 'missing_privileged_control')
   expectSingle('backfillTenantRef', 'invalid_tenant_attribution')
   expectSingle('freshPass2Canary', 'victim_setup_exchange_id_mismatch')
@@ -326,9 +331,13 @@ test('counterfactual: genuine rejections stay unexplained (no fabricated unlocks
   assert.equal(genuine.outcome, 'rejected')
   const unknownOracle: KernelInputSnapshotV1 = { ...genuine, oracle: 'xff_ratelimit_bypass' }
   const confirmed = viaJson(rbacSnapshot())
-  const stats = analyzeWithStats([genuine, unknownOracle, confirmed])
-  assert.equal(stats.totalRejected, 2)
-  assert.equal(stats.unexplained, 1)
+  // No recorded role-defining effect: the premise edit never infers one from field / path words.
+  const noEffect = viaJson(rbacSnapshot({ missing: true }))
+  assert.equal(noEffect.reasonCode, 'missing_role_restriction_premise')
+  assert.equal(applyCounterfactualEdits(noEffect, ['bindHostRolePremise']), null)
+  const stats = analyzeWithStats([genuine, unknownOracle, confirmed, noEffect])
+  assert.equal(stats.totalRejected, 3)
+  assert.equal(stats.unexplained, 2)
   assert.equal(stats.unsupported, 1)
   assert.deepEqual(stats.summaries, [])
   assert.deepEqual(rejectTuplesFromSnapshots([genuine, genuine]).map(t => t.count), [2])
@@ -394,7 +403,9 @@ test('kovo-why native KIS mode: ranks kernel-verified unlocks from kernel_input_
     assert.deepEqual(report.kis!.topUnlocks.map(u => [u.editSet.join('+'), u.unlockedCount]), [
       ['bindHostRolePremise', 2], ['stripEnvelopeHeaders', 1], ['bindHostRolePremise+supplyPrivilegedControl', 1],
     ])
-    assert.deepEqual(report.kis!.topRejectTuples.map(t => [t.reasonCode, t.count]).slice(0, 2), [['missing_role_restriction_premise', 3], ['anon_target_mismatch', 1]])
+    assert.deepEqual(report.kis!.topRejectTuples.map(t => [t.reasonCode, t.count]).slice(0, 2), [
+      ['unverified_role_restriction_premise', 3], ['anon_target_mismatch', 1],
+    ])
     const text = await runWhy(['--db', db])
     assert.equal(text.code, 0)
     assert.ok(text.out.includes('native KIS mode'))

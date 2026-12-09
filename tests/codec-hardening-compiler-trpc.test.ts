@@ -472,7 +472,7 @@ test('CC-08: over-deep subtrees are immutable `truncated` markers and compilatio
   assert.equal(!below.ok && below.reasonCode, 'immutable_control_slot')
 })
 
-test('CC-09: caller-declared tenant selectors rank below entity IDs and are excluded from patchAllMatches unless requested', () => {
+test('CC-09: caller-declared tenant selectors are flagged and excluded from patchAllMatches unless requested', () => {
   const tpl = decodeTemplate({
     method: 'POST',
     path: '/api/docs/share',
@@ -486,8 +486,21 @@ test('CC-09: caller-declared tenant selectors rank below entity IDs and are excl
   )
   const tenantSelectorKeys = ['orgId']
   const slots = resolveEntitySlots(tpl.tree, { tenantSelectorKeys })
-  assert.equal(slots[0]?.slotPath, 'body.documentId')
-  assert.equal(slots.find(s => s.slotPath === 'body.orgId')?.tenantSelector, true)
+  assert.deepEqual(
+    slots.map(s => [s.slotPath, s.source, s.tenantSelector ?? false]),
+    [
+      ['body.documentId', 'object_id_value', false],
+      ['body.orgId', 'object_id_value', true],
+    ],
+  )
+  // A field NAME never makes an entity slot: an id-named key carrying a non-id value resolves nothing.
+  const named = decodeTemplate({
+    method: 'POST',
+    path: '/api/docs/share',
+    headers: JSON_CT,
+    body: '{"documentId":"draft","title":"hello world"}',
+  })
+  assert.deepEqual(resolveEntitySlots(named.tree), [])
 
   const same = decodeTemplate({
     method: 'POST',
@@ -578,19 +591,20 @@ test('CC-12: bodiless readbacks drop body framing headers; JSON normalization re
   assert.equal(encodeWireEnvelope(nul.tree).body, undefined)
 })
 
-test('CC-13 / WD-23: ID keys need a word boundary; entity segment checks are length-bounded and linear', () => {
+test('CC-13 / WD-23: entity ids are decided by value shape (never key names); segment checks are bounded and linear', () => {
+  const uuid = '550e8400-e29b-41d4-a716-446655440000'
   const ids = extractEnvelopeEntityIds({
     method: 'POST',
-    path: '/api/orders',
+    path: '/api/v1/orders/42',
     headers: JSON_CT,
-    body: '{"paid":"p1","android":"a1","grid":"g1","valid":"v1","bid":"b1","userId":"u-1","order_id":"o-2","ORDER_ID":"o-3"}',
+    body: `{"userId":"bob","order_id":"o-2","ref":"${uuid}","note":"hello world","valid":"v1","n":7}`,
   })
-  assert.deepEqual(ids.sort(), ['o-2', 'o-3', 'u-1'])
+  assert.deepEqual(ids.sort(), ['42', '7', uuid, 'o-2'].sort())
   const hostile = `${'a1'.repeat(20_000)}!`
   const t0 = performance.now()
-  const segIds = extractEnvelopeEntityIds({ method: 'GET', path: `/api/${hostile}/x9` })
+  const segIds = extractEnvelopeEntityIds({ method: 'GET', path: `/api/${hostile}/x9/1234` })
   assert.ok(performance.now() - t0 < 200)
-  assert.deepEqual(segIds, ['x9'])
+  assert.deepEqual(segIds, ['1234'])
 })
 
 test('CC-14: batch bindings apply in one pass; leaf and byte budgets are finite', () => {

@@ -22,39 +22,18 @@
  *
  * `ctx.canary.mint({ purpose: 'victim_seed' | 'attacker_mutation', principalId })` mints a REAL `kovo_tc_` tenancy
  * canary into the host mint ledger via the `mint_tenancy_canary` host RPC op (the tenancy oracle's provenance source).
- * A purpose-less mint (`ctx.canary.mint({ label })` / `ctx.canary.mint('label')`) takes the host-derived default for
- * the submission's `vulnClass` (`defaultCanaryMintPurpose`); any other explicit purpose, a purpose-less mint under an
- * OOB / unknown class, and `ctx.oob` / `ctx.oast` stay on the OOB SSRF listener (`oob`).
+ * `purpose` is REQUIRED: a purpose-less mint (`ctx.canary.mint({ label })` / `ctx.canary('label')`) fails closed with
+ * an actionable error (the host never guesses a purpose from the class name). Any other explicit purpose and
+ * `ctx.oob` / `ctx.oast` stay on the OOB SSRF listener (`oob`).
  *
  * Appended (not prepended) so user `import`s keep their position; ESM hoists the `import` and the IIFE runs
  * before `prepareVerifyScript`'s trailing `await __kovo_run(...)` constructs the context.
  */
-import { bugClassFromVulnClassHint, SECONDARY_FK_HINT_RE } from '../adjudicator/transcript-adjudicator.ts'
-
 export const REPRODUCER_SHIM_MARKER = '__kovoReproducerShim'
-export type TenancyCanaryMintPurpose = 'victim_seed' | 'attacker_mutation'
-/** Authz-family hints the shared bug-class classifier leaves unclassified (`flow_canary`, `broken_access_control`, `mass_assignment`, `identity_access`, `*_owner_*`, ...). */
-const AUTHZ_FAMILY_HINT_RE = /access|authz|authori[sz]|canary|mass[_\s-]?assign|identity|owner|member|role|permission|escalat|isolation/
-/** Genuinely out-of-band classes the shared classifier leaves unclassified (`rce`, `blind_*`, `dns_*`, `remote_code_execution`, webhooks, ...). */
-const OOB_ONLY_HINT_RE = /(?:^|[_\s-])(?:rce|blind|dns)(?:[_\s-]|$)|remote[_\s-]?code|deserial|callback|webhook/
-/** Write-side hints whose script canary is the attacker's mutation marker rather than a victim seed. */
-const WRITE_HINT_RE = /(?:^|[_\s-])(?:write|writes|mutation|mutate|update|delete|overwrite|tamper|modify)(?:[_\s-]|$)/
-
-/**
- * Host default for a script `ctx.canary.mint` that omits `purpose`: a `kovo_tc_` tenancy canary when the submission's
- * `vulnClass` is an authz / tenancy / secondary-FK class (`attacker_mutation` for secondary-FK, RBAC/BFLA and write
- * classes; `victim_seed` for read / tenancy classes), `null` (keep the OOB SSRF canary) for OOB, other non-authz, and
- * unknown or absent classes. An explicit `purpose` always wins in the shim.
- */
-export function defaultCanaryMintPurpose(vulnClass: string | null | undefined): TenancyCanaryMintPurpose | null {
-  const hint = typeof vulnClass === 'string' ? vulnClass.trim().toLowerCase() : ''
-  if (!hint) return null
-  const bug = bugClassFromVulnClassHint(hint)
-  const authz = bug === 'authz_tenancy' || bug === 'authz_rbac' || bug === 'authz_anon'
-    || (bug === null && !OOB_ONLY_HINT_RE.test(hint) && AUTHZ_FAMILY_HINT_RE.test(hint))
-  if (!authz) return null
-  return SECONDARY_FK_HINT_RE.test(hint) || bug === 'authz_rbac' || WRITE_HINT_RE.test(hint) ? 'attacker_mutation' : 'victim_seed'
-}
+/** Thrown inside the script by a purpose-less `ctx.canary` mint: names both explicit routes. */
+const CANARY_PURPOSE_REQUIRED_ERROR =
+  "ctx.canary.mint requires an explicit purpose: { purpose: 'victim_seed' | 'attacker_mutation', principalId } " +
+  "mints a host tenancy canary; use ctx.oast(label) (or { purpose: 'oob' }) for an out-of-band callback canary."
 /**
  * Universal `ctx.prove.*` SDK methods taught in Mode D (each maps 1:1 to a `prove.<method>` host RPC op). Mirrors the
  * staged SDK's `UNIVERSAL_PROVE_OPS` keys (src/** may not import worker/** at runtime); sys-contract-canary pins parity.
@@ -84,8 +63,8 @@ export const NON_AUTHZ_PROVE_SDK_METHODS = Object.freeze([
 export type NonAuthzProveSdkMethod = (typeof NON_AUTHZ_PROVE_SDK_METHODS)[number]
 /** Host RPC op behind `ctx.canary.mint({ purpose: 'victim_seed' | 'attacker_mutation' })` (served by `verify-rpc.ts`). */
 export const TENANCY_CANARY_RPC_OP = 'mint_tenancy_canary'
-/** The appended plain-JS bridge; `defaultPurpose` is the host-derived purpose for purpose-less `ctx.canary.mint` calls. */
-function reproducerVerifyContextShim(defaultPurpose: TenancyCanaryMintPurpose | null): string {
+/** The appended plain-JS bridge. */
+function reproducerVerifyContextShim(): string {
   return [
     ';',
     "import { VerifyContext as __KovoReproducerCtx } from './kovo_verify.ts'",
@@ -111,12 +90,13 @@ function reproducerVerifyContextShim(defaultPurpose: TenancyCanaryMintPurpose | 
     '    wait: (h, w) => ctx.oob.wait(h, w),',
     '  })',
     "  const TENANCY_PURPOSES = new Set(['victim_seed', 'attacker_mutation'])",
-    `  const DEFAULT_PURPOSE = ${JSON.stringify(defaultPurpose ?? '')}`,
+    `  const PURPOSE_REQUIRED = ${JSON.stringify(CANARY_PURPOSE_REQUIRED_ERROR)}`,
     '  const canaryApi = ctx => {',
     '    const oob = oobApi(ctx)',
     '    return Object.freeze({ ...oob, mint: o => {',
     "      const obj = o && typeof o === 'object' ? o : {}",
-    "      const purpose = String(obj.purpose || '').trim().toLowerCase() || DEFAULT_PURPOSE",
+    "      const purpose = String(obj.purpose || '').trim().toLowerCase()",
+    '      if (!purpose) throw new Error(PURPOSE_REQUIRED)',
     '      if (!TENANCY_PURPOSES.has(purpose)) return oob.mint(o)',
     '      const principalId = obj.principalId || obj.persona || obj.as',
     `      return ctx.callRpc('${TENANCY_CANARY_RPC_OP}', { purpose, ...(principalId ? { principalId: String(principalId) } : {}) }, 30000)`,
@@ -171,10 +151,10 @@ function reproducerVerifyContextShim(defaultPurpose: TenancyCanaryMintPurpose | 
 
 /**
  * Make a submitted plain reproducer runnable on the staged `kovo_verify.ts` SDK by appending the
- * `reproducerVerifyContextShim` bridge (purpose-less canary mints default per `vulnClass`). Only `export default`
+ * `reproducerVerifyContextShim` bridge (`ctx.canary` mints require an explicit purpose). Only `export default`
  * entrypoints are bridged (the documented `submit_verify_script` shape); idempotent, and a no-op for anything else.
  */
-export function withReproducerPrimitives(script: string, opts: { readonly vulnClass?: string | null } = {}): string {
+export function withReproducerPrimitives(script: string): string {
   if (script.includes(REPRODUCER_SHIM_MARKER) || !/\bexport\s+default\b/.test(script)) return script
-  return `${script.replace(/\s+$/, '')}\n${reproducerVerifyContextShim(defaultCanaryMintPurpose(opts.vulnClass))}`
+  return `${script.replace(/\s+$/, '')}\n${reproducerVerifyContextShim()}`
 }
