@@ -50,6 +50,8 @@ export type SendResult =
 export class ProbeRunner {
   sent = 0
   denied = 0
+  /** Requests that produced no response (transport error, timeout): never negative evidence. */
+  errored = 0
   stopReason: StopReason | null = null
   readonly staged: BrokerExchangeResult[] = []
   readonly exchangeIds: string[] = []
@@ -129,6 +131,7 @@ export class ProbeRunner {
         this.denied += 1
         return { ok: false, kind: 'denied', message: err.message }
       }
+      this.errored += 1
       return { ok: false, kind: 'error', message: err instanceof Error ? err.message : String(err) }
     }
   }

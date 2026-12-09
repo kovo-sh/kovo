@@ -60,7 +60,7 @@ export async function probeSurface(
   if (req.mode === 'params' && ((req.basePath ?? '/').split('?')[0] || '/') === '/') {
     return {
       mode: req.mode, origin, requestsSent: 0, maxRequests: max, candidates: 0,
-      suppressedAsBaseline: 0, suppressedNotFound: 0, deniedRequests: 0,
+      suppressedAsBaseline: 0, suppressedNotFound: 0, deniedRequests: 0, erroredRequests: 0,
       anomalies: [], calibration: null, baselineSignature: 'n/a', stoppedReason: null,
       exchangeIds: [], notes: ['Skipped parameter probing of the baseline site root.'],
       durationMs: Date.now() - started,
@@ -99,6 +99,7 @@ export async function probeSurface(
     suppressedAsBaseline: tally.suppressedAsBaseline,
     suppressedNotFound: tally.suppressedNotFound,
     deniedRequests: runner.denied,
+    erroredRequests: runner.errored,
     anomalies,
     calibration: tally.calibration,
     baselineSignature: tally.baselineSignature,

@@ -2,6 +2,7 @@
  * Per-origin parameter discovery stage (bounded read-only sensitivity differential).
  */
 import { probeSurface } from '../../../../surface-engine.ts'
+import type { ProbeSurfaceResult } from '../../../../surface-engine.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
 import { CSRF_PARAM_RE, OBJECT_ID_PARAM_RE, normalizeDiscoveryTemplate } from '../js-harvest.ts'
 import {
@@ -85,6 +86,8 @@ export async function phase0OriginParamDiscovery(
         ...inferredExisting.map(param => param.name),
       ]),
     ])
+    // `checked` means the differential concluded: only a clean, complete probe may prune or upgrade
+    // inferred names. A transport error, timeout, denial, or early stop is not negative evidence.
     let checked = false
     let verified = new Set<string>()
     if (
@@ -94,9 +97,9 @@ export async function phase0OriginParamDiscovery(
       grant.canRead(origin)
     ) {
       activeParamProbes += 1
-      checked = true
+      let discovery: ProbeSurfaceResult | null = null
       try {
-        const discovery = await probeSurface(
+        discovery = await probeSurface(
           {
             origin,
             mode: 'params',
@@ -117,13 +120,18 @@ export async function phase0OriginParamDiscovery(
           grant,
           signal,
         )
+      } catch {
+        // Unexpected probe failure is never negative evidence: withhold any conclusion so the
+        // inferred names survive (unchecked, unpruned) for a later retry.
+        discovery = null
+      }
+      if (discovery && paramProbeDefinitive(discovery, probeNames.length)) {
+        checked = true
         verified = new Set(
           discovery.anomalies
             .filter(anomaly => anomaly.kind === 'param' && typeof anomaly.param === 'string')
             .map(anomaly => String(anomaly.param)),
         )
-      } catch {
-        /* differential discovery is best-effort */
       }
     }
     if (checked) {
@@ -193,4 +201,19 @@ export async function phase0OriginParamDiscovery(
       })
     }
   }
+}
+
+/**
+ * A params-mode differential is definitive only when every candidate was probed and every request
+ * returned a response: no stop (budget/circuit/abort/denied baseline), no denial, no transport error.
+ */
+function paramProbeDefinitive(discovery: ProbeSurfaceResult, probeNameCount: number): boolean {
+  return (
+    discovery.stoppedReason === null &&
+    discovery.deniedRequests === 0 &&
+    discovery.erroredRequests === 0 &&
+    discovery.requestsSent > 0 &&
+    discovery.candidates === probeNameCount &&
+    (discovery.truncations?.length ?? 0) === 0
+  )
 }

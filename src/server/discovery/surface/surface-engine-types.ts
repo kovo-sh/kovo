@@ -77,6 +77,8 @@ export interface ProbeSurfaceResult {
   suppressedAsBaseline: number
   suppressedNotFound: number
   deniedRequests: number
+  /** Requests that got no response (transport error/timeout); a result with any is not definitive. */
+  erroredRequests: number
   anomalies: SurfaceAnomaly[]
   calibration: SurfaceCalibration | null
   baselineSignature: string
