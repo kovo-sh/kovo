@@ -23,6 +23,8 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
+  baselineIdIneligibility,
+  baselineIdKeyKind,
   extractBaselineObjectIds,
   isNamedTenant,
   norm,
@@ -561,11 +563,59 @@ function missingVictimHop(
   return {
     reasonCode: 'missing_host_victim_canary',
     hint:
-      formatted.length > 0
+      ineligibleTargetedIdNote(exchanges) +
+      (formatted.length > 0
         ? 'A formatted (slug/email/uuid) victimCanary settles as an observed object id (read mode only): the owner must read it back ' +
           '(authenticated 2xx) and the cross-tenant probe must target it in its path, query, or JSON body.'
-        : 'Mint victimCanary via kovo.mint("victimCanary") before creating or reading victim state.',
+        : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
+          "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant."),
   }
+}
+
+/** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included. */
+function responseIdValues(json: unknown): string[] {
+  const out: string[] = []
+  if (!json || typeof json !== 'object') return out
+  walkJsonBfs(json, node => {
+    for (const [k, v] of Object.entries(node))
+      if ((typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null)
+        out.push(String(v).trim())
+  })
+  return out
+}
+
+/**
+ * Facts for an unbound victim: each id the cross-tenant probe targeted that another named tenant's earlier
+ * authenticated 2xx response returned, but the baseline-id rule refuses (step + refusing rule, e.g.
+ * `numeric_id_ineligible`), so no observed victim id could bind. Empty when none.
+ */
+function ineligibleTargetedIdNote(exchanges: readonly RecordedProveExchange[]): string {
+  const attributed = exchanges.filter(isTenantAttributedActor)
+  const tagged = attributed.filter(e => e.roleTag === 'probe')
+  const probes = tagged.length > 0 ? tagged : attributed.filter(e => !isHostSlot(e))
+  const lines = new Set<string>()
+  for (const probe of probes) {
+    const targets = new Set([
+      ...pathSegmentsOf(probe.path),
+      ...Object.values(probe.query),
+      ...requestStringLeaves(probe),
+    ])
+    for (const owner of attributed) {
+      if (owner.seq >= probe.seq || !isHttp2xx(owner.status)) continue
+      if (norm(owner.actorTenant) === norm(probe.actorTenant)) continue
+      for (const id of responseIdValues(owner.responseJson)) {
+        const why = targets.has(id) ? baselineIdIneligibility(id) : null
+        if (why === null) continue
+        lines.add(
+          `probe ${stepOf(exchanges, probe)} targeted id ${JSON.stringify(id)} returned by ` +
+            `${owner.actorPersona} (tenant ${owner.actorTenant}) on ${stepOf(exchanges, owner)}: ${why}`,
+        )
+      }
+    }
+  }
+  return lines.size > 0
+    ? `Unbindable victim ids (never observed victim ids): ${[...lines].join('; ')}. `
+    : ''
 }
 
 function setupStrictFormatAdvice(mode: TenancyHintMode): string {

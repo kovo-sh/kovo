@@ -465,7 +465,7 @@ function resolveDynamicLedgerFallback(
       probeRank: probeInfo.roleRank,
       tenant: probeInfo.tenant,
     })
-    if (!dyn) continue
+    if (!dyn.premise) continue
     // C32-E6: run-trace parity with Plane-1 `onCounter` (each resolved round is one dynamic-premise kernel evaluation in
     // `settleKernelVerdict`, whose per-evaluation events carry the same counter + tier on the verify event stream).
     deps.count?.(DYNAMIC_PREMISE_EVALUATED_COUNTER)

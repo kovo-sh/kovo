@@ -44,6 +44,7 @@ export function renderOracleCatalog(): string {
         o.defaultMode !== undefined ? `defaultMode=${o.defaultMode}` : '',
         modes ? `modes=${modes}` : '',
         o.readOnly ? 'read-only' : 'state-changing',
+        o.note ?? '',
       ]
         .filter(Boolean)
         .join(' ')
