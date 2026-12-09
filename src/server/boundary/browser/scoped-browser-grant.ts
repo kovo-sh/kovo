@@ -108,6 +108,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         status: x.status,
         ...(x.mediaType ? { mediaType: x.mediaType } : {}),
         ...(x.bodyPreview !== undefined ? { bodyPreview: scrub(x.bodyPreview) } : {}),
+        // Scrubbed request template (operation key, protocol header values, body template) of the captured frame.
+        ...scratch?.takeRequestTemplate(x.method, scrub(x.url)),
       })),
     console: r.consoleMessages.map(m => ({ type: m.type, text: scrub(m.text) })),
     steps: (r.actionResults ?? []).map((a, i) => {

@@ -12,11 +12,29 @@
  * (persona credential needles + wire-vault placeholders) before a byte reaches disk. A write failure is never
  * swallowed: it is held and rethrown by {@link BrowserScratchVisit.close}, so a visit never reports a partial file
  * as complete.
+ *
+ * Every frame is also appended to the scratch root's shared wire index (`<scratchDir>/shared/wire-index.jsonl`, cited
+ * at `/kovo-scratch/shared/wire-index.jsonl`): one line per observed browser request carrying its codec-decoded
+ * operation identity (`wireTemplateIdentity`, so `POST /page#next-action:<id>` / `POST /graphql#gql:…` never collapse
+ * into a bare `POST /page`), every request header NAME with only allowlisted protocol header values, and the scrubbed
+ * request-body template, plus a `visit` + `line` back-reference to the lossless per-visit record
+ * (`browser.wiretap_ops_indexed`). The same template rides the visit's `RuntimeBrowserExchange` projection.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, writeSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fchmodSync,
+  mkdirSync,
+  openSync,
+  writeSync,
+} from 'node:fs'
 import { dirname, join, posix } from 'node:path'
-import { SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
+import type { RuntimeBrowserRequestBody } from '../../core/ports/kovo-scan-runtime.ts'
+import { wireTemplateIdentity } from '../../protocol/operation-key.ts'
+import { canonicalArgShape, decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import type { WireTapCapturedFrame } from './wire-tap.ts'
 
 /** Counter emitted once per JSONL record written. */
@@ -25,6 +43,27 @@ export const HAR_SCRATCH_FRAMES_COUNTER = 'browser.har_scratch.frames_written'
 export const BROWSER_SCRATCH_SUBDIR = 'browser'
 /** Replacement for the value of a credential-bearing header name. */
 export const REDACTED_HEADER_VALUE = '[redacted]'
+/** Counter emitted once per shared wire-index line written. */
+export const WIRETAP_OPS_INDEXED_COUNTER = 'browser.wiretap_ops_indexed'
+/** Scratch subdirectory (sibling of {@link BROWSER_SCRATCH_SUBDIR}) holding the shared wire index. */
+export const WIRE_INDEX_SUBDIR = 'shared'
+export const WIRE_INDEX_FILE = 'wire-index.jsonl'
+
+/**
+ * Request headers whose VALUE is a non-secret protocol selector (multiplexed RPC operation / codec negotiation) and
+ * may be persisted in a wire template. Every other header keeps only its name (value `[redacted]`); a
+ * credential-bearing name (`SENSITIVE_HTTP_HEADER_RE`) is redacted even if listed here.
+ */
+const PROTOCOL_HEADER_VALUE_ALLOWLIST: ReadonlySet<string> = new Set([
+  'accept',
+  'apollo-require-preflight',
+  'content-type',
+  'next-action',
+  'soapaction',
+  'x-apollo-operation-name',
+  'x-requested-with',
+  'x-trpc-source',
+])
 
 const SCRATCH_DIR_MODE = 0o755
 /** Container workers run as a different uid than the host: artifacts stay world-readable, never writable. */
@@ -67,6 +106,30 @@ export interface HarScratchSummary {
   /** Container-visible JSONL path. */
   readonly path: string
   readonly frames: number
+  /** Container-visible shared wire index every frame of the visit was appended to. */
+  readonly wireIndex: string
+}
+
+/** Scrubbed request template of one captured frame (wire index line + `RuntimeBrowserExchange` projection). */
+export interface WireRequestTemplate {
+  /** `wireTemplateIdentity` of the codec-decoded request (`METHOD path[#<protocol opId>]`). */
+  readonly operationKey: string
+  readonly transport: string
+  readonly requestHeaders: Readonly<Record<string, string>>
+  /** Absent for a bodiless request. */
+  readonly requestBody?: RuntimeBrowserRequestBody
+}
+
+/** One shared wire-index line: the request template plus a back-reference to the lossless per-visit record. */
+export interface WireIndexRecord extends WireRequestTemplate {
+  readonly ts: string
+  readonly persona: string | null
+  readonly method: string
+  readonly url: string
+  readonly status: number
+  /** Container-visible per-visit JSONL path and the 1-based line of this frame's full record in it. */
+  readonly visit: string
+  readonly line: number
 }
 
 export interface BrowserScratchVisit {
@@ -75,6 +138,11 @@ export interface BrowserScratchVisit {
   readonly onFrame: (frame: WireTapCapturedFrame) => void
   /** Persist one scrubbed DOM snapshot; returns its container-visible path. */
   writeDomSnapshot(stepIndex: number, html: string): string
+  /**
+   * The scrubbed request template of the next not-yet-taken captured frame with this method + scrubbed url (FIFO, so
+   * repeated multiplexed calls on one URL pair in capture order); `undefined` when no frame was captured for it.
+   */
+  takeRequestTemplate(method: string, scrubbedUrl: string): WireRequestTemplate | undefined
   /** Close the JSONL file; rethrows the first write failure (fail closed). */
   close(): HarScratchSummary
   /** Release the file descriptor without reporting (error paths; no-op after {@link close}). */
@@ -91,6 +159,61 @@ function scrubHeaders(
     out[lower] = SENSITIVE_HTTP_HEADER_RE.test(lower) ? REDACTED_HEADER_VALUE : scrub(value)
   }
   return out
+}
+
+/** Every header name; values only for allowlisted protocol headers, exact-scrubbed then key-redacted. */
+function templateHeaders(
+  headers: Readonly<Record<string, string>>,
+  scrub: (text: string) => string,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    const keep = PROTOCOL_HEADER_VALUE_ALLOWLIST.has(lower) && !SENSITIVE_HTTP_HEADER_RE.test(lower)
+    out[lower] = keep ? redact(scrub(value)) : REDACTED_HEADER_VALUE
+  }
+  return out
+}
+
+/**
+ * The scrubbed request template of one captured frame. The operation is decoded by the shared protocol codec stack
+ * (`decodeProtocolRequest`) over the already-scrubbed template headers + body, so no raw secret can reach the key.
+ */
+export function wireRequestTemplate(
+  frame: WireTapCapturedFrame,
+  scrub: (text: string) => string,
+): WireRequestTemplate {
+  const requestHeaders = templateHeaders(frame.requestHeaders, scrub)
+  const url = scrub(frame.url)
+  const path = url.startsWith(frame.origin) ? url.slice(frame.origin.length) || '/' : url
+  const preview = frame.requestBody === null ? null : redact(scrub(frame.requestBody))
+  const decoded = decodeProtocolRequest({
+    origin: frame.origin,
+    method: frame.method,
+    path,
+    headers: requestHeaders,
+    ...(preview !== null ? { body: preview } : {}),
+  })
+  const operationKey = wireTemplateIdentity({
+    method: decoded.key.method,
+    pathTemplate: decoded.key.pathTemplate,
+    opId: decoded.opId,
+  })
+  const requestBody: RuntimeBrowserRequestBody | null =
+    preview === null
+      ? null
+      : {
+          mediaType: (requestHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase(),
+          shape: canonicalArgShape(decoded.args),
+          preview,
+          truncated: frame.requestBodyTruncated,
+        }
+  return {
+    operationKey: scrub(operationKey),
+    transport: decoded.transport,
+    requestHeaders,
+    ...(requestBody ? { requestBody } : {}),
+  }
 }
 
 /** The redacted on-disk record of one captured frame. */
@@ -132,6 +255,30 @@ function mintVisitId(): string {
   return `v${Date.now().toString(36)}${randomBytes(4).toString('hex')}`
 }
 
+function widenCreatedDirs(target: string, firstCreated: string | undefined): void {
+  // `mkdir` modes are umask-masked: chmod the target and every ancestor this call created, so a host umask 027/077
+  // never leaves a scratch dir untraversable for the container uid 10001 reader.
+  for (let dir = target; ; dir = dirname(dir)) {
+    chmodSync(dir, SCRATCH_DIR_MODE)
+    if (firstCreated === undefined || dir.length <= firstCreated.length) break
+  }
+}
+
+/** Open the shared append-only wire index (created world-readable on first use; every write is one `O_APPEND`). */
+function openWireIndex(dir: string): number {
+  widenCreatedDirs(dir, mkdirSync(dir, { recursive: true, mode: SCRATCH_DIR_MODE }))
+  const path = join(dir, WIRE_INDEX_FILE)
+  const append = constants.O_WRONLY | constants.O_APPEND
+  try {
+    const fd = openSync(path, append | constants.O_CREAT | constants.O_EXCL, SCRATCH_FILE_MODE)
+    fchmodSync(fd, SCRATCH_FILE_MODE)
+    return fd
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    return openSync(path, append)
+  }
+}
+
 function createExclusive(path: string): number {
   // `wx`: a visit id collision fails closed instead of interleaving two visits in one file.
   const fd = openSync(path, 'wx', SCRATCH_FILE_MODE)
@@ -144,38 +291,67 @@ export function openBrowserScratchVisit(
   target: BrowserScratchTarget,
   options: BrowserScratchVisitOptions,
 ): BrowserScratchVisit {
-  const firstCreated = mkdirSync(target.dir, { recursive: true, mode: SCRATCH_DIR_MODE })
-  // `mkdir` modes are umask-masked: chmod the target and every ancestor this call created, so a host umask 027/077
-  // never leaves `/kovo-scratch/browser` untraversable for the container uid 10001 reader.
-  for (let dir = target.dir; ; dir = dirname(dir)) {
-    chmodSync(dir, SCRATCH_DIR_MODE)
-    if (firstCreated === undefined || dir.length <= firstCreated.length) break
-  }
+  widenCreatedDirs(target.dir, mkdirSync(target.dir, { recursive: true, mode: SCRATCH_DIR_MODE }))
   const visitId = mintVisitId()
   const fileName = `${visitId}.jsonl`
+  const visitPath = posix.join(target.containerDir, fileName)
+  // The wire index sits beside `browser/` under the same scratch root and container mount.
+  const indexPath = posix.join(
+    posix.dirname(target.containerDir),
+    WIRE_INDEX_SUBDIR,
+    WIRE_INDEX_FILE,
+  )
   let fd: number | null = createExclusive(join(target.dir, fileName))
+  let indexFd: number | null = null
+  try {
+    indexFd = openWireIndex(join(dirname(target.dir), WIRE_INDEX_SUBDIR))
+  } catch (err) {
+    closeSync(fd)
+    throw err
+  }
   let frames = 0
   let failure: unknown = null
+  // Per-visit FIFO of captured request templates keyed by `METHOD scrubbedUrl`; dropped with the visit object.
+  const templates = new Map<string, WireRequestTemplate[]>()
 
   const release = (): void => {
-    if (fd === null) return
-    const open = fd
+    const open = [fd, indexFd]
     fd = null
-    closeSync(open)
+    indexFd = null
+    for (const handle of open) if (handle !== null) closeSync(handle)
   }
 
   return Object.freeze({
     visitId,
     release,
     onFrame(frame: WireTapCapturedFrame): void {
-      if (fd === null || failure !== null) return
+      if (fd === null || indexFd === null || failure !== null) return
       try {
-        writeSync(fd, `${JSON.stringify(harScratchRecord(frame, options.scrub))}\n`)
+        const record = harScratchRecord(frame, options.scrub)
+        writeSync(fd, `${JSON.stringify(record)}\n`)
         frames += 1
         options.onCounter?.(HAR_SCRATCH_FRAMES_COUNTER)
+        const template = wireRequestTemplate(frame, options.scrub)
+        const key = `${record.method} ${record.url}`
+        templates.set(key, [...(templates.get(key) ?? []), template])
+        const line: WireIndexRecord = {
+          ts: record.ts,
+          persona: record.persona,
+          method: record.method,
+          url: record.url,
+          status: record.status,
+          ...template,
+          visit: visitPath,
+          line: frames,
+        }
+        writeSync(indexFd, `${JSON.stringify(line)}\n`)
+        options.onCounter?.(WIRETAP_OPS_INDEXED_COUNTER)
       } catch (err) {
         failure = err
       }
+    },
+    takeRequestTemplate(method: string, scrubbedUrl: string): WireRequestTemplate | undefined {
+      return templates.get(`${method} ${scrubbedUrl}`)?.shift()
     },
     writeDomSnapshot(stepIndex: number, html: string): string {
       const name = `${visitId}.dom-${stepIndex}.html`
@@ -190,7 +366,7 @@ export function openBrowserScratchVisit(
     close(): HarScratchSummary {
       release()
       if (failure !== null) throw failure
-      return { path: posix.join(target.containerDir, fileName), frames }
+      return { path: visitPath, frames, wireIndex: indexPath }
     },
   })
 }

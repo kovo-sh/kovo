@@ -11,6 +11,9 @@
  * in `wire_catalog.from_browser`; every visit counts `coding_prove.browser.visits`. With a bound scratch dir every
  * captured wire frame (4xx/5xx and request bodies included) lands, redacted, in `har.path` (one JSONL record per
  * frame, `browser.har_scratch.frames_written`) and each `domSnapshot` step returns its rendered-DOM file `path`.
+ * Every frame's scrubbed request template (codec-decoded `operationKey`, header names + allowlisted protocol header
+ * values, body template) is appended to the shared `har.wireIndex` (`/kovo-scratch/shared/wire-index.jsonl`,
+ * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
 import type {
   KovoScanRuntime,
@@ -141,17 +144,34 @@ function validateSteps(
   })
 }
 
+/** Deep-frozen plain copy of one exchange (its request template's header map and body template included). */
+function plainExchange(x: RuntimeBrowserExchange): RuntimeBrowserExchange {
+  return Object.freeze({
+    ...x,
+    ...(x.requestHeaders ? { requestHeaders: Object.freeze({ ...x.requestHeaders }) } : {}),
+    ...(x.requestBody ? { requestBody: Object.freeze({ ...x.requestBody }) } : {}),
+  })
+}
+
 function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
   return Object.freeze({
     status: r.status,
     finalUrl: r.finalUrl,
     title: r.title,
     domText: r.domText,
-    exchanges: Object.freeze(r.exchanges.map(x => Object.freeze({ ...x }))),
+    exchanges: Object.freeze(r.exchanges.map(plainExchange)),
     console: Object.freeze(r.console.map(m => Object.freeze({ type: m.type, text: m.text }))),
     steps: Object.freeze(r.steps.map(s => Object.freeze({ ...s }))),
     c8Attested: r.c8Attested === true,
-    ...(r.har ? { har: Object.freeze({ path: r.har.path, frames: r.har.frames }) } : {}),
+    ...(r.har
+      ? {
+          har: Object.freeze({
+            path: r.har.path,
+            frames: r.har.frames,
+            wireIndex: r.har.wireIndex,
+          }),
+        }
+      : {}),
   })
 }
 
