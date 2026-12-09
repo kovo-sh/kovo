@@ -492,7 +492,10 @@ describe('loopback App Router fixture: landing redirect + chunk-map harvesting p
     })
     try {
       const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
-      assert.equal(built.serverActionsLive, expectedTotal, JSON.stringify(built))
+      assert.equal(built.serverActionsPaired, expectedTotal, JSON.stringify(built))
+      assert.equal(built.serverActionsSourceOnly, 0)
+      assert.equal(built.serverActionsLive, expectedTotal)
+      assert.equal(built.serverActionsLiveNamedUnmatched, 0)
       assert.equal(built.serverActionsLiveUnnamed, 0)
       assert.ok((built.serverActionsLiveWithPageRoute as number) >= PAGES * ACTIONS_PER_PAGE)
     } finally {
