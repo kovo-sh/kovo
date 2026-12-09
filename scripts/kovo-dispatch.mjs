@@ -57,6 +57,7 @@ import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HA
 import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
 import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
+import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
@@ -675,12 +676,12 @@ export function targetContext(ctx, ref, git = defaultGit) {
   return { ...ctx, headSha: base, selfInHead, targetFrom: tip ? ref : 'main' }
 }
 
-/** Brief text after both zero-LLM preflights (path notes, then file-size headroom), within MAX_PROMPT_BYTES. */
-function preflightPrompt(prompt, tracked, lineCount) {
+/** Add path and file-size notes within the space left after selecting rules. */
+function preflightPrompt(prompt, tracked, lineCount, maxBytes) {
   const pre = applyPathPreflight(prompt, tracked)
-  const withPaths = Buffer.byteLength(pre.prompt, 'utf8') <= MAX_PROMPT_BYTES ? pre : { prompt, notes: [] }
+  const withPaths = Buffer.byteLength(pre.prompt, 'utf8') <= maxBytes ? pre : { prompt, notes: [] }
   const size = applyFileSizePreflight(withPaths.prompt, { tracked, lineCount })
-  const sized = Buffer.byteLength(size.prompt, 'utf8') <= MAX_PROMPT_BYTES ? size : { prompt: withPaths.prompt, tight: [] }
+  const sized = Buffer.byteLength(size.prompt, 'utf8') <= maxBytes ? size : { prompt: withPaths.prompt, tight: [] }
   return { prompt: sized.prompt, pathPreflight: withPaths.notes, fileSizeWarnings: sized.tight }
 }
 
@@ -691,6 +692,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   // --target-branch: no per-job main merge; green implement jobs fast-merge onto the target instead.
   const mainMerge = target ? false : opts.autoMerge
   const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
+  const leaseByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.lease]))
   const jobs = opts.jobs.map((job) => {
     let prompt
     try {
@@ -699,15 +701,27 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
       throw new KovoDispatchUsageError(`${job.stream}: cannot read prompt file ${job.promptFile}: ${err?.code ?? err?.message ?? err}`)
     }
     tracked ??= indexTrackedFiles(listTrackedFiles(ctx.repoRoot))
-    const pre = preflightPrompt(prompt, tracked, countLines)
-    const seam = withSeamContractPreamble(pre.prompt, { mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES })
     const { pool, kernelReview, allowKernel } = opts
-    const kernel = { kernelReview, allowKernel }
+    const kernel = { kernelReview: job.kernelReview ?? kernelReview, allowKernel: job.allowKernel ?? allowKernel }
+    const rules = selectMatchingRuleFiles(ctx.repoRoot, { ...kernel, mode: job.mode, lease: leaseByStream.get(job.stream) })
+    const injectedRules = rules.map((r) => r.relPath)
+    const briefBytes = Buffer.byteLength(prompt)
+    const section = briefBytes ? formatInjectedRulesSection(rules, MAX_PROMPT_BYTES - briefBytes - 2) : ''
+    const suffix = section && `\n\n${section}`
+    if (injectedRules.length && !section && briefBytes > 0 && briefBytes <= MAX_PROMPT_BYTES) {
+      process.stderr.write(
+        `[kovo-dispatch] RULE_POINTERS_OMITTED job=${job.stream} reason=max-prompt-bytes files=${injectedRules.join(',')}\n`,
+      )
+    }
+    const pre = preflightPrompt(prompt, tracked, countLines, MAX_PROMPT_BYTES - Buffer.byteLength(suffix))
+    const seam = withSeamContractPreamble(pre.prompt + suffix, {
+      mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES,
+    })
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jp = buildJobPlan(job, ctx, { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam })
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
-    if (!target || !autoMerge || jp.mode !== 'implement') return jp
-    return { ...jp, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
+    if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
+    return { ...jp, injectedRules, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
   })
   return {
     dryRun: Boolean(opts.dryRun),
@@ -1122,7 +1136,10 @@ async function executePlan(plan, opts, deps) {
     const repair = {
       plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
       mergeDeps: { spawnSync: deps.mergeSpawnSync, exists: deps.mergeScriptExists },
-      dispatchRepair: (o) => executePlan(buildDispatchPlan(o, resolveRepoContext(plan.repoRoot, { env, git: deps.git })), o, deps),
+      dispatchRepair: (o) => {
+        const ctx = resolveRepoContext(plan.repoRoot, { env, git: deps.git })
+        return executePlan(buildDispatchPlan({ ...o, dag: opts.dag }, ctx), o, deps)
+      },
     }
     const repairs = rows.filter((r) => r.detail === 'merge-failed' && r.mode === 'implement' && attempts > 0)
     await Promise.all(repairs.map(async (r) => Object.assign(r, await repairMergeFailedRow(r, repair))))
