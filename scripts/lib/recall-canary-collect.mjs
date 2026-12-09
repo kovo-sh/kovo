@@ -22,6 +22,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { safeJsonParse } from '../../src/server/core/ports/store-primitives.ts'
 import { jsonObjectsIn, parsePreflightResult } from './script-schemas.mjs'
 
 export { jsonObjectsIn }
@@ -150,15 +151,24 @@ function sessionFilesByCell(transcriptsRoot) {
   return out
 }
 
-function readSessionModels(file) {
+function readSessionTelemetry(file) {
   const db = new DatabaseSync(file, { readOnly: true })
   try {
-    return db
-      .prepare(
-        `SELECT json_extract(record, '$.model') AS model FROM entries WHERE json_valid(record)`,
-      )
-      .all()
-      .map(r => (typeof r.model === 'string' ? JSON.parse(r.model) : null))
+    const models = []
+    let unreadableRows = 0
+    for (const row of db.prepare('SELECT record FROM entries').iterate()) {
+      /** @type {unknown} */
+      const record = typeof row.record === 'string' ? safeJsonParse(row.record, null) : null
+      if (!record || typeof record !== 'object' || Array.isArray(record)) {
+        unreadableRows += 1
+        continue
+      }
+      if ('model' in record) {
+        if (Array.isArray(record.model)) models.push(record.model)
+        else unreadableRows += 1
+      }
+    }
+    return { ...telemetryFromModels(models), unreadableRows }
   } finally {
     db.close()
   }
@@ -166,25 +176,35 @@ function readSessionModels(file) {
 
 /**
  * Worker-side, read-only transcript counts per engine (summed over its vuln + twin cells). Only counts and
- * code-shaped rejection tuples leave SQLite; an unreadable session is counted in `unreadableSessions`.
+ * code-shaped rejection tuples leave SQLite. Partially readable sessions retain their valid-row counts
+ * and are included in `unreadableSessions` so corruption reaches the canary gate.
  */
 export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }) {
   const byCell = sessionFilesByCell(transcriptsRoot)
   const telemetry = {}
   for (const engine of engines) {
-    const t = { proveCalls: 0, exit127: 0, sessions: 0, unreadableSessions: 0, rejects: [] }
+    const t = {
+      proveCalls: 0,
+      exit127: 0,
+      sessions: 0,
+      unreadableSessions: 0,
+      unreadableRows: 0,
+      rejects: [],
+    }
     const tally = new Map()
     for (const target of targets)
       for (const file of byCell.get(cellDirName(engine, target)) ?? []) {
         let s
         try {
-          s = telemetryFromModels(readSessionModels(file))
+          s = readSessionTelemetry(file)
         } catch {
           // Counted and carried into every row; evaluateCanaryGate fails closed on any unreadable session.
           t.unreadableSessions += 1
           continue
         }
-        t.sessions += 1
+        if (s.unreadableRows > 0) t.unreadableSessions += 1
+        else t.sessions += 1
+        t.unreadableRows += s.unreadableRows
         t.proveCalls += s.proveCalls
         t.exit127 += s.exit127
         for (const r of s.rejects) {

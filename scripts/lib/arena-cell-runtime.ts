@@ -417,7 +417,7 @@ export function createArenaTranscriptSink(opts: {
 /** Secret-free per-cell telemetry folded into the arena result JSON. */
 export interface ArenaCellTelemetry {
   readonly durableTranscriptTurns: number
-  /** `turnsUsed > 0 => durableTranscriptTurns > 0`. */
+  /** All transcript operations succeeded, and cells with turns have a durable transcript. */
   readonly transcriptInvariantOk: boolean
   readonly transcriptErrors: number
   /** Persisted transcript root, or `null` when the cell used an ephemeral (removed) directory. */
@@ -438,12 +438,13 @@ export function buildArenaCellTelemetry(input: {
 }): ArenaCellTelemetry {
   const c = (k: string): number => input.counters[k] ?? 0
   const durable = input.sink.durableTurns()
+  const transcriptErrors = input.sink.errors().length
   const inputTokens = c('llm.input_tokens')
   const cachedInputTokens = c('llm.cached_input_tokens')
   return {
     durableTranscriptTurns: durable,
-    transcriptInvariantOk: input.turnsUsed <= 0 || durable > 0,
-    transcriptErrors: input.sink.errors().length,
+    transcriptInvariantOk: transcriptErrors === 0 && (input.turnsUsed <= 0 || durable > 0),
+    transcriptErrors,
     transcriptDir: input.persisted ? input.sink.directory : null,
     llmCalls: c('llm.calls'),
     inputTokens,

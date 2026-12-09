@@ -20,6 +20,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { buildArenaCellTelemetry, createArenaTranscriptSink } from '../scripts/lib/arena-cell-runtime.ts'
 import { Store } from '../src/server/store.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -250,6 +252,51 @@ test('4: transcript writer degrades to a no-op on bad input and closes idempoten
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('transcript batches survive mid-session SQLite contention and arena telemetry flags permanent write failures', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'kovo-v9-transcript-lock-'))
+  const sink = createArenaTranscriptSink({ directory, cellId: 'transcript-lock-test', secrets: [] })
+  const record = (turnIndex: number) => sink.recordTurn({
+    sessionId: 'session', turnIndex, role: 'assistant', content: `Turn ${turnIndex + 1}`,
+  })
+  const telemetry = (turnsUsed: number) => buildArenaCellTelemetry({ counters: {}, turnsUsed, sink, persisted: true })
+  try {
+    record(0)
+    await sink.flush()
+    assert.equal(sink.durableTurns(), 1)
+
+    const sessionsDir = join(directory, 'agent-sessions')
+    const file = readdirSync(sessionsDir).find(name => name.endsWith('.sqlite'))
+    assert.ok(file)
+    using lock = new DatabaseSync(join(sessionsDir, file))
+    lock.exec('BEGIN EXCLUSIVE')
+    record(1)
+    record(2)
+    const flushed = sink.flush()
+    try {
+      await delay(10)
+      assert.equal(sink.durableTurns(), 1, 'the second batch is blocked by the competing transaction')
+    } finally {
+      lock.exec('ROLLBACK')
+    }
+    await flushed
+    assert.equal(telemetry(3).transcriptErrors, 0)
+    assert.equal(telemetry(3).transcriptInvariantOk, true)
+    assert.equal(telemetry(3).durableTranscriptTurns, 3)
+    assert.equal(lock.prepare('SELECT count(*) AS count FROM entries').get()?.count, 3)
+
+    lock.exec(`CREATE TRIGGER reject_transcript_write BEFORE INSERT ON entries
+      BEGIN SELECT RAISE(ABORT, 'test transcript write refused'); END`)
+    record(3)
+    await sink.flush()
+    assert.equal(telemetry(4).durableTranscriptTurns, 3)
+    assert.equal(telemetry(4).transcriptErrors, 1)
+    assert.equal(telemetry(4).transcriptInvariantOk, false)
+  } finally {
+    await sink.close()
+    rmSync(directory, { recursive: true, force: true })
   }
 })
 

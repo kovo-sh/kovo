@@ -88,6 +88,18 @@ export function floorEnvelopeTrustForFinding(
 }
 
 export class FindingsRepository extends FindingsInventoryRepository {
+  private bestEffortDropped = 0
+
+  /** Store-local counters for additive writes that could not be persisted. */
+  bestEffortWriteCounters(): { 'storage.best_effort_dropped': number } {
+    return { 'storage.best_effort_dropped': this.bestEffortDropped }
+  }
+
+  private recordBestEffortDrop(operation: 'producer_endpoint' | 'resource_sample' | 'api_dependency'): void {
+    this.bestEffortDropped += 1
+    console.warn(JSON.stringify({ event: 'storage.best_effort_dropped', operation, ...this.bestEffortWriteCounters() }))
+  }
+
   // --- Broker Exchanges & FTS5 Search ---
 
   recordExchange(input: {
@@ -578,7 +590,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
         pathTemplate: producerPath,
         source,
       })
-    } catch { /* best-effort graph edge inference */ }
+    } catch {
+      this.recordBestEffortDrop('producer_endpoint')
+    }
 
     for (const ref of refs) {
       const resourceKey = ref.field.replace(/^(?:path|href|location|key):/, '') || 'id'
@@ -595,7 +609,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
           mediaType: ex.mediaType,
           authenticated: Boolean(ex.personaHandle),
         })
-      } catch { /* sample persistence is additive/best-effort */ }
+      } catch {
+        this.recordBestEffortDrop('resource_sample')
+      }
       if (!producerEp) continue
       try {
         const sampleHash = `sha256:${createHash('sha256').update(ref.resourceId).digest('hex').slice(0, 16)}`
@@ -619,7 +635,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
             personaHandle: ex.personaHandle ?? null,
           })
         }
-      } catch { /* best-effort dependency edge inference */ }
+      } catch {
+        this.recordBestEffortDrop('api_dependency')
+      }
     }
     return refs
   }
