@@ -1,8 +1,8 @@
 /**
  * Turn-1 Action/World Briefing renderer (split from `app-knowledge-index.ts`): a deterministic, byte-stable render of
- * the frozen `ProtocolSurface` (sink hypotheses first, then role premises, Server Actions, tRPC, GraphQL, tenant
- * headers) that leads every swarm worker's kickoff. Bounded only by the caller's character budget (default: the
- * context-window ceiling `APP_KNOWLEDGE_BRIEFING_MAX_CHARS`); every dropped row is counted in `truncated`.
+ * the frozen `ProtocolSurface` (sink hypotheses first, then role premises, Server Actions, tRPC, GraphQL) that leads
+ * every swarm worker's kickoff. Bounded only by the caller's character budget (default: the context-window ceiling
+ * `APP_KNOWLEDGE_BRIEFING_MAX_CHARS`); every dropped row is counted in `truncated`.
  *
  * Live Wire Contract & Captured Anomalies (`liveWireContractLanes`): budget lanes for the Persona World State page —
  * the detected tRPC transformer (`superjson` | `plain`, from the Plane-2 templates, else the run's Plane-1 captured tRPC
@@ -19,7 +19,6 @@ export type BriefingSection =
   | 'server_actions'
   | 'trpc_procedures'
   | 'graphql_operations'
-  | 'tenant_headers'
   | 'role_premises'
 
 export interface TurnOneBriefingStats {

@@ -245,7 +245,7 @@ function recordSessionProtocolSurface(session: RunSession): void {
     trpcProcedures: surface.trpcProcedures.length,
     graphqlMounts: [...surface.graphqlMounts],
     graphqlOperations: surface.graphqlOperations.length,
-    tenantHeaders: surface.tenantHeaders.map(h => h.headerName),
+    tenantHeaders: [...surface.tenantHeaders],
     rolePremiseLeads: surface.rolePremises.length,
     hostVerifiedRolePremiseLeads: surface.rolePremises.filter(p => p.hostVerified).length,
     sessionHostRolePremises: session.hostRolePremises.length,

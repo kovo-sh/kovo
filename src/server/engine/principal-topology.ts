@@ -310,13 +310,14 @@ export function personasFromGridPrincipals(
 ): MatrixSweepPersona[] {
   if (!principals || principals.length === 0) return []
   return principals.map(p => {
-    const parsed = parsePersonaIdentity(p.id)
     const tenantRaw = normTenant(p.tenantId ?? '')
-    const tenant = tenantRaw && tenantRaw !== 'unresolved' ? tenantRaw : normTenant(parsed.tenant)
+    const tenant =
+      tenantRaw && tenantRaw !== 'unresolved'
+        ? tenantRaw
+        : normTenant(parsePersonaIdentity(p.id).tenant)
+    // Role comes ONLY from the declared role / privilege tier, never from the persona handle's spelling.
     const resolvedRole =
-      extractRoleToken(p.role ?? '') ??
-      extractRoleToken(parsed.role) ??
-      (p.privilegeTier === 'high' ? 'owner' : 'member')
+      extractRoleToken(p.role ?? '') ?? (p.privilegeTier === 'high' ? 'owner' : 'member')
     const anonymous = resolvedRole === 'anon' || tenant === 'public' || p.privilegeTier === 'anon'
     return {
       persona: p.id,

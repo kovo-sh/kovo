@@ -36,7 +36,6 @@
     "discovery/nextjs-server-actions.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "discovery/providers/phase0-recon.ts": {"NO-SEMANTIC-REGEX": 13},
     "engine/matrix-sweep-protocol-slots.ts": {"NO-SEMANTIC-REGEX": 2},
-    "engine/matrix-sweep-tenant-headers.ts": {"NO-SEMANTIC-REGEX": 3},
     "engine/next-action-hydrate.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "engine/persona-object-ledger.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "engine/static-route-vocab.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 3},

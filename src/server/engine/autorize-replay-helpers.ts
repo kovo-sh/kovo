@@ -139,7 +139,6 @@ export function detectTenantHeaderSwap(
   }
   if (frameTargetsConcreteEntity(frame)) return undefined
   for (const vh of all) {
-    if (vh.source === 'ledger_entity') continue
     if (
       normReplayPersona(vh.personaId) !== normReplayPersona(victimPersona) &&
       normReplayTenant(vh.tenant) !== normReplayTenant(victimTenant)

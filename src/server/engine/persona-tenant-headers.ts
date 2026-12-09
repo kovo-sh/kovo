@@ -8,7 +8,7 @@ import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 
-export type TenantHeaderSource = 'observed_header' | 'wire_exemplar' | 'ledger_entity'
+export type TenantHeaderSource = 'observed_header' | 'wire_exemplar'
 
 export interface ObservedTenantHeader {
   readonly headerName: string
@@ -18,22 +18,8 @@ export interface ObservedTenantHeader {
   readonly source: TenantHeaderSource
 }
 
-export interface ListTenantHeadersOptions {
-  readonly staticHeaderNames?: readonly string[]
-}
-
-export interface TenantHeaderLedgerEntityLike {
-  readonly resourceId: string
-  readonly entityKind: string
-  readonly ownerPersona: string
-  readonly tenant: string
-  readonly role: string
-  readonly fieldName: string
-}
-
 export interface TenantHeaderTrackerConfig {
   readonly headerPattern: RegExp
-  readonly kindsByHeader: Readonly<Record<string, readonly string[]>>
   readonly maxPerPersona: number
   readonly isSecretKey: (rawKey: string) => boolean
   readonly isSafeEntityId: (
@@ -41,7 +27,6 @@ export interface TenantHeaderTrackerConfig {
     keyed: boolean,
     secrets?: readonly NamedSecret[],
   ) => string | null
-  readonly entityKindFromKey: (key: string) => string | null
   readonly resolveIdentity: (persona: string) => { readonly tenant: string; readonly role: string }
 }
 
@@ -54,7 +39,6 @@ const TENANT_HEADER_SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const TENANT_HEADER_SOURCE_RANK: Readonly<Record<TenantHeaderSource, number>> = {
   observed_header: 0,
   wire_exemplar: 1,
-  ledger_entity: 2,
 }
 const MAX_FRAME_PARSE_BYTES = 64 * 1024
 
@@ -88,7 +72,7 @@ export function isSafeTenantHeaderValue(
   return TENANT_HEADER_SAFE_ID_RE.test(val) && redact(val, secrets) === val ? val : null
 }
 
-/** Per-persona non-secret tenant-context header store with ledger-entity fallback projection. */
+/** Per-persona non-secret tenant-context header store (only headers personas actually sent). */
 export class PersonaTenantHeaderTracker {
   private readonly buckets = new Map<string, Map<string, ObservedTenantHeader>>()
   private readonly cfg: TenantHeaderTrackerConfig
@@ -155,11 +139,7 @@ export class PersonaTenantHeaderTracker {
     return false
   }
 
-  list(
-    entries: Iterable<TenantHeaderLedgerEntityLike>,
-    personaId?: string,
-    opts: ListTenantHeadersOptions = {},
-  ): ObservedTenantHeader[] {
+  list(personaId?: string): ObservedTenantHeader[] {
     const targetKey = personaId?.trim().toLowerCase()
     const out: ObservedTenantHeader[] = []
     const seen = new Set<string>()
@@ -178,48 +158,6 @@ export class PersonaTenantHeaderTracker {
     } else {
       for (const bucket of this.buckets.values()) {
         for (const item of bucket.values()) pushIfRoom(item)
-      }
-    }
-    const staticNames = [
-      ...new Set(
-        (opts.staticHeaderNames ?? [])
-          .map(h => h.trim().toLowerCase())
-          .filter(h => this.cfg.headerPattern.test(h)),
-      ),
-    ].sort()
-    if (staticNames.length > 0) {
-      const sortedEntries = [...entries].sort(
-        (a, b) =>
-          a.ownerPersona.localeCompare(b.ownerPersona) ||
-          a.entityKind.localeCompare(b.entityKind) ||
-          a.fieldName.localeCompare(b.fieldName) ||
-          a.resourceId.localeCompare(b.resourceId),
-      )
-      for (const headerName of staticNames) {
-        const kinds = this.cfg.kindsByHeader[headerName]
-        if (!kinds?.length) continue
-        const kindSet = new Set(kinds)
-        for (const entry of sortedEntries) {
-          if (entry.role === 'anon' || entry.tenant === 'public' || entry.tenant === 'unresolved')
-            continue
-          if (targetKey && entry.ownerPersona.toLowerCase() !== targetKey) continue
-          const fieldKind = this.cfg.entityKindFromKey(entry.fieldName)
-          if (
-            !kindSet.has(entry.entityKind.toLowerCase()) &&
-            (!fieldKind || !kindSet.has(fieldKind.toLowerCase()))
-          ) {
-            continue
-          }
-          const cleanVal = isSafeTenantHeaderValue(entry.resourceId, this.cfg.isSafeEntityId)
-          if (!cleanVal) continue
-          pushIfRoom({
-            headerName,
-            value: cleanVal,
-            personaId: entry.ownerPersona,
-            tenant: entry.tenant,
-            source: 'ledger_entity',
-          })
-        }
       }
     }
     return out.sort(
@@ -397,33 +335,6 @@ export function ingestCapturedFrameWith(
   return { entitiesAdded, headersAdded }
 }
 
-const PREFIX_TO_ENTITY: Readonly<Record<string, string>> = {
-  org: 'organization',
-  env: 'environment',
-  seg: 'segment',
-  srv: 'survey',
-  surv: 'survey',
-  ws: 'workspace',
-  proj: 'project',
-  prj: 'project',
-  doc: 'document',
-  cmp: 'company',
-  team: 'team',
-  tm: 'team',
-  usr: 'user',
-  acct: 'account',
-  inv: 'invoice',
-  ord: 'order',
-  cus: 'customer',
-  sub: 'subscription',
-  repo: 'repository',
-  file: 'file',
-  wh: 'webhook',
-  tkt: 'ticket',
-  msg: 'message',
-  fld: 'folder',
-}
-
 const WRAPPER_KEYS: ReadonlySet<string> = new Set(
   'data result results json meta values node nodes edge edges item items record records payload response body output value object entity attributes fields row rows list entries created updated viewer me current info detail details'.split(
     ' ',
@@ -444,12 +355,6 @@ export function singularizeEntity(raw: string): string {
   if (s.endsWith('ses') && s.length > 4) return s.slice(0, -2)
   if (s.endsWith('s') && !s.endsWith('ss') && s.length > 3) return s.slice(0, -1)
   return s
-}
-
-export function entityKindFromIdPrefix(resourceId: string): string | null {
-  const sep = resourceId.indexOf('_')
-  if (sep < 2 || sep > 10) return null
-  return PREFIX_TO_ENTITY[resourceId.slice(0, sep).toLowerCase()] ?? null
 }
 
 export function isWrapperObjectKey(key: string): boolean {

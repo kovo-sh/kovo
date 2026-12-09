@@ -33,10 +33,6 @@ import type { CamAdvisoryLead } from './code-auditor-missions.ts'
 import { rankGraphqlOperations, type RankedGraphqlOperation } from './graphql-op-priority.ts'
 import { resolveGraphqlSurface } from './matrix-sweep-graphql-ops.ts'
 import { enrichMatrixSweepRoutes } from './static-obligation-sweep.ts'
-import {
-  resolveStaticTenantHeaderSurface,
-  type StaticTenantHeaderHint,
-} from './matrix-sweep-tenant-headers.ts'
 import { mergeServerActions } from './next-action-hydrate.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridRoute } from './proxy-grid.ts'
@@ -156,7 +152,8 @@ export interface ProtocolSurface {
   readonly trpcProcedures: readonly BriefingTrpcProcedure[]
   readonly graphqlMounts: readonly string[]
   readonly graphqlOperations: readonly RankedGraphqlOperation[]
-  readonly tenantHeaders: readonly StaticTenantHeaderHint[]
+  /** Tenant-context header names observed on the wire / persona ledger (lower-cased, sorted, deduped). */
+  readonly tenantHeaders: readonly string[]
   readonly rolePremises: readonly BriefingRolePremise[]
   /** Route-bound sink hypotheses, risk-ranked (`sinkHypothesisRisk`); Tier-0 `hyp/*` units + dossiers read these. */
   readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
@@ -307,7 +304,7 @@ export function orderSinkHypothesesByFamilyDiversity<
 /**
  * Resolve the host-known protocol surfaces through the SAME primitives the `--no-llm` matrix sweep uses
  * (`mergeServerActions` + `bindServerActionsToPolicyLeads`, `withSuffixGraphqlOperations` via `resolveGraphqlSurface`,
- * `resolveStaticTenantHeaderSurface`, `buildHostRolePremisesFromPolicy`), so the agentic briefing can never silently
+ * observed ledger tenant headers, `buildHostRolePremisesFromPolicy`), so the agentic briefing can never silently
  * drop a capability the deterministic floor sees. Output order is stable (no input-order or locale dependence).
  */
 export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurface {
@@ -372,11 +369,12 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
     ...(input.sdlOperations ? { sdlOperations: input.sdlOperations } : {}),
     ...(input.policyLeads ? { policyLeads: input.policyLeads } : {}),
   })
-  // Observed ledger header names merge exactly as `planTenantHeaderSwapSlots` merges them with the static scan.
-  const tenant = resolveStaticTenantHeaderSurface({
-    repoDir: input.repoDir ?? null,
-    ...(input.observedTenantHeaders ? { staticHeaders: input.observedTenantHeaders } : {}),
-  })
+  // Tenant headers are only what personas actually sent (wire/ledger observations), never a static source guess.
+  const tenantHeaders = [
+    ...new Set(
+      (input.observedTenantHeaders ?? []).map(h => h.trim().toLowerCase()).filter(Boolean),
+    ),
+  ].sort()
   const rolePremises = surfaceRolePremises(leads, input.hostRolePremises ?? [])
   // Guard-bound (role-guard lead / role premise) privileged mutations rank first on every downstream surface.
   const graphqlOperations = rankGraphqlOperations(
@@ -389,7 +387,7 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
     trpcProcedures: Object.freeze(surfaceTrpcProcedures(trpcSurfaceRoutes(input))),
     graphqlMounts: Object.freeze([...graphql.mounts]),
     graphqlOperations: Object.freeze(graphqlOperations),
-    tenantHeaders: Object.freeze([...tenant.hints]),
+    tenantHeaders: Object.freeze(tenantHeaders),
     rolePremises: Object.freeze(rolePremises),
     sinkHypotheses: Object.freeze(sinkHypotheses),
   })

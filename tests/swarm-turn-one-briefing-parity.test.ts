@@ -2,7 +2,7 @@
  * `--no-llm` vs `agentic` protocol-surface seam parity (<2s, hermetic).
  *
  * Locks that:
- *   1. every GraphQL op/mount, bound role premise, Server Action, and tenant-header slot the deterministic floor
+ *   1. every GraphQL op/mount, bound role premise, Server Action, and observed tenant header the deterministic floor
  *      (matrix sweep) consumes is visible on the shared `buildProtocolSurface` (agentic dominates or equals `--no-llm`);
  *   2. static `trpc:` / `#trpc:` route forms project onto the observed live tRPC mount;
  *   3. the authenticated Next.js Server Action harvest follows the landing redirect + chunk map and persists every action.
@@ -23,7 +23,6 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { buildProtocolSurface } from '../src/server/engine/app-knowledge-index.ts'
 import { withSuffixGraphqlOperations } from '../src/server/engine/matrix-sweep-graphql-ops.ts'
-import { resolveStaticTenantHeaderSurface } from '../src/server/engine/matrix-sweep-tenant-headers.ts'
 import { mergeServerActions } from '../src/server/engine/next-action-hydrate.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import type { RuntimeServerAction } from '../src/server/engine/probing-helpers.ts'
@@ -151,11 +150,9 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
     for (const a of merged) assert.ok(ids.has(a.actionId))
   })
 
-  it('every tenant-header slot the --no-llm planner builds is visible to the agentic swarm', () => {
-    const statics = resolveStaticTenantHeaderSurface({ repoDir })
-    const names = new Set(surface.tenantHeaders.map(h => h.headerName))
-    assert.deepEqual(statics.headers, ['x-team-id'])
-    for (const h of statics.headers) assert.ok(names.has(h))
+  it('tenant headers are only the ones personas sent (never a static source scan)', () => {
+    // The repo source reads `x-team-id`, but no persona has sent it: the surface lists nothing.
+    assert.deepEqual(surface.tenantHeaders, [])
     const principals = [
       {
         id: 'team_a_owner',
@@ -175,11 +172,14 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
       },
     ] as const
     const ledger = new PersonaObjectLedger({ principals: [...principals] })
-    ledger.recordObservedTenantHeaders('team_a_owner', { 'x-team-id': 'team_a_9f2k' })
+    ledger.recordObservedTenantHeaders('team_a_owner', { 'X-Team-Id': 'team_a_9f2k' })
     ledger.recordObservedTenantHeaders('team_b_owner', { 'x-team-id': 'team_b_4c7q' })
-    const hydrated = ledger.listTenantHeaders(undefined, { staticHeaderNames: statics.headers })
-    assert.ok(hydrated.length >= 2, 'ledger hydrates tenant headers for both personas')
-    for (const h of hydrated) assert.ok(names.has(h.headerName), h.headerName)
+    const observed = buildProtocolSurface({
+      routes: ROUTES,
+      observedTenantHeaders: ledger.listTenantHeaders().map(h => h.headerName),
+      repoDir,
+    })
+    assert.deepEqual(observed.tenantHeaders, ['x-team-id'])
   })
 })
 

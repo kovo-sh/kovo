@@ -130,7 +130,6 @@
     "src/server/engine/live-turn-driver.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/engine/matrix-sweep-graphql-ops.ts": { "COUNT-CAP-CONST": 1, "WORDLIST-REGEX": 2 },
     "src/server/engine/matrix-sweep-protocol-slots.ts": { "WORDLIST-REGEX": 8 },
-    "src/server/engine/matrix-sweep-tenant-headers.ts": { "WORDLIST-REGEX": 5 },
     "src/server/engine/multirepo-layout.ts": { "COUNT-CAP-CONST": 2 },
     "src/server/engine/next-action-hydrate.ts": { "WORDLIST-REGEX": 7 },
     "src/server/engine/persona-object-ledger.ts": { "COUNT-CAP-CONST": 5, "WORDLIST-REGEX": 5 },

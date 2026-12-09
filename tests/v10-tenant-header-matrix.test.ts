@@ -3,9 +3,7 @@
  *
  * Covers:
  *   1. `PersonaObjectLedger` tenant-context header allowlist recording, secret/auth rejection,
- *      32-entry cap per persona, `WireExemplar` harvesting, and entity-kind derivation.
- *   2. `extractStaticTenantHeaders` bounded scan across `src/` / `packages/` / `apps/` (TS/JS/RB/PY)
- *      with adjacent route hints and skip-dir enforcement.
+ *      32-entry cap per persona, `WireExemplar` harvesting, and no entity-derived header guesses.
  *   3. `planTenantHeaderSwapSlots` + `buildMatrixSweepPlan` wiring: skips equal values
  *      (`victimVal === attackerVal`), honors the scaled slot budget and remaining `maxSlots` bounds.
  *   4. Loopback E2E (`executeAutorizeReplay` anomaly detection):
@@ -15,10 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
@@ -26,7 +21,6 @@ import {
   type AutorizeReplayTransport,
 } from '../src/server/engine/autorize-replay.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import { extractStaticTenantHeaders } from '../src/server/engine/matrix-sweep-tenant-headers.ts'
 import {
   MAX_TENANT_HEADERS_PER_PERSONA,
   PersonaObjectLedger,
@@ -86,7 +80,7 @@ function makePersonas(origin: string): Map<string, ResolvedPersona> {
   )
 }
 
-test('1: PersonaObjectLedger records only allowlisted non-secret tenant headers, caps at 32, and derives from entities', () => {
+test('1: PersonaObjectLedger records only allowlisted non-secret tenant headers, caps at 32, and never derives from entities', () => {
   const ledger = new PersonaObjectLedger({ principals: PRINCIPALS })
 
   const added = ledger.recordObservedTenantHeaders('org_a_owner', {
@@ -142,7 +136,7 @@ test('1: PersonaObjectLedger records only allowlisted non-secret tenant headers,
     [['x-team-id', 'team_org_b_02', 'wire_exemplar']],
   )
 
-  // Entity-kind derivation when staticHeaderNames are provided (`environment` -> `x-environment-id`).
+  // Ledger entities never project into tenant headers: only headers a persona actually sent are listed.
   ledger.record({
     resourceId: 'env_org_a_9001',
     entityKind: 'environment',
@@ -152,24 +146,9 @@ test('1: PersonaObjectLedger records only allowlisted non-secret tenant headers,
     fieldName: 'environmentId',
     mintSource: 'resource_harvest',
   })
-  const withStatic = ledger.listTenantHeaders('org_a_owner', {
-    staticHeaderNames: ['x-environment-id', 'x-team-id'],
-  })
-  assert.ok(
-    withStatic.some(
-      h =>
-        h.headerName === 'x-environment-id' &&
-        h.value === 'env_org_a_9001' &&
-        h.source === 'ledger_entity',
-    ),
-  )
-  assert.ok(
-    withStatic.some(
-      h =>
-        h.headerName === 'x-team-id' &&
-        h.value === 'team_org_a_01' &&
-        h.source === 'observed_header',
-    ),
+  assert.deepEqual(
+    ledger.listTenantHeaders('org_a_owner').map(h => [h.headerName, h.value, h.source]),
+    stored.map(h => [h.headerName, h.value, h.source]),
   )
 
   // Cap enforcement: at most 32 tenant-header entries per persona.
@@ -178,62 +157,6 @@ test('1: PersonaObjectLedger records only allowlisted non-secret tenant headers,
     capLedger.recordObservedTenantHeaders('org_a_owner', { 'x-team-id': `team_cap_${i}` })
   }
   assert.equal(capLedger.listTenantHeaders('org_a_owner').length, MAX_TENANT_HEADERS_PER_PERSONA)
-})
-
-test('2: extractStaticTenantHeaders scans src/packages/apps across TS/JS/RB/PY and ignores secrets & skip dirs', t => {
-  const repoDir = mkdtempSync(join(tmpdir(), 'kovo-tenant-hdr-scan-'))
-  t.after(() => rmSync(repoDir, { recursive: true, force: true }))
-
-  mkdirSync(join(repoDir, 'packages', 'trpc'), { recursive: true })
-  mkdirSync(join(repoDir, 'apps', 'web'), { recursive: true })
-  mkdirSync(join(repoDir, 'src', 'controllers'), { recursive: true })
-  mkdirSync(join(repoDir, 'src', 'tests'), { recursive: true })
-  mkdirSync(join(repoDir, 'node_modules', 'pkg'), { recursive: true })
-
-  writeFileSync(
-    join(repoDir, 'packages', 'trpc', 'context.ts'),
-    `export function createContext(req: Request) {
-      const teamId = req.headers.get('x-team-id')
-      const auth = req.headers.get('authorization')
-      const route = '/api/trpc/recipient.suggestions.find'
-      return { teamId, auth, route }
-    }\n`,
-  )
-  writeFileSync(
-    join(repoDir, 'apps', 'web', 'middleware.js'),
-    `export function mw(req) { return req.headers['x-org-id'] || req.headers['x-api-key'] }\n`,
-  )
-  writeFileSync(
-    join(repoDir, 'src', 'controllers', 'members_controller.rb'),
-    `def index; tenant = request.headers['HTTP_X_TENANT_ID']; ws = request.headers['X-Workspace-Id']; end\n`,
-  )
-  writeFileSync(
-    join(repoDir, 'src', 'views.py'),
-    `def list_items(request):\n    env_id = request.META.get('HTTP_X_ENVIRONMENT_ID')\n    return env_id\n`,
-  )
-  // Must be ignored (skip dirs: tests/, node_modules/)
-  writeFileSync(
-    join(repoDir, 'src', 'tests', 'fixture.ts'),
-    `const ignored = req.headers.get('x-account-id')\n`,
-  )
-  writeFileSync(
-    join(repoDir, 'node_modules', 'pkg', 'index.js'),
-    `const ignored = req.headers['x-project-id']\n`,
-  )
-
-  const res = extractStaticTenantHeaders(repoDir)
-  assert.deepEqual(res.headers, [
-    'x-environment-id',
-    'x-org-id',
-    'x-team-id',
-    'x-tenant-id',
-    'x-workspace-id',
-  ])
-  assert.ok(res.filesScanned >= 4)
-  const teamHint = res.hints.find(h => h.headerName === 'x-team-id')
-  assert.ok(teamHint)
-  assert.ok(teamHint.files.includes('packages/trpc/context.ts'))
-  assert.ok(teamHint.routeHints.includes('/api/trpc/recipient.suggestions.find'))
 })
 
 test('3: Autorize replay skips identical/single-sided tenant headers and replays distinct victim/attacker tenant headers', async () => {

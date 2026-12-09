@@ -14,7 +14,6 @@ import { redact, type NamedSecret } from '../redact.ts'
 import { isOpaqueResourceId, type ResourceSampleRow } from '../resource-harvest.ts'
 import type { EntityHandleScope } from './engine-types.ts'
 import {
-  entityKindFromIdPrefix,
   entityKindFromKeyWith,
   extractRedirectPathEntities,
   firstEntityKindWith,
@@ -23,14 +22,13 @@ import {
   isWrapperObjectKey,
   PersonaTenantHeaderTracker,
   singularizeEntity,
-  type ListTenantHeadersOptions,
   type ObservedTenantHeader,
   type TenantHeaderSource,
 } from './persona-tenant-headers.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireExemplar } from './wire-template-catalog.ts'
 
-export type { ListTenantHeadersOptions, ObservedTenantHeader, TenantHeaderSource }
+export type { ObservedTenantHeader, TenantHeaderSource }
 
 export type PersonaObjectMintSource = 'resource_harvest' | 'browser' | 'live_create'
 
@@ -100,11 +98,6 @@ export interface RedirectOrPathIngestInput {
 
 export const TENANT_CONTEXT_HEADER_RE = /^x-(?:team|org|organization|organisation|workspace|tenant|environment|project|account)-id$/i
 export const MAX_TENANT_HEADERS_PER_PERSONA = 32
-export const TENANT_HEADER_TO_ENTITY_KINDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'x-team-id': ['team'], 'x-org-id': ['organization', 'organisation', 'org'],
-  'x-organization-id': ['organization', 'organisation', 'org'], 'x-organisation-id': ['organisation', 'organization', 'org'],
-  'x-workspace-id': ['workspace'], 'x-tenant-id': ['tenant'], 'x-environment-id': ['environment'], 'x-project-id': ['project'], 'x-account-id': ['account'],
-})
 
 const MAX_DEEP_DEPTH = 14
 const MAX_VISITED_NODES = 512
@@ -278,7 +271,7 @@ export function extractDeepEntityIds(
               entityKind = entityKindFromKey(ancestors[i]!)
             }
           }
-          entityKind ??= entityKindFromIdPrefix(clean) ?? pathHint ?? 'resource'
+          entityKind ??= pathHint ?? 'resource'
           const dedupKey = `${entityKind}|${key}|${clean}`
           if (!seen.has(dedupKey)) {
             seen.add(dedupKey)
@@ -325,12 +318,7 @@ export function parsePersonaIdentity(
     if (tenant && role) return { tenant, role }
   }
 
-  // Fallback heuristics for dash/underscore role suffixes (e.g. `acme-admin`, `org_b_member`).
-  const roleSuffix = /[-_](owner|admin|member|editor|viewer|readonly|guest|staff|manager)$/.exec(lower)
-  if (roleSuffix?.[1]) {
-    const tenant = lower.slice(0, roleSuffix.index) || 'unresolved'
-    return { tenant, role: roleSuffix[1] }
-  }
+  // No name-suffix role guessing: an undeclared handle is its own opaque tenant at the default member role.
   return { tenant: lower, role: 'member' }
 }
 
@@ -364,11 +352,9 @@ export class PersonaObjectLedger {
     this.maxEntries = Math.max(16, opts.maxEntries ?? DEFAULT_MAX_ENTRIES)
     this.tenantHeaderTracker = new PersonaTenantHeaderTracker({
       headerPattern: TENANT_CONTEXT_HEADER_RE,
-      kindsByHeader: TENANT_HEADER_TO_ENTITY_KINDS,
       maxPerPersona: MAX_TENANT_HEADERS_PER_PERSONA,
       isSecretKey,
       isSafeEntityId: isSafeNonSecretEntityId,
-      entityKindFromKey,
       resolveIdentity: persona => parsePersonaIdentity(persona, this.personaMeta),
     })
     if (opts.principals) this.registerPrincipals(opts.principals)
@@ -453,7 +439,6 @@ export class PersonaObjectLedger {
       const fieldName = rawKey || 'id'
       const entityKind = entityKindFromKey(fieldName)
         ?? entityKindFromPath(row.collectionPath || row.endpoint)
-        ?? entityKindFromIdPrefix(row.resourceId)
         ?? 'resource'
       const method = (row.method || 'GET').toUpperCase()
       const template = normalizeSampleTemplate(method, row.endpoint || row.collectionPath || '/')
@@ -520,9 +505,9 @@ export class PersonaObjectLedger {
     return this.tenantHeaderTracker.recordObserved(personaId, headers, opts)
   }
 
-  /** List recorded tenant headers (plus entity-derived fallbacks when `opts.staticHeaderNames` is given). */
-  listTenantHeaders(personaId?: string, opts: ListTenantHeadersOptions = {}): ObservedTenantHeader[] {
-    return this.tenantHeaderTracker.list(this.entries.values(), personaId, opts)
+  /** List tenant headers personas actually sent (wire-observed / exemplar-replayed; never entity-derived guesses). */
+  listTenantHeaders(personaId?: string): ObservedTenantHeader[] {
+    return this.tenantHeaderTracker.list(personaId)
   }
 
   /** Ingest a Plane-1 `CapturedWireFrame`: observed tenant headers + JSON/Flight/path/request entity IDs. */
