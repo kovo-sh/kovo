@@ -78,6 +78,7 @@ test('signal stop counts final seam verdicts once, including a separate direct p
     {
       runId: 'run',
       seam: {
+        browser: null,
         storage: {
           event() {},
           listEndpoints: () => [],

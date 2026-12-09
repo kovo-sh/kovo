@@ -215,6 +215,11 @@ export interface ExploreScriptInput {
   readonly args?: Readonly<Record<string, unknown>>
   /** Wall-clock bound of the single round (defaults to the host's proof-round timeout). */
   readonly timeoutMs?: number
+  /**
+   * Host-supplied (never script-supplied) worker scratch binding: every exchange of the round is archived untruncated
+   * (exact-scrubbed) under `<scratchDir>/exchanges/`, cited at `containerDir` (default `/kovo-scratch/exchanges`).
+   */
+  readonly archive?: { readonly scratchDir: string; readonly containerDir?: string }
 }
 
 export interface ExploreScriptExchange {

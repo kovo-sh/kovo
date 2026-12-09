@@ -13,8 +13,6 @@
  * result in a structured tool error (exit 2).
  */
 import type { Tool } from '@earendil-works/pi-ai'
-import { quotePosixShellArg } from '../../../shared/curl-parser.ts'
-import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import { parseCodingSwarmCommand } from './builtin-command-parser.ts'
@@ -32,6 +30,8 @@ export interface CodingSwarmToolHandlers {
   kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
   /** Every non-builtin command (`argv` is the parsed `command`). */
   shell(command: string, argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
+  /** A successful builtin's exact output piped through one validated stdin-only filter (`parsed.pipeArgv`). */
+  pipeBuiltin(output: string, filterArgv: readonly string[]): Promise<CodingSwarmToolOutput>
   counter(name: string): void
 }
 
@@ -124,15 +124,7 @@ async function dispatchBash(
       h,
     )
     if (parsed.pipeTail === undefined || result.exitCode !== 0) return result
-    // The sandbox accepts a command string. Quote argv and transport the output literally, including NUL bytes.
-    const input = result.text.replace(/\\/g, '\\\\').replace(/\0/g, '\\0000')
-    const filter = parsed.pipeArgv.map(quotePosixShellArg).join(' ')
-    const command = `printf %b ${quotePosixShellArg(input)} | ${filter}`
-    if (Buffer.byteLength(command) > MAX_SHELL_COMMAND_BYTES) {
-      return { exitCode: 1, text: 'bash: builtin output exceeds the sandbox pipe limit' }
-    }
-    // The filter args contain no file operands. Only the command name is relevant to the host fallback.
-    return h.shell(command, [parsed.pipeArgv[0]], undefined)
+    return h.pipeBuiltin(result.text, parsed.pipeArgv)
   }
   const argv = splitCommandLine(a.command.trim())
   if (argv === null) return usageError('bash: unbalanced quotes')

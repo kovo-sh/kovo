@@ -1,0 +1,182 @@
+/**
+ * Where a coding-swarm worker's run artifacts live and how commands reach them (split from `worker-loop.ts`).
+ *
+ *   - Workspace: with a `SwarmWorkspace` the worker's private host scratch (spills, checkpoint, board / surface-map
+ *     briefs, the untruncated explore exchange archive, `last-run.out`) is mounted read/write at `/kovo-scratch` in
+ *     its own sandbox container, so EVERY command — `jq`, `rg`, `python3`, `ast-grep` over scratch files included —
+ *     runs there and every path the model sees is the container path.
+ *   - Without a workspace the scratch stays host-only: paths are host paths, and the read-only fallback
+ *     (`ls`, `cat`, `sed -n 'A,Bp'`) serves scratch + repo reads when no sandbox can see them.
+ *   - Builtin pipes (`kovo-run ... | jq ...`): the builtin output lands in `last-run.out` and the filter reads it in the
+ *     sandbox (`cat /kovo-scratch/last-run.out | <filter>`); without a mount it travels inline, bounded by the
+ *     registered `MAX_SHELL_COMMAND_BYTES`.
+ */
+import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { quotePosixShellArg } from '../../../shared/curl-parser.ts'
+import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
+import type { KovoScanRuntime, RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
+import { renderSandboxResult, usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
+
+/** A worker's dedicated sandbox with its private scratch mounted (`rt.openWorkspace`). */
+export interface SwarmWorkspace {
+  /** Host path of the worker's private scratch dir (the host writes spills / archives here). */
+  readonly scratchDir: string
+  /** Container path the scratch dir is mounted at (`/kovo-scratch`). */
+  readonly mountedAt: string
+  /** Shell on the worker's own container (scratch mounted read/write). */
+  readonly sandbox: RuntimeSandboxPort
+  /** Dispose the container and remove the scratch dir (idempotent). */
+  release(): Promise<void>
+}
+
+/** The builtin-pipe handoff file (overwritten per pipe). */
+const LAST_RUN_FILE = 'last-run.out'
+
+type ReadOnlyRepo = NonNullable<KovoScanRuntime['repo']> & {
+  listFiles?(prefix?: string): Promise<readonly string[]>
+}
+
+function errorStatus(err: unknown): number | undefined {
+  if (typeof err !== 'object' || err === null) return undefined
+  const e = err as { status?: unknown; statusCode?: unknown; cause?: unknown }
+  for (const v of [e.status, e.statusCode]) if (typeof v === 'number') return v
+  return e.cause !== undefined && e.cause !== err ? errorStatus(e.cause) : undefined
+}
+
+export function errorName(err: unknown): string {
+  return typeof err === 'object' && err !== null && typeof (err as Error).name === 'string'
+    ? (err as Error).name
+    : ''
+}
+
+export function errorSummary(err: unknown): string {
+  const status = errorStatus(err)
+  const msg = err instanceof Error ? err.message : String(err)
+  return `${errorName(err) || 'Error'}${status !== undefined ? ` (status ${status})` : ''}: ${msg}`
+}
+
+function within(root: string, p: string): boolean {
+  const rel = relative(root, p)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+/** One worker's scratch: host root for writes, the model-visible root for every rendered path. */
+export class WorkerScratch {
+  readonly root: string
+  /** `/kovo-scratch` inside a workspace, else the host root. */
+  readonly shownRoot: string
+
+  constructor(hostDir: string, workspace: SwarmWorkspace | undefined) {
+    this.root = resolve(hostDir)
+    this.shownRoot = workspace?.mountedAt ?? this.root
+  }
+
+  /** Host path -> the path commands see. */
+  shown(hostPath: string): string {
+    const rel = relative(this.root, resolve(hostPath))
+    return rel === '' ? this.shownRoot : join(this.shownRoot, rel)
+  }
+
+  /** Explore exchange archive binding for `kernel.runExploreScript` (host write dir + rendered container dir). */
+  exploreArchive(): { readonly scratchDir: string; readonly containerDir: string } {
+    return { scratchDir: this.root, containerDir: this.shown(join(this.root, 'exchanges')) }
+  }
+
+  isHostPath(p: string): boolean {
+    return isAbsolute(p) && within(this.root, resolve(p))
+  }
+
+  private async readLines(p: string, start: number, end: number, repo: ReadOnlyRepo | null) {
+    if (this.isHostPath(p)) {
+      const lines = (await readFile(resolve(p), 'utf8')).split('\n')
+      return lines.slice(start - 1, end).join('\n')
+    }
+    if (!repo) throw new Error('no source checkout on this run')
+    return repo.readSlice(p, start, end)
+  }
+
+  /** Read-only fallback (no sandbox can see the path) over host scratch + repo; `null` = unsupported command. */
+  async readOnly(argv: string[], repo: ReadOnlyRepo | null): Promise<CodingSwarmToolOutput | null> {
+    const [cmd, ...args] = argv
+    try {
+      if (cmd === 'cat' && args.length === 1) {
+        return {
+          exitCode: 0,
+          text: await this.readLines(args[0]!, 1, Number.MAX_SAFE_INTEGER, repo),
+        }
+      }
+      if (cmd === 'sed' && args.length === 3 && args[0] === '-n') {
+        const m = /^(\d+),(\d+)p$/.exec(args[1]!)
+        if (!m) return { exitCode: 2, text: "sed: only -n 'A,Bp' <file> is supported" }
+        return {
+          exitCode: 0,
+          text: await this.readLines(args[2]!, Number(m[1]), Number(m[2]), repo),
+        }
+      }
+      if (cmd === 'ls') return await this.ls(args, repo)
+    } catch (err) {
+      return { exitCode: 1, text: `${cmd}: ${errorSummary(err)}` }
+    }
+    return null
+  }
+
+  private async ls(args: string[], repo: ReadOnlyRepo | null): Promise<CodingSwarmToolOutput> {
+    const paths: string[] = []
+    let options = true
+    // Accept common display flags while retaining the repo port's names-only output.
+    for (const arg of args) {
+      if (options && arg === '--') options = false
+      else if (!options || !arg.startsWith('-') || arg === '-') paths.push(arg)
+      else if (!/^(?:-[1aAhl]+|--all|--almost-all|--human-readable)$/.test(arg))
+        return usageError(`ls: unsupported option: ${arg}`)
+    }
+    const listings: string[] = []
+    for (const path of paths.length > 0 ? paths : ['.']) {
+      const scratch = this.isHostPath(path)
+      const base = scratch ? this.root : repo?.rootDir
+      if (!base) return { exitCode: 1, text: 'ls: no source listing on this run' }
+      const root = resolve(base)
+      const abs = resolve(root, path)
+      const outside = { exitCode: 1, text: `ls: path outside the read-only root: ${path}` }
+      if (!within(root, abs)) return outside
+      const actual = path === '.' ? root : await realpath(abs)
+      if (path !== '.' && !within(await realpath(root), actual)) return outside
+      if (path !== '.' && (await stat(actual)).isFile()) listings.push(path)
+      else if (scratch) listings.push((await readdir(actual)).sort().join('\n'))
+      else if (repo?.listFiles)
+        listings.push((await repo.listFiles(relative(root, abs) || undefined)).join('\n'))
+      else return { exitCode: 1, text: 'ls: no source listing on this run' }
+    }
+    return { exitCode: 0, text: listings.filter(Boolean).join('\n') }
+  }
+
+  /**
+   * Pipe a successful builtin's exact output through one stdin-only filter in the sandbox. The output is written to
+   * `last-run.out` first (readable afterwards); a mounted workspace reads it in place, otherwise it rides inline.
+   * `null` = no sandbox can run the filter.
+   */
+  async pipeBuiltin(
+    output: string,
+    filterArgv: readonly string[],
+    sandbox: RuntimeSandboxPort | undefined,
+    mounted: boolean,
+  ): Promise<CodingSwarmToolOutput | null> {
+    if (!sandbox) return null
+    const file = join(this.root, LAST_RUN_FILE)
+    await writeFile(file, output)
+    const filter = filterArgv.map(quotePosixShellArg).join(' ')
+    let source = `cat ${quotePosixShellArg(this.shown(file))}`
+    if (!mounted) {
+      // The sandbox cannot see host scratch: transport the output literally, including NUL bytes.
+      const input = output.replace(/\\/g, '\\\\').replace(/\0/g, '\\0000')
+      source = `printf %b ${quotePosixShellArg(input)}`
+    }
+    const command = `${source} | ${filter}`
+    if (Buffer.byteLength(command) > MAX_SHELL_COMMAND_BYTES) {
+      return { exitCode: 1, text: 'bash: builtin output exceeds the sandbox pipe limit' }
+    }
+    const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.shownRoot } })
+    return { exitCode: r.exitCode, text: renderSandboxResult(r) }
+  }
+}

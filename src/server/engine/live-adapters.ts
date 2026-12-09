@@ -5,6 +5,10 @@
  * oracles), and native `Store` persistence + `FindingSink` + terminal run closure.
  */
 import { join } from 'node:path'
+import { createBrowserPort } from '../boundary/browser/port.ts'
+import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
+import { bindScopedBrowserGrant, type ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
+import type { Grant } from '../boundary/transport/broker.ts'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { countSeamCounter, isSeamCounter } from '../core/ports/run-graph.ts'
@@ -289,6 +293,13 @@ function liveSeamReplCapacity(session: LiveSeamSession, assetConcurrency: number
   return resolveLiveSandboxReplCapacity(session.run.workerConcurrency, assetConcurrency ?? session.run.workerConcurrency)
 }
 
+/** The run's ONE `ScopedBrowser`, grant-bound to the approved origins; leases never close it (the run releases it). */
+function bindLiveSeamBrowser(browser: ScopedBrowser | null, grant: Grant, origins: readonly string[]): ScopedBrowserRuntime | null {
+  if (!browser) return null
+  const port = createBrowserPort({ openBrowser: async () => ({ browser, close: async () => undefined }) })
+  return bindScopedBrowserGrant({ port, grant, allowedOrigins: origins })
+}
+
 /**
  * Build the live C17 Swarm execution seam over the shared `RunSession` (and its ONE `SessionStaticSurface`). `handoff`
  * is the session's finished pre-swarm `$0` stage: its frozen result and the exchanges it sent (they close coverage with
@@ -542,6 +553,7 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
     storage: host.storage, v9Transport, v9RaceTransport,
     v9Llm: { turnDriver: v9TurnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow },
     ...(v9WebSocketTransport ? { v9WebSocketTransport } : {}),
+    browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins]), // real rendered visits (`rt.browser`)
     v9OracleHandlers, v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
     personaLedger, wireCatalog, credentialProvenance, frontierStore: host.frontierStore,
     capturedWireVault: host.capturedWireVault, ...(handoff.preSwarm ? { preSwarm: handoff.preSwarm } : {}),
