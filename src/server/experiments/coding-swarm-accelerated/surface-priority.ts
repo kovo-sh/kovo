@@ -115,7 +115,7 @@ export function stratifyOps<T extends PrioritizableOp>(
   const ranked = new Map<number, T[]>()
   const unranked: T[] = []
   for (const op of ops) {
-    const rank = familyPriorityRanks.get(extractRouteFamily(op.pathTemplate))
+    const rank = familyPriorityRanks.get(extractRouteFamily(op.pathTemplate, op.opId))
     if (rank === undefined) {
       unranked.push(op)
       continue

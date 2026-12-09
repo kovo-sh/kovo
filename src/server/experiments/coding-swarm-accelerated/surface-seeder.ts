@@ -33,7 +33,11 @@ import {
   WITNESS_KERNEL_ORACLES,
 } from '../../verify/compiler/trace-to-kernel.ts'
 import type { NonAuthzOracleFamily } from '../../verify/inline/non-authz-dispatch.ts'
-import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
+import {
+  detectOperationProtocol,
+  type FamilyPriorityRanks,
+  type OperationProtocol,
+} from '../../core/coverage/obligation-priority.ts'
 import {
   buildCompactRouteCatalog,
   rankRouteFamiliesWithLlm,
@@ -49,7 +53,15 @@ const AREA_FAMILIES: readonly AreaFamily[] = Object.freeze([
   'session_and_state',
 ])
 
-type SurfaceProtocol = 'rest' | 'graphql' | 'trpc' | 'next_action'
+type SurfaceProtocol = 'rest' | 'graphql' | 'trpc' | 'jsonrpc' | 'next_action'
+/** Shared operation-protocol identity (`detectOperationProtocol`) -> the seeder's surface protocol enum. */
+const SURFACE_PROTOCOL: Readonly<Record<OperationProtocol, SurfaceProtocol>> = {
+  'next-action': 'next_action',
+  graphql: 'graphql',
+  trpc: 'trpc',
+  jsonrpc: 'jsonrpc',
+  rest: 'rest',
+}
 /** Where an op came from: the broker vault, a projected template source, or a mined repo-test route. */
 type SurfaceSource =
   | 'vault'
@@ -184,13 +196,9 @@ class OpFolder {
     const bare = rawPath.split('?')[0] || '/'
     const pathTemplate = normalizeRouteTemplate(bare)
     const procs = trpcProceduresOf(bare)
-    const protocol: SurfaceProtocol = opId?.startsWith('gql:')
-      ? 'graphql'
-      : opId?.startsWith('next-action:')
-        ? 'next_action'
-        : procs
-          ? 'trpc'
-          : 'rest'
+    // Shared detector reads bare (`next-action:<id>`) and full (`POST /page#next-action:<id>`) protocol opIds alike.
+    const detected = SURFACE_PROTOCOL[detectOperationProtocol(bare, opId)]
+    const protocol: SurfaceProtocol = detected === 'rest' && procs ? 'trpc' : detected
     const id = opId ?? (procs ? `trpc:${procs.join(',')}` : `${upper} ${pathTemplate}`)
     let draft = this.byId.get(id)
     if (!draft) {
