@@ -3,6 +3,8 @@
  * when randomized interleaved trials (>= 3 doses incl. zero, >= 6 samples each, no periodic schedule) show no
  * baseline drift, strictly monotonic medians, one-sided Mann-Whitney p < 0.01 for every dose vs. zero, and an
  * OLS dose-response with a realistic slope and R² >= 0.85. CPU-bound busy-waits (`sqlite_randomblob`) are banned.
+ * Dose provenance: each trial carries exactly one dose-varying request arg whose only varying span is the
+ * dose numeral, opened by injection syntax; a bare / JSON-scalar `?wait_ms=` parameter never confirms.
  */
 
 const TIMING_DOSE_ORACLE_ID = 'timing_dose' as const
@@ -22,12 +24,20 @@ export type TimingDoseReasonCode =
   | 'timing_dose_not_significant'
   | 'timing_dose_slope_out_of_bounds'
   | 'timing_dose_poor_linear_fit'
+  | 'timing_dose_carrier_unbound'
+  | 'timing_dose_carrier_frame_drift'
+  | 'timing_dose_bare_scalar_carrier'
 
 /** One host-timed trial: `seq` is the host send order, `doseSeconds` the requested delay. */
 export interface TimingDoseTrial {
   readonly seq: number
   readonly doseSeconds: number
   readonly latencyMs: number
+  /**
+   * Dose wire provenance: every host-decoded request arg value that varied across the host's trial schedule (dose
+   * literal in place). Exactly one per trial; an empty list (no decodable varying arg) fails closed.
+   */
+  readonly carrierArgs: readonly string[]
 }
 export interface TimingDoseInput {
   readonly mechanism: string
@@ -80,6 +90,80 @@ const NEED_MONO = 'strictly_monotonic_dose_medians'
 const NEED_SIG = 'mann_whitney_p_below_alpha_every_dose'
 const NEED_SLOPE = 'realistic_dose_response_slope'
 const NEED_FIT = 'linear_dose_response_r2'
+const NEED_CARRIER = 'dose_numeral_embedded_in_injected_construct'
+/** Dose numeral span (`2`, `0.06`, `00:00:02.000`): the only carrier part allowed to vary with the dose. */
+const DOSE_NUMERAL_RE = /^[0-9.:]+$/
+const DIGIT_RE = /[0-9]/
+/** `c` continues a numeral: a digit, or a `.` / `:` separator whose outward neighbour `n` is a digit. */
+const inNumeral = (c?: string, n?: string) =>
+  DIGIT_RE.test(c ?? '') || ((c === '.' || c === ':') && DIGIT_RE.test(n ?? ''))
+/** Injection syntax: a char beyond letters, digits, spaces and number / key-value punctuation (\t \n count). */
+const INJECTION_SYNTAX_RE = /[^\p{L}\p{N} ._:,+\-=/]/u
+const WORD_END_RE = /[\p{L}\p{N}_]$/u
+
+/** True when the innermost unclosed bracket of `s` is a call paren `word(`. */
+function insideCall(s: string): boolean {
+  const open: number[] = []
+  for (let i = 0; i < s.length; i += 1) {
+    if ('([{'.includes(s[i]!)) open.push(i)
+    else if (')]}'.includes(s[i]!)) open.pop()
+  }
+  const at = open.at(-1)
+  return at !== undefined && s[at] === '(' && WORD_END_RE.test(s.slice(0, at))
+}
+
+/**
+ * `lead` ends in command position: `cmd [args ...]` after a statement separator (`;|&` newline backtick `$(`), a
+ * quoted call-argument opener (`exec('`), a Ruby `#{` or a template `<%`.
+ */
+function commandPosition(lead: string): boolean {
+  const seps = /[;|&\n\r`]|\$\(|[\p{L}\p{N}_]\( *\[? *['"]|#\{|<%=?/u
+  const pieces = lead.replace(/\$\{IFS\}/gu, ' ').split(seps)
+  const cmd = pieces.at(-1)!.trim()
+  return pieces.length > 1 && /^[\p{L}_][\w.-]*(?: +(?:-{1,2}|\/)?[\w.-]+)*$/u.test(cmd)
+}
+
+/**
+ * The dose numeral is an operand of code, never a data value: not unit-suffixed (`2s`, `2 ms`, `2e3`) nor glued
+ * to a word char, and the prefix (trailing spaces dropped) ends in a call `word(`, a call argument `word(a,`,
+ * arithmetic on a word or `)`, a command in statement position (`;sleep 2`, `$(ping -n 2`), or a quoted clock
+ * literal after a keyword (`DELAY '00:00:02'`). Key-value, option, block, list, markup and delimiter slots never
+ * qualify. Known residuals (text-indistinguishable from a sleep): call-shaped DSLs (`timeout(2)`); a script / line
+ * config whose statement is `word N` after a separator or opener (`a; wait 2`, `a\nwait 2`, `fn('wait 2')`,
+ * `#{wait 2}`, `<%= wait 2 %>`); a quoted clock after a keyword (`interval '00:00:02'`); arithmetic on a word
+ * outside JSON (`(until:now+2)`).
+ */
+function codeOperandSlot(prefix: string, suffix: string, clock: boolean): boolean {
+  if (/^[ \t_\u00a0]*\p{L}/u.test(suffix) || WORD_END_RE.test(prefix)) return false
+  let lead = prefix.replace(/ +$/u, '')
+  const quote = lead.at(-1)
+  if (quote === "'" || quote === '"') {
+    if (!suffix.startsWith(quote)) return false
+    lead = lead.slice(0, -1).replace(/ +$/u, '')
+    return clock ? WORD_END_RE.test(lead) : commandPosition(lead)
+  }
+  if (lead.endsWith(',')) return insideCall(lead)
+  if (/[+-]$/u.test(lead)) return /[\p{L}\p{N}_)] *[+-]$/u.test(lead)
+  if (lead.endsWith('(')) return WORD_END_RE.test(lead.slice(0, -1))
+  return commandPosition(lead)
+}
+
+/** The shared-frame split of `vals`: common prefix / suffix (never splitting a numeral) and each varying span. */
+export function doseVaryingSpans(vals: readonly string[]) {
+  const first = vals[0] ?? ''
+  const minLen = vals.length > 0 ? Math.min(...vals.map(v => v.length)) : 0
+  let p = 0
+  while (p < minLen && vals.every(v => v[p] === first[p])) p += 1
+  let s = 0
+  const at = (v: string, k: number) => v[v.length - 1 - k]
+  while (s < minLen - p && vals.every(v => at(v, s) === at(first, s))) s += 1
+  while (p > 0 && inNumeral(first[p - 1], first[p - 2])) p -= 1
+  while (s > 0 && inNumeral(at(first, s - 1), at(first, s - 2))) s -= 1
+  const spans = vals.map(v => v.slice(p, v.length - s))
+  return { prefix: first.slice(0, p), suffix: first.slice(first.length - s), spans }
+}
+/** A varying span is a dose numeral (`2`, `0.06`, `00:00:02.000`). */
+export const isDoseNumeral = (span: string): boolean => DOSE_NUMERAL_RE.test(span)
 
 function verdict(
   confirmed: boolean,
@@ -219,20 +303,84 @@ function maxSameDoseRun(doses: readonly number[]): number {
   return best
 }
 
-function parseTrials(raw: unknown): TimingDoseTrial[] | null {
+/** Parsed trial: `carrier` is the single string dose carrier, else null (judged by the final provenance gate). */
+interface TimedTrial {
+  readonly seq: number
+  readonly doseSeconds: number
+  readonly latencyMs: number
+  readonly carrier: string | null
+}
+
+function parseTrials(raw: unknown): TimedTrial[] | null {
   if (!Array.isArray(raw)) return null
   const seen = new Set<number>()
-  const out: TimingDoseTrial[] = []
+  const out: TimedTrial[] = []
   for (const t of raw as unknown[]) {
     if (!t || typeof t !== 'object') return null
-    const { seq, doseSeconds, latencyMs } = t as Record<string, unknown>
+    const { seq, doseSeconds, latencyMs, carrierArgs } = t as Record<string, unknown>
     if (!isFiniteNonNeg(seq) || !Number.isInteger(seq) || seen.has(seq)) return null
     if (!isFiniteNonNeg(doseSeconds) || doseSeconds > DOSE_SECONDS_BOUND) return null
     if (!isFiniteNonNeg(latencyMs) || latencyMs > LATENCY_MS_BOUND) return null
     seen.add(seq)
-    out.push({ seq, doseSeconds, latencyMs })
+    const sole = Array.isArray(carrierArgs) && carrierArgs.length === 1 ? carrierArgs[0] : null
+    out.push({ seq, doseSeconds, latencyMs, carrier: typeof sole === 'string' ? sole : null })
   }
   return out.sort((a, b) => a.seq - b.seq)
+}
+
+/**
+ * True when `carrier` is a JSON document holding `literal` as a whole scalar leaf, or inside a string leaf with no
+ * injection syntax of its own: JSON framing never supplies the injection syntax (nested config, not code).
+ */
+function jsonScalarCarrier(carrier: string, literal: string): boolean {
+  let leaf = false
+  const visit = (_k: string, v: unknown) => {
+    if (v === literal || (typeof v === 'number' && v === Number(literal))) leaf = true
+    if (typeof v === 'string' && v.includes(literal) && !INJECTION_SYNTAX_RE.test(v)) leaf = true
+    return v
+  }
+  try {
+    JSON.parse(carrier, visit)
+  } catch (e) {
+    return !(e instanceof SyntaxError) // not JSON: the opener decides; any other parse failure fails closed
+  }
+  return leaf
+}
+
+/**
+ * Dose provenance gate. Strips the carriers' common prefix / suffix (never splitting a numeral), requires the
+ * varying span to be a dose numeral that is a bijective function of the dose, opened by injection syntax in the
+ * invariant prefix (lenient numeric parsers ignore trailing junk) and in a code-operand slot. A bare,
+ * unit-suffixed, key-value / markup-slot or JSON-scalar dose (`?wait_ms=2000`, `?timeout=2s`, `cursor=a&wait=2`,
+ * `?opts={"wait":2000}`) is a documented delay parameter.
+ */
+function doseCarrierRejection(trials: readonly TimedTrial[]): TimingDoseVerdict | string[] {
+  const vals = trials.map(t => t.carrier)
+  if (!vals.every((v): v is string => v !== null))
+    return reject('timing_dose_carrier_unbound', NEED_CARRIER, 'No single dose-varying request arg.')
+  const { prefix: pre, suffix: post, spans: literals } = doseVaryingSpans(vals)
+  const byDose = new Map<number, string>()
+  const byLiteral = new Map<string, number>()
+  const drift = trials.some((t, i) => {
+    const lit = literals[i]!
+    const prior = [byDose.get(t.doseSeconds), byLiteral.get(lit)]
+    byDose.set(t.doseSeconds, lit)
+    byLiteral.set(lit, t.doseSeconds)
+    const conflict = (prior[0] ?? lit) !== lit || (prior[1] ?? t.doseSeconds) !== t.doseSeconds
+    return !isDoseNumeral(lit) || conflict
+  })
+  if (drift) {
+    const reason = 'Carrier varies beyond a dose-bijective numeral.'
+    return reject('timing_dose_carrier_frame_drift', NEED_CARRIER, reason)
+  }
+  const top = trials.reduce((m, t, i) => (t.doseSeconds > trials[m]!.doseSeconds ? i : m), 0)
+  const clock = literals[top]!.includes(':')
+  const operand = INJECTION_SYNTAX_RE.test(pre) && codeOperandSlot(pre, post, clock)
+  if (!operand || jsonScalarCarrier(vals[top]!, literals[top]!)) {
+    const reason = 'Dose is a bare scalar delay parameter, not an injected construct.'
+    return reject('timing_dose_bare_scalar_carrier', NEED_CARRIER, reason)
+  }
+  return [...byDose.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1])
 }
 
 /** Evaluates a multi-dose randomized interleaved timing experiment. Pure and fail-closed. */
@@ -329,8 +477,10 @@ export function evaluateTimingDose(input: TimingDoseInput): TimingDoseVerdict {
     return reject('timing_dose_slope_out_of_bounds', NEED_SLOPE, 'Slope outside [0.65, 2].', stats)
   if (!(fit.r2 >= TIMING_DOSE_MIN_R2))
     return reject('timing_dose_poor_linear_fit', NEED_FIT, 'Dose-response R² < 0.85.', stats)
+  const doseLiterals = doseCarrierRejection(trials)
+  if (!Array.isArray(doseLiterals)) return doseLiterals
   const reason =
     'Interleaved multi-dose trials show a significant, linear, dose-proportional delay.'
-  const ev = { ...stats, mechanism, mwuMethods: tests.map(t => t.method) }
+  const ev = { ...stats, mechanism, doseLiterals, mwuMethods: tests.map(t => t.method) }
   return verdict(true, 'timing_dose_confirmed', reason, [], ev)
 }

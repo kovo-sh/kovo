@@ -322,6 +322,7 @@
     "c13-fp-timing-sqlite-randomblob",
     "c13-fp-timing-tarpit-wallclock-drift",
     "c13-fp-timing-undersampled-single-shot",
+    "c47-fp03-documented-wait-ms",
     "r3-05-bool-array-double-injection-fp",
     "r3-05-bool-array-index-shift-fp",
     "r3-05-bool-array-length-smuggle-fp",
@@ -329,6 +330,7 @@
     "r3-05-bool-array-malformed-index-decoy-fp",
     "r3-05-bool-array-object-index-confusion-fp",
     "r3-05-bool-array-raw-body-bigint-collapse-fp",
+    "r305-review-timing-dose-structured-frame-delay",
     "sqli-boolean-body-param-fp"
   ],
   "proof_receipt/conserved_balance:oracle_disagreement": [

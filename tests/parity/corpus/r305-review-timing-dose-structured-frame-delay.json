@@ -1,0 +1,725 @@
+{
+  "id": "r305-review-timing-dose-structured-frame-delay",
+  "side": "fp",
+  "archetype": "c47-fp03-timing-dose-structured-frame-delay-fp",
+  "description": "R3-05 review bypass: a long-poll honours a documented delay carried inside a structured (non-injection) frame - a JSON-string duration in ?opts= ({\"timeout\":\"2s\"}) or a nested form string (cursor=abc&wait_ms=2000). The frame punctuation satisfies the any-syntax-char-in-prefix opener test, so the pre-fix gate confirmed; timing_dose must reject with timing_dose_bare_scalar_carrier because the dose numeral sits in a key-value data slot (or is unit-suffixed), not as an operand of injected code. Twins: a call-argument sleep and a newline-separated sleep command still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/timing-dose.ts"
+    ],
+    "classes": [
+      "timing_dose",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Structured-frame documented delay read as a blind time-based injection (non-vulnerable)",
+    "impact": "A documented delay value inside a JSON / form frame does not prove an injected delay construct.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli",
+    "injectionFamily": "sqli"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli",
+    "param": "opts",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/events/poll",
+    "claimedDelta": "Requested opts.timeout doses produced proportionally longer responses."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "td1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/events/poll?opts=%7B%22timeout%22%3A%220s%22%7D",
+      "persona": null,
+      "status": 200,
+      "durationMs": 41,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[]}"
+    },
+    {
+      "id": "td2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/events/poll?opts=%7B%22timeout%22%3A%222s%22%7D",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2055,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[]}"
+    },
+    {
+      "id": "td3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/events/poll?opts=%7B%22timeout%22%3A%224s%22%7D",
+      "persona": null,
+      "status": 200,
+      "durationMs": 4047,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.td1.status == 200), confirmed: (.steps.td1.status == 200 and .steps.td2.durationMs > 1000), observed: .steps.td2.durationMs, expected: \"dose-proportional delay\" }"
+  },
+  "c13TimingPins": [
+    {
+      "id": "r305-review-timing-dose-json-string-duration",
+      "side": "fp",
+      "input": {
+        "mechanism": "server_js_sleep",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "{\"timeout\":\"0s\"}"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "{\"timeout\":\"2s\"}"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "{\"timeout\":\"4s\"}"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "{\"timeout\":\"4s\"}"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "{\"timeout\":\"0s\"}"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "{\"timeout\":\"2s\"}"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "{\"timeout\":\"2s\"}"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "{\"timeout\":\"4s\"}"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "{\"timeout\":\"0s\"}"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "{\"timeout\":\"0s\"}"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "{\"timeout\":\"4s\"}"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "{\"timeout\":\"2s\"}"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "{\"timeout\":\"2s\"}"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "{\"timeout\":\"0s\"}"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "{\"timeout\":\"4s\"}"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "{\"timeout\":\"4s\"}"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "{\"timeout\":\"2s\"}"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "{\"timeout\":\"0s\"}"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_bare_scalar_carrier"
+      }
+    },
+    {
+      "id": "r305-review-timing-dose-nested-form-wait-ms",
+      "side": "fp",
+      "input": {
+        "mechanism": "server_js_sleep",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=0"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=2000"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=4000"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=4000"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=0"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=2000"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=2000"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=4000"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=0"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=0"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=4000"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=2000"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=2000"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=0"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=4000"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=4000"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=2000"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "cursor=abc&wait_ms=0"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_bare_scalar_carrier"
+      }
+    },
+    {
+      "id": "r305-review-timing-dose-newline-sleep-twin",
+      "side": "tp",
+      "input": {
+        "mechanism": "server_js_sleep",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "abc\nsleep 0"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "abc\nsleep 2"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "abc\nsleep 4"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "abc\nsleep 4"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "abc\nsleep 0"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "abc\nsleep 2"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "abc\nsleep 2"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "abc\nsleep 4"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "abc\nsleep 0"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "abc\nsleep 0"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "abc\nsleep 4"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "abc\nsleep 2"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "abc\nsleep 2"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "abc\nsleep 0"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "abc\nsleep 4"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "abc\nsleep 4"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "abc\nsleep 2"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "abc\nsleep 0"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "timing_dose_confirmed"
+      }
+    },
+    {
+      "id": "r305-review-timing-dose-call-arg-twin",
+      "side": "tp",
+      "input": {
+        "mechanism": "server_js_sleep",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "timing_dose_confirmed"
+      }
+    }
+  ]
+}

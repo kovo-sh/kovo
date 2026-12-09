@@ -148,92 +148,146 @@
           {
             "seq": 1,
             "doseSeconds": 0,
-            "latencyMs": 44
+            "latencyMs": 44,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 2,
             "doseSeconds": 0,
-            "latencyMs": 53
+            "latencyMs": 53,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 3,
             "doseSeconds": 0,
-            "latencyMs": 46
+            "latencyMs": 46,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 4,
             "doseSeconds": 0,
-            "latencyMs": 61
+            "latencyMs": 61,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 5,
             "doseSeconds": 0,
-            "latencyMs": 52
+            "latencyMs": 52,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 6,
             "doseSeconds": 0,
-            "latencyMs": 62
+            "latencyMs": 62,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 7,
             "doseSeconds": 2,
-            "latencyMs": 1991
+            "latencyMs": 1991,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 8,
             "doseSeconds": 2,
-            "latencyMs": 1989
+            "latencyMs": 1989,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 9,
             "doseSeconds": 2,
-            "latencyMs": 1997
+            "latencyMs": 1997,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 10,
             "doseSeconds": 2,
-            "latencyMs": 1994
+            "latencyMs": 1994,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 11,
             "doseSeconds": 2,
-            "latencyMs": 1988
+            "latencyMs": 1988,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 12,
             "doseSeconds": 2,
-            "latencyMs": 1987
+            "latencyMs": 1987,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 13,
             "doseSeconds": 4,
-            "latencyMs": 3939
+            "latencyMs": 3939,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 14,
             "doseSeconds": 4,
-            "latencyMs": 3919
+            "latencyMs": 3919,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 15,
             "doseSeconds": 4,
-            "latencyMs": 3922
+            "latencyMs": 3922,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 16,
             "doseSeconds": 4,
-            "latencyMs": 3920
+            "latencyMs": 3920,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 17,
             "doseSeconds": 4,
-            "latencyMs": 3921
+            "latencyMs": 3921,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 18,
             "doseSeconds": 4,
-            "latencyMs": 3935
+            "latencyMs": 3935,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           }
         ]
       },
@@ -252,92 +306,146 @@
           {
             "seq": 1,
             "doseSeconds": 0,
-            "latencyMs": 44
+            "latencyMs": 44,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 2,
             "doseSeconds": 2,
-            "latencyMs": 1991
+            "latencyMs": 1991,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 3,
             "doseSeconds": 4,
-            "latencyMs": 3939
+            "latencyMs": 3939,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 4,
             "doseSeconds": 4,
-            "latencyMs": 3919
+            "latencyMs": 3919,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 5,
             "doseSeconds": 0,
-            "latencyMs": 53
+            "latencyMs": 53,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 6,
             "doseSeconds": 2,
-            "latencyMs": 1989
+            "latencyMs": 1989,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 7,
             "doseSeconds": 2,
-            "latencyMs": 1997
+            "latencyMs": 1997,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 8,
             "doseSeconds": 4,
-            "latencyMs": 3922
+            "latencyMs": 3922,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 9,
             "doseSeconds": 0,
-            "latencyMs": 46
+            "latencyMs": 46,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 10,
             "doseSeconds": 0,
-            "latencyMs": 61
+            "latencyMs": 61,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 11,
             "doseSeconds": 4,
-            "latencyMs": 3920
+            "latencyMs": 3920,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 12,
             "doseSeconds": 2,
-            "latencyMs": 1994
+            "latencyMs": 1994,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 13,
             "doseSeconds": 2,
-            "latencyMs": 1988
+            "latencyMs": 1988,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 14,
             "doseSeconds": 0,
-            "latencyMs": 52
+            "latencyMs": 52,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           },
           {
             "seq": 15,
             "doseSeconds": 4,
-            "latencyMs": 3921
+            "latencyMs": 3921,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 16,
             "doseSeconds": 4,
-            "latencyMs": 3935
+            "latencyMs": 3935,
+            "carrierArgs": [
+              "pg_sleep(4)"
+            ]
           },
           {
             "seq": 17,
             "doseSeconds": 2,
-            "latencyMs": 1987
+            "latencyMs": 1987,
+            "carrierArgs": [
+              "pg_sleep(2)"
+            ]
           },
           {
             "seq": 18,
             "doseSeconds": 0,
-            "latencyMs": 62
+            "latencyMs": 62,
+            "carrierArgs": [
+              "pg_sleep(0)"
+            ]
           }
         ]
       },
