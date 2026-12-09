@@ -1409,7 +1409,7 @@ describe('local session auth and browser-auth scoping', () => {
           return new Response('', { status: 302, headers: { location: 'https://attacker.example/clerk' } })
         }
         if (url === `${targetOrigin}/api/login`) {
-          return new Response(JSON.stringify({ access_token: 'not-a-jwt-but-opaque-token' }), {
+          return new Response(JSON.stringify({ access_token: 'opaque7Kq2Zt9Lm4Xv8Rp3Wn5' }), {
             status: 200, headers: { 'content-type': 'application/json' },
           })
         }
