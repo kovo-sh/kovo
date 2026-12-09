@@ -11,7 +11,7 @@
  *   - ranks every remaining route into structural signal tiers (API-shaped vs. not — a versioned namespace or a
  *     nested path, never a segment wordlist — and object-scoped or mutating vs. bare collection read) and, inside
  *     each tier, interleaves round-robin across namespaces (leading segments through the first version segment, or
- *     the first segment) and, inside each namespace, across resource families;
+ *     the first segment) and, inside each namespace, across resource families (the shared `extractRouteFamily`);
  *   - lets workers claim leads on resource families no other active worker session is probing yet.
  * When the run's one-call model route triage (`core/coverage/llm-route-triage.ts`) produced a family ranking
  * (`FamilyPriorityRanks`, keyed by the shared `extractRouteFamily`), that rank is the primary order: the structural
@@ -54,8 +54,6 @@ function pathSegments(pathTemplate: string): string[] {
 interface SurfaceKey {
   /** Leading mount: segments through the first version segment (`/api/v1`), else the bare first segment. */
   readonly namespace: string
-  /** Static segments after the namespace up to the first path parameter (collection + item + sub-resources). */
-  readonly family: string
   /** Structural API shape: a versioned namespace or a nested path (no root-segment wordlist). */
   readonly apiShaped: boolean
   readonly objectScoped: boolean
@@ -69,7 +67,6 @@ function surfaceKey(pathTemplate: string): SurfaceKey {
   const nsLength = version >= 0 ? version + 1 : Math.min(1, staticHead.length)
   return {
     namespace: `/${staticHead.slice(0, nsLength).join('/')}`,
-    family: staticHead.slice(nsLength).join('/'),
     apiShaped: version >= 0 || segs.length > 1,
     objectScoped: firstParam >= 0,
   }
@@ -105,8 +102,8 @@ function interleave<T>(byNamespace: Map<string, Map<string, T[]>>): T[] {
 const NO_RANKS: FamilyPriorityRanks = new Map()
 
 /** Model rank of a route's family (`0` = highest); families the triage did not see sort after every ranked one. */
-function familyRank(ranks: FamilyPriorityRanks, pathTemplate: string): number {
-  return ranks.get(extractRouteFamily(pathTemplate)) ?? ranks.size
+function familyRank(ranks: FamilyPriorityRanks, route: RuntimeWireTemplate): number {
+  return ranks.get(leadFamilyOf(route)) ?? ranks.size
 }
 
 /**
@@ -122,7 +119,7 @@ export function prioritizeSurface<T extends RuntimeWireTemplate>(
   const structural = structuralOrder(templates)
   if (familyPriorityRanks.size === 0) return structural
   return structural
-    .map((t, i) => ({ t, i, rank: familyRank(familyPriorityRanks, t.pathTemplate) }))
+    .map((t, i) => ({ t, i, rank: familyRank(familyPriorityRanks, t) }))
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map(e => e.t)
 }
@@ -135,8 +132,9 @@ function structuralOrder<T extends RuntimeWireTemplate>(templates: readonly T[])
     const byNamespace = tiers[signalTier(t.method, key)]!
     const fams = byNamespace.get(key.namespace) ?? new Map<string, T[]>()
     byNamespace.set(key.namespace, fams)
-    const list = fams.get(key.family) ?? []
-    fams.set(key.family, list)
+    const family = leadFamilyOf(t)
+    const list = fams.get(family) ?? []
+    fams.set(family, list)
     list.push(t)
   }
   return tiers.flatMap(interleave)
@@ -150,11 +148,15 @@ export function tailPriorityOrder<T>(prioritized: readonly T[]): T[] {
   return [...prioritized].reverse()
 }
 
-/** Anti-pileup resource family of a route (namespace + static resource head). */
-export const leadFamilyOf = (pathTemplate: string): string => {
-  const key = surfaceKey(pathTemplate)
-  return `${key.namespace} ${key.family}`
-}
+/**
+ * Resource family of a route or lead: the shared opId-aware `extractRouteFamily` key, the SAME key the triage ranks
+ * (`familyRank`) use, so the anti-pileup load bucket, the structural interleave, and the rank order never disagree
+ * (a Server Action / RPC op multiplexed on a page path is its own family, never the page's load bucket).
+ */
+export const leadFamilyOf = (route: {
+  readonly pathTemplate: string
+  readonly opId?: string | undefined
+}): string => extractRouteFamily(route.pathTemplate, route.opId)
 
 /**
  * Remove and return the earliest queued route whose anti-pileup family is not in `busyFamilies` (falling back to the
@@ -164,7 +166,7 @@ export function takeFamilyDiverse<T extends RuntimeWireTemplate>(
   queue: T[],
   busyFamilies: ReadonlySet<string>,
 ): T | undefined {
-  const idx = queue.findIndex(t => !busyFamilies.has(leadFamilyOf(t.pathTemplate)))
+  const idx = queue.findIndex(t => !busyFamilies.has(leadFamilyOf(t)))
   return queue.splice(Math.max(idx, 0), 1)[0]
 }
 
@@ -196,10 +198,10 @@ export class FamilyAwareLeadQueue {
     let bestLoad = Infinity
     let bestRank = Infinity
     for (let i = 0; i < this.leads.length; i += 1) {
-      const path = this.leads[i]!.pathTemplate
-      const load = this.active.get(leadFamilyOf(path)) ?? 0
+      const lead = this.leads[i]!
+      const load = this.active.get(leadFamilyOf(lead)) ?? 0
       if (load > bestLoad) continue
-      const rank = this.ranks.size > 0 ? familyRank(this.ranks, path) : 0
+      const rank = this.ranks.size > 0 ? familyRank(this.ranks, lead) : 0
       if (load < bestLoad || rank < bestRank) [best, bestLoad, bestRank] = [i, load, rank]
     }
     return best < 0 ? undefined : this.leads.splice(best, 1)[0]
@@ -207,7 +209,7 @@ export class FamilyAwareLeadQueue {
 
   /** Count `lead`'s family as active while `session` runs (claim + run happen without an await in between). */
   async run<T>(lead: VerificationLead, session: () => Promise<T>): Promise<T> {
-    const family = leadFamilyOf(lead.pathTemplate)
+    const family = leadFamilyOf(lead)
     this.active.set(family, (this.active.get(family) ?? 0) + 1)
     try {
       return await session()

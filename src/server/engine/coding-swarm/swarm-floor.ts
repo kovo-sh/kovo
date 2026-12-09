@@ -8,8 +8,9 @@
  *   configured persona, then one `rt.kernel.prove` differential per operation that ≥2 personas reach with a 2xx. The
  *   confirmation kernel alone decides (fail-closed on clean twins: same-tenant authorized controls never promote).
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
- * - `CODING_SWARM_PROOF_API_PREAMBLE`: the ONE static `kovo-run` script API contract every swarm system prompt embeds
- *   (oracle lines derived from the host prove-dialect catalog, never a copied table).
+ * - `CODING_SWARM_PROOF_API_PREAMBLE` (`SCRIPT_API_CORE`): the ONE engine-neutral script API contract every swarm
+ *   system prompt embeds (oracle lines, mint kinds and boolean styles derived from the host prove-dialect catalog,
+ *   never a copied table); `codingSwarmProofApiPreamble` appends the engine's own verdict-channel section.
  * - `scriptOracleRedirect`: actionable redirect when a script-settled oracle reaches single-hop `rt.kernel.prove`.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
@@ -22,6 +23,10 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../../verify/coding-prove/index.ts'
+import {
+  ALLOWED_BOOLEAN_STYLES,
+  ALLOWED_MINT_KINDS,
+} from '../../verify/coding-prove/prove-dialects-catalog.ts'
 import {
   isNonAuthzOracle,
   NON_AUTHZ_ORACLE_FAMILY,
@@ -335,15 +340,32 @@ const SCRIPT_ORACLE_LINES = [...SCRIPT_ORACLE_SHAPES]
   .map(([o, s]) => scriptOracleLine(o, s))
   .join('\n')
 
+/** Mint kinds whose return value is a structured record (shape documented below); every other kind is a handle. */
+const STRUCTURED_MINT_KINDS: ReadonlySet<string> = new Set(['mathChallenge', 'booleanPair'])
+for (const kind of STRUCTURED_MINT_KINDS) {
+  if (!ALLOWED_MINT_KINDS.has(kind))
+    throw new Error(`preamble mint kind ${kind} is not in the host catalog`)
+}
+const quotedList = (xs: Iterable<string>, sep: string): string =>
+  [...xs].map(x => `'${x}'`).join(sep)
+/** Opaque-handle mint kinds, generated from the host catalog (`ALLOWED_MINT_KINDS`), never a hand-typed list. */
+const HANDLE_MINT_KINDS_TEXT = quotedList(
+  [...ALLOWED_MINT_KINDS].filter(k => !STRUCTURED_MINT_KINDS.has(k)),
+  ' | ',
+)
+const BOOLEAN_STYLES_TEXT = quotedList(ALLOWED_BOOLEAN_STYLES, '|')
+
 /**
- * Run-constant proof-script API preamble (byte-identical across runs and sessions: KV-cache prefix stable). Defensive
- * QA framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
+ * `SCRIPT_API_CORE`: the engine-neutral, run-constant proof-script API contract (byte-identical across runs, sessions
+ * and engines: KV-cache prefix stable). It never names a verdict tool or shell command; each engine appends the
+ * verdict-channel section matching the tools it actually offers (`codingSwarmProofApiPreamble`). Defensive QA
+ * framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
-export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts run in a host sandbox):
-- kovo-run <<'EOF' ... EOF explores: ONE round (kovo.round 0) that never settles; prints [r<N>], a table of every
-  exchange (persona, method, path, status, length, preview), console.* lines and the script's return value.
-- kovo-run --prove <oracle> --mode <mode> [--from r<N>] proves: the script (heredoc, or explore script r<N>) runs in
-  two fresh isolated rounds settled ONLY by the host kernel; its return value is ignored.
+export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verification scripts run in a host sandbox):
+- A script is the BODY of an async function with kovo as a global: use await and return directly. NEVER write
+  top-level import / export statements or require() calls (there is no module loader; they fail to compile).
+- Inside a script every live HTTP request goes through kovo.http / kovo.get. Never shell out to curl or wget: worker
+  sandboxes run with no network egress (--network none) and ship no curl (exit 127).
 - await kovo.http(persona, { url, method?, headers?, json?, body?, role? }) or kovo.http(persona, url, { method?, headers?, query?, json?, form?, body?, multipart?, bodyBase64?, role? }) -> { status, ok, headers, header(name), location, cookies, body, exchangeId, json(), match(), input(), meta() }. Verb shortcuts: kovo.get / kovo.post / kovo.put / kovo.patch / kovo.delete. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
   'beforeRead', 'probe', 'afterRead', 'attackerBaseline', 'control', 'privilegedControl', 'baseline'.
 - await kovo.ws(persona, { url, protocol?, headers?, initMessage?, subscribeMessage?, messages?, role?, untilFirstNext?,
@@ -353,16 +375,23 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   and its same-origin script assets -> { status, bundleUrls, bundles: [{ url, status, bytes, bodyTruncated }],
   matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles }. Use it to
   resolve unmapped routes, lazy chunks and compiled operation ids. A response with bodyTruncated hit the size cap.
-- kovo.mint(kind, opts?): 'victimCanary' | 'mutationCanary' | 'oobCanary' | 'fsSentinel' -> opaque handle string
+- kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
-  'booleanPair' (opts { baseValue, style: 'numeric'|'single_quote'|'double_quote' }) -> { challengeId, base,
+  'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
   trueArm, falseArm }. Never invent canary or challenge values: only host-minted handles count.
 - kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 0 | 1 | 2;
   kovo.personas, kovo.origin, kovo.origins = read-only scope metadata.
 - kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
-  warn / error lines are buffered. Both are echoed by explore runs and by a rejected --prove verdict.
+  warn / error lines are buffered. Both are echoed back by a rejected verdict (and by an explore run where the
+  channel section below offers one).
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
-Canonical proof-script oracles (pass exactly one to --prove plus its --mode; single-hop prove cannot settle them):
+Source-to-live discovery (first principles): the host surface index (/surface/, your packet, the wire-template
+digest) is an advisory starting point, NOT complete. Whenever source code reveals a handler, RPC, GraphQL operation,
+or Server Action whose live wire id or nested path parameters are missing from it, resolve them with live reads
+before proving (the channel section below names how live reads are made): read a live API collection as a
+credentialed persona for real object ids, and read the page that renders the operation, then each of its
+<script src> bundles, to recover the live wire id and request schema.
+Canonical proof-script oracles (settle with exactly one oracle plus its mode; single-hop evidence cannot settle them):
 ${SCRIPT_ORACLE_LINES}
 Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal reads, anonymous control denied:
   const c = kovo.mint('victimCanary')
@@ -383,6 +412,50 @@ Skeleton C - compute_expr: benign control arm BEFORE the challenge arm, same slo
 The host runs every script TWICE in isolated rounds with fresh minted values: write ONE clean round. On a
 rejection read failedStage, reasonCode, trace, roundDiff, expectedRoles and hint, repair exactly that gap, and
 resubmit.`
+
+/**
+ * How an engine's prompt recipient explores and submits scripts / evidence, named after the tools it actually
+ * offers: `bash` (`minimal`: the `kovo-run` shell command), `run_proof_script+prove` (`high-coord` workers),
+ * `run_proof_script+prove_kernel` (`accelerated`), and `brief` (the `high-coord` LeadCoordinator: planning tools
+ * only, so its section names no request, script, or verdict tool and hands live reads to the execution workers).
+ */
+export type ProofVerdictChannel =
+  | 'bash'
+  | 'run_proof_script+prove'
+  | 'run_proof_script+prove_kernel'
+  | 'brief'
+
+const SCRIPT_TOOL_LINES =
+  '- Live reads and exploration: http_request (ONE request per call; its x-kovo-exchange-id is evidence). Resolve\n' +
+  '  missing live ids with http_request reads BEFORE writing a script.\n' +
+  '- run_proof_script({ oracle, mode, script, ... }) runs the script in two fresh isolated rounds settled ONLY by\n' +
+  '  the host kernel. It needs an oracle and ignores the script return value: never use it to explore. Submit\n' +
+  '  scripts only through this tool (there is no shell wrapper for scripts).'
+const evidenceToolLine = (tool: string): string =>
+  `- ${tool}({ oracle, hypothesis, evidenceRefs }) submits single-hop evidence: the x-kovo-exchange-id values of\n` +
+  '  the control and variant http_request exchanges.'
+
+const VERDICT_CHANNEL_SECTIONS: Readonly<Record<ProofVerdictChannel, string>> = {
+  bash: `Verdict channel (the kovo-run shell command inside the bash tool):
+- kovo-run <<'EOF' ... EOF explores (and makes every live read): ONE round (kovo.round 0) that never settles; prints
+  [r<N>], a table of every exchange (persona, method, path, status, length, preview), console.* lines and the
+  script's return value. Resolve missing live ids with kovo.get reads in an explore script BEFORE proving.
+- kovo-run --prove <oracle> --mode <mode> [--from r<N>] proves: the script (heredoc, or explore script r<N>) runs in
+  two fresh isolated rounds settled ONLY by the host kernel; its return value is ignored.
+- Never call curl or wget in bash: use kovo-run with kovo.get(persona, path) / kovo.http(...) for every live request.`,
+  'run_proof_script+prove': `Verdict channel (tools):\n${SCRIPT_TOOL_LINES}\n${evidenceToolLine('prove')}`,
+  'run_proof_script+prove_kernel': `Verdict channel (tools):\n${SCRIPT_TOOL_LINES}\n${evidenceToolLine('prove_kernel')}`,
+  brief: `Briefing channel (you plan; execution workers act):
+- You never send requests, run scripts, or submit evidence yourself. Brief each lead with its oracle, mode, persona
+  pair, and the matching skeleton; execution workers make the live reads and submit the script with their own tools.
+- When source reveals an operation whose live wire id or path parameters are missing from the surface index, say so
+  in the brief (where the operation is rendered and which collection holds real ids) so the worker resolves it first.`,
+}
+
+/** Engine system-prompt preamble: the engine-neutral Script API core plus the engine's own verdict-channel section. */
+export function codingSwarmProofApiPreamble(channel: ProofVerdictChannel): string {
+  return `${CODING_SWARM_PROOF_API_PREAMBLE}\n${VERDICT_CHANNEL_SECTIONS[channel]}`
+}
 
 /** Script oracle that settles `oracle` (itself, or the custody family of a non-AuthZ oracle id); `null` otherwise. */
 function scriptOracleFor(oracle: string): string | null {

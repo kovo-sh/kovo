@@ -33,7 +33,7 @@ import {
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import {
-  CODING_SWARM_PROOF_API_PREAMBLE,
+  codingSwarmProofApiPreamble,
   floorSummaryFact,
   renderNewestWithinBytes,
 } from '../../engine/coding-swarm/swarm-floor.ts'
@@ -143,8 +143,13 @@ const EXHAUSTION_SIGNAL_PASSES = 2
 const isBudgetError = (err: unknown): boolean =>
   err instanceof Error && err.name === 'LlmBudgetExceededError'
 
-/** Run-constant system prompt: byte-identical for every area worker of a run (shared cache prefix). */
-function systemPrompt(input: AreaWorkersInput): string {
+/**
+ * Run-constant system prompt: byte-identical for every area worker of a run (shared cache prefix). Every verdict
+ * tool it names is offered by `areaWorkerTools` for the same runtime (`tests/engine-prompt-tool-parity.test.ts`).
+ */
+export function areaWorkerSystemPrompt(
+  input: Pick<AreaWorkersInput, 'rt' | 'seeded' | 'floor' | 'target'>,
+): string {
   const { rt, seeded, floor, target } = input
   const personas = seeded.personas.map(
     p =>
@@ -163,13 +168,14 @@ function systemPrompt(input: AreaWorkersInput): string {
     floorReceipts.length > 0
       ? `Already confirmed by the floor (do not re-prove): ${floorReceipts.join('; ')}`
       : '',
-    'Discipline: pair every variant request with a clean control; settle every candidate through run_proof_script or',
+    'Discipline: pair every variant request with a clean control; settle every candidate through ' +
+      (rt.kernel.runProofScript ? 'run_proof_script or' : ''),
     'prove_kernel (only a kernel verdict with a receiptId counts — never claim a finding yourself); on a rejection read',
     'failedStage, reasonCode, and hint and repair the proof on the next turn. Large outputs are spilled to your',
     'scratch dir: read them with read_scratch_slice. Reply without a tool call once your packet (or continuation slice)',
     'is exhausted: while budget remains the host then assigns your next uncovered slice of the surface.',
     // run_proof_script is the primary verification path whenever the host bound it (static per run).
-    rt.kernel.runProofScript ? CODING_SWARM_PROOF_API_PREAMBLE : '',
+    rt.kernel.runProofScript ? codingSwarmProofApiPreamble('run_proof_script+prove_kernel') : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -610,7 +616,7 @@ export async function runAreaWorkers(
   readonly results: readonly AreaWorkerResult[]
   readonly failures: readonly AreaWorkerFailure[]
 }> {
-  const system = systemPrompt(input)
+  const system = areaWorkerSystemPrompt(input)
   const { shards, unfilled } = shardAreaPackets(input.seeded.packets, input.concurrency)
   const counter = (name: string, delta: number): void =>
     input.rt.telemetry.recordCounter(`${COUNTER_PREFIX}.${name}`, delta)

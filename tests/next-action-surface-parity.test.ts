@@ -211,9 +211,9 @@ describe('protocol identity in route triage', () => {
 
   it('obligation families / namespaces / risk keep the multiplex marker from the template suffix', () => {
     const action = `${PAGE}#next-action:abc`
-    assert.equal(extractRouteFamily(action), '/environments/env1/surveys#next-action')
-    assert.equal(extractRouteFamily(PAGE, opKey('abc')), extractRouteFamily(action))
-    assert.equal(extractApiNamespace(action), '/environments#next-action')
+    assert.equal(extractRouteFamily(action, undefined), '/environments/env1/surveys#next-action')
+    assert.equal(extractRouteFamily(PAGE, opKey('abc')), extractRouteFamily(action, undefined))
+    assert.equal(extractApiNamespace(action, undefined), '/environments#next-action')
     const risk = (method: string, pathTemplate: string): number =>
       computeObligationRiskScore({ method, pathTemplate })
     assert.ok(risk('POST', action) > risk('GET', PAGE), 'never below a bare page read')

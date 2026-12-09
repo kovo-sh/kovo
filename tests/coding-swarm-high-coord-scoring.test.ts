@@ -393,7 +393,7 @@ describe('coding-swarm-high-coord surface prioritization', () => {
 
   it('worker claims prefer a resource family no active session is probing', async () => {
     const h = harness(scriptedPort([]))
-    for (const p of ['/api/v2/a/{id}', '/api/v2/a', '/api/v2/a/{id}/x', '/api/v1/b/{id}']) h.lead(p)
+    for (const p of ['/api/v2/a/{id}', '/api/v2/a', '/api/v2/a/{key}', '/api/v1/b/{id}']) h.lead(p)
     const queue = new FamilyAwareLeadQueue(h.board)
     const first = queue.claim()!
     let release!: () => void
@@ -407,8 +407,46 @@ describe('coding-swarm-high-coord surface prioritization', () => {
     )
     release()
     await running
-    assert.equal(queue.claim()?.pathTemplate, '/api/v2/a/{id}/x')
+    assert.equal(queue.claim()?.pathTemplate, '/api/v2/a/{key}')
     assert.equal(queue.claim(), undefined)
+  })
+
+  it('a Server Action on a busy page path is its own load bucket, matching its rank family', async () => {
+    // Seam R5 regression: ranks key opId-aware families, so the load bucket must too. An active page lead used to
+    // mark the same-path Server Action busy and hand the claim to a lower-ranked unrelated route.
+    const h = harness(scriptedPort([]))
+    const page = h.lead('/dashboard')
+    const action = h.board.addLead({
+      oracle: 'tenancy_canary',
+      method: 'POST',
+      pathTemplate: '/dashboard',
+      opId: 'next-action:00ab',
+      brief: 'b',
+    })
+    const other = h.lead('/zz/other/{id}')
+    assert.notEqual(
+      leadFamilyOf(action),
+      leadFamilyOf(page),
+      'action family is not the page family',
+    )
+    const ranks = new Map([
+      [leadFamilyOf(page), 0],
+      [leadFamilyOf(action), 1],
+      [leadFamilyOf(other), 2],
+    ])
+    const queue = new FamilyAwareLeadQueue(h.board, ranks)
+    const first = queue.claim()!
+    assert.equal(first.id, page.id)
+    let release!: () => void
+    const running = queue.run(first, () => new Promise<void>(r => void (release = r)))
+    assert.equal(
+      queue.claim()?.id,
+      action.id,
+      'rank-1 action beats rank-2 route while the page is busy',
+    )
+    assert.equal(queue.claim()?.id, other.id)
+    release()
+    await running
   })
 })
 
@@ -461,14 +499,14 @@ describe('coding-swarm-high-coord model route-family triage ordering', () => {
     )
     const busy = new Set<string>()
     const wave = [takeFamilyDiverse(queue, busy)!]
-    busy.add(leadFamilyOf(wave[0]!.pathTemplate))
+    busy.add(leadFamilyOf(wave[0]!))
     wave.push(takeFamilyDiverse(queue, busy)!)
     assert.deepEqual(
       wave.map(t => t.pathTemplate),
       ['/api/v1/a/{id}', '/api/v1/b/{id}'],
       'the second slot goes to the idle family, not the top family again',
     )
-    busy.add(leadFamilyOf(wave[1]!.pathTemplate))
+    busy.add(leadFamilyOf(wave[1]!))
     assert.equal(takeFamilyDiverse(queue, busy)?.method, 'DELETE', 'all busy: earliest route')
     assert.equal(takeFamilyDiverse(queue, busy), undefined)
   })

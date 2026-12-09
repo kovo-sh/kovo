@@ -1325,7 +1325,7 @@ test('stratifyOps: model-ranked route families lead in rank order, one family pe
   ])
   const out = stratifyOps(ops, anon, ranks)
   assert.equal(out.length, ops.length, 'a permutation: nothing dropped')
-  const fams = out.map(o => extractRouteFamily(o.pathTemplate))
+  const fams = out.map(o => extractRouteFamily(o.pathTemplate, undefined))
   // Head round: every ranked family once, in rank order (distinct families for concurrent workers).
   assert.deepEqual(fams.slice(0, 3), ['/api/v1/exports', '/api/v1/reports', '/api/v1/users'])
   assert.deepEqual(fams.slice(3, 5), ['/api/v1/reports', '/api/v1/users'])
@@ -1346,7 +1346,7 @@ test('triage: seeded packets + shards lead with model-ranked families; static as
   assert.equal(prompts.length, 1, 'exactly one triage call')
   assert.ok(!/\.(js|css|woff2|map)\b/.test(prompts[0]!), 'no static build assets in the catalog')
   assert.equal(ranked.familyPriorityRanks.get('/api/v1/management/responses'), 0)
-  const fam = (o: { pathTemplate: string }) => extractRouteFamily(o.pathTemplate)
+  const fam = (o: { pathTemplate: string }) => extractRouteFamily(o.pathTemplate, undefined)
   const authz = ranked.packets.find(p => p.area === 'authz_tenancy')!
   assert.deepEqual(authz.ops.slice(0, 3).map(fam), order, 'ranked families head the packet')
   // Same disjoint partition; only the order changed.

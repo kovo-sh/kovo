@@ -42,7 +42,7 @@ export function extractBoardRouteFamily(label: string): string | null {
     else if (trimmed.startsWith('/')) rawPath = trimmed.split(/\s/, 1)[0]!
   }
   if (rawPath === null || hasStaticAssetExtension(rawPath)) return null
-  return extractRouteFamily(rawPath)
+  return extractRouteFamily(rawPath, undefined)
 }
 
 function extractPathFamiliesFromText(text: string): string[] {
@@ -50,7 +50,7 @@ function extractPathFamiliesFromText(text: string): string[] {
   for (const m of text.matchAll(PATH_TOKEN_RE)) {
     const token = m[1]!.replace(/[.,;:!?)'"`\]]+$/, '')
     if (token.length === 0 || hasStaticAssetExtension(token)) continue
-    out.add(extractRouteFamily(token))
+    out.add(extractRouteFamily(token, undefined))
   }
   return [...out]
 }
