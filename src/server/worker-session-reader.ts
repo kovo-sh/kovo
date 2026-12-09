@@ -67,6 +67,21 @@ const numArg = (rec: Record<string, unknown>, key: string): number | undefined =
   const v = rec[key]
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined
 }
+/**
+ * The worker's durable session DB failed mid-read (locked / corrupt / mid-write). Carries only the SQLite result code and
+ * its generic text (never the path or row content); callers surface it instead of rendering a truncated transcript.
+ */
+export class WorkerSessionUnreadableError extends Error {
+  /** SQLite primary result code (e.g. 5 = SQLITE_BUSY, 11 = SQLITE_CORRUPT); `null` for a non-SQLite failure. */
+  readonly sqliteErrcode: number | null
+  constructor(cause: unknown, turnsRead: number) {
+    const rec = cause && typeof cause === 'object' ? (cause as { errcode?: unknown; errstr?: unknown }) : {}
+    const reason = typeof rec.errstr === 'string' ? rec.errstr : cause instanceof Error ? cause.name : 'unknown error'
+    super(`Worker session transcript is unreadable after ${turnsRead} turn(s) (${reason}); refusing to render a partial transcript.`)
+    this.name = 'WorkerSessionUnreadableError'
+    this.sqliteErrcode = typeof rec.errcode === 'number' ? rec.errcode : null
+  }
+}
 const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value)
 
 function pathOfUrl(raw: string): string {
@@ -382,8 +397,9 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
           }
         }
       }
-    } catch {
-      // Fall back gracefully if session sqlite is locked or mid-write.
+    } catch (err) {
+      // Locked (SQLITE_BUSY) / corrupt session DB: never hand back the rows read so far as if they were the transcript.
+      throw new WorkerSessionUnreadableError(err, turns.length)
     } finally {
       try { sessionDb?.close() } catch { /* ignore */ }
     }
