@@ -138,14 +138,28 @@ async function runNoLlm(t: After, mode: Mode) {
     seeds: [origin],
     tier: 3,
     personas: [
-      { handle: 'org_a_owner', roleLabel: 'owner', authKind: 'bearer', secret: TOKENS.org_a_owner },
+      // Tenancy is DECLARED (`tenantRef`), never guessed from the handle's spelling.
+      {
+        handle: 'org_a_owner',
+        roleLabel: 'owner',
+        tenantRef: 'org-a',
+        authKind: 'bearer',
+        secret: TOKENS.org_a_owner,
+      },
       {
         handle: 'org_a_member',
         roleLabel: 'member',
+        tenantRef: 'org-a',
         authKind: 'bearer',
         secret: TOKENS.org_a_member,
       },
-      { handle: 'org_b_owner', roleLabel: 'owner', authKind: 'bearer', secret: TOKENS.org_b_owner },
+      {
+        handle: 'org_b_owner',
+        roleLabel: 'owner',
+        tenantRef: 'org-b',
+        authKind: 'bearer',
+        secret: TOKENS.org_b_owner,
+      },
     ],
     goal: 'no-llm mode parity audit',
   })
