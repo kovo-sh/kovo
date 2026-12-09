@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 108,
-    "totalBytes": 2925816,
+    "totalBytes": 2929218,
     "overMaxFileBytes": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -610,7 +610,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-kernel/control-legitimacy.ts": {
-      "bytes": 35712,
+      "bytes": 39115,
       "longLines": 0,
       "maxLineLength": 157,
       "is2xxCopies": 0,
@@ -652,7 +652,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-receipt.ts": {
-      "bytes": 229383,
+      "bytes": 229382,
       "longLines": 91,
       "maxLineLength": 630,
       "is2xxCopies": 0,
