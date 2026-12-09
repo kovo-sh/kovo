@@ -87,8 +87,6 @@ function realBridgeBackend(): WorkerBackend {
       return {
         stage: unused,
         exec: unused,
-        analyze: unused,
-        sast: unused,
         runScript: unused,
         verifyStaticAst: unused,
         async verifyScript(req): Promise<VerifyScriptResult> {
