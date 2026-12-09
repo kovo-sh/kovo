@@ -151,6 +151,23 @@ test('a script without a matching suite falls back to the complete fast test run
   assert.deepEqual(scope.scopedTestFiles, [])
 })
 
+test('any changed script or helper without a paired suite forces the complete fast test run', t => {
+  const { write, git, plan } = fixture(t)
+  write('scripts/foo.mts', 'export {}\n')
+  assert.deepEqual(plan().scopedTestFiles, ['tests/foo.test.ts'])
+
+  for (const unpaired of ['scripts/lib/unpaired-helper.mts', 'tests/helpers/shared-fixture.ts']) {
+    write(unpaired, 'export {}\n')
+    const scope = plan()
+    assert.equal(scope.mode, 'scripts-only')
+    assert.equal(scope.fastTestMode, 'full', unpaired)
+    assert.deepEqual(scope.scopedTestFiles, [])
+    assert.match(scope.reason, /no paired suite for /)
+    git('clean', '-fdq', '--', unpaired.split('/').slice(0, 2).join('/'))
+  }
+  assert.equal(plan().fastTestMode, 'scoped')
+})
+
 test('unknown bases, empty diffs, ambiguous paths, and protected changes select full', async t => {
   const { plan, write, repo } = fixture(t)
   assert.equal(plan().mode, 'full')
@@ -168,6 +185,8 @@ test('unknown bases, empty diffs, ambiguous paths, and protected changes select 
     'scripts/kernel-manifest.json',
     'docs/kernel-manifest.json',
     'scripts/protected.mts',
+    'scripts/serve.ts',
+    'docs/reverify-v5.sh',
     'tests/from-base.test.ts',
     'tests/fresh-kernel.test.ts',
     'tests/confirmation-oracle.test.ts',
