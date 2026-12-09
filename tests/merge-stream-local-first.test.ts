@@ -23,6 +23,8 @@ function setup(t: TestContext) {
   const scheduler = join(scratch, 'scheduler.mjs')
   const poolTrace = join(scratch, 'pool-trace')
   const gateTrace = join(scratch, 'gate-trace')
+  const leaseTrace = join(scratch, 'lease-trace')
+  const ledger = join(scratch, 'pool-leases.json')
   const lock = join(repo, '.git', 'kovo-dispatch-merge.lock')
   mkdirSync(repo)
   mkdirSync(shims)
@@ -36,27 +38,24 @@ function setup(t: TestContext) {
     CI: '0',
     GITHUB_ACTIONS: 'false',
     GATE_TRACE: gateTrace,
+    LEASE_TRACE: leaseTrace,
     POOL_TRACE: poolTrace,
-    HEADROOM_FIXTURE: scratch,
-    REAL_AWK: execFileSync('sh', ['-c', 'command -v awk'], { encoding: 'utf8' }).trim(),
     PATH: `${shims}:${process.env.PATH}`,
     TMPDIR: scratch,
     KOVO_GATE_STATE_DIR: scratch,
+    KOVO_STATE_DIR: scratch,
+    KOVO_PROC_ROOT: scratch,
+    KOVO_COMPUTE_POOL: 'local,kovo-worker-1',
+    KOVO_POOL_LEASES_PATH: ledger,
     KOVO_MERGE_LOCK_WAIT_SEC: '3',
-    KOVO_POOL_SCHEDULER_BIN: scheduler,
     KOVO_NO_REMOTE_SYNC: '1',
   })
   writeFileSync(join(scratch, 'loadavg'), '2.00 2.00 2.00 1/1 1\n')
-  writeFileSync(join(scratch, 'meminfo'), 'MemAvailable: 12582912 kB\n')
-  writeFileSync(join(shims, 'nproc'), '#!/bin/sh\necho 4\n', { mode: 0o755 })
+  writeFileSync(join(scratch, 'meminfo'), 'MemTotal: 67108864 kB\nMemAvailable: 50331648 kB\n')
+  writeFileSync(join(scratch, 'stat'), Array.from({ length: 32 }, (_, i) => `cpu${i} 1 0 0 1\n`).join(''))
   writeFileSync(
-    join(shims, 'awk'),
-    `#!/bin/bash
-if [[ "\${@: -2:1}" == /proc/loadavg && "\${@: -1}" == /proc/meminfo ]]; then
-  set -- "\${@:1:$#-2}" "$HEADROOM_FIXTURE/loadavg" "$HEADROOM_FIXTURE/meminfo"
-fi
-exec "$REAL_AWK" "$@"
-`,
+    join(shims, 'ssh'),
+    '#!/bin/sh\nprintf "unexpected SSH\\n" >> "$POOL_TRACE"\nexit 1\n',
     { mode: 0o755 },
   )
   writeFileSync(
@@ -126,7 +125,7 @@ if (command === 'pick') {
     return { child, done }
   }
 
-  return { base, git, run, gateTrace, poolTrace, lock }
+  return { base, git, run, gateTrace, poolTrace, leaseTrace, ledger, lock, scheduler }
 }
 
 async function waitForStderr(child: ChildProcess, pattern: RegExp) {
@@ -145,8 +144,9 @@ test(
   'auto gates locally with headroom and uses the remote pool when local-first is disabled',
   { timeout: 4500 },
   async t => {
-    const { base, git, run, gateTrace, poolTrace } = setup(t)
-    const local = await run('first', 'auto').done
+    const { base, git, run, gateTrace, poolTrace, leaseTrace, ledger, scheduler } = setup(t)
+    const localGate = run('first', 'auto', `${traceGate}; cat "$KOVO_POOL_LEASES_PATH" > "$LEASE_TRACE"`)
+    const local = await localGate.done
     assert.ifError(local.error)
     assert.equal(
       local.stderr.match(/^merge-stream: gate=local \(local headroom ok\)$/gm)?.length,
@@ -154,8 +154,17 @@ test(
     )
     assert.equal(readFileSync(poolTrace, 'utf8'), '')
     assert.equal(readFileSync(gateTrace, 'utf8'), `${base} ${git('rev-parse', 'first')}\n`)
+    const { leases } = JSON.parse(readFileSync(leaseTrace, 'utf8'))
+    assert.equal(leases.length, 1)
+    assert.equal(leases[0].node, 'local')
+    assert.equal(leases[0].jobKind, 'merge-gate')
+    assert.equal(leases[0].pid, localGate.child.pid)
+    assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')).leases, [])
 
-    const remote = await run('second', 'auto', 'exit 9', { KOVO_GATE_LOCAL_FIRST: '0' }).done
+    const remote = await run('second', 'auto', 'exit 9', {
+      KOVO_GATE_LOCAL_FIRST: '0',
+      KOVO_POOL_SCHEDULER_BIN: scheduler,
+    }).done
     assert.ifError(remote.error)
     assert.doesNotMatch(remote.stderr, /gate=local/)
     assert.equal(readFileSync(poolTrace, 'utf8'), 'pick\n--host kovo-worker-1\n')

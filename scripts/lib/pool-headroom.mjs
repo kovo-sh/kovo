@@ -33,6 +33,9 @@
  * healthy bar), `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit it now).
  */
 
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { HEAVY_KINDS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
@@ -361,4 +364,34 @@ export function selectNodeForProfile(
     headroom: best.h,
     rejected,
   }
+}
+
+// The local-first gate uses the scheduler's normal admission and lease transaction
+// with a local-only probe, so the fast path never waits for SSH.
+async function pickLocalGate(args) {
+  const { loadPoolConfig, parseCliArgs, pickWithLeases, probePool } = await import('../pool-scheduler.mjs')
+  const opts = parseCliArgs(args)
+  const nodes = loadPoolConfig().filter(node => node.local)
+  const procRoot = process.env.KOVO_PROC_ROOT
+  const local = procRoot ? localProcFixture(procRoot) : undefined
+  const state = await probePool({ nodes, deps: { local } })
+  const { decision, lease } = pickWithLeases(state, opts)
+  console.log(JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }))
+}
+
+function localProcFixture(root) {
+  const readFile = path => readFileSync(join(root, path.slice('/proc/'.length)), 'utf8')
+  return {
+    readFile,
+    loadavg: () => readFile('/proc/loadavg').trim().split(/\s+/).slice(0, 2).map(Number),
+    cpuCount: readFile('/proc/stat').match(/^cpu\d+ /gm)?.length ?? 0,
+    ps: () => null, // ps reports the host's process census instead of the supplied proc tree.
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  pickLocalGate(process.argv.slice(2)).catch(err => {
+    console.error(`pool-headroom: ${err.message}`)
+    process.exitCode = 1
+  })
 }

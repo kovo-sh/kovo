@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test, type TestContext } from 'node:test'
@@ -23,12 +22,13 @@ function extractFn(name: string): string {
 
 const lockScript = `set -euo pipefail
 MERGE_LOCK_PATH="$1"
+SCRIPT_DIR="$3"
 MERGE_LOCK_STATE=''
-MERGE_LOCK_ORPHAN_S=60
+MERGE_LOCK_NONCE=''
 KOVO_MERGE_LOCK_HELD=0
 KOVO_MERGE_LOCK_WAIT_SEC=1
 say() { printf '%s\n' "$*" >&2; }
-${['json_escape', 'pid_is_ancestor', 'pid_alive', 'acquire_merge_lock', 'release_merge_lock'].map(extractFn).join('\n')}
+${['pid_is_ancestor', 'acquire_merge_lock', 'release_merge_lock'].map(extractFn).join('\n')}
 trap release_merge_lock EXIT
 acquire_merge_lock
 printf '%s\n' "$MERGE_LOCK_STATE"
@@ -36,7 +36,7 @@ if [[ "$2" == hold ]]; then read -r _ || true; fi
 `
 
 function lockPath(t: TestContext): string {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-cross-lock-'))
+  const dir = mkdtempSync(join(root, '.kovo-cross-lock-'))
   t.after(() => rmSync(dir, { force: true, recursive: true }))
   return join(dir, 'merge.lock')
 }
@@ -86,7 +86,7 @@ test(
     const old = new Date(0)
     utimesSync(path, old, old)
     const contend = () =>
-      spawnSync('bash', ['-c', lockScript, 'bash-contender', path, 'once'], {
+      spawnSync('bash', ['-c', lockScript, 'bash-contender', path, 'once', join(root, 'scripts')], {
         encoding: 'utf8',
         timeout: 3000,
       })
@@ -108,7 +108,7 @@ test('JS waits on a live Bash lock and acquires it after release', { timeout: 50
   const holder = await startHolder(
     t,
     'bash',
-    ['-c', lockScript, 'bash-holder', path, 'hold'],
+    ['-c', lockScript, 'bash-holder', path, 'hold', join(root, 'scripts')],
     'owned',
   )
   const ownerFile = join(path, 'owner.json')
@@ -128,4 +128,18 @@ test('JS waits on a live Bash lock and acquires it after release', { timeout: 50
     process.pid,
   )
   assert.equal(existsSync(path), false)
+})
+
+test('Bash release preserves an owner with the same PID and a different nonce', { timeout: 4000 }, async t => {
+  const path = lockPath(t)
+  const holder = await startHolder(
+    t, 'bash', ['-c', lockScript, 'bash-holder', path, 'hold', join(root, 'scripts')], 'owned',
+  )
+  const ownerFile = join(path, 'owner.json')
+  const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
+  assert.ok(owner.nonce)
+  const replacement = { ...owner, nonce: 'replacement-nonce' }
+  writeFileSync(ownerFile, JSON.stringify(replacement))
+  await holder.release()
+  assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')), replacement)
 })

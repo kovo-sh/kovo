@@ -771,16 +771,20 @@ tsc_buildinfo_valid() {
         || typeof d.version !== "string" || d.version.length === 0) process.exit(1);
   ' "$1" 2>/dev/null
 }
-# Warm reuse (`.sha` = commit last typechecked at): a valid local buildinfo stamped at an ancestor of HEAD that descends
-# from the seed's stamp is at least as warm as the seed, so a newer-mtime seed never clobbers it (unstamped: mtime rule).
+# An exact HEAD stamp beats any seed. For the legacy seed we can also compare ancestor stamps.
 tsc_local_warm() {
   local l s
-  l="$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null)"; s="$(head -n1 "${TSC_CACHE_FILE}.sha" 2>/dev/null)"
-  [[ "$l" =~ ^[0-9a-f]{40}$ && "$s" =~ ^[0-9a-f]{40}$ ]] && tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || return 1
+  l="$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null)" || return 1
+  [[ "$l" =~ ^[0-9a-f]{40}$ ]] && tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || return 1
+  [[ "$l" != "$(git rev-parse --verify HEAD 2>/dev/null)" ]] || return 0
+  [[ -n "${1:-}" ]] || return 1
+  s="$(head -n1 "$1.sha" 2>/dev/null)" || return 1
+  [[ "$s" =~ ^[0-9a-f]{40}$ ]] || return 1
   git merge-base --is-ancestor "$l" HEAD 2>/dev/null && git merge-base --is-ancestor "$s" "$l" 2>/dev/null
 }
 tsc_should_seed() {
-  [[ -f "$TSC_CACHE_FILE" ]] && [[ ! -f "$TSC_LOCAL_BUILDINFO" || "$TSC_CACHE_FILE" -nt "$TSC_LOCAL_BUILDINFO" ]] && ! tsc_local_warm
+  [[ -f "$TSC_CACHE_FILE" ]] && [[ ! -f "$TSC_LOCAL_BUILDINFO" || "$TSC_CACHE_FILE" -nt "$TSC_LOCAL_BUILDINFO" ]] \
+    && ! tsc_local_warm "$TSC_CACHE_FILE"
 }
 # Rebase dependency paths when worktrees share node_modules at different relative depths.
 tsc_seed_buildinfo() {
@@ -827,6 +831,7 @@ tsc_clear_buildinfo() {
 # Read shared seeds before launching fast suites, some of which spawn gates of their own.
 tsc_prepare_buildinfo() {
   mkdir -p .kovo || return
+  if tsc_local_warm; then return 0; fi
   if [[ -f "$TSC_GATE_CACHE_FILE" ]]; then
     if ! tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
       echo "typecheck: gate cache rejected; running cold" >&2
@@ -852,10 +857,12 @@ run_typecheck_incremental() {
   local warm=0 rc
   local -a tsc=(node_modules/.bin/tsc)
   [[ -x "${tsc[0]}" ]] || tsc=(npx tsc)
-  tsc+=(--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo)
+  tsc+=(--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false)
   [[ ! -f "$TSC_LOCAL_BUILDINFO" ]] || warm=1
   if "${tsc[@]}"; then return 0; else rc=$?; fi
   (( warm == 1 )) || return "$rc"
+  # bg_launch captures both compiler streams here before invoking this function.
+  if grep -Eq 'error TS[0-9]+:' "$GATE_LOG_DIR/tsc.log"; then return "$rc"; fi
   echo "typecheck: incremental run exited $rc; retrying once with a cold cache" >&2
   tsc_clear_buildinfo && "${tsc[@]}"
 }
