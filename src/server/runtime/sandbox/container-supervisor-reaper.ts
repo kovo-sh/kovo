@@ -177,7 +177,6 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       for (const volume of state.volumes) spawnDockerSync(['volume', 'rm', '--force', volume])
       safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
-      if (state.ownsTelemetryDir) safeRemoveLabTempDir(state.handle.telemetryDir)
       removeLabRunRecord(this.stateDir, runId)
     }
     this.active.clear()
@@ -204,9 +203,6 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     })
     safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
     safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
-    if (state.ownsTelemetryDir && state.handle.telemetryDir) {
-      safeRemoveLabTempDir(state.handle.telemetryDir)
-    }
     removeLabRunRecord(this.stateDir, runId)
   }
 

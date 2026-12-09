@@ -57,7 +57,6 @@ import * as githubAuth from '../src/server/github-auth.ts'
 import * as labProxy from '../src/server/lab-proxy.ts'
 import * as labRunner from '../src/server/lab-runner.ts'
 import type { DockerRunner, LabContainerStore } from '../src/server/lab-runner.ts'
-import * as labTelemetry from '../src/server/lab-telemetry.ts'
 import type { DifferentialResult } from '../src/server/probes/context.ts'
 import * as githubConnector from '../src/server/remediation/github-connector.ts'
 import * as githubRepoSync from '../src/server/remediation/github-repo-sync.ts'
@@ -758,7 +757,6 @@ describe('lab-runner and github-connector module split', () => {
 
   test('arch-c3 line budgets: lab-runner <= 1,800 LOC and github-connector <= 150 LOC barrel', () => {
     const labRunnerLines = lineCount('lab-runner.ts')
-    const labTelemetryLines = lineCount('lab-telemetry.ts')
     const labProxyLines = lineCount('lab-proxy.ts')
     const githubConnectorLines = lineCount('github-connector.ts')
     const githubAuthLines = lineCount('github-auth.ts')
@@ -770,7 +768,6 @@ describe('lab-runner and github-connector module split', () => {
 
     assert.ok(labRunnerLines <= 1800, `Expected lab-runner.ts <= 1800 LOC, got ${labRunnerLines}`)
     assert.ok(githubConnectorLines <= 150, `Expected github-connector.ts <= 150 LOC barrel, got ${githubConnectorLines}`)
-    assert.ok(labTelemetryLines > 100, `Expected lab-telemetry.ts to hold extracted telemetry logic, got ${labTelemetryLines}`)
     assert.ok(labProxyLines > 300, `Expected lab-proxy.ts to hold extracted proxy/network logic, got ${labProxyLines}`)
     assert.ok(githubAuthLines > 400, `Expected github-auth.ts to hold extracted auth/discovery logic, got ${githubAuthLines}`)
     assert.ok(githubRepoSyncLines > 400, `Expected github-repo-sync*.ts to hold extracted clone/sync logic, got ${githubRepoSyncLines}`)
@@ -778,13 +775,11 @@ describe('lab-runner and github-connector module split', () => {
 
   test('arch-c3 module boundaries: strictly acyclic imports and pure github-connector barrel', () => {
     const labProxySrc = readSource('lab-proxy.ts')
-    const labTelemetrySrc = readSource('lab-telemetry.ts')
     const githubAuthSrc = readSource('github-auth.ts')
     const githubRepoSyncSrc = readSource('github-repo-sync.ts')
     const githubConnectorSrc = readSource('github-connector.ts')
 
-    assert.equal(/from\s+['"]\.\/lab-(?:runner|telemetry)\.ts['"]/.test(labProxySrc), false, 'lab-proxy.ts must not depend on lab-runner.ts or lab-telemetry.ts')
-    assert.equal(/from\s+['"]\.\/lab-runner\.ts['"]/.test(labTelemetrySrc), false, 'lab-telemetry.ts must not depend on lab-runner.ts')
+    assert.equal(/from\s+['"]\.\/lab-runner\.ts['"]/.test(labProxySrc), false, 'lab-proxy.ts must not depend on lab-runner.ts')
     assert.equal(/from\s+['"]\.\/github-(?:connector|repo-sync)\.ts['"]/.test(githubAuthSrc), false, 'github-auth.ts must not depend on github-connector.ts or github-repo-sync.ts')
     assert.equal(/from\s+['"]\.\/github-connector\.ts['"]/.test(githubRepoSyncSrc), false, 'github-repo-sync.ts must not depend on github-connector.ts')
 
@@ -810,29 +805,23 @@ describe('lab-runner and github-connector module split', () => {
       'LAB_PROXY_SCRIPT',
       'LAB_STATE_DIR_ENV',
       'LabRunner',
-      'MAX_IAST_TELEMETRY_RUN_DIRS',
-      'MAX_IAST_TELEMETRY_TOTAL_BYTES',
       'MAX_LAB_CPUS',
       'MAX_LAB_MEMORY_LIMIT_MB',
       'MAX_LAB_PIDS_LIMIT',
       'applyUnifiedDiffToDirectory',
-      'assertIastTelemetryDirWritable',
       'assertLocalLabAllowed',
       'bindLabSignalHooks',
-      'buildIastTelemetryMountArgs',
       'buildLabContainerRunArgs',
       'buildLabNetworkCreateArgs',
       'buildLabProxyRunArgs',
       'buildWritableDataOverlay',
       'createLabProxyDir',
       'createLoopbackSocketForwarder',
-      'createPerRunIastTelemetryDir',
       'defaultLabDatabasePort',
       'deriveHealthPathFromHealthcheck',
       'detectLabDatabaseKind',
       'getSharedContainerSupervisor',
       'getSharedLabRunner',
-      'ingestLabTelemetry',
       'labDataVolumeName',
       'labProxySocketMode',
       'labRunRecordPath',
@@ -840,8 +829,6 @@ describe('lab-runner and github-connector module split', () => {
       'normalizeImageRepository',
       'parseAndSanitizeComposeYaml',
       'peekSharedLabRunner',
-      'prepareIastTelemetryDir',
-      'pruneLabTelemetryDirs',
       'readLabRunRecord',
       'removeLabRunRecord',
       'resolveLabContainerUser',
@@ -859,20 +846,6 @@ describe('lab-runner and github-connector module split', () => {
     assert.deepEqual(actualLabExports, expectedLabExports)
 
     // Verify identity parity between facade and extracted modules.
-    const telemetrySymbols = [
-      'MAX_IAST_TELEMETRY_RUN_DIRS',
-      'MAX_IAST_TELEMETRY_TOTAL_BYTES',
-      'assertIastTelemetryDirWritable',
-      'buildIastTelemetryMountArgs',
-      'createPerRunIastTelemetryDir',
-      'ingestLabTelemetry',
-      'prepareIastTelemetryDir',
-      'pruneLabTelemetryDirs',
-    ] as const
-    for (const sym of telemetrySymbols) {
-      assert.strictEqual(labRunner[sym], labTelemetry[sym], `lab-runner.${sym} must re-export lab-telemetry.${sym}`)
-    }
-
     const proxySymbols = [
       'LAB_CONTAINER_USER_ENV',
       'LAB_DB_VOLUMES_ENV',

@@ -70,13 +70,11 @@ export const LAB_PROXY_TARGET_FILE = 'target'
 export const LAB_PROXY_SOCKET_FILE = 'proxy.sock'
 export const LAB_PROXY_DIR_PREFIX = 'kovo-lab-proxy-'
 const LAB_REPO_DIR_PREFIX = 'kovo-lab-repo-'
-const LAB_TELEMETRY_DIR_PREFIX = 'kovo-lab-telemetry-'
 
 /** Scratch-directory prefixes; exported so recovery/cleanup policies are unit-testable. */
 export const LAB_PATHS = {
   repoPrefix: LAB_REPO_DIR_PREFIX,
   proxyPrefix: LAB_PROXY_DIR_PREFIX,
-  telemetryPrefix: LAB_TELEMETRY_DIR_PREFIX,
 } as const
 
 export const FORBIDDEN_ENV_KEYS = new Set([

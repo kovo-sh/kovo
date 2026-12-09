@@ -1045,7 +1045,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         return {
           targetId: 't1', origin, containerName: 'c1', containerNames: ['c1'], containerIp: '127.0.0.1',
           internalPort: 4411, healthPath: '/health', networkName: 'net', imageName: 'img',
-          sanitizedRepoDir: liveDir, telemetryDir: liveDir, startedAt: Date.now(),
+          sanitizedRepoDir: liveDir, startedAt: Date.now(),
         }
       },
     } as unknown as LabRunner
@@ -1299,7 +1299,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         return {
           targetId: 't1', origin, containerName: `c${rebuildCount}`, containerNames: [`c${rebuildCount}`],
           containerIp: '127.0.0.1', internalPort: 4413, healthPath: '/health', networkName: 'net', imageName: 'img',
-          sanitizedRepoDir: liveDir, telemetryDir: liveDir, startedAt: Date.now(),
+          sanitizedRepoDir: liveDir, startedAt: Date.now(),
         }
       },
     } as unknown as LabRunner
@@ -1348,7 +1348,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
           return {
             targetId: 't1', origin, containerName: 'c-patched', containerNames: ['c-patched'],
             containerIp: '127.0.0.1', internalPort: 4413, healthPath: '/health', networkName: 'net', imageName: 'img',
-            sanitizedRepoDir: liveDir, telemetryDir: liveDir, startedAt: Date.now(),
+            sanitizedRepoDir: liveDir, startedAt: Date.now(),
           }
         }
         throw new Error('docker daemon unavailable during rollback')

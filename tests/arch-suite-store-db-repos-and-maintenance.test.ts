@@ -54,7 +54,6 @@ import {
   readRepoCommitDiffs,
   RepoDiskQuotaExceededError,
   RepoWorkspaceBusyError,
-  RepoWorkspaceManager,
   unlinkProjectMountedRepo,
   unlinkProjectMountedRepoLocked,
   verifyAndStripRepoSymlinks,
@@ -276,11 +275,9 @@ describe('P4 repository manager and source sync', () => {
     assert.equal(specsAfterResync.includes('acme/demo-app:removed-schema.yaml'), false)
     assert.equal(specsAfterResync.includes('acme/demo-app:inventory'), true)
     assert.equal(specsAfterResync.includes('manual-notes.md'), true)
-    // RepoWorkspaceManager also permits sync and unlink even when activeRunChecker reports an active run.
-    const mgr = new RepoWorkspaceManager({
-      activeRunChecker: () => [run.id],
-    })
-    const syncedWhileActive = await mgr.syncRepos(dir, project.id, ['acme/demo-app'], undefined, {
+    // The clone primitive also permits sync and unlink while the run is still active.
+    const syncedWhileActive = await cloneGithubRepos(['acme/demo-app'], projectReposDir(dir, project.id), undefined, {
+      dataDir: dir,
       patPath,
       gitBaseUrl: `file://${originRoot}`,
       allowLocalFileProtocol: true,
@@ -293,13 +290,14 @@ describe('P4 repository manager and source sync', () => {
     assert.deepEqual(listMountedRepos(projectReposDir(dir, project.id)), [])
     const specsAfterUnlink = store.listProjectSpecs(project.id).map(s => s.name)
     assert.deepEqual(specsAfterUnlink, ['manual-notes.md'])
-    // Re-sync and unlink via RepoWorkspaceManager while run is still active also succeed cleanly.
-    await mgr.syncRepos(dir, project.id, ['acme/demo-app'], undefined, {
+    // Re-sync and locked unlink while the run is still active also succeed cleanly.
+    await cloneGithubRepos(['acme/demo-app'], projectReposDir(dir, project.id), undefined, {
+      dataDir: dir,
       patPath,
       gitBaseUrl: `file://${originRoot}`,
       allowLocalFileProtocol: true,
     })
-    const mgrUnlink = await mgr.unlinkRepo(dir, project.id, 'acme/demo-app')
+    const mgrUnlink = await unlinkProjectMountedRepoLocked(dir, project.id, 'acme/demo-app')
     assert.deepEqual(mgrUnlink, { unlinked: true, fullName: 'acme/demo-app' })
     assert.deepEqual(listMountedRepos(projectReposDir(dir, project.id)), [])
   })
@@ -402,11 +400,9 @@ describe('P4 repository manager and source sync', () => {
     createBareOriginRepo(work, 'acme', 'repo-b', [
       { message: 'init b', files: { 'data.txt': 'Y'.repeat(14 * 1024) } },
     ])
-    const mgr = new RepoWorkspaceManager({
-      maxRepoDiskBytes: 32 * 1024,
-      maxProjectDiskBytes: 20 * 1024,
-    })
-    const syncedA = await mgr.syncRepos(work, 'proj-quota', ['acme/repo-a'], undefined, {
+    const quota = { dataDir: work, maxRepoDiskBytes: 32 * 1024, maxProjectDiskBytes: 20 * 1024 }
+    const syncedA = await cloneGithubRepos(['acme/repo-a'], projectReposDir(work, 'proj-quota'), undefined, {
+      ...quota,
       patPath,
       gitBaseUrl: `file://${repoA.originRoot}`,
       allowLocalFileProtocol: true,
@@ -414,7 +410,8 @@ describe('P4 repository manager and source sync', () => {
     })
     assert.equal(syncedA.length, 1)
     await assert.rejects(
-      () => mgr.syncRepos(work, 'proj-quota', ['acme/repo-b'], undefined, {
+      () => cloneGithubRepos(['acme/repo-b'], projectReposDir(work, 'proj-quota'), undefined, {
+        ...quota,
         patPath,
         gitBaseUrl: `file://${repoA.originRoot}`,
         allowLocalFileProtocol: true,

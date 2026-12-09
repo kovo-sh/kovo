@@ -101,8 +101,6 @@ export abstract class ContainerSupervisorRegistry {
       proxyContainerName: state.proxyContainerName,
       volumes: [...state.volumes],
       sanitizedRepoDir: state.handle.sanitizedRepoDir,
-      ...(state.handle.telemetryDir ? { telemetryDir: state.handle.telemetryDir } : {}),
-      ownsTelemetryDir: state.ownsTelemetryDir,
       proxyDir: state.proxyDir,
       startedAt: state.handle.startedAt,
       updatedAt: Date.now(),

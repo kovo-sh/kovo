@@ -131,7 +131,7 @@ function makeRepoAndLab(t: { after: (fn: () => void) => void }, origin: string) 
       return {
         targetId: 't-r4', origin, containerName: `c-r4-${rebuildCount}`, containerNames: [`c-r4-${rebuildCount}`],
         containerIp: '127.0.0.1', internalPort: 4490, healthPath: '/health', networkName: 'net', imageName: 'img',
-        sanitizedRepoDir: liveDir, telemetryDir: liveDir, startedAt: Date.now(),
+        sanitizedRepoDir: liveDir, startedAt: Date.now(),
       }
     },
   } as unknown as LabRunner

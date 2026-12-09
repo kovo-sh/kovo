@@ -74,7 +74,6 @@ export interface StartLabTargetParams {
   repoDir: string
   labConfig?: LabConfig
   signal?: AbortSignal
-  telemetryDir?: string
   storage?: Store
   projectId?: string
   /** Phase-A build network (defaults to `'none'`); Phase-B scan runtime is ALWAYS the per-run `--internal` bridge. */
@@ -103,7 +102,6 @@ export interface LabTargetHandle {
   seededPersonas: SeededPersonaSummary[]
   /** Present when the run asked for `runtimeInternalOnly` verification. */
   airgap?: LabAirgapVerification
-  telemetryDir?: string
   startedAt: number
   stop: () => Promise<void>
 }
@@ -127,7 +125,6 @@ export interface LaunchLabServiceParams {
   service: LabServiceSpec
   labConfig: LabConfig
   isPrimary: boolean
-  telemetryDir?: string
   storage?: LabContainerStore
   signal?: AbortSignal
 }

@@ -270,7 +270,6 @@ export interface V4LabTargetHandle {
   origin: string
   baseUrls?: Record<string, string>
   seededPersonas?: Array<{ handle: string; roleLabel: string }>
-  telemetryDir?: string
   stop?: () => Promise<void>
 }
 

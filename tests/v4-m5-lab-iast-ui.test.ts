@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,16 +9,12 @@ import { promisify } from 'node:util'
 import { parseCliArgs } from '../scripts/cli.ts'
 import { createApp } from './app.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { assertLocalLabAllowed, ingestLabTelemetry, LabRunner, parseAndSanitizeComposeYaml } from '../src/server/lab-runner.ts'
+import { assertLocalLabAllowed, LabRunner, parseAndSanitizeComposeYaml } from '../src/server/lab-runner.ts'
 import { listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const exec = promisify(execFile)
-
-const RAW_AWS = 'AKIAIOSFODNN7EXAMPLE'
-const RAW_STRIPE = 'sk_live_TESTFIXTURE000000000000000000'
-const RAW_JWT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
 
 test('M5-1 compose & service sanitizer rejects unsafe directives, >6 services, and dangerous env keys before touching Docker', async t => {
   assert.throws(
@@ -80,99 +76,6 @@ test('M5-1 compose & service sanitizer rejects unsafe directives, >6 services, a
   })
 })
 
-test('M5-2 ingestLabTelemetry rejects public env, scrubs all secrets, enforces <= 64 KiB valid JSON, and updates endpoints.coverage_pct', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-iast-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const storage = new Store(dir)
-  t.after(() => storage.close())
-
-  assert.throws(
-    () => ingestLabTelemetry({
-      runId: randomUUID(),
-      exchangeId: 'ex-pub',
-      traceId: 'tr-pub',
-      environment: 'public',
-      telemetryDir: join(dir, 'evidence', 'lab-telemetry'),
-      rawTelemetry: { routesHit: ['/'], newLinesCovered: 1 },
-      secrets: [],
-    }),
-    /forbidden|local-lab|public/i,
-  )
-
-  const { id: projectId } = storage.createProject({
-    requestId: randomUUID(),
-    name: 'M5 Lab Telemetry',
-    seeds: ['https://northstar.example'],
-    environment: 'local-lab',
-  })
-  const { id: runId } = storage.createRun({
-    requestId: randomUUID(),
-    projectId,
-    goal: 'Test IAST ingestion',
-    sourceMode: 'public',
-    capabilityTier: 2,
-    budgetUsd: 5,
-    budgetRequests: 100,
-    maxRpsPerOrigin: 5,
-    workerConcurrency: 1,
-    workerMaxTurns: 10,
-  })
-
-  storage.upsertEndpoint({
-    runId,
-    scopeRevision: 1,
-    origin: 'https://northstar.example',
-    method: 'GET',
-    pathTemplate: '/api/orders/{orderId}',
-    source: 'openapi',
-    coveragePct: 0,
-  })
-
-  const personaSecret = 'SUPER_SECRET_PERSONA_TOKEN_XYZ'
-  const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
-  const res = ingestLabTelemetry({
-    runId,
-    exchangeId: 'ex-m5-1',
-    traceId: 'tr-m5-1',
-    environment: 'local-lab',
-    telemetryDir,
-    secrets: [{ value: personaSecret, placeholder: '[persona:a:secret]' }],
-    rawTelemetry: {
-      routesHit: ['/api/orders/ord_42?include=items'],
-      newLinesCovered: 8,
-      sinkEvents: [
-        {
-          sink: 'pg.query',
-          sql: `SELECT '${personaSecret}' '${RAW_AWS}' '${RAW_STRIPE}' '${RAW_JWT}'`,
-          huge: 'Z'.repeat(120_000),
-        },
-      ],
-      exceptions: [{ message: `Boom ${personaSecret}`, stack: 'S'.repeat(80_000) }],
-    },
-    storage,
-  })
-
-  assert.ok(existsSync(res.filePath))
-  const diskSize = statSync(res.filePath).size
-  assert.ok(diskSize <= 65_536, `Expected <= 65536 bytes, got ${diskSize}`)
-  assert.equal(res.bytesWritten, diskSize)
-
-  const text = readFileSync(res.filePath, 'utf8')
-  const parsed = JSON.parse(text) as Record<string, unknown>
-  assert.equal(parsed.exchangeId, 'ex-m5-1')
-  assert.ok(!text.includes(personaSecret))
-  assert.ok(!text.includes(RAW_AWS))
-  assert.ok(!text.includes(RAW_STRIPE))
-  assert.ok(!text.includes(RAW_JWT))
-
-  const rows = storage.listLabTelemetry(runId)
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].hasUnhandledException, true)
-
-  const eps = storage.listEndpoints(runId)
-  assert.ok((eps[0].coveragePct ?? 0) > 0, 'Expected endpoint coveragePct to increase from IAST routesHit')
-})
-
 test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist cleanly', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-store-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -203,7 +106,7 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
   assert.equal(storage.project(pubId).sandboxWriteAllowlist[0]?.pathPattern, '/api/orders')
 })
 
-test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Persona Vault + live Node IAST hook + 0 orphans', async t => {
+test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Persona Vault + 0 orphans', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-docker-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -257,8 +160,6 @@ test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Person
         internalPort: 8080,
         healthPath: '/health',
         seedCommand: 'node /app/seed.js',
-        iastEnabled: true,
-        iastRuntime: 'node',
         services: [
           { name: 'app', image: 'node:24-bookworm-slim', command: 'node /app/app.js', internalPort: 8080, healthPath: '/health' },
           { name: 'sidecar', image: 'node:24-bookworm-slim', command: 'node /app/sidecar.js', internalPort: 9091, healthPath: '/health' },
@@ -281,13 +182,6 @@ test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Person
       AbortSignal.timeout(15_000),
     )
     assert.equal(ex.status, 500)
-    assert.ok(handle.telemetryDir && existsSync(handle.telemetryDir))
-    const traceFiles = readdirSync(handle.telemetryDir)
-    assert.ok(traceFiles.some(f => f.includes(traceId)), `Expected trace file for ${traceId}, got ${traceFiles.join(', ')}`)
-    const traceContent = JSON.parse(readFileSync(join(handle.telemetryDir, traceFiles.find(f => f.includes(traceId))!), 'utf8')) as {
-      sinkEvents: Array<{ sink: string }>
-    }
-    assert.ok(traceContent.sinkEvents.some(ev => ev.sink === 'sql.query'))
 
     await runner.stopAll()
     const leftC = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${runId}`])).stdout.trim()

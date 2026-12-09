@@ -328,7 +328,6 @@
     "src/server/kill-switch.ts": "core",
     "src/server/lab-proxy.ts": "runtime",
     "src/server/lab-runner.ts": "runtime",
-    "src/server/lab-telemetry.ts": "runtime",
     "src/server/lifecycle.ts": "app",
     "src/server/nonce-ledger.ts": "kernel",
     "src/server/oracle-invariants.ts": "kernel",

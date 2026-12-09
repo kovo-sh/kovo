@@ -235,12 +235,7 @@ export function validateLabRunId(runId: string): string {
  */
 export function safeRemoveLabTempDir(
   dirPath: string | undefined,
-  expectedPrefixes: readonly string[] = [
-    LAB_PATHS.repoPrefix,
-    LAB_PATHS.telemetryPrefix,
-    LAB_PATHS.proxyPrefix,
-    'run-',
-  ],
+  expectedPrefixes: readonly string[] = [LAB_PATHS.repoPrefix, LAB_PATHS.proxyPrefix],
 ): boolean {
   if (!dirPath || !isAbsolute(dirPath)) return false
   const name = basename(dirPath)

@@ -8,6 +8,7 @@ import type { HttpMethod } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { Grant } from '../boundary/transport/broker.ts'
 import type { CausalEdgeBinding, HopReceipt } from '../composite-receipt.ts'
+import { PATCH_RETEST_SLOT_WALK_BUDGETS } from '../run-safety-budgets.ts'
 import { is2xx } from './patch-workflow-git.ts'
 import {
   hasVaultScrubbedToken,
@@ -95,18 +96,45 @@ export function normalizeSlotName(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-export function extractResponseSlotTokens(
+/** Ceiling of {@link PATCH_RETEST_SLOT_WALK_BUDGETS} that clipped a response slot walk. */
+export type SlotWalkCeiling = 'max_tokens' | 'max_depth' | 'max_array_elements' | 'max_value_chars'
+
+/** First clip of a response slot walk: an unwalked slot is unknown, never proven absent. */
+export interface SlotWalkTruncation {
+  ceiling: SlotWalkCeiling
+  /** Slot path (`json` key path / lower-cased header name / `$body`) at which the walk was clipped; never a value. */
+  path: string
+}
+
+/** Slot tokens of one response plus the walk's truncation (`null` = every slot was walked). */
+export interface ResponseSlotWalk {
+  tokens: ExtractedSlotToken[]
+  truncation: SlotWalkTruncation | null
+}
+
+/**
+ * Walks a response's JSON leaves, headers (and auth/cookie sub-values) and non-JSON body into slot tokens, bounded by
+ * {@link PATCH_RETEST_SLOT_WALK_BUDGETS}; every clip is reported in `truncation` instead of silently dropped.
+ */
+export function walkResponseSlotTokens(
   body: string,
   json: unknown,
   headers: Readonly<Record<string, string>>,
-): ExtractedSlotToken[] {
+): ResponseSlotWalk {
+  const { maxTokens, maxDepth, maxArrayElements, maxValueChars } = PATCH_RETEST_SLOT_WALK_BUDGETS
   const out: ExtractedSlotToken[] = []
   const seen = new Set<string>()
+  const state: { truncation: SlotWalkTruncation | null } = { truncation: null }
+  const clip = (ceiling: SlotWalkCeiling, path: string) => {
+    state.truncation ??= { ceiling, path }
+  }
   const push = (source: ExtractedSlotToken['source'], path: string, value: string) => {
     const trimmed = value.trim()
-    if (!trimmed || trimmed.length > 2048 || out.length >= 256) return
+    if (!trimmed) return
+    if (trimmed.length > maxValueChars) return clip('max_value_chars', path)
     const key = `${source}:${path}:${trimmed}`
     if (seen.has(key)) return
+    if (out.length >= maxTokens) return clip('max_tokens', path)
     seen.add(key)
     const leafName = path.split('.').pop() ?? path
     out.push({
@@ -118,13 +146,16 @@ export function extractResponseSlotTokens(
     })
   }
   const walk = (v: unknown, prefix: string, depth: number) => {
-    if (depth > 5 || v == null || out.length >= 256) return
+    if (v == null) return
+    if (depth > maxDepth) return clip('max_depth', prefix)
+    if (out.length >= maxTokens) return clip('max_tokens', prefix)
     if (typeof v === 'string') {
       if (prefix) push('json', prefix, v)
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       if (prefix) push('json', prefix, String(v))
     } else if (Array.isArray(v)) {
-      for (let i = 0; i < Math.min(v.length, 32); i += 1)
+      if (v.length > maxArrayElements) clip('max_array_elements', prefix)
+      for (let i = 0; i < Math.min(v.length, maxArrayElements); i += 1)
         walk(v[i], prefix ? `${prefix}.${i}` : String(i), depth + 1)
     } else if (typeof v === 'object') {
       for (const [k, child] of Object.entries(v as Record<string, unknown>)) {
@@ -153,10 +184,21 @@ export function extractResponseSlotTokens(
       }
     }
   }
-  if (json === undefined && body.trim() && body.trim().length <= 2048) {
-    push('body', '$body', body.trim())
-  }
-  return out
+  if (json === undefined && body.trim()) push('body', '$body', body.trim())
+  return { tokens: out, truncation: state.truncation }
+}
+
+/**
+ * Original-capture slot tokens (stored producer exchange, `patch-workflow-replay-state.ts`). Dropping the truncation is
+ * sound here: a clipped original only leaves an edge without a stored slot, and every "not emitted" conclusion is drawn
+ * from the live walk in {@link inferEmittedCapabilitiesForHop}, which fails closed on its own truncation.
+ */
+export function extractResponseSlotTokens(
+  body: string,
+  json: unknown,
+  headers: Readonly<Record<string, string>>,
+): ExtractedSlotToken[] {
+  return walkResponseSlotTokens(body, json, headers).tokens
 }
 
 export function readSlotValueFromResponse(
@@ -205,10 +247,19 @@ export function readSlotValueFromResponse(
   return body.trim() || null
 }
 
+/**
+ * A slot value the response withheld: absent/empty, or carrying the host's attested vault-scrub marker
+ * (`hasVaultScrubbedToken`). Any other literal (`***`, `redacted`, ...) is an ordinary fresh value — no wordlist guessing.
+ */
 function isSanitizedTokenString(val: string | null | undefined): boolean {
   if (val === null || val === undefined) return true
-  const t = val.trim().toLowerCase()
-  return !t || t === '[redacted]' || t === 'redacted' || t === '***' || hasVaultScrubbedToken(val)
+  return !val.trim() || hasVaultScrubbedToken(val)
+}
+
+/** The whole trimmed value is one attested host scrub marker (`[redacted]` / `[redacted:<handle>]`), not just contains one. */
+function isWholeScrubMarker(val: string): boolean {
+  const t = val.trim()
+  return t.startsWith('[') && t.indexOf(']') === t.length - 1 && hasVaultScrubbedToken(t)
 }
 
 export function findReplaySpecStepBody(
@@ -276,19 +327,44 @@ function isCapabilityValueSanitized(json: unknown, body: string, capHandle: stri
         const kn = k.toLowerCase().replace(/[^a-z0-9]/g, '')
         if (kn === slotNorm || kn.endsWith(slotNorm) || slotNorm.endsWith(kn)) {
           if (v === null || v === undefined || v === false) return true
-          if (typeof v === 'string') {
-            const tv = v.trim().toLowerCase()
-            if (!tv || tv === '[redacted]' || tv === 'redacted' || tv === '***') return true
-          }
+          if (typeof v === 'string' && isSanitizedTokenString(v)) return true
         }
       }
     }
-    const vals = entries.map(([, v]) => (typeof v === 'string' ? v.trim().toLowerCase() : v))
-    if (vals.some(v => v === '[redacted]')) return true
-  } else if (body.trim() === '' || body.trim().toLowerCase() === '[redacted]') {
+    if (entries.some(([, v]) => typeof v === 'string' && isWholeScrubMarker(v))) return true
+  } else if (body.trim() === '' || isWholeScrubMarker(body)) {
     return true
   }
   return false
+}
+
+/** Why a probe hop's capability inference cannot be trusted; the hop replay fails closed as `inconclusive`. */
+export interface HopCapabilityFailClosed {
+  errorCode: 'UNREBOUND_PRODUCER_VALUE' | 'SLOT_WALK_TRUNCATED'
+  reason: string
+}
+
+export interface InferredHopCapabilities {
+  emitted: string[]
+  reboundByEdge: Map<string, LiveReboundValue>
+  observedDigests: string[]
+  /** Non-null => the hop's emitted set is unproven; the caller MUST NOT read a missing capability as "not emitted". */
+  failClosed: HopCapabilityFailClosed | null
+}
+
+function slotWalkTruncatedFailure(
+  hop: HopReceipt,
+  status: number,
+  truncation: SlotWalkTruncation,
+  capability: string,
+): HopCapabilityFailClosed {
+  return {
+    errorCode: 'SLOT_WALK_TRUNCATED',
+    reason:
+      `Hop "${hop.hopId}" returned HTTP ${status} but its response slot walk was clipped at ` +
+      `${truncation.ceiling} (slot "${truncation.path}"), so capability "${capability}" cannot be proven ` +
+      'absent; failing closed as inconclusive.',
+  }
 }
 
 export function inferEmittedCapabilitiesForHop(
@@ -299,26 +375,20 @@ export function inferEmittedCapabilitiesForHop(
   json: unknown,
   respHeaders: Record<string, string>,
   origSlotsByEdge: ReadonlyMap<string, OriginalValueSlot>,
-): {
-  emitted: string[]
-  reboundByEdge: Map<string, LiveReboundValue>
-  observedDigests: string[]
-  unresolvedFreshValueReason: string | null
-} {
+): InferredHopCapabilities {
   const reboundByEdge = new Map<string, LiveReboundValue>()
   const observedDigests: string[] = []
-  if (!is2xx(status))
-    return { emitted: [], reboundByEdge, observedDigests, unresolvedFreshValueReason: null }
+  if (!is2xx(status)) return { emitted: [], reboundByEdge, observedDigests, failClosed: null }
 
   const declared = new Set<string>(hop.producedCapabilities)
   const digestRequiredByCap = new Map<string, string>()
-  const tokens = extractResponseSlotTokens(body, json, respHeaders)
+  const { tokens, truncation } = walkResponseSlotTokens(body, json, respHeaders)
   const leafDigests = new Set<string>(tokens.map(t => t.digest))
   if (body.trim()) leafDigests.add(sha256Hex(body.trim()))
 
   const reboundCapOk = new Set<string>()
   const sanitizedCap = new Set<string>()
-  let unresolvedFreshValueReason: string | null = null
+  let failClosed: HopCapabilityFailClosed | null = null
 
   for (const edge of outgoingEdges) {
     if (edge.kind === 'value_binding') {
@@ -353,6 +423,14 @@ export function inferEmittedCapabilitiesForHop(
         } else if (edge.valueDigest && leafDigests.has(edge.valueDigest.toLowerCase())) {
           const hit = tokens.find(t => t.digest === edge.valueDigest!.toLowerCase())
           if (hit) matchedToken = { value: hit.value, digest: hit.digest, path: hit.path }
+        } else if (truncation) {
+          // Stored slot path is gone, but the value may have moved into the unwalked remainder.
+          failClosed = slotWalkTruncatedFailure(
+            hop,
+            status,
+            truncation,
+            edge.capabilityHandle ?? edgeKey,
+          )
         } else {
           // Field completely omitted from JSON/headers after patch!
           explicitlySanitized = true
@@ -384,10 +462,23 @@ export function inferEmittedCapabilitiesForHop(
             isCapabilityValueSanitized(json, body, edge.capabilityHandle)
           ) {
             explicitlySanitized = true
+          } else if (truncation) {
+            // The digest may sit in the unwalked remainder: unproven, not a fresh unrebindable value.
+            failClosed = slotWalkTruncatedFailure(
+              hop,
+              status,
+              truncation,
+              edge.capabilityHandle ?? edgeKey,
+            )
           } else if (tokens.length > 0) {
             // Producer returned 2xx with non-sanitized data whose digest changed (likely a fresh nonce),
             // but we have no original producer exchange to map the slot — fail closed as inconclusive!
-            unresolvedFreshValueReason = `Hop "${hop.hopId}" returned HTTP ${status} with fresh output that does not match stored valueDigest and cannot be structurally re-bound without host factLog/original producer capture.`
+            failClosed = {
+              errorCode: 'UNREBOUND_PRODUCER_VALUE',
+              reason:
+                `Hop "${hop.hopId}" returned HTTP ${status} with fresh output that does not match stored ` +
+                `valueDigest and cannot be structurally re-bound without host factLog/original producer capture.`,
+            }
           }
         }
       }
@@ -413,8 +504,7 @@ export function inferEmittedCapabilitiesForHop(
     }
   }
 
-  if (declared.size === 0)
-    return { emitted: [], reboundByEdge, observedDigests, unresolvedFreshValueReason }
+  if (declared.size === 0) return { emitted: [], reboundByEdge, observedDigests, failClosed }
   const emitted: string[] = []
   for (const cap of declared) {
     if (sanitizedCap.has(cap)) continue
@@ -423,9 +513,13 @@ export function inferEmittedCapabilitiesForHop(
       continue
     }
     const requiredDigest = digestRequiredByCap.get(cap)
-    if (requiredDigest && !leafDigests.has(requiredDigest)) continue
+    if (requiredDigest && !leafDigests.has(requiredDigest)) {
+      // Digest absence is only proof of non-emission when every slot was walked.
+      if (truncation) failClosed ??= slotWalkTruncatedFailure(hop, status, truncation, cap)
+      continue
+    }
     if (isCapabilityValueSanitized(json, body, cap)) continue
     emitted.push(cap)
   }
-  return { emitted, reboundByEdge, observedDigests, unresolvedFreshValueReason }
+  return { emitted, reboundByEdge, observedDigests, failClosed }
 }

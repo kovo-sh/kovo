@@ -325,7 +325,6 @@ async function makeLab(t: T, fw: Framework, opts: { ownerAlwaysFails?: boolean }
         networkName: 'net',
         imageName: 'img',
         sanitizedRepoDir: liveDir,
-        telemetryDir: liveDir,
         startedAt: Date.now(),
       }
     },
@@ -614,7 +613,6 @@ test('Gate 6 retests a stored prove artifact via retestProveScript (unpatched co
         networkName: 'net',
         imageName: 'img',
         sanitizedRepoDir: liveDir,
-        telemetryDir: liveDir,
         startedAt: Date.now(),
       }
     },

@@ -503,6 +503,15 @@ export const WITNESS_FLIGHT_MAX_STRUCTURAL_NODES = 131_072
 export const SECONDARY_FK_SCAN_BUDGETS = {
   maxDepth: 6, maxArrayElements: 64, maxListingDepth: 8, maxListingRefs: 4096,
 } as const
+/**
+ * Composite patch-retest producer-response slot walk (`maxTokens` slot tokens, `maxDepth` JSON nesting, `maxArrayElements`
+ * per array, `maxValueChars` per leaf / header / body). A clipped walk is reported as a structured truncation and a hop
+ * whose capability would only read as "not emitted" through the clipped walk fails closed `inconclusive`
+ * (`SLOT_WALK_TRUNCATED`), never `fixed`.
+ */
+export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
+  maxTokens: 256, maxDepth: 5, maxArrayElements: 32, maxValueChars: 2_048,
+} as const
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
 export { OOB_PERSONA_HINT_BUDGETS } from './core/budgets/run-safety-budgets-nonauthz.ts'
 export { FIELD_AUTHORITY_SCAN_BUDGETS, POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'

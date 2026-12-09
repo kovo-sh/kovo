@@ -1,12 +1,11 @@
 // Local lab runner panel (local-lab projects only), shown on the Overview and
-// on the consent sheet: stack state, runtime telemetry, services, seed command,
+// on the consent sheet: stack state, services, seed command,
 // loopback origin; Start / Stop, Health check and Refresh.
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { checkRunLabHealthAction, startRunLabAction, stopRunLabAction } from '../../../actions.ts'
 import { useRun } from '../data.tsx'
 import { Props, Tag } from '../display.tsx'
-import { fmtN } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { cn, runBtn } from '../tw.ts'
 
@@ -32,12 +31,10 @@ export function LabPanel({ className }: { className?: string }) {
     }
   }
   const state = target ? 'Running' : cfg?.enabled ? 'Ready' : 'Disabled'
-  const traces = detail.labTelemetry?.length ?? 0
   return <section className={cn('pt-4', className)} aria-label="Local lab runner">
     <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">Local lab runner</h4>
     <div className="mb-2 mt-0.5 flex flex-wrap gap-1.5">
       <Tag tone={target ? 'accent' : undefined} icon="node">{state}</Tag>
-      <Tag icon="activity">{cfg?.iastEnabled ? 'Runtime telemetry on' : 'Runtime telemetry off'}</Tag>
       {!detail.localLabEnvEnabled && <Tag tone="warn" icon="alert" title="Local lab containers are disabled in this environment">Local lab disabled in environment</Tag>}
     </div>
     <Props
@@ -49,7 +46,6 @@ export function LabPanel({ className }: { className?: string }) {
         ...(cfg?.services?.length ? [['Services', <span className="font-mono text-[12px]">{cfg.services.map(s => s.name + (s.internalPort ? ':' + s.internalPort : '')).join(' · ')}</span>] as [string, ReactNode]] : []),
         ...(cfg?.seedCommand ? [['Seed command', <span className="font-mono text-[12px]">{cfg.seedCommand}</span>] as [string, ReactNode]] : []),
         ...(target ? [['Loopback origin', <span className="font-mono text-[12px]">{target.origin}</span>] as [string, ReactNode]] : []),
-        ...(traces ? [['Runtime telemetry', <span className="num">{fmtN(traces)} traces recorded</span>] as [string, ReactNode]] : []),
       ]}
     />
     <div className="flex flex-wrap gap-1.5">

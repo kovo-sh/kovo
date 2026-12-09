@@ -149,7 +149,7 @@ function makeRepoAndLab(t: { after: (fn: () => void) => void }, origin: string) 
       return {
         targetId: 't-q8', origin, containerName: 'c-q8', containerNames: ['c-q8'], containerIp: '127.0.0.1',
         internalPort: 4480, healthPath: '/health', networkName: 'net', imageName: 'img',
-        sanitizedRepoDir: liveDir, telemetryDir: liveDir, startedAt: Date.now(),
+        sanitizedRepoDir: liveDir, startedAt: Date.now(),
       }
     },
   } as unknown as LabRunner

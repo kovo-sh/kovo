@@ -21,7 +21,6 @@ import {
   RepoDepthLimitExceededError,
   RepoDiskQuotaExceededError,
   RepoFileLimitExceededError,
-  RepoWorkspaceManager,
   buildHardenedGitCloneArgs,
   cleanupOrphanedRepoDirs,
   cloneGithubRepos,
@@ -178,11 +177,9 @@ test('R3-H-17: compression-amplified blob bomb and project quota overrun are rej
     'b.txt': 'Y'.repeat(40 * 1024),
   })
 
-  const mgr = new RepoWorkspaceManager({
-    maxRepoDiskBytes: 128 * 1024,
-    maxProjectDiskBytes: 48 * 1024,
-  })
-  await mgr.syncRepos(work, 'proj-bomb', ['acme/small-a'], undefined, {
+  const quota = { dataDir: work, maxRepoDiskBytes: 128 * 1024, maxProjectDiskBytes: 48 * 1024 }
+  await cloneGithubRepos(['acme/small-a'], projectReposDir(work, 'proj-bomb'), undefined, {
+    ...quota,
     patPath,
     gitBaseUrl: `file://${originRoot}`,
     allowLocalFileProtocol: true,
@@ -191,7 +188,8 @@ test('R3-H-17: compression-amplified blob bomb and project quota overrun are rej
 
   let secondCheckoutReached = false
   await assert.rejects(
-    () => mgr.syncRepos(work, 'proj-bomb', ['acme/small-b'], undefined, {
+    () => cloneGithubRepos(['acme/small-b'], projectReposDir(work, 'proj-bomb'), undefined, {
+      ...quota,
       patPath,
       gitBaseUrl: `file://${originRoot}`,
       allowLocalFileProtocol: true,
@@ -204,7 +202,7 @@ test('R3-H-17: compression-amplified blob bomb and project quota overrun are rej
   )
   assert.equal(secondCheckoutReached, false, 'project quota overrun must reject BEFORE checkout')
   assert.deepEqual(listMountedRepos(reposDir), ['/repos/acme/small-a'])
-  assert.ok((await mgr.measureProjectBytes(work, 'proj-bomb')) >= 20 * 1024)
+  assert.ok((await measureProjectDiskBytes(projectReposDir(work, 'proj-bomb'))) >= 20 * 1024)
 })
 
 test('R3-H-17: high-fan-out file count and over-depth git trees (>32) are rejected BEFORE git checkout', async t => {

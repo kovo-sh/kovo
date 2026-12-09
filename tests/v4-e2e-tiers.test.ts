@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -1246,65 +1246,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }),
       /public|local-lab|forbidden/i,
     )
-  })
-
-  test('T1-15b: IAST telemetry sanitizer scrubs persona secrets, AWS keys, and Stripe keys', async (t) => {
-    const mod = await import('../src/server/lab-runner.ts') as Record<string, unknown>
-    const ingestTelemetry = requireExport<(input: Record<string, unknown>) => { filePath: string; bytesWritten: number }>(
-      mod, 'ingestLabTelemetry', 'src/server/lab-runner.ts',
-    )
-    const { dir, storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
-    mkdirSync(telemetryDir, { recursive: true })
-    const personaSecret = 'persona-secret-token-7766'
-    const res = ingestTelemetry({
-      runId,
-      exchangeId: randomUUID(),
-      traceId: 'trace-15b',
-      environment: 'local-lab',
-      telemetryDir,
-      secrets: [{ value: personaSecret, placeholder: '[persona:u:secret]' }],
-      rawTelemetry: {
-        routesHit: ['/api/orders'],
-        newLinesCovered: 2,
-        sinkEvents: [{ sink: 'pg.query', query: `SELECT '${RAW_AWS_SECRET}' '${RAW_STRIPE_SECRET}' '${personaSecret}'` }],
-        exceptions: [{ message: `Error at ${personaSecret}` }],
-      },
-      storage,
-    })
-    const text = readFileSync(res.filePath, 'utf8')
-    assert.ok(!text.includes(RAW_AWS_SECRET), 'AWS key leaked in IAST telemetry')
-    assert.ok(!text.includes(RAW_STRIPE_SECRET), 'Stripe key leaked in IAST telemetry')
-    assert.ok(!text.includes(personaSecret), 'Persona secret leaked in IAST telemetry')
-  })
-
-  test('T1-15c: IAST telemetry enforces 64 KiB (65536 bytes) per-exchange size cap BVA', async (t) => {
-    const mod = await import('../src/server/lab-runner.ts') as Record<string, unknown>
-    const ingestTelemetry = requireExport<(input: Record<string, unknown>) => { filePath: string; bytesWritten: number }>(
-      mod, 'ingestLabTelemetry', 'src/server/lab-runner.ts',
-    )
-    const { dir, storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
-    mkdirSync(telemetryDir, { recursive: true })
-    const res = ingestTelemetry({
-      runId,
-      exchangeId: randomUUID(),
-      traceId: 'trace-15c',
-      environment: 'local-lab',
-      telemetryDir,
-      secrets: [],
-      rawTelemetry: {
-        routesHit: ['/api/big'],
-        newLinesCovered: 1,
-        sinkEvents: [{ sink: 'pg.query', query: 'A'.repeat(120_000) }],
-        exceptions: [],
-      },
-      storage,
-    })
-    assert.ok(res.bytesWritten <= 65_536, `Expected sanitized telemetry <= 65536 bytes, got ${res.bytesWritten}`)
-    assert.ok(statSync(res.filePath).size <= 65_536)
   })
 
   test('T1-15d: X-Kovo-Trace-Id is injected on local-lab IAST requests and omitted on public projects', async (t) => {
@@ -3816,58 +3757,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(Boolean(rows[0].hasUnhandledException ?? rows[0].has_unhandled_exception), true)
   })
 
-  test('T2-15b: IAST routesHit updates SQLite endpoints.coverage_pct for discovered routes', async (t) => {
-    const mod = await import('../src/server/lab-runner.ts') as Record<string, unknown>
-    const ingestTelemetry = requireExport<(input: Record<string, unknown>) => { filePath: string; bytesWritten: number }>(
-      mod, 'ingestLabTelemetry', 'src/server/lab-runner.ts',
-    )
-    const { dir, storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders', source: 'spa_crawl', coveragePct: 0 })
-    const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
-    mkdirSync(telemetryDir, { recursive: true })
-    ingestTelemetry({
-      runId, exchangeId: 'ex-cov', traceId: 'tr-cov', environment: 'local-lab', telemetryDir, secrets: [],
-      rawTelemetry: { routesHit: ['/api/orders'], newLinesCovered: 10, sinkEvents: [], exceptions: [] },
-      storage,
-    })
-    const eps = v4.listEndpoints(runId)
-    assert.ok(Number(eps[0].coveragePct ?? eps[0].coverage_pct) > 0)
-  })
-
-  test('T2-15c: IAST Node runtime hook captures SQL sink syntax error tagged with X-Kovo-Trace-Id', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon is required for LabRunner IAST runtime hook test')
-    const runner = new LabRunner()
-    t.after(() => runner.stopAll())
-    const repo = makeTempDir(t, 'kovo-v4-iast-node-')
-    writeLabRepoFixture(repo)
-    const runId = randomUUID()
-    const handle = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runner.startLabTarget({
-        runId,
-        environment: 'local-lab',
-        repoDir: repo,
-        labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health', iastEnabled: true, iastRuntime: 'node' } as unknown as LabConfig,
-      }),
-    ) as unknown as V4LabTargetHandle
-    const { storage } = makeStore(t)
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
-    const traceId = `trace-${randomUUID().slice(0, 8)}`
-    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      broker.executeHttp(
-        { origin: handle.origin, method: 'GET', pathAndQuery: "/api/orders?id=1'", traceId, runId },
-        makeLabGrant(handle.origin),
-        AbortSignal.timeout(10_000),
-      ),
-    )
-    const files = handle.telemetryDir && existsSync(handle.telemetryDir) ? readdirSync(handle.telemetryDir) : []
-    const rows = (storage as unknown as V4StoreContract).listLabTelemetry(runId)
-    assert.ok(files.length >= 1 || rows.length >= 1, 'Expected IAST Node telemetry to record sink/route hit')
-    await runner.stopAll()
-    await assertZeroKovoOrphans(runId)
-  })
-
   test('T2-15d: coverage-driven planner prioritizes endpoints with coverage_pct = 0', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
@@ -3876,26 +3765,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/uncovered', source: 'spa_crawl', coveragePct: 0, riskScore: 80 })
     const ordered = storage.listEndpoints(runId, { orderBy: 'coverage', maxCoveragePct: 0 })
     assert.equal(ordered[0].pathTemplate, '/uncovered')
-  })
-
-  test('T2-15e: lab_telemetry artifacts stage into /evidence/lab-telemetry/ with secret scrubbing', async (t) => {
-    const mod = await import('../src/server/lab-runner.ts') as Record<string, unknown>
-    const ingestTelemetry = requireExport<(input: Record<string, unknown>) => { filePath: string; bytesWritten: number }>(
-      mod, 'ingestLabTelemetry', 'src/server/lab-runner.ts',
-    )
-    const { dir, storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
-    mkdirSync(telemetryDir, { recursive: true })
-    const res = ingestTelemetry({
-      runId, exchangeId: 'ex-99', traceId: 'tr-99', environment: 'local-lab', telemetryDir,
-      secrets: [{ value: RAW_STRIPE_SECRET, placeholder: '[masked:stripe]' }],
-      rawTelemetry: { routesHit: ['/api/pay'], newLinesCovered: 2, sinkEvents: [{ sink: 'stripe', key: RAW_STRIPE_SECRET }], exceptions: [] },
-      storage,
-    })
-    const saved = readFileSync(res.filePath, 'utf8')
-    assert.ok(res.filePath.includes(join('evidence', 'lab-telemetry')))
-    assert.ok(!saved.includes(RAW_STRIPE_SECRET))
   })
 
   // --- Feature 16: Universal Parameter Encodings & Expanded SQLi ---
@@ -5331,10 +5200,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
   })
 
   test('T3-15: Blind 500 SQL error diagnosed via IAST sink telemetry, then confirmed Zero-LLM', async (t) => {
-    const labMod = await import('../src/server/lab-runner.ts') as Record<string, unknown>
-    const ingestTelemetry = requireExport<(input: Record<string, unknown>) => { filePath: string; bytesWritten: number }>(
-      labMod, 'ingestLabTelemetry', 'src/server/lab-runner.ts',
-    )
     const fx = await startHttpFixture(t, (req, _b, res) => {
       const u = new URL(req.url ?? '/', fx.origin)
       const q = u.searchParams.get('q') ?? ''
@@ -5342,24 +5207,17 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       res.setHeader('Content-Type', 'application/json')
       res.end(JSON.stringify({ ok: /AND\s+(\d+)=\1/.test(q) || q === '1' }))
     })
-    const { dir, storage } = makeStore(t)
+    const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
-    const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
-    mkdirSync(telemetryDir, { recursive: true })
-    ingestTelemetry({
+    storage.insertLabTelemetry({
       runId,
       exchangeId: 'ex-blind-1',
       traceId: 'tr-blind-1',
-      environment: 'local-lab',
-      telemetryDir,
-      secrets: [],
-      rawTelemetry: {
-        routesHit: ['/api/search'],
-        newLinesCovered: 5,
-        sinkEvents: [{ sink: 'pg.query', param: 'q', error: 'syntax error near quote' }],
-        exceptions: ['SyntaxError'],
-      },
-      storage,
+      routesHit: ['/api/search'],
+      newLinesCovered: 5,
+      sinkEventsCount: 1,
+      hasUnhandledException: true,
+      artifactId: 'ex-blind-1',
     })
     const telemetry = (storage as unknown as V4StoreContract).listLabTelemetry(runId)
     assert.equal(telemetry.length, 1)
@@ -5943,50 +5801,6 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       }),
     )
     assert.ok(fx.requests.length <= cap, `Phase-0 exceeded 15% cap (${cap}): sent ${fx.requests.length}`)
-  })
-
-  test('T4-06: IAST high-volume flood (50 x 150 KiB sink logs with 3 secrets) enforces 64 KiB cap and 0 secret leaks', async (t) => {
-    const labMod = await import('../src/server/lab-runner.ts') as Record<string, unknown>
-    const ingestTelemetry = requireExport<(input: Record<string, unknown>) => { filePath: string; bytesWritten: number }>(
-      labMod, 'ingestLabTelemetry', 'src/server/lab-runner.ts',
-    )
-    const dir = makeTempDir(t, 'kovo-v4-iast-flood-')
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    const personaSecret = 'persona-flood-secret-443322'
-    const bigQuery = `${RAW_AWS_SECRET} ${RAW_STRIPE_SECRET} ${personaSecret} ` + 'X'.repeat(150_000)
-
-    let totalBytes = 0
-    for (let i = 0; i < 50; i += 1) {
-      const exId = `ex-flood-${i}`
-      const res = ingestTelemetry({
-        runId,
-        exchangeId: exId,
-        traceId: `tr-${i}`,
-        environment: 'local-lab',
-        telemetryDir: dir,
-        secrets: [
-          { value: RAW_AWS_SECRET, placeholder: '[masked:aws]' },
-          { value: RAW_STRIPE_SECRET, placeholder: '[masked:stripe]' },
-          { value: personaSecret, placeholder: '[masked:persona]' },
-        ],
-        rawTelemetry: {
-          routesHit: [`/api/flood/${i}`],
-          newLinesCovered: 1,
-          sinkEvents: [{ sink: 'pg.query', query: bigQuery }],
-          exceptions: [],
-        },
-        storage,
-      })
-      const sz = statSync(res.filePath).size
-      assert.ok(sz <= 65_536, `Artifact ${exId} exceeded 64 KiB: ${sz} bytes`)
-      totalBytes += sz
-      const raw = readFileSync(res.filePath, 'utf8')
-      assert.ok(!raw.includes(RAW_AWS_SECRET) && !raw.includes(RAW_STRIPE_SECRET) && !raw.includes(personaSecret))
-    }
-    assert.ok(totalBytes <= 50 * 65_536)
-    assert.equal(v4.listLabTelemetry(runId).length, 50)
   })
 
   test('T4-07: Transpiled template pack scale & SPA catchall suppression + circuit breaker on 5xx burst', async (t) => {

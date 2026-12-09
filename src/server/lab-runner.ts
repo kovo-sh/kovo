@@ -55,7 +55,6 @@ import {
   writeLabProxyTarget,
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
-import { buildIastContainerWiring, provisionRunTelemetryDir } from './lab-telemetry.ts'
 import { parseComposeInWorker } from './runtime/sandbox/untrusted-compute-pool.ts'
 import { LabRunnerBase, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
@@ -87,7 +86,7 @@ import type {
   StartLabTargetParams,
 } from './runtime/lab/lab-runner-types.ts'
 
-// Re-export ContainerSupervisor and extracted proxy, network, compose, overlay, and IAST telemetry modules.
+// Re-export ContainerSupervisor and extracted proxy, network, compose, and overlay modules.
 export {
   ContainerSupervisor,
   LAB_OWNER_PID_LABEL,
@@ -150,17 +149,6 @@ export type {
   LabWritableOverlay,
   LabWritableOverlayInput,
 } from './lab-proxy.ts'
-export {
-  MAX_IAST_TELEMETRY_RUN_DIRS,
-  MAX_IAST_TELEMETRY_TOTAL_BYTES,
-  assertIastTelemetryDirWritable,
-  buildIastTelemetryMountArgs,
-  createPerRunIastTelemetryDir,
-  ingestLabTelemetry,
-  prepareIastTelemetryDir,
-  pruneLabTelemetryDirs,
-} from './lab-telemetry.ts'
-export type { IngestLabTelemetryInput, IngestLabTelemetryResult } from './lab-telemetry.ts'
 // Re-export the extracted lab-runner base, repo-sandbox, and type sub-modules (runtime/lab/lab-runner-*.ts).
 export { applyUnifiedDiffToDirectory, assertLocalLabAllowed, safeResolveUnderRoot }
 export type {
@@ -358,10 +346,9 @@ export class LabRunner extends LabRunnerBase {
   }
 
   protected async launchServiceContainer(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
-    const { runId, networkName, sanitizedRepoDir, service, labConfig, isPrimary, telemetryDir, storage, signal } = params
+    const { runId, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
     const profile = this.launchProfiles.get(runId)
-    const needsHostWritableMount = Boolean(isPrimary && telemetryDir && labConfig.iastEnabled)
-    const containerUser = resolveLabServiceContainerUser(this.env, { needsHostWritableMount })
+    const containerUser = resolveLabServiceContainerUser(this.env)
     const shortId = createHash('sha256').update(`${runId}:${service.name}:${randomUUID()}`).digest('hex').slice(0, 10)
     const safeSvc = service.name.replace(/[^a-z0-9_-]/g, '').slice(0, 20) || 'svc'
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
@@ -467,12 +454,6 @@ export class LabRunner extends LabRunnerBase {
 
     if (profile?.fsSentinelMount) mountArgs.push(...buildLabFsSentinelMountArgs(profile.fsSentinelMount)) // on every service
 
-    if (isPrimary && telemetryDir) {
-      const iastWiring = buildIastContainerWiring(telemetryDir, labConfig)
-      mountArgs.push(...iastWiring.mountArgs)
-      Object.assign(extraInternalEnv, iastWiring.extraEnv)
-    }
-
     const dbDefaultPort = dbKind ? defaultLabDatabasePort(dbKind) : undefined
     const internalPort = service.internalPort
       ?? dbDefaultPort
@@ -547,7 +528,6 @@ export class LabRunner extends LabRunnerBase {
     // Run-scoped cleanup only once any previous stack for this runId is stopped (never reap a live run's resources).
     let stackStarted = false
     let sanitizedRepoDir: string | undefined
-    let telemetry: ReturnType<typeof provisionRunTelemetryDir> | undefined
     let proxyDir: string | undefined
     let networkCreated = false
     let proxyStarted = false
@@ -582,10 +562,6 @@ export class LabRunner extends LabRunnerBase {
       const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
       sanitizedRepoDir = staged.dir
       labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
-      telemetry = provisionRunTelemetryDir({
-        iastEnabled: labConfig.iastEnabled, baseTelemetryDir: params.telemetryDir, runId: params.runId, containerUser,
-      })
-      const { telemetryDir, ownsTelemetryDir } = telemetry
       proxyDir = createLabProxyDir(params.runId, containerUser)
       proxyContainerName = `kovo-lab-proxy-${shortRand}`
       const socketMode = labProxySocketMode(containerUser)
@@ -636,7 +612,6 @@ export class LabRunner extends LabRunnerBase {
         service: primaryService,
         labConfig,
         isPrimary: true,
-        telemetryDir,
         storage: params.storage,
         signal: params.signal,
       })
@@ -730,7 +705,6 @@ export class LabRunner extends LabRunnerBase {
         sanitizedRepoDir,
         seededPersonas,
         ...(airgap ? { airgap } : {}),
-        ...(telemetryDir ? { telemetryDir } : {}),
         startedAt: Date.now(),
         stop: () => this.stopLabTarget(params.runId),
       }
@@ -746,7 +720,6 @@ export class LabRunner extends LabRunnerBase {
         forwarder: proxy.server,
         proxyContainerName,
         proxyDir,
-        ownsTelemetryDir,
         ...(params.storage ? { storage: params.storage } : {}),
       })
 
@@ -772,7 +745,6 @@ export class LabRunner extends LabRunnerBase {
       })
       safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-      if (telemetry?.ephemeralTelemetryDir && telemetry.telemetryDir) safeRemoveLabTempDir(telemetry.telemetryDir)
       removeLabRunRecord(this.stateDir, params.runId)
       this.launchProfiles.delete(params.runId)
       forgetLabProvisioning(params.runId)

@@ -45,7 +45,6 @@ import {
   parseYamlSubset,
 } from '../src/server/compose-parse.ts'
 import {
-  buildIastTelemetryMountArgs,
   buildLabContainerRunArgs,
   buildLabNetworkCreateArgs,
   buildLabProxyRunArgs,
@@ -635,8 +634,7 @@ services:
     const stateDir = join(workspace, 'state')
     const repoDir = join(workspace, `${LAB_PATHS.repoPrefix}recover`)
     const proxyDir = join(workspace, `${LAB_PATHS.proxyPrefix}recover`)
-    const telemetryDir = join(workspace, 'telemetry', 'run-recover')
-    for (const dir of [repoDir, proxyDir, telemetryDir]) mkdirSync(dir, { recursive: true })
+    for (const dir of [repoDir, proxyDir]) mkdirSync(dir, { recursive: true })
 
     const runId = 'run-recover-1'
     const record: LabRunRecord = {
@@ -648,8 +646,6 @@ services:
       proxyContainerName: 'kovo-lab-proxy-abcd',
       volumes: ['kovo-lab-vol-runrecover1-db-deadbeef'],
       sanitizedRepoDir: repoDir,
-      telemetryDir,
-      ownsTelemetryDir: true,
       proxyDir,
       startedAt: Date.now(),
       updatedAt: Date.now(),
@@ -674,7 +670,6 @@ services:
     assert.ok(first.tempDirsRemoved >= 2, 'scratch repo and proxy dirs are removed')
     assert.equal(existsSync(repoDir), false)
     assert.equal(existsSync(proxyDir), false)
-    assert.equal(existsSync(telemetryDir), false)
     assert.equal(existsSync(labRunRecordPath(stateDir, runId)), false)
     assert.ok(fake.calls.some(args => args.includes(`label=${LAB_LABELS.run}=${runId}`)), 'reaping is label-driven')
     assert.ok(fake.calls.some(args => args[0] === 'container' && args[1] === 'rm' && args.includes('aaaaaaaaaaa1')))
@@ -1048,18 +1043,13 @@ services:
   // 5. Existing security assertions still hold
   // ============================================================================
 
-  test('v6 security invariants: non-root user parsing, read-only telemetry mount, DB overlay uid guard', () => {
+  test('v6 security invariants: non-root user parsing, DB overlay uid guard', () => {
     for (const bad of ['00:00', '0:1000', '1000:0', 'root:root', '1000', '1000:1000:0']) {
       assert.throws(() => resolveLabContainerUser({ KOVO_LAB_USER: bad }), /non-root|numeric|rejected/i)
     }
     assert.equal(resolveLabContainerUser({ KOVO_LAB_USER: '1000:1000' }), '1000:1000')
     const fallback = resolveLabContainerUser({})
     assert.notEqual(fallback.split(':')[0], '0')
-
-    assert.deepEqual(buildIastTelemetryMountArgs('/host/telemetry', false), [
-      '--mount', 'type=bind,source=/host/telemetry,target=/var/run/kovo-iast,readonly',
-    ])
-    assert.equal(buildIastTelemetryMountArgs('/host/telemetry', true).some(arg => arg.endsWith(',readonly')), false)
 
     // Every generated container argv keeps the hardening flags.
     const overlay = buildWritableDataOverlay({ kind: 'redis', serviceName: 'cache', runId: 'r', containerUser: '1000:1000' })
