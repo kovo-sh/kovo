@@ -488,6 +488,7 @@
     "c47-fp-conservation-singleflight-idempotency",
     "r305-c23-fp-conservation-burst-only-commit-unreconciled",
     "r305-c23-fp-conservation-burst-workload-not-serial-twin",
+    "r305-c23-fp-conservation-replay-beyond-serial-multiplicity",
     "r305-c23-fp-cors-ambient-auth-preflighted-method",
     "r305-c23-fp-multipart-disposition-param-smuggling",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
