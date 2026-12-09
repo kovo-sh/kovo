@@ -66,6 +66,7 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { deleteRunWithActiveGuard, store } from '../src/server/store.ts'
+import { makeDeleteControls } from './helpers/delete-controls.ts'
 import type { Run } from '../src/server/store.ts'
 import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -1064,8 +1065,7 @@ describe('browser pool grants and warm-pool ownership', () => {
       scheduleFinalReport(host, run)
       assert.equal(isOobDrainActive(runId), true)
 
-      const mockExec = { wake: () => {}, getLabTargetHandle: () => undefined }
-      const mockLab = { getTarget: () => undefined, stopLabTarget: async () => undefined }
+      const { exec: mockExec, lab: mockLab } = makeDeleteControls()
 
       // Without stopActive, active/draining run cannot be deleted.
       await assert.rejects(

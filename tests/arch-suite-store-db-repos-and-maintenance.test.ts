@@ -1747,7 +1747,8 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
         store.purgeArtifactsByTtl({
           runId,
           artifactTtlMs: DAY_MS,
-          skipActiveRuns: false,
+          runGuard: { kind: 'hard_wipe', reason: 'zdr' },
+          pinnedRunIds: new Set(),
         })
         throw new Error('abort ttl batch')
       })

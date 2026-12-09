@@ -12,6 +12,7 @@ import {
   deleteRunWithActiveGuard,
 } from '../src/server/store.ts'
 import * as tables from '../src/server/storage/schema.ts'
+import { makeDeleteControls } from './helpers/delete-controls.ts'
 
 function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void> | void) {
   return async () => {
@@ -685,7 +686,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
   let wakeCount = 0
   let labStoppedFor: string[] = []
   let activeLabRuns = new Set<string>([run.id])
-  const mockExec = {
+  const { exec: mockExec } = makeDeleteControls({ exec: {
     wake: () => {
       wakeCount += 1
       // Emulate Execution.wake() canceling workers on stopped runs
@@ -696,7 +697,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
       }
     },
     getLabTargetHandle: (runId: string) => (activeLabRuns.has(runId) ? { runId } : undefined),
-  }
+  } })
   const mockLabRunner = {
     getTarget: (runId: string) => (activeLabRuns.has(runId) ? { runId } : undefined),
     stopLabTarget: async (runId: string) => {

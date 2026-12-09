@@ -65,7 +65,6 @@ export const DEFAULT_MAINTENANCE_TTL_POLICY: ArtifactTtlPolicy = {
   tempFileTtlMs: 0,
   keepLatestExchanges: 0,
   preserveConfirmedEvidence: true,
-  skipActiveRuns: true,
   actor: 'storage-maintenance',
 }
 
@@ -90,7 +89,8 @@ function hasPositiveTtl(policy: ArtifactTtlPolicy): boolean {
  * R3-H-16 safety contract:
  *  - Explicit `false` or `null` always disables TTL pruning.
  *  - Explicit `ArtifactTtlPolicy` object is merged onto `DEFAULT_MAINTENANCE_TTL_POLICY` (where
- *    every TTL defaults to `0` and `preserveConfirmedEvidence` / `skipActiveRuns` default to `true`).
+ *    every TTL defaults to `0` and `preserveConfirmedEvidence` defaults to `true`; scheduled GC always
+ *    runs with the `terminal_only` run guard plus the liveness snapshot's pinned runs).
  *    If no positive TTL is configured, returns `false`.
  *  - When omitted (`undefined`), checks `KOVO_EXCHANGE_TTL_DAYS` and `KOVO_ARTIFACT_TTL_DAYS`.
  *    If neither is set to a positive number, returns `false` (TTL pruning OFF by default).
@@ -441,8 +441,9 @@ export class StorageMaintenanceController {
           const ttlPolicy = this.ttlPolicy
           ttl = recordStage(attempt('gc.ttl', () => purgeExpiredArtifacts(this.store, {
             ...ttlPolicy,
-            // Runs owning pinned evidence are skipped entirely by the TTL purge.
-            activeRunIds: new Set<string>([...liveness.activeRunIds, ...liveness.pinnedRunIds]),
+            runGuard: { kind: 'terminal_only', protectedRunIds: liveness.activeRunIds },
+            // Runs owning pinned evidence are skipped entirely by the TTL purge, under every run guard.
+            pinnedRunIds: liveness.pinnedRunIds,
             now,
           })), 'ttl') ?? null
         }

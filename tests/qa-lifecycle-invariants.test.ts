@@ -461,13 +461,14 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
       )
     }
 
-    // 2. purgeExpiredArtifacts(skipActiveRuns: true) must scan/prune iff isTerminalRunStatus(status)
+    // 2. purgeExpiredArtifacts(runGuard: terminal_only) must scan/prune iff isTerminalRunStatus(status)
     for (const status of RUN_STATUSES) {
       const { runId } = runByStatus.get(status)!
       const purge = purgeExpiredArtifacts(store, {
         runId,
         artifactTtlMs: 60_000,
-        skipActiveRuns: true,
+        runGuard: { kind: 'terminal_only', protectedRunIds: new Set() },
+        pinnedRunIds: new Set(),
         preserveConfirmedEvidence: false,
         now: baseNow,
       })

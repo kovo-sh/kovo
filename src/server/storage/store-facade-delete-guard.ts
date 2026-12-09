@@ -32,7 +32,7 @@ export class RunDeleteBusyError extends Error {
 export interface DeleteExecutionControl {
   wake: () => void
   getLabTargetHandle: (runId: string) => unknown
-  disposeRun?: (
+  disposeRun: (
     runId: string,
     options?: {
       terminalState?: 'completed' | 'failed' | 'canceled'
@@ -40,7 +40,7 @@ export interface DeleteExecutionControl {
       timeoutMs?: number
     },
   ) => Promise<{ tasksTimedOut?: number } | null>
-  isRunTrackedActive?: (runId: string) => boolean
+  isRunTrackedActive: (runId: string) => boolean
 }
 
 export interface DeleteLabControl {
@@ -67,7 +67,7 @@ function getRunDeleteActivity(
       exec.getLabTargetHandle(runId) || labRunner.getTarget(runId) ? 1 : 0,
     ),
     oobDrainActive: isOobDrainActive(runId),
-    trackedActiveTasks: Boolean(exec.isRunTrackedActive?.(runId)),
+    trackedActiveTasks: exec.isRunTrackedActive(runId),
   })
 }
 
@@ -98,15 +98,13 @@ async function stopRunsBeforeDelete(
       const msg = error instanceof Error ? error.message : ''
       if (!isDeletedRunRaceError(error) && !/already ended/i.test(msg)) throw error
     }
-    if (exec.disposeRun) {
-      const report = await exec.disposeRun(runId, {
-        terminalState: 'canceled',
-        reason: 'run deleted',
-        timeoutMs: waitTimeoutMs,
-      })
-      if (report && (report.tasksTimedOut ?? 0) > 0) {
-        timedOutRuns.add(runId)
-      }
+    const report = await exec.disposeRun(runId, {
+      terminalState: 'canceled',
+      reason: 'run deleted',
+      timeoutMs: waitTimeoutMs,
+    })
+    if (report && (report.tasksTimedOut ?? 0) > 0) {
+      timedOutRuns.add(runId)
     }
     await labRunner.stopLabTarget(runId).catch(() => undefined)
   }
@@ -149,7 +147,7 @@ export async function deleteRunWithActiveGuard(
     await stopRunsBeforeDelete(db, exec, labRunner, [input.runId], input.waitTimeoutMs)
   } else {
     cancelOobDrainForRun(input.runId)
-    const report = await exec.disposeRun?.(input.runId, {
+    const report = await exec.disposeRun(input.runId, {
       terminalState: 'canceled',
       reason: 'run deleted',
       timeoutMs: input.waitTimeoutMs ?? 2_500,
@@ -191,7 +189,7 @@ export async function deleteProjectWithActiveGuard(
       : allRunIds
   for (const runId of remainingRunIds) {
     cancelOobDrainForRun(runId)
-    const report = await exec.disposeRun?.(runId, {
+    const report = await exec.disposeRun(runId, {
       terminalState: 'canceled',
       reason: 'project deleted',
       timeoutMs: input.waitTimeoutMs ?? 2_500,
