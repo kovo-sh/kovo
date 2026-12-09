@@ -1,5 +1,5 @@
 /**
- * Patch workflow generation: fresh-provider LLM calls with JSON extraction for the patch author, and
+ * Patch workflow generation: fresh-provider LLM calls with strict JSON decoding for the patch author, and
  * the broker-backed replay of one composite hop (regenerating its signed host transcript evidence).
  *
  * Split from `patch-workflow.ts` (Council 15).
@@ -45,14 +45,21 @@ import {
   type PatchLlmCall,
 } from './patch-workflow-types.ts'
 
+/**
+ * Decode one patch-author reply as STRICT JSON (the author prompt demands it). No markdown-fence or prose slicing: a
+ * non-JSON reply throws with the decoder's own error, which the author session feeds back verbatim for repair.
+ */
 export function extractJsonBlock(raw: string): unknown {
-  const trimmed = raw.trim()
-  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const body = fence ? fence[1]!.trim() : trimmed
-  const start = body.indexOf('{'),
-    end = body.lastIndexOf('}')
-  if (start === -1 || end <= start) throw new Error('Expected JSON object in patch agent response.')
-  return JSON.parse(body.slice(start, end + 1))
+  let json: unknown
+  try {
+    json = JSON.parse(raw)
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    throw new Error(`Patch author reply is not strict JSON (${detail}); send one bare JSON object.`)
+  }
+  if (json === null || typeof json !== 'object' || Array.isArray(json))
+    throw new Error('Patch author reply must be one JSON object.')
+  return json
 }
 
 export function makeFreshProviderCall(

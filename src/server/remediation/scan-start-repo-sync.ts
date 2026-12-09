@@ -137,11 +137,26 @@ function readCachedHead(repoDir: string): Promise<{ commitSha: string | null; br
     .then(([commitSha, branch]) => ({ commitSha, branch: branch === 'HEAD' ? null : branch }))
 }
 
-function classifyFailure(message: string, timedOut: boolean): ScanStartSyncWarning['reasonCode'] {
+/** Node/undici system error codes (`error.code`) that mean the remote was unreachable. */
+const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+])
+
+/**
+ * Classify a sync failure from typed fields on the error and its `cause` chain (HTTP `status`, system `code`), never from
+ * the redacted message prose; anything untyped is `error` and its redacted message stays the human-facing `reason`.
+ */
+function classifyFailure(error: unknown, timedOut: boolean): ScanStartSyncWarning['reasonCode'] {
   if (timedOut) return 'timeout'
-  if (/\b429\b|rate.?limit/i.test(message)) return 'rate_limited'
-  if (/\b40[13]\b|expired|not connected|credential|unauthori[sz]ed|authentication|sign in/i.test(message)) return 'auth'
-  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|network|could not resolve|unable to access|fetch failed/i.test(message)) return 'network'
+  const seen = new Set<unknown>()
+  for (let cur: unknown = error; cur && typeof cur === 'object' && !seen.has(cur); cur = (cur as { cause?: unknown }).cause) {
+    seen.add(cur)
+    const { status, code } = cur as { status?: unknown; code?: unknown }
+    if (status === 429) return 'rate_limited'
+    if (status === 401 || status === 403) return 'auth'
+    if (typeof code === 'string' && NETWORK_ERROR_CODES.has(code)) return 'network'
+  }
   return 'error'
 }
 
@@ -293,7 +308,7 @@ async function syncLinkedReposUnguarded(
       const fallback = await readCachedHead(repo.dir)
       const warning: ScanStartSyncWarning = {
         fullName: repo.fullName,
-        reasonCode: remaining <= 0 ? 'total_budget_exhausted' : classifyFailure(message, timedOut),
+        reasonCode: remaining <= 0 ? 'total_budget_exhausted' : classifyFailure(error, timedOut),
         reason: message,
         fallbackCommitSha: fallback.commitSha,
       }
