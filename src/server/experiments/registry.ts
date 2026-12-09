@@ -7,7 +7,9 @@
  * `scripts/check-layer-boundaries.ts`) forbids every `src/server/**` module outside `src/server/experiments/**`
  * from importing it, so the default production engine can never pick an experiment up implicitly.
  */
+import { readFileSync } from 'node:fs'
 import type { ExperimentManifest, KovoEngine } from '../core/ports/kovo-scan-runtime.ts'
+import { codingSwarmCoordinatorEngine } from './coding-swarm-coordinator/coordinator-engine.ts'
 
 export interface RegisteredExperiment {
   readonly manifest: Readonly<ExperimentManifest>
@@ -62,3 +64,16 @@ export function resolveExperimentEngine(slug: string): RegisteredExperiment {
 export function listExperimentEngines(): RegisteredExperiment[] {
   return [...entries.values()].sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
 }
+
+/**
+ * C43 W1: the permanent Coordinator + Dynamic Workers engine (`coding-swarm-coordinator`, alias `coordinator`) races
+ * in-process against `minimal` / `solo` / `coord-v2` until the cutover stream promotes it into `engine/coding-swarm/`
+ * with a product caller; the registry only admits `experimental` arms, the engine itself is
+ * `codingSwarmCoordinatorEngine`. Its manifest is `coding-swarm-coordinator/EXPERIMENT.json`.
+ */
+registerExperimentEngine(
+  JSON.parse(
+    readFileSync(new URL('./coding-swarm-coordinator/EXPERIMENT.json', import.meta.url), 'utf8'),
+  ) as ExperimentManifest,
+  Object.freeze({ ...codingSwarmCoordinatorEngine, experimental: true }),
+)

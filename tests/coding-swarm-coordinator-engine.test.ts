@@ -1,0 +1,685 @@
+/**
+ * `coding-swarm-coordinator` (C43 W1) — a deterministic scripted LLM drives the REAL engine (real Coordinator sessions,
+ * real `SwarmWorkerPool`, real shared `runMinimalCodingWorker` workers, real boards / ledger / passive run-facts
+ * ledger) over an in-memory host runtime whose kernel settles every proof with a host-minted receipt:
+ *
+ *   (a) 1-slot Solo-Lead start and its online transition when `tryRamp()` unlocks slot 2 (lead never restarted);
+ *   (b) `wait()` wakes on worker exit / slot unlock / board post; FIFO spawn queue; `message_worker` warm-prefix
+ *       steering; the full (> 2500 B) brief reaches the worker untruncated;
+ *   (c) an injected upstream 502 retires ONE worker (`coding_swarm.llm.failure.isolated`) while a sibling confirms;
+ *   (d) the passive run-facts ledger emits the verified host summary;
+ *   (e) H3: proactive >= 85% handoff (`/kovo-scratch/handoff.md`) and the reactive 400 `context_overflow` fallback
+ *       boot a fresh Coordinator session while the active worker keeps running in its own warm session;
+ *   (f) the Coordinator system prompt carries every `describeOracles()` oracle;
+ * plus registry / alias registration (the arena registry in-process, the real `recall-canary.mjs` process).
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, describe, it } from 'node:test'
+import type {
+  KovoEngineConfig,
+  ProofScriptInput,
+  RuntimeTranscriptTurn,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  CODING_SWARM_COORDINATOR_ID,
+  codingSwarmCoordinatorEngine,
+  type CoordinatorEngineResult,
+} from '../src/server/experiments/coding-swarm-coordinator/coordinator-engine.ts'
+import { COORDINATOR_HANDOFF_CONTEXT_RATIO } from '../src/server/experiments/coding-swarm-coordinator/coordinator-loop.ts'
+import { buildCoordinatorSystemPrompt } from '../src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts'
+import {
+  resolveSwarmStartMode,
+  runSoloLead,
+} from '../src/server/experiments/coding-swarm-coordinator/solo-lead.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import {
+  CoordinatedSwarmBoard,
+  isolatableOutageStatus,
+  SwarmWorkerPool,
+  type SwarmWakeReason,
+} from '../src/server/experiments/coding-swarm-coordinator/swarm-worker-loop.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import type { AdaptiveWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
+import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
+import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { resolveEngineAlias } from '../scripts/lib/swarm-engine-aliases.ts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const ORIGIN = 'http://127.0.0.1:9'
+const WINDOW = 200_000
+const roots: string[] = []
+const tempDir = (prefix: string): string => {
+  const d = mkdtempSync(join(tmpdir(), prefix))
+  roots.push(d)
+  return d
+}
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+
+// ---- scripted LLM: one script per conversation; every request snapshotted byte-exactly ----
+
+interface Seen {
+  readonly id: string
+  readonly turn: number
+  readonly snapshot: readonly string[]
+  readonly req: SwarmLlmRequest
+}
+type Script = (id: string, turn: number, req: SwarmLlmRequest) => Promise<SwarmLlmResponse>
+
+let seq = 0
+const reply = (
+  text: string,
+  calls: readonly [string, unknown][] = [],
+  inputTokens = 20,
+): SwarmLlmResponse => ({
+  text,
+  toolCalls: calls.map(([name, args]) => ({
+    id: `c${++seq}`,
+    type: 'function' as const,
+    function: { name, arguments: JSON.stringify(args) },
+  })),
+  finishReason: calls.length > 0 ? 'tool_calls' : 'stop',
+  usage: { inputTokens, cachedInputTokens: 10, outputTokens: 5, costUsd: 0.01 },
+  model: 'mock',
+})
+const bash = (command: string, stdin?: string): [string, unknown] => [
+  'bash',
+  stdin === undefined ? { command } : { command, stdin },
+]
+const explore = (): [string, unknown] => bash('kovo-run', "await kovo.get('alice', '/api/items/2')")
+const prove = (): [string, unknown] =>
+  bash('kovo-run --prove cross_tenant_read --op "GET /api/items/2"', 'proof script')
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let release = (): void => {}
+  const promise = new Promise<void>(r => (release = r))
+  return { promise, resolve: release }
+}
+
+function scriptedLlm(script: Script) {
+  const seen: Seen[] = []
+  const port: SwarmLlmPort = {
+    model: 'mock',
+    contextWindow: WINDOW,
+    calls: () => seen.length,
+    spendUsd: () => 0,
+    async complete(req) {
+      const { id, turn } = req.conversation!
+      seen.push({ id, turn, snapshot: req.messages.map(m => JSON.stringify(m)), req })
+      await new Promise(r => setImmediate(r))
+      return script(id, turn, req)
+    },
+  }
+  return { port, seen }
+}
+
+const isCoordinator = (id: string): boolean => id === 'coordinator' || id.startsWith('coordinator.')
+const lastContent = (req: SwarmLlmRequest): string => req.messages.at(-1)?.content ?? ''
+/** The raw JSON body of a tool result (its `[host progress]` footer stripped). */
+const toolJson = <T>(content: string): T => JSON.parse(content.split('\n[host progress]')[0]!) as T
+
+function assertAppendOnly(seen: readonly Seen[], id: string): void {
+  const list = seen.filter(s => s.id === id)
+  assert.ok(list.length > 0, `${id}: served`)
+  list.forEach((s, i) => assert.equal(s.turn, i, `${id}: turn index`))
+  for (let i = 1; i < list.length; i++) {
+    const prev = list[i - 1]!.snapshot
+    assert.deepEqual(list[i]!.snapshot.slice(0, prev.length), prev, `${id}: prefix rewritten`)
+  }
+}
+
+// ---- in-memory host runtime: the kernel mints a receipt for every proof ----
+
+function runtime(llm: SwarmLlmPort | null, runScratchDir: string | null = null) {
+  const counters = new Map<string, number>()
+  const turns: RuntimeTranscriptTurn[] = []
+  let receipts = 0
+  const rt: MinimalSwarmRuntime = {
+    runId: 'run-c43-w1',
+    allowedOrigins: [ORIGIN],
+    llm,
+    personas: [
+      { id: 'alice', authenticated: true },
+      { id: 'bob', authenticated: true },
+    ],
+    broker: {
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+      factLogCount: () => 0,
+    },
+    kernel: {
+      prove: async input => ({
+        confirmed: false,
+        oracle: input.oracle,
+        reasonCode: 'insufficient',
+      }),
+      listOracles: () => ['cross_tenant_read'],
+      runProofScript: async (input: ProofScriptInput) => ({
+        confirmed: true,
+        oracle: input.oracle,
+        round: 2,
+        receiptId: `rcpt-${++receipts}`,
+        receipt: {},
+      }),
+      runExploreScript: async () => ({
+        ok: true,
+        exitCode: 0 as const,
+        consoleLines: [],
+        notes: [],
+        exchanges: [
+          {
+            exchangeId: 'x0',
+            persona: 'alice',
+            method: 'GET',
+            path: '/api/items/2',
+            status: 200,
+            bytes: 2,
+            preview: '{}',
+          },
+        ],
+      }),
+    },
+    vault: {
+      listTemplates: () => [{ method: 'GET', pathTemplate: '/api/items/:id', opId: 'getItem' }],
+      roleDenialCount: () => 0,
+    },
+    surface: { read: () => null },
+    browser: { navigate: async () => ({ status: 200 }) },
+    repo: null,
+    transcript: { recordTurn: t => void turns.push(t), flush: async () => {} },
+    telemetry: {
+      recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
+    runScratchDir,
+  }
+  return { rt, counters, turns }
+}
+
+const runEngine = (
+  rt: MinimalSwarmRuntime,
+  cfg: Partial<KovoEngineConfig> = {},
+): Promise<CoordinatorEngineResult> =>
+  codingSwarmCoordinatorEngine.run(rt, {
+    target: `${ORIGIN}/`,
+    budgetUsd: 50,
+    ...cfg,
+  }) as Promise<CoordinatorEngineResult>
+
+async function withSlots<T>(slots: number, run: () => Promise<T>): Promise<T> {
+  const prev = process.env.KOVO_WORKER_CONCURRENCY
+  process.env.KOVO_WORKER_CONCURRENCY = String(slots)
+  try {
+    return await run()
+  } finally {
+    if (prev === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
+    else process.env.KOVO_WORKER_CONCURRENCY = prev
+  }
+}
+
+// ---- a controllable slot controller + a bare pool (unit level) ----
+
+function slots(initial: number, max: number) {
+  let target = initial
+  let armed = false
+  const c: AdaptiveWorkerConcurrency & { arm(): void } = {
+    initialConcurrency: initial,
+    maxConcurrency: max,
+    get target() {
+      return target
+    },
+    tryRamp(active) {
+      if (!armed || target >= max || active < target) return false
+      armed = false
+      target += 1
+      return true
+    },
+    noteActive: () => {},
+    arm: () => void (armed = true),
+  }
+  return c
+}
+
+function pool(llm: SwarmLlmPort, concurrency: AdaptiveWorkerConcurrency) {
+  const { rt, counters } = runtime(llm)
+  const factsBoard = new SwarmBoard(() => {})
+  const board = new CoordinatedSwarmBoard(() => {}, factsBoard)
+  const controller = new AbortController()
+  const failures: unknown[] = []
+  const p = new SwarmWorkerPool({
+    rt,
+    llm,
+    board,
+    factsBoard,
+    ledger: createSwarmRunLedger(),
+    target: `${ORIGIN}/`,
+    sessionPrefix: 'run-c43-w1',
+    signal: controller.signal,
+    admitTurn: () => !controller.signal.aborted,
+    concurrency,
+    budgetUsd: 50,
+    deadlineMs: null,
+    contextWindow: WINDOW,
+    toolOutputMaxBytes: 64_000,
+    scratchRoot: tempDir('kovo-c43-pool-'),
+    counter: (n, d = 1) =>
+      void counters.set(`coding_swarm.${n}`, (counters.get(`coding_swarm.${n}`) ?? 0) + d),
+    failRun: err => void failures.push(err),
+    now: Date.now,
+  })
+  return { pool: p, board, factsBoard, controller, failures, counters }
+}
+
+/** Wait on the pool until `reason` is among the wake reasons (returns every wait result seen). */
+async function waitFor(p: SwarmWorkerPool, signal: AbortSignal, reason: SwarmWakeReason) {
+  for (;;) {
+    const r = await p.wait(signal)
+    if (r.wokeOn.includes(reason)) return r
+  }
+}
+
+describe('coding-swarm-coordinator: prompts + start mode', () => {
+  it('(f) the Coordinator system prompt carries every describeOracles() oracle and alias', () => {
+    const prompt = buildCoordinatorSystemPrompt()
+    for (const o of describeOracles()) {
+      assert.ok(prompt.includes(`- ${o.canonical}: settlement=${o.settlement}`), o.canonical)
+      for (const a of o.aliases) assert.ok(prompt.includes(a), `${o.canonical} alias ${a}`)
+    }
+    assert.equal(buildCoordinatorSystemPrompt(), prompt, 'run-constant (KV-prefix stable)')
+    for (const tool of ['spawn_worker', 'wait_for_workers', 'message_worker', 'finish_scan'])
+      assert.ok(prompt.includes(tool), tool)
+  })
+
+  it('(a) a 1-slot controller starts a Solo-Lead, a wider one a Coordinator', () => {
+    assert.deepEqual(resolveSwarmStartMode(slots(1, 4)), { kind: 'solo_lead' })
+    assert.deepEqual(resolveSwarmStartMode(slots(3, 4)), { kind: 'coordinator', initialSlots: 3 })
+  })
+
+  it('classifies isolatable provider outages structurally', () => {
+    const e502 = new ProviderFailureError('upstream', { kind: 'server', status: 502 })
+    assert.equal(isolatableOutageStatus(e502), 502)
+    assert.equal(isolatableOutageStatus(new LlmUpstreamHttpError(503, 'x')), 503)
+    const overflow = new ProviderFailureError('ctx', { kind: 'context_overflow', status: 400 })
+    assert.equal(isolatableOutageStatus(overflow), null)
+    assert.equal(isolatableOutageStatus(new Error('boom')), null)
+  })
+})
+
+describe('coding-swarm-coordinator: dynamic worker pool', () => {
+  it('(a) the Solo-Lead ramps online to a Coordinator handle without restarting its session', async () => {
+    const c = slots(1, 3)
+    const hold = deferred()
+    const { port, seen } = scriptedLlm(async (_id, turn) => {
+      if (turn === 0) {
+        c.arm() // the next turn boundary's tryRamp() unlocks slot 2
+        return reply('explore', [explore()])
+      }
+      if (turn === 1) {
+        await hold.promise
+        return reply('prove', [prove()])
+      }
+      return reply('lead: confirmed GET /api/items/2')
+    })
+    const { pool: p, controller, failures } = pool(port, c)
+    const out = await runSoloLead({
+      pool: p,
+      target: `${ORIGIN}/`,
+      signal: controller.signal,
+      counter: () => {},
+    })
+    assert.deepEqual(out, { kind: 'ramped' })
+    assert.deepEqual(
+      p.activeFacts().map(f => f.workerId),
+      ['w1'],
+      'the lead is the first active handle',
+    )
+    assert.equal(p.busy, 1, 'the lead keeps running through the transition')
+    assert.equal(p.target, 2)
+    hold.resolve()
+    await p.drain()
+    assert.deepEqual(failures, [])
+    assert.deepEqual(
+      [...new Set(seen.map(s => s.id))],
+      ['w1'],
+      'one warm conversation, never restarted',
+    )
+    assertAppendOnly(seen, 'w1')
+    assert.match(seen[0]!.snapshot.join('\n'), /\[solo-lead brief\]/)
+    const settled = await p.wait(controller.signal)
+    assert.equal(settled.reports[0]!.confirmed, 1)
+  })
+
+  it('(b) wakes on board post / exit / slot unlock; FIFO queue; warm steering; untruncated brief', async () => {
+    const c = slots(1, 2)
+    const gates = { w1: deferred(), w2: deferred(), w2b: deferred() }
+    const { port, seen } = scriptedLlm(async (id, turn) => {
+      if (id === 'w1') {
+        if (turn === 0) return reply('post', [bash('kovo-board fact w1 saw an owner check gap')])
+        await gates.w1.promise
+        return reply('w1 done')
+      }
+      if (turn === 0) {
+        c.arm()
+        return reply('explore', [explore()])
+      }
+      if (turn === 1) {
+        await gates.w2.promise
+        return reply('explore again', [explore()])
+      }
+      await gates.w2b.promise
+      return reply('w2 done')
+    })
+    const { pool: p, controller, failures } = pool(port, c)
+    const longGoal = `verify cross-tenant reads ${'x'.repeat(3000)} END-OF-BRIEF`
+    assert.equal(p.spawn('items', () => 'brief one').kind, 'started')
+    const queued = p.spawn('billing', id => `[brief for ${id}] ${longGoal}`)
+    assert.deepEqual(queued, { kind: 'queued', workerId: 'w2', position: 1 })
+    assert.equal(p.spawn('items', () => 'dup').kind, 'refused', 'one worker per area')
+    assert.equal(p.message('w2', 'not running yet'), false)
+
+    const posted = await waitFor(p, controller.signal, 'board_post')
+    assert.ok(posted.workers.some(w => w.workerId === 'w1' && w.status === 'running'))
+    gates.w1.resolve()
+    const exited = await waitFor(p, controller.signal, 'worker_exit')
+    assert.equal(exited.reports[0]!.workerId, 'w1')
+    assert.deepEqual(Object.keys(exited.reports[0]!).sort(), [
+      'area',
+      'confirmed',
+      'elapsedSec',
+      'liveProbes',
+      'proveCalls',
+      'status',
+      'summary',
+      'turns',
+      'workerId',
+    ])
+    // The queued spawn started FIFO on the freed slot; its first turn unlocks slot 2.
+    await waitFor(p, controller.signal, 'slot_unlocked')
+    assert.equal(p.target, 2)
+    const w2First = seen.find(s => s.id === 'w2')!.snapshot.join('\n')
+    assert.ok(w2First.includes('END-OF-BRIEF') && w2First.includes('x'.repeat(3000)), 'full brief')
+    assert.ok(Buffer.byteLength(longGoal) > 2500)
+
+    assert.equal(p.message('w2', 'steer: compare bob against alice'), true)
+    gates.w2.resolve()
+    gates.w2b.resolve()
+    await p.drain()
+    assert.deepEqual(failures, [])
+    assertAppendOnly(seen, 'w2')
+    const w2 = seen.filter(s => s.id === 'w2')
+    assert.ok(w2.at(-1)!.snapshot.some(m => m.includes('[coordinator message] steer: compare bob')))
+    assert.ok(
+      !w2[1]!.snapshot.some(m => m.includes('steer: compare')),
+      'steering is appended, never prepended',
+    )
+  })
+})
+
+describe('coding-swarm-coordinator engine', () => {
+  it('(a) 1-slot runs: a warm Solo-Lead confirms with 0% coordinator tax', async () => {
+    const { port, seen } = scriptedLlm(async (_id, turn) =>
+      turn === 0
+        ? reply('explore', [explore()])
+        : turn === 1
+          ? reply('prove', [prove()])
+          : reply('done'),
+    )
+    const { rt, counters } = runtime(port)
+    const result = await withSlots(1, () => runEngine(rt))
+    assert.equal(result.engineId, CODING_SWARM_COORDINATOR_ID)
+    assert.equal(result.confirmedCount, 1)
+    assert.equal(counters.get('coding_swarm.start_mode.solo_lead'), 1)
+    assert.equal(counters.get('coding_swarm.solo_lead.outcome.completed'), 1)
+    assert.ok(!seen.some(s => isCoordinator(s.id)), 'no Coordinator session')
+    assert.equal(result.coordinatorSpendUsd, 0)
+    assert.ok(result.workerSpendUsd > 0)
+  })
+
+  it('(c)(d) an injected 502 retires one worker while its sibling confirms; host summary emitted', async () => {
+    const longGoal = `cross-tenant item reads ${'y'.repeat(2600)} GOAL-END`
+    let reports = 0
+    const { port, seen } = scriptedLlm(async (id, turn, req) => {
+      if (isCoordinator(id)) {
+        if (turn === 0)
+          return reply('dispatch', [
+            ['spawn_worker', { area: 'items-api', goal: 'outage canary' }],
+            [
+              'spawn_worker',
+              { area: 'billing-api', goal: longGoal, startingHints: ['/api/items/2'] },
+            ],
+          ])
+        const last = lastContent(req)
+        if (last.startsWith('{') && last.includes('"wokeOn"'))
+          reports += toolJson<{ reports: unknown[] }>(last).reports.length
+        if (reports < 2) return reply('collect', [['wait_for_workers', {}]])
+        return reply('finish', [['finish_scan', { summary: 'billing confirmed; items retired' }]])
+      }
+      if (id === 'w1')
+        throw new ProviderFailureError('upstream 502', { kind: 'server', status: 502 })
+      return turn === 0
+        ? reply('explore', [explore()])
+        : turn === 1
+          ? reply('prove', [prove()])
+          : reply('billing: confirmed')
+    })
+    const { rt, counters } = runtime(port)
+    const result = await withSlots(2, () => runEngine(rt))
+    assert.equal(counters.get('coding_swarm.llm.failure.isolated'), 1)
+    assert.equal(counters.get('coding_swarm.worker.failed_isolated.http_502'), 1)
+    assert.equal(result.confirmedCount, 1, 'the sibling still confirmed')
+    assert.equal(counters.get('coding_swarm.start_mode.coordinator'), 1)
+    // (d) passive run-facts ledger: verified host summary over real kernel / board facts.
+    assert.equal(counters.get('telemetry.host_summary_emitted'), 1)
+    assert.equal(counters.get('telemetry.host_summary_invalid'), undefined)
+    assert.equal(counters.get('host_summary.workers_spawned'), 2)
+    assert.equal(counters.get('host_summary.confirmed'), 1)
+    assert.ok((counters.get('host_summary.prove_calls') ?? 0) >= 1)
+    assert.equal(counters.get('host_summary.stop_reason.finished'), 1)
+    // Untruncated brief (> board entry ceiling) delivered verbatim.
+    const w2 = seen.find(s => s.id === 'w2')!.snapshot.join('\n')
+    assert.ok(w2.includes('y'.repeat(2600)) && w2.includes('GOAL-END'))
+    // H3 footer: every Coordinator tool result ends with progress + board delta + prove counts.
+    const coordTools = seen
+      .filter(s => s.id === 'coordinator')
+      .at(-1)!
+      .snapshot.map(m => JSON.parse(m) as { role: string; content: string })
+      .filter(m => m.role === 'tool')
+    assert.ok(coordTools.every(m => m.content.includes('[host progress]')))
+    assert.ok(coordTools.some(m => m.content.includes('[board +')))
+    assert.ok(coordTools.at(-1)!.content.includes('proveCalls by oracle: cross_tenant_read=1'))
+    assertAppendOnly(seen, 'coordinator')
+    // Per-role cost attribution on the engine result.
+    const coordCalls = seen.filter(s => isCoordinator(s.id)).length
+    assert.ok(Math.abs(result.coordinatorSpendUsd - coordCalls * 0.01) < 1e-9)
+    assert.ok(result.workerSpendUsd > 0)
+    assert.equal(result.coordinatorCachedInputShare, 0.5)
+  })
+
+  it('(H2) finish_scan gets one raw-fact reflection while a worker is active, then is accepted', async () => {
+    const hold = deferred()
+    const { port } = scriptedLlm(async (id, turn, req) => {
+      if (isCoordinator(id)) {
+        if (turn === 0)
+          return reply('spawn', [['spawn_worker', { area: 'items-api', goal: 'reads' }]])
+        if (turn === 1) return reply('finish?', [['finish_scan', { summary: 'early' }]])
+        assert.match(lastContent(req), /finish_scan not applied yet/)
+        hold.resolve()
+        return reply('finish', [['finish_scan', { summary: 'done' }]])
+      }
+      if (turn === 0) {
+        await hold.promise
+        return reply('explore', [explore()])
+      }
+      return reply('done')
+    })
+    const { rt, counters } = runtime(port)
+    await withSlots(2, () => runEngine(rt))
+    assert.equal(counters.get('coding_swarm.coordinator.finish.reflection'), 1)
+    assert.equal(counters.get('coding_swarm.coordinator.finish.accepted'), 1)
+    assert.equal(
+      counters.get('coding_swarm.worker.stop.finished'),
+      1,
+      'the active worker was awaited',
+    )
+  })
+
+  it('(e) proactive >= 85% handoff: handoff.md + fresh session seeded while the worker keeps running', async () => {
+    const hold = deferred()
+    const full = Math.ceil(WINDOW * COORDINATOR_HANDOFF_CONTEXT_RATIO) + 1
+    let h1Opening = ''
+    let done = false
+    const { port, seen } = scriptedLlm(async (id, turn, req) => {
+      if (id === 'coordinator') {
+        if (turn === 0)
+          return reply('spawn', [['spawn_worker', { area: 'items-api', goal: 'reads' }]], full)
+        assert.match(lastContent(req), /physical\s+context window/)
+        return reply('HANDOFF NOTE: items-api in flight on w1; next look at billing')
+      }
+      if (id === 'coordinator.h1') {
+        if (turn === 0) {
+          h1Opening = req.messages[1]!.content ?? ''
+          hold.resolve()
+        }
+        const last = lastContent(req)
+        if (last.startsWith('{') && toolJson<{ reports: unknown[] }>(last).reports.length > 0)
+          done = true
+        return done
+          ? reply('finish', [['finish_scan', { summary: 'done' }]])
+          : reply('wait', [['wait_for_workers', {}]])
+      }
+      if (turn === 0) return reply('explore', [explore()])
+      if (turn === 1) {
+        await hold.promise
+        return reply('prove', [prove()])
+      }
+      return reply('w1 done')
+    })
+    const scratch = tempDir('kovo-c43-run-scratch-')
+    const { rt, counters } = runtime(port, scratch)
+    const result = await withSlots(2, () => runEngine(rt))
+    assert.equal(counters.get('coding_swarm.coordinator.handoff.proactive_context_share'), 1)
+    assert.match(h1Opening, /\[handoff 1: fresh Coordinator session \(proactive_context_share\)/)
+    assert.match(h1Opening, /HANDOFF NOTE: items-api in flight/)
+    assert.match(h1Opening, /w1@items-api \(running/)
+    assert.match(h1Opening, /SwarmBoard \(#1\.\.#\d+\)/)
+    const runDir = readdirSync(scratch).find(d => d.startsWith(CODING_SWARM_COORDINATOR_ID))!
+    const note = readFileSync(join(scratch, runDir, 'coordinator', 'handoff.md'), 'utf8')
+    assert.match(note, /HANDOFF NOTE/)
+    assertAppendOnly(seen, 'w1')
+    assertAppendOnly(seen, 'coordinator')
+    assertAppendOnly(seen, 'coordinator.h1')
+    assert.equal(result.confirmedCount, 1, 'the worker confirmed across the Coordinator handoff')
+    const coordCalls = seen.filter(s => isCoordinator(s.id)).length
+    assert.ok(
+      Math.abs(result.coordinatorSpendUsd - coordCalls * 0.01) < 1e-9,
+      'h1 metered as coordinator',
+    )
+  })
+
+  it('(e) reactive 400 context_overflow boots a fresh session from the board + active handles', async () => {
+    const hold = deferred()
+    let h1Opening = ''
+    let done = false
+    const { port, seen } = scriptedLlm(async (id, turn, req) => {
+      if (id === 'coordinator') {
+        if (turn === 0)
+          return reply('spawn', [['spawn_worker', { area: 'items-api', goal: 'reads' }]])
+        throw new ProviderFailureError('too long', { kind: 'context_overflow', status: 400 })
+      }
+      if (id === 'coordinator.h1') {
+        if (turn === 0) {
+          h1Opening = req.messages[1]!.content ?? ''
+          hold.resolve()
+        }
+        const last = lastContent(req)
+        if (last.startsWith('{') && toolJson<{ reports: unknown[] }>(last).reports.length > 0)
+          done = true
+        return done
+          ? reply('finish', [['finish_scan', { summary: 'done' }]])
+          : reply('wait', [['wait_for_workers', {}]])
+      }
+      if (turn === 0) {
+        await hold.promise
+        return reply('explore', [explore()])
+      }
+      return reply('w1 done')
+    })
+    const { rt, counters } = runtime(port)
+    await withSlots(2, () => runEngine(rt))
+    assert.equal(counters.get('coding_swarm.coordinator.handoff.reactive_context_length_400'), 1)
+    assert.match(h1Opening, /reactive_context_length_400/)
+    assert.match(h1Opening, /No handoff note was written/)
+    assert.match(h1Opening, /w1@items-api/)
+    assert.equal(counters.get('coding_swarm.worker.stop.finished'), 1)
+    assertAppendOnly(seen, 'w1')
+  })
+
+  it('fails closed when a fresh Coordinator session is rejected before serving any turn', async () => {
+    const { port } = scriptedLlm(async () => {
+      throw new ProviderFailureError('too long', { kind: 'context_overflow', status: 400 })
+    })
+    const { rt } = runtime(port)
+    await assert.rejects(
+      withSlots(2, () => runEngine(rt)),
+      /before any served turn/,
+    )
+  })
+
+  it('--no-llm runs the shared deterministic floor only, with a verified host summary', async () => {
+    const { rt, counters } = runtime(null)
+    const result = await runEngine(rt)
+    assert.equal(result.turnsUsed, 0)
+    assert.equal(counters.get('coding_swarm.no_llm_floor_only'), 1)
+    assert.equal(counters.get('host_summary.stop_reason.floor_complete'), 1)
+    assert.equal(counters.get('telemetry.host_summary_emitted'), 1)
+  })
+})
+
+describe('coding-swarm-coordinator registration', () => {
+  it('registers in the experiment registry and resolves the `coordinator` alias', () => {
+    const { engine, manifest } = resolveExperimentEngine(CODING_SWARM_COORDINATOR_ID)
+    assert.equal(engine.experimental, true)
+    assert.equal(engine.run, codingSwarmCoordinatorEngine.run)
+    assert.equal(manifest.id, CODING_SWARM_COORDINATOR_ID)
+    assert.equal(resolveEngineAlias('coordinator'), CODING_SWARM_COORDINATOR_ID)
+  })
+
+  const env = (): NodeJS.ProcessEnv => {
+    const e: NodeJS.ProcessEnv = { ...process.env, HOME: tempDir('kovo-c43-home-') }
+    delete e.NODE_TEST_CONTEXT
+    return e
+  }
+  const spawnNode = (args: readonly string[]) =>
+    new Promise<{ code: number; stdout: string; stderr: string }>(done =>
+      execFile(process.execPath, args, { cwd: ROOT, env: env() }, (err, stdout, stderr) =>
+        done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr }),
+      ),
+    )
+
+  it('the real recall-canary process resolves `coordinator` through the shared alias table', async () => {
+    const canary = await spawnNode([
+      'scripts/recall-canary.mjs',
+      '--engine',
+      'coordinator',
+      '--host',
+      'local',
+      '--dry-run',
+    ])
+    assert.equal(canary.code, 0, canary.stderr)
+    const { plan } = JSON.parse(canary.stdout) as { plan: { engines: string[] } }
+    assert.deepEqual(plan.engines, [CODING_SWARM_COORDINATOR_ID])
+  })
+})
