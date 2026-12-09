@@ -51,7 +51,7 @@ import {
   resolveProfilePricing,
   resolveProviderRuntimePolicy,
 } from '../src/server/provider-runtime-policy.ts'
-import type { ProviderRuntimePolicy } from '../src/server/provider-runtime-policy.ts'
+import type { ProviderCallPurpose, ProviderRuntimePolicy } from '../src/server/provider-runtime-policy.ts'
 import {
   checkModelConnection,
   privateModelProfiles,
@@ -62,7 +62,7 @@ import {
   createProviderStreamTelemetry,
   resolveProfileNoTokenWatchdogMs,
 } from '../src/server/runtime/llm/provider-stream.ts'
-import { estimateCostUsd, providerPool } from '../src/server/runtime/llm/provider.ts'
+import { defaultExplicitProviderTimeouts, estimateCostUsd, providerPool } from '../src/server/runtime/llm/provider.ts'
 import type { UsageEvent } from '../src/server/runtime/llm/provider.ts'
 import { disposeRunTokenTelemetry, getRunTokenTelemetrySummary } from '../src/server/runtime/llm/token-telemetry.ts'
 import type { ProviderUsageTelemetryInput } from '../src/server/runtime/llm/token-telemetry.ts'
@@ -269,10 +269,11 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
         [fastPrimary, reasoningBackup],
         'dedupe-judge',
         providerOptionsFor({ id: 'run-failover-policy' }, 'fast', 'dedupe-judge', {
-          profile: fastPrimary,
           maxTransportRetries: 0,
           transportRetryBaseMs: 0,
           onCandidatePolicy: policy => observedPolicies.push(policy),
+        }),
+        {
           fetch: async () => {
             calls += 1
             if (calls === 1) {
@@ -299,7 +300,7 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
               { status: 200, headers: { 'content-type': 'text/event-stream' } },
             )
           },
-        }),
+        },
       )
 
       const stream = models.stream(model, {
@@ -352,10 +353,9 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
       try {
         const { models, model } = providerPool([profile], 'worker-investigation', {
           streamTelemetry: liveTelemetry,
-          firstEventTimeoutMs: 40,
-          idleTimeoutMs: 100,
-          totalTimeoutMs: 1_000,
+          timeouts: { kind: 'explicit', firstEventMs: 40, idleMs: 100, totalMs: 1_000 },
           maxTransportRetries: 0,
+        }, {
           fetch: async (_input, init) => new Promise<Response>((_res, reject) => {
             init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')), { once: true })
           }),
@@ -383,7 +383,7 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
     test('zero hardcoded firstEventTimeoutMs numeric literals remain in src/server/ outside provider-runtime-policy.ts', () => {
       const serverDir = resolve('src/server')
       const offenders: string[] = []
-      const literalRe = /\bfirstEventTimeoutMs\s*:\s*\d/
+      const literalRe = /\b(?:firstEventTimeoutMs|firstEventMs)\s*:\s*\d/
       for (const entry of readdirSync(serverDir)) {
         if (!entry.endsWith('.ts') || entry === 'provider-runtime-policy.ts') continue
         const content = readFileSync(join(serverDir, entry), 'utf8')
@@ -398,37 +398,44 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
     })
 
     test('reasoning affinity never gets capped below 60s reasoning tier and injects runId', () => {
-      const reasoningOpts = providerOptionsFor({ id: 'run-reason-1' }, 'reasoning', 'patch-reviewer', {
-        profile: makeProfile({ thinkingLevel: 'off', roleAffinity: 'any' }),
-      })
+      const windowFor = (
+        profile: ResolvedModelProfile,
+        role: 'fast' | 'reasoning',
+        purpose: ProviderCallPurpose,
+      ): number =>
+        resolveProviderRuntimePolicy(profile, { role, purpose, thinkingLevel: profile.thinkingLevel }).firstEventTimeoutMs
+
+      const reasoningProfile = makeProfile({ thinkingLevel: 'off', roleAffinity: 'any' })
+      const reasoningOpts = providerOptionsFor({ id: 'run-reason-1' }, 'reasoning', 'patch-reviewer')
       assert.equal(reasoningOpts.runId, 'run-reason-1')
       assert.equal(reasoningOpts.roleAffinity, 'reasoning')
       assert.equal(reasoningOpts.purpose, 'patch-reviewer')
-      assert.equal(reasoningOpts.runtimePolicyManaged, true)
+      assert.deepEqual(reasoningOpts.timeouts, { kind: 'policy' })
+      const reasoningWindow = windowFor(reasoningProfile, 'reasoning', 'patch-reviewer')
       assert.ok(
-        (reasoningOpts.firstEventTimeoutMs ?? 0) >= REASONING_NO_TOKEN_WATCHDOG_MS,
-        `reasoning firstEventTimeoutMs must be >= ${REASONING_NO_TOKEN_WATCHDOG_MS}ms (got ${reasoningOpts.firstEventTimeoutMs})`,
+        reasoningWindow >= REASONING_NO_TOKEN_WATCHDOG_MS,
+        `reasoning firstEventTimeoutMs must be >= ${REASONING_NO_TOKEN_WATCHDOG_MS}ms (got ${reasoningWindow})`,
       )
 
-      const judgeFastOpts = providerOptionsFor('run-judge-1', 'fast', 'approval-safety-judge', {
-        profile: makeProfile({ thinkingLevel: 'off', roleAffinity: 'fast' }),
-      })
+      const fastProfile = makeProfile({ thinkingLevel: 'off', roleAffinity: 'fast' })
+      const judgeFastOpts = providerOptionsFor('run-judge-1', 'fast', 'approval-safety-judge')
       assert.equal(judgeFastOpts.runId, 'run-judge-1')
-      assert.equal(judgeFastOpts.firstEventTimeoutMs, 20_000)
+      assert.deepEqual(judgeFastOpts.timeouts, { kind: 'policy' })
+      assert.equal(windowFor(fastProfile, 'fast', 'approval-safety-judge'), 20_000)
 
-      const dedupeOpts = providerOptionsFor('run-dedupe-1', 'fast', 'dedupe-judge', {
-        profile: makeProfile({ thinkingLevel: 'off', roleAffinity: 'fast' }),
-      })
+      const dedupeOpts = providerOptionsFor('run-dedupe-1', 'fast', 'dedupe-judge')
       assert.equal(dedupeOpts.runId, 'run-dedupe-1')
-      assert.equal(dedupeOpts.firstEventTimeoutMs, 30_000)
+      assert.deepEqual(dedupeOpts.timeouts, { kind: 'policy' })
+      assert.equal(windowFor(fastProfile, 'fast', 'dedupe-judge'), 30_000)
 
-      const patchOpts = providerOptionsFor('run-patch-1', 'reasoning', 'patch-author', {
-        profile: makeProfile({ thinkingLevel: 'high', roleAffinity: 'reasoning' }),
-      })
-      assert.equal(patchOpts.firstEventTimeoutMs, REASONING_NO_TOKEN_WATCHDOG_MS)
+      const patchProfile = makeProfile({ thinkingLevel: 'high', roleAffinity: 'reasoning' })
+      const patchOpts = providerOptionsFor('run-patch-1', 'reasoning', 'patch-author')
+      assert.deepEqual(patchOpts.timeouts, { kind: 'policy' })
+      assert.equal(windowFor(patchProfile, 'reasoning', 'patch-author'), REASONING_NO_TOKEN_WATCHDOG_MS)
 
       const connOpts = providerOptionsFor(undefined, 'fast', 'connection')
-      assert.equal(connOpts.firstEventTimeoutMs, 35_000)
+      assert.deepEqual(connOpts.timeouts, { kind: 'policy' })
+      assert.equal(resolveProviderRuntimePolicy(fastProfile, { role: 'fast', purpose: 'connection' }).firstEventTimeoutMs, 35_000)
       assert.equal(connOpts.runId, undefined)
     })
   })
@@ -563,6 +570,8 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
       const { models, model } = providerPool([profile], 'worker-investigation', {
         onUsage: u => usages.push(u),
         maxTransportRetries: 0,
+        timeouts: defaultExplicitProviderTimeouts,
+      }, {
         fetch: async () => new Response(
           responsesSse([
             { type: 'response.created', response: { id: 'resp_cost', status: 'in_progress' } },
@@ -613,10 +622,9 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
         runId,
         onUsage: u => usages.push(u),
         onTelemetry: ev => telemetryEvents.push(ev),
-        firstEventTimeoutMs: 500,
-        idleTimeoutMs: 60,
-        totalTimeoutMs: 2_000,
+        timeouts: { kind: 'explicit', firstEventMs: 500, idleMs: 60, totalMs: 2_000 },
         maxTransportRetries: 0,
+      }, {
         fetch: async () => {
           const body = new ReadableStream<Uint8Array>({
             start(controller) {

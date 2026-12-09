@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import { provider, providerPool } from '../src/server/runtime/llm/provider.ts'
+import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { sanitizeProviderStream, sanitizeProviderValue } from '../src/server/runtime/llm/provider-stream.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -196,7 +196,9 @@ describe('R2-H-2: Provider pool per-candidate API key isolation', () => {
 
     // E2-A: equal-priority profiles balance across sessions (pool instances), never mid-session, so
     // exercise both endpoints with two consecutive sessions of two turns each.
-    const sessions = [0, 1].map(() => providerPool([profileA, profileB], 'coordinator', { fetch: stubFetch }))
+    const sessions = [0, 1].map(() =>
+      providerPool([profileA, profileB], 'coordinator', { timeouts: defaultExplicitProviderTimeouts }, { fetch: stubFetch }),
+    )
     const transcript = {
       systemPrompt: 'Say hi.',
       messages: [{ role: 'user' as const, content: 'ping', timestamp: Date.now() }],
@@ -297,9 +299,12 @@ describe('R2-H-2: Provider pool per-candidate API key isolation', () => {
       })
     }
 
-    const { models, model } = providerPool([pPrimary, pAnthropic, pOpenRouter], 'coordinator', {
-      fetch: stubFetch,
-    })
+    const { models, model } = providerPool(
+      [pPrimary, pAnthropic, pOpenRouter],
+      'coordinator',
+      { timeouts: defaultExplicitProviderTimeouts },
+      { fetch: stubFetch },
+    )
     const transcript = {
       systemPrompt: 'Test failover.',
       messages: [{ role: 'user' as const, content: 'go', timestamp: Date.now() }],
@@ -353,6 +358,7 @@ describe('R2-H-2: Provider pool per-candidate API key isolation', () => {
         key: expectedKey,
       },
       'coordinator',
+      { timeouts: defaultExplicitProviderTimeouts },
       {
         fetch: async (_input, init) => {
           seenHeaders = new Headers(init?.headers)
@@ -585,8 +591,8 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
         key: 'sk-live-provider-key-112233',
       },
       'coordinator',
+      { secrets: () => liveSecrets, timeouts: defaultExplicitProviderTimeouts },
       {
-        secrets: () => liveSecrets,
         fetch: async (_input, init) => {
           capturedOutbound = String(init?.body ?? '')
           return new Response(responsesTextTurn(`echo:${lateSecret}`), {

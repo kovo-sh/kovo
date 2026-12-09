@@ -55,6 +55,8 @@ import {
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
+import { providerOptionsFor, type ProviderOptionsForInput } from '../src/server/provider-runtime-policy.ts'
+import type { ProviderOptions, ProviderTestSeams } from '../src/server/runtime/llm/provider.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
@@ -1125,5 +1127,59 @@ describe('Contract: single canonical EgressGateway dialer across src/server/*.ts
     assert.equal(typeof EgressGateway.egressFetch, 'function')
     assert.equal(typeof EgressGateway.egressHttp2, 'function')
     assert.equal(typeof EgressGateway.createLoopbackProxy, 'function')
+  })
+})
+
+/** Compile-time key probe: `true` iff `K` is a declared key of `T` (a regression flips the literal and fails tsc). */
+type HasKey<T, K extends PropertyKey> = K extends keyof T ? true : false
+
+/** Max positional args a production call may pass before it reaches the trailing `ProviderTestSeams` slot. */
+const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = { provider: 3, providerPool: 3, testProvider: 2 }
+
+/** The only production forward of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`. */
+const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = { 'src/server/runtime/llm/provider.ts': 1 }
+
+describe('Contract: provider egress cannot be bypassed via production ProviderOptions', () => {
+  test('ProviderOptions / ProviderOptionsForInput carry no fetch or resolveHost seam (ProviderTestSeams only)', () => {
+    const optionsHasFetch: HasKey<ProviderOptions, 'fetch'> = false
+    const optionsHasResolveHost: HasKey<ProviderOptions, 'resolveHost'> = false
+    const inputHasFetch: HasKey<ProviderOptionsForInput, 'fetch'> = false
+    const inputHasResolveHost: HasKey<ProviderOptionsForInput, 'resolveHost'> = false
+    const timeoutsRequired: Record<string, never> extends Pick<ProviderOptions, 'timeouts'> ? false : true = true
+    const seamsCarryFetch: HasKey<ProviderTestSeams, 'fetch'> = true
+    assert.deepEqual(
+      [optionsHasFetch, optionsHasResolveHost, inputHasFetch, inputHasResolveHost, timeoutsRequired, seamsCarryFetch],
+      [false, false, false, false, true, true],
+    )
+
+    const built = providerOptionsFor('run-seams', 'fast', 'connection', { maxCalls: 1 })
+    assert.equal(Object.hasOwn(built, 'fetch'), false)
+    assert.equal(Object.hasOwn(built, 'resolveHost'), false)
+    assert.deepEqual(built.timeouts, { kind: 'policy' })
+  })
+
+  test('src/server never passes a ProviderTestSeams argument outside the allowlisted judge-port forward', () => {
+    const seen: Record<string, number> = {}
+    const violations: string[] = []
+    for (const absPath of collectServerTsFiles(join(repoRoot, 'src/server'))) {
+      const rel = relative(repoRoot, absPath).replaceAll('\\', '/')
+      const sf = ts.createSourceFile(rel, readFileSync(absPath, 'utf8'), ts.ScriptTarget.Latest, true)
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node)) {
+          const callee = node.expression
+          const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : ''
+          const arity = PROVIDER_FACTORY_PRODUCTION_ARITY[name]
+          if (arity !== undefined && node.arguments.length > arity) {
+            seen[rel] = (seen[rel] ?? 0) + 1
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+            if (!(rel in PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST)) violations.push(`${rel}:${line} ${name}(…) passes ProviderTestSeams`)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+    }
+    assert.deepEqual(violations, [], `Production code must not bypass EgressGateway via ProviderTestSeams:\n${violations.join('\n')}`)
+    assert.deepEqual(seen, PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST, 'test-seam forward allowlist must match exactly (shrink-only)')
   })
 })

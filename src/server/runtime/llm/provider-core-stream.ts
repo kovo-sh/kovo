@@ -27,14 +27,14 @@ import {
 import {
   compactWireSessionKey,
   defaultMaxCalls,
-  defaultTotalTimeoutMs,
   providerId,
-  type CallRecorder,
+  resolveProviderTimeouts,
   type MakeFetchInternalOptions,
   type Protocol,
   type ProviderConfig,
   type ProviderCoreHost,
   type ProviderOptions,
+  type ProviderTestSeams,
 } from './provider-core-options.ts'
 import {
   SseToolCallArgTracker,
@@ -217,8 +217,8 @@ export function buildSingleStreamImpl(
   scenario: string,
   options: ProviderOptions,
   callCounter: { count: number; maxCalls: number },
-  profileId?: string,
-  fetchInternal: MakeFetchInternalOptions = {},
+  profileId: string | undefined,
+  fetchInternal: MakeFetchInternalOptions,
 ) {
   const api = protocolToApi(settings.protocol)
   const effectiveThinking: ThinkingLevel =
@@ -238,9 +238,7 @@ export function buildSingleStreamImpl(
     (scenario === 'worker-analysis' || scenario === 'response-analysis') &&
     transcript.messages.at(-1)?.role === 'user'
   const redactError = (text: string) => redactProviderText(text, settings.key, options.secrets)
-  const effectiveTotalTimeoutMs = options.runtimePolicyManaged
-    ? candidatePolicy.totalTimeoutMs
-    : (options.totalTimeoutMs ?? defaultTotalTimeoutMs)
+  const effectiveTotalTimeoutMs = resolveProviderTimeouts(options.timeouts, candidatePolicy).totalMs
   const makeCallContext = (effectiveSessionId?: string, callerOnPayload?: unknown) => {
     const resolvedSessionId = compactWireSessionKey(
       runProviderBeforeRequestHooks({
@@ -417,13 +415,9 @@ export function providerWithHost(
   host: ProviderCoreHost,
   settings: ProviderConfig,
   scenario: string,
-  signalOrOptions?: AbortSignal | ProviderOptions,
-  record?: CallRecorder,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
 ) {
-  const options: ProviderOptions =
-    signalOrOptions instanceof AbortSignal
-      ? { signal: signalOrOptions, record }
-      : (signalOrOptions ?? { record })
   const callCounter = { count: 0, maxCalls: options.maxCalls ?? defaultMaxCalls }
   const { model, implementation } = buildSingleStreamImpl(
     host,
@@ -435,6 +429,7 @@ export function providerWithHost(
     {
       chargeLogicalTurn: true,
       retryTransientInFetch: true,
+      testSeams,
     },
   )
   const models = createModels({ identity: { attribution: null } })

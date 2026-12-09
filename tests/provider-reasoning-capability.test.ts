@@ -69,8 +69,10 @@ function rejectingReasoningFetch(seen: Seen[], opts: { protocol?: 'responses' | 
 
 async function runOnce(profile: ResolvedModelProfile, fetchImpl: typeof fetch) {
   const { models, model } = providerPool([profile], 'worker-investigation', {
-    fetch: fetchImpl, maxTransportRetries: 0, transportRetryBaseMs: 0, firstEventTimeoutMs: 2_000, idleTimeoutMs: 2_000, totalTimeoutMs: 5_000,
-  })
+    maxTransportRetries: 0,
+    transportRetryBaseMs: 0,
+    timeouts: { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 5_000 },
+  }, { fetch: fetchImpl })
   const stream = models.stream(model, { systemPrompt: 'Reasoning capability probe.', messages: [{ role: 'user', content: 'ping', timestamp: Date.now() }], tools: [] })
   for await (const _ev of stream) { /* drain */ }
   return stream.result()

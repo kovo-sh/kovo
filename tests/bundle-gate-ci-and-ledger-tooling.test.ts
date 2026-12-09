@@ -55,7 +55,7 @@ import {
 import { buildHermeticTestEnv, prepareHermeticTestDir } from '../scripts/runtime-profile.ts'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
 import { CREDENTIALS_DIR_ENV, privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
-import { classifyProviderFailure, providerPool } from '../src/server/runtime/llm/provider.ts'
+import { classifyProviderFailure, defaultExplicitProviderTimeouts, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -632,6 +632,7 @@ describe('gated benchmark matrix credential resolution', () => {
         signal: AbortSignal.timeout(10_000),
         maxCalls: 2,
         maxTransportRetries: 0,
+        timeouts: defaultExplicitProviderTimeouts,
       })
       const stream = models.stream(model, {
         systemPrompt: 'Reply concisely.',

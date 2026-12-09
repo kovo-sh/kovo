@@ -12,6 +12,7 @@ import {
   type ProviderCallPurpose,
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
+import { assertNever } from '../../run-status.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { ProviderFailureError } from './provider-core-errors.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
@@ -75,6 +76,72 @@ export interface ProviderFailureCallbackMeta {
   burstExhausted?: boolean
 }
 
+/**
+ * Stream timeout source (SEAM-ADT): `policy` recomputes first-event / idle / total windows per failover candidate
+ * from `ProviderRuntimePolicy`; `explicit` pins all three windows for every candidate. No silently ignored overrides.
+ */
+export type ProviderTimeouts =
+  | { readonly kind: 'policy' }
+  | {
+      readonly kind: 'explicit'
+      readonly firstEventMs: number
+      readonly idleMs: number
+      readonly totalMs: number
+    }
+
+/** Transport-default explicit windows for callers that opt out of per-candidate policy timeouts. */
+export const defaultExplicitProviderTimeouts: ProviderTimeouts = Object.freeze({
+  kind: 'explicit',
+  firstEventMs: defaultFirstEventTimeoutMs,
+  idleMs: defaultIdleTimeoutMs,
+  totalMs: defaultTotalTimeoutMs,
+})
+
+export interface ResolvedProviderTimeouts {
+  readonly firstEventMs: number
+  readonly idleMs: number
+  readonly totalMs: number
+}
+
+/** The single timeout resolver for `makeFetch` and the stream wiring (exhaustive over `ProviderTimeouts`). */
+export function resolveProviderTimeouts(
+  timeouts: ProviderTimeouts,
+  candidatePolicy: Pick<
+    ProviderRuntimePolicy,
+    'firstEventTimeoutMs' | 'idleTimeoutMs' | 'totalTimeoutMs'
+  >,
+): ResolvedProviderTimeouts {
+  switch (timeouts.kind) {
+    case 'policy':
+      return {
+        firstEventMs: candidatePolicy.firstEventTimeoutMs,
+        idleMs: candidatePolicy.idleTimeoutMs,
+        totalMs: candidatePolicy.totalTimeoutMs,
+      }
+    case 'explicit':
+      return {
+        firstEventMs: timeouts.firstEventMs,
+        idleMs: timeouts.idleMs,
+        totalMs: timeouts.totalMs,
+      }
+    default:
+      return assertNever(timeouts, 'Unknown provider timeouts kind')
+  }
+}
+
+/**
+ * Test/embedder transport seams, passed as a separate trailing argument to `provider()` / `providerPool()` /
+ * `testProvider()` so production `ProviderOptions` can never bypass `EgressGateway.egressFetchStream`.
+ */
+export interface ProviderTestSeams {
+  /** Replaces the egress gateway transport entirely (tests / in-process embedders only). */
+  readonly fetch?: typeof fetch
+  /** Deterministic DNS resolver handed to `EgressGateway` for SSRF / rebinding tests. */
+  readonly resolveHost?: (hostname: string) => Promise<string[]>
+}
+
+export const noProviderTestSeams: ProviderTestSeams = Object.freeze({})
+
 export type ProviderOptions = {
   signal?: AbortSignal
   /** Optional session identifier propagated to prompt_cache_key and session-affinity headers. */
@@ -90,15 +157,12 @@ export type ProviderOptions = {
   transportRetryBaseMs?: number
   maxRequestBytes?: number
   responseLimit?: number
-  firstEventTimeoutMs?: number
-  idleTimeoutMs?: number
-  totalTimeoutMs?: number
+  /** Stream timeout source; see `ProviderTimeouts`. */
+  timeouts: ProviderTimeouts
   thinkingLevel?: ThinkingLevel
   roleAffinity?: RoleAffinity
   /** Logical caller purpose used by `resolveProviderRuntimePolicy` across failover candidates. */
   purpose?: ProviderCallPurpose
-  /** When true (set by `providerOptionsFor`), recompute timeouts per failover candidate from `ProviderRuntimePolicy`. */
-  runtimePolicyManaged?: boolean
   /** Optional split `stallAborts` vs `slowTurns` stream telemetry tracker. */
   streamTelemetry?: ProviderStreamTelemetry
   /** Optional observer invoked whenever `ProviderRuntimePolicy` is resolved for a candidate (including failovers). */
@@ -118,10 +182,6 @@ export type ProviderOptions = {
     hard: boolean,
     meta?: ProviderFailureCallbackMeta,
   ) => void
-  /** Optional test/embedder fetch seam (production traffic always routes through `EgressGateway`). */
-  fetch?: typeof fetch
-  /** Optional injectable DNS resolver passed to `EgressGateway` for deterministic SSRF/rebinding tests. */
-  resolveHost?: (hostname: string) => Promise<string[]>
 }
 
 const SESSION_KEY_ASSET_CHARS = 8
@@ -324,6 +384,8 @@ export interface MakeFetchInternalOptions {
   sessionId?: string
   /** Resolved per-candidate `ProviderRuntimePolicy` (recomputed per failover candidate). */
   candidatePolicy?: ProviderRuntimePolicy
+  /** Test/embedder transport seams (`noProviderTestSeams` in production). */
+  testSeams: ProviderTestSeams
 }
 
 /**
@@ -337,8 +399,8 @@ export interface ProviderCoreHost {
     scenario: string,
     options: ProviderOptions,
     callCounter: { count: number; maxCalls: number },
-    profileId?: string,
-    internal?: MakeFetchInternalOptions,
+    profileId: string | undefined,
+    internal: MakeFetchInternalOptions,
   ) => typeof fetch
   readonly classifyProviderFailure: (
     error: unknown,

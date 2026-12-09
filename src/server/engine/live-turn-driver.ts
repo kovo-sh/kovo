@@ -353,8 +353,10 @@ async function runCandidateAttempt(
 
   try {
     const { models, model } = providerPool([candidate], 'v9-option7', providerOptionsFor(deps.run.id, effectiveRole, 'worker', {
-      profile: candidate, signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
-      firstEventTimeoutMs: timeouts.firstEventTimeoutMs, idleTimeoutMs: timeouts.idleTimeoutMs, totalTimeoutMs: timeouts.totalTimeoutMs,
+      signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
+      timeouts: {
+        kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
+      },
       beforeCall: assertTurnBudget,
       // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
       // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.

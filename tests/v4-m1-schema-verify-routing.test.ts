@@ -40,7 +40,7 @@ import {
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { orderProfiles, providerPool } from '../src/server/runtime/llm/provider.ts'
+import { defaultExplicitProviderTimeouts, orderProfiles, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { redact, redactJsonValue } from '../src/server/redact.ts'
 import { verifyReplaySpec, verifyReplaySpecInline } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
@@ -620,7 +620,10 @@ test('M1.2 roleAffinity tiered routing: priority vs role precedence, single-prof
   assert.deepEqual(orderProfiles(allProfiles, 1000, 'fast').map(p => p.id), [fastId, anyId, reasoningId])
 
   // Verify providerPool with roleAffinity: 'fast' hits fast first (NOT any/reasoning), and fails over to any
-  const { models, model } = providerPool(allProfiles, 'compactor', { roleAffinity: 'fast' })
+  const { models, model } = providerPool(allProfiles, 'compactor', {
+    roleAffinity: 'fast',
+    timeouts: defaultExplicitProviderTimeouts,
+  })
   const s1 = models.stream(model, {
     systemPrompt: 'sys',
     messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }],
@@ -1517,7 +1520,10 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
   }
   const resolvedPool = resolveProfilePoolForRole('fast', [openFast, healthyReason])
   assert.equal(resolvedPool[0].id, 'p-reason-ok')
-  const { model: poolModel } = providerPool(resolvedPool, 'compactor', { roleAffinity: 'fast' })
+  const { model: poolModel } = providerPool(resolvedPool, 'compactor', {
+    roleAffinity: 'fast',
+    timeouts: defaultExplicitProviderTimeouts,
+  })
   assert.equal(poolModel.id, 'reason-healthy')
   assert.equal(poolModel.contextWindow, 200_000)
 

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
 
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import { provider } from '../src/server/runtime/llm/provider.ts'
+import { defaultExplicitProviderTimeouts, provider } from '../src/server/runtime/llm/provider.ts'
 import {
   registerProviderTransportHook as registerHook,
   runProviderBeforeRequestHooks,
@@ -117,8 +117,7 @@ describe('provider() wiring through the transport hook seam', () => {
     })
     let headers: Headers | null = null
     let body: Record<string, unknown> | null = null
-    const p = provider(profile(), 'chain-planner', {
-      runId: 'run-hook',
+    const p = provider(profile(), 'chain-planner', { runId: 'run-hook', timeouts: defaultExplicitProviderTimeouts }, {
       fetch: async (_url, init) => {
         headers = new Headers(init?.headers)
         body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -137,8 +136,7 @@ describe('provider() wiring through the transport hook seam', () => {
 
   test('without hooks, no session id is synthesized', async () => {
     let headers: Headers | null = null
-    const p = provider(profile(), 'chain-planner', {
-      runId: 'run-plain',
+    const p = provider(profile(), 'chain-planner', { runId: 'run-plain', timeouts: defaultExplicitProviderTimeouts }, {
       fetch: async (_url, init) => {
         headers = new Headers(init?.headers)
         return new Response(okSse('test-model'), { status: 200, headers: { 'content-type': 'text/event-stream' } })
@@ -155,8 +153,10 @@ describe('provider() wiring through the transport hook seam', () => {
     })
     const failures: Array<{ id: string; reason: string; hard: boolean; retryAfterMs?: number; burst?: boolean }> = []
     const p = provider(profile(), 'worker-investigation', {
-      fetch: async () => new Response(okSse('test-model'), { status: 200, headers: { 'content-type': 'text/event-stream', 'x-quota-left': '0' } }),
+      timeouts: defaultExplicitProviderTimeouts,
       onProfileFailure: (id, reason, hard, meta) => { failures.push({ id, reason, hard, retryAfterMs: meta?.retryAfterMs ?? undefined, burst: meta?.burstExhausted }) },
+    }, {
+      fetch: async () => new Response(okSse('test-model'), { status: 200, headers: { 'content-type': 'text/event-stream', 'x-quota-left': '0' } }),
     })
     const result = await drive(p)
     assert.equal(result.stopReason, 'stop')
