@@ -1,3 +1,4 @@
+import ipaddr from 'ipaddr.js'
 import {
   evaluateLeaseEligibility,
   isPrefixApprovalPattern,
@@ -67,6 +68,33 @@ export function isLocalLabAutoApprovalOrigin(origin: string): boolean {
   // Single-label hostname: Docker network alias / LabRunner container name. These are only
   // resolvable on the isolated lab network, never a public FQDN.
   return !host.includes('.') && /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/.test(host)
+}
+
+/**
+ * Local-lab redirect containment (never Tier-3 auto-approval, which stays {@link isLocalLabAutoApprovalOrigin}): a
+ * redirect hop may stay on the isolated lab network, i.e. an auto-approval lab origin, a special-use lab name
+ * (RFC 6761 `*.localhost`, RFC 6762 mDNS `*.local`, Docker Desktop's exact `host.docker.internal`), or an IPv6 ULA
+ * `fd00::/8` literal. Metadata names/addresses, link-local, and every public FQDN or address stay refused.
+ */
+export function isLocalLabRedirectTargetOrigin(origin: string): boolean {
+  if (isLocalLabAutoApprovalOrigin(origin)) return true
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  if (url.username || url.password) return false
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host.includes(':')) {
+    if (!ipaddr.IPv6.isValid(host)) return false
+    const first = ipaddr.IPv6.parse(host).parts[0] ?? 0
+    return first >> 8 === 0xfd
+  }
+  if (parseIpv4Host(host)) return false
+  const labLabel = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:localhost|local)$/
+  return host === 'host.docker.internal' || labLabel.test(host)
 }
 
 /**

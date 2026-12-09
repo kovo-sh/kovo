@@ -7,13 +7,18 @@ import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation
 import { boundSignal, httpResponse, requireExchangeResult } from './pipeline.ts'
 import type { ExchangeHooks } from './spi.ts'
 import { H2_HOP_BY_HOP_HEADERS } from './broker-helpers.ts'
+import { isGrantedLoopbackOrigin, isOriginInGrantScope } from './request-admission-scope.ts'
 import {
+  BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   buildWireCredentialProvenance,
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
+  type PublicAddress,
 } from './broker-types.ts'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import type { NamedSecret } from '../../redact.ts'
 import { BrokerExchangeStagesBase, type ExchangeHopState } from './broker-exchange-stages.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 
@@ -23,7 +28,61 @@ type H2InternalOptions = {
 }
 
 /** HTTP/2 layer of `RequestBroker`. */
+/**
+ * The broker defaults `Content-Type: application/json` only for a caller body that IS a JSON object/array document;
+ * a raw non-JSON body sent without a caller content type goes out without one (never an invented media type).
+ */
+export function isJsonDocumentBody(body: string | Buffer | undefined): body is string {
+  if (typeof body !== 'string') return false
+  const trimmed = body.trim()
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false
+  try {
+    JSON.parse(trimmed)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
+  /**
+   * The H1/H2 dns-pin stage. Local-lab keeps its loopback/private admission; otherwise only the hop's exact granted
+   * loopback origin (scheme + host + port on a loopback LITERAL) widens the pin, and then EVERY pinned address must be
+   * loopback: a resolver answering a private/public address for a loopback literal fails closed.
+   */
+  protected async pinExchangeAddresses(
+    s: Pick<ExchangeHopState, 'localLab' | 'url' | 'deadline'>,
+    grant: Grant,
+    auditContext: {
+      method: string
+      path: string
+      persona?: string
+      secrets?: readonly NamedSecret[]
+    },
+  ): Promise<PublicAddress[]> {
+    const grantedLoopback =
+      !s.localLab && isGrantedLoopbackOrigin(s.url.origin, o => isOriginInGrantScope(grant, o))
+    const addresses = await this.resolveAndCheckAddresses(
+      s.url.hostname,
+      grant,
+      s.deadline,
+      s.url.origin,
+      auditContext,
+      s.localLab || grantedLoopback,
+    )
+    if (grantedLoopback && !addresses.every(a => isLoopbackLiteral(a.address))) {
+      const reason = 'The target hostname did not resolve exclusively to public addresses.'
+      this.auditDenied(
+        grant,
+        s.url.origin,
+        { reason, method: auditContext.method, path: auditContext.path },
+        auditContext.secrets,
+      )
+      throw new BrokerDenied(reason)
+    }
+    return addresses
+  }
+
   protected abstract applyLabTraceIdHeader(
     ...args: Parameters<RequestBroker['applyLabTraceIdHeader']>
   ): ReturnType<RequestBroker['applyLabTraceIdHeader']>
@@ -91,7 +150,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
     if (!('accept-encoding' in outboundHeaders)) {
       outboundHeaders['accept-encoding'] = 'gzip, deflate, br'
     }
-    if (prepared.preparedBody !== undefined && !('content-type' in outboundHeaders)) {
+    if (!('content-type' in outboundHeaders) && isJsonDocumentBody(prepared.preparedBody)) {
       outboundHeaders['content-type'] = 'application/json'
     }
     this.applyLabTraceIdHeader(outboundHeaders, req, s.localLab)
@@ -149,19 +208,12 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
         s.deadline.throwIfAborted()
       },
       'dns-pin': async () => {
-        s.addresses = await this.resolveAndCheckAddresses(
-          s.url.hostname,
-          grant,
-          s.deadline,
-          s.url.origin,
-          {
-            method: req.method,
-            path: `${s.url.pathname}${s.url.search}`,
-            ...(s.includePersona && s.personaHandle ? { persona: s.personaHandle } : {}),
-            secrets: req.secrets,
-          },
-          s.localLab,
-        )
+        s.addresses = await this.pinExchangeAddresses(s, grant, {
+          method: req.method,
+          path: `${s.url.pathname}${s.url.search}`,
+          ...(s.includePersona && s.personaHandle ? { persona: s.personaHandle } : {}),
+          ...(req.secrets ? { secrets: req.secrets } : {}),
+        })
       },
       'credential-injection': () => {
         // Build outbound HTTP/2 headers with transport UA/authorized profile & hop-by-hop stripping.

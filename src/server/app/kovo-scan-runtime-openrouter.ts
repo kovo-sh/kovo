@@ -208,7 +208,9 @@ export function createOpenRouterLlmPort(
     opts.fetchImpl ??
     ((input, init) =>
       egressFetch(input instanceof Request ? input.url : input, init, {
-        allowedOrigins: [endpointOrigin],
+        // Pin via the scope-only `allowOrigin` check: an exact loopback `allowedOrigins` entry is itself a loopback
+        // grant, which would bypass the operator opt-in below for a loopback model endpoint.
+        allowOrigin: origin => origin === endpointOrigin,
         // Same operator loopback-model opt-in as runtime/llm/provider.ts (KOVO_ALLOW_LOCAL_MODEL / KOVO_OFFLINE).
         allowedLoopbackOnlyHosts: isLocalModelEnvEnabled() ? ['127.0.0.1', 'localhost'] : undefined,
         followRedirects: false,

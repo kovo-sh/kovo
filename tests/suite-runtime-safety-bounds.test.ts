@@ -330,10 +330,11 @@ describe('Tier-3 approval safety invariants', () => {
         /abort/i,
       )
 
-      // 4e. Private-address denial is unchanged when the lab flag/grant are both absent.
+      // 4e. Private-address denial is unchanged when the lab flag/grant are both absent (an exact granted loopback
+      // origin is the shared plaintext-loopback grant, so the private RFC1918 lab origin pins this invariant).
       let publicDialed = false
       const publicBroker = new RequestBroker({
-        resolve: async () => labAddress,
+        resolve: async () => [{ address: '172.18.0.4', family: 4 }],
         transport: async () => {
           publicDialed = true
           return { status: 200, headers: {}, body: 'must-not-run' }
@@ -341,8 +342,11 @@ describe('Tier-3 approval safety invariants', () => {
       })
       await assert.rejects(
         publicBroker.executeHttp(
-          { origin: LOOPBACK_ORIGIN, method: 'GET', pathAndQuery: '/lab' },
-          localLabGrant({ allowLocalLab: false }),
+          { origin: PRIVATE_LAB_ORIGIN, method: 'GET', pathAndQuery: '/lab' },
+          localLabGrant({
+            allowLocalLab: false,
+            canRead: candidate => candidate === PRIVATE_LAB_ORIGIN,
+          }),
           AbortSignal.timeout(5_000),
         ),
         error => error instanceof BrokerDenied && /scope|public addresses/i.test(error.message),

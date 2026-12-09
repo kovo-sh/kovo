@@ -15,11 +15,8 @@ import {
 } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
-import {
-  computeHostApprovalRiskFloor,
-  detectMultipartRequest,
-  isLocalLabAutoApprovalOrigin,
-} from './approval-judge.ts'
+import { computeHostApprovalRiskFloor, detectMultipartRequest } from './approval-judge.ts'
+import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 import {
   admitRequestPayload,
@@ -43,6 +40,7 @@ import {
   admissionTierToCapabilityTier,
   capabilityTierToAdmissionTier,
   isDurableRouteLeaseEligible,
+  isGrantedLoopbackOrigin,
   isLocalLabEnabled,
   isOriginInGrantScope,
   isPortAllowed,
@@ -441,7 +439,13 @@ export abstract class RequestAdmissionAdmitBase extends RequestAdmissionEngineBa
     }
     const effectiveCanonical = canonical ?? normalizedPath
 
-    const validProtocol = url.protocol === 'https:' || (localLab && url.protocol === 'http:')
+    // An exact granted loopback origin (scheme + host + port) admits plaintext + its own port without local-lab.
+    const grantedLoopback = isGrantedLoopbackOrigin(initialOrigin, o =>
+      isOriginInGrantScope(grant, o, effectiveScopePolicy),
+    )
+    const plaintextAllowed = localLab || grantedLoopback
+    const validProtocol =
+      url.protocol === 'https:' || (plaintextAllowed && url.protocol === 'http:')
     if (!validProtocol || url.username || url.password) {
       return build(
         'deny',
@@ -453,7 +457,7 @@ export abstract class RequestAdmissionAdmitBase extends RequestAdmissionEngineBa
         { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
       )
     }
-    if (!localLab && !isPortAllowed(url.port, url.protocol, grant.allowedPorts, env)) {
+    if (!plaintextAllowed && !isPortAllowed(url.port, url.protocol, grant.allowedPorts, env)) {
       return build(
         'deny',
         'port_not_allowed',
@@ -497,7 +501,7 @@ export abstract class RequestAdmissionAdmitBase extends RequestAdmissionEngineBa
         { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
       )
     }
-    if (request.redirectHop && localLab && !isLocalLabAutoApprovalOrigin(initialOrigin)) {
+    if (request.redirectHop && localLab && !isLocalLabRedirectTargetOrigin(initialOrigin)) {
       return build(
         'deny',
         'local_lab_redirect_escape',

@@ -200,9 +200,10 @@ describe('local-lab gate routes through core/config', () => {
     assert.equal(grantAllowsLocalLab(undefined, env), false)
   })
 
-  it('RequestAdmissionEngine honours its injected env for loopback admission', () => {
+  it('RequestAdmissionEngine honours its injected env for local-lab admission', () => {
     using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-    const origin = 'http://127.0.0.1:3000'
+    // A lab container alias (an exact granted loopback-literal origin is admitted without local-lab by design).
+    const origin = 'http://lab-web:3000'
     const grant = {
       origin,
       tier: 3 as const,

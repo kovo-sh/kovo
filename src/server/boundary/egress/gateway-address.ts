@@ -278,6 +278,29 @@ export function matchesOriginList(origin: string, entries: readonly string[] | u
   return false
 }
 
+/**
+ * Exact-origin loopback grant (scheme + host + port) for a loopback LITERAL host via `allowedOrigins` or
+ * `allowLoopbackOrigin`: admits plaintext HTTP and a loopback-only dial for THAT origin. A DNS name resolving to
+ * loopback never qualifies, and sibling ports, RFC1918/ULA, metadata, and Docker control endpoints stay refused.
+ */
+export function isLoopbackOriginGranted(
+  policy: Pick<EgressPolicy, 'allowedOrigins' | 'allowLoopbackOrigin'>,
+  origin: string,
+): boolean {
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  if (!isLoopbackLiteral(url.hostname)) return false
+  return (
+    matchesOriginList(url.origin, policy.allowedOrigins) ||
+    policy.allowLoopbackOrigin?.(url.origin) === true
+  )
+}
+
 export function denyWithAudit(
   policy: EgressPolicy,
   url: string,
@@ -392,15 +415,14 @@ export async function resolveAndValidateHost(
   }
 
   const loopbackHost = isLoopbackLiteral(hostname)
-  // Exact-origin loopback grant (scheme + host + port): only for a loopback LITERAL host, so a DNS name that
-  // resolves to loopback never qualifies and a sibling loopback port stays refused.
-  const loopbackOriginGranted = loopbackHost && policy.allowLoopbackOrigin?.(url.origin) === true
+  // One exact-origin loopback grant for BOTH the plaintext gate and the resolved-address loop below.
+  const loopbackOriginGranted = isLoopbackOriginGranted(policy, url.origin)
   const httpPermitted =
     policy.allowHttp === true ||
     (policy.allowHttp !== false &&
       (allowLocalLab ||
         loopbackOriginGranted ||
-        (loopbackHost && (privateHostAllowed || loopbackOnlyHostAllowed || exactOriginAllowed))))
+        (loopbackHost && (privateHostAllowed || loopbackOnlyHostAllowed))))
   if (url.protocol === 'http:' && !httpPermitted) {
     denyWithAudit(
       policy,

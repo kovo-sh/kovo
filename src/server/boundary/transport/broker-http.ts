@@ -41,7 +41,8 @@ import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
 
 const defaultRequestTimeoutMs = 30_000
 
-const canaryUrlRegex = /^\/c\/kovo-canary-[a-f0-9]{24}$/i
+// CanaryBroker callback (`/c/<token>`) and per-token readback (`/r/<token>`, `/r/<token>.json`) endpoints.
+const canaryUrlRegex = /^\/(?:c\/kovo-canary-[a-f0-9]{24}|r\/kovo-canary-[a-f0-9]{24}(?:\.json)?)$/i
 
 function decodeJwtSegmentJson(seg: string): Record<string, unknown> | null {
   try {

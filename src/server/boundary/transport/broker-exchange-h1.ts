@@ -4,7 +4,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { isLocalLabAutoApprovalOrigin } from './approval-judge.ts'
+import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { bindRawWirePath } from '../egress/gateway-http1.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
@@ -234,19 +234,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         s.addresses =
           s.redirect === 0 && options.preResolvedAddresses
             ? options.preResolvedAddresses
-            : await this.resolveAndCheckAddresses(
-                s.url.hostname,
-                grant,
-                s.deadline,
-                s.url.origin,
-                {
-                  method: s.activeMethod,
-                  path: `${s.url.pathname}${s.url.search}`,
-                  ...(s.includePersona && s.personaHandle ? { persona: s.personaHandle } : {}),
-                  secrets: req.secrets,
-                },
-                s.localLab,
-              )
+            : await this.pinExchangeAddresses(s, grant, {
+                method: s.activeMethod,
+                path: `${s.url.pathname}${s.url.search}`,
+                ...(s.includePersona && s.personaHandle ? { persona: s.personaHandle } : {}),
+                ...(req.secrets ? { secrets: req.secrets } : {}),
+              })
         this.checkH1Hop(s, req, grant)
       },
       'credential-injection': () => {
@@ -475,6 +468,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       } catch {
         return this.denyH1Hop(s, req, grant, 'The redirect destination is invalid.')
       }
+      // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
+      // redirect is not mistaken for an out-of-scope hop (which would purge the run's session jars).
+      nextUrl.hash = ''
       // Never follow a persona-carrying same-origin hop into logout / signout: the 3xx stays the final
       // recorded exchange so the live persona session is not revoked by a redirect (shared admission predicate).
       const blockLogoutHop = shouldBlockSessionDestructiveLogout({
@@ -487,7 +483,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       s.url = nextUrl
       // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
       // redirect must never carry it to an external host — even if that host was (mis)scoped.
-      if (s.localLab && !isLocalLabAutoApprovalOrigin(s.url.origin)) {
+      if (s.localLab && !isLocalLabRedirectTargetOrigin(s.url.origin)) {
         return this.denyH1Hop(
           s,
           req,
@@ -497,10 +493,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       }
       const targetOrigin = s.url.origin
       const nextIsCrossOrigin = targetOrigin !== s.initialOrigin
-      const nextIsPostToGet =
-        (response.status === 301 || response.status === 302 || response.status === 303) &&
-        s.activeMethod === 'POST'
-      if (response.status === 301 || response.status === 302 || response.status === 303) {
+      const rewritesToGet =
+        response.status === 301 || response.status === 302 || response.status === 303
+      // Every body-carrying method rewritten to a bodyless GET drops its stale entity headers (type/encoding/length).
+      const nextIsPostToGet = rewritesToGet && s.activeMethod !== 'GET' && s.activeMethod !== 'HEAD'
+      if (rewritesToGet) {
         s.activeMethod = 'GET'
         s.activeBody = undefined
       } else {
