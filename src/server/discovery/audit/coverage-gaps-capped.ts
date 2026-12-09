@@ -270,10 +270,17 @@ export function collectCappedOutGaps(input: CappedOutInput): CoverageGapEntry[] 
   const matchedTailIds = new Set<string>()
   let firstCappedEventId: number | null = null
   for (const ev of input.runEvents) {
-    if (noteCappedEvent(ev, unprobedTailFacts, matchedTailIds, input, noteCapped)) firstCappedEventId ??= ev.id
+    if (noteCappedEvent(ev, unprobedTailFacts, matchedTailIds, input, noteCapped))
+      firstCappedEventId ??= ev.id
   }
   if (firstCappedEventId !== null) {
-    noteUnmatchedTailFacts(unprobedTailFacts, matchedTailIds, input.inScope, firstCappedEventId, noteCapped)
+    noteUnmatchedTailFacts(
+      unprobedTailFacts,
+      matchedTailIds,
+      input.inScope,
+      firstCappedEventId,
+      noteCapped,
+    )
   }
   for (const b of cappedByKey.values()) {
     // kovo-cap: render:gap-summary-reasons
