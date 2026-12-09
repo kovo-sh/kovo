@@ -14,6 +14,7 @@
 import { unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AssessmentCheckId, CheckCoverage, Finding } from '../../../domain.ts'
+import { kovoCredentialsDir } from '../config/kovo-paths.ts'
 
 export type ApprovalDecisionKind = 'approve' | 'escalate_human' | 'deny'
 export type ApprovalDecidedBy =
@@ -99,7 +100,7 @@ export function deletePersonaCredentialFiles(
   credentialIds: readonly string[],
 ): number {
   let removed = 0
-  const credDir = join(dataDirectory, 'credentials')
+  const credDir = kovoCredentialsDir(dataDirectory)
   for (const credentialId of credentialIds) {
     if (!credentialId || credentialId.includes('..') || /[\\/\0]/.test(credentialId)) continue
     const basePath = join(credDir, credentialId)

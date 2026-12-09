@@ -76,7 +76,6 @@
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
-    "src/server/github-auth.ts::DEFAULT_GITHUB_PAT_PATH",
     "src/server/github-auth.ts::resolveGithubPatPath",
     "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
     "src/server/graph-coordinator.ts::decideNext",

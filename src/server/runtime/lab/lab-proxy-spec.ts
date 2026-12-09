@@ -65,7 +65,6 @@ export const LAB_LABELS = {
 
 export const LAB_PROXY_IMAGE_ENV = 'KOVO_LAB_PROXY_IMAGE'
 export const LAB_DB_VOLUMES_ENV = 'KOVO_LAB_DB_VOLUMES'
-export const LAB_STATE_DIR_ENV = 'KOVO_LAB_STATE_DIR'
 export const LAB_PROXY_TARGET_FILE = 'target'
 export const LAB_PROXY_SOCKET_FILE = 'proxy.sock'
 export const LAB_PROXY_DIR_PREFIX = 'kovo-lab-proxy-'

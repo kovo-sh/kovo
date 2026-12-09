@@ -24,6 +24,7 @@ import type {
   GithubPatStatus,
   StoredGithubVaultCredential,
 } from './github-auth-types.ts'
+import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
 
 export const DEFAULT_GITHUB_BASE_URL = 'https://github.com'
 export const DEFAULT_GITHUB_API_BASE_URL = 'https://api.github.com'
@@ -39,11 +40,11 @@ function assertValidDataDir(dataDir: string): string {
 }
 
 export function vaultGithubPatPath(dataDir: string): string {
-  return join(assertValidDataDir(dataDir), 'credentials', 'github.pat')
+  return join(kovoCredentialsDir(assertValidDataDir(dataDir)), 'github.pat')
 }
 
 function vaultGithubAppConfigPath(dataDir: string): string {
-  return join(assertValidDataDir(dataDir), 'credentials', 'github-app.json')
+  return join(kovoCredentialsDir(assertValidDataDir(dataDir)), 'github-app.json')
 }
 
 export function classifyGithubPatKind(token: string): GithubPatKind {

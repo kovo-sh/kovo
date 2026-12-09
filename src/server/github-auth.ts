@@ -94,10 +94,6 @@ export function isLegacyFixtureGithubPatFallbackEnabled(): boolean {
   return raw === '1' || raw === 'true'
 }
 
-export const DEFAULT_GITHUB_PAT_PATH =
-  typeof process !== 'undefined' && Boolean(process.versions?.node)
-    ? join(homedir(), '.config', 'kovo-fixtures', 'github.pat')
-    : ''
 export const DEFAULT_GITHUB_MAX_AUTO_SELECT = 10
 const MAX_PENDING_DEVICE_FLOWS = 32
 const repoFullNamePattern = /^[a-zA-Z0-9_.-]{1,100}\/[a-zA-Z0-9_.-]{1,100}$/
@@ -150,7 +146,7 @@ export function resolveGithubClientId(
 
 /**
  * Resolve the active GitHub PAT path: prefers `<dataDir>/credentials/github.pat` when present,
- * falling back to `DEFAULT_GITHUB_PAT_PATH` only when the vault file is absent.
+ * falling back to `getDefaultGithubPatPath()` (resolved per call) only when the vault file is absent.
  * Note: production credential readers gate legacy fixture fallback behind `KOVO_ALLOW_FIXTURE_GITHUB_PAT=1`.
  */
 export function resolveGithubPatPath(dataDir?: string): string {
