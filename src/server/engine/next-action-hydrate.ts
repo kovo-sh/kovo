@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs'
 import { extname, sep } from 'node:path'
 import { materializeAppRouterRoute } from '../discovery/nextjs-server-actions.ts'
-import { extractServerActionDeclarations } from '../discovery/route-ir/index.ts'
+import { extractServerActionDeclarations } from '../discovery/server-action-declarations.ts'
 import { walkRouteIRFiles } from '../discovery/route-ir/walker.ts'
 import type { PersonaObjectEntry } from './persona-object-ledger.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
@@ -121,7 +121,7 @@ export function resolveNextActionPagePath(
 }
 
 /** App Router page of a colocated `"use server"` file: a static path, or a `:param` template under `[param]` segments. */
-function inferPageFromRelFile(relFile: string): { path?: string; template?: string } {
+export function inferPageFromRelFile(relFile: string): { path?: string; template?: string } {
   const norm = relFile.split(sep).join('/'), idx = norm.search(/(?:^|\/)app\//); if (idx < 0) return {}
   const segs = norm.slice(idx).replace(/^\/?app\//, '').split('/').slice(0, -1)
     .filter(s => s && !s.startsWith('(') && !s.startsWith('@') && !s.startsWith('_'))
@@ -234,14 +234,13 @@ function parseServerActionShapesFromSource(src: string, relFile: string): Server
 }
 
 /**
- * Exported Server Action parameter shapes of `repoDir`: a thin adapter over the single authoritative route-IR inputs —
- * the route-IR walker's source set (gitignore-aware, budgeted, symlinks never followed) and its syntax-only AST
- * `'use server'` declarations. The shape parser only describes actions the AST declared (no second repo walk).
+ * Exported Server Action parameter shapes of `repoDir`: a thin adapter over the route-IR walker's source set
+ * (gitignore-aware, budgeted, symlinks never followed) and the syntax-only AST `'use server'` declarations. The shape parser only describes actions the AST declared (no second repo walk).
  */
 export function extractServerActionParamShapesFromRepo(repoDir: string): ServerActionParamShape[] {
   if (!repoDir || !existsSync(repoDir)) return []
   const shapes: ServerActionParamShape[] = []
-  for (const f of walkRouteIRFiles(repoDir).files) {
+  for (const f of walkRouteIRFiles(repoDir, 'source').files) {
     if (!SOURCE_EXTS.has(extname(f.path).toLowerCase()) || !f.content.includes('use server')) continue
     const declared = new Set(extractServerActionDeclarations(f.path, f.content).map(d => d.name))
     if (declared.size > 0) shapes.push(...parseServerActionShapesFromSource(f.content, f.path).filter(sh => declared.has(sh.actionName)))

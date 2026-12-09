@@ -1,13 +1,7 @@
 /**
- * Sink entrypoint resolution on a NestJS / GraphQL monorepo (live large-monorepo telemetry: 504 / 516 route-IR records
- * unresolved). The unresolved mass was a generated GraphQL client type map (`Mutation: { field: [typeIndex, {...}] }`)
- * in a sibling SDK package that route IR reads as a resolver map: those records are pure data and are reported as
- * `nonHandlerRecords`, never as unresolved entrypoints. Handlers bound by reference (resolver-map identifiers, barrel
- * re-exports, tsconfig path aliases, middleware chains, handler factories) resolve through the call-graph binder.
- *
- * 1. Monorepo NestJS `@Resolver` + `@Query` / `@Mutation` records resolve (0 unresolved) and compile hypotheses.
- * 2. A workspace-scoped, guarded clean twin (plus the same client type map) compiles to zero hypotheses.
- * 3. Reference-bound handlers resolve across files; non-handler values classify by AST value kind.
+ * Sink entrypoint resolution for reference-bound handlers (resolver-map identifiers, barrel re-exports, tsconfig path
+ * aliases, middleware chains, handler factories): hand-built route records resolve through the call-graph binder; a
+ * handler-less outbound call stays unresolved and non-handler values classify by AST value kind.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,7 +14,6 @@ import {
   resolveEntryHandler,
 } from '../src/server/discovery/audit/sink-entry-index.ts'
 import { compileSinkHypotheses } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
-import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 
 const tmpRoots: string[] = []
@@ -39,122 +32,6 @@ function writeRepo(files: Readonly<Record<string, string>>): string {
 }
 
 const pkg = (name: string): string => JSON.stringify({ name, private: true })
-
-/** Generated GraphQL client type map (genql-style): root-type keys over `[typeIndex, args]` tuples, no functions. */
-const CLIENT_TYPE_MAP = `export default {
-    "scalars": [1, 2, 3],
-    "types": {
-        "Widget": {
-            "id": [1],
-            "name": [2],
-            "__typename": [2]
-        },
-        "Query": {
-            "widget": [4, {
-                "id": [1, "UUID!"]
-            }],
-            "__typename": [2]
-        },
-        "Mutation": {
-            "updateWidget": [4, {
-                "input": [7, "UpdateWidgetInput!"]
-            }],
-            "deleteWidget": [3, {
-                "id": [1, "UUID!"]
-            }],
-            "__typename": [2]
-        }
-    }
-}
-`
-
-const SERVER = 'packages/app-server/src/modules/widget'
-
-/** NestJS resolver + service under `packages/app-server`; `clean` scopes every read / write to the workspace. */
-function nestMonorepo(clean: boolean): Record<string, string> {
-  const where = clean ? '{ id, workspaceId }' : '{ id }'
-  const wsArg = clean ? ', workspace.id' : ''
-  const wsParam = clean ? ', workspaceId: string' : ''
-  return {
-    'package.json': pkg('monorepo-root'),
-    'packages/app-server/package.json': pkg('app-server'),
-    'packages/app-client-sdk/package.json': pkg('app-client-sdk'),
-    'packages/app-client-sdk/src/generated/types.ts': CLIENT_TYPE_MAP,
-    [`${SERVER}/widget.input.ts`]: `import { Field, InputType } from '@nestjs/graphql'
-
-@InputType()
-export class UpdateWidgetInput {
-  @Field() id!: string
-  @Field({ nullable: true }) name?: string
-}
-`,
-    [`${SERVER}/widget.service.ts`]: `import { Injectable } from '@nestjs/common'
-
-@Injectable()
-export class WidgetService {
-  constructor(private readonly repository: any) {}
-  async findOne(id: string${wsParam}) {
-    return this.repository.findOne({ where: ${where} })
-  }
-  async remove(id: string${wsParam}) {
-    return this.repository.delete(${where})
-  }
-}
-`,
-    [`${SERVER}/widget.resolver.ts`]: `import { UseGuards } from '@nestjs/common'
-import { Args, Mutation, Query, Resolver } from '@nestjs/graphql'
-import { WidgetService } from './widget.service'
-import { UpdateWidgetInput } from './widget.input'
-
-@Resolver(() => Widget)
-@UseGuards(WorkspaceAuthGuard)
-export class WidgetResolver {
-  constructor(private readonly widgetService: WidgetService) {}
-
-  @Query(() => Widget)
-  async widget(@Args('id') id: string, @AuthWorkspace() workspace: Workspace) {
-    return this.widgetService.findOne(id${wsArg})
-  }
-
-  @Mutation(() => Boolean)
-  async deleteWidget(@Args('id') id: string, @AuthWorkspace() workspace: Workspace) {
-    return this.widgetService.remove(id${wsArg})
-  }
-}
-`,
-  }
-}
-
-describe('NestJS / GraphQL monorepo sink entrypoint resolution', () => {
-  test('server @Resolver records resolve (0 unresolved); the client type map is non-handler data', () => {
-    const root = writeRepo(nestMonorepo(false))
-    const records = extractRouteGuardIR({ root }).records
-    const server = records.filter(r => r.sourceFile.includes('app-server/'))
-    const sdk = records.filter(r => r.sourceFile.includes('app-client-sdk/'))
-    assert.deepEqual(server.map(r => r.pathTemplate).sort(), ['#gql:deleteWidget', '#gql:widget'])
-    // Route IR reads the generated `Query` / `Mutation` tuples as resolver-map members (the live unresolved mass).
-    assert.ok(sdk.length >= 3, JSON.stringify(sdk.map(r => r.pathTemplate)))
-    const report = compileSinkHypotheses({ repoDir: root, routeIr: records })
-    assert.equal(report.unresolvedEntrypoints, 0)
-    assert.equal(report.entrypoints, server.length)
-    assert.equal(report.nonHandlerRecords, sdk.length)
-    const unscoped = report.hypotheses.filter(h => h.kind === 'unscoped_orm_access')
-    assert.ok(unscoped.length >= 1, JSON.stringify(report.byKind))
-    assert.ok(unscoped.every(h => h.entrypointFile === `${SERVER}/widget.resolver.ts`))
-    assert.ok(unscoped.every(h => h.file === `${SERVER}/widget.service.ts` && h.hops === 1))
-    assert.ok(report.hypotheses.every(h => !h.entrypointFile.includes('app-client-sdk/')))
-  })
-
-  test('workspace-scoped, guarded clean twin compiles to zero hypotheses (no type-map noise)', () => {
-    const root = writeRepo(nestMonorepo(true))
-    const records = extractRouteGuardIR({ root }).records
-    const report = compileSinkHypotheses({ repoDir: root, routeIr: records })
-    assert.equal(report.unresolvedEntrypoints, 0)
-    assert.equal(report.entrypoints, 2)
-    assert.ok(report.nonHandlerRecords >= 3)
-    assert.deepEqual(report.hypotheses, [])
-  })
-})
 
 // ---- Reference-bound handlers -------------------------------------------------------------------------------------
 

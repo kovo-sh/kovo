@@ -3,9 +3,9 @@
  * (`agentic` and `--no-llm` see the identical surface; `tests/mode-parity-run-session.test.ts`).
  *
  *   1. deployed workspace scope (`resolveWorkspaceRootScope` over the mounted repo(s), fails open);
- *   2. unified route + guard IR, walked once inside the deployed scope;
- *   3. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` exports, plus the
- *      source-only exports no live id paired with;
+ *   2. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once inside the deployed scope;
+ *   3. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` declarations (scoped
+ *      source walk; colocated `app/` page templates), plus the source-only declarations no live id paired with;
  *   4. policy model (walked ONCE inside the deployed scope and reused by `verify_finding` premise resolution) + ORM
  *      data-access obligations (+ disk GraphQL SDL operations);
  *   5. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR + scope;
@@ -61,7 +61,9 @@ import {
   compileSinkHypotheses,
   type CompiledSinkHypothesis,
 } from '../discovery/audit/sink-hypothesis-compiler.ts'
-import { extractRouteGuardIR, type RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
+import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
+import { extractRepoServerActionDeclarations } from '../discovery/server-action-declarations.ts'
+import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { resolveWorkspaceRootScope, type WorkspaceRootScope } from '../discovery/workspace-scope.ts'
 import { pairStaticServerActions } from '../engine/app-knowledge-static-ops.ts'
 import type { CamAdvisoryLead } from '../engine/code-auditor-missions.ts'
@@ -107,7 +109,7 @@ const SESSION_FIELD_AUTHORITY_COLLECTORS: readonly FieldAuthorityCollector[] = [
 export interface SessionStaticSurface {
   /** Deployed workspace scope of the mounted repo(s); `null` on black-box runs (no repo). */
   readonly workspaceScope: WorkspaceRootScope | null
-  /** Unified route + guard IR inside the deployed scope. */
+  /** Declared-spec (OpenAPI / Swagger) route IR inside the deployed scope. */
   readonly routeIr: readonly RouteGuardIRRecord[]
   /** Live Phase-0 actions paired with their static export, and the static exports no live id paired with. */
   readonly serverActions: ReturnType<typeof pairStaticServerActions>
@@ -209,11 +211,20 @@ export function buildSessionStaticSurface(
 
   const routeIrStage = degradeTo(
     attempt('session.route_ir', () =>
-      extractRouteGuardIR({ root: repoDir, signal: graph.signal, allowedRelRoots }),
+      extractDeclaredRouteIR({
+        source: { kind: 'root', root: repoDir, allowedRelRoots },
+        signal: graph.signal,
+      }),
     ),
     null,
   )
   const routeIr = routeIrStage.value?.records ?? []
+  const actionDeclStage = degradeTo(
+    attempt('session.server_action_declarations', () =>
+      extractRepoServerActionDeclarations({ root: repoDir, allowedRelRoots, signal: graph.signal }),
+    ),
+    null,
+  )
   // The policy walk honors the deployed scope too: quarantined sibling apps never mint premises or leads.
   let mountPrefixes: readonly string[] = []
   const policyStage = degradeTo(
@@ -289,7 +300,16 @@ export function buildSessionStaticSurface(
     null,
   )
   reportDegradedStages(
-    [scopeStage, routeIrStage, policyStage, dataStage, premiseStage, sinkStage, projectionStage],
+    [
+      scopeStage,
+      routeIrStage,
+      actionDeclStage,
+      policyStage,
+      dataStage,
+      premiseStage,
+      sinkStage,
+      projectionStage,
+    ],
     (message, detail) => event('session.advisory_stage.degraded', message, detail),
   )
 
@@ -334,7 +354,6 @@ export function buildSessionStaticSurface(
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
         sliceHeadersTruncated: sinkReport.sliceHeadersTruncated,
-        guardLabelClips: routeIrStage.value?.diagnostics.guardLabelClips ?? 0,
         scoped: allowedRelRoots !== null,
       },
     )
@@ -381,7 +400,11 @@ export function buildSessionStaticSurface(
     detachPolicy()
     funnel.release()
   }
-  const serverActions = pairStaticServerActions(actions, routeIr)
+  const serverActions = pairStaticServerActions(
+    actions,
+    actionDeclStage.value?.declarations ?? [],
+    projectionStage.value?.projection.serverActionShapes ?? [],
+  )
   const surface: SessionStaticSurface = {
     workspaceScope: scope,
     routeIr,
@@ -403,6 +426,7 @@ export function buildSessionStaticSurface(
     ...repoCoverage(repoDir, routeIr),
     routeIrRecords: routeIr.length,
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
+    serverActionWalkTruncated: (actionDeclStage.value?.truncated.length ?? 0) > 0,
     serverActionsPaired: serverActions.live.filter(a => a.source !== undefined).length,
     serverActionsSourceOnly: serverActions.sourceOnly.length,
     ...serverActionPairingFunnel(serverActions.live),

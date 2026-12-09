@@ -10,7 +10,7 @@
  *   - an end-to-end loopback App Router fixture behind a landing redirect: every `'use server'` export paired;
  *   - browser-only signals (a live `Next-Action` request frame, RSC / HTML bodies the browser loaded) feeding the ledger
  *     and the post-harvest `[param]` page pass when the broker JS queue never saw a `/_next/` script;
- *   - route-IR binding of actions behind deep component chains or colocated in `app/`, and build-manifest naming.
+ *   - build-manifest naming of mounted `server-reference-manifest.json` actions.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,8 +47,6 @@ import {
   browserObservedNextChunk,
   noteBrowserNextChunk,
 } from '../src/server/discovery/providers/phase0/stages/origin-browser-next-signals.ts'
-import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
-import { MAX_SERVER_ACTION_BIND_DEPTH } from '../src/server/run-safety-budgets.ts'
 import { resolveJsChunkFetchCeilings } from '../src/server/discovery/providers/phase0/stages/origin-js.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
@@ -497,8 +495,8 @@ describe('loopback App Router fixture: landing redirect + chunk-map harvesting p
       assert.equal(built.serverActionsPaired, expectedTotal, JSON.stringify(built))
       assert.equal(built.serverActionsSourceOnly, 0)
       assert.equal(built.serverActionsLive, expectedTotal)
-      assert.equal(built.serverActionsLiveUnnamed, 0)
       assert.equal(built.serverActionsLiveNamedUnmatched, 0)
+      assert.equal(built.serverActionsLiveUnnamed, 0)
       assert.ok((built.serverActionsLiveWithPageRoute as number) >= PAGES * ACTIONS_PER_PAGE)
     } finally {
       surface.release()
@@ -680,111 +678,6 @@ describe('browser-only Next.js signals feed the action ledger and the post-harve
     assert.equal(browserObservedNextChunk(oc), undefined)
     noteBrowserNextChunk(oc, `${ORIGIN}/_next/static/chunks/main-app-1.js`)
     assert.equal(browserObservedNextChunk(oc), '/_next/static/chunks/main-app-1.js')
-  })
-})
-
-describe('route-IR server action binding: deep component chains and colocated app/ modules', () => {
-  const chainFiles = (components = 4): Map<string, string> => {
-    const files = new Map<string, string>()
-    files.set(
-      `${SUMMARY_DIR}/page.tsx`,
-      `import { C1 } from '@/components/c1'\nexport default function Page() { return <C1 /> }`,
-    )
-    for (let i = 1; i <= components; i += 1) {
-      const next =
-        i < components
-          ? `import { C${i + 1} } from './c${i + 1}'`
-          : `import { resetSurveyAction } from '@/lib/survey/actions'`
-      files.set(
-        `components/c${i}.tsx`,
-        `'use client'\n${next}\nexport function C${i}() { return null }`,
-      )
-    }
-    files.set(
-      'lib/survey/actions.ts',
-      `'use server'\nexport async function resetSurveyAction(input: { surveyId: string }) { return input.surveyId }`,
-    )
-    files.set(
-      'tsconfig.json',
-      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"] } } }',
-    )
-    return files
-  }
-  const actionRecord = (res: ReturnType<typeof extractRouteGuardIR>, name: string) =>
-    res.records.filter(r => r.opKey.endsWith(`#action:${name}`))
-
-  it('a depth-5 import chain (page -> C1..C4 -> actions) binds the action to the multi-param page route', () => {
-    const res = extractRouteGuardIR({ files: chainFiles() })
-    const recs = actionRecord(res, 'resetSurveyAction')
-    assert.deepEqual(
-      recs.map(r => r.pathTemplate),
-      [SUMMARY_TEMPLATE],
-      JSON.stringify(recs),
-    )
-    assert.equal(recs[0]!.provenance, 'inferred')
-    assert.equal(res.diagnostics.unboundServerActions, 0)
-    assert.deepEqual(res.truncated, [])
-  })
-
-  it('a chain past MAX_SERVER_ACTION_BIND_DEPTH records importDepth truncation and falls back to the root route', () => {
-    // page -> C1..C(depth) -> actions: the action module sits one hop beyond the BFS ceiling.
-    const res = extractRouteGuardIR({ files: chainFiles(MAX_SERVER_ACTION_BIND_DEPTH) })
-    assert.deepEqual(
-      actionRecord(res, 'resetSurveyAction').map(r => r.pathTemplate),
-      ['/'],
-    )
-    assert.deepEqual(
-      res.truncated.filter(t => t.budget === 'importDepth'),
-      [
-        {
-          budget: 'importDepth',
-          limit: MAX_SERVER_ACTION_BIND_DEPTH,
-          dropped: 1,
-          reason: 'server action binding',
-        },
-      ],
-    )
-    assert.equal(res.diagnostics.unboundServerActions, 1)
-    assert.equal(res.diagnostics.colocatedServerActions, 0)
-  })
-
-  it('an unimported colocated app/ action binds to its page directory route (route group stripped), not /', () => {
-    const files = new Map<string, string>([
-      [`${SUMMARY_DIR}/page.tsx`, 'export default function Page() { return null }'],
-      [
-        `${SUMMARY_DIR}/components/actions.ts`,
-        `'use server'\nexport async function deleteSurveyAction(id: string) { return id }`,
-      ],
-      [
-        'app/(app)/environments/[environmentId]/surveys/[surveyId]/edit/actions.ts',
-        `'use server'\nexport async function updateSurveyAction(id: string) { return id }`,
-      ],
-      ['lib/orphan.ts', `'use server'\nexport async function orphanAction() {}`],
-    ])
-    const res = extractRouteGuardIR({ files })
-    assert.deepEqual(
-      actionRecord(res, 'deleteSurveyAction').map(r => r.pathTemplate),
-      [SUMMARY_TEMPLATE],
-    )
-    // No page in the module's directory chain: its own directory template.
-    assert.deepEqual(
-      actionRecord(res, 'updateSurveyAction').map(r => r.pathTemplate),
-      ['/environments/:environmentId/surveys/:surveyId/edit'],
-    )
-    assert.deepEqual(
-      actionRecord(res, 'orphanAction').map(r => r.pathTemplate),
-      ['/'],
-    )
-    assert.equal(
-      res.diagnostics.unboundServerActions,
-      1,
-      'only the root-route fallback counts as unbound',
-    )
-    assert.equal(
-      res.diagnostics.colocatedServerActions,
-      2,
-      'colocated app/ bindings are counted apart from unbound',
-    )
   })
 })
 

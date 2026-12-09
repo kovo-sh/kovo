@@ -6,15 +6,12 @@
  * `#if ($request.k == 'v')` dispatch guard and the root request parameter as a request-shape hint, and projects onto a
  * Phase-0 live route by structural suffix / sibling prefix (never a hardcoded path). Clean twins (directive-wrapped
  * output, escaping, `wiki='false'` / `{{html}}` / `{{raw}}`, numeric / boolean coercion, servlet side effects, unrelated
- * includers) bind `0`. FreeMarker postfix built-ins, JSP and Groovy evaluators, include budgets, the Code Auditor sink map
- * de-starvation, the Turn-1 sink-hypothesis lane, `@WebServlet` routes and a loopback differential close the loop.
- * Hermetic (temp repos, a 127.0.0.1 loopback server), synthetic generic fixtures only.
+ * includers) bind `0`. FreeMarker postfix built-ins, JSP and Groovy evaluators and include budgets close the loop.
+ * Hermetic (temp repos), synthetic generic fixtures only.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -24,7 +21,6 @@ import {
 } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import { compileTemplateSites } from '../src/server/discovery/audit/sink-template-compile.ts'
 import { templateSites } from '../src/server/discovery/audit/sink-template-family.ts'
-import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
 import { TEMPLATE_SINK_SCAN_BUDGETS } from '../src/server/run-safety-budgets.ts'
 
 const roots: string[] = []
@@ -479,36 +475,5 @@ describe('template sinks: include budgets and truncation telemetry', () => {
     )
     const atCap = many.slice(0, max)
     assert.equal(compileTemplateSites({ repoDir: repo(VULN), livePaths: atCap }).truncated, false)
-  })
-})
-
-describe('route IR: Jakarta @WebServlet extraction', () => {
-  it('extracts servlet URL patterns dispatched to doGet / doPost', () => {
-    const root = repo({
-      'src/main/java/a/FeedServlet.java': [
-        'package a;',
-        '@WebServlet(name = "feed", urlPatterns = {"/feed", "/feed/rss"})',
-        'public class FeedServlet extends HttpServlet {',
-        '    @Override',
-        '    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {',
-        '        resp.getWriter().write("ok");',
-        '    }',
-        '    protected void doPost(HttpServletRequest req, HttpServletResponse resp) {',
-        '    }',
-        '    private void helper() {',
-        '    }',
-        '}',
-      ].join('\n'),
-    })
-    const keys = extractRouteGuardIR({ root })
-      .records.map(r => r.opKey)
-      .sort()
-    for (const k of [
-      'http:GET /feed',
-      'http:GET /feed/rss',
-      'http:POST /feed',
-      'http:POST /feed/rss',
-    ])
-      assert.ok(keys.includes(k), `${k} in ${keys.join(', ')}`)
   })
 })

@@ -54,12 +54,31 @@ export interface RouteIRWalkResult {
   readonly truncated: RouteIRTruncation[]
 }
 
-/** True for a parseable JS/TS or polyglot (py/go/java/rb/php/rs) source path (declarations, minified bundles excluded). */
-function isRouteIRSourcePath(path: string): boolean {
-  if (path.endsWith('.d.ts') || path.endsWith('.d.mts') || path.endsWith('.d.cts') || path.includes('.min.')) return false
-  const segments = path.split('/')
-  if (segments.some(seg => PRUNED_DIRS.has(seg))) return false
-  return SOURCE_EXTS.some(ext => path.endsWith(ext))
+/**
+ * Which files a walk admits: `source` = parseable JS/TS or polyglot (py/go/java/rb/php/rs) sources (declarations,
+ * minified bundles excluded); `declared_spec` = JSON / YAML documents that may declare an API (OpenAPI / Swagger).
+ */
+export type RouteIRFileKind = 'source' | 'declared_spec'
+
+const DECLARED_SPEC_EXTS: readonly string[] = ['.json', '.yaml', '.yml']
+
+function isRouteIRPath(path: string, kind: RouteIRFileKind): boolean {
+  if (path.includes('.min.') || path.split('/').some(seg => PRUNED_DIRS.has(seg))) return false
+  switch (kind) {
+    case 'source':
+      return !/\.d\.[mc]?ts$/.test(path) && SOURCE_EXTS.some(ext => path.endsWith(ext))
+    case 'declared_spec':
+      return isDeclaredSpecPath(path)
+    default:
+      return assertNever(kind)
+  }
+}
+
+/** A route-IR record anchored in a declared API document (JSON / YAML spec) rather than in code. */
+export const isDeclaredSpecPath = (path: string): boolean => DECLARED_SPEC_EXTS.some(ext => path.endsWith(ext))
+
+function assertNever(x: never): never {
+  throw new Error(`route-ir walker: unknown file kind ${String(x)}`)
 }
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
@@ -194,6 +213,7 @@ class WalkBudget {
  */
 export function walkRouteIRFiles(
   root: string,
+  kind: RouteIRFileKind,
   budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
   signal?: AbortSignal,
   allowedRelRoots?: readonly string[] | null,
@@ -222,7 +242,7 @@ export function walkRouteIRFiles(
       }
       if (!entry.isFile() || !isPathInRelRoots(rel, allowedRelRoots, false) || isIgnored(local, rel, false)) continue
       const isConfig = CONFIG_NAMES.has(entry.name)
-      if (!isConfig && !isRouteIRSourcePath(rel)) continue
+      if (!isConfig && !isRouteIRPath(rel, kind)) continue
       let size: number
       try { size = statSync(join(abs, entry.name)).size } catch { continue }
       if (isConfig) {
@@ -240,6 +260,7 @@ export function walkRouteIRFiles(
 /** Apply the walker's eligibility + budget rules to in-memory sources (deterministic path order). */
 export function selectRouteIRFiles(
   input: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string>,
+  kind: RouteIRFileKind,
   budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
 ): RouteIRWalkResult {
   const all: RouteIRSourceFile[] = input instanceof Map
@@ -250,7 +271,7 @@ export function selectRouteIRFiles(
   for (const file of all) {
     const path = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
     if (CONFIG_NAMES.has(baseName(path))) { acc.configs.push({ path, content: file.content }); continue }
-    if (!isRouteIRSourcePath(path)) continue
+    if (!isRouteIRPath(path, kind)) continue
     if (path.split('/').length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })
   }

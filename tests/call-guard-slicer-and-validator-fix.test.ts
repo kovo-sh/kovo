@@ -1,8 +1,7 @@
 /**
  * Call-guard slicer + validator false-dominance: structural resource-binding gates (principal x caller target, never
  * input / schema validators), caller-chosen disjunctive `OR` / `??` predicates by AST taint provenance (never identifier
- * vocabulary) over upward guard bodies, parameter-lineage intersection, 4-hop cross-package sink reach, and un-clipped
- * multi-argument guard decorator labels with clip telemetry.
+ * vocabulary) over upward guard bodies, parameter-lineage intersection, and 4-hop cross-package sink reach.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,10 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript'
-import {
-  ROUTE_IR_GUARD_LABEL_BUDGETS,
-  SINK_CALLGRAPH_REACH_BUDGETS,
-} from '../src/server/core/budgets/run-safety-budgets-sink-scan.ts'
+import { SINK_CALLGRAPH_REACH_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-sink-scan.ts'
 import {
   analyzeGuardAndWherePredicates,
   reachGuardBodies,
@@ -23,7 +19,6 @@ import {
   denyGateShape,
 } from '../src/server/discovery/audit/privilege-tier-lattice.ts'
 import { buildSinkCallGraph } from '../src/server/discovery/audit/sink-callgraph-binder.ts'
-import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
 
 const roots: string[] = []
 after(() => {
@@ -320,45 +315,5 @@ describe('4-hop cross-package sink reach', () => {
     assert.ok(sink.tainted.has('rowId'))
     assert.equal(g.fanoutTruncatedEntries(), 0)
     assert.deepEqual(g.guardPredicates('apps/api/src/routes.ts', [], reached).disjunctive, [])
-  })
-})
-
-describe('registered guard decorator label ceiling', () => {
-  it('keeps a long multi-argument permission decorator whole', () => {
-    const flags = Array.from({ length: 8 }, (_, i) => `PermissionFlag.SETTING_${i}`).join(', ')
-    const res = extractRouteGuardIR({
-      files: new Map([
-        [
-          'src/settings.controller.ts',
-          `@Controller('settings')\nexport class SettingsController {\n` +
-            `  @Get() @UseGuards(SettingsGuard(${flags})) list() {}\n}\n`,
-        ],
-      ]),
-    })
-    const rec = res.records.find(r => r.opKey === 'http:GET /settings')
-    assert.ok(rec)
-    const label = rec.guardChain.find(l => l.startsWith('SettingsGuard('))
-    assert.ok(label, `chain: ${rec.guardChain.join(' | ')}`)
-    assert.ok(label.length > 96 && label.length <= ROUTE_IR_GUARD_LABEL_BUDGETS.maxChars)
-    assert.ok(label.includes('SETTING_7'))
-  })
-  it('counts a guard label clipped past the registered ceiling (never silent)', () => {
-    const flags = Array.from({ length: 40 }, (_, i) => `PermissionFlag.SETTING_${i}`).join(', ')
-    const res = extractRouteGuardIR({
-      files: new Map([
-        [
-          'src/big.controller.ts',
-          `@Controller('big')\nexport class BigController {\n` +
-            `  @Get() @UseGuards(SettingsGuard(${flags})) list() {}\n}\n`,
-        ],
-      ]),
-    })
-    const rec = res.records.find(r => r.opKey === 'http:GET /big')
-    assert.ok(rec)
-    assert.ok(rec.guardChain.every(l => l.length <= ROUTE_IR_GUARD_LABEL_BUDGETS.maxChars))
-    assert.ok(res.diagnostics.guardLabelClips > 0)
-    // Per-extraction, never process-global: a later clip-free extraction reports zero (no bleed across runs).
-    const clean = extractRouteGuardIR({ files: new Map([['src/a.ts', `export const x = 1\n`]]) })
-    assert.equal(clean.diagnostics.guardLabelClips, 0)
   })
 })

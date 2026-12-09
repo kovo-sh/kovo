@@ -379,6 +379,49 @@ function parseSpecOperations(
   return ops
 }
 
+/** One operation a repo-declared OpenAPI / Swagger document declares (origin-free; raw `paths` key kept). */
+export interface DeclaredSpecDocumentOperation {
+  readonly rawPath: string
+  readonly method: string
+  /** Declared non-body parameters with their `in` location as written (`path` / `query` / `header` / `cookie`). */
+  readonly params: readonly { readonly name: string; readonly location: string }[]
+  readonly bodyKeys: readonly string[]
+  /** Security requirement scheme names as declared (operation-level, else document-level); `[]` when none. */
+  readonly securitySchemes: readonly string[]
+}
+
+/** Structural OpenAPI / Swagger document test: a string `openapi` / `swagger` version plus a `paths` object. */
+export function isOpenApiDocument(doc: unknown): doc is Record<string, unknown> {
+  const root = asRecord(doc)
+  return !!root && (typeof root.openapi === 'string' || typeof root.swagger === 'string') && !!asRecord(root.paths)
+}
+
+/** Declared operations of ONE parsed OpenAPI / Swagger document (same `$ref` / body-key primitives as the catalog). */
+export function declaredSpecDocumentOperations(root: Record<string, unknown>): DeclaredSpecDocumentOperation[] {
+  const out: DeclaredSpecDocumentOperation[] = []
+  for (const [rawPath, rawItem] of Object.entries(asRecord(root.paths) ?? {})) {
+    const pathItem = asRecord(rawItem)
+    if (!rawPath.startsWith('/') || !pathItem) continue
+    for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
+      const method = rawMethod.toUpperCase()
+      const op = asRecord(rawOp)
+      if (!HTTP_METHODS.has(method) || !op) continue
+      const params: { name: string; location: string }[] = []
+      for (const list of [pathItem.parameters, op.parameters]) {
+        for (const item of Array.isArray(list) ? list : []) {
+          const rec = resolveRef(root, item)
+          const name = typeof rec?.name === 'string' ? cleanToken(rec.name, 40) : ''
+          if (name && typeof rec?.in === 'string' && rec.in !== 'body') params.push({ name, location: rec.in })
+        }
+      }
+      const security = op.security !== undefined ? op.security : root.security
+      const securitySchemes = [...new Set((Array.isArray(security) ? security : []).flatMap(s => Object.keys(asRecord(s) ?? {})))]
+      out.push({ rawPath, method, params, bodyKeys: extractOperationBodyKeys(root, op), securitySchemes })
+    }
+  }
+  return out
+}
+
 function operationPriority(op: WorldGraphDeclaredOperation): number {
   const isMutating = MUTATING_METHODS.has(op.method)
   const isHighValueRead = !isMutating && HIGH_VALUE_READ_SURFACE_RE.test(op.pathTemplate)

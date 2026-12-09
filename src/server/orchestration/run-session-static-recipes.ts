@@ -4,7 +4,7 @@
  *
  *   - REST `POST` routes with body slots, parameterized paths included (`/projects/:projectId/tasks`: the factory binds
  *     each template param to an entity of its kind at mint time).
- *   - Next.js Server Actions paired with their route-IR body slots (`next-action` header, positional array body).
+ *   - Next.js Server Actions paired with their declared object-parameter fields (`next-action` header, array body).
  *   - tRPC `MUTATION` procedures, posted to the tRPC mount the run actually observed (SuperJSON `{ json }` framing when
  *     the observed tRPC traffic uses it); never a guessed mount.
  *   - GraphQL `Mutation` fields (route-IR resolvers + SDL operations) with route-IR argument slots, posted to the GraphQL
@@ -114,13 +114,7 @@ export function staticCreateRecipesFromSurface(
   for (const live of surface.serverActions.live) {
     const actionId = live.action.actionId?.trim()
     if (!actionId || !live.source) continue
-    const irRec = surface.routeIr.find(
-      r =>
-        r.protocol === 'server_action' &&
-        r.sourceFile === live.source!.file &&
-        r.line === live.source!.line,
-    )
-    const names = bodySlotNames(irRec?.paramSlots ?? [])
+    const names = [...new Set(live.source.bodyParams)].filter(Boolean)
     if (names.length === 0) continue
     const page = (live.action.pageRoute ?? live.action.pagePath ?? '/').trim() || '/'
     push(`POST ${page}#next-action:${actionId}`, {

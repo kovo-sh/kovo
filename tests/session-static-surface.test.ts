@@ -1,7 +1,7 @@
 /**
- * Run-session static surface: ONE static white-box pass per run (deployed workspace scope -> scoped route IR ->
- * AST Server Actions incl. source-only exports -> sink hypotheses), structured counts-only telemetry, and the held
- * repo static route projection every route-enrichment consumer reads instead of re-walking the workspace.
+ * Run-session static surface: ONE static white-box pass per run (deployed workspace scope -> scoped declared-spec route
+ * IR -> sink hypotheses), structured counts-only telemetry, and the held repo static route projection every
+ * route-enrichment consumer reads instead of re-walking the workspace.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -33,7 +33,7 @@ function fixture(files: Record<string, string>): string {
 const pkg = (name: string, dependencies: Record<string, string> = {}): string =>
   JSON.stringify({ name, dependencies })
 
-/** Deployed Next.js app (Server Actions + an Express API) beside an undeployed Next.js docs app. */
+/** Deployed Next.js app (Server Actions + an Express API) beside an undeployed Next.js docs app; each declares OpenAPI. */
 const MONOREPO: Record<string, string> = {
   'package.json': JSON.stringify({ name: 'fx', private: true, workspaces: ['apps/*'] }),
   Dockerfile: 'FROM node:22\nCOPY apps/web ./apps/web\nCMD ["node","apps/web/server.js"]\n',
@@ -45,9 +45,17 @@ const MONOREPO: Record<string, string> = {
   'apps/web/server.ts':
     "import express from 'express'\nconst app = express()\n" +
     "app.get('/api/projects/:id', (req, res) => res.json({}))\napp.listen(3000)\n",
+  'apps/web/openapi.json': JSON.stringify({
+    openapi: '3.0.0',
+    paths: { '/api/projects/{id}': { get: { responses: {} } } },
+  }),
   'apps/docs/package.json': pkg('@fx/docs', { next: '15', react: '19' }),
   'apps/docs/app/api/search/route.ts':
     'export async function GET() {\n  return Response.json({})\n}\n',
+  'apps/docs/openapi.json': JSON.stringify({
+    openapi: '3.0.0',
+    paths: { '/api/search': { get: { responses: {} } } },
+  }),
 }
 
 interface RecordedEvent {
@@ -71,7 +79,7 @@ function fakeGraph(signal = new AbortController().signal): {
 const RUN = { id: 'run_session_surface' } as Run
 
 describe('session static surface', () => {
-  test('one scoped pass: route IR + Server Actions stay inside the deployed app; counts-only telemetry', () => {
+  test('one scoped pass: route IR stays inside the deployed app; counts-only telemetry', () => {
     const root = fixture(MONOREPO)
     const { graph, events } = fakeGraph()
     const surface = buildSessionStaticSurface({
@@ -90,11 +98,6 @@ describe('session static surface', () => {
         surface.routeIr.every(r => !r.sourceFile.startsWith('apps/docs/')),
         'zero route IR records from the undeployed sibling app',
       )
-      assert.deepEqual(
-        surface.serverActions.sourceOnly.map(a => a.symbol),
-        ['archiveProject'],
-        'the AST `use server` export is a source-only action (no live Next-Action id harvested)',
-      )
       const kinds = events.map(e => e.kind)
       for (const kind of [
         'phase0.workspace_scope.resolved',
@@ -107,7 +110,7 @@ describe('session static surface', () => {
       assert.equal(scope.source, 'run_session')
       assert.equal(scope.quarantinedApps, 1)
       const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
-      assert.equal(built.serverActionsSourceOnly, 1)
+      assert.equal(built.routeIrRecords, 1)
       assert.ok(Number(built.staticRoutes) >= 1, 'the repo static route projection is held')
       // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
       assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
