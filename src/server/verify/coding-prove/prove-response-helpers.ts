@@ -2,11 +2,11 @@
  * Polyglot script-facing `kovo.http` response helpers for `CodingProveHost` (`layer: verify`).
  *
  * One frozen, crash-proof response view over an already-scrubbed exchange: case-insensitive headers, parsed
- * `Set-Cookie` values, redirect `location`, JSON with Next.js RSC Flight (`text/x-component`) auto-decode, and small
- * HTML extractors (`input` / `meta`). Pure and read-only: nothing here touches the wire, the verdict, or custody.
+ * `Set-Cookie` values, the raw `Location` header, `json()` through the ONE shared structured decoder
+ * (`parseStructuredProveResponse`: JSON, XML, RSC Flight — the same decode the host records as `responseJson`), and
+ * small HTML extractors (`input` / `meta`). Pure and read-only: nothing here touches the wire, the verdict, or custody.
  */
-import { decodeNextFlightPayload } from '../../core/http/next-flight.ts'
-import { tryParseJson } from './prove-sandbox-api.ts'
+import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
 /**
  * Host-reserved response header marking a body the broker truncated at its response-size cap (hosted runtime and the
@@ -38,6 +38,7 @@ export interface ProveResponseView {
   /** True when the broker cut the body at its response-size cap (content past the cap is not in `body`). */
   readonly bodyTruncated: boolean
   readonly exchangeId: string
+  /** The raw `Location` header (protocol redirect headers stay readable via `header(name)`). */
   readonly location: string | null
   readonly cookies: Readonly<Record<string, string>>
   header(name: string): string | undefined
@@ -149,7 +150,6 @@ export function buildProveResponseHelpers(raw: ProveRawResponse): ProveResponseV
   const header = (name: string): string | undefined =>
     typeof name === 'string' ? headers[name.toLowerCase()] : undefined
   const body = typeof raw.body === 'string' ? raw.body : ''
-  const contentType = header('content-type')
   return Object.freeze({
     status: raw.status,
     ok: raw.status >= 200 && raw.status < 300,
@@ -158,14 +158,10 @@ export function buildProveResponseHelpers(raw: ProveRawResponse): ProveResponseV
     text: body,
     bodyTruncated: Boolean(header(PROVE_BODY_TRUNCATED_HEADER)),
     exchangeId: raw.exchangeId,
-    location: header('location') ?? header('x-action-redirect') ?? null,
+    location: header('location') ?? null,
     cookies: parseCookies(header('set-cookie')),
     header,
-    json: (): unknown => {
-      const parsed = tryParseJson(body)
-      if (parsed !== undefined) return parsed
-      return contentType !== undefined ? decodeNextFlightPayload(body, contentType) : undefined
-    },
+    json: (): unknown => parseStructuredProveResponse(body, headers),
     match: (re: RegExp | string, group = 1): string | null => matchBody(body, re, group),
     input: (name: string | RegExp): string | null =>
       tagAttributes(body, 'input').find(a => nameMatches(name, a['name']))?.['value'] ?? null,

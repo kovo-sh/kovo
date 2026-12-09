@@ -592,9 +592,6 @@ class MinimalCodingWorker {
 
   private async kovoRunExplore(script: string | undefined): Promise<ToolOutput> {
     const { rt } = this.o
-    if (!rt.kernel.runExploreScript) {
-      return usageError('kovo-run: script exploration is unavailable on this host')
-    }
     if (script === undefined) {
       this.counter('tool.invalid_args')
       return usageError("kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF, or stdin)")
@@ -665,9 +662,6 @@ class MinimalCodingWorker {
     args: KovoRunArgs,
   ): Promise<ToolOutput> {
     const { rt, board, ledger, workerId } = this.o
-    if (!rt.kernel.runProofScript) {
-      return usageError('kovo-run --prove: script proofs are unavailable on this host')
-    }
     const anchored = proveGuardAnchorOf(args)
     if (typeof anchored === 'string') {
       this.counter('tool.invalid_args')

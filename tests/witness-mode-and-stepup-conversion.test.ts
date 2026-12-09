@@ -21,7 +21,6 @@ import {
 } from '../src/server/engine/tools/verify-finding-arms.ts'
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import {
   mutateJsonPath,
@@ -30,8 +29,6 @@ import {
 import { isUnscopedListRead } from '../src/server/verify/compiler/trace-witness-modes.ts'
 import { replayTraceWithHostCanaries } from '../src/server/verify/compiler/trace-witness-replayer.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
-import { mintHostTenancyCanary } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
-import { bindHostMintsFromRecordedExchanges } from '../src/server/verify/inline/live-tenancy-verifier.ts'
 import { shapeStepUpProbeVariants } from '../src/server/verify/inline/step-up-shaping.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
@@ -681,53 +678,4 @@ test('field-scope personas: low = alternate-read actor, privileged = most privil
     privActor: 'org_a_owner',
     lowActor: 'org_a_member',
   })
-})
-
-test('host mint binding: a declared owner skips foreign senders and binds only an ok mutation', () => {
-  const personas = makePersonas('http://127.0.0.1:1')
-  const canary = mintHostTenancyCanary('org_a_owner')
-  const ex = (id: string, persona: string, method: string, status: number, body: unknown) => ({
-    exchangeId: id,
-    origin: 'http://127.0.0.1:1',
-    method,
-    pathAndQuery: method === 'GET' ? `/api/notes?q=${canary}` : '/api/notes',
-    persona,
-    requestHeaders: JSON_HDRS,
-    ...(method === 'GET' ? {} : { requestBody: JSON.stringify({ title: canary }) }),
-    status,
-    responseHeaders: JSON_HDRS,
-    responseBody: JSON.stringify(body),
-    timestampMs: 1,
-  })
-  const ledger: HostCanaryMintRecord[] = [
-    { canary, ownerPersona: 'org_a_owner', ownerTenant: 'org-a', purpose: 'victim_seed' },
-  ]
-  const n = bindHostMintsFromRecordedExchanges(
-    ledger,
-    [
-      ex('e1', 'org_b_owner', 'POST', 201, { id: 'note_1' }),
-      ex('e2', 'org_a_owner', 'GET', 200, { items: [] }),
-      ex('e3', 'org_a_owner', 'POST', 200, { success: false, error: 'rejected' }),
-      ex('e4', 'org_a_owner', 'POST', 201, { id: 'note_2' }),
-    ],
-    personas,
-  )
-  assert.equal(n, 1)
-  assert.equal(ledger[0]!.mintedInExchangeId, 'e4')
-  const ownerless: HostCanaryMintRecord[] = [
-    { canary, ownerPersona: '', ownerTenant: 'org-a', purpose: 'victim_seed' },
-  ]
-  bindHostMintsFromRecordedExchanges(
-    ownerless,
-    [
-      ex('e1', 'org_b_owner', 'POST', 201, { id: 'n1' }),
-      ex('e2', 'org_a_owner', 'POST', 201, { id: 'n2' }),
-    ],
-    personas,
-  )
-  assert.equal(
-    ownerless[0]!.mintedInExchangeId,
-    undefined,
-    'ownerless: foreign first carrier never re-attributes',
-  )
 })

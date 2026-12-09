@@ -24,12 +24,12 @@ import {
   bindRecordedEvidence,
   createProveHostFactLog,
   createProveHostKernel,
-  NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
   oobMintCarrierOf,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type TargetMode = 'vulnerable' | 'blind' | 'blocked'
 
@@ -152,11 +152,9 @@ async function proveTwoStep(runId: string, targetMode: TargetMode, drainMs?: num
     targetOrigin,
     personas: [...PERSONAS],
     send: recording.send,
-    evidence: recording.evidence,
+    ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    endSession: NO_SESSION_JARS,
     oobCustody: brokerPort(runId, drainMs),
-    guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: TWO_STEP_SCRIPT })
   return { outcome, factLog }

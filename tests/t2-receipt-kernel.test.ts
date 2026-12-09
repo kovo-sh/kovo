@@ -24,10 +24,7 @@ import { test } from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Finding } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import {
-  bindConfirmedFindingIdentity,
-  guardConfirmedFindingMutation,
-} from '../src/server/verify/inline/exec-verify.ts'
+import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify.ts'
 import {
   buildAgentScriptReceipt,
   buildProofReceipt,
@@ -745,10 +742,10 @@ test('H-15: timing differential confirms same-origin/method/route/persona with h
 })
 
 // ============================================================================
-// H-18: Confirmed finding identity binding & post-confirmation immutability
+// H-18: Confirmed finding identity binding
 // ============================================================================
 
-test('H-18: bindConfirmedFindingIdentity binds CWE/origin/endpoint/title to confirming spec and guardConfirmedFindingMutation forbids post-confirmation identity edits', () => {
+test('H-18: bindConfirmedFindingIdentity binds CWE/origin/endpoint/title to the confirming spec', () => {
   const staleProposed: Finding = {
     id: 'finding-1',
     origin: OTHER_ORIGIN,
@@ -798,30 +795,6 @@ test('H-18: bindConfirmedFindingIdentity binds CWE/origin/endpoint/title to conf
   assert.equal(bound.category, 'broken-access-control')
   assert.equal(bound.title, confirmingSpec.title)
   assert.ok(bound.fingerprintHash && bound.fingerprintHash.length >= 16, 'fingerprintHash must be bound to confirming endpoint')
-
-  // Negative: post-confirmation mutation attempt on CWE, origin, title, category, fingerprintHash, endpoint is blocked
-  const confirmedRow: Finding = { ...bound, status: 'confirmed', verificationTier: 'runtime_confirmed' }
-  const blocked = guardConfirmedFindingMutation(confirmedRow, {
-    cwe: 'CWE-89',
-    origin: OTHER_ORIGIN,
-    title: 'Tampered SQLi Title',
-    category: 'injection-input',
-    fingerprintHash: 'tampered-hash',
-    endpoint: '/api/v1/other',
-    reason: 'Additional non-identity note',
-  })
-  assert.equal(blocked.allowed, false)
-  assert.deepEqual(new Set(blocked.blockedFields), new Set(['cwe', 'origin', 'title', 'category', 'fingerprintHash', 'endpoint']))
-  assert.equal(blocked.sanitizedPatch.cwe, undefined)
-  assert.equal(blocked.sanitizedPatch.origin, undefined)
-  assert.equal(blocked.sanitizedPatch.title, undefined)
-  assert.equal(blocked.sanitizedPatch.reason, 'Additional non-identity note')
-
-  // Positive: pending (unconfirmed) findings remain editable
-  const pendingEdit = guardConfirmedFindingMutation(staleProposed, { cwe: 'CWE-639', title: 'Updated Pending Title' })
-  assert.equal(pendingEdit.allowed, true)
-  assert.equal(pendingEdit.blockedFields.length, 0)
-  assert.equal(pendingEdit.sanitizedPatch.cwe, 'CWE-639')
 })
 
 // ============================================================================

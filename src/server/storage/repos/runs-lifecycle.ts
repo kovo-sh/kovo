@@ -4,7 +4,7 @@
  * crash recovery, and lab containers.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { reconcilePersistedCrashRecovery } from './lifecycle-persistence.ts'
 import {
@@ -484,6 +484,41 @@ export abstract class RunsLifecycleRepository {
       .from(tables.labContainers)
       .where(eq(tables.labContainers.runId, runId))
       .orderBy(asc(tables.labContainers.createdAt), asc(tables.labContainers.containerName))
+      .all()
+  }
+
+  /** Delete one registry row once Docker confirms the container is removed or absent. */
+  deleteLabContainer(runId: string, containerName: string): void {
+    this.assertTenantRun(runId)
+    this.session.db
+      .delete(tables.labContainers)
+      .where(
+        and(
+          eq(tables.labContainers.runId, runId),
+          eq(tables.labContainers.containerName, containerName),
+        ),
+      )
+      .run()
+  }
+
+  /** Crash survivors (`running` / `orphaned` rows) across runs; a tenant-bound session sees only its own runs. */
+  listOrphanedLabContainers(): Array<{
+    runId: string
+    containerName: string
+    status: LabContainerRow['status']
+  }> {
+    const live = inArray(tables.labContainers.status, ['running', 'orphaned'])
+    const tenantId = this.session.tenantId
+    return this.session.db
+      .select({
+        runId: tables.labContainers.runId,
+        containerName: tables.labContainers.containerName,
+        status: tables.labContainers.status,
+      })
+      .from(tables.labContainers)
+      .innerJoin(tables.runs, eq(tables.runs.id, tables.labContainers.runId))
+      .where(tenantId ? and(live, eq(tables.runs.tenantId, tenantId)) : live)
+      .orderBy(asc(tables.labContainers.runId), asc(tables.labContainers.containerName))
       .all()
   }
 

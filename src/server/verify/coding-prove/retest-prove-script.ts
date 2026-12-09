@@ -45,7 +45,7 @@ export interface RetestProveScriptDeps {
   /** Defaults to the artifact's `targetOrigin` alone. */
   readonly allowedOrigins?: readonly string[]
   readonly evidence: CodingProveHostOptions['evidence']
-  readonly getRoleDenialWitnesses: NonNullable<CodingProveHostOptions['getRoleDenialWitnesses']>
+  readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
   readonly kernel: CodingProveHostOptions['kernel']
   readonly endSession: CodingProveHostOptions['endSession']
   readonly onCounter?: (name: string, delta?: number) => void
@@ -135,6 +135,9 @@ export async function retestProveScript(
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
     guardAnchors: { kind: 'unavailable', reason: 'gate6_retest_replays_recorded_premise' },
+    // A Gate-6 retest replays brokered HTTP only: `kovo.browser` / `kovo.ws` fail closed with these reasons.
+    browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },
+    sendWebsocket: { kind: 'unavailable', reason: 'gate6_retest_no_websocket_transport' },
     ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
   })
   if (!host.routesOracle(artifact.oracle)) {

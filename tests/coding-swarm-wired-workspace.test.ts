@@ -1,6 +1,6 @@
 /**
- * Council 41 wired vertical slice (W0-A + W1-A), end to end over the PRODUCTION seam bridge: a real
- * `createSandboxReplPool` dedicated workspace lease (its backend simulates only the Docker bind mount by translating
+ * Wired workspace vertical slice, end to end over the PRODUCTION seam bridge: a real
+ * `createWorkerShellPool` dedicated workspace lease (its backend simulates only the Docker bind mount by translating
  * `/kovo-scratch` to the leased host scratch dir and running real `bash`), the real minimal worker loop, the real
  * prove-host explore round and exchange archive, `kovo-run | <filter>` piping, host-side `repo.search`, and the
  * engine config without a synthetic wall-clock turn ceiling.
@@ -39,11 +39,9 @@ import type {
 } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import {
-  createSandboxReplPool,
-  type SandboxReplSessionPort,
-} from '../src/server/engine/sandbox-repl.ts'
-import type { ShellExecResult } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type { ExploreRpcServer } from '../src/server/verify/rpc/explore-rpc.ts'
+  createWorkerShellPool,
+  type WorkerShellSession,
+} from '../src/server/engine/worker-shell-pool.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -57,30 +55,9 @@ const tempDir = (prefix: string): string => {
   return d
 }
 
-function rpcServer(hostDir: string): ExploreRpcServer {
-  const server = {
-    hostDir,
-    async start() {
-      mkdirSync(hostDir, { mode: 0o700 })
-    },
-    async close() {
-      rmSync(hostDir, { recursive: true, force: true })
-    },
-  }
-  return server as unknown as ExploreRpcServer
-}
-
 /** Real `bash`; a session opened with a private scratch sees it at `/kovo-scratch` (the bind mount, simulated). */
-function shellSession(
-  scratchDir: string | undefined,
-  log: string[],
-): SandboxReplSessionPort & {
-  shellExec(req: { command: string }): Promise<ShellExecResult>
-} {
+function shellSession(scratchDir: string | undefined, log: string[]): WorkerShellSession {
   return {
-    async verifyScript() {
-      return { exitCode: 0, result: null, stdout: '', stderr: '', durationMs: 0, timedOut: false }
-    },
     async close() {},
     async shellExec(req) {
       log.push(req.command)
@@ -122,11 +99,12 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     headers: { 'content-type': 'text/plain' },
     bodyText: req.path === '/big' ? BIG_BODY : 'ok',
   })
-  const pool = createSandboxReplPool({
+  const pool = createWorkerShellPool({
     assignmentId: 'a1',
     runId: 'run-c41',
+    reposDir: null,
     capacity: 1,
-    createServer: slot => rpcServer(join(root, `rpc-${slot}`)),
+    onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
     backend: {
       async openSession(_id, _signal, options) {
         if (options.scratchDir && failures-- > 0)
@@ -173,7 +151,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
         offendingKey: null,
       }),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      sandboxReplPool: pool,
+      workerShellPool: pool,
     },
     browser: null,
     transcript: { directory: root, sessionId: 'session-c41' },
@@ -213,7 +191,7 @@ function scriptedLlm(steps: readonly SwarmLlmResponse[]): SwarmLlmPort {
   }
 }
 
-describe('c41 W1-A wired workspace over the production seam bridge', () => {
+describe('wired workspace over the production seam bridge', () => {
   it('binds the engine config without a synthetic wall-clock turn ceiling', async () => {
     const { seam } = seamFixture()
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })

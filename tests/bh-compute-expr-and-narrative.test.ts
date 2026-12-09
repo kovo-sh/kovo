@@ -1,6 +1,6 @@
 /**
  * Bug-hunt fixes: evaluated-expression receipts match the kernel `compute_expr` bar, NoSQL boolean receipts keep their
- * class, finding narratives never swap probe/control or attacker/victim, flow_canary KIS keeps raw custody, and typed
+ * class, finding narratives never swap attacker/victim, flow_canary KIS keeps raw custody, and typed
  * GraphQL / login-redirect denials count as auth-bypass controls.
  */
 import assert from 'node:assert/strict'
@@ -10,11 +10,7 @@ import test, { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
-  claimProbeExchangeId,
   composeKernelFindingNarrative,
-  roleTaggedClaimSteps,
-  V11_CLAIM_PROBE_POINTER,
-  type CitedClaimExchange,
   type ReplayTranscriptExchange,
 } from '../src/server/engine/finding-narrative.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
@@ -42,7 +38,6 @@ import {
 import {
   evaluateV11Claim,
   type V11FlowCanaryClaim,
-  type V11OracleClaim,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateClaim, TranscriptStore } from '../src/server/verify-claims.ts'
 import {
@@ -245,81 +240,8 @@ test('BH2-08: a NoSQL boolean differential keeps vulnClass nosqli under the same
 })
 
 // ------------------------------------------------------------------------------------------------
-// BH2-02 / BH2-04: narrative role tagging and attacker/victim attribution
+// BH2-04: narrative attacker/victim attribution
 // ------------------------------------------------------------------------------------------------
-
-test('BH2-02: every v11 claim kind names its probe pointer; a trailing masked GraphQL replay is never the probe', () => {
-  const claims: Record<string, V11OracleClaim> = {
-    field_scope_rls: {
-      oracle: 'field_scope_rls',
-      canary: 'k',
-      objectId: 'o',
-      fieldPath: 'ssn',
-      privilegedExchangeId: 'priv',
-      witnessExchangeId: 'wit',
-    },
-    identity_binding: {
-      oracle: 'identity_binding',
-      canary: 'k',
-      attackerPrincipal: 'a',
-      victimPrincipal: 'v',
-      bindingExchangeId: 'bind',
-      selfReadExchangeId: 'self',
-    },
-    anti_abuse_parity: {
-      oracle: 'anti_abuse_parity',
-      invalidBurstExchangeIds: ['b1'],
-      validControlExchangeId: 'valid',
-    },
-    flow_canary: {
-      oracle: 'flow_canary',
-      canary: 'k',
-      seedExchangeId: 'seed',
-      probeExchangeId: 'fprobe',
-      anonControlExchangeId: 'anon',
-    },
-    intra_tenant_rbac: {
-      oracle: 'intra_tenant_rbac',
-      probeExchangeId: 'rprobe',
-      afterReadExchangeId: 'after',
-    },
-  }
-  const expected = {
-    field_scope_rls: 'wit',
-    identity_binding: 'self',
-    anti_abuse_parity: 'valid',
-    flow_canary: 'fprobe',
-    intra_tenant_rbac: 'rprobe',
-  }
-  assert.deepEqual(Object.keys(V11_CLAIM_PROBE_POINTER).sort(), Object.keys(claims).sort())
-  for (const [kind, claim] of Object.entries(claims))
-    assert.equal(claimProbeExchangeId(claim), expected[kind as keyof typeof expected], kind)
-
-  const gql = (exchangeId: string, persona: string, status = 200): CitedClaimExchange => ({
-    exchangeId,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/graphql',
-    status,
-    persona,
-  })
-  const cited = [
-    gql('mint', 'p_high'),
-    gql('priv', 'p_high'),
-    gql('wit', 'p_low'),
-    gql('mask', 'p_low'),
-  ]
-  const steps = roleTaggedClaimSteps(cited, {
-    probeExchangeId: claimProbeExchangeId(claims.field_scope_rls!),
-    targetPathAndQuery: '/graphql',
-  })
-  assert.deepEqual(
-    steps.filter(s => s.sessionRole === 'probe').map(s => s.exchangeId),
-    ['wit'],
-    'the leaking witness is the probe',
-  )
-  assert.equal(steps.find(s => s.exchangeId === 'mask')?.sessionRole, 'control')
-})
 
 test('BH2-04: a victim after-readback cited after the probe never becomes the attacker', () => {
   const ex = (

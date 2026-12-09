@@ -4,7 +4,6 @@
  * and the structural premise coverage index (`role-premise-coverage.ts`) both read it, so `op_guarded` can never claim a
  * premise the kernel cannot bind (a restricted-but-unbindable operation is `op_guarded_unbindable` there).
  */
-import { resolve as resolvePath } from 'node:path'
 import type { IntraTenantRolePremise, RoleDefiningEffectKind } from '../../kernel/index.ts'
 import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -240,53 +239,3 @@ export const bindsThroughCandidate = (
   kind: PolicyRolePremiseInput['kind'],
   isRead: boolean,
 ): boolean => !isRead || kind !== 'sibling_handler_premise'
-
-/** Telemetry counter: a mid-run Server Action pairing re-bound static role premises onto its live `#next-action:` key. */
-export const LIVE_ACTION_PREMISE_REBOUND_EVENT = 'swarm.verify_finding.live_action_premise_rebound'
-
-/** One live Server Action pairing (`'use server'` export -> Next-Action id on a page) made after T=0. */
-export interface LiveServerActionPairing {
-  readonly actionId: string
-  readonly exportName: string
-  readonly pageRoute: string
-  /** Repo-relative declaring file, when the pairing site knows it (disambiguates a shared export name). */
-  readonly filePath?: string
-}
-/** Re-binds one pairing onto a live session's policy surface; returns the number of premises / leads re-bound. */
-export type LiveActionRebinder = (pairing: LiveServerActionPairing) => number
-
-/** Live run sessions' rebinders per repo root (registered on session attach, removed on its release). */
-const liveActionRebinders = new Map<string, Set<LiveActionRebinder>>()
-
-/** The ONE rebinder registry key: an absolute, trimmed repo root (`' /repo/ '` and `/repo` share one slot). */
-const liveActionRepoKey = (repoRoot: string): string => resolvePath(repoRoot.trim())
-
-/** Register a session's rebinder for `repoRoot`; the returned unregister is idempotent (called by the session's release). */
-export function registerLiveActionRebinder(
-  repoRoot: string,
-  rebind: LiveActionRebinder,
-): () => void {
-  const key = liveActionRepoKey(repoRoot)
-  const set = liveActionRebinders.get(key) ?? new Set<LiveActionRebinder>()
-  liveActionRebinders.set(key, set.add(rebind))
-  return () => {
-    const cur = liveActionRebinders.get(key)
-    if (cur?.delete(rebind) && cur.size === 0) liveActionRebinders.delete(key)
-  }
-}
-
-/**
- * C32: the ONE live write-back of a mid-run Server Action pairing (CAM `pairNextActionOnDemand`, REPL `ctx.nextAction`)
- * into every live session policy surface of `repoRoot`, so `resolveHostRolePremises` binds the session's static premises
- * for that export onto `POST <pageRoute>#next-action:<id>` instead of staying frozen at T=0. Returns the number of
- * premises / leads re-bound (0 when no session is attached, the pairing is malformed, or the export is ambiguous).
- */
-export function rebindLiveServerAction(
-  repoRoot: string | null | undefined,
-  pairing: LiveServerActionPairing,
-): number {
-  let rebound = 0
-  const key = repoRoot?.trim() ? liveActionRepoKey(repoRoot) : null
-  for (const rebind of key ? (liveActionRebinders.get(key) ?? []) : []) rebound += rebind(pairing)
-  return rebound
-}

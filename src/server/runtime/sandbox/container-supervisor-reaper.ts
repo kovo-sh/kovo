@@ -6,12 +6,15 @@
 import type { Server as TcpServer, Socket } from 'node:net'
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
+import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
+  DockerRemovalOutcome,
   LabContainerStore,
   LabRecoveryResult,
   PersistedLabContainerRef,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
+import { removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { removeLabRunRecord } from './container-supervisor-records.ts'
 import { ContainerSupervisorRegistry } from './container-supervisor-registry.ts'
 import { ACTIVE_SUPERVISORS, installSupervisorSignalHooks } from './container-supervisor-signals.ts'
@@ -19,6 +22,15 @@ import { ACTIVE_SUPERVISORS, installSupervisorSignalHooks } from './container-su
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
   return /no such container|no such object|not found/i.test(msg)
+}
+
+/** Split a full listing into argv-bounded batches; callers process EVERY batch (no truncation). */
+export function dockerArgvBatches<T>(items: readonly T[]): T[][] {
+  const batches: T[][] = []
+  for (let i = 0; i < items.length; i += LAB_DOCKER_ARGV_BATCH_SIZE) {
+    batches.push(items.slice(i, i + LAB_DOCKER_ARGV_BATCH_SIZE))
+  }
+  return batches
 }
 
 /**
@@ -119,67 +131,125 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     runId: string,
     containerName: string,
   ): Promise<boolean> {
+    return (await this.removeContainerOutcome(storage, runId, containerName)) === 'removed'
+  }
+
+  /** `removeContainerAndRow` with the tri-state outcome recovery needs to decide record retention. */
+  async removeContainerOutcome(
+    storage: LabContainerStore | undefined,
+    runId: string,
+    containerName: string,
+  ): Promise<DockerRemovalOutcome> {
     const removed = await this.tryDocker(
       ['container', 'rm', '--force', containerName],
       AbortSignal.timeout(10_000),
     )
     if (removed) {
       this.deleteContainerRow(storage, runId, containerName)
-      return true
+      return 'removed'
     }
     try {
       await this.docker(['inspect', '-f', '{{.Id}}', containerName], AbortSignal.timeout(5_000))
       // Container still exists in Docker: keep row marked orphaned so recoverAll() can reap it later.
       this.markContainerOrphaned(storage, runId, containerName)
-      return false
+      return 'retained'
     } catch (err) {
       if (isMissingContainerError(err)) {
         this.deleteContainerRow(storage, runId, containerName)
-      } else {
-        // Docker daemon unreachable or transient error: never drop the tracked row silently.
-        this.markContainerOrphaned(storage, runId, containerName)
+        return 'absent'
       }
-      return false
+      // Docker daemon unreachable or transient error: never drop the tracked row silently.
+      this.markContainerOrphaned(storage, runId, containerName)
+      return 'retained'
     }
   }
 
+  /**
+   * Drain EVERY given volume in argv-bounded batches. A failed batch falls back to per-volume
+   * removal so exactly the volumes Docker still holds are returned as `remaining`; a proxy 403
+   * stops further calls (the verb is refused wholesale) and leaves the rest `remaining`.
+   */
+  async drainVolumes(
+    runId: string,
+    volumes: readonly string[],
+    denied: Set<string>,
+  ): Promise<{ removed: number; remaining: string[] }> {
+    const remaining: string[] = []
+    let removed = 0
+    const batches = dockerArgvBatches([...new Set(volumes)])
+    for (const batch of batches) {
+      if (denied.has('volume rm')) {
+        remaining.push(...batch)
+        continue
+      }
+      // Only a clean batch exit proves every volume gone; any failure is resolved per volume.
+      if (
+        (await removeDockerArtifact(this.docker, ['volume', 'rm', '--force', ...batch], denied)) ===
+        'removed'
+      ) {
+        removed += batch.length
+        continue
+      }
+      for (const volume of batch) {
+        const outcome = denied.has('volume rm')
+          ? 'retained'
+          : await removeDockerArtifact(this.docker, ['volume', 'rm', '--force', volume], denied)
+        if (outcome === 'retained') remaining.push(volume)
+        else removed += 1
+      }
+    }
+    if (batches.length > 1 || remaining.length > 0) {
+      console.warn(
+        `[container-supervisor] lab run ${runId}: drained ${removed}/${removed + remaining.length} volume(s) ` +
+          `in ${batches.length} batch(es) of <=${LAB_DOCKER_ARGV_BATCH_SIZE}; ${remaining.length} remaining`,
+      )
+    }
+    return { removed, remaining }
+  }
+
+  /** Best-effort artifact cleanup; returns what Docker still holds so callers can retain a record. */
   async cleanupDockerArtifacts(params: {
+    runId?: string
     volumes?: readonly string[]
     images?: readonly string[]
     networkName?: string
-  }): Promise<void> {
-    for (const vol of params.volumes ?? []) {
-      await this.docker(['volume', 'rm', '--force', vol], AbortSignal.timeout(5_000)).catch(
-        () => undefined,
-      )
-    }
+  }): Promise<{ volumes: string[]; networkName: string }> {
+    const denied = new Set<string>()
+    const drained = await this.drainVolumes(params.runId ?? 'unknown', params.volumes ?? [], denied)
     for (const img of params.images ?? []) {
       await this.docker(['image', 'rm', '--force', img], AbortSignal.timeout(5_000)).catch(
         () => undefined,
       )
     }
+    let networkName = ''
     if (params.networkName) {
-      await this.docker(['network', 'rm', params.networkName], AbortSignal.timeout(5_000)).catch(
-        () => undefined,
-      )
-      // Removing a run's bridge network also returns its `/28` subnet slot to the allocator pool.
-      releaseLabNetworkSubnet(params.networkName)
+      if (
+        (await removeDockerArtifact(this.docker, ['network', 'rm', params.networkName], denied)) ===
+        'retained'
+      ) {
+        networkName = params.networkName
+      } else {
+        // Removing a run's bridge network also returns its `/28` subnet slot to the allocator pool.
+        releaseLabNetworkSubnet(params.networkName)
+      }
     }
+    return { volumes: drained.remaining, networkName }
   }
 
   async sweepOrphanContainersForRun(runId: string): Promise<void> {
     const ids = await this.listByLabel('container', runId)
-    if (ids.length === 0) return
-    const batchRemoved = await this.tryDocker(
-      ['container', 'rm', '--force', ...ids],
-      AbortSignal.timeout(10_000),
-    )
-    if (!batchRemoved && ids.length > 1) {
-      await Promise.all(
-        ids.map(id =>
-          this.tryDocker(['container', 'rm', '--force', id], AbortSignal.timeout(5_000)),
-        ),
+    for (const batch of dockerArgvBatches(ids)) {
+      const batchRemoved = await this.tryDocker(
+        ['container', 'rm', '--force', ...batch],
+        AbortSignal.timeout(10_000),
       )
+      if (!batchRemoved && batch.length > 1) {
+        await Promise.all(
+          batch.map(id =>
+            this.tryDocker(['container', 'rm', '--force', id], AbortSignal.timeout(5_000)),
+          ),
+        )
+      }
     }
   }
 
@@ -250,19 +320,35 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
           'proceeding to docker rm --force',
       )
     }
-    await Promise.all([
-      this.removeContainerAndRow(state.storage, runId, state.proxyContainerName),
-      ...state.containerNames.map(cname => this.removeContainerAndRow(state.storage, runId, cname)),
-    ])
+    const containerTargets = [state.proxyContainerName, ...state.containerNames]
+    const outcomes = await Promise.all(
+      containerTargets.map(cname => this.removeContainerOutcome(state.storage, runId, cname)),
+    )
     await this.sweepOrphanContainersForRun(runId)
-    await this.cleanupDockerArtifacts({
+    const leftover = await this.cleanupDockerArtifacts({
+      runId,
       volumes: state.volumes,
       images: state.builtImages,
       networkName: state.handle.networkName,
     })
     safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
     safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
-    removeLabRunRecord(this.stateDir, runId)
+    this.settleRunRecord(
+      runId,
+      {
+        containerNames: containerTargets.filter(
+          (name, i) => name !== '' && outcomes[i] === 'retained',
+        ),
+        networkName: leftover.networkName,
+        volumes: leftover.volumes,
+        listingIncomplete: false,
+      },
+      {
+        sanitizedRepoDir: state.handle.sanitizedRepoDir,
+        proxyDir: state.proxyDir,
+        startedAt: state.handle.startedAt,
+      },
+    )
   }
 
   async stopAll(): Promise<void> {

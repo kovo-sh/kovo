@@ -281,7 +281,11 @@ test('rejected proofs carry round-1 console + notes through the hosted runtime; 
     assert.equal(outcome.round, 1)
     const hint = outcome.hint ?? ''
     assert.match(hint, /script notes: phase=read-session/)
-    assert.ok(hint.includes(`console (round 1): jwt ${TARGET_JWT} csrf ${TARGET_CSRF}`), hint)
+    assert.deepEqual(outcome.console, {
+      round1: [`jwt ${TARGET_JWT} csrf ${TARGET_CSRF}`],
+      round2: [],
+    })
+    assert.ok(!hint.includes('jwt '), 'the console is structural, never duplicated into the hint')
   } finally {
     rt.dispose()
     await lb.close()
@@ -315,12 +319,17 @@ test('console applies no pattern redaction: only exact-value broker custody of p
     })
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.round, 1)
-    const hint = outcome.hint ?? ''
-    assert.match(hint, /script notes: phase=read-session/)
-    assert.match(hint, /console \(round 1\): /)
-    assert.ok(hint.includes(`jwt ${TARGET_JWT} csrf ${TARGET_CSRF}`), 'target tokens stay readable')
-    assert.ok(!hint.includes(BEARER), 'the injected persona credential never surfaces')
-    assert.match(hint, /echo \[redacted\]/)
+    assert.match(outcome.hint ?? '', /script notes: phase=read-session/)
+    const lines = outcome.console?.round1 ?? []
+    assert.deepEqual(
+      lines,
+      ['echo [redacted]', `jwt ${TARGET_JWT} csrf ${TARGET_CSRF}`],
+      'target tokens stay readable',
+    )
+    assert.ok(
+      !JSON.stringify(outcome).includes(BEARER),
+      'the injected persona credential never surfaces',
+    )
   } finally {
     await lb.close()
   }
@@ -364,7 +373,7 @@ test('errors carry the script line (wrapper offset adjusted) plus output recorde
     })
     assert.equal(prove.reasonCode, 'script_error')
     assert.match(prove.hint ?? '', /at script line 2/)
-    assert.match(prove.hint ?? '', /console \(round 1\): r1/)
+    assert.deepEqual(prove.console?.round1, ['r1'])
   } finally {
     await lb.close()
   }
@@ -544,7 +553,7 @@ function takeClientFrames(state: { buf: Buffer }): Array<{ opcode: number; text:
   }
 }
 
-/** Loopback `graphql-transport-ws` server echoing the upgrade's auth header + subscribe variables. */
+/** Loopback `graphql-transport-ws` server echoing the upgrade's auth header + subscribe variables, then closing. */
 async function startWsLoopback(): Promise<{
   origin: string
   dials: number[]
@@ -589,6 +598,7 @@ async function startWsLoopback(): Promise<{
           const echo = { vars: payload.variables ?? null, auth: req.headers.authorization ?? null }
           send({ id: msg.id, type: 'next', payload: { data: { onEvent: echo } } })
           send({ id: msg.id, type: 'complete' })
+          if (!socket.destroyed) socket.write(Buffer.from([0x88, 0x02, 0x03, 0xe8]))
         }
       }
     })
@@ -671,21 +681,26 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       targetOrigin: lb.origin,
       send: loopbackSend,
       personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
-      sendWebsocket,
+      sendWebsocket: { kind: 'bound', send: sendWebsocket },
     })
     const out = await host.runExploreScript({
       args: { bearer: BEARER },
       script: `
         const r = await kovo.ws({
-          url: '/graphql', persona: 'alice', protocol: 'graphql-ws',
-          subscribeMessage: { query: 'subscription S { onEvent { n } }', variables: { n: 7 } },
+          url: '/graphql', persona: 'alice', protocol: 'graphql-transport-ws',
+          initMessage: { type: 'connection_init' },
+          subscribeMessage: {
+            id: '1', type: 'subscribe',
+            payload: { query: 'subscription S { onEvent { n } }', variables: { n: 7 } },
+          },
         })
         let refused = null
-        try { await kovo.ws({ url: '/graphql', persona: 'mallory', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }' }) }
+        try { await kovo.ws({ url: '/graphql', persona: 'mallory', protocol: 'graphql-transport-ws', subscribeMessage: 'subscription { a }' }) }
         catch (e) { refused = e.reasonCode }
         const text = JSON.stringify(r.frames)
-        console.log('outcome', r.graphqlWs && r.graphqlWs.outcome)
-        return { connected: r.connected, outcome: r.graphqlWs && r.graphqlWs.outcome,
+        const last = r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type).at(-1)
+        console.log('outcome', last)
+        return { connected: r.connected, outcome: last,
                  echoedVars: r.frames.some(f => f.data.includes('"n":7')),
                  bearerLeaked: text.includes(kovo.args.bearer), refused }
       `,
@@ -693,12 +708,12 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.deepEqual(out.returnValue, {
       connected: true,
-      outcome: 'completed',
+      outcome: 'complete',
       echoedVars: true,
       bearerLeaked: false,
       refused: 'ws_unknown_persona',
     })
-    assert.deepEqual(out.consoleLines, ['outcome completed'])
+    assert.deepEqual(out.consoleLines, ['outcome complete'])
     assert.equal(lb.dials.length, 1, 'the unconfigured persona never dialed')
     const wsFacts = factLog.orderedExchanges().filter(f => f.sessionRole === 'websocket')
     assert.equal(wsFacts.length, 1)

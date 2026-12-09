@@ -10,7 +10,7 @@
  *      workspace seeds the same topology docs into the read-only `/kovo-shared` plane (released at `close()`); a
  *      black-box seam seeds nothing.
  *
- * Hermetic (temp repos, in-memory transport, fake REPL backend), < 5s.
+ * Hermetic (temp repos, in-memory transport, fake worker shell backend), < 5s.
  */
 import assert from 'node:assert/strict'
 import {
@@ -33,8 +33,7 @@ import type {
   EngineHttpResponse,
 } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { createSandboxReplPool } from '../src/server/engine/sandbox-repl.ts'
-import type { ExploreRpcServer } from '../src/server/verify/rpc/explore-rpc.ts'
+import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const TARGETS = [
@@ -139,19 +138,12 @@ describe('repo topology digest', () => {
 function seamFor(repoDir: string | null) {
   const root = tempDir('c44-seam-')
   const mounts: { sharedDir?: string; listed?: string | null }[] = []
-  const pool = createSandboxReplPool({
+  const pool = createWorkerShellPool({
     assignmentId: 'a1',
     runId: 'run-c44',
+    reposDir: repoDir,
     capacity: 1,
-    createServer: slot => {
-      const hostDir = join(root, `rpc-${slot}`)
-      const server = {
-        hostDir,
-        start: async () => void mkdirSync(hostDir, { mode: 0o700 }),
-        close: async () => rmSync(hostDir, { recursive: true, force: true }),
-      }
-      return server as unknown as ExploreRpcServer
-    },
+    onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
     backend: {
       async openSession(_id, _signal, options) {
         const sharedDir = options.sharedDir
@@ -162,13 +154,15 @@ function seamFor(repoDir: string | null) {
             : { sharedDir, listed: existsSync(docs!) ? readFileSync(docs!, 'utf8') : null },
         )
         return {
-          verifyScript: async () => ({
+          shellExec: async () => ({
             exitCode: 0,
-            result: null,
+            signal: null,
+            timedOut: false,
+            durationMs: 0,
             stdout: '',
             stderr: '',
-            durationMs: 0,
-            timedOut: false,
+            totalBytes: 0,
+            truncated: false as const,
           }),
           close: async () => {},
         }
@@ -212,7 +206,7 @@ function seamFor(repoDir: string | null) {
         offendingKey: null,
       }),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      sandboxReplPool: pool,
+      workerShellPool: pool,
     },
     browser: null,
     transcript: { directory: root, sessionId: 'session-c44' },
@@ -228,9 +222,8 @@ describe('live seam surface binding', () => {
     assert.ok(snap, 'the seam surface is never the null stub')
     assert.deepEqual(snap.templates, [{ method: 'GET', pathTemplate: '/api/files', sources: [] }])
     assert.equal(bridge.snapshot().counters['surface.repo_topology.non_code_files'], 1)
-    await bridge.runtime.openWorkspace!('w1', new AbortController().signal).then(
-      ws => ws.sandbox.execBash({ command: 'true' }).catch(() => undefined), // fake session: no shell
-    )
+    const ws = await bridge.runtime.openWorkspace!('w1', new AbortController().signal)
+    assert.equal((await ws.sandbox.execBash({ command: 'true' })).exitCode, 0)
     const mounted = mounts.find(m => m.listed)
     assert.ok(mounted, `workspace mounted the seeded shared plane: ${JSON.stringify(mounts)}`)
     for (const target of TARGETS) assert.ok(mounted.listed!.includes(target), target)
@@ -244,9 +237,8 @@ describe('live seam surface binding', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c44-bb' })
     assert.ok(bridge.runtime.surface.read())
     assert.equal(bridge.snapshot().counters['surface.repo_topology.files'], undefined)
-    await bridge.runtime.openWorkspace!('w1', new AbortController().signal).then(
-      ws => ws.sandbox.execBash({ command: 'true' }).catch(() => undefined), // fake session: no shell
-    )
+    const ws = await bridge.runtime.openWorkspace!('w1', new AbortController().signal)
+    assert.equal((await ws.sandbox.execBash({ command: 'true' })).exitCode, 0)
     assert.ok(
       mounts.every(m => !m.listed),
       JSON.stringify(mounts),

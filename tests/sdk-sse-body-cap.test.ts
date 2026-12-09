@@ -169,7 +169,8 @@ test('target json/body injects the sealed value into a JSON request body with fu
   assert.deepEqual(last().json, { note: 'keep', token: GRANT_TOK }, 'merges into the existing JSON body')
   assertCustody(a)
 
-  const b = await ctx.http_send('/api/echo', { method: 'POST', role: 'probe', capability: { handle: cap, target: 'body', jsonPath: '$.nested.artifactHandle' } as never })
+  const bodySpec = { handle: cap.handle, target: 'body', jsonPath: '$.nested.artifactHandle' } as const
+  const b = await ctx.http_send('/api/echo', { method: 'POST', role: 'probe', capability: bodySpec })
   assert.deepEqual(last().json, { nested: { artifactHandle: GRANT_TOK } }, 'creates a JSON body and intermediate objects when the body is omitted')
   assert.match(String(last().o.headers['content-type']), /application\/json/)
   assertCustody(b)

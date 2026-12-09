@@ -28,6 +28,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-coverage-binding.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const ORIGIN = 'http://app.test'
 const dirs: string[] = []
@@ -199,11 +200,10 @@ describe('non-prove shell turns advance explores_since_prove', () => {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         factLogCount: () => 0,
       },
-      kernel: {
-        runProofScript: async () => ({ confirmed: false }) as never,
+      kernel: testKernelPort({
         prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
         listOracles: () => ['bola'],
-      },
+      }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
       surface: { read: () => null },

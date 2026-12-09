@@ -22,7 +22,7 @@ import type {
 } from '../core/ports/kovo-scan-runtime.ts'
 import { createSeamSandbox, type SeamSandboxPool } from '../engine/coding-swarm/seam-workspace.ts'
 import type { SwarmWorkspace } from '../engine/coding-swarm/run-artifacts.ts'
-import type { SandboxReplMounts } from '../engine/sandbox-repl.ts'
+import type { WorkerShellMounts } from '../engine/worker-shell-pool.ts'
 import type { WorkerSession } from '../runtime/sandbox/worker-backend.ts'
 
 /** The worker-session surface the sandbox binding needs (a live `WorkerSession` from `openSession`). */
@@ -33,7 +33,7 @@ export type RuntimeWorkspaceSession = Pick<WorkerSession, 'shellExec' | 'close'>
 
 /** Opens one dedicated worker session per swarm workspace (hosted runners: `createHostedRepoShell`). */
 export interface RuntimeWorkspaceSessions {
-  open(mounts: SandboxReplMounts, signal: AbortSignal): Promise<RuntimeWorkspaceSession>
+  open(mounts: WorkerShellMounts, signal: AbortSignal): Promise<RuntimeWorkspaceSession>
 }
 
 export interface RuntimeSandboxBinding {
@@ -50,11 +50,13 @@ function workspacePool(sessions: RuntimeWorkspaceSessions): SeamSandboxPool {
   return {
     async acquire(signal, mounts) {
       if (!mounts) throw new Error('runtime workspace pool: shared leases are served by `sandbox`.')
-      const session = await sessions.open(mounts, signal)
-      if (typeof session.shellExec !== 'function') {
-        await session.close()
+      const opened = await sessions.open(mounts, signal)
+      const shellExec = opened.shellExec?.bind(opened)
+      if (!shellExec) {
+        await opened.close()
         throw new Error('runtime workspace session does not expose shellExec.')
       }
+      const session = { shellExec, close: () => opened.close() }
       let released: Promise<void> | undefined
       return { session, release: () => (released ??= session.close()) }
     },

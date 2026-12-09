@@ -1,20 +1,15 @@
 /**
- * Universal `forkCapturedRequest` cutover across the prove / setup tools (hermetic, <5s).
+ * Universal `forkCapturedRequest` cutover across the prove tools (hermetic, <5s).
  *
  * - ALL 10 `ctx.prove.*` methods settle `{ captureId }` arm specs through ONE `resolveProveArmRequest`
  *   (`prove-capture-fork.ts`: verbatim wire body, protocol / tenant headers kept, credential headers dropped, slot
  *   `patch` applied); unknown ids fail loudly.
- * - `ctx.setupVictim({ captureId })` forks the captured create under the victim persona into the run entity factory:
- *   canary in the top-ranked free-text leaf, minted id extracted and bound in the run `RunCanaryRegistry`.
  * - D8: whole-token minted-id matching (`?batch=1` never matches PK `1`); free-text creates out-rank read-shaped Flight
  *   actions when back-resolving the victim setup.
  * - D9: read-shaped Next-Action captured frames are witness readbacks; bare `id` canonicalization on tRPC reads.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getRunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
-import { createLiveEntityFactory } from '../src/server/engine/live-adapters.ts'
-import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import { pickCapturedReadback } from '../src/server/verify/compiler/trace-witness-readback-family.ts'
@@ -25,12 +20,6 @@ import {
   resolveVictimBackSetup,
 } from '../src/server/verify/compiler/trace-witness-victim-resolve.ts'
 import { createCanaryVault } from '../src/server/verify/rpc/canary-vault.ts'
-import type { ExploreCapturedFrame } from '../src/server/verify/rpc/explore-rpc-captured.ts'
-import {
-  setupVictimViaFactory,
-  type ExploreSetupRequest,
-  type ExploreSetupResponse,
-} from '../src/server/verify/rpc/explore-rpc-setup-victim.ts'
 import {
   handleUniversalProve,
   type UniversalProveHost,
@@ -186,97 +175,7 @@ test('all 10 ctx.prove.* methods fork { captureId } arm specs through one resolv
   )
 })
 
-// ===== 2. ctx.setupVictim({ captureId }) forks the captured create =====
-
-test('ctx.setupVictim({ captureId }) forks the captured POST create, seeds a canary and binds the minted id', async () => {
-  const runId = `fork-prove-cutover-${Date.now()}`
-  const sends: ExploreSetupRequest[] = []
-  const transport = async (req: ExploreSetupRequest): Promise<ExploreSetupResponse> => {
-    sends.push(req)
-    if (req.method === 'POST') {
-      const body = JSON.parse(req.body ?? '{}') as Record<string, unknown>
-      return {
-        status: 201,
-        exchangeId: `hx${sends.length}`,
-        headers: { 'content-type': 'application/json' },
-        bodyText: json({ id: 'cm7note0000vic91k2m9x1p', ...body }),
-      }
-    }
-    return { status: 404, exchangeId: `hx${sends.length}`, headers: {}, bodyText: '' }
-  }
-  const live = createLiveEntityFactory({
-    runId,
-    personaLedger: new PersonaObjectLedger(),
-    wireCatalog: null,
-    vault: null,
-    allowedOrigins: [ORIGIN],
-    transport,
-    mintCanary: () => 'unused',
-  })
-  const frame: ExploreCapturedFrame = {
-    captureId: 'cw-note-create',
-    operationKey: 'POST /api/notes',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/notes',
-    replayHeaders: {
-      'content-type': 'application/json',
-      'x-team-id': 't1',
-      authorization: 'Bearer persona-token',
-    },
-    concreteBody: { title: 'Quarterly planning notes for the team', pinned: false },
-    exchangeIds: ['hx0'],
-  }
-  let canarySeq = 0
-  const host = {
-    factory: live.port,
-    personas: [
-      { handle: 'vic', tenantRef: 't1' },
-      { handle: 'att', tenantRef: 't2' },
-    ],
-    ownerPersonas: ['vic'],
-    targetOrigins: [ORIGIN],
-    store: {
-      list: () => [frame],
-      get: (id: string) => (id === frame.captureId ? frame : undefined),
-    },
-    send: transport,
-    mintCanary: () => `kovo_tc_fork_${(canarySeq += 1)}`,
-  }
-  const out = await setupVictimViaFactory(host, { captureId: 'cw-note-create' })
-  assert.equal(out.ok, true, json(out))
-  assert.ok('entityId' in out)
-  assert.equal(out.entityId, 'cm7note0000vic91k2m9x1p')
-  const create = sends.find(s => s.method === 'POST')!
-  assert.equal(create.principalId, 'vic')
-  assert.equal(create.path, '/api/notes')
-  assert.equal(create.headers['x-team-id'], 't1', 'tenant header forked')
-  assert.equal(
-    create.headers.authorization,
-    undefined,
-    'captured credential dropped (broker re-binds the victim)',
-  )
-  const sentBody = JSON.parse(create.body ?? '{}') as { title: string; pinned: boolean }
-  assert.ok(sentBody.title.includes(out.canary), 'canary rides the top-ranked free-text leaf')
-  assert.equal(sentBody.pinned, false, 'non-text leaves replay verbatim')
-  const reg = getRunCanaryRegistry(runId)
-  const bound = Array.from({ length: 500 }, (_, i) =>
-    reg.lookup(`repl_setup:${i + 1}`, out.canary),
-  ).find(Boolean)
-  assert.equal(
-    bound?.entityId,
-    'cm7note0000vic91k2m9x1p',
-    'minted id bound in the run RunCanaryRegistry',
-  )
-  const noKind = await setupVictimViaFactory(
-    { ...host, store: { list: () => [], get: () => undefined } },
-    {},
-  )
-  assert.deepEqual(noKind, { ok: false, reasonCode: 'kind_required', persona: 'vic' })
-  assert.equal((await setupVictimViaFactory(host, { captureId: 'cw-gone' })).ok, false)
-})
-
-// ===== 3. D8 / D9 witness alignment =====
+// ===== 2. D8 / D9 witness alignment =====
 
 let seq = 0
 function step(a: {

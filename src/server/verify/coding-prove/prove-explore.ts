@@ -66,9 +66,10 @@ import {
   createProveBrowserApi,
   type CreateProveBrowserApiOptions,
   type ProveBrowserApi,
-  type ProveBrowserPort,
 } from './prove-browser.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import type { ProveBrowserBinding } from './prove-host-core.ts'
+import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
@@ -600,7 +601,7 @@ export type RoundCallGate = <T>(op: () => Promise<T>) => Promise<T>
  * error — never an HTTP GET passed off as a rendered visit.
  */
 export function roundBrowserApi(
-  port: ProveBrowserPort | undefined,
+  binding: ProveBrowserBinding,
   gate: RoundCallGate,
   /** The round io: an explore round's `browserScratch` persists per-visit HAR JSONL + DOM snapshots. */
   io: ExploreRoundIo,
@@ -614,29 +615,37 @@ export function roundBrowserApi(
 ): ProveBrowserApi {
   const { origin, origins, ...options } = scope
   const others = [...origins].filter(o => o !== origin && isCanonicalHttpOrigin(o))
-  const api: ProveBrowserApi = port
-    ? createProveBrowserApi({
+  let api: ProveBrowserApi
+  switch (binding.kind) {
+    case 'bound':
+      api = createProveBrowserApi({
         ...options,
-        browserPort: port,
+        browserPort: binding.port,
         allowedOrigins: [origin, ...others],
         onCapturedExchange: io.onBrowserExchange,
         ...(io.browserScratch ? { scratch: io.browserScratch } : {}),
       })
-    : {
-        visit: browserUnavailable(options.emitCounter),
-        session: browserUnavailable(options.emitCounter),
+      break
+    case 'unavailable':
+      api = {
+        visit: browserUnavailable(options.emitCounter, binding.reason),
+        session: browserUnavailable(options.emitCounter, binding.reason),
       }
+      break
+    default:
+      return assertNever(binding, 'ProveBrowserBinding')
+  }
   return Object.freeze({
     visit: (...a: Parameters<ProveBrowserApi['visit']>) => gate(() => api.visit(...a)),
     session: (...a: Parameters<ProveBrowserApi['session']>) => gate(() => api.session(...a)),
   })
 }
 
-function browserUnavailable(emitCounter: (name: string, delta?: number) => void) {
+function browserUnavailable(emitCounter: (name: string, delta?: number) => void, reason: string) {
   return async (): Promise<never> => {
     emitCounter('coding_prove.browser.unavailable')
     throw new ProveSandboxApiMisuseError(
-      'kovo.browser: this run has no rendered browser bound; use kovo.get / kovo.fetchPageBundles instead',
+      `kovo.browser: this run has no rendered browser bound (${reason}); use kovo.get / kovo.fetchPageBundles instead`,
       'await kovo.browser.visit(persona, url, { attest?, timeoutMs? })',
       'browser_unavailable',
     )

@@ -68,14 +68,14 @@ export const COORDINATOR_TELEMETRY_DOCS =
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'
 
 /**
- * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types them optional for other
- * engines; {@link buildWorkerSystemPrompt} fails closed when any is absent (no silent prompt fallback).
+ * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
+ * other engines; {@link buildWorkerSystemPrompt} fails closed when either is absent (no silent prompt fallback).
  */
 export interface WorkerPromptRuntime {
   readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
   readonly personas?: readonly SwarmFloorPersona[]
   readonly repo: KovoScanRuntime['repo']
-  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
   readonly telemetry: Pick<KovoScanRuntime['telemetry'], 'recordCounter'>
 }
 
@@ -131,18 +131,11 @@ const WORKER_STATIC_HEAD: string = [
  */
 export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
   const { allowedOrigins: origins, personas, kernel } = rt
-  if (
-    origins === undefined ||
-    personas === undefined ||
-    kernel.listOracles === undefined ||
-    kernel.runProofScript === undefined
-  ) {
+  if (origins === undefined || personas === undefined) {
     throw new WorkerPromptRuntimeError(
       [
         origins === undefined ? 'allowedOrigins' : '',
         personas === undefined ? 'personas' : '',
-        kernel.listOracles === undefined ? 'kernel.listOracles' : '',
-        kernel.runProofScript === undefined ? 'kernel.runProofScript' : '',
       ].filter(Boolean),
     )
   }

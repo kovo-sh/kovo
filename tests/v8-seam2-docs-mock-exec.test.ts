@@ -29,7 +29,7 @@ import ts from 'typescript'
 
 import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { formatDerivedCapabilityHandle } from '../src/server/capability-ledger.ts'
+import { formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { events, findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'

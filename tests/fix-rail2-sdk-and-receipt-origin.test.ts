@@ -2,11 +2,12 @@
  * Rail-2 host seam regressions found by `mechanism-kit` cassette playback forensics:
  *  1. `ctx.http.get/.post/.put/.patch/.delete/.head/.options/.request/.send` were missing (`TypeError` → claims_missing).
  *  2. Descriptive arm roles (`anon_control`, `before_readback`, `victim_setup`, ...) were strict-rejected by the
- *     verify RPC instead of normalizing onto the canonical `setup|control|probe|cleanup` groups.
+ *     verify RPC instead of normalizing onto the canonical `setup|control|probe|cleanup` groups. The host owns that
+ *     mapping; the SDK never guesses — it canonicalizes only exact group names and forwards any other label raw.
  *  3. Signed host-transcript entries carry no origin, so transcript-adjudicated receipts carried `target.origin: ''`
  *     and failed schema validation before the kernel ever saw them.
  * (Signed entries still omit origin — populating it there wakes dormant kernel origin checks and needs kernel review — so
- * the adjudicator backfills from the same capture's host transcript records.)
+ * the transcript adjudicator backfills from an explicit host-recorded exchangeId -> origin map.)
  * Everything runs against a real `VerifyRpcServer` + `RequestBroker` + staged SDK `VerifyContext` over loopback.
  */
 import assert from 'node:assert/strict'
@@ -18,13 +19,11 @@ import test, { type TestContext } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { adjudicateScriptProofTranscript } from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
 import { adjudicateTranscript } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import {
   VERIFY_NONCE_ENV, VERIFY_RPC_CONTEXT_ENV, VERIFY_RPC_SOCKET_ENV, VERIFY_RPC_TOKEN_ENV, VerifyRpcServer,
 } from '../src/server/verify/rpc/verify-rpc.ts'
 import { normalizeSessionGroupRole } from '../src/server/verify/rpc/session-group-role.ts'
-import { withReproducerPrimitives } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import {
   VerifyContext, makeHttpApi, normalizeSessionGroupRole as sdkNormalizeSessionGroupRole, preflightHttpShape,
   type HttpOptions, type HttpTarget,
@@ -116,40 +115,37 @@ test('makeHttpApi: callable + request/send/verb helpers delegate to the same cal
   assert.equal('body' in (calls[11]!.options ?? {}), false)
 })
 
-test('session group roles: host normalizer maps descriptive arm labels, fails closed on the rest, and the SDK mirror agrees', () => {
-  for (const [raw, want] of ROLE_CASES) {
-    assert.equal(normalizeSessionGroupRole(raw), want, raw)
-    assert.equal(sdkNormalizeSessionGroupRole(raw), want, `sdk ${raw}`)
+test('session group roles: host normalizer maps descriptive arm labels and fails closed on the rest; the SDK accepts only canonical groups', () => {
+  for (const [raw, want] of ROLE_CASES) assert.equal(normalizeSessionGroupRole(raw), want, raw)
+  for (const raw of [...UNMAPPED_ROLES, undefined, 42]) assert.equal(normalizeSessionGroupRole(raw), null, String(raw))
+  // SDK: exact canonical group names only (trimmed); descriptive labels are never guessed onto a group.
+  for (const g of ['setup', 'control', 'probe', 'cleanup'] as const) {
+    assert.equal(sdkNormalizeSessionGroupRole(g), g)
+    assert.equal(sdkNormalizeSessionGroupRole(` ${g} `), g)
   }
-  for (const raw of [...UNMAPPED_ROLES, undefined, 42]) {
-    assert.equal(normalizeSessionGroupRole(raw), null, String(raw))
+  for (const [raw, want] of ROLE_CASES) if (raw !== want) assert.equal(sdkNormalizeSessionGroupRole(raw), null, `sdk must not guess ${raw}`)
+  for (const raw of [...UNMAPPED_ROLES, undefined, 42, 'Control', 'PROBE']) {
     assert.equal(sdkNormalizeSessionGroupRole(raw), null, `sdk ${String(raw)}`)
   }
-  // SDK preflight sends the canonical group (so the hop recorder classifies the arm exactly like the host).
-  assert.deepEqual(preflightHttpShape(opts({ role: 'anon_control' })), { arm: 'control', sessionGroupRole: 'control' })
-  assert.deepEqual(preflightHttpShape(opts({ role: 'victim_setup' })), { sessionGroupRole: 'setup' })
-  assert.deepEqual(preflightHttpShape(opts({ arm: 'privileged_control' })), { arm: 'control', sessionGroupRole: 'control' })
+  // SDK preflight forwards descriptive labels raw (the host maps or rejects them); canonical groups pass through.
+  assert.deepEqual(preflightHttpShape(opts({ role: 'anon_control' })), { sessionGroupRole: 'anon_control' })
+  assert.deepEqual(preflightHttpShape(opts({ role: 'victim_setup' })), { sessionGroupRole: 'victim_setup' })
+  assert.deepEqual(preflightHttpShape(opts({ arm: 'privileged_control' })), { arm: 'privileged_control', sessionGroupRole: 'privileged_control' })
+  assert.deepEqual(preflightHttpShape(opts({ role: ' control ' })), { arm: 'control', sessionGroupRole: 'control' })
   assert.deepEqual(preflightHttpShape({ role: 'readback' }), { arm: 'control', sessionGroupRole: 'control' })
   assert.deepEqual(preflightHttpShape(opts({ role: 'banana' })), { sessionGroupRole: 'banana' }, 'unmapped labels reach the host, which rejects them')
-})
-
-test('plain-reproducer shim wraps the SDK httpCall seam (so { credential } reaches every ctx.http form)', () => {
-  const shimmed = withReproducerPrimitives('export default async function (ctx) {}')
-  assert.match(shimmed, /P\.httpCall = function/)
-  assert.doesNotMatch(shimmed, /P\.http = function/)
-  assert.equal(typeof VerifyContext.prototype.httpCall, 'function')
 })
 
 test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and transcript receipts carry the probe origin', async t => {
   const { origin, server, ctx } = await startFixture(t, 'run-rail2-sdk-receipt')
   assert.equal(typeof ctx.http, 'function')
-  assert.equal(Object.hasOwn(ctx, 'http'), true, 'one HttpApi per context (own property → shim-wrapped httpCall stays on the prototype)')
+  assert.equal(Object.hasOwn(ctx, 'http'), true, 'one HttpApi per context (own property; httpCall stays on the prototype)')
 
   const seed = await ctx.http.post('/api/items', { title: 'seed' }, opts({ as: 'member_a', role: 'victim_seed' }))
   const anon = await ctx.http.get('/api/items/1', opts({ role: 'anon_control' }))
   const priv = await ctx.http.request('/api/items/1', opts({ as: 'member_a', role: 'privileged_control' }))
   const before = await ctx.http.send('/api/items/1', opts({ as: 'member_a', role: 'before_readback' }))
-  const patched = await ctx.http.patch('/api/items/1', opts({ json: { title: 'p' }, as: 'member_a', role: 'attack' }))
+  const patched = await ctx.http.patch('/api/items/1', { title: 'p' }, opts({ as: 'member_a', role: 'attack' }))
   const put = await ctx.http.put('/api/items/1', { title: 'q' }, { as: 'member_a' })
   const del = await ctx.http.delete('/api/items/2', opts({ as: 'member_a', role: 'teardown' }))
   const after = await ctx.http('/api/items/1', opts({ as: 'member_a', role: 'after_readback' }))
@@ -166,22 +162,9 @@ test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and
   const arms = new Map((signed.entries ?? []).map(e => [e.exchangeId, e.step.arm]))
   assert.deepEqual([seed, anon, priv, before, patched, put, del, after].map(ex => arms.get(ex.exchangeId)),
     ['setup', 'control', 'control', 'setup', 'probe', 'probe', 'cleanup', 'control'])
-  // Exact observed failure: the claim-less script seam re-adjudicated the transcript, the injection path built a
-  // receipt from signed entries (which carry no origin) → `target.origin: ''` → schema rejection before the kernel ran.
+  // Signed entries carry no origin; the host transcript records do, so the adjudicator backfills from them.
   const records = server.transcript.list()
   assert.ok(records.every(r => r.request?.origin === origin), 'host transcript records carry the request origin')
-  const view = { verdict: { confirmed: false, reason: 'claims_missing' }, receipt: null, compositeReceipt: null, hostTranscript: signed }
-  // `sqli` / `sql_injection` now alias to the query_differential custody path; `sqli_time` keeps the sqli-taxonomy single-hop receipt.
-  const adj = adjudicateScriptProofTranscript({
-    proof: { ...view, transcriptRecords: records },
-    runId: 'run-rail2-sdk-receipt',
-    vulnClassHint: 'sqli_time',
-    credentialProvenance: null,
-  })
-  assert.ok(adj, 'claims_missing transcript is adjudicated')
-  assert.equal(adj.adjudicatorPath, 'single_hop_kernel')
-  assert.doesNotMatch(adj.reason ?? '', /Receipt failed schema validation/, 'receipt target.origin is backfilled from the host-recorded probe exchange')
-  assert.equal(adj.confirmed, false, 'benign echo app must not confirm')
 
   // Direct adjudicator seam: an explicit exchangeId → origin map backfills; it never invents an origin it was not given.
   const term = { hostTranscript: signed, runId: 'run-rail2-sdk-receipt', personas: new Map(), vulnClassHint: 'sqli', terminalExchangeId: patched.exchangeId, credentialProvenance: null }

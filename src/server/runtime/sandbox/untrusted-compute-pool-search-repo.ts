@@ -7,7 +7,10 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { readRegularFile } from '../../core/fs/read-regular-file.ts'
 import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
-import { resolveRunSafetyBudgets } from '../../run-safety-budgets.ts'
+import {
+  RUN_SAFETY_BUDGET_HARD_CEILINGS,
+  resolveRunSafetyBudgets,
+} from '../../run-safety-budgets.ts'
 import { compileSafeClaimRegex, MAX_CLAIM_REGEX_HAYSTACK } from '../../safe-regex.ts'
 import { clampInt } from './untrusted-compute-pool-contract.ts'
 
@@ -26,12 +29,27 @@ export interface SearchRepoWorkerRequest {
   regex: boolean
   caseSensitive: boolean
   maxMatches: number
+  /** Per-call overrides of `searchRepoMaxFiles` / `searchRepoMaxBytes` / `searchRepoDeadlineMs` (host-resolved). */
   maxFiles?: number
   maxFileBytes?: number
   maxBytes?: number
   maxLineChars?: number
   deadlineMs?: number
 }
+
+/** Budgets the host resolves from operator env + registry before dispatch; the worker runs with `env: {}`. */
+export interface SearchRepoResolvedBudgets {
+  readonly deadlineMs: number
+  readonly maxBytes: number
+  readonly maxFiles: number
+}
+
+/** The payload that crosses the worker boundary: every scan budget is already resolved on the host. */
+export type ResolvedSearchRepoWorkerRequest = Omit<
+  SearchRepoWorkerRequest,
+  keyof SearchRepoResolvedBudgets
+> &
+  SearchRepoResolvedBudgets
 
 export interface SearchRepoWorkerResult {
   query: string
@@ -44,6 +62,7 @@ export interface SearchRepoWorkerResult {
   timedOut?: boolean
   deadlineMs: number
   maxBytes: number
+  maxFiles: number
   bytesScanned: number
   elapsedMs: number
   matches: Array<{ path: string; line: number; text: string }>
@@ -52,11 +71,55 @@ export interface SearchRepoWorkerResult {
 /** Dependency trees are noise, not secrets: skipped by name; secrets go through `isSensitiveRepoPath`. */
 const WORKER_REPO_DEPENDENCY_DIR = 'node_modules'
 
-// kovo-cap: physical:SEARCH_REPO_SCAN_OOM_GUARD — default files scanned per search_repo walk.
-const DEFAULT_WORKER_SEARCH_FILES = 4_000
 const DEFAULT_WORKER_SEARCH_FILE_BYTES = 512 * 1024
 // kovo-cap: physical:SEARCH_REPO_SCAN_OOM_GUARD — default per-match line excerpt width.
 const DEFAULT_WORKER_SEARCH_LINE_CHARS = 240
+
+const finiteOverride = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+
+/**
+ * Host-side half of the `search_repo` budget contract: resolves `searchRepoDeadlineMs` / `searchRepoMaxBytes` /
+ * `searchRepoMaxFiles` against the live host env (operator `KOVO_SEARCH_REPO_*` overrides) and per-call overrides,
+ * stamping the resolved numbers into the payload. Must run where `process.env` is real — never inside the worker.
+ */
+export function resolveSearchRepoWorkerRequest(payload: unknown): ResolvedSearchRepoWorkerRequest {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new TypeError('search_repo payload must be a request object.')
+  }
+  const request = payload as SearchRepoWorkerRequest
+  const deadlineMs = finiteOverride(request.deadlineMs)
+  const maxBytes = finiteOverride(request.maxBytes)
+  const maxFiles = finiteOverride(request.maxFiles)
+  const budgets = resolveRunSafetyBudgets({
+    overrides: {
+      ...(deadlineMs !== undefined ? { searchRepoDeadlineMs: deadlineMs } : {}),
+      ...(maxBytes !== undefined ? { searchRepoMaxBytes: maxBytes } : {}),
+      ...(maxFiles !== undefined ? { searchRepoMaxFiles: maxFiles } : {}),
+    },
+  })
+  return {
+    ...request,
+    deadlineMs: budgets.searchRepoDeadlineMs,
+    maxBytes: budgets.searchRepoMaxBytes,
+    maxFiles: budgets.searchRepoMaxFiles,
+  }
+}
+
+/** Worker-side half: a missing/invalid/over-ceiling budget fails closed (the worker env cannot resolve defaults). */
+function requireResolvedBudget(
+  value: unknown,
+  field: keyof SearchRepoResolvedBudgets,
+  ceiling: number,
+): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > ceiling) {
+    throw new RangeError(
+      `search_repo_budget_unresolved: ${field} must be a host-resolved integer in [1, ${ceiling}] (got ${String(value)}); ` +
+        'dispatch through resolveSearchRepoWorkerRequest on the host.',
+    )
+  }
+  return value
+}
 
 function isWorkerBinaryBuffer(buf: Buffer): boolean {
   const probeLen = Math.min(buf.length, 8_192)
@@ -67,10 +130,10 @@ function isWorkerBinaryBuffer(buf: Buffer): boolean {
 }
 
 /**
- * Single authoritative bounded repository scanner shared by the off-host `search_repo` worker
- * (`R4-H-15`) and sync test-compat entrypoints. Enforces `searchRepoMaxBytes`, `searchRepoDeadlineMs`,
- * the canonical `isSensitiveRepoPath` filter, `readRegularFile` descriptor reads, binary filtering, and
- * `compileSafeClaimRegex`.
+ * Single authoritative bounded repository scanner run by the off-host `search_repo` worker (`R4-H-15`). Enforces the
+ * host-resolved `searchRepoMaxBytes`, `searchRepoDeadlineMs` and `searchRepoMaxFiles` budgets (fail-closed when absent;
+ * callers resolve them with `resolveSearchRepoWorkerRequest`), the canonical `isSensitiveRepoPath` filter,
+ * `readRegularFile` descriptor reads, binary filtering, and `compileSafeClaimRegex`.
  */
 export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchRepoWorkerResult {
   const startedAt = performance.now()
@@ -78,16 +141,22 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
   if (!query || query.length > 256) {
     throw new Error('search_repo query must be a non-empty string up to 256 characters.')
   }
-  const budgets = resolveRunSafetyBudgets({
-    overrides: {
-      ...(request.deadlineMs !== undefined ? { searchRepoDeadlineMs: request.deadlineMs } : {}),
-      ...(request.maxBytes !== undefined ? { searchRepoMaxBytes: request.maxBytes } : {}),
-    },
-  })
-  const deadlineMs = budgets.searchRepoDeadlineMs
-  const maxBytes = budgets.searchRepoMaxBytes
+  const deadlineMs = requireResolvedBudget(
+    request.deadlineMs,
+    'deadlineMs',
+    RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoDeadlineMs,
+  )
+  const maxBytes = requireResolvedBudget(
+    request.maxBytes,
+    'maxBytes',
+    RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxBytes,
+  )
+  const maxFiles = requireResolvedBudget(
+    request.maxFiles,
+    'maxFiles',
+    RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxFiles,
+  )
   const maxMatches = clampInt(request.maxMatches, 50, 1, 200)
-  const maxFiles = clampInt(request.maxFiles, DEFAULT_WORKER_SEARCH_FILES, 1, 16_000)
   const maxFileBytes = clampInt(
     request.maxFileBytes,
     DEFAULT_WORKER_SEARCH_FILE_BYTES,
@@ -259,6 +328,7 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
     ...(timedOut ? { timedOut: true } : {}),
     deadlineMs,
     maxBytes,
+    maxFiles,
     bytesScanned: totalBytesScanned,
     elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
     matches,

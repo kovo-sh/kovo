@@ -28,6 +28,7 @@ import {
   bindRecordedEvidence,
   createProveHostFactLog,
   createProveHostKernel,
+  NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
@@ -192,6 +193,9 @@ async function proveOob(
     endSession: NO_SESSION_JARS,
     oobCustody: brokerPort(runId, drainMs),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
+    sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
@@ -327,6 +331,9 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       endSession: NO_SESSION_JARS,
       oobCustody: brokerPort(runId, 150),
       guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+      browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
+      sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
     })
     const script = `await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' }, role: 'probe' })`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
@@ -489,7 +496,7 @@ describe('(d) RBAC missing-premise diagnostic', () => {
         { id: 'owner1', tenant: 't-a', role: 'owner', authenticated: true },
         { id: 'member1', tenant: 't-a', role: 'member', authenticated: true },
       ],
-      getRoleDenialWitnesses: () => [],
+      getRoleDenialWitnesses: { kind: 'bound', witnesses: () => [] },
       send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
     })
     const outcome = await host.runProofScript({

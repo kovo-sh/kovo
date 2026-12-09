@@ -3,17 +3,16 @@
  *   - `ctx.prove.fileBoundary` / `ctx.prove.authTakeover` keep the host's structured rejection code (refused preflight
  *     or kernel rejection) via `recordPreflightFailure`, never erasing it into a generic `claims_missing`, and never
  *     record a claim-free success (the run `FindingSink` tap persists confirmations);
- *   - path-traversal / archive-slip labels route to the `ctx.prove.fileBoundary` recovery hint (<= 320 chars);
+ *   - `file_boundary` routes to the `ctx.prove.fileBoundary` recovery hint (<= 320 chars);
  *   - `normalizeQueryDiffAlias` is the one canonical query-differential alias normalizer.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createVerifyProveApi, type ProofHost } from '../worker/kovo_verify/kovo_verify.ts'
 import {
-  fileBoundaryAliasHint,
+  nonAuthzOracleOverrideHint,
   normalizeQueryDiffAlias,
 } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import { nonAuthzScriptUsageHint } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 
 type Recorded = {
   readonly claims: Array<{ ok: boolean; count: number }>
@@ -111,36 +110,20 @@ describe('ctx.prove.fileBoundary / authTakeover settle host rejections', () => {
   }
 })
 
-describe('file-boundary alias routing', () => {
-  const labels = [
-    'path_traversal',
-    'Directory-Traversal',
-    'lfi',
-    'zip_slip',
-    'archive slip',
-    'file_boundary',
-  ]
-  test('every path-traversal / archive-slip label teaches ctx.prove.fileBoundary within 320 chars', () => {
-    for (const label of labels) {
-      const hint = nonAuthzScriptUsageHint(label)
-      assert.ok(hint, label)
-      assert.equal(hint, fileBoundaryAliasHint(label), `${label}: one authoritative hint`)
-      assert.ok(hint.includes('ctx.prove.fileBoundary('), `${label}: names the SDK method`)
-      assert.ok(hint.includes('{{sentinelPath}}'), `${label}: names the host sentinel placeholder`)
-      assert.ok(hint.includes("'archive_slip'"), `${label}: names the write / archive mode`)
-      assert.equal(
-        hint.includes('booleanDiff'),
-        false,
-        `${label}: never the query-differential helper`,
-      )
-      assert.ok(hint.length <= 320, `${label}: ${hint.length} chars`)
-    }
+describe('file-boundary override hint', () => {
+  test('file_boundary teaches ctx.prove.fileBoundary within 320 chars', () => {
+    const hint = nonAuthzOracleOverrideHint('file_boundary')
+    assert.ok(hint)
+    assert.ok(hint.includes('ctx.prove.fileBoundary('), 'names the SDK method')
+    assert.ok(hint.includes('{{sentinelPath}}'), 'names the host sentinel placeholder')
+    assert.ok(hint.includes("'archive_slip'"), 'names the write / archive mode')
+    assert.equal(hint.includes('booleanDiff'), false, 'never the query-differential helper')
+    assert.ok(hint.length <= 320, `${hint.length} chars`)
   })
 
   test('non-file labels keep their existing routing', () => {
-    assert.equal(fileBoundaryAliasHint('sqli_boolean'), null)
-    assert.equal(fileBoundaryAliasHint(undefined), null)
-    assert.equal(nonAuthzScriptUsageHint('tenancy_canary'), null)
+    assert.equal(nonAuthzOracleOverrideHint('sqli_boolean'), null)
+    assert.equal(nonAuthzOracleOverrideHint('tenancy_canary'), null)
   })
 })
 
@@ -161,12 +144,5 @@ describe('normalizeQueryDiffAlias', () => {
   test('canonical ids and unrelated labels are not aliases', () => {
     for (const raw of ['sqli_boolean', 'nosqli', 'ssti', 'path_traversal', '', null, undefined])
       assert.equal(normalizeQueryDiffAlias(raw), null, String(raw))
-  })
-
-  test('aliases route to the canonical query-differential hint', () => {
-    const canonical = nonAuthzScriptUsageHint('sqli_boolean')
-    for (const raw of ['orm_injection', 'orm_field_injection', 'query_diff', 'query_differential'])
-      assert.equal(nonAuthzScriptUsageHint(raw), canonical, raw)
-    assert.equal(nonAuthzScriptUsageHint('nosql_injection'), nonAuthzScriptUsageHint('nosqli'))
   })
 })

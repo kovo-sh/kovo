@@ -121,16 +121,15 @@ RUN chmod 0644 /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/ko
   && chmod -R a+rX /opt/kovo-worker
 
 # Native-shell CLIs + canonical oracle examples live on the immutable rootfs (`/tmp` is tmpfs `noexec`).
-# `kovo-cli` passes its invoked name so the `kovo-{http,prove,board}` symlinks select the mode. They speak the
-# swarm NDJSON RPC when `KOVO_SWARM_RPC_SOCK` is set (`kovo-board` is swarm-only), else the per-session verify RPC
-# mounted read-only at `/kovo-rpc` (same channel as the kovo_verify SDK).
+# `kovo-cli` passes its invoked name so the `kovo-{http,prove}` symlinks select the mode. They speak the
+# per-session verify RPC mounted read-only at `/kovo-rpc` (same channel as the kovo_verify SDK).
 COPY bin/kovo-cli.ts /opt/kovo-worker/bin/kovo-cli.ts
 COPY examples/ /opt/kovo-examples/
 RUN chmod 0755 /opt/kovo-worker/bin \
   && chmod 0644 /opt/kovo-worker/bin/kovo-cli.ts \
   && printf '#!/bin/sh\nexec node --max-old-space-size=256 /opt/kovo-worker/bin/kovo-cli.ts "$(basename "$0")" "$@"\n' > /usr/local/bin/kovo-cli \
   && chmod 0755 /usr/local/bin/kovo-cli \
-  && for mode in http prove board; do ln -sf /usr/local/bin/kovo-cli "/usr/local/bin/kovo-${mode}"; done \
+  && for mode in http prove; do ln -sf /usr/local/bin/kovo-cli "/usr/local/bin/kovo-${mode}"; done \
   && chmod 0755 /opt/kovo-examples \
   && chmod 0444 /opt/kovo-examples/*.json \
   && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq 2 \

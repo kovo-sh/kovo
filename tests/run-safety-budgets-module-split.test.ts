@@ -16,7 +16,6 @@ import {
 import { resolveBranchEconomyBudgetsWith } from '../src/server/core/budgets/run-safety-budgets-branch-economy.ts'
 import { resolveRunSafetyBudgetsWith } from '../src/server/core/budgets/run-safety-budgets-run-scale.ts'
 import { resolvePolicyModelScanBudgetWith } from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
-import { resolveVerifyScriptSubmissionCapWith } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import * as policyGrammarBudgets from '../src/server/core/budgets/run-safety-budgets-policy-grammar.ts'
 import * as nonAuthzBudgets from '../src/server/core/budgets/run-safety-budgets-nonauthz.ts'
 import * as swarmBudgets from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
@@ -95,9 +94,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'V9_GLOBAL_TURN_BUDGET_DEFAULTS',
   'V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS',
   'VERIFY_PAYLOAD_MAX_LEAF_DEPTH',
-  'VERIFY_SCRIPT_CAP_DEFAULTS',
-  'VERIFY_SCRIPT_CAP_ENV_KEYS',
-  'VERIFY_SCRIPT_CAP_HARD_CEILINGS',
   'WITNESS_RESPONSE_MAX_JSON_LEAVES',
   'WITNESS_FLIGHT_MAX_STRUCTURAL_NODES',
   'SECONDARY_FK_SCAN_BUDGETS',
@@ -144,7 +140,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveSwarmTurnWindow',
   'resolveTargetLoadPolicy',
   'resolveV9GlobalTurnBudget',
-  'resolveVerifyScriptSubmissionCap',
   'runBoundedParallel',
   'runKeyedExclusive',
   'settledValuesOrThrow',
@@ -229,18 +224,10 @@ test('moved resolvers read only the tables they are handed', () => {
 
 test('moved resolvers default to the live process env when no env is passed', () => {
   const sealsKey = budgets.RUN_SAFETY_BUDGET_ENV_KEYS.maxSealsPerRun
-  const verifyKey = budgets.VERIFY_SCRIPT_CAP_ENV_KEYS.maxSubmissions
   const turnsKey = budgets.BRANCH_ECONOMY_ENV_KEYS.maxTurns
-  withLiveEnv({ [sealsKey]: '77', [verifyKey]: '9', [turnsKey]: '11' }, () => {
+  withLiveEnv({ [sealsKey]: '77', [turnsKey]: '11' }, () => {
     assert.equal(budgets.resolveRunSafetyBudgets().maxSealsPerRun, 77)
     assert.equal(resolveCapPrimitive(undefined, sealsKey, 1, 1_000), 77)
-    assert.deepEqual(
-      {
-        cap: budgets.resolveVerifyScriptSubmissionCap().cap,
-        source: budgets.resolveVerifyScriptSubmissionCap().source,
-      },
-      { cap: 9, source: 'env' },
-    )
     assert.equal(budgets.resolveBranchMaxTurns(), 11)
     assert.equal(budgets.resolveBranchEconomyBudgets().maxTurns, 11)
     assert.equal(
@@ -248,18 +235,6 @@ test('moved resolvers default to the live process env when no env is passed', ()
       budgets.DEFAULT_MAX_SEALS_PER_RUN,
     )
   })
-  assert.equal(budgets.resolveVerifyScriptSubmissionCap().source, 'default')
-  assert.equal(
-    resolveVerifyScriptSubmissionCapWith(
-      {
-        VERIFY_SCRIPT_CAP_DEFAULTS: budgets.VERIFY_SCRIPT_CAP_DEFAULTS,
-        VERIFY_SCRIPT_CAP_HARD_CEILINGS: budgets.VERIFY_SCRIPT_CAP_HARD_CEILINGS,
-        VERIFY_SCRIPT_CAP_ENV_KEYS: { maxSubmissions: 'KOVO_TEST_SPLIT_VERIFY_CAP' },
-      } as unknown as Parameters<typeof resolveVerifyScriptSubmissionCapWith>[0],
-      { env: { KOVO_TEST_SPLIT_VERIFY_CAP: '20' } },
-    ).cap,
-    20,
-  )
 })
 
 test('RunAsyncPollBudgetLedger binds the facade ceilings and the live env', () => {

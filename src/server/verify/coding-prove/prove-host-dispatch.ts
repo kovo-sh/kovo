@@ -15,6 +15,7 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { ProveHttpTransportError, transportReasonCodeOf } from './prove-transport-error.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   extractHandles,
   parseStructuredProveResponse,
@@ -116,11 +117,17 @@ export async function dispatchExchange(
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(rawBody, state.mints)
-  // Explore: a per-hop route-family lease (read for safe verbs) yields to active `--prove` write leases without
-  // serializing concurrent explore reads; proof rounds already hold their script-wide lease.
+  // Explore: a per-hop operation lease (read for safe verbs), keyed on the decoded request exactly like a `--prove`
+  // round's lease on the same operation, yields to active proof write leases without serializing concurrent explore
+  // reads; proof rounds already hold their script-wide lease.
   const hopLease = state.explore
     ? await core.rwLock.acquire(
-        routeFamilyKeyOf(resolvedUrl.origin, resolvedUrl.pathname),
+        routeFamilyKeyOf(resolvedUrl.origin, {
+          method,
+          path: `${resolvedUrl.pathname}${resolvedUrl.search}`,
+          headers: resolvedHeaders,
+          ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
+        }),
         isReplaySafeReadMethod(method) ? 'read' : 'write',
       )
     : undefined
@@ -272,9 +279,9 @@ export async function runProveWebsocket(
     throw new ProveHttpTransportError(`kovo.ws: ${(err as Error).message}`, `ws_${code}`)
   }
   let req: ReturnType<typeof planProveWebsocket>
+  let wsSend: CodingProveWsSend
   try {
-    if (!core.wsSend)
-      throw new ProveWsRequestError('unavailable', 'kovo.ws: no brokered WebSocket port')
+    wsSend = boundWebsocketSendOf(core.ws)
     req = planProveWebsocket(
       { ...input, persona },
       { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins },
@@ -286,7 +293,7 @@ export async function runProveWebsocket(
   }
   let res: Awaited<ReturnType<CodingProveWsSend>>
   try {
-    res = await core.wsSend(req.persona ?? null, req)
+    res = await wsSend(req.persona ?? null, req)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
     const msg = err instanceof Error ? err.message : String(err)
@@ -337,4 +344,19 @@ function recordWebsocketExchange(
     ...(input.role ? { roleTag: input.role } : {}),
     usedHandles: [],
   })
+}
+
+/** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */
+function boundWebsocketSendOf(port: ProveHostCore['ws']): CodingProveWsSend {
+  switch (port.kind) {
+    case 'bound':
+      return port.send
+    case 'unavailable':
+      throw new ProveWsRequestError(
+        'unavailable',
+        `kovo.ws: no brokered WebSocket port (${port.reason})`,
+      )
+    default:
+      return assertNever(port, 'ProveWebsocketPort')
+  }
 }

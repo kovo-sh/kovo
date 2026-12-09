@@ -500,31 +500,6 @@ export function findMarkerField(afterNode: unknown, beforeNode: unknown, marker:
 export const TENANCY_MUT_CANARY_RE = /^(?:kovo_tc_|kovo_canary_)[A-Za-z0-9_-]{22,128}$/
 export const snakeKey = (k: string): string => k.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase()
 
-/**
- * Host custody for an ownerless `attacker_mutation` mint (`ctx.canary.mint` without `principalId`, e.g. the per-vulnClass
- * shim default): the ONE named tenant whose authenticated requests carry it in path/query/body, attributed to the first
- * such persona. Anonymous carriers are ignored; a pre-set owner persona, an unknown or tenantless carrier persona, or
- * carriers from >= 2 tenants leave it ownerless (fail-closed). Returns the attributed record, or `null` when nothing changes.
- */
-export function attributeOwnerlessMutationMint(
-  mint: HostCanaryMintRecord,
-  exchanges: ReadonlyArray<{ readonly persona?: string | null; readonly pathAndQuery: string; readonly requestBody?: unknown; readonly requestJson?: unknown }>,
-  resolvePersona: (persona: string) => { readonly handle: string; readonly tenant: string | null } | undefined,
-): HostCanaryMintRecord | null {
-  if (mint.purpose !== 'attacker_mutation' || isNamedTenant(mint.ownerTenant) || norm(mint.ownerPersona) || !TENANCY_MUT_CANARY_RE.test(mint.canary)) return null
-  const ser = (v: unknown): string => { try { return typeof v === 'string' ? v : JSON.stringify(v) ?? '' } catch { return '' } }
-  let owner: { readonly handle: string; readonly tenant: string } | null = null
-  for (const ex of exchanges) {
-    if (!`${ex.pathAndQuery}\n${ser(ex.requestBody)}\n${ser(ex.requestJson)}`.includes(mint.canary)) continue
-    const key = norm(ex.persona)
-    if (!key || key === 'anon' || key === 'anonymous') continue
-    const id = resolvePersona(key), tenant = norm(id?.tenant)
-    if (!id || !isNamedTenant(tenant) || (owner && owner.tenant !== tenant)) return null
-    owner ??= { handle: id.handle, tenant }
-  }
-  return owner ? { ...mint, ownerPersona: owner.handle, ownerTenant: owner.tenant } : null
-}
-
 const SPEC_HTTP_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const SPEC_FORBIDDEN_HDR_RE = /^(?:authorization|proxy-authorization|cookie)$/i
 

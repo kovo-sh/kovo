@@ -29,10 +29,9 @@ import {
   DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES,
   NEGATIVE_EDGE_REASONS,
   canonicalPreconditionKey,
-  computeArtifactDigest,
-  formatDerivedCapabilityHandle,
   isDerivedCapabilityHandle,
 } from '../src/server/capability-ledger.ts'
+import { computeArtifactDigest, formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
