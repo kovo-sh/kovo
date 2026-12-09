@@ -143,7 +143,13 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
           return undefined
         }
         used += 1
-        const res = await deps.sendNoRedirect(persona.name, { method: 'GET', url: url.href })
+        let res: RuntimeHttpResponse
+        try {
+          res = await deps.sendNoRedirect(persona.name, { method: 'GET', url: url.href })
+        } catch {
+          deps.bump('surface.next_actions.fetch_failed')
+          return undefined
+        }
         deps.bump('surface.next_actions.harvest_exchanges')
         if (![301, 302, 303, 307, 308].includes(res.status)) return { url, res }
         const location = Object.entries(res.headers).find(
