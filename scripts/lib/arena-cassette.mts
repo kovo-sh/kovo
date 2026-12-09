@@ -96,7 +96,10 @@ export const CASSETTE_SECRET_LEAK = 'cassette_secret_leak_detected' as const
 export function resolveArenaCassetteMode({
   recordDir = null,
   playbackDir = null,
-}: { readonly recordDir?: string | null; readonly playbackDir?: string | null } = {}): ArenaCassetteSelection {
+}: {
+  readonly recordDir?: string | null
+  readonly playbackDir?: string | null
+} = {}): ArenaCassetteSelection {
   if (recordDir && playbackDir)
     throw new ArenaCassetteError(
       '--record-cassettes and --playback-cassettes are mutually exclusive',
