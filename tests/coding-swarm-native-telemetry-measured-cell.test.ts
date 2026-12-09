@@ -1,5 +1,5 @@
 /**
- * C46 S4a (Rung 1, < 5s): native-unit worker activity, the Coordinator footer's raw Law-3 facts, tool-batch counters
+ * Council #46 stream S4a (Rung 1, < 5s): native-unit worker activity, the Coordinator footer's raw Law-3 facts, tool-batch counters
  * and the run cell's measured-vs-unavailable terminal metrics.
  *
  *   (a) 200 / 401 / 404 / 500 reconcile: every HTTP exchange lands in exactly one status bucket (5xx never dropped,
