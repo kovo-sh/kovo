@@ -5,11 +5,12 @@
 Every engineer and agent (Opus, Sol, Neon) starts from one design rule: **prefer general, universal host primitives + LLM-first reasoning** over framework-specific crawlers, hardcoded regex extractors, brittle payload shapers, or heuristic lookup tables.
 
 - **Universal Gate Question** — apply across the entire system (**discovery, verification choreography, payload synthesis, browser/bundle inspection, and engine design**):
-  *"Could a strong human researcher with general tools (`read source`, `kovo.get`/`kovo.fetchPageBundles`, `kovo.browser`, `/kovo-scratch`, `kovo-run | jq/rg`, `prove`) solve this across any framework without framework-specific pre-harvesting or shaping?"*
+  _"Could a strong human researcher with general tools (`read source`, `kovo.get`/`kovo.fetchPageBundles`, `kovo.browser`, `/kovo-scratch`, `kovo-run | jq/rg`, `prove`) solve this across any framework without framework-specific pre-harvesting or shaping?"_
   - **Yes** → strengthen the universal primitive or LLM prompt/capability so it generalizes across frameworks. Keep framework-specific crawlers, extractors, and payload shapers out.
   - **No** → build a framework-agnostic host primitive: auth custody, universal wire codecs, `prove-host`, the untouched `0`-FP kernel, or untruncated bundle/scratch inspection.
 - **Clear ownership split:** the **host** owns auth custody, universal wire codecs, `prove-host`, the untouched `0`-FP kernel, and an advisory starting `/surface/` map. The **LLM** owns framework-specific navigation, bundle/ID resolution, payload synthesis, and multi-step reasoning.
-- **Deletion-first cutover:** when a universal primitive replaces a narrow heuristic or legacy dual path, **delete the old code in the same change** — net LOC and cognitive load must trend *down*.
+- **Deletion-first cutover:** when a universal primitive replaces a narrow heuristic or legacy dual path, **delete the old code in the same change** — net LOC and cognitive load must trend _down_.
+- **No autonomous compaction (`NO-AUTONOMOUS-COMPACTION`):** Never add, remove, or change conversation-history / tool-output compaction or context-rewriting policies autonomously (arbitrary compaction destroys prompt caching and working context). Any change to compaction requires explicit operator sign-off via a human-only `<pino-action>` card with **NO `recommended` option**.
 
 ## Environment, safety & credentials
 
@@ -34,7 +35,7 @@ Kovo's product telemetry (`src/server/orchestration/telemetry/telemetry.ts`, hoo
 
 ## Room orchestration & multi-stream rules
 
-Orchestrator-only rules live in `.agents/skills/room-manager/SKILL.md` §6 (room hosts also load `.agents/skills/coordinator/SKILL.md`). Every worker: stays inside its exclusive file lease (one writer per file, branch `agents/<stream>`); commits a WIP checkpoint within ~15 minutes or at each milestone; never pushes or touches `main` unless asked (merges go only through `scripts/merge-stream.sh <branch>`). Opus-first and Rush routing: `room-manager` §3 and `coordinator` *Worker Dispatch* (fallback only on exit `42` / quota / capacity, never sticky).
+Orchestrator-only rules live in `.agents/skills/room-manager/SKILL.md` §6 (room hosts also load `.agents/skills/coordinator/SKILL.md`). Every worker: stays inside its exclusive file lease (one writer per file, branch `agents/<stream>`); commits a WIP checkpoint within ~15 minutes or at each milestone; never pushes or touches `main` unless asked (merges go only through `scripts/merge-stream.sh <branch>`). Opus-first and Rush routing: `room-manager` §3 and `coordinator` _Worker Dispatch_ (fallback only on exit `42` / quota / capacity, never sticky).
 
 ## Meta-process: product-first and the inner loop
 
