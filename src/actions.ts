@@ -295,6 +295,23 @@ export const readArtifact = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, artifactId: id }))
   .handler(({ data }) => runsRpc.readArtifact(actionContext(), data))
 
+// Read-only, jailed + scrubbed run-file inspector (`scratch/<runId>` / `artifacts/<runId>`); 4096 = PATH_MAX.
+const runFsRequest = {
+  projectId: id,
+  runId: id,
+  root: z.enum(['scratch', 'artifacts']),
+  path: z.string().max(4096),
+  offset: z.number().int().min(0).optional(),
+}
+
+export const listRunFilesAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ ...runFsRequest, limit: z.number().int().min(1).optional() }))
+  .handler(({ data }) => runsRpc.listRunFiles(actionContext(), data))
+
+export const readRunFileSliceAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ ...runFsRequest, limitBytes: z.number().int().min(1).optional() }))
+  .handler(({ data }) => runsRpc.readRunFileSlice(actionContext(), data))
+
 export const readExchange = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, exchangeId: id }))
   .handler(({ data }) => runsRpc.readExchange(actionContext(), data))

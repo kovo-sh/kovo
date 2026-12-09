@@ -292,9 +292,11 @@ export function sweepOrphansWithSnapshot(
     join(host.dataDir, 'scratch'),
     ...host.scratchDirs.map(dir => resolve(dir)),
   ])
+  // A run-keyed scratch dir (`scratch/<runId>`) is retained for as long as its run row is (`liveRunIds`), not only
+  // while the run is active: the operator run-file inspector reads it. TTL purge of the run row releases it here.
   const isProtectedName: NameMatcher = name => {
     const runId = parseRunId(name)
-    if (runId !== null && protectedRunIds.has(runId)) return true
+    if (runId !== null && (protectedRunIds.has(runId) || liveRunIds.has(runId))) return true
     const sessionId = parseSessionId(name)
     return sessionId !== null && activeSessionIds.has(sessionId)
   }

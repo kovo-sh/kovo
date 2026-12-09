@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -189,7 +189,6 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       'phase0.stage',
       'phase0.discovery',
       'phase0.completed',
-      'phase0.crawl_paged',
       'phase0.read_paged',
       'phase0.privileged_surface',
       'phase0.code_slices',
@@ -280,7 +279,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       { id: 'ex-4', assignmentId: 'worker-round0', origin: 'https://app.acme-cloud.example', method: 'GET', pathAndQuery: '/', status: 200 },
     ]
 
-    // 1. Historical / already-running run WITHOUT phase0.stage (only phase0.crawl_paged)
+    // 1. Historical run WITHOUT phase0.stage: its legacy phase0.crawl_paged event is ignored; endpoints drive the stage
     const historical = deriveRound0PipelineState(makeRound0Input({
       assignment: { requestsUsed: 148 },
       detail: {
@@ -805,6 +804,63 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       }
       const overflow1440 = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       assert.equal(overflow1440, false, 'Zero horizontal overflow at 1440x900')
+      assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`)
+    })
+
+    it('Run files viewer: jailed scratch listing, scrubbed preview, zero overflow at 1280x720 and 1440x900', async t => {
+      if (skipReason || !page || !kovo) {
+        t.skip(skipReason ?? 'Playwright unavailable')
+        return
+      }
+      const scratch = join(kovo.dataDir, 'scratch', runId)
+      mkdirSync(join(scratch, 'outputs'), { recursive: true })
+      const canary = 'canaryBearerValue0123456789abcdef'
+      const longLine = 'x'.repeat(600)
+      writeFileSync(join(scratch, 'outputs', 'turn-1.txt'), `Authorization: Bearer ${canary}\n${longLine}\ndone\n`)
+      symlinkSync('/etc/hostname', join(scratch, 'escape-link'))
+
+      const shotDir = process.env.ROUND0_SCREENSHOT_DIR
+      for (const [width, height] of [[1280, 720], [1440, 900]] as const) {
+        await page.setViewportSize({ width, height })
+        await page.goto(`${kovo.origin}/runs/${runId}?view=workflow&sel=worker:${round0WorkerId}`, { waitUntil: 'domcontentloaded' })
+        await page.getByRole('tab', { name: /Evidence/ }).click()
+        const trigger = page.getByRole('button', { name: /Run files/ })
+        await trigger.waitFor({ state: 'visible', timeout: 10_000 })
+        await trigger.click()
+        const viewer = page.locator('[data-run-files]')
+        await viewer.getByRole('button', { name: /outputs/ }).click()
+        await viewer.getByRole('button', { name: /turn-1\.txt/ }).click()
+        const preview = page.locator('[data-run-file-preview] pre')
+        await preview.waitFor({ state: 'visible', timeout: 10_000 })
+        const text = await preview.innerText()
+        assert.equal(text.includes(canary), false, 'Preview must never show the raw bearer value')
+        assert.ok(text.includes('done'), 'Preview must render the scrubbed file body')
+        await viewer.getByRole('button', { name: 'scratch', exact: true }).click()
+        assert.equal(await viewer.getByRole('button', { name: /escape-link/ }).isDisabled(), true, 'Symlinks are never openable')
+        await viewer.getByRole('button', { name: /outputs/ }).click()
+        await viewer.getByRole('button', { name: /turn-1\.txt/ }).click()
+        await preview.waitFor({ state: 'visible', timeout: 10_000 })
+        await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+        if (shotDir) {
+          mkdirSync(shotDir, { recursive: true })
+          await viewer.scrollIntoViewIfNeeded()
+          await page.screenshot({ path: join(shotDir, `run-files-${width}x${height}.png`) })
+        }
+        const geo: { docOverflow: boolean; viewerOverflow: boolean; clipped: (string | null)[] } = await page.evaluate(() => {
+          const root = document.querySelector<HTMLElement>('[data-run-files]')
+          const clipped = [...(root?.querySelectorAll<HTMLElement>('button') ?? [])]
+            .filter(el => el.scrollHeight > el.clientHeight + 2)
+            .map(el => el.textContent)
+          return {
+            docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            viewerOverflow: root ? root.scrollWidth > root.clientWidth : true,
+            clipped,
+          }
+        })
+        assert.equal(geo.docOverflow, false, `Zero horizontal overflow at ${width}x${height}`)
+        assert.equal(geo.viewerOverflow, false, `Run files viewer must not overflow at ${width}x${height}`)
+        assert.deepEqual(geo.clipped, [], 'Run files controls must not clip text')
+      }
       assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`)
     })
   })

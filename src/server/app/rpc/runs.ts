@@ -1,14 +1,18 @@
 /** RPC handlers for run lifecycle, commands, and run-scoped readers (`src/actions.ts` run server functions). */
 import type { z } from 'zod'
 import type { newRun, runCommand } from '../../../domain.ts'
+import { personaSecrets, resolveRunPersonas } from '../../boundary/custody/vault.ts'
 import { runDiscoverySubdomainsForRun } from '../../discovery/surface/subdomain-discovery.ts'
 import type { RunDiscoverySubdomainsResult } from '../../discovery/surface/subdomain-discovery.ts'
 import { modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteRunWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
 import { recordRunStartedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
+import { isZdrModeEnabled } from '../../redact.ts'
 import { readWorkerSession } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
+import { listRunFiles, readRunFileSlice, resolveRunFsDir } from './run-fs-jail.ts'
+import type { RunFsRoot } from './run-fs-jail.ts'
 
 export const SUBDOMAIN_DISCOVERY_TIMEOUT_MS = 30_000
 
@@ -236,6 +240,38 @@ function readRunWorkerSession({ store }: ActionContext, data: { runId: string; w
   return readWorkerSession(store(), data.runId, data.workerId)
 }
 
+interface RunFsRequest {
+  projectId: string
+  runId: string
+  root: RunFsRoot
+  path: string
+  offset?: number
+}
+
+/**
+ * Ownership + scrub scope for run-file reads: the run must exist AND belong to `projectId` (another project's run is
+ * never readable through a guessed run id); the jailed root is keyed by the verified run's own id.
+ */
+function runFsScope(db: Store, data: RunFsRequest) {
+  const run = db.run(data.runId)
+  if (run.projectId !== data.projectId) throw new Error('RUN_FS_FORBIDDEN: run does not belong to this project.')
+  return {
+    dir: resolveRunFsDir(db.directory, data.root, run.id),
+    secrets: personaSecrets(resolveRunPersonas(db, run.projectId, run.approvedPersonaIds)),
+    zdr: isZdrModeEnabled(),
+  }
+}
+
+function listRunFilesRpc({ store }: ActionContext, data: RunFsRequest & { limit?: number }) {
+  const { dir, secrets, zdr } = runFsScope(store(), data)
+  return listRunFiles(dir, data.path, { secrets, zdr, offset: data.offset, limit: data.limit })
+}
+
+function readRunFileSliceRpc({ store }: ActionContext, data: RunFsRequest & { limitBytes?: number }) {
+  const { dir, secrets, zdr } = runFsScope(store(), data)
+  return readRunFileSlice(dir, data.path, { secrets, zdr, offset: data.offset, limitBytes: data.limitBytes })
+}
+
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const runsRpc = Object.freeze({
   createRun,
@@ -246,4 +282,6 @@ export const runsRpc = Object.freeze({
   searchRunExchanges,
   readGraphDigest,
   readRunWorkerSession,
+  listRunFiles: listRunFilesRpc,
+  readRunFileSlice: readRunFileSliceRpc,
 })
