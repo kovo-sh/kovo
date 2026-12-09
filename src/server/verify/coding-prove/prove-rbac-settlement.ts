@@ -9,7 +9,8 @@
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else `control`, else the
  * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. `--guard-anchor` (or the round's `kovo.bind({ guardAnchor })`)
  * binds a host-verified source guard premise per round; with neither and no live-ledger premise, a mounted source repo
- * auto-resolves the probe operation's verified route guard (same AST verification: a resolved deny-exit body only). The
+ * auto-resolves the probe operation's verified route guard, or the verified guard of the same-file sibling handlers the
+ * policy model attests the unguarded route against (same AST verification: a resolved deny-exit body only). The
  * untouched kernel judges premise, control and probe.
  */
 import { createPersonaRankPort } from '../../core/auth/persona-rank.ts'
@@ -208,30 +209,48 @@ function verifiedGuardBase(
   }
 }
 
+/** Auto-resolution outcome: a bound route guard, or why the mounted repo bound none (`null` reason: no repo / fact). */
+type AutoGuardResolution =
+  | {
+      readonly kind: 'bound'
+      readonly premise: IntraTenantRolePremise
+      readonly anchor: string
+    }
+  | { readonly kind: 'unbound'; readonly reason: string | null }
+
 /**
  * No `--guard-anchor` / `kovo.bind({ guardAnchor })` and no live-ledger premise: the mounted repo auto-resolves the
- * probe operation's verified route guard (`guardAnchors.resolve`: policy-model site re-verified by the AST verifier,
- * so only a resolved deny-exit body binds) as a `target` premise. No repo, no verified guard => null (unchanged path).
+ * probe operation's verified route guard (`guardAnchors.resolve`: the route's own policy-model site, or for a route
+ * the model attests as an unguarded sibling of guarded same-file handlers the sibling's guard, either re-verified by
+ * the AST verifier so only a resolved deny-exit body binds) as a `target` premise. Nothing verified => `unbound`.
  */
 function autoResolvedGuardPremise(
   deps: ProveRbacSettlementDeps,
   probe: RecordedProveExchange,
-): { readonly premise: IntraTenantRolePremise; readonly anchor: string } | null {
-  if (deps.guardAnchors.kind !== 'mounted') return null
+): AutoGuardResolution {
+  if (deps.guardAnchors.kind !== 'mounted') return { kind: 'unbound', reason: null }
   const view = toRbacExchange(probe)
   const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
-  if (!fact) return null
+  if (!fact) return { kind: 'unbound', reason: null }
   const res = deps.guardAnchors.resolve({ operationKey: fact.operationKey })
   if (res.kind === 'unresolved') {
     deps.onCounter(`coding_prove.guard_anchor.auto_unresolved.${res.reason}`)
-    return null
+    return { kind: 'unbound', reason: res.reason }
   }
   deps.onCounter('coding_prove.guard_anchor.auto_resolved')
   return {
+    kind: 'bound',
     premise: { ...verifiedGuardBase(res.verdict, fact.operationKey), scope: 'target' },
     anchor: res.anchor,
   }
 }
+
+/** Missing-premise suffix naming why the mounted repo auto-bound no route guard, and the guarded-sibling evidence route. */
+const autoGuardMissNote = (reason: string): string =>
+  ` auto_guard_anchor_unresolved=${reason}: neither the probe route nor a same-file sibling handler of the same` +
+  ' resource carries a host-verified role guard; bind the guard that protects this route with kovo.bind({ guardAnchor:' +
+  " '<file:line>' }) (a same-file middleware / role check with a deny exit), or record a guarded sibling witness" +
+  ' (an outranking persona 2xx and the probe persona 403 on one sibling route) before the probe.'
 
 /** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
 export interface PremiseHintProbe {
@@ -464,7 +483,7 @@ export async function settleProveIntraTenantRbac(
 
   // White-box parity with a named anchor: the probe operation's verified route guard, only when nothing else bound.
   const auto = premise || namedAnchor ? null : autoResolvedGuardPremise(deps, probe)
-  if (auto) premise = auto.premise
+  if (auto?.kind === 'bound') premise = auto.premise
   const toKernel = (ex: RecordedProveExchange) => toRbacExchange(ex, extraTranscript.length)
   // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
   const readbackField =
@@ -502,8 +521,8 @@ export async function settleProveIntraTenantRbac(
               { method: probe.method, template: resolvedPath, status: probe.status },
               denialWitnessCount,
               unresolved,
-            )
-          : `${verdict.reason}${auto ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`,
+            ) + (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '')
+          : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`,
     }
   }
   return {
