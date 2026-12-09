@@ -170,7 +170,7 @@ describe('request-admission facade split', () => {
   })
 
   test('mutation classifier stays bound to the facade strict JSON validator (fails closed)', () => {
-    assert.equal(facade.inspectJsonRpcPayload(rpc('users.getProfile')).allReadNamed, true)
+    assert.equal(facade.inspectJsonRpcPayload(rpc('users.getProfile')).hasMutationMethod, true)
     assert.equal(
       facade.inspectJsonRpcPayload(rpc('users.deleteAccount')).hasDestructiveMethod,
       true,
@@ -211,7 +211,7 @@ describe('request-admission facade split', () => {
     )
     assert.equal(consulted, 1)
     assert.equal(rejecting.malformed, true)
-    assert.equal(rejecting.allReadNamed, false)
+    assert.equal(rejecting.hasMutationMethod, true)
   })
 
   test('engine base screens redirect hops through the facade destructive-content seam', () => {
