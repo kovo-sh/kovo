@@ -1,0 +1,262 @@
+/**
+ * Explore exchange archive + explore-only `kovo.state`, over a real loopback HTTP target.
+ *
+ * A 128 KiB response whose benign reference marker sits past byte 100,000 is fetched inside a real explore round
+ * (`runExploreRound` over a real `node:vm` realm + `VmRejectionScope`). The full exact-scrubbed body must land in
+ * `<scratch>/exchanges/<runTag>-e1.body` with a matching SHA-256, while the fake sentinel credentials (request
+ * `authorization` / `cookie`, response `set-cookie`, and their echoes in the body) never reach disk.
+ * `openExploreState` must persist across two separate explore rounds; `createProveDisabledState` must refuse every
+ * access inside `--prove` rounds.
+ *
+ * Defensive QA verification only: every exchange is a benign loopback GET against a test-owned fixture.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createContext } from 'node:vm'
+import { after, before, describe, test } from 'node:test'
+
+import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  createProveDisabledState,
+  ExploreStateError,
+  type ExploreRecordedExchange,
+  type ExploreRoundIo,
+  openExploreState,
+  type ProveExploreExchange,
+  runExploreRound,
+} from '../src/server/verify/coding-prove/prove-explore.ts'
+import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
+
+const AUTH_SENTINEL = 'tok-sentinel-auth-5f0c9a7e31d4'
+const COOKIE_SENTINEL = 'sid-sentinel-cookie-8b2e6d4c90aa'
+const SET_COOKIE_SENTINEL = 'rotated-sentinel-session-3c7f1e9b'
+const MARKER = 'exportRef:"ref_marker_44a1b2c3"'
+const BODY_BYTES = 128 * 1024
+
+function bigBody(): string {
+  const head = `{"echo":"${AUTH_SENTINEL} ${COOKIE_SENTINEL}","pad":"`
+  const filler = 'a'.repeat(100_500 - head.length)
+  const tail = `${MARKER} ${SET_COOKIE_SENTINEL}`
+  return `${head}${filler}${tail}`.padEnd(BODY_BYTES - 2, 'b') + '"}'
+}
+
+const BODY = bigBody()
+let origin = ''
+const dirs: string[] = []
+const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const authed = req.headers.authorization === `Bearer ${AUTH_SENTINEL}`
+  const body = authed ? BODY : '{"error":"unauthenticated"}'
+  res.writeHead(authed ? 200 : 401, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'set-cookie': `sess=${SET_COOKIE_SENTINEL}; Path=/; HttpOnly`,
+  })
+  res.end(body)
+})
+
+before(async () => {
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+after(() => {
+  server.close()
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
+
+function scratch(): string {
+  const d = mkdtempSync(join(tmpdir(), 'kovo-explore-archive-'))
+  dirs.push(d)
+  return d
+}
+
+/** One explore round whose `kovo.http` is a real loopback fetch recording host-shaped exchanges. */
+function openRound() {
+  const exchanges: ExploreRecordedExchange[] = []
+  const http = async (persona: string, pathAndQuery: string) => {
+    const requestHeaders = {
+      authorization: `Bearer ${AUTH_SENTINEL}`,
+      cookie: `theme=dark; sid=${COOKIE_SENTINEL}`,
+      accept: 'application/json',
+    }
+    const res = await fetch(`${origin}${pathAndQuery}`, { headers: requestHeaders })
+    const responseBody = await res.text()
+    exchanges.push({
+      exchangeId: `x${exchanges.length + 1}`,
+      actorPersona: persona,
+      method: 'GET',
+      origin,
+      pathAndQuery,
+      status: res.status,
+      requestHeaders,
+      requestBody: undefined,
+      responseHeaders: Object.fromEntries(res.headers.entries()),
+      responseBody,
+    })
+    return { status: res.status, bytes: responseBody.length }
+  }
+  return (io: ExploreRoundIo) => {
+    const vmContext = createContext({ kovo: { http, ...(io.state ? { state: io.state } : {}) } })
+    return {
+      vmContext,
+      scope: openVmRejectionScope(vmContext),
+      roundAbort: new AbortController(),
+      deferred: [],
+      notes: new Map(),
+      exchanges,
+      consoleSnapshot: () => [],
+      scrub: (t: string) => t,
+    }
+  }
+}
+
+function deps(counters: Map<string, number>, archive?: { scratchDir: string; runTag: string }) {
+  return {
+    timeoutMs: 2_000,
+    onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+    reasonCodeOf: (err: unknown) => (err instanceof ExploreStateError ? err.reasonCode : undefined),
+    errorClassOf: () => 'script_error' as const,
+    ...(archive ? { archive } : {}),
+  }
+}
+
+describe('explore exchange archive', () => {
+  test('writes the full exact-scrubbed 128 KiB body with digest; zero sentinel bytes on disk', async () => {
+    const dir = scratch()
+    const counters = new Map<string, number>()
+    const out = await runExploreRound(
+      { script: "await kovo.http('alice', '/orgs/o1/export?page=1')" },
+      openRound(),
+      deps(counters, { scratchDir: dir, runTag: 'r1' }),
+    )
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.equal(counters.get('coding_prove.explore.exchange_archived'), 1)
+    const ex = out.exchanges[0] as ProveExploreExchange
+    const a = ex.archive
+    assert.ok(a, `archive ref missing (${ex.archiveError})`)
+    assert.equal(a.artifact, '/kovo-scratch/exchanges/r1-e1.body')
+    assert.equal(a.contentType, 'application/json; charset=utf-8')
+    assert.equal(a.bodyTruncated, false)
+    assert.ok(a.bodyBytes >= 128_000, `bodyBytes=${a.bodyBytes}`)
+    // Inline preview stays bounded; the archive carries the rest.
+    assert.ok(Buffer.byteLength(ex.preview, 'utf8') < 1200)
+    assert.ok(!ex.preview.includes(MARKER))
+
+    const exDir = join(dir, 'exchanges')
+    assert.deepEqual(readdirSync(exDir).sort(), ['r1-e1.body', 'r1-e1.meta.json'])
+    const bodyBuf = readFileSync(join(exDir, 'r1-e1.body'))
+    assert.equal(bodyBuf.length, a.bodyBytes)
+    const digest = `sha256:${createHash('sha256').update(bodyBuf).digest('hex')}`
+    assert.equal(a.bodyDigest, digest)
+    const at = bodyBuf.indexOf(MARKER)
+    assert.ok(at > 100_000, `marker at ${at}`)
+    assert.equal(statSync(join(exDir, 'r1-e1.body')).mode & 0o777, 0o640)
+
+    const metaText = readFileSync(join(exDir, 'r1-e1.meta.json'), 'utf8')
+    const meta = JSON.parse(metaText) as Record<string, unknown>
+    assert.equal(meta['status'], 200)
+    assert.equal(meta['method'], 'GET')
+    assert.equal(meta['url'], `${origin}/orgs/o1/export?page=1`)
+    assert.equal(meta['bodyDigest'], digest)
+    assert.equal(meta['bodyBytes'], bodyBuf.length)
+    assert.equal((meta['requestHeaders'] as Record<string, string>)['accept'], 'application/json')
+    for (const secret of [AUTH_SENTINEL, COOKIE_SENTINEL, SET_COOKIE_SENTINEL]) {
+      assert.equal(bodyBuf.includes(secret), false, 'sentinel credential reached the archived body')
+      assert.equal(metaText.includes(secret), false, 'sentinel credential reached the archive meta')
+      assert.equal(ex.preview.includes(secret), false, 'sentinel credential reached the preview')
+    }
+
+    const rendered = renderExploreRun('r1', out)
+    assert.match(
+      rendered,
+      /body: \/kovo-scratch\/exchanges\/r1-e1\.body application\/json; charset=utf-8 \d+ B/,
+    )
+    assert.ok(!rendered.includes('bodyTruncated'))
+  })
+
+  test('no scratch dir -> no archive; a failed write is surfaced, never silent', async () => {
+    const counters = new Map<string, number>()
+    const plain = await runExploreRound(
+      { script: "await kovo.http('alice', '/a')" },
+      openRound(),
+      deps(counters),
+    )
+    assert.equal((plain.exchanges[0] as ProveExploreExchange).archive, undefined)
+    const bad = await runExploreRound(
+      { script: "await kovo.http('alice', '/a')" },
+      openRound(),
+      deps(counters, { scratchDir: scratch(), runTag: '../escape' }),
+    )
+    const ex = bad.exchanges[0] as ProveExploreExchange
+    assert.equal(ex.archive, undefined)
+    assert.equal(ex.archiveError, 'archive_write_failed')
+    assert.equal(counters.get('coding_prove.explore.exchange_archive_failed'), 1)
+    assert.match(renderExploreRun('r2', bad), /body: archive failed \(archive_write_failed\)/)
+  })
+})
+
+describe('explore-only kovo.state', () => {
+  test('persists across two separate explore rounds; mutations counted; file is owner-only', async () => {
+    const dir = scratch()
+    const counters = new Map<string, number>()
+    const first = await runExploreRound(
+      { script: "kovo.state.set('cursor', { page: 2, ids: ['a', 'b'] }); 'saved'" },
+      openRound(),
+      deps(counters, { scratchDir: dir, runTag: 's1' }),
+    )
+    assert.equal(first.ok, true, JSON.stringify(first.error))
+    const second = await runExploreRound(
+      { script: "({ cursor: kovo.state.get('cursor'), keys: kovo.state.keys() })" },
+      openRound(),
+      deps(counters, { scratchDir: dir, runTag: 's2' }),
+    )
+    assert.equal(second.ok, true, JSON.stringify(second.error))
+    assert.deepEqual(second.returnValue, { cursor: { page: 2, ids: ['a', 'b'] }, keys: ['cursor'] })
+    assert.equal(counters.get('coding_prove.explore.state_ops'), 1)
+    assert.equal(statSync(join(dir, 'state.json')).mode & 0o777, 0o600)
+
+    // No scratch dir -> no `kovo.state` is bound at all.
+    const none = await runExploreRound(
+      { script: 'typeof kovo.state' },
+      openRound(),
+      deps(new Map()),
+    )
+    assert.equal(none.returnValue, 'undefined')
+
+    const s = openExploreState(dir, {
+      onCounter: n => counters.set(n, (counters.get(n) ?? 0) + 1),
+    })
+    assert.equal(s.del('cursor'), true)
+    assert.deepEqual(s.all(), {})
+    assert.equal(counters.get('coding_prove.explore.state_ops'), 2)
+    assert.throws(
+      () => s.set('n', 10n),
+      (e: unknown) => e instanceof ExploreStateError && e.reasonCode === 'state_not_serializable',
+    )
+  })
+
+  test('scrubs minted secrets before persisting', () => {
+    const dir = scratch()
+    const s = openExploreState(dir, { scrub: t => t.split('plain-mint-9931').join('kovo_exp_h1') })
+    s.set('k', { v: 'id=plain-mint-9931' })
+    assert.ok(!readFileSync(join(dir, 'state.json'), 'utf8').includes('plain-mint-9931'))
+    assert.deepEqual(s.get('k'), { v: 'id=kovo_exp_h1' })
+  })
+
+  test('prove rounds fail closed on any access (state_unavailable_in_prove)', () => {
+    for (const round of [1, 2] as const) {
+      const s = createProveDisabledState(round)
+      const refused = (e: unknown) =>
+        e instanceof ExploreStateError && e.reasonCode === 'state_unavailable_in_prove'
+      assert.throws(() => s.get('k'), refused)
+      assert.throws(() => s.set('k', 1), refused)
+      assert.throws(() => s.keys(), refused)
+      assert.throws(() => 'get' in s, refused)
+      assert.throws(() => Object.keys(s), refused)
+    }
+  })
+})

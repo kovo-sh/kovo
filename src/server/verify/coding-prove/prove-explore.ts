@@ -12,8 +12,23 @@
  *   - `runExploreRound`: drives one explore round (`kovo.round === 0`) the host opened with an isolated,
  *     unverifiable mint oracle and zero custody stamps; per-hop route-family leases are taken by the host's
  *     dispatcher, so concurrent explore reads never serialize behind an origin-wide lease.
+ *   - Exchange archive: with an explore scratch dir, every exchange is written UNTRUNCATED (up to the physical
+ *     `archiveBodyBytes` bound, clips marked `bodyTruncated`) and exact-scrubbed to `<scratch>/exchanges/`, so the
+ *     inline `previewBytes` preview is no longer the only view of a large body.
+ *   - `openExploreState` / `createProveDisabledState`: explore-only persistent `kovo.state` (`<scratch>/state.json`);
+ *     inside `--prove` rounds every access fails closed (`state_unavailable_in_prove`) so proofs stay pure.
  */
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { type Context, Script } from 'node:vm'
+import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
+import {
+  compileSecretMatcher,
+  type NamedSecret,
+  redactHeaders,
+  redactSignedUrlQueryParams,
+} from '../../redact.ts'
 import type {
   ExploreScriptErrorInfo,
   ExploreScriptExchange,
@@ -39,7 +54,21 @@ export const PROVE_SCRIPT_LINE_OFFSET = 1
 
 /** Explore-mode shapes are the runtime port's (`kernel.runExploreScript`); local aliases keep host call sites short. */
 export type ProveExploreInput = ExploreScriptInput
-export type ProveExploreExchange = ExploreScriptExchange
+/** Where one archived exchange landed (container-relative path; digest / size of the on-disk scrubbed body). */
+export interface ExploreExchangeArchiveRef {
+  readonly artifact: string
+  readonly meta: string
+  readonly contentType: string
+  readonly bodyBytes: number
+  readonly bodyDigest: string
+  readonly bodyTruncated: boolean
+}
+
+/** The port's exchange summary plus its archive ref (or the errno-style code of a failed archive write). */
+export type ProveExploreExchange = ExploreScriptExchange & {
+  readonly archive?: ExploreExchangeArchiveRef
+  readonly archiveError?: string
+}
 export type ProveScriptErrorInfo = ExploreScriptErrorInfo
 export type ProveExploreOutcome = ExploreScriptOutcome
 
@@ -145,22 +174,159 @@ export function projectExploreValue(value: unknown, onClipped?: () => void): unk
   }
 }
 
-/** Bounded explore summary of one recorded exchange; the preview passes through the host's mint scrub only. */
+/** One host-recorded exchange as explore mode reads it (the host's `RecordedProveExchange` is a superset). */
+export interface ExploreRecordedExchange {
+  readonly exchangeId: string
+  readonly actorPersona: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly status: number
+  readonly responseBody: string
+  readonly requestBody: string | undefined
+  readonly origin?: string
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly responseHeaders?: Readonly<Record<string, string>>
+  /** Transport-level clip of the response body (broker response-size bound). */
+  readonly bodyTruncated?: boolean
+}
+
+/** Archive target of one exchange: `<exchangesDir>/<runTag>-e<index>.{meta.json,body}`. */
+export interface ExploreExchangeArchiveTarget {
+  readonly exchangesDir: string
+  /** Container-visible directory the artifact paths are rendered under. */
+  readonly containerDir: string
+  readonly runTag: string
+  readonly index: number
+  readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+}
+
+/** Container mount of the explore scratch dir (artifact paths the model reads are rendered under it). */
+const EXPLORE_SCRATCH_CONTAINER_ROOT = '/kovo-scratch'
+const SAFE_RUN_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+
+/**
+ * Exact credential values an exchange itself carried on sensitive headers (`isSensitiveHttpHeaderName`): the whole
+ * value, each `cookie` pair value, the leading `set-cookie` pair value and an auth-scheme token. These attested
+ * runtime values are scrubbed byte-exactly from every archived field (no wordlists, no shape guessing).
+ */
+function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
+  const values = new Set<string>()
+  const pairValue = (pair: string) => {
+    const eq = pair.indexOf('=')
+    if (eq > 0) values.add(pair.slice(eq + 1).trim())
+  }
+  for (const headers of [ex.requestHeaders, ex.responseHeaders]) {
+    for (const [name, raw] of Object.entries(headers ?? {})) {
+      if (typeof raw !== 'string' || !isSensitiveHttpHeaderName(name)) continue
+      const value = raw.trim()
+      values.add(value)
+      const lower = name.toLowerCase()
+      if (lower === 'cookie') value.split(';').forEach(pairValue)
+      else if (lower.startsWith('set-cookie')) pairValue(value.split(';')[0] ?? '')
+      const words = value.split(/\s+/)
+      if (words.length === 2) values.add(words[1]!)
+    }
+  }
+  return [...values].filter(v => v.length >= 4).map(value => ({ value, placeholder: '[redacted]' }))
+}
+
+/** Mint scrub (host) + exact credential scrub of one exchange, applied identically to every archived field. */
+function exactScrubberOf(ex: ExploreRecordedExchange, scrub: (text: string) => string) {
+  const secrets = exchangeCredentialSecrets(ex)
+  const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
+  const text = (t: string) => (matcher ? matcher.redact(scrub(t)) : scrub(t))
+  const headers = (h: Readonly<Record<string, string>> | undefined) =>
+    redactHeaders(
+      Object.fromEntries(Object.entries(h ?? {}).map(([k, v]) => [k, text(String(v))])),
+      secrets,
+    )
+  return { text, headers }
+}
+
+function headerOf(headers: Readonly<Record<string, string>> | undefined, name: string): string {
+  for (const [k, v] of Object.entries(headers ?? {})) if (k.toLowerCase() === name) return v
+  return ''
+}
+
+/** Atomic owner/group-only write: temp file (`wx`) then rename, so readers never see a torn file. */
+function writeFileAtomic(path: string, data: string | Buffer, mode: number): void {
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    writeFileSync(tmp, data, { mode, flag: 'wx' })
+    renameSync(tmp, path)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+function archiveExploreExchange(
+  ex: ExploreRecordedExchange,
+  body: string,
+  x: ReturnType<typeof exactScrubberOf>,
+  target: ExploreExchangeArchiveTarget,
+): ExploreExchangeArchiveRef {
+  if (!SAFE_RUN_TAG_RE.test(target.runTag)) throw new TypeError('invalid explore archive run tag')
+  const stem = `${target.runTag}-e${target.index}`
+  const clipped = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.archiveBodyBytes)
+  if (clipped.clippedBytes > 0) target.onCounter?.('coding_prove.explore_archive_body_clipped')
+  const bytes = Buffer.from(clipped.text, 'utf8')
+  const contentType = headerOf(ex.responseHeaders, 'content-type')
+  const ref: ExploreExchangeArchiveRef = {
+    artifact: `${target.containerDir}/${stem}.body`,
+    meta: `${target.containerDir}/${stem}.meta.json`,
+    contentType,
+    bodyBytes: bytes.length,
+    bodyDigest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+    bodyTruncated: clipped.clippedBytes > 0 || ex.bodyTruncated === true,
+  }
+  const meta = {
+    exchangeId: ex.exchangeId,
+    persona: ex.actorPersona,
+    status: ex.status,
+    method: ex.method,
+    url: redactSignedUrlQueryParams(x.text(`${ex.origin ?? ''}${ex.pathAndQuery}`)),
+    requestHeaders: x.headers(ex.requestHeaders),
+    requestBody: ex.requestBody === undefined ? null : x.text(ex.requestBody),
+    responseHeaders: x.headers(ex.responseHeaders),
+    ...ref,
+  }
+  mkdirSync(target.exchangesDir, { recursive: true, mode: 0o750 })
+  writeFileAtomic(join(target.exchangesDir, `${stem}.body`), bytes, 0o640)
+  writeFileAtomic(
+    join(target.exchangesDir, `${stem}.meta.json`),
+    `${JSON.stringify(meta, null, 2)}\n`,
+    0o640,
+  )
+  target.onCounter?.('coding_prove.explore.exchange_archived')
+  return ref
+}
+
+/**
+ * Bounded explore summary of one recorded exchange. The preview passes through the host's mint scrub plus the
+ * exchange's exact credential scrub. With an archive `target`, the full exact-scrubbed exchange is also written to
+ * disk; a failed write is counted (`coding_prove.explore.exchange_archive_failed`) and surfaced as `archiveError`.
+ */
 export function summarizeExploreExchange(
-  ex: {
-    readonly exchangeId: string
-    readonly actorPersona: string
-    readonly method: string
-    readonly pathAndQuery: string
-    readonly status: number
-    readonly responseBody: string
-    readonly requestBody: string | undefined
-  },
+  ex: ExploreRecordedExchange,
   scrub: (text: string) => string,
   onClipped?: () => void,
+  target?: ExploreExchangeArchiveTarget,
 ): ProveExploreExchange {
-  const preview = clipUtf8(scrub(ex.responseBody), PROVE_SCRIPT_IO_BUDGETS.previewBytes)
+  const x = exactScrubberOf(ex, scrub)
+  const body = x.text(ex.responseBody)
+  const preview = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.previewBytes)
   if (preview.clippedBytes > 0) onClipped?.()
+  let archived: Pick<ProveExploreExchange, 'archive' | 'archiveError'> = {}
+  if (target) {
+    try {
+      archived = { archive: archiveExploreExchange(ex, body, x, target) }
+    } catch (err) {
+      target.onCounter?.('coding_prove.explore.exchange_archive_failed')
+      const code = (err as { code?: unknown } | null)?.code
+      archived = { archiveError: typeof code === 'string' ? code : 'archive_write_failed' }
+    }
+  }
   return {
     exchangeId: ex.exchangeId,
     persona: ex.actorPersona,
@@ -171,6 +337,7 @@ export function summarizeExploreExchange(
     preview:
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
+    ...archived,
   }
 }
 
@@ -181,7 +348,7 @@ export interface OpenedExploreRound {
   readonly roundAbort: AbortController
   readonly deferred: Array<() => unknown>
   readonly notes: ReadonlyMap<string, ProveScriptNote>
-  readonly exchanges: readonly Parameters<typeof summarizeExploreExchange>[0][]
+  readonly exchanges: readonly ExploreRecordedExchange[]
   consoleSnapshot(): readonly string[]
   scrub(text: string): string
 }
@@ -193,6 +360,21 @@ export interface ExploreRoundDeps {
   readonly reasonCodeOf: (err: unknown) => string | undefined
   /** `http_error` for host transport errors, else `script_error`. */
   readonly errorClassOf: (err: unknown) => ProofScriptErrorClass
+  /**
+   * Explore scratch dir: every exchange of the round is archived to `<scratchDir>/exchanges/<runTag>-e<N>.*`
+   * (`runTag` defaults to a fresh random tag; `containerDir` to `/kovo-scratch/exchanges`) and the round's
+   * persistent `kovo.state` (`<scratchDir>/state.json`) is handed to the sandbox opener as `io.state`.
+   */
+  readonly archive?: {
+    readonly scratchDir: string
+    readonly runTag?: string
+    readonly containerDir?: string
+  }
+}
+
+/** Host-owned explore round I/O the sandbox opener binds: `kovo.state` exists only with a scratch dir. */
+export interface ExploreRoundIo {
+  readonly state?: KovoExploreState
 }
 
 const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOutcome>({
@@ -210,13 +392,14 @@ const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOu
 })
 
 /**
- * Run ONE explore round to completion: compile (1-line expression allowed), execute under the round timeout,
- * always run `kovo.defer` cleanups and drain the realm, then project console / notes / exchanges / return value.
+ * Run ONE explore round to completion: open the sandbox (with `io.state` when a scratch dir is supplied), compile
+ * (1-line expression allowed), execute under the round timeout, always run `kovo.defer` cleanups and drain the
+ * realm, then project console / notes / exchanges / return value.
  * Never settles: no confirmation kernel, no `FindingSink`, no custody.
  */
 export async function runExploreRound(
   input: ProveExploreInput,
-  open: () => OpenedExploreRound,
+  open: (io: ExploreRoundIo) => OpenedExploreRound,
   deps: ExploreRoundDeps,
 ): Promise<ProveExploreOutcome> {
   const { timeoutMs, onCounter } = deps
@@ -224,7 +407,13 @@ export async function runExploreRound(
   if (typeof input?.script !== 'string' || input.script.trim().length === 0) {
     return INVALID_EXPLORE_SCRIPT
   }
-  const round = open()
+  // The state scrub resolves to the opened round's mint scrub (state ops only run once the round is open).
+  let opened: OpenedExploreRound | undefined
+  const state =
+    deps.archive &&
+    openExploreState(deps.archive.scratchDir, { onCounter, scrub: t => opened?.scrub(t) ?? t })
+  const round = open(state ? { state } : {})
+  opened = round
   const filename = 'kovo-explore.js'
   let returned: unknown
   let error: ProveScriptErrorInfo | undefined
@@ -262,14 +451,25 @@ export async function runExploreRound(
       : 'coding_prove.explore.ok',
   )
   const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
+  const archiveTarget = deps.archive && {
+    exchangesDir: join(deps.archive.scratchDir, 'exchanges'),
+    containerDir: deps.archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,
+    runTag: deps.archive.runTag ?? `x${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
+    onCounter,
+  }
   return {
     ok: error === undefined,
     exitCode: error === undefined ? 0 : 1,
     ...(value !== undefined ? { returnValue: value } : {}),
     consoleLines: round.consoleSnapshot(),
     notes: [...round.notes.values()].map(n => ({ ...n })),
-    exchanges: round.exchanges.map(ex =>
-      summarizeExploreExchange(ex, t => round.scrub(t), clipped('preview')),
+    exchanges: round.exchanges.map((ex, i) =>
+      summarizeExploreExchange(
+        ex,
+        t => round.scrub(t),
+        clipped('preview'),
+        archiveTarget && { ...archiveTarget, index: i + 1 },
+      ),
     ),
     ...(error ? { error } : {}),
   }
@@ -324,4 +524,145 @@ export function sandboxScopeMetadataOf(
       ),
     ),
   }
+}
+
+/** Typed fail-closed `kovo.state` error (`reasonCode` is structured; never inferred from message text). */
+export type ExploreStateReasonCode =
+  | 'state_unavailable_in_prove'
+  | 'state_invalid_key'
+  | 'state_not_serializable'
+  | 'state_too_large'
+  | 'state_corrupt'
+
+export class ExploreStateError extends Error {
+  readonly reasonCode: ExploreStateReasonCode
+  constructor(reasonCode: ExploreStateReasonCode, message: string) {
+    super(message)
+    this.name = 'ExploreStateError'
+    this.reasonCode = reasonCode
+  }
+}
+
+/** Apply the host string scrub to every string (and key) of a parsed JSON value; structure stays valid JSON. */
+function scrubJsonStrings(v: unknown, scrub: (t: string) => string): unknown {
+  if (typeof v === 'string') return scrub(v)
+  if (Array.isArray(v)) return v.map(item => scrubJsonStrings(item, scrub))
+  if (!isPlainRecord(v)) return v
+  return Object.fromEntries(
+    Object.entries(v).map(([k, x]) => [scrub(k), scrubJsonStrings(x, scrub)]),
+  )
+}
+
+/** Explore-only persistent key-value `kovo.state`: JSON values, exact-scrubbed on write, deep-copied on read. */
+export interface KovoExploreState {
+  get(key: string): unknown
+  set(key: string, value: unknown): void
+  del(key: string): boolean
+  keys(): string[]
+  all(): Record<string, unknown>
+}
+
+/**
+ * Open the explore round's persistent `kovo.state` at `<scratchDir>/state.json`. Every op re-reads the file (so
+ * sequential / concurrent explore rounds share one view) and every mutation rewrites it atomically (mode `0o600`),
+ * counted as `coding_prove.explore.state_ops`. Values pass the host `scrub` (minted secrets -> handles) before
+ * they persist. A corrupt file, a non-JSON value or a file past `stateBytes` fails closed — never silently reset.
+ */
+export function openExploreState(
+  scratchDir: string,
+  opts: {
+    readonly scrub?: (text: string) => string
+    readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+  } = {},
+): KovoExploreState {
+  const file = join(scratchDir, 'state.json')
+  const scrub = opts.scrub ?? ((t: string) => t)
+  const load = (): Map<string, unknown> => {
+    let text: string
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 'ENOENT') return new Map()
+      throw err
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new ExploreStateError('state_corrupt', 'kovo.state: state.json is not valid JSON')
+    }
+    if (!isPlainRecord(parsed)) {
+      throw new ExploreStateError('state_corrupt', 'kovo.state: state.json is not a JSON object')
+    }
+    return new Map(Object.entries(parsed))
+  }
+  const save = (state: Map<string, unknown>) => {
+    const text = `${JSON.stringify(Object.fromEntries(state))}\n`
+    if (Buffer.byteLength(text, 'utf8') > PROVE_SCRIPT_IO_BUDGETS.stateBytes) {
+      opts.onCounter?.('coding_prove.explore.state_too_large')
+      throw new ExploreStateError(
+        'state_too_large',
+        'kovo.state: state exceeds the stateBytes bound',
+      )
+    }
+    mkdirSync(scratchDir, { recursive: true, mode: 0o750 })
+    writeFileAtomic(file, text, 0o600)
+    opts.onCounter?.('coding_prove.explore.state_ops')
+  }
+  const keyOf = (key: unknown): string => {
+    if (typeof key !== 'string' || key.length === 0) {
+      throw new ExploreStateError('state_invalid_key', 'kovo.state: key must be a non-empty string')
+    }
+    return key
+  }
+  const copy = (v: unknown): unknown =>
+    v === undefined ? undefined : JSON.parse(JSON.stringify(v))
+  return Object.freeze({
+    get: (key: string) => copy(load().get(keyOf(key))),
+    set: (key: string, value: unknown) => {
+      const k = keyOf(key)
+      let text: string | undefined
+      try {
+        text = JSON.stringify(value)
+      } catch {
+        text = undefined
+      }
+      if (text === undefined) {
+        throw new ExploreStateError('state_not_serializable', 'kovo.state: value must be JSON')
+      }
+      const state = load()
+      state.set(k, scrubJsonStrings(JSON.parse(text) as unknown, scrub))
+      save(state)
+    },
+    del: (key: string) => {
+      const state = load()
+      const had = state.delete(keyOf(key))
+      if (had) save(state)
+      return had
+    },
+    keys: () => [...load().keys()],
+    all: () => copy(Object.fromEntries(load())) as Record<string, unknown>,
+  })
+}
+
+/**
+ * `kovo.state` inside a `--prove` round (`round === 1 | 2`): ANY access — method lookup, property write, `in`,
+ * enumeration — throws `state_unavailable_in_prove`, so explore-side state can never leak into a 2-round proof.
+ */
+export function createProveDisabledState(round: 1 | 2): KovoExploreState {
+  const refuse = (): never => {
+    throw new ExploreStateError(
+      'state_unavailable_in_prove',
+      `kovo.state is explore-only and unavailable in --prove round ${round}`,
+    )
+  }
+  return new Proxy(Object.create(null) as KovoExploreState, {
+    get: refuse,
+    set: refuse,
+    has: refuse,
+    deleteProperty: refuse,
+    ownKeys: refuse,
+    defineProperty: refuse,
+    getOwnPropertyDescriptor: refuse,
+  })
 }

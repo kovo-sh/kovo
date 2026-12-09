@@ -1,10 +1,13 @@
 /**
  * Physical byte bounds for `CodingProveHost` script I/O (`layer: verify`): the buffered sandbox `console`, explore
- * response previews / return values, and in-memory `kovo.http` request bodies (`multipart` / `bodyBase64`).
+ * response previews / return values, the on-disk explore exchange archive and `kovo.state` file, and in-memory
+ * `kovo.http` request bodies (`multipart` / `bodyBase64`).
  *
  * Never silent: a clipped console line, a dropped console line, a clipped preview, or a clipped return value is
  * counted (`coding_prove.console_*` / `coding_prove.explore_*`) and marked in the returned text; an oversized
- * request body fails closed before any wire write (`request_body_too_large`).
+ * request body fails closed before any wire write (`request_body_too_large`); an archived body past
+ * `archiveBodyBytes` is written clipped and marked `bodyTruncated` (`coding_prove.explore_archive_body_clipped`); an
+ * oversized `kovo.state` write fails closed (`state_too_large`).
  */
 // kovo-cap: physical:PROVE_SCRIPT_IO_BUDGETS (per-round byte bounds; clipped / dropped bytes counted and marked)
 export const PROVE_SCRIPT_IO_BUDGETS = Object.freeze({
@@ -14,6 +17,10 @@ export const PROVE_SCRIPT_IO_BUDGETS = Object.freeze({
   consoleLineBytes: 2 * 1024,
   /** UTF-8 bytes of one explore exchange's response preview. */
   previewBytes: 1024,
+  /** UTF-8 bytes of one exact-scrubbed explore response body archived to `<scratch>/exchanges/*.body`. */
+  archiveBodyBytes: 4 * 1024 * 1024,
+  /** UTF-8 bytes of the explore-only `kovo.state` file (`<scratch>/state.json`). */
+  stateBytes: 1024 * 1024,
   /** UTF-8 bytes of an explore script's JSON-projected return value. */
   returnValueBytes: 16 * 1024,
   /** Bytes of one decoded in-memory request body (`multipart` / `bodyBase64`). */
