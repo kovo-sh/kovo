@@ -1,5 +1,5 @@
 /**
- * SL4 fix stream 1 — live engine integrity (Rung-1, <5s):
+ * Live engine failure surfacing (Rung-1, <5s):
  *   1. a refused `recordLlmSpend` write is surfaced and its USD stays in a fail-closed backlog the run-limit checks
  *      add to persisted spend (a DB write failure can never let a run overrun `budgetUsd`);
  *   2. a `turn_limit` run surfaces only ITS final assistant message, never an earlier job's / earlier turn's answer;
@@ -7,16 +7,20 @@
  *   4. `coordinator.unavailable` carries the scrubbed, bounded failure cause instead of erasing it.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
+import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import {
   createLlmSpendLedger,
+  LLM_SPEND_PERSIST_FAILED_COUNTER,
   type LlmSpendPersistFailure,
 } from '../src/server/engine/llm-spend-ledger.ts'
+import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
 import {
   coordinatorFailureCause,
   startReconCoordinatorChat,
@@ -24,7 +28,13 @@ import {
 import type { ExecReconPlannerHost } from '../src/server/orchestration/planner/exec-recon-planner-state.ts'
 import { turnLimitFinalText } from '../src/server/runtime/agent/agent-session.ts'
 import { BudgetExceededError, ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
-import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import {
+  privateModelProfiles,
+  saveModelProfile,
+  selectProfilePool,
+  type ResolvedModelProfile,
+} from '../src/server/runtime/llm/model-settings.ts'
+import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../src/server/run-safety-budgets.ts'
 import { events } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -33,6 +43,7 @@ import {
   WorkerSessionUnreadableError,
 } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { createMockResponsesServer } from './sim/mock-provider.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const dirs: string[] = []
@@ -40,7 +51,7 @@ after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
-describe('1. LLM spend ledger (live-turn-driver)', () => {
+describe('LLM spend ledger (live-turn-driver)', () => {
   const fakeStore = (row: { spentUsd: number; budgetUsd: number }, failing: { on: boolean }) => {
     const writes: Array<{ usd: number; tokens: number; turns: number }> = []
     return {
@@ -130,18 +141,143 @@ describe('1. LLM spend ledger (live-turn-driver)', () => {
     assert.doesNotThrow(() => guards.assertRunLimit())
   })
 
-  it('live-turn-driver routes every spend write through the ledger (no swallowed recordLlmSpend)', () => {
-    const src = readFileSync(
-      new URL('../src/server/engine/live-turn-driver.ts', import.meta.url),
-      'utf8',
+  it('createV9TurnDriver: a refused spend write is counted and stops the next turn on budget (no overrun)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kovo-spend-ledger-driver-'))
+    dirs.push(dataDir)
+    await withEnv(
+      {
+        KOVO_DATA_DIR: dataDir,
+        KOVO_OFFLINE: undefined,
+        KOVO_PROVIDER_NO_TOKEN_MS: undefined,
+        KOVO_ALLOW_LOCAL_LAB: '1',
+        KOVO_ALLOW_LOCAL_MODEL: '1',
+      },
+      async () => {
+        const mock = await createMockResponsesServer({
+          strategy: () => ({
+            kind: 'tool_calls',
+            calls: [{ name: 'complete', arguments: { summary: 'ok' } }],
+          }),
+        })
+        const store = new Store(mkdtempSync(join(dataDir, 'store-')), { autoRecover: false })
+        const runId = `run-spend-ledger-${randomUUID()}`
+        const row = { id: runId, spentUsd: 0, budgetUsd: 0.000_001 }
+        let refusedWrites = 0
+        const storage = new Proxy(store, {
+          get(target, prop) {
+            if (prop === 'event') return () => undefined
+            if (prop === 'run') return () => row
+            if (prop === 'recordLlmSpend') {
+              return () => {
+                refusedWrites += 1
+                throw Object.assign(new Error('database is locked'), {
+                  code: 'ERR_SQLITE_ERROR',
+                  errcode: 5,
+                })
+              }
+            }
+            const value = Reflect.get(target, prop, target) as unknown
+            return typeof value === 'function'
+              ? (value as (...a: unknown[]) => unknown).bind(target)
+              : value
+          },
+        })
+        try {
+          await saveModelProfile(
+            {
+              name: 'spend-ledger-fixture',
+              endpoint: mock.baseUrl,
+              model: 'spend-ledger-model',
+              protocol: 'responses',
+              key: `sk-ledger-${randomUUID().replace(/-/g, '')}`,
+              priority: 400,
+              enabled: true,
+              contextWindow: 128_000,
+              maxTokens: 2048,
+              thinkingLevel: 'off',
+              roleAffinity: 'any',
+              inputCostPerMtok: 500,
+              cachedInputCostPerMtok: 0,
+              outputCostPerMtok: 0,
+            },
+            store,
+            { skipConnectionCheck: true },
+          )
+          const metrics: {
+            costUsd: number
+            tokens: number
+            terminationReason: 'completed'
+            traceCounters?: Record<string, number>
+          } = { costUsd: 0, tokens: 0, terminationReason: 'completed' }
+          const driver = createV9TurnDriver({
+            storage,
+            signal: new AbortController().signal,
+            run: {
+              id: runId,
+              projectId: 'project-spend-ledger',
+              budgetUsd: 50,
+              candidates: [],
+              approved: [],
+            } as never,
+            pool: selectProfilePool(privateModelProfiles(store)),
+            secrets: [],
+            metrics,
+            deadlineMs: Date.now() + 30_000,
+            maxDurationMs: 60_000,
+            turnTimeouts: {
+              firstEventTimeoutMs: 2_000,
+              idleTimeoutMs: 2_000,
+              totalTimeoutMs: 4_000,
+            },
+            checkRunLimit: () => null, // the persisted row never shows the spend: only the backlog can stop the run
+            assertRunLimit: () => undefined,
+          })
+          const turn = (n: number) =>
+            ({
+              asset: {
+                assetId: 'asset_ledger',
+                title: 'asset_ledger',
+                score: 50,
+                routes: [],
+                invariants: [],
+                signals: [],
+              } as never,
+              branchId: 'b_ledger',
+              turn: n,
+              toolNames: ['bash'],
+              messages: [
+                { role: 'system', content: 'Verify the contract. '.repeat(50) },
+                { role: 'user', content: `Go (turn ${n}).` },
+              ],
+            }) as Option7TurnRequest
+
+          const served = await driver(turn(1))
+          assert.equal(served[0]?.tool, 'complete')
+          assert.ok(refusedWrites >= 1, 'the spend write was attempted and refused')
+          assert.ok(
+            (metrics.traceCounters?.[LLM_SPEND_PERSIST_FAILED_COUNTER] ?? 0) >= 1,
+            'the refused write is surfaced',
+          )
+          const callsAfterTurn1 = mock.telemetry.requests.length
+
+          assert.deepEqual(await driver(turn(2)), [])
+          assert.equal(metrics.terminationReason, 'budget_exhausted')
+          assert.equal(
+            mock.telemetry.requests.length,
+            callsAfterTurn1,
+            'no further provider call past the budget',
+          )
+        } finally {
+          runAllRunDisposers(runId)
+          store.close()
+          await mock.close()
+        }
+      },
     )
-    assert.doesNotMatch(src, /recordLlmSpend/)
-    assert.match(src, /spend\.record\(\{ usd: u\.costUsd, tokens, turns: 1 \}\)/)
-    assert.match(src, /\.\.\.spend\.guardRunLimits\(input\)/)
   })
 })
 
-describe('2. turn_limit terminal text (agent-session)', () => {
+describe('turn_limit terminal text (agent-session)', () => {
   const text = (t: string) => [{ role: 'assistant', content: [{ type: 'text', text: t }] }]
   const call = [
     { role: 'assistant', content: [{ type: 'toolCall', id: 'c', name: 'bash', arguments: {} }] },
@@ -179,7 +315,7 @@ describe('2. turn_limit terminal text (agent-session)', () => {
   })
 })
 
-describe('3 + 4. store-backed failure surfacing', () => {
+describe('worker session + coordinator failure surfacing', () => {
   it('readWorkerSession throws a typed error on a corrupt session DB and the coordinator keeps the failure cause', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'kovo-sl4-fix1-'))
     dirs.push(dataDir)
@@ -220,7 +356,7 @@ describe('3 + 4. store-backed failure surfacing', () => {
           },
         )
 
-        // 4: a failed coordinator turn (empty profile pool) keeps its cause on the event.
+        // A failed coordinator turn (empty profile pool) keeps its cause on the event.
         storage.message(run.id, run.coordinatorId, 'operator', 'What is the status?')
         let turn: Promise<void> | undefined
         const host = {
