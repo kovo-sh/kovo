@@ -389,6 +389,8 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
 - kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
   warn / error lines are buffered. Both are echoed back by a rejected verdict (and by an explore run where the
   channel section below offers one).
+- kovo.state.get(key) / set(key, json) / del(key) / keys() / all() persists JSON notes across explore rounds; it is
+  explore-only: in a proving round every kovo.state call throws (reasonCode state_unavailable_in_prove).
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
 Source-to-live discovery (first principles): the host surface index (/surface/, your packet, the wire-template
 digest) is an advisory starting point, NOT complete. Whenever source code reveals a handler, RPC, GraphQL operation,
@@ -445,8 +447,6 @@ const VERDICT_CHANNEL_SECTIONS: Readonly<Record<ProofVerdictChannel, string>> = 
 - kovo-run <<'EOF' ... EOF explores (and makes every live read): ONE round (kovo.round 0) that never settles; prints
   [r<N>], a table of every exchange (persona, method, path, status, length, preview), console.* lines and the
   script's return value. Resolve missing live ids with kovo.get reads in an explore script BEFORE proving.
-- kovo.state.get(key) / set(key, json) / del(key) / keys() / all() persists JSON notes across explore rounds; it is
-  explore-only: under --prove every kovo.state call throws (reasonCode state_unavailable_in_prove).
 - kovo-run --prove <oracle> --mode <mode> [--from r<N>] proves: the script (heredoc, or explore script r<N>) runs in
   two fresh isolated rounds settled ONLY by the host kernel; its return value is ignored.
 - Never call curl or wget in bash: use kovo-run with kovo.get(persona, path) / kovo.http(...) for every live request.`,
