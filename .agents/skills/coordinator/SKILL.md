@@ -28,8 +28,8 @@ Run at most **1 trivial orchestration check** directly per turn (`git status`/`l
 
 ## Coordinator Duties & Cross-Room Intake
 
-- **DO:** carve strictly disjoint leases; review structured summaries only; merge via `scripts/merge-stream.sh` / `merge-queue-daemon.mjs --once`, then `swarm(action="kill")` workers only after merge or empty; wait silently on `swarm_wait(since=<last_seq>)` when idle ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
-- **NEVER:** deep-read `src/`, edit production/test code inline, load raw logs/dumps/transcripts, mutate the main checkout while a `workspace: "inherit"` verifier runs, or push unless explicitly asked.
+- **DO:** carve strictly disjoint leases; review structured summaries only; merge via `scripts/merge-stream.sh --push` / `merge-queue-daemon.mjs --once --push` and always `git push origin main` after verified merges to `main`, then `swarm(action="kill")` workers only after merge or empty; wait silently on `swarm_wait(since=<last_seq>)` when idle ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
+- **NEVER:** deep-read `src/`, edit production/test code inline, load raw logs/dumps/transcripts, mutate the main checkout while a `workspace: "inherit"` verifier runs, force-push, or let workers push directly (only the coordinator/merge step pushes verified `main`).
 - **Cross-room work orders:** handle `[From @<room>]: … Read full handoff brief: <path>` per [`cross-repo-delegation.md`](../room-manager/rules/cross-repo-delegation.md) (no "on it" relay; one `@<room>` completion summary with SHAs, changes, tests, screenshots, and open questions).
 - **Reviews, host model & human-only decisions:** [`review-models.md`](../room-manager/rules/review-models.md), [`host-model-and-consults.md`](../room-manager/rules/host-model-and-consults.md), and [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md).
 
