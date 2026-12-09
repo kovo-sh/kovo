@@ -1,15 +1,21 @@
 /**
- * Single-hop proof settlement over the run's `HostFactLog` (never mints verdicts).
+ * Single-hop proof settlement over the run's `HostFactLog` (never mints verdicts) — THE one `kernel.prove` primitive
+ * shared by the hosted runtime and the seam kernel port (`settleSingleHopProve`).
  *
  * Derives a single-hop receipt (target, cited exchange ids, resource tenant) and per-exchange probe / control arm
  * overrides from host-recorded facts only, then settles it directly through the untouched kernel's
  * `evaluateTerminalOracle`. Authz oracles (every tenancy / RBAC route alias) never promote an authorized control actor
  * into a probe, so a clean twin (cross-tenant 403, same-tenant privileged read only) fails closed.
  */
+import type { RuntimeProveInput, RuntimeProveResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { roleRank, type ImpactStep } from '../../oracle-invariants.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import {
+  oracleNotRoutableHint,
+  resolveKernelVulnClass,
+  resolveOracleRoute,
+} from './prove-oracle-routing.ts'
 
 export interface SingleHopProofInput {
   /** Kernel vulnClass (route-resolved) the receipt claims. */
@@ -124,4 +130,89 @@ export function evaluateSingleHopProof(
       ...(attackerPersonas.length > 0 ? { attackerPersonas: [...attackerPersonas] } : {}),
     },
   )
+}
+
+export interface SingleHopProveContext extends SingleHopProofContext {
+  /** Whether `id` is a host-recorded exchange of the run's fact log (only those become terminal evidence). */
+  readonly isRecorded: (exchangeId: string) => boolean
+}
+
+/** A `kernel.prove` rejection; `hint` rides along (JSON) so a misrouted oracle is recoverable in one turn. */
+export type SingleHopProveRejection = RuntimeProveResult & { readonly hint?: string }
+
+export type SingleHopProveSettlement =
+  | {
+      readonly kind: 'confirmed'
+      /** Kernel verdict relayed verbatim, under the canonical oracle id and canonical (sorted) receipt id. */
+      readonly result: RuntimeProveResult & { readonly receiptId: string }
+      /** The class the kernel settled (registered v8 family, or the route-resolved single-hop vulnClass). */
+      readonly vulnClass: string
+      /** The de-duplicated, host-recorded evidence the kernel confirmed over. */
+      readonly exchangeIds: readonly string[]
+    }
+  | { readonly kind: 'rejected'; readonly result: SingleHopProveRejection }
+
+/**
+ * Settle one `kernel.prove` call: validate the oracle, route it (registered v8 family, else the kernel vulnClass of the
+ * name / its route), require every evidence ref in the fact log, then relay the kernel's own verdict
+ * (`evaluateTerminalOracle` v8 family or `evaluateSingleHopProof`). Never mints a verdict; never persists.
+ */
+export function settleSingleHopProve(
+  ctx: SingleHopProveContext,
+  input: RuntimeProveInput,
+): SingleHopProveSettlement {
+  const reject = (oracle: string, reasonCode: string, hint?: string): SingleHopProveSettlement => ({
+    kind: 'rejected',
+    result: { confirmed: false, oracle, reasonCode, ...(hint !== undefined ? { hint } : {}) },
+  })
+  if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {
+    return reject(String(input?.oracle), 'invalid_args', oracleNotRoutableHint(input?.oracle))
+  }
+  const oracles = ctx.kernel.terminalOracles
+  const v8Family = oracles.listRegisteredV8Families().find(f => f === input.oracle)
+  // ORACLE_ROUTES: canonical names / aliases fall back to their route's kernel vulnClass.
+  const vulnClass =
+    v8Family ??
+    resolveKernelVulnClass(
+      input.oracle,
+      vc => oracles.resolveOracleSpec({ vulnClass: vc }) !== null,
+    )
+  if (vulnClass === null) {
+    return reject(input.oracle, 'oracle_not_routable', oracleNotRoutableHint(input.oracle))
+  }
+  // Canonical oracle id (never the caller's alias / case / whitespace spelling): every alias of one route
+  // reports the route's canonical name, so one evidence set can never surface under two oracle names.
+  const oracle =
+    v8Family ?? resolveOracleRoute(input.oracle)?.canonical ?? input.oracle.trim().toLowerCase()
+  const refs = [...new Set(input.evidenceRefs)]
+  if (refs.length === 0 || refs.some(r => !ctx.isRecorded(r))) {
+    return reject(oracle, 'evidence_not_in_fact_log')
+  }
+  const hypothesis = input.hypothesis
+  const opId = input.opId ?? null
+  const res =
+    v8Family !== undefined
+      ? ctx.kernel.evaluateTerminalOracle(
+          ctx.factLog,
+          {
+            kind: 'v8_family',
+            family: v8Family,
+            rawInput: { hypothesis, opId, exchangeIds: refs },
+          },
+          { runId: ctx.runId, allowedExchangeIds: new Set(refs) },
+        )
+      : evaluateSingleHopProof(ctx, { oracle: vulnClass, hypothesis, opId, evidenceRefs: refs })
+  if (!res.confirmed) return reject(oracle, res.reason || 'kernel_rejected')
+  return {
+    kind: 'confirmed',
+    // Relay the kernel's own verdict; canonical receipt id: reordered evidence for the same verdict maps to one id.
+    result: {
+      confirmed: res.confirmed,
+      oracle,
+      reasonCode: res.reason,
+      receiptId: `${ctx.runId}:${[...refs].sort().join('+')}`,
+    },
+    vulnClass,
+    exchangeIds: refs,
+  }
 }

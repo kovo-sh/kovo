@@ -2,7 +2,6 @@
  * Persistence of a kernel-confirmed `submit_verify_script` proof or host-adjudicated `verify_claim` / `run_experiment`
  * verdict: links receipt-cited broker exchanges, composes the finding narrative, and writes the finding + declarative
  * replay spec through the run-bound `FindingSink`. Kernel confirms persist as `confirmed`, with no post-kernel demotion.
- * Extracted from `oracle-tool-handlers.ts` to keep that dispatcher under the file-size cap.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { httpMethods, type Finding } from '../../domain.ts'
