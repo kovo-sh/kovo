@@ -1,8 +1,9 @@
 import { BrokerDenied } from '../transport/broker.ts'
+import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { evaluateBrowserScopeRequest } from '../../core/scope/policy.ts'
+import { evaluateBrowserScopeRequest, originRoleFor } from '../../core/scope/policy.ts'
 import {
   graphqlMutationRootFields,
   isReadOnlyGraphqlPayload,
@@ -51,23 +52,11 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
- * The ONE browser rule for plaintext loopback: an exact in-scope (`canRead`, scheme + host + port) origin on a
- * loopback host. Shared by the WireTap classifier and the visit/pooled loopback proxies (`allowLoopbackOrigin`),
- * so a page the classifier admits is never refused again by the proxy's plaintext/loopback gate.
+ * The ONE plaintext-loopback grant rule (owned by request admission, re-exported for the WireTap classifier and the
+ * visit/pooled loopback proxies' `allowLoopbackOrigin`): a page the classifier admits is never refused again by the
+ * proxy's plaintext/loopback gate or by broker admission.
  */
-export function isGrantedLoopbackOrigin(
-  origin: string,
-  canRead: (origin: string) => boolean,
-): boolean {
-  let parsed: URL
-  try {
-    parsed = new URL(origin)
-  } catch {
-    return false
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-  return isLoopbackHost(parsed.hostname) && canRead(parsed.origin)
-}
+export { isGrantedLoopbackOrigin }
 
 function areSiblingSiteOrigins(originA: string, originB: string): boolean {
   let urlA: URL
@@ -408,8 +397,19 @@ export function classifyBrowserHttpRequest(input: {
       return { allowed: false, assetHydration: false, readOnlyGraphql: false, reason: destructive }
     }
   }
+  const grantedLoopback = isGrantedLoopbackOrigin(parsed.origin, input.canRead)
   if (input.scopePolicy) {
-    const decision = evaluateBrowserScopeRequest(input.scopePolicy, {
+    // An exact granted loopback origin (scheme + host + port via `canRead`) that the scope policy assigns NO role is
+    // evaluated as a target origin (every mode rule still applies) instead of an early `out_of_scope`; an origin the
+    // policy already lists keeps its own role.
+    const scopePolicy =
+      grantedLoopback && originRoleFor(input.scopePolicy, parsed.origin) === null
+        ? {
+            ...input.scopePolicy,
+            targetOrigins: [...input.scopePolicy.targetOrigins, parsed.origin],
+          }
+        : input.scopePolicy
+    const decision = evaluateBrowserScopeRequest(scopePolicy, {
       origin: parsed.origin,
       method,
       pathAndQuery: `${parsed.pathname}${parsed.search}`,
@@ -426,8 +426,7 @@ export function classifyBrowserHttpRequest(input: {
   const inScope = input.canRead(parsed.origin)
   const protocolOk =
     parsed.protocol === 'https:' ||
-    (parsed.protocol === 'http:' &&
-      (input.allowLocalLab || isGrantedLoopbackOrigin(parsed.origin, input.canRead)))
+    (parsed.protocol === 'http:' && (input.allowLocalLab || grantedLoopback))
   const readOnlyGraphql =
     method === 'POST' &&
     isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body: input.body ?? null })

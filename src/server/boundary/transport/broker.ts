@@ -43,6 +43,7 @@ import {
 import { defaultWsTransport, type WebsocketTransport } from './broker-ws.ts'
 import { extractCandidateEphemeralTokens, sha256Hex } from './broker-ephemeral-tokens.ts'
 import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
+import { isJsonDocumentBody } from './broker-exchange-h2.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
 export {
@@ -273,9 +274,8 @@ function defaultTransport(
     'User-Agent': 'Kovo/2 defensive evidence review',
     ...(options?.headers ?? {}),
   }
-  if (options?.body !== undefined && !headers['Content-Type'] && !headers['content-type']) {
-    headers['Content-Type'] = 'application/json'
-  }
+  const hasContentType = Object.keys(headers).some(name => name.toLowerCase() === 'content-type')
+  if (!hasContentType && isJsonDocumentBody(options?.body)) headers['Content-Type'] = 'application/json'
   if (options?.body !== undefined) {
     headers['Content-Length'] = String(Buffer.byteLength(options.body))
   }

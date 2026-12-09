@@ -17,6 +17,7 @@ import type { ConfigEnv } from '../../core/config/index.ts'
 import {
   admissionTierToCapabilityTier,
   capabilityTierToAdmissionTier,
+  isGrantedLoopbackOrigin,
   isLocalLabEnabled,
   isOriginInGrantScope,
   isSafeAdmissionUrl,
@@ -33,7 +34,8 @@ import type {
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
 import type { AdmissionGrant, RequestAdmissionEngine } from './request-admission.ts'
-import { computeStateChangeBodyHash, isLocalLabAutoApprovalOrigin } from './approval-judge.ts'
+import { computeStateChangeBodyHash } from './approval-judge.ts'
+import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 
 /**
  * Abstract base of `RequestAdmissionEngine` (`request-admission.ts`): grant/origin/scope-hop/batch
@@ -249,11 +251,15 @@ export abstract class RequestAdmissionEngineBase {
       )
     }
     const effectiveCanonical = canonical ?? normalizedPath
+    const grantedLoopback = isGrantedLoopbackOrigin(normalizedOrigin, o =>
+      isOriginInGrantScope(grant, o),
+    )
     const safeUrl = allowRawWirePath
       ? isSafeAdmissionUrl(
           new URL('/', url.origin),
           options.allowQuery ?? true,
           localLab,
+          grantedLoopback,
           grant.allowedPorts,
           this.env(),
         ) &&
@@ -265,6 +271,7 @@ export abstract class RequestAdmissionEngineBase {
           url,
           options.allowQuery ?? true,
           localLab,
+          grantedLoopback,
           grant.allowedPorts,
           this.env(),
         )
@@ -283,7 +290,7 @@ export abstract class RequestAdmissionEngineBase {
       )
     }
 
-    if (options.redirectHop && localLab && !isLocalLabAutoApprovalOrigin(normalizedOrigin)) {
+    if (options.redirectHop && localLab && !isLocalLabRedirectTargetOrigin(normalizedOrigin)) {
       return fail(
         'local_lab_redirect_escape',
         'local_lab_containment',

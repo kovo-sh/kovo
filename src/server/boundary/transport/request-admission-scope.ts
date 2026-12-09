@@ -9,6 +9,7 @@ import { canonicalPathAndQuery, originRoleFor } from '../../core/scope/policy.ts
 import type { EnvironmentMode, ScopePolicy } from '../../core/scope/policy.ts'
 import { grantAllowsLocalLab, resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type {
   AdmissionTier,
   GrantApprovalContext,
@@ -83,16 +84,40 @@ export function isPortAllowed(
   return Boolean(allowedPorts?.includes(numeric)) || operatorApprovedPorts(env).includes(numeric)
 }
 
+/**
+ * The ONE plaintext-loopback grant rule shared by broker admission, redirect hops, the browser WireTap classifier,
+ * and the egress loopback proxies: an exact in-scope (`canRead`: scheme + host + port) origin on a loopback LITERAL
+ * host. Loopback bytes never leave the machine, so the plaintext/port gates have nothing to protect there, while a
+ * sibling port, a DNS name resolving to loopback, RFC1918/ULA, and metadata hosts stay refused.
+ */
+export function isGrantedLoopbackOrigin(
+  origin: string,
+  canRead: (origin: string) => boolean,
+): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (parsed.username || parsed.password) return false
+  return isLoopbackLiteral(parsed.hostname) && canRead(parsed.origin)
+}
+
+/** `grantedLoopback`: the URL's origin passed {@link isGrantedLoopbackOrigin} (plaintext + exact port admitted). */
 export function isSafeAdmissionUrl(
   url: URL,
   allowQuery: boolean,
   localLab: boolean,
+  grantedLoopback: boolean,
   allowedPorts?: readonly number[],
   env?: ConfigEnv,
 ): boolean {
-  const validProtocol = url.protocol === 'https:' || (localLab && url.protocol === 'http:')
+  const plaintextAllowed = localLab || grantedLoopback
+  const validProtocol = url.protocol === 'https:' || (plaintextAllowed && url.protocol === 'http:')
   if (!validProtocol || url.username || url.password || url.hash) return false
-  if (!localLab && !isPortAllowed(url.port, url.protocol, allowedPorts, env)) return false
+  if (!plaintextAllowed && !isPortAllowed(url.port, url.protocol, allowedPorts, env)) return false
   if (!allowQuery && !localLab && url.search) return false
   const full = url.pathname + url.search
   return canonicalPathAndQuery(full) !== null && !url.pathname.startsWith('//')

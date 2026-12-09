@@ -11,7 +11,12 @@ import type { Duplex } from 'node:stream'
 import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../../core/budgets/run-safety-budgets-bounds.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
-import { createPinnedLookup, matchesOriginList, resolveAndValidateHost } from './gateway-address.ts'
+import {
+  createPinnedLookup,
+  isLoopbackOriginGranted,
+  matchesOriginList,
+  resolveAndValidateHost,
+} from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -527,6 +532,13 @@ export async function handleLoopbackConnect(
       ? `https://${parsed.hostname.includes(':') ? `[${parsed.hostname}]` : parsed.hostname}`
       : `https://${parsed.hostHeader}`
 
+  // Chromium tunnels `ws://` to a granted plaintext loopback origin through CONNECT: the exact `http:` origin grant
+  // (scheme + host + port; never a sibling port or a DNS name) covers its own tunnel without local-lab.
+  const httpAltOrigin = candidateOrigin.replace(/^https:/i, 'http:')
+  const plaintextLoopbackGranted =
+    !isLoopbackOriginGranted(policy, candidateOrigin) &&
+    isLoopbackOriginGranted(policy, httpAltOrigin)
+
   const { ks, tenantId } = runtime.host.resolveEgressKillSwitch(policy)
   if (ks.isActive(tenantId)) {
     policy.onDenied?.({
@@ -550,7 +562,7 @@ export async function handleLoopbackConnect(
       writeConnectError(clientSocket, 403, 'Forbidden', 'proxy_connect_denied')
       return
     }
-  } else if (!allowLocalLab) {
+  } else if (!allowLocalLab && !plaintextLoopbackGranted) {
     const defaultPorts = runtime.host.collectAllowedPortsFromPolicy(policy, scopePolicy)
     if (!defaultPorts.has(parsed.port)) {
       policy.onDenied?.({
@@ -573,7 +585,7 @@ export async function handleLoopbackConnect(
         redirectHop: true,
       }).allowed
     const httpsOk = checkScope(candidateOrigin)
-    const httpAltOk = allowLocalLab && checkScope(candidateOrigin.replace(/^https:/i, 'http:'))
+    const httpAltOk = (allowLocalLab || plaintextLoopbackGranted) && checkScope(httpAltOrigin)
     if (!httpsOk && !httpAltOk) {
       policy.onDenied?.({
         url: candidateOrigin,
@@ -617,7 +629,11 @@ export async function handleLoopbackConnect(
 
   let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
   try {
-    validated = await resolveAndValidateHost(candidateOrigin, effectivePolicy, 'CONNECT')
+    validated = await resolveAndValidateHost(
+      plaintextLoopbackGranted ? httpAltOrigin : candidateOrigin,
+      effectivePolicy,
+      'CONNECT',
+    )
   } catch (err) {
     const code = err instanceof EgressDeniedError ? err.code : 'proxy_connect_denied'
     writeConnectError(clientSocket, 403, 'Forbidden', code)
