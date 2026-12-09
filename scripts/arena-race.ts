@@ -59,6 +59,7 @@ import {
   type SwarmRoleCost,
 } from '../src/server/engine/coding-swarm/types.ts'
 import * as arms from './lib/arena-engine-arms.ts'
+import * as llmLatency from './lib/arena-llm-latency.ts'
 import { createArenaCellTick } from './lib/arena-cell-tick.ts'
 import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mts'
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
@@ -398,6 +399,8 @@ export type ArenaCellResult = ArenaCellOutcome & {
   readonly teardownErrors: readonly string[]
   /** Measured per-role LLM cost (all-zero when the cell bound no LLM port). */
   readonly roleCost: SwarmRoleCost
+  /** Raw per-call LLM latency + provider back-pressure counters (pure numbers, never prompts or bodies). */
+  readonly llmLatency: llmLatency.ArenaLlmLatency
 }
 
 /** A failed in-process cell, carrying its own teardown failures so the race records both. */
@@ -447,6 +450,7 @@ export async function runExperimentStep(
     secrets,
   })
   const roleMeter = createSwarmRoleMeter() // per-cell coordinator vs worker LLM cost (observing decorator)
+  const latency = llmLatency.createArenaLlmLatencyMeter() // per-cell call latency (observing decorator)
   // Any binding failure before the cell's teardown list owns it still stops the cassette's replay listener.
   const bound = await (async () => {
     try {
@@ -478,7 +482,8 @@ export async function runExperimentStep(
       const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
       const refused = countConnRefused(rt.broker)
       const llm = cassette.wrap(rt.llm)
-      const cellRt = tick.start({ ...rt, broker: refused.broker, llm: llm && roleMeter.wrap(llm) })
+      const meteredLlm = llm && latency.wrap(roleMeter.wrap(llm))
+      const cellRt = tick.start({ ...rt, broker: refused.broker, llm: meteredLlm })
       return { tick, transcriptRoot, repoShell, transcript, rt, surfaceDir, refused, cellRt }
     } catch (err) {
       await cassette.close()
@@ -551,6 +556,7 @@ export async function runExperimentStep(
     ...stop,
     connRefused: refused.count(),
     roleCost: roleMeter.snapshot(),
+    llmLatency: latency.snapshot(counters),
     ...cassetteSummary,
     engineId: step.engineId,
     target: step.target,

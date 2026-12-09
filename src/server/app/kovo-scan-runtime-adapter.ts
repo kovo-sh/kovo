@@ -80,6 +80,7 @@ import {
   createFailoverLlmPort,
   readUpstreamErrorBody,
   resolveEnabledProfilesFromDataDir,
+  runtimeLlmRetryCounters,
   upstreamProfileHttpError,
 } from './kovo-scan-runtime-llm-pool.ts'
 import { LlmBudgetExceededError, LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
@@ -541,7 +542,8 @@ export function createOpenRouterLlmPort(
     readonly fetchImpl?: typeof fetch
     readonly sleepMs?: (ms: number) => Promise<void>
     readonly onCall?: (usage: RuntimeLlmUsage) => void
-    readonly onRetry?: (status: number, attempt: number) => void
+    /** One retried attempt: the failing status (0 = transport) and the backoff ms slept before the retry. */
+    readonly onRetry?: (status: number, attempt: number, waitMs: number) => void
     readonly onBudgetExhausted?: () => void
   } = {},
 ): RuntimeLlmPort {
@@ -600,8 +602,9 @@ export function createOpenRouterLlmPort(
           const msg = err instanceof Error ? err.message : String(err)
           lastErr = new LlmUpstreamHttpError(0, `LLM transport failure: ${msg}`)
           if (attempt < LLM_RETRY_DEPTH) {
-            opts.onRetry?.(0, attempt + 1)
-            await sleep(parseRetryAfterMs(null, attempt))
+            const waitMs = parseRetryAfterMs(null, attempt)
+            opts.onRetry?.(0, attempt + 1, waitMs)
+            await sleep(waitMs)
             continue
           }
           throw lastErr
@@ -609,8 +612,9 @@ export function createOpenRouterLlmPort(
         if (res.status === 429 || (res.status >= 500 && res.status <= 599)) {
           if (attempt < LLM_RETRY_DEPTH) {
             await res.body?.cancel()
-            opts.onRetry?.(res.status, attempt + 1)
-            await sleep(parseRetryAfterMs(res.headers.get('retry-after'), attempt))
+            const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), attempt)
+            opts.onRetry?.(res.status, attempt + 1, waitMs)
+            await sleep(waitMs)
             continue
           }
           throw await upstreamProfileHttpError(config, res, 'returned')
@@ -621,7 +625,7 @@ export function createOpenRouterLlmPort(
           const stripped = reasoningUnsupportedRetryBody(config, body, res.status, errText)
           if (stripped !== null) {
             body = stripped
-            opts.onRetry?.(res.status, attempt + 1)
+            opts.onRetry?.(res.status, attempt + 1, 0)
             attempt -= 1
             continue
           }
@@ -792,6 +796,7 @@ function resolveRuntimeLlm(
       : []
   if (pool.length === 0) return null
   const budgetUsd = opts.budgetUsd
+  const retryCounters = runtimeLlmRetryCounters(bump)
   return createFailoverLlmPort(
     pool,
     config =>
@@ -804,11 +809,11 @@ function resolveRuntimeLlm(
           bump('llm.cached_input_tokens', usage.cachedInputTokens)
           bump('llm.output_tokens', usage.outputTokens)
         },
-        onRetry: () => bump('llm.retries'),
+        onRetry: retryCounters.onRetry,
       }),
     {
       ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
-      onFailover: () => bump('llm.profile_failovers'),
+      onFailover: retryCounters.onFailover,
       beforeCall: spendUsd => {
         if (budgetUsd === undefined || spendUsd < budgetUsd) return
         bump('llm.budget_exhausted')
