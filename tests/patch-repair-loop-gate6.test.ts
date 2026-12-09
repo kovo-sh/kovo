@@ -5,7 +5,8 @@
  *     the baseline replay (no framework regex exists any more); the valid owner-check patch is fixed + attacker_only.
  *   - A pre-patch-unhealthy baseline is never blamed on the patch.
  *   - The LLM author uses `rg` / `read`, receives the real Gate-6 regression verbatim, and repairs to an approved patch.
- *   - A stored coding-prove artifact retests through `retestProveScript` (fresh mints, unpatched control first).
+ *   - A stored coding-prove artifact retests through `retestProveScript` (fresh mints, unpatched control first); every
+ *     fixture finding persists one, since a recipe-only (pre-C42) record fails closed as `inconclusive`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -25,6 +26,7 @@ import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -246,9 +248,58 @@ const FRAMEWORKS: readonly Framework[] = [
   },
 ]
 
-/** Repo + live lab dir + lab runner + a loopback target whose behavior follows the live (patched or not) source. */
-function makeLab(t: T, fw: Framework, opts: { ownerAlwaysFails?: boolean } = {}) {
+// Gate 6 retests a finding only through its persisted coding-prove artifact (`retestProveScript`); a recipe-only
+// record is a pre-C42 record and fails closed. The proof script only routes host-minted boolean-pair handles.
+const PROOF_SCRIPT = `
+  const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+`
+
+/** `/rows` evaluates an embedded equality until `patched` (the proof reproduces unpatched, is refuted patched). */
+function rowsResponse(url: string | URL, patched: boolean) {
+  const raw = new URL(url).searchParams.get('id') ?? ''
+  const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
+  const matches = patched ? raw === '1' : !eq || Number(eq[1]) === Number(eq[2])
+  return {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rows: matches ? [{ id: 1 }] : [] }),
+  }
+}
+
+/** Persist the finding's coding-prove artifact (personas bound exactly as the retest grant projects them). */
+function persistProveArtifact(
+  storage: Store,
+  runId: string,
+  findingId: string,
+  origin: string,
+  grant: Grant,
+): void {
+  const artifact = buildPersistedProveArtifact({
+    proof: {
+      oracle: 'query_differential',
+      mode: 'sqli_boolean',
+      script: PROOF_SCRIPT,
+      hypothesis: 'embedded equality',
+    },
+    targetOrigin: origin,
+    personas: provePersonasOfGrant(grant),
+    createdAt: Date.now(),
+  })
+  storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
+}
+
+/**
+ * Repo + live lab dir + lab runner + a loopback target whose behavior follows the live (patched or not) source, and an
+ * approved run whose finding carries a persisted prove artifact (Gate 6 retests it via `retestProveScript`).
+ */
+async function makeLab(t: T, fw: Framework, opts: { ownerAlwaysFails?: boolean } = {}) {
   const origin = 'http://127.0.0.1:4593'
+  const storage = new Store(join(tempDir('store', t), 'data'))
+  t.after(() => storage.close())
+  const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab' })
   const reposDir = tempDir('repos', t)
   const liveDir = tempDir('live', t)
   for (const root of [join(reposDir, 'app'), liveDir]) {
@@ -281,8 +332,11 @@ function makeLab(t: T, fw: Framework, opts: { ownerAlwaysFails?: boolean } = {})
   } as unknown as LabRunner
   const broker = new RequestBroker({
     rejectUnauthorized: false,
-    transport: async (_url, _addr, _sig, options) => {
+    transport: async (url, _addr, _sig, options) => {
       const live = readFileSync(join(liveDir, fw.file), 'utf8')
+      // Both the owner-check fix and the unconditional deny close the hole; only the latter breaks callers.
+      const closed = !live.includes(fw.successLine) || live.includes(fw.fix.marker)
+      if (new URL(url).pathname === '/rows') return rowsResponse(url, closed)
       const auth =
         Object.entries(options?.headers ?? {}).find(
           ([k]) => k.toLowerCase() === 'authorization',
@@ -299,14 +353,16 @@ function makeLab(t: T, fw: Framework, opts: { ownerAlwaysFails?: boolean } = {})
       return json(200, { id: 101, owner: 'alice', amount: 9500 })
     },
   })
+  const grant = makeGrant(origin, ['alice', 'bob', 'guest'])
   const labRetest: PatchLabRetestContext = {
     labRunner,
-    runId: `run-${randomUUID().slice(0, 8)}`,
+    runId,
     sanitizedRepoDir: liveDir,
     replaySpec: recipeSpec(origin),
     broker,
     backend: { workerImage: 'kovo-worker:test' } as unknown as WorkerBackend,
-    grant: makeGrant(origin, ['alice', 'bob', 'guest']),
+    grant,
+    storage,
     baselineCaller: { origin, method: 'GET', pathAndQuery: '/api/invoices/101', persona: 'alice' },
     baselineExpectStatus: [200],
   }
@@ -324,6 +380,7 @@ function makeLab(t: T, fw: Framework, opts: { ownerAlwaysFails?: boolean } = {})
     scopeRevision: 1,
     codeLocations: [{ repo: 'app', file: fw.file, startLine: 2, endLine: 5 }],
   } as unknown as Finding
+  persistProveArtifact(storage, runId, finding.id, origin, grant)
   return { reposDir, liveDir, labRetest, finding }
 }
 
@@ -338,7 +395,7 @@ const candidate = (fw: Framework, change: { before: string; after: string }) => 
 for (const fw of FRAMEWORKS) {
   test(`${fw.name}: caller-breaking patch is breaks_callers by baseline replay; valid patch is fixed + attacker_only`, async t => {
     dockerShim(t)
-    const lab = makeLab(t, fw)
+    const lab = await makeLab(t, fw)
     const base = {
       runId: lab.labRetest.runId,
       finding: lab.finding,
@@ -367,13 +424,20 @@ for (const fw of FRAMEWORKS) {
     )
     assert.equal(readFileSync(join(lab.liveDir, fw.file), 'utf8'), fw.source, 'lab rolled back')
 
+    const counters: string[] = []
     const valid = await generateAndReviewPatch({
       registryPolicy: 'allow_public',
       ...base,
+      onCounter: c => counters.push(c),
       candidatePatch: candidate(fw, fw.fix),
     })
     assert.equal(valid.status, 'approved', valid.reviewNotes)
     assert.equal(valid.dynamicRetestVerdict, 'fixed')
+    assert.ok(
+      counters.includes('retest.prove_script.reproduced') &&
+        counters.includes('retest.prove_script.fixed'),
+      'approval comes from the prove-script retest (unpatched control reproduces, patched lab refutes)',
+    )
     assert.equal(valid.callerCompatibility, 'attacker_only')
     assert.equal(
       valid.gates[3]!.passed,
@@ -387,7 +451,7 @@ for (const fw of FRAMEWORKS) {
 
 test('a baseline already unhealthy on the unpatched lab is never blamed on the patch', async t => {
   const fw = FRAMEWORKS[0]!
-  const lab = makeLab(t, fw, { ownerAlwaysFails: true })
+  const lab = await makeLab(t, fw, { ownerAlwaysFails: true })
   const res = await generateAndReviewPatch({
     registryPolicy: 'allow_public',
     runId: lab.labRetest.runId,
@@ -408,7 +472,7 @@ test('a baseline already unhealthy on the unpatched lab is never blamed on the p
 
 test('LLM author uses rg/read, gets the real Gate-6 regression verbatim, and repairs to an approved patch', async t => {
   const fw = FRAMEWORKS[0]!
-  const lab = makeLab(t, fw)
+  const lab = await makeLab(t, fw)
   const prompts: string[] = []
   const patchReply = (change: { before: string; after: string }) =>
     JSON.stringify({
@@ -472,7 +536,7 @@ test('LLM author uses rg/read, gets the real Gate-6 regression verbatim, and rep
 
 test('author repeating an already-tested diff ends the loop (no progress) with the last verdict', async t => {
   const fw = FRAMEWORKS[0]!
-  const lab = makeLab(t, fw)
+  const lab = await makeLab(t, fw)
   let calls = 0
   const breakingReply = JSON.stringify({
     coverageInventory: [],
@@ -499,13 +563,6 @@ test('author repeating an already-tested diff ends the loop (no progress) with t
   assert.match(res.reviewNotes, /re-proposed an already-tested diff/)
 })
 
-const PROOF_SCRIPT = `
-  const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
-`
-
 test('Gate 6 retests a stored prove artifact via retestProveScript (unpatched control, fresh mints)', async t => {
   const dir = tempDir('store', t)
   const storage = new Store(join(dir, 'data'))
@@ -526,16 +583,8 @@ test('Gate 6 retests a stored prove artifact via retestProveScript (unpatched co
     transport: async url => {
       const u = new URL(url)
       if (u.pathname !== '/rows') return { status: 404, headers: {}, body: '' }
-      const raw = u.searchParams.get('id') ?? ''
-      seen.push(raw)
-      const patched = readFileSync(join(liveDir, 'lib/rows.js'), 'utf8').includes('[id]')
-      const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
-      const matches = patched ? raw === '1' : !eq || Number(eq[1]) === Number(eq[2])
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rows: matches ? [{ id: 1 }] : [] }),
-      }
+      seen.push(u.searchParams.get('id') ?? '')
+      return rowsResponse(url, readFileSync(join(liveDir, 'lib/rows.js'), 'utf8').includes('[id]'))
     },
   })
   const findingId = randomUUID()
