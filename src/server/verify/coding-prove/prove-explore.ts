@@ -19,8 +19,8 @@
  *     inside `--prove` rounds every access fails closed (`state_unavailable_in_prove`) so proofs stay pure.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { type Context, Script } from 'node:vm'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import {
@@ -46,7 +46,14 @@ import {
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
 import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
-import type { ProveScriptNote } from './prove-sandbox-api.ts'
+import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
+import {
+  createProveBrowserApi,
+  type CreateProveBrowserApiOptions,
+  type ProveBrowserApi,
+  type ProveBrowserPort,
+} from './prove-browser.ts'
+import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
@@ -248,15 +255,34 @@ function headerOf(headers: Readonly<Record<string, string>> | undefined, name: s
   return ''
 }
 
-/** Atomic owner/group-only write: temp file (`wx`) then rename, so readers never see a torn file. */
+/** Atomic write: temp file (`wx`, `mode` applied umask-independently) then rename; readers never see a torn file. */
 function writeFileAtomic(path: string, data: string | Buffer, mode: number): void {
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
     writeFileSync(tmp, data, { mode, flag: 'wx' })
+    chmodSync(tmp, mode)
     renameSync(tmp, path)
   } catch (err) {
     rmSync(tmp, { force: true })
     throw err
+  }
+}
+
+/**
+ * Scratch dirs / archived exchanges are read back by the sandboxed worker, which runs as a different uid than the host
+ * (container uid 10001): dirs the host creates are world-traversable and archive files world-readable. Their contents
+ * are exact-scrubbed (no credential bytes), so the shared modes widen no secret.
+ */
+const SHARED_DIR_MODE = 0o755
+const SHARED_FILE_MODE = 0o644
+
+/** `mkdir -p` with every dir THIS call created chmod-ed to `SHARED_DIR_MODE` (umask-independent; pre-existing untouched). */
+function mkdirShared(dir: string): void {
+  const first = mkdirSync(dir, { recursive: true, mode: SHARED_DIR_MODE })
+  if (first === undefined) return
+  for (let p = dir; p.length >= first.length; p = dirname(p)) {
+    chmodSync(p, SHARED_DIR_MODE)
+    if (p === first) break
   }
 }
 
@@ -291,12 +317,12 @@ function archiveExploreExchange(
     responseHeaders: x.headers(ex.responseHeaders),
     ...ref,
   }
-  mkdirSync(target.exchangesDir, { recursive: true, mode: 0o750 })
-  writeFileAtomic(join(target.exchangesDir, `${stem}.body`), bytes, 0o640)
+  mkdirShared(target.exchangesDir)
+  writeFileAtomic(join(target.exchangesDir, `${stem}.body`), bytes, SHARED_FILE_MODE)
   writeFileAtomic(
     join(target.exchangesDir, `${stem}.meta.json`),
     `${JSON.stringify(meta, null, 2)}\n`,
-    0o640,
+    SHARED_FILE_MODE,
   )
   target.onCounter?.('coding_prove.explore.exchange_archived')
   return ref
@@ -409,11 +435,15 @@ export async function runExploreRound(
   }
   // A host-bound archive rides the input (the caller's worker scratch) unless the host pinned one in `deps`.
   const archive = deps.archive ?? input.archive
-  // The state scrub resolves to the opened round's mint scrub (state ops only run once the round is open).
+  // The state scrub and realm resolve to the opened round's (state ops only run once the round is open).
   let opened: OpenedExploreRound | undefined
   const state =
     archive &&
-    openExploreState(archive.scratchDir, { onCounter, scrub: t => opened?.scrub(t) ?? t })
+    openExploreState(archive.scratchDir, {
+      onCounter,
+      scrub: t => opened?.scrub(t) ?? t,
+      realm: () => opened?.vmContext,
+    })
   const round = open(state ? { state } : {})
   opened = round
   const filename = 'kovo-explore.js'
@@ -507,6 +537,66 @@ export function kovoHttpVerbs(
   }
 }
 
+/** The round call gate every async `kovo.*` call parks behind (`createRoundCallGate`). */
+export type RoundCallGate = <T>(op: () => Promise<T>) => Promise<T>
+
+/**
+ * `kovo.browser` of one round (proof and explore alike): the rendered-visit bridge (`createProveBrowserApi`) over the
+ * run's broker-proxied browser port, relative urls resolving against the target `origin`, every call behind the round
+ * call `gate`. Each visit result returns its captured exchanges to the script itself (counted
+ * `wire_catalog.from_browser`). Without a bound port every call rejects with the typed `browser_unavailable` misuse
+ * error — never an HTTP GET passed off as a rendered visit.
+ */
+export function roundBrowserApi(
+  port: ProveBrowserPort | undefined,
+  gate: RoundCallGate,
+  scope: Omit<
+    CreateProveBrowserApiOptions,
+    'browserPort' | 'allowedOrigins' | 'onCapturedExchange'
+  > & {
+    readonly origin: string
+    readonly origins: Iterable<string>
+  },
+): ProveBrowserApi {
+  const { origin, origins, ...options } = scope
+  const others = [...origins].filter(o => o !== origin && isCanonicalHttpOrigin(o))
+  const api: ProveBrowserApi = port
+    ? createProveBrowserApi({
+        ...options,
+        browserPort: port,
+        allowedOrigins: [origin, ...others],
+        onCapturedExchange: () => undefined,
+      })
+    : {
+        visit: browserUnavailable(options.emitCounter),
+        session: browserUnavailable(options.emitCounter),
+      }
+  return Object.freeze({
+    visit: (...a: Parameters<ProveBrowserApi['visit']>) => gate(() => api.visit(...a)),
+    session: (...a: Parameters<ProveBrowserApi['session']>) => gate(() => api.session(...a)),
+  })
+}
+
+function browserUnavailable(emitCounter: (name: string, delta?: number) => void) {
+  return async (): Promise<never> => {
+    emitCounter('coding_prove.browser.unavailable')
+    throw new ProveSandboxApiMisuseError(
+      'kovo.browser: this run has no rendered browser bound; use kovo.get / kovo.fetchPageBundles instead',
+      'await kovo.browser.visit(persona, url, { attest?, timeoutMs? })',
+      'browser_unavailable',
+    )
+  }
+}
+
+/** `kovo.state` of one round: the explore io's state (none without a scratch dir); a refusing record in `--prove`. */
+export function roundStateApi(
+  round: 0 | 1 | 2,
+  io: ExploreRoundIo,
+): { readonly state?: KovoExploreState } {
+  if (round !== 0) return { state: createProveDisabledState(round) }
+  return io.state ? { state: io.state } : {}
+}
+
 /** Read-only, secret-free scope metadata exposed as `kovo.origin` / `kovo.origins` / `kovo.personas`. */
 export function sandboxScopeMetadataOf(
   origin: string,
@@ -570,12 +660,15 @@ export interface KovoExploreState {
  * sequential / concurrent explore rounds share one view) and every mutation rewrites it atomically (mode `0o600`),
  * counted as `coding_prove.explore.state_ops`. Values pass the host `scrub` (minted secrets -> handles) before
  * they persist. A corrupt file, a non-JSON value or a file past `stateBytes` fails closed — never silently reset.
+ * With a `realm`, every value read back is parsed by THAT realm's `JSON.parse`, so no host-realm object (nor the
+ * host `Object.prototype`) ever reaches the script.
  */
 export function openExploreState(
   scratchDir: string,
   opts: {
     readonly scrub?: (text: string) => string
     readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+    readonly realm?: () => Context | undefined
   } = {},
 ): KovoExploreState {
   const file = join(scratchDir, 'state.json')
@@ -608,7 +701,7 @@ export function openExploreState(
         'kovo.state: state exceeds the stateBytes bound',
       )
     }
-    mkdirSync(scratchDir, { recursive: true, mode: 0o750 })
+    mkdirShared(scratchDir)
     writeFileAtomic(file, text, 0o600)
     opts.onCounter?.('coding_prove.explore.state_ops')
   }
@@ -618,8 +711,17 @@ export function openExploreState(
     }
     return key
   }
+  let realmParse: { readonly ctx: Context; readonly parse: (text: string) => unknown } | undefined
+  const parseInRealm = (text: string): unknown => {
+    const ctx = opts.realm?.()
+    if (ctx === undefined) return JSON.parse(text)
+    if (realmParse?.ctx !== ctx) {
+      realmParse = { ctx, parse: REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown }
+    }
+    return realmParse.parse(text)
+  }
   const copy = (v: unknown): unknown =>
-    v === undefined ? undefined : JSON.parse(JSON.stringify(v))
+    v === undefined ? undefined : parseInRealm(JSON.stringify(v))
   return Object.freeze({
     get: (key: string) => copy(load().get(keyOf(key))),
     set: (key: string, value: unknown) => {
@@ -643,14 +745,18 @@ export function openExploreState(
       if (had) save(state)
       return had
     },
-    keys: () => [...load().keys()],
+    keys: () => copy([...load().keys()]) as string[],
     all: () => copy(Object.fromEntries(load())) as Record<string, unknown>,
   })
 }
 
+/** The realm's own `JSON.parse` (read once per round realm; values it builds carry the realm's prototypes). */
+const REALM_JSON_PARSE = new Script('JSON.parse', { filename: 'kovo-state-realm.js' })
+
 /**
- * `kovo.state` inside a `--prove` round (`round === 1 | 2`): ANY access — method lookup, property write, `in`,
- * enumeration — throws `state_unavailable_in_prove`, so explore-side state can never leak into a 2-round proof.
+ * `kovo.state` inside a `--prove` round (`round === 1 | 2`): every operation throws `state_unavailable_in_prove`, so
+ * explore-side state can never leak into a 2-round proof. A frozen plain record of refusing methods (not a Proxy) so
+ * the sandbox membrane can mirror it into the realm unchanged.
  */
 export function createProveDisabledState(round: 1 | 2): KovoExploreState {
   const refuse = (): never => {
@@ -659,13 +765,5 @@ export function createProveDisabledState(round: 1 | 2): KovoExploreState {
       `kovo.state is explore-only and unavailable in --prove round ${round}`,
     )
   }
-  return new Proxy(Object.create(null) as KovoExploreState, {
-    get: refuse,
-    set: refuse,
-    has: refuse,
-    deleteProperty: refuse,
-    ownKeys: refuse,
-    defineProperty: refuse,
-    getOwnPropertyDescriptor: refuse,
-  })
+  return Object.freeze({ get: refuse, set: refuse, del: refuse, keys: refuse, all: refuse })
 }

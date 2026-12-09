@@ -8,6 +8,7 @@ import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-r
 import {
   attributeCanaryMints,
   bindMutationCanary,
+  missingVictimCanaryDiagnostic,
   type ProveCanaryMint,
   selectOwnerReadbacks,
   selectSettlementProbe,
@@ -229,6 +230,18 @@ describe('prove-host tenant persona choreography', () => {
     assert.notEqual(clean.reasonCode, 'unminted_mutation_canary')
   })
 
+  it('an anonymous-only setup reports victim_canary_not_owner_sent, never "mint victimCanary"', async () => {
+    const { prove } = await harness()
+    const out = await prove(`
+      const canary = kovo.mint('victimCanary');
+      const created = (await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: canary } })).json();
+      await kovo.http('org_b', { method: 'GET', url: '/api/notes/x', role: 'probe' });
+    `)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'victim_canary_not_owner_sent', JSON.stringify(out))
+    assert.doesNotMatch(out.hint ?? '', /Mint victimCanary via/)
+  })
+
   it('write-mode missing setup names the four authenticated exchanges without credentials', async () => {
     const { prove } = await harness()
     const out = await prove(
@@ -441,5 +454,112 @@ describe('prove-tenant-choreography selectors', () => {
     }
     const single = withTenantPersonaHint(rejected, [], personas)
     assert.match(single.hint ?? '', /needs two authenticated personas in distinct tenants/)
+  })
+
+  it('fallback probe never picks a host slot tag and prefers the host-observed probe', () => {
+    const owner = ex({
+      exchangeId: 'o',
+      seq: 1,
+      actorPersona: 'org_a',
+      actorTenant: 'tenant-a',
+      credentialFingerprint: 'fa',
+      roleTag: 'victimSetup',
+    })
+    const peer = (id: string, seq: number, roleTag?: string) =>
+      ex({
+        exchangeId: id,
+        seq,
+        actorPersona: 'org_b',
+        actorTenant: 'tenant-b',
+        credentialFingerprint: 'fb',
+        ...(roleTag ? { roleTag } : {}),
+      })
+    const crossTenant = (e: RecordedProveExchange) =>
+      e.actorTenant !== null && e.actorTenant !== 'tenant-a'
+    const slotted = peer('s', 2, 'attackerBaseline')
+    const [p1, p2] = [peer('p1', 3), peer('p2', 4)]
+    assert.equal(selectSettlementProbe([owner, slotted, p1, p2], crossTenant, crossTenant), p1)
+    assert.equal(selectSettlementProbe([owner, slotted], crossTenant, crossTenant), undefined)
+    assert.equal(selectSettlementProbe([owner, slotted, p1, p2], crossTenant, crossTenant, p2), p2)
+    // A host-slot observed exchange is never promoted to the probe.
+    assert.equal(selectSettlementProbe([owner, slotted, p1], crossTenant, crossTenant, slotted), p1)
+    // An unauthenticated `probe` tag yields to the observed probe before any template match.
+    const anon = ex({ exchangeId: 'a', seq: 5, roleTag: 'probe' })
+    const exchanges = [owner, p1, p2, anon]
+    const picked = selectSettlementProbe(exchanges, crossTenant, crossTenant, p2)
+    assert.equal(picked?.exchangeId, 'p2')
+    assert.equal(exchanges[3]?.roleTag, 'unauth_control')
+  })
+
+  it('missing victim anchor: one distinct reason code per broken hop', () => {
+    const seed = (): ProveCanaryMint[] => [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
+    const owner = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fa' }
+    const rows: ReadonlyArray<{
+      readonly name: string
+      readonly canaries: ProveCanaryMint[]
+      readonly exchanges: RecordedProveExchange[]
+      readonly code: string
+    }> = [
+      {
+        name: 'minted, never sent',
+        canaries: seed(),
+        exchanges: [ex({})],
+        code: 'victim_canary_handle_not_transmitted',
+      },
+      {
+        name: 'owner setup redirected',
+        canaries: seed(),
+        exchanges: [ex({ ...owner, status: 302, usedHandles: ['h1'] })],
+        code: 'setup_rejected_non2xx',
+      },
+      {
+        name: 'owner setup server error',
+        canaries: seed(),
+        exchanges: [ex({ ...owner, status: 500, usedHandles: ['h1'] })],
+        code: 'setup_rejected_non2xx',
+      },
+      {
+        name: 'anonymous-only send',
+        canaries: seed(),
+        exchanges: [ex({ status: 201, usedHandles: ['h1'] })],
+        code: 'victim_canary_not_owner_sent',
+      },
+      {
+        name: 'sent only under the probe tag',
+        canaries: seed(),
+        exchanges: [ex({ ...owner, roleTag: 'probe', usedHandles: ['h1'] })],
+        code: 'victim_canary_not_owner_sent',
+      },
+      {
+        name: 'authenticated tenant-less sender',
+        canaries: seed(),
+        exchanges: [
+          ex({
+            actorPersona: 'svc',
+            actorTenant: null,
+            credentialFingerprint: 'fs',
+            usedHandles: ['h1'],
+          }),
+        ],
+        code: 'victim_owner_not_tenant_attributed',
+      },
+      {
+        name: 'no mint',
+        canaries: [],
+        exchanges: [ex({ ...owner })],
+        code: 'missing_host_victim_canary',
+      },
+    ]
+    for (const row of rows) {
+      const out = missingVictimCanaryDiagnostic(row.canaries, row.exchanges)
+      assert.equal(out.reasonCode, row.code, row.name)
+      if (row.canaries.length > 0) {
+        assert.doesNotMatch(
+          out.hint,
+          /Mint victimCanary via/,
+          `${row.name}: never re-mint an existing mint`,
+        )
+      }
+    }
   })
 })

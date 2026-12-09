@@ -212,33 +212,41 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   return { ...(beforeRead ? { beforeRead } : {}), ...(afterRead ? { afterRead } : {}) }
 }
 
+const isHostSlot = (ex: RecordedProveExchange): boolean =>
+  ex.roleTag !== undefined && HOST_SLOT_ROLE_TAGS.has(ex.roleTag)
+
 /**
- * The settlement probe: a `probe` tag on an authenticated exchange wins; with no tag the legacy `fallback`
- * predicate picks the first match. A `probe` tag on an unauthenticated exchange is demoted when an authenticated,
- * tenant-attributed exchange satisfying `eligible` (never a host slot tag) was recorded — same method and path
- * template first: the demoted exchange is retagged `unauth_control` and the pick `probe` in place (both exchanges
- * stay verbatim in the transcript). Without such an exchange the tagged one stays the probe and the kernel judges it.
+ * The settlement probe: a `probe` tag on an authenticated exchange wins; with no tag, the host-`observed` probe
+ * (the exchange that targeted the observed victim id) when it satisfies `fallback`, else the first `fallback` match —
+ * never a host slot tag (setup / control / baseline / readback exchanges are not probes). A `probe` tag on an
+ * unauthenticated exchange is demoted when an authenticated, tenant-attributed exchange satisfying `eligible` (never a
+ * host slot tag) was recorded — the `observed` probe first, then same method and path template: the demoted exchange
+ * is retagged `unauth_control` and the pick `probe` in place (both exchanges stay verbatim in the transcript).
+ * Without such an exchange the tagged one stays the probe and the kernel judges it.
  */
 export function selectSettlementProbe<E extends RecordedProveExchange>(
   exchanges: E[],
   fallback: (ex: E) => boolean,
   eligible: (ex: E) => boolean,
+  observed?: E,
 ): E | undefined {
   const tagged = exchanges.find(e => e.roleTag === 'probe')
-  if (!tagged) return exchanges.find(fallback)
+  const preferred = observed && exchanges.includes(observed) ? observed : undefined
+  if (!tagged) {
+    const usable = (e: E) => !isHostSlot(e) && fallback(e)
+    return preferred && usable(preferred) ? preferred : exchanges.find(usable)
+  }
   if (isAuthenticatedActor(tagged)) return tagged
   const candidates = exchanges.filter(
-    e =>
-      e !== tagged &&
-      !(e.roleTag && HOST_SLOT_ROLE_TAGS.has(e.roleTag)) &&
-      isTenantAttributedActor(e) &&
-      eligible(e),
+    e => e !== tagged && !isHostSlot(e) && isTenantAttributedActor(e) && eligible(e),
   )
   const template = normalizePathTemplate(tagged.path)
   const pick =
+    (preferred && candidates.includes(preferred) ? preferred : undefined) ??
     candidates.find(
       e => e.method === tagged.method && normalizePathTemplate(e.path) === template,
-    ) ?? candidates[0]
+    ) ??
+    candidates[0]
   if (!pick) return tagged
   const probe = { ...pick, roleTag: 'probe' }
   exchanges[exchanges.indexOf(tagged)] = { ...tagged, roleTag: UNAUTH_CONTROL_ROLE }
@@ -250,6 +258,8 @@ export function selectSettlementProbe<E extends RecordedProveExchange>(
 export interface ObservedVictimBinding<E> {
   readonly canary: string
   readonly anchor: E
+  /** The tenant-B exchange whose request targeted `canary`: settlement's probe (`selectSettlementProbe`). */
+  readonly probe: E
   readonly ownerPersona: AuthenticatedPersona
   readonly ownerTenant: string
 }
@@ -296,9 +306,7 @@ export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
   const attributed = exchanges.filter(isTenantAttributedActor)
   const ordered = [
     ...attributed.filter(e => e.roleTag === 'probe'),
-    ...attributed.filter(
-      e => e.roleTag !== 'probe' && !(e.roleTag && HOST_SLOT_ROLE_TAGS.has(e.roleTag)),
-    ),
+    ...attributed.filter(e => e.roleTag !== 'probe' && !isHostSlot(e)),
   ]
   for (const probe of ordered) {
     const targets = new Set([
@@ -321,7 +329,7 @@ export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
         first
       const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
       if (ownerPersona === null) continue
-      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+      return { canary, anchor, probe, ownerPersona, ownerTenant: anchor.actorTenant! }
     }
   }
   return null
@@ -356,14 +364,27 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
   ]
 }
 
+/** Distinct no-anchor settlement codes: each names the one hop that broke, never "re-mint" when a mint exists. */
+export type MissingVictimCanaryCode =
+  | 'victim_canary_handle_not_transmitted'
+  | 'setup_rejected_non2xx'
+  | 'victim_owner_not_tenant_attributed'
+  | 'victim_canary_not_owner_sent'
+  | 'missing_host_victim_canary'
+
 /**
- * Settlement found no victim anchor: separate a minted-but-rewritten handle, a setup write the target rejected (4xx),
- * and an unanchored formatted mint from no mint.
+ * Settlement found no victim anchor. Inspects the transmitted canaries and names the broken hop:
+ *   - a minted handle never reached the wire verbatim (`victim_canary_handle_not_transmitted`);
+ *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`);
+ *   - the seed was sent only by an authenticated persona with no configured tenant
+ *     (`victim_owner_not_tenant_attributed`);
+ *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
+ *   - no seed mint at all, or only a formatted mint nobody read back (`missing_host_victim_canary`).
  */
 export function missingVictimCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
-): { readonly reasonCode: string; readonly hint: string } {
+): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
   const victims = canaries.filter(c => c.kind === 'victimCanary')
   if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
     return {
@@ -374,16 +395,31 @@ export function missingVictimCanaryDiagnostic(
     }
   }
   const seeds = victims.filter(c => !c.format)
-  const ownerSends = exchanges.filter(
-    e => isTenantAttributedActor(e) && seeds.some(c => e.usedHandles.includes(c.handle)),
-  )
-  if (ownerSends.length > 0 && ownerSends.every(e => e.status >= 400 && e.status < 500)) {
+  const seedSends = exchanges.filter(e => seeds.some(c => e.usedHandles.includes(c.handle)))
+  const ownerSends = seedSends.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
+  if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status))) {
     return {
-      reasonCode: 'setup_rejected_4xx',
+      reasonCode: 'setup_rejected_non2xx',
       hint:
         `The target rejected every owner setup exchange carrying victimCanary (HTTP ${ownerSends.map(e => e.status).join(', ')}): ` +
-        'a rejected write never seeds victim state. Fix the setup request (required fields, CSRF, strict formats via ' +
-        'kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })) until it returns 2xx.',
+        'a rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
+        'CSRF, redirects, strict formats via kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })) until it returns 2xx.',
+    }
+  }
+  if (seedSends.length > 0 && ownerSends.length === 0) {
+    if (seedSends.some(e => isAuthenticatedActor(e) && !isTenantAttributedActor(e))) {
+      return {
+        reasonCode: 'victim_owner_not_tenant_attributed',
+        hint:
+          'victimCanary was sent only by an authenticated persona with no configured tenant: the kernel needs a ' +
+          'tenant owner. Keep the existing mint and send the setup from a persona listed with a tenant.',
+      }
+    }
+    return {
+      reasonCode: 'victim_canary_not_owner_sent',
+      hint:
+        'victimCanary reached the wire, but never from a tenant-owner persona outside the probe: anonymous or ' +
+        "role: 'probe' sends cannot own it. Keep the existing mint and send the setup as the owner with role: 'victimSetup'.",
     }
   }
   const formatted = victims.some(c => c.format)

@@ -101,14 +101,19 @@ import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
   compileProveScript,
+  ExploreStateError,
   sandboxScopeMetadataOf,
   kovoHttpVerbs,
   lineSuffixOf,
+  roundBrowserApi,
+  roundStateApi,
   runExploreRound,
   scriptLineOf,
+  type ExploreRoundIo,
   type ProveExploreInput,
   type ProveExploreOutcome,
 } from './prove-explore.ts'
+import type { ProveBrowserPort } from './prove-browser.ts'
 import {
   describeRejection,
   openVmRejectionScope,
@@ -143,10 +148,10 @@ import {
 } from './prove-sandbox-api.ts'
 import {
   mintBooleanOperands,
-  resolveQueryDifferentialArms,
   swapHandleMap,
   type BooleanOperandsMintRecord,
 } from './prove-byte-parity.ts'
+import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
 import { buildProveResponseHelpers } from './prove-response-helpers.ts'
 import {
   canaryMintFormatOf,
@@ -242,6 +247,8 @@ export interface CodingProveHostOptions {
   readonly sendWebsocket?: CodingProveWsSend
   /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
   readonly endSession?: (session: string) => void
+  /** The run's broker-proxied rendered browser (`kovo.browser`); absent => every `kovo.browser` call fails closed. */
+  readonly browserPort?: ProveBrowserPort
 }
 
 interface MintEntry {
@@ -330,6 +337,7 @@ function hostReasonCodeOf(err: unknown): string | undefined {
     return err.reasonCode
   }
   if (err instanceof ProveWsRequestError) return `ws_${err.code}`
+  if (err instanceof ExploreStateError) return err.reasonCode
   return undefined
 }
 
@@ -412,6 +420,7 @@ export class CodingProveHost {
   private readonly targetOrigin: string
   private readonly allowedOrigins: ReadonlySet<string>
   private readonly sendFn: CodingProveHostOptions['send']
+  private readonly browserPort: ProveBrowserPort | undefined
   private readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   private readonly factLog: HostFactLog | undefined
   private readonly recordedIds: ReadonlySet<string> | undefined
@@ -444,6 +453,7 @@ export class CodingProveHost {
     allowedSet.add(this.targetOrigin)
     this.allowedOrigins = allowedSet
     this.sendFn = opts.send
+    this.browserPort = opts.browserPort
     this.wire = { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession }
     this.personaMap = new Map(opts.personas.map(p => [p.id, p]))
     this.factLog = opts.factLog
@@ -993,6 +1003,7 @@ export class CodingProveHost {
       state.exchanges,
       e => e.actorPersona !== 'anonymous' && crossTenant(e),
       crossTenant,
+      observed?.probe,
     )
     if (!probe) {
       return {
@@ -1449,7 +1460,8 @@ export class CodingProveHost {
 
   /**
    * One round's isolated sandbox (fresh state, `kovo.*` API, buffered `console`, VM realm, rejection scope, call
-   * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds.
+   * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds;
+   * explore `io` binds `kovo.state` (with a scratch dir), proof rounds a refusing one (`state_unavailable_in_prove`).
    */
   private openRoundSandbox(
     round: 0 | 1 | 2,
@@ -1457,6 +1469,7 @@ export class CodingProveHost {
     usedPlaintexts: Set<string>,
     notes: Map<string, ProveScriptNote>,
     exchanges: RecordedRoundExchange[],
+    io: ExploreRoundIo = {},
   ): {
     readonly state: RoundState
     readonly roundAbort: AbortController
@@ -1617,6 +1630,14 @@ export class CodingProveHost {
         state.deferred.push(fn as () => unknown)
       },
       note: (label: unknown, detail?: unknown) => recordProveNote(state.notes, label, detail),
+      browser: roundBrowserApi(this.browserPort, op => callGate(op), {
+        origin: this.targetOrigin,
+        origins: this.allowedOrigins,
+        personas: [...this.personaMap.keys()],
+        signal: state.signal,
+        emitCounter: (name, delta) => this.onCounter?.(name, delta),
+      }),
+      ...roundStateApi(round, io),
     })
 
     const sandbox = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console))
@@ -1734,11 +1755,12 @@ export class CodingProveHost {
           hint: `${err.reasonCode}: ${msg}`,
         }
       }
+      const code = err instanceof ExploreStateError ? err.reasonCode : 'script_error'
       return {
         confirmed: false,
         pathTemplate,
-        failedStage: 'script_error',
-        reasonCode: 'script_error',
+        failedStage: code,
+        reasonCode: code,
         errorClass: 'script_error',
         hint: msg,
         errorLine: scriptLineOf(err, filename),
@@ -1835,7 +1857,7 @@ export class CodingProveHost {
     // The round's jar key is released once the round has fully drained (cleanups included).
     return runExploreRound(
       input,
-      () => {
+      io => {
         const [notes, exchanges] = [
           new Map<string, ProveScriptNote>(),
           [] as RecordedRoundExchange[],
@@ -1846,6 +1868,7 @@ export class CodingProveHost {
           new Set(),
           notes,
           exchanges,
+          io,
         )
         session = state.session
         return {
