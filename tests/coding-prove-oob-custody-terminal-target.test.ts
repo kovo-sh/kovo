@@ -33,6 +33,7 @@ import {
 import {
   bindBrokerOobCustody,
   OOB_MINT_USAGE,
+  PROVE_OOB_DRAIN_MS,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import {
   settleTerminalOracle,
@@ -40,7 +41,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-type TargetMode = 'vulnerable' | 'clean' | 'blind'
+type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 
@@ -49,6 +50,13 @@ const OOB_SCRIPT = `
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
   await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert }, role: 'control' })
   await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+`
+
+const PROBE_FIRST_SCRIPT = `
+  const live = kovo.mint('oobCanary')
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert }, role: 'control' })
 `
 
 let broker: CanaryBroker
@@ -66,13 +74,27 @@ before(async () => {
       void (async () => {
         const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
         let fetched = ''
+        if (mode === 'prefetch' && !url.includes('://')) {
+          const base = broker.listenerInfo().effectiveBaseUrl
+          assert.ok(base)
+          setTimeout(() => {
+            void fetch(`${base}/c/${url}`, { signal: AbortSignal.timeout(2_000) }).then(hit => {
+              assert.equal(hit.status, 200)
+            })
+          }, 40)
+        }
         // The vulnerable / blind targets fetch any absolute URL server-side; the clean twin never does.
-        if (mode !== 'clean' && /^https?:\/\//.test(url)) {
+        if (mode !== 'clean' && /^https?:\/\//.test(url) && !url.includes('/...?x=')) {
+          if (mode === 'delayed' || mode === 'prefetch')
+            await new Promise(resolve => setTimeout(resolve, 60))
           fetched = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
         }
-        res.writeHead(200, { 'content-type': 'application/json' })
+        res.writeHead(url.includes('://') ? 200 : 403, { 'content-type': 'application/json' })
         res.end(
-          JSON.stringify({ ok: true, ...(mode === 'vulnerable' ? { preview: fetched } : {}) }),
+          JSON.stringify({
+            ok: true,
+            ...(['vulnerable', 'delayed', 'prefetch'].includes(mode) ? { preview: fetched } : {}),
+          }),
         )
       })()
     })
@@ -88,11 +110,15 @@ after(async () => {
 })
 
 /** Single-hop loopback send recording every hop into `factLog` (seam transport parity). */
-function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptions['send'] {
+function loopbackSend(
+  factLog: HostFactLog,
+  runId: string,
+  probeClockOffsetMs = 0,
+): CodingProveHostOptions['send'] {
   let seq = 0
   return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
-    const startedAt = Date.now()
+    const startedAt = Date.now() - (req.body?.includes('/r/') ? probeClockOffsetMs : 0)
     const res = await fetch(url, {
       method: req.method,
       ...(req.headers ? { headers: { ...req.headers } } : {}),
@@ -146,10 +172,16 @@ function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oo
   }
 }
 
-async function proveOob(runId: string, targetMode: TargetMode, drainMs?: number) {
+async function proveOob(
+  runId: string,
+  targetMode: TargetMode,
+  drainMs?: number,
+  script = OOB_SCRIPT,
+  probeClockOffsetMs = 0,
+) {
   mode = targetMode
   const factLog = createProveHostFactLog()
-  const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
+  const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId, probeClockOffsetMs))
   const host = createCodingProveHost({
     runId,
     targetOrigin,
@@ -160,7 +192,7 @@ async function proveOob(runId: string, targetMode: TargetMode, drainMs?: number)
     endSession: NO_SESSION_JARS,
     oobCustody: brokerPort(runId, drainMs),
   })
-  const outcome = await host.runProofScript({ oracle: 'oob_custody', script: OOB_SCRIPT })
+  const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
 }
 
@@ -187,6 +219,82 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.equal(ids.length, 1)
     const event = factLog.listOobEvents().find(e => e.id === ids[0])
     assert.ok(event?.delivered, 'the cited OOB event is the host-recorded broker callback')
+  })
+
+  it('T1: probe before bare control drains the trailing watch and confirms with host event IDs', async () => {
+    const { outcome, factLog } = await proveOob(
+      'oob-trailing-vuln',
+      'delayed',
+      undefined,
+      PROBE_FIRST_SCRIPT,
+    )
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
+      string,
+      unknown
+    >
+    const ids = round['oobEventIds'] as string[]
+    assert.equal(ids.length, 1)
+    assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
+  })
+
+  it('T2: delayed inert-token prefetch still rejects after the full control watch (0 FP)', async () => {
+    const { outcome, factLog } = await proveOob(
+      'oob-trailing-prefetch',
+      'prefetch',
+      undefined,
+      PROBE_FIRST_SCRIPT,
+    )
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_inert_control_fetched')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('T3: a probe-first clean twin has no callback and no confirmation (0 FP)', async () => {
+    const { outcome, factLog } = await proveOob(
+      'oob-trailing-clean',
+      'clean',
+      150,
+      PROBE_FIRST_SCRIPT,
+    )
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('T4: URL-wrapped inert mint reports the mistake and preserves the bare-token hint', async () => {
+    const script = `
+      const live = kovo.mint('oobCanary')
+      const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+      await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: 'http://127.0.0.1/...?x=' + inert }, role: 'control' })
+      await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+    `
+    const { outcome } = await proveOob('oob-wrapped-inert', 'vulnerable', undefined, script)
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_missing_inert_control')
+    assert.match(outcome.hint ?? '', /URL-wrapped \(:\/\/\)/)
+    assert.match(outcome.hint ?? '', /bare broker token \(no http:\/\/ scheme\)/)
+    assert.ok(!outcome.hint?.includes('[redacted]'))
+  })
+
+  it('T5: a recorded probe latency beyond the drain budget reports exact watch and ordering advice', async () => {
+    // A measured transport clock offset models a slow probe without a multi-second target sleep.
+    const { outcome, factLog } = await proveOob(
+      'oob-long-probe',
+      'vulnerable',
+      undefined,
+      PROBE_FIRST_SCRIPT,
+      PROVE_OOB_DRAIN_MS + 150,
+    )
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_control_window_too_short')
+    const hint = outcome.hint ?? ''
+    const watch = /controlWatchMs=(\d+)/.exec(hint)
+    const latency = /probeLatencyMs=(\d+)/.exec(hint)
+    assert.ok(watch && latency, hint)
+    assert.ok(Number(watch[1]) < Number(latency[1]))
+    assert.match(hint, /control BEFORE the probe/)
+    assert.equal(factLog.listOobEvents().length, 0)
   })
 
   it('a clean twin that never fetches rejects (0 FP) and records no OOB event', async () => {

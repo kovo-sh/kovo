@@ -50,7 +50,7 @@ const OOB_VERBATIM_URL_HINT =
 export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'inert' }) -> handle string. live (default) substitutes to the run's " +
   'broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); inert substitutes to a ' +
-  "second bare broker token: send it in the SAME slot / route as the probe, tagged role:'control'. " +
+  "second bare broker token (no http:// scheme) — send it in the SAME slot / route as the probe, tagged role:'control'. " +
   OOB_VERBATIM_URL_HINT
 
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
@@ -172,6 +172,48 @@ export function isOobReceiptClass(vulnClass: string): boolean {
 const factStartMs = (f: Readonly<HostExchangeFact>): number =>
   f.startedAt ?? f.timestampMs ?? Number.NaN
 
+/** Request-plane values only; diagnostics never echo a minted token or a target response. */
+function inertMintDiagnostic(
+  mints: readonly ProveOobMint[],
+  facts: readonly Readonly<HostExchangeFact>[],
+): string {
+  const inert = mints.filter(m => m.carrier === 'inert')
+  if (inert.length === 0) return 'No inert control was minted. Mint one with carrier: "inert".'
+  const values = facts.flatMap(f => [
+    f.pathAndQuery,
+    ...Object.values(f.requestHeaders),
+    f.rawRequestBody ?? '',
+  ])
+  const used = inert.some(m => values.some(v => v.includes(m.token)))
+  if (!used) return 'An inert control was minted but never sent in a recorded request.'
+  const wrapped = inert.some(m =>
+    values.some(v => {
+      const at = v.indexOf(m.token)
+      if (at < 0) return false
+      const prefix = v.slice(0, at)
+      const boundary = Math.max(...['"', "'", ' ', '\n', ',', '&'].map(c => prefix.lastIndexOf(c)))
+      return prefix.slice(boundary + 1).includes('://')
+    }),
+  )
+  if (wrapped)
+    return 'The inert control was URL-wrapped (://). Send the bare inert token; a 400/403 reject is valid.'
+  return 'An inert control was sent, but the kernel found no inert-carrier control in the probe route and slot.'
+}
+
+/** Wait only within the already-running OOB drain window; the broker keeps recording inert-token callbacks. */
+async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(done, ms)
+    function done(): void {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
 /**
  * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the kernel `oob_custody`
  * oracle and, ONLY on a confirmed verdict, record the carrier's first post-send broker callback into the fact log with
@@ -214,24 +256,69 @@ export async function attestRoundOobCustody(args: {
   }
   if (!factLog || live.length === 0) return NO_OOB_ATTESTATION
   const drainSignal = AbortSignal.timeout(PROVE_OOB_DRAIN_MS)
+  const drainDeadlineMs = Date.now() + PROVE_OOB_DRAIN_MS
   const callbacks = await port.drainOobEvents(
     live.map(m => m.token),
-    { deadlineMs: Date.now() + PROVE_OOB_DRAIN_MS, signal: drainSignal },
+    { deadlineMs: drainDeadlineMs, signal: drainSignal },
   )
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   const facts = factLog.orderedExchanges(args.recordedRefs)
-  const collector = port.collector(() => facts)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
-  const verdict = dispatchNonAuthzCustody(
-    assembleOobCustodyFromTrace(vulnClass, facts, collector, args.runId).request,
-  )
+  const settle = () => {
+    const request = assembleOobCustodyFromTrace(
+      vulnClass,
+      facts,
+      port.collector(() => facts),
+      args.runId,
+    ).request
+    if (request.family !== 'oob_custody')
+      throw new Error('OOB trace assembly returned a different oracle')
+    return { input: request.input, verdict: dispatchNonAuthzCustody(request) }
+  }
+  let settled = settle()
+  if (settled.verdict.reasonCode === 'oob_control_window_too_short') {
+    const { probe, inertControl: ctrl } = settled.input
+    if (ctrl && ctrl.startedAtMs >= probe.startedAtMs) {
+      const hitAt = Math.min(
+        ...probe.oobHits
+          .filter(h => CONFIRMING_PROTOCOLS.has(h.protocol) && h.receivedAtMs >= probe.startedAtMs)
+          .map(h => h.receivedAtMs),
+      )
+      if (Number.isFinite(hitAt)) {
+        const remainingMs = hitAt - probe.startedAtMs - (ctrl.observedUntilMs - ctrl.startedAtMs)
+        await waitWithinDrain(Math.min(remainingMs + 5, drainDeadlineMs - Date.now()), drainSignal)
+        settled = settle()
+      }
+    }
+  }
+  const { verdict } = settled
   if (!verdict.confirmed || verdict.witnessId === null || !verdict.boundaryTier) {
     args.onCounter?.(`coding_prove.oob.custody_rejected.${verdict.reasonCode}`)
+    const { probe, inertControl: ctrl } = settled.input
+    const diagnostic =
+      verdict.reasonCode === 'oob_missing_inert_control'
+        ? inertMintDiagnostic(args.mints, facts)
+        : verdict.reasonCode === 'oob_control_window_too_short' &&
+            ctrl &&
+            ctrl.startedAtMs >= probe.startedAtMs
+          ? `controlWatchMs=${ctrl.observedUntilMs - ctrl.startedAtMs}, ` +
+            `probeLatencyMs=${
+              Math.min(
+                ...probe.oobHits
+                  .filter(
+                    h =>
+                      CONFIRMING_PROTOCOLS.has(h.protocol) && h.receivedAtMs >= probe.startedAtMs,
+                  )
+                  .map(h => h.receivedAtMs),
+              ) - probe.startedAtMs
+            }. ` +
+            'Send the inert control BEFORE the probe so its watch covers the callback latency.'
+          : ''
     return {
       kind: 'rejected',
       reasonCode: verdict.reasonCode,
       hint:
-        `Kernel oob_custody rejected the round (${verdict.reasonCode}): ${verdict.reason}. ` +
+        `Kernel oob_custody rejected the round (${verdict.reasonCode}): ${verdict.reason}. ${diagnostic} ` +
         `Host-observed broker callbacks on this round's live canaries: ${callbacks.length}. ${OOB_MINT_USAGE}`,
     }
   }
