@@ -23,7 +23,7 @@ import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel
 
 test('kovo.<verb> with a 4th argument fails fast naming the 3-arg signature (never silently dropped)', async () => {
   const calls: unknown[][] = []
-  const verbs = kovoHttpVerbs(async (...a: unknown[]) => void calls.push(a))
+  const verbs = kovoHttpVerbs(async (...a: unknown[]) => void calls.push(a), null)
   for (const name of ['get', 'post', 'put', 'patch', 'delete'] as const) {
     assert.throws(
       () => verbs[name]('alice', '/api/x', { json: {} }, { role: 'probe' }),

@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { RuntimeTranscriptTurn } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -113,7 +113,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
   writeFileSync(join(repoDir, 'README.md'), 'nothing to see\n')
   const events: string[] = []
   const commands: string[] = []
-  const mounts: { scratchDir?: string }[] = []
+  const mounts: { scratchDir?: string; sharedDir?: string }[] = []
   let n = 0
   let failures = opts.failMountedStarts ?? 0
   const transport = async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({
@@ -131,7 +131,10 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
       async openSession(_id, _signal, options) {
         if (options.scratchDir && failures-- > 0)
           throw new Error('simulated container start failure')
-        mounts.push(options.scratchDir ? { scratchDir: options.scratchDir } : {})
+        mounts.push({
+          ...(options.scratchDir ? { scratchDir: options.scratchDir } : {}),
+          ...(options.sharedDir ? { sharedDir: options.sharedDir } : {}),
+        })
         return shellSession(options.scratchDir, commands)
       },
     },
@@ -246,6 +249,7 @@ describe('c41 W1-A wired workspace over the production seam bridge', () => {
     const controller = new AbortController()
     const ws = await rt.openWorkspace!('w1', controller.signal)
     assert.equal(ws.mountedAt, '/kovo-scratch')
+    assert.equal(ws.shared.mountedAt, '/kovo-shared')
     const explore = "kovo-run <<'EOF'\nawait kovo.http('victim', 'GET /big')\nEOF"
     const transcript: RuntimeTranscriptTurn[] = []
     const runtime: MinimalSwarmRuntime = {
@@ -304,13 +308,35 @@ describe('c41 W1-A wired workspace over the production seam bridge', () => {
     assert.equal(toolText[2]!.split('\n').filter(l => l.endsWith('.body')).length, 2)
     assert.equal(counters['coding_swarm_minimal.tool.read_only'] ?? 0, 0)
     assert.equal(counters['workspace.container_opened'], 1)
-    assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir }])
+    assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir, sharedDir: ws.shared.hostDir }])
+
+    // (4) Every workspace of the run mounts the SAME run-shared plane, never nested in any private scratch.
+    const ws2 = await rt.openWorkspace!('w2', controller.signal)
+    await ws2.sandbox.execBash({ command: 'true' })
+    assert.deepEqual(ws2.shared, ws.shared)
+    assert.deepEqual(mounts[1], { scratchDir: ws2.scratchDir, sharedDir: ws.shared.hostDir })
+    const nested = (dir: string, root: string) => {
+      const rel = relative(root, dir)
+      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+    }
+    for (const scratch of [ws.scratchDir, ws2.scratchDir]) {
+      assert.ok(!nested(ws.shared.hostDir, scratch), `shared plane nested in ${scratch}`)
+      assert.ok(!nested(scratch, ws.shared.hostDir), `${scratch} nested in the shared plane`)
+    }
+    assert.equal(bridge.snapshot().counters['workspace.shared_plane_prepared'], 1)
 
     // Deterministic disposal: release removes the container and the scratch dir.
     await ws.release()
+    await ws2.release()
     assert.equal(existsSync(ws.scratchDir), false)
     assert.equal(pool.stats().dedicated, 0)
+    assert.ok(existsSync(ws.shared.hostDir), 'the run-shared plane outlives a single workspace')
     await bridge.close()
+    assert.equal(
+      existsSync(ws.shared.hostDir),
+      false,
+      'an ephemeral shared plane is removed on dispose',
+    )
   })
 
   it('surfaces a failed workspace container start and retries it on the next command', async () => {
@@ -357,7 +383,7 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
     const root = tempDir('hosted-ws-')
     mkdirSync(join(root, 'repo'))
     const commands: string[] = []
-    const mounts: { scratchDir?: string }[] = []
+    const mounts: { scratchDir?: string; sharedDir?: string }[] = []
     let closedSessions = 0
     const rt = createKovoScanRuntime({
       target: `${origin}/`,
@@ -365,7 +391,10 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
       shellSession: shellSession(undefined, commands),
       workspaceSessions: {
         async open(m) {
-          mounts.push({ ...(m.scratchDir ? { scratchDir: m.scratchDir } : {}) })
+          mounts.push({
+            ...(m.scratchDir ? { scratchDir: m.scratchDir } : {}),
+            ...(m.sharedDir ? { sharedDir: m.sharedDir } : {}),
+          })
           const s = shellSession(m.scratchDir, commands)
           return { shellExec: s.shellExec, close: async () => void (closedSessions += 1) }
         },
@@ -407,7 +436,8 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
       const counters = rt.counters()
       assert.equal(counters['workspace.container_opened'], 1)
       assert.equal(counters['coding_swarm_minimal.tool.read_only'] ?? 0, 0)
-      assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir }])
+      assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir, sharedDir: ws.shared.hostDir }])
+      assert.equal(ws.shared.mountedAt, '/kovo-shared')
       await ws.release()
       assert.equal(existsSync(ws.scratchDir), false)
       assert.equal(closedSessions, 1)

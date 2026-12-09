@@ -120,6 +120,7 @@ function fakeRuntime(llm: SwarmLlmPort) {
         exitCode: 0 as const,
         consoleLines: [],
         notes: [],
+        browserExchanges: 0,
         exchanges: [
           {
             exchangeId: 'x0',

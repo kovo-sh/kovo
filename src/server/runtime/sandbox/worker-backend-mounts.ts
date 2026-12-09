@@ -157,7 +157,8 @@ export function prepareRunSharedDir(env: NodeJS.ProcessEnv, runScratchDir?: stri
   if (runRoot !== null) {
     mkdirSync(join(runRoot, RUN_SHARED_DIRNAME), { recursive: true, mode: 0o700 })
     root = realpathSync(join(runRoot, RUN_SHARED_DIRNAME))
-    if (dirname(root) !== runRoot) throw new Error('Run shared plane resolves outside its run root.')
+    if (dirname(root) !== runRoot)
+      throw new Error('Run shared plane resolves outside its run root.')
   } else {
     root = realpathSync(
       workerScratchConfig(env)

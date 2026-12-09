@@ -270,6 +270,7 @@ const REFUSED_OUTCOME = {
   consoleLines: [],
   notes: [],
   exchanges: [],
+  browserExchanges: 0,
   error: { name: 'E', message: 'refused [origin]', errorClass: 'http_error' as const },
 }
 
@@ -326,6 +327,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
     exitCode: 0 as const,
     consoleLines: [],
     notes: [],
+    browserExchanges: 0,
     exchanges: [
       {
         exchangeId: 'ex_9',

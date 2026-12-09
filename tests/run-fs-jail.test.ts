@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -292,13 +293,19 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     const sandbox = createSeamSandbox({
       pool: { acquire: () => Promise.reject(new Error('no container in this loopback')) },
       bump: name => void counters.push(name),
-      surfaceDir: () => null,
       runScratchDir: runRoot,
     })
     const ws = await sandbox.openWorkspace('w1', new AbortController().signal)
     writeFileSync(join(ws.scratchDir, 'outputs', 'turn-1.txt'), 'spill body\nend\n')
+    // The run-shared plane is a sibling of every ws-* under the run root (never nested in a private scratch).
+    assert.equal(ws.shared.hostDir, join(realpathSync(runRoot), 'shared'))
+    assert.equal(ws.shared.mountedAt, '/kovo-shared')
     await ws.release()
     await sandbox.dispose()
+    assert.ok(
+      statSync(ws.shared.hostDir).isDirectory(),
+      'a persistent run-shared plane survives dispose',
+    )
 
     assert.equal(statSync(runRoot).mode & 0o777, 0o755)
     assert.ok(!counters.includes('workspace.run_scratch_unmountable'))

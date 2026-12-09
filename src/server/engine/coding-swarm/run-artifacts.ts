@@ -52,7 +52,10 @@ export interface SwarmWorkspace {
 }
 
 /** The run-shared plane a worker scratch writes into: the workspace's mounted plane, else host-only `<scratch>/shared`. */
-export function sharedPlaneOf(hostDir: string, workspace: SwarmWorkspace | undefined): RunSharedPlane {
+export function sharedPlaneOf(
+  hostDir: string,
+  workspace: SwarmWorkspace | undefined,
+): RunSharedPlane {
   if (workspace) return workspace.shared
   const dir = join(resolve(hostDir), 'shared')
   return { hostDir: dir, mountedAt: dir }

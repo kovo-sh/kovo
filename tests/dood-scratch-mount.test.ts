@@ -1,6 +1,6 @@
 /**
  * DooD-safe private worker mounts: `/kovo-scratch` (RW, caller-provisioned via `prepareStickyScratchDir`) and
- * `/kovo-surface` (RO) translated into the real Docker CLI argv of a dedicated REPL lease (PATH `docker` shim, no
+ * `/kovo-shared` (RO, the run-shared plane) translated into the real Docker CLI argv of a dedicated REPL lease (PATH `docker` shim, no
  * daemon), the security rejections of `resolveScratchMountArgs`, and the pool's dedicated-lease lifecycle.
  */
 import assert from 'node:assert/strict'
@@ -47,7 +47,7 @@ function fixture(t: test.TestContext) {
   return { root, env }
 }
 
-function argv(env: NodeJS.ProcessEnv, scratchDir?: string, surfaceDir?: string) {
+function argv(env: NodeJS.ProcessEnv, scratchDir?: string, sharedDir?: string) {
   return workerContainerCreateArgs({
     name: 'kovo-test',
     image: 'kovo-worker:test',
@@ -55,7 +55,7 @@ function argv(env: NodeJS.ProcessEnv, scratchDir?: string, surfaceDir?: string) 
     runLabel: 'test',
     options: {
       ...(scratchDir !== undefined ? { scratchDir } : {}),
-      ...(surfaceDir !== undefined ? { surfaceDir } : {}),
+      ...(sharedDir !== undefined ? { sharedDir } : {}),
     },
     env,
   })
@@ -74,9 +74,9 @@ function rpcServer(hostDir: string): ExploreRpcServer {
   return server as unknown as ExploreRpcServer
 }
 
-/** A private (no world bits) surface archive readable by the worker UID / shared group. */
-function makeSurfaceDir(root: string, env: NodeJS.ProcessEnv) {
-  const dir = join(root, 'archive')
+/** A private (no world bits) run-shared plane readable by the worker UID / shared group. */
+function makeSharedDir(root: string, env: NodeJS.ProcessEnv) {
+  const dir = join(root, 'shared')
   mkdirSync(dir, { mode: 0o700 })
   const group = resolveWorkerSharedGid(env)
   if (group !== null) chmodSync(dir, 0o750)
@@ -100,7 +100,7 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
   mkdirSync(shimDir)
   mkdirSync(captures)
   const baseEnv = { ...env, KOVO_WORKER_SHARED_GID: undefined }
-  const surfaceDir = makeSurfaceDir(root, baseEnv)
+  const sharedDir = makeSharedDir(root, baseEnv)
   const sharedGid = resolveWorkerSharedGid(baseEnv)
   const quoted = "'" + captures.replaceAll("'", "'\"'\"'") + "'"
   // Record each `container create` argv; keep the attached bridge alive until close ends its stdin.
@@ -144,7 +144,7 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
   const second = prepareStickyScratchDir(process.env)
   const signal = AbortSignal.timeout(4_000)
   try {
-    const lane = await pool.acquire(signal, { scratchDir: first.scratchDir, surfaceDir })
+    const lane = await pool.acquire(signal, { scratchDir: first.scratchDir, sharedDir })
     const [file] = readdirSync(captures)
     const args = readFileSync(join(captures, file!), 'utf8').split('\0').filter(Boolean)
     const mounts = args.flatMap((arg, i) => (arg === '--mount' ? [args[i + 1]!] : []))
@@ -152,7 +152,7 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
     assert.ok(!args.includes('-v'), 'legacy -v bind syntax would auto-create a missing source')
     assert.deepEqual(mounts.slice(-2), [
       `type=bind,source=/var/lib/kovo/scratch/${scratchRel},target=/kovo-scratch`,
-      'type=bind,source=/var/lib/kovo/scratch/archive,target=/kovo-surface,readonly',
+      'type=bind,source=/var/lib/kovo/scratch/shared,target=/kovo-shared,readonly',
     ])
     assert.equal(args[args.indexOf('--network') + 1], 'none')
     assert.equal(args[args.indexOf('--user') + 1], '10001:10001')
@@ -160,7 +160,7 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
     assert.ok(args.includes('--read-only'))
     assert.match(args[args.indexOf('--tmpfs') + 1]!, /^\/tmp:rw,nosuid,nodev,noexec,/)
     assert.ok(args.includes('KOVO_SCRATCH=/kovo-scratch'))
-    assert.ok(args.includes('KOVO_SURFACE=/kovo-surface'))
+    assert.ok(args.includes('KOVO_SHARED=/kovo-shared'))
     if (sharedGid !== null) assert.equal(args[args.indexOf('--group-add') + 1], String(sharedGid))
     assert.equal(statSync(first.scratchDir).mode & 0o777, sharedGid === null ? 0o700 : 0o770)
     assert.equal(mounted, 1)
@@ -182,7 +182,7 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
     first.cleanup()
     second.cleanup()
   }
-  assert.equal(existsSync(surfaceDir), true)
+  assert.equal(existsSync(sharedDir), true)
 })
 
 test('mount translation fails closed on tmpdir, world-writable, traversal, overlap and TCP without scratch config', async t => {
@@ -193,7 +193,7 @@ test('mount translation fails closed on tmpdir, world-writable, traversal, overl
     KOVO_HOST_SCRATCH_DIR: undefined,
     KOVO_WORKER_SHARED_GID: undefined,
   })
-  const surfaceDir = makeSurfaceDir(root, env)
+  const sharedDir = makeSharedDir(root, env)
   const scratch = prepareStickyScratchDir(process.env)
   t.after(() => scratch.cleanup())
   const metric = channel('sandbox.dood_scratch_mounted')
@@ -210,10 +210,10 @@ test('mount translation fails closed on tmpdir, world-writable, traversal, overl
   assert.throws(() => argv(env, undefined, worldWritable), /private permissions/)
   assert.throws(() => argv({}, tmpdir()), /private subdirectory/)
   assert.throws(
-    () => argv(env, `${root}/archive/../public`),
-    /Invalid worker scratch or surface mount path/,
+    () => argv(env, `${root}/shared/../public`),
+    /Invalid worker scratch or shared mount path/,
   )
-  assert.throws(() => argv(env, 'relative/scratch'), /Invalid worker scratch or surface mount path/)
+  assert.throws(() => argv(env, 'relative/scratch'), /Invalid worker scratch or shared mount path/)
   assert.throws(() => argv(env, scratch.scratchDir, scratch.scratchDir), /must not overlap/)
   assert.throws(
     () => argv({ DOCKER_HOST: 'tcp://docker-proxy:2375' }, scratch.scratchDir),
@@ -221,14 +221,14 @@ test('mount translation fails closed on tmpdir, world-writable, traversal, overl
   )
   assert.deepEqual(counts, [], 'a refused mount never counts as mounted')
 
-  const args = argv(env, scratch.scratchDir, surfaceDir)
+  const args = argv(env, scratch.scratchDir, sharedDir)
   const rel = scratch.scratchDir.slice(root.length + 1)
   assert.ok(
     args.includes(`type=volume,source=kovo_scratch,target=/kovo-scratch,volume-subpath=${rel}`),
   )
   assert.ok(
     args.includes(
-      'type=volume,source=kovo_scratch,target=/kovo-surface,volume-subpath=archive,readonly',
+      'type=volume,source=kovo_scratch,target=/kovo-shared,volume-subpath=shared,readonly',
     ),
   )
   assert.ok(
@@ -241,7 +241,7 @@ test('mount translation fails closed on tmpdir, world-writable, traversal, overl
   const shared = resolveWorkerSharedGid(env)
   for (const mountEnv of [env, {}]) {
     const out = resolveScratchMountArgs(
-      { scratchDir: scratch.scratchDir, surfaceDir },
+      { scratchDir: scratch.scratchDir, sharedDir },
       mountEnv,
       shared,
     )
@@ -287,6 +287,7 @@ test('host-written scratch files (last-run.out, outputs/turn-N spills, explore a
     const workspace = {
       scratchDir: scratch.scratchDir,
       mountedAt: '/kovo-scratch',
+      shared: { hostDir: '/host/run/shared', mountedAt: '/kovo-shared' },
       sandbox,
       release: async () => {},
     }
@@ -403,7 +404,7 @@ test('pipeBuiltin turns a sandbox exec failure into a model-visible bash error i
 test('dedicated leases never wait on shared capacity, dispose on release, and are released by pool.close', async t => {
   const { root } = fixture(t)
   let closed = 0
-  const seen: { scratchDir?: string; surfaceDir?: string }[] = []
+  const seen: { scratchDir?: string; sharedDir?: string }[] = []
   const pool = createSandboxReplPool({
     assignmentId: 'capacity',
     runId: 'run-capacity',
@@ -413,7 +414,7 @@ test('dedicated leases never wait on shared capacity, dispose on release, and ar
       async openSession(_id, _signal, options) {
         seen.push({
           ...(options.scratchDir ? { scratchDir: options.scratchDir } : {}),
-          ...(options.surfaceDir ? { surfaceDir: options.surfaceDir } : {}),
+          ...(options.sharedDir ? { sharedDir: options.sharedDir } : {}),
         })
         return okSession(() => void closed++)
       },
@@ -449,10 +450,10 @@ test('dedicated leases never wait on shared capacity, dispose on release, and ar
   await assert.rejects(pool.acquire(signal, { scratchDir: '/host/scratch/w3' }), /pool is closed/)
 })
 
-test('the host-process loopback REPL backend refuses private scratch / surface mounts', async () => {
+test('the host-process loopback REPL backend refuses private scratch / shared mounts', async () => {
   const backend = createLocalLoopbackReplBackend()
   const signal = AbortSignal.timeout(1_000)
-  for (const mount of [{ scratchDir: '/x/scratch' }, { surfaceDir: '/x/surface' }]) {
+  for (const mount of [{ scratchDir: '/x/scratch' }, { sharedDir: '/x/shared' }]) {
     await assert.rejects(
       backend.openSession('a', signal, { rpcMountDir: '/x/rpc', ...mount }),
       /require the Docker worker backend/,

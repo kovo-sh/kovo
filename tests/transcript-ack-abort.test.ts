@@ -176,7 +176,6 @@ describe('pre-aborted run signals never open a workspace lease', () => {
       pool: p,
       runSignal: run.signal,
       bump: name => void counters.push(name),
-      surfaceDir: () => null,
     })
     const started = performance.now()
     await assert.rejects(
@@ -193,7 +192,7 @@ describe('pre-aborted run signals never open a workspace lease', () => {
 
   it('a pre-aborted worker signal rejects its own workspace without closing the sandbox', async () => {
     const p = pool()
-    const sandbox = createSeamSandbox({ pool: p, bump: () => undefined, surfaceDir: () => null })
+    const sandbox = createSeamSandbox({ pool: p, bump: () => undefined })
     const worker = new AbortController()
     worker.abort(new Error('worker cancelled'))
     await assert.rejects(sandbox.openWorkspace('w2', worker.signal), /worker cancelled/)
