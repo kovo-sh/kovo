@@ -30,7 +30,7 @@ import {
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { tryParseJson } from './prove-sandbox-api.ts'
+import { findHandleSpans, tryParseJson } from './prove-sandbox-api.ts'
 
 /** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
 const UNAUTH_CONTROL_ROLE = 'unauth_control'
@@ -372,20 +372,77 @@ export type MissingVictimCanaryCode =
   | 'victim_canary_not_owner_sent'
   | 'missing_host_victim_canary'
 
+/** Case-folded stem of the host's opaque `__KOVO_MINT_<hex>__` handle (the host's own token, never target vocabulary). */
+const MINT_HANDLE_STEM = 'kovo_mint_'
+
+const countStem = (text: string): number => text.toLowerCase().split(MINT_HANDLE_STEM).length - 1
+
+/** True when the script-authored request carries a handle stem that is no longer a verbatim handle (case / slice). */
+function carriesMangledHandle(ex: RecordedProveExchange): boolean {
+  const texts = [ex.rawRequestUrl, ex.rawRequestBody ?? '', ...Object.values(ex.rawRequestHeaders)]
+  return texts.some(t => countStem(t) > findHandleSpans(t).length)
+}
+
+/** `#n [role] HTTP status` of an exchange, numbered like the rejection `trace`. */
+const stepOf = (exchanges: readonly RecordedProveExchange[], ex: RecordedProveExchange): string =>
+  `#${exchanges.indexOf(ex) + 1} [${ex.roleTag ?? '-'}] HTTP ${ex.status}`
+
+/**
+ * Factual `probe_already_denied` line when a `probe`-tagged exchange of the same round already answered 401 / 403:
+ * the worker decides at once whether to pivot instead of retrying a setup for an access-controlled endpoint.
+ */
+function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
+  const denied = exchanges.filter(e => e.roleTag === 'probe' && (e.status === 401 || e.status === 403))
+  if (denied.length === 0) return ''
+  const steps = denied.map(e => {
+    const anon = e.credentialFingerprint === null ? ', unauthenticated' : ''
+    return `${stepOf(exchanges, e)} (${e.actorPersona}${anon})`
+  })
+  return (
+    `\nprobe_already_denied: ${steps.join('; ')} — endpoint appears access-controlled; ` +
+    'pivot unless auth/framing was incomplete'
+  )
+}
+
 /**
  * Settlement found no victim anchor. Inspects the transmitted canaries and names the broken hop:
- *   - a minted handle never reached the wire verbatim (`victim_canary_handle_not_transmitted`);
- *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`);
+ *   - a minted handle never reached the wire verbatim, or a `victimSetup` send carried a mangled (case-changed /
+ *     sliced) handle instead of a seed handle (`victim_canary_handle_not_transmitted`);
+ *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): `victimSetup` statuses are
+ *     reported apart from owner baseline / readback sends, so an unrelated 500 never masks the setup's own status;
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
  *   - no seed mint at all, or only a formatted mint nobody read back (`missing_host_victim_canary`).
+ * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
  */
 export function missingVictimCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
 ): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
+  const missing = missingVictimHop(canaries, exchanges)
+  return { ...missing, hint: `${missing.hint}${probeDeniedNote(exchanges)}` }
+}
+
+function missingVictimHop(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
   const victims = canaries.filter(c => c.kind === 'victimCanary')
+  const seeds = victims.filter(c => !c.format)
+  const carriesSeed = (e: RecordedProveExchange) => seeds.some(c => e.usedHandles.includes(c.handle))
+  const mangledSetups = exchanges.filter(
+    e => e.roleTag === 'victimSetup' && !carriesSeed(e) && carriesMangledHandle(e),
+  )
+  if (seeds.length > 0 && mangledSetups.length > 0) {
+    return {
+      reasonCode: 'victim_canary_handle_not_transmitted',
+      hint:
+        `victimSetup ${mangledSetups.map(e => stepOf(exchanges, e)).join(', ')} sent a mangled mint handle ` +
+        '(case-changed or sliced), so no victimCanary reached the wire from the setup: pass the handle verbatim; for ' +
+        'strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" }).',
+    }
+  }
   if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
     return {
       reasonCode: 'victim_canary_handle_not_transmitted',
@@ -394,15 +451,22 @@ export function missingVictimCanaryDiagnostic(
         'handles; for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" }).',
     }
   }
-  const seeds = victims.filter(c => !c.format)
-  const seedSends = exchanges.filter(e => seeds.some(c => e.usedHandles.includes(c.handle)))
+  const seedSends = exchanges.filter(carriesSeed)
   const ownerSends = seedSends.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
   if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status))) {
+    const tagged = ownerSends.filter(e => e.roleTag === 'victimSetup')
+    const setups = tagged.length > 0 ? tagged : ownerSends
+    const others = ownerSends.filter(e => !setups.includes(e))
+    const otherNote =
+      others.length > 0
+        ? `; other owner sends carrying it (not the setup): ${others.map(e => stepOf(exchanges, e)).join(', ')}`
+        : ''
     return {
       reasonCode: 'setup_rejected_non2xx',
       hint:
-        `The target rejected every owner setup exchange carrying victimCanary (HTTP ${ownerSends.map(e => e.status).join(', ')}): ` +
-        'a rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
+        `The target rejected the owner setup carrying victimCanary (${setups.map(e => stepOf(exchanges, e)).join(', ')}` +
+        `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
+        'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
         'CSRF, redirects, strict formats via kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })) until it returns 2xx.',
     }
   }
