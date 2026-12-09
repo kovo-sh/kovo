@@ -648,48 +648,6 @@ export function resolveUnifiedPolicyWalkMaxFiles(input: UnifiedPolicyWalkInput):
 // ---- C26 W1: workload-scaled pre-swarm hydration + WorldState catalog / backfill ceilings ----
 
 /**
- * Static-obligation fallback sweep (owner-persona hydration of uncovered ops before the swarm): request ceiling
- * `clamp(round(discoveredOps * perDiscoveredOp), minRequests, maxRequests)`, run `localConcurrency` wide when every
- * approved origin is loopback / local-lab and `externalConcurrency` wide when any is external (the broker's per-origin
- * in-flight + RPS caps still bound the wire). Hitting the ceiling with targets left unsent is reported
- * (`autorize.static_sweep.budget_truncated`).
- */
-// kovo-cap: physical:STATIC_OBLIGATION_FALLBACK_BUDGET (owner hydration requests; workload-scaled, reported on hit)
-export const STATIC_OBLIGATION_FALLBACK_BUDGET = Object.freeze({
-  perDiscoveredOp: 0.6,
-  minRequests: 96,
-  maxRequests: 360,
-  localConcurrency: 6,
-  externalConcurrency: 2,
-} as const)
-
-export interface ResolvedStaticObligationFallbackBudget {
-  readonly maxRequests: number
-  readonly concurrency: number
-  readonly discoveredOps: number
-  /** Unclamped `round(discoveredOps * perDiscoveredOp)`. */
-  readonly scaled: number
-  readonly targetClass: 'external' | 'local'
-}
-
-/** Static-obligation fallback request ceiling + lane width (see `STATIC_OBLIGATION_FALLBACK_BUDGET`). Pure. */
-export function resolveStaticObligationFallbackBudget(input: {
-  readonly discoveredOps: number
-  readonly anyExternalOrigin: boolean
-}): ResolvedStaticObligationFallbackBudget {
-  const b = STATIC_OBLIGATION_FALLBACK_BUDGET
-  const discoveredOps = Math.floor(finiteNonNegative(input.discoveredOps))
-  const scaled = Math.round(discoveredOps * b.perDiscoveredOp)
-  return {
-    maxRequests: Math.max(b.minRequests, Math.min(b.maxRequests, scaled)),
-    concurrency: input.anyExternalOrigin ? b.externalConcurrency : b.localConcurrency,
-    discoveredOps,
-    scaled,
-    targetClass: input.anyExternalOrigin ? 'external' : 'local',
-  }
-}
-
-/**
  * Run `WireTemplateCatalog` exemplar ceiling (memory guard over the Plane-2 view; Plane-1 stays byte-bounded):
  * `clamp(max(floor, observedOps * perObservedOp), floor, hardMax)`, so a 500+-op monorepo keeps one exemplar per
  * (persona, op) instead of evicting at a fixed micro-cap. A full catalog evicts by keep-score and reports the first

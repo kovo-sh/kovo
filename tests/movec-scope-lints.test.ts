@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  collectVariantSweepSiblingHits,
   isSensitiveRepoEntry,
   isSensitiveRepoRelativePath,
-  resolveSafeVariantSweepFile,
-  resolveSafeVariantSweepLocation,
 } from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import { Store } from '../src/server/store.ts'
 import { canonicalPathAndQuery, hasUnsafeAdmissionPath } from '../src/server/core/scope/policy.ts'
@@ -308,46 +305,13 @@ test('R2-H-5: setScope persists operator-declined hosts, blocks re-admission, an
   }
 })
 
-test('H-39 sibling: variant-sweep path resolver and sibling walker refuse sensitive repo entries', t => {
-  const reposDir = tempDir('kovo-h39-sibling-')
-  t.after(() => rmSync(reposDir, { recursive: true, force: true }))
-  const repoRoot = join(reposDir, 'acme', 'demo')
-  mkdirSync(join(repoRoot, 'src'), { recursive: true })
-  mkdirSync(join(repoRoot, '.ssh'), { recursive: true })
-  mkdirSync(join(repoRoot, '.git'), { recursive: true })
-  mkdirSync(join(repoRoot, 'credentials'), { recursive: true })
-
-  const token = 'db.queryUnsafe('
-  writeFileSync(join(repoRoot, 'src', 'primary.ts'), `export function a() { return ${token}'x') }\n`)
-  writeFileSync(join(repoRoot, 'src', 'sibling.ts'), `export function b() { return ${token}'y') }\n`)
-  writeFileSync(join(repoRoot, '.env'), `SECRET=${token}\n`)
-  writeFileSync(join(repoRoot, '.env.production.js'), `module.exports = { call: "${token}" }\n`)
-  writeFileSync(join(repoRoot, '.ssh', 'helper.ts'), `// ${token}\n`)
-  writeFileSync(join(repoRoot, '.git', 'config'), `[remote "origin"]\nurl = ${token}\n`)
-  writeFileSync(join(repoRoot, 'credentials', 'prod.json'), `{"k":"${token}"}\n`)
-  writeFileSync(join(repoRoot, 'server.key'), `${token}\n`)
-
+test('H-39 sibling: repo-entry sensitivity primitives refuse secrets, keys, and VCS internals', () => {
   assert.equal(isSensitiveRepoEntry('.env', '.env', false), true)
   assert.equal(isSensitiveRepoEntry('.env.production.js', '.env.production.js', false), true)
   assert.equal(isSensitiveRepoEntry('.ssh', '.ssh', true), true)
   assert.equal(isSensitiveRepoRelativePath('.ssh/helper.ts'), true)
   assert.equal(isSensitiveRepoRelativePath('.git/config'), true)
   assert.equal(isSensitiveRepoRelativePath('src/sibling.ts'), false)
-
-  assert.equal(resolveSafeVariantSweepFile(repoRoot, '.env.production.js'), null)
-  assert.equal(resolveSafeVariantSweepFile(repoRoot, '.ssh/helper.ts'), null)
-  assert.equal(resolveSafeVariantSweepFile(repoRoot, '.git/config'), null)
-  assert.equal(resolveSafeVariantSweepFile(repoRoot, 'server.key'), null)
-  assert.equal(resolveSafeVariantSweepLocation(reposDir, 'acme/demo', '.env.production.js', ['/repos/acme/demo']), null)
-  assert.notEqual(resolveSafeVariantSweepFile(repoRoot, 'src/sibling.ts'), null)
-
-  const hits = collectVariantSweepSiblingHits(
-    reposDir,
-    ['/repos/acme/demo'],
-    [token],
-    [{ repo: 'acme/demo', file: 'src/primary.ts', startLine: 1, endLine: 1 }],
-  )
-  assert.deepEqual(hits.map(h => h.file), ['src/sibling.ts'])
 })
 
 test('C1 path canonicalization: allows %2F in query parameters while rejecting unsafe pathname syntax and query control chars', () => {

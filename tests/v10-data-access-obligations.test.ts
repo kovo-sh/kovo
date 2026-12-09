@@ -1,7 +1,7 @@
 /**
- * v10-P1 polyglot Data-Access Obligation Graph + repo-root monorepo closure (defensive QA, hermetic fixtures only).
+ * v10-P1 polyglot Data-Access Obligation Graph over a repo-root monorepo (defensive QA, hermetic fixtures only).
  * Covers: TS/Prisma unscoped entity lookup, secondary-FK binding, permissive-schema mass assignment; Django / Pydantic;
- * Rails `find` + `permit!`; GORM `First`; the ORM query-scoping sibling diff; workspace closure detection.
+ * Rails `find` + `permit!`; GORM `First`; the ORM query-scoping sibling diff.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,7 +13,6 @@ import { goGormAdapter, javaJpaAdapter, POLYGLOT_ORM_ADAPTERS, rubyActiveRecordA
 import { pythonDjangoSqlaAdapter } from '../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import { diffOrmQueryScoping, type OrmAccessSite } from '../src/server/engine/sibling-guard-diff.ts'
-import { detectWorkspaceApps, workspaceDependencyClosure } from '../src/server/engine/workspace-apps.ts'
 
 const ALL_ADAPTERS: readonly OrmObligationAdapter[] = [tsPrismaTypeormAdapter, pythonDjangoSqlaAdapter, ...POLYGLOT_ORM_ADAPTERS]
 
@@ -234,19 +233,4 @@ test('ORM query-scoping sibling diff flags the one unscoped access among tenant-
   // Unscoped majority (or too few siblings) is not an anomaly: no evidence that scoping is the house convention.
   assert.deepEqual(diffOrmQueryScoping([site(1, 'a', []), site(2, 'b', []), site(3, 'c', ['environmentId'])]), [])
   assert.deepEqual(diffOrmQueryScoping([site(1, 'a', []), site(2, 'b', ['environmentId'])]), [])
-})
-
-// ---- workspace closure -------------------------------------------------------------------
-
-test('workspace closure: consumers resolve internal packages; security-bearing packages are never inert libraries', () => {
-  withRepo(TS_MONOREPO, root => {
-    const det = detectWorkspaceApps(root, 'acme')
-    const byRel = new Map(det.apps.map(a => [a.relRoot, a] as const))
-    const web = byRel.get('apps/web')!, trpc = byRel.get('packages/trpc')!, db = byRel.get('packages/db')!, ui = byRel.get('packages/ui')!
-    assert.deepEqual(web.workspaceDeps, [trpc.appId])
-    assert.deepEqual(workspaceDependencyClosure(det.apps, web), [db.appId, trpc.appId].sort())
-    assert.ok(trpc.surfaceKind !== 'library' || trpc.securitySymbols?.includes('trpc'), 'tRPC package is auditable (served surface or trpc symbols)')
-    assert.ok(db.securitySymbols?.includes('orm_repository'), 'ORM package carries orm_repository symbols')
-    assert.equal(ui.securitySymbols, undefined, 'pure UI package stays an inert library')
-  })
 })

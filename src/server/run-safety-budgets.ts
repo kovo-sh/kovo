@@ -416,7 +416,6 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
 export {
   WITNESS_CAPTURED_READBACK_MAX_CANDIDATES,
   TEMPLATE_SLICE_HEADER_BUDGETS,
-  SWARM_FAIR_SCHEDULING_BUDGETS,
 } from './core/budgets/run-safety-budgets-swarm.ts'
 /**
  * DoS ceiling on body tokens per side of a control-vs-variant diff (`core/text/response-diff.ts`; bounds Jaccard work on
@@ -599,18 +598,6 @@ export const PREPASS_REQUEST_SHARE_DEFAULTS = { share: 0.5 } as const
 
 /** Stop reason a pre-investigator stage records when the run-share ceiling halts it. */
 export const PREPASS_REQUEST_CEILING_STOP_REASON = 'prepass_request_ceiling'
-
-/**
- * Matrix-sweep "unbound" fallback slots: a single-param read template with NO ledger entity match is hydrated with the
- * victim's primary id purely speculatively (no evidence the id belongs to that route). Such slots run after every
- * evidence-bound slot and never outnumber them: `cap = min(ceiling, max(floor, boundSlots * perBoundSlot))` per frame.
- */
-export const MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS = { floor: 4, perBoundSlot: 1, ceiling: 32 } as const
-
-export function resolveMatrixSweepUnboundFallbackCap(boundSlots: number): number {
-  const d = MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS, bound = Number.isFinite(boundSlots) ? Math.max(0, Math.floor(boundSlots)) : 0
-  return Math.min(d.ceiling, Math.max(d.floor, bound * d.perBoundSlot))
-}
 
 /**
  * Matrix-sweep confirmation grace: sweep slots stop `reserve` ms BEFORE the run deadline so kernel confirmation of the

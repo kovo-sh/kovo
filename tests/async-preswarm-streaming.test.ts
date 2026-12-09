@@ -39,7 +39,7 @@ const ORIGIN = 'https://async-preswarm.example.test'
 
 describe('pre-swarm stream channel', () => {
   it('buffers confirmed outcomes until the engine subscribes', () => {
-    const channel = new PreSwarmStream({}, 0)
+    const channel = new PreSwarmStream(0)
     const outcome = { oracleId: 'tenancy_canary' } as never
     channel.confirm({ outcome, findingId: 'f1' })
     const seen: (string | null)[] = []
@@ -139,7 +139,7 @@ describe('session: startAsyncPreSwarmStream vs the --no-llm stage', () => {
         .map(e => e.detail as Record<string, unknown>)
         .find(d => d.turnSource === turnSource)
 
-    // agentic: the stream returns synchronously while the shared stage is still in flight.
+    // agentic: the stream handle returns at once; the stage settles through it.
     const agentic = openRunSession(
       composeRun(deps, storage.run(runId)),
       storage.run(runId),
@@ -149,7 +149,6 @@ describe('session: startAsyncPreSwarmStream vs the --no-llm stage', () => {
     const stream = startAsyncPreSwarmStream(agentic, executed)
     assert.ok(kinds().includes('pre_swarm.async_stream_started'))
     assert.equal(executed.length, 0, 'no probe settled before the stream returned')
-    assert.equal(completedBy('llm'), undefined, 'stage not yet completed when the stream returns')
     const out = await stream.settled()
     assert.ok(out?.ok, 'the concurrent stage settles ok')
     assert.notDeepEqual(out.handoff.matrixSweep?.stop, {
@@ -158,15 +157,9 @@ describe('session: startAsyncPreSwarmStream vs the --no-llm stage', () => {
     })
     const agenticDone = completedBy('llm')
     assert.ok(agenticDone)
-    assert.equal(
-      agenticDone.fallbackActivated,
-      true,
-      'the concurrent stage really probed the target',
-    )
-    assert.ok(
-      executed.length > 0,
-      'stage exchanges close coverage through the shared executed list',
-    )
+    // An empty Plane-1 vault replays nothing: the host never pre-synthesizes seed traffic.
+    assert.equal(agenticDone.armsSent, 0)
+    assert.equal(executed.length, 0, 'no host-synthesized seed probes')
 
     // A jumped clock trips the registered wall-clock ceiling with truncation telemetry.
     let calls = 0
@@ -181,7 +174,7 @@ describe('session: startAsyncPreSwarmStream vs the --no-llm stage', () => {
     assert.ok(kinds().includes('pre_swarm.wallclock_ceiling_reached'))
     await agentic.dispose()
 
-    // --no-llm: the synchronous sole-driver stage runs unchanged (no async stream) with the same probe shape.
+    // --no-llm: the synchronous sole-driver stage runs unchanged (no async stream) with the same replay shape.
     const before = kinds().filter(k => k === 'pre_swarm.async_stream_started').length
     await runRunSession(
       composeRun(deps, storage.run(runId)),
@@ -191,13 +184,7 @@ describe('session: startAsyncPreSwarmStream vs the --no-llm stage', () => {
     assert.equal(kinds().filter(k => k === 'pre_swarm.async_stream_started').length, before)
     const nullDone = completedBy('null')
     assert.ok(nullDone)
-    for (const key of [
-      'fallbackActivated',
-      'fallbackFramesCaptured',
-      'framesConsidered',
-      'armsSent',
-      'anomaliesFound',
-    ])
+    for (const key of ['framesConsidered', 'armsSent', 'anomaliesFound'])
       assert.equal(agenticDone[key], nullDone[key], `seam parity: ${key}`)
     assert.equal(storage.run(runId).status, 'complete')
   })

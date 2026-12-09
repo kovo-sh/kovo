@@ -247,8 +247,6 @@ export class Execution extends ExecutionWake {
   protected readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
   protected readonly startedLabRuns = this.runState.setView('startedLabRun')
   protected readonly startedLabHandles = this.runState.mapView('startedLabHandle')
-  protected readonly variantSweptFindings = new Set<string>()
-  protected readonly variantSweepInFlight = new Set<string>()
   private readonly pendingTier3ApprovalKeys = new Set<string>()
   /** Exact, single-use Tier-3 approvals consumed by the broker fast path (see authorizeStateChange). */
   protected readonly stateChangeApprovals = new StateChangeApprovalLedger()
@@ -406,7 +404,6 @@ export class Execution extends ExecutionWake {
       waitForTier3Approval: (job, input, signal) => this.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.postVerificationVerdict(run, opts),
       cancelSiblingTrialsOnConfirmation: (run, stepId, findingId) => { this.cancelSiblingTrialsForStep(run, stepId, null, findingId) },
-      scheduleVariantSweepForFinding: (run, row) => this.scheduleVariantSweepForFinding(run, row),
       recordSpecVerification: (runId, specId, feedback, summary) =>
         this.storage.recordReplaySpecVerification(runId, specId, feedback, summary),
       resolveInlineVerdictRow: (runId, findingRow) => {

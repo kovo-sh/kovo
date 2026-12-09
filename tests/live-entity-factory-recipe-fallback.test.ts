@@ -1,7 +1,7 @@
 /**
  * Live run entity factory recipe fallback: `verify_finding` builds its own factory that only learns from the wire
- * catalog + Plane-1 vault. When Phase-0 captured no create request, the session factory's static create recipes are the
- * only recipe source, so the live factory consults them as a fallback — while every mint still runs through the live
+ * catalog + Plane-1 vault. When its own vault holds no create request, the session factory's learned create recipes are
+ * the only recipe source, so the live factory consults them as a fallback — while every mint still runs through the live
  * factory's own origin allowlist, canary binding and setup transport (out-of-scope fallback recipes send nothing).
  */
 import assert from 'node:assert/strict'
@@ -54,7 +54,7 @@ function makeTransport() {
   return { sent, transport }
 }
 
-function staticFallback(origin: string): RunEntityFactory {
+function sessionFallback(origin: string): RunEntityFactory {
   const fallback = getRunCanaryRegistry(nextRun()).createFactory({
     ledger: new PersonaObjectLedger(),
     allowedOrigins: [origin],
@@ -62,16 +62,20 @@ function staticFallback(origin: string): RunEntityFactory {
       throw new Error('the fallback factory never sends')
     },
   })
-  const learned = fallback.learnFromVault(null, [
-    {
-      origin,
-      method: 'POST',
-      path: '/api/docs',
-      body: JSON.stringify({ title: 'Quarterly planning notes' }),
-      contentType: 'application/json',
-    },
-  ])
-  assert.equal(learned, 1, 'static create spec learned by the fallback factory')
+  const sessionVault = new CapturedWireVault()
+  sessionVault.record({
+    origin,
+    method: 'POST',
+    path: '/api/docs',
+    requestHeaders: { 'content-type': 'application/json' },
+    requestBody: JSON.stringify({ title: 'Quarterly planning notes' }),
+    responseStatus: 201,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify({ title: 'Quarterly planning notes', id: randomUUID() }),
+    personaLabel: 'org_a_owner',
+  })
+  const learned = fallback.learnFromVault(sessionVault)
+  assert.equal(learned, 1, 'session-vault create learned by the fallback factory')
   return fallback
 }
 
@@ -94,8 +98,8 @@ function liveFactory(
   return { live, sent }
 }
 
-test('empty vault + static fallback recipe: one setup send carrying the canary, mint succeeds', async () => {
-  const { live, sent } = liveFactory(staticFallback(ORIGIN))
+test('empty vault + session fallback recipe: one setup send carrying the canary, mint succeeds', async () => {
+  const { live, sent } = liveFactory(sessionFallback(ORIGIN))
   const out = await live.port.mintAndBind('org_a_owner', 'docs', 'victim_seed', 'plan_fallback_ok')
   assert.ok(out.ok, JSON.stringify(out))
   assert.equal(sent.length, 1, 'exactly one setup send')
@@ -114,7 +118,7 @@ test('no fallback: empty vault fails closed with no_recipe and sends nothing', a
 })
 
 test('fallback recipe on an out-of-scope origin is rejected by the live allowlist (0 sends)', async () => {
-  const { live, sent } = liveFactory(staticFallback(OTHER_ORIGIN))
+  const { live, sent } = liveFactory(sessionFallback(OTHER_ORIGIN))
   const out = await live.port.mintAndBind('org_a_owner', 'docs', 'victim_seed', 'plan_out_of_scope')
   assert.ok(!out.ok && out.reasonCode === 'origin_out_of_scope', JSON.stringify(out))
   assert.equal(sent.length, 0)
@@ -133,7 +137,7 @@ test("the live factory's own learned recipe wins over the fallback", async () =>
     responseBody: JSON.stringify({ title: 'Board meeting agenda', id: randomUUID() }),
     personaLabel: 'org_a_owner',
   })
-  const { live, sent } = liveFactory(staticFallback(ORIGIN), vault)
+  const { live, sent } = liveFactory(sessionFallback(ORIGIN), vault)
   const out = await live.port.mintAndBind('org_a_owner', 'docs', 'victim_seed', 'plan_own_wins')
   assert.ok(out.ok, JSON.stringify(out))
   assert.ok(sent.length >= 1)

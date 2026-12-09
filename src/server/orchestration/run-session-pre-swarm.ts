@@ -1,37 +1,28 @@
 /**
  * C25 W1-B: The ONE shared `$0`-LLM Plane-1 pre-swarm stage of a `RunSession`.
  *
- * BOTH turn sources (`agentic` and `--no-llm`) run this exact pipeline BEFORE `TurnSource.drive()` hands off:
- *   1. Coverage-gap `runStaticObligationSweep` (enrich routes + seed uncovered REST/GraphQL/tRPC/paired
- *      Next-Actions into Plane-1 `CapturedWireVault` + `PersonaObjectLedger`);
- *   2. `session.entityFactory.learnFromVault(vault)` + `autorize.ledger.tenant_headers_hydrated` telemetry;
- *   3. `executeAutorizeReplay` over `CapturedWireVault` with REQUIRED `personas` + `allowedOrigins`
+ * BOTH turn sources (`agentic` and `--no-llm`) run this exact pipeline BEFORE `TurnSource.drive()` hands off, over the
+ * frames already captured into the run's Plane-1 `CapturedWireVault` (the host never pre-synthesizes seed traffic):
+ *   1. `session.entityFactory.learnFromVault(vault)` + `autorize.ledger.tenant_headers_hydrated` telemetry;
+ *   2. `executeAutorizeReplay` over `CapturedWireVault` with REQUIRED `personas` + `allowedOrigins`
  *      (`assertNoCrossTenantSelfGrant` always active);
- *   4. `verifyPlane1Anomalies` (`run-session-plane1-verify.ts`): every anomaly is host-adjudicated through the ONE
+ *   3. `verifyPlane1Anomalies` (`run-session-plane1-verify.ts`): every anomaly is host-adjudicated through the ONE
  *      shared `adjudicateTranscriptWithChoreography` path (auto-choreographed controls -> untouched kernel).
  *
- * Replay and confirmation run in bounded-parallel lanes (`resolveAutorizePoolConcurrency`). `runSessionPreSwarmStage`
- * publishes every unconfirmed dossier, as it settles, as a Tier-0 `autorize/*` unit onto the run's swarm unit stream
- * (`publishPreSwarmUnits`, keyed by the run host breaker): a live `SwarmCoordinator` admits it at once, otherwise it
- * buffers and the frozen dossier handoff plans it (claim-key deduped).
+ * Replay and confirmation run in bounded-parallel lanes (`resolveAutorizePoolConcurrency`); every unconfirmed dossier
+ * rides the frozen handoff (`autorizeDossiers`) and the differential leads.
  *
  * Every kernel-confirmed outcome persists through the session `FindingSink`. Agentic sessions
- * (`reserveForInvestigator`) meter sweep/replay under the pre-investigator request ceiling
+ * (`reserveForInvestigator`) meter replay under the pre-investigator request ceiling
  * (`withPrepassRequestCeiling`) and yield a confirmation grace window before the run deadline
  * (`resolveMatrixSweepConfirmReserveMs`).
  *
  * C32 W1: the whole stage runs under a real child `AbortSignal` (`resolvePreSwarmStageDeadlines`: the concurrent agentic
- * stage is clamped to `PRE_SWARM_STAGE_DEADLINES.stageMaxMs`) passed to EVERY broker call, replay and confirmation;
- * the seed sweep gets its own shorter child signal and never auto-re-authenticates (`disableAutoReauth`), so a wrong
- * mount answering 200 + an auth error can never start a re-login storm. Every unconfirmed anomaly (including the ones
+ * stage is clamped to `PRE_SWARM_STAGE_DEADLINES.stageMaxMs`) passed to EVERY broker call, replay and confirmation.
+ * Every unconfirmed anomaly (including the ones
  * a deadline-cut confirmation never reached) is streamed as a dossier and reported as a differential lead.
  */
-import type { AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
-import {
-  autorizeDifferentialLeads,
-  planAutorizeWorkUnits,
-  unreachedAnomalyDossiers,
-} from '../engine/autorize-handoff.ts'
+import { autorizeDifferentialLeads, unreachedAnomalyDossiers } from '../engine/autorize-handoff.ts'
 import { executeAutorizeReplay, type AutorizeReplayTransport } from '../engine/autorize-replay.ts'
 import { persistConfirmedScriptProofFinding } from '../engine/script-proof-finding.ts'
 import {
@@ -46,12 +37,6 @@ import {
   type PreSwarmOutcome,
   type PreSwarmSettlement,
 } from '../engine/engine-contracts.ts'
-import { runStaticObligationSweep } from '../engine/static-obligation-sweep.ts'
-import {
-  publishPreSwarmUnits,
-  subscribePreSwarmUnits,
-  withTrack,
-} from '../engine/swarm-unit-planning.ts'
 import {
   MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON,
   PREPASS_REQUEST_CEILING_STOP_REASON,
@@ -199,42 +184,42 @@ export interface RunSessionPreSwarmResult {
 
 /**
  * Run the ONE shared Plane-1 pre-swarm stage to completion (no-op on a session without approved origins or after
- * abort). `executed` collects every exchange's coverage tuple for the session close. Agentic sessions
- * (`reserveForInvestigator`) publish each unconfirmed dossier's Tier-0 unit onto the run's swarm unit stream as it
- * settles; `--no-llm` sessions have no swarm (no stream).
+ * abort). `executed` collects every exchange's coverage tuple for the session close.
  */
 export async function runSessionPreSwarmStage(
   session: RunSession,
   executed: RecordedRequestExchange[],
   opts: RunSessionPreSwarmOptions,
 ): Promise<RunSessionPreSwarmResult> {
-  let streamed = 0
-  let buffered = 0
-  const runKey = session.graph.originBudgetBreaker
-  const onDossier = opts.reserveForInvestigator
-    ? (dossier: AutorizeAnomalyDossier): void => {
-        const units = withTrack(
-          planAutorizeWorkUnits(session.approvedOrigins, [dossier]),
-          'autorize',
-        )
-        if (units.length === 0) return
-        streamed += units.length
-        if (publishPreSwarmUnits(runKey, units) === 'buffered') buffered += units.length
-      }
-    : undefined
-  const result = await runPreSwarmStage(session, executed, opts, onDossier)
-  if (streamed > 0)
+  const concurrent = opts.stageCeilingMs !== undefined
+  const deadlines = resolvePreSwarmStageDeadlines(
+    opts.stageCeilingMs ?? session.deadlineMs - Date.now(),
+    concurrent,
+  )
+  const stage = childDeadlineSignal(session.graph.signal, deadlines.stageMs)
+  const startedAt = Date.now()
+  try {
+    const result = await runPreSwarmStageBody(session, executed, opts, stage.signal)
+    const elapsedMs = Math.max(0, Date.now() - startedAt)
+    const tripped = stage.signal.aborted && !session.graph.signal.aborted
+    if (result.sweep === null) return result
     sessionEventSink(session)(
-      'pre_swarm.streamed_anomaly_units',
-      `Pre-swarm streamed ${streamed} unconfirmed Autorize unit(s) to the swarm unit stream.`,
+      tripped ? 'pre_swarm.stage_deadline_reached' : 'pre_swarm.stage_settled_within_ceiling',
+      tripped
+        ? `Pre-swarm stage hit its ${deadlines.stageMs}ms hard deadline; unconfirmed anomalies ride as leads.`
+        : `Pre-swarm stage settled in ${elapsedMs}ms within its ceiling.`,
       {
-        units: streamed,
-        buffered,
-        liveAdmitted: streamed - buffered,
         turnSource: session.turnSource,
+        concurrent,
+        elapsedMs,
+        stageMs: Number.isFinite(deadlines.stageMs) ? deadlines.stageMs : null,
+        stopReason: matrixSweepStopLabel(result.sweep.stop),
       },
     )
-  return result
+    return result
+  } finally {
+    stage.dispose()
+  }
 }
 
 /** A child deadline signal of `parent` (`Infinity` = the parent itself); `dispose` clears its timer (no leak). */
@@ -249,60 +234,13 @@ function childDeadlineSignal(
   return { signal: AbortSignal.any([parent, ctl.signal]), dispose: () => clearTimeout(timer) }
 }
 
-async function runPreSwarmStage(
-  session: RunSession,
-  executed: RecordedRequestExchange[],
-  opts: RunSessionPreSwarmOptions,
-  onDossier: ((dossier: AutorizeAnomalyDossier) => void) | undefined,
-): Promise<RunSessionPreSwarmResult> {
-  const concurrent = opts.stageCeilingMs !== undefined
-  const deadlines = resolvePreSwarmStageDeadlines(
-    opts.stageCeilingMs ?? session.deadlineMs - Date.now(),
-    concurrent,
-  )
-  const stage = childDeadlineSignal(session.graph.signal, deadlines.stageMs)
-  const seed = childDeadlineSignal(stage.signal, deadlines.seedSweepMs)
-  const startedAt = Date.now()
-  try {
-    const result = await runPreSwarmStageBody(session, executed, opts, onDossier, {
-      stage: stage.signal,
-      seed: seed.signal,
-    })
-    const elapsedMs = Math.max(0, Date.now() - startedAt)
-    const tripped = stage.signal.aborted && !session.graph.signal.aborted
-    if (result.sweep === null) return result
-    const finite = (ms: number) => (Number.isFinite(ms) ? ms : null)
-    sessionEventSink(session)(
-      tripped ? 'pre_swarm.stage_deadline_reached' : 'pre_swarm.stage_settled_within_ceiling',
-      tripped
-        ? `Pre-swarm stage hit its ${deadlines.stageMs}ms hard deadline; unconfirmed anomalies ride as leads.`
-        : `Pre-swarm stage settled in ${elapsedMs}ms within its ceiling.`,
-      {
-        turnSource: session.turnSource,
-        concurrent,
-        elapsedMs,
-        stageMs: finite(deadlines.stageMs),
-        seedSweepMs: finite(deadlines.seedSweepMs),
-        seedSweepDeadlineReached: seed.signal.aborted && !stage.signal.aborted,
-        stopReason: matrixSweepStopLabel(result.sweep.stop),
-      },
-    )
-    return result
-  } finally {
-    seed.dispose()
-    stage.dispose()
-  }
-}
-
 async function runPreSwarmStageBody(
   session: RunSession,
   executed: RecordedRequestExchange[],
   opts: RunSessionPreSwarmOptions,
-  onDossier: ((dossier: AutorizeAnomalyDossier) => void) | undefined,
-  signals: { readonly stage: AbortSignal; readonly seed: AbortSignal },
+  signal: AbortSignal,
 ): Promise<RunSessionPreSwarmResult> {
   const { graph, run, assignment, secrets, findingSink } = session
-  const signal = signals.stage
   const confirmed: PreSwarmConfirmed[] = []
   const handoff = (sweep: MatrixSweepResult | null): Option7PreSwarmHandoff => ({
     matrixSweep: sweep,
@@ -337,31 +275,7 @@ async function runPreSwarmStageBody(
   const onRequest = () => void (laneRequests += 1)
   const capture = new Plane1ExchangeCapture()
   const transport = capture.wrap(autorizeSessionTransport(session, executed, { signal, onRequest }))
-  const seedTransport = autorizeSessionTransport(session, executed, {
-    signal: signals.seed,
-    disableAutoReauth: true,
-    onRequest,
-  })
-
   const vault = graph.capturedWireVault
-  const fallback = await runStaticObligationSweep({
-    vault,
-    personaLedger: session.personaLedger,
-    principals: session.principals,
-    routes: session.routes,
-    obligations: session.obligations,
-    policyLeads: session.policyLeads,
-    sdlOperations: session.sdlOperations,
-    runtimeServerActions: session.runtimeServerActions,
-    repoDir: session.repoDir,
-    staticRouteIr: session.staticSurface.routeIr,
-    allowedOrigins: session.approvedOrigins,
-    transport: seedTransport,
-    secrets,
-    signal: signals.seed,
-    shouldStop: slotStop,
-    onEvent,
-  })
   const observedTenantHeaders = session.personaLedger.listTenantHeaders()
   if (observedTenantHeaders.length > 0) {
     onEvent(
@@ -459,17 +373,15 @@ async function runPreSwarmStageBody(
             }),
           onConfirmed,
           onEvent,
-          ...(onDossier ? { onDossier } : {}),
         })
       : null
   capture.dispose()
 
-  // 100% of unconfirmed anomalies survive: the ones confirmation never reached stream as dossiers too.
+  // 100% of unconfirmed anomalies survive: the ones confirmation never reached become dossiers too.
   const unreached = unreachedAnomalyDossiers(
     replay?.anomalies ?? [],
     autorizeConfirm?.dossiers ?? [],
   )
-  for (const d of unreached) onDossier?.(d)
   const stageDossiers = [...(autorizeConfirm?.dossiers ?? []), ...unreached]
   session.autorizeDossiers.push(...stageDossiers)
   const leadsProduced = autorizeDifferentialLeads(stageDossiers)
@@ -480,8 +392,8 @@ async function runPreSwarmStageBody(
     stopCause === null ? { kind: 'completed' } : { kind: 'aborted', reason: stopCause }
   const stopReason = matrixSweepStopLabel(stop)
   const confirm = { ...toPreSwarmConfirm(autorizeConfirm), remainingLeads: leadsProduced }
-  const slotsPlanned = fallback.requestsSent + (replay?.framesConsidered ?? 0)
-  const slotsExecuted = fallback.requestsSent + (replay?.armsSent ?? 0)
+  const slotsPlanned = replay?.framesConsidered ?? 0
+  const slotsExecuted = replay?.armsSent ?? 0
   const anomaliesFound = replay?.anomalies.length ?? 0
   const elapsedMs = Math.max(0, Date.now() - startedAt)
   const result: MatrixSweepResult = {
@@ -497,7 +409,6 @@ async function runPreSwarmStageBody(
     })),
     confirmedCount: confirm.confirmed.length,
     seededObjectsCount: factoryCounters['fixture.mints_ok'],
-    enrichedRoutesCount: fallback.enrichedRoutesCount,
     elapsedMs,
     stop,
   }
@@ -539,8 +450,6 @@ async function runPreSwarmStageBody(
     )
   onEvent('autorize.pre_swarm.completed', summaryNote, {
     turnSource: session.turnSource,
-    fallbackActivated: fallback.activated,
-    fallbackFramesCaptured: fallback.framesCaptured,
     framesConsidered: replay?.framesConsidered ?? 0,
     framesSkippedSelfGrant: replay?.framesSkippedSelfGrant ?? 0,
     armsSent: replay?.armsSent ?? 0,
@@ -611,20 +520,17 @@ type ConfirmedSink = (confirmed: PreSwarmConfirmed) => void
 
 /**
  * The live `PreSwarmHandle` of one concurrent pre-swarm stage (C32 W1: handed to the engine as
- * the live seam's `preSwarm`, never through a side channel). `runKey` is the run's swarm unit stream key (the host
- * breaker): units published after the swarm drained are counted at `settle`.
+ * the live seam's `preSwarm`, never through a side channel).
  */
 export class PreSwarmStream implements PreSwarmHandle {
   readonly kind = 'stream' as const
   private readonly backlog: PreSwarmConfirmed[] = []
   private sink: ConfirmedSink | null = null
   private outcome: Promise<PreSwarmOutcome> | null = null
-  private readonly runKey: object
   private readonly startedAtMs: number
   private readonly now: () => number
 
-  constructor(runKey: object, startedAtMs: number, now: () => number = Date.now) {
-    this.runKey = runKey
+  constructor(startedAtMs: number, now: () => number = Date.now) {
     this.startedAtMs = startedAtMs
     this.now = now
   }
@@ -658,18 +564,8 @@ export class PreSwarmStream implements PreSwarmHandle {
   }
 
   async settle(onEvent: StageEvent): Promise<PreSwarmSettlement> {
-    let unadmittedUnits = 0
-    const unsubscribe = subscribePreSwarmUnits(
-      this.runKey,
-      units => void (unadmittedUnits += units.length),
-    )
     const waitStartedAt = this.now()
-    let outcome: PreSwarmOutcome
-    try {
-      outcome = await this.settled()
-    } finally {
-      unsubscribe()
-    }
+    const outcome = await this.settled()
     const handoff = outcome.ok ? outcome.handoff : null
     onEvent(
       'swarm.pre_swarm_async_settled',
@@ -681,20 +577,18 @@ export class PreSwarmStream implements PreSwarmHandle {
         confirmed: handoff?.confirmed.length ?? 0,
         dossiers: handoff?.autorizeDossiers.length ?? 0,
         leads: handoff?.matrixSweep?.leadsProduced.length ?? 0,
-        unadmittedUnits,
       },
     )
     if (!outcome.ok) throw outcome.error
-    return { handoff, unadmittedUnits }
+    return { handoff }
   }
 }
 
 /**
  * C27 W1: launch the ONE shared pre-swarm stage WITHOUT blocking the agentic swarm's `T=0` launch. The stage runs with
- * `reserveForInvestigator` (Tier-0 dossiers stream onto the run's swarm unit stream as they settle) and its sweep/replay
- * slots stop at `PRE_SWARM_MAX_WALLCLOCK_FRACTION` of the remaining run window (truncation telemetry:
- * `pre_swarm.wallclock_ceiling_reached`); C32 W1 adds the hard child-signal deadline (`<= stageMaxMs`) over the whole
- * stage. The returned typed handle is the stage's ONLY output (the engine receives it as the live seam's `preSwarm`):
+ * `reserveForInvestigator` and its replay slots stop at `PRE_SWARM_MAX_WALLCLOCK_FRACTION` of the remaining run window
+ * (truncation telemetry: `pre_swarm.wallclock_ceiling_reached`); C32 W1 adds the hard child-signal deadline
+ * (`<= stageMaxMs`) over the whole stage. The returned typed handle is the stage's ONLY output (the engine receives it as the live seam's `preSwarm`):
  * kernel-confirmed outcomes reach the engine live through it, and its settled handoff carries the matrix-sweep summary
  * (`stop`, `leadsProduced`) the engine merges. `--no-llm` keeps the synchronous `runSessionPreSwarmStage`.
  */
@@ -720,7 +614,7 @@ export function startAsyncPreSwarmStream(
     }
     return PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON
   }
-  const stream = new PreSwarmStream(session.graph.originBudgetBreaker, startedAt, now)
+  const stream = new PreSwarmStream(startedAt, now)
   onEvent(
     'pre_swarm.async_stream_started',
     'Pre-swarm stage streams concurrently with the T=0 swarm launch.',

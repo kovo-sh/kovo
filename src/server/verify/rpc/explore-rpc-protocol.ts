@@ -43,8 +43,6 @@ export interface ExploreSurfaceServerAction {
   readonly exportName?: string
   readonly page?: string
   readonly origin?: string
-  /** Secret-free static parameter shape (positional params / object fields), echoed verbatim. */
-  readonly paramShape?: unknown
 }
 
 export interface ExploreSurfaceTrpcProcedure {
@@ -102,7 +100,6 @@ export interface ExploreActionSummary {
   readonly actionId?: string
   readonly exportName?: string
   readonly page?: string
-  readonly paramShape?: unknown
   readonly operationType?: string
 }
 
@@ -413,7 +410,6 @@ export function catalogActionSummaries(surface: ExploreProtocolSurface): Explore
       actionId: a.actionId,
       ...(a.exportName ? { exportName: a.exportName } : {}),
       ...(a.page ? { page: a.page } : {}),
-      ...(a.paramShape !== undefined ? { paramShape: a.paramShape } : {}),
     }
   })
   const trpc = (surface.trpcProcedures ?? []).map(p => {

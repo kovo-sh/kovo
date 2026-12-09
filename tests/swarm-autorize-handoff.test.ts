@@ -1,8 +1,7 @@
 /**
  * `$0` Autorize pre-swarm handoff over the production composition root (hermetic loopback, `$0` LLM): the shared
- * pre-swarm stage (`runSessionPreSwarmStage`) on a clean twin yields zero Autorize dossiers -> zero Tier-0
- * `autorize/<transport>/<op>` units (0 FP), and the persona tenant-header ledger never attributes a swapped victim value
- * to the attacker persona.
+ * pre-swarm stage (`runSessionPreSwarmStage`) on a clean twin yields zero confirmed findings and zero live Autorize
+ * dossiers (0 FP), and the persona tenant-header ledger never attributes a swapped victim value to the attacker persona.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,7 +14,6 @@ import test from 'node:test'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { planAutorizeWorkUnits } from '../src/server/engine/autorize-handoff.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import { resolveRunCapturedWireVault } from '../src/server/engine/run-world-state.ts'
 import { runSessionPreSwarmStage } from '../src/server/orchestration/run-session-pre-swarm.ts'
@@ -248,15 +246,11 @@ async function openTwinSession(t: test.TestContext, mode: TwinMode) {
   return { twin, storage, runId, session }
 }
 
-test('clean twin: zero Autorize dossiers -> zero Tier-0 units (0 FP)', async t => {
+test('clean twin: zero confirmed findings and zero live Autorize dossiers (0 FP)', async t => {
   const { session } = await openTwinSession(t, 'clean')
   const preSwarm = await runSessionPreSwarmStage(session, [], { reserveForInvestigator: true })
   assert.equal(preSwarm.handoff.confirmed.length, 0, 'clean twin: 0 confirmed')
   assert.equal(preSwarm.handoff.autorizeDossiers.filter(d => d.status !== 'rejected').length, 0)
-  assert.deepEqual(
-    planAutorizeWorkUnits(session.approvedOrigins, preSwarm.handoff.autorizeDossiers),
-    [],
-  )
 })
 
 test('tenant-header ledger: a swapped victim value recorded under the attacker persona is never attributed to it', () => {

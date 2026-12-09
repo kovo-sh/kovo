@@ -65,10 +65,6 @@ import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
-import {
-  serverActionExportNames,
-  staticCreateRecipesFromSurface,
-} from './run-session-static-recipes.ts'
 
 type TurnSourceKind = 'llm' | 'null'
 
@@ -95,7 +91,6 @@ interface RunSessionDigest {
   readonly obligations: number
   readonly routeIrRecords: number
   readonly sourceOnlyServerActions: number
-  readonly workspaceScoped: boolean
   readonly secrets: number
   readonly findingSinkBound: boolean
   readonly exchangeRecorder: boolean
@@ -274,7 +269,6 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    approvedOrigins,
     livePaths: routes.map(r => r.pathTemplate),
     runtimeServerActions,
   })
@@ -291,22 +285,14 @@ export function openRunSession(
     runtimeCatalogs.sdlOperations,
   )
   // Full-vault view: writes become create recipes, reads feed by-id / collection readback learning.
-  entityFactory.learnFromVault(
-    graph.capturedWireVault,
-    staticCreateRecipesFromSurface(
-      statics,
-      primaryOrigin,
-      graph.capturedWireVault.listReplayable(),
-      sdlOperations.filter(op => op.type === 'Mutation').map(op => op.field),
-    ),
-  )
+  entityFactory.learnFromVault(graph.capturedWireVault)
   const unsubscribeVault = graph.capturedWireVault.onRecord(frame => {
     const ingested = personaLedger.ingestCapturedFrame(frame, secrets)
     if (ingested.headersAdded > 0) emitTenantHeaders()
     if (frame.isMutation && frame.status >= 200 && frame.status < 400)
       entityFactory.learnFromVault(graph.capturedWireVault)
     else if (!frame.isMutation && frame.status >= 200 && frame.status < 300)
-      entityFactory.learnFromVault(graph.capturedWireVault, [], { readback: frame })
+      entityFactory.learnFromVault(graph.capturedWireVault, { readback: frame })
   })
   // C19 W1 (C19-E1): ONE silent review-lead escrow per session, identical for both turn sources (the sink's confirm
   // hook above only fires once the session is open).
@@ -389,6 +375,19 @@ export function openRunSession(
   return session
 }
 
+/** Lower-case Server Action id -> export name (`createSurveyAction`), for the factory's action entity kinds. */
+function serverActionExportNames(
+  surface: Pick<SessionStaticSurface, 'serverActions'>,
+): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const live of surface.serverActions.live) {
+    const id = live.action.actionId?.trim().toLowerCase()
+    const name = live.action.exportName?.trim()
+    if (id && name && !out.has(id)) out.set(id, name)
+  }
+  return out
+}
+
 function digestSession(session: RunSession): RunSessionDigest {
   const custody = getOrCreatePrincipalCustodyStore(session.run.id, {
     persistDir: session.graph.storage.directory,
@@ -410,7 +409,6 @@ function digestSession(session: RunSession): RunSessionDigest {
     obligations: session.obligations.length,
     routeIrRecords: session.staticSurface.routeIr.length,
     sourceOnlyServerActions: session.staticSurface.serverActions.sourceOnly.length,
-    workspaceScoped: (session.staticSurface.workspaceScope?.allowedRelRoots ?? null) !== null,
     secrets: session.secrets.length,
     findingSinkBound: session.graph.findingSink.bound === session.findingSink,
     exchangeRecorder: typeof session.graph.exchangeRecorder.record === 'function',

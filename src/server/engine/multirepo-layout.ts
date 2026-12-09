@@ -2,7 +2,7 @@
  * Multi-repo white-box workspace layout (`<owner>/<repo>/...` parent dirs produced when a project links
  * several GitHub repos). Shared by the run session static surface and live adapters so every white-box consumer
  * agrees on: (1) which directories are independent repo roots and (2) a distinct per-repo service key (never
- * collapsing every repo under its `<owner>`). Deployed-app scoping lives in `discovery/workspace-scope.ts`. Zero
+ * collapsing every repo under its `<owner>`). Zero
  * hardcoded app or domain names; no network; no code execution.
  */
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
