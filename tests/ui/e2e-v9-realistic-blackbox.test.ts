@@ -44,6 +44,7 @@ import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts
 import { Store } from '../../src/server/store.ts'
 import { readWorkerSession } from '../../src/server/worker-session-reader.ts'
 import { createApp } from '../app.ts'
+import { coordinatorScriptReply } from '../helpers/option7-live-harness.ts'
 import { createStubWorkerBackend } from '../sim/flight-sim.ts'
 import { createMockResponsesServer } from '../sim/mock-provider.ts'
 import { setupApprovedRun, stopExecution } from '../v4-tier-helpers.ts'
@@ -185,11 +186,15 @@ const kovoRunProve = (url: string): MockTurn['calls'][number] => ({
 
 interface MockModel { baseUrl: string; calls: () => number; close(): Promise<void> }
 
-/** Per-conversation scripted turns over the shared prompt-aware adapter (Synth-LLM wire serializer; no inline SSE). */
+/**
+ * Per-conversation scripted turns over the shared prompt-aware adapter (Synth-LLM wire serializer; no inline SSE).
+ * The promoted Coordinator session (spawn_worker / wait_for_workers / finish_scan; narration never finishes it) is
+ * driven by the shared `coordinatorScriptReply` (ONE worker); `script` drives that worker's `bash` turns.
+ */
 async function startMockModel(script: (step: number) => MockTurn): Promise<MockModel> {
   const mock = await createMockResponsesServer({
     model: 'kovo-l1-mock', usage: { input: 200, output: 60 },
-    strategy: ctx => { const turn = script(ctx.sessionStep); return { kind: 'tool_calls', ...turn } },
+    strategy: ctx => coordinatorScriptReply(ctx) ?? { kind: 'tool_calls', ...script(ctx.sessionStep) },
   })
   return { baseUrl: mock.baseUrl, calls: () => mock.telemetry.requests.length, close: () => mock.close() }
 }
