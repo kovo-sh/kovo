@@ -4,6 +4,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { HostFactLog } from '../../host-fact-log.ts'
+import { liftTemplateCarriers } from './arm-request-document.ts'
 import {
   evaluateWorkerStructuralDiff,
   normalizeStructuralTokens,
@@ -123,12 +124,14 @@ export interface DifferentialArms {
 
 export function prepareTimingPlan(
   host: ProveHandlerHost,
-  args: Record<string, unknown>,
+  rawArgs: Record<string, unknown>,
   session: string,
   rounds: number,
   message: string | undefined,
   nonAuthz: boolean,
 ): { ok: true; plan: PreparedDifferentialPlan } | { ok: false; response: Record<string, unknown> } {
+  // Placeholders render into structured `query` / `form` fields, URL-encoded once (reserved chars round-trip).
+  const args = liftTemplateCarriers(rawArgs)
   const rawFamily = String(
     args.timingFamily ?? args.timing_family ?? args.constructFamily ?? args.construct_family ?? '',
   )
@@ -245,7 +248,7 @@ export function prepareTimingPlan(
 
 export async function prepareBooleanPlan(
   host: ProveHandlerHost,
-  args: Record<string, unknown>,
+  rawArgs: Record<string, unknown>,
   nonce: string,
   session: string,
   rounds: number,
@@ -253,6 +256,7 @@ export async function prepareBooleanPlan(
 ): Promise<
   { ok: true; plan: PreparedDifferentialPlan } | { ok: false; response: Record<string, unknown> }
 > {
+  const args = liftTemplateCarriers(rawArgs)
   if (Object.hasOwn(args, 'sqlContext')) {
     return {
       ok: false,

@@ -34,10 +34,29 @@ function parseInput(text: string | undefined): unknown {
   try { return PRIMITIVE_RE.test(t) ? JSON.parse(t) : parseJsonLoose(t) } catch { return undefined }
 }
 
-/** Decode a tRPC request; `null` unless the path ends in `trpc/<procedure[,procedure...]>`. */
+/** Custom-mount tRPC by wire shape (only `batch` / `input` query keys): `batch=1|true` with an index-keyed input / body,
+ *  or a GET `input` that is a SuperJSON `{ json, meta? }` document; the last segment is the procedure list. */
+function wireShapeProcedures(req: ProtocolRequestView): string[] | null {
+  const procs = (req.pathTemplate.split('/').filter(Boolean).at(-1) ?? '').split(',')
+  if (procs.length > MAX_BATCH || !procs.every(p => PROC_RE.test(p)) || Object.keys(req.query).some(k => k !== 'batch' && k !== 'input')) return null
+  const input = req.method === 'GET' ? parseInput(req.query.input) : req.bodyJson
+  if (!isRecord(input)) return null
+  const keys = Object.keys(input)
+  if (req.query.batch === '1' || req.query.batch === 'true') return keys.every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < procs.length) ? procs : null
+  return req.method === 'GET' && keys.includes('json') && keys.every(k => k === 'json' || k === 'meta') ? procs : null
+}
+
+/** tRPC response envelope by shape: `{ result: { data } }`, or a non-empty batch of `{ result: { data } }` / `{ error }`. */
+export function isTrpcResponseEnvelope(json: unknown): boolean {
+  const item = (v: unknown, batch: boolean): boolean => isRecord(v) && Object.keys(v).length === 1
+    && ((isRecord(v.result) && 'data' in v.result) || (batch && isRecord(v.error)))
+  return Array.isArray(json) ? json.length > 0 && json.every(v => item(v, true)) : item(json, false)
+}
+
+/** Decode a tRPC request: a `trpc/<procedure[,procedure...]>` path, else a custom mount pinned by its wire shape. */
 export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch | null {
   const segs = req.pathTemplate.split('/').filter(Boolean)
-  const procs = trpcProceduresOf(req.pathTemplate)
+  const procs = trpcProceduresOf(req.pathTemplate) ?? wireShapeProcedures(req)
   if (!procs) return null
   const idx = segs.length - 2
   const isBatch = procs.length > 1 || req.query.batch === '1' || req.query.batch === 'true'

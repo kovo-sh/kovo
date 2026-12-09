@@ -362,7 +362,7 @@ describe('injection arg shaping & URL encoding units', () => {
     assert.equal(obj.path, `${ROUTE}?fmt=feed&q=%23calc({{expr}})`)
   })
 
-  test('withQueryObject replaces colliding query keys while keeping non-colliding keys and ignoring non-scalars', () => {
+  test('withQueryObject replaces colliding query keys, keeps non-colliding keys, and JSON-encodes documents', () => {
     const replaced = normalizeArmTarget(STATIC_ORIGIN, {
       path: '/app?fmt=feed&q=kovo',
       query: { q: '[[311*419]]' },
@@ -373,13 +373,18 @@ describe('injection arg shaping & URL encoding units', () => {
       path: '/s?page=1',
       query: { q: 'a b&c', tag: ['x', 2], skip: { nested: 1 } },
     })
-    assert.equal(nonColliding.path, '/s?page=1&q=a+b%26c&tag=x&tag=2')
+    assert.equal(nonColliding.path, '/s?page=1&q=a+b%26c&tag=x&tag=2&skip=%7B%22nested%22%3A1%7D')
 
-    const invalidOverride = normalizeArmTarget(STATIC_ORIGIN, {
+    // SL2-12-F2: an object value is a JSON document (tRPC `input`, GraphQL `variables`), never silently dropped.
+    const documentOverride = normalizeArmTarget(STATIC_ORIGIN, {
       path: '/app?fmt=feed&q=kovo',
       query: { q: { nested: 1 } },
     })
-    assert.equal(invalidOverride.path, '/app?fmt=feed&q=kovo')
+    assert.equal(documentOverride.path, '/app?fmt=feed&q=%7B%22nested%22%3A1%7D')
+    assert.throws(
+      () => normalizeArmTarget(STATIC_ORIGIN, { path: '/app', query: { q: () => 1 } }),
+      /query\.q/,
+    )
   })
 
   test('shapeInjectionArgs merges shared top-level query/params and promotes arm params to GET query', () => {

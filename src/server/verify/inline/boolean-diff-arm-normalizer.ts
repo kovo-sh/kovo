@@ -28,9 +28,9 @@ import {
   hasAnyPlaceholder,
   normalizeArmTarget,
   paramMapFromArmArgs,
-  parseJsonSafe,
   resolveParamLeaf,
 } from './verify-prove-handlers-shared.ts'
+import { withArmDocumentLeaf } from './arm-request-document.ts'
 
 export type BooleanParityDefect =
   | 'empty_boolean_base'
@@ -167,33 +167,9 @@ export function replaceParam(norm: Record<string, unknown>, key: string, repl: s
     }
     return { ...base, path: q >= 0 ? p.slice(0, q) : p, query: { ...query, [key]: repl } }
   }
-  const body = typeof norm.body === 'string' ? norm.body : '',
-    field = key.slice(5)
-  const parsed = field === '$' ? undefined : parseJsonSafe(body)
-  if (parsed && typeof parsed === 'object') {
-    const clone = structuredClone(parsed),
-      segs = field
-        .replace(/\[(\d+)\]/g, '.$1')
-        .split('.')
-        .filter(Boolean)
-    let cur: unknown = clone
-    for (let i = 0; i < segs.length - 1; i += 1)
-      cur = cur && typeof cur === 'object' ? (cur as Record<string, unknown>)[segs[i]!] : null
-    if (segs.length > 0 && cur && typeof cur === 'object') {
-      ;(cur as Record<string, unknown>)[segs.at(-1)!] = repl
-      const { body: _b, ...noBody } = base
-      return { ...noBody, json: clone }
-    }
-  }
-  if (field === '$' || !body.includes('=')) return { ...base, body: repl }
-  const enc = encodeURIComponent(field)
-  const out = [...new URLSearchParams(body).entries()].map(
-    ([k, v]) => `${encodeURIComponent(k)}=${k === field ? repl : encodeURIComponent(v)}`,
-  )
-  return {
-    ...base,
-    body: (out.some(e => e.startsWith(`${enc}=`)) ? out : [...out, `${enc}=${repl}`]).join('&'),
-  }
+  // Structured-field rewrite (JSON / form / GET-carried document): reserved characters are encoded exactly once.
+  const field = key.slice(5)
+  return (field === '$' ? null : withArmDocumentLeaf(base, field, repl)) ?? { ...base, body: repl }
 }
 
 const isPair = (a: string, b: string, x: string, y: string) =>

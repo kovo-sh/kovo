@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 105,
-    "totalBytes": 2902256,
+    "totalBytes": 2904830,
     "over35KB": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -680,7 +680,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/codecs/trpc.ts": {
-      "bytes": 7439,
+      "bytes": 8940,
       "longLines": 0,
       "maxLineLength": 155,
       "is2xxCopies": 0,
@@ -694,7 +694,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/operation-ir.ts": {
-      "bytes": 28527,
+      "bytes": 29600,
       "longLines": 4,
       "maxLineLength": 173,
       "is2xxCopies": 0,

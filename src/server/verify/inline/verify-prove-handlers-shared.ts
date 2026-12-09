@@ -18,6 +18,15 @@ import {
   type HostStampedBooleanPair,
 } from '../../proof-receipt.ts'
 import { asRecord, TranscriptStore, type VerifyCanaryBroker } from '../../verify-claims.ts'
+import {
+  encodeRequestBody,
+  queryPairsOf,
+  REQUEST_BODY_CARRIERS,
+  RequestCarrierError,
+} from '../../protocol/request-body-encoder.ts'
+import { ProveHttpBodyError } from '../coding-prove/prove-http-body.ts'
+import { binaryCarrierBodyOf } from '../coding-prove/prove-wire-body.ts'
+import { armRequestDocumentOf } from './arm-request-document.ts'
 
 /** Received argument key names (never values) for shape diagnostics. */
 export function describeArgKeys(rec: Record<string, unknown>): string {
@@ -208,39 +217,67 @@ function nextActionArgsBody(rawBody: unknown): unknown {
   return rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) ? [rawBody] : rawBody
 }
 
+/** `ctx.prove` arm body carriers: the shared `REQUEST_BODY_CARRIERS` plus the replay-spec aliases `jsonBody` (=
+ *  `json`) and `textBody` (= `body`). */
+export const ARM_BODY_KEYS: readonly string[] = Object.freeze([
+  ...REQUEST_BODY_CARRIERS,
+  'jsonBody',
+  'textBody',
+])
+
+/** The arm's ONE body carrier keyed by its canonical name (`{}` when bodiless); two carriers fail closed. */
+function armCarrierOf(arm: Record<string, unknown>): Record<string, unknown> {
+  const set = ARM_BODY_KEYS.filter(k => arm[k] !== undefined && arm[k] !== null)
+  if (set.length > 1) {
+    throw new Error(`ctx.prove arm: set only one body carrier, got ${set.join(' + ')}.`)
+  }
+  const key = set[0]
+  if (key === undefined) return {}
+  return { [key === 'jsonBody' ? 'json' : key === 'textBody' ? 'body' : key]: arm[key] }
+}
+
+/** Arm body + headers through the shared `encodeRequestBody` (the `kovo.http` contract on the text transport). */
 function normalizeBodyAndHeaders(
-  rawBodyIn: unknown,
+  arm: Record<string, unknown>,
   rawHeaders?: Record<string, string>,
   actionId?: string,
 ): { body?: string; headers?: Record<string, string> } {
-  let headers = rawHeaders ? { ...rawHeaders } : undefined
-  let rawBody = rawBodyIn
+  const headers: Record<string, string> = {}
+  for (const [k, v] of Object.entries(rawHeaders ?? {})) headers[k] = String(v)
+  let carrier = armCarrierOf(arm)
   if (actionId || hasHeader(headers, NEXT_ACTION_HEADER)) {
     // Server Action arm: Flight framing defaults beneath any explicit header (explicit values always win).
-    headers = {
-      ...(actionId && !hasHeader(headers, NEXT_ACTION_HEADER) ? { 'Next-Action': actionId } : {}),
-      ...(hasHeader(headers, 'content-type') ? {} : { 'content-type': NEXT_ACTION_CONTENT_TYPE }),
-      ...(hasHeader(headers, 'accept') ? {} : { accept: NEXT_ACTION_ACCEPT }),
-      ...(headers ?? {}),
-    }
-    rawBody = nextActionArgsBody(rawBody)
+    if (actionId && !hasHeader(headers, NEXT_ACTION_HEADER)) headers['Next-Action'] = actionId
+    if (!hasHeader(headers, 'content-type')) headers['content-type'] = NEXT_ACTION_CONTENT_TYPE
+    if (!hasHeader(headers, 'accept')) headers.accept = NEXT_ACTION_ACCEPT
+    const value = carrier.body ?? carrier.json
+    if (value !== undefined) carrier = { body: nextActionArgsBody(value) }
   }
-  if (rawBody === undefined || rawBody === null) return { ...(headers ? { headers } : {}) }
-  if (typeof rawBody === 'string') return { body: rawBody, ...(headers ? { headers } : {}) }
-  const serialized = JSON.stringify(rawBody)
-  const hasContentType = Object.keys(headers ?? {}).some(k => k.toLowerCase() === 'content-type')
-  const nextHeaders = hasContentType
-    ? headers
-    : { 'content-type': 'application/json', ...(headers ?? {}) }
-  return { body: serialized, ...(nextHeaders ? { headers: nextHeaders } : {}) }
+  let encoded: { body?: string }
+  try {
+    encoded = encodeRequestBody(carrier, headers, {
+      binary: r => binaryCarrierBodyOf(r, false),
+      serializeJson: true,
+    })
+  } catch (err) {
+    if (err instanceof RequestCarrierError || err instanceof ProveHttpBodyError) {
+      throw new Error(`ctx.prove arm: ${err.message}`, { cause: err })
+    }
+    throw err
+  }
+  const outHeaders = Object.keys(headers).length > 0 || rawHeaders ? headers : undefined
+  return {
+    ...(encoded.body !== undefined ? { body: encoded.body } : {}),
+    ...(outHeaders ? { headers: outHeaders } : {}),
+  }
 }
 
-/** True when the arm carries any body key `armBodyOf` reads. */
+/** True when the arm carries any body carrier (`ARM_BODY_KEYS`). */
 export function armHasBody(arm: Record<string, unknown>): boolean {
-  return armBodyOf(arm) !== undefined
+  return ARM_BODY_KEYS.some(k => arm[k] !== undefined)
 }
 
-/** Arm body with the same precedence as `ctx.http` (`body`, then `jsonBody`, `json`, `textBody`): never silently dropped. */
+/** Raw JSON / text arm body (`body`, then `jsonBody`, `json`, `textBody`) for captured-template replays. */
 export function armBodyOf(arm: Record<string, unknown>): unknown {
   if (arm.body !== undefined) return arm.body
   if (arm.jsonBody !== undefined) return arm.jsonBody
@@ -257,23 +294,23 @@ function targetShapeError(raw: unknown): Error {
   )
 }
 
-/** Merge a plain-object `query` (scalar or scalar-array values, URL-encoded) onto the arm path, replacing colliding keys. */
+/** Merge a plain-object `query` onto the arm path (shared `queryPairsOf`: scalars, scalar arrays, JSON-encoded
+ *  documents such as a tRPC `input` / GraphQL `variables`), replacing colliding keys; unsupported values throw. */
 function withQueryObject<T extends { path: string }>(
   target: T,
   query: Record<string, unknown> | null,
 ): T {
   if (!query) return target
-  const incoming: Array<readonly [string, string]> = []
-  const overriddenKeys = new Set<string>()
-  for (const [k, v] of Object.entries(query)) {
-    for (const item of Array.isArray(v) ? v : [v]) {
-      if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
-        incoming.push([k, String(item)])
-        overriddenKeys.add(k)
-      }
-    }
+  let incoming: Array<readonly [string, string]>
+  try {
+    incoming = queryPairsOf(query)
+  } catch (err) {
+    if (err instanceof RequestCarrierError)
+      throw new Error(`ctx.prove arm: ${err.message}`, { cause: err })
+    throw err
   }
   if (incoming.length === 0) return target
+  const overriddenKeys = new Set(incoming.map(([k]) => k))
   const qIdx = target.path.indexOf('?')
   const merged = new URLSearchParams()
   if (qIdx >= 0) {
@@ -339,11 +376,19 @@ export function normalizeArmTarget(
     rec && rec.target !== undefined && (rec.options !== undefined || typeof rec.target !== 'string')
       ? rec.target
       : input
-  const merged: Record<string, unknown> = { ...(rec ?? {}), ...nestedOpts, ...overrides }
+  // A body carrier in a later layer (`options`, then host overrides) replaces the earlier layer's carrier.
+  let merged: Record<string, unknown> = {}
+  for (const layer of [rec ?? {}, nestedOpts, overrides]) {
+    const replacesBody = ARM_BODY_KEYS.some(k => layer[k] !== undefined)
+    const kept = replacesBody
+      ? Object.entries(merged).filter(([k]) => !ARM_BODY_KEYS.includes(k))
+      : null
+    merged = { ...(kept ? Object.fromEntries(kept) : merged), ...layer }
+  }
   const target = withQueryObject(split(targetSrc, defaultOrigin), asRecord(merged.query))
   const rawHeaders = asRecord(merged.headers) as Record<string, string> | null
   const { body, headers } = normalizeBodyAndHeaders(
-    armBodyOf(merged),
+    merged,
     rawHeaders ?? undefined,
     nextActionIdOf(merged),
   )
@@ -517,43 +562,51 @@ export function hasAnyPlaceholder(value: unknown, placeholders: readonly string[
  */
 const MAX_ARM_PARAM_FLATTEN_DEPTH = 8
 
+/**
+ * Flat param map of a normalized arm: raw URL query params (`k`) plus `body:<path>` leaves of its structured request
+ * document (`armRequestDocumentOf`: JSON / form / multipart body, or the GET-carried tRPC `input` / GraphQL document,
+ * whose raw query keys it replaces), so a captured slot resolves identically on every carrier.
+ */
 export function paramMapFromArmArgs(armArgs: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {}
   const pathStr = String(armArgs.path ?? '/')
   const qIdx = pathStr.indexOf('?')
+  const doc = armRequestDocumentOf({ ...armArgs, path: pathStr })
   if (qIdx >= 0) {
     for (const [k, v] of new URLSearchParams(pathStr.slice(qIdx + 1)).entries()) {
-      out[k] = v
+      if (!doc?.queryKeys.includes(k)) out[k] = v
     }
   }
-  if (typeof armArgs.body === 'string' && armArgs.body.trim()) {
-    const parsed = parseJsonSafe(armArgs.body)
-    // JSON objects and arrays flatten alike (`body:[0].f`), matching the host request-param extractor.
-    if (parsed && typeof parsed === 'object') {
-      const flatten = (val: unknown, prefix = '', depth = 0): void => {
-        if (depth > MAX_ARM_PARAM_FLATTEN_DEPTH || val === null || val === undefined) return
-        if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-          out[`body:${prefix || '$'}`] = String(val)
-          return
-        }
-        if (Array.isArray(val)) {
-          val.slice(0, 16).forEach((item, idx) => flatten(item, `${prefix}[${idx}]`, depth + 1))
-          return
-        }
-        if (typeof val === 'object') {
-          for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
-            flatten(child, prefix ? `${prefix}.${k}` : k, depth + 1)
-          }
-        }
-      }
-      flatten(parsed)
-    } else if (armArgs.body.includes('=')) {
-      for (const [k, v] of new URLSearchParams(armArgs.body).entries()) {
-        out[`body:${k}`] = v
-      }
-    } else {
-      out['body:$'] = armArgs.body
+  if (!doc) return out
+  if (doc.carrier === 'text') {
+    out['body:$'] = String(doc.document)
+    return out
+  }
+  // JSON objects and arrays flatten alike (`body:[0].f`), matching the host request-param extractor.
+  const flatten = (val: unknown, prefix = '', depth = 0): void => {
+    if (depth > MAX_ARM_PARAM_FLATTEN_DEPTH || val === null || val === undefined) return
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      out[`body:${prefix || '$'}`] = String(val)
+      return
     }
+    if (Array.isArray(val)) {
+      val.slice(0, 16).forEach((item, idx) => flatten(item, `${prefix}[${idx}]`, depth + 1))
+      return
+    }
+    if (typeof val === 'object') {
+      for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
+        flatten(child, prefix ? `${prefix}.${k}` : k, depth + 1)
+      }
+    }
+  }
+  if (doc.carrier === 'json' || doc.carrier === 'query_input' || doc.carrier === 'query_envelope') {
+    flatten(doc.document)
+    return out
+  }
+  // Form / multipart fields: one leaf per field (a repeated field reads its last value).
+  for (const [k, v] of Object.entries(doc.document as Record<string, unknown>)) {
+    const last = Array.isArray(v) ? v.at(-1) : v
+    if (last !== undefined && last !== null) out[`body:${k}`] = String(last)
   }
   return out
 }

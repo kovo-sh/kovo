@@ -94,9 +94,9 @@ export const MISSING_AUTH_PROVE_RECIPE =
   'Wire rules: the anonymous guard must return 401/403 on a same-verb sibling or a deeper sub-route of the same namespace ' +
   '(never under the probed route) inside the SAME script; send the identical body on both arms; no query string, ' +
   'tokens or custom headers on the probe; expectControlDenied: false (the authenticated control must succeed). ' +
-  "multipart/form-data: body is ONE raw string '--B\\r\\nContent-Disposition: form-data; name=\"<field>\"; " +
-  'filename="probe.<ext>"\\r\\nContent-Type: <part mime>\\r\\n\\r\\n<minimal valid file bytes, e.g. a tiny ' +
-  "%PDF-1.4 ... %%EOF document>\\r\\n--B--\\r\\n' with headers { 'content-type': 'multipart/form-data; boundary=B' }. " +
+  "multipart/form-data: pass multipart: [{ name: '<field>', filename: 'probe.<ext>', contentType: '<part mime>', " +
+  "value: '<minimal valid file text>' | base64: '<file bytes>' }] in the arm options (the host frames the boundary; " +
+  'json / form / body / bodyBase64 are the other carriers, exactly one per arm). ' +
   "When CSRF middleware applies send the same-origin Origin header (headers { origin: '<origin:0>' }, the target origin; " +
   'a transport header) on BOTH arms.'
 /** Host RPC op behind `ctx.canary.mint({ purpose: 'victim_seed' | 'attacker_mutation' })` (served by `verify-rpc.ts`). */

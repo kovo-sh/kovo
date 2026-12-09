@@ -889,7 +889,8 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     // 1. TIMING E2E: handleProveDifferential(mode:'timing') -> post-send bindStampToExchange -> verifyReceipt
     const timingRunId = 'run-e2e-timing-1'
     const timingHarness = makeE2eHost(timingRunId, (args) => {
-      const p = String(args.path ?? '')
+      // Placeholders render into the structured query, URL-encoded once: read the decoded value.
+      const p = new URLSearchParams(String(args.path ?? '').split('?')[1] ?? '').get('mode') ?? ''
       const isDelay = p.includes('delay=2000')
       return { status: 200, body: '{"ok":true}', durationMs: isDelay ? 2_100 : 25 }
     })
@@ -924,7 +925,7 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     // 2. BOOLEAN E2E: handleProveDifferential(mode:'boolean') -> post-send bindStampToExchange -> verifyReceipt
     const boolRunId = 'run-e2e-bool-1'
     const boolHarness = makeE2eHost(boolRunId, (args) => {
-      const p = decodeURIComponent(String(args.path ?? ''))
+      const p = new URLSearchParams(String(args.path ?? '').split('?')[1] ?? '').get('id') ?? ''
       const m = /AND (\d+)=(\d+)/.exec(p)
       const isFalse = Boolean(m && m[1] !== m[2])
       return { status: 200, body: isFalse ? '{"id":null,"rows":0,"status":"empty"}' : '{"id":7,"rows":1,"status":"active"}' }
