@@ -5,6 +5,7 @@
  *     the baseline replay (no framework regex exists any more); the valid owner-check patch is fixed + attacker_only.
  *   - A pre-patch-unhealthy baseline is never blamed on the patch.
  *   - The LLM author uses `rg` / `read`, receives the real Gate-6 regression verbatim, and repairs to an approved patch.
+ *   - A rollback desync after a patch-attributable regression is terminal (withheld, no repair round).
  *   - A stored coding-prove artifact retests through `retestProveScript` (fresh mints, unpatched control first); every
  *     fixture finding persists one, since a recipe-only (pre-C42) record fails closed as `inconclusive`.
  */
@@ -560,6 +561,53 @@ test('author repeating an already-tested diff ends the loop (no progress) with t
   assert.equal(res.status, 'rejected')
   assert.equal(res.callerCompatibility, 'breaks_callers')
   assert.match(res.reviewNotes, /re-proposed an already-tested diff/)
+})
+
+test('a Gate-6 rollback desync is terminal: no repair round even after a repairable baseline regression', async t => {
+  const fw = FRAMEWORKS[0]!
+  const lab = await makeLab(t, fw)
+  let rebuilds = 0
+  const realRunner = lab.labRetest.labRunner
+  const labRetest: PatchLabRetestContext = {
+    ...lab.labRetest,
+    labRunner: {
+      // The patch applies; every revert (inverse diff, then snapshot identity rebuild) fails.
+      rebuildWithPatch: async (runId: string, diff: string, signal: AbortSignal) => {
+        rebuilds += 1
+        if (rebuilds > 1) throw new Error('lab container unreachable')
+        return await realRunner.rebuildWithPatch(runId, diff, signal)
+      },
+    } as unknown as LabRunner,
+  }
+  let calls = 0
+  const counters: string[] = []
+  const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
+    runId: labRetest.runId,
+    finding: lab.finding,
+    repo: 'app',
+    reposDir: lab.reposDir,
+    labRetest,
+    onCounter: c => counters.push(c),
+    authorLlmCall: async () => {
+      calls += 1
+      return JSON.stringify({
+        coverageInventory: [],
+        fixBefore: calls === 1 ? fw.breaking.before : fw.fix.before,
+        fixAfter: calls === 1 ? fw.breaking.after : fw.fix.after,
+        codeLocations: [{ file: fw.file, startLine: 2, endLine: 5 }],
+        rationale: 'Deny.',
+      })
+    },
+  })
+  assert.equal(calls, 1, 'the author is never re-prompted against a desynced lab')
+  assert.equal(res.status, 'withheld')
+  assert.equal(res.dynamicRetestVerdict, 'skipped')
+  assert.match(
+    res.dynamicRetestSummary ?? '',
+    /Gate-6 rollback desync: .*lab container unreachable/,
+  )
+  assert.ok(!counters.includes('remediation.patch_author.repair_rounds'))
 })
 
 test('Gate 6 retests a stored prove artifact via retestProveScript (unpatched control, fresh mints)', async t => {

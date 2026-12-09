@@ -52,6 +52,8 @@ import {
 } from './repo-exec-policy.ts'
 
 export const REPO_EXEC_RUNS_COUNTER = 'remediation.repo_exec.runs'
+/** Reason recorded when cancellation landed before a container could be started. */
+export const REPO_EXEC_ABORTED_REASON = 'aborted_before_spawn'
 
 export type RepoExecTier = 'offline_preinstalled' | 'registry_deps' | 'none'
 
@@ -150,6 +152,15 @@ function collector(): {
   }
 }
 
+function abortedBeforeSpawn(): DockerExecResult {
+  return {
+    exitCode: null,
+    stdout: '',
+    stderr: REPO_EXEC_ABORTED_REASON,
+    outputTruncated: false,
+  }
+}
+
 function containerNameOf(args: readonly string[]): string | null {
   const at = args.indexOf('--name')
   return at >= 0 ? (args[at + 1] ?? null) : null
@@ -158,6 +169,11 @@ function containerNameOf(args: readonly string[]): string | null {
 /** Spawn the Docker CLI with the sandbox's Docker env (never the host env); timeout/abort force-removes the container. */
 export const defaultRepoExecDocker: RepoExecDocker = (args, signal) =>
   new Promise(resolvePromise => {
+    // A pre-aborted `AbortSignal.any` never dispatches `abort`: refuse to start a container nobody would reap.
+    if (signal.aborted) {
+      resolvePromise(abortedBeforeSpawn())
+      return
+    }
     const stdout = collector()
     const stderr = collector()
     const child = spawn('docker', [...args], {
@@ -302,6 +318,7 @@ function publishCacheEntry(
 export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExecResult> {
   opts.onCounter?.(REPO_EXEC_RUNS_COUNTER)
   const signal = opts.signal ?? AbortSignal.timeout(REPO_EXEC_BUDGETS.containerTimeoutMs * 2)
+  if (signal.aborted) return unavailable('none', REPO_EXEC_ABORTED_REASON)
   const docker = opts.docker ?? defaultRepoExecDocker
   const egress = opts.egress ?? defaultRepoExecEgress
   if (!opts.command.trim()) return unavailable('none', 'empty_command')
@@ -322,6 +339,8 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
 
     const toolchain = selectRepoExecToolchain(repoDir)
     if (detectPreinstalledDeps(depsSource, toolchain).length > 0) {
+      // Every container launch re-checks cancellation first: an aborted run never spawns (nor opens egress).
+      if (signal.aborted) return unavailable('offline_preinstalled', REPO_EXEC_ABORTED_REASON)
       openScratchPermissions(workDir)
       const args = buildOfflineRunArgs({
         image: opts.image,
@@ -349,6 +368,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
     const cachedDeps = join(opts.cacheDir, key, toolchain.depsDir)
     const cacheHit = existsSync(cachedDeps)
     if (!cacheHit) {
+      if (signal.aborted) return unavailable('registry_deps', REPO_EXEC_ABORTED_REASON)
       openScratchPermissions(staging)
       let session: RepoExecEgressSession
       try {
@@ -395,6 +415,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
       opts.onCounter?.('remediation.repo_exec.cache_hits')
     }
 
+    if (signal.aborted) return unavailable('registry_deps', REPO_EXEC_ABORTED_REASON, {}, cacheHit)
     copyDepsTree(cachedDeps, join(workDir, toolchain.depsDir))
     openScratchPermissions(workDir)
     const rebuild = phase2RebuildCommand(toolchain)
@@ -420,6 +441,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
         )
       }
     }
+    if (signal.aborted) return unavailable('registry_deps', REPO_EXEC_ABORTED_REASON, {}, cacheHit)
     const args = buildOfflineRunArgs({
       image: opts.image,
       scratchDir: workDir,

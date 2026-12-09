@@ -1,10 +1,16 @@
 /**
  * Per-repo operation lock: a queued waiter that aborts must not unlink the lock chain while an earlier
- * holder is still inside `fn()`, and the busy flag must stay set until every holder finishes.
+ * holder is still inside `fn()`, and the busy flag must stay set until every holder finishes. The sync pre-check
+ * rejects dot-leading names that `listMountedRepos` (and so project disk accounting) never sees.
  */
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { cloneGithubRepos } from '../src/server/remediation/github-repo-sync-clone.ts'
 import {
+  assertMountableRepoName,
   isRepoOperationLocked,
   withRepoOperationLock,
 } from '../src/server/remediation/github-repo-sync-helpers.ts'
@@ -70,4 +76,20 @@ test('repo lock keeps mutual exclusion when a queued waiter aborts while the hol
 
   // The chain fully drains: a fresh caller enters immediately with no stale predecessor.
   assert.equal(await withRepoOperationLock(ROOT, SLUG, () => 'D'), 'D')
+})
+
+test('sync pre-check rejects dot-leading repo names that project disk accounting never counts', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-dot-repo-'))
+  try {
+    assert.doesNotThrow(() => assertMountableRepoName('acme/api'))
+    assert.throws(() => assertMountableRepoName('acme/.github'), /Dot-leading owner\/repo names/)
+    const target = join(root, 'repos')
+    await assert.rejects(
+      cloneGithubRepos(['acme/api', 'acme/.dotfiles'], target),
+      /Unsupported GitHub repository name: "acme\/\.dotfiles"/,
+    )
+    assert.equal(existsSync(target), false, 'rejected before any clone root or staging dir exists')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

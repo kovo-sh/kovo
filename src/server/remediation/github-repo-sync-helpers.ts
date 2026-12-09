@@ -112,3 +112,16 @@ export function parseRepoFullName(rawName: string): {
   }
   return { fullName, owner, repo }
 }
+
+/**
+ * Sync pre-check: `listMountedRepos` never mounts (nor `measureProjectDiskBytes` counts) a dot-leading owner or repo
+ * directory, so syncing one would land bytes outside project disk accounting. Reject it before any clone starts.
+ */
+export function assertMountableRepoName(rawName: string): void {
+  const { fullName, owner, repo } = parseRepoFullName(rawName)
+  if (owner.startsWith('.') || repo.startsWith('.')) {
+    throw new Error(
+      `Unsupported GitHub repository name: "${fullName}". Dot-leading owner/repo names cannot be mounted into a project.`,
+    )
+  }
+}

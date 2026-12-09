@@ -13,7 +13,8 @@ import type { ImpactStep } from '../proof-receipt.ts'
 import type { BrokerExchange } from '../storage/store-session.ts'
 import { patchRetestKernel } from '../verify/replay/patch-retest-kernel.ts'
 import {
-  buildSafeBaselineCandidate, inferSpecRouteHint, routePathOnly, synthesizeFromDeclarativeSpec, synthesizeFromRecipe,
+  baselineIdentityRoles, buildSafeBaselineCandidate, inferSpecRouteHint, routePathOnly, synthesizeFromDeclarativeSpec,
+  synthesizeFromRecipe, type BaselineIdentityRoles,
 } from './patch-workflow-baseline.ts'
 import {
   collectHdrTokens, collectLeafTokens, hasValidCompositeProofDigest, is2xx, safeReadRepoFile,
@@ -108,15 +109,21 @@ export function extractFocusedFileContext(
 // ============================================================================
 
 
-function pickBestExchangeBaseline(exchanges: readonly BrokerExchange[], specOrigin: string, routeHint: string | null, grant?: Grant): BrokerHttpRequest | null {
+function pickBestExchangeBaseline(
+  exchanges: readonly BrokerExchange[], specOrigin: string, routeHint: string | null, roles: BaselineIdentityRoles, grant?: Grant,
+): BrokerHttpRequest | null {
   let best: { req: BrokerHttpRequest; score: number } | null = null
   for (const ex of exchanges) {
     if (ex.status < 200 || ex.status >= 300) continue
+    // The probe principal is the caller a correct fix denies: never its own benign baseline (spec-attested roles).
+    const who = ex.personaHandle || null
+    if (roles.probeOnly.has(who)) continue
     const req = buildSafeBaselineCandidate({ origin: ex.origin, method: ex.method, pathAndQuery: ex.pathAndQuery, persona: ex.personaHandle ?? undefined, grant })
     if (!req) continue
     const exPath = routePathOnly(ex.pathAndQuery)
     const hintBase = routeHint ? routeHint.split('/').slice(0, 3).join('/') : ''
     const score = (ex.origin === specOrigin ? 20 : 0) + (ex.personaHandle ? 30 : 0) + (ex.method.toUpperCase() === 'GET' ? 5 : 0)
+      + (roles.benign.has(who) ? 40 : 0)
       + (routeHint && exPath ? (exPath === routeHint ? 50 : hintBase.length > 1 && exPath.startsWith(hintBase) ? 25 : 0) : 0)
     if (!best || score > best.score) best = { req, score }
   }
@@ -130,6 +137,7 @@ export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams)
   if (params.explicitBaselineCaller) return { caller: params.explicitBaselineCaller, expectStatus: defaultStatuses, source: 'explicit' }
   const specOrigin = params.replaySpec.origin || params.finding?.origin || ''
   const routeHint = inferSpecRouteHint(params.replaySpec, params.finding)
+  const roles = baselineIdentityRoles(params.replaySpec)
 
   if (params.storage && params.runId) {
     const citedIds = new Set<string>([...(params.replaySpec.agentScript?.exchangeIds ?? []), ...(params.finding?.exchangeIds ?? [])])
@@ -143,7 +151,7 @@ export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams)
     for (const id of citedIds) {
       try { citedExchanges.push(params.storage.getExchange(params.runId, id)) } catch { /* pruned */ }
     }
-    const picked = pickBestExchangeBaseline(citedExchanges, specOrigin, routeHint, params.grant)
+    const picked = pickBestExchangeBaseline(citedExchanges, specOrigin, routeHint, roles, params.grant)
     if (picked) return { caller: picked, expectStatus: defaultStatuses, source: 'receipt_exchange' }
   }
 
@@ -155,7 +163,8 @@ export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams)
 
   if (params.storage && params.runId && specOrigin) {
     try {
-      const picked = pickBestExchangeBaseline(params.storage.searchExchanges(params.runId, '', { origin: specOrigin, limit: 100 }), specOrigin, routeHint, params.grant)
+      const picked = pickBestExchangeBaseline(
+        params.storage.searchExchanges(params.runId, '', { origin: specOrigin, limit: 100 }), specOrigin, routeHint, roles, params.grant)
       if (picked) return { caller: picked, expectStatus: defaultStatuses, source: 'phase0_exchange' }
     } catch { /* fail closed */ }
   }

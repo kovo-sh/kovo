@@ -33,7 +33,11 @@ import {
   sanitizeGitMetadata,
   stripStagingRepoSymlinks,
 } from './github-repo-sync-git.ts'
-import { parseRepoFullName, withRepoOperationLock } from './github-repo-sync-helpers.ts'
+import {
+  assertMountableRepoName,
+  parseRepoFullName,
+  withRepoOperationLock,
+} from './github-repo-sync-helpers.ts'
 import {
   activeStagingDirs,
   cleanupOrphanedRepoDirs,
@@ -192,6 +196,7 @@ export async function cloneGithubRepos(
   if (!targetRootDir || /[\0,\r\n]/.test(targetRootDir)) {
     throw new Error('Invalid repository clone root directory.')
   }
+  for (const rawName of repoFullNames) assertMountableRepoName(rawName)
 
   const limits = resolveCloneRunLimits(options)
 

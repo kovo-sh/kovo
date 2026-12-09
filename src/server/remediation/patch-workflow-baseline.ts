@@ -91,6 +91,45 @@ export function inferSpecRouteHint(spec: DeclarativeReplaySpec, finding?: Findin
   return routePathOnly((finding as { endpoint?: string } | undefined)?.endpoint)
 }
 
+/** A baseline caller identity: the persona handle, or `null` for an anonymous caller. */
+export type BaselineIdentity = string | null
+
+/**
+ * Gate-4 caller roles attested by the spec itself (never by persona names): identities on `control` steps (or the
+ * recipe `owner`) are the benign callers; an identity that only ever acts as the probe (`probe` steps, or the recipe
+ * `probe` / `actor` beside a distinct `owner`) is the principal a correct fix now denies, so it must never be replayed
+ * as the benign baseline (its post-fix 403 would read as `baseline_regressed`).
+ */
+export interface BaselineIdentityRoles {
+  readonly probeOnly: ReadonlySet<BaselineIdentity>
+  readonly benign: ReadonlySet<BaselineIdentity>
+}
+
+const identityOf = (persona: unknown): BaselineIdentity =>
+  typeof persona === 'string' && persona.trim() ? persona.trim() : null
+const recipeActorIdentity = (actor: unknown): BaselineIdentity =>
+  actor && typeof actor === 'object' ? identityOf((actor as { handle?: unknown }).handle) : null
+
+export function baselineIdentityRoles(spec: DeclarativeReplaySpec): BaselineIdentityRoles {
+  const probe = new Set<BaselineIdentity>()
+  const benign = new Set<BaselineIdentity>()
+  type RoleStep = { role?: unknown; persona?: unknown; request?: { persona?: unknown } }
+  const steps: readonly RoleStep[] =
+    'steps' in spec && Array.isArray(spec.steps) ? (spec.steps as readonly RoleStep[]) : []
+  for (const step of steps) {
+    const who = identityOf(step.request ? step.request.persona : step.persona)
+    if (step.role === 'probe') probe.add(who)
+    else if (step.role === 'control') benign.add(who)
+  }
+  const args = spec.recipe?.args as Record<string, unknown> | undefined
+  if (args?.owner && typeof args.owner === 'object') {
+    benign.add(recipeActorIdentity(args.owner))
+    const prober = args.probe ?? args.actor
+    if (prober && typeof prober === 'object') probe.add(recipeActorIdentity(prober))
+  }
+  return { probeOnly: new Set([...probe].filter(who => !benign.has(who))), benign }
+}
+
 export function synthesizeFromRecipe(
   spec: DeclarativeReplaySpec,
   grant?: Grant,
