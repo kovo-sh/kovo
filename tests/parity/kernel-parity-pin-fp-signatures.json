@@ -120,6 +120,7 @@
     "r305-rt-authz-review-projection-readback-fp",
     "r305-socketio-connect-error-200-poll-fp",
     "r305-socketio-eio-query-rest-envelope-diversion-fp",
+    "r305-sl2-custom-mount-trpc-batch-200-denial-fp",
     "r305-trpc-streaming-batch-noncanonical-key-denial-fp",
     "r4-c2-h7-fp",
     "s1-derived-cap-control-unknown-principal-neon-fp",
