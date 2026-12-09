@@ -445,7 +445,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       const ek = oracleFactId(ex); if (ek === anchorKey || ek === probeKey) continue
       if (typeof ex.seq !== 'number' || !(minBaseSeq < ex.seq && ex.seq < probe.seq!)) continue
       const ef = graph.exchangesById.get(ek)
-      if (ef && !ef.isReadOperation && mutationMayHaveCommitted(ef)
+      if (ef && !ef.isReadOperation && (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) // pre-C47 any-2xx floor
         && (targetsExactObject(ex, victimId, ef) || requestContainsLiteral(ef, victimId) || rawResponseContainsCanary(ex, victimId))) {
         return fail('intervening_victim_mutation', `mutation ${ex.exchangeId} after baseline`, { ...ev, interveningShareFree: false })
       }

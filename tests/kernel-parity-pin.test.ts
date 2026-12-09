@@ -426,6 +426,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'c47-review-tenancy-delete-gone-xhtml-gateway-readback': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'v10-tenancy-canary-c47-review-typed-denial-share-after-baseline-fp': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { victim_list: 1, attacker_list: 2, owner_share: 3, prb: 4, anon: 5 },
+  },
   'v10-tenancy-canary-opus-bypass-r3-delete-parent-fk-peer-own-parent-fp': {
     mode: 'delete', peerIsolation: true, anchor: 'before', mintedIn: 'setup', after: 'after', attackerBaseline: 'attacker_list',
     anon: ['anon_same_object'],

@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 109,
-    "totalBytes": 2947049,
+    "totalBytes": 2947100,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -365,7 +365,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-canary.ts": {
-      "bytes": 37575,
+      "bytes": 37626,
       "longLines": 0,
       "maxLineLength": 159,
       "is2xxCopies": 0,
