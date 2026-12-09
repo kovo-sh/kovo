@@ -127,6 +127,43 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     )
   })
 
+  it('keeps a signal-stopped cell out of premature-stop and non-AuthZ accounting', () => {
+    const interrupted = cell('alpha', 'app2', 0, {
+      stopReason: 'signal',
+      partialResult: true,
+      spendUsd: 0.4,
+    })
+    const alone = race([interrupted])
+    assert.deepEqual(alone.fairness.codes, [])
+    assert.equal(alone.rows[0]!.prematureStops, 0)
+    assert.equal(alone.rows[0]!.interruptedCells, 1)
+    assert.equal(alone.rows[0]!.nonAuthz, null)
+    assert.deepEqual(alone.fairness.pairedTargets, [])
+    assert.doesNotMatch(alone.out, /PREMATURE_NON_BUDGET_STOP|WINNER:/)
+    assert.match(alone.out, /\| alpha \| 0 \| — \|/)
+    assert.match(alone.out, /INCONCLUSIVE \(RACE_INTERRUPTED\)/)
+    assert.equal(alone.exit, 1)
+
+    const mixed = race([
+      cell('alpha', 'app1', 3, { nonAuthzConfirmedCount: 2 }),
+      {
+        ...interrupted,
+        confirmedCount: 1,
+        nonAuthzConfirmedCount: 5,
+        coverageSummary: { mode: 'white_box', tier0Total: 2, tier0Open: 1, openAtStop: 1 },
+      },
+      cell('alpha', 'app3', 1, {
+        stopReason: 'wall_clock',
+        partialResult: true,
+        nonAuthzConfirmedCount: 5,
+      }),
+    ])
+    assert.deepEqual(mixed.fairness.codes, [])
+    assert.equal(mixed.rows[0]!.confirmed, 5)
+    assert.equal(mixed.rows[0]!.nonAuthz, 2)
+    assert.deepEqual(mixed.fairness.pairedTargets, ['app1', 'app3'])
+  })
+
   it('TARGET_LIVENESS_LOST: a target dying mid-cell is target_died, excluded from scoring (never a 0)', async () => {
     let runs = 0
     const guarded = await runLivenessGuarded({

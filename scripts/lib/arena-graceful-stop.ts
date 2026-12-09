@@ -24,6 +24,41 @@ import type {
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
 import { hostCellStop, type CellHostStop } from './arena-host-coverage.ts'
+import { buildScoreRows, evaluateArenaFairness, type ArenaCellOutcome } from './arena-scoring.ts'
+import { atomicWriteJsonSync } from './atomic-json.mts'
+
+export interface ArenaCellError {
+  readonly engineId: string
+  readonly target: string
+  readonly error: string
+}
+
+/** Outcome of one engine's First-Contact Liveness preflight on the first app. */
+export interface SmokePreflightRecord {
+  readonly engineId: string
+  readonly target: string
+  readonly ok: boolean
+  readonly failedChecks: readonly string[]
+  readonly errors: readonly string[]
+}
+
+/** Checkpoint after each cell so completed cell summaries survive a later abort. */
+export function checkpointArenaRace(
+  path: string | null,
+  twins: readonly string[],
+  snapshot: {
+    readonly complete: boolean
+    readonly results: readonly ArenaCellOutcome[]
+    readonly errors: readonly ArenaCellError[]
+    readonly smokePreflight: readonly SmokePreflightRecord[]
+  },
+) {
+  const rows = buildScoreRows(snapshot.results, twins)
+  const fairness = evaluateArenaFairness(snapshot.results, twins)
+  if (path)
+    atomicWriteJsonSync(path, { schema: 'kovo-arena-result/v1', ...snapshot, rows, fairness })
+  return { rows, fairness }
+}
 
 /** An arena await whose promise can no longer settle: the event loop drained while it was still pending. */
 export class ArenaCellStrandedError extends Error {}
@@ -162,10 +197,10 @@ function topRejectedAttempts(
  */
 function stoppedCellResult(
   rt: ArenaStopRuntime,
+  counters: Readonly<Record<string, number>>,
   step: { readonly engineId: string; readonly target: string },
   http: Pick<KovoEngineResult, 'distinct2xxOps' | 'twoXxRate'>,
 ): KovoEngineResult & { readonly partialResult: true } {
-  const counters = rt.counters()
   return {
     engineId: step.engineId,
     target: step.target,
@@ -233,7 +268,10 @@ export interface ArenaCellStop {
   /** The engine run, or — once the cell stops — its host-attested partial result. */
   run(work: Promise<KovoEngineResult>): Promise<KovoEngineResult>
   /** `hostCellStop`, with the attested `wall_clock` / `signal` reason and rejection tuples once a stop fired. */
-  hostStop(counters: Readonly<Record<string, number>>, budgetUsd: number): CellHostStop
+  hostStop(
+    counters: Readonly<Record<string, number>>,
+    budgetUsd: number,
+  ): CellHostStop & { readonly topRejectedAttempts?: ReturnType<typeof topRejectedAttempts> }
   dispose(): void
 }
 
@@ -304,21 +342,22 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       const label = `${step.engineId}@${step.target}`
       const exchangeMetrics = observeCellExchanges(rt)
       /** Set only when the stop (not the engine) settled the run: a deadline firing after the engine returned is moot. */
-      let stoppedBy: ArenaStopReason | null = null
+      let stopped:
+        | { readonly reason: ArenaStopReason; readonly counters: Readonly<Record<string, number>> }
+        | undefined
       return {
         run: work =>
           raceCellStop(work, ctl.signal, label, () => {
-            stoppedBy = reason ?? 'signal'
-            return stoppedCellResult(rt, step, exchangeMetrics.summary())
+            stopped = { reason: reason ?? 'signal', counters: rt.counters() }
+            return stoppedCellResult(rt, stopped.counters, step, exchangeMetrics.summary())
           }),
         hostStop(counters, budgetUsd) {
-          const host = hostCellStop(rt, counters, budgetUsd)
-          if (stoppedBy === null) return host
-          console.error(`[arena-race] ${label}: cell stopped (stopReason=${stoppedBy})`)
+          if (stopped === undefined) return hostCellStop(rt, counters, budgetUsd)
+          console.error(`[arena-race] ${label}: cell stopped (stopReason=${stopped.reason})`)
           return {
-            ...host,
-            stopReason: stoppedBy,
-            topRejectedAttempts: topRejectedAttempts(counters),
+            ...hostCellStop(rt, stopped.counters, budgetUsd),
+            stopReason: stopped.reason,
+            topRejectedAttempts: topRejectedAttempts(stopped.counters),
           }
         },
         dispose(): void {

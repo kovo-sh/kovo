@@ -57,15 +57,14 @@ import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cas
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
 import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import * as arenaStop from './lib/arena-graceful-stop.ts'
+import type { ArenaCellError, SmokePreflightRecord } from './lib/arena-graceful-stop.ts'
+import { atomicWriteJsonSync } from './lib/atomic-json.mts'
 import {
   arenaExitCode,
-  buildScoreRows,
-  evaluateArenaFairness,
   failedCellResult,
   formatArenaScorecard,
   markTargetDied,
   type ArenaCellOutcome,
-  type ArenaScoreRow,
 } from './lib/arena-scoring.ts'
 import {
   countConnRefused,
@@ -109,6 +108,7 @@ interface WarmFarmTopologyLib {
 
 export { buildScoreRows, formatArenaScorecard, type ArenaScoreRow } from './lib/arena-scoring.ts'
 export { ArenaCellStrandedError, settleOrStrand } from './lib/arena-graceful-stop.ts'
+export type { ArenaCellError, SmokePreflightRecord } from './lib/arena-graceful-stop.ts'
 const { runCellTeardown, settleOrStrand } = arenaStop
 
 export const DEFAULT_ENGINE_ID = 'default'
@@ -169,21 +169,6 @@ export interface ArenaStep {
   node: string | null
   budgetUsd: number
   benchCmd: string[] | null
-}
-
-export interface ArenaCellError {
-  readonly engineId: string
-  readonly target: string
-  readonly error: string
-}
-
-/** Outcome of one engine's First-Contact Liveness preflight on the first app. */
-export interface SmokePreflightRecord {
-  readonly engineId: string
-  readonly target: string
-  readonly ok: boolean
-  readonly failedChecks: readonly string[]
-  readonly errors: readonly string[]
 }
 
 /** Dry-run view of the preflight: which experiment engines it gates and on which first target. */
@@ -723,32 +708,21 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         steps: plan,
       }
       console.log(JSON.stringify(doc, null, 2))
-      if (opts.out) writeFileSync(opts.out, `${JSON.stringify(doc, null, 2)}\n`)
+      if (opts.out) atomicWriteJsonSync(opts.out, doc)
       return 0
     }
     for (const s of plan) if (s.benchCmd === null) experimentTargetUrl(opts, s.target)
     const results: ArenaCellOutcome[] = []
     const errors: ArenaCellError[] = []
     const preflight = new Map<string, SmokePreflightRecord>()
-    // Checkpoint the result doc after every cell so finished cell summaries survive any later abort.
-    const checkpoint = (complete: boolean): ArenaScoreRow[] => {
-      const rows = buildScoreRows(results, opts.twins)
-      if (opts.out) {
-        const smokePreflight = [...preflight.values()]
-        const doc = {
-          schema: 'kovo-arena-result/v1',
-          complete,
-          results,
-          rows,
-          fairness: evaluateArenaFairness(results, opts.twins),
-          errors,
-          smokePreflight,
-        }
-        writeFileSync(opts.out, `${JSON.stringify(doc, null, 2)}\n`)
-      }
-      return rows
-    }
-    checkpoint(false) // a valid `--out` exists before any cell runs
+    const checkpoint = (complete: boolean) =>
+      arenaStop.checkpointArenaRace(opts.out, opts.twins, {
+        complete,
+        results,
+        errors,
+        smokePreflight: [...preflight.values()],
+      })
+    if (opts.out) checkpoint(false)
     for (const s of plan) {
       if (raceStop.interrupted()) break
       const started = Date.now()
@@ -767,7 +741,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
           const msg = `SMOKE_PREFLIGHT_FAIL failedChecks=${gate.failedChecks.join(',')}`
           errors.push({ engineId: s.engineId, target: s.target, error: msg })
           results.push(failedCellResult(s, 0))
-          checkpoint(false)
+          if (opts.out) checkpoint(false)
           continue
         }
       }
@@ -782,7 +756,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         restartHook: opts.restartHook,
         run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop)),
         connRefusedOf: cell => cell.connRefused ?? 0,
-        keepAttempt: o => cleanTwin && 'value' in o && o.value.confirmedCount > 0,
+        keepAttempt: o =>
+          'value' in o &&
+          (o.value.stopReason === 'signal' || (cleanTwin && o.value.confirmedCount > 0)),
       })
       for (const n of guarded.notes) {
         console.error(`[arena-race] ${s.engineId}@${s.target}: ${n}`)
@@ -803,12 +779,12 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         return failedCellResult(s, (Date.now() - started) / 1000, failure?.spendUsd ?? 0)
       }
       results.push(settleGuardedCell({ guarded, cleanTwin, toCell, markDied: markTargetDied }))
-      checkpoint(false)
+      if (opts.out) checkpoint(false)
     }
-    const rows = checkpoint(!raceStop.interrupted())
-    const fairness = evaluateArenaFairness(results, opts.twins)
-    console.log(formatArenaScorecard(rows, fairness))
-    return arenaExitCode(rows, fairness)
+    const interrupted = raceStop.interrupted()
+    const { rows, fairness } = checkpoint(!interrupted)
+    console.log(formatArenaScorecard(rows, fairness, interrupted))
+    return interrupted ? 1 : arenaExitCode(rows, fairness)
   } catch (err) {
     console.error(`arena-race: ${(err as Error).message}`)
     return err instanceof ArenaUsageError ? 2 : 1

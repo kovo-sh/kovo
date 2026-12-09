@@ -235,6 +235,12 @@ export function createSeamKernelPort(
         : outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? await settleUnroutableOracle(input, outcome)
           : await settleProofScriptOutcome(input, outcome)
+      // These settlement paths call verifyFinding directly, so only the final script verdict is counted here.
+      st.bump(
+        settled.confirmed
+          ? 'kernel.confirmed'
+          : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
+      )
       onOutcome?.(settled, probeExchangeId)
       return settled
     },

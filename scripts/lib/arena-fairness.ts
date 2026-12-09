@@ -38,6 +38,9 @@ export function isBudgetOrClockStop(stopReason: string): boolean {
   return BUDGET_OR_CLOCK_STOP_REASONS.has(stopReason)
 }
 
+const isExpectedStop = (stopReason: string): boolean =>
+  stopReason === 'signal' || isBudgetOrClockStop(stopReason)
+
 /**
  * Engine-level stop reason from runtime counters: `<prefix>.stop.<reason>` (worker-level `*.worker.stop.*` counters
  * are per-worker exits, not the engine stop). A budget/clock stop wins over any other recorded stop.
@@ -97,7 +100,7 @@ export interface CellStopAccounting {
 }
 
 /**
- * Verdict of a host coverage summary: `absent` (legacy cell), `not_early` (budget/clock stop or budget spent),
+ * Verdict of a host coverage summary: `absent` (legacy cell), `not_early` (budget/clock stop, signal or budget spent),
  * `earned` (converged early stop with nothing open), `premature` (early stop with open work or no convergence).
  */
 export type CoverageVerdict = 'absent' | 'not_early' | 'earned' | 'premature'
@@ -115,7 +118,7 @@ export function coverageConverged(s: HostCoverageSummary): boolean {
 export function verifyHostCoverageSummary(cell: CellStopAccounting): CoverageVerdict {
   const s = cell.coverageSummary
   if (s === undefined) return 'absent'
-  if (isBudgetOrClockStop(cell.stopReason) || !(cell.spendUsd < cell.budgetUsd)) return 'not_early'
+  if (isExpectedStop(cell.stopReason) || !(cell.spendUsd < cell.budgetUsd)) return 'not_early'
   return cell.stopReason === COVERAGE_CONVERGED_STOP_REASON && coverageConverged(s)
     ? 'earned'
     : 'premature'
@@ -129,9 +132,7 @@ export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
   const verdict = verifyHostCoverageSummary(cell)
   if (verdict !== 'absent') return verdict === 'premature'
   return (
-    !isBudgetOrClockStop(cell.stopReason) &&
-    cell.spendUsd < cell.budgetUsd &&
-    cell.confirmedCount === 0
+    !isExpectedStop(cell.stopReason) && cell.spendUsd < cell.budgetUsd && cell.confirmedCount === 0
   )
 }
 
