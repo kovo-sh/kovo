@@ -8,7 +8,10 @@
  * factual refusal, never a throw), `wait_workers` (wakes on the next swarm event — a worker settles, a slot unlocks, or
  * a worker posts to the board — and returns reports, live per-worker facts and new board entries), `message_worker`
  * (appends a steering note to a running worker's warm session) and `finish` (awaits in-flight workers first). Each
- * turn after the first appends one raw `[host progress]` line (spend / budget, elapsed / deadline, slot occupancy).
+ * turn after the first appends one raw `[host progress]` line (spend / budget, elapsed / deadline, slot occupancy,
+ * `idle_slots=<N>` and, while no worker runs, `zero_worker_elapsed_sec=<S>`). Worker facts split `sourceReads` /
+ * `liveProbes` / `proveCalls` (one shared `WorkerActivity` per worker), and a settled worker's `summary` is its actual
+ * final text or an explicit `empty_exit (...)` line, never an earlier turn's prose.
  * The only physical guard is the context window: at the registered checkpoint ratio the coordinator stops issuing
  * turns (no compaction) and in-flight workers drain.
  *
@@ -21,8 +24,6 @@ import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-
 import { createTurnProgress, isRunRefusal } from '../../core/budgets/turn-gate.ts'
 import type { TurnProgress } from '../../core/budgets/turn-gate.ts'
 import type {
-  ExploreScriptInput,
-  ExploreScriptOutcome,
   ProofScriptInput,
   ProofScriptOutcome,
   RuntimeTranscriptTurn,
@@ -34,6 +35,7 @@ import { renderSandboxResult } from '../../engine/coding-swarm/tool-surface.ts'
 import { errorSummary, WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
 import type { SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
+import { WorkerActivity } from '../../engine/coding-swarm/worker-activity.ts'
 import { runMinimalCodingWorker } from '../../engine/coding-swarm/worker-loop.ts'
 import {
   describeOracles,
@@ -74,6 +76,10 @@ export interface WorkerReport {
   readonly turnsUsed: number
   readonly spendUsd: number
   readonly confirmedCount: number
+  /** Executed non-`kovo-run` bash commands (source / scratch reads). */
+  readonly sourceReads: number
+  /** Live HTTP exchanges of its `kovo-run` explore scripts. */
+  readonly liveProbes: number
   readonly proveAttempts: number
   /** Every kernel rejection `failedStage/reasonCode` of this worker with its count, most frequent first. */
   readonly topRejectCodes: readonly { readonly code: string; readonly count: number }[]
@@ -119,20 +125,23 @@ export interface CoordinatorResult {
   readonly finishSummary: string | null
 }
 
-/** Per-worker telemetry gathered through observing decorators (its own LLM turns and kernel prove calls). */
+/** Per-worker telemetry: its own LLM turns + kernel rejections (observed) and its shared raw activity tally. */
 class WorkerTally {
   spendUsd = 0
-  proveAttempts = 0
   turns = 0
-  /** Live HTTP exchanges the host recorded for this worker's `kovo-run` explore scripts. */
-  liveProbes = 0
-  summary = ''
+  /** `sourceReads` / `liveProbes` / `proveCalls` + final text, written by the worker session itself. */
+  readonly activity = new WorkerActivity()
   private readonly rejects = new Map<string, number>()
 
   noteTurn(res: SwarmLlmResponse): void {
     this.turns += 1
     this.spendUsd += res.usage.costUsd
-    if (res.text.trim()) this.summary = res.text.trim()
+  }
+
+  /** The raw activity fields of a report (`proveAttempts` = the worker's `kovo-run --prove` calls). */
+  activityFacts(): Pick<WorkerReport, 'sourceReads' | 'liveProbes' | 'proveAttempts'> {
+    const { sourceReads, liveProbes, proveCalls } = this.activity
+    return { sourceReads, liveProbes, proveAttempts: proveCalls }
   }
 
   noteProve(o: ProofScriptOutcome): void {
@@ -173,26 +182,19 @@ function proveCallKey(input: ProofScriptInput): string {
   return `tenancy:${input.mode?.trim() || route.defaultMode}`
 }
 
-/** The worker's runtime view: identical ports, with kernel proof + explore scripts observed for its live facts. */
+/** The worker's runtime view: identical ports, with kernel proof scripts observed for per-oracle / rejection facts. */
 function observedRuntime(
   rt: MinimalSwarmRuntime,
   tally: WorkerTally,
   onProve: (input: ProofScriptInput) => void,
 ): MinimalSwarmRuntime {
-  const { runProofScript: prove, runExploreScript: explore } = rt.kernel
+  const { runProofScript: prove } = rt.kernel
   const kernel = { ...rt.kernel }
   if (prove !== undefined)
     kernel.runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
-      tally.proveAttempts += 1
       onProve(input)
       const outcome = await prove.call(rt.kernel, input)
       tally.noteProve(outcome)
-      return outcome
-    }
-  if (explore !== undefined)
-    kernel.runExploreScript = async (input: ExploreScriptInput): Promise<ExploreScriptOutcome> => {
-      const outcome = await explore.call(rt.kernel, input)
-      tally.liveProbes += outcome.exchanges.length
       return outcome
     }
   return { ...rt, kernel }
@@ -265,6 +267,8 @@ class Coordinator {
   private pendingBytes = 0
   private lastUsageTokens = 0
   private finishSummary: string | null = null
+  /** Epoch ms since which no worker has been running (`null` while any runs). */
+  private zeroSinceMs: number | null
   private readonly wakeReasons = new Set<WakeReason>()
   private wake: () => void = () => {}
   private woken: Promise<void> = new Promise<void>(r => (this.wake = r))
@@ -273,6 +277,7 @@ class Coordinator {
     this.o = o
     this.hostDir = join(o.scratchRoot, COORDINATOR_ID)
     this.outputsDir = join(this.hostDir, 'outputs')
+    this.zeroSinceMs = o.now()
     const deadlineMs = o.deadline.kind === 'at' ? { deadlineMs: o.deadline.deadlineMs } : {}
     this.progress = createTurnProgress({
       spendUsd: () => o.rt.telemetry.spendUsd(),
@@ -459,6 +464,9 @@ class Coordinator {
       done: Promise.resolve(),
     }
     this.running.set(workerId, w)
+    this.zeroSinceMs = null
+    // Every slot is now busy: an unlock signalled before this spawn is consumed, never a stale wake.
+    if (this.running.size >= pool.target) this.wakeReasons.delete('slot_unlocked')
     w.done = this.runWorker(workerId, brief, w)
     pool.noteActive(this.running.size)
     counter('spawn.started')
@@ -488,6 +496,7 @@ class Coordinator {
         // The coordinator-chosen area is the worker's starting focus label (never an unassigned focus line).
         suggestedFocusFamily: brief.area,
         steeringInbox: w.inbox,
+        activity: tally.activity,
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir: workspace?.scratchDir ?? join(o.scratchRoot, workerId),
         ...(workspace ? { workspace } : {}),
@@ -510,9 +519,9 @@ class Coordinator {
         turnsUsed: result.turns,
         spendUsd: tally.spendUsd,
         confirmedCount: result.confirmed.length,
-        proveAttempts: tally.proveAttempts,
+        ...tally.activityFacts(),
         topRejectCodes: tally.topRejectCodes(),
-        summary: tally.summary,
+        summary: tally.activity.exitSummary(),
       }
     } catch (err) {
       o.counter('worker.failed')
@@ -524,7 +533,7 @@ class Coordinator {
         turnsUsed: 0,
         spendUsd: tally.spendUsd,
         confirmedCount: 0,
-        proveAttempts: tally.proveAttempts,
+        ...tally.activityFacts(),
         topRejectCodes: tally.topRejectCodes(),
         summary: errorSummary(err),
       }
@@ -533,6 +542,7 @@ class Coordinator {
       o.board.releaseArea(workerId, brief.area)
       if (w.inbox.length > 0) o.counter('worker.steering_undelivered', w.inbox.splice(0).length)
       this.running.delete(workerId)
+      if (this.running.size === 0) this.zeroSinceMs = o.now()
     }
     o.counter(`worker.stop.${report.status}`)
     this.reports.push(report)
@@ -584,8 +594,9 @@ class Coordinator {
       area: w.area,
       status: 'running',
       turns: w.tally.turns,
-      liveProbes: w.tally.liveProbes,
-      proveCalls: w.tally.proveAttempts,
+      sourceReads: w.tally.activity.sourceReads,
+      liveProbes: w.tally.activity.liveProbes,
+      proveCalls: w.tally.activity.proveCalls,
       elapsedSec: Math.round((nowMs - w.startedMs) / 1000),
     }))
     const note =
@@ -658,9 +669,14 @@ class Coordinator {
 
   private progressLine(): string {
     const { pool } = this.o
+    const zero = this.zeroSinceMs
     return [
       this.progress.line(this.turns),
       `workers ${this.running.size}/${pool.target} slots busy (max ${pool.maxConcurrency})`,
+      `idle_slots=${Math.max(0, pool.target - this.running.size)}`,
+      ...(zero !== null
+        ? [`zero_worker_elapsed_sec=${Math.max(0, Math.round((this.o.now() - zero) / 1000))}`]
+        : []),
       `finished_unreported ${this.unreported.length}`,
       `spawned ${this.spawned}`,
       `prove_calls ${[...this.proveCalls].map(([k, n]) => `${k}=${n}`).join(' ')}`,

@@ -61,7 +61,6 @@ import type {
   ShadowDiffEvent,
   Transition,
 } from '../src/server/orchestration/index.ts'
-import * as canonicalMultiOrigin from '../src/server/orchestration/planner/exec-recon-multiorigin.ts'
 import * as canonicalPlanner from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import type { StepProposal } from '../src/server/orchestration/spi.ts'
 import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -602,7 +601,7 @@ describe('frontier port preview/commit and planner frontier', () => {
   /**
    * W3-B — `FrontierPort` preview/commit with
    * Universal Precision Primitive 2 (root-violation edge closure), the `ExecBoardManager` frontier
-   * integration, and ledger/shim parity for the four W3-B moves.
+   * integration, and ledger/shim parity for the surviving W3-B moves (exec-recon-multiorigin deleted in Purge #3).
    *
    * Hermetic: no store, no network, no Docker, no model calls.
    */
@@ -612,7 +611,6 @@ describe('frontier port preview/commit and planner frontier', () => {
 
   const W3B_MOVES: ReadonlyArray<readonly [from: string, to: string]> = [
     ['src/server/exec-recon-planner.ts', 'src/server/orchestration/planner/exec-recon-planner.ts'],
-    ['src/server/exec-recon-multiorigin.ts', 'src/server/orchestration/planner/exec-recon-multiorigin.ts'],
     ['src/server/exec-board.ts', 'src/server/orchestration/frontier/exec-board.ts'],
     ['src/server/probe-plan.ts', 'src/server/orchestration/frontier/probe-plan.ts'],
   ]
@@ -625,7 +623,7 @@ describe('frontier port preview/commit and planner frontier', () => {
   // 1. Move ledger + D3=A shims
   // ---------------------------------------------------------------------------------------------
 
-  test('W3-B move ledger: four W3 planner/frontier moves with valid fingerprints, validated against the tree', () => {
+  test('W3-B move ledger: surviving W3 planner/frontier moves with valid fingerprints, validated against the tree', () => {
     const entries = LEDGER.moves.filter(m => m.wave === 'W3'
       && (m.to.startsWith('src/server/orchestration/planner/') || m.to.startsWith('src/server/orchestration/frontier/')))
     assert.deepEqual(entries.map(e => [e.from, e.to]), W3B_MOVES.map(([f, t]) => [f, t]))
@@ -646,7 +644,7 @@ describe('frontier port preview/commit and planner frontier', () => {
       assert.equal(existsSync(join(REPO_ROOT, from)), false, `${from}: D3=A shim must be deleted after W4-D`)
       assert.equal(isPureReexportShim(join(REPO_ROOT, to)), false, `${to} must be the real module`)
     }
-    for (const canonical of [canonicalPlanner, canonicalMultiOrigin, canonicalBoard, canonicalProbePlan] as ReadonlyArray<Record<string, unknown>>) {
+    for (const canonical of [canonicalPlanner, canonicalBoard, canonicalProbePlan] as ReadonlyArray<Record<string, unknown>>) {
       assert.ok(Object.keys(canonical).length > 0)
     }
   })

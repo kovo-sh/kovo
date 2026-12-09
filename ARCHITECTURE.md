@@ -220,7 +220,6 @@ slices only (see `AGENTS.md`).
 | `src/server/frontier-scheduler.ts` | 725 | Pure beam/EVI/quotas/termination | `selectNextWaveAssignments`, `evaluateWaveProgress`, `DEAD_END_STRIKE_LIMIT` |
 | `src/server/graph-coordinator.ts` | 762 | Typed chain hops and dispatch-plan validation (`extractChainHops` unwired since Purge D2, being retired) | `extractChainHops`, `ChainHop` |
 | `src/server/world-graph.ts` | 749 | Bounded World Graph snapshot primitives (v8 planner consumer deleted in Kill-v8 Stage 2) | — |
-| `src/server/orchestration/planner/persona-tenancy.ts` | 79 | Persona tenant-role context for grey-box multi-hop steps (rest of `llm-planner.ts` deleted in KILL-DEAD-ENGINE Tier A) | `derivePersonaTenancy`, `isMultiTenantTenancy` |
 | `src/server/agent-session.ts` | 317 | Coordinator-chat LLM turn (durable transcript, profile failover); the v5–v8 host worker loop + tool surface was deleted in KILL-DEAD-ENGINE Tier A | `agentTurn` |
 | `src/server/agent-prompts.ts` | 526 | Coordinator scenario prompts, host tiering, det-lead summaries, specialist routing, wall-clock settlement thresholds (`wallClockSettlementMs` unwired since Purge D2, being retired) | `wallClockSettlementMs`, `classifyHostTier`, `coordinatorPrompt` |
 
@@ -234,10 +233,8 @@ flowchart TD
   exec-dispatch --> frontier-scheduler
   exec-dispatch --> graph-coordinator
   exec-dispatch --> world-graph
-  exec-recon-planner --> greybox-multihop
   exec-recon-planner --> agent-session
   exec-recon-planner --> graph-coordinator
-  greybox-multihop --> persona-tenancy
   frontier-scheduler --> capability-ledger
   agent-session --> agent-prompts
   exec-verify --> verify-rpc

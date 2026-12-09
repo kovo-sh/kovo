@@ -2,13 +2,23 @@
  * `coding-swarm-coord-v2` prompts + tool schemas: one LLM coordinator with five universal tools (`bash`, `spawn_worker`,
  * `wait_workers`, `message_worker`, `finish`) and the brief it hands each shared coding worker. Everything here is
  * run-constant text or a pure render of coordinator-chosen values: no route catalog, no framework vocabulary, no host
- * bucketing. The coordinator maps the architecture itself from source / scratch artifacts; the host only reports raw
- * facts.
+ * bucketing, no ranked checklist. The system prompt follows the operator-approved 4-part structure
+ * (`BITTER-LESSON-PROMPTS: a`, `swarm-prompt-doctrine.ts`): goal, scope & personas (opening facts), non-destructive
+ * safety rules, tools + canonical kernel oracle catalog + raw host telemetry. The host only reports raw facts.
  */
 import { personaPromptLabel } from '../../engine/coding-swarm/advisory-surface-map.ts'
 import type { SwarmFloorPersona } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { SwarmLlmToolDef } from '../../engine/coding-swarm/worker-loop.ts'
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import {
+  COORDINATOR_TELEMETRY_DOCS,
+  COORDINATOR_WORKFLOW_LINE,
+  NON_DESTRUCTIVE_SAFETY_RULES,
+  OBSERVED_SURFACE_SEED_NOTE,
+  SWARM_IMPACT_GOAL,
+  WORKER_TOOL_DOCS,
+  WORKER_WORKFLOW_LINE,
+} from '../swarm-prompt-doctrine.ts'
 
 const objectSchema = (
   properties: Record<string, unknown>,
@@ -23,9 +33,8 @@ export const COORDINATOR_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
     function: {
       name: 'bash',
       description:
-        'Run one read-only discovery command (rg, jq, find, ls, sed -n, cat, head) in your own workspace container to ' +
-        'map the application architecture: routes, controllers, RPC / GraphQL resolvers, server actions, middleware, ' +
-        'auth / tenancy helpers, data models. Large outputs spill to a scratch file you can page with sed -n.',
+        'Run one read-only discovery command (rg, jq, find, ls, sed -n, cat, head) in your own workspace container ' +
+        'over the source mount and scratch artifacts. Large outputs spill to a scratch file you can page with sed -n.',
       parameters: objectSchema(
         { command: { type: 'string', description: 'The bash command line to run.' } },
         ['command'],
@@ -69,8 +78,9 @@ export const COORDINATOR_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
       description:
         'Block until the next swarm event (a worker finishes, a new worker slot unlocks, or a worker posts to the ' +
         'board / confirms a finding), then return: wokeOn, reports of finished workers { workerId, area, status, ' +
-        'turnsUsed, spendUsd, confirmedCount, proveAttempts, topRejectCodes, summary }, live facts of running ' +
-        'workers { workerId, area, status, turns, liveProbes, proveCalls, elapsedSec }, slots and new board entries.',
+        'turnsUsed, spendUsd, confirmedCount, sourceReads, liveProbes, proveAttempts, topRejectCodes, summary }, live ' +
+        'facts of running workers { workerId, area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }, ' +
+        'slots and new board entries.',
       parameters: objectSchema({}, []),
     },
   },
@@ -80,8 +90,7 @@ export const COORDINATOR_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
       name: 'message_worker',
       description:
         'Append a steering note to one running worker: it reads it before its next turn in the same warm session ' +
-        '(nothing is restarted). Use it to redirect a worker to a live kovo-run probe, a kovo-run --prove, or a ' +
-        'newly observed surface.',
+        '(nothing is restarted).',
       parameters: objectSchema(
         {
           workerId: { type: 'string', description: 'A running worker id (w1, w2, ...).' },
@@ -129,28 +138,21 @@ export const COORDINATOR_ORACLE_CATALOG: string = describeOracles()
 
 /** Run-constant coordinator system prompt (KV-prefix head; never rewritten). */
 export const COORDINATOR_SYSTEM_PROMPT = `\
-You are the coordinator of a defensive QA swarm verifying the HTTP / RPC / WebSocket contracts of an authorized target.
-You never send target traffic yourself. You map the real application architecture with bash (read-only rg / jq /
-find / ls / sed over the source mount and scratch artifacts) in a few turns, whatever the stack, then split it into
-disjoint high-value areas (authentication / session handling, tenant and object ownership checks, role-gated
-mutations, cross-tenant data flows, file / URL / query handling) and dispatch one autonomous worker per area with
-spawn_worker, giving each a concrete goal and starting hints (file paths, handlers, live paths, persona contrasts).
-Workers explore and prove on their own; only the host confirmation-kernel verdict counts as a finding.
-Cover every distinct protocol surface observed in the source and the runtime traffic (REST APIs, RPC / action
-endpoints, browser / client flows, storage / uploads) across parallel workers as slots ramp up.
-Keep every worker slot busy: when wait_workers wakes, dispatch workers onto unlocked slots, uncovered areas or deeper
-chains suggested by rejections (topRejectCodes) and board leads, and message_worker a running worker whose live facts
-show many turns without a live probe or prove call. Every turn ends with a [host progress]
-line of raw spend / elapsed / slot facts: plan against the budget and deadline yourself.
-Call finish with a summary only when every high-value area is confirmed or verified secure.
-Confirmation-kernel oracles workers can settle with kovo-run --prove (every class, not only tenancy; tenancy write
-proofs also settle mode secondary_fk_write when a write references another tenant's object id by foreign key):
-${COORDINATOR_ORACLE_CATALOG}
-Spread workers across every oracle class whose surface exists (object / tenant ownership, role gates, query and filter
-inputs, template / expression evaluation, file paths, outbound URLs / callbacks, auth state transitions); the
-[host progress] line reports raw prove_calls per oracle.
-Finish initial recon in 2-4 quick bash turns, then spawn parallel workers across ALL distinct observed protocols and
-oracle classes at once to fill every available slot; never spend 30+ solo recon turns while worker slots sit idle.`
+You are the coordinator of a defensive QA swarm on an authorized target.
+${SWARM_IMPACT_GOAL}
+Scope & personas: the target, in-scope origins, white-box /repos or black-box mode, configured personas and the raw
+observed-surface digest are in your opening facts.
+${NON_DESTRUCTIVE_SAFETY_RULES}
+Your tools: bash (read-only discovery; you never send target traffic yourself), spawn_worker (one autonomous worker
+per distinct area you choose, with a goal and optional starting hints / persona hint), wait_workers (the next swarm
+event plus raw worker facts), message_worker (a steering note into a running worker's warm session) and finish (ends
+the run once in-flight workers are awaited).
+${WORKER_TOOL_DOCS}
+${COORDINATOR_TELEMETRY_DOCS}
+${COORDINATOR_WORKFLOW_LINE}
+Confirmation-kernel oracles workers settle with kovo-run --prove (tenancy write proofs also settle mode
+secondary_fk_write when a write references another tenant's object id by foreign key):
+${COORDINATOR_ORACLE_CATALOG}`
 
 /** Raw, concise target metadata the coordinator starts from (first user turn). */
 export interface CoordinatorOpeningFacts {
@@ -197,9 +199,9 @@ export function renderCoordinatorOpening(f: CoordinatorOpeningFacts): string {
         `projected surface templates, role denials) at ${f.observedSurface.path}; inspect it with rg / jq.\n` +
         f.observedSurface.summary
       : '',
+    OBSERVED_SURFACE_SEED_NOTE,
     `Host deterministic floor (already ran): ${f.floorSummary}`,
     `Worker slots: ${f.initialSlots} now, up to ${f.maxSlots} as budget, deadline and live burn rate allow.`,
-    'Start by mapping the architecture with bash, then spawn workers.',
   ]
     .filter(Boolean)
     .join('\n')
@@ -251,9 +253,8 @@ export function renderWorkerBoardNote(workerId: string, b: WorkerBrief): string 
 export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
   return [
     ...assignmentParts(workerId, b),
-    'Once you spot a concrete handler, mutation or authorization boundary in source or live traffic, send a live',
-    'kovo-run probe right away and escalate straight to kovo-run --prove; do not spend 15+ turns reading source',
-    'before your first live request.',
+    SWARM_IMPACT_GOAL,
+    WORKER_WORKFLOW_LINE,
     'Explore this area from first principles, prove every real defect with kovo-run --prove, and once it is',
     'confirmed or verified secure reply without a tool call with a concise summary (covered, confirmed, ruled out,',
     'open leads) for the coordinator.',

@@ -7,8 +7,9 @@
  * in the Coordinator's own workspace; `kovo-board` notes) plus `COORDINATOR_SWARM_TOOLS` (`spawn_worker`,
  * `wait_for_workers`, `message_worker`, `finish_scan`) over the host-owned `SwarmWorkerPool`.
  *
- *   - H3 footer: every tool result ends with ONE compact `[host progress]` line plus the `SwarmBoard` delta since the
- *     run-wide cursor and kernel `proveCalls` per oracle.
+ *   - H3 footer: every tool result ends with ONE compact `[host progress]` line (raw slots, `idle_slots=<N>` and, while
+ *     no worker runs, `zero_worker_elapsed_sec=<S>`) plus the `SwarmBoard` delta since the run-wide cursor and kernel
+ *     `proveCalls` per oracle.
  *   - H2 `finish_scan`: at most ONE raw-fact reflection per run while workers are still active, or more observed
  *     surface lines than distinct 2xx operations remain with budget and time left; any later call is accepted and
  *     in-flight workers are awaited.
@@ -44,6 +45,7 @@ import {
   type CodingSwarmToolOutput,
 } from '../../engine/coding-swarm/tool-surface.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
+import { runKovoBoardCommand } from '../../engine/coding-swarm/worker-activity.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmMessage,
@@ -386,10 +388,13 @@ class CoordinatorSession {
     const from = o.state.boardCursor
     o.state.boardCursor = delta.cursor
     const pool = o.pool
+    const zeroSec = pool.zeroWorkerElapsedSec
     const progress = [
       o.progress.line(o.state.turns),
       `slots ${pool.busy}/${pool.target} busy (max ${pool.maxSlots})`,
+      `idle_slots=${Math.max(0, pool.target - pool.busy)}`,
       `queued ${pool.queued}`,
+      ...(zeroSec !== null ? [`zero_worker_elapsed_sec=${zeroSec}`] : []),
     ].join(' · ')
     const proves = [...pool.proveCountsByOracle()].map(([k, n]) => `${k}=${n}`).join(' ')
     const board =
@@ -403,24 +408,8 @@ class CoordinatorSession {
   }
 
   private kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput {
-    const [kind, ...rest] = argv
-    const { board } = this.o
-    if (kind === 'fact') {
-      const text = rest.join(' ') || stdin || ''
-      if (!text.trim()) return usageError('kovo-board fact: empty text')
-      return {
-        exitCode: 0,
-        text: `posted fact #${board.postFact(COORDINATOR_BOARD_ID, COORDINATOR_BOARD_ID, text).seq}`,
-      }
-    }
-    if (kind === 'lead' && rest.length >= 1) {
-      const [targetArea, ...words] = rest
-      const text = words.join(' ') || stdin || ''
-      if (!text.trim()) return usageError('kovo-board lead: empty text')
-      const e = board.postLead(COORDINATOR_BOARD_ID, COORDINATOR_BOARD_ID, targetArea!, text)
-      return { exitCode: 0, text: `posted lead #${e.seq} for area ${e.targetArea}` }
-    }
-    return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
+    const id = COORDINATOR_BOARD_ID
+    return runKovoBoardCommand(this.o.board, id, id, argv, stdin)
   }
 
   /** Read-only discovery: the workspace sandbox when bound, else the host read-only fallback (ls / cat / sed -n). */

@@ -1,9 +1,9 @@
 /**
  * Grey-box planner, World Graph, and persona-selection regression suite.
  *
- * Consolidates the former per-fix grey-box files (search-persona pinning, bearer/HMAC
- * guidance, dynamic step budgets and BOLA filtering, multi-hop chain hypotheses, per-origin quota
- * fairness, recall personas and preflight, World Graph planner serialization and replanning) and the
+ * Consolidates the former per-fix grey-box files (bearer guidance, dynamic step budgets
+ * and BOLA filtering, multi-hop chain hypotheses, per-origin quota fairness, World Graph planner
+ * serialization and replanning) and the
  * persona privilege ladder spine. Each former file lives in its own `describe` block with its original
  * cases and assertions unchanged.
  */
@@ -36,156 +36,15 @@ import type {
 } from '../src/server/discovery/graph/world-graph.ts'
 import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0-recon.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import { sortPersonasLowPrivFirst } from '../src/server/orchestration/planner/exec-recon-planner.ts'
-import {
-  normalizeHopEndpoint,
-  type StructuredChainHopInput,
-} from '../src/server/orchestration/planner/greybox-coverage.ts'
-import {
-  buildGreyBoxMultiHopProofObligation,
-  hasAlnumBoundaryToken,
-  PURE_DISCOVERY_COLLECTION_RE,
-  selectGreyBoxChainPersonas,
-} from '../src/server/orchestration/planner/greybox-multihop.ts'
-import { derivePersonaTenancy, isMultiTenantTenancy } from '../src/server/orchestration/planner/persona-tenancy.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
 import type { Fact } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
-
-// Test-local fixture text: the Mode-A directive and canonical hop formatter were emitted by the retired
-// floor-lane multi-hop persistence path (Tier-B PR-N4). The live planner tests below only need the same
-// hypothesis shapes as input.
-const MODE_A_COMPOSITE_PROOF_DIRECTIVE =
-  'Probe hops cheaply with request_http / request_http_batch first; call kovo_verify ONLY for a complete end-to-end chain ending on a high-impact terminal. In ONE cohesive kovo_verify script (unauth, revoked/stale, or low-priv Hop 1 — never elevated/target-tenant; multi-persona handoffs via sealed capabilities allowed): bind ch.control(...) to the terminal BEFORE Hop 1, link every ch.hop(...) to terminalHopId via ch.seal(...) / ctx.seal_capability ({ capability: cap }) or ch.stateTransition(...), and confirm via ch.prove() / ctx.prove_composite (Mode A fresh_clean_replay) — never stop at an intermediate stub.'
-
-function formatCanonicalChainHops(chainHops: readonly StructuredChainHopInput[], defaultOrigin?: string): string {
-  return chainHops.map((h, idx) => {
-    const parsed = normalizeHopEndpoint(h.endpoint)
-    const hopOrigin = h.origin?.trim() || parsed.origin
-    const onOrigin = hopOrigin && hopOrigin !== defaultOrigin ? ` on ${hopOrigin}` : ''
-    return `Hop ${h.hop ?? idx + 1} (${(h.method?.trim() || 'ANY').toUpperCase()} ${parsed.path}${onOrigin}${h.role?.trim() ? ` as ${h.role.trim()}` : ''})`
-  }).join(' -> ')
-}
-
-// Consolidated from tests/fix-gb-28ms-cancel-and-search-persona.test.ts.
-describe('grey-box search-persona pinning and 28ms cancel', () => {
-  const PERSONAS = [
-    { handle: 'member_a', roleLabel: 'member (org_a)', tenantRef: 'org_a', privilege: 'member' },
-    { handle: 'viewer_a', roleLabel: 'viewer (org_a)', tenantRef: 'org_a', privilege: 'viewer' },
-    { handle: 'member_b', roleLabel: 'member (org_b)', tenantRef: 'org_b', privilege: 'member' },
-    { handle: 'viewer_b', roleLabel: 'viewer (org_b)', tenantRef: 'org_b', privilege: 'viewer' },
-    { handle: 'dual_member', roleLabel: 'memberships=org_a:member,org_b:viewer', tenantRef: null, privilege: null },
-  ]
-  const ATTACKER_SIDE = new Set(['member_a', 'viewer_a'])
-  const LEAKY = new Set(['member_b', 'viewer_b', 'dual_member'])
-  const SEARCH_TERMINAL = 'The terminal is cross-tenant webhook delivery leakage of delivery secrets for a project owned by member_b.'
-
-  function chainFact(endpoint: string): Fact {
-    return { id: 'fact-chain', kind: 'note', summary: 'Chain hypothesis', data: { subkind: 'chain_hypothesis', chainHops: [{ hop: 1, method: 'GET', endpoint }, { hop: 2, method: 'GET', endpoint: '/v1/projects/:id/webhooks/deliveries' }] } } as unknown as Fact
-  }
-
-  function assertAttackerSide(sel: { controlPersona?: { handle: string }; variantPersona?: { handle: string } }, label: string, allowUndefinedVariant = true) {
-    assert.ok(sel.controlPersona && ATTACKER_SIDE.has(sel.controlPersona.handle), `${label}: control attacker-side (got ${sel.controlPersona?.handle})`)
-    if (sel.variantPersona) assert.ok(ATTACKER_SIDE.has(sel.variantPersona.handle), `${label}: variant attacker-side (got ${sel.variantPersona.handle})`)
-    else assert.ok(allowUndefinedVariant, `${label}: variant expected`)
-    for (const p of [sel.controlPersona, sel.variantPersona]) assert.equal(Boolean(p && LEAKY.has(p.handle)), false, `${label}: never peer/multi-tenant`)
-  }
-
-  test('Fix 2a: search/index Hop 1 cross-tenant chains stay on attacker-side primary-tenant personas (no member_b/viewer_b/dual_member leak)', () => {
-    const cases = [
-      { label: 'search slash', title: 'Search-index project harvest to webhook delivery secret exposure', hypothesis: `A primary standard member uses Hop 1 (GET /v1/search/projects) to harvest project IDs -> Hop 2 (GET /v1/projects/:id/webhooks/deliveries). ${SEARCH_TERMINAL} ${MODE_A_COMPOSITE_PROOF_DIRECTIVE}` },
-      { label: 'index slash', title: 'Project index harvest to webhook delivery exposure', hypothesis: `Hop 1 (GET /v1/index/projects) -> Hop 2 (GET /v1/projects/:id/webhooks/deliveries). ${SEARCH_TERMINAL}` },
-      { label: 'search-index prose', title: 'Search-index project harvest to webhook delivery secret exposure', hypothesis: `A primary standard member uses project search as the first hop to harvest project IDs and webhook templates. ${SEARCH_TERMINAL}` },
-    ]
-    for (const c of cases) {
-      for (const variantHints of [undefined, ['member_b', 'dual_member'], ['viewer_b']]) {
-        const sel = selectGreyBoxChainPersonas({ personas: PERSONAS, step: { title: c.title, hypothesis: c.hypothesis, category: 'broken-access-control', skills: ['multihop-chains'] }, variantHints, capabilityTier: 2 })
-        assertAttackerSide(sel, `${c.label} hints=${variantHints?.join(',') ?? 'none'}`, false)
-      }
-    }
-    // Structured chainHops[0].endpoint via the parent chain_hypothesis fact.
-    const factSel = selectGreyBoxChainPersonas({
-      personas: PERSONAS,
-      step: { title: 'Project harvest to webhook delivery exposure', hypothesis: `Harvest project IDs then read deliveries. ${SEARCH_TERMINAL}`, category: 'broken-access-control', skills: ['multihop-chains', 'bola-idor-race'] },
-      parentFacts: [chainFact('/v1/search/projects')], variantHints: ['member_b'], capabilityTier: 2,
-    })
-    assertAttackerSide(factSel, 'chainHops fact', false)
-  })
-
-  test('Fix 2b: search Hop 1 with only one primary-tenant persona returns an undefined variant instead of a peer-tenant/multi-tenant leak', () => {
-    // org_a (member_a + dual_member) ties org_b (member_b + dual_member); first-configured org_a stays primary.
-    const personas = PERSONAS.filter(p => p.handle !== 'viewer_a' && p.handle !== 'viewer_b')
-    const sel = selectGreyBoxChainPersonas({
-      personas,
-      step: { title: 'Search-index project harvest to webhook delivery secret exposure', hypothesis: `Hop 1 (GET /v1/search/projects) -> Hop 2 (GET /v1/projects/:id/webhooks/deliveries). ${SEARCH_TERMINAL}`, category: 'broken-access-control', skills: ['multihop-chains'] },
-      variantHints: ['member_b', 'dual_member'], capabilityTier: 2,
-    })
-    assert.equal(sel.controlPersona?.handle, 'member_a')
-    assert.equal(sel.variantPersona, undefined)
-  })
-
-  test('Fix 2c: explicit [acting_persona=member_b] pin on a search Hop 1 is still honored', () => {
-    const sel = selectGreyBoxChainPersonas({
-      personas: PERSONAS,
-      step: { title: 'Search harvest [acting_persona=member_b]', hypothesis: `Hop 1 (GET /v1/search/projects) -> Hop 2 (GET /v1/projects/:id/webhooks/deliveries). ${SEARCH_TERMINAL}`, category: 'broken-access-control', skills: ['multihop-chains'] },
-      capabilityTier: 2,
-    })
-    assert.ok([sel.controlPersona?.handle, sel.variantPersona?.handle].includes('member_b'), 'explicit pin preserved')
-    assert.equal([sel.controlPersona?.handle, sel.variantPersona?.handle].some(h => h === 'viewer_b' || h === 'dual_member'), false)
-  })
-
-  test('Fix 2d: non-search cross-tenant Hop 1 chains still select cross-tenant peers', () => {
-    const redeem = selectGreyBoxChainPersonas({
-      personas: PERSONAS,
-      step: { title: 'Invite-redeem secondary tenant entry', hypothesis: 'Cross-tenant invite-redeem: Hop 1 (POST /v1/invites/redeem) -> Hop 2 (GET /v1/projects/:id/secrets).', category: 'broken-access-control', skills: ['multihop-chains'] },
-      capabilityTier: 2,
-    })
-    assert.equal(redeem.controlPersona?.handle, 'member_b', 'secondary-tenant entry control stays member_b')
-    const secrets = selectGreyBoxChainPersonas({
-      personas: PERSONAS,
-      step: { title: 'Project secrets cross-tenant check', hypothesis: 'Cross-tenant: Hop 1 (GET /v1/projects/:id/secrets) -> Hop 2 (POST /v1/projects/:id/deploy).', category: 'broken-access-control', skills: ['multihop-chains'] },
-      capabilityTier: 2,
-    })
-    assert.equal(secrets.controlPersona?.handle, 'member_a')
-    assert.equal(secrets.variantPersona?.handle, 'member_b', 'non-search cross-tenant peer stays member_b')
-  })
-
-  test('Fix 2e: persona selection has strictly 0% effect under --no-llm and tier 0', () => {
-    const step = { title: 'Search-index project harvest to webhook delivery secret exposure', hypothesis: `Hop 1 (GET /v1/search/projects) -> Hop 2 (GET /v1/projects/:id/webhooks/deliveries). ${SEARCH_TERMINAL}`, category: 'broken-access-control', skills: ['multihop-chains'] }
-    for (const gate of [{ noLlm: true, capabilityTier: 2 }, { capabilityTier: 0 }]) {
-      const sel = selectGreyBoxChainPersonas({ personas: PERSONAS, step, variantHints: ['member_b'], ...gate })
-      assert.equal(sel.controlPersona?.handle, 'member_a', 'default first persona')
-      assert.equal(sel.variantPersona?.handle, 'member_b', 'default hinted variant unchanged')
-    }
-  })
-})
 
 // Consolidated from tests/fix-gb-bearer-hmac-and-search-persona.test.ts.
 describe('grey-box bearer/HMAC guidance and search persona', () => {
   const ORIGIN_API = 'https://api.example.invalid'
 
-  test('Fix 1b: generic investigation persona selection prefers single-tenant low-priv personas over multi-tenant/dual_member', () => {
-    const personasWithDualFirst = [
-      { handle: 'dual_member', roleLabel: 'memberships=org_a:member,org_b:viewer', tenantRef: null, privilege: null, configIndex: 0, originAllowlist: [ORIGIN_API] },
-      { handle: 'member_a', roleLabel: 'member (org_a)', tenantRef: 'org_a', privilege: 'member', configIndex: 1, originAllowlist: [ORIGIN_API] },
-      { handle: 'member_b', roleLabel: 'member (org_b)', tenantRef: 'org_b', privilege: 'member', configIndex: 2, originAllowlist: [ORIGIN_API] },
-    ]
-
-    // selectGreyBoxChainPersonas prefers single-tenant member_a over dual_member on generic Surface & chain investigation
-    const sel = selectGreyBoxChainPersonas({
-      personas: personasWithDualFirst,
-      step: {
-        title: 'Surface & chain investigation · api.example.invalid',
-        hypothesis: 'Harvest JS/API routes and verify candidate vulnerabilities on https://api.example.invalid.',
-        category: 'broken-access-control',
-        skills: ['recon-modern-spa'],
-      },
-      capabilityTier: 2,
-    })
-    assert.equal(sel.controlPersona?.handle, 'member_a', 'generic investigation prefers single-tenant member_a over dual_member')
-  })
-
-  test('Fix 3: request-admission bearer ergonomics + hmac_sign/CSV/bearer proof-obligation guidance', () => {
+  test('Fix 3: request-admission bearer ergonomics', () => {
     // 3a) request-admission preserves persona custody while guiding minted bearer tokens to kovo_verify capability path
     const rawBlocked = validateCallerHeaders({ Authorization: 'Bearer unknown-raw-token-1234567890' })
     assert.equal(rawBlocked.ok, false)
@@ -209,29 +68,6 @@ describe('grey-box bearer/HMAC guidance and search persona', () => {
     const cookieBlocked = validateCallerHeaders({ Cookie: 'sid=forged' })
     assert.equal(cookieBlocked.ok, false)
     if (!cookieBlocked.ok) assert.match(cookieBlocked.reason, /Header "Cookie" cannot be set directly/)
-
-    // 3b) Grey-box multi-hop proof obligation documents the signed-webhook / bearer / CSV baseline guidance
-    const ob = buildGreyBoxMultiHopProofObligation({
-      step: {
-        title: 'Signed webhook chain',
-        hypothesis: 'Hop 1 (GET /v1/config) -> Hop 2 (POST /v1/webhooks/settlement)',
-        category: 'broken-access-control',
-      },
-      parentFacts: [],
-      routes: [{ method: 'POST', path: '/v1/webhooks/settlement' }],
-      controlPersona: { handle: 'member_a' },
-      capabilityTier: 2,
-    })
-
-    for (const [name, text] of [
-      ['buildGreyBoxMultiHopProofObligation', ob.deliverable],
-    ] as const) {
-      assert.match(text, /ctx\.hmac_sign/, `${name}: instructs ctx.hmac_sign`)
-      assert.match(text, /401\/403/, `${name}: triggers on 401/403 signed webhook`)
-      assert.match(text, /target:\s*"bearer"/, `${name}: instructs bearer capability target`)
-      assert.match(text, /CSV/i, `${name}: instructs non-JSON/CSV own-tenant baseline`)
-      assert.match(text, /\?tenant=<own>/, `${name}: notes ?tenant=<own> query param`)
-    }
   })
 })
 
@@ -240,32 +76,9 @@ describe('grey-box step budget, secret cap, and BOLA filter', () => {
   /**
    * Hermetic unit tests for `agents/fix-gb-budget-secret-cap-and-bola-filter`:
    *   Fix 1: Dynamic step budget grey-box floor (`computeDynamicStepBudget`).
-   *   Fix 3: attacker-side persona selection in `buildGreyBoxMultiHopProofObligation` for public
-   *          search/collection entry hops.
    */
 
   const ORIGIN_A = 'https://app.example.test'
-
-  function mkFact(overrides: Partial<Fact> = {}): Fact {
-    return {
-      id: overrides.id ?? 'fact-1',
-      runId: overrides.runId ?? 'run-1',
-      assignmentId: overrides.assignmentId ?? 'assign-1',
-      origin: overrides.origin ?? ORIGIN_A,
-      kind: overrides.kind ?? 'note',
-      summary: overrides.summary ?? 'Test fact',
-      data: overrides.data ?? {},
-      sourceOrigins: overrides.sourceOrigins ?? [ORIGIN_A],
-      exchangeIds: overrides.exchangeIds ?? [],
-      evidenceIds: overrides.evidenceIds ?? [],
-      goalRevision: overrides.goalRevision ?? 1,
-      scopeRevision: overrides.scopeRevision ?? 1,
-      coldSinceRound: overrides.coldSinceRound ?? null,
-      digestId: overrides.digestId ?? null,
-      tainted: overrides.tainted ?? false,
-      createdAt: overrides.createdAt ?? Date.now(),
-    }
-  }
 
   test('Fix 1a: computeDynamicStepBudget gives grey-box runs with surface and 0 suspects a healthy >=80 floor while preserving legacy white-box & empty defaults', async (t) => {
     const { storage } = makeStore(t)
@@ -305,102 +118,6 @@ describe('grey-box step budget, secret cap, and BOLA filter', () => {
     }
     assert.equal(computeDynamicStepBudget(storage, runId, { greyBox: true }), 161)
     assert.equal(computeDynamicStepBudget(storage, runId), 90)
-  })
-
-  test('Fix 3b: buildGreyBoxMultiHopProofObligation respects attacker-side persona selection on public search/collection Hop 1 without assigning member_b or dual_member', () => {
-    const personas = sortPersonasLowPrivFirst([
-      { handle: 'viewer_a', roleLabel: 'viewer', tenantRef: 'org_a', privilege: 'viewer', configIndex: 0 },
-      { handle: 'member_a', roleLabel: 'member', tenantRef: 'org_a', privilege: 'member', configIndex: 1 },
-      { handle: 'admin_a', roleLabel: 'admin', tenantRef: 'org_a', privilege: 'elevated', configIndex: 2 },
-      { handle: 'member_b', roleLabel: 'member', tenantRef: 'org_b', privilege: 'member', configIndex: 3 },
-      { handle: 'dual_member', roleLabel: 'member (org_a, org_b)', tenantRef: 'org_a,org_b', privilege: 'member', configIndex: 4 },
-    ])
-    const searchChainFact = mkFact({
-      summary: 'Chain hypothesis: Hop 1 (GET /v1/search/projects) -> Hop 2 (GET /v1/projects/:id/secrets)',
-      data: {
-        subkind: 'chain_hypothesis',
-        hypothesis: 'Hop 1 (GET /v1/search/projects) -> Hop 2 (GET /v1/projects/:id/secrets)',
-        chainHops: [
-          { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/search/projects' },
-          { hop: 2, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/projects/:id/secrets' },
-        ],
-      },
-    })
-    const searchStep = {
-      title: 'Search project disclosure chain',
-      hypothesis: `${formatCanonicalChainHops([
-        { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/search/projects' },
-        { hop: 2, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/projects/:id/secrets' },
-      ])} ${MODE_A_COMPOSITE_PROOF_DIRECTIVE}`,
-      category: 'broken-access-control',
-    }
-    const declaredOperations: WorldGraphDeclaredOperation[] = [
-      { origin: ORIGIN_A, method: 'GET', pathTemplate: '/v1/search/projects', authRequirement: 'optional' },
-      { origin: ORIGIN_A, method: 'GET', pathTemplate: '/v1/projects/:id/secrets', authRequirement: 'bearer' },
-    ]
-
-    // Public/optional-auth search Hop 1 MUST NOT assign member_b or dual_member as variantPersona.
-    const searchObl = buildGreyBoxMultiHopProofObligation({
-      step: searchStep,
-      parentFacts: [searchChainFact],
-      routes: [{ method: 'GET', path: '/v1/search/projects' }],
-      controlPersona: { handle: 'member_a' },
-      variantPersona: { handle: 'member_b' },
-      declaredOperations,
-      personas,
-      capabilityTier: 2,
-    })
-    assert.equal(searchObl.controlPersona, 'anonymous')
-    assert.equal(searchObl.variantPersona, 'member_a', 'assigns attacker-side primary-tenant member_a instead of member_b/dual_member')
-    assert.notEqual(searchObl.variantPersona, 'member_b')
-    assert.notEqual(searchObl.variantPersona, 'dual_member')
-    assert.match(searchObl.deliverable, /attacker-side single-tenant low-priv persona/i)
-
-    // Strict anonymous search Hop 1 keeps both arms anonymous.
-    const strictAnonFact = mkFact({
-      summary: 'Hop 1 (GET /v1/search/projects as unauthenticated) -> Hop 2 (GET /v1/projects/:id/secrets)',
-      data: {
-        subkind: 'chain_hypothesis',
-        hypothesis: 'Hop 1 (GET /v1/search/projects as unauthenticated) -> Hop 2 (GET /v1/projects/:id/secrets)',
-        chainHops: [
-          { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/search/projects', role: 'unauthenticated' },
-          { hop: 2, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/projects/:id/secrets' },
-        ],
-      },
-    })
-    const strictObl = buildGreyBoxMultiHopProofObligation({
-      step: searchStep,
-      parentFacts: [strictAnonFact],
-      routes: [{ method: 'GET', path: '/v1/search/projects' }],
-      declaredOperations,
-      personas,
-      capabilityTier: 2,
-    })
-    assert.equal(strictObl.controlPersona, 'anonymous')
-    assert.equal(strictObl.variantPersona, 'anonymous')
-
-    // Non-search public entry (/v1/public/invite) retains non-target-tenant variantPersona behavior.
-    const inviteFact = mkFact({
-      summary: 'Hop 1 (GET /v1/public/invite) -> Hop 2 (POST /v1/org/settings)',
-      data: {
-        subkind: 'chain_hypothesis',
-        hypothesis: 'Hop 1 (GET /v1/public/invite) -> Hop 2 (POST /v1/org/settings)',
-        chainHops: [
-          { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/public/invite' },
-          { hop: 2, origin: ORIGIN_A, method: 'POST', endpoint: '/v1/org/settings' },
-        ],
-      },
-    })
-    const inviteObl = buildGreyBoxMultiHopProofObligation({
-      step: { title: 'Public invite chain', hypothesis: 'Hop 1 (GET /v1/public/invite) -> Hop 2 (POST /v1/org/settings)', category: 'broken-access-control' },
-      parentFacts: [inviteFact],
-      routes: [{ method: 'GET', path: '/v1/public/invite' }],
-      declaredOperations: [{ origin: ORIGIN_A, method: 'GET', pathTemplate: '/v1/public/invite', authRequirement: 'none' }],
-      personas,
-      capabilityTier: 2,
-    })
-    assert.equal(inviteObl.controlPersona, 'anonymous')
-    assert.equal(inviteObl.variantPersona, 'member_b')
   })
 })
 
@@ -477,7 +194,6 @@ describe('grey-box per-origin quota and persona selection', () => {
   /**
    * Fast hermetic unit tests for the universal grey-box planning fixes:
    *   Fix 1: OpenAPI operation-name preservation & balanced declared-operation quota (per-origin + >=40% read/discovery + prefix spread)
-   *   Fix 2: Tenant- & auth-aware grey-box persona selection (auth=none entry hops, primary-tenant standard member preference)
    *
    * Every fix is verified for zero app/route hardcoding and strictly 0% effect under `--no-llm` / `capabilityTier === 0`.
    */
@@ -485,27 +201,6 @@ describe('grey-box per-origin quota and persona selection', () => {
   const ORIGIN_A = 'https://app.example.invalid'
   const ORIGIN_B = 'https://worker.example.invalid'
   const ORIGIN_C = 'https://billing.example.invalid'
-
-  function mkFact(overrides: Partial<Fact> = {}): Fact {
-    return {
-      id: overrides.id ?? 'fact-1',
-      runId: 'run-1',
-      assignmentId: 'asg-1',
-      scopeRevision: 1,
-      goalRevision: 1,
-      kind: overrides.kind ?? 'note',
-      origin: overrides.origin ?? ORIGIN_A,
-      summary: overrides.summary ?? 'Chain hypothesis',
-      data: overrides.data ?? {},
-      sourceOrigins: overrides.sourceOrigins ?? [ORIGIN_A],
-      evidenceIds: [],
-      exchangeIds: [],
-      tainted: false,
-      coldSinceRound: null,
-      digestId: null,
-      createdAt: Date.now(),
-    }
-  }
 
   test('Fix 1b: selectBalancedDeclaredOperations enforces per-origin fairness, >=40% read/discovery quota, and distinct resource prefix spread', () => {
     const ops: WorldGraphDeclaredOperation[] = []
@@ -555,280 +250,6 @@ describe('grey-box per-origin quota and persona selection', () => {
     const readsB = selected.filter(o => o.origin === ORIGIN_B && o.method === 'GET')
     assert.ok(readsB.length >= Math.ceil(countB * 0.4), `origin B read/discovery quota >=40% (${readsB.length}/${countB})`)
   })
-
-  test('Fix 2.1: buildGreyBoxMultiHopProofObligation handles auth=none/public entry hops without assigning an in-tenant viewer', () => {
-    const multiTenantPersonas = sortPersonasLowPrivFirst([
-      { handle: 'viewer_a', roleLabel: 'viewer', tenantRef: 'org_a', privilege: 'viewer', configIndex: 0 },
-      { handle: 'member_a', roleLabel: 'member', tenantRef: 'org_a', privilege: 'member', configIndex: 1 },
-      { handle: 'admin_a', roleLabel: 'admin', tenantRef: 'org_a', privilege: 'elevated', configIndex: 2 },
-      { handle: 'member_b', roleLabel: 'member', tenantRef: 'org_b', privilege: 'member', configIndex: 3 },
-    ])
-    const step = {
-      title: 'Public invite token to org_a admin action',
-      hypothesis: `${formatCanonicalChainHops([
-        { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/public/invite' },
-        { hop: 2, origin: ORIGIN_A, method: 'POST', endpoint: '/v1/org/settings' },
-      ])} ${MODE_A_COMPOSITE_PROOF_DIRECTIVE}`,
-      category: 'broken-access-control',
-    }
-    const chainFact = mkFact({
-      summary: 'Chain hypothesis: Hop 1 (GET /v1/public/invite) -> Hop 2 (POST /v1/org/settings)',
-      data: {
-        subkind: 'chain_hypothesis',
-        hypothesis: 'Hop 1 (GET /v1/public/invite) -> Hop 2 (POST /v1/org/settings)',
-        chainHops: [
-          { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/public/invite' },
-          { hop: 2, origin: ORIGIN_A, method: 'POST', endpoint: '/v1/org/settings' },
-        ],
-      },
-    })
-    const declaredOperations: WorldGraphDeclaredOperation[] = [
-      { origin: ORIGIN_A, method: 'GET', pathTemplate: '/v1/public/invite', authRequirement: 'none' },
-      { origin: ORIGIN_A, method: 'POST', pathTemplate: '/v1/org/settings', authRequirement: 'bearer' },
-    ]
-
-    // 1) Detected via declaredOperations authRequirement='none'
-    const pubObl = buildGreyBoxMultiHopProofObligation({
-      step,
-      parentFacts: [chainFact],
-      routes: [{ method: 'GET', path: '/v1/public/invite' }],
-      controlPersona: { handle: 'viewer_a' },
-      variantPersona: { handle: 'member_a' },
-      declaredOperations,
-      personas: multiTenantPersonas,
-      capabilityTier: 2,
-    })
-    assert.equal(pubObl.controlPersona, 'anonymous', 'NEVER assigns in-tenant viewer_a as controlPersona on auth=none Hop 1')
-    assert.equal(pubObl.variantPersona, 'member_b', 'uses non-target-tenant low-priv persona instead of in-tenant viewer')
-    assert.match(pubObl.deliverable, /unauthenticated/i)
-    assert.match(pubObl.deliverable, /never an in-tenant viewer/i)
-
-    // 2) Single-tenant roster (no non-target-tenant persona): both control & variant become anonymous
-    const singleTenantOnly = multiTenantPersonas.filter(p => p.tenantRef === 'org_a')
-    const singlePubObl = buildGreyBoxMultiHopProofObligation({
-      step,
-      parentFacts: [chainFact],
-      routes: [{ method: 'GET', path: '/v1/public/invite' }],
-      controlPersona: { handle: 'viewer_a' },
-      variantPersona: { handle: 'member_a' },
-      declaredOperations,
-      personas: singleTenantOnly,
-      capabilityTier: 2,
-    })
-    assert.equal(singlePubObl.controlPersona, 'anonymous')
-    assert.equal(singlePubObl.variantPersona, 'anonymous')
-
-    // 3) Detected via explicit Hop 1 role='unauthenticated'
-    const roleFact = mkFact({
-      summary: 'Hop 1 (GET /v1/bootstrap as unauthenticated) -> Hop 2 (POST /v1/admin/keys)',
-      data: {
-        subkind: 'chain_hypothesis',
-        hypothesis: 'Hop 1 (GET /v1/bootstrap as unauthenticated) -> Hop 2 (POST /v1/admin/keys)',
-        chainHops: [
-          { hop: 1, origin: ORIGIN_A, method: 'GET', endpoint: '/v1/bootstrap', role: 'unauthenticated' },
-          { hop: 2, origin: ORIGIN_A, method: 'POST', endpoint: '/v1/admin/keys' },
-        ],
-      },
-    })
-    const roleObl = buildGreyBoxMultiHopProofObligation({
-      step: { ...step, hypothesis: 'Hop 1 (GET /v1/bootstrap as unauthenticated) -> Hop 2 (POST /v1/admin/keys)' },
-      parentFacts: [roleFact],
-      routes: [{ method: 'GET', path: '/v1/bootstrap' }],
-      controlPersona: { handle: 'viewer_a' },
-      personas: multiTenantPersonas,
-      capabilityTier: 2,
-    })
-    assert.equal(roleObl.controlPersona, 'anonymous')
-    assert.equal(roleObl.variantPersona, 'anonymous', 'strict anonymous Hop 1 role keeps both arms unauthenticated')
-
-    // 4) Zero effect when capabilityTier === 0 or noLlm === true
-    const tier0Obl = buildGreyBoxMultiHopProofObligation({
-      step,
-      parentFacts: [chainFact],
-      routes: [{ method: 'GET', path: '/v1/public/invite' }],
-      controlPersona: { handle: 'viewer_a' },
-      variantPersona: { handle: 'member_a' },
-      declaredOperations,
-      personas: multiTenantPersonas,
-      capabilityTier: 0,
-    })
-    assert.equal(tier0Obl.controlPersona, 'viewer_a', 'capabilityTier=0 preserves legacy behavior')
-    assert.equal(tier0Obl.variantPersona, 'member_a')
-  })
-
-  test('Fix 2.2: selectGreyBoxChainPersonas prefers primary-tenant standard member (rank=1) for tenant-internal workflows while preserving BOLA, single-tenant, and --no-llm', () => {
-    const multiTenant = sortPersonasLowPrivFirst([
-      { handle: 'viewer_a', roleLabel: 'viewer', tenantRef: 'org_a', privilege: 'viewer', configIndex: 0 },
-      { handle: 'member_b', roleLabel: 'member', tenantRef: 'org_b', privilege: 'member', configIndex: 1 },
-      { handle: 'member_a', roleLabel: 'member', tenantRef: 'org_a', privilege: 'member', configIndex: 2 },
-      { handle: 'admin_a', roleLabel: 'admin', tenantRef: 'org_a', privilege: 'elevated', configIndex: 3 },
-    ])
-    // Confirm sortPersonasLowPrivFirst puts viewer_a first and member_b ahead of member_a
-    assert.equal(multiTenant[0]!.handle, 'viewer_a')
-    assert.equal(multiTenant[1]!.handle, 'member_b')
-
-    // 1) Tenant-internal workflow in multi-tenant grey-box: prefers member_a (primary tenant rank=1) over viewer_a (rank=0) and member_b (other tenant)
-    const internalStep = {
-      title: 'Project search and variable inspection workflow',
-      hypothesis: 'Create a project, search internal project catalog, and inspect workflow variables.',
-      category: 'broken-access-control',
-      skills: ['multihop-chains'],
-    }
-    const internal = selectGreyBoxChainPersonas({ personas: multiTenant, step: internalStep, capabilityTier: 2 })
-    assert.equal(internal.controlPersona?.handle, 'member_a', 'prefers primary-tenant rank=1 standard member')
-    assert.equal(internal.variantPersona?.handle, 'viewer_a', 'keeps variant within primary tenant, never dragging unrelated cross-tenant member_b')
-
-    // 2) Explicit cross-tenant BOLA probe: preserves legacy cross-tenant selection
-    const bolaStep = {
-      title: 'Cross-persona BOLA/IDOR matrix · resource:projectId',
-      hypothesis: 'Replay project owned by member_a as member_b to test tenant isolation.',
-      category: 'broken-access-control',
-      skills: ['bola-idor-race', 'false-positive-elimination'],
-    }
-    const bola = selectGreyBoxChainPersonas({ personas: multiTenant, step: bolaStep, capabilityTier: 2 })
-    assert.equal(bola.controlPersona?.handle, 'viewer_a', 'explicit BOLA preserves legacy low-priv-first control')
-    assert.equal(bola.variantPersona?.handle, 'member_b', 'explicit BOLA retains cross-tenant persona')
-
-    // 3) Single-tenant run: preserves exact existing ordering
-    const singleTenant = multiTenant.filter(p => p.tenantRef === 'org_a')
-    const single = selectGreyBoxChainPersonas({ personas: singleTenant, step: internalStep, capabilityTier: 2 })
-    assert.equal(single.controlPersona?.handle, 'viewer_a', 'single-tenant preserves existing low-priv-first ordering')
-    assert.equal(single.variantPersona?.handle, 'member_a')
-
-    // 4) --no-llm / capabilityTier === 0: strictly 0% effect
-    const tier0 = selectGreyBoxChainPersonas({ personas: multiTenant, step: internalStep, capabilityTier: 0 })
-    assert.equal(tier0.controlPersona?.handle, 'viewer_a')
-    assert.equal(tier0.variantPersona?.handle, 'member_b')
-    const noLlm = selectGreyBoxChainPersonas({ personas: multiTenant, step: internalStep, capabilityTier: 2, noLlm: true })
-    assert.equal(noLlm.controlPersona?.handle, 'viewer_a')
-    assert.equal(noLlm.variantPersona?.handle, 'member_b')
-  })
-
-  test('hasAlnumBoundaryToken & inferPrimaryTenant: boundary matching edge cases (alnum non-match, punctuation boundary, case-insensitivity, literal metachars)', () => {
-    // Exact start/end match and empty needle
-    assert.equal(hasAlnumBoundaryToken('org_a', 'org_a'), true)
-    assert.equal(hasAlnumBoundaryToken('org_a', ''), false)
-    assert.equal(hasAlnumBoundaryToken('', 'org_a'), false)
-
-    // Prefix / suffix alphanumeric non-matches
-    assert.equal(hasAlnumBoundaryToken('myorg_a', 'org_a'), false, 'alpha prefix must not match')
-    assert.equal(hasAlnumBoundaryToken('9org_a', 'org_a'), false, 'digit prefix must not match')
-    assert.equal(hasAlnumBoundaryToken('org_a2', 'org_a'), false, 'digit suffix must not match')
-    assert.equal(hasAlnumBoundaryToken('org_ab', 'org_a'), false, 'alpha suffix must not match')
-    assert.equal(hasAlnumBoundaryToken('xorg_ay', 'org_a'), false, 'both alnum boundaries must not match')
-
-    // Punctuation / whitespace boundaries
-    assert.equal(hasAlnumBoundaryToken('/v1/org_a/settings', 'org_a'), true, 'slash boundaries match')
-    assert.equal(hasAlnumBoundaryToken('tenant (org_a) workflow', 'org_a'), true, 'paren boundaries match')
-    assert.equal(hasAlnumBoundaryToken('org_a:admin', 'org_a'), true, 'colon suffix boundary matches')
-    assert.equal(hasAlnumBoundaryToken('foo-org_a-bar', 'org_a'), true, 'hyphen boundaries match')
-    assert.equal(hasAlnumBoundaryToken('prefix org_a!', 'org_a'), true, 'punctuation suffix boundary matches')
-
-    // Case-insensitivity
-    assert.equal(hasAlnumBoundaryToken('Access ORG_A Dashboard', 'org_a'), true)
-    assert.equal(hasAlnumBoundaryToken('access org_a dashboard', 'ORG_A'), true)
-    assert.equal(hasAlnumBoundaryToken('MYORG_A', 'org_a'), false)
-
-    // Scans past an earlier non-boundary hit to find a later valid boundary hit
-    assert.equal(hasAlnumBoundaryToken('myorg_a and org_a2 then /org_a/', 'org_a'), true)
-    assert.equal(hasAlnumBoundaryToken('myorg_a and org_a2 only', 'org_a'), false)
-
-    // Regex metacharacters matched literally (no RegExp interpretation)
-    assert.equal(hasAlnumBoundaryToken('orgXa1', 'org.a+1'), false)
-    assert.equal(hasAlnumBoundaryToken('tenant [org.a+1] check', 'org.a+1'), true)
-
-    // End-to-end inferPrimaryTenant via selectGreyBoxChainPersonas:
-    // org_a has higher default weight (viewer_a + member_a + admin_a) than org_b (member_b)
-    const multiTenant = sortPersonasLowPrivFirst([
-      { handle: 'viewer_a', roleLabel: 'viewer', tenantRef: 'org_a', privilege: 'viewer', configIndex: 0 },
-      { handle: 'member_b', roleLabel: 'member', tenantRef: 'org_b', privilege: 'member', configIndex: 1 },
-      { handle: 'member_a', roleLabel: 'member', tenantRef: 'org_a', privilege: 'member', configIndex: 2 },
-      { handle: 'admin_a', roleLabel: 'admin', tenantRef: 'org_a', privilege: 'elevated', configIndex: 3 },
-    ])
-    const mentionedHyphenUpper = selectGreyBoxChainPersonas({
-      personas: multiTenant,
-      step: {
-        title: 'Inspect (ORG-B) project settings',
-        hypothesis: 'Check tenant workflow in /v1/ORG-B/projects',
-        category: 'broken-access-control',
-        skills: ['multihop-chains'],
-      },
-      capabilityTier: 2,
-    })
-    assert.equal(mentionedHyphenUpper.controlPersona?.handle, 'member_b', 'case-insensitive hyphenated punctuation-bounded mention selects org_b')
-
-    const falseSubstring = selectGreyBoxChainPersonas({
-      personas: multiTenant,
-      step: {
-        title: 'Inspect superorg_b2 project settings',
-        hypothesis: 'Check tenant workflow in myorg-b9 catalog',
-        category: 'broken-access-control',
-        skills: ['multihop-chains'],
-      },
-      capabilityTier: 2,
-    })
-    assert.equal(falseSubstring.controlPersona?.handle, 'member_a', 'alnum-embedded org_b substring does not override weighted primary tenant org_a')
-  })
-})
-
-// Consolidated from tests/fix-gb-recall-personas-and-preflight.test.ts.
-describe('grey-box recall personas and preflight', () => {
-  /**
-   * Fast hermetic unit tests for Stream 4 universal grey-box recall fixes:
-   *  1) Unblocking `revokedStale` & `multiTenant` personas in GB threat-model synthesis,
-   *     persona selection, and proof obligations (never forcing elevated personas onto Hop 1).
-   *  2) Retaining stream/SSE/event/export/archive/audit/vault/token/secret/artifact/download/profile/cache
-   *     GET surfaces in `PURE_DISCOVERY_COLLECTION_RE`.
-   *  3) 4- and 5-origin OpenAPI catalog quota balance (no truncation of non-primary origins).
-   *  4) Tightened Mode-A cheap-probe-first guidance.
-   *  5) Strict 0% `--no-llm` / `capabilityTier === 0` / white-box gate invariant.
-   */
-
-  test('GB-2: PURE_DISCOVERY_COLLECTION_RE retains stream/SSE/event/export/archive/audit/vault/token/secret/artifact/download/profile/cache GETs', () => {
-    const retainedPaths = [
-      '/v1/stream',
-      '/api/sse',
-      '/v1/events',
-      '/v1/runners/shared/events',
-      '/v1/export',
-      '/v1/exports/status',
-      '/v1/archive',
-      '/v1/audit',
-      '/v1/vault',
-      '/v1/token',
-      '/v1/tokens/active',
-      '/v1/secret',
-      '/v1/secrets',
-      '/v1/artifact',
-      '/v1/artifacts',
-      '/v1/download',
-      '/v1/profile',
-      '/v1/cache',
-    ]
-    for (const path of retainedPaths) {
-      assert.equal(
-        PURE_DISCOVERY_COLLECTION_RE.test(path.replace(/\/status$/, '')),
-        false,
-        `PURE_DISCOVERY_COLLECTION_RE must never match ${path}`,
-      )
-    }
-
-    const droppedPureDiscovery = [
-      '/v1/search/projects',
-      '/v1/query',
-      '/v1/find',
-      '/v1/discover',
-      '/v1/catalog',
-      '/v1/list',
-      '/health',
-      '/healthz',
-      '/status',
-      '/metrics',
-    ]
-    for (const path of droppedPureDiscovery) {
-      assert.equal(PURE_DISCOVERY_COLLECTION_RE.test(path), true, `PURE_DISCOVERY_COLLECTION_RE matches pure discovery ${path}`)
-    }
-  })
 })
 
 // Consolidated from tests/fix-gb-worldgraph-planner.test.ts.
@@ -841,7 +262,6 @@ describe('World Graph planner grouping and risk scoring', () => {
    *  2. `serializeWorldGraph` keeps distinct groups + multiple unprobed samples at the grey-box budget
    *     and still fits tight budgets.
    *  3. `scoreEndpointRisk` ranks mutating/high-value routes above static/health.
-   *  4. Multi-tenant `rolesByTenant` is derived per persona.
    */
 
   const ORIGIN = 'https://gb-worldgraph.example.invalid'
@@ -918,31 +338,16 @@ describe('World Graph planner grouping and risk scoring', () => {
     assert.ok(health < plainRead && asset < plainRead, 'static/health reads stay below plain API reads')
     assert.equal(scoreEndpointRisk('POST', '/v1/widgets') - plainRead, 15, 'state-mutating methods add +15')
   })
-
-  test('derivePersonaTenancy projects multi-tenant rolesByTenant per persona', () => {
-    const tenancy = derivePersonaTenancy([
-      { handle: 'dana', roleLabel: 'memberships=acme:admin, globex:viewer', privilege: null },
-      { handle: 'frank', roleLabel: 'member [memberships=admin:org-a,member:org-b] (org-b)', privilege: null },
-      { handle: 'erin', roleLabel: 'member', tenantRef: 'globex', privilege: 'member' },
-    ])
-    const dana = tenancy.find(p => p.handle === 'dana')!
-    assert.deepEqual(dana.rolesByTenant, { acme: 'admin', globex: 'viewer' })
-    assert.deepEqual(tenancy.find(p => p.handle === 'frank')!.rolesByTenant, { org_a: 'admin', org_b: 'member' })
-    assert.deepEqual(tenancy.find(p => p.handle === 'erin')!.rolesByTenant, { globex: 'member' })
-    assert.equal(isMultiTenantTenancy(tenancy), true)
-  })
 })
 
 // Consolidated from tests/fix-gb-worldgraph-replan-and-earlyexit.test.ts.
 describe('World Graph replan and early exit', () => {
   /**
-   * Stream A — grey-box world-graph crowding and default persona isolation. Hermetic: in-memory/temp
+   * Stream A — grey-box world-graph crowding. Hermetic: in-memory/temp
    * SQLite, synthetic fixtures with no app/route/tenant literals from any benchmark.
    *
    *  1. CapabilityLedger collapses re-sealed `opaque_object_ref` rows onto one canonical node, and the
    *     planner capability ranking keeps every non-opaque capability strictly ahead of opaque refs.
-   *  2. Generic grey-box steps in multi-tenant runs never default a peer/secondary-tenant or multi-tenant
-   *     persona onto control/variant; explicit cross-tenant steps keep them.
    */
 
   const ORIGIN_A = 'https://api.service.example.invalid'
@@ -1006,51 +411,6 @@ describe('World Graph replan and early exit', () => {
     assert.ok(ranked.filter(c => c.kind === 'opaque_object_ref').length <= 4, 'opaque refs are capped')
     assert.ok(ranked.length <= 16)
     assert.deepEqual(rankCapabilitiesForPlanner(opaque, { opaqueCap: 0 }), [], 'opaqueCap=0 drops all opaque refs')
-  })
-
-  // ---------------------------------------------------------------------------
-  // Fix 4 — generic grey-box steps never default peer/secondary-tenant personas
-  // ---------------------------------------------------------------------------
-
-  const ROSTER = [
-    { handle: 'member_b', roleLabel: 'member', tenantRef: 'org_b', privilege: 'member', configIndex: 0 },
-    { handle: 'viewer_b', roleLabel: 'viewer', tenantRef: 'org_b', privilege: 'viewer', configIndex: 1 },
-    { handle: 'dual_member', roleLabel: 'member [memberships=org_a:member,org_b:member]', tenantRef: null, privilege: 'member', configIndex: 2 },
-    { handle: 'member_a', roleLabel: 'member', tenantRef: 'org_a', privilege: 'member', configIndex: 3 },
-    { handle: 'admin_a', roleLabel: 'admin', tenantRef: 'org_a', privilege: 'elevated', configIndex: 4 },
-  ]
-  const PEER_OR_MULTI = new Set(['member_b', 'viewer_b', 'dual_member'])
-
-  test('Fix 4: generic grey-box investigation in a multi-tenant run defaults to attacker-side primary-tenant personas only', () => {
-    const generic = {
-      title: 'Project listing and search inspection for org_a',
-      hypothesis: 'Inspect the org_a project listing and search endpoints for an access boundary gap.',
-      category: 'broken-access-control',
-    }
-    const sel = selectGreyBoxChainPersonas({ personas: ROSTER, step: generic, capabilityTier: 2 })
-    assert.equal(sel.controlPersona?.handle, 'member_a')
-    assert.ok(!sel.variantPersona || !PEER_OR_MULTI.has(sel.variantPersona.handle), `variant ${sel.variantPersona?.handle} must not be a peer/secondary-tenant persona`)
-    assert.notEqual(sel.variantPersona?.handle, 'admin_a', 'variant stays non-elevated')
-
-    // Explicitly-named persona and explicit cross-tenant / BOLA steps keep peer personas.
-    const named = selectGreyBoxChainPersonas({ personas: ROSTER, step: { ...generic, hypothesis: `${generic.hypothesis} [acting_persona=viewer_b]` }, capabilityTier: 2 })
-    assert.equal(named.variantPersona?.handle, 'viewer_b', 'explicit acting_persona tag is honoured')
-    const crossTenant = selectGreyBoxChainPersonas({
-      personas: ROSTER, capabilityTier: 2,
-      step: { title: 'Cross-tenant BOLA on project items', hypothesis: 'Replay org_a project items as another tenant member to test tenant isolation.', category: 'broken-access-control', skills: ['bola-idor-race'] },
-    })
-    assert.ok(crossTenant.variantPersona && PEER_OR_MULTI.has(crossTenant.variantPersona.handle), 'explicit cross-tenant step keeps a peer-tenant variant')
-  })
-
-  test('Fix 4: --no-llm / tier 0 and single-tenant runs are unchanged', () => {
-    const step = { title: 'Generic listing probe', hypothesis: 'Inspect listing endpoints.', category: 'broken-access-control' }
-    const tier0 = selectGreyBoxChainPersonas({ personas: ROSTER, step, capabilityTier: 0 })
-    assert.equal(tier0.controlPersona?.handle, 'member_b', 'tier 0 keeps legacy first-configured selection')
-    const noLlm = selectGreyBoxChainPersonas({ personas: ROSTER, step, capabilityTier: 2, noLlm: true })
-    assert.equal(noLlm.controlPersona?.handle, 'member_b')
-    const singleTenant = ROSTER.filter(p => p.tenantRef === 'org_a')
-    const single = selectGreyBoxChainPersonas({ personas: singleTenant, step, capabilityTier: 2 })
-    assert.equal(single.controlPersona?.handle, 'member_a')
   })
 })
 

@@ -142,14 +142,6 @@
     "src/server/orchestration/assignments/exec-dispatch.ts::isTerminalChainStepStatus",
     "src/server/orchestration/assignments/exec-dispatch.ts::secretGenerationFingerprint",
     "src/server/orchestration/assignments/exec-dispatch.ts::structuredCoverageRouteMethodKey",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::canonicalPlannerDedupeFamily",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::classifyRepoDirTier",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::resolveWave1MultiOriginFallback",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::selectBalancedRepoSourceCandidates",
-    "src/server/orchestration/planner/greybox-multihop.ts::PURE_DISCOVERY_COLLECTION_RE",
-    "src/server/orchestration/planner/greybox-multihop.ts::buildGreyBoxMultiHopProofObligation",
-    "src/server/orchestration/planner/greybox-multihop.ts::hasAlnumBoundaryToken",
-    "src/server/orchestration/planner/greybox-multihop.ts::selectGreyBoxChainPersonas",
     "src/server/orchestration/scope/active-clock.ts::getAssignmentClock",
     "src/server/probes/context.ts::injectUniversalParam",
     "src/server/probes/context.ts::surfaceParamLocations",
@@ -571,54 +563,6 @@
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::canonicalPlannerDedupeFamily",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::classifyRepoDirTier",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::resolveWave1MultiOriginFallback",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::selectBalancedRepoSourceCandidates",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::buildGreyBoxMultiHopProofObligation",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::hasAlnumBoundaryToken",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::PURE_DISCOVERY_COLLECTION_RE",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::selectGreyBoxChainPersonas",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/proof-receipt.ts::safeRegexTest",

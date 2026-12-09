@@ -31,7 +31,24 @@ import {
   type CoordinatorEngineResult,
 } from '../src/server/experiments/coding-swarm-coordinator/coordinator-engine.ts'
 import { COORDINATOR_HANDOFF_CONTEXT_RATIO } from '../src/server/experiments/coding-swarm-coordinator/coordinator-loop.ts'
-import { buildCoordinatorSystemPrompt } from '../src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts'
+import {
+  buildCoordinatorSystemPrompt,
+  renderCoordinatorOpening,
+  renderSoloLeadBrief,
+  renderWorkerBrief,
+} from '../src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts'
+import {
+  COORDINATOR_SYSTEM_PROMPT as V2_SYSTEM_PROMPT,
+  renderCoordinatorOpening as renderV2Opening,
+  renderWorkerBrief as renderV2WorkerBrief,
+} from '../src/server/experiments/coding-swarm-coord-v2/prompts.ts'
+import {
+  COORDINATOR_WORKFLOW_LINE,
+  KOVO_ADOPT_RULE,
+  OBSERVED_SURFACE_SEED_NOTE,
+  SWARM_IMPACT_GOAL,
+  WORKER_WORKFLOW_LINE,
+} from '../src/server/experiments/swarm-prompt-doctrine.ts'
 import {
   resolveSwarmStartMode,
   runSoloLead,
@@ -253,8 +270,14 @@ function slots(initial: number, max: number) {
   return c
 }
 
-function pool(llm: SwarmLlmPort, concurrency: AdaptiveWorkerConcurrency) {
-  const { rt, counters } = runtime(llm)
+function pool(
+  llm: SwarmLlmPort,
+  concurrency: AdaptiveWorkerConcurrency,
+  patch: Partial<MinimalSwarmRuntime> = {},
+) {
+  const base = runtime(llm)
+  const { counters } = base
+  const rt: MinimalSwarmRuntime = { ...base.rt, ...patch }
   const factsBoard = new SwarmBoard(() => {})
   const board = new CoordinatedSwarmBoard(() => {}, factsBoard)
   const controller = new AbortController()
@@ -401,6 +424,7 @@ describe('coding-swarm-coordinator: dynamic worker pool', () => {
       'elapsedSec',
       'liveProbes',
       'proveCalls',
+      'sourceReads',
       'status',
       'summary',
       'turns',
@@ -425,6 +449,182 @@ describe('coding-swarm-coordinator: dynamic worker pool', () => {
       !w2[1]!.snapshot.some(m => m.includes('steer: compare')),
       'steering is appended, never prepended',
     )
+  })
+})
+
+/** A fake workspace-less run sandbox: every executed command is one source read. */
+const SANDBOX: Partial<MinimalSwarmRuntime> = {
+  sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'src\n', stderr: '' }) },
+}
+const userTexts = (s: Seen): string[] =>
+  s.snapshot
+    .map(x => JSON.parse(x) as { role: string; content: string | null })
+    .filter(m => m.role === 'user')
+    .map(m => m.content ?? '')
+
+describe('coding-swarm-coordinator: empty-response glitch + raw activity facts', () => {
+  it('an empty turn (0 tool calls, 0 text) is re-asked twice, then settles empty_response with an empty_exit summary', async () => {
+    const { port, seen } = scriptedLlm(async (_id, turn) => {
+      if (turn === 0) return reply('Turn-1 reasoning: reading the handlers', [bash('ls src')])
+      if (turn === 1) return reply('', [explore()])
+      if (turn === 2) return reply('', [prove()])
+      return reply('')
+    })
+    const { pool: p, controller, failures, counters } = pool(port, slots(1, 1), SANDBOX)
+    assert.equal(p.spawn('items', () => 'brief').kind, 'started')
+    const settled = await waitFor(p, controller.signal, 'worker_exit')
+    await p.drain()
+    assert.deepEqual(failures, [])
+    const r = settled.reports[0]!
+    assert.equal(r.status, 'empty_response', 'never a clean finish')
+    assert.equal(r.summary, 'empty_exit (source_reads=1, live_probes=1, prove_calls=1)')
+    assert.doesNotMatch(r.summary, /Turn-1/, 'stale turn-1 prose is never recycled')
+    assert.deepEqual([r.sourceReads, r.liveProbes, r.proveCalls, r.turns], [1, 1, 1, 6])
+    const w1 = seen.filter(s => s.id === 'w1')
+    assert.equal(w1.length, 6, '3 tool turns + 1 empty turn + 2 re-asks')
+    assertAppendOnly(seen, 'w1')
+    const notice =
+      '[host notice] Empty response received (0 tool calls, 0 text); live_probes=1, prove_calls=1. ' +
+      'Continue or summarize your conclusion.'
+    assert.equal(userTexts(w1.at(-1)!).filter(t => t === notice).length, 2)
+    // `[host progress]` splits the raw activity kinds (append-only, one line per turn).
+    const progress = userTexts(w1[3]!).filter(t => t.startsWith('[host progress]'))
+    assert.match(progress.at(-1)!, / · source_reads 1 · live_probes 1 · prove_calls 1$/)
+    assert.match(progress[0]!, / · source_reads 1 · live_probes 0 · prove_calls 0$/)
+    assert.equal(counters.get('coding_swarm_minimal.llm.empty_response_retry'), 2)
+  })
+
+  it('one empty glitch then a real reply finishes normally with the actual final text', async () => {
+    const { port } = scriptedLlm(async (_id, turn) =>
+      turn === 0
+        ? reply('Turn-1 plan', [bash('ls')])
+        : turn === 1
+          ? reply('')
+          : reply('all ruled out'),
+    )
+    const { pool: p, controller } = pool(port, slots(1, 1), SANDBOX)
+    p.spawn('items', () => 'brief')
+    const { reports } = await waitFor(p, controller.signal, 'worker_exit')
+    assert.deepEqual([reports[0]!.status, reports[0]!.summary], ['finished', 'all ruled out'])
+  })
+
+  it('a spawn that fills every slot clears a pending slot_unlocked wake; the footer clock tracks zero workers', async () => {
+    const c = slots(1, 2)
+    const reached = deferred()
+    const hold = deferred()
+    const { port } = scriptedLlm(async (id, turn) => {
+      if (id === 'w1' && turn === 0) {
+        c.arm() // the next turn boundary unlocks slot 2 (wake reason slot_unlocked)
+        return reply('explore', [explore()])
+      }
+      if (id === 'w1') {
+        reached.resolve()
+        await hold.promise
+      }
+      return reply(`${id} done`)
+    })
+    const { pool: p, controller } = pool(port, c)
+    assert.equal(typeof p.zeroWorkerElapsedSec, 'number', 'no worker has run yet')
+    p.spawn('items', () => 'brief one')
+    assert.equal(p.zeroWorkerElapsedSec, null)
+    await reached.promise
+    assert.equal(p.target, 2)
+    assert.equal(p.spawn('billing', () => 'brief two').kind, 'started')
+    assert.equal(p.busy, p.target, 'every slot busy')
+    const next = await p.wait(controller.signal)
+    assert.ok(!next.wokeOn.includes('slot_unlocked'), JSON.stringify(next.wokeOn))
+    assert.ok(next.wokeOn.includes('worker_exit'))
+    hold.resolve()
+    await p.drain()
+    assert.equal(p.zeroWorkerElapsedSec, 0)
+  })
+})
+
+describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contract', () => {
+  const brief = { area: 'a', goal: 'g', startingHints: [], personaHint: null }
+  const prompts = { coordinator: buildCoordinatorSystemPrompt(), 'coord-v2': V2_SYSTEM_PROMPT }
+  for (const [name, prompt] of Object.entries(prompts)) {
+    it(`${name}: 1-line impact goal, non-destructive rules, full oracle catalog, tool docs, no framework hints`, () => {
+      const goal = prompt.split('\n').filter(l => l.startsWith('Goal:'))
+      assert.deepEqual(goal, [SWARM_IMPACT_GOAL], 'exactly one goal line')
+      assert.equal(SWARM_IMPACT_GOAL.split(/\.(?:\s|$)/).filter(Boolean).length, 1, 'one sentence')
+      assert.match(SWARM_IMPACT_GOAL, /Critical and High impact/)
+      assert.match(
+        prompt,
+        /never delete, overwrite or corrupt pre-existing records you did not mint/,
+      )
+      assert.match(prompt, /no flooding, load or denial-of-service traffic/)
+      for (const o of describeOracles()) {
+        for (const n of [o.canonical, ...o.aliases])
+          assert.match(prompt, new RegExp(`(?<![\\w-])${n}(?![\\w-])`), `${name}: oracle ${n}`)
+        for (const d of o.dialects) assert.ok(prompt.includes(d.mode), `${name}: mode ${d.mode}`)
+      }
+      for (const tool of [
+        'kovo-run --prove',
+        'kovo.browser',
+        'kovo.fetchPageBundles',
+        '/kovo-scratch',
+      ])
+        assert.ok(prompt.includes(tool), `${name}: ${tool}`)
+      assert.ok(prompt.includes('SwarmBoard'))
+      assert.ok(
+        prompt.includes(KOVO_ADOPT_RULE),
+        'kovo.adopt: JSON-only + omit with a minted handle',
+      )
+      assert.ok(prompt.includes(COORDINATOR_WORKFLOW_LINE))
+      assert.match(prompt, /idle_slots/)
+      assert.match(prompt, /zero_worker_elapsed_sec/)
+      assert.match(prompt, /sourceReads, liveProbes, proveCalls/)
+      // Zero framework-specific hunting hints (universal tools and raw facts only).
+      assert.doesNotMatch(
+        prompt,
+        /\b(?:next\.?js|nuxt|react|vue|angular|svelte|rails|django|flask|fastapi)\b/i,
+      )
+      assert.doesNotMatch(
+        prompt,
+        /\b(?:laravel|symfony|spring|express|nestjs|prisma|sequelize|wordpress)\b/i,
+      )
+      assert.doesNotMatch(prompt, /multi-tenant (?:HTTP|contracts)/, 'no tenancy-only bias')
+      assert.doesNotMatch(prompt, /2-4 quick bash turns|Spread workers across every oracle class/)
+    })
+  }
+
+  it('openings carry the observed-surface seed sentence; worker briefs carry the goal + workflow line', () => {
+    const opening = renderCoordinatorOpening({
+      target: ORIGIN,
+      origins: [ORIGIN],
+      personas: [],
+      targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
+      scratchRoot: '/kovo-scratch',
+      observedSurface: null,
+      floorSummary: 'none',
+      initialSlots: 2,
+      maxSlots: 4,
+      activeWorkers: [],
+    })
+    const v2Opening = renderV2Opening({
+      target: ORIGIN,
+      origins: [ORIGIN],
+      personas: [],
+      oracles: [],
+      sourceMounted: false,
+      workspace: 'none',
+      scratchRoot: '/kovo-scratch',
+      observedSurface: null,
+      floorSummary: 'none',
+      initialSlots: 2,
+      maxSlots: 4,
+    })
+    for (const text of [opening, v2Opening]) assert.ok(text.includes(OBSERVED_SURFACE_SEED_NOTE))
+    const briefs = [
+      renderWorkerBrief('w1', brief),
+      renderV2WorkerBrief('w1', brief),
+      renderSoloLeadBrief(ORIGIN),
+    ]
+    for (const text of briefs) {
+      assert.ok(text.includes(SWARM_IMPACT_GOAL))
+      assert.ok(text.includes(WORKER_WORKFLOW_LINE))
+    }
   })
 })
 
