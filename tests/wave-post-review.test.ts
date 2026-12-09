@@ -124,9 +124,8 @@ const argv = process.argv.slice(2)
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(argv) + '\\n')
 const seats = ${JSON.stringify(seatOutputs)}
 const viaStdout = ${JSON.stringify(stdoutSeats)}
-const bi = argv.indexOf('--batch')
-if (bi >= 0) {
-  for (const job of JSON.parse(readFileSync(argv[bi + 1], 'utf8'))) {
+if (argv[0] === '--dag') {
+  for (const job of JSON.parse(readFileSync(argv[1], 'utf8'))) {
     if (job.mode !== 'research') process.exit(9)
     const out = seats[job.model]
     if (out === undefined) continue
@@ -157,9 +156,13 @@ describe('wave-post-review CLI (stub dispatcher)', () => {
     assert.equal(r.json.seats.fable.source, 'stdout')
     assert.equal(r.calls.length, 2)
     const [seatCall, fixCall] = r.calls
-    assert.deepEqual(seatCall.slice(2), ['--pool', 'auto'])
-    const batch = JSON.parse(readFileSync(seatCall[1], 'utf8'))
-    assert.deepEqual(batch.map((j: any) => [j.stream, j.model, j.mode]), [['wr-wave-7-opus', 'opus', 'research'], ['wr-wave-7-fable', 'fable', 'research']])
+    const [, manifest] = seatCall
+    assert.deepEqual(seatCall, ['--dag', manifest, '--pool', 'auto'])
+    const jobs = JSON.parse(readFileSync(manifest, 'utf8'))
+    assert.deepEqual(jobs.map((j: any) => [j.stream, j.model, j.mode]), [
+      ['wr-wave-7-opus', 'opus', 'research'],
+      ['wr-wave-7-fable', 'fable', 'research'],
+    ])
     assert.deepEqual(fixCall.filter((a: string) => a.startsWith('--')), ['--stream', '--prompt-file', '--model', '--mode', '--pool', '--auto-merge'])
     assert.equal(fixCall[fixCall.indexOf('--stream') + 1], 'wave-fix-wave-7')
     const prompt = readFileSync(fixCall[fixCall.indexOf('--prompt-file') + 1], 'utf8')
@@ -182,7 +185,8 @@ describe('wave-post-review CLI (stub dispatcher)', () => {
     const sb = waveSandbox({ opus: { findings: [f('P0', 'R2', KERNEL_FILE, 9)] }, fable: 'I could not finish.' })
     const r = sb.run(['--dispatch-fix'])
     assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.calls.length, 1, 'only the seat batch ran')
+    assert.equal(r.calls.length, 1, 'only the seat dispatch ran')
+    assert.equal(r.calls[0][0], '--dag')
     assert.equal(r.json.findings[0].status, wave.NEEDS_R305_LANE)
     assert.equal(r.json.seats.fable.ok, false)
     assert.equal(r.json.seats.fable.error, 'unparseable_output')

@@ -33,10 +33,9 @@
  *     the final `result` frame of the worker JSONL log is relayed (base64 RESULT marker) and written
  *     to `--out <path>` locally.
  * The run-level `job-done` hook (run-batch `--on-job-done`) fires the moment each job finishes: writes
- * `--out`, prints HANDOFF_IMMEDIATE for rescued remote handoffs, and with `--auto-merge` runs
- * `scripts/merge-stream.sh agents/<stream>` under a repo-wide merge lock. Merge plumbing:
- * scripts/lib/kovo-dispatch-merge.mjs. `--auto-repair <N>` hot-resumes mechanical merge bounces and
- * `--dag <dag.json>` (alias `--batch`) runs an eager dependency DAG. `--target-branch <ref>`
+ * `--out`, prints HANDOFF_IMMEDIATE for rescued remote handoffs, and prepares each branch for landing.
+ * `--auto-repair <N>` hot-resumes mechanical merge bounces. `--dag <dag.json>` runs an eager dependency DAG.
+ * `--target-branch <ref>`
  * (+ `--promote-main`) lands jobs on an integration branch instead of main; a transient `<synthetic>` exit-42
  * frame (safetyStops 0) retries once (research too: its out-of-repo handoff is relayed back through the job log)
  * along a placement ladder (headless siblings before `local`); a node whose job ended keeps a short cooldown lease;
@@ -58,7 +57,7 @@ import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HA
 import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
 import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
-import { unwrapManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
+import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
@@ -121,7 +120,7 @@ export const MAX_PROMPT_BYTES = 48 * 1024
 export const ANTHROPIC_ENV_FILE = '$HOME/.config/kovo/anthropic-env.sh'
 /** run-batch waits this long for job-done hooks (serialized merges) before printing the batch summary. */
 export const HOOK_DRAIN_MS = MERGE_LOCK_TIMEOUT_MS
-export { parseMergeBatchResult, runDeferredMerges, withMergeLock } from './lib/kovo-dispatch-results.mjs'
+export { withMergeLock } from './lib/kovo-dispatch-results.mjs'
 export { KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER, extractFinalResult, finalExitCode } from './lib/kovo-dispatch-results.mjs'
 export { parseJobLog, resolveJobExit, runJobDone } from './lib/kovo-dispatch-results.mjs'
 
@@ -137,8 +136,8 @@ export const USAGE = `Usage:
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>]
-  node scripts/kovo-dispatch.mjs --batch <jobs.json> | --dag <dag.json> [--pool auto|local|remote]
-      [--auto-merge] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run]
+  node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote]
+      [--auto-merge] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
       [--target-branch <ref> [--promote-main]] [--preflight-review] [--enqueue-merge] [--wave-title <str>]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
@@ -165,9 +164,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          else standard). ~/.config/kovo/usage-quota.json tiers: full (weekly > 25% and 5h > 20%) runs
                          every lane; priority_and_r305 (weekly 10-25%) runs r305-review + priority; r305_only (< 10%)
                          runs only r305-review. A gated job is not spawned: STATUS quota-gated:<tier>, exit ${WAIT_EXIT_CODE}.
-  --batch <jobs.json>    Alias for --dag with JSON dry-run output.
   --title / --why <str>  Display-only label (<= 8 words) + 1-line purpose (<= 15 words) for Pino's Activity panel;
-                         echoed JSON-quoted on start lines and stored in worker-registry.json. --wave-title labels a batch.
+                         echoed JSON-quoted on start lines and stored in worker-registry.json. --wave-title labels a DAG.
   --dag <dag.json>       JSON array or {"title"?: "<wave title>", "jobs": [...]}; paths are relative to the manifest.
                          Worker entries take "stream", "promptFile", and optional per-job settings such as "model",
                          "mode", "out", and "lease" (repo-relative globs). DAG fields include "id"? (default stream),
@@ -175,6 +173,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          Validated up front (missing ref / cycle). Each job starts the moment its upstreams
                          succeed (and merge, when auto-merge applies); a failure skips only its transitive
                          dependents (skipped-upstream-failed). --dry-run prints the topological wave plan.
+  --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote.
   --auto-merge           land successful implement branches. Multi-job DAGs use the rolling merge train.
                          Single-job DAGs and KOVO_MERGE_TRAIN=0 use merge-stream.sh --remote-gate ${MERGE_REMOTE_GATE}.
@@ -214,8 +213,8 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
                          (safetyStops > 0 never retries) along a placement ladder: the failed worker's headless
                          siblings (any headless worker after a local failure), then local (--pool remote: headless
                          only); each next step runs only when the previous had no eligible node (exit ${POOL_UNAVAILABLE_EXIT_CODE}).
-  --dry-run              Print the JSON plan (placement candidates, worker argv, remote bundle
-                         transport, pull-back refspec, merge wiring); spawn nothing, probe nothing.
+  --dry-run              Print the plan without spawning or probing. Single-job plans are JSON.
+  --json                 With --dag --dry-run, print worker argv, placement, and merge wiring as JSON.
   -h, --help             Show this help.
 
 Remote nodes: HEAD's exact sha is shipped by git bundle into an isolated worktree (never moves a
@@ -312,7 +311,7 @@ const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--m
 Object.assign(SINGLE_FLAGS, { '--title': 'title', '--why': 'why' })
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
-Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble' }, PREMERGE_FLAGS)
+Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble', '--json': 'jsonPlan' }, PREMERGE_FLAGS)
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
 function intFlag(flag, v, min, max) {
@@ -322,25 +321,16 @@ function intFlag(flag, v, min, max) {
   return Number(v)
 }
 
-function readManifest(flag, file, { readFile, cwd }) {
-  const path = resolve(cwd, file)
-  try {
-    return { path, ...unwrapManifest(JSON.parse(readFile(path)), flag, KovoDispatchUsageError) }
-  } catch (err) {
-    if (err instanceof KovoDispatchUsageError) throw err
-    throw new KovoDispatchUsageError(`cannot read ${flag} ${file}: ${err?.message ?? err}`)
-  }
-}
-
-/** Parse dispatcher argv. `readFile` and `env` are injectable (env only picks the default pool). */
-export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env = {}, cwd = process.cwd() } = {}) {
+/** Parse dispatcher argv. `notice` emits CLI deprecations when provided. */
+export function parseDispatchArgs(
+  argv, { readFile = (p) => readFileSync(p, 'utf8'), env = {}, cwd = process.cwd(), notice } = {},
+) {
   const opts = {
     jobs: [], dag: null, pool: undefined, autoMerge: false, kernelReview: false, allowKernel: false, autoRepair: undefined,
     timeoutSec: undefined, redLockWaitSec: undefined, dryRun: false, help: false, targetBranch: null, promoteMain: false,
   }
   const single = {}
-  let batch
-  let dag
+  let manifestFlag, manifest
   for (let i = 0; i < argv.length; i++) {
     let flag = argv[i]
     let inline
@@ -358,32 +348,33 @@ export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf
     else if (flag === '--target-branch') opts.targetBranch = take()
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
-    else if (flag === '--batch') batch = take()
-    else if (flag === '--dag') dag = take()
-    else if (flag === '--pool') opts.pool = choice('--pool', take(), POOL_CHOICES)
+    else if (flag === '--dag' || flag === '--batch') {
+      if (manifestFlag && flag !== manifestFlag) throw new KovoDispatchUsageError('--batch cannot be combined with --dag')
+      if (flag === '--batch' && !manifestFlag) {
+        notice?.('[kovo-dispatch] notice: --batch is deprecated; use --dag (same engine, immediate merge)')
+        opts.jsonPlan = true
+      }
+      manifestFlag = flag
+      manifest = take()
+    } else if (flag === '--pool') opts.pool = choice('--pool', take(), POOL_CHOICES)
     else if (flag === '--timeout-sec') opts.timeoutSec = intFlag('--timeout-sec', take(), 1, MAX_JOB_TIMEOUT_SEC)
     else if (flag === '--auto-repair') opts.autoRepair = intFlag('--auto-repair', take(), 0, MAX_AUTO_REPAIR)
     else if (flag === '--red-lock-wait-sec') opts.redLockWaitSec = intFlag('--red-lock-wait-sec', take(), 0, MAX_RED_LOCK_WAIT_SEC)
     else throw new KovoDispatchUsageError(flag.startsWith('-') ? `unknown option ${flag}` : `unexpected argument ${JSON.stringify(flag)}`)
   }
   if (opts.help) return opts
-  const singleGiven = Object.keys(single).length > 0
-  if (batch !== undefined && dag !== undefined) throw new KovoDispatchUsageError('--batch cannot be combined with --dag')
-  const manifestFlag = batch !== undefined ? '--batch' : '--dag'
-  if ((batch ?? dag) !== undefined && singleGiven) {
-    const flags = Object.keys(single).map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)
-    throw new KovoDispatchUsageError(`${manifestFlag} cannot be combined with ${flags.join(', ')} (put them in the manifest)`)
-  }
-  const manifest = batch ?? dag
   if (manifest !== undefined) {
-    const { path, list, waveTitle } = readManifest(manifestFlag, manifest, { readFile, cwd })
-    opts.manifestFlag = manifestFlag
+    if (Object.keys(single).length) {
+      const flags = Object.keys(single).map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)
+      throw new KovoDispatchUsageError(`--dag cannot be combined with ${flags.join(', ')} (put them in the manifest)`)
+    }
+    const { path, list, waveTitle } = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
     assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError)
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else {
-    if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --batch / --dag')
+    if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
     opts.jobs.push(normalizeJob(single, { baseDir: cwd, where: 'job' }))
   }
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
@@ -1293,20 +1284,21 @@ export async function runKovoDispatch(argv, deps = {}) {
   const env = deps.env ?? process.env
   const stdout = deps.stdout ?? process.stdout
   const stderr = deps.stderr ?? process.stderr
+  const say = (l) => stderr.write(`${l}\n`)
   const cwd = deps.cwd ?? process.cwd()
   const planFor = planForCwd(cwd, env, deps)
   let opts
   let plan
   let briefLint
   try {
-    opts = parseDispatchArgs(argv, { env, cwd })
+    opts = parseDispatchArgs(argv, { env, cwd, notice: say })
     if (opts.help) {
       stdout.write(USAGE)
       return 0
     }
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
     briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms })
-    if (!opts.dag || (opts.dryRun && opts.manifestFlag === '--batch')) plan = planFor(opts)
+    if (!opts.dag || (opts.dryRun && opts.jsonPlan)) plan = planFor(opts)
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {
       stderr.write(`[kovo-dispatch] error: ${err.message}\n\n${USAGE}`)
@@ -1314,13 +1306,12 @@ export async function runKovoDispatch(argv, deps = {}) {
     }
     throw err
   }
-  const say = (l) => stderr.write(`${l}\n`)
   if (!briefLint.ok && !opts.dryRun) {
     for (const j of briefLint.jobs.filter((r) => r.status === 'fail')) stderr.write(formatBriefLintFailure(j))
     return USAGE_EXIT_CODE
   }
   if (opts.dryRun && plan) {
-    // Keep the existing JSON schema while batch callers migrate to the DAG CLI.
+    // Keep the existing JSON plan schema for consumers of --dry-run.
     stdout.write(`${JSON.stringify({ ...plan, batchMerge: null, briefLint }, null, 2)}\n`)
     return 0
   }
@@ -1330,7 +1321,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const executor = (p, o) => executeDispatch(p, o, dagDeps, planFor)
     const poolOk = () => poolConfigOk(env, deps, stderr)
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
-    if (opts.manifestFlag === '--batch' && opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
+    if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists']) if (deps[k] !== undefined) host[k] = deps[k]
     if (opts.dryRun) {
       say(`[kovo-dispatch] BRIEF_LINT ${briefLint.jobs.map((j) => `${j.stream}=${j.status}`).join(' ')}`)

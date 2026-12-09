@@ -425,7 +425,7 @@ describe('CLI dry-runs', () => {
     }
   })
 
-  it('--batch mixes Claude and codex seats; serviceTier override; --pool remote places codex seats by capability', () => {
+  it('--dag mixes Claude and codex seats; serviceTier override; --pool remote places codex seats by capability', () => {
     const { root, repo } = makeRepo()
     const jobs = [
       { stream: 'c9-opus', promptFile: 'brief.md', mode: 'research', out: 'opus.md' },
@@ -445,7 +445,7 @@ describe('CLI dry-runs', () => {
       },
     ]
     writeFileSync(join(root, 'jobs.json'), JSON.stringify(jobs))
-    const r = cli(KOVO_DISPATCH, ['--batch', join(root, 'jobs.json'), '--dry-run'], repo)
+    const r = cli(KOVO_DISPATCH, ['--dag', join(root, 'jobs.json'), '--dry-run', '--json'], repo)
     assert.equal(r.code, 0, r.stderr)
     const plan = planOf(r.stdout)
     assert.deepEqual(
@@ -459,7 +459,7 @@ describe('CLI dry-runs', () => {
     assert.match(plan[2].runBatchJob.cmd, /'--service-tier' 'flex'/)
     const remote = cli(
       KOVO_DISPATCH,
-      ['--batch', join(root, 'jobs.json'), '--pool', 'remote', '--dry-run'],
+      ['--dag', join(root, 'jobs.json'), '--pool', 'remote', '--dry-run', '--json'],
       repo,
     )
     assert.equal(remote.code, 0, remote.stderr)
@@ -711,7 +711,7 @@ process.stdin.resume().on('end', () => {
       jobs,
       JSON.stringify([{ stream: 'lad-e2', promptFile: brief, model: 'sol-6', mode: 'review' }]),
     )
-    const batch = cli(KOVO_DISPATCH, ['--batch', jobs, '--dry-run'], repo, env)
+    const batch = cli(KOVO_DISPATCH, ['--dag', jobs, '--dry-run'], repo, env)
     assert.equal(batch.code, 2)
     assert.match(batch.stderr, /lad-e2\): codex models cannot run --mode review/)
     const worker = cli(

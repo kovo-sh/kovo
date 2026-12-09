@@ -288,9 +288,9 @@ export function runWaveReview(o, env = process.env) {
     writeFileSync(promptFile, buildSeatPrompt({ seat, base: baseSha, head: headSha, waveName, diffStat, changedFiles }))
     return { stream, promptFile, model: seat, mode: 'research', out: join(work, `${seat}.result.txt`) }
   })
-  const batchFile = join(work, 'batch.json')
-  writeFileSync(batchFile, `${JSON.stringify(jobs, null, 2)}\n`)
-  const seatArgs = ['--batch', batchFile, '--pool', 'auto']
+  const manifest = join(work, 'batch.json')
+  writeFileSync(manifest, `${JSON.stringify(jobs, null, 2)}\n`)
+  const seatArgs = ['--dag', manifest, '--pool', 'auto']
   const base = { wave: waveName, base: baseSha, head: headSha, changedFiles: changedFiles.length, workDir: work }
   if (o.dryRun) return { status: 'DRY_RUN', ...base, plan: { seats: jobs, dispatch: seatArgs, queueFile: o.queueFile, dispatchFix: o.dispatchFix } }
 

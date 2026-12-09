@@ -224,7 +224,7 @@ describe('kovo-dispatch --allow-kernel / "allowKernel" parsing and plan', () => 
       kd.parseDispatchArgs(['--stream', 's', '--prompt-file', 'p.md'], { readFile }).allowKernel,
       false,
     )
-    const batch = kd.parseDispatchArgs(['--batch', 'jobs.json'], { readFile, cwd: '/x' })
+    const batch = kd.parseDispatchArgs(['--dag', 'jobs.json'], { readFile, cwd: '/x' })
     assert.equal(batch.jobs[0].allowKernel, true)
     assert.equal('allowKernel' in batch.jobs[1], false)
     assert.throws(

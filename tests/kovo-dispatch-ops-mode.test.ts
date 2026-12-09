@@ -147,7 +147,7 @@ describe('kovo-dispatch --mode ops', () => {
     })
   }
 
-  it('--batch accepts {"mode":"ops"} jobs; a mixed batch keeps --auto-merge for implement only', () => {
+  it('--dag accepts {"mode":"ops"} jobs; a mixed batch keeps --auto-merge for implement only', () => {
     const { root, repo, brief } = makeRepo()
     const manifest = join(root, 'jobs.json')
     writeFileSync(
@@ -158,7 +158,7 @@ describe('kovo-dispatch --mode ops', () => {
       ]),
     )
     const plan = JSON.parse(
-      kovoCli(['--batch', manifest, '--auto-merge', '--dry-run'], repo).stdout,
+      kovoCli(['--dag', manifest, '--auto-merge', '--dry-run', '--json'], repo).stdout,
     )
     const [ops, impl] = plan.jobs
     assert.equal(ops.mode, 'ops')
@@ -172,13 +172,13 @@ describe('kovo-dispatch --mode ops', () => {
 
     const opsOnly = join(root, 'ops-only.json')
     writeFileSync(opsOnly, JSON.stringify([{ stream: 'ops-c', promptFile: brief, mode: 'ops' }]))
-    assert.equal(kovoCli(['--batch', opsOnly, '--auto-merge', '--dry-run'], repo).code, 2)
+    assert.equal(kovoCli(['--dag', opsOnly, '--auto-merge', '--dry-run'], repo).code, 2)
     const kernelKey = join(root, 'ops-kernel.json')
     writeFileSync(
       kernelKey,
       JSON.stringify([{ stream: 'ops-d', promptFile: brief, mode: 'ops', kernelReview: true }]),
     )
-    assert.equal(kovoCli(['--batch', kernelKey, '--dry-run'], repo).code, 2)
+    assert.equal(kovoCli(['--dag', kernelKey, '--dry-run'], repo).code, 2)
   })
 
   it('--dag accepts ops nodes and rejects a per-node autoMerge on them', () => {
