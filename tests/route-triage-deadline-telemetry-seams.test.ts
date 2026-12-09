@@ -200,6 +200,7 @@ describe('non-prove shell turns advance explores_since_prove', () => {
         factLogCount: () => 0,
       },
       kernel: {
+        runProofScript: async () => ({ confirmed: false }) as never,
         prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
         listOracles: () => ['bola'],
       },

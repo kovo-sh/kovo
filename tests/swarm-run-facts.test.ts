@@ -197,7 +197,11 @@ describe('production coding swarm emits the passive host summary', () => {
       llm,
       personas: [],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
-      kernel: { prove: async () => ({ confirmed: false, oracle: 'bola' }) as never },
+      kernel: {
+        prove: async () => ({ confirmed: false, oracle: 'bola' }) as never,
+        listOracles: () => ['bola'],
+        runProofScript: async () => ({ confirmed: false }) as never,
+      },
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
       repo: {

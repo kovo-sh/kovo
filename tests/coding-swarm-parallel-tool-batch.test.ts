@@ -164,6 +164,7 @@ function workerRuntime(delays: Readonly<Record<string, number>>): MinimalSwarmRu
     personas: [{ id: 'alice', authenticated: true }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      runProofScript: async () => ({ confirmed: false }) as never,
       prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => ['bola'],
     },

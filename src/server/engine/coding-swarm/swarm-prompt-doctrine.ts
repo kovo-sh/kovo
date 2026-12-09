@@ -9,40 +9,31 @@
  *      universal sentence about the observed-surface seed.
  *   3. Non-destructive safety rules.
  *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
- *      telemetry; the two universal research-workflow lines close the Coordinator prompt and the worker brief.
+ *      telemetry; each research-workflow line lives once, in its recipient's system prompt (never repeated in briefs).
  *
  * `buildWorkerSystemPrompt` (C44 cutover) is the ONE worker system prompt of the production swarm: every worker
- * session (Solo-Lead, Coordinator-spawned worker, checkpoint reset) opens with the same byte-identical prefix.
+ * session (Solo-Lead, Coordinator-spawned worker, checkpoint reset) opens with the same byte-identical prompt, and its
+ * run-invariant static head (goal, safety, tools, Script API) precedes every per-run fact (target, origins, personas,
+ * oracles), so that head is byte-identical across runs and targets too (cross-run KV-cache reuse).
  */
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
-  'Goal: find and prove, through the host confirmation kernel, the Critical and High impact defects of the ' +
-  'authorized target (unauthorized cross-tenant data access or mutation, privilege escalation, authentication ' +
-  'bypass, arbitrary code / template / query execution, outbound server-side fetch settled via oob_custody, arbitrary ' +
-  'file read / write) before any low-impact or informational noise.'
+  'Goal: find and prove the Critical and High impact defects of the authorized target, settled by the ' +
+  'confirmation-kernel oracles listed below, before any low-impact or informational noise.'
 
-/** Part 2 — the observed-surface digest is a seed, never the whole surface. */
+/** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
-  'observed-surface.jsonl is only an initial seed: apps also expose server-rendered pages, forms, search, RPC / ' +
-  'actions and websockets, discoverable with kovo.browser / kovo.get / the /repos source mount.'
+  'observed-surface.jsonl, /surface/ and the wire index are advisory seeds, not complete.'
 
 /** Part 3 — non-destructive safety rules. */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety (non-destructive, authorized scope only):
-- act only inside the authorized scope: the in-scope origins and configured personas of the opening facts;
+- act only inside the authorized scope: the in-scope origins and configured personas of your run facts;
 - never delete, overwrite or corrupt pre-existing records you did not mint / create yourself;
 - no flooding, load or denial-of-service traffic: every live request is a benign control-vs-variant differential;
 - only the host confirmation-kernel verdict counts as a finding (never self-assert one).`
-
-/** `kovo.adopt` SDK rules (the exact host refusals: non-JSON responses and minted values). */
-export const KOVO_ADOPT_RULE =
-  "kovo.adopt(res, '/id' | '/data/0/id') takes an RFC 6901 pointer relative to the JSON response root (no '/json' " +
-  'prefix) and parses JSON responses only (for an XML / text response send Accept: application/json or omit ' +
-  "kovo.adopt). It binds a baseline-id read only without kovo.mint('victimCanary') (a minted seed shadows it) or " +
-  'with --mode secondary_fk_write, and is omitted when a minted handle already names the object (the handle ' +
-  'already carries host custody).'
 
 /** Part 4 — what every spawned worker can do (the Coordinator plans against it; workers run it). */
 export const WORKER_TOOL_DOCS = `\
@@ -50,16 +41,14 @@ Worker tools (every spawned worker has them in its own workspace):
 - bash: rg / jq / sed -n / ls / find over /repos (white-box source mount), /kovo-scratch (your spilled outputs and
   browser HAR captures) and the run-shared read-only plane /kovo-shared (wire-index.jsonl browser frames, bundles/
   page bundles, observed-surface.jsonl, and on white-box runs repo-tree.md + repo-files.txt) every worker shares.
-- kovo-run <<'EOF' ... EOF: one explore round of a kovo.* script (kovo.get / kovo.http / kovo.fetchPageBundles /
-  kovo.browser / kovo.ws); it prints every recorded exchange and never settles anything.
-- kovo-run --prove <oracle> --mode <mode> [--from r<N>]: two fresh isolated rounds settled ONLY by the kernel.
-- kovo-board fact <text> | kovo-board lead <area> <text>: the shared SwarmBoard (facts, leads, kernel confirmations).
-- ${KOVO_ADOPT_RULE}`
+- kovo-run (one explore round of a kovo.* script: kovo.get / kovo.http / kovo.fetchPageBundles / kovo.browser /
+  kovo.ws; never settles) and kovo-run --prove <oracle> --mode <mode> (kernel verdict): host builtins of bash.
+- kovo-board fact <text> | kovo-board lead <area> <text>: the shared SwarmBoard (facts, leads, kernel confirmations).`
 
-/** Research workflow (a): the Coordinator's two universal lines (orient fast + fill slots; workers probe live). */
+/** Research workflow (a): the Coordinator's universal lines (raw-telemetry orientation; workers probe live). */
 export const COORDINATOR_WORKFLOW_LINE =
-  'Research workflow: orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots across ' +
-  'distinct surfaces and vulnerability classes rather than running 25+ solo bash calls while slots sit idle.\n' +
+  'Research workflow: workers do all live work; idle slots are unused capacity. Monitor idle_slot_seconds and ' +
+  "each worker's readsSinceLiveProbe.\n" +
   'Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot a concrete boundary.\n' +
   "When a worker's facts show many sourceReads with liveProbes: 0, message_worker it to resolve live IDs and " +
   'probe via kovo-run now. A growing readsSinceLiveProbe after earlier probes calls for the same live check.'
@@ -78,12 +67,27 @@ export const COORDINATOR_TELEMETRY_DOCS =
   'a worker that exits without final text ' +
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'
 
-/** The host facts needed to build the run-constant worker prefix. */
+/**
+ * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types them optional for other
+ * engines; {@link buildWorkerSystemPrompt} fails closed when any is absent (no silent prompt fallback).
+ */
 export interface WorkerPromptRuntime {
   readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
   readonly personas?: readonly SwarmFloorPersona[]
   readonly repo: KovoScanRuntime['repo']
   readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+}
+
+/** Thrown when a worker prompt runtime lacks a fact the worker prompt needs (fail closed, never a fallback). */
+class WorkerPromptRuntimeError extends Error {
+  readonly missing: readonly string[]
+  constructor(missing: readonly string[]) {
+    super(
+      `buildWorkerSystemPrompt: runtime is missing required worker facts: ${missing.join(', ')}`,
+    )
+    this.name = 'WorkerPromptRuntimeError'
+    this.missing = missing
+  }
 }
 
 /** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
@@ -92,26 +96,49 @@ export function personaPromptLabel(p: SwarmFloorPersona): string {
   return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
 }
 
-/** Built per worker session from run-constant facts: every worker of a run receives the byte-identical prefix. */
+/** Run-invariant worker head: byte-identical across every worker, run and target (one cross-run KV prefix). */
+const WORKER_STATIC_HEAD: string = [
+  'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
+  SWARM_IMPACT_GOAL,
+  OBSERVED_SURFACE_SEED_NOTE,
+  NON_DESTRUCTIVE_SAFETY_RULES,
+  WORKER_TOOL_DOCS,
+  WORKER_WORKFLOW_LINE,
+  codingSwarmProofApiPreamble('bash'),
+].join('\n')
+
+/**
+ * Built per worker session: the static head first, then the per-run facts (target, origins, personas, mode,
+ * oracles). Every worker of a run receives the byte-identical prompt; runs share the static head byte for byte.
+ */
 export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
-  const personas = rt.personas ?? []
-  const origins = rt.allowedOrigins ?? [new URL(target).origin]
-  const oracles = rt.kernel.listOracles?.() ?? []
+  const { allowedOrigins: origins, personas, kernel } = rt
+  if (
+    origins === undefined ||
+    personas === undefined ||
+    kernel.listOracles === undefined ||
+    kernel.runProofScript === undefined
+  ) {
+    throw new WorkerPromptRuntimeError(
+      [
+        origins === undefined ? 'allowedOrigins' : '',
+        personas === undefined ? 'personas' : '',
+        kernel.listOracles === undefined ? 'kernel.listOracles' : '',
+        kernel.runProofScript === undefined ? 'kernel.runProofScript' : '',
+      ].filter(Boolean),
+    )
+  }
+  const oracles = kernel.listOracles()
   return [
-    'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
-    SWARM_IMPACT_GOAL,
+    WORKER_STATIC_HEAD,
+    'Run facts:',
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,
     'Configured personas (never invent credentials): ' +
       (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : 'anonymous'),
-    `Confirmation-kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : 'see the script API below'}`,
-    OBSERVED_SURFACE_SEED_NOTE,
     rt.repo
       ? 'A read-only source checkout is mounted at /repos: follow concrete handlers and data flows.'
       : 'Black-box run (no source): resolve live routes and state flows with kovo-run.',
-    NON_DESTRUCTIVE_SAFETY_RULES,
-    WORKER_TOOL_DOCS,
-    WORKER_WORKFLOW_LINE,
-    codingSwarmProofApiPreamble(rt.kernel.runProofScript ? 'bash' : 'brief'),
+    `Confirmation-kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : 'none registered'}`,
   ].join('\n')
 }

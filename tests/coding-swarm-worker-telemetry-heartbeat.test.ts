@@ -39,8 +39,12 @@ test('production coordinator prompt and worker brief carry the updated research 
     startingHints: [],
     personaHint: null,
   })
-  assert.ok(brief.includes(WORKER_WORKFLOW_LINE))
-  assert.ok(brief.includes('before reading transitive helpers'))
+  assert.match(WORKER_WORKFLOW_LINE, /before reading transitive helpers/)
+  assert.equal(
+    brief.includes(WORKER_WORKFLOW_LINE),
+    false,
+    'the workflow line lives in the worker system prompt',
+  )
 })
 
 test('regex-free board keeps exclusive leases and renders a lead without parsing it', () => {
@@ -79,8 +83,7 @@ test(
     const properties = (
       WAIT_FOR_WORKERS_PI_TOOL.parameters as { properties: Record<string, unknown> }
     ).properties
-    assert.ok(properties.waitSec)
-    assert.ok(properties.timeoutSec)
+    assert.deepEqual(Object.keys(properties), ['waitSec'])
     const dir = mkdtempSync(join(tmpdir(), 'kovo-c44-heartbeat-'))
     const controller = new AbortController()
     let release!: (value: SwarmLlmResponse) => void
@@ -100,6 +103,7 @@ test(
       kernel: {
         listOracles: () => [],
         prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
+        runProofScript: async () => ({ confirmed: false }),
       },
       broker: {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),

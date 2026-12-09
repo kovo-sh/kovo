@@ -750,6 +750,7 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
         factLogCount: () => sends,
       },
       kernel: {
+        runProofScript: async () => ({ confirmed: false }) as never,
         prove: async i => ({
           confirmed: false,
           oracle: i.oracle,

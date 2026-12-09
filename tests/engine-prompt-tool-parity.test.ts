@@ -129,6 +129,14 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
   for (const caps of CAPABILITY_MATRIX) {
     test(`shared worker (${label(caps)}): bash + kovo-run only`, () => {
       const rt = fakeRuntime(caps)
+      if (!caps.scripts) {
+        // No runProofScript: fail closed (never a silent script-less prompt variant).
+        assert.throws(
+          () => buildWorkerSystemPrompt(rt as never, TARGET),
+          /missing required worker facts: kernel\.runProofScript/,
+        )
+        return
+      }
       const prompt = buildWorkerSystemPrompt(rt as never, TARGET)
       const offered = names(CODING_SWARM_TOOLS)
       assert.deepEqual(unbacked(prompt, offered), [])

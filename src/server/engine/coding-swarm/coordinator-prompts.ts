@@ -3,24 +3,24 @@
  *
  *   - `buildCoordinatorSystemPrompt()` — run-constant (byte-identical across runs and handoff sessions: one KV-cache
  *     head) in the operator-approved 4-part structure (`BITTER-LESSON-PROMPTS: a`, `swarm-prompt-doctrine.ts`): goal,
- *     scope pointer, non-destructive safety rules, then the universal tool docs, raw host telemetry, the canonical
- *     kernel oracle catalog straight from `describeOracles()` and the shared engine-neutral Script API
- *     (`codingSwarmProofApiPreamble('brief')`, whose oracle lines are the SAME `swarm-floor.ts` catalog every worker
- *     prompt embeds).
+ *     scope pointer, non-destructive safety rules, then the universal tool docs, raw host telemetry and the canonical
+ *     kernel oracle catalog straight from `describeOracles()`. The Coordinator never writes scripts, so it carries no
+ *     Script API (that lives once, in `buildWorkerSystemPrompt`).
  *   - `renderCoordinatorOpening()` — target / scope / personas, white-box `/repos` vs black-box live-only facts, slots,
  *     the host floor result, the run-shared `/kovo-shared` plane (its entries and the live wire-index frame count,
  *     black-box and white-box alike), the compact `$0` repo topology digest (`repo-tree.md`, white-box) and a compact
  *     multi-protocol summary of the raw observed surface (protocol counts, field keys, sample lines per protocol; the
  *     full JSONL is `/kovo-shared/observed-surface.jsonl`).
  *   - `parseWorkerBrief()` / `renderWorkerBrief()` — the FULL, untruncated brief handed straight to a worker session;
- *     `renderSoloLeadBrief()` — the slot-1 warm lead's brief, opening with the live-wire-scout pass.
+ *     `renderSoloLeadBrief()` — the slot-1 warm lead's brief, opening with the live-wire-scout pass. Briefs carry only
+ *     the assignment: the goal and workflow line already sit in the worker system prompt.
  *   - handoff texts (H3): the proactive >= 85% instruction and the fresh-session seed.
  *
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { assertNever, type TargetMode } from './seam-contracts.ts'
-import { codingSwarmProofApiPreamble, renderNewestWithinBytes } from './swarm-floor.ts'
+import { renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import {
   COORDINATOR_TELEMETRY_DOCS,
@@ -30,7 +30,6 @@ import {
   personaPromptLabel,
   SWARM_IMPACT_GOAL,
   WORKER_TOOL_DOCS,
-  WORKER_WORKFLOW_LINE,
 } from './swarm-prompt-doctrine.ts'
 
 /** One line per canonical kernel oracle: settlement, aliases, default mode and the catalog dialect modes. */
@@ -80,7 +79,7 @@ Canonical confirmation-kernel oracles (the same catalog every worker proves agai
 
 /** Run-constant Coordinator system prompt (the frozen KV head of every Coordinator session). */
 export function buildCoordinatorSystemPrompt(): string {
-  return [SYSTEM_HEAD, renderOracleCatalog(), codingSwarmProofApiPreamble('brief')].join('\n')
+  return [SYSTEM_HEAD, renderOracleCatalog()].join('\n')
 }
 
 /** Raw facts of the Coordinator's opening turn. */
@@ -231,8 +230,6 @@ export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
       ? `Starting hints:\n${b.startingHints.map(h => `- ${h}`).join('\n')}`
       : '',
     b.personaHint !== null ? `Persona hint: ${b.personaHint}` : '',
-    SWARM_IMPACT_GOAL,
-    WORKER_WORKFLOW_LINE,
     'Prove every real defect with kovo-run --prove; reply without a tool call with a concise summary (covered, ' +
       'confirmed, ruled out, open leads) once this area is confirmed or verified secure.',
   ]
@@ -258,8 +255,6 @@ export function renderSoloLeadBrief(target: string): string {
     'authorized target. A Coordinator may run beside you (or join once more worker slots unlock) and message you;',
     'keep going in this same session. Reply without a tool call only when high-value leads are exhausted.',
     LIVE_WIRE_SCOUT_LINE,
-    SWARM_IMPACT_GOAL,
-    WORKER_WORKFLOW_LINE,
   ].join(' ')
 }
 
