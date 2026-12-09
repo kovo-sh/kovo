@@ -69,6 +69,9 @@ Your tools:
 - finish_scan({ summary }): ends the scan; in-flight workers are awaited, never cut off.
 ${WORKER_TOOL_DOCS}
 ${COORDINATOR_TELEMETRY_DOCS}
+The [host progress] line also reports idle_slot_seconds (idle slots integrated over time) and ramp=<fact> from the
+adaptive slot controller: need_full_slots (a lane is added only once every slot is busy), ready, declined (the last
+burn-rate / runway check refused a lane) or at_max. A turn without a tool call never ends the scan: only finish_scan.
 ${COORDINATOR_WORKFLOW_LINE}
 Canonical confirmation-kernel oracles (the same catalog every worker proves against):`
 

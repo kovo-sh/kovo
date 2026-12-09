@@ -472,6 +472,32 @@ describe('coding-swarm-coord-v2 engine', () => {
     assert.match(w1.at(-1)!.snapshot.at(-1)!, /\[host progress\] spend .* elapsed \d+s\/\d+s/)
   })
 
+  it('3 tool-less narration turns never finish: a [host notice] fact, then spawn_worker, and only finish ends', async () => {
+    const notices: string[] = []
+    const coordinator: Script = (turn, req) => {
+      if (turn > 0 && turn <= 3) notices.push(req.messages.at(-1)?.content ?? '')
+      if (turn < 3) return reply("I'll spawn w5 next")
+      if (turn === 3) return reply('spawn', [['spawn_worker', { area: 'items-api', goal: 'g' }]])
+      if (turn === 4) return reply('wait', [['wait_workers', {}]])
+      return reply('done', [['finish', { summary: 'items covered' }]])
+    }
+    const { port, seen } = scriptedLlm(coordinator, areaWorker)
+    const { rt, counters } = runtime(port)
+    await run(rt)
+    assert.equal(counters.get('coding_swarm_coord_v2.coordinator.narration_only'), 3)
+    assert.equal(notices.length, 3)
+    for (const n of notices) {
+      assert.match(
+        n,
+        /^\[host notice\] No tool called \(narration only\)\. active_workers=0 idle_slots=2 spend=\$0\.00\/\$50\.00 elapsed=\d+s\/\S+\. Call a tool \(spawn_worker \/ wait_workers \/ message_worker \/ bash\) or call finish when done\.\n\[host progress\]/,
+      )
+    }
+    assert.ok(seen.some(s => s.id !== 'coordinator'), 'the worker spawned after the narration turns ran')
+    assert.equal(counters.get('coding_swarm_coord_v2.coordinator.stop.finished'), 1)
+    assert.equal(seen.filter(s => s.id === 'coordinator').length, 6, 'ended by the finish tool call')
+    assertAppendOnly(seen)
+  })
+
   it('--no-llm: the shared deterministic floor runs alone (mode parity)', async () => {
     const { rt, counters, workspaces } = runtime(null)
     const res = await run(rt)
@@ -681,10 +707,10 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
     const progress = (i: number): string => JSON.parse(coord[i]!.snapshot.at(-1)!).content
     assert.match(
       progress(1),
-      /workers 0\/1 slots busy .* · idle_slots=1 · zero_worker_elapsed_sec=\d+/,
+      /workers 0\/1 slots busy .* · idle_slots=1 · zero_worker_elapsed=\d+s/,
     )
     assert.match(progress(3), /workers 1\/2 slots busy .* · idle_slots=1 ·/)
-    assert.doesNotMatch(progress(3), /zero_worker_elapsed_sec/)
+    assert.doesNotMatch(progress(3), /zero_worker_elapsed=/)
     assert.match(toolResults(coord[4]!).at(-1)!.content, /^spawned w2 .*slots 2\/2 busy/)
     const waited = JSON.parse(toolResults(coord[5]!).at(-1)!.content) as {
       wokeOn: string[]
@@ -801,7 +827,7 @@ describe('coord-v2 coordinator oracle catalog', () => {
       for (const d of r.dialects)
         assert.ok(COORDINATOR_SYSTEM_PROMPT.includes(d.mode), `${r.canonical} mode ${d.mode}`)
     assert.match(COORDINATOR_SYSTEM_PROMPT, /secondary_fk_write/)
-    assert.match(COORDINATOR_SYSTEM_PROMPT, /fill idle worker slots across distinct surfaces/)
+    assert.match(COORDINATOR_SYSTEM_PROMPT, /spawn initial workers immediately to fill idle slots across/)
   })
 })
 

@@ -7,12 +7,13 @@
  * in the Coordinator's own workspace; `kovo-board` notes) plus `COORDINATOR_SWARM_TOOLS` (`spawn_worker`,
  * `wait_for_workers`, `message_worker`, `finish_scan`) over the host-owned `SwarmWorkerPool`.
  *
- *   - H3 footer: every tool result ends with ONE compact `[host progress]` line (raw slots, `idle_slots=<N>` and, while
- *     no worker runs, `zero_worker_elapsed_sec=<S>`) plus the `SwarmBoard` delta since the run-wide cursor and kernel
- *     `proveCalls` per oracle.
+ *   - H3 footer: every tool result ends with ONE compact `[host progress]` line (raw slots, `idle_slots=<N>`, while
+ *     no worker runs `zero_worker_elapsed=<S>s`, the integrated `idle_slot_seconds=<N>s` and the pool's `ramp=<fact>`)
+ *     plus the `SwarmBoard` delta since the run-wide cursor and kernel `proveCalls` per oracle.
  *   - H2 `finish_scan`: at most ONE raw-fact reflection per run while workers are still active, or more observed
  *     surface lines than distinct 2xx operations remain with budget and time left; any later call is accepted and
- *     in-flight workers are awaited.
+ *     in-flight workers are awaited. `finish_scan` is the ONLY finish: a tool-less narration turn appends one
+ *     `[host notice]` fact line (`renderNarrationOnlyNotice`) and the loop continues.
  *   - H3 handoff: once the provider-reported prompt tokens of a turn reach `COORDINATOR_HANDOFF_CONTEXT_RATIO` of the
  *     model's physical context window, the session asks for a handoff note (saved to `/kovo-scratch/handoff.md`) and
  *     ends with `handoff`; a provider `context_overflow` rejection (HTTP 400) ends it with a reactive `handoff`. The
@@ -33,6 +34,10 @@ import {
   type CoordinatorHandoffCause,
 } from './coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  coordinatorWindowSec,
+  renderNarrationOnlyNotice,
+} from '../../engine/coding-swarm/coordinator-host-notice.ts'
 import { errorSummary, type WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
 import { assertNever } from '../../engine/coding-swarm/seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from '../../engine/coding-swarm/swarm-board.ts'
@@ -62,6 +67,13 @@ import type {
  * guard of the serving model, never a turn or byte cap.
  */
 export const COORDINATOR_HANDOFF_CONTEXT_RATIO = 0.85
+
+const NARRATION_TOOLS = {
+  spawn: 'spawn_worker',
+  wait: 'wait_for_workers',
+  message: 'message_worker',
+  finish: 'finish_scan',
+} as const
 
 const toToolDef = (t: Tool): SwarmLlmToolDef => ({
   type: 'function',
@@ -221,10 +233,9 @@ class CoordinatorSession {
         return { kind: 'handoff', cause: 'proactive_context_share', note: await this.saveNote(res) }
       }
       if (res.toolCalls.length === 0) {
-        // A text-only reply is a finish request: same single raw-fact reflection as `finish_scan`.
-        const reflection = this.reflection()
-        if (reflection === null) return this.finish()
-        await this.append({ role: 'user', content: reflection }, { finishReflection: true })
+        // Narration only is NEVER a finish: only finish_scan, the turn gate, abort or a provider failure end it.
+        o.counter('coordinator.narration_only')
+        await this.append({ role: 'user', content: this.narrationNotice() }, { narrationNotice: true })
       }
       for (const call of res.toolCalls) {
         await this.executeToolCall(call)
@@ -275,9 +286,18 @@ class CoordinatorSession {
     return written.trim() || null
   }
 
-  private async finish(): Promise<CoordinatorSessionEnd> {
-    await this.o.pool.drain()
-    return { kind: 'finished' }
+  private narrationNotice(): string {
+    const { o } = this
+    const elapsedSec = o.rt.telemetry.elapsedSec()
+    const facts = {
+      activeWorkers: o.pool.busy + o.pool.queued,
+      idleSlots: Math.max(0, o.pool.target - o.pool.busy),
+      spendUsd: o.rt.telemetry.spendUsd(),
+      budgetUsd: o.budgetUsd,
+      elapsedSec,
+      windowSec: coordinatorWindowSec(elapsedSec, o.deadlineMs, o.now()),
+    }
+    return renderNarrationOnlyNotice(facts, NARRATION_TOOLS)
   }
 
   /**
@@ -394,7 +414,9 @@ class CoordinatorSession {
       `slots ${pool.busy}/${pool.target} busy (max ${pool.maxSlots})`,
       `idle_slots=${Math.max(0, pool.target - pool.busy)}`,
       `queued ${pool.queued}`,
-      ...(zeroSec !== null ? [`zero_worker_elapsed_sec=${zeroSec}`] : []),
+      ...(zeroSec !== null ? [`zero_worker_elapsed=${zeroSec}s`] : []),
+      `idle_slot_seconds=${pool.idleSlotSeconds}s`,
+      `ramp=${pool.rampFact}`,
     ].join(' · ')
     const proves = [...pool.proveCountsByOracle()].map(([k, n]) => `${k}=${n}`).join(' ')
     const board =

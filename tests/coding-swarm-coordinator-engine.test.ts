@@ -274,6 +274,7 @@ function pool(
   llm: SwarmLlmPort,
   concurrency: AdaptiveWorkerConcurrency,
   patch: Partial<MinimalSwarmRuntime> = {},
+  now: () => number = Date.now,
 ) {
   const base = runtime(llm)
   const { counters } = base
@@ -301,7 +302,7 @@ function pool(
     counter: (n, d = 1) =>
       void counters.set(`coding_swarm.${n}`, (counters.get(`coding_swarm.${n}`) ?? 0) + d),
     failRun: err => void failures.push(err),
-    now: Date.now,
+    now,
   })
   return { pool: p, board, factsBoard, controller, failures, counters }
 }
@@ -538,6 +539,40 @@ describe('coding-swarm-coordinator: empty-response glitch + raw activity facts',
     await p.drain()
     assert.equal(p.zeroWorkerElapsedSec, 0)
   })
+
+  it('[host progress] raw slot facts: integrated idle_slot_seconds and the controller ramp= fact', async () => {
+    let t = 0
+    const hold = deferred()
+    const reached = { w1: deferred(), w2: deferred() }
+    const { port } = scriptedLlm(async (id, turn) => {
+      if (turn === 0 && (id === 'w1' || id === 'w2')) {
+        reached[id].resolve()
+        await hold.promise
+      }
+      return reply(`${id} done`)
+    })
+    const { pool: p } = pool(port, slots(2, 3), {}, () => t)
+    assert.equal(p.rampFact, 'need_full_slots')
+    t = 5_000
+    assert.equal(p.idleSlotSeconds, 10, '2 idle slots x 5 s')
+    p.spawn('items', () => 'brief one')
+    await reached.w1.promise
+    t = 7_000
+    assert.equal(p.idleSlotSeconds, 12, '+ 1 idle slot x 2 s')
+    p.spawn('billing', () => 'brief two')
+    await reached.w2.promise
+    assert.equal(p.rampFact, 'declined', 'every slot busy and the last ramp check refused a lane')
+    t = 9_000
+    assert.equal(p.idleSlotSeconds, 12, 'no idle slot while both run')
+    hold.resolve()
+    await p.drain()
+    assert.deepEqual(
+      p.workerScratchDirs().map(d => d.split('/').at(-1)),
+      ['w1', 'w2'],
+      'every started worker scratch dir (its shared/wire-index.jsonl feeds the F3 surface fallback)',
+    )
+    assert.equal(pool(port, slots(1, 1)).pool.rampFact, 'at_max')
+  })
 })
 
 describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contract', () => {
@@ -573,7 +608,7 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       )
       assert.ok(prompt.includes(COORDINATOR_WORKFLOW_LINE))
       assert.match(prompt, /idle_slots/)
-      assert.match(prompt, /zero_worker_elapsed_sec/)
+      assert.match(prompt, /zero_worker_elapsed/)
       assert.match(prompt, /sourceReads, liveProbes, proveCalls/)
       // Zero framework-specific hunting hints (universal tools and raw facts only).
       assert.doesNotMatch(
@@ -588,6 +623,32 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       assert.doesNotMatch(prompt, /2-4 quick bash turns|Spread workers across every oracle class/)
     })
   }
+
+  it('coordinator: the 4 parts in order, both workflow lines, slot / ramp facts and finish_scan-only termination', () => {
+    const prompt = buildCoordinatorSystemPrompt()
+    const at = (needle: string): number => {
+      const i = prompt.indexOf(needle)
+      assert.ok(i >= 0, needle)
+      return i
+    }
+    const parts = [
+      at(SWARM_IMPACT_GOAL),
+      at('Scope & personas:'),
+      at('Safety (non-destructive, authorized scope only):'),
+      at('Your tools:'),
+      at('Canonical confirmation-kernel oracles'),
+    ]
+    assert.deepEqual([...parts].sort((a, b) => a - b), parts, 'goal → scope → safety → tools + oracles')
+    assert.match(prompt, /observed-surface digest/)
+    assert.match(prompt, /orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots/)
+    assert.match(prompt, /rather than running 25\+ solo bash calls while slots sit idle/)
+    assert.match(prompt, /Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot/)
+    for (const fact of ['idle_slots', 'zero_worker_elapsed', 'idle_slot_seconds', 'ramp=<fact>'])
+      assert.ok(prompt.includes(fact), fact)
+    assert.match(prompt, /A turn without a tool call never ends the scan: only finish_scan/)
+    for (const o of describeOracles())
+      assert.ok(prompt.includes(`- ${o.canonical}: settlement=${o.settlement}`), o.canonical)
+  })
 
   it('openings carry the observed-surface seed sentence; worker briefs carry the goal + workflow line', () => {
     const opening = renderCoordinatorOpening({
@@ -706,6 +767,50 @@ describe('coding-swarm-coordinator engine', () => {
     assert.ok(Math.abs(result.coordinatorSpendUsd - coordCalls * 0.01) < 1e-9)
     assert.ok(result.workerSpendUsd > 0)
     assert.equal(result.coordinatorCachedInputShare, 0.5)
+  })
+
+  it('3 tool-less narration turns never finish: [host notice] facts, then spawn_worker, only finish_scan ends', async () => {
+    const notices: string[] = []
+    let footer = ''
+    const { port, seen } = scriptedLlm(async (id, turn, req) => {
+      if (!isCoordinator(id)) return reply('teams: ruled out')
+      if (turn > 0 && turn <= 3) notices.push(lastContent(req))
+      if (turn < 3) return reply("I'll spawn w5 next")
+      if (turn === 3) return reply('spawn', [['spawn_worker', { area: 'teams-api', goal: 'reads' }]])
+      if (turn === 4) return reply('wait', [['wait_for_workers', {}]])
+      if (turn === 5) footer = lastContent(req)
+      return reply('finish', [['finish_scan', { summary: 'done' }]])
+    })
+    const { rt, counters } = runtime(port)
+    await withSlots(2, () => runEngine(rt))
+    assert.equal(counters.get('coding_swarm.coordinator.narration_only'), 3)
+    assert.equal(notices.length, 3)
+    for (const n of notices)
+      assert.match(
+        n,
+        /^\[host notice\] No tool called \(narration only\)\. active_workers=0 idle_slots=2 spend=\$0\.00\/\$50\.00 elapsed=1s\/\S+\. Call a tool \(spawn_worker \/ wait_for_workers \/ message_worker \/ bash\) or call finish_scan when done\.$/,
+      )
+    assert.equal(counters.get('coding_swarm.worker.started'), 1, 'spawn_worker ran after the narration')
+    assert.match(footer, /\[host progress\].* · idle_slots=2 · queued 0 · zero_worker_elapsed=\d+s · /)
+    assert.match(footer, / · idle_slot_seconds=\d+s · ramp=at_max/)
+    assert.equal(counters.get('coding_swarm.coordinator.finish.accepted'), 1, 'only finish_scan ends it')
+    assert.equal(counters.get('coding_swarm.coordinator.session_end.finished'), 1)
+    assertAppendOnly(seen, 'coordinator')
+  })
+
+  it('F3: a white-box run with 0 advisory /surface/ templates counts session.advisory_stage.degraded', async () => {
+    const finish = (): Promise<SwarmLlmResponse> =>
+      Promise.resolve(reply('finish', [['finish_scan', { summary: 'done' }]]))
+    const repo = { rootDir: tempDir('kovo-f3-repo-'), readSlice: async () => '' }
+    const degraded = runtime(scriptedLlm(finish).port)
+    await withSlots(2, () => runEngine({ ...degraded.rt, repo }))
+    assert.equal(degraded.counters.get('session.advisory_stage.degraded'), 1)
+    assert.equal(degraded.counters.get('coding_swarm.coordinator.observed_surface_wire_index_lines'), 0)
+    const routed = runtime(scriptedLlm(finish).port)
+    const template = { method: 'GET', pathTemplate: '/api/teams/:id', sources: ['captured' as const] }
+    const surface = { read: () => ({ templates: [template], roleDenials: [], priorityHints: { focus: [], variantLeads: [] } }) }
+    await withSlots(2, () => runEngine({ ...routed.rt, repo, surface }))
+    assert.equal(routed.counters.get('session.advisory_stage.degraded'), undefined, 'advisory /surface/ templates present')
   })
 
   it('(H2) finish_scan gets one raw-fact reflection while a worker is active, then is accepted', async () => {
