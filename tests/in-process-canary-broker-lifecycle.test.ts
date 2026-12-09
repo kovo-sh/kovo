@@ -71,7 +71,9 @@ after(async () => {
 })
 
 type Harness = {
-  readonly cell: (environment?: InProcessExecutionSeamOptions['environment']) => Promise<InProcessExecutionSeam>
+  readonly cell: (
+    environment?: InProcessExecutionSeamOptions['environment'],
+  ) => Promise<InProcessExecutionSeam>
   readonly canary: ReturnType<typeof getAppRuntime>['canaryBroker']
 }
 
@@ -142,7 +144,11 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       assert.equal(info.host, '127.0.0.1')
       assert.equal(c.counters()['seam.in_process.canary_listener_owned'], 1)
       const minted = mintLive(c)
-      assert.match(minted.value, /^http:\/\/127\.0\.0\.1:\d+\//, 'live loopback URL, not synthetic https')
+      assert.match(
+        minted.value,
+        /^http:\/\/127\.0\.0\.1:\d+\//,
+        'live loopback URL, not synthetic https',
+      )
       assert.ok(minted.value.startsWith(`http://127.0.0.1:${info.port}/`))
       const res = await fetch(minted.value)
       const body = await res.text()
