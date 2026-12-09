@@ -42,7 +42,9 @@ function parseConnectTarget(target: string | undefined): { host: string; port: n
   return { host, port }
 }
 
-export async function startRegistryEgressProxy(options: RegistryEgressProxyOptions): Promise<RegistryEgressProxy> {
+export async function startRegistryEgressProxy(
+  options: RegistryEgressProxyOptions,
+): Promise<RegistryEgressProxy> {
   const allowed = new Set(options.allowedHosts.map(h => h.toLowerCase()))
   const resolveHost = options.resolveHost ?? defaultResolveHost
   const dial = options.dial ?? ((address: string, port: number) => connect({ host: address, port }))
@@ -62,9 +64,11 @@ export async function startRegistryEgressProxy(options: RegistryEgressProxyOptio
     const label = req.url ?? '(empty)'
     if (!target) return deny(client, label, 'malformed CONNECT target', '400 Bad Request')
     if (target.port !== 443) return deny(client, label, 'port not 443')
-    if (!allowed.has(target.host)) return deny(client, label, 'host not on public-registry allowlist')
+    if (!allowed.has(target.host))
+      return deny(client, label, 'host not on public-registry allowlist')
     const addresses = await resolveHost(target.host)
-    if (addresses.length === 0) return deny(client, label, 'DNS returned no addresses', '502 Bad Gateway')
+    if (addresses.length === 0)
+      return deny(client, label, 'DNS returned no addresses', '502 Bad Gateway')
     const nonPublic = addresses.find(address => !isPublicIpAddress(address))
     if (nonPublic) return deny(client, label, `resolved to non-public address ${nonPublic}`)
     const upstream = dial(addresses[0]!, target.port)
@@ -88,7 +92,12 @@ export async function startRegistryEgressProxy(options: RegistryEgressProxyOptio
   })
   server.on('connect', (req: IncomingMessage, client: Duplex, head: Buffer) => {
     onConnect(req, client, head).catch((err: unknown) => {
-      deny(client, req.url ?? '(empty)', `proxy error ${err instanceof Error ? err.message : String(err)}`, '502 Bad Gateway')
+      deny(
+        client,
+        req.url ?? '(empty)',
+        `proxy error ${err instanceof Error ? err.message : String(err)}`,
+        '502 Bad Gateway',
+      )
     })
   })
 

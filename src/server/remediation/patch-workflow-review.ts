@@ -97,8 +97,8 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
       '1. Build a Coverage Inventory listing the primary vulnerable sink and any sibling routes/handlers/writers sharing the broken invariant.',
       '2. Provide exact verbatim `fixBefore` and `fixAfter`, plus a valid unified `diff` (`--- a/<file>`, `+++ b/<file>`, `@@ ... @@`).',
       '3. Keep edits minimal and strictly adhere to repository conventions. Never introduce hardcoded secrets or block legitimate authenticated callers.',
-      '4. Optionally give `testCommand`: one shell command, run offline at the repo root, '
-        + 'that executes the repository’s own tests for the patched code.',
+      '4. Optionally give `testCommand`: one shell command, run offline at the repo root, ' +
+        'that executes the repository’s own tests for the patched code.',
       'Return STRICT JSON ONLY matching: { coverageInventory, fixBefore, fixAfter, diff, codeLocations, rationale, testCommand? }.',
     ].join('\n')
     const userPrompt = JSON.stringify(

@@ -27,7 +27,11 @@ export interface GithubRepoSyncHostPort {
   /** Caller-injected `fetch`, else the global one (the raw-dialer fallback stays in the allowlisted facade). */
   resolveFetch(fetchImpl: typeof fetch | undefined): typeof fetch
   /** Dispatches a manifest/lockfile to the authoritative SCA parser; parser diagnostics land in `warnings`. */
-  parseDependenciesFromFile(filePath: string, content: string, warnings?: string[]): RepoDependency[]
+  parseDependenciesFromFile(
+    filePath: string,
+    content: string,
+    warnings?: string[],
+  ): RepoDependency[]
   deduplicateDependencies(allDependencies: readonly RepoDependency[]): RepoDependency[]
   buildClonedRepoSpecs(input: ClonedRepoSpecInput): SyncedRepoSpec[]
   defaultMaxLockfileBytes: number

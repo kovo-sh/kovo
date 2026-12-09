@@ -121,7 +121,8 @@ export function stageLockfilesOnly(
     }
     const full = join(repoDir, rel)
     if (!existsSync(full)) {
-      if (rel === toolchain.lockfile) throw new Error(`repoExec Phase 1 lockfile "${rel}" is missing.`)
+      if (rel === toolchain.lockfile)
+        throw new Error(`repoExec Phase 1 lockfile "${rel}" is missing.`)
       continue
     }
     const content = readRegularFileNoFollow(full)
@@ -157,20 +158,36 @@ function hardenedRunPrefix(image: string, network: string, name: string): string
   if (!image || image.startsWith('-') || /\s/.test(image)) {
     throw new Error(`repoExec refused unsafe image reference "${image}".`)
   }
-  if (!/^kovo-repo-exec-[a-z0-9-]+$/.test(name)) throw new Error(`repoExec refused container name "${name}".`)
+  if (!/^kovo-repo-exec-[a-z0-9-]+$/.test(name))
+    throw new Error(`repoExec refused container name "${name}".`)
   const memory = String(REPO_EXEC_BUDGETS.memoryBytes)
   return [
-    'run', '--rm', '--pull=never', '--name', name,
-    '--network', network,
-    '--user', REPO_EXEC_CONTAINER_USER,
-    '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges',
+    'run',
+    '--rm',
+    '--pull=never',
+    '--name',
+    name,
+    '--network',
+    network,
+    '--user',
+    REPO_EXEC_CONTAINER_USER,
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
     '--read-only',
-    '--tmpfs', `/tmp:rw,nosuid,nodev,size=${REPO_EXEC_BUDGETS.tmpfsBytes}`,
-    '--memory', memory, '--memory-swap', memory,
-    '--pids-limit', String(REPO_EXEC_BUDGETS.pidsLimit),
-    '--env', 'HOME=/tmp',
-    '--label', 'kovo.repo-exec=1',
+    '--tmpfs',
+    `/tmp:rw,nosuid,nodev,size=${REPO_EXEC_BUDGETS.tmpfsBytes}`,
+    '--memory',
+    memory,
+    '--memory-swap',
+    memory,
+    '--pids-limit',
+    String(REPO_EXEC_BUDGETS.pidsLimit),
+    '--env',
+    'HOME=/tmp',
+    '--label',
+    'kovo.repo-exec=1',
   ]
 }
 
@@ -190,12 +207,16 @@ export function buildOfflineRunArgs(input: {
   assertMountSource(input.scratchDir)
   return [
     ...hardenedRunPrefix(input.image, 'none', input.name),
-    '--mount', `type=bind,source=${input.scratchDir},target=${CONTAINER_WORKDIR}`,
-    '--workdir', CONTAINER_WORKDIR,
-    '--entrypoint', 'sh',
+    '--mount',
+    `type=bind,source=${input.scratchDir},target=${CONTAINER_WORKDIR}`,
+    '--workdir',
+    CONTAINER_WORKDIR,
+    '--entrypoint',
+    'sh',
     '--',
     input.image,
-    '-c', `${UMASK_PREFIX}\n${input.command}`,
+    '-c',
+    `${UMASK_PREFIX}\n${input.command}`,
   ]
 }
 
@@ -235,21 +256,35 @@ export function buildDepInstallRunArgs(input: {
   assertMountSource(input.egressSocketDir)
   const proxyOrigin = `http://127.0.0.1:${RELAY_PORT}`
   const proxyEnv = [
-    'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'npm_config_https_proxy', 'npm_config_proxy',
+    'HTTPS_PROXY',
+    'https_proxy',
+    'HTTP_PROXY',
+    'http_proxy',
+    'npm_config_https_proxy',
+    'npm_config_proxy',
   ].flatMap(name => ['--env', `${name}=${proxyOrigin}`])
   return [
     ...hardenedRunPrefix(input.image, 'none', input.name),
     ...proxyEnv,
-    '--env', 'npm_config_ignore_scripts=true',
-    '--env', 'npm_config_cache=/tmp/.npm',
-    '--env', 'UV_CACHE_DIR=/tmp/.uv',
-    '--mount', `type=bind,source=${input.stagingDir},target=${CONTAINER_WORKDIR}`,
-    '--mount', `type=bind,source=${input.egressSocketDir},target=${CONTAINER_EGRESS_DIR},readonly`,
-    '--workdir', CONTAINER_WORKDIR,
-    '--entrypoint', 'sh',
+    '--env',
+    'npm_config_ignore_scripts=true',
+    '--env',
+    'npm_config_cache=/tmp/.npm',
+    '--env',
+    'UV_CACHE_DIR=/tmp/.uv',
+    '--mount',
+    `type=bind,source=${input.stagingDir},target=${CONTAINER_WORKDIR}`,
+    '--mount',
+    `type=bind,source=${input.egressSocketDir},target=${CONTAINER_EGRESS_DIR},readonly`,
+    '--workdir',
+    CONTAINER_WORKDIR,
+    '--entrypoint',
+    'sh',
     '--',
     input.image,
-    '-c', `${UMASK_PREFIX} && exec node -e "$0" -- "$@"`, EGRESS_RELAY_SCRIPT,
+    '-c',
+    `${UMASK_PREFIX} && exec node -e "$0" -- "$@"`,
+    EGRESS_RELAY_SCRIPT,
     ...input.toolchain.install,
   ]
 }

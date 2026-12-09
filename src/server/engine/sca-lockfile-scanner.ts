@@ -16,11 +16,11 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   matchingRange, normalizePyName, parseGoMod, parsePackageJson, parsePackageLock, parsePnpmLock, parsePoetryLock, parsePyproject,
   parseRequirements, parseYarnLock,
-} from './sca-lockfile-parsers.ts'
-import type { RawDep, ScaAdvisoryRange } from './sca-lockfile-parsers.ts'
+} from '../core/sca/lockfile-parsers.ts'
+import type { RawDep, ScaAdvisoryRange } from '../core/sca/lockfile-parsers.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 
-export type { ScaAdvisoryRange } from './sca-lockfile-parsers.ts'
+export type { ScaAdvisoryRange } from '../core/sca/lockfile-parsers.ts'
 
 export type ScaEcosystem = 'npm' | 'pypi' | 'go'
 export type ScaSeverity = 'critical' | 'high' | 'medium' | 'low' | 'unknown'

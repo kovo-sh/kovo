@@ -27,7 +27,11 @@ import {
   type RepoExecDocker,
   type RepoExecEgress,
 } from '../src/server/remediation/repo-exec.ts'
-import { lockfileCacheKey, selectRepoExecToolchain, stageLockfilesOnly } from '../src/server/remediation/repo-exec-policy.ts'
+import {
+  lockfileCacheKey,
+  selectRepoExecToolchain,
+  stageLockfilesOnly,
+} from '../src/server/remediation/repo-exec-policy.ts'
 import { startRegistryEgressProxy } from '../src/server/remediation/repo-exec-egress-proxy.ts'
 
 const cleanup: string[] = []
@@ -42,7 +46,7 @@ function tempDir(prefix: string): string {
 }
 
 function makeRepo(files: Record<string, string>): string {
-  const repo = tempDir('c42-repo-')
+  const repo = tempDir('repo-exec-repo-')
   for (const [rel, content] of Object.entries(files)) {
     mkdirSync(join(repo, rel, '..'), { recursive: true })
     writeFileSync(join(repo, rel), content)
@@ -78,7 +82,7 @@ function fakeEgress(state: { opened: number; closed: number; denials?: string[] 
   return async () => {
     state.opened += 1
     return {
-      socketDir: tempDir('c42-egress-'),
+      socketDir: tempDir('repo-exec-egress-'),
       denials: state.denials ?? [],
       close: async () => {
         state.closed += 1
@@ -88,8 +92,15 @@ function fakeEgress(state: { opened: number; closed: number; denials?: string[] 
 }
 
 const NPM_REPO = {
-  'package.json': JSON.stringify({ name: 'app', version: '1.0.0', scripts: { test: 'node test.js' } }),
-  'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/left': { version: '1.2.3' } } }),
+  'package.json': JSON.stringify({
+    name: 'app',
+    version: '1.0.0',
+    scripts: { test: 'node test.js' },
+  }),
+  'package-lock.json': JSON.stringify({
+    lockfileVersion: 3,
+    packages: { 'node_modules/left': { version: '1.2.3' } },
+  }),
   'src/app.js': 'module.exports = () => 1\n',
   'test.js': 'require("./src/app.js")\n',
   '.env': 'DATABASE_PASSWORD=hunter2\n',
@@ -109,7 +120,7 @@ test('Tier 1: pre-installed workspace runs offline, hardened, with no secrets in
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     docker,
     egress: () => assert.fail('Tier 1 must never open egress'),
     onCounter: c => counters.push(c),
@@ -127,7 +138,10 @@ test('Tier 1: pre-installed workspace runs offline, hardened, with no secrets in
   assert.deepEqual(argValue(args, '--env'), ['HOME=/tmp'], 'no host env / secrets forwarded')
   assert.ok(tree.includes('node_modules/left/index.js') && tree.includes('node_modules/left-bin'))
   assert.ok(tree.includes('src/app.js'))
-  assert.ok(!tree.includes('.env') && !tree.includes('.npmrc'), `secrets leaked into scratch: ${tree.join(',')}`)
+  assert.ok(
+    !tree.includes('.env') && !tree.includes('.npmrc'),
+    `secrets leaked into scratch: ${tree.join(',')}`,
+  )
   assert.equal(args.at(-1), 'umask 0000\nnpm test')
   assert.ok(!existsSync(mountSource(args)), 'scratch disposed after the run')
 
@@ -135,7 +149,7 @@ test('Tier 1: pre-installed workspace runs offline, hardened, with no secrets in
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     docker: async () => ok({ exitCode: 1, stderr: 'assertion failed' }),
   })
   assert.equal(failed.status, 'failed')
@@ -159,7 +173,7 @@ test('Tier 2: Phase 1 mounts ONLY manifest + lockfile behind the egress proxy; P
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     docker,
     egress: fakeEgress(egressState),
   })
@@ -170,15 +184,32 @@ test('Tier 2: Phase 1 mounts ONLY manifest + lockfile behind the egress proxy; P
   assert.equal(calls.length, 2)
 
   const [install, run] = calls
-  assert.deepEqual(install!.tree.sort(), ['package-lock.json', 'package.json'], 'Phase 1 sees no source/secrets')
-  assert.deepEqual(argValue(install!.args, '--network'), ['none'], 'Phase 1 has no network; only the egress socket')
+  assert.deepEqual(
+    install!.tree.sort(),
+    ['package-lock.json', 'package.json'],
+    'Phase 1 sees no source/secrets',
+  )
+  assert.deepEqual(
+    argValue(install!.args, '--network'),
+    ['none'],
+    'Phase 1 has no network; only the egress socket',
+  )
   assert.deepEqual(argValue(install!.args, '--cap-drop'), ['ALL'])
-  assert.match(argValue(install!.args, '--mount')[1]!, /^type=bind,source=[^,]+,target=\/kovo-egress,readonly$/)
+  assert.match(
+    argValue(install!.args, '--mount')[1]!,
+    /^type=bind,source=[^,]+,target=\/kovo-egress,readonly$/,
+  )
   const env = argValue(install!.args, '--env')
   assert.ok(env.includes('HTTPS_PROXY=http://127.0.0.1:3128'))
   assert.ok(env.includes('npm_config_ignore_scripts=true'))
   assert.ok(!env.some(e => /hunter2|secret-token/.test(e)))
-  assert.deepEqual(install!.args.slice(-5), ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
+  assert.deepEqual(install!.args.slice(-5), [
+    'npm',
+    'ci',
+    '--ignore-scripts',
+    '--no-audit',
+    '--no-fund',
+  ])
 
   assert.deepEqual(argValue(run!.args, '--network'), ['none'])
   assert.ok(run!.tree.includes('node_modules/left/index.js') && run!.tree.includes('src/app.js'))
@@ -192,7 +223,7 @@ test('Tier 3: per-project opt-out returns toolchain_unavailable, never passed, a
     repoDir: makeRepo(NPM_REPO),
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     allowPublicRegistryDeps: false,
     docker: () => assert.fail('opt-out must not start any container'),
     egress: () => assert.fail('opt-out must not open egress'),
@@ -211,9 +242,13 @@ test('Tier 3: private-registry install failure surfaces egress denials as toolch
     repoDir: makeRepo(NPM_REPO),
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     docker: async () => ok({ exitCode: 1, stderr: 'npm ERR! 403' }),
-    egress: fakeEgress({ opened: 0, closed: 0, denials: ['npm.internal.corp:443: host not on public-registry allowlist'] }),
+    egress: fakeEgress({
+      opened: 0,
+      closed: 0,
+      denials: ['npm.internal.corp:443: host not on public-registry allowlist'],
+    }),
   })
   assert.equal(res.status, 'toolchain_unavailable')
   assert.equal(res.reason, 'dependency_install_failed')
@@ -224,7 +259,7 @@ test('Tier 3: private-registry install failure surfaces egress denials as toolch
     repoDir: makeRepo({ ...NPM_REPO, 'node_modules/x.js': '' }),
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     docker: async () => ok({ exitCode: null, spawnError: 'spawn docker ENOENT' }),
   })
   assert.equal(noDocker.status, 'toolchain_unavailable')
@@ -234,14 +269,14 @@ test('Tier 3: private-registry install failure surfaces egress denials as toolch
     repoDir: makeRepo({ 'src/app.js': '' }),
     command: 'npm test',
     image: 'kovo-worker:test',
-    cacheDir: tempDir('c42-cache-'),
+    cacheDir: tempDir('repo-exec-cache-'),
     docker: () => assert.fail('no lockfile must not start containers'),
   })
   assert.equal(noLock.reason, 'no_supported_lockfile')
 })
 
 test('lockfile-hash cache keying: identical lockfiles reuse Phase 1, changed lockfiles miss', async () => {
-  const cacheDir = tempDir('c42-cache-')
+  const cacheDir = tempDir('repo-exec-cache-')
   let installs = 0
   const docker: RepoExecDocker = async args => {
     if (args.includes('ci')) {
@@ -275,15 +310,22 @@ test('lockfile-hash cache keying: identical lockfiles reuse Phase 1, changed loc
   assert.deepEqual(counters, [REPO_EXEC_RUNS_COUNTER, 'remediation.repo_exec.cache_hits'])
   assert.equal(installs, 1)
   assert.equal(egressState.opened, 1)
-  const changedLock = { ...NPM_REPO, 'package-lock.json': NPM_REPO['package-lock.json'].replace('1.2.3', '1.2.4') }
+  const changedLock = {
+    ...NPM_REPO,
+    'package-lock.json': NPM_REPO['package-lock.json'].replace('1.2.3', '1.2.4'),
+  }
   assert.equal((await run(changedLock)).cacheHit, false)
   assert.equal(installs, 2)
 
   const repo = makeRepo(NPM_REPO)
   const toolchain = selectRepoExecToolchain(repo)!
-  const staged = stageLockfilesOnly(repo, toolchain, tempDir('c42-stage-'))
+  const staged = stageLockfilesOnly(repo, toolchain, tempDir('repo-exec-stage-'))
   const key = lockfileCacheKey(toolchain, 'img:a', staged)
-  assert.equal(lockfileCacheKey(toolchain, 'img:a', [...staged].reverse()), key, 'order-independent')
+  assert.equal(
+    lockfileCacheKey(toolchain, 'img:a', [...staged].reverse()),
+    key,
+    'order-independent',
+  )
   assert.notEqual(lockfileCacheKey(toolchain, 'img:b', staged), key, 'image-scoped')
 })
 
@@ -291,7 +333,10 @@ test('Phase-1 staging refuses a symlinked lockfile (no-follow reader)', () => {
   const repo = makeRepo({ 'package.json': '{}', 'secret.txt': 'top secret' })
   symlinkSync(join(repo, 'secret.txt'), join(repo, 'package-lock.json'))
   const toolchain = selectRepoExecToolchain(makeRepo({ 'package-lock.json': '{}' }))!
-  assert.throws(() => stageLockfilesOnly(repo, toolchain, tempDir('c42-stage-')), /non-regular file/)
+  assert.throws(
+    () => stageLockfilesOnly(repo, toolchain, tempDir('repo-exec-stage-')),
+    /non-regular file/,
+  )
 })
 
 async function connectThrough(socketPath: string, target: string): Promise<string> {
@@ -314,7 +359,7 @@ test('Phase-1 egress proxy: exact-host allowlist, :443 only, public pinned IPs o
   await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r))
   const upstreamPort = (upstream.address() as { port: number }).port
   const dialed: string[] = []
-  const socketPath = join(tempDir('c42-sock-'), 'proxy.sock')
+  const socketPath = join(tempDir('repo-exec-sock-'), 'proxy.sock')
   const proxy = await startRegistryEgressProxy({
     socketPath,
     allowedHosts: ['registry.npmjs.org', 'pypi.org'],
@@ -325,10 +370,17 @@ test('Phase-1 egress proxy: exact-host allowlist, :443 only, public pinned IPs o
     },
   })
   try {
-    assert.match(await connectThrough(socketPath, 'registry.npmjs.org:443'), /^HTTP\/1\.1 200[\s\S]*ping$/)
+    assert.match(
+      await connectThrough(socketPath, 'registry.npmjs.org:443'),
+      /^HTTP\/1\.1 200[\s\S]*ping$/,
+    )
     assert.match(await connectThrough(socketPath, 'evil.example:443'), /^HTTP\/1\.1 403/)
     assert.match(await connectThrough(socketPath, 'registry.npmjs.org:80'), /^HTTP\/1\.1 403/)
-    assert.match(await connectThrough(socketPath, 'pypi.org:443'), /^HTTP\/1\.1 403/, 'RFC1918 resolution refused')
+    assert.match(
+      await connectThrough(socketPath, 'pypi.org:443'),
+      /^HTTP\/1\.1 403/,
+      'RFC1918 resolution refused',
+    )
     assert.deepEqual(dialed, ['104.16.0.34:443'])
     assert.ok(proxy.denials.some(d => d.includes('evil.example:443')))
     assert.ok(proxy.denials.some(d => d.includes('non-public address 10.0.0.5')))
@@ -339,14 +391,20 @@ test('Phase-1 egress proxy: exact-host allowlist, :443 only, public pinned IPs o
 })
 
 test('default Docker runner spawns the real CLI (PATH shim), keeps the output tail, and flags truncation', async () => {
-  const shimDir = tempDir('c42-shim-')
+  const shimDir = tempDir('repo-exec-shim-')
   const shim = join(shimDir, 'docker')
-  writeFileSync(shim, '#!/bin/sh\necho "args:$*"\nhead -c 200000 /dev/zero | tr "\\0" x 1>&2\nexit 3\n')
+  writeFileSync(
+    shim,
+    '#!/bin/sh\necho "args:$*"\nhead -c 200000 /dev/zero | tr "\\0" x 1>&2\nexit 3\n',
+  )
   chmodSync(shim, 0o755)
   const previous = process.env.PATH
   process.env.PATH = `${shimDir}:${previous ?? ''}`
   try {
-    const res = await defaultRepoExecDocker(['run', '--network', 'none', 'img'], AbortSignal.timeout(4_000))
+    const res = await defaultRepoExecDocker(
+      ['run', '--network', 'none', 'img'],
+      AbortSignal.timeout(4_000),
+    )
     assert.equal(res.exitCode, 3)
     assert.match(res.stdout, /args:run --network none img/)
     assert.equal(res.outputTruncated, true)

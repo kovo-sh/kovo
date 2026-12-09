@@ -46,7 +46,10 @@ function createBareOrigin(work: string, owner: string, repo: string): string {
   execFileSync('git', ['init', '-b', 'main', source], { stdio: 'ignore' })
   git(['config', 'user.email', 'qa@example.test'])
   git(['config', 'user.name', 'QA Bot'])
-  writeFileSync(join(source, 'package.json'), JSON.stringify({ dependencies: { left: '1.2.3', loose: '^2.0.0' } }))
+  writeFileSync(
+    join(source, 'package.json'),
+    JSON.stringify({ dependencies: { left: '1.2.3', loose: '^2.0.0' } }),
+  )
   writeFileSync(join(source, 'openapi.json'), '{"openapi":"3.0.0","paths":{}}')
   mkdirSync(join(source, 'node_modules', 'left'), { recursive: true })
   writeFileSync(
@@ -78,7 +81,16 @@ test('loading the facade binds its repo-content policy into the host port', () =
   assert.equal(host.skippedDirNames.has('node_modules'), true)
   assert.deepEqual(
     [...host.lockfileNames].sort(),
-    ['go.mod', 'package-lock.json', 'pnpm-lock.yaml', 'poetry.lock', 'pyproject.toml', 'requirements.txt', 'uv.lock', 'yarn.lock'],
+    [
+      'go.mod',
+      'package-lock.json',
+      'pnpm-lock.yaml',
+      'poetry.lock',
+      'pyproject.toml',
+      'requirements.txt',
+      'uv.lock',
+      'yarn.lock',
+    ],
     'the walk indexes exactly the lockfiles with an authoritative SCA parser',
   )
   assert.deepEqual(Object.keys(host.gitProcessEnv()), ['PATH', 'HOME'])
@@ -194,8 +206,18 @@ test('parseDependenciesFromFile delegates to the authoritative SCA lockfile pars
     },
   })
   assert.deepEqual(facade.parseDependenciesFromFile('web/package-lock.json', lockV3), [
-    { ecosystem: 'npm', package: 'left-pad', version: '1.3.0', sourceFile: 'web/package-lock.json' },
-    { ecosystem: 'npm', package: '@scope/pkg', version: '2.1.0', sourceFile: 'web/package-lock.json' },
+    {
+      ecosystem: 'npm',
+      package: 'left-pad',
+      version: '1.3.0',
+      sourceFile: 'web/package-lock.json',
+    },
+    {
+      ecosystem: 'npm',
+      package: '@scope/pkg',
+      version: '2.1.0',
+      sourceFile: 'web/package-lock.json',
+    },
   ])
 
   const goMod = [
@@ -210,8 +232,14 @@ test('parseDependenciesFromFile delegates to the authoritative SCA lockfile pars
     'require github.com/google/uuid v1.6.0',
   ].join('\n')
   assert.deepEqual(
-    facade.parseDependenciesFromFile('svc/GO.MOD', goMod).map(d => `${d.ecosystem}:${d.package}@${d.version}`),
-    ['Go:github.com/gin-gonic/gin@v1.9.1', 'Go:golang.org/x/net@v0.17.0', 'Go:github.com/google/uuid@v1.6.0'],
+    facade
+      .parseDependenciesFromFile('svc/GO.MOD', goMod)
+      .map(d => `${d.ecosystem}:${d.package}@${d.version}`),
+    [
+      'Go:github.com/gin-gonic/gin@v1.9.1',
+      'Go:golang.org/x/net@v0.17.0',
+      'Go:github.com/google/uuid@v1.6.0',
+    ],
   )
 
   const warnings: string[] = []

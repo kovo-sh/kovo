@@ -594,7 +594,9 @@ export async function verifyPatchApplicability(params: {
               : `Offline syntax check failed: ${syntaxCheck.output}`,
           }
         : repoExec?.status === 'failed'
-          ? { error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode ?? 'timeout'}).` }
+          ? {
+              error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode ?? 'timeout'}).`,
+            }
           : {}),
     }
   } catch (err) {

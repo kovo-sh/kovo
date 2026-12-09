@@ -142,7 +142,7 @@
     "src/server/engine/run-provider-circuit.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/run-world-state.ts": { "UNPAGED-STORE-READ": 1 },
     "src/server/engine/sca-config-correlator.ts": { "ARBITRARY-SLICE": 3, "COUNT-CAP-CONST": 4, "WORDLIST-REGEX": 1 },
-    "src/server/engine/sca-lockfile-parsers.ts": { "ARBITRARY-SLICE": 3 },
+    "src/server/core/sca/lockfile-parsers.ts": { "ARBITRARY-SLICE": 3 },
     "src/server/engine/sca-lockfile-scanner.ts": { "ARBITRARY-SLICE": 2 },
     "src/server/engine/script-proof-finding.ts": { "ARBITRARY-SLICE": 4 },
     "src/server/engine/seed-surface.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },

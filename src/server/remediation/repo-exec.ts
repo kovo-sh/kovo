@@ -73,7 +73,10 @@ export interface DockerExecResult {
   spawnError?: string
 }
 
-export type RepoExecDocker = (args: readonly string[], signal: AbortSignal) => Promise<DockerExecResult>
+export type RepoExecDocker = (
+  args: readonly string[],
+  signal: AbortSignal,
+) => Promise<DockerExecResult>
 
 export interface RepoExecEgressSession {
   /** Host dir holding the allowlist proxy's Unix socket (`REPO_EXEC_EGRESS_SOCKET_NAME`), mounted read-only. */
@@ -109,7 +112,10 @@ function tailBytes(chunks: Buffer[], total: number): { text: string; truncated: 
     : { text: all.toString('utf8'), truncated: false }
 }
 
-function collector(): { push(chunk: Buffer): void; finish(): { text: string; truncated: boolean } } {
+function collector(): {
+  push(chunk: Buffer): void
+  finish(): { text: string; truncated: boolean }
+} {
   let chunks: Buffer[] = []
   let held = 0
   let total = 0
@@ -138,19 +144,35 @@ export const defaultRepoExecDocker: RepoExecDocker = (args, signal) =>
   new Promise(resolvePromise => {
     const stdout = collector()
     const stderr = collector()
-    const child = spawn('docker', [...args], { env: dockerEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(REPO_EXEC_BUDGETS.containerTimeoutMs)])
+    const child = spawn('docker', [...args], {
+      env: dockerEnv(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(REPO_EXEC_BUDGETS.containerTimeoutMs),
+    ])
     const name = containerNameOf(args)
     const onAbort = () => {
       child.kill('SIGKILL')
-      if (name) spawn('docker', ['rm', '--force', name], { env: dockerEnv(), stdio: 'ignore' }).on('error', () => {})
+      if (name)
+        spawn('docker', ['rm', '--force', name], { env: dockerEnv(), stdio: 'ignore' }).on(
+          'error',
+          () => {},
+        )
     }
     deadline.addEventListener('abort', onAbort, { once: true })
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
     child.once('error', err => {
       deadline.removeEventListener('abort', onAbort)
-      resolvePromise({ exitCode: null, stdout: '', stderr: err.message, outputTruncated: false, spawnError: err.message })
+      resolvePromise({
+        exitCode: null,
+        stdout: '',
+        stderr: err.message,
+        outputTruncated: false,
+        spawnError: err.message,
+      })
     })
     child.once('close', code => {
       deadline.removeEventListener('abort', onAbort)
@@ -228,7 +250,8 @@ function unavailable(
 
 /** Docker / shell exit-code wire semantics: 125 = container never started, 127 = command not in the image. */
 function verdictOf(tier: RepoExecTier, res: DockerExecResult, cacheHit?: boolean): RepoExecResult {
-  if (res.spawnError) return unavailable(tier, `docker_unavailable: ${res.spawnError}`, res, cacheHit)
+  if (res.spawnError)
+    return unavailable(tier, `docker_unavailable: ${res.spawnError}`, res, cacheHit)
   if (res.exitCode === 125) return unavailable(tier, 'container_start_failed', res, cacheHit)
   if (res.exitCode === 127) return unavailable(tier, 'command_not_found', res, cacheHit)
   return {
@@ -244,7 +267,12 @@ function verdictOf(tier: RepoExecTier, res: DockerExecResult, cacheHit?: boolean
 }
 
 /** Publish a Phase-1 deps tree into the lockfile-hash cache atomically (first writer wins). */
-function publishCacheEntry(cacheDir: string, key: string, depsDirName: string, producedDeps: string): void {
+function publishCacheEntry(
+  cacheDir: string,
+  key: string,
+  depsDirName: string,
+  producedDeps: string,
+): void {
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 })
   const pending = mkdtempSync(join(cacheDir, `.tmp-${key}-`))
   try {
@@ -276,11 +304,17 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
     if (preinstalled.length > 0) {
       for (const dir of preinstalled) copyDepsTree(join(repoDir, dir), join(workDir, dir))
       openScratchPermissions(workDir)
-      const args = buildOfflineRunArgs({ image: opts.image, scratchDir: workDir, command: opts.command, name: name('t1') })
+      const args = buildOfflineRunArgs({
+        image: opts.image,
+        scratchDir: workDir,
+        command: opts.command,
+        name: name('t1'),
+      })
       return verdictOf('offline_preinstalled', await docker(args, signal))
     }
 
-    if (opts.allowPublicRegistryDeps === false) return unavailable('none', 'public_registry_deps_opted_out')
+    if (opts.allowPublicRegistryDeps === false)
+      return unavailable('none', 'public_registry_deps_opted_out')
     const toolchain = selectRepoExecToolchain(repoDir)
     if (!toolchain) return unavailable('none', 'no_supported_lockfile')
 
@@ -296,7 +330,10 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
       try {
         session = await egress()
       } catch (err) {
-        return unavailable('registry_deps', `egress_unavailable: ${err instanceof Error ? err.message : String(err)}`)
+        return unavailable(
+          'registry_deps',
+          `egress_unavailable: ${err instanceof Error ? err.message : String(err)}`,
+        )
       }
       let installed: DockerExecResult
       try {
@@ -312,14 +349,23 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
         await session.close()
       }
       if (installed.spawnError || installed.exitCode !== 0) {
-        const denials = session.denials.length > 0 ? `\n[egress denied] ${session.denials.join('\n[egress denied] ')}` : ''
-        return unavailable('registry_deps', 'dependency_install_failed', {
-          ...installed,
-          stderr: `${installed.stderr}${denials}`,
-        }, false)
+        const denials =
+          session.denials.length > 0
+            ? `\n[egress denied] ${session.denials.join('\n[egress denied] ')}`
+            : ''
+        return unavailable(
+          'registry_deps',
+          'dependency_install_failed',
+          {
+            ...installed,
+            stderr: `${installed.stderr}${denials}`,
+          },
+          false,
+        )
       }
       const produced = join(staging, toolchain.depsDir)
-      if (!existsSync(produced)) return unavailable('registry_deps', 'dependency_install_produced_no_deps', installed, false)
+      if (!existsSync(produced))
+        return unavailable('registry_deps', 'dependency_install_produced_no_deps', installed, false)
       publishCacheEntry(opts.cacheDir, key, toolchain.depsDir, produced)
     } else {
       opts.onCounter?.('remediation.repo_exec.cache_hits')

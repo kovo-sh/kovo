@@ -3,7 +3,8 @@
  * (`package-lock.json` v1-v3, `pnpm-lock.yaml` v5-v9, `yarn.lock` classic/berry, `package.json` exact pins),
  * Python (`requirements*.txt`, `pyproject.toml`, `poetry.lock`) and Go (`go.mod`) manifests, plus a
  * dependency-free semver/PEP 440-tolerant version comparator for advisory range matching.
- * Consumed only by `sca-lockfile-scanner.ts`.
+ * Shared by the engine SCA scanner (`engine/sca-lockfile-scanner.ts`) and remediation repo-sync dependency
+ * extraction (`remediation/github-repo-sync.ts`); lives in `core` so both layers import it without a cycle.
  */
 
 export interface ScaAdvisoryRange { readonly introduced?: string; readonly fixed: string }

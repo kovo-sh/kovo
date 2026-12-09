@@ -8,7 +8,7 @@ import {
   parseRequirements,
   parseYarnLock,
   type RawDep,
-} from '../engine/sca-lockfile-parsers.ts'
+} from '../core/sca/lockfile-parsers.ts'
 import type { MeasureDirectoryOptions, RepoDependency, SyncedRepoSpec } from './github-repo-sync-types.ts'
 import { measureDirectoryUsage } from './github-repo-sync-api.ts'
 import { bindGithubRepoSyncHostPort, type ClonedRepoSpecInput } from './github-repo-sync-host.ts'
@@ -129,7 +129,7 @@ function toRepoDeps(ecosystem: string, raw: readonly RawDep[], sourceFile: strin
 }
 
 /**
- * Thin dispatcher onto the authoritative SCA lockfile parsers (`engine/sca-lockfile-parsers.ts`), keyed by
+ * Thin dispatcher onto the authoritative SCA lockfile parsers (`core/sca/lockfile-parsers.ts`), keyed by
  * lowercased basename. Parser diagnostics (e.g. invalid JSON) are appended to `warnings` when supplied (the
  * cloned-tree walk passes its per-repo warnings); ad-hoc callers that only want the dependency list get a
  * throwaway array by default. Unsupported basenames yield `[]`.

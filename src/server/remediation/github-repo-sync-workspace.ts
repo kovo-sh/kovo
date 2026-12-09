@@ -135,7 +135,9 @@ export async function syncGithubRepos(
   options: GithubSyncOptions = {},
 ): Promise<SyncedGithubRepo[]> {
   if (!options.cloneDir) {
-    throw new Error('syncGithubRepos requires options.cloneDir: repositories are always synced as full clones.')
+    throw new Error(
+      'syncGithubRepos requires options.cloneDir: repositories are always synced as full clones.',
+    )
   }
   return await cloneGithubRepos(repoFullNames, options.cloneDir, signal, options)
 }
