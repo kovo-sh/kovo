@@ -5,8 +5,7 @@
  * `{{boolTrue}}` / `{{boolFalse}}`); the host mints the pair and the untouched `query_differential` kernel decides.
  * Proves: (1) a depth-5 filter-array leaf survives `paramMapFromArmArgs` and resolves an object `booleanBase` by
  * parent-key + index, (2) sink-kind / embedding aliases coerce into the bounded 3-style ladder instead of failing
- * `boolean_style_invalid`, (3) surfaced ladder diagnostics carry only whole-leaf `{{bool}}` + `booleanBase` guidance,
- * and (4) clean twins, unpaired arms and junk styles still fail closed (0 FP).
+ * `boolean_style_invalid`, and (3) clean twins, unpaired arms and junk styles still fail closed (0 FP).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -16,15 +15,12 @@ import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import { normalizeBooleanDiffArgs } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 import {
-  booleanDifferentialStyleDiagnostics,
-  booleanDifferentialStyleVariants,
-  booleanStyleSinkAlias,
-} from '../src/server/verify/inline/boolean-diff-sql-variants.ts'
-import {
   BOOLEAN_STYLE_INVALID_HINT,
+  consumeBooleanDiffPreflightRejection,
   normalizeBooleanStyleArg,
 } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
@@ -170,9 +166,12 @@ function rpcCall(server: VerifyRpcServer, args: Record<string, unknown>) {
   })
 }
 
-async function runDiff(mode: SinkMode, args: Record<string, unknown>) {
+async function runDiff(
+  mode: SinkMode,
+  args: Record<string, unknown>,
+  runId = `run-json-filter-${mode}-${Math.random().toString(16).slice(2, 10)}`,
+) {
   const app = await startApp(mode)
-  const runId = `run-json-filter-${mode}-${Math.random().toString(16).slice(2, 10)}`
   const rpc = new VerifyRpcServer({
     broker: new RequestBroker({ transportConfig: { http2: false } }),
     grant: grantFor(app.origin),
@@ -210,7 +209,6 @@ async function runDiff(mode: SinkMode, args: Record<string, unknown>) {
 }
 
 const stats = (out: Record<string, unknown>) => (out.stats ?? {}) as Record<string, unknown>
-const OTHER_PLACEHOLDER_RE = /\{\{(?!bool\}\})[^}]*\}\}/
 
 describe('deep JSON filter-array leaves', () => {
   test('paramMapFromArmArgs keeps a depth-5 filter-array leaf', () => {
@@ -258,50 +256,52 @@ describe('deep JSON filter-array leaves', () => {
 
 describe('booleanStyle sink-kind / embedding alias coercion', () => {
   test('sink kinds and quoted embeddings coerce to a ladder preference, never a 4th style', () => {
-    const cases: Array<[string, string | null, string | null]> = [
-      ['where_literal', 'where_literal', null],
-      ['order_by', 'order_by', 'numeric'],
-      ['Order-By', 'order_by', 'numeric'],
-      ['case_when', 'case_when', 'numeric'],
-      ['jsonb_key_path', 'jsonb_key_path', 'single_quote'],
-      ['hql_boolean', 'hql_boolean', 'single_quote'],
-      ['json_array_element', null, 'single_quote'],
-      ['json string', null, 'single_quote'],
-      ['quoted', null, 'single_quote'],
+    const cases: Array<[string, string | null]> = [
+      ['where_literal', null],
+      ['order_by', 'numeric'],
+      ['Order-By', 'numeric'],
+      ['case_when', 'numeric'],
+      ['jsonb_key_path', 'single_quote'],
+      ['hql_boolean', 'single_quote'],
+      ['json_array_element', 'single_quote'],
+      ['json string', 'single_quote'],
+      ['quoted', 'single_quote'],
     ]
-    for (const [raw, sinkKind, ladderPreference] of cases) {
+    for (const [raw, ladderPreference] of cases) {
       const parsed = normalizeBooleanStyleArg(raw)
-      assert.deepEqual(
-        parsed,
-        { ok: true, style: null, sinkAlias: { sinkKind, ladderPreference } },
-        raw,
-      )
+      assert.deepEqual(parsed, { ok: true, style: null, ladderPreference }, raw)
     }
     assert.deepEqual(normalizeBooleanStyleArg('numeric'), { ok: true, style: 'numeric' })
     for (const raw of ['bogus', '__proto__', 'toString', 'json_key', 7]) {
-      assert.equal(booleanStyleSinkAlias(String(raw)), null)
       const parsed = normalizeBooleanStyleArg(raw)
       assert.equal(parsed.ok, false, String(raw))
       if (!parsed.ok) assert.ok(parsed.reason.includes(BOOLEAN_STYLE_INVALID_HINT))
     }
   })
-
-  test('surfaced ladder diagnostics carry only whole-leaf {{bool}} + booleanBase guidance', () => {
-    const all = ['order_by', 'case_when', 'jsonb_key_path', 'hql_boolean'].flatMap(k =>
-      booleanDifferentialStyleDiagnostics(
-        booleanDifferentialStyleVariants({ arms: [], sqlContext: k }),
-      ),
-    )
-    assert.equal(new Set(all.map(d => d.kind)).size, 5)
-    for (const diag of all) {
-      assert.deepEqual(Object.keys(diag).sort(), ['hint', 'kind', 'preferredStyle'])
-      assert.ok(diag.hint.includes('{{bool}}') && diag.hint.includes('booleanBase'), diag.kind)
-      assert.doesNotMatch(diag.hint, OTHER_PLACEHOLDER_RE, diag.kind)
-    }
-  })
 })
 
 describe('prove.differential over a depth-5 nested JSON filter array', () => {
+  test('rejects an explicit sqlContext without contacting the target or caching the rejection', async () => {
+    const runId = 'run-json-filter-unsupported-context'
+    try {
+      const args = {
+        sqlContext: 'retired',
+        control: { json: nestedFilter('control') },
+        variant: { json: nestedFilter('variant') },
+      }
+      for (let call = 0; call < 3; call += 1) {
+        const { out, requests } = await runDiff('clean_twin', args, runId)
+        assert.equal(out.rejectedBy, 'sql_context_unsupported')
+        assert.equal(out.reason, 'Remove sqlContext from the boolean differential arguments.')
+        assert.equal(out.confirmed, false)
+        assert.equal(requests, 0)
+      }
+      assert.equal(consumeBooleanDiffPreflightRejection(runId, ['unrelated-exchange']), null)
+    } finally {
+      await disposeRunScope(runId)
+    }
+  })
+
   test('TP: 1-template {{bool}} leaf + style alias resolves via the ladder and the kernel confirms', async () => {
     for (const booleanStyle of ['json_array_element', 'order_by', undefined]) {
       const { out, kernelConfirmed } = await runDiff('quoted_sink', {
@@ -329,7 +329,7 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     assert.equal(stats(out).sharedBase, '10')
   })
 
-  test('FP: clean twin with a style alias stays unconfirmed and surfaces only renderable hints', async () => {
+  test('FP: clean twin with a style alias stays unconfirmed', async () => {
     const { out, kernelConfirmed, factLogConfirmed } = await runDiff('clean_twin', {
       booleanBase: '10',
       booleanStyle: 'jsonb_key_path',
@@ -338,12 +338,6 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     assert.equal(out.confirmed, false)
     assert.equal(kernelConfirmed, false)
     assert.equal(factLogConfirmed, false)
-    const diags = stats(out).ladderContextVariants as Array<Record<string, unknown>> | undefined
-    assert.ok(Array.isArray(diags) && diags.some(d => d.kind === 'jsonb_key_path'))
-    for (const d of diags) {
-      assert.equal(d.template, undefined)
-      assert.doesNotMatch(String(d.hint), OTHER_PLACEHOLDER_RE)
-    }
   })
 
   test('FP: unpaired arms and junk styles fail closed with zero kernel confirmation', async () => {

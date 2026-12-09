@@ -1,15 +1,15 @@
 /**
- * Schema-validated data/logic split for `boolean-diff-style-ladder.ts`: the shipped
+ * Schema validation for the boolean diff style ladder: the shipped
  * `boolean-diff-styles.data.json` catalog parses cleanly with pre-split parity, and
  * `parseBooleanDiffStyleCatalog` fails closed on every schema violation.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { parseBooleanDiffStyleCatalog } from '../src/server/verify/inline/boolean-diff-style-catalog.ts'
 import {
   BOOLEAN_STYLE_INVALID_HINT,
   normalizeBooleanStyleArg,
-  parseBooleanDiffStyleCatalog,
 } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
 
 const CATALOG_URL = new URL(

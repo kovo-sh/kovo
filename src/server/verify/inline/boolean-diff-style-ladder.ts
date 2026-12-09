@@ -2,7 +2,6 @@
  * Bounded 3-style candidate ladder and preflight helpers for `prove.boolean_or_timing_diff`
  * (`ctx.prove.booleanDiff` / `ctx.prove.timingDiff`).
  */
-import booleanDiffStylesJson from './boolean-diff-styles.data.json' with { type: 'json' }
 import {
   booleanPairBaseValueRejection,
   mintHostBooleanPair,
@@ -26,13 +25,7 @@ import {
   type BooleanParityDefect,
 } from './boolean-diff-arm-normalizer.ts'
 import { checkBaselineArmIdentityParity } from './boolean-diff-placeholder-shaping.ts'
-import {
-  booleanDifferentialStyleDiagnostics,
-  booleanDifferentialStyleLadderForContext,
-  booleanDifferentialStyleVariants,
-  booleanStyleSinkAlias,
-  type BooleanStyleSinkAlias,
-} from './boolean-diff-sql-variants.ts'
+import { BOOLEAN_DIFF_STYLE_CATALOG } from './boolean-diff-style-catalog.ts'
 import {
   armPersonaOf,
   booleanStyleLadderForEmbedding,
@@ -40,7 +33,6 @@ import {
   locatePlaceholderLeaf,
   parseExplicitBooleanStyle,
   privilegedPersonaRejectionResponse,
-  VALID_BOOLEAN_STYLES,
   unresolvedBooleanStyleVerdict,
   type BooleanPairCandidateEntry,
   type BooleanPairCandidateOutcome,
@@ -67,98 +59,24 @@ import {
   type ProveHttpExchangeResult,
 } from './verify-prove-handlers-shared.ts'
 
-const CATALOG_SCHEMA = 'kovo-boolean-diff-styles/v1'
-const PAIR_FIELDS = ['baseValue', 'trueValue', 'falseValue', 'trueSuffix', 'falseSuffix'] as const
-
-function bad(where: string, problem: string): never {
-  throw new Error(`Invalid boolean-diff style catalog: ${where} ${problem}`)
-}
-const isOneOf = <T extends string>(allowed: readonly T[], v: unknown): v is T =>
-  typeof v === 'string' && (allowed as readonly string[]).includes(v)
-
-/** Object with exactly `keys` (unknown or missing keys fail closed). */
-function exactRecord(v: unknown, where: string, keys: readonly string[]) {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) bad(where, 'must be an object')
-  for (const k of Object.keys(v)) if (!keys.includes(k)) bad(where, `has unknown key "${k}"`)
-  for (const k of keys) if (!Object.hasOwn(v, k)) bad(where, `is missing key "${k}"`)
-  return v as Record<string, unknown>
-}
-
-/** Non-empty array of exact records keyed by unique non-empty string `id`s. */
-function idEntries(v: unknown, at: string, keys: readonly string[]) {
-  if (!Array.isArray(v) || v.length === 0) bad(at, 'must be a non-empty array')
-  const seen = new Set<string>()
-  return v.map((entry: unknown, i) => {
-    const where = `${at}[${i}]`
-    const rec = exactRecord(entry, where, keys)
-    const id = rec.id
-    if (typeof id !== 'string' || id === '') bad(where, 'id must be a non-empty string')
-    if (seen.has(id)) bad(where, `duplicates id "${id}"`)
-    seen.add(id)
-    return { rec, id, where }
-  })
-}
-
-/** Fail-closed validator for `boolean-diff-styles.data.json`; throws a descriptive Error on any violation. */
-export function parseBooleanDiffStyleCatalog(raw: unknown) {
-  const root = exactRecord(raw, 'root', ['schema', 'styles', 'templatePlaceholders', 'invalidHint'])
-  if (root.schema !== CATALOG_SCHEMA) bad('schema', `must be "${CATALOG_SCHEMA}"`)
-  const synonyms: Record<string, BooleanPairStyle> = {}
-  const styles = idEntries(root.styles, 'styles', ['id', 'synonyms'])
-  for (const { rec, id, where } of styles) {
-    if (!isOneOf(VALID_BOOLEAN_STYLES, id)) bad(where, `id "${id}" is not a boolean pair style`)
-    if (!Array.isArray(rec.synonyms)) bad(where, 'synonyms must be an array')
-    for (const syn of rec.synonyms as unknown[]) {
-      if (typeof syn !== 'string' || !/^[a-z][a-z0-9_]*$/.test(syn)) bad(where, 'bad synonym')
-      if (Object.hasOwn(synonyms, syn) || isOneOf(VALID_BOOLEAN_STYLES, syn)) {
-        bad(where, `repeats synonym "${syn}"`)
-      }
-      synonyms[syn] = id
-    }
-  }
-  const phs = idEntries(root.templatePlaceholders, 'templatePlaceholders', [
-    'id',
-    'token',
-    'pairField',
-  ])
-  const templatePlaceholders = phs.map(({ rec: { token, pairField }, id, where }) => {
-    if (typeof token !== 'string' || token === id || !token.includes(id)) {
-      bad(where, `token must wrap the variable "${id}"`)
-    }
-    if (!isOneOf(PAIR_FIELDS, pairField)) bad(where, 'pairField is not a boolean pair field')
-    return { token, pairField }
-  })
-  for (const f of PAIR_FIELDS) {
-    const n = templatePlaceholders.filter(p => p.pairField === f).length
-    if (n !== 1) bad('templatePlaceholders', `must bind pairField "${f}" exactly once (got ${n})`)
-  }
-  const hint = root.invalidHint
-  if (typeof hint !== 'string' || hint.trim() === '') bad('invalidHint', 'must be non-empty')
-  for (const { id } of styles) if (!hint.includes(`'${id}'`)) bad('invalidHint', `omits '${id}'`)
-  return { synonyms, templatePlaceholders, invalidHint: hint }
-}
-
-const BOOLEAN_DIFF_STYLE_CATALOG = parseBooleanDiffStyleCatalog(booleanDiffStylesJson)
-
 export const BOOLEAN_STYLE_INVALID_HINT = BOOLEAN_DIFF_STYLE_CATALOG.invalidHint
 
-/** `style: null` + `sinkAlias` = run the bounded 3-style ladder in the alias's preferred order. */
-export type BooleanStyleArgParse =
+const BOOLEAN_STYLE_SINK_PREFERENCES = {
+  where_literal: null,
+  order_by: 'numeric',
+  case_when: 'numeric',
+  jsonb_key_path: 'single_quote',
+  hql_boolean: 'single_quote',
+} as const
+type BooleanStyleArgParse =
   | {
       readonly ok: true
       readonly style: BooleanPairStyle | null
-      readonly sinkAlias?: BooleanStyleSinkAlias
+      readonly ladderPreference?: BooleanPairStyle | null
     }
   | { readonly ok: false; readonly reason: string }
 
-/**
- * Single caller-facing `booleanStyle` / `boolean_style` normalizer: trims, lowercases, folds `-` / spaces
- * to `_`, maps obvious synonyms (`string` -> `single_quote`, `number` -> `numeric`, ...) and then defers to
- * the strict {@link parseExplicitBooleanStyle}. Sink kinds (`order_by`, `jsonb_key_path`, ...) and quoted leaf
- * embeddings (`json_string`, `quoted`, ...) are not styles: they coerce to `style: null` + a `sinkAlias` that only
- * orders the bounded ladder. Unrecognized values and non-strings still fail closed, with the actionable
- * {@link BOOLEAN_STYLE_INVALID_HINT} appended.
- */
+/** Normalize explicit styles and preserve the caller's ladder preference for legacy aliases. */
 export function normalizeBooleanStyleArg(raw: unknown): BooleanStyleArgParse {
   let candidate = raw
   if (typeof raw === 'string') {
@@ -166,8 +84,21 @@ export function normalizeBooleanStyleArg(raw: unknown): BooleanStyleArgParse {
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, '_')
-    const sinkAlias = booleanStyleSinkAlias(folded)
-    if (sinkAlias) return { ok: true, style: null, sinkAlias }
+    if (Object.hasOwn(BOOLEAN_STYLE_SINK_PREFERENCES, folded)) {
+      return {
+        ok: true,
+        style: null,
+        ladderPreference:
+          BOOLEAN_STYLE_SINK_PREFERENCES[folded as keyof typeof BOOLEAN_STYLE_SINK_PREFERENCES],
+      }
+    }
+    if (folded === 'json_string' || folded === 'json_array_element' || folded === 'quoted') {
+      return {
+        ok: true,
+        style: null,
+        ladderPreference: 'single_quote',
+      }
+    }
     const { synonyms } = BOOLEAN_DIFF_STYLE_CATALOG
     candidate = Object.hasOwn(synonyms, folded) ? synonyms[folded] : folded
   }
@@ -325,7 +256,12 @@ export function rejectDifferential(
   reason: string,
   endpoint: string | null = null,
   extraStats?: Record<string, unknown>,
-  opts?: { readonly parityDefect?: BooleanParityDefect; readonly hint?: string },
+  opts?: {
+    readonly parityDefect?: BooleanParityDefect
+    readonly hint?: string
+    /** Use for argument rejections that belong only to the immediate verdict. */
+    readonly cachePreflight?: false
+  },
 ): Record<string, unknown> {
   const defectTag = opts?.parityDefect ? `[${opts.parityDefect}]` : ''
   const taggedReason =
@@ -354,7 +290,9 @@ export function rejectDifferential(
     missingEvidence: [missing],
     transcriptSummary: [],
   })
-  if (mode === 'boolean') recordBooleanRejection(host, verdict, opts?.parityDefect)
+  if (mode === 'boolean' && opts?.cachePreflight !== false) {
+    recordBooleanRejection(host, verdict, opts?.parityDefect)
+  }
   return verdict
 }
 
@@ -611,17 +549,9 @@ export async function probeBooleanStyleLadder(
 > {
   const leaf = locatePlaceholderLeaf(args.control, args.variant, args.baseline)
   const baseLadder = booleanStyleLadderForEmbedding(leaf?.embedding)
-  const contextVariants = booleanDifferentialStyleVariants({
-    arms: [args.control, args.variant, args.baseline],
-    sqlContext: typeof args.sqlContext === 'string' ? args.sqlContext : null,
-  })
-  const contextualLadder = booleanDifferentialStyleLadderForContext(
-    baseLadder,
-    contextVariants.map(v => v.kind),
-  )
   const orderedLadder: readonly BooleanPairStyle[] = preferredStyle
-    ? [preferredStyle, ...contextualLadder.filter(s => s !== preferredStyle)]
-    : contextualLadder
+    ? [preferredStyle, ...baseLadder.filter(s => s !== preferredStyle)]
+    : baseLadder
   // Styles whose scalar base guard rejects `baseVal` are skipped; when none admit it, the first rejects.
   const admissible = orderedLadder.filter(s => booleanPairBaseValueRejection(baseVal, s) === null)
   const ladder = admissible.length > 0 ? admissible : orderedLadder
@@ -821,7 +751,7 @@ export async function probeBooleanStyleLadder(
           falseArms: [cx(twoXx[0]!.falseEx), cx(twoXx[1]!.falseEx)],
         })
       : null
-  const baseUnresolved = unresolvedBooleanStyleVerdict({
+  const verdict = unresolvedBooleanStyleVerdict({
     endpoint: lastEndpoint,
     rounds,
     differingParam: lastDiffParam,
@@ -832,16 +762,7 @@ export async function probeBooleanStyleLadder(
     kernelCustody: fallbackReq ? dispatchNonAuthzCustody(fallbackReq) : undefined,
     transcriptSummary: ladderSummary,
   })
-  // The unresolved rejection names the sink-appropriate differential shapes so the next attempt is not a repeat.
-  const unresolved = host.scrubRecord({
-    ...baseUnresolved,
-    stats: {
-      ...(typeof baseUnresolved.stats === 'object' && baseUnresolved.stats
-        ? baseUnresolved.stats
-        : {}),
-      ladderContextVariants: booleanDifferentialStyleDiagnostics(contextVariants),
-    },
-  })
+  const unresolved = host.scrubRecord(verdict)
   recordBooleanRejection(host, unresolved)
   return { ok: false, response: unresolved }
 }
