@@ -421,7 +421,7 @@ describe('worker-gate.sh shard flags, headless scaling, warm tsc reuse', () => {
     }
   })
 
-  test('gate jobs leased on a headless pool node scale fast suites to min(24, cpus - 4)', () => {
+  test('gate jobs leased on a headless pool node scale fast suites to min(24, cpus - (max(4, cpus/4) + 2))', () => {
     const plan = (cpus: number, kind: string, mem = 128000) =>
       JSON.parse(
         gate(['--print-parallelism'], {
@@ -431,9 +431,9 @@ describe('worker-gate.sh shard flags, headless scaling, warm tsc reuse', () => {
           KOVO_POOL_JOB_KIND: kind,
         }).stdout,
       )
-    assert.equal(plan(32, 'worker-gate').fastTestJobs, 24)
+    assert.equal(plan(32, 'worker-gate').fastTestJobs, 22)
     assert.equal(plan(32, 'worker-gate').fastTestJobsSource, 'headless-pool-node')
-    assert.equal(plan(16, 'merge-gate').fastTestJobs, 12)
+    assert.equal(plan(16, 'merge-gate').fastTestJobs, 10)
     assert.equal(plan(32, 'worker-gate', 12000).fastTestJobs, 7, 'still <= 1 job per 1.5 GiB')
     assert.equal(plan(32, 'coding-worker').fastTestJobsSource, 'run-fast-tests-default')
   })

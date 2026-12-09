@@ -443,7 +443,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipInFlightCap = ipKey ? readIpInFlightCap() : 0
       const ipBucket = ipKey ? this.acquireAggregateBucket('ip', ipKey, ipRps, now, runKey) : undefined
 
-      const retryAfterWait = state.retryAfterUntil !== undefined ? state.retryAfterUntil - now : 0
+      const retryAfterWait = this.retryAfterWaitMs(origin, state, routeTemplate, now)
       if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) throw new BrokerThrottled(origin, retryAfterWait, 'Retry-After exceeds the admission budget')
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
       const apexTokensOk = !apexBucket || apexBucket.tokens >= 1

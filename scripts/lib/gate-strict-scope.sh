@@ -60,9 +60,9 @@ const nmRel = rel(path.join(rootDir, 'node_modules'));
 const wnmRel = rel(path.join(rootDir, 'worker', 'node_modules'));
 data.fileNames = data.fileNames.map((entry) => {
   if (typeof entry !== 'string') return entry;
-  const wm = wnmRel && entry.match(/^(?:\.\.\/)+.*?(?:^|\/)worker\/node_modules(\/.*)$/);
+  const wm = wnmRel && entry.match(/^(?:\.\.\/)+(?:.*?\/)?worker\/node_modules(\/.*)$/);
   if (wm) return `${wnmRel}${wm[1]}`;
-  const nm = nmRel && entry.match(/^(?:\.\.\/)+.*?(?:^|\/)node_modules(\/.*)$/);
+  const nm = nmRel && entry.match(/^(?:\.\.\/)+(?:.*?\/)?node_modules(\/.*)$/);
   return nm ? `${nmRel}${nm[1]}` : entry;
 });
 const tmp = `${localFile}.tmp.${process.pid}`;

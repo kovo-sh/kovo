@@ -19,6 +19,8 @@
  *   - personas  — secret-free metadata for all configured authenticated personas plus `anonymous`;
  *   - telemetry — counter map, spend meter (including LLM spend), elapsed seconds.
  *   - oob       — `oobBroker` (a live `CanaryBroker`) binds real `oob_custody` prove custody, else fails closed.
+ *   - quiesce   — every wire hop (broker, browser, prove) enters the run's ONE `OriginQuiesceBarrier` under an explicit
+ *                 per-hop `leaseToken` (C47-MWPI W1-S2b), so no hosted cell bypasses origin quiescence.
  * The host owns disposal: `dispose()` clears every per-run store.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -114,6 +116,11 @@ import {
   type RuntimeBrowserMode,
 } from './kovo-scan-runtime-browser.ts'
 import { resolveRuntimeLlm } from './kovo-scan-runtime-openrouter.ts'
+import {
+  OriginQuiesceBarrierRegistry,
+  OriginQuiesceError,
+  type OriginQuiesceBarrier,
+} from '../boundary/transport/origin-quiesce-barrier.ts'
 
 export {
   RUNTIME_EXCHANGE_ID_HEADER,
@@ -315,6 +322,51 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
   dispose(): void
 }
 
+/** Hosted egress lane; doubles as the barrier `workerId` (per-lane quiesce telemetry buckets). */
+type HostedHopLane = 'hosted:broker' | 'hosted:browser' | 'hosted:prove'
+
+const PASSIVE_HOP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** Release a hop lease; a lease outliving `dispose()` (run torn down mid-hop) was already dropped with its barrier. */
+function releaseHopLease(barrier: OriginQuiesceBarrier, leaseToken: string): void {
+  try {
+    barrier.releaseLease(leaseToken)
+  } catch (err) {
+    if (!(err instanceof OriginQuiesceError && err.code === 'barrier_disposed')) throw err
+  }
+}
+
+/**
+ * C47-MWPI W1-S2b: admit one hosted wire hop at the run's shared origin quiesce barrier under an explicit lease token
+ * (reads are shared; mutations bump the origin mutation epoch and wait out a foreign exclusive prove hold). Refusals
+ * (`wait_timeout` / `aborted` / `barrier_disposed`) fail the hop closed before any byte leaves.
+ */
+async function admitHostedHop(
+  barrier: OriginQuiesceBarrier,
+  hop: { origin: string; method: string; lane: HostedHopLane; signal: AbortSignal | undefined },
+  bump: (name: string) => void,
+): Promise<{ release(): void }> {
+  const workerId = hop.lane
+  const leaseToken = barrier.openLease({ origin: hop.origin, workerId })
+  const mode = PASSIVE_HOP_METHODS.has(hop.method) ? 'PASSIVE_READ' : 'EXPLORE_MUTATION'
+  const signal = hop.signal ?? null
+  try {
+    const entered = await barrier.enterHop({
+      origin: hop.origin,
+      leaseToken,
+      workerId,
+      signal,
+      mode,
+    })
+    bump('broker.quiesce.hosted_admitted')
+    return { release: () => (entered.release(), releaseHopLease(barrier, leaseToken)) }
+  } catch (err) {
+    releaseHopLease(barrier, leaseToken)
+    bump('broker.quiesce.hosted_refused')
+    throw err
+  }
+}
+
 export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoScanRuntime {
   const targetUrl = new URL(opts.target)
   const origin = targetUrl.origin
@@ -379,8 +431,12 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     ...(opts.coverageResume !== undefined ? { resume: opts.coverageResume } : {}),
   })
   const hopSink = { factLog, recordedIds, ledger, vault, observe: coverage.observeExchange, now }
+  // The run's ONE origin quiesce barrier: every lane below shares its FIFO lane per origin; disposed with the run.
+  const quiesceRegistry = new OriginQuiesceBarrierRegistry()
+  const quiesce = quiesceRegistry.forRun(runId)
 
   async function send(
+    lane: HostedHopLane,
     requestedPersona: string,
     req: RuntimeHttpRequest,
     followRedirects = true,
@@ -430,6 +486,12 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       const exchangeId = `${runId}:x${++seq}`
       const startedAt = now()
       signal?.throwIfAborted()
+      const hopOrigin = currentUrl.origin
+      const gate = await admitHostedHop(
+        quiesce,
+        { origin: hopOrigin, method: currentMethod, lane, signal },
+        bump,
+      )
       let res: Awaited<ReturnType<typeof executeSingleHop>>
       try {
         res = await executeSingleHop({
@@ -453,6 +515,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
           if (tr.newlyQuarantined) bump('broker.origin_quarantined')
         }
         throw err
+      } finally {
+        gate.release()
       }
       const latencyTr = breaker.recordLatency(currentUrl.origin, Math.max(0, now() - startedAt))
       if (latencyTr.newlyQuarantined) bump('broker.origin_quarantined')
@@ -520,7 +584,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const browser = createRuntimeBrowserBinding(opts.browserMode ?? { kind: 'scoped_browser' }, {
     allowedOrigins,
     personas: personasMap,
-    send: (persona, req, followRedirects, signal) => send(persona, req, followRedirects, signal),
+    send: (persona, req, followRedirects, signal) =>
+      send('hosted:browser', persona, req, followRedirects, signal),
     personaJar: personaCookies,
     bump,
     now,
@@ -534,7 +599,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     // opt into `followRedirects` (the prove host refuses it under `--prove`); each followed hop is still recorded.
     send: Object.assign(
       (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) =>
-        send(persona, req, req.followRedirects === true, signal),
+        send('hosted:prove', persona, req, req.followRedirects === true, signal),
       { byteBodies: true as const },
     ),
     endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
@@ -602,7 +667,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     ...observeRuntimeShell(shell.fields, coverage.observeSandbox),
     ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
     ...(opts.transcript ? { transcript: opts.transcript } : {}),
-    broker: { send: (persona, req) => send(persona, req), factLogCount: () => factLog.size },
+    broker: {
+      send: (persona, req) => send('hosted:broker', persona, req),
+      factLogCount: () => factLog.size,
+    },
     kernel: kernelPort,
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
@@ -615,7 +683,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       targetUrl,
       allowedOriginSet,
       ...(opts.browserPages ? { browserPages: opts.browserPages } : {}),
-      send: (persona, req) => send(persona, req),
+      send: (persona, req) => send('hosted:browser', persona, req),
       bump,
       scoped: browser,
     }),
@@ -636,6 +704,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       vault.dispose()
       void browser.dispose().catch(() => bump('browser.dispose_failed'))
       ledger.dispose()
+      quiesceRegistry.disposeRun(runId)
       opts.oobBroker?.unsubscribeRun(runId)
       recordedIds.clear()
       cookieJars.clear()

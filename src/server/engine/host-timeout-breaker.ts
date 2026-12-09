@@ -14,6 +14,10 @@
 
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import type { ConfigEnv } from '../core/config/index.ts'
+import { isThrottleError, isTimeoutError, normalizeBreakerOrigin } from '../boundary/transport/origin-budget-breaker.ts'
+
+// Pure URL/outcome classifiers now live with the transport breaker (re-exported until this module is retired).
+export { isThrottleError, isTimeoutError, normalizeBreakerOrigin }
 
 export const DEFAULT_V9_MAX_CONSECUTIVE_TIMEOUTS = 2
 export const DEFAULT_V9_REQUEST_TIMEOUT_MS = 12_000
@@ -24,16 +28,6 @@ const MAX_QUARANTINE_COOLDOWN_MS = 15 * 60_000
 const MIN_REQUEST_TIMEOUT_MS = 1_000
 const MAX_REQUEST_TIMEOUT_MS = 60_000
 const MAX_CONSECUTIVE_TIMEOUTS_CAP = 50
-
-const TIMEOUT_ERROR_NAMES: ReadonlySet<string> = new Set(['AbortError', 'TimeoutError', 'ConnectTimeoutError', 'HeadersTimeoutError', 'BodyTimeoutError'])
-const TIMEOUT_ERROR_CODES: ReadonlySet<string> = new Set([
-  'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ABORT_ERR',
-])
-/** Policy/budget errors are never transport hangs, even when their message mentions a timeout. */
-const NON_TRANSPORT_ERROR_NAMES: ReadonlySet<string> = new Set(['BrokerDenied', 'BrokerCircuitOpen', 'BrokerThrottled', 'BudgetExceededError', 'HostQuarantinedError'])
-/** Rate-limit deferrals: the host answered (politely) — never a hang, never quarantine evidence. */
-const THROTTLE_ERROR_CODES: ReadonlySet<string> = new Set(['BROKER_THROTTLED'])
-const TIMEOUT_MESSAGE_RE = /\btimed?\s*out\b|\btimeout\b/i
 
 export interface HostTimeoutBreakerOptions {
   readonly maxConsecutiveTimeouts?: number
@@ -75,38 +69,6 @@ export class HostQuarantinedError extends Error {
     this.origin = origin
     this.reason = reason
   }
-}
-
-/** Canonical breaker key: `new URL(url).origin.toLowerCase()`; unparsable input is trimmed + lowercased. */
-export function normalizeBreakerOrigin(urlOrOrigin: string): string {
-  try { return new URL(urlOrOrigin).origin.toLowerCase() } catch { return urlOrOrigin.trim().toLowerCase() }
-}
-
-function errorField(err: unknown, key: 'name' | 'code' | 'message'): string {
-  const v = (err as Record<string, unknown> | null | undefined)?.[key]
-  return typeof v === 'string' ? v : ''
-}
-
-/** True for broker rate-limit deferrals (Retry-After / admission queue over budget), walking `cause` like `isTimeoutError`. */
-export function isThrottleError(err: unknown): boolean {
-  let cur: unknown = err
-  for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
-    if (THROTTLE_ERROR_CODES.has(errorField(cur, 'code')) || errorField(cur, 'name') === 'BrokerThrottled') return true
-    cur = (cur as { cause?: unknown }).cause
-  }
-  return false
-}
-
-/** True for transport hang / timeout errors (walks up to 4 `cause` levels, e.g. undici `fetch failed`). */
-export function isTimeoutError(err: unknown): boolean {
-  let cur: unknown = err
-  for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
-    const name = errorField(cur, 'name')
-    if (NON_TRANSPORT_ERROR_NAMES.has(name)) return false
-    if (TIMEOUT_ERROR_NAMES.has(name) || TIMEOUT_ERROR_CODES.has(errorField(cur, 'code')) || TIMEOUT_MESSAGE_RE.test(errorField(cur, 'message'))) return true
-    cur = (cur as { cause?: unknown }).cause
-  }
-  return false
 }
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {

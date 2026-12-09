@@ -33,6 +33,9 @@
 #                     BROWSER_MISSING (exit 1).
 #   --preflight       implies --browser-parity, then runs `node scripts/preflight-node-capabilities.ts --json` inside
 #                     the remote checkout; any failed check -> PREFLIGHT_FAILED codes=... (exit 1).
+#   --checks-only     skip the sync entirely (no HEAD probe, no bundle, no REMOTE_AHEAD / NON_FAST_FORWARD verdict) and
+#                     run only the requested checks against the checkout as it is; requires --browser-parity or
+#                     --preflight, excludes --dry-run / --force (scripts/pool-join.sh step 4 after its own sync step).
 #
 # Every remote command runs with REMOTE_PATH_PREFIX (`$HOME/.local/bin:$HOME/.local/share/mise/shims`, the same
 # prefix as scripts/pool-scheduler.mjs) on PATH: non-interactive ssh shells skip the rc files that add node/npx.
@@ -41,6 +44,7 @@
 #
 # Usage: bash scripts/sync-warm-farm.sh [--all-pool | --host <node>] [--remote-repo ~/guardian-lab/repo]
 #                                       [--ref main] [--dry-run] [--force] [--browser-parity] [--preflight]
+#                                       [--checks-only]
 # Env:   KOVO_WARM_FARM_HOST (single-host mode), KOVO_REMOTE_REPO_DIR (default remote repo),
 #        KOVO_WARM_FARM_TOPOLOGY (topology file), KOVO_SSH_BIN (ssh binary; tests inject a local shim),
 #        KOVO_SSH_CONNECT_TIMEOUT (default 5), KOVO_RSYNC_BIN (rsync binary for --browser-parity)
@@ -64,6 +68,7 @@ CONNECT_TIMEOUT="${KOVO_SSH_CONNECT_TIMEOUT:-5}"
 UNREACHABLE_EXIT=75
 BROWSER_PARITY=0  # --browser-parity (or --preflight): Playwright headless-shell parity on each synced node
 PREFLIGHT=0       # --preflight: run scripts/preflight-node-capabilities.ts --json on each synced node
+CHECKS_ONLY=0     # --checks-only: no sync, only the requested post-sync checks
 RSYNC_BIN="${KOVO_RSYNC_BIN:-rsync}"
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -83,12 +88,17 @@ while [[ $# -gt 0 ]]; do
     --force) FORCE=1; shift ;;
     --browser-parity) BROWSER_PARITY=1; shift ;;
     --preflight) PREFLIGHT=1; BROWSER_PARITY=1; shift ;;
+    --checks-only) CHECKS_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die_usage "unknown argument: $1" ;;
   esac
 done
 
 (( HOST_FLAG == 0 || ALL_POOL_FLAG == 0 )) || die_usage "--all-pool and --host are mutually exclusive"
+if (( CHECKS_ONLY == 1 )); then
+  (( BROWSER_PARITY == 1 )) || die_usage "--checks-only requires --browser-parity or --preflight"
+  (( DRY_RUN == 0 && FORCE == 0 )) || die_usage "--checks-only excludes --dry-run and --force (nothing is synced)"
+fi
 ALL_POOL=0
 if (( ALL_POOL_FLAG == 1 )) || { (( HOST_FLAG == 0 )) && [[ -z "$HOST" ]]; }; then ALL_POOL=1; fi
 (( ALL_POOL == 1 )) || [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$ ]] || die_usage "invalid --host '${HOST}'"
@@ -117,6 +127,7 @@ if (( ALL_POOL == 1 )); then
   (( FORCE == 1 )) && pass+=(--force)
   (( BROWSER_PARITY == 1 )) && pass+=(--browser-parity)
   (( PREFLIGHT == 1 )) && pass+=(--preflight)
+  (( CHECKS_ONLY == 1 )) && pass+=(--checks-only)
   ok=0 unreachable=0 failed=0 hosts=""
   while IFS= read -r node; do
     [[ -n "$node" ]] || continue
@@ -239,6 +250,11 @@ post_sync_checks() {
   (( PREFLIGHT == 1 )) && node_preflight
   return 0
 }
+
+if (( CHECKS_ONLY == 1 )); then
+  post_sync_checks
+  exit 0
+fi
 
 # 1. Remote state: "<head-sha|-> <bare:true|false>".
 probe_rc=0

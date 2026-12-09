@@ -4,7 +4,7 @@
 # Usage:
 #   bash scripts/pool-join.sh <ssh-target> [--name <node-name>] [--pool-config <path>] [--foundry-dir <path>]
 #                             [--targets <csv>] [--ref <guardian-ref>] [--foundry-ref <foundry-ref>]
-#                             [--repo-dir <guardian-checkout>] [--with-creds] [--register-only] [--dry-run]
+#                             [--repo-dir <guardian-checkout>] [--with-creds] [--allow-ahead] [--register-only] [--dry-run]
 #
 #   <ssh-target>   passwordless SSH alias of the box (Tailscale MagicDNS name / ~/.ssh/config Host). It is also
 #                  the pool entry's `host`, so it must satisfy the scheduler's node-name charset (no user@).
@@ -18,6 +18,8 @@
 #   --repo-dir     local guardian checkout to sync from (default: the checkout holding this script).
 #   --with-creds   step 5: `node scripts/kovo-pool-sync.mjs --nodes <ssh-target> --with-creds --with-image` (model
 #                  profiles + owner-only credential files, keys on ssh stdin only); needs --ref == --foundry-ref branch.
+#   --allow-ahead  step 2 leaves a node checkout that is AHEAD of the local ref untouched (WARN) instead of failing
+#                  fast with NOT_READY before the minutes-long deps step.
 #   --register-only  only step 4 (pool registration); no SSH at all.
 #   --dry-run      print the ordered step plan + the generated pool entry; no SSH, no local writes.
 #
@@ -33,11 +35,12 @@
 #                 --with-creds), `git init -b <branch>` where absent (an existing checkout on another unborn/renamable
 #                 branch is realigned), then a secret-free git-bundle sync of the guardian and foundry refs through
 #                 scripts/sync-warm-farm.sh (committed history only, fast-forward only; no git config, no remotes,
-#                 no tokens).
+#                 no tokens). A REMOTE_AHEAD checkout -> NOT_READY (exit 1) unless --allow-ahead.
 #   3. deps       `npm ci` only when node_modules is missing or the package-lock.json sha256 stamp changed; build
 #                 kovo-worker:v4 only when it is missing or its kovo.worker.source_hash label != the worker/ hash.
-#   4. node-check `sync-warm-farm.sh --host <ssh-target> --browser-parity --preflight` (Playwright headless-shell
-#                 parity + scripts/preflight-node-capabilities.ts in the remote checkout); any failure -> NOT_READY.
+#   4. node-check `sync-warm-farm.sh --host <ssh-target> --checks-only --browser-parity --preflight` (no second sync:
+#                 Playwright headless-shell parity + scripts/preflight-node-capabilities.ts in the remote checkout as
+#                 step 2 left it, incl. an --allow-ahead newer checkout); any failure -> NOT_READY.
 #   5. creds      optional (--with-creds): kovo-pool-sync.mjs --nodes <ssh-target> --with-creds --with-image.
 #   6. register   atomic upsert (temp file + fsync + rename, via node) of the node entry; other nodes and unknown
 #                 keys are preserved, the result is validated with the scheduler's own parser before the rename.
@@ -61,7 +64,7 @@ REMOTE_FOUNDRY='~/guardian-lab/foundry'
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'
 
 TARGET="" NAME="" POOL_CONFIG="" FOUNDRY_DIR="" TARGETS="" REF="main" FOUNDRY_REF="main" REPO_DIR=""
-DRY_RUN=0 REGISTER_ONLY=0 WITH_CREDS=0
+DRY_RUN=0 REGISTER_ONLY=0 WITH_CREDS=0 ALLOW_AHEAD=0
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die_usage() {
@@ -86,6 +89,7 @@ while [[ $# -gt 0 ]]; do
     --foundry-ref) need_value "$@"; FOUNDRY_REF="$2"; shift 2 ;;
     --repo-dir) need_value "$@"; REPO_DIR="$2"; shift 2 ;;
     --with-creds) WITH_CREDS=1; shift ;;
+    --allow-ahead) ALLOW_AHEAD=1; shift ;;
     --register-only) REGISTER_ONLY=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -260,7 +264,8 @@ print_plan() {
     "(scripts/sync-warm-farm.sh, committed history only)"
   emit "  3. deps       npm ci iff node_modules missing or package-lock.json sha256 changed;" \
     "build kovo-worker:v4 iff missing or kovo.worker.source_hash != worker/ hash"
-  emit "  4. node-check scripts/sync-warm-farm.sh --host ${TARGET} --browser-parity --preflight (PREFLIGHT_FAILED -> NOT_READY)"
+  emit "  4. node-check scripts/sync-warm-farm.sh --host ${TARGET} --checks-only --browser-parity --preflight" \
+    "(PREFLIGHT_FAILED -> NOT_READY)"
   emit "  5. creds      ${CREDS_STEP}"
   emit "  6. register   atomic temp-file+rename upsert of node ${NAME} into ${POOL_CONFIG}"
   emit "  7. warm-farm  ${WARM_STEP}"
@@ -413,7 +418,11 @@ sync_repo() { # $1 = label, $2 = local checkout, $3 = remote dir, $4 = ref
   case "$status" in
     SYNCED | ALREADY_SYNCED) return 0 ;;
     REMOTE_AHEAD)
-      emit "WARN node=${NAME} ${1} checkout is ahead of local ${4}; left untouched"
+      if ((ALLOW_AHEAD == 0)); then # fail fast: never after minutes of deps installs (step 4 used to reject it)
+        emit "NOT_READY node=${NAME} step=sync-${1} missing=sync-${1}(REMOTE_AHEAD of local ${4}; pass --allow-ahead)"
+        exit 1
+      fi
+      emit "WARN node=${NAME} ${1} checkout is ahead of local ${4}; left untouched (--allow-ahead)"
       return 0
       ;;
     UNREACHABLE)
@@ -448,11 +457,11 @@ remote_step deps "$DEPS_SH"
 WORKER_HASH="$(kv worker_hash)"
 emit "DEPS node=${NAME} npm=$(kv npm) image=$(kv image) worker_hash=${WORKER_HASH:0:12}"
 
-# 4. node-check: the checkout is synced, so sync-warm-farm.sh only runs its post-sync checks here.
+# 4. node-check: step 2 settled the checkout (synced, or --allow-ahead left it newer), so only the checks run here.
 nc_out="" nc_rc=0
 nc_out="$(cd "$REPO_DIR" && KOVO_SSH_BIN="$SSH_BIN" KOVO_SSH_CONNECT_TIMEOUT="$CONNECT_TIMEOUT" KOVO_WARM_FARM_HOST="" \
-  bash "$SCRIPT_DIR/sync-warm-farm.sh" --host "$TARGET" --remote-repo "$REMOTE_REPO" --ref "$REF" --browser-parity --preflight \
-  </dev/null)" || nc_rc=$?
+  bash "$SCRIPT_DIR/sync-warm-farm.sh" --host "$TARGET" --remote-repo "$REMOTE_REPO" --ref "$REF" --checks-only \
+  --browser-parity --preflight </dev/null)" || nc_rc=$?
 nc_last="$(sed -n 's/^sync-warm-farm: \([A-Z_]*\)\(.*\)/\1\2/p' <<<"$nc_out" | tail -n1)"
 nc_status="${nc_last%% *}"
 emit "NODE_CHECK node=${NAME} status=${nc_status:-none} rc=${nc_rc}"

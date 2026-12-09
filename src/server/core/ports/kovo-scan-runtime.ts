@@ -549,6 +549,19 @@ export interface KovoScanRuntime {
   }
 }
 
+/**
+ * Run agent topology (C47-MWPI): `explicitOverride` pins the total agent count (Root + sub-workers) and wins over
+ * every scaled value; `maxAgents` only bounds the budget/window-scaled count. Absent => scaled from budget + window
+ * (`resolveMaxSubWorkers`); `max_children = max_agents - 1`, so `explicitOverride: 1` is a solo Root.
+ */
+export interface KovoConcurrencyTopology {
+  readonly explicitOverride?: number
+  readonly maxAgents?: number
+}
+
+/** Explicit terminal disposition the Root Agent's `finish_scan` reports (never inferred from narration). */
+export type TerminalDisposition = 'verified' | 'inconclusive' | 'budget' | 'deadline'
+
 export interface KovoEngineConfig {
   readonly target: string
   /** Hard USD budget for the run (the host enforces it through `telemetry.spendUsd()`). */
@@ -558,6 +571,8 @@ export interface KovoEngineConfig {
   readonly deadlineMs?: number
   /** Upstream run cancellation (the seam's run signal): aborting it stops every engine lane immediately. */
   readonly signal?: AbortSignal
+  /** Root Agent sub-worker topology; absent => budget/window-scaled (additive until the W1 cutover). */
+  readonly concurrencyTopology?: KovoConcurrencyTopology
 }
 
 export interface KovoEngineResult {

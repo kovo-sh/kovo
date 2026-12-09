@@ -115,9 +115,24 @@ function verifyFindingOracleOf(oracle: string): string {
   return given
 }
 
-/** The `verify_finding` family of a rejected proof round (an explicit known mode wins over the route oracle). */
-function rejectionFamilyOf(r: CodingProveRejection): string {
-  return r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+/**
+ * A route alias the catalog also settles as its own dialect mode (the `protocol_state` sub-oracles, `sqli_error`,
+ * `open_redirect`, ...): a distinct settlement, never a synonym, so it keys its own lead instead of collapsing onto
+ * whichever sibling alias `verifyFindingOracleOf` meets first. `null` when neither name is such an alias.
+ */
+function settledSubOracleOf(names: readonly (string | null)[]): string | null {
+  for (const raw of names) {
+    const name = raw?.trim().toLowerCase() ?? ''
+    const route = name ? resolveOracleRoute(name) : null
+    if (route?.aliases.includes(name) && route.dialects.some(d => d.mode === name)) return name
+  }
+  return null
+}
+
+/** The `verify_finding` family of a rejected proof round (known mode, then settled sub-oracle, then route oracle). */
+export function rejectionFamilyOf(r: CodingProveRejection): string {
+  if (r.mode && VERIFY_FINDING_ORACLES.has(r.mode)) return r.mode
+  return settledSubOracleOf([r.mode, r.oracle]) ?? verifyFindingOracleOf(r.oracle)
 }
 
 /**

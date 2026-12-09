@@ -719,3 +719,21 @@ export function withPrepassRequestCeiling<R extends string>(
 ): { readonly shouldStop?: () => R | typeof PREPASS_REQUEST_CEILING_STOP_REASON | null } {
   return withPrepassRequestCeilingWith(WORKLOAD_TABLES, input)
 }
+
+// ---- C47-MWPI W0-S1: multi-worker origin isolation physical ceilings (`boundary/transport/origin-quiesce-barrier.ts`) ----
+/** Physical deadlock guard: the longest one hop may wait at the origin quiesce barrier before failing closed. */
+export const ORIGIN_QUIESCE_WAIT_MAX_MS = 180_000
+/** Physical ceiling on one exclusive-prove hold; past it the barrier revokes the lease and marks its epoch uncertain. */
+export const ORIGIN_QUIESCE_HOLD_MAX_MS = 120_000
+/** Bounded per-worker barrier telemetry map; workers past it fold into one overflow bucket (truncation counted). */
+export const WORKER_TELEMETRY_MAX_BUCKETS = 256 // kovo-cap: physical: per-run worker telemetry map OOM bound
+/** Per-run active session-jar cap (replaces the broker-jar literal `12`; raising the hard ceiling needs sign-off). */
+const ORIGIN_ISOLATION_BUDGET_DEFAULTS = { maxActiveJarsPerRun: 12 } as const
+const ORIGIN_ISOLATION_BUDGET_HARD_CEILINGS = { maxActiveJarsPerRun: 12 } as const
+const ORIGIN_ISOLATION_BUDGET_ENV_KEYS = { maxActiveJarsPerRun: 'KOVO_MAX_ACTIVE_JARS_PER_RUN' } as const
+/** explicit > `KOVO_MAX_ACTIVE_JARS_PER_RUN` > default, clamped to the hard ceiling. */
+export function resolveMaxActiveJarsPerRun(explicit?: number, env?: Readonly<Record<string, string | undefined>>): number {
+  const key = 'maxActiveJarsPerRun'
+  const [fallback, hard] = [ORIGIN_ISOLATION_BUDGET_DEFAULTS[key], ORIGIN_ISOLATION_BUDGET_HARD_CEILINGS[key]]
+  return resolveBoundedBudgetCap(explicit, ORIGIN_ISOLATION_BUDGET_ENV_KEYS[key], fallback, hard, env)
+}

@@ -1,0 +1,135 @@
+/**
+ * The proof-script SDK declaration file (`kovo.d.ts`) a worker reads from the run-shared plane
+ * (`/kovo-shared/kovo-sdk/kovo.d.ts`, `layer: verify`): `SDK_SURFACE_SPEC` (the `kovo.*` sandbox API
+ * `openRoundSandbox` builds) rendered as an ambient `declare global { const kovo: KovoSandbox }` module, with one
+ * keyed `kovo.mint(kind, opts)` overload per mint kind and the oracle / dialect / mode unions joined from the ONE
+ * oracle manifest (`describeOracles()` over the schema-validated `prove-dialects.data.json`).
+ *
+ * Documentation only: nothing here admits, routes, or settles anything (the host stays the sole validator and every
+ * misuse still fails closed as `sandbox_api_misuse`). Workers open it on demand with `cat` / `rg`, so the prompt never
+ * carries it.
+ */
+import { describeOracles, type ProveOracleDescriptor } from './prove-oracle-routing.ts'
+import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
+
+const docComment = (lines: readonly string[], indent = ''): string =>
+  [
+    `${indent}/**`,
+    ...lines
+      .flatMap(l => l.split('\n'))
+      .map(l => `${indent} * ${l.replaceAll('*/', '*\\/')}`.trimEnd()),
+    `${indent} */`,
+  ].join('\n')
+
+function oracleMember(r: ProveOracleDescriptor): string {
+  const dialects = r.dialects.map(
+    d =>
+      `- \`${d.id}\`: mode \`${d.mode}\`, mints [${d.mintKinds.join(', ')}]` +
+      (d.requiresAnonControl ? ', requires an anonymous denied control' : ''),
+  )
+  return [
+    docComment(
+      [
+        `Settlement \`${r.settlement}\` (${r.readOnly ? 'read lease' : 'write lease'}), kernel class \`${r.kernelVulnClass}\`.`,
+        ...(r.aliases.length > 0 ? [`Aliases: ${r.aliases.map(a => `\`${a}\``).join(', ')}.`] : []),
+        ...(r.defaultMode !== undefined ? [`Default mode: \`${r.defaultMode}\`.`] : []),
+        ...(r.note !== undefined ? [r.note] : []),
+        ...(dialects.length > 0 ? ['Dialects:', ...dialects] : []),
+      ],
+      '  ',
+    ),
+    `  readonly ${r.canonical}: { readonly aliases: ${unionOf(r.aliases)} }`,
+  ].join('\n')
+}
+
+/** `KovoMintCatalog` entry + the keyed `kovo.mint(kind, opts)` overload that references it. */
+function mintDecls(kind: string, m: SdkMintSpec, dialectIds: readonly string[]) {
+  const doc = [m.doc, ...(dialectIds.length > 0 ? [`Dialects: ${dialectIds.join(', ')}.`] : [])]
+  const k = JSON.stringify(kind)
+  return {
+    catalog: `${docComment(doc, '  ')}\n  ${kind}: { opts: ${m.opts}; returns: ${m.returns} }`,
+    overload:
+      `${docComment([m.doc.split('\n')[0]!], '  ')}\n` +
+      `  (kind: ${k}, opts${m.optsRequired ? '' : '?'}: KovoMintCatalog[${k}]['opts']): ` +
+      `KovoMintCatalog[${k}]['returns']`,
+  }
+}
+
+/** Render the run's `kovo.d.ts` (deterministic: same catalogs, same bytes). */
+export function renderKovoSdkDts(): string {
+  const oracles = describeOracles()
+  const dialects = oracles.flatMap(r => r.dialects)
+  const modes = [
+    ...dialects.map(d => d.mode),
+    ...oracles.flatMap(r => (r.defaultMode ? [r.defaultMode] : [])),
+  ]
+  const timing = oracles
+    .filter(r => r.canonical === 'timing_dose')
+    .flatMap(r => r.dialects.map(d => d.mode))
+  const mints = Object.entries(SDK_SURFACE_SPEC.mints).map(([kind, m]) =>
+    mintDecls(
+      kind,
+      m,
+      dialects.filter(d => (d.mintKinds as readonly string[]).includes(kind)).map(d => d.id),
+    ),
+  )
+  const members = Object.entries(SDK_SURFACE_SPEC.members).map(
+    ([name, m]) =>
+      `${docComment(m.doc, '  ')}\n  readonly ${name}${m.optional ? '?' : ''}: ${m.type}`,
+  )
+  return [
+    docComment([
+      'Kovo proof-script SDK (generated from the host catalogs at run start; read-only).',
+      '',
+      'Proof / explore scripts run as async script bodies in a sandbox with exactly one global API, `kovo`, plus',
+      '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa` and `atob`. Submit with',
+      '`kovo-run --prove --oracle <KovoOracleName>`; the host settles every verdict, the script never confirms.',
+    ]),
+    'export {}',
+    '',
+    'declare global {',
+    'interface KovoOracleCatalog {',
+    oracles.map(oracleMember).join('\n'),
+    '}',
+    '',
+    '/** Canonical `--oracle` routes. */',
+    'type KovoCanonicalOracle = keyof KovoOracleCatalog',
+    '/** Every name `--prove --oracle` routes: canonical names plus their aliases / sub-oracles. */',
+    `type KovoOracleName = KovoCanonicalOracle | ${unionOf(oracles.flatMap(r => r.aliases))}`,
+    '/** Script modes (`--mode`) the dialect catalog and route defaults declare. */',
+    `type KovoProveMode = ${unionOf(modes)}`,
+    '/** Dialect ids of `prove-dialects.data.json`. */',
+    `type KovoProveDialectId = ${unionOf(dialects.map(d => d.id))}`,
+    '/** `kovo.mint("timingDose", { mechanism })` mechanisms (the timing_dose dialect modes). */',
+    `type KovoTimingMechanism = ${unionOf(timing)}`,
+    '',
+    'interface KovoMintCatalog {',
+    mints.map(m => m.catalog).join('\n'),
+    '}',
+    '',
+    '/** Every `kovo.mint(kind)` kind the host admits. */',
+    'type KovoMintKind = keyof KovoMintCatalog',
+    '/** `kovo.mint`: one keyed overload per kind (exact options and return shape). */',
+    'interface KovoMint {',
+    mints.map(m => m.overload).join('\n'),
+    '}',
+    '',
+    'interface KovoExchangeRoleCatalog {',
+    Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
+      .map(([role, doc]) => `${docComment([doc], '  ')}\n  ${role}: true`)
+      .join('\n'),
+    '}',
+    '',
+    '/** Role tags the host settlements read (`kovo.http(..., { role })`). */',
+    'type KovoExchangeRole = keyof KovoExchangeRoleCatalog',
+    SDK_SURFACE_SPEC.supportDeclarations,
+    '/** The proof-script sandbox API (no fetch, no require, no timers, no process). */',
+    'interface KovoSandbox {',
+    members.join('\n'),
+    '}',
+    '',
+    'const kovo: KovoSandbox',
+    '}',
+    '',
+  ].join('\n')
+}

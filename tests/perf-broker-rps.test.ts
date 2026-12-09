@@ -64,7 +64,8 @@ test('default RPS and external concurrency constants are raised safely while kee
   )
   assert.equal(peak, 4, `expected external origin peak in-flight to be 4, got ${peak}`)
 
-  // Verify 429 adaptive RPS halving still backs down smoothly from default 10 -> 5 -> 2 -> 1.
+  // Verify 429 adaptive RPS halving still backs down smoothly (10 -> 5 -> 2) once throttling escalates origin-wide:
+  // the first single-route 429 cools only `/a`; >= 2 distinct throttled templates escalate (W0-S4 route-scoped 429).
   let rateLimitedCalls = 0
   const rlOrigin = 'https://ratelimit.example.test'
   const rlBroker = new RequestBroker({
@@ -77,11 +78,11 @@ test('default RPS and external concurrency constants are raised safely while kee
   })
   const rlGrant = makeExternalGrant([rlOrigin])
   await rlBroker.executeHttp({ origin: rlOrigin, method: 'GET', pathAndQuery: '/a' }, rlGrant, AbortSignal.timeout(5_000))
-  assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 5)
+  assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, null, 'a single throttled route never halves origin RPS')
   await rlBroker.executeHttp({ origin: rlOrigin, method: 'GET', pathAndQuery: '/b' }, rlGrant, AbortSignal.timeout(5_000))
-  assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 2)
+  assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 5)
   await rlBroker.executeHttp({ origin: rlOrigin, method: 'GET', pathAndQuery: '/c' }, rlGrant, AbortSignal.timeout(5_000))
-  assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 1)
+  assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 2)
   assert.equal(rateLimitedCalls, 3)
 })
 

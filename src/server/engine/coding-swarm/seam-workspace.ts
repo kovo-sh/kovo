@@ -6,7 +6,8 @@
  *   - `openWorkspace` -> ONE dedicated (sticky) worker container per swarm worker: a private host scratch dir
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
  *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the ONE run-shared host-written
- *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs)
+ *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs,
+ *                        the generated `kovo-sdk/kovo.d.ts` proof-script SDK declarations)
  *                        read-only at `/kovo-shared`, identical for the Coordinator and every worker. The container
  *                        opens lazily on the
  *                        worker's first command; `release()` disposes it in `finally`. With a `runScratchDir` the
@@ -17,6 +18,7 @@
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
  */
+import { join } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type {
   RuntimeSandboxExecRequest,
@@ -24,11 +26,17 @@ import type {
   RuntimeSandboxPort,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
+  mkdirShared,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from '../../core/scratch/shared-plane-files.ts'
+import {
   prepareRunSharedDir,
   prepareStickyScratchDir,
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
@@ -106,6 +114,13 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
     try {
       deps.seedSharedPlane(dir.sharedDir)
+      // Read-only proof-script SDK at `/kovo-shared/kovo-sdk/kovo.d.ts` in every workspace (both seam modes).
+      mkdirShared(join(dir.sharedDir, 'kovo-sdk'))
+      writeFileAtomic(
+        join(dir.sharedDir, 'kovo-sdk', 'kovo.d.ts'),
+        renderKovoSdkDts(),
+        SHARED_FILE_MODE,
+      )
     } catch (err) {
       dir.cleanup()
       throw err
