@@ -74,6 +74,7 @@
     "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
+    "src/server/engine/coding-swarm/root-orchestration.ts::RootOrchestrator",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
@@ -317,6 +318,12 @@
       "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
       "owner": "bl5-h2-collapse-phase0-recon",
       "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/engine/coding-swarm/root-orchestration.ts::RootOrchestrator",
+      "owner": "c47-w0-s5",
+      "ticket": "C47-MWPI-W1-S4",
       "expires": "2026-12-23"
     },
     {
