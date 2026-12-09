@@ -70,6 +70,7 @@ import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { resolveRemoteRepoDir } from './lib/pool-remote-repo-dir.mjs'
 import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, poolConfigPath, validateRemoteRepoDir } from './lib/pool-registry.mts'
+import { runTagEnv } from './lib/pool-run-tag.mts'
 import { DEFAULT_JOB_KIND, DEFAULT_POOL, JOB_PROFILES, RESERVES, leaseTtlMs } from './lib/pool-profiles.mjs'
 import { REMOTE_DISK_PROBE_FIELDS, REMOTE_DISK_PROBE_SH, parseRemoteDiskFields } from './lib/pool-disk-quota.mjs'
 import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuota } from './lib/pool-disk-quota.mjs'
@@ -1013,6 +1014,7 @@ export async function runRemoteJob({
       KOVO_POOL_HOST: host,
       KOVO_POOL_REMOTE: '1',
       KOVO_POOL_JOB_KIND: jobKind,
+      ...runTagEnv(env), // a babysitter's tag-scoped remote abort sweep must match this run's remote cells
     }
     const jobScript = buildRemoteJobScript({
       remoteRepoDir: targetRepoDir,
