@@ -560,10 +560,11 @@ function missingVictimHop(
     return {
       reasonCode: 'setup_rejected_non2xx',
       hint:
+        redirectedSetupLine(setups) ??
         `The target rejected the owner setup carrying victimCanary (${setups.map(e => stepOf(exchanges, e)).join(', ')}` +
-        `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
-        'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
-        `CSRF, redirects) until it returns 2xx; ${setupStrictFormatAdvice(mode)}.`,
+          `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
+          'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
+          `CSRF) until it returns 2xx; ${setupStrictFormatAdvice(mode)}.`,
     }
   }
   if (seedSends.length > 0 && ownerSends.length === 0) {
@@ -585,6 +586,7 @@ function missingVictimHop(
   return {
     reasonCode: 'missing_host_victim_canary',
     hint:
+      (mode === 'read' ? '' : writeSeedPairLine(canaries, exchanges)) +
       ineligibleTargetedIdNote(exchanges) +
       (formatted.length > 0
         ? 'A formatted (slug/email/uuid) victimCanary settles as an observed object id (read mode only): the owner must read it back ' +
@@ -592,6 +594,28 @@ function missingVictimHop(
         : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
           "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant."),
   }
+}
+
+/** Owner setup answered only 3xx: prove-mode `kovo.http` never follows redirects, so a retry never reaches 2xx. */
+const redirectedSetupLine = (setups: readonly RecordedProveExchange[]): string | undefined =>
+  setups.every(e => e.status >= 300 && e.status < 400) && setups[0]
+    ? `${setups[0].actorPersona} setup returned HTTP ${setups[0].status} (PRG/redirect; followRedirects is ` +
+      'disabled in prove mode) — seed via a 2xx API/REST/AJAX write endpoint (or check Location for login ' +
+      'redirect) instead of retrying a 3xx form POST.'
+    : undefined
+
+/** Write / delete with no victimCanary: name the missing seed-pair half (mutation-only mint, GET/HEAD setup). */
+function writeSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly RecordedProveExchange[]) {
+  if (cs.some(c => c.kind === 'victimCanary')) return ''
+  const reads = xs.filter(e => e.roleTag === 'victimSetup' && /^(GET|HEAD)$/.test(e.method))
+  const why = cs.some(c => c.kind === 'mutationCanary')
+    ? 'mutationCanary was minted without victimCanary'
+    : reads.length > 0 &&
+      `victimSetup ${reads.map(e => stepOf(xs, e)).join(', ')} is a read, never a seed`
+  return why
+    ? "Write/delete mode requires BOTH kovo.mint('victimCanary') (sent in an owner 2xx write setup) AND " +
+        `kovo.mint('mutationCanary') (sent in the probe); ${why}.\n`
+    : ''
 }
 
 /** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included. */
