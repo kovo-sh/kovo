@@ -6,6 +6,7 @@ import type { RequestBroker } from './boundary/transport/broker.ts'
 import { parseSessionId } from './core/ids/custody-ids.ts'
 import { parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
 import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
+import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
 import { detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
@@ -277,7 +278,7 @@ function extractResultText(content: unknown, secrets: readonly NamedSecret[]): s
   return joined ? redact(joined, secrets).slice(0, 1200) : ''
 }
 
-export function readWorkerSession(storage: Store, runId: string, workerId: string): WorkerSessionData {
+export function readWorkerSession(storage: Store, runId: string, workerId: string): WorkerSessionData & { unreadableRows: number } {
   const run = storage.run(runId)
   const assignment = storage.runTelemetryRows.assignment(workerId)
   if (!assignment || assignment.runId !== run.id) {
@@ -291,6 +292,7 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
   ], 'worker session transcript')
 
   const turns: WorkerSessionTurn[] = []
+  let unreadableRows = 0
   const sessionId = parseSessionId(assignment.sessionId)
   if (sessionId === null) throw new Error('Worker assignment session id is not a custody token.')
   const sessionPath = join(storage.directory, 'agent-sessions', `${sessionId}.sqlite`)
@@ -299,23 +301,23 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
     try {
       sessionDb = new DatabaseSync(sessionPath, { readOnly: true })
       const rows = sessionDb
-        .prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC')
-        .all() as Array<{ id: number; commit_seq: number; record: string }>
+        .prepare('SELECT record FROM entries ORDER BY commit_seq ASC')
+        .iterate()
 
       const toolByCallId = new Map<string, WorkerSessionToolCall>()
       const proveCallIds = new Set<string>()
       let turnNo = 0
 
       for (const row of rows) {
-        let parsed: { model?: Array<Record<string, unknown>> } | null = null
-        try {
-          parsed = JSON.parse(row.record) as { model?: Array<Record<string, unknown>> }
-        } catch {
+        const record = typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
+        if (!record || typeof record !== 'object' || Array.isArray(record) ||
+            ('model' in record && !Array.isArray(record.model))) {
+          unreadableRows += 1
           continue
         }
-        const models = Array.isArray(parsed?.model) ? parsed.model : []
+        const models = (record as { model?: Array<Record<string, unknown>> }).model ?? []
         for (const msg of models) {
-          if (msg.role === 'assistant') {
+          if (msg?.role === 'assistant') {
             turnNo += 1
             const content = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : []
             const thinkingParts: string[] = []
@@ -323,11 +325,11 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
             const tools: WorkerSessionToolCall[] = []
 
             for (const block of content) {
-              if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+              if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
                 thinkingParts.push(redact(block.thinking.trim(), secrets))
-              } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+              } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
                 textParts.push(redact(block.text.trim(), secrets))
-              } else if (block.type === 'toolCall' && typeof block.name === 'string') {
+              } else if (block?.type === 'toolCall' && typeof block.name === 'string') {
                 const callId = typeof block.id === 'string' ? block.id : `tc-${turnNo}-${tools.length}`
                 const tc: WorkerSessionToolCall = {
                   id: callId,
@@ -353,7 +355,7 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
                 tools,
               })
             }
-          } else if (msg.role === 'toolResult') {
+          } else if (msg?.role === 'toolResult') {
             const callId = typeof msg.toolCallId === 'string' ? msg.toolCallId : ''
             const target = toolByCallId.get(callId)
             if (target) {
@@ -431,6 +433,7 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
     workerId: assignment.id,
     sessionId: assignment.sessionId,
     turns,
+    unreadableRows,
     artifacts,
   }
 }
