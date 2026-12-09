@@ -95,11 +95,11 @@ async function fixture(
   const dir = mkdtempSync(join(tmpdir(), 'kovo-next-nested-'))
   const repoDir = options.discovery === 'route-ir' ? join(dir, 'repo') : null
   if (repoDir) {
-    const routeDir = join(repoDir, 'app', declaredCollection)
-    mkdirSync(routeDir, { recursive: true })
+    // Route IR is the repo's declared spec (C42-W2-03): the collection is declared, not extracted from route files.
+    mkdirSync(repoDir, { recursive: true })
     writeFileSync(
-      join(routeDir, 'route.ts'),
-      'export function GET() { return Response.json({ data: [] }) }\n',
+      join(repoDir, 'openapi.json'),
+      JSON.stringify({ openapi: '3.0.3', paths: { [declaredCollection]: { get: {} } } }),
     )
   }
   const runtime = createKovoScanRuntime({
