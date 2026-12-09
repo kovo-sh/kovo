@@ -1091,8 +1091,8 @@ async function executePlan(plan, opts, deps) {
   logDispatchStart(plan, say)
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
-    const { inflightLedger, poolNodes } = deps
-    const batchDeps = { env, stdout: sink, stderr, hookDrainMs: HOOK_DRAIN_MS, inflightLedger, poolNodes }
+    const { inflightLedger, poolNodes, signalTarget } = deps // --dag: the DAG's per-run signal fan-out
+    const batchDeps = { env, stdout: sink, stderr, hookDrainMs: HOOK_DRAIN_MS, inflightLedger, poolNodes, signalTarget }
     let jobs
     try {
       ;({ jobs } = await (deps.runBatch ?? runBatch)(buildRunBatchOptions(plan, { hookCmd }), batchDeps))
@@ -1335,7 +1335,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   if (opts.dag) {
     // BH7-03: every eager DAG node shares ONE inflight ledger (cross-node load + a single POOL_FLOOR token).
     const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger({ env, stderr }) }
-    const executor = (p, o) => executeDispatch(p, o, dagDeps, planFor)
+    const executor = (p, o, nodeDeps) => executeDispatch(p, o, { ...dagDeps, ...nodeDeps }, planFor)
     const poolOk = () => poolConfigOk(env, deps, stderr)
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
