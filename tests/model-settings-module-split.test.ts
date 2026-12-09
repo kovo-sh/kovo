@@ -45,6 +45,7 @@ const FACADE_VALUE_EXPORTS = [
   'resolveCredentialsDir',
   'resolveProfilePoolForRole',
   'saveModelProfile',
+  'selectProfilePool',
   'saveModelSettings',
   'setModelProfileEnabled',
 ]

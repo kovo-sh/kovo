@@ -7,6 +7,15 @@ import { egressFetch } from '../boundary/egress/gateway.ts'
 import { isLocalModelEnvEnabled } from '../../domain.ts'
 import { LlmBudgetExceededError, LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import {
+  chatCompletionsFinishReason,
+  classifyLlmResponseSignals,
+  LLM_COUNTERS,
+  LLM_FINISH_COUNTERS,
+  responsesFinishReason,
+  type LlmFinishReason,
+  type LlmResponseSignals,
+} from '../core/ports/llm-telemetry.ts'
+import {
   createFailoverLlmPort,
   readUpstreamErrorBody,
   resolveEnabledProfilesFromDataDir,
@@ -61,63 +70,30 @@ function computeUsageUsd(
   return { inputTokens, cachedInputTokens, outputTokens, costUsd }
 }
 
-/** Fixed finish buckets metered as `llm.finish.<bucket>` (protocol enum values, never free text). */
-type RuntimeLlmFinishBucket = 'stop' | 'tool_calls' | 'length' | 'content_filter' | 'other'
-
-/** Structured per-call outcome signals handed to `onCall` beside the usage. */
-interface RuntimeLlmCallSignals {
-  readonly finish: RuntimeLlmFinishBucket
-  /** Explicit refusal (`message.refusal` / a `refusal` content part) or a `content_filter` finish. */
-  readonly refused: boolean
-  /** Neither text nor tool calls, and no refusal. */
-  readonly empty: boolean
-}
-
 interface ParsedLlmCall {
   readonly response: RuntimeLlmResponse
-  readonly signals: RuntimeLlmCallSignals
+  readonly signals: LlmResponseSignals
 }
 
-/** Runtime counter names for the per-call finish / refusal / empty-response signals. */
+/** Runtime counter names for the per-call finish / refusal / empty-response signals (canonical `LLM_COUNTERS`). */
 export const RUNTIME_LLM_SIGNAL_COUNTERS = {
-  refusals: 'llm.refusals',
-  emptyResponses: 'llm.empty_responses',
-  finishContentFilter: 'llm.finish.content_filter',
-  finishLength: 'llm.finish.length',
+  refusals: LLM_COUNTERS.refusals,
+  emptyResponses: LLM_COUNTERS.emptyResponses,
+  finishContentFilter: LLM_FINISH_COUNTERS.content_filter,
+  finishLength: LLM_FINISH_COUNTERS.length,
 } as const
-
-function chatFinishBucket(raw: unknown): RuntimeLlmFinishBucket {
-  switch (raw) {
-    case 'stop':
-    case 'tool_calls':
-    case 'length':
-    case 'content_filter':
-      return raw
-    default:
-      return 'other'
-  }
-}
-
-function responsesFinishBucket(
-  body: Record<string, unknown>,
-  hasToolCalls: boolean,
-): RuntimeLlmFinishBucket {
-  if (body.status === 'completed') return hasToolCalls ? 'tool_calls' : 'stop'
-  if (body.status !== 'incomplete') return 'other'
-  const details = (body.incomplete_details ?? {}) as Record<string, unknown>
-  if (details.reason === 'max_output_tokens') return 'length'
-  if (details.reason === 'content_filter') return 'content_filter'
-  return 'other'
-}
 
 function callSignals(
   response: RuntimeLlmResponse,
-  finish: RuntimeLlmFinishBucket,
+  finish: LlmFinishReason,
   explicitRefusal: boolean,
-): RuntimeLlmCallSignals {
-  const refused = explicitRefusal || finish === 'content_filter'
-  const empty = !refused && response.text === '' && response.toolCalls.length === 0
-  return { finish, refused, empty }
+): LlmResponseSignals {
+  return classifyLlmResponseSignals({
+    finish,
+    explicitRefusal,
+    hasText: response.text !== '',
+    hasToolCalls: response.toolCalls.length > 0,
+  })
 }
 
 function parseResponsesBody(
@@ -158,7 +134,7 @@ function parseResponsesBody(
     usage: computeUsageUsd(config, body.usage as Record<string, unknown> | undefined),
     model: typeof body.model === 'string' ? body.model : config.model,
   }
-  const finish = responsesFinishBucket(body, toolCalls.length > 0)
+  const finish = responsesFinishReason(body, toolCalls.length > 0)
   return { response, signals: callSignals(response, finish, explicitRefusal) }
 }
 
@@ -192,7 +168,11 @@ function parseChatCompletionsBody(
   const explicitRefusal = typeof message.refusal === 'string' && message.refusal.trim() !== ''
   return {
     response,
-    signals: callSignals(response, chatFinishBucket(first.finish_reason), explicitRefusal),
+    signals: callSignals(
+      response,
+      chatCompletionsFinishReason(first.finish_reason),
+      explicitRefusal,
+    ),
   }
 }
 
@@ -212,7 +192,7 @@ export function createOpenRouterLlmPort(
     readonly budgetUsd?: number
     readonly fetchImpl?: typeof fetch
     readonly sleepMs?: (ms: number) => Promise<void>
-    readonly onCall?: (usage: RuntimeLlmUsage, signals: RuntimeLlmCallSignals) => void
+    readonly onCall?: (usage: RuntimeLlmUsage, signals: LlmResponseSignals) => void
     /** One retried attempt: the failing status (0 = transport) and the backoff ms slept before the retry. */
     readonly onRetry?: (status: number, attempt: number, waitMs: number) => void
     readonly onBudgetExhausted?: () => void
@@ -337,11 +317,11 @@ export function resolveRuntimeLlm(
         ...(opts.llmFetchImpl ? { fetchImpl: opts.llmFetchImpl } : {}),
         ...(opts.llmSleepMs ? { sleepMs: opts.llmSleepMs } : {}),
         onCall: (usage, signals) => {
-          bump('llm.calls')
-          bump('llm.input_tokens', usage.inputTokens)
-          bump('llm.cached_input_tokens', usage.cachedInputTokens)
-          bump('llm.output_tokens', usage.outputTokens)
-          bump(`llm.finish.${signals.finish}`)
+          bump(LLM_COUNTERS.calls)
+          bump(LLM_COUNTERS.inputTokens, usage.inputTokens)
+          bump(LLM_COUNTERS.cachedInputTokens, usage.cachedInputTokens)
+          bump(LLM_COUNTERS.outputTokens, usage.outputTokens)
+          bump(LLM_FINISH_COUNTERS[signals.finish])
           if (signals.refused) bump(RUNTIME_LLM_SIGNAL_COUNTERS.refusals)
           if (signals.empty) bump(RUNTIME_LLM_SIGNAL_COUNTERS.emptyResponses)
         },

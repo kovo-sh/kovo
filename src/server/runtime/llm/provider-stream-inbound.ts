@@ -4,6 +4,14 @@
  */
 import type { ProviderSettings } from '../../../domain.ts'
 import { redactSecrets } from '../../boundary/egress/sanitizer.ts'
+import {
+  chatCompletionsFinishReason,
+  classifyLlmResponseSignals,
+  messagesFinishReason,
+  responsesFinishReason,
+  type LlmFinishReason,
+  type LlmResponseSignals,
+} from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   fields,
@@ -419,6 +427,91 @@ export function prepareDeltas(
   for (const group of groups.values())
     prepareFragments(group.parts, key, prepared, secrets, group.mode)
   return prepared
+}
+
+const nonEmptyString = (v: unknown): boolean => typeof v === 'string' && v.length > 0
+const RESPONSES_TERMINAL_EVENTS: ReadonlySet<string> = new Set([
+  'response.completed',
+  'response.incomplete',
+])
+
+/**
+ * Per-attempt response-signal observer over parsed inbound frames (all three wire protocols). Refusal parts and a
+ * `content_filter` / `refusal` finish are classified explicitly (the scrubber still redacts refusal text like any
+ * content channel) instead of being folded into ordinary text, and an empty completion is flagged. `snapshot()` is
+ * `null` until a terminal finish frame arrives (a dropped / stalled / errored stream has no finish).
+ */
+export class SseResponseSignalTracker {
+  private finish: LlmFinishReason | null = null
+  private explicitRefusal = false
+  private hasText = false
+  private hasToolCalls = false
+
+  feedData(data: Fields | '[DONE]' | undefined): void {
+    if (!data || data === '[DONE]') return
+    if (Array.isArray(data.choices)) {
+      for (const raw of data.choices) this.feedChatChoice(fields(raw))
+      return
+    }
+    const type = String(data.type)
+    if (type === 'response.output_text.delta') this.hasText ||= nonEmptyString(data.delta)
+    else if (type === 'response.refusal.delta' || type === 'response.refusal.done')
+      this.explicitRefusal = true
+    else if (type === 'response.output_item.added' || type === 'response.output_item.done')
+      this.feedResponsesItem(fields(data.item))
+    else if (RESPONSES_TERMINAL_EVENTS.has(type)) {
+      const response = fields(data.response) ?? {}
+      const output = Array.isArray(response.output) ? response.output : []
+      for (const item of output) this.feedResponsesItem(fields(item))
+      this.finish = responsesFinishReason(response, this.hasToolCalls)
+    } else if (type === 'content_block_start') {
+      const block = fields(data.content_block)
+      if (block?.type === 'tool_use') this.hasToolCalls = true
+      this.hasText ||= nonEmptyString(block?.text)
+    } else if (type === 'content_block_delta') {
+      const delta = fields(data.delta)
+      this.hasText ||= delta?.type === 'text_delta' && nonEmptyString(delta.text)
+    } else if (type === 'message_delta') {
+      const stop = fields(data.delta)?.stop_reason
+      if (stop !== undefined && stop !== null) {
+        this.finish = messagesFinishReason(stop)
+        if (stop === 'refusal') this.explicitRefusal = true
+      }
+    }
+  }
+
+  private feedChatChoice(choice: Fields | undefined): void {
+    const delta = fields(choice?.delta) ?? fields(choice?.message)
+    if (delta) {
+      this.hasText ||= nonEmptyString(delta.content)
+      this.explicitRefusal ||= nonEmptyString(delta.refusal)
+      this.hasToolCalls ||= Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0
+    }
+    const finishReason = choice?.finish_reason
+    if (finishReason !== undefined && finishReason !== null)
+      this.finish = chatCompletionsFinishReason(finishReason)
+  }
+
+  private feedResponsesItem(item: Fields | undefined): void {
+    if (!item) return
+    if (item.type === 'function_call' || item.type === 'custom_tool_call') this.hasToolCalls = true
+    if (item.type !== 'message' || !Array.isArray(item.content)) return
+    for (const raw of item.content) {
+      const part = fields(raw)
+      if (part?.type === 'refusal') this.explicitRefusal = true
+      else if (part?.type === 'output_text') this.hasText ||= nonEmptyString(part.text)
+    }
+  }
+
+  snapshot(): LlmResponseSignals | null {
+    if (this.finish === null) return null
+    return classifyLlmResponseSignals({
+      finish: this.finish,
+      explicitRefusal: this.explicitRefusal,
+      hasText: this.hasText,
+      hasToolCalls: this.hasToolCalls,
+    })
+  }
 }
 
 export function isData(line: string): boolean {

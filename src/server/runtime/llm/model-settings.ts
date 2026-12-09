@@ -335,6 +335,27 @@ export function resolveProfilePoolForRole(
   return primaryPool
 }
 
+/**
+ * The one profile-pool selector shared by the arena scan runtime (`resolveEnabledProfilesFromDataDir`), the in-process
+ * execution seam, and `scripts/preflight-provider-canary.mjs`: enabled and not breaker-`open`, highest priority first,
+ * and (when `profileFilter` is non-empty) only profiles whose name, model, or endpoint contains it. Fails closed: an
+ * explicit filter that matches nothing yields `[]`, never a silent fallback to an unrequested provider.
+ */
+export function selectProfilePool(
+  profiles: readonly ResolvedModelProfile[],
+  profileFilter: string | null = null,
+): ResolvedModelProfile[] {
+  const needle = (profileFilter ?? '').trim().toLowerCase()
+  const matches = (p: ResolvedModelProfile): boolean =>
+    !needle ||
+    p.name.toLowerCase().includes(needle) ||
+    p.model.toLowerCase().includes(needle) ||
+    p.endpoint.toLowerCase().includes(needle)
+  return profiles
+    .filter(p => p.enabled && p.healthState !== 'open' && matches(p))
+    .sort((a, b) => b.priority - a.priority)
+}
+
 export function recordProfileSuccess(profileId: string, storage: Store = defaultStore()): void {
   transientFailures.delete(profileId)
   persistWorkspaceProfileFailureMeta(storage, profileId, null)

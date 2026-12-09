@@ -35,7 +35,8 @@ import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.t
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import { createLlmTurnSource } from '../orchestration/run-session-turn-sources.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
-import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
+import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
+import { runTokenTelemetrySignalCounters } from '../runtime/llm/token-telemetry.ts'
 import type { Run, Store } from '../store.ts'
 import { composeRun, type RunComposeDeps } from './compose/compose-run.ts'
 
@@ -269,7 +270,7 @@ export async function createInProcessExecutionSeam(
       {
         storage,
         ...services,
-        profiles: privateModelProfiles(storage),
+        profiles: selectProfilePool(privateModelProfiles(storage)), // arena-runtime pool parity
         signal: opts.signal,
         maxDurationMs: opts.maxDurationMs,
         permitted: (r, origin) =>
@@ -317,8 +318,13 @@ export async function createInProcessExecutionSeam(
       principals,
       counters: () => ({ ...graph.trace.snapshot(), ...Object.fromEntries(counters) }),
       dispose: () =>
-        (disposing ??= opened
-          .dispose()
+        (disposing ??= Promise.resolve()
+          .then(() => {
+            // Prod provider signal counters (canonical `LLM_COUNTERS` keys), captured before disposal purges them.
+            for (const [key, n] of Object.entries(runTokenTelemetrySignalCounters(opened.run.id)))
+              bump(key, n)
+            return opened.dispose()
+          })
           .then(report => {
             bump('seam.in_process.scope_disposed', report.disposed)
             if (report.errors.length > 0)

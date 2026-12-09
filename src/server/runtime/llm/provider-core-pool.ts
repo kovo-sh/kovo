@@ -37,11 +37,26 @@ import { noteProfileCooldownHandoff, resolveSecretSource } from './provider-stre
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
 import { noteLatestProviderFailureForProfile } from './retry-backoff.ts'
 
+/** Provider back-pressure of one failed pool attempt: an HTTP 429 and the backoff slept before its same-profile retry. */
+interface PoolAttemptBackPressure {
+  readonly http429: boolean
+  readonly retryWaitMs: number
+}
+
+/** Back-pressure of a failed attempt (`waitMs` = the planned same-profile retry backoff, `null` when none). */
+function attemptBackPressure(
+  typed: ProviderFailureError | null,
+  waitMs: number | null,
+): PoolAttemptBackPressure {
+  return { http429: typed?.status === 429, retryWaitMs: waitMs ?? 0 }
+}
+
 function recordPoolAttemptFailureHelper(
   emitTelemetry: ReturnType<typeof createTelemetryEmitter>,
   candidate: ResolvedModelProfile,
   attemptState: { recorded: boolean } | undefined,
   willRetryOrFailover: boolean,
+  backPressure: PoolAttemptBackPressure,
 ): void {
   if (!emitTelemetry) return
   const meta = { profileId: candidate.id, providerName: candidate.name, model: candidate.model }
@@ -52,9 +67,10 @@ function recordPoolAttemptFailureHelper(
       retried: true,
       costUsd: 0,
       countCall: !attemptState?.recorded,
+      ...backPressure,
     })
   } else if (!attemptState?.recorded) {
-    emitTelemetry({ ...meta, outcome: 'error', costUsd: 0 })
+    emitTelemetry({ ...meta, outcome: 'error', costUsd: 0, ...backPressure })
   }
   if (attemptState) attemptState.recorded = true
 }
@@ -113,6 +129,7 @@ interface PoolCallContext {
     candidate: ResolvedModelProfile,
     attemptState: { recorded: boolean } | undefined,
     willRetryOrFailover: boolean,
+    backPressure: PoolAttemptBackPressure,
   ) => void
   readonly reportPoolCandidateFailure: (
     candidate: ResolvedModelProfile,
@@ -249,6 +266,7 @@ async function* runPoolCallAttempts(
                   candidate,
                   attemptTelemetryState,
                   retrySame || idx + 1 < ordered.length,
+                  attemptBackPressure(typed, plannedWaitMs),
                 )
                 break
               }
@@ -276,6 +294,7 @@ async function* runPoolCallAttempts(
                 candidate,
                 attemptTelemetryState,
                 waitMs !== null || idx + 1 < ordered.length,
+                attemptBackPressure(typed, waitMs),
               )
               if (waitMs === null) break
               transientAttempts++
@@ -288,7 +307,12 @@ async function* runPoolCallAttempts(
           if (res.stopReason === 'error') {
             const midTyped = resolveTypedFailure(res.errorMessage ?? 'Model error', emitted)
             if (midTyped && callBox) callBox.lastFailure = midTyped
-            recordPoolAttemptFailure(candidate, attemptTelemetryState, false)
+            recordPoolAttemptFailure(
+              candidate,
+              attemptTelemetryState,
+              false,
+              attemptBackPressure(midTyped, null),
+            )
           } else if (attemptBurstCooldownState.cooldown) {
             governor.noteThrottle('burst_cooldown')
             noteCandidateSuccess(
@@ -319,7 +343,12 @@ async function* runPoolCallAttempts(
           }
           const typed = resolveTypedFailure(error, false)
           if (!typed || !pool.canFailover(typed)) {
-            recordPoolAttemptFailure(candidate, attemptTelemetryState, false)
+            recordPoolAttemptFailure(
+              candidate,
+              attemptTelemetryState,
+              false,
+              attemptBackPressure(typed, null),
+            )
             const finalErr = typed ?? error
             if (callBox) {
               callBox.thrown = finalErr
@@ -335,6 +364,7 @@ async function* runPoolCallAttempts(
             candidate,
             attemptTelemetryState,
             waitMs !== null || idx + 1 < ordered.length,
+            attemptBackPressure(typed, waitMs),
           )
           if (waitMs === null) break
           transientAttempts++
@@ -487,7 +517,15 @@ export function providerPoolWithHost(
     candidate: ResolvedModelProfile,
     attemptState: { recorded: boolean } | undefined,
     willRetryOrFailover: boolean,
-  ) => recordPoolAttemptFailureHelper(emitTelemetry, candidate, attemptState, willRetryOrFailover)
+    backPressure: PoolAttemptBackPressure,
+  ) =>
+    recordPoolAttemptFailureHelper(
+      emitTelemetry,
+      candidate,
+      attemptState,
+      willRetryOrFailover,
+      backPressure,
+    )
   const reportPoolCandidateFailure = (
     candidate: ResolvedModelProfile,
     typed: ProviderFailureError,

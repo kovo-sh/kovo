@@ -61,6 +61,7 @@ import {
   verifyOutboundProviderRequestIntegrity,
 } from './provider-stream.ts'
 import type { SecretSource } from './provider-stream.ts'
+import { SseResponseSignalTracker } from './provider-stream-inbound.ts'
 import { runProviderBeforeRequestHooks, runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import { withParallelToolCalls } from './parallel-tool-calls.ts'
 import { reasoningUnsupportedRetryBody, withReasoningCapability } from './reasoning-capability.ts'
@@ -227,6 +228,12 @@ function makeFetch(
   const maxTransportRetries = options.maxTransportRetries !== undefined ? Math.max(0, Math.floor(options.maxTransportRetries)) : defaultMaxTransportRetries
   const retryBaseMs = options.transportRetryBaseMs !== undefined && Number.isFinite(options.transportRetryBaseMs) ? Math.max(0, Math.floor(options.transportRetryBaseMs)) : defaultTransportRetryBaseMs
   const getSecrets = (): readonly NamedSecret[] => resolveSecretSource(options.secrets)
+  /** Emit one attempt's telemetry and mark the attempt recorded (no-op without a telemetry sink). */
+  const recordAttempt = (event: Parameters<NonNullable<typeof emitTelemetry>>[0]): void => {
+    if (!emitTelemetry) return
+    emitTelemetry(event)
+    if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
+  }
 
   const send: typeof fetch = async (input, init) => {
     options.beforeCall?.()
@@ -387,10 +394,6 @@ function makeFetch(
           if (internal.attemptFailureState) internal.attemptFailureState.error = typedFailure ?? undefined
           if (retryTransientInFetch && typedFailure?.retryable && isTransientFailureStatus(effectiveStatus) && transportRetry < maxTransportRetries) {
             transportRetry += 1
-            if (emitTelemetry) {
-              emitTelemetry({ outcome: 'retried', retried: true, costUsd: 0 })
-              if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
-            }
             const waitMs = computeProviderRetryBackoffMs({
               retryAfterMs: typedFailure.retryAfterMs,
               attempt: transportRetry,
@@ -398,15 +401,13 @@ function makeFetch(
               maxBackoffMs: FAILURE_POLICY.transport.maxBackoffMs,
               maxRetryAfterMs: FAILURE_POLICY.transport.maxRetryAfterSleepMs,
             })
+            recordAttempt({ outcome: 'retried', retried: true, costUsd: 0, http429: effectiveStatus === 429, retryWaitMs: waitMs })
             if (waitMs > 0) {
               await delay(waitMs, undefined, { signal: totalSignal })
             }
             continue
           }
-          if (emitTelemetry && retryTransientInFetch) {
-            emitTelemetry({ outcome: 'error', costUsd: 0 })
-            if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
-          }
+          if (retryTransientInFetch) recordAttempt({ outcome: 'error', costUsd: 0, http429: effectiveStatus === 429 })
           const error = JSON.stringify({ error: { message } })
           recordResponse?.(error)
           return new Response(error, { status: effectiveStatus, headers: { 'content-type': 'application/json' } })
@@ -431,6 +432,7 @@ function makeFetch(
         // to the consumer before EOF, and flushes usage + transcript idempotently in finalize()
         // on normal EOF, timeout, error, or mid-stream consumer cancel/abort.
         const usageAccumulator = new SseUsageAccumulator()
+        const responseSignals = new SseResponseSignalTracker() // finish / refusal / empty classification
         const recordedParts: string[] = []
         const streamDecoder = new TextDecoder()
         const streamStartMs = Date.now()
@@ -523,17 +525,13 @@ function makeFetch(
               const isStalled = stalled
               const isAborted = !isStalled && streamAborted
               const isErrored = errored || (sawErrorFrame && retryTransientInFetch)
-              if (shouldEmitUsage || reasoningTokens > 0 || isStalled || truncatedToolCalls > 0 || isAborted || isErrored) {
-                const outcome: ProviderUsageTelemetryOutcome = isStalled
-                  ? 'stalled'
-                  : truncatedToolCalls > 0
-                    ? 'truncated'
-                    : isAborted
-                      ? 'aborted'
-                      : isErrored
-                        ? 'error'
-                        : 'ok'
-                emitTelemetry({
+              const signals = responseSignals.snapshot()
+              const notable = isStalled || truncatedToolCalls > 0 || isAborted || isErrored
+                || (signals !== null && (signals.refused || signals.empty || signals.finish === 'length'))
+              if (shouldEmitUsage || reasoningTokens > 0 || notable) {
+                const outcome: ProviderUsageTelemetryOutcome = isStalled ? 'stalled' : truncatedToolCalls > 0 ? 'truncated'
+                  : isAborted ? 'aborted' : isErrored ? 'error' : 'ok'
+                recordAttempt({
                   inputTokens: effectiveInputTokens,
                   cachedInputTokens: usage.cachedInputTokens, ...cacheWriteTelemetry(usage),
                   outputTokens: effectiveOutputTokens,
@@ -542,8 +540,8 @@ function makeFetch(
                   outcome,
                   stalled: isStalled,
                   truncatedToolCalls,
+                  ...signals,
                 })
-                if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
               }
             }
           }
@@ -617,6 +615,7 @@ function makeFetch(
           },
           onFrame: data => {
             usageAccumulator.feedData(data)
+            responseSignals.feedData(data)
             internal.argTracker?.feedData(data)
             if (data && data !== '[DONE]') {
               const t = data.type
@@ -722,29 +721,15 @@ function makeFetch(
             : firstEventTimeoutError()
           if (internal.attemptFailureState) internal.attemptFailureState.error = stallErr
           options.streamTelemetry?.recordStallAbort()
-          if (emitTelemetry) {
-            emitTelemetry({ outcome: 'stalled', stalled: true, costUsd: 0 })
-            if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
-          }
+          recordAttempt({ outcome: 'stalled', stalled: true, costUsd: 0 })
           throw stallErr
         }
         if (emitTelemetry || options.streamTelemetry) {
           const isStall = isStallAbortReason(totalSignal.aborted ? totalSignal.reason : error)
-          if (isStall) {
-            options.streamTelemetry?.recordStallAbort()
-          }
-          if (emitTelemetry) {
-            if (isStall) {
-              emitTelemetry({ outcome: 'stalled', stalled: true, costUsd: 0 })
-              if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
-            } else if (totalSignal.aborted) {
-              emitTelemetry({ outcome: 'aborted', costUsd: 0 })
-              if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
-            } else if (retryTransientInFetch) {
-              emitTelemetry({ outcome: 'error', costUsd: 0 })
-              if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
-            }
-          }
+          if (isStall) options.streamTelemetry?.recordStallAbort()
+          if (isStall) recordAttempt({ outcome: 'stalled', stalled: true, costUsd: 0 })
+          else if (totalSignal.aborted) recordAttempt({ outcome: 'aborted', costUsd: 0 })
+          else if (retryTransientInFetch) recordAttempt({ outcome: 'error', costUsd: 0 })
         }
         if (!totalSignal.aborted) {
           const classified = classifyProviderFailure(error, { emitted: false, profileId })
