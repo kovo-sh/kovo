@@ -122,7 +122,7 @@ describe('worker shell_exec session op', () => {
     assert.match(res.stdout, /^\d42\n15\n$/)
     assert.equal(res.stderr, 'err\n')
 
-    const env = await run({ command: 'env', env: { KOVO_SURFACE: '/surface' } })
+    const env = await run({ command: 'env', env: { KOVO_SHARED: '/kovo-shared' } })
     const keys = env.stdout
       .trim()
       .split('\n')
@@ -132,7 +132,7 @@ describe('worker shell_exec session op', () => {
       'HOME',
       'TMPDIR',
       'KOVO_REPO',
-      'KOVO_SURFACE',
+      'KOVO_SHARED',
       'KOVO_EXAMPLES',
       'KOVO_SCRATCH',
       'KOVO_RPC_SOCKET',
@@ -147,7 +147,7 @@ describe('worker shell_exec session op', () => {
         `unexpected env key ${key}`,
       )
     assert.ok(!env.stdout.includes(SECRET_SENTINEL), 'host secret leaked into shell env')
-    assert.match(env.stdout, /^KOVO_SURFACE=\/surface$/m)
+    assert.match(env.stdout, /^KOVO_SHARED=\/kovo-shared$/m)
     assert.match(env.stdout, new RegExp(`^KOVO_SCRATCH=${scratch}$`, 'm'))
     // Missing repo dir -> cwd falls back to scratch.
     assert.equal((await run({ command: 'pwd' })).stdout.trim(), scratch)
