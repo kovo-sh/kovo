@@ -67,11 +67,8 @@ const FACADE_RUNTIME_EXPORTS = [
 /** Sub-module helpers the facade consumes internally but never re-exports. */
 const FACADE_PRIVATE_HELPERS = [
   'extractPrefixedRunId',
-  'inferServiceScopeFromSuspect',
-  'inferSinkKindFromFactText',
   'makeBackedMap',
   'makeBackedSet',
-  'sinkCategoryAndSkills',
 ] as const
 
 describe('exec-dispatch facade split', () => {
