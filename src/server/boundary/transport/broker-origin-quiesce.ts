@@ -10,8 +10,8 @@
 import {
   type OriginQuiesceBarrier,
   OriginQuiesceBarrierRegistry,
-  OriginQuiesceError,
   type OriginQuiesceHop,
+  releaseHopLease,
   type OriginQuiesceLeaseSnapshot,
 } from './origin-quiesce-barrier.ts'
 import type { OriginQuiesceStamp } from './broker-types.ts'
@@ -34,15 +34,6 @@ export interface QuiesceHopInput {
 export interface QuiesceHopGrant {
   readonly stamp: OriginQuiesceStamp
   readonly release: () => void
-}
-
-/** Release a broker-owned per-hop lease; a run teardown that already disposed the barrier left nothing to release. */
-function releaseHopLease(barrier: OriginQuiesceBarrier, leaseToken: string): void {
-  try {
-    barrier.releaseLease(leaseToken)
-  } catch (err) {
-    if (!(err instanceof OriginQuiesceError && err.code === 'barrier_disposed')) throw err
-  }
 }
 
 export class BrokerOriginQuiesce {
