@@ -1,0 +1,256 @@
+/**
+ * Host OOB custody for `CodingProveHost` rounds (`layer: verify`).
+ *
+ *   - `kovo.mint('oobCanary')` under a `bound` port mints a REAL run-bound canary on the run's canary broker: the
+ *     handle substitutes to a routable broker callback URL (`<broker>/r/<token>`, with a per-token readback secret),
+ *     and `kovo.mint('oobCanary', { carrier: 'inert' })` to a second bare token (the non-fetching control twin).
+ *   - After an OOB-rule round (the kernel's own receipt rule for the route's vulnClass is `oob`), the host drains the
+ *     broker for a bounded window, then settles the round's recorded exchanges through the untouched kernel
+ *     `oob_custody` oracle (`assembleOobCustodyFromTrace` + `evaluateOobCustody`: live carrier, inert twin, K4 boundary
+ *     tier). Only a CONFIRMED kernel verdict lets the host record the carrier's observed broker callback into the run
+ *     fact log (`recordOobEvent`, stamped with the kernel-attested boundary bound to the kernel's probe exchange); its id
+ *     is then cited as `oobEventIds` on the `single_hop` receipt, which the kernel re-verifies from the fact log.
+ *
+ * Nothing is synthesized: callbacks come only from the broker's run-scoped records, and a rejected kernel verdict is
+ * relayed verbatim (its reason code), so a silent target / missing twin / blind webhook confirms nothing (0 FP).
+ */
+import { receiptRuleFor } from '../../proof-receipt.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
+import {
+  assembleOobCustodyFromTrace,
+  hostOobCollectorFromBroker,
+  type HostOobBrokerView,
+} from '../compiler/oob-custody-trace-assembly.ts'
+import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
+import { assertNever } from '../../run-status.ts'
+import {
+  evidenceFactLog,
+  type ProveEvidenceBinding,
+  type ProveOobCallback,
+  type ProveOobCarrier,
+  type ProveOobCustodyPort,
+  type ProveOobMint,
+} from './prove-host-ports.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+
+// kovo-cap: physical:PROVE_OOB_DRAIN_MS — wall-clock a settling OOB round waits for an async broker callback.
+export const PROVE_OOB_DRAIN_MS = 3_000
+/** Broker poll interval while draining (the broker records callbacks in memory; polling is a local read). */
+const PROVE_OOB_POLL_INTERVAL_MS = 25
+/** Kernel `oob_custody` classes; a route mode outside this set is relayed to the kernel unchanged (it rejects). */
+const OOB_CUSTODY_DEFAULT_CLASS = 'ssrf'
+/** Callback protocols the kernel can confirm on (DNS-only never confirms). */
+const CONFIRMING_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'https'])
+
+export const OOB_MINT_USAGE =
+  "kovo.mint('oobCanary', { carrier?: 'live' | 'inert' }) -> handle string. live (default) substitutes to the run's " +
+  'broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); inert substitutes to a ' +
+  "second bare broker token: send it in the SAME slot / route as the probe, tagged role:'control'."
+
+/** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
+export interface ProveOobBroker extends HostOobBrokerView {
+  issueReadbackToken(
+    runId: string,
+    label: string,
+    origin?: string,
+  ): { readonly token: string; readonly httpUrl: string }
+  mintCanary(runId: string, label: string, origin?: string): { readonly token: string }
+}
+
+/** Bind the run's canary broker as the prove host's OOB custody port. */
+export function bindBrokerOobCustody(
+  broker: ProveOobBroker,
+  runId: string,
+  targetOrigin: string | undefined,
+): ProveOobCustodyPort {
+  return {
+    kind: 'bound',
+    mintOobCallback: carrier => {
+      if (carrier === 'live') {
+        const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
+        return { token: m.token, carrier, value: m.httpUrl }
+      }
+      const m = broker.mintCanary(runId, 'coding-prove-oob-inert', targetOrigin)
+      return { token: m.token, carrier, value: m.token }
+    },
+    drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
+    collector: sessionExchanges => hostOobCollectorFromBroker(broker, runId, sessionExchanges),
+  }
+}
+
+function observedCallbacks(
+  broker: HostOobBrokerView,
+  runId: string,
+  tokens: readonly string[],
+): ProveOobCallback[] {
+  return tokens.flatMap(token =>
+    broker
+      .checkCanary(token, { runId })
+      .hits.flatMap(h =>
+        typeof h.timestamp === 'number' && Number.isSafeInteger(h.timestamp)
+          ? [{ token, protocol: h.protocol, receivedAtMs: h.timestamp }]
+          : [],
+      ),
+  )
+}
+
+/** Poll until any token has a confirming-protocol callback, the deadline passes, or `signal` aborts. */
+async function drainBrokerCallbacks(
+  broker: HostOobBrokerView,
+  runId: string,
+  tokens: readonly string[],
+  bound: { readonly deadlineMs: number; readonly signal: AbortSignal },
+): Promise<readonly ProveOobCallback[]> {
+  for (;;) {
+    const seen = observedCallbacks(broker, runId, tokens)
+    if (seen.some(c => CONFIRMING_PROTOCOLS.has(c.protocol))) return seen
+    if (bound.signal.aborted || Date.now() >= bound.deadlineMs) return seen
+    await new Promise<void>(resolve => {
+      const t = setTimeout(done, PROVE_OOB_POLL_INTERVAL_MS)
+      function done(): void {
+        clearTimeout(t)
+        bound.signal.removeEventListener('abort', done)
+        resolve()
+      }
+      bound.signal.addEventListener('abort', done, { once: true })
+    })
+  }
+}
+
+/** The `carrier` option of `kovo.mint('oobCanary', opts?)` (unknown keys / values fail fast as API misuse). */
+export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined): ProveOobCarrier {
+  const extra = Object.keys(mintOpts ?? {}).filter(k => k !== 'carrier')
+  const carrier = mintOpts?.['carrier'] ?? 'live'
+  if (extra.length > 0 || (carrier !== 'live' && carrier !== 'inert')) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("oobCanary"): unsupported options ${JSON.stringify(mintOpts)}`,
+      OOB_MINT_USAGE,
+    )
+  }
+  return carrier
+}
+
+/** Mint a real broker canary for a proof round, or `null` when no broker backs the host (legacy opaque handle). */
+export function mintRoundOobCanary(
+  port: ProveOobCustodyPort,
+  carrier: ProveOobCarrier,
+): ProveOobMint | null {
+  switch (port.kind) {
+    case 'bound':
+      return port.mintOobCallback(carrier)
+    case 'unavailable':
+      return null
+    default:
+      return assertNever(port, 'ProveOobCustodyPort')
+  }
+}
+
+/** Host attestation of one OOB-rule round (an ADT: `none` = the receipt carries no OOB citation). */
+export type ProveOobRoundAttestation =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'attested'
+      readonly oobEventIds: readonly string[]
+      /** The kernel's live-carrier probe exchange (the receipt target). */
+      readonly carrierExchangeId: string
+    }
+  | { readonly kind: 'rejected'; readonly reasonCode: string; readonly hint: string }
+
+export const NO_OOB_ATTESTATION: ProveOobRoundAttestation = Object.freeze({ kind: 'none' })
+
+/** True iff the kernel's own receipt rule for `vulnClass` is the out-of-band rule (needs cited OOB events). */
+export function isOobReceiptClass(vulnClass: string): boolean {
+  return receiptRuleFor(vulnClass, { oobEventIds: ['oob'] }).rule === 'oob'
+}
+
+const factStartMs = (f: Readonly<HostExchangeFact>): number =>
+  f.startedAt ?? f.timestampMs ?? Number.NaN
+
+/**
+ * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the kernel `oob_custody`
+ * oracle and, ONLY on a confirmed verdict, record the carrier's first post-send broker callback into the fact log with
+ * the kernel-attested boundary. A round that minted no live canary yields `none` (the kernel then rejects the receipt
+ * for its missing OOB event, as before).
+ */
+export async function attestRoundOobCustody(args: {
+  readonly port: ProveOobCustodyPort
+  readonly evidence: ProveEvidenceBinding
+  readonly runId: string
+  readonly mode: string | undefined
+  readonly mints: readonly ProveOobMint[]
+  readonly recordedRefs: readonly string[]
+  readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+}): Promise<ProveOobRoundAttestation> {
+  const { port } = args
+  if (port.kind === 'unavailable') {
+    return {
+      kind: 'rejected',
+      reasonCode: 'verify_backend_unavailable',
+      hint:
+        `No host OOB broker backs this prove host (${port.reason}): kovo.mint('oobCanary') is an opaque handle ` +
+        'here and an out-of-band callback cannot be observed. Prove this lead on a run with a canary broker.',
+    }
+  }
+  const factLog = evidenceFactLog(args.evidence)
+  const live = args.mints.filter(m => m.carrier === 'live')
+  if (!factLog || live.length === 0) return NO_OOB_ATTESTATION
+  const drainSignal = AbortSignal.timeout(PROVE_OOB_DRAIN_MS)
+  const callbacks = await port.drainOobEvents(
+    live.map(m => m.token),
+    { deadlineMs: Date.now() + PROVE_OOB_DRAIN_MS, signal: drainSignal },
+  )
+  args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
+  const facts = factLog.orderedExchanges(args.recordedRefs)
+  const collector = port.collector(() => facts)
+  const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
+  const verdict = dispatchNonAuthzCustody(
+    assembleOobCustodyFromTrace(vulnClass, facts, collector, args.runId).request,
+  )
+  if (!verdict.confirmed || verdict.witnessId === null || !verdict.boundaryTier) {
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${verdict.reasonCode}`)
+    return {
+      kind: 'rejected',
+      reasonCode: verdict.reasonCode,
+      hint:
+        `Kernel oob_custody rejected the round (${verdict.reasonCode}): ${verdict.reason}. ` +
+        `Host-observed broker callbacks on this round's live canaries: ${callbacks.length}. ${OOB_MINT_USAGE}`,
+    }
+  }
+  const carrier = facts.find(f => f.exchangeId === verdict.witnessId)
+  const sentAt = carrier ? factStartMs(carrier) : Number.NaN
+  const carried = carrier
+    ? live.filter(m =>
+        [
+          carrier.pathAndQuery,
+          ...Object.values(carrier.requestHeaders),
+          carrier.rawRequestBody ?? '',
+        ].some(v => v.toLowerCase().includes(m.token)),
+      )
+    : []
+  const hit = callbacks
+    .filter(c => CONFIRMING_PROTOCOLS.has(c.protocol) && carried.some(m => m.token === c.token))
+    .filter(c => !Number.isFinite(sentAt) || c.receivedAtMs >= sentAt)
+    .sort((a, b) => a.receivedAtMs - b.receivedAtMs)[0]
+  if (!carrier || !hit) {
+    // The kernel confirmed on a callback the drain no longer sees: never cite an event the host did not observe.
+    return {
+      kind: 'rejected',
+      reasonCode: 'oob_no_hit',
+      hint: 'The confirming broker callback is no longer observable on the kernel-selected carrier exchange.',
+    }
+  }
+  const event = factLog.recordOobEvent({
+    id: `oob:${hit.token}:${hit.receivedAtMs}`,
+    token: hit.token,
+    targetOrigin: carrier.origin,
+    delivered: true,
+    stage: 'immediate',
+    receivedAtMs: hit.receivedAtMs,
+    ...(Number.isFinite(sentAt)
+      ? { injectedAtMs: sentAt, latencyMs: Math.max(0, hit.receivedAtMs - sentAt) }
+      : {}),
+    custodyBoundary: { tier: verdict.boundaryTier, probeExchangeId: carrier.exchangeId },
+  })
+  args.onCounter?.('coding_prove.oob.event_recorded')
+  return { kind: 'attested', oobEventIds: [event.id], carrierExchangeId: carrier.exchangeId }
+}

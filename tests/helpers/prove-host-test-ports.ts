@@ -12,7 +12,12 @@ export function proveHostTestPorts(
   evidence: ProveEvidenceBinding = { kind: 'unbound', reason: 'test_no_fact_log' },
 ): Pick<
   import('../../src/server/verify/coding-prove/prove-host.ts').CodingProveHostOptions,
-  'evidence' | 'kernel' | 'endSession'
+  'evidence' | 'kernel' | 'endSession' | 'oobCustody'
 > {
-  return { evidence, kernel: createKernel(), endSession: NO_SESSION_JARS }
+  return {
+    evidence,
+    kernel: createKernel(),
+    endSession: NO_SESSION_JARS,
+    oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
+  }
 }

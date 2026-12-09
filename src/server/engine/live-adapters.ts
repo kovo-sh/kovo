@@ -31,6 +31,7 @@ import { isNonAuthzOracle, NON_AUTHZ_ORACLE_FAMILY } from '../verify/compiler/no
 import type { HostExchangeFact } from '../host-fact-log.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { hostOobCollectorFromBroker } from '../verify/compiler/oob-custody-trace-assembly.ts'
+import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
 import {
   mintTenancyCanaryIntoLedger,
   seedHostMintLedgerFromGrant,
@@ -561,6 +562,7 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       personas: grant.personas ?? new Map(),
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
       leadTap, // rejected proof rounds -> review leads (same tap as verify_finding rejections)
+      oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0]), // real kovo.mint('oobCanary')
       persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
         host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
     },

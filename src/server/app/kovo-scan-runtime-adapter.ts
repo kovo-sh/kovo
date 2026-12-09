@@ -1580,6 +1580,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       { byteBodies: true as const },
     ),
     endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
+    // The hosted adapter owns no canary broker: OOB-rule rounds settle glue `verify_backend_unavailable`.
+    oobCustody: { kind: 'unavailable', reason: 'hosted_adapter_no_oob_broker' },
     personas: personaSummaries,
     evidence: { kind: 'recorded', factLog, recordedIds },
     getRoleDenialWitnesses: filter => ledger.witnesses(filter),
