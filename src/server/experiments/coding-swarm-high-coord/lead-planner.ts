@@ -42,7 +42,10 @@ import {
 import type { HighCoordRepoPort } from './coordinator-tools.ts'
 import { buildSystemPrompt, PLAN_NUDGE_TURN, PLAN_RESUME_TURN, planAck } from './planner-prompts.ts'
 import { prioritizeSurface, tailPriorityOrder } from './surface-priority.ts'
-import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
+import {
+  type FamilyPriorityRanks,
+  wireTemplateIdentity,
+} from '../../core/coverage/obligation-priority.ts'
 
 export type LeadStatus = 'open' | 'stuck' | 'confirmed' | 'abandoned'
 
@@ -131,12 +134,15 @@ export class EscalationBoard {
     for (const wake of this.postWaiters.splice(0)) wake()
   }
 
-  /** True when a lead already targets the operation (any oracle) or a kernel receipt already settled it. */
+  /**
+   * True when a lead already targets the operation (any oracle; same `wireTemplateIdentity`, so distinct protocol
+   * opIds on one URL stay separate operations) or a kernel receipt already settled it.
+   */
   isOperationCovered(method: string, pathTemplate: string, opId?: string): boolean {
     const m = method.toUpperCase()
     const ops = [`${m} ${pathTemplate}`, ...(opId ? [opId] : [])]
-    for (const l of this.leads.values())
-      if (l.method === m && l.pathTemplate === pathTemplate) return true
+    const id = wireTemplateIdentity({ method: m, pathTemplate, ...(opId ? { opId } : {}) })
+    for (const l of this.leads.values()) if (wireTemplateIdentity(l) === id) return true
     return this.confirmed.some(c => ops.includes(c.opId))
   }
 
@@ -397,9 +403,11 @@ export class LeadPlanner {
   /**
    * Re-decomposition pass, called by the engine whenever the lead queue drained while the run budget remains: appends
    * a bounded coverage turn (explored leads, kernel-confirmed operations, wire templates no lead touched yet) to the
-   * same append-only conversation and asks for a fresh batch of uncovered leads. Returns the number of NEW leads posted.
+   * same append-only conversation and asks for a fresh batch of uncovered leads. `templates` is the LIVE host surface
+   * (operations discovered mid-run included). Returns the number of NEW leads posted.
    */
-  replan(): Promise<number> {
+  replan(templates: readonly RuntimeWireTemplate[]): Promise<number> {
+    this.templates = prioritizeSurface(templates, this.board.familyPriorityRanks)
     return this.planLoop('replan', async () => {
       this.replanPasses += 1
       this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.replan_passes`)
@@ -755,8 +763,9 @@ export class LeadPlanner {
         continue
       }
       const opId = str(l.opId)
+      const id = wireTemplateIdentity({ method, pathTemplate, ...(opId ? { opId } : {}) })
       const explored = [...this.board.leads.values()].some(
-        x => x.oracle === oracle && x.method === method && x.pathTemplate === pathTemplate,
+        x => x.oracle === oracle && wireTemplateIdentity(x) === id,
       )
       if (explored) {
         // A re-decomposition pass repeated an already-explored lead: never re-queue it (and never count it as new).
