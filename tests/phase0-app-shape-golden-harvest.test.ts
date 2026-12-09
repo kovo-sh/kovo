@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -56,7 +56,7 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
 
   async function project(staticAssets: readonly string[] = []) {
     // arena-race uses the minimal projector for every black-box cell, regardless of engine.
-    const projection = await runtime.projectSurface({ outDir: dir, mode: 'minimal', replay: true })
+    await runtime.projectSurface({ outDir: dir, mode: 'minimal' })
     const surface = runtime.surface.read()
     assert.ok(surface)
     const wire = runtime.vault.listTemplates()
@@ -120,7 +120,7 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
       }
     }
 
-    return { projection, surface, wire, expectOperation }
+    return { surface, wire, expectOperation }
   }
 
   return { ...server, runtime, project }
@@ -179,13 +179,10 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
       '/_next/static/chunks/app/orgs/%5BorgId%5D/items/%5BitemId%5D/settings/page.js'
     const settingsChunk = '/_next/static/chunks/settings.js'
     const action = '40abcdef1234567890abcdef1234567890abcdef12'
-    const { project, requests } = await fixture(t, (req, _body, res) => {
+    const { origin, runtime, project, requests } = await fixture(t, (req, _body, res) => {
       const owner = req.headers.cookie === `session=${SESSION}`
       if (req.url === '/') return res.writeHead(307, { location: parent }).end()
       if (req.url === parent) return html(res, `<script src="${routeChunk}"></script>`)
-      if (req.url === '/openapi.json') {
-        return json(res, { openapi: '3.1.0', paths: { [collection]: { get: {} } } })
-      }
       if (req.url === collection && owner) return json(res, { data: [{ id: 'itm_42' }] })
       if (req.url === settings && owner)
         return html(res, `<script src="${settingsChunk}"></script>`)
@@ -199,6 +196,12 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
       res.writeHead(404).end()
     })
 
+    // The owner's collection read was observed at the broker wire boundary (as in a captured session).
+    const prime = await runtime.broker.send('owner', {
+      method: 'GET',
+      url: `${origin}${collection}`,
+    })
+    assert.equal(prime.status, 200)
     const { surface, expectOperation } = await project([routeChunk, settingsChunk])
     const key = `POST ${settings}#next-action:${action}`
     assert.deepEqual(
@@ -217,32 +220,12 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     expectOperation(key, 'next-action')
   })
 
-  test('single-endpoint GraphQL retains two operation keys alongside the harvested schema', async t => {
+  test('single-endpoint GraphQL retains two operation keys', async t => {
     const fields = ['project', 'projects']
-    const introspection = {
-      data: {
-        __schema: {
-          queryType: { name: 'Query' },
-          mutationType: null,
-          types: [
-            {
-              name: 'Query',
-              kind: 'OBJECT',
-              fields: fields.map(name => ({
-                name,
-                args: [],
-                type: { kind: 'SCALAR', name: 'String' },
-              })),
-            },
-          ],
-        },
-      },
-    }
-    const { origin, runtime, project, requests } = await fixture(t, (req, body, res) => {
+    const { origin, runtime, project } = await fixture(t, (req, body, res) => {
       if (req.url === '/') return html(res, '<a href="/graphql">GraphQL</a>')
       if (req.url === '/graphql' && req.method === 'POST') {
         const { query } = JSON.parse(body) as { query: string }
-        if (query.includes('__schema')) return json(res, introspection)
         const field = fields.find(name => query === `{ ${name} }`)
         if (field !== undefined) return json(res, { data: { [field]: 'fixture project' } })
       }
@@ -260,23 +243,7 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
       assert.equal(response.status, 200)
     }
 
-    const { projection, surface, expectOperation } = await project()
-    assert.ok(
-      requests.some(
-        req => req.method === 'POST' && req.url === '/graphql' && req.body.includes('__schema'),
-      ),
-    )
-    const schema = JSON.parse(
-      readFileSync(join(projection.dir, 'graphql-schema.json'), 'utf8'),
-    ) as {
-      endpoint: string
-      operations: string[]
-    }
-    assert.equal(schema.endpoint, '/graphql')
-    assert.deepEqual(
-      schema.operations,
-      fields.map(field => `Query.${field}`),
-    )
+    const { surface, expectOperation } = await project()
     const keys = fields.map(field => `POST /graphql#gql:query:${field}`)
     assert.deepEqual(
       surface.templates
@@ -374,11 +341,7 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
       }),
     ])
 
-    const { projection, wire, expectOperation } = harvested
-    const js = JSON.parse(readFileSync(join(projection.dir, 'js-routes.json'), 'utf8')) as {
-      callPaths: string[]
-    }
-    assert.deepEqual(js.callPaths, [records])
+    const { wire, expectOperation } = harvested
     for (const asset of [script, css, icon]) {
       assert.ok(
         wire.some(row => row.pathTemplate === asset),

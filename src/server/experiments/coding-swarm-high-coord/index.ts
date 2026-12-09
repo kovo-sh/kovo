@@ -98,44 +98,31 @@ function totals(ctx: SwarmContext) {
   }
 }
 
-/** A wire template (broker vault or host `/surface/` projection) awaiting a host-projected verification lead. */
-interface ProjectedTemplate extends RuntimeWireTemplate {
-  readonly personas2xx: readonly string[]
-}
-
 /**
  * Vault + surface wire templates + the coverage ledger's open frontier (`coverageFrontierTemplates`: repo route IR and
  * black-box response edges, e.g. `#next-action:<id>` ops), one per operation identity (`wireTemplateIdentity`:
- * `METHOD template` plus its protocol opId, so distinct Server Actions / RPC operations on one URL never collapse),
- * live 2xx personas merged.
+ * `METHOD template` plus its protocol opId, so distinct Server Actions / RPC operations on one URL never collapse).
  */
-function surfaceTemplates(rt: HighCoordRuntime): ProjectedTemplate[] {
-  const byOp = new Map<string, ProjectedTemplate>()
-  const add = (t: RuntimeWireTemplate, personas2xx: readonly string[]): void => {
+function surfaceTemplates(rt: HighCoordRuntime): RuntimeWireTemplate[] {
+  const byOp = new Map<string, RuntimeWireTemplate>()
+  const add = (t: RuntimeWireTemplate): void => {
     if (!t.pathTemplate.startsWith('/')) return
     const key = wireTemplateIdentity(t)
-    const prev = byOp.get(key)
-    const merged = [...new Set([...(prev?.personas2xx ?? []), ...personas2xx])]
-    byOp.set(key, { ...(prev ?? t), personas2xx: merged })
+    if (!byOp.has(key)) byOp.set(key, t)
   }
-  for (const t of rt.vault.listTemplates()) add(t, [])
-  for (const t of rt.surface.read()?.templates ?? []) add(t, t.personas2xx)
-  for (const t of coverageFrontierTemplates(rt.coverage)) add(t, [])
+  for (const t of rt.vault.listTemplates()) add(t)
+  for (const t of rt.surface.read()?.templates ?? []) add(t)
+  for (const t of coverageFrontierTemplates(rt.coverage)) add(t)
   return [...byOp.values()]
 }
 
 /** Worker brief of a host-projected lead: the coordinator has not analyzed the operation yet. */
-function projectedBrief(t: ProjectedTemplate): string {
-  return [
-    'Host-projected surface lead (the coordinator is still decomposing the architecture): start from the wire shape.',
-    'Run a control vs. variant persona differential on this operation, resolving path parameters from live',
-    'responses first. If the observed behavior fits another kernel oracle better, settle that oracle instead;',
-    'call finish when no differential exists.',
-    t.personas2xx.length > 0 ? `Personas with a live 2xx replay: ${t.personas2xx.join(', ')}.` : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-}
+const PROJECTED_BRIEF = [
+  'Host-projected surface lead (the coordinator is still decomposing the architecture): start from the wire shape.',
+  'Run a control vs. variant persona differential on this operation, resolving path parameters from live',
+  'responses first. If the observed behavior fits another kernel oracle better, settle that oracle instead;',
+  'call finish when no differential exists.',
+].join(' ')
 
 /** A background planning pass, observed without ever leaving its rejection unhandled. */
 interface PlanningPass {
@@ -216,7 +203,7 @@ async function dispatchWaves(
     discovered.length - prioritizeSurface(discovered, board.familyPriorityRanks).length,
   )
   /** Live host surface (re-read: workers grow the vault / surface mid-run) minus every visited or settled operation. */
-  const unvisited = (): ProjectedTemplate[] =>
+  const unvisited = (): RuntimeWireTemplate[] =>
     prioritizeSurface(surfaceTemplates(rt), board.familyPriorityRanks).filter(
       t => !board.isOperationCovered(t.method, t.pathTemplate, t.opId),
     )
@@ -247,7 +234,7 @@ async function dispatchWaves(
         method: t.method,
         pathTemplate: t.pathTemplate,
         ...opId,
-        brief: projectedBrief(t),
+        brief: PROJECTED_BRIEF,
       })
       rt.telemetry.recordCounter('coding_swarm_high_coord.projected_leads')
       busy.add(leadFamilyOf(t))

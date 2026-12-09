@@ -719,7 +719,6 @@ describe('discovery engine providers and detectors', () => {
 
   const W2B_MOVES: ReadonlyArray<readonly [string, string]> = [
     ['src/server/phase0-recon.ts', 'src/server/discovery/providers/phase0-recon.ts'],
-    ['src/server/phase0-sibling-verbs.ts', 'src/server/discovery/providers/phase0-sibling-verbs.ts'],
     ['src/server/deterministic-engine.ts', 'src/server/discovery/detectors/deterministic-engine.ts'],
     ['src/server/coverage-gaps.ts', 'src/server/discovery/audit/coverage-gaps.ts'],
   ]

@@ -4,7 +4,7 @@
  *
  * Sources (all host-owned; the seeder parses no `/surface/` file itself):
  *   - `rt.surface.read()` — the host's validated read-back of the projected `/surface/` directory: wire templates
- *     (+ provenance and live 2xx personas), role-denial pairs, repo-test routes, and `priorityHints` (the projected
+ *     (+ provenance), role-denial pairs, and `priorityHints` (the projected
  *     `git-priority-hints.json` focus list + `ghsa-variant-leads.json` unedited variant siblings, when present);
  *   - `rt.vault.listTemplates()` — broker-observed wire templates;
  *   - `rt.coverage.frontier()` — the coverage ledger's open obligations (repo route IR, sink hypotheses, black-box
@@ -65,15 +65,8 @@ const SURFACE_PROTOCOL: Readonly<Record<OperationProtocol, SurfaceProtocol>> = {
   jsonrpc: 'jsonrpc',
   rest: 'rest',
 }
-/** Where an op came from: the broker vault, a projected template source, a mined repo-test route, or the ledger frontier. */
-type SurfaceSource =
-  | 'vault'
-  | 'captured'
-  | 'repo_test'
-  | 'replay_2xx'
-  | 'test_route'
-  | 'role_denial'
-  | 'coverage_frontier'
+/** Where an op came from: the broker vault, a projected template source, a role-denial pair, or the ledger frontier. */
+type SurfaceSource = 'vault' | 'captured' | 'role_denial' | 'coverage_frontier'
 
 /** Secret-free persona metadata (`RuntimePersonaSummary` on the hosted runtime). */
 export interface SurfacePersona {
@@ -377,12 +370,7 @@ function foldSurface(rt: SeederRuntime): {
   const folder = new OpFolder()
   for (const t of rt.vault.listTemplates()) folder.add(t.method, t.pathTemplate, t.opId, ['vault'])
   const snapshot = rt.surface.read()
-  for (const t of snapshot?.templates ?? []) {
-    folder.add(t.method, t.pathTemplate, t.opId, t.sources, t.personas2xx)
-  }
-  for (const r of snapshot?.testRoutes ?? []) {
-    folder.add(r.method, r.path, undefined, ['test_route'], r.live2xxPersonas)
-  }
+  for (const t of snapshot?.templates ?? []) folder.add(t.method, t.pathTemplate, t.opId, t.sources)
   for (const t of coverageFrontierTemplates(rt.coverage)) {
     folder.add(t.method, t.pathTemplate, t.opId, ['coverage_frontier'])
   }

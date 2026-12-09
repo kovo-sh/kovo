@@ -8,7 +8,6 @@ import type {
 } from '../../../invariant-synthesizer.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { ProgramGraph } from '../../graph/program-graph.ts'
-import type { SiblingVerbOriginSnapshot } from '../phase0-sibling-verbs.ts'
 import type {
   EdgeProtectedOriginRecord,
   EdgeProtectionVendor,
@@ -134,7 +133,6 @@ export interface Phase0RunCtx {
   }
   hostsDone: number
   hostsStarted: number
-  siblingVerbOrigins: Map<string, SiblingVerbOriginSnapshot>
   visibleToPersonas: Record<string, string[]>
   paramDiscovery: ParamDiscoverySummary
   runtimeSpaRoutes: RuntimeSpaRoute[]

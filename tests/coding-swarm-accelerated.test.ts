@@ -70,21 +70,10 @@ const engine = () => resolveExperimentEngine('coding-swarm-accelerated').engine
 
 const SNAPSHOT: RuntimeSurfaceSnapshot = {
   templates: [
-    {
-      method: 'GET',
-      pathTemplate: '/api/orders/:id',
-      sources: ['captured', 'replay_2xx'],
-      personas2xx: ['user-a', 'admin-a'],
-    },
-    {
-      method: 'POST',
-      pathTemplate: '/graphql',
-      opId: 'gql:createOrder',
-      sources: ['captured'],
-      personas2xx: [],
-    },
-    { method: 'GET', pathTemplate: '/api/search', sources: ['repo_test'], personas2xx: [] },
-    { method: 'POST', pathTemplate: '/api/export', sources: ['captured'], personas2xx: [] },
+    { method: 'GET', pathTemplate: '/api/orders/:id', sources: ['captured'] },
+    { method: 'POST', pathTemplate: '/graphql', opId: 'gql:createOrder', sources: ['captured'] },
+    { method: 'GET', pathTemplate: '/api/search', sources: ['captured'] },
+    { method: 'POST', pathTemplate: '/api/export', sources: ['captured'] },
   ],
   roleDenials: [
     {
@@ -95,17 +84,6 @@ const SNAPSHOT: RuntimeSurfaceSnapshot = {
       deniedStatus: 403,
     },
   ],
-  testRoutes: [
-    {
-      method: 'POST',
-      path: '/api/session/refresh',
-      testFile: 'test/session.test.ts',
-      line: 12,
-      occurrences: 2,
-      live2xxPersonas: ['anonymous'],
-    },
-  ],
-  miningCoverage: null,
   priorityHints: {
     focus: ['src/orders.ts', 'src/export.ts', 'src/search.ts'],
     variantLeads: [
@@ -318,7 +296,6 @@ test('seeding folds the host surface read-back + priority hints into disjoint, n
   assert.equal(new Set(opIds).size, opIds.length, 'every op lands in exactly one packet')
   assert.ok(opIds.includes('gql:createOrder'))
   assert.ok(opIds.includes('DELETE /api/orders/:id'), 'unmatched role denial seeds its own op')
-  assert.ok(opIds.includes('POST /api/session/refresh'), 'repo-test route folded')
   assert.equal(opIds.filter(id => id === 'GET /api/search').length, 1, 'vault + snapshot dedupe')
   for (const p of seeded.packets) assert.ok(p.ops.length > 0, `${p.area} starved`)
   const gql = seeded.packets.flatMap(p => p.ops).find(o => o.opId === 'gql:createOrder')
@@ -1210,30 +1187,28 @@ const familyName = (i: number): string =>
 
 /** Multi-version API surface: many `/api/v2` families, anonymous entry routes, build chunks, few `/api/v1` ops. */
 function multiVersionSnapshot(v2Families: number): RuntimeSurfaceSnapshot {
-  const t = (method: string, pathTemplate: string, personas2xx: readonly string[] = []) => ({
+  const t = (method: string, pathTemplate: string) => ({
     method,
     pathTemplate,
     sources: ['captured' as const],
-    personas2xx: [...personas2xx],
   })
   return {
     ...SNAPSHOT,
     roleDenials: [],
-    testRoutes: [],
     templates: [
       ...Array.from({ length: v2Families }, (_, i) =>
         t('GET', `/api/v2/management/${familyName(i)}/:id`),
       ),
       t('PUT', '/api/v2/management/a/:id'),
       t('GET', '/api/v2/management/a'),
-      t('POST', '/api/auth/signin', ['anonymous']),
-      t('GET', '/api/auth/session', ['anonymous', 'user-a']),
-      t('GET', '/api/auth/providers', ['anonymous']),
+      t('POST', '/api/auth/signin'),
+      t('GET', '/api/auth/session'),
+      t('GET', '/api/auth/providers'),
       t('GET', '/_next/static/chunks/app-page.js'),
       t('GET', '/_next/static/css/layout.css'),
       t('GET', '/_next/static/media/inter.woff2'),
       t('GET', '/api/v1/management/surveys'),
-      t('GET', '/api/v1/management/surveys/:id', ['user-a']),
+      t('GET', '/api/v1/management/surveys/:id'),
       t('DELETE', '/api/v1/management/responses/:id'),
     ],
   }

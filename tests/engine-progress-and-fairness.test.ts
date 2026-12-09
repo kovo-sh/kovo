@@ -300,12 +300,10 @@ describe('high-coord turn fairness', () => {
 
 const SNAPSHOT: RuntimeSurfaceSnapshot = {
   templates: [
-    { method: 'GET', pathTemplate: '/api/a/:id', sources: ['captured'], personas2xx: [] },
-    { method: 'POST', pathTemplate: '/api/b', sources: ['captured'], personas2xx: [] },
+    { method: 'GET', pathTemplate: '/api/a/:id', sources: ['captured'] },
+    { method: 'POST', pathTemplate: '/api/b', sources: ['captured'] },
   ],
   roleDenials: [],
-  testRoutes: [],
-  miningCoverage: null,
   priorityHints: { focus: [], variantLeads: [] },
 }
 

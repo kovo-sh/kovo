@@ -654,8 +654,6 @@ export function phase0OriginClose(run: Phase0RunCtx, oc: Phase0OriginCtx): void 
     runId,
     scopeRevision,
     noteTruncation,
-    siblingVerbOrigins,
-    perOriginCap,
     emitPhase0Stage,
     hostsTotal,
   } = run
@@ -676,13 +674,6 @@ export function phase0OriginClose(run: Phase0RunCtx, oc: Phase0OriginCtx): void 
     MAX_JS_REQ_PARAMS_PER_CHUNK,
     MAX_JS_ROUTE_TABLE_PER_CHUNK,
     MAX_TRPC_PROCS_PER_CHUNK,
-    softNotFoundResponse,
-    idsByCollection,
-    navVisited,
-    discoveredCandidatePaths,
-    probedPaths,
-    lowPrivOriginPersonas,
-    rejectedPersonas,
   } = oc
   // 2g. Persona-union visibility: persist `visibleToPersonas` on discovered endpoints and surface
   // admin/privileged routes immediately instead of waiting for a later probe pass.
@@ -751,16 +742,6 @@ export function phase0OriginClose(run: Phase0RunCtx, oc: Phase0OriginCtx): void 
   noteTruncation('js_request_params', MAX_JS_REQ_PARAMS_PER_CHUNK, oc.jsReqParamsObserved, origin)
   noteTruncation('js_route_table', MAX_JS_ROUTE_TABLE_PER_CHUNK, oc.jsRouteTableObserved, origin)
   noteTruncation('trpc_procedures', MAX_TRPC_PROCS_PER_CHUNK, oc.trpcProcsObserved, origin)
-  siblingVerbOrigins.set(origin, {
-    requestsUsed: oc.originUsed,
-    perOriginCap,
-    halted: oc.originHalted,
-    isSoftNotFound: softNotFoundResponse,
-    idsByCollection,
-    observedConcretePaths: [...navVisited, ...discoveredCandidatePaths],
-    probedKeys: probedPaths,
-    persona: lowPrivOriginPersonas.find(h => !rejectedPersonas.has(h)),
-  })
   run.hostsDone += 1
   emitPhase0Stage(
     'auth_privileged',

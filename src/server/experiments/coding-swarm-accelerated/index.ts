@@ -1,8 +1,8 @@
 /**
  * Experiment `coding-swarm-accelerated` (C38 Challenger: pre-seeded area-and-oracle swarm) engine entry.
  *
- *   1. $0 surface seeding (`seedSurface`): the host's `/surface/` read-back (wire templates, role denials, repo-test
- *      routes, and the projected `git-priority-hints.json` + `ghsa-variant-leads.json` priority hints) plus the broker
+ *   1. $0 surface seeding (`seedSurface`): the host's `/surface/` read-back (wire templates, role denials, and the
+ *      projected `git-priority-hints.json` + `ghsa-variant-leads.json` priority hints) plus the broker
  *      vault fold into four DISJOINT area-and-oracle packets (`authz_tenancy`, `query_and_expr`, `file_and_oob`,
  *      `session_and_state`) with a starvation repair pass, in white-box and black-box (`repo: null`) runs alike.
  *   2. Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and

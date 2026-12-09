@@ -366,10 +366,9 @@ async function seedFromRepo(
 }
 
 /**
- * Seed route operations and facts from the host-projected `/surface/` (`rt.surface`): projected wire templates
- * (replay-confirmed templates seed first and post which personas got the 2xx), ledger-backed live role-denial pairs,
- * (accelerated white-box) where repo tests exercise each route plus what the mining ceilings left unmined, and the
- * repo priority hints (release-diff / variant-sibling focus files, pre-computed advisory variant leads).
+ * Seed route operations and facts from the host-projected `/surface/` (`rt.surface`): projected wire templates,
+ * ledger-backed live role-denial pairs, and the repo priority hints (release-diff / variant-sibling focus files,
+ * pre-computed advisory variant leads).
  */
 function seedFromSurface(
   ctx: SliceContext,
@@ -377,20 +376,7 @@ function seedFromSurface(
 ): void {
   const surface = ctx.rt.surface.read()
   if (!surface) return
-  const live = surface.templates.filter(t => t.personas2xx.length > 0)
-  for (const t of [...live, ...surface.templates.filter(t => t.personas2xx.length === 0)]) {
-    add(t.method, t.pathTemplate)
-  }
-  for (const t of live) {
-    ctx.board.post({
-      kind: 'repo_fact',
-      sliceId: 'bootstrap',
-      area: areaOf(t.pathTemplate),
-      opId: `${t.method.toUpperCase()} ${t.pathTemplate}`,
-      persona: t.personas2xx[0]!,
-      note: `live_2xx=${t.personas2xx.join(',')} sources=${t.sources.join('+')}`,
-    })
-  }
+  for (const t of surface.templates) add(t.method, t.pathTemplate)
   for (const d of surface.roleDenials) {
     ctx.board.post({
       kind: 'role_denial_pair',
@@ -399,21 +385,6 @@ function seedFromSurface(
       opId: `${d.method.toUpperCase()} ${d.path}`,
       persona: d.deniedPersona,
       note: `allowed=${d.allowedPersona} denied=${d.deniedPersona}:${d.deniedStatus}`,
-    })
-  }
-  for (const r of surface.testRoutes) {
-    ctx.board.post({
-      kind: 'repo_fact',
-      sliceId: 'bootstrap',
-      area: areaOf(r.path),
-      opId: `${r.method} ${r.path}`,
-      note: [
-        `tested_in=${r.testFile}:${r.line}`,
-        `occurrences=${r.occurrences}`,
-        r.live2xxPersonas.length > 0
-          ? `live_2xx=${r.live2xxPersonas.join(',')}`
-          : 'replay_unconfirmed',
-      ].join(' '),
     })
   }
   // Repo priority hints (advisory): ordered release-diff / variant-sibling focus files and pre-computed variant leads.
@@ -432,27 +403,6 @@ function seedFromSurface(
       area: '/',
       priority: lead.status === 'unpatched' ? 'high' : 'normal',
       note: `variant_lead sibling=${lead.sibling} patched=${lead.patchedFile} status=${lead.status} score=${lead.score}`,
-    })
-  }
-  const cov = surface.miningCoverage
-  if (cov) {
-    const stacks = Object.entries(cov.stacks).filter(([, n]) => n > 0)
-    const unmined = [
-      cov.truncated ? 'walk_truncated' : '',
-      cov.depthTruncatedDirs > 0 ? `depth_truncated_dirs=${cov.depthTruncatedDirs}` : '',
-      cov.oversizeSkipped > 0 ? `oversize_skipped=${cov.oversizeSkipped}` : '',
-      cov.unreadableDirs + cov.unreadableFiles > 0
-        ? `unreadable=${cov.unreadableDirs + cov.unreadableFiles}`
-        : '',
-    ].filter(Boolean)
-    ctx.board.post({
-      kind: 'repo_fact',
-      sliceId: 'bootstrap',
-      area: '/',
-      note: [
-        `test_stacks=${stacks.map(([l, n]) => `${l}:${n}`).join(',') || 'none'}`,
-        unmined.length > 0 ? `unmined=${unmined.join(',')}` : 'mining_complete',
-      ].join(' '),
     })
   }
 }

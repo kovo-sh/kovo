@@ -2,17 +2,15 @@
  * Runtime `/surface/` binding for `createKovoScanRuntime`: projects the secret-free coding surface through the run's
  * own broker and serves it back to engines through the `surface` port.
  *
- *   - replay transport: one discovery-SPI `createScopedHttpClient` per persona whose send port is the runtime broker
- *     (no redirect following), so every replayed exchange lands in the fact log, the captured-wire vault, and the
- *     authoritative `LiveRoleDenialLedger` — there is no second transport stack;
- *   - replay budget: the registered workload-scaled pre-swarm hydration ceiling
- *     (`resolveStaticObligationFallbackBudget`), split evenly across persona clients;
+ *   - landing exchange: one anonymous `GET <targetUrl>` through the broker (no redirect following) at the start of
+ *     every projection, so it lands in the fact log and captured-wire vault like any other exchange; its response
+ *     feeds the Next.js action lane's gate (`kovo-scan-next-action-harvest.ts`). A transport error is counted
+ *     (`surface.landing.transport_error`) and projection continues without the signal;
+ *   - Next.js action lane: only on an observed Next.js signal, authenticated App Router pages + anonymous chunk
+ *     fetches, all dialed through the same scope-jailed broker and fact-logged;
  *   - role denials: `role-denials.json` is written from the ledger's pairs, never re-classified here;
- *   - live black-box harvest (Layer 3, every run): anonymous artifacts, then (only on an observed Next.js signal)
- *     authenticated App Router pages + anonymous chunk fetches (`kovo-scan-next-action-harvest.ts`), all dialed
- *     through the same scope-jailed broker and fact-logged;
- *   - telemetry: `surface.route_ir.records`, `surface.sink_hypotheses`, `surface.source_modules`,
- *     `surface.blackbox.artifacts_written` (+ per-layer truncation counters and `blackbox.harvest.*`);
+ *   - telemetry: `surface.landing_exchanges`, `surface.route_ir.records`, `surface.sink_hypotheses`,
+ *     `surface.source_modules` (+ per-layer truncation counters), git priority hints and variant leads;
  *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents.
  */
 import type {
@@ -21,9 +19,6 @@ import type {
   RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import { resolveStaticObligationFallbackBudget } from '../core/budgets/run-safety-budgets-workload.ts'
-import type { HarvestFetch } from '../discovery/blackbox/index.ts'
-import { createScopedHttpClient } from '../discovery/surface/http.ts'
 import type { LiveRoleDenialPair } from '../engine/live-role-denial-ledger.ts'
 import {
   projectCodingSurface,
@@ -32,15 +27,12 @@ import {
   type SurfaceMode,
   type SurfacePersonaInput,
 } from './coding-surface-projector.ts'
-import { classifyTargetClass } from '../target-load-policy.ts'
 import { createNextActionHarvest } from './kovo-scan-next-action-harvest.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
 export interface RuntimeSurfaceSpec {
   readonly outDir: string
   readonly mode: SurfaceMode
-  /** Safe phased replay of mined repo-test templates through the broker (accelerated + repo only). */
-  readonly replay: boolean
   /** Release-diff base ref for `git-priority-hints.json`; omitted => the nearest tag strictly before HEAD. */
   readonly sinceRef?: string
   /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
@@ -52,7 +44,7 @@ export interface RuntimeSurfaceDeps {
   readonly targetUrl: string
   readonly repoDir: string | null
   readonly personas: readonly SurfacePersonaInput[]
-  /** Runtime broker send with redirect following disabled (the replay never chases redirects). */
+  /** Runtime broker send with redirect following disabled (surface exchanges never chase redirects). */
   readonly sendNoRedirect: (
     persona: string,
     req: RuntimeHttpRequest,
@@ -69,55 +61,23 @@ export interface RuntimeSurfaceBinding {
 
 export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSurfaceBinding {
   let dir: string | null = null
-  const clientsFor = (plannedRequests: number) => {
-    const budget = resolveStaticObligationFallbackBudget({
-      discoveredOps: plannedRequests,
-      anyExternalOrigin: classifyTargetClass(deps.origin, { allowLocalLab: true }) === 'external',
-    })
-    const perPersona = Math.floor(budget.maxRequests / Math.max(1, deps.personas.length))
-    if (perPersona * deps.personas.length < plannedRequests)
-      deps.bump('surface.replay.budget_truncated')
-    return deps.personas.map(p => ({
-      persona: p.name,
-      http: createScopedHttpClient({
-        scope: { allowedOrigins: [deps.origin] },
-        maxRequests: perPersona,
-        send: async req => {
-          const url = new URL(req.path, req.origin).href
-          const res = await deps.sendNoRedirect(p.name, {
-            method: req.method,
-            url,
-            ...(req.headers ? { headers: req.headers } : {}),
-            ...(typeof req.body === 'string' ? { body: req.body } : {}),
-          })
-          return { request: req, status: res.status, headers: res.headers, body: res.body }
-        },
-      }),
-    }))
-  }
   const nextActions = createNextActionHarvest(deps)
-  // Layer 3 dialer: the harvester reads bounded streams, so the broker's string body is re-wrapped as one.
-  const harvestFetch: HarvestFetch = async (url, init) => {
-    const headers: Record<string, string> = {}
-    new Headers(init.headers).forEach((v, k) => {
-      headers[k] = v
-    })
-    const res = await deps.sendNoRedirect(ANONYMOUS_PERSONA, {
-      method: (init.method ?? 'GET').toUpperCase(),
-      url,
-      ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      ...(typeof init.body === 'string' ? { body: init.body } : {}),
-    })
-    deps.bump('surface.blackbox.harvest_exchanges')
-    nextActions.observe(url, res)
-    return {
-      status: res.status,
-      headers: new Headers(res.headers),
-      body: new Response(res.body).body,
+  /** One anonymous landing exchange: its response is the Next.js action lane's gate signal. */
+  const observeLanding = async (): Promise<void> => {
+    let res: RuntimeHttpResponse
+    try {
+      res = await deps.sendNoRedirect(ANONYMOUS_PERSONA, { method: 'GET', url: deps.targetUrl })
+    } catch {
+      // A transient transport failure must not kill projection; it is counted, never swallowed silently.
+      deps.bump('surface.landing.transport_error')
+      return
     }
+    deps.bump('surface.landing_exchanges')
+    nextActions.observe(deps.targetUrl, res)
   }
   return {
     async project(spec) {
+      await observeLanding()
       const result = await projectCodingSurface({
         outDir: spec.outDir,
         targetUrl: deps.targetUrl,
@@ -126,12 +86,9 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         repoDir: deps.repoDir,
         mode: spec.mode,
         capturedWireTemplates: deps.listTemplates(),
-        ...(spec.replay ? { replayClients: clientsFor } : {}),
         ...(spec.sinceRef !== undefined ? { sinceRef: spec.sinceRef } : {}),
         ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
-        harvestFetch,
         harvestNextActions: nextActions.harvest,
-        onHarvestCounter: deps.bump,
         readRoleDenials: () =>
           deps.rolePairs().map(p => ({
             method: p.method,
@@ -145,27 +102,6 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       deps.bump('surface.projected')
       deps.bump('surface.templates_projected', result.templatesProjected)
       deps.bump('surface.role_denial_pairs', result.roleDenialPairs)
-      if (result.mining) {
-        deps.bump('surface.mining.test_files_scanned', result.mining.testFilesScanned)
-        if (result.mining.truncated) deps.bump('surface.mining.truncated')
-        deps.bump('surface.mining.depth_truncated_dirs', result.mining.depthTruncatedDirs)
-        deps.bump('surface.mining.oversize_skipped', result.mining.oversizeSkipped)
-        deps.bump(
-          'surface.mining.unreadable',
-          result.mining.unreadableDirs + result.mining.unreadableFiles,
-        )
-      }
-      if (result.replay) {
-        deps.bump('surface.replay.requests_sent', result.replay.requestsSent)
-        deps.bump('surface.replay.transport_errors', result.replay.transportErrors)
-        // Every skip reason surfaces as its own counter (`surface.replay.skipped.<reason>`), never only the budget.
-        for (const [reason, n] of Object.entries(result.replay.skipped)) {
-          deps.bump(`surface.replay.skipped.${reason}`, n)
-        }
-        for (const p of result.replay.phases) {
-          deps.bump(`surface.replay.phase.${p.phase}.templates`, p.templates)
-        }
-      }
       bumpPriorityHints(deps.bump, result)
       bumpDiscoveryLayers(deps.bump, result)
       return result
@@ -203,8 +139,8 @@ function bumpPriorityHints(
 }
 
 /**
- * Secret-free discovery-layer telemetry: route-IR records / sink hypotheses (Layer 1), source modules per extension
- * (Layer 2), and black-box artifacts (Layer 3), each with its truncation counter so an empty denominator is explicable.
+ * Secret-free discovery-layer telemetry: route-IR records / sink hypotheses (Layer 1) and source modules per extension
+ * (Layer 2), each with its truncation counter so an empty denominator is explicable.
  */
 function bumpDiscoveryLayers(
   bump: RuntimeSurfaceDeps['bump'],
@@ -227,9 +163,4 @@ function bumpDiscoveryLayers(
     if (mods.truncated) bump('surface.source_modules.truncated')
     bump('surface.source_modules.oversize_skipped', mods.oversizeSkipped)
   }
-  const live = result.liveHarvest
-  bump('surface.blackbox.artifacts_written', live.artifacts.length)
-  bump('surface.blackbox.js_routes', live.jsRoutes)
-  bump('surface.blackbox.openapi_operations', live.openapiOperations)
-  bump('surface.blackbox.graphql_operations', live.graphqlOperations)
 }

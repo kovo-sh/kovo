@@ -240,7 +240,6 @@
   "tests/persona-login-config.test.ts": 100,
   "tests/persona-login.test.ts": 400,
   "tests/phase0-recon-module-split.test.ts": 500,
-  "tests/phase0-sibling-verbs-module-split.test.ts": 300,
   "tests/php-orm-obligations.test.ts": 300,
   "tests/policy-budgets-and-pipeline.test.ts": 600,
   "tests/policy-model-extractor.test.ts": 2800,

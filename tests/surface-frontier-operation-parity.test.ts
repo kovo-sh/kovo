@@ -98,18 +98,9 @@ function surfaceDir(): string {
     priorityHints: { gitPriorityHints: null, ghsaVariantLeads: null },
   })
   write('wire-templates.json', {
-    templates: BOOTSTRAP.map(t => ({ ...t, sources: ['captured'], personas2xx: [] })),
+    templates: BOOTSTRAP.map(t => ({ ...t, sources: ['captured'] })),
   })
   write('role-denials.json', { pairs: [] })
-  write('route-sink-map.json', {
-    routes: [],
-    stacks: {},
-    truncated: false,
-    depthTruncatedDirs: 0,
-    oversizeSkipped: 0,
-    unreadableDirs: 0,
-    unreadableFiles: 0,
-  })
   write('route-ir.json', { records: ROUTE_IR })
   write('sink-hypotheses.json', { hypotheses: [] })
   return dir
