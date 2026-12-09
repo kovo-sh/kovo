@@ -85,6 +85,8 @@ const REASONS = {
   stale_answer_cross_talk: 'earlier response already carries the later answer',
   challenge_unsolved: 'no challenge answer evaluated',
   single_challenge_only: 'only one independent challenge evaluated',
+  bare_arithmetic_expression:
+    'challenges add only calculator grammar and no non-numeric control literal renders verbatim',
   origin_mismatch: 'stored mode: every exchange needs one shared http(s) origin',
   order_violation:
     'stored mode: baseline + inert control precede challenge stores; store precedes eval',
@@ -162,9 +164,14 @@ function responseText(ex: ComputeExprExchange): string {
 
 /** Request plane: target, body, JSON body AND headers (a reflected header answer is not evaluation). */
 function requestText(ex: ComputeExprExchange): string {
+  return requestPlanes(ex).join('\n')
+}
+
+/** Request planes in order: target, body, JSON body, headers. */
+function requestPlanes(ex: ComputeExprExchange): string[] {
   const body = typeof ex.requestBody === 'string' ? ex.requestBody : ''
   const json = ex.requestJson !== undefined ? safeJson(ex.requestJson) : ''
-  return `${ex.pathAndQuery}\n${body}\n${json}\n${safeJson(ex.requestHeaders ?? '')}`
+  return [ex.pathAndQuery, body, json, safeJson(ex.requestHeaders ?? '')]
 }
 
 const HEX_DIGITS = '0123456789abcdefABCDEF'
@@ -352,6 +359,46 @@ function wellFormedExchange(ex: unknown): ex is ComputeExprExchange {
   )
 }
 
+/**
+ * Calculator grammar: letters (function names, `x`, `e`), digits, whitespace and arithmetic/grouping/comparison
+ * operators. An endpoint evaluating such text is indistinguishable from a documented calculator, so the text a
+ * challenge adds over the benign control must carry syntax outside it (template / interpolation / shell / string).
+ */
+const CALCULATOR_GRAMMAR_RE = /^[\sA-Za-z0-9+\-*/%^().,=!]*$/
+
+const ARITHMETIC_LITERAL_RE = /^[\s0-9.,+\-*/%^()]*$/
+/** The control witnesses a text-rendering slot: a non-arithmetic literal is rendered verbatim, not evaluated. */
+const controlRendersLiteral = (ctl: ComputeExprControl): boolean =>
+  !ARITHMETIC_LITERAL_RE.test(ctl.literal) &&
+  echoViews(responseText(ctl.exchange)).some(v => v.includes(ctl.literal))
+
+/**
+ * Per plane and decode depth: the wrapper a challenge adds around its expression inside the control literal's slot
+ * (bounded by the chars framing the literal in the control), so unrelated per-request noise never counts.
+ */
+function addsCodeSyntax(c: ComputeExprChallenge, ctl: ComputeExprControl): boolean {
+  const ctlPlanes = requestPlanes(ctl.exchange)
+  return requestPlanes(c.exchange).some((plane, i) => {
+    const ctlViews = echoViews(ctlPlanes[i] ?? '')
+    const views = echoViews(plane)
+    const pairs: [string, string][] = [
+      [ctlViews[0]!, views[0]!],
+      [ctlViews[ctlViews.length - 1]!, views[views.length - 1]!],
+    ]
+    return pairs.some(([ctlText, chal]) => {
+      const lat = ctlText.indexOf(ctl.literal)
+      const at = chal.indexOf(c.expr)
+      if (lat < 0 || at < 0) return false
+      const open = ctlText[lat - 1]
+      const close = ctlText[lat + ctl.literal.length]
+      const start = open === undefined ? 0 : chal.lastIndexOf(open, at - 1) + 1
+      const end = close === undefined ? chal.length : chal.indexOf(close, at + c.expr.length)
+      if ((open !== undefined && (at === 0 || start === 0)) || end < 0) return false
+      return !CALCULATOR_GRAMMAR_RE.test(chal.slice(start, end))
+    })
+  })
+}
+
 /** Structural challenge check; returns a reject code or `null`. */
 function challengeDefect(
   c: Pick<ComputeExprChallenge, 'expr' | 'factors' | 'expected'>,
@@ -446,6 +493,8 @@ export function evaluateComputeExprOracle(
   const solved = [A, B].filter(c => containsBoundedNumber(responseText(c.exchange), c.expected))
   if (solved.length === 0) return no('challenge_unsolved', A.exchange)
   if (solved.length === 1) return no('single_challenge_only', (solved[0] === A ? B : A).exchange)
+  const bare = [A, B].find(c => !addsCodeSyntax(c, C))
+  if (bare && !controlRendersLiteral(C)) return no('bare_arithmetic_expression', bare.exchange)
   return verdict('confirmed', B.exchange.exchangeId, vc)
 }
 
