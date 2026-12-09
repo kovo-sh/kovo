@@ -286,7 +286,7 @@ function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
   const cls = classifyNextActionResponse({ status: res.status, headers: res.headers, body: res.bodyText ?? null })
   if (cls === 'auth_redirect' || cls === 'rsc_auth_denial') return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
   if (cls !== 'success') return { outcome: 'error', hasSubstantiveData: false }
-  const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: page `$L` client-module refs stay raw
+  const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: `$L` refs stay raw
   return { outcome: 'ok', hasSubstantiveData: isSubstantive(data), ...(data !== undefined ? { dataPayload: data } : {}) }
 }
 
@@ -302,7 +302,7 @@ export function decodeRestResponse(res: ProtocolResponseView): CodecResponseDeco
     const base = outcomeFromHttpStatus(status)
     return { outcome: base, ...(base === 'denied' ? { denialReason: `http_${status}` } : {}), hasSubstantiveData: false }
   }
-  if (isFlightMediaType(res.headers)) return decodeFlightOverRest(res)
+  if (isFlightMediaType(res.headers) && json === undefined) return decodeFlightOverRest(res) // JSON keeps REST envelope rules
   if (json === undefined && isOversizedJsonText(res.bodyText)) return { outcome: 'error', hasSubstantiveData: false }
   const env = classifyErrorEnvelope(json)
   if (env) return { outcome: env.outcome, ...(env.outcome === 'denied' ? { denialReason: env.reason ?? 'envelope' } : {}), hasSubstantiveData: false }

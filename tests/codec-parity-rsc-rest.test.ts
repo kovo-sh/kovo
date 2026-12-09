@@ -132,3 +132,15 @@ test('RSC over REST: non-2xx and non-Flight responses keep the REST status / env
   })
   assert.deepEqual([json.outcome, json.hasSubstantiveData], ['ok', true])
 })
+
+test('RSC over REST: a Flight-typed 2xx whose body is JSON keeps REST envelope rules (denial never becomes partial-data error)', () => {
+  const env = { error: 'FORBIDDEN', data: { id: 'row_1', label: 'Row one' } }
+  const denied = decodeProtocolResponse(RSC_GET, {
+    status: 200,
+    headers: FLIGHT,
+    body: JSON.stringify(env),
+  })
+  assert.equal(denied.outcome, 'denied')
+  const jsonOnly = decodeProtocolResponse(RSC_GET, { status: 200, headers: FLIGHT, json: env })
+  assert.equal(jsonOnly.outcome, 'denied')
+})

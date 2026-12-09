@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 104,
-    "totalBytes": 2900817,
+    "totalBytes": 2900854,
     "over35KB": 11,
     "over160CharLines": 475,
     "is2xxCopies": 0,
@@ -666,7 +666,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/codecs/rest.ts": {
-      "bytes": 18658,
+      "bytes": 18695,
       "longLines": 4,
       "maxLineLength": 312,
       "is2xxCopies": 0,
