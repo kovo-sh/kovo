@@ -14,10 +14,7 @@
  */
 
 /** Host builtins served by the coding swarm host (never by the sandbox shell). */
-export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set([
-  'kovo-run',
-  'kovo-board',
-])
+export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set(['kovo-run', 'kovo-board'])
 
 type BuiltinPipe =
   | { readonly pipeTail?: undefined }
@@ -68,7 +65,11 @@ const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r
  */
 function lex(command: string): { segments: Segment[]; operators: Operator[] } | { error: string } {
   const segment = (start: number): Segment => ({
-    words: [], heredocs: [], start, end: command.length, unsafeSyntax: false,
+    words: [],
+    heredocs: [],
+    start,
+    end: command.length,
+    unsafeSyntax: false,
   })
   const segments = [segment(0)]
   const operators: Operator[] = []
@@ -135,9 +136,11 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
         }
         // The builtin shorthand permits a pipe on the closing delimiter line as well as on the opening line.
         if (
-          pending.length === 0 && h.segment === segments[0] &&
+          pending.length === 0 &&
+          h.segment === segments[0] &&
           CODING_SWARM_HOST_BUILTINS.has(h.segment.words[0] ?? '') &&
-          line.startsWith(h.delimiter) && /^[ \t]*\|/.test(line.slice(h.delimiter.length))
+          line.startsWith(h.delimiter) &&
+          /^[ \t]*\|/.test(line.slice(h.delimiter.length))
         ) {
           i = lineStart + raw.length - line.length + h.delimiter.length
           closed = true
@@ -146,7 +149,8 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
         }
         body.push(line)
       }
-      if (!closed) return { error: `bash: unterminated heredoc (missing closing ${h.delimiter} line)` }
+      if (!closed)
+        return { error: `bash: unterminated heredoc (missing closing ${h.delimiter} line)` }
       h.segment.heredocs.push(body.map(l => `${l}\n`).join(''))
     }
     return { pipeFollows }
@@ -244,15 +248,32 @@ const PIPE_FILTER_OPTIONS = {
   jq: {
     short: /^-[aCceMjRrsS]+$/,
     long: new Set([
-      '--ascii-output', '--compact-output', '--exit-status', '--join-output', '--monochrome-output',
-      '--raw-input', '--raw-output', '--slurp', '--sort-keys', '--stream', '--unbuffered',
+      '--ascii-output',
+      '--compact-output',
+      '--exit-status',
+      '--join-output',
+      '--monochrome-output',
+      '--raw-input',
+      '--raw-output',
+      '--slurp',
+      '--sort-keys',
+      '--stream',
+      '--unbuffered',
     ]),
   },
   rg: {
     short: /^-[cFiNnPqSsvwxo]+$/,
     long: new Set([
-      '--count', '--fixed-strings', '--ignore-case', '--invert-match', '--json', '--line-number',
-      '--only-matching', '--passthru', '--smart-case', '--word-regexp',
+      '--count',
+      '--fixed-strings',
+      '--ignore-case',
+      '--invert-match',
+      '--json',
+      '--line-number',
+      '--only-matching',
+      '--passthru',
+      '--smart-case',
+      '--word-regexp',
     ]),
   },
 } as const
@@ -263,7 +284,8 @@ function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string
   const filter = options.pop()
   const hasSeparator = options.at(-1) === '--'
   if (hasSeparator) options.pop()
-  if (filter === undefined || filter.includes('\0') || (!hasSeparator && filter.startsWith('-'))) return undefined
+  if (filter === undefined || filter.includes('\0') || (!hasSeparator && filter.startsWith('-')))
+    return undefined
   const { short, long } = PIPE_FILTER_OPTIONS[head]
   if (!options.every(option => short.test(option) || long.has(option))) return undefined
   return head === 'rg'
@@ -308,7 +330,12 @@ export function parseCodingSwarmCommand(
   if (only.words[0] !== builtin || only.unsafeSyntax) return chainRefusal(builtin)
   let pipe: BuiltinPipe = {}
   if (tail !== undefined) {
-    if (operators.length !== 1 || operators[0] !== '|' || tail.unsafeSyntax || tail.heredocs.length > 0) {
+    if (
+      operators.length !== 1 ||
+      operators[0] !== '|' ||
+      tail.unsafeSyntax ||
+      tail.heredocs.length > 0
+    ) {
       return chainRefusal(builtin)
     }
     const pipeArgv = readOnlyPipeArgv(tail.words)

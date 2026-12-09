@@ -60,11 +60,14 @@ for (const command of [
 }
 
 const bashCall = (command: string, h: CodingSwarmToolHandlers) =>
-  dispatchCodingSwarmToolCall({
-    id: 'test',
-    type: 'function',
-    function: { name: 'bash', arguments: JSON.stringify({ command }) },
-  }, h)
+  dispatchCodingSwarmToolCall(
+    {
+      id: 'test',
+      type: 'function',
+      function: { name: 'bash', arguments: JSON.stringify({ command }) },
+    },
+    h,
+  )
 
 test('dispatches the builtin first and passes its exact output to the sandbox filter', async () => {
   const input = "single ' quote, $(printf expanded), \\c, and NUL:\0\nlast line"
@@ -79,7 +82,10 @@ test('dispatches the builtin first and passes its exact output to the sandbox fi
       assert.deepEqual(argv, ['rg'])
       assert.equal(stdin, undefined)
       const shim = 'rg() { [[ "$*" == "--no-config -F -- literal; | >" ]] || return 42; cat; }'
-      const child = spawnSync('bash', ['-c', `${shim}\n${command}`], { encoding: 'utf8', timeout: 1_000 })
+      const child = spawnSync('bash', ['-c', `${shim}\n${command}`], {
+        encoding: 'utf8',
+        timeout: 1_000,
+      })
       assert.ifError(child.error)
       assert.equal(child.stderr, '')
       return { exitCode: child.status!, text: child.stdout }
@@ -91,20 +97,32 @@ test('dispatches the builtin first and passes its exact output to the sandbox fi
 
 test('preserves builtin errors without invoking the filter', async () => {
   const failure = { exitCode: 2, text: 'builtin usage error' }
-  assert.deepEqual(await bashCall('kovo-board list | rg foo', {
-    kovoRun: async () => assert.fail('unexpected run call'),
-    kovoBoard: () => failure,
-    shell: async () => assert.fail('unexpected filter call'),
-    counter: () => {},
-  }), failure)
+  assert.deepEqual(
+    await bashCall('kovo-board list | rg foo', {
+      kovoRun: async () => assert.fail('unexpected run call'),
+      kovoBoard: () => failure,
+      shell: async () => assert.fail('unexpected filter call'),
+      counter: () => {},
+    }),
+    failure,
+  )
 })
 
 test('the bash schema advertises the container analysis tools and live HTTP route', () => {
   const bash = CODING_SWARM_TOOLS.find(tool => tool.function.name === 'bash')
   assert.ok(bash)
-  const toolsLine = bash.function.description.split('\n').find(line => line.startsWith('Available container tools'))
+  const toolsLine = bash.function.description
+    .split('\n')
+    .find(line => line.startsWith('Available container tools'))
   assert.ok(toolsLine)
-  for (const tool of ['rg', 'jq', 'python3', 'ast-grep (sg)', 'opengrep', '/opt/kovo-worker/analyzers/call-graph.ts']) {
+  for (const tool of [
+    'rg',
+    'jq',
+    'python3',
+    'ast-grep (sg)',
+    'opengrep',
+    '/opt/kovo-worker/analyzers/call-graph.ts',
+  ]) {
     assert.ok(toolsLine.includes(tool), `missing ${tool}`)
   }
   assert.match(toolsLine, /curl and wget are absent in the --network none container/)

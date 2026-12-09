@@ -117,7 +117,12 @@ async function dispatchBash(
   const parsed = parseCodingSwarmCommand(a.command, a.stdin)
   if (parsed.kind === 'error') return usageError(parsed.message)
   if (parsed.kind === 'builtin') {
-    const result = await dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h)
+    const result = await dispatchCodingSwarmBuiltin(
+      parsed.builtin,
+      [...parsed.argv],
+      parsed.stdin,
+      h,
+    )
     if (parsed.pipeTail === undefined || result.exitCode !== 0) return result
     // The sandbox accepts a command string. Quote argv and transport the output literally, including NUL bytes.
     const input = result.text.replace(/\\/g, '\\\\').replace(/\0/g, '\\0000')
