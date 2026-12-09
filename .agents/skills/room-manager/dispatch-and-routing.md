@@ -14,13 +14,13 @@ existing branch to `local` and `wt-new.sh --reuse`s it; `.kovo-handoff.json` is 
 
 **Default ladder (general tasks):**
 
-| Tier | Model | Escalate to the next tier when | Command |
-| :--- | :---- | :----------------------------- | :------ |
-| **1** | Claude Opus (`claude-opus-5-5`) | Opus exits `42` (`safety_stops > 0`, cyber refusal, downgrade), quota-gated exit `3`, or capacity | `node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF"` (default `--model opus`, `--fallback handoff`) |
-| **2** | Codex `gpt-6.2-sol`, effort `high`, `service_tier="fast"` | Codex exits non-zero (quota, failure, `codex-turn-failed`) or refuses | same command + `--model sol-fast` |
-| **3** | Codex `gpt-6-sol`, effort `high`, `daybreak=true`, `service_tier="fast"` | Codex exits non-zero or refuses | same command + `--model sol-6` |
-| **4** | Gemini Neon (`gemini-4-neon-high`) | Neon hits a content-safety block | `swarm(action="add", model="gemini-4-neon-high")` on the preserved worktree ([§5](#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout)); needs the Opus [`exit=42` proof](#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a) |
-| **5 (final)** | OpenCode (`opencode-go/deepseek-v4.1-flash`) | — | `--tier security-adjacent --fallback opencode` ([§5](#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout)) |
+| Tier          | Model                                                                    | Escalate to the next tier when                                                                    | Command                                                                                                                                                                                                                                                                    |
+| :------------ | :----------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1**         | Claude Opus (`claude-opus-5-5`)                                          | Opus exits `42` (`safety_stops > 0`, cyber refusal, downgrade), quota-gated exit `3`, or capacity | `node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF"` (default `--model opus`, `--fallback handoff`)                                                                                                                                                       |
+| **2**         | Codex `gpt-6.2-sol`, effort `high`, `service_tier="fast"`                | Codex exits non-zero (quota, failure, `codex-turn-failed`) or refuses                             | same command + `--model sol-fast`                                                                                                                                                                                                                                          |
+| **3**         | Codex `gpt-6-sol`, effort `high`, `daybreak=true`, `service_tier="fast"` | Codex exits non-zero or refuses                                                                   | same command + `--model sol-6`                                                                                                                                                                                                                                             |
+| **4**         | Gemini Neon (`gemini-4-neon-high`)                                       | Neon hits a content-safety block                                                                  | `swarm(action="add", model="gemini-4-neon-high")` on the preserved worktree ([§5](#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout)); needs the Opus [`exit=42` proof](#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a) |
+| **5 (final)** | OpenCode (`opencode-go/deepseek-v4.1-flash`)                             | —                                                                                                 | `--tier security-adjacent --fallback opencode` ([§5](#5-tiers-4-5-gemini-neon--opencode-same-preserved-worktree-throughout))                                                                                                                                               |
 
 **Rush / fast-lane** (the operator is in a rush or pushing for speed): **(1)** Codex `gpt-6.2-sol` effort `high`
 `service_tier="ultrafast"` (`--model sol`) → **(2)** Codex `gpt-6-sol` effort `high` + `daybreak` + `fast`
@@ -28,13 +28,19 @@ existing branch to `local` and `wt-new.sh --reuse`s it; `.kovo-handoff.json` is 
 `exit=42` proof, so a rush-lane task reaches Neon only after its Tier 3 Opus run exits `42`.
 
 - **Scope:** the Rush ladder (`sol` → `sol-6` → `opus` → `neon` → `opencode`) applies to non-kernel
-  implementation, research, codebase/transcript debugging and forensics, and `--mode ops` (SSH/Docker/SQLite
+  implementation, research, codebase/high-level JSON debugging, and `--mode ops` (SSH/Docker/SQLite
   inspection) — placed across the cluster (`local` + `kovo-worker-1..3`) via `--pool auto` (the dispatcher still
-  pins `--mode ops` jobs to the local node, `scripts/lib/dispatch-ops-mode.mjs`).
+  pins `--mode ops` jobs to the local node, `scripts/lib/dispatch-ops-mode.mjs`); see the canary /
+  `--prove`-transcript exception below.
 - **Neutral framing, no cross-task bleed-through:** a refusal or `exit 42` on an earlier stream (e.g. an ops canary
-  run) NEVER justifies skipping `sol` on a brand-new debugging or forensics task. Frame the new brief in neutral
-  systems-engineering / multi-tenant QA contract terms (no CVE IDs, no offensive-security jargon), start at `sol`
-  (`--pool auto`), and escalate only if *this* stream fails or refuses.
+  run) NEVER justifies skipping `sol` on a brand-new non-security debugging or infra task. Frame the new brief in
+  neutral systems-engineering / multi-tenant QA contract terms (no CVE IDs, no offensive-security jargon), start at
+  `sol` (`--pool auto`), and escalate only if _this_ stream fails or refuses.
+- **Canary / prove-transcript ops exception (`RUSH-OPUS-CANARY-FORENSICS`):** Live `recall-canary.mjs` runs,
+  benchmark race runners, and `--prove`-transcript forensics consistently trip OpenAI's Daybreak Blue hardware-key
+  gate on Codex `sol`; route them straight to **Claude Opus (`--model opus --mode ops`)** even in Rush mode
+  (falling back to `invoke_subagent(typeName: "self")` only on Opus `exit=42` / quota exit `3`), while keeping
+  `sol` first for all non-security code, scripts, gates, and high-level JSON/infra diagnostics.
 - **Code reviews (`SOL-CODE-REVIEWS: a`).** Codex `sol` and `sol-fast` are never used for code reviews, including
   in rush mode. Non-kernel `--dag` branches merge on the deterministic `worker-gate.sh` (~75s). Explicit LLM
   diff reviews (`opus-diff-review.mjs` and `merge-batch.mjs`) always use pinned Claude Opus (`claude-opus-5-5`).
@@ -308,7 +314,7 @@ Codex tiers fail, and ONLY with an Opus `exit 42` proof.**
 
 ## 7. R3-05 independent kernel review (fresh Opus session)
 
-Per AGENTS.md *Independent kernel review lane (R3-05)*, every behavioral confirmation-kernel diff (any author,
+Per AGENTS.md _Independent kernel review lane (R3-05)_, every behavioral confirmation-kernel diff (any author,
 including Opus-authored) is reviewed by a **fresh, independent Claude Opus session (`claude-opus-5-5`)** that did
 not author the diff — same-family review is allowed (Opus may review Opus):
 
@@ -349,7 +355,7 @@ Prevents false-positive cyber-safety stops (`exit=42` / `<synthetic>`) on author
   plumbing, importing existing primitives from `src/server/kernel/oracles/`. Isolate any brand-new
   dialect/probe-table data into a tiny pure-data module (its own stream if needed) so a classifier fallback never
   downgrades a whole engineering module.
-- **Signature-in-brief:** when a stream only *calls* an existing kernel/oracle helper, paste its compact
+- **Signature-in-brief:** when a stream only _calls_ an existing kernel/oracle helper, paste its compact
   (~5-line) exported TypeScript signature into the brief so workers never bulk-read oracle files for arg types.
 - **Escalation handoff guardrail:** every `exit=42` escalation brief (Codex / Gemini Neon / OpenCode tiers) tells the worker NOT to bulk-read
   syntax/dialect-table files (`*.data.json`, `compute-expr.ts`, `oob-custody.ts`, `boolean-diff-style-ladder.ts`)
