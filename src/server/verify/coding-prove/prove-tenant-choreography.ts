@@ -17,11 +17,7 @@
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
  * reach them through the fail-closed `toAuthenticatedPersona` boundary, which refuses it.
  */
-import {
-  isAnonymousPersona,
-  toAuthenticatedPersona,
-  type AuthenticatedPersona,
-} from '../../core/ports/surface-types.ts'
+import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
@@ -29,6 +25,7 @@ import {
   isNamedTenant,
   norm,
 } from '../inline/live-tenancy-baseline-helpers.ts'
+import { toAuthenticatedPersona } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
@@ -67,7 +64,7 @@ type ActorView = Pick<
 
 /** True for a host-credentialed (authenticated) persona, whatever its tenant. */
 function isAuthenticatedActor(ex: ActorView): boolean {
-  return !isAnonymousPersona(ex.actorPersona) && ex.credentialFingerprint !== null
+  return toAuthenticatedPersona(ex.actorPersona) !== null && ex.credentialFingerprint !== null
 }
 
 /** True for a host-credentialed persona with a named (non-public) configured tenant. */

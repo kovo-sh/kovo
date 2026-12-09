@@ -15,13 +15,7 @@
  */
 import { protocolOpIdOf, splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
-import {
-  toOperationKey,
-  toRouteFamilyKey,
-  type OperationKey,
-  type OperationProtocol,
-  type RouteFamilyKey,
-} from '../ports/surface-types.ts'
+import type { OperationKey, OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
 
 /** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
 export const SAFE_METHODS: ReadonlySet<string> = new Set([
@@ -46,6 +40,23 @@ export interface PrioritizedObligation {
 const pathOnly = (path: string): string => {
   const cut = path.search(/[?#]/)
   return cut === -1 ? path : path.slice(0, cut)
+}
+
+// ---- branded identity constructors (sole mint sites for OperationKey / RouteFamilyKey) ------------------------
+
+/** Non-blank `METHOD` token, one space, then the (possibly `#<opId>`-suffixed) path on a single line. */
+const OPERATION_KEY_RE = /^\S+ [^\r\n]*$/
+
+/** Fail-closed: throws on a malformed key instead of branding it. */
+function toOperationKey(raw: string): OperationKey {
+  if (!OPERATION_KEY_RE.test(raw)) throw new TypeError('malformed operation key')
+  return raw as OperationKey
+}
+
+/** Fail-closed: a route family is always an absolute path (optionally `#<protocol>`-marked). */
+function toRouteFamilyKey(raw: string): RouteFamilyKey {
+  if (!raw.startsWith('/')) throw new TypeError('malformed route family key')
+  return raw as RouteFamilyKey
 }
 
 // ---- operation protocol identity -----------------------------------------------------------------------------

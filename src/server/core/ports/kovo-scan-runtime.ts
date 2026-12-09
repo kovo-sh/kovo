@@ -6,8 +6,6 @@
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
 
-import type { OperationKey, OperationProtocol } from './surface-types.ts'
-
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
 export interface RuntimeMultipartPart {
   readonly name: string
@@ -53,13 +51,7 @@ export interface RuntimeHttpResponse {
 export interface RuntimeWireTemplate {
   readonly method: string
   readonly pathTemplate: string
-  /** Protocol opId (`next-action:<id>`, `gql:…`) or a full {@link OperationKey}-shaped `METHOD /path#<opId>` key. */
   readonly opId?: string
-  /**
-   * Producer-attested transport protocol. Optional for backward compatibility; consumers derive it with
-   * `detectOperationProtocol(pathTemplate, opId)` when absent, never by re-parsing the path as `rest`.
-   */
-  readonly protocol?: OperationProtocol
 }
 
 export interface RuntimeProveInput {

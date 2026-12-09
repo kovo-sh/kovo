@@ -6,18 +6,16 @@ import {
   extractRouteFamily,
   wireTemplateIdentity,
 } from '../src/server/core/coverage/obligation-priority.ts'
-import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  isAnonymousPersona,
-  isOperationKey,
-  toAuthenticatedPersona,
-  toOperationKey,
-  toRouteFamilyKey,
-  type AuthenticatedPersona,
-  type OperationKey,
-  type OperationProtocol,
-  type RouteFamilyKey,
+import type {
+  AuthenticatedPersona,
+  OperationKey,
+  OperationProtocol,
+  RouteFamilyKey,
 } from '../src/server/core/ports/surface-types.ts'
+import {
+  canonicalPersonaId,
+  toAuthenticatedPersona,
+} from '../src/server/verify/coding-prove/persona-aliases.ts'
 import {
   attributeCanaryMints,
   type ProveCanaryMint,
@@ -28,29 +26,15 @@ const needsFamily = (f: RouteFamilyKey): string => f
 const needsKey = (k: OperationKey): string => k
 
 describe('AuthenticatedPersona boundary (fail-closed)', () => {
-  test('rejects every unauthenticated / blank persona id', () => {
-    const rejected = [
-      'anonymous',
-      'anon',
-      'public',
-      'unauthenticated',
-      'guest',
-      '',
-      '   ',
-      'ANONYMOUS',
-      ' Anon ',
-    ]
-    for (const name of [...rejected, null, undefined]) {
+  test('refuses exactly the broker alias table (no label or case-folding inference) and blank ids', () => {
+    for (const name of ['anonymous', 'anon', 'unauthenticated', '', null, undefined]) {
       assert.equal(toAuthenticatedPersona(name), null, String(name))
-      assert.equal(isAnonymousPersona(name), true, String(name))
     }
-  })
-
-  test('accepts named tenant personas unchanged', () => {
-    for (const name of ['org_a_owner', 'org_b_member']) {
+    // Ids the broker sends with credentials stay authenticated: no role-word or case-folded guessing.
+    for (const name of ['guest', 'public', 'Anon', 'ANONYMOUS', 'org_a_owner', 'org_b_member']) {
       const p = toAuthenticatedPersona(name)
       assert.equal(p, name)
-      assert.equal(isAnonymousPersona(name), false)
+      assert.equal(canonicalPersonaId(name), name, 'broker agrees the id is not unauthenticated')
       if (p !== null) assert.equal(needsPersona(p), name)
     }
   })
@@ -63,14 +47,17 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
     needsFamily('/api/items')
     // @ts-expect-error raw string is not an OperationKey
     needsKey('GET /api/items')
-    assert.equal(needsFamily(toRouteFamilyKey('/api/items')), '/api/items')
-    assert.equal(needsKey(toOperationKey('GET /api/items')), 'GET /api/items')
+    assert.equal(needsFamily(extractRouteFamily('/api/items')), '/api/items')
+    assert.equal(
+      needsKey(wireTemplateIdentity({ method: 'get', pathTemplate: '/api/items' })),
+      'GET /api/items',
+    )
   })
 
   test('canary mint attribution refuses an anonymous sender even when flagged authenticated', () => {
     const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'c1' }]
     const sender = { authenticated: true, tenant: 'org_a', exchangeId: 'x1', seq: 1 }
-    attributeCanaryMints(canaries, ['h1'], { ...sender, persona: 'public' })
+    attributeCanaryMints(canaries, ['h1'], { ...sender, persona: 'anon' })
     assert.equal(canaries[0]!.ownerPersona, undefined)
     attributeCanaryMints(canaries, ['h1'], { ...sender, persona: 'org_a_owner' })
     assert.equal(canaries[0]!.ownerPersona, 'org_a_owner')
@@ -78,12 +65,9 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
 })
 
 describe('OperationKey / RouteFamilyKey / OperationProtocol', () => {
-  test('toOperationKey and toRouteFamilyKey fail closed on malformed input', () => {
-    assert.equal(isOperationKey('POST /page#next-action:abc'), true)
-    assert.equal(isOperationKey('/no-method'), false)
-    assert.equal(isOperationKey(42), false)
-    assert.throws(() => toOperationKey('GET\n/x'), TypeError)
-    assert.throws(() => toRouteFamilyKey('api/items'), TypeError)
+  test('wireTemplateIdentity fails closed on a malformed key instead of branding it', () => {
+    assert.throws(() => wireTemplateIdentity({ method: '', pathTemplate: '/x' }), TypeError)
+    assert.throws(() => wireTemplateIdentity({ method: 'GET', pathTemplate: '/x\n/y' }), TypeError)
   })
 
   test('detectOperationProtocol returns OperationProtocol (Server Action never misparsed as rest)', () => {
@@ -100,15 +84,11 @@ describe('OperationKey / RouteFamilyKey / OperationProtocol', () => {
     assert.equal(needsFamily(extractRouteFamily('/page#next-action:abc')), '/page#next-action')
   })
 
-  test('wireTemplateIdentity mints an OperationKey and RuntimeWireTemplate accepts an attested protocol', () => {
-    const t: RuntimeWireTemplate = {
+  test('wireTemplateIdentity mints an OperationKey', () => {
+    const key: OperationKey = wireTemplateIdentity({
       method: 'post',
       pathTemplate: '/page#next-action:abc',
-      protocol: 'next-action',
-    }
-    const key: OperationKey = wireTemplateIdentity(t)
+    })
     assert.equal(key, 'POST /page#next-action:abc')
-    assert.equal(isOperationKey(key), true)
-    assert.equal(t.protocol, detectOperationProtocol(t.pathTemplate, t.opId))
   })
 })
