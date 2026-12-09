@@ -82,15 +82,19 @@ export type CompileVariantResult =
       readonly detail: string
     }
 
+/** Every control-sanitization knob is required: a no-change compile is `compileIdentityEnvelope`, never `{}`. */
 export interface CompileControlEnvelopeOptions {
-  readonly stripCanaries?: readonly string[]
-  readonly canaryPlaceholder?: string
-  readonly tenantRewrite?: {
-    readonly from: string
-    readonly to: string
-  }
-  readonly overrides?: readonly VariantBinding[]
+  readonly stripCanaries: readonly string[]
+  readonly canaryPlaceholder: string
+  /** Exact-match tenant value rewrite, or `null` when the control keeps every tenant value. */
+  readonly tenantRewrite: { readonly from: string; readonly to: string } | null
+  readonly overrides: readonly VariantBinding[]
 }
+
+/** The readback entity: `none` compiles the bare readback; `bind` MUST patch at least one slot with `id`. */
+export type ReadbackEntity =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'bind'; readonly id: string }
 
 export interface ReadbackRecipeLike {
   readonly origin?: string
@@ -102,7 +106,8 @@ export interface ReadbackRecipeLike {
   readonly slotPath?: string
 }
 
-const DEFAULT_CONTROL_PLACEHOLDER = 'kovo_anon_control_probe'
+/** Placeholder an anonymous control probe substitutes for every stripped canary. */
+export const ANON_CONTROL_PLACEHOLDER = 'kovo_anon_control_probe'
 const ID_TOKEN_RE = /\{\{id\}\}|\{id\}/
 const NUMERIC_TEXT_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 /** Body-framing headers that must never ride on a bodiless (synthesized) request. */
@@ -475,6 +480,11 @@ function survivingCanaryCarrier(
   return carriers.find(([, text]) => canaries.some(c => scrub(text).includes(c)))?.[0]
 }
 
+/** Explicit no-change compile: the template's own tree, re-encoded with zero patched slots. */
+export function compileIdentityEnvelope(tpl: CompiledRequestTemplate): CompileVariantResult {
+  return okResult(tpl.origin, tpl.operationKey, tpl.tree, [])
+}
+
 /**
  * Compile a sanitized control envelope (Invariant I4): strips every forbidden canary across ALL
  * mutable `SlotTree` leaves (path, query, GraphQL vars/inline args, tRPC SuperJSON, JSON-RPC
@@ -482,12 +492,12 @@ function survivingCanaryCarrier(
  */
 export function compileControlEnvelope(
   tpl: CompiledRequestTemplate,
-  opts?: CompileControlEnvelopeOptions,
+  opts: CompileControlEnvelopeOptions,
 ): CompileVariantResult {
-  const canaries = (opts?.stripCanaries ?? []).filter(c => c.length > 0)
-  const placeholder = opts?.canaryPlaceholder ?? DEFAULT_CONTROL_PLACEHOLDER
-  const tenantFrom = opts?.tenantRewrite?.from.trim() ?? ''
-  const tenantTo = opts?.tenantRewrite?.to ?? ''
+  const canaries = opts.stripCanaries.filter(c => c.length > 0)
+  const placeholder = opts.canaryPlaceholder
+  const tenantFrom = opts.tenantRewrite?.from.trim() ?? ''
+  const tenantTo = opts.tenantRewrite?.to ?? ''
   const bindings: VariantBinding[] = []
   // A truncated (over-deep / over-budget) subtree cannot be sanitized leaf by leaf: fail closed.
   if ((canaries.length > 0 || tenantFrom) && hasTruncatedSubtree(tpl.tree)) {
@@ -515,11 +525,9 @@ export function compileControlEnvelope(
     if (next !== text) bindings.push({ slotPath: leaf.path, value: next })
   }
 
-  for (const ov of opts?.overrides ?? []) bindings.push(ov)
+  for (const ov of opts.overrides) bindings.push(ov)
   const result =
-    bindings.length === 0
-      ? okResult(tpl.origin, tpl.operationKey, tpl.tree, [])
-      : compileVariant(tpl, bindings)
+    bindings.length === 0 ? compileIdentityEnvelope(tpl) : compileVariant(tpl, bindings)
   // Post-encode hygiene: a canary surviving anywhere on the wire (immutable header, opaque body) fails closed.
   const carrier = result.ok
     ? survivingCanaryCarrier(result.request, canaries, placeholder)
@@ -533,13 +541,14 @@ export function compileControlEnvelope(
 }
 
 /**
- * Compile a protocol-agnostic readback envelope for `entityId` from an explicit readback recipe,
+ * Compile a protocol-agnostic readback envelope for `entity` from an explicit readback recipe,
  * catalog entry, or target template fallback, preserving Invariant I1 across REST and non-REST.
+ * A `bind` entity that patches no slot fails closed (`no_matching_slot`), never a silent unbound readback.
  */
 export function compileReadbackEnvelope(
   targetTpl: CompiledRequestTemplate,
   recipeOrCatalog: ReadbackRecipeLike | undefined,
-  entityId: string,
+  entity: ReadbackEntity,
 ): CompileVariantResult {
   const explicitPath = recipeOrCatalog?.readbackPath ?? recipeOrCatalog?.path
   const rbOp: WireOperationInput = explicitPath
@@ -572,7 +581,10 @@ export function compileReadbackEnvelope(
         }
 
   const rbTpl = decodeTemplate(rbOp)
-  if (!entityId) return okResult(rbTpl.origin, rbTpl.operationKey, rbTpl.tree, [])
+  if (entity.kind === 'none') return compileIdentityEnvelope(rbTpl)
+  const entityId = entity.id
+  if (entityId.length === 0)
+    return failResult('no_matching_slot', 'readback bind carries an empty entity id')
 
   const tokenBindings: VariantBinding[] = []
   for (const leaf of rbTpl.tree.leaves) {
@@ -594,5 +606,8 @@ export function compileReadbackEnvelope(
   const slots = resolveEntitySlots(rbTpl.tree)
   return slots.length > 0
     ? compileVariant(rbTpl, { slotPath: slots[0]!.slotPath, value: entityId })
-    : okResult(rbTpl.origin, rbTpl.operationKey, rbTpl.tree, [])
+    : failResult(
+        'no_matching_slot',
+        `readback "${rbTpl.operationKey}" has no slot to bind the entity id`,
+      )
 }

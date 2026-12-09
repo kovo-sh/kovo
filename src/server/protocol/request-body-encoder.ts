@@ -23,14 +23,20 @@ export class RequestCarrierError extends TypeError {
   }
 }
 
-/** A binary carrier's projection: text body (text transport) XOR structured wire body (byte transport). */
-export interface BinaryCarrierProjection<W> {
-  readonly text?: string
-  readonly wire?: W
-  /** `null` drops any content type (the byte transport owns the multipart boundary). */
+/** Content-type contract of a binary projection: `null` drops any content type (the byte transport owns the
+ *  multipart boundary); `force` replaces a script content type. */
+interface BinaryCarrierContentType {
   readonly contentType: string | null
   readonly force: boolean
 }
+
+/** A binary carrier's projection: a text body (text transport) or a structured wire body (byte transport). */
+export type BinaryCarrierProjection<W> =
+  | (BinaryCarrierContentType & { readonly kind: 'text'; readonly text: string })
+  | (BinaryCarrierContentType & { readonly kind: 'wire'; readonly wire: W })
+
+/** Carriers only the injected `binary` codec may project (a byte `body` is detected by `ArrayBuffer.isView`). */
+const BINARY_ONLY_CARRIERS = ['multipart', 'bodyBase64'] as const
 
 export interface RequestBodyEncodeOptions<W> {
   /** Binary carrier codec; `undefined` when the request carries none. */
@@ -218,7 +224,23 @@ export function encodeRequestBody<W>(
   const bin = opts.binary(raw)
   if (bin) {
     setContentType(headers, bin.contentType, bin.force)
-    return bin.wire !== undefined ? { wire: bin.wire } : { body: bin.text ?? '' }
+    switch (bin.kind) {
+      case 'text':
+        return { body: bin.text }
+      case 'wire':
+        return { wire: bin.wire }
+      default: {
+        const unknownKind: never = bin
+        throw new RequestCarrierError(`unknown binary projection ${JSON.stringify(unknownKind)}`)
+      }
+    }
+  }
+  // A binary carrier the codec left unprojected must fail closed, never fall through to a text encoding.
+  const unprojected = BINARY_ONLY_CARRIERS.find(k => isSet(raw, k))
+  if (unprojected !== undefined || ArrayBuffer.isView(raw['body'])) {
+    throw new RequestCarrierError(
+      `binary carrier "${unprojected ?? 'body'}" has no binary projection`,
+    )
   }
   if (isSet(raw, 'form')) {
     setContentType(headers, 'application/x-www-form-urlencoded', false)
