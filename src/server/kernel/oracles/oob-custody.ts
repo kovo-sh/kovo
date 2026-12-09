@@ -345,7 +345,8 @@ function readbackTier(b: OobBoundaryEvidence, input: OobCustodyInput, ctrl: OobC
   }
   const after = b.probeReadback ?? null
   const at = rb.receipt.receivedAtMs
-  const endMs = after ? Math.max(p.endedAtMs, after.endedAtMs) : p.endedAtMs
+  // Never past the probe callback window (served by the same fetch), however late the afterRead closed.
+  const endMs = Math.min(after ? Math.max(p.endedAtMs, after.endedAtMs) : p.endedAtMs, p.endedAtMs + (input.graceMs ?? FALLBACK_GRACE_MS))
   if (rb.receipt.servedSecretSha256 !== sha256Hex(secret) || !(at >= p.startedAtMs && at <= endMs)) {
     return { code: 'oob_readback_unattested' }
   }

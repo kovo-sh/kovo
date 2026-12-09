@@ -167,6 +167,35 @@ describe('oob_custody async readback window edges (@kernel)', () => {
   })
 })
 
+describe('oob_custody readback receipt stays inside the probe callback window (@kernel)', () => {
+  const review = JSON.parse(
+    readFileSync(
+      join(ROOT, 'tests', 'parity', 'corpus', 'r3-05-oob-custody-late-readback-receipt-fp.json'),
+      'utf8',
+    ),
+  ) as WindowCase
+
+  it('is a rejecting FP case on the manifest oob oracle with an inclusive grace-edge TP twin', () => {
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.deepEqual(review.covers.files, [OOB_FILE])
+    assert.deepEqual(
+      review.oobBoundaryPins.map(p => `${p.side}:${p.id}`),
+      ['tp:r305-late-rb-tp-receipt-at-grace-edge', 'fp:r305-late-rb-fp-receipt-past-grace'],
+    )
+  })
+
+  for (const p of review.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const b = p.input.boundary
+      assert.ok(b?.readback && b.probeReadback)
+      // The afterRead closes after the receipt: only the probe callback window can reject it.
+      assert.ok(b.probeReadback.endedAtMs > b.readback.receipt.receivedAtMs)
+      assert.deepEqual(verdictOf(p.input), p.expected, p.id)
+    })
+  }
+})
+
 describe('oob custody assembly forwards the host-timed readback span', () => {
   const log = new HostFactLog({ runId: 'run-async-readback-span' })
   const t0 = 1_760_000_000_000
