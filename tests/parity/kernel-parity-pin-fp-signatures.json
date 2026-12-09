@@ -38,6 +38,7 @@
     "r3-19c-opaque-typed-agent-script-fp",
     "r3-h4-admin-cap-shortcut-fp",
     "r305-gql-overflow-tail-victim-read-fp",
+    "r305-r40-jsonrpc-snake-grant-read-intervening-share-fp",
     "tenant-slug-alias-admin-terminal-fp",
     "tenant-slug-alias-two-distinct-tenants-fp",
     "v10-graphql-envelope-denied-probe-fp",
