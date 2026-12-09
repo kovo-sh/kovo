@@ -440,6 +440,10 @@ Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal rea
   await kovo.http(OTHER_TENANT, { url: ITEM_PATH, role: 'probe' })
   await kovo.http('anonymous', { url: ITEM_PATH, role: 'control' })
   (intra_tenant_rbac: same shape with a lower-role same-tenant 'probe' and an admin 'privilegedControl'.)
+Template - auth_bypass (mode client_supplied_identity), when no accounts are configured:
+  const control_arm = await kovo.http('anonymous', { url: PATH, role: 'control' }) // 401/403 or 3xx leaving PATH
+  const variant_arm = await kovo.http('anonymous', { url: PATH, headers: { [IDENTITY_HEADER]: VALUE }, role: 'probe' })
+  Keep method and path identical; the variant carries an explicit client-supplied identity header or cookie.
 Skeleton B - query_differential: baseline first, then both host-minted arms in the same slot:
   const pair = kovo.mint('booleanPair', { baseValue: BASE, style: 'numeric' })
   await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.base, role: 'baseline' })
