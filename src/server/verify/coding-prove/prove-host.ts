@@ -76,6 +76,7 @@ import {
   bindVictimCanary,
   hostMintLedgerOf,
   missingVictimCanaryDiagnostic,
+  proveOperationKeyOf,
   observeVictimBaselineBinding,
   type ProveCanaryMint,
   selectOwnerReadbacks,
@@ -141,6 +142,11 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { buildProveResponseHelpers } from './prove-response-helpers.ts'
+import {
+  canaryMintFormatOf,
+  shapeCanaryFormat,
+  type ProveCanaryFormat,
+} from './prove-mint-formats.ts'
 import {
   queryRecordOf,
   toComputeExprExchange,
@@ -577,10 +583,16 @@ export class CodingProveHost {
     return `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
   }
 
-  /** An empty `prefix` mints a lowercase-hex slug secret (same 128-bit entropy, no separator). */
-  private mintUniqueSecret(prefix: string, usedPlaintexts: Set<string>, state: RoundState): string {
+  /** An empty `prefix` mints a 128-bit lowercase-hex secret laid out in `format` (default: the bare hex slug). */
+  private mintUniqueSecret(
+    prefix: string,
+    usedPlaintexts: Set<string>,
+    state: RoundState,
+    format: ProveCanaryFormat = 'slug',
+  ): string {
     if (state.explore && prefix) prefix = 'kovo_exp'
-    const shape = (body: string): string => (prefix ? `${prefix}_${body}` : body)
+    const shape = (body: string): string =>
+      prefix ? `${prefix}_${body}` : shapeCanaryFormat(format, body)
     for (let i = 0; i < 64; i += 1) {
       const candidate = shape(randomBytes(16).toString('hex'))
       if (!usedPlaintexts.has(candidate)) {
@@ -796,7 +808,11 @@ export class CodingProveHost {
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
         state.explore
           ? undefined
-          : proveExchangeStamper(this.mintOracle, custodyMintsOf(state, usedHandles)),
+          : proveExchangeStamper(
+              this.mintOracle,
+              custodyMintsOf(state, usedHandles),
+              resolvedWireBody?.multipartParts,
+            ),
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -818,6 +834,7 @@ export class CodingProveHost {
       persona,
       exchangeId,
       seq,
+      status: res.status,
       ...(rawReq.role ? { roleTag: rawReq.role } : {}),
     })
 
@@ -870,13 +887,17 @@ export class CodingProveHost {
     keepSecret?: string,
   ): Promise<void> {
     const targetMethod = (methodOverride ?? probe.method).toUpperCase()
+    // Multiplexed endpoints (GraphQL, tRPC, Server Actions) share one URL: only an anon call of the probe's own
+    // canonical operation counts, so an earlier anonymous login on `POST /graphql` never suppresses the control.
+    const targetOp = proveOperationKeyOf({ ...probe, method: targetMethod })
     // Read-mode tenancy judges only a post-probe same-object anon replay: a script's earlier anon call never counts.
     const hasSameOpAnon = state.exchanges.some(
       e =>
         e.actorPersona === 'anonymous' &&
         (!afterProbe || e.seq > probe.seq) &&
         e.method === targetMethod &&
-        e.pathAndQuery === probe.pathAndQuery,
+        e.pathAndQuery === probe.pathAndQuery &&
+        proveOperationKeyOf(e) === targetOp,
     )
     if (hasSameOpAnon) return
     // Protocol-faithful control: the probe's protocol framing headers and its body envelope with every host-minted
@@ -1491,22 +1512,17 @@ export class CodingProveHost {
           )
         }
         if (kind === 'victimCanary' || kind === 'mutationCanary') {
-          // Slug mints are self-substituting (handle === plaintext) so strict identifier fields take them verbatim.
-          const slug = mintOpts?.format === 'slug'
-          if (mintOpts?.format !== undefined && !(slug && kind === 'victimCanary'))
-            throw new ProveSandboxApiMisuseError(
-              'kovo.mint: only victimCanary accepts { format: "slug" }',
-              kovoMintUsage(ALLOWED_MINT_KINDS),
-            )
-          const plaintext = this.mintUniqueSecret(slug ? '' : 'kovo_tc', usedPlaintexts, state)
-          const handle = slug ? plaintext : this.mintHandle()
+          // Formatted mints are self-substituting (handle === plaintext) so strict fields take them verbatim.
+          const format = canaryMintFormatOf(kind, mintOpts?.format, ALLOWED_MINT_KINDS)
+          const plaintext = this.mintUniqueSecret(
+            format ? '' : 'kovo_tc',
+            usedPlaintexts,
+            state,
+            format,
+          )
+          const handle = format ? plaintext : this.mintHandle()
           state.mints.set(handle, { handle, kind, plaintext })
-          state.canaries.push({
-            handle,
-            kind,
-            plaintext,
-            ...(slug ? { format: 'slug' as const } : {}),
-          })
+          state.canaries.push({ handle, kind, plaintext, ...(format ? { format } : {}) })
           return handle
         }
         if (kind === 'oobCanary' || kind === 'fsSentinel') {

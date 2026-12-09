@@ -383,3 +383,109 @@ describe('fetch-shaped kovo.http', () => {
     assert.equal(sent.length, 0)
   })
 })
+
+describe('mint substitution and strict-field formats', () => {
+  it('JSON bodies substitute handles as raw text: 2^53+ integers and signed whitespace reach the wire byte-exact', async () => {
+    const sent: SentRequest[] = []
+    const host = hostWith(sent, 'realm-bigint')
+    await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const c = kovo.mint('victimCanary')
+        const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'double_quote' })
+        await kovo.http('alice', '/api/items', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: '{"id":12345678901234567891,"n":"' + c + '"}' })
+        await kovo.http('alice', '/api/items', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: '{ "id" : 12345678901234567891 ,\\n  "q": "' + pair.trueArm + '", "z": 1.50 }' })
+      `,
+    })
+    const [plain, spaced] = sent
+    assert.match(plain!.body ?? '', /^\{"id":12345678901234567891,"n":"kovo_tc_[0-9a-f]{32}"\}$/)
+    // A quote-bearing plaintext is JSON-escaped in place; every other byte is the script's own.
+    const body = spaced!.body ?? ''
+    assert.match(body, /^\{ "id" : 12345678901234567891 ,\n {2}"q": ".+", "z": 1\.50 \}$/)
+    assert.ok(!body.includes('__KOVO_MINT_'))
+    const q = (JSON.parse(body) as { q: string }).q
+    assert.ok(
+      q.startsWith('42') && q.includes('"'),
+      'the decoded value is the host plaintext, quotes intact',
+    )
+  })
+
+  it('victimCanary { format } mints self-substituting slug / email / uuid secrets that reach the wire verbatim', async () => {
+    const sent: SentRequest[] = []
+    const host = hostWith(sent, 'realm-formats')
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const v = {
+          slug: kovo.mint('victimCanary', { format: 'slug' }),
+          email: kovo.mint('victimCanary', { format: 'email' }),
+          uuid: kovo.mint('victimCanary', { format: 'uuid' }),
+          dflt: kovo.mint('victimCanary', { format: 'default' }),
+        }
+        await kovo.http('alice', '/f', { method: 'POST', form: v })
+        for (const [k, h] of Object.entries(v)) kovo.note(k, h)
+      `,
+    })
+    const notes = notesOf(out.hint)
+    const form = new URLSearchParams(sent[0]!.body ?? '')
+    assert.match(form.get('slug')!, /^[0-9a-f]{32}$/)
+    assert.match(form.get('email')!, /^[0-9a-f]{32}@kovo-mint\.invalid$/)
+    assert.match(
+      form.get('uuid')!,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    )
+    assert.match(form.get('dflt')!, /^kovo_tc_[0-9a-f]{32}$/)
+    for (const k of ['slug', 'email', 'uuid'])
+      assert.equal(notes[k], form.get(k), `${k} handle === plaintext`)
+    assert.match(notes['dflt'] ?? '', /^__KOVO_MINT_/)
+    assert.equal(new Set(['slug', 'email', 'uuid', 'dflt'].map(k => form.get(k))).size, 4)
+  })
+
+  it('an unknown format, or a format on a non-victim canary, is sandbox_api_misuse', async () => {
+    const host = hostWith([], 'realm-format-misuse')
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        for (const [k, call] of Object.entries({
+          phone: () => kovo.mint('victimCanary', { format: 'phone' }),
+          mutation: () => kovo.mint('mutationCanary', { format: 'email' }),
+        })) {
+          try { call(); kovo.note(k, 'minted') } catch (e) { kovo.note(k, e.name + ':' + e.reasonCode) }
+        }
+      `,
+    })
+    assert.deepEqual(notesOf(out.hint), {
+      phone: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
+      mutation: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
+    })
+  })
+
+  it('a 4xx-rejected owner setup never binds the victimCanary: settlement reports setup_rejected_4xx', async () => {
+    const host = createCodingProveHost({
+      runId: 'realm-setup-4xx',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [...PERSONAS, { id: 'bob', tenant: 't-b', role: 'member', authenticated: true }],
+      send: async (persona, req) =>
+        persona === 'alice' && req.method === 'POST'
+          ? {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+              body: '{"error":"invalid"}',
+            }
+          : { status: 200, headers: { 'content-type': 'application/json' }, body: '{"items":[]}' },
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const c = kovo.mint('victimCanary')
+        await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c }, role: 'victimSetup' })
+        await kovo.http('bob', '/api/items/1', { role: 'probe' })
+      `,
+    })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'setup_rejected_4xx', JSON.stringify(out))
+    assert.match(String(out.hint), /HTTP 422/)
+  })
+})
