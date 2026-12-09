@@ -11,6 +11,7 @@ import { scanSecondOrderMarkers, type SecondOrderStore } from './canary-broker.t
 import {
   type injectPersonaHeadersOntoOutbound,
   mergeJarAndVaultCookieMaps,
+  personaSessionKeeperKey,
   selectEligibleJarCookies,
 } from '../../broker-session-isolation.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
@@ -544,7 +545,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   /**
    * Session-expiry auto-refresh (unless `req.disableAutoReauth`): on an expired persona session (status / redirect / protocol
    * envelope, or a soft-200 RPC expiry the `PersonaSessionKeeper` judges unexpected), run the caller-signal-bounded
-   * re-auth (or isolated re-mint) once, single-flighted per persona. `null` when no refresh applies. */
+   * re-auth (or isolated re-mint) once, single-flighted per persona SESSION (`personaSessionKeeperKey`: shared vs each
+   * distinct isolated key). `null` when no refresh applies. */
   protected async refreshExchangePersona(
     ctx: ExchangeCtx,
     s: ExchangeHopState,
@@ -568,7 +570,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       return null
     const keeper = this.personaSessionKeeper()
     const runKey = this.resolveScopeRunKey(req, grant)
-    const personaKey = `${runKey}\0${personaHandle}`
+    const personaKey = personaSessionKeeperKey(
+      runKey,
+      personaHandle,
+      s.effectivePersona.isolatedKey,
+    )
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const persona = grant.personas?.get(personaHandle)
     const wire = ctx.hop.wire

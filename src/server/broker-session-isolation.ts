@@ -38,6 +38,16 @@ const ISOLATED_SESSION_LABEL_RE = /(?:^|[-_])(?:control|ctrl|clean|isolated|iso|
 const ISOLATED_SECRET_HEADER_RE = /^(?:authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-token)$/i
 
 /**
+ * Run-scoped `PersonaSessionKeeper` key of ONE persona session: the shared run-wide session and every distinct isolated
+ * session (`resolveIsolatedSessionKey`) get disjoint health + single-flight state, so a shared re-auth and an isolated
+ * re-mint (or two isolated re-mints) never coalesce and hand one arm's refreshed credential to another. The `runKey\0`
+ * prefix is kept so `PersonaSessionKeeper.disposeRun` still releases every session of the run.
+ */
+export function personaSessionKeeperKey(runKey: string, personaHandle: string, isolatedKey: string | null): string {
+  return isolatedKey ? `${runKey}\0${personaHandle}\0isolated\0${isolatedKey}` : `${runKey}\0${personaHandle}\0shared`
+}
+
+/**
  * Determine whether a brokered request should use an isolated per-`(runId, sessionKey, personaHandle)`
  * credential instead of the shared run-wide persona session.
  *
