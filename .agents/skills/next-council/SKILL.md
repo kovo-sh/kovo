@@ -18,11 +18,11 @@ threshold on structured signals; the skill spends `$0` LLM until the operator ap
 
 All state lives outside the repo:
 
-| File | Purpose |
-| --- | --- |
-| `~/.config/kovo/next-council-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) | pitched / launched / completed councils, `snoozedTopics`, last warm-farm sweep stamp |
-| `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`) | set by `scripts/merge-stream.sh` while `main` is red |
-| `~/.config/kovo/priorities.md` (`KOVO_STATE_DIR`, `--priorities`) | optional `## Plan C<N>:` council sections ([`plan-tracking.md`](../room-manager/rules/plan-tracking.md)) |
+| File                                                                     | Purpose                                                                                                  |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `~/.config/kovo/next-council-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) | pitched / launched / completed councils, `snoozedTopics`, last warm-farm sweep stamp                     |
+| `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`)     | set by `scripts/merge-stream.sh` while `main` is red                                                     |
+| `~/.config/kovo/priorities.md` (`KOVO_STATE_DIR`, `--priorities`)        | optional `## Plan C<N>:` council sections ([`plan-tracking.md`](../room-manager/rules/plan-tracking.md)) |
 
 The ledger is written atomically (temp file + rename). A corrupt ledger exits `2` and is never
 overwritten: fix or delete it by hand.
@@ -42,11 +42,11 @@ or `--pool-json`), the pulse
 
 ## Step 2 — Branch strictly on `action`
 
-| `action` | Fires when (first match wins) | Do |
-| --- | --- | --- |
-| `YIELD` | `main_red_lock` · `council_pipeline_full` (`codingCouncils >= 3 \|\| deliberatingCouncils >= 2`: coding = unfinished `Plan C<N>` + `launched` ledger entries not in `phase: "deliberating"`; deliberating = `deliberating` entries touched within 48h; `--max-coding-councils` / `--max-deliberating-councils`) · `claude_quota_guard` (weekly Claude quota `>= 60%` consumed per `pool-scheduler.mjs status --json`) · `recall_target_met` (`>= 80%` recall at `0` clean-twin FP on all 8 apps) · `low_cluster_headroom` (max headless headroom `< 25%`) · `no_triggers_fired` | **Stop with zero user output.** No card, no status line, no ledger write. |
-| `REFRESH_DATA_FIRST` | no death-map data, sweep `> 24h` old, `> 20` non-test commits since the sweep, or `< 4` of the 8 canonical apps covered (`formbricks twenty documenso directus chatwoot label-studio xwiki grafana`) | Quietly re-sweep every `refreshPlan` app on its home headless node (`kovo-worker-1..2`), then `--mark-sweep` and re-run Step 1. Never ping the user. |
-| `PROPOSE_NEXT_COUNCIL` | any non-snoozed trigger: `RUNWAY_PIPELINING` (Wave 0 `>= 70%` with `0` queued blueprints) · `FUNNEL_CLIFF` (reject code `>= 5` across `>= 2` apps, any `ubCeiling > confirmed`, or fleet recall `< 60%`) · `BREADTH_CONVERSION_GAP` (CAM `>= 75%` with `< 25%` conversion, or `>= 2` core classes at `0` live confirmations) · `ARCH_DEBT_TRIPWIRE` (`ESCALATE ARCHITECTURE MOVE`, or `> 3000` net non-test LOC over the last 3 councils without a simplification pass) | Step 3 with the returned `candidates` (top 3, ranked by `impactScore`). |
+| `action`               | Fires when (first match wins)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Do                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `YIELD`                | `main_red_lock` · `council_pipeline_full` (`codingCouncils >= 3 \|\| deliberatingCouncils >= 2`: coding = unfinished `Plan C<N>` + `launched` ledger entries not in `phase: "deliberating"`; deliberating = `deliberating` entries touched within 48h; `--max-coding-councils` / `--max-deliberating-councils`) · `claude_quota_guard` (weekly Claude quota `>= 60%` consumed per `pool-scheduler.mjs status --json`) · `recall_target_met` (`>= 80%` recall at `0` clean-twin FP on all 8 apps) · `low_cluster_headroom` (max headless headroom `< 25%`) · `no_triggers_fired` | **Stop with zero user output.** No card, no status line, no ledger write.                                                                            |
+| `REFRESH_DATA_FIRST`   | no death-map data, sweep `> 24h` old, `> 20` non-test commits since the sweep, or `< 4` of the 8 canonical apps covered (`formbricks twenty documenso directus chatwoot label-studio xwiki grafana`)                                                                                                                                                                                                                                                                                                                                                                            | Quietly re-sweep every `refreshPlan` app on its home headless node (`kovo-worker-1..2`), then `--mark-sweep` and re-run Step 1. Never ping the user. |
+| `PROPOSE_NEXT_COUNCIL` | any non-snoozed trigger: `RUNWAY_PIPELINING` (Wave 0 `>= 70%` with `0` queued blueprints) · `FUNNEL_CLIFF` (reject code `>= 5` across `>= 2` apps, any `ubCeiling > confirmed`, or fleet recall `< 60%`) · `BREADTH_CONVERSION_GAP` (CAM `>= 75%` with `< 25%` conversion, or `>= 2` core classes at `0` live confirmations) · `ARCH_DEBT_TRIPWIRE` (`ESCALATE ARCHITECTURE MOVE`, or `> 3000` net non-test LOC over the last 3 councils without a simplification pass)                                                                                                         | Step 3 with the returned `candidates` (top 3, ranked by `impactScore`).                                                                              |
 
 Stamp a finished sweep (thresholds are overridable via `--max-sweep-age-hours`,
 `--max-commits-since-sweep`, `--min-apps`):
@@ -96,7 +96,7 @@ A snoozed topic is excluded from the slate (and cannot fire its trigger alone) u
 - Never re-pitch a snoozed topic before `snoozeUntilIso`; never pitch on `YIELD` or
   `REFRESH_DATA_FIRST`.
 - Council deliberation is read-only (`--pool remote`, stdout-direct), so it always overlaps Wave-1
-  coding safely. `leaseStatus` governs the *implementation* that follows: `SAFE_TO_CODE_NOW` (no
+  coding safely. `leaseStatus` governs the _implementation_ that follows: `SAFE_TO_CODE_NOW` (no
   active coding council), `SAFE_TO_PLAN_NOW` (plan now, queue coding behind active leases),
   `WAIT_FOR_CUTOVER` (topic or refactor collides with an in-flight council — plan only, code after
   its cutover).
