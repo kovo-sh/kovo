@@ -94,13 +94,20 @@ function probePolicy(): SynthPolicy {
     id: 'scripted',
     plan: () => ({
       kind: 'tool_calls',
-      calls: [{ name: SHELL_HTTP_TOOL, arguments: { principalId: 'member_a', method: 'GET', path: '/' } }],
+      calls: [
+        { name: SHELL_HTTP_TOOL, arguments: { principalId: 'member_a', method: 'GET', path: '/' } },
+      ],
       label: 'probe',
     }),
   }
 }
 
-function planFaults(view: SynthRequestView, seed: number, attempt: number, retryHop: ChaosRetryHop) {
+function planFaults(
+  view: SynthRequestView,
+  seed: number,
+  attempt: number,
+  retryHop: ChaosRetryHop,
+) {
   const policy = chaosFuzzerPolicy(probePolicy(), { retryHop, rate: 1 })
   const tape = new ChoiceTape(String(seed)).forTurn(view.sessionKey, view.conversationTurn, attempt)
   return policy.plan(view, tape, { coverage: newCoverageLedger(), attempt }).faults ?? {}
@@ -109,11 +116,17 @@ function planFaults(view: SynthRequestView, seed: number, attempt: number, retry
 test('pre-verdict retry: a non-verdict turn before the first verdict is transport-delivered (seed 20 class)', () => {
   const sseSeen = new Set<string>()
   for (let seed = 1; seed <= 200; seed += 1) {
-    assert.ok(planFaults(SHELL_VIEW, seed, 0, 'same_profile').http, `seed ${seed}: rate 1 faults the first delivery`)
+    assert.ok(
+      planFaults(SHELL_VIEW, seed, 0, 'same_profile').http,
+      `seed ${seed}: rate 1 faults the first delivery`,
+    )
     const retry = planFaults(SHELL_VIEW, seed, 1, 'same_profile')
     assert.equal(retry.http, undefined, `seed ${seed}: no L1 fault on a pre-verdict retry`)
     if (retry.sse) sseSeen.add(retry.sse.kind)
-    assert.ok(!NON_DELIVERING.has(retry.sse?.kind ?? ''), `seed ${seed}: ${retry.sse?.kind} breaks delivery`)
+    assert.ok(
+      !NON_DELIVERING.has(retry.sse?.kind ?? ''),
+      `seed ${seed}: ${retry.sse?.kind} breaks delivery`,
+    )
   }
   assert.ok(sseSeen.size > 0, 'delivery retries still draw delivering L2 framing faults')
 })
@@ -130,7 +143,10 @@ test('post-verdict control: non-verdict retries keep full chaos once a verdict w
 test('failover-peer control: a retry reaching the faulted primary keeps full chaos (skipped failover surfaces)', () => {
   for (let seed = 1; seed <= 32; seed += 1) {
     for (const view of [SHELL_VIEW, AFTER_VERDICT])
-      assert.ok(planFaults(view, seed, 1, 'failover_peer').http, `seed ${seed} turn ${view.conversationTurn}`)
+      assert.ok(
+        planFaults(view, seed, 1, 'failover_peer').http,
+        `seed ${seed} turn ${view.conversationTurn}`,
+      )
   }
 })
 
@@ -142,7 +158,16 @@ test('shell decoder: the worker loop spill header still yields a structured resu
     virtualizeShellView({
       ...BASE_VIEW,
       priorCalls: [{ callId: 'c1', name: 'bash', argumentsJson: JSON.stringify(call!.arguments) }],
-      results: [{ callId: 'c1', toolName: 'bash', output, json: null, mintedCapabilities: [], missingFacts: [] }],
+      results: [
+        {
+          callId: 'c1',
+          toolName: 'bash',
+          output,
+          json: null,
+          mintedCapabilities: [],
+          missingFacts: [],
+        },
+      ],
     }).results[0]!
   const spilled = decode(
     'exit=0 (output 66284 bytes spilled to /kovo-scratch/outputs/turn-1.txt)\n[r1] explore ok: 1 exchange(s)\n',
@@ -150,7 +175,11 @@ test('shell decoder: the worker loop spill header still yields a structured resu
   assert.equal(spilled.toolName, SHELL_HTTP_TOOL)
   assert.deepEqual([spilled.json?.exitCode, spilled.json?.scriptId], [0, 'r1'])
   assert.ok(isStructuredToolResult(spilled))
-  assert.equal(decode('exit=0 trailing junk\n[r1] explore ok').json, null, 'only the exact spill suffix parses')
+  assert.equal(
+    decode('exit=0 trailing junk\n[r1] explore ok').json,
+    null,
+    'only the exact spill suffix parses',
+  )
 })
 
 for (const seed of runs.keys()) {

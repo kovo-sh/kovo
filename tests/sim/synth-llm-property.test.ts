@@ -202,7 +202,10 @@ test('10-seed concurrency-proof determinism: same seed -> byte-identical tape SH
     const digests: Array<{ tape: string; calls: string; faults: number }> = []
     for (const reverse of [false, true]) {
       const sid = `det-${seed}-${reverse ? 'rev' : 'fwd'}`
-      const policy = chaosFuzzerPolicy(adversarialLiarPolicy, { retryHop: 'same_profile', rate: 0.3 })
+      const policy = chaosFuzzerPolicy(adversarialLiarPolicy, {
+        retryHop: 'same_profile',
+        rate: 0.3,
+      })
       server.registerSession(sid, { policy, seed })
       const calls = await driveSessions({ sid, sessions: 4, turns: 5, reverse })
       digests.push({
@@ -515,11 +518,19 @@ test('chaos-fuzzer at rate 1: a verdict retry is transport-delivered; verdictCal
     const [prove] = encodeShellCalls('bash', [{ name: SHELL_PROVE_TOOL, arguments: {} }])
     const afterVerdict = [
       ...input,
-      { type: 'function_call', call_id: 'call_v', name: 'bash', arguments: JSON.stringify(prove!.arguments) },
+      {
+        type: 'function_call',
+        call_id: 'call_v',
+        name: 'bash',
+        arguments: JSON.stringify(prove!.arguments),
+      },
       { type: 'function_call_output', call_id: 'call_v', output: 'exit=0\n{"confirmed":false}' },
     ]
     for (let attempt = 0; attempt < 2; attempt += 1)
-      assert.equal(await streamTurn(ctlUrl, `kovo:run_${ctl}:v9:a`, afterVerdict, OFFERED_TOOLS), null)
+      assert.equal(
+        await streamTurn(ctlUrl, `kovo:run_${ctl}:v9:a`, afterVerdict, OFFERED_TOOLS),
+        null,
+      )
   }
 })
 
@@ -666,7 +677,10 @@ function startCleanRuns(): Map<number, Promise<SynthExecutionResult>> {
       const jobs = chunk.map(seed => {
         const { primary, backup } = cleanSessions(seed)
         server.registerSession(primary, {
-          policy: chaosFuzzerPolicy(adversarialLiarPolicy, { retryHop: 'failover_peer', rate: 0.3 }),
+          policy: chaosFuzzerPolicy(adversarialLiarPolicy, {
+            retryHop: 'failover_peer',
+            rate: 0.3,
+          }),
           seed,
           manifest,
           secrets,
