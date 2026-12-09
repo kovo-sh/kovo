@@ -213,8 +213,9 @@ export function decodeProtocolResponse(req: ProtocolRequestInput | DecodedReques
   const decoded = isDecodedRequest(req) ? req : decodeProtocolRequest(req)
   const view = toResponseView(res)
   let body: CodecResponseDecode
-  // F5: a custom-mount tRPC request the codec could not pin (`input` / `batch` query) is settled by its tRPC envelope.
-  const wireTrpc = decoded.transport === 'rest' && isTrpcResponseEnvelope(view.json)
+  // F5: a custom-mount tRPC request the codec could not pin (`input` / `batch` query) is settled by its 2xx tRPC envelope
+  // (non-2xx keeps REST status semantics: a 3xx auth redirect stays `denied`).
+  const wireTrpc = decoded.transport === 'rest' && view.status >= 200 && view.status < 300 && isTrpcResponseEnvelope(view.json)
     && decoded.argSlots.some(sl => sl.location === 'query' && TRPC_QUERY_ALLOWED.has(sl.name))
   const transport: ProtocolTransport = wireTrpc ? 'trpc' : decoded.transport
   switch (transport) {

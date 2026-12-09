@@ -444,4 +444,18 @@ describe('SL2-12-F5 tRPC by wire shape on custom mounts (clean REST twins stay R
     assert.equal(ok.transport, 'trpc')
     assert.equal(ok.outcome, 'ok')
   })
+  test('R3-05: a non-2xx answer keeps REST status semantics (auth redirect stays denied)', () => {
+    const req = { method: 'GET', path: `/rpc/items.byId?input=${encodeURIComponent('{"id":7}')}` }
+    const body = '{"result":{"data":{"id":7}}}'
+    const redirect = decodeProtocolResponse(req, {
+      status: 302,
+      headers: { location: '/login' },
+      body,
+    })
+    assert.equal(redirect.transport, 'rest')
+    assert.equal(redirect.outcome, 'denied')
+    const forbidden = decodeProtocolResponse(req, { status: 403, body })
+    assert.equal(forbidden.transport, 'rest')
+    assert.equal(forbidden.hasSubstantiveData, false)
+  })
 })

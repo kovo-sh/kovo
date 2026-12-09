@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 105,
-    "totalBytes": 2904704,
+    "totalBytes": 2904830,
     "over35KB": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -694,7 +694,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/operation-ir.ts": {
-      "bytes": 29474,
+      "bytes": 29600,
       "longLines": 4,
       "maxLineLength": 173,
       "is2xxCopies": 0,
