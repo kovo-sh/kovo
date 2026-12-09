@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
-import type { ArtifactTtlPolicy, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
+import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
 import { CapabilityLedger, type CapabilityLedgerOptions } from './capability-ledger.ts'
 import { SqliteNonceLedgerPersistence } from './storage/repos/nonces.ts'
@@ -617,7 +617,7 @@ export class Store {
   }
 
   /** Deterministically purge expired exchanges, artifacts, and temp files according to `policy`. */
-  purgeArtifactsByTtl(policy: ArtifactTtlPolicy): ArtifactTtlPurgeResult {
+  purgeArtifactsByTtl(policy: ArtifactTtlPurgeRequest): ArtifactTtlPurgeResult {
     return purgeExpiredArtifacts(this, policy)
   }
 }

@@ -13,6 +13,7 @@ import * as facade from '../src/server/store.ts'
 import * as deleteGuard from '../src/server/storage/store-facade-delete-guard.ts'
 import { buildStoreMigrations } from '../src/server/storage/store-facade-migrations.ts'
 import type { MigrationContext } from '../src/server/storage/store-session.ts'
+import { makeDeleteControls } from './helpers/delete-controls.ts'
 
 const EXPECTED_MIGRATIONS: ReadonlyArray<readonly [number, string]> = [
   [1, 'core_schema'],
@@ -114,8 +115,7 @@ test('deleteProjectWithActiveGuard through the facade removes an idle project', 
     environment: 'public',
   })
   let wakes = 0
-  const exec = { wake: () => void wakes++, getLabTargetHandle: () => null }
-  const lab = { getTarget: () => null, stopLabTarget: async () => undefined }
+  const { exec, lab } = makeDeleteControls({ exec: { wake: () => void wakes++ } })
   const result = await facade.deleteProjectWithActiveGuard(store, exec, lab, { projectId })
   assert.deepEqual(result, { deleted: true, projectId, deletedRuns: 0 })
   assert.equal(wakes, 1)
