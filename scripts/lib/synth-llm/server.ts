@@ -73,6 +73,8 @@ export interface SynthSessionConfig {
    * existing deterministic suites keep the fixed stub usage; compaction / cache benchmarks pass `true` or a config.
    */
   readonly realisticKv?: boolean | SynthKvConfig
+  /** `<origin:k>` order for prefix session keys (cassette replay binds the same order the recorder keyed with). */
+  readonly keyOrigins?: readonly string[]
 }
 
 interface CallMeta {
@@ -394,7 +396,11 @@ export async function createSynthLlmServer(
       return sendJson(res, 400, {
         error: { message: 'Invalid JSON body.', type: 'invalid_request_error' },
       })
-    const wireView = parseResponsesRequest({ body, headers: req.headers })
+    const wireView = parseResponsesRequest({
+      body,
+      headers: req.headers,
+      keyOrigins: st.config.keyOrigins,
+    })
     // The coding swarm's single `bash` surface: policies plan over virtual probe / verdict tools (`shell-surface.ts`).
     const shellTool = isShellSurface(wireView) ? wireView.tools[0]!.name : null
     const view = shellTool ? virtualizeShellView(wireView) : wireView

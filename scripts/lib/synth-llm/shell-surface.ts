@@ -252,6 +252,7 @@ export function virtualizeShellView(view: SynthRequestView): SynthRequestView {
     ...view,
     tools: VIRTUAL_TOOLS,
     toolNames: VIRTUAL_TOOLS.map(t => t.name),
+    wireToolNames: view.toolNames,
     priorCalls,
     results,
     exchangeIds: results

@@ -68,6 +68,7 @@ import {
   type RuntimeSurfaceSpec,
 } from './kovo-scan-runtime-surface.ts'
 import { HostFactLog } from '../host-fact-log.ts'
+import { isLocalModelEnvEnabled } from '../../domain.ts'
 import { createKernel, type BoundKernel } from '../kernel/index.ts'
 import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invariants.ts'
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
@@ -551,6 +552,8 @@ export function createOpenRouterLlmPort(
     ((input, init) =>
       egressFetch(input instanceof Request ? input.url : input, init, {
         allowedOrigins: [endpointOrigin],
+        // Same operator loopback-model opt-in as runtime/llm/provider.ts (KOVO_ALLOW_LOCAL_MODEL / KOVO_OFFLINE).
+        allowedLoopbackOnlyHosts: isLocalModelEnvEnabled() ? ['127.0.0.1', 'localhost'] : undefined,
         followRedirects: false,
         timeoutMs: LLM_TIMEOUT_MS,
       }))

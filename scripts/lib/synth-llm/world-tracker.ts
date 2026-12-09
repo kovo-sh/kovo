@@ -6,6 +6,7 @@
  * results. Never reads prompt prose: only wire structure and JSON fields.
  */
 import { createHash } from 'node:crypto'
+import { normalizeLoopbackOrigins } from '../../../src/server/engine/cassette.ts'
 import type {
   AdvertisedToolSchema,
   JsonRecord,
@@ -117,6 +118,8 @@ export function extractResult(
 export interface ParseResponsesRequestInput {
   readonly body: JsonRecord
   readonly headers?: Readonly<Record<string, unknown>>
+  /** `<origin:k>` order for the prefix session key (loopback origins are always normalized out of it). */
+  readonly keyOrigins?: readonly string[]
 }
 
 /** Parse one `/v1/responses` request body into a pure structural view. */
@@ -169,7 +172,8 @@ export function parseResponsesRequest(input: ParseResponsesRequestInput): SynthR
   const rawKey =
     headerValue(headers, 'x-session-id') ||
     (typeof body.prompt_cache_key === 'string' ? body.prompt_cache_key : '') ||
-    `prefix:${sha(`${String(body.instructions ?? '')}\u0000${JSON.stringify(items[0] ?? null)}`)}`
+    // Port-independent: the same conversation keys identically against a target / listener on any loopback port.
+    `prefix:${sha(normalizeLoopbackOrigins(`${String(body.instructions ?? '')}\u0000${JSON.stringify(items[0] ?? null)}`, input.keyOrigins))}`
   const toolNames = tools.map(t => t.name)
   return {
     sessionKey: stripRunId(rawKey),
@@ -179,6 +183,7 @@ export function parseResponsesRequest(input: ParseResponsesRequestInput): SynthR
     isPing: toolNames.includes(CONNECTION_PING_TOOL),
     tools,
     toolNames,
+    wireToolNames: toolNames,
     priorCalls,
     results,
     exchangeIds: results

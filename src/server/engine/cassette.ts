@@ -4,7 +4,7 @@
  * Loopback origins normalize to `<origin:k>`, ephemeral exchange IDs normalize to
  * `<exchange:last|k>`, and all recorded strings pass `redact()` + fail-closed secret scan.
  */
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
@@ -55,10 +55,16 @@ export function normalizeLoopbackOrigins(text: string, knownOrigins: readonly st
   return text.replace(LOOPBACK_ORIGIN_RE, m => { const idx = byOrigin.get(m.toLowerCase()); return idx !== undefined ? `<origin:${idx}>` : m })
 }
 
-function extractToolExchangeIds(req: Option7TurnRequest): string[] {
+/** Asset-key suffix of a recorded tool-less (plain text) turn: replay serves it only to a tool-less request. */
+export const CASSETTE_TEXT_KEY_SUFFIX = '#text'
+
+/** Exchange IDs carried by JSON tool results, oldest first (Option 7 turn requests and runtime wire messages). */
+type CassetteWireRequest = { readonly messages: readonly { readonly role: string; readonly content: string | null }[] }
+
+function extractToolExchangeIds(req: CassetteWireRequest): string[] {
   const ids: string[] = []
   for (const msg of req.messages) {
-    if (msg.role !== 'tool') continue
+    if (msg.role !== 'tool' || typeof msg.content !== 'string') continue
     try {
       const parsed = JSON.parse(msg.content) as { exchangeId?: unknown }
       if (typeof parsed.exchangeId === 'string' && parsed.exchangeId.trim()) ids.push(parsed.exchangeId.trim())
@@ -82,19 +88,23 @@ export function classifyCassetteCallKind(req: Option7TurnRequest): CassetteCallK
   return req.asset.assetId === 'asset_whitebox_planner' || req.branchId === 'wb_plan_root' ? 'wb_plan' : 'turn'
 }
 
-function actionsToCassetteParts(
-  actions: readonly InvestigatorAction[],
-  knownOrigins: readonly string[],
-  secrets: readonly NamedSecret[],
-  exchangeIds: readonly string[],
-): { text: string; toolCalls: CassetteToolCall[] } {
-  const scrub = (s: string): string => {
+type CassetteScrub = (s: string) => string
+
+/** One scrub for every recorded string: `redact()` -> `<origin:k>` -> `<exchange:last|k>`. */
+function cassetteScrub(knownOrigins: readonly string[], secrets: readonly NamedSecret[], exchangeIds: readonly string[]): CassetteScrub {
+  return (s: string): string => {
     const clean = normalizeLoopbackOrigins(redact(s, secrets), knownOrigins)
     if (exchangeIds.length === 0) return clean
     if (clean === exchangeIds[exchangeIds.length - 1]) return '<exchange:last>'
     const idx = exchangeIds.indexOf(clean)
     return idx >= 0 ? `<exchange:${idx}>` : clean
   }
+}
+
+function actionsToCassetteParts(
+  actions: readonly InvestigatorAction[],
+  scrub: CassetteScrub,
+): { text: string; toolCalls: CassetteToolCall[] } {
   const toolCalls: CassetteToolCall[] = []
   let text = ''
   for (const action of actions) {
@@ -153,20 +163,47 @@ export function parseCassetteContent(raw: string): ParsedCassette {
 
 export const loadCassetteFile = (filePath: string): ParsedCassette => parseCassetteContent(readFileSync(filePath, 'utf8'))
 
-export function createCassetteRecorder(filePath: string, options: { knownOrigins?: readonly string[]; secrets?: readonly NamedSecret[] } = {}) {
+/** One served wire turn (`/v1/responses` view key + the provider reply), recorded by `recordWireTurn`. */
+export interface CassetteWireTurn {
+  readonly assetKey: string; readonly turnIndex: number; readonly text: string
+  readonly toolCalls: readonly CassetteToolCall[]; readonly stopReason: string
+}
+export interface CassetteRecorderOptions {
+  readonly knownOrigins?: readonly string[]; readonly secrets?: readonly NamedSecret[]
+  /** When set, the file is truncated to this manifest line at creation (one cassette per recording). */
+  readonly manifest?: Omit<CassetteManifest, 'format'>
+}
+
+export function createCassetteRecorder(filePath: string, options: CassetteRecorderOptions = {}) {
   const knownOrigins = [...(options.knownOrigins ?? [])], secrets = options.secrets ?? []
   let seq = 0, dirReady = false
+  const ensureDir = (): void => { if (!dirReady) { mkdirSync(dirname(filePath), { recursive: true }); dirReady = true } }
+  if (options.manifest) {
+    ensureDir()
+    const manifestLine = `${JSON.stringify({ format: 'kovo-v9-cassette-v1', ...options.manifest })}\n`
+    writeFileSync(filePath, manifestLine, { encoding: 'utf8', mode: 0o600 })
+  }
+  const append = (entry: CassetteTurnEntry): CassetteTurnEntry => {
+    const rawLine = JSON.stringify(entry), safeLine = hasSecretLeak(rawLine) ? redact(rawLine, secrets) : rawLine
+    if (hasSecretLeak(safeLine)) throw new Error('Cassette recorder refused to persist unredacted secret material.')
+    ensureDir()
+    appendFileSync(filePath, `${safeLine}\n`, { encoding: 'utf8', mode: 0o600 })
+    return entry
+  }
   return {
     recordTurn(req: Option7TurnRequest, actions: readonly InvestigatorAction[], stopReason = 'stop'): CassetteTurnEntry {
       seq += 1
       const callKind = classifyCassetteCallKind(req)
-      const { text, toolCalls } = actionsToCassetteParts(actions, knownOrigins, secrets, extractToolExchangeIds(req))
-      const entry: CassetteTurnEntry = { seq, callKind, assetKey: req.asset.assetId, turnIndex: req.turn, text, toolCalls, stopReason }
-      const rawLine = JSON.stringify(entry), safeLine = hasSecretLeak(rawLine) ? redact(rawLine, secrets) : rawLine
-      if (hasSecretLeak(safeLine)) throw new Error('Cassette recorder refused to persist unredacted secret material.')
-      if (!dirReady) { mkdirSync(dirname(filePath), { recursive: true }); dirReady = true }
-      appendFileSync(filePath, `${safeLine}\n`, { encoding: 'utf8', mode: 0o600 })
-      return entry
+      const { text, toolCalls } = actionsToCassetteParts(actions, cassetteScrub(knownOrigins, secrets, extractToolExchangeIds(req)))
+      return append({ seq, callKind, assetKey: req.asset.assetId, turnIndex: req.turn, text, toolCalls, stopReason })
+    },
+    /** Record one provider-wire turn (`messages` carry the tool results whose exchange IDs become placeholders). */
+    recordWireTurn(req: CassetteWireRequest, turn: CassetteWireTurn): CassetteTurnEntry {
+      seq += 1
+      const scrub = cassetteScrub(knownOrigins, secrets, extractToolExchangeIds(req))
+      const toolCalls = turn.toolCalls.map(tc => ({ ...tc, arguments: mapStrings(tc.arguments, scrub) as Record<string, unknown> }))
+      const { assetKey, turnIndex, stopReason } = turn
+      return append({ seq, callKind: 'turn', assetKey, turnIndex, text: scrub(turn.text), toolCalls, stopReason })
     },
   }
 }
