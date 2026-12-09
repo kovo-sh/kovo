@@ -1,9 +1,22 @@
 /**
  * Prove-host minting (`layer: verify`): opaque `__KOVO_MINT_<hex>__` handles for canaries, arithmetic
  * challenges, boolean pairs / operands and OOB canaries, recorded on the round's mint ledger, plus the
- * sandbox `kovo.mint` entry point.
+ * sandbox `kovo.mint` entry point. Non-authz custody mints (planted out-of-root FS sentinels, attested sentinel
+ * directory snapshots, CORS / redirect canary origins) live on a round-keyed ledger disposed at round close.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   booleanPairBaseValueRejection,
@@ -44,6 +57,129 @@ const PROVE_HOST_MINT_KINDS: ReadonlySet<string> = new Set([
 
 /** Re-mint bound for an operand-disjoint math challenge (a shared operand has ~0.5% odds per mint). */
 const MATH_DISJOINT_MINT_ATTEMPTS = 16
+// kovo-cap: physical:FS_SENTINEL_BYTES — 256-bit read secret / write nonce (kernel `file_boundary` sentinel floor).
+const FS_SENTINEL_BYTES = 32
+// kovo-cap: physical:FS_SENTINEL_DISTINCT_HEX — the kernel's sentinel symbol-diversity floor; weaker draws re-mint.
+const FS_SENTINEL_MIN_DISTINCT_HEX = 12
+
+/** One host-planted out-of-root FS sentinel: a secret file (`path`) and an empty write-drop directory (`dir`). */
+export interface FsSentinelRecord {
+  readonly secret: string
+  readonly nonce: string
+  readonly path: string
+  readonly dir: string
+  readonly webRoot: string
+  readonly mintedSeq: number
+  readonly snapshots: { readonly seq: number; readonly entries: FsDirEntry[] }[]
+}
+export interface FsDirEntry {
+  readonly name: string
+  readonly contentSha256: string
+}
+/** Round-scoped non-authz custody mints (`fsSentinel` / `fsSnapshot` / `corsCanaryOrigin` / `redirectCanary`). */
+export interface NonAuthzMintLedger {
+  readonly fsSentinels: FsSentinelRecord[]
+  readonly corsCanaryOrigins: string[]
+  readonly redirectCanaries: string[]
+}
+/** One WeakMap slot per round: the ledger plus the planted sentinel trees its round-close cleanup removes. */
+const NONAUTHZ_SLOTS = new WeakMap<
+  RoundState,
+  { readonly ledger: NonAuthzMintLedger; readonly roots: string[] }
+>()
+const EMPTY_LEDGER: NonAuthzMintLedger = Object.freeze({
+  fsSentinels: [],
+  corsCanaryOrigins: [],
+  redirectCanaries: [],
+})
+
+/** The round's non-authz custody mints (empty when the round minted none). */
+export const nonAuthzMintLedgerOf = (state: RoundState): NonAuthzMintLedger =>
+  NONAUTHZ_SLOTS.get(state)?.ledger ?? EMPTY_LEDGER
+
+/** The round's slot; the first mint registers ONE round-close cleanup removing every planted sentinel tree. */
+function nonAuthzSlotOf(state: RoundState): { ledger: NonAuthzMintLedger; roots: string[] } {
+  const held = NONAUTHZ_SLOTS.get(state)
+  if (held) return held
+  const slot = {
+    ledger: { fsSentinels: [], corsCanaryOrigins: [], redirectCanaries: [] },
+    roots: [] as string[],
+  }
+  NONAUTHZ_SLOTS.set(state, slot)
+  state.deferred.push(() => {
+    NONAUTHZ_SLOTS.delete(state)
+    for (const root of slot.roots.splice(0)) rmSync(root, { recursive: true, force: true })
+  })
+  return slot
+}
+
+function sentinelHex(): string {
+  for (;;) {
+    const v = randomBytes(FS_SENTINEL_BYTES).toString('hex')
+    if (new Set(v).size >= FS_SENTINEL_MIN_DISTINCT_HEX) return v
+  }
+}
+
+/** Plant a fresh out-of-root sentinel tree under the OS temp dir: `<root>/secret-<hex>` (0444) + `<root>/drop/`. */
+function plantFsSentinel(state: RoundState, webRoot: unknown): FsSentinelRecord {
+  if (typeof webRoot !== 'string' || !isAbsolute(webRoot)) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("fsSentinel"): opts.webRoot must be the absolute served / upload root of the target',
+      FS_SENTINEL_USAGE,
+    )
+  }
+  const { ledger, roots } = nonAuthzSlotOf(state)
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-fs-')))
+  roots.push(root)
+  const secret = sentinelHex()
+  const path = join(root, `secret-${randomBytes(6).toString('hex')}`)
+  const dir = join(root, 'drop')
+  writeFileSync(path, secret, { mode: 0o444 })
+  mkdirSync(dir, { mode: 0o777 })
+  const rec: FsSentinelRecord = {
+    ...{ secret, nonce: sentinelHex(), path, dir, webRoot },
+    mintedSeq: ++state.seq,
+    snapshots: [],
+  }
+  ledger.fsSentinels.push(rec)
+  return rec
+}
+
+/** Attest the latest sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. */
+function snapshotFsSentinel(state: RoundState): { readonly seq: number; readonly entries: number } {
+  const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
+  if (!rec) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("fsSnapshot"): mint kovo.mint("fsSentinel", { webRoot }) first',
+      FS_SENTINEL_USAGE,
+    )
+  }
+  const entries = readdirSync(rec.dir)
+    .sort()
+    .map(name => {
+      const full = join(rec.dir, name)
+      const contentSha256 = statSync(full).isFile()
+        ? createHash('sha256').update(readFileSync(full)).digest('hex')
+        : ''
+      return { name, contentSha256 }
+    })
+  const snap = { seq: ++state.seq, entries }
+  rec.snapshots.push(snap)
+  return Object.freeze({ seq: snap.seq, entries: entries.length })
+}
+
+const FS_SENTINEL_USAGE =
+  'const s = kovo.mint("fsSentinel", { webRoot: "/abs/served/root" }) // { path, dir, nonce }; ' +
+  'write modes: kovo.mint("fsSnapshot") before / after the benign control and after the variant'
+
+/** A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related. */
+function mintCanaryOrigin(state: RoundState, kind: 'corsCanaryOrigin' | 'redirectCanary'): string {
+  const { ledger } = nonAuthzSlotOf(state)
+  const label = kind === 'corsCanaryOrigin' ? 'kovo-cors' : 'kovo-redirect'
+  const origin = `https://${label}-${randomBytes(8).toString('hex')}.invalid`
+  ;(kind === 'corsCanaryOrigin' ? ledger.corsCanaryOrigins : ledger.redirectCanaries).push(origin)
+  return origin
+}
 
 function mintHandle(): string {
   return `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
@@ -267,13 +403,19 @@ export function roundMintApi(
       state.canaries.push({ handle, kind, plaintext, ...(format ? { format } : {}) })
       return handle
     }
-    if (kind === 'oobCanary' || kind === 'fsSentinel') {
+    if (kind === 'fsSentinel') {
+      // The read secret never leaves the host: the script aims at `path` / `dir` and writes `nonce` (write modes).
+      const rec = plantFsSentinel(state, mintOpts?.webRoot)
+      return Object.freeze({ path: rec.path, dir: rec.dir, nonce: rec.nonce })
+    }
+    if (kind === 'fsSnapshot') return snapshotFsSentinel(state)
+    if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary') return mintCanaryOrigin(state, kind)
+    if (kind === 'oobCanary') {
       // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
-      const carrier = kind === 'oobCanary' ? oobMintCarrierOf(mintOpts) : null
+      const carrier = oobMintCarrierOf(mintOpts)
       const oob = carrier && !state.explore ? mintRoundOobCanary(core.oobCustody, carrier) : null
       if (oob) state.oobMints.push(oob)
-      const prefix = kind === 'oobCanary' ? 'kovo_oob' : 'kovo_fs'
-      const plaintext = oob?.value ?? mintUniqueSecret(prefix, usedPlaintexts, state)
+      const plaintext = oob?.value ?? mintUniqueSecret('kovo_oob', usedPlaintexts, state)
       const handle = mintHandle()
       state.mints.set(handle, { handle, kind, plaintext })
       return handle

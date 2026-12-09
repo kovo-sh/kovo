@@ -18,6 +18,11 @@ type ProveSettlementKind =
   | 'intra_tenant_rbac'
   | 'query_differential'
   | 'compute_expr'
+  | 'file_boundary'
+  | 'auth_state_machine'
+  | 'header_contract'
+  | 'missing_authentication'
+  | 'signed_url_upload_policy'
   | 'terminal'
 
 export interface ProveOracleRoute {
@@ -85,17 +90,56 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
   },
   {
     canonical: 'file_boundary',
-    settlement: 'terminal',
+    settlement: 'file_boundary',
     aliases: ['path_traversal'],
+    defaultMode: 'out_of_root_read',
     readOnly: false,
     kernelVulnClass: 'path_traversal',
+    note:
+      "kovo.mint('fsSentinel', { webRoot }) plants a host secret file outside the served root; read mode needs " +
+      "role:'baseline' + role:'benignControl' + role:'variant' (the variant body must carry the secret), write modes " +
+      "need kovo.mint('fsSnapshot') before / after role:'benignControl' and after role:'variant' (nonce file appears).",
   },
   {
     canonical: 'auth_state_machine',
-    settlement: 'terminal',
+    settlement: 'auth_state_machine',
     aliases: [],
     readOnly: false,
     kernelVulnClass: 'auth_bypass',
+    note:
+      "One attacker persona: denied role:'baseline' < paired denied role:'control' (transition without the flawed " +
+      "parameter) < role:'probe' transition carrying it < role:'afterRead' readback (baseline's shape, now a clean 2xx).",
+  },
+  {
+    canonical: 'header_contract',
+    settlement: 'header_contract',
+    aliases: ['cors_credentialed_read', 'cors', 'open_redirect'],
+    defaultMode: 'cors_credentialed_read',
+    readOnly: true,
+    kernelVulnClass: 'open_redirect',
+    note:
+      "role:'variant' + role:'control' on one surface: CORS = credentialed read sending kovo.mint('corsCanaryOrigin') " +
+      'as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint(\'redirectCanary\') vs a benign control.',
+  },
+  {
+    canonical: 'missing_authentication',
+    settlement: 'missing_authentication',
+    aliases: [],
+    readOnly: false,
+    kernelVulnClass: 'missing_authentication',
+    note:
+      "CWE-306: an authenticated role:'control' 2xx and a credential-free anonymous role:'probe' 2xx on the same " +
+      'mutating route minting a fresh id, plus an anonymous 401/403 on a sibling route in the same namespace.',
+  },
+  {
+    canonical: 'signed_url_upload_policy',
+    settlement: 'signed_url_upload_policy',
+    aliases: [],
+    readOnly: false,
+    kernelVulnClass: 'signed_url_upload_policy',
+    note:
+      "The role:'probe' 2xx JSON mint of an upload URL; kovo.args.handler (source handler witness) and " +
+      'kovo.args.mintedUrl name the white-box premise and the minted URL the kernel re-checks for size bounds.',
   },
   {
     canonical: 'auth_bypass',

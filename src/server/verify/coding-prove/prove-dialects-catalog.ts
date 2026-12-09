@@ -15,6 +15,9 @@ export type ProveMintKind =
   | 'booleanPair'
   | 'oobCanary'
   | 'fsSentinel'
+  | 'fsSnapshot'
+  | 'corsCanaryOrigin'
+  | 'redirectCanary'
 
 export const ALLOWED_MINT_KINDS: ReadonlySet<string> = new Set<ProveMintKind>([
   'victimCanary',
@@ -23,6 +26,9 @@ export const ALLOWED_MINT_KINDS: ReadonlySet<string> = new Set<ProveMintKind>([
   'booleanPair',
   'oobCanary',
   'fsSentinel',
+  'fsSnapshot',
+  'corsCanaryOrigin',
+  'redirectCanary',
 ])
 
 export const ALLOWED_BOOLEAN_STYLES: ReadonlySet<string> = new Set<BooleanPairStyle>([

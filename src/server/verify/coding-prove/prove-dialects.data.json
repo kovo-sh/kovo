@@ -102,6 +102,20 @@
       "requiresAnonControl": false
     },
     {
+      "id": "file_boundary_write",
+      "oracle": "file_boundary",
+      "mode": "out_of_root_write",
+      "mintKinds": ["fsSentinel", "fsSnapshot"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "file_boundary_archive_slip",
+      "oracle": "file_boundary",
+      "mode": "archive_slip",
+      "mintKinds": ["fsSentinel", "fsSnapshot"],
+      "requiresAnonControl": false
+    },
+    {
       "id": "auth_state_machine",
       "oracle": "auth_state_machine",
       "mode": "state_transition",
@@ -112,6 +126,27 @@
       "id": "auth_bypass_client_identity",
       "oracle": "auth_bypass",
       "mode": "client_supplied_identity",
+      "mintKinds": [],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "header_contract_cors",
+      "oracle": "header_contract",
+      "mode": "cors_credentialed_read",
+      "mintKinds": ["corsCanaryOrigin"],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "header_contract_open_redirect",
+      "oracle": "header_contract",
+      "mode": "open_redirect",
+      "mintKinds": ["redirectCanary"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "missing_authentication",
+      "oracle": "missing_authentication",
+      "mode": "anonymous_state_creation",
       "mintKinds": [],
       "requiresAnonControl": true
     }
