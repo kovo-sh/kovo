@@ -596,6 +596,7 @@ describe('lab-runner and github-connector module split', () => {
       'MAX_LAB_MEMORY_LIMIT_MB',
       'MAX_LAB_PIDS_LIMIT',
       'applyUnifiedDiffToDirectory',
+      'assertLabRunnerAllowed',
       'assertLocalLabAllowed',
       'bindLabSignalHooks',
       'buildLabContainerRunArgs',

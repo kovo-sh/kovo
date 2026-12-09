@@ -1,7 +1,7 @@
 /** RPC handlers for the per-run local LabRunner stack (`src/actions.ts` lab server functions). */
 import { tmpdir } from 'node:os'
 import { egressFetch, isLoopbackLiteral } from '../../boundary/egress/gateway.ts'
-import { assertLocalLabAllowed } from '../../lab-runner.ts'
+import { assertLabRunnerAllowed } from '../../lab-runner.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../../runtime/lab/oss-onboarder.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
@@ -43,7 +43,7 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
   const db = store()
   const run = db.run(data.runId)
   const project = db.project(run.projectId)
-  assertLocalLabAllowed(project.environment)
+  assertLabRunnerAllowed(project.environment)
   if (!project.labConfig?.enabled) {
     throw new Error('Enable local lab in Project settings before starting LabRunner.')
   }
