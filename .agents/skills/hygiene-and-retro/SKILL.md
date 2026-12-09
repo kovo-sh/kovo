@@ -69,7 +69,7 @@ classified `green` or `red`; **drift** (baseline slack, stale citations, a stale
   metric, proposed fix branch); for each red with a concrete mechanism, dispatch an Opus implement worker on its
   playbook's fix path (A4 step 2 flakes, B Tier-A batch proposal, C
   `agents/test-batch-*`, D `agents/ratchet-<date>`, E drift batch, F refused
-  step on the card only, G G1–G2 retries then card, H `agents/meta-hygiene-<date>`).
+  step on the card only, G G1–G2 retries then card, H `agents/meta-hygiene-<date>` via Gemini Neon per `NEON-ONLY-AGENT-DOCS: a`).
   The deep lenses of every red playbook join the one 06:00 fan-out batch.
 - **Busy (Step 0):** still run and log all eight checks; reds go on the card marked `queued behind P0`, fixes
   dispatch only once the P0 queue is empty. Kernel / telemetry rows stay report-only (Step 0).
@@ -161,11 +161,11 @@ for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.
 runs.sort((a,b)=>a.t-b.t);let fl=0;
 runs.forEach((r,i)=>{const n=runs.slice(i+1).find(x=>x.b===r.b);if(r.test&&!r.stat&&n&&n.pass&&n.t-r.t<12e5)fl++});
 // room transcript: event-type counts + unjustified_gemini_spawns (OPUS-GUARD: swarm add, model gemini-*,
-// not a read-only c*-carbon/c*-neon seat, brief lacks exit=42 + worker-logs/*.log + *.kovo-handoff.json)
+// excluding read-only c*-carbon/c*-neon seats, NEON-ONLY-AGENT-DOCS agent-docs workers, and proven exit=42)
 const tx={},TP=process.env.KOVO_ROOM_TRANSCRIPT,hasTx=!!(TP&&fs.existsSync(TP)),ugW=[],ugSeen=new Set();
 const adds=(v,o=[])=>{if(typeof v==='string'&&/^\s*\{/.test(v)){try{v=JSON.parse(v)}catch{return o}}
   if(v&&typeof v==='object'){if(v.action==='add'&&/^gemini-/i.test(String(v.model||'')))o.push(v);else for(const c of Object.values(v))adds(c,o)}return o};
-const proven=a=>{const b=JSON.stringify(a);return/\bexit=42\b/.test(b)&&/worker-logs\/[^\s"'`]+\.log\b/.test(b)&&/[^\s"'`]+\.kovo-handoff\.json\b/.test(b)};
+const proven=a=>{const b=JSON.stringify(a);return(/NEON-ONLY-AGENT-DOCS|Agent-docs-author:\s*gemini-4-neon/i.test(b))||(/\bexit=42\b/.test(b)&&/worker-logs\/[^\s"'`]+\.log\b/.test(b)&&/[^\s"'`]+\.kovo-handoff\.json\b/.test(b))};
 if(hasTx)for(const l of fs.readFileSync(TP,'utf8').split('\n')){try{const e=JSON.parse(l);
   if(Date.parse(e.timestamp||e.ts||0)>=T0){const k=e.type||e.kind||'?';tx[k]=(tx[k]||0)+1;
     for(const a of adds(e)){const n=String(a.name||'?'),id=JSON.stringify(a);if(ugSeen.has(id))continue;ugSeen.add(id);
@@ -197,17 +197,14 @@ JS
 | `p90p50` (worker wall-clock p90 / p50) | `< 2.5x` | `workers/stragglers` + `coordinator/kovo-worker-1` |
 | `postReviewPending` (`check-kernel-review.ts --list-pending`) | `0` (`-1` = check failed → anomaly) | report only (R3-05 lane owns it) |
 | `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago) | `<= 0` | Playbook B (`scripts/skills` + owning slice) |
-| `unjustified_gemini_spawns` (room-transcript `swarm` `add` calls with `model` `gemini-*` whose worker name is not a read-only `c*-carbon`/`c*-neon` seat and whose brief does not cite `exit=42` + the `worker-logs/…log` path + the `.kovo-handoff.json` path; `null` = no transcript) | `0` (**`> 0` trips the morning anomaly card**) | `coordinator/kovo-worker-1` (orchestration waste) + card lists `unjustifiedGeminiWorkers` |
+| `unjustified_gemini_spawns` (room-transcript `swarm` `add` calls with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, `NEON-ONLY-AGENT-DOCS: a` agent-docs workers, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript) | `0` (**`> 0` trips the morning anomaly card**) | `coordinator/kovo-worker-1` (orchestration waste) + card lists `unjustifiedGeminiWorkers` |
 
 Static `FAIL-FAST` guards (kernel-guards ratchet, unwired-export, trailer lint) are deterministic worker errors,
 not flakes: count them in `staticFails`; a recurring guard is a skill or brief gap for the
 `coordinator/kovo-worker-1` lens.
 
-`unjustified_gemini_spawns` enforces the *HARD BAN — no Gemini implementation
-spawn without `exit=42` proof* ([`dispatch-and-routing.md` §2](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)). No "quick/tiny/doc/non-kernel"
-exemptions; one-shot Neon High consults stay uncounted only when spawned read-only as `consult-neon`. Always set
-`KOVO_ROOM_TRANSCRIPT` on the nightly run (`null` = the guard did not run, logged `n/a`). On a trip, the card
-names the workers (never their briefs) and recommends re-routing each still-live stream to `scripts/kovo-dispatch.mjs`.
+`unjustified_gemini_spawns` enforces `OPUS-GUARD: a` ([`dispatch-and-routing.md` §2](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)): agent-docs-only Gemini Neon spawns (`AGENTS.md`, `CLAUDE.md`, `.agents/**`, `NEON-ONLY-AGENT-DOCS: a`) are explicitly authorized and NOT counted, and read-only `consult-neon` stays uncounted. No other "quick/tiny/user-doc/non-kernel" exemptions. Always set
+`KOVO_ROOM_TRANSCRIPT` on the nightly run (`null` = not run, logged `n/a`); trips name workers (never briefs) and recommend `scripts/kovo-dispatch.mjs`.
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
@@ -534,7 +531,7 @@ fan-out batch (e.g. `h-dedup-agents-vs-coord-room`, `h-dedup-agents-vs-other-ski
    | :--- | :--- |
    | `AGENTS.md` | every-worker invariants: defensive framing, credentials, telemetry privacy, flip gate, R3-05 kernel lane, systemic fixes, meta-process, coding/UI guidelines |
    | `room-manager/SKILL.md` | room identity, thin-orchestrator role, trivial-edit escape hatch |
-   | `room-manager/dispatch-and-routing.md` | Opus-first ladder, `OPUS-GUARD`, bridge, memory caps, safe prompts, host model, R3-05 dispatch |
+   | `room-manager/dispatch-and-routing.md` | Opus-first ladder, `OPUS-GUARD`, `NEON-ONLY-AGENT-DOCS: a`, bridge, memory caps, safe prompts, host model, R3-05 dispatch |
    | `room-manager/cadence-and-autonomy.md` | consult & push cadence, parallelization, pace rules, Anti-Debt, reflexes, pulse, lease, priorities |
    | `room-manager/pino-protocol.md` | handoffs, rooms, `DELEGATE`, `<pino-action>` cards, secrets |
    | `coordinator` | 1-call budget, `DELEGATE` intake, benchmark hygiene, arena fairness gate |
@@ -568,7 +565,7 @@ console.log(JSON.stringify({files:F.length,stale:rows.length,rows:rows.slice(0,4
    workflow was retired. `foundry/` paths resolve against `FOUNDRY_DIR` (default `~/foundry`). Verify a flagged
    `--flag` with `--help` first (it may live in a sourced helper). Bare-word workflow names go to an H2 lens.
 4. **H4 — Tighten only, diff-verified.** H proposes **one**
-   `agents/meta-hygiene-<date>` branch, never an auto-merge. It must:
+   `agents/meta-hygiene-<date>` branch (authored by Gemini Neon `gemini-4-neon-high`, `workspace="share"`, `NEON-ONLY-AGENT-DOCS: a`, NOT counted as `unjustified_gemini_spawns`), never an auto-merge. It must:
    - **never weaken** a safety, telemetry, kernel, or `0`-FP invariant; the `AGENTS.md` *Telemetry privacy
      invariant* and *Independent kernel review lane* are **report-only** here (rows go to their owners);
    - keep `AGENTS.md` bytes **net-negative or equal**. It must never grow;
