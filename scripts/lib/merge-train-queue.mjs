@@ -17,6 +17,9 @@
  *     branch's exact tree SHA AND the exact base SHA being merged onto. A gate-only DAG claim may
  *     also skip that review after checking that the pinned diff is outside the kernel lane.
  *     The merged-tree worker-gate and the R3-05 kernel review lane are never skipped.
+ *   - `coalesceSingleTicket()`: a lone claimable ticket waits up to KOVO_MERGE_COALESCE_MS (default 15s; 0 under
+ *     `node --test` unless set) while feeder leases (`coding-worker` / `worker-gate` in the pool-leases ledger)
+ *     are still live, so branches finishing together share ONE merge-batch gate instead of N serial gates.
  *   - `redLockFields()` / `describeRedLock()`: structured `failed_jobs=` / `failed_tests=` diagnostics for
  *     `main-red.lock` (from `gh run view --json jobs` + the failed-job log) so repair workers dispatch
  *     without manual triage.
@@ -49,6 +52,7 @@ import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
   LANDED_STATUSES,
@@ -70,6 +74,12 @@ const PLACEHOLDER_REVIEWERS = new Set(['', 'self', 'tbd', 'none', 'claude', 'opu
 const DAG_GATE_ONLY = Symbol('DAG ticket uses the deterministic merge gate')
 const runFile = promisify(execFile)
 const COALESCE_MS = 50
+/** Lone-ticket coalesce window (KOVO_MERGE_COALESCE_MS overrides; a tunable, not a feature flag). */
+export const COALESCE_WINDOW_MS = 15_000
+/** Pool-lease kinds whose holders end by enqueueing a branch: a coding worker, or its preflight gate. */
+export const FEEDER_LEASE_KINDS = Object.freeze(['coding-worker', 'worker-gate'])
+const COALESCE_POLL_MS = 1000
+const COOLDOWN_LEASE_CALLER = 'kovo-dispatch:cooldown'
 
 function log(msg) {
   process.stderr.write(`merge-train-queue: ${msg}\n`)
@@ -253,6 +263,90 @@ export function dequeueReadyBatch({
       return { ...e, ...(skip ? { opusReviewSha: DAG_GATE_ONLY } : {}) }
     })
   })
+}
+
+/** Coalesce window in ms: KOVO_MERGE_COALESCE_MS, else 15s (0 under the `node --test` runner). Invalid -> throws. */
+export function coalesceWindowMs(env = process.env) {
+  const raw = env.KOVO_MERGE_COALESCE_MS
+  if (raw === undefined || raw === '') return env.NODE_TEST_CONTEXT ? 0 : COALESCE_WINDOW_MS
+  const ms = Number(raw)
+  if (!Number.isFinite(ms) || ms < 0)
+    throw new Error(`KOVO_MERGE_COALESCE_MS must be a non-negative number of ms (got '${raw}')`)
+  return ms
+}
+
+/**
+ * Live feeder leases (FEEDER_LEASE_KINDS) in the cross-process pool-leases ledger. Post-job cooldown leases
+ * (kovo-dispatch-helpers.mjs recordCooldownLease) belong to workers that already finished: never counted.
+ */
+export function countFeederLeases(opts = {}) {
+  return readLeaseSnapshot(opts).leases.filter(
+    l => FEEDER_LEASE_KINDS.includes(l.jobKind) && l.caller !== COOLDOWN_LEASE_CALLER,
+  ).length
+}
+
+/** Tickets the next dequeueReadyBatch() would claim (queued + in-flight claims of a dead consumer). */
+export function claimableCount(file = queuePath()) {
+  return readQueue(file).entries.filter(
+    e => e.state === 'queued' || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+  ).length
+}
+
+/**
+ * Hold a lone claimable ticket for up to `windowMs` while feeder leases are live, so concurrently finishing
+ * branches batch into one gate. Ends early once no feeder lease remains or `stopped()`. A ledger read error
+ * ends the wait (logged): coalescing only ever delays, it never blocks a landing.
+ * Returns `{ waitedMs, queued, feeders, reason }` (reason: disabled | not_single | no_feeders | feeders_done |
+ * window_elapsed | stopped | lease_ledger_error).
+ */
+export async function coalesceSingleTicket({
+  file = queuePath(),
+  windowMs = coalesceWindowMs(),
+  feeders = countFeederLeases,
+  pollMs = COALESCE_POLL_MS,
+  sleep = delay,
+  now = Date.now,
+  stopped = () => false,
+} = {}) {
+  let queued = claimableCount(file)
+  const done = (reason, waitedMs, active) => ({ waitedMs, queued, feeders: active, reason })
+  if (!(windowMs > 0)) return done('disabled', 0, null)
+  if (queued !== 1) return done('not_single', 0, null)
+  const readFeeders = () => {
+    try {
+      return feeders()
+    } catch (err) {
+      log(`coalesce: lease ledger unreadable (${err?.message ?? err}); not waiting`)
+      return null
+    }
+  }
+  let active = readFeeders()
+  if (active === null) return done('lease_ledger_error', 0, null)
+  if (active === 0) return done('no_feeders', 0, 0)
+  const start = now()
+  const deadline = start + windowMs
+  log(`coalesce: 1 queued ticket; waiting up to ${windowMs}ms for ${active} active feeder lease(s)`)
+  let reason = 'window_elapsed'
+  while (now() < deadline) {
+    if (stopped()) {
+      reason = 'stopped'
+      break
+    }
+    await sleep(Math.min(pollMs, Math.max(1, deadline - now())))
+    queued = claimableCount(file)
+    active = readFeeders()
+    if (active === null) {
+      reason = 'lease_ledger_error'
+      break
+    }
+    if (active === 0) {
+      reason = 'feeders_done'
+      break
+    }
+  }
+  const waitedMs = now() - start
+  log(`coalesce: ${reason} after ${waitedMs}ms; ${queued} claimable ticket(s)`)
+  return done(reason, waitedMs, active)
 }
 
 function settle(q, branch, sha, patch) {
@@ -579,7 +673,11 @@ export async function drainRollingTrain(opts, deps) {
     const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, opts.lockWait || 0)
     if (!lock) return { status: 'LOCK_BUSY', cycles }
     let r
+    let coalesce
     try {
+      coalesce = await (
+        deps.coalesce ?? (() => coalesceSingleTicket({ file: deps.file, stopped: deps.stopped }))
+      )()
       r = await deps.runCycle(opts)
     } finally {
       lock.release()
@@ -587,6 +685,7 @@ export async function drainRollingTrain(opts, deps) {
     if (r.error) return { status: 'CYCLE_FAILED', error: r.error, cycles }
     if (!r.dequeued) return { status: cycles.length ? 'DRAINED' : 'IDLE', cycles }
     cycles.push({
+      coalesce,
       dequeued: r.dequeued,
       merged: r.merged,
       settled: r.queue ? r.queue.settled : null,
@@ -613,7 +712,10 @@ export async function runRollingTrain(opts, deps) {
     opts.mode === 'watch'
       ? watch(dirname(file), (_ev, name) => name === 'merge-train-queue.json' && wake())
       : null
-  const full = { runCycle: spawnMergeBatchCycle, ...deps, file, stopped: () => stopping }
+  const stopped = () => stopping
+  const windowMs = opts.coalesceMs ?? coalesceWindowMs()
+  const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
+  const full = { runCycle: spawnMergeBatchCycle, coalesce, ...deps, file, stopped }
   const print = r =>
     process.stdout.write(
       opts.json ? `${JSON.stringify(r)}\n` : `merge-train: ${r.status} cycles=${r.cycles.length}\n`,

@@ -31,18 +31,22 @@
  *        KOVO_REVIEW_QUEUE_FILE       Opus review audit queue (default <state dir>/review-queue.json)
  *        KOVO_MERGE_BATCH_GATE_CMD   custom gate command (runs locally in the tip worktree)
  *        KOVO_MERGE_BATCH_REMOTE_HOST explicit remote-gate host override (bisect left halves / --remote-gate force);
- *                                     default: a leased pool-scheduler pick of the best headless node, else local
+ *                                     default: a leased pool-scheduler pick of the best headless node, then a leased
+ *                                     headless rescue (any online headless node >= 10% headroom), else local
  *        KOVO_MERGE_GATE_PLACE_WAIT_SEC / _POLL_SEC  bounded re-pick on transient capacity waits (default 120 / 15)
  *        KOVO_MERGE_GATE_LEASE_RENEW_SEC  merge-gate lease heartbeat while a remote gate runs (default 60)
  *                                     (scripts/lib/merge-gate-placement.mjs; tunables, not feature flags)
  *        KOVO_GATE_STATE_DIR          dir holding main-red.lock + merge-logs (default ~/.config/kovo)
  *        KOVO_GATE_CACHE_BYPASS=1     ignore the tree-SHA refs/notes/gate-cache PASS cache (forced fresh gate run)
+ *        KOVO_TSC_CACHE_DIR / KOVO_TSC_CACHE_FILE  host incremental-tsc seed a green local gate promotes its buildinfo to
+ *                                     (default ~/.cache/kovo/main.tsbuildinfo; same seed as merge-stream.sh / wt-new.sh)
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync,
+  existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
+  unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
@@ -50,7 +54,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_TIMEOUT_SEC as OPUS_TIMEOUT_SEC, appendQueue, changedProdFiles } from './opus-diff-review.mjs'
 import { BUILD_SHA_STAMP, UI_BUILD_INPUT_RE_SRC } from './sync-remote-main.mjs'
-import { loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
+import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
+import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
 import { attributeFindings, planOpusEjection } from './lib/merge-batch-blame.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
@@ -168,6 +173,39 @@ export function buildReusable(repo, baseSha, tipSha) {
 }
 
 /**
+ * Promote a green gate worktree's `.kovo/tsc.tsbuildinfo` to the host incremental-tsc seed (merge-stream.sh
+ * refresh_tsc_seed parity; wt-new.sh + worker-gate.sh seed fresh worktrees from it). Only a real buildinfo
+ * (TS `version` + NON-EMPTY `fileNames`) is promoted, by tmp + rename, with a `.sha` stamp of the gated tip.
+ * Returns `{ promoted, reason, file }`; a failure is reported (never fails the gate).
+ */
+export function promoteTscSeed(worktree, tipSha, base, env = process.env) {
+  if (base !== 'main' && !env.KOVO_TSC_CACHE_FILE) return { promoted: false, reason: 'non-main base', file: '' }
+  const file = env.KOVO_TSC_CACHE_FILE || join(env.KOVO_TSC_CACHE_DIR || join(homedir(), '.cache', 'kovo'), 'main.tsbuildinfo')
+  const src = join(worktree, '.kovo', 'tsc.tsbuildinfo')
+  if (!existsSync(src)) return { promoted: false, reason: 'no buildinfo', file }
+  const tmp = `${file}.tmp.${process.pid}`
+  try {
+    const raw = readFileSync(src, 'utf8')
+    const d = JSON.parse(raw)
+    if (!d || !Array.isArray(d.fileNames) || !d.fileNames.length || typeof d.version !== 'string' || !d.version) {
+      return { promoted: false, reason: 'degenerate buildinfo', file }
+    }
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(tmp, raw)
+    renameSync(tmp, file)
+    writeFileSync(`${tmp}.sha`, `${tipSha}\n`)
+    renameSync(`${tmp}.sha`, `${file}.sha`)
+    return { promoted: true, reason: '', file }
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    rmSync(`${tmp}.sha`, { force: true })
+    const msg = String(err?.message ?? err).split('\n')[0]
+    process.stderr.write(`merge-batch: tsc seed promotion failed (${err?.name || 'Error'}: ${msg})\n`)
+    return { promoted: false, reason: 'promotion failed', file }
+  }
+}
+
+/**
  * Pick a merge-gate pool node: a parsePickDecision() decision `{ action, host, leaseId, reason, bestNode, ... }`.
  * `node` pins the pick to one pool node, `excludeNode` skips one (name or ssh host). `host` is '' unless a remote
  * node was placed; `leaseId` is the placement lease pool-scheduler recorded (the caller MUST releasePoolLease it).
@@ -180,6 +218,43 @@ export function pickPoolHost(repo, run = spawnSync, { node = '', excludeNode = '
   const argv = [sched, 'pick', '--job', 'merge-gate', '--json', ...pin]
   const r = run(process.execPath, argv, { cwd: repo, env: ensureKovoTmpEnv(), encoding: 'utf8', timeout: 20_000 })
   return parsePickDecision(r?.stdout)
+}
+
+/** Headless rescue floor: below the scheduler's 15% gate floor, any online headless node >= 10% still beats `local`. */
+export const HEADLESS_RESCUE_MIN_RATIO = 0.1
+
+/**
+ * Pure: a merge-gate selectNode() decision over ONLINE headless (non-local, non-interactive) nodes only, admitted
+ * down to `minRatio` headroom (normal capability / disk / Docker / core / RAM admission still applies).
+ */
+export function selectHeadlessRescue(nodes, inflightByNode = {}, { lastPlacedAt = {}, minRatio = HEADLESS_RESCUE_MIN_RATIO } = {}) {
+  const headless = (nodes ?? []).filter((n) => n?.online && !n.local && !n.interactive)
+  return selectNode(headless, 'merge-gate', inflightByNode, { minHeadroom: minRatio, lastPlacedAt })
+}
+
+/**
+ * Leased headless rescue for a merge gate the scheduler would run on `local` (or not place): probe the pool,
+ * then ONE pool-leases transaction over selectHeadlessRescue(). Returns a parsePickDecision() shape; a config,
+ * probe, or ledger error is reported on stderr and is a `headless_rescue_failed` wait (the caller goes local).
+ */
+export async function placeHeadlessRescue({ probe = probePool, loadNodes = loadPoolConfig, transact = transactPlacement } = {}) {
+  try {
+    const { nodes } = await probe({ nodes: loadNodes() })
+    const now = Date.now()
+    const prof = JOB_PROFILES['merge-gate']
+    const { decision, lease } = transact({
+      jobKind: 'merge-gate',
+      now,
+      select: ({ lastPlacedAt, leases, inflightByNode }) =>
+        selectHeadlessRescue(withContainerReservations(nodes, leases, now), inflightByNode, { lastPlacedAt }),
+      lease: () => ({ jobKind: 'merge-gate', pid: process.pid, caller: 'merge-batch:headless-rescue', ttlMs: leaseTtlMs('merge-gate'),
+        cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers }),
+    })
+    return parsePickDecision(JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }))
+  } catch (err) {
+    process.stderr.write(`merge-batch: headless rescue failed (${err?.name || 'Error'}: ${String(err?.message ?? err).split('\n')[0]})\n`)
+    return { ...parsePickDecision('{}'), reason: 'headless_rescue_failed' }
+  }
 }
 
 /** Release a pool-scheduler placement lease (best-effort: a failed release only warns; leases also expire). */
@@ -265,6 +340,10 @@ export function makeDefaultGate(opts, io = {}) {
         KOVO_CONTRACT_BASE: baseSha, KOVO_GATE_BASE_REF: baseSha, KOVO_MERGE_STREAM_BASE: opts.base, KOVO_MERGE_BATCH_TIP: tipSha,
       }
       const rc = await runGate('bash', ['-c', gateCmd], { cwd: wt, logPath, env })
+      if (rc === 0) {
+        const seed = promoteTscSeed(wt, tipSha, opts.base)
+        if (seed.promoted) process.stderr.write(`merge-batch: promoted the green gate tsc buildinfo to ${seed.file}\n`)
+      }
       return { ok: rc === 0, host: 'local', rc }
     } finally {
       git(opts.repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
@@ -305,6 +384,17 @@ export function makeDefaultGate(opts, io = {}) {
     else {
       if (target) pick = await place({ node: target }, target !== 'local')
       if (target !== 'local' && pick?.action !== 'place') pick = await place({})
+      // Headless-first: the scheduler chose `local` / could not place -> any online headless node >= 10% headroom.
+      if (target !== 'local' && !pick.host) {
+        const rescue = await (io.headlessRescue || placeHeadlessRescue)()
+        if (rescue.leaseId) leases.add(rescue.leaseId)
+        if (rescue.host) {
+          if (pick.leaseId) drop(pick.leaseId)
+          const was = pick.node || pick.reason || 'wait'
+          say(`merge-batch: headless rescue placed ${label} on ${rescue.node || rescue.host} (scheduler: ${was})`)
+          pick = rescue
+        }
+      }
       host = pick.host
       const why = pick.action === 'place' ? `placed ${pick.node || 'local'}` : pick.reason || 'wait'
       const then = mode === 'force' ? 'remote gate unavailable (--remote-gate force)' : 'gate runs locally'
