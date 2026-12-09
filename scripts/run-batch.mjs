@@ -24,7 +24,8 @@
  * live leases folded in, recording the job's lease atomically (renewed while it runs, released on exit).
  * When every eligible node is saturated the batch waits (admission backpressure) and re-probes every
  * `--pool-poll-sec`; the progress floor (POOL_FLOOR) starts one job only when NO live lease of any
- * process holds an eligible node. Jobs run with KOVO_POOL_NODE / KOVO_POOL_HOST /
+ * process holds an eligible node (wait/re-probe/admit status lines and `lightweight` jobs, which never
+ * wait on capacity: scripts/lib/run-batch-admission.mjs). Jobs run with KOVO_POOL_NODE / KOVO_POOL_HOST /
  * KOVO_POOL_REMOTE / KOVO_POOL_JOB_KIND in their env. Remote placement uses either a job's explicit
  * `remoteCmd`, or secret-free git-bundle SSH dispatch via `scripts/pool-scheduler.mjs remote-exec`
  * (pulling back resulting branch commits via git bundle on exit 0) when a remote bundle target is
@@ -54,6 +55,7 @@ import {
   validateRemoteRepoDir,
 } from './pool-scheduler.mjs'
 import { createInflightLedger } from './lib/run-batch-leases.mjs'
+import { admitPending, createWaitReporter } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger }
 
@@ -82,7 +84,8 @@ Run jobs in parallel; print ONE summary table when all are done (one coordinator
 Options:
   --job '<name>=<cmd>'   A job (bash -c <cmd>, cwd = current dir). Repeatable.
   --jobs-file <path>     JSON array of {"name", "cmd", "cwd"?, "kind"?, "remoteCmd"?, "remoteBundle"?,
-                         "remoteBranch"?, "remoteBaseRef"?, "remoteRepoDir"?, "repoDir"?}.
+                         "remoteBranch"?, "remoteBaseRef"?, "remoteRepoDir"?, "repoDir"?, "lightweight"?}.
+                         lightweight (thin driver, e.g. kovo-dispatch --mode ops) never waits on pool capacity.
                          remoteCmd (run locally with KOVO_POOL_HOST set) takes precedence on remote nodes;
                          otherwise a remote bundle target dispatches via git bundle over SSH and pulls back
                          resulting branch commits via git bundle on exit 0.
@@ -154,6 +157,9 @@ function addJob(jobs, job) {
       throw new BatchUsageError(`job "${job.name}": ${err?.message ?? err}`)
     }
   }
+  if (job.lightweight !== undefined && typeof job.lightweight !== 'boolean') {
+    throw new BatchUsageError(`job "${job.name}" has a non-boolean lightweight`)
+  }
   if (job.repoDir !== undefined && (typeof job.repoDir !== 'string' || !job.repoDir.trim())) {
     throw new BatchUsageError(`job "${job.name}" has an invalid repoDir`)
   }
@@ -168,6 +174,7 @@ function addJob(jobs, job) {
     ...(job.remoteBaseRef ? { remoteBaseRef: job.remoteBaseRef } : {}),
     ...(job.remoteRepoDir ? { remoteRepoDir: job.remoteRepoDir } : {}),
     ...(job.repoDir ? { repoDir: resolve(job.repoDir) } : {}),
+    ...(job.lightweight ? { lightweight: true } : {}),
   })
 }
 
@@ -581,10 +588,10 @@ export function runBatch(opts, deps = {}) {
     let waitTimer
     let scheduling = false
     let again = false
-    let waiting = false
+    const reporter = createWaitReporter({ stderr })
     const running = () => jobs.filter((j) => j.state === 'running')
     const offLedger = ledger?.onRelease(() => {
-      if (!waiting || finished) return
+      if (!reporter.waiting || finished) return
       if (waitTimer) clearTimeout(waitTimer)
       waitTimer = undefined
       pool.invalidate()
@@ -615,24 +622,16 @@ export function runBatch(opts, deps = {}) {
         if (live.length >= opts.maxParallel) return
         job.kind ??= opts.jobKind ?? DEFAULT_JOB_KIND
         const view = pool.view(state, job)
-        // One pool-leases transaction: select (all processes' leases folded in) + record this job's lease.
-        const { decision, activeLeases } = ledger.place(job, { nodes: view })
+        // One pool-leases transaction (all processes' leases folded in); lightweight jobs skip capacity waits.
+        const { decision, activeLeases } = admitPending(ledger, job, view)
         const node = decision.action === 'place' ? decision.node : undefined
         if (!node && live.length === 0 && !CAPACITY_WAIT_REASONS.includes(decision.reason)) {
           failUnplaceable(job, decision)
           continue
         }
-        if (decision.floor) {
-          stderr.write(`[run-batch] POOL_FLOOR job=${job.name} node=${node} headroom=${Math.round(decision.bestHeadroom * 100)}% (pool saturated; no live lease on eligible nodes)\n`)
-        }
         if (!node) {
-          if (!waiting) {
-            const best = decision.bestNode ? ` best=${decision.bestNode}:${Math.round(decision.bestHeadroom * 100)}%` : ''
-            const pendingN = jobs.filter((j) => j.state === 'pending').length
-            const counts = `running=${activeLeases} pending=${pendingN} retry=${pool.pollMs / 1000}s`
-            stderr.write(`[run-batch] POOL_WAIT reason=${decision.reason}${best} ${counts}\n`)
-          }
-          waiting = true
+          const pendingN = jobs.filter((j) => j.state === 'pending').length
+          reporter.wait(job, decision, { activeLeases, pending: pendingN, pollMs: pool.pollMs })
           if (!waitTimer) {
             waitTimer = setTimeout(() => {
               waitTimer = undefined
@@ -642,7 +641,7 @@ export function runBatch(opts, deps = {}) {
           }
           return
         }
-        waiting = false
+        reporter.admit(job, decision)
         const target = view.find((n) => n.name === node)
         start(job, { node: target })
       }

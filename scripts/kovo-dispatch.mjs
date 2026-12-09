@@ -671,7 +671,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       repoDir: ctx.repoRoot,
       remoteBaseRef,
       remoteBundle: remoteEligible,
-      ...(implement && remoteEligible ? { remoteBranch: branch } : {}),
+      ...(implement && remoteEligible ? { remoteBranch: branch } : {}), ...(job.mode === OPS_MODE ? { lightweight: true } : {}),
     },
   }
 }
