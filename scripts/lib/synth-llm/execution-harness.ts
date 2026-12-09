@@ -271,8 +271,14 @@ function personaSnapshot(storage: Store, projectId: string): SynthPersonaSnapsho
     .sort((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0))
 }
 
-/** Process-constant harness env (identical for every run), so concurrent runs may share one lease safely. */
+/**
+ * Process-constant harness env (identical for every run), so concurrent runs may share one lease safely.
+ * `KOVO_WORKER_CONCURRENCY=1`: tapes are keyed per session, so a session's conversation must be a pure function of the
+ * seed; one slot runs the production swarm's warm Solo-Lead (the shared coding worker on the bash surface) instead of a
+ * multi-lane Coordinator whose spawn / wait interleaving follows wall-clock (run/soak/replay/shrink stay deterministic).
+ */
 const HARNESS_ENV: Readonly<Record<string, string | undefined>> = {
+  KOVO_WORKER_CONCURRENCY: '1',
   KOVO_ALLOW_LOCAL_LAB: '1',
   KOVO_ALLOW_LOCAL_MODEL: '1',
   PLAYWRIGHT_BROWSERS_PATH: SIM_GATE_NO_CHROMIUM,

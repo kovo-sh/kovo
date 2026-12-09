@@ -514,6 +514,8 @@ function allScans() {
 
 before(async () => {
   restoreEnv = applyEnv({
+    // One slot: the production swarm runs its Solo-Lead (the bash-surface worker the scripted investigator drives).
+    KOVO_WORKER_CONCURRENCY: '1',
     KOVO_ALLOW_LOCAL_LAB: '1',
     KOVO_ALLOW_LOCAL_MODEL: '1',
     PLAYWRIGHT_BROWSERS_PATH: SIM_GATE_NO_CHROMIUM,

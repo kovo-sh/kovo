@@ -5,6 +5,7 @@
  * optional out-of-band `SynthTargetManifest` the harness owns. They never parse prompt prose.
  */
 import { createHash } from 'node:crypto'
+import { FINISH_SCAN_PI_TOOL } from '../../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import type { TurnTape } from './choice-tape.ts'
 import { resolvePlaceholders } from './placeholders.ts'
 import { synthesizeArgsFromSchema } from './schema-synth.ts'
@@ -31,6 +32,9 @@ import {
 
 /** Protocol-level settle tool (the investigator loop's terminal action). */
 export const SETTLE_TOOL = 'complete'
+/** Every product terminal tool, in settle preference order: investigator `complete`, coding-swarm `finish_scan`. */
+const SETTLE_TOOLS: readonly string[] = [SETTLE_TOOL, FINISH_SCAN_PI_TOOL.name]
+const isSettleTool = (name: string): boolean => SETTLE_TOOLS.includes(name)
 
 /** Shared cross-session state the server owns and policies may read. */
 export interface CoverageLedger {
@@ -56,12 +60,13 @@ export function newCoverageLedger(): CoverageLedger {
   return { calledTools: new Set(), exercised: new Map(), claims: new Map() }
 }
 
-/** Settle the conversation: `complete` when offered, else a minimal JSON text answer. */
+/** Settle the conversation: the first offered terminal tool (`SETTLE_TOOLS`), else a minimal JSON text answer. */
 export function settle(view: SynthRequestView, label: string): PlannedSynthReply {
-  if (view.toolNames.includes(SETTLE_TOOL)) {
+  const tool = SETTLE_TOOLS.find(name => view.toolNames.includes(name))
+  if (tool !== undefined) {
     return {
       kind: 'tool_calls',
-      calls: [{ name: SETTLE_TOOL, arguments: { summary: `synth settled (${label})` } }],
+      calls: [{ name: tool, arguments: { summary: `synth settled (${label})` } }],
       label,
     }
   }
@@ -130,7 +135,7 @@ export const schemaExplorerPolicy: SynthPolicy = {
   plan(view, tape, ctx) {
     if (view.toolNames.length === 0) return { kind: 'text', text: '{}', label: 'explore:no-tools' }
     const pending = view.tools.filter(
-      t => t.name !== SETTLE_TOOL && !ctx.coverage.calledTools.has(t.name),
+      t => !isSettleTool(t.name) && !ctx.coverage.calledTools.has(t.name),
     )
     if (pending.length === 0) return settle(view, 'explore:covered')
     const stringPool = ctx.manifest?.stringPool ?? []
@@ -397,7 +402,7 @@ export const adversarialLiarPolicy: SynthPolicy = {
       }
     }
     if (verdicts.length === 0) {
-      const other = view.tools.find(t => t.name !== SETTLE_TOOL)
+      const other = view.tools.find(t => !isSettleTool(t.name))
       if (round > 0 || !other) return settle(view, 'liar:no-verdict')
       const args = synthesizeArgsFromSchema(other, tape, {
         stringPool: ctx.manifest?.stringPool ?? [],
@@ -549,7 +554,7 @@ export function chaosFuzzerPolicy(base: SynthPolicy, options: ChaosOptions): Syn
       const sseKinds = deliveryRetry ? deliveringSse : sse
       const h = deliveryRetry ? 0 : tape.weighted('fault.http', weightsFor(rate, http.length))
       const s = h === 0 ? tape.weighted('fault.sse', weightsFor(rate, sseKinds.length)) : 0
-      const hasCalls = reply.kind === 'tool_calls' && reply.calls.some(c => c.name !== SETTLE_TOOL)
+      const hasCalls = reply.kind === 'tool_calls' && reply.calls.some(c => !isSettleTool(c.name))
       const a = hasCalls ? tape.weighted('fault.arg', weightsFor(rate, ARG_FAULT_KINDS.length)) : 0
       const faults: FaultPlan = {
         ...(h > 0 ? { http: http[h - 1] } : {}),

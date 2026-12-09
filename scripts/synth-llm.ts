@@ -262,11 +262,7 @@ function intFlag(values: CliValues, key: string, fallback: number): number {
 
 async function withRunContext<T>(values: CliValues, body: (c: RunContext) => Promise<T>) {
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  // Tapes are keyed per session (worker), so a session's conversation must be a pure function of the seed. Coverage
-  // lanes share one host barrier (`rt.coverage`): with >1 lane, which worker claims freshly minted work races LLM
-  // replies against sibling tool calls, so per-session turn counts (tape SHA) and fault exposure follow wall-clock.
-  // One lane keeps run/soak/replay/shrink tape-deterministic (same reasoning as the opt-in `--failover` pool).
-  process.env.KOVO_WORKER_CONCURRENCY = '1'
+  // One worker slot (tape determinism) is pinned by the shared harness env (`runSynthExecution`, HARNESS_ENV).
   let handle: SynthTargetHandle
   if (typeof values.target === 'string') {
     const mod = await import(pathToFileURL(resolve(values.target)).href)
