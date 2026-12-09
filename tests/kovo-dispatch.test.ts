@@ -51,13 +51,19 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
 
 /** Temp repo `<root>/repo` (+ `<root>/worktrees`); `selfCommitted` puts scripts/kovo-dispatch.mjs in HEAD. */
-function makeRepo({ selfCommitted = true, linkScripts = false } = {}) {
+function makeRepo({ selfCommitted = true, linkScripts = false, mergeStream = '' } = {}) {
   const root = tmp()
   const repo = join(root, 'repo')
   mkdirSync(repo)
   git(repo, 'init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'README.md'), 'x\n')
-  if (linkScripts) symlinkSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'))
+  if (mergeStream) {
+    mkdirSync(join(repo, 'scripts'))
+    symlinkSync(SCRIPT, join(repo, 'scripts/kovo-dispatch.mjs'))
+    symlinkSync(join(REPO_ROOT, 'scripts/wt-new.sh'), join(repo, 'scripts/wt-new.sh'))
+    symlinkSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), join(repo, 'scripts/kernel-manifest.json'))
+    writeFileSync(join(repo, 'scripts/merge-stream.sh'), mergeStream)
+  } else if (linkScripts) symlinkSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'))
   else if (selfCommitted) {
     mkdirSync(join(repo, 'scripts'))
     writeFileSync(join(repo, 'scripts', 'kovo-dispatch.mjs'), '// stub\n')
@@ -202,7 +208,7 @@ describe('kovo-dispatch --dry-run plans', () => {
     assert.equal(plan.batchMerge, null, 'single-job --auto-merge stays on merge-stream.sh')
   })
 
-  it('--batch --auto-merge with >= 2 implement jobs defers per-job merges to ONE merge-batch.mjs run', () => {
+  it('--batch --auto-merge plans a merge-stream invocation for each implement job', () => {
     const { root, repo, brief } = makeRepo()
     const write = (name: string, v: unknown) => {
       const p = join(root, name)
@@ -215,16 +221,13 @@ describe('kovo-dispatch --dry-run plans', () => {
       { stream: 'i2', promptFile: brief },
     ])
     const plan = dryRun(['--batch', two, '--auto-merge'], repo)
-    assert.deepEqual(plan.batchMerge.cmd, ['node', 'scripts/merge-batch.mjs', 'agents/i1', 'agents/i2', '--remote-gate', 'auto', '--json'])
-    assert.equal(plan.batchMerge.minGreen, 2)
-    assert.equal(plan.batchMerge.lock, join(repo, '.git', 'kovo-dispatch-merge.lock'))
-    assert.deepEqual(plan.jobs.map((j: any) => j.autoMerge?.deferred ?? null), ['batch', null, 'batch'])
-    // one implement job (or no --auto-merge): no batch merge, per-job merge-stream.sh as before
-    const one = write('one.json', [{ stream: 'i1', promptFile: brief }, { stream: 'r1', promptFile: brief, mode: 'research' }])
-    const single = dryRun(['--batch', one, '--auto-merge'], repo)
-    assert.equal(single.batchMerge, null)
-    assert.equal(single.jobs[0].autoMerge.deferred, undefined)
-    assert.equal(dryRun(['--batch', two], repo).batchMerge, null)
+    assert.equal(plan.batchMerge, null)
+    assert.deepEqual(plan.jobs.map((j: any) => j.autoMerge?.cmd ?? null), [
+      ['bash', 'scripts/merge-stream.sh', 'agents/i1', '--remote-gate', 'auto'],
+      null,
+      ['bash', 'scripts/merge-stream.sh', 'agents/i2', '--remote-gate', 'auto'],
+    ])
+    assert.deepEqual(dryRun(['--batch', two], repo).jobs.map((j: any) => j.autoMerge), [null, null, null])
   })
 
   it('an existing clean agents/<stream> branch resumes remote-eligible from its tip; --pool local keeps it local', () => {
@@ -463,15 +466,32 @@ let input = ''
 process.stdin.on('data', (c) => (input += c))
 process.stdin.on('end', () => {
   const out = (f) => process.stdout.write(JSON.stringify(f) + '\\n')
-  if (args.includes('bypassPermissions')) {
-    const { execFileSync } = require('node:child_process')
-    require('node:fs').writeFileSync('feature.txt', 'done\\n')
-    execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', 'add', 'feature.txt'])
-    execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', 'commit', '-q', '-m', 'feat: worker commit'])
+  const fs = require('node:fs')
+  const stream = require('node:path').basename(process.cwd())
+  const trace = process.env.FAKE_MERGE_TRACE
+  const finish = () => {
+    if (args.includes('bypassPermissions')) {
+      const { execFileSync } = require('node:child_process')
+      const file = trace ? 'feature-' + stream + '.txt' : 'feature.txt'
+      fs.writeFileSync(file, 'done\\n')
+      execFileSync('git', ['add', file])
+      execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', 'commit', '-q', '-m', 'feat: worker commit'])
+    }
+    out({ type: 'system', subtype: 'init', model, session_id: 's' })
+    out({ type: 'assistant', message: { model, content: [] } })
+    out({ type: 'result', subtype: 'success', is_error: false,
+      result: 'REPORT alias=' + alias + ' brief=' + input.trim().length,
+      modelUsage: { [model]: { inputTokens: 1, outputTokens: 1 } } })
   }
-  out({ type: 'system', subtype: 'init', model, session_id: 's' })
-  out({ type: 'assistant', message: { model, content: [] } })
-  out({ type: 'result', subtype: 'success', is_error: false, result: 'REPORT alias=' + alias + ' brief=' + input.trim().length, modelUsage: { [model]: { inputTokens: 1, outputTokens: 1 } } })
+  if (!trace || stream !== 'bm-slow') return finish()
+  // A barrier forces the slow job to finish on its own before the fast merge can release it.
+  const deadline = Date.now() + 1800
+  const wait = setInterval(() => {
+    if (!fs.existsSync(trace) && Date.now() < deadline) return
+    clearInterval(wait)
+    fs.appendFileSync(trace, 'slow finished\\n')
+    finish()
+  }, 10)
 })
 `,
     )
@@ -540,12 +560,16 @@ process.stdin.on('end', () => {
     assert.equal(git(repo, 'status', '--porcelain'), '', 'research never dirties the repo')
   })
 
-  it('model downgrade under a fable pin fails closed with exit 42 (no --out written)', async () => {
-    const { root, repo, brief } = makeRepo({ linkScripts: true })
+  it('--batch research with a model downgrade preserves handoff exit 42 and leaves --out unwritten', async () => {
+    const { root, repo } = makeRepo({ linkScripts: true })
     const env = fakeEnv(root, { FAKE_FORCE_MODEL: 'claude-opus-5-5' })
     const out = join(root, 'out', 'seat.md')
-    const { code, stdout, stderr } = await dispatch(['--stream', 'seat-x', '--prompt-file', brief, '--model', 'fable', '--mode', 'research', '--out', out, '--pool', 'local'], env, repo)
+    writeFileSync(join(root, 'jobs.json'), JSON.stringify([
+      { stream: 'seat-x', promptFile: 'brief.md', model: 'fable', mode: 'research', out: 'out/seat.md' },
+    ]))
+    const { code, stdout, stderr } = await dispatch(['--batch', '../jobs.json', '--pool', 'local'], env, repo)
     assert.equal(code, 42, `${stdout}\n${stderr}`)
+    assert.match(stdout, /DAG_DONE exit=42 jobs=1/)
     assert.match(stderr, /HANDOFF_IMMEDIATE job=seat-x exit=42/)
     assert.ok(!existsSync(out))
   })
@@ -562,39 +586,39 @@ process.stdin.on('end', () => {
     assert.match(stdout, /impl-z \| implement \| opus \| local \| 0 \| clean/)
   })
 
-  it('--batch --auto-merge: two green implement jobs land through ONE merge-batch.mjs run (no per-job merge-stream)', async () => {
-    const { root, repo, brief } = makeRepo({ linkScripts: true })
-    const env = fakeEnv(root, { KOVO_NO_REMOTE_SYNC: '1' })
-    const manifest = join(root, 'jobs.json')
-    writeFileSync(manifest, JSON.stringify([{ stream: 'bm-a', promptFile: brief }, { stream: 'bm-b', promptFile: brief }]))
-    const merges: string[][] = []
-    const io = { stdout: '', stderr: '' }
-    const runBatch = (opts: unknown, deps: Record<string, unknown>) =>
-      rb.runBatch(opts, { ...deps, probePool: async (nodes: Array<Record<string, unknown>>) => ({ probedAt: Date.now(), nodes: nodes.map((n) => ({ ...n, ...IDLE_NODE })) }) })
-    const code = await mod.runKovoDispatch(['--batch', manifest, '--auto-merge', '--pool', 'local'], {
-      env,
-      cwd: repo,
-      runBatch,
-      mergeScriptExists: () => true,
-      mergeSpawnSync: (cmd: string, args: string[]) => {
-        merges.push([cmd, ...args])
-        const branches = args.filter((a) => a.startsWith('agents/'))
-        return { status: 0, stdout: `${JSON.stringify({ results: branches.map((b) => ({ branch: b, status: 'MERGED', sha: 'c'.repeat(40), note: '' })) })}\n`, stderr: '' }
-      },
-      stdout: { write: (c: string) => ((io.stdout += c), true) },
-      stderr: { write: (c: string) => ((io.stderr += c), true) },
+  for (const wrapped of [false, true]) {
+    it(`--batch --auto-merge lands the fast branch before its sibling finishes (${wrapped ? 'titled object' : 'array'})`, () => {
+      const { root, repo } = makeRepo({
+        mergeStream: `set -eu
+test "$2" = --remote-gate && test "$3" = auto
+git -c user.name=t -c user.email=t@t merge --no-edit "$1"
+printf '%s merged\\n' "$1" >> "$FAKE_MERGE_TRACE"
+printf 'merge-stream: MERGED %s\\n' "$1"
+`,
+      })
+      const jobs = ['bm-fast', 'bm-slow'].map(stream => ({ stream, promptFile: 'brief.md' }))
+      writeFileSync(join(root, 'jobs.json'), JSON.stringify(wrapped ? { title: 'Eager landing', jobs } : jobs))
+      const trace = join(root, 'merge-trace')
+      const env = fakeEnv(root, {
+        FAKE_MERGE_TRACE: trace,
+        KOVO_POOL_LEASES_OFF: '1',
+        KOVO_TMPDIR: join(root, 'scratch'),
+      })
+      const r = spawnSync(process.execPath, [SCRIPT, '--batch', '../jobs.json', '--auto-merge', '--pool', 'local'], {
+        cwd: repo, env, encoding: 'utf8', timeout: 4800,
+      })
+      assert.equal(r.status, 0, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
+      assert.deepEqual(readFileSync(trace, 'utf8').trim().split('\n'), [
+        'agents/bm-fast merged', 'slow finished', 'agents/bm-slow merged',
+      ])
+      assert.deepEqual(git(repo, 'ls-tree', '--name-only', 'main').split('\n').filter(f => f.startsWith('feature-')), [
+        'feature-bm-fast.txt', 'feature-bm-slow.txt',
+      ])
+      assert.doesNotMatch(r.stderr, /MERGE_DEFERRED|MERGE_BATCH_START|DAG_LEASE_VIOLATION/)
+      assert.match(r.stdout, /DAG_DONE exit=0 jobs=2 ok=2/)
+      if (wrapped) assert.match(r.stderr, /wave_title="Eager landing"/)
     })
-    assert.equal(code, 0, `${io.stdout}\n${io.stderr}`)
-    assert.equal(merges.length, 1, `exactly one merge invocation:\n${io.stderr}`)
-    assert.equal(merges[0][1], 'scripts/merge-batch.mjs')
-    assert.deepEqual(merges[0].slice(2).filter((a) => a.startsWith('agents/')).sort(), ['agents/bm-a', 'agents/bm-b'])
-    assert.deepEqual(merges[0].slice(-3), ['--remote-gate', 'auto', '--json'])
-    assert.match(io.stderr, /MERGE_DEFERRED job=bm-a/)
-    assert.match(io.stderr, /MERGE_DEFERRED job=bm-b/)
-    assert.doesNotMatch(io.stderr, /MERGE_START job=/)
-    assert.match(io.stdout, /DONE exit=0 jobs=2 ok=2 handoff=0 failed=0 merged=2/)
-    assert.match(io.stdout, /bm-a \| implement \| opus \| local \| 0 \| clean merge=0/)
-  })
+  }
 })
 
 describe('kovo-dispatch remote rescue (exit 42 on a remote node keeps a preserved worktree)', () => {

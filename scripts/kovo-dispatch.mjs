@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * kovo-dispatch: ONE declarative cluster dispatcher for Claude Code workers (single job + batch).
+ * kovo-dispatch: ONE declarative cluster dispatcher for Claude Code workers (single job + DAG).
  *
  * Callers hand it pure data (a stream name + prompt file, or a JSON manifest) and never write SSH /
  * scp / git-bundle / worktree commands themselves. It composes the existing primitives unchanged:
@@ -34,10 +34,9 @@
  *     to `--out <path>` locally.
  * The run-level `job-done` hook (run-batch `--on-job-done`) fires the moment each job finishes: writes
  * `--out`, prints HANDOFF_IMMEDIATE for rescued remote handoffs, and with `--auto-merge` runs
- * `scripts/merge-stream.sh agents/<stream>` under a repo-wide merge lock. A `--batch` with >= 2 auto-merge
- * implement jobs defers those merges to ONE `scripts/merge-batch.mjs` run after the batch. Merge plumbing:
+ * `scripts/merge-stream.sh agents/<stream>` under a repo-wide merge lock. Merge plumbing:
  * scripts/lib/kovo-dispatch-merge.mjs. `--auto-repair <N>` hot-resumes mechanical merge bounces and
- * `--dag <dag.json>` runs an eager dependency DAG (scripts/lib/kovo-dispatch-dag.mjs). `--target-branch <ref>`
+ * `--dag <dag.json>` (alias `--batch`) runs an eager dependency DAG. `--target-branch <ref>`
  * (+ `--promote-main`) lands jobs on an integration branch instead of main; a transient `<synthetic>` exit-42
  * frame (safetyStops 0) retries once (research too: its out-of-repo handoff is relayed back through the job log)
  * along a placement ladder (headless siblings before `local`); a node whose job ended keeps a short cooldown lease;
@@ -65,11 +64,11 @@ import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } 
 import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
-import { MERGE_BATCH_SCRIPT, MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE } from './lib/kovo-dispatch-results.mjs'
-import { buildMergeBatchCommand, buildMergeCommand, runDeferredMerges } from './lib/kovo-dispatch-results.mjs'
+import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE } from './lib/kovo-dispatch-results.mjs'
+import { buildMergeCommand } from './lib/kovo-dispatch-results.mjs'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
-import { mergeFailureDetail, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
+import { resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { parseJobDoneResultV1 } from './lib/harness-contracts.mts'
 import { branchStartTip, rescueWipSubject, withSeamContractPreamble } from './lib/kovo-dispatch-velocity.mjs'
@@ -163,23 +162,19 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          else standard). ~/.config/kovo/usage-quota.json tiers: full (weekly > 25% and 5h > 20%) runs
                          every lane; priority_and_r305 (weekly 10-25%) runs r305-review + priority; r305_only (< 10%)
                          runs only r305-review. A gated job is not spawned: STATUS quota-gated:<tier>, exit ${WAIT_EXIT_CODE}.
-  --batch <jobs.json>    JSON array of {"stream", "promptFile", "model"?, "mode"?, "out"?, "kernelReview"?,
-                         "allowKernel"?, "targetMirror"?, "jobKind"?, "lane"?, "serviceTier"?, "title"?, "why"?};
-                         or {"title"?: "<wave title>", "jobs": [...]}. Relative paths resolve against the
-                         manifest's directory. Unknown keys are rejected.
+  --batch <jobs.json>    Alias for --dag with JSON dry-run output.
   --title / --why <str>  Display-only label (<= 8 words) + 1-line purpose (<= 15 words) for Pino's Activity panel;
                          echoed JSON-quoted on start lines and stored in worker-registry.json. --wave-title labels a batch.
-  --dag <dag.json>       Dependency DAG: --batch fields plus "id"? (default stream), "dependsOn"?: [ids],
-                         "autoMerge"? (per-job override) or a local {"id", "cmd", "dependsOn"?} shell job.
+  --dag <dag.json>       JSON array or {"title"?: "<wave title>", "jobs": [...]}; paths are relative to the manifest.
+                         Worker entries take "stream", "promptFile", and optional per-job settings such as "model",
+                         "mode", "out", and "lease" (repo-relative globs). DAG fields include "id"? (default stream),
+                         "dependsOn"?: [ids], and "autoMerge"? (per-job override). Supports local {"id", "cmd"} jobs.
                          Validated up front (missing ref / cycle). Each job starts the moment its upstreams
                          succeed (and merge, when auto-merge applies); a failure skips only its transitive
                          dependents (skipped-upstream-failed). --dry-run prints the topological wave plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote.
   --auto-merge           implement jobs that exit 0: bash scripts/merge-stream.sh agents/<stream>
-                         --remote-gate ${MERGE_REMOTE_GATE}, serialized by a repo-wide merge lock. A --batch
-                         with >= 2 implement jobs lands every green branch through ONE
-                         node ${MERGE_BATCH_SCRIPT} <branches...> --remote-gate ${MERGE_REMOTE_GATE} (one gate,
-                         O(log N) bisect) after the batch; a single green branch uses merge-stream.sh.
+                         --remote-gate ${MERGE_REMOTE_GATE} as each job finishes, with a repo-wide landing lock.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM).
   --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
@@ -376,24 +371,16 @@ export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf
     const flags = Object.keys(single).map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)
     throw new KovoDispatchUsageError(`${manifestFlag} cannot be combined with ${flags.join(', ')} (put them in the manifest)`)
   }
-  if (dag !== undefined) {
-    const { path, list, waveTitle } = readManifest('--dag', dag, { readFile, cwd })
+  const manifest = batch ?? dag
+  if (manifest !== undefined) {
+    const { path, list, waveTitle } = readManifest(manifestFlag, manifest, { readFile, cwd })
+    opts.manifestFlag = manifestFlag
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
-  } else if (batch !== undefined) {
-    const { path, list, waveTitle } = readManifest('--batch', batch, { readFile, cwd })
-    opts.waveTitle ||= waveTitle
-    if (!Array.isArray(list) || list.length === 0) throw new KovoDispatchUsageError(`--batch ${batch} must be a non-empty JSON array of jobs`)
-    list.forEach((raw, i) => opts.jobs.push(normalizeJob(raw, { baseDir: dirname(path), where: `--batch[${i}]` })))
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --batch / --dag')
     opts.jobs.push(normalizeJob(single, { baseDir: cwd, where: 'job' }))
-  }
-  const seen = new Set()
-  for (const j of opts.jobs) {
-    if (seen.has(j.stream)) throw new KovoDispatchUsageError(`duplicate stream ${JSON.stringify(j.stream)}`)
-    seen.add(j.stream)
   }
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
   validateTargetOpts(opts)
@@ -708,7 +695,8 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   const target = opts.targetBranch ?? null
   // --target-branch: no per-job main merge; green implement jobs fast-merge onto the target instead.
   const mainMerge = target ? false : opts.autoMerge
-  const planned = opts.jobs.map((job) => {
+  const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
+  const jobs = opts.jobs.map((job) => {
     let prompt
     try {
       prompt = readFile(job.promptFile)
@@ -720,15 +708,12 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     const seam = withSeamContractPreamble(pre.prompt, { mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES })
     const { pool, kernelReview, allowKernel } = opts
     const kernel = { kernelReview, allowKernel }
-    const jp = buildJobPlan(job, ctx, { ...pre, prompt: seam.prompt, pool, autoMerge: mainMerge, ...kernel, seamPreamble: seam })
+    const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
+    const jp = buildJobPlan(job, ctx, { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam })
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
-    if (!target || !opts.autoMerge || jp.mode !== 'implement') return jp
+    if (!target || !autoMerge || jp.mode !== 'implement') return jp
     return { ...jp, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
   })
-  // >= 2 auto-merge implement jobs: defer every per-job merge to ONE merge-batch.mjs run after the batch.
-  const mergeBranches = planned.filter((j) => j.autoMerge).map((j) => j.branch)
-  const batchMerge = mergeBranches.length >= 2 ? { cmd: buildMergeBatchCommand(mergeBranches), minGreen: 2, singleFallback: 'merge-stream.sh', lock: ctx.mergeLockDir } : null
-  const jobs = batchMerge ? planned.map((j) => (j.autoMerge ? { ...j, autoMerge: { ...j.autoMerge, deferred: 'batch' } } : j)) : planned
   return {
     dryRun: Boolean(opts.dryRun),
     repoRoot: ctx.repoRoot,
@@ -737,7 +722,6 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     pool: opts.pool,
     autoMerge: mainMerge,
     autoRepair: repairBudget(opts, mainMerge),
-    batchMerge,
     premerge: premergePlan(opts),
     targetBranch: target
       ? {
@@ -1056,25 +1040,37 @@ export async function runJobDoneWithResume(argv, deps = {}) {
   return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview, ...deps })
 }
 
-/** run-batch + job-done hooks + post-job cooldown leases + deferred batch merge + auto-repair for one plan -> { exitCode, rows }. */
 const labelFieldsOf = (j) => labelLogFields({ title: j.title, why: j.why })
 
+function logDispatchStart(plan, say) {
+  const jobsLine = plan.jobs.map((j) => `${j.stream}:${j.mode}/${j.model}${j.placement.pinnedLocal ? '@local' : ''}`).join(' ')
+  const target = plan.targetBranch ? ` target=${plan.targetBranch.ref}` : ''
+  const head = `jobs=${plan.jobs.length} pool=${plan.pool} base=${plan.baseSha.slice(0, 8)} auto_merge=${plan.autoMerge ? 1 : 0}${target}`
+  const labels = plan.jobs.length === 1 ? labelFieldsOf(plan.jobs[0]) : ''
+  say(`[kovo-dispatch] start ${head}${waveTitleLogField(plan.waveTitle)} ${jobsLine}${labels}`)
+  if (plan.jobs.length > 1) {
+    for (const j of plan.jobs) if (j.title || j.why) say(`[kovo-dispatch] spawn job=${j.stream}${labelFieldsOf(j)}`)
+  }
+}
+
+/** Run the plan and its per-job hooks, then apply cooldowns and eligible merge repairs. */
 async function executePlan(plan, opts, deps) {
   const env = ensureKovoTmpEnv(deps.env ?? process.env) // run-batch, hooks, remote-exec stay off /tmp tmpfs
   const stderr = deps.stderr ?? process.stderr
+  const say = (l) => stderr.write(`${l}\n`)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-run-'))
   const resultsDir = join(tmp, 'results')
   mkdirSync(resultsDir)
   const ctxFile = join(tmp, 'ctx.json')
   const git = deps.git ?? defaultGit
-  for (const j of plan.jobs) prepareResume(j, { git, say: (l) => stderr.write(`${l}\n`) })
+  for (const j of plan.jobs) prepareResume(j, { git, say })
   const oversize = plan.jobs.filter((j) => j.seamPreamble === 'skipped:max-prompt-bytes')
   for (const j of oversize) stderr.write(`[kovo-dispatch] SEAM_PREAMBLE_SKIPPED job=${j.stream} reason=max-prompt-bytes\n`)
   const jobCtx = Object.fromEntries(
     plan.jobs.map((j) => [
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
-        autoMerge: Boolean(j.autoMerge), deferMerge: Boolean(j.autoMerge?.deferred),
+        autoMerge: Boolean(j.autoMerge),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
@@ -1082,13 +1078,7 @@ async function executePlan(plan, opts, deps) {
   )
   writeFileSync(ctxFile, JSON.stringify({ repoRoot: plan.repoRoot, mergeLockDir: plan.mergeLock, resultsDir, jobs: jobCtx }), { mode: 0o600 })
   const hookCmd = `${shellQuote(process.execPath)} ${shellQuote(SELF)} job-done --ctx ${shellQuote(ctxFile)}`
-  const jobsLine = plan.jobs.map((j) => `${j.stream}:${j.mode}/${j.model}${j.placement.pinnedLocal ? '@local' : ''}`).join(' ')
-  const target = plan.targetBranch ? ` target=${plan.targetBranch.ref}` : ''
-  const head = `jobs=${plan.jobs.length} pool=${plan.pool} base=${plan.baseSha.slice(0, 8)} auto_merge=${plan.autoMerge ? 1 : 0}${target}`
-  const labelled = plan.jobs.filter((j) => j.title || j.why)
-  const soloLabels = plan.jobs.length === 1 ? labelFieldsOf(plan.jobs[0]) : ''
-  stderr.write(`[kovo-dispatch] start ${head}${waveTitleLogField(plan.waveTitle)} ${jobsLine}${soloLabels}\n`)
-  if (plan.jobs.length > 1) for (const j of labelled) stderr.write(`[kovo-dispatch] spawn job=${j.stream}${labelFieldsOf(j)}\n`)
+  logDispatchStart(plan, say)
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
     const { inflightLedger, poolNodes } = deps
@@ -1098,7 +1088,6 @@ async function executePlan(plan, opts, deps) {
       ;({ jobs } = await (deps.runBatch ?? runBatch)(buildRunBatchOptions(plan, { hookCmd }), batchDeps))
     } finally {
       // Idempotent: the job-done hook normally re-attached already; this covers killed / hook-less jobs.
-      const say = (l) => stderr.write(`${l}\n`)
       for (const j of plan.jobs) if (j.resume?.detachDuringRemote) syncResumeWorktree(j.stream, j.resume, { git, say })
     }
     let registry
@@ -1120,30 +1109,14 @@ async function executePlan(plan, opts, deps) {
         stderr.write(`[kovo-dispatch] JOB_DONE_HOOK_FAILED job=${bj.name} (no result; ${what} did not run)\n`)
       }
       return {
-        stream: bj.name, mode: p.mode, model: p.model, branch: p.branch, mergePending: Boolean(hook?.mergePending),
+        stream: bj.name, mode: p.mode, model: p.model, branch: p.branch,
         node: bj.node ?? hook?.node, exit, detail, merge: hook?.merge ?? null, out: hook?.out ?? null,
         worktree: hook?.worktree ?? null, log: bj.logPath, tail: bj.tail ?? '', opusFindings: hook?.merge?.opusFindings ?? null,
       }
     })
-    const pending = rows.filter((r) => r.mergePending && r.exit === 0)
-    if (pending.length > 0) {
-      const merges = await runDeferredMerges(
-        pending.map((r) => r.branch),
-        { repoRoot: plan.repoRoot, lockDir: plan.mergeLock, env, spawnSync: deps.mergeSpawnSync, exists: deps.mergeScriptExists, say: (l) => stderr.write(`${l}\n`) },
-      )
-      for (const r of pending) {
-        r.merge = merges[r.branch] ?? { exit: 1, line: 'merge: no result' }
-        r.opusFindings = r.merge.opusFindings ?? null // structured BLOCKED_OPUS_REVIEW P0s for --auto-repair
-        stderr.write(`[kovo-dispatch] MERGE_DONE job=${r.stream} exit=${r.merge.exit} ${r.merge.line}\n`)
-        if (r.merge.exit !== 0) {
-          r.exit = r.merge.exit
-          r.detail = mergeFailureDetail(r.merge)
-        }
-      }
-    }
     const attempts = repairBudget(opts, plan.autoMerge)
     const repair = {
-      plan, attempts, env, say: (l) => stderr.write(`${l}\n`), git: deps.git ?? defaultGit, rebaseStream: deps.rebaseStream,
+      plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
       mergeDeps: { spawnSync: deps.mergeSpawnSync, exists: deps.mergeScriptExists },
       dispatchRepair: (o) => executePlan(buildDispatchPlan(o, resolveRepoContext(plan.repoRoot, { env, git: deps.git })), o, deps),
     }
@@ -1308,6 +1281,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   const stdout = deps.stdout ?? process.stdout
   const stderr = deps.stderr ?? process.stderr
   const cwd = deps.cwd ?? process.cwd()
+  const planFor = planForCwd(cwd, env, deps)
   let opts
   let plan
   let briefLint
@@ -1319,7 +1293,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     }
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
     briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms })
-    if (!opts.dag) plan = planForCwd(cwd, env, deps)(opts)
+    if (!opts.dag || (opts.dryRun && opts.manifestFlag === '--batch')) plan = planFor(opts)
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {
       stderr.write(`[kovo-dispatch] error: ${err.message}\n\n${USAGE}`)
@@ -1332,18 +1306,18 @@ export async function runKovoDispatch(argv, deps = {}) {
     for (const j of briefLint.jobs.filter((r) => r.status === 'fail')) stderr.write(formatBriefLintFailure(j))
     return USAGE_EXIT_CODE
   }
-  const planFor = planForCwd(cwd, env, deps)
+  if (opts.dryRun && plan) {
+    // Keep the existing JSON schema while batch callers migrate to the DAG CLI.
+    stdout.write(`${JSON.stringify({ ...plan, batchMerge: null, briefLint }, null, 2)}\n`)
+    return 0
+  }
   if (opts.dag) {
     // BH7-03: every eager DAG node shares ONE inflight ledger (cross-node load + a single POOL_FLOOR token).
-    const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger() }
+    const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger({ env, stderr }) }
     const executor = (p, o) => executeDispatch(p, o, dagDeps, planFor)
     const poolOk = () => poolConfigOk(env, deps, stderr)
-    const remerge = async (branch) => {
-      const { repoRoot, mergeLockDir } = resolveRepoContext(cwd, { env, git: deps.git })
-      const mergeDeps = { repoRoot, lockDir: mergeLockDir, env, spawnSync: deps.mergeSpawnSync, exists: deps.mergeScriptExists, say }
-      return (await runDeferredMerges([branch], mergeDeps))[branch] ?? { exit: 1, line: 'merge: no result' }
-    }
-    const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn, remerge }
+    const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
+    if (opts.manifestFlag === '--batch' && opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists']) if (deps[k] !== undefined) host[k] = deps[k]
     if (opts.dryRun) {
       say(`[kovo-dispatch] BRIEF_LINT ${briefLint.jobs.map((j) => `${j.stream}=${j.status}`).join(' ')}`)
@@ -1364,12 +1338,9 @@ export async function runKovoDispatch(argv, deps = {}) {
       return USAGE_EXIT_CODE
     }
     if (!ensureTarget(opts, repoRoot, deps, say)) return USAGE_EXIT_CODE
+    host.remerge = (branch) => runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
     const exitCode = await runDagDispatch(opts, host)
     return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
-  }
-  if (opts.dryRun) {
-    stdout.write(`${JSON.stringify({ ...plan, briefLint }, null, 2)}\n`)
-    return 0
   }
   if (!poolConfigOk(env, deps, stderr)) return USAGE_EXIT_CODE
   if (!ensureTarget(opts, plan.repoRoot, deps, say)) return USAGE_EXIT_CODE

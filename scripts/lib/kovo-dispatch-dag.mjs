@@ -680,6 +680,7 @@ export async function waitRedMainThenRemerge(row, deps) {
 /**
  * `--dag` CLI body. Host callbacks: `planFor(opts)` -> dispatch plan at the CURRENT HEAD (so downstream
  * jobs start from the merged upstream), `executePlan(plan, opts)` -> `{ exitCode, rows }`, `poolOk()`.
+ * `onPlan(plan)` optionally reports the validated plan before dispatch.
  */
 export async function runDagDispatch(opts, host) {
   const { planFor, executePlan, poolOk, env, stdout, stderr, cmdSpawn, remerge } = host
@@ -688,15 +689,17 @@ export async function runDagDispatch(opts, host) {
     stdout.write(formatDagPlan(opts.dag, { autoMerge: opts.autoMerge, waveTitle: opts.waveTitle }))
     return 0
   }
-  let repoRoot
+  let plan
   try {
-    repoRoot = planFor(opts).repoRoot // fail fast: repo + every prompt readable and within limits
+    plan = planFor(opts) // fail fast: repo + every prompt readable and within limits
   } catch (err) {
     if (!(err instanceof KovoDispatchUsageError)) throw err
     stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
     return 2
   }
   if (opts.jobs.length && !poolOk()) return 2
+  host.onPlan?.(plan)
+  const { repoRoot } = plan
   const say = l => stderr.write(`${l}\n`)
   const abort = { aborted: false, children: new Set() }
   const onSignal = sig => {
