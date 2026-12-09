@@ -24,6 +24,7 @@ import {
   traceOf,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
@@ -42,6 +43,7 @@ describe('zero-custody explore', () => {
     const stampers: unknown[] = []
     const bodies: string[] = []
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-explore-custody',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
@@ -92,6 +94,7 @@ describe('zero-custody explore', () => {
   it('--prove refuses followRedirects as sandbox misuse; explore forwards it to the transport', async () => {
     const seen: RuntimeHttpRequest[] = []
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-follow',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
@@ -119,6 +122,7 @@ describe('zero-custody explore', () => {
 describe('per-hop route-family leases', () => {
   it('4 concurrent 150ms explore GETs finish in parallel (< 350ms)', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-concurrency',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
@@ -148,6 +152,7 @@ describe('per-hop route-family leases', () => {
       releaseProve = resolve
     })
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-yield',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
@@ -279,6 +284,7 @@ describe('structured rejection diagnostics', () => {
 
   it('Round 1 rejection: expectedRoles names missing tags; no roundDiff; errorLine + errorSource on script_error', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-roles',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
@@ -391,6 +397,7 @@ describe('protocol-faithful ensureAnonControl', () => {
   it('anonymous control blanks every host-minted secret in the replayed envelope', async () => {
     const sent: Array<{ persona: string; req: RuntimeHttpRequest }> = []
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-anon-blank',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
@@ -493,6 +500,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
 
   it('tenancy / rbac rejections never copy prose into the code slots', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'c40-codes',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,

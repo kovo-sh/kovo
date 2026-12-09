@@ -32,6 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const AUTH_SENTINEL = 'tok-sentinel-auth-5f0c9a7e31d4'
 const COOKIE_SENTINEL = 'sid-sentinel-cookie-8b2e6d4c90aa'
@@ -290,6 +291,7 @@ describe('explore-only kovo.state', () => {
 describe('kovo.state through the real CodingProveHost', () => {
   const host = () =>
     createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'sl2-explore-state',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],

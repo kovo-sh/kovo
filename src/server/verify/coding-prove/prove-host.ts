@@ -16,8 +16,7 @@ import type {
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
-import { createKernel, type BoundKernel, type TenancyCanaryMode } from '../../kernel/index.ts'
+import type { BoundKernel, TenancyCanaryMode } from '../../kernel/index.ts'
 import {
   dispatchNonAuthzCustody,
   type NonAuthzCustodyOutcome,
@@ -42,7 +41,6 @@ import {
   type ProveCustodyMint,
   type ProveExchangeStamper,
 } from './prove-exchange-custody.ts'
-import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import {
   adoptRecordedValue,
   applyProveBindCall,
@@ -94,6 +92,12 @@ import {
   type CodingProveRejection,
   type RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
+import {
+  evidenceFactLog,
+  type ProveEvidenceBinding,
+  type ProveRoleWitnesses,
+  type ProveSessionEnd,
+} from './prove-host-ports.ts'
 import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
@@ -226,14 +230,11 @@ export interface CodingProveHostOptions {
   ) => Promise<RuntimeHttpResponse>) & { readonly byteBodies?: boolean }
   /** Configured run personas; any other persona (except unauthenticated aliases) is refused. */
   readonly personas: readonly CodingProvePersonaInfo[]
-  readonly factLog?: HostFactLog
-  readonly recordedIds?: ReadonlySet<string>
-  readonly getRoleDenialWitnesses?: (filter?: {
-    readonly origin?: string
-    readonly tenant?: string
-    readonly memberCredKey?: string
-  }) => readonly LiveDynamicDenialWitness[]
-  readonly kernel?: BoundKernel
+  /** Fact-log custody terminal settlement reads (`unbound` => terminal rounds settle `fact_log_unbound`). */
+  readonly evidence: ProveEvidenceBinding
+  readonly getRoleDenialWitnesses?: ProveRoleWitnesses
+  /** The run's bound confirmation kernel (never a silently minted private instance). */
+  readonly kernel: BoundKernel
   readonly catalog?: ProveDialectsCatalog
   readonly defaultRoundTimeoutMs?: number
   readonly onCounter?: (name: string, delta?: number) => void
@@ -243,8 +244,8 @@ export interface CodingProveHostOptions {
   readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); absent => `kovo.ws` fails closed. */
   readonly sendWebsocket?: CodingProveWsSend
-  /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
-  readonly endSession?: (session: string) => void
+  /** Round-end session-jar disposal (`NO_SESSION_JARS` when the transport owns every jar). */
+  readonly endSession: ProveSessionEnd
   /** The run's broker-proxied rendered browser (`kovo.browser`); absent => every `kovo.browser` call fails closed. */
   readonly browserPort?: ProveBrowserPort
 }
@@ -446,8 +447,7 @@ export class CodingProveHost {
   private readonly sendFn: CodingProveHostOptions['send']
   private readonly browserPort: ProveBrowserPort | undefined
   private readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
-  private readonly factLog: HostFactLog | undefined
-  private readonly recordedIds: ReadonlySet<string> | undefined
+  private readonly evidence: ProveEvidenceBinding
   private readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
   private readonly kernel: BoundKernel
   private readonly catalog: ProveDialectsCatalog
@@ -461,7 +461,7 @@ export class CodingProveHost {
   private readonly wsSend: CodingProveWsSend | undefined
   private readonly wire: {
     readonly byteBodies: boolean
-    readonly endSession: CodingProveHostOptions['endSession']
+    readonly endSession: ProveSessionEnd
   }
   private sessionSeq = 0
 
@@ -480,10 +480,9 @@ export class CodingProveHost {
     this.browserPort = opts.browserPort
     this.wire = { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession }
     this.personaMap = new Map(opts.personas.map(p => [p.id, p]))
-    this.factLog = opts.factLog
-    this.recordedIds = opts.recordedIds
+    this.evidence = opts.evidence
     this.getRoleDenialWitnesses = opts.getRoleDenialWitnesses
-    this.kernel = opts.kernel ?? createKernel()
+    this.kernel = opts.kernel
     this.catalog = opts.catalog ?? DEFAULT_PROVE_DIALECTS_CATALOG
     this.defaultRoundTimeoutMs = Math.max(
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,
@@ -984,7 +983,7 @@ export class CodingProveHost {
     // injected names, persona-credential-bearing values) and its body envelope with every host-minted secret blanked
     // (except `keepSecret`: the probe's own attacker mutation canary, which non-REST same-object controls need
     // byte-identical), so any framework's framing / legitimacy checks still pass on a public endpoint.
-    const fact = this.factLog?.getExchange(probe.exchangeId)
+    const fact = evidenceFactLog(this.evidence)?.getExchange(probe.exchangeId)
     const replay = attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE)
     const { headers, attested } = replay
     this.onCounter?.(`coding_prove.anon_control.${attested ? 'attested' : 'unattested'}_replay`)
@@ -1355,8 +1354,7 @@ export class CodingProveHost {
   private settleTerminalFallback(state: RoundState, input: ProofScriptInput): RoundExecutionResult {
     const deps = {
       kernel: this.kernel,
-      factLog: this.factLog,
-      recordedIds: this.recordedIds,
+      evidence: this.evidence,
       runId: this.runId,
       kernelVulnClassOf: (oracle: string) => this.kernelVulnClassOf(oracle),
     }
@@ -1600,7 +1598,7 @@ export class CodingProveHost {
       await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
       // Nothing may still be on the wire when the caller releases the route-family write lease.
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
-      this.wire.endSession?.(state.session)
+      this.wire.endSession(state.session)
       consoleOut.lines = state.console.snapshot()
     }
   }
@@ -1805,7 +1803,7 @@ export class CodingProveHost {
         errorClassOf: err =>
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
       },
-    ).finally(() => session !== undefined && this.wire.endSession?.(session))
+    ).finally(() => session !== undefined && this.wire.endSession(session))
   }
 
   /**

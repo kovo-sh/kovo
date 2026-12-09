@@ -7,6 +7,7 @@
  */
 import type { BuildIndexCtx, FramingInput, MultipartPartFrame, RawKeyValueEntry, SlotLocation, SlotNode } from './slot-codec.ts'
 import type { SlotTarget, SlotTree, SlotValue, WireEnvelopeFormat, WireEnvelopeInput, WireFramingState } from './slot-codec.ts'
+import { decodeMultipartEnvelope, type MultipartPart } from './codecs/rest.ts'
 import { trpcProceduresOf } from './codecs/trpc.ts'
 
 /** Percent-decode one URI/form component; malformed escapes keep the raw text (never throws). */
@@ -14,10 +15,6 @@ export function decodeComponentSafe(raw: string, plusAsSpace = false): string {
   try { return decodeURIComponent(plusAsSpace ? raw.replace(/\+/g, ' ') : raw) } catch { return raw }
 }
 
-const BOUNDARY_QUOTED_RE = /;\s*boundary="([^"]+)"/i
-const BOUNDARY_PLAIN_RE = /;\s*boundary=([^;\s]+)/i
-const CD_NAME_RE = /\bname="([^"]*)"|\bname=([^;\s]+)/i
-const CD_FILENAME_RE = /\bfilename="([^"]*)"|\bfilename=([^;\s]+)/i
 const FLIGHT_SENTINEL_RE = /^\$(?:undefined|Infinity|-Infinity|NaN|-0|[0-9a-f]+|[A-Za-z@][0-9A-Za-z_:-]*)$/
 const FLIGHT_CONTROL_PART_RE = /(?:^|_)\$ACTION_/
 const FLIGHT_FORM_PREFIX_RE = /^(\d+)_(.+)$/
@@ -320,121 +317,35 @@ export function buildJsonSubtree(
 // multipart/form-data + Next.js Flight multipart
 // ---------------------------------------------------------------------------
 
-export function extractMultipartBoundary(contentType: string | undefined, body: string | undefined): string | null {
-  if (contentType) {
-    const quoted = BOUNDARY_QUOTED_RE.exec(contentType)
-    if (quoted?.[1]) return quoted[1]
-    const plain = BOUNDARY_PLAIN_RE.exec(contentType)
-    if (plain?.[1]) return plain[1]
-  }
-  const firstDash = body ? body.indexOf('--') : -1
-  const nl = body && firstDash >= 0 ? body.indexOf('\n', firstDash) : -1
-  const line = body && nl > firstDash + 2 ? body.slice(firstDash + 2, nl).replace(/\r$/, '').trimEnd() : ''
-  return line && !line.endsWith('--') ? line : null
-}
-
-function splitPartHeaders(chunk: string, eol: '\r\n' | '\n'): { rawHeaders: string; headerSeparator: string; partBody: string } | null {
-  const crlfIdx = chunk.indexOf('\r\n\r\n'), lfIdx = chunk.indexOf('\n\n')
-  const useLf = lfIdx >= 0 && (crlfIdx < 0 || (eol === '\n' && lfIdx < crlfIdx))
-  const sepIdx = useLf ? lfIdx : crlfIdx, headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
-  if (sepIdx < 0) return null
-  return { rawHeaders: chunk.slice(0, sepIdx), headerSeparator, partBody: chunk.slice(sepIdx + headerSeparator.length) }
-}
-
-function parseMultipartPart(
-  rawHeaders: string, headerSeparator: string, partBody: string, partIndex: number, isNextFlight: boolean,
-): MultipartPartFrame {
-  let partName = `part_${partIndex}`
-  let filename: string | undefined
-  let partContentType: string | undefined
-  for (const line of rawHeaders.split(/\r?\n/)) {
-    const colon = line.indexOf(':')
-    if (colon <= 0) continue
-    const hName = line.slice(0, colon).trim().toLowerCase()
-    const hVal = line.slice(colon + 1).trim()
-    if (hName === 'content-disposition') {
-      const nm = CD_NAME_RE.exec(hVal)
-      if (nm) partName = nm[1] ?? nm[2] ?? partName
-      const fn = CD_FILENAME_RE.exec(hVal)
-      if (fn) filename = fn[1] ?? fn[2]
-    } else if (hName === 'content-type') {
-      partContentType = hVal
-    }
-  }
-
-  const isFile = filename !== undefined
+function framePart(part: MultipartPart, partIndex: number, isNextFlight: boolean): MultipartPartFrame {
+  const partName = part.name ?? `part_${partIndex}`
+  const isFile = part.filename !== undefined
   const isFlightControl = isNextFlight && FLIGHT_CONTROL_PART_RE.test(partName)
   let jsonRoot: unknown
   if (!isFile && !isFlightControl) {
-    const ctJson = Boolean(partContentType && partContentType.toLowerCase().includes('json'))
-    const flightNumericJson = isNextFlight && NUMERIC_KEY_RE.test(partName) && (partBody.trim().startsWith('[') || partBody.trim().startsWith('{'))
+    const ctJson = Boolean(part.partContentType && part.partContentType.toLowerCase().includes('json'))
+    const trimmed = part.rawBody.trim()
+    const flightNumericJson = isNextFlight && NUMERIC_KEY_RE.test(partName) && (trimmed.startsWith('[') || trimmed.startsWith('{'))
     if (ctJson || flightNumericJson) {
-      const parsed = parseJsonSafe(partBody)
-      if (parsed.ok && (isPlainObj(parsed.value) || Array.isArray(parsed.value))) {
-        jsonRoot = parsed.value
-      }
+      const parsed = parseJsonSafe(part.rawBody)
+      if (parsed.ok && (isPlainObj(parsed.value) || Array.isArray(parsed.value))) jsonRoot = parsed.value
     }
   }
-
   return {
-    rawHeaders, headerSeparator, name: partName, ...(filename !== undefined ? { filename } : {}),
-    ...(partContentType !== undefined ? { partContentType } : {}), rawBody: partBody, isFile, isFlightControl,
-    ...(jsonRoot !== undefined ? { jsonRoot } : {}), dirty: false,
+    rawHeaders: part.rawHeaders, headerSeparator: part.headerSeparator, name: partName,
+    ...(part.filename !== undefined ? { filename: part.filename } : {}),
+    ...(part.partContentType !== undefined ? { partContentType: part.partContentType } : {}),
+    rawBody: part.rawBody, isFile, isFlightControl, ...(jsonRoot !== undefined ? { jsonRoot } : {}), dirty: false,
   }
-}
-
-function skipLwsp(raw: string, pos: number): number {
-  let p = pos
-  while (raw[p] === ' ' || raw[p] === '\t') p += 1
-  return p
-}
-
-/** After a boundary marker: `'close'` (`--`), the part start past RFC 2046 LWSP + EOL, or `-1` (not a delimiter). */
-function delimiterTail(raw: string, pos: number, eol: '\r\n' | '\n'): number | 'close' {
-  if (raw.startsWith('--', pos)) return 'close'
-  const p = skipLwsp(raw, pos)
-  return raw.startsWith(eol, p) ? p + eol.length : raw.startsWith('\n', p) ? p + 1 : -1
 }
 
 type MultipartFrame = NonNullable<WireFramingState['multipart']>
-function parseMultipartEnvelope(rawBody: string, boundary: string, isNextFlight: boolean): MultipartFrame | null {
-  const marker = `--${boundary}`
-  const firstIdx = rawBody.indexOf(marker)
-  if (firstIdx < 0) return null
-  const preamble = rawBody.slice(0, firstIdx)
-  let pos = firstIdx + marker.length
-  const eol: '\r\n' | '\n' = rawBody.startsWith('\r\n', skipLwsp(rawBody, pos)) ? '\r\n' : '\n'
-  const parts: MultipartPartFrame[] = []
-  let epilogue = ''
-  const nextDelimiter = `${eol}${marker}`
-  for (;;) {
-    const tail = delimiterTail(rawBody, pos, eol)
-    if (tail === 'close') {
-      epilogue = rawBody.slice(pos + 2)
-      break
-    }
-    if (tail < 0) return null
-    // Only a marker followed by `--` or LWSP* EOL is a delimiter (RFC 2046); a longer `--boundaryX` line is body text.
-    let nextIdx = rawBody.indexOf(nextDelimiter, tail)
-    while (nextIdx >= 0 && delimiterTail(rawBody, nextIdx + nextDelimiter.length, eol) === -1) {
-      nextIdx = rawBody.indexOf(nextDelimiter, nextIdx + 1)
-    }
-    if (nextIdx < 0) return null
-    const chunk = rawBody.slice(tail, nextIdx)
-    pos = nextIdx + nextDelimiter.length
-    const split = splitPartHeaders(chunk, eol)
-    if (!split) return null
-    parts.push(parseMultipartPart(split.rawHeaders, split.headerSeparator, split.partBody, parts.length, isNextFlight))
-  }
-
-  return { boundary, eol, preamble, epilogue, parts }
-}
-
-/** Decode multipart (and Next-Flight multipart) body framing; `undefined` when unparseable. */
+/** Multipart (and Next-Flight multipart) framing over THE shared RFC 2046 decoder; `undefined` when unparseable. */
 export function decodeMultipartFraming(ct: string | undefined, body: string | undefined, isFlight: boolean): MultipartFrame | undefined {
-  const boundary = extractMultipartBoundary(ct, body)
-  if (!boundary || body === undefined) return undefined
-  return parseMultipartEnvelope(body, boundary, isFlight) ?? undefined
+  const env = decodeMultipartEnvelope(ct, body)
+  if (!env) return undefined
+  const { boundary, eol, preamble, epilogue } = env
+  return { boundary, eol, preamble, epilogue, parts: env.parts.map((part, i) => framePart(part, i, isFlight)) }
 }
 
 export function serializeMultipartEnvelope(mp: NonNullable<WireFramingState['multipart']>): string {

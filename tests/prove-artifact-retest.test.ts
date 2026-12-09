@@ -22,7 +22,9 @@ import {
   type PersistedProveArtifact,
   validatePersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -189,7 +191,14 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   // No minted value of the confirming rounds is ever persisted.
   for (const minted of confirmMints) assert.equal(row.artifactJson.includes(minted), false)
 
-  const deps = { runId, send: rt.broker.send, personas: rt.personas, onCounter: bump }
+  const deps = {
+    ...proveHostTestPorts(),
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    runId,
+    send: rt.broker.send,
+    personas: rt.personas,
+    onCounter: bump,
+  }
   const reproduced = await retestProveScript(artifact, deps)
   assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
   const retestMints = target.state.seen.filter(v => v !== '1').slice(confirmMints.length)

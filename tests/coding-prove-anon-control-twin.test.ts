@@ -19,6 +19,7 @@ import type { HttpMethod } from '../src/domain.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -111,9 +112,11 @@ function brokeredProveHost(origin: string) {
     })),
   }
   const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
   const counters = new Map<string, number>()
   let seq = 0
   const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     runId: 'run-bl2-ph-01',
     targetOrigin: origin,
     send: async (actor, req, signal) => {
@@ -129,6 +132,7 @@ function brokeredProveHost(origin: string) {
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `bl2-ph-01:x${++seq}`
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      recordedIds.add(exchangeId)
       return {
         status: ex.status,
         headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
@@ -139,7 +143,6 @@ function brokeredProveHost(origin: string) {
       { id: 'victim', tenant: TENANTS.victim, role: 'member', authenticated: true },
       { id: 'peer', tenant: TENANTS.peer, role: 'member', authenticated: true },
     ],
-    factLog,
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
   return { host, factLog, counters }

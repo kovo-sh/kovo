@@ -229,7 +229,6 @@ describe('C39-E5 passive source-inspection attribution (white-box)', () => {
       await rt.projectSurface({
         outDir: tmp('kovo-c39w1a-surface-'),
         mode: 'accelerated',
-        replay: false,
       })
       assert.ok(
         counter(rt, 'coverage.seeded.source_modules') >= 2,

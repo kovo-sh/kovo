@@ -4,9 +4,8 @@
  *
  *   target.json         target origin / path (query dropped), allowed origins, mode, black-box flag;
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
- *   wire-templates.json `METHOD /path` templates (host-captured, Next.js page actions, repo-test mined, replay-confirmed);
- *   role-denials.json   live role-denial pairs from the host's authoritative ledger (read after the replay);
- *   route-sink-map.json (accelerated + repo) advisory route -> test source map + per-language stack summary;
+ *   wire-templates.json `METHOD /path` templates (host-captured, Next.js page actions);
+ *   role-denials.json   live role-denial pairs from the host's authoritative ledger;
  *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
  *                       past fix commits (`buildGitPrioritySurface`); skipped when the repo has no `.git`;
  *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
@@ -15,15 +14,13 @@
  *   sink-hypotheses.json (accelerated + repo) Layer 1: route-bound sink hypotheses over that IR (locations only, never
  *                       code slices);
  *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent ranked source-module frontier, so a
- *                       custom router / unsupported framework (zero IR routes) never yields an empty white-box surface;
- *   openapi.json / graphql-schema.json / js-routes.json / js-bundles/ (always, white-box AND black-box) Layer 3: the
- *                       live black-box harvest of the target's own published artifacts (`runBlackboxSurfaceHarvest`).
+ *                       custom router / unsupported framework (zero IR routes) never yields an empty white-box surface.
  *
- * The projector owns no transport and no role classifier: the safe replay runs through host-built, persona-bound
- * discovery clients, and role-denial pairs come from the host ledger. Projection is advisory (never a verdict); any
- * I/O failure throws. Every path string is query-stripped and redacted against persona secret values.
+ * The projector owns no transport and no role classifier: role-denial pairs come from the host ledger. Projection is
+ * advisory (never a verdict); any I/O failure throws. Every path string is query-stripped and redacted against persona
+ * secret values.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import {
   operationProtocolOpId,
@@ -33,23 +30,13 @@ import { indexSourceModules } from '../core/coverage/source-map-frontier.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
-  RuntimeSurfaceMiningCoverage,
   RuntimeSurfacePriorityHints,
   RuntimeSurfaceRoleDenial,
   RuntimeSurfaceSnapshot,
   RuntimeSurfaceTemplate,
   RuntimeSurfaceTemplateSource,
-  RuntimeSurfaceTestRoute,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import {
-  mineRepoTestRequests,
-  plannedReplayRequests,
-  replayMinedTemplates,
-  type ReplayMinedTemplatesResult,
-  type ReplayPersonaClient,
-  type RepoTestMiningResult,
-} from '../discovery/repo-test-request-miner.ts'
 import {
   buildGitPrioritySurface,
   type GitPrioritySurface,
@@ -59,22 +46,13 @@ import {
   repoWalkPriority,
 } from '../discovery/audit/data-access-obligations.ts'
 import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
-import {
-  runBlackboxSurfaceHarvest,
-  type HarvestFetch,
-  type SurfaceHarvestCounter,
-} from '../discovery/blackbox/index.ts'
 import { extractRouteGuardIR } from '../discovery/route-ir/index.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
 export type SurfaceMode = 'minimal' | 'accelerated'
-const TEMPLATE_SOURCES: ReadonlySet<string> = new Set<RuntimeSurfaceTemplateSource>([
-  'captured',
-  'repo_test',
-  'replay_2xx',
-])
+const TEMPLATE_SOURCES: ReadonlySet<string> = new Set<RuntimeSurfaceTemplateSource>(['captured'])
 
 export interface SurfacePersonaInput {
   readonly name: string
@@ -95,22 +73,16 @@ export interface ProjectCodingSurfaceInput {
   readonly mode: SurfaceMode
   /** Host-captured wire templates (the runtime vault). */
   readonly capturedWireTemplates: readonly RuntimeWireTemplate[]
-  /** Persona-bound replay clients sized for `plannedRequests` (accelerated + repo only); omitted => no replay. */
-  readonly replayClients?: (plannedRequests: number) => readonly ReplayPersonaClient[]
-  /** Authoritative live role-denial pairs, read after the replay. */
+  /** Authoritative live role-denial pairs from the host ledger. */
   readonly readRoleDenials: () => readonly RuntimeSurfaceRoleDenial[]
   /** Release-diff base ref for `git-priority-hints.json`; omitted => the nearest tag strictly before HEAD. */
   readonly sinceRef?: string
   /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
   readonly variantLeadsPath?: string
-  /** Layer 3 harvest dialer (the runtime broker); omitted => the harvester's scope-pinned EgressGateway dialer. */
-  readonly harvestFetch?: HarvestFetch
   /** Persona-bound App Router harvest, with same-origin GET paths discovered during projection. */
   readonly harvestNextActions?: (
     getPaths: readonly string[],
   ) => Promise<readonly (RuntimeWireTemplate & { readonly exportName?: string })[]>
-  /** Layer 3 harvest telemetry (`blackbox.harvest.*`: probes, fetch failures, body / bundle-fanout truncation). */
-  readonly onHarvestCounter?: (name: SurfaceHarvestCounter, delta: number) => void
 }
 
 /** Layer 1 projection outcome: route-guard IR + route-bound sink hypotheses (`null` unless accelerated + repo). */
@@ -131,14 +103,6 @@ export interface SourceModulesProjection {
   readonly languages: Readonly<Record<string, number>>
   readonly truncated: boolean
   readonly oversizeSkipped: number
-}
-
-/** Layer 3 projection outcome: live black-box harvest (every run, white-box and black-box). */
-export interface LiveHarvestProjection {
-  readonly artifacts: readonly string[]
-  readonly jsRoutes: number
-  readonly openapiOperations: number
-  readonly graphqlOperations: number
 }
 
 /** `git-priority-hints.json` projection outcome (`null` on black-box runs). */
@@ -166,13 +130,10 @@ export interface ProjectCodingSurfaceResult {
   readonly roleDenialPairs: number
   readonly mode: SurfaceMode
   readonly blackbox: boolean
-  readonly mining: Omit<RepoTestMiningResult, 'templates'> | null
-  readonly replay: Omit<ReplayMinedTemplatesResult, 'working'> | null
   readonly gitPriority: GitPriorityProjection | null
   readonly variantLeads: VariantLeadsProjection | null
   readonly routeIr: RouteIrProjection | null
   readonly sourceModules: SourceModulesProjection | null
-  readonly liveHarvest: LiveHarvestProjection
 }
 
 interface ProjectedTemplate {
@@ -183,7 +144,6 @@ interface ProjectedTemplate {
   readonly protocol?: 'next-action'
   readonly exportName?: string
   readonly sources: RuntimeSurfaceTemplateSource[]
-  readonly personas2xx: string[]
 }
 
 function personaSecrets(personas: readonly SurfacePersonaInput[]): NamedSecret[] {
@@ -209,14 +169,14 @@ function projectedOpId(t: RuntimeWireTemplate, secrets: readonly NamedSecret[]):
   return { opId: redact(opId.replace(/\?[^#\s]*/, ''), secrets) }
 }
 
-/** Merge templates by `wireTemplateIdentity`, unioning sources and 2xx personas (first-seen order). */
+/** Merge templates by `wireTemplateIdentity`, unioning sources (first-seen order). */
 function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] {
   const byKey = new Map<string, ProjectedTemplate>()
   for (const t of all) {
     const key = wireTemplateIdentity(t)
     const prev = byKey.get(key)
     if (!prev) {
-      byKey.set(key, { ...t, sources: [...t.sources], personas2xx: [...t.personas2xx] })
+      byKey.set(key, { ...t, sources: [...t.sources] })
       continue
     }
     byKey.set(key, {
@@ -227,7 +187,6 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
         ? { exportName: t.exportName }
         : {}),
       sources: [...new Set([...prev.sources, ...t.sources])],
-      personas2xx: [...new Set([...prev.personas2xx, ...t.personas2xx])],
     })
   }
   return [...byKey.values()]
@@ -304,57 +263,13 @@ export async function projectCodingSurface(
     pathTemplate: t.pathTemplate,
     ...projectedOpId(t, secrets),
     sources: ['captured'],
-    personas2xx: [],
   }))
-  let mining: RepoTestMiningResult | null = null
-  let replay: ReplayMinedTemplatesResult | null = null
-
-  if (input.mode === 'accelerated' && input.repoDir !== null) {
-    mining = mineRepoTestRequests(input.repoDir)
-    for (const t of mining.templates) {
-      projected.push({
-        method: t.method,
-        pathTemplate: t.path,
-        sources: ['repo_test'],
-        personas2xx: [],
-      })
-    }
-    if (input.replayClients) {
-      const planned = plannedReplayRequests(mining.templates, input.personas.length)
-      replay = await replayMinedTemplates({
-        origin: target.origin,
-        templates: mining.templates,
-        clients: input.replayClients(planned),
-      })
-      for (const w of replay.working) {
-        projected.push({
-          method: w.method,
-          pathTemplate: w.path,
-          sources: ['replay_2xx'],
-          personas2xx: w.personas,
-        })
-      }
-    }
-    write('route-sink-map.json', routeSinkMap(mining, replay, clean))
-  }
-
   const denials = input.readRoleDenials()
   write('role-denials.json', {
     schema: SURFACE_SCHEMA,
     pairs: denials.map(d => ({ ...d, path: clean(d.path) })),
   })
-  const harvest = await runBlackboxSurfaceHarvest({
-    surfaceDir: input.outDir,
-    origin: target.origin,
-    allowedOrigins: [...allowed].filter(o => o !== target.origin),
-    ...(input.harvestFetch ? { fetchImpl: input.harvestFetch } : {}),
-    ...(input.onHarvestCounter ? { onCounter: input.onHarvestCounter } : {}),
-  })
-  const declaredGetPaths = [...harvest.surface.openapiOperations, ...(mining?.templates ?? [])]
-    .filter(route => route.method.toUpperCase() === 'GET')
-    .map(route => route.path)
-  const getPaths = [...declaredGetPaths, ...(staticLayers?.getPaths ?? [])]
-  for (const t of (await input.harvestNextActions?.(getPaths)) ?? []) {
+  for (const t of (await input.harvestNextActions?.(staticLayers?.getPaths ?? [])) ?? []) {
     projected.push({
       method: t.method.toUpperCase(),
       pathTemplate: t.pathTemplate,
@@ -362,7 +277,6 @@ export async function projectCodingSurface(
       protocol: 'next-action',
       ...(t.exportName !== undefined ? { exportName: redact(t.exportName, secrets) } : {}),
       sources: ['captured'],
-      personas2xx: [],
     })
   }
   const templates = mergeTemplates(
@@ -379,18 +293,10 @@ export async function projectCodingSurface(
     roleDenialPairs: denials.length,
     mode: input.mode,
     blackbox,
-    mining: mining ? (({ templates: _t, ...rest }) => rest)(mining) : null,
-    replay: replay ? (({ working: _w, ...rest }) => rest)(replay) : null,
     gitPriority,
     variantLeads,
     routeIr: staticLayers?.routeIr ?? null,
     sourceModules: staticLayers?.sourceModules ?? null,
-    liveHarvest: {
-      artifacts: harvest.artifacts,
-      jsRoutes: harvest.surface.jsRoutes.length,
-      openapiOperations: harvest.surface.openapiOperations.length,
-      graphqlOperations: harvest.surface.graphqlOperations.length,
-    },
   }
 }
 
@@ -412,6 +318,13 @@ function projectStaticLayers(
   repoDir: string,
   write: (name: string, doc: unknown) => void,
 ): StaticLayers {
+  // The bounded walkers below skip unreadable subtrees; an unreadable root must fail fast, never project empty layers.
+  try {
+    readdirSync(repoDir)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'error'
+    throw new Error(`coding surface: repository root is not readable (${code})`, { cause: err })
+  }
   const ir = extractRouteGuardIR({ root: repoDir })
   const routeFiles = new Set(ir.records.map(r => r.sourceFile))
   write('route-ir.json', {
@@ -573,33 +486,6 @@ function projectVariantLeads(
   return { leads: leads.length, unpatchedLeads }
 }
 
-/** Advisory route -> test-source summary (where each mined route is exercised) + per-language stack counts. */
-function routeSinkMap(
-  mining: RepoTestMiningResult,
-  replay: ReplayMinedTemplatesResult | null,
-  clean: (s: string) => string,
-): unknown {
-  const live = new Map((replay?.working ?? []).map(w => [`${w.method} ${w.path}`, w.personas]))
-  return {
-    schema: SURFACE_SCHEMA,
-    advisory: true,
-    stacks: mining.byLanguage,
-    truncated: mining.truncated,
-    depthTruncatedDirs: mining.depthTruncatedDirs,
-    oversizeSkipped: mining.oversizeSkipped,
-    unreadableDirs: mining.unreadableDirs,
-    unreadableFiles: mining.unreadableFiles,
-    routes: mining.templates.map(t => ({
-      method: t.method,
-      path: clean(t.path),
-      testFile: t.file,
-      line: t.line,
-      occurrences: t.occurrences,
-      live2xxPersonas: live.get(`${t.method} ${t.path}`) ?? [],
-    })),
-  }
-}
-
 // ---- read-back (runtime `surface` port) --------------------------------------------------------------------------
 
 /** Fail-closed shape errors: a projection this run wrote must parse back exactly. */
@@ -649,12 +535,6 @@ function int(row: Record<string, unknown>, key: string, name: string): number {
   return v
 }
 
-function bool(row: Record<string, unknown>, key: string, name: string): boolean {
-  const v = row[key]
-  if (typeof v !== 'boolean') throw new Error(`coding surface: ${name} '${key}' must be a boolean`)
-  return v
-}
-
 function strList(row: Record<string, unknown>, key: string, name: string): string[] {
   const v = row[key]
   if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) {
@@ -671,29 +551,10 @@ function sourceList(row: Record<string, unknown>, name: string): RuntimeSurfaceT
   return v as RuntimeSurfaceTemplateSource[]
 }
 
-function miningCoverage(doc: Record<string, unknown>, name: string): RuntimeSurfaceMiningCoverage {
-  const stacks = doc.stacks
-  if (!stacks || typeof stacks !== 'object' || Array.isArray(stacks)) {
-    throw new Error(`coding surface: ${name} 'stacks' must be an object`)
-  }
-  const stackCounts: Record<string, number> = {}
-  for (const lang of Object.keys(stacks))
-    stackCounts[lang] = int(stacks as Record<string, unknown>, lang, name)
-  return {
-    stacks: stackCounts,
-    truncated: bool(doc, 'truncated', name),
-    depthTruncatedDirs: int(doc, 'depthTruncatedDirs', name),
-    oversizeSkipped: int(doc, 'oversizeSkipped', name),
-    unreadableDirs: int(doc, 'unreadableDirs', name),
-    unreadableFiles: int(doc, 'unreadableFiles', name),
-  }
-}
-
 /** Parse a projected `/surface/` directory back into the runtime snapshot (throws on any malformed document). */
 export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
   const W = 'wire-templates.json'
   const R = 'role-denials.json'
-  const M = 'route-sink-map.json'
   const target = readSurfaceDoc(dir, 'target.json')
   const templates: RuntimeSurfaceTemplate[] = rows(readSurfaceDoc(dir, W), 'templates', W).map(
     r => ({
@@ -702,7 +563,6 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
       ...optStr(r, 'opId', W),
       ...actionMeta(r, W),
       sources: sourceList(r, W),
-      personas2xx: strList(r, 'personas2xx', W),
     }),
   )
   const roleDenials: RuntimeSurfaceRoleDenial[] = rows(readSurfaceDoc(dir, R), 'pairs', R).map(
@@ -714,24 +574,11 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
       deniedStatus: int(r, 'deniedStatus', R),
     }),
   )
-  const accelerated = target.mode === 'accelerated' && target.repoMounted === true
-  if (accelerated) templates.push(...routeIrTemplates(dir, templates))
-  const sinkMap = accelerated ? readSurfaceDoc(dir, M) : null
-  const testRoutes: RuntimeSurfaceTestRoute[] = sinkMap
-    ? rows(sinkMap, 'routes', M).map(r => ({
-        method: str(r, 'method', M),
-        path: str(r, 'path', M),
-        testFile: str(r, 'testFile', M),
-        line: int(r, 'line', M),
-        occurrences: int(r, 'occurrences', M),
-        live2xxPersonas: strList(r, 'live2xxPersonas', M),
-      }))
-    : []
+  if (target.mode === 'accelerated' && target.repoMounted === true)
+    templates.push(...routeIrTemplates(dir, templates))
   return {
     templates,
     roleDenials,
-    testRoutes,
-    miningCoverage: sinkMap ? miningCoverage(sinkMap, M) : null,
     priorityHints: readPriorityHints(dir, target),
   }
 }
@@ -739,7 +586,7 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
 /**
  * Repo-discovered `route-ir.json` operations missing from the wire templates, one per `opId || METHOD path`: REST
  * routes plus every multiplexed op (`#action:<export>` Server Actions, `#trpc:` / `#gql:`) keyed by its full `opKey`
- * path as `opId`. Static rows carry no live provenance (`sources: []`, never a captured / replayed claim).
+ * path as `opId`. Static rows carry no live provenance (`sources: []`, never a captured claim).
  */
 function routeIrTemplates(
   dir: string,
@@ -758,7 +605,7 @@ function routeIrTemplates(
     const key = opId ?? wireTemplateIdentity({ method, pathTemplate })
     if (seen.has(key)) continue
     seen.add(key)
-    out.push({ method, pathTemplate, ...(opId ? { opId } : {}), sources: [], personas2xx: [] })
+    out.push({ method, pathTemplate, ...(opId ? { opId } : {}), sources: [] })
   }
   return out
 }

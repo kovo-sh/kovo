@@ -78,6 +78,7 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
 
     kernel_confirmed: 'open',
     evidence_not_in_fact_log: 'open',
+    fact_log_unbound: 'open',
     terminal_oracle_rejected: 'open',
     tenancy_canary_rejected: 'open',
     intra_tenant_rbac_rejected: 'open',

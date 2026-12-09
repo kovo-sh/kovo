@@ -78,39 +78,12 @@ export interface RuntimeSurfaceRoleDenial {
   readonly deniedStatus: number
 }
 
-/** Where a projected template came from: host-captured, repo-test mined, or confirmed by a safe 2xx replay. */
-export type RuntimeSurfaceTemplateSource = 'captured' | 'repo_test' | 'replay_2xx'
+/** Where a projected template came from (static route-IR rows carry no source: `sources: []`). */
+export type RuntimeSurfaceTemplateSource = 'captured'
 
-/** A projected wire template (`/surface/wire-templates.json`) with its provenance and live 2xx personas. */
+/** A projected wire template (`/surface/wire-templates.json`) with its provenance. */
 export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
   readonly sources: readonly RuntimeSurfaceTemplateSource[]
-  /** Personas whose safe replay of this template returned 2xx (empty when never replay-confirmed). */
-  readonly personas2xx: readonly string[]
-}
-
-/** Where a repo integration test exercises a route (`/surface/route-sink-map.json`, accelerated white-box only). */
-export interface RuntimeSurfaceTestRoute {
-  readonly method: string
-  readonly path: string
-  readonly testFile: string
-  readonly line: number
-  /** Request sites in repo tests that mined this route. */
-  readonly occurrences: number
-  /** Personas whose safe replay of this route returned 2xx. */
-  readonly live2xxPersonas: readonly string[]
-}
-
-/** Repo-test mining coverage (`/surface/route-sink-map.json`): what the registered scan ceilings left unmined. */
-export interface RuntimeSurfaceMiningCoverage {
-  /** Test files with at least one mined request, per language. */
-  readonly stacks: Readonly<Record<string, number>>
-  /** A registered `maxFiles` / `maxTotalBytes` / `maxDepth` ceiling stopped the walk. */
-  readonly truncated: boolean
-  readonly depthTruncatedDirs: number
-  /** Test files skipped for exceeding the registered `maxFileBytes` ceiling. */
-  readonly oversizeSkipped: number
-  readonly unreadableDirs: number
-  readonly unreadableFiles: number
 }
 
 /** A validated pre-computed advisory variant lead (`/surface/ghsa-variant-leads.json`): an unedited sibling file. */
@@ -134,9 +107,6 @@ export interface RuntimeSurfacePriorityHints {
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  readonly testRoutes: readonly RuntimeSurfaceTestRoute[]
-  /** `null` unless the projection mined a mounted repository (accelerated white-box). */
-  readonly miningCoverage: RuntimeSurfaceMiningCoverage | null
   /** Empty lists when the repo is not a git checkout (or black-box) and no variant-leads file was configured. */
   readonly priorityHints: RuntimeSurfacePriorityHints
 }

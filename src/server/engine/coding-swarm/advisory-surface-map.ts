@@ -27,7 +27,6 @@ import {
   extractApiNamespace,
   extractRouteFamily,
   normalizeRouteShape,
-  SAFE_METHODS,
   type FamilyPriorityRanks,
 } from '../../core/coverage/obligation-priority.ts'
 import type {
@@ -57,8 +56,6 @@ export interface AdvisoryFamilyEntry {
   readonly samplePaths: readonly string[]
   readonly opIds: readonly string[]
   readonly actionNames: readonly string[]
-  readonly parameterized: boolean
-  readonly mutating: boolean
   readonly openObligations: number
   readonly attempts: number
   /** All workers that have claimed/probed/posted on this family on the peer board. */
@@ -91,7 +88,7 @@ export interface AdvisorySurfaceMapInput {
 }
 
 export interface AdvisorySurfaceMap {
-  /** Every non-static route/RPC family in priority order (LLM rank first, then structural risk, then name). */
+  /** Every non-static route/RPC family in priority order (LLM triage rank, then open obligations, then name). */
   readonly families: readonly AdvisoryFamilyEntry[]
   readonly suggestedFocus: AdvisoryFamilyEntry | null
   readonly untouchedFamilies: readonly AdvisoryFamilyEntry[]
@@ -197,9 +194,6 @@ function compareAdvisoryFamilies(a: AdvisoryFamilyEntry, b: AdvisoryFamilyEntry)
   const rankA = a.rank ?? Number.MAX_SAFE_INTEGER
   const rankB = b.rank ?? Number.MAX_SAFE_INTEGER
   if (rankA !== rankB) return rankA - rankB
-  const riskA = Number(a.parameterized) + Number(a.mutating)
-  const riskB = Number(b.parameterized) + Number(b.mutating)
-  if (riskB !== riskA) return riskB - riskA
   if (b.openObligations !== a.openObligations) return b.openObligations - a.openObligations
   return byString(a.family, b.family)
 }
@@ -281,8 +275,6 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
       samplePaths,
       opIds,
       actionNames: [...g.actionNames].sort(byString),
-      parameterized: samplePaths.some(p => p.split('/').includes('{id}')),
-      mutating: methods.some(m => !SAFE_METHODS.has(m)),
       openObligations: g.openObligations,
       attempts: g.attempts,
       touchedBy,
@@ -444,6 +436,7 @@ export function renderAdvisorySurfaceMap(
   opts: {
     readonly maxBytes?: number
     readonly fullMapPath?: string
+    readonly surfaceJsonlPath?: string
     /** The worker's assigned focus label, rendered in (a) when it names no listed family. */
     readonly focusLabel?: string
   } = {},
@@ -455,6 +448,11 @@ export function renderAdvisorySurfaceMap(
       `- ${renderAdvisoryFamilyLine(e, { collapseStaticActions })}`
     return [
       '## Advisory Surface Map (starting hint & coverage tracker — NOT a single-obligation lock-in)',
+      ...(opts.surfaceJsonlPath
+        ? [
+            `Raw operations (every op, params preserved, one JSON per line): jq -c . ${opts.surfaceJsonlPath}`,
+          ]
+        : []),
       ...(map.compiledActions.length > 0
         ? [
             '### Compiled Next.js Server Actions (wire-ready: POST the page path with the exact Next-Action header id):',

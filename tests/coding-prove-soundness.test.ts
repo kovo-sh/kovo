@@ -18,6 +18,7 @@ import {
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/index.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 const processEmitAtLoad = process.emit
@@ -955,6 +956,7 @@ describe('CodingProveHost boolean differential soundness', () => {
 
     // Direct createCodingProveHost smoke: listOracles matches runtime
     const directHost = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'direct-test',
       targetOrigin: srv.origin,
       send: rt.broker.send,

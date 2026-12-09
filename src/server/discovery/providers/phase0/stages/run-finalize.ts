@@ -9,7 +9,6 @@ import type {
   RuntimeSpaRoute,
 } from '../../../../invariant-synthesizer.ts'
 import { finalizePhase0DiscoverySurface } from '../../index.ts'
-import { runPhase0SiblingVerbPass } from '../../phase0-sibling-verbs.ts'
 import type { Phase0RunCtx } from '../context.ts'
 import { summarizeParamDiscovery } from '../param-discovery.ts'
 import { phase0MountedRepos } from '../repo-graph.ts'
@@ -89,14 +88,6 @@ export async function phase0FinalizeRun(run: Phase0RunCtx): Promise<void> {
     signal,
     storage,
     runId,
-    scopeRevision,
-    broker,
-    grant,
-    normalizedOrigins,
-    params,
-    siblingVerbOrigins,
-    requestTimeoutMs,
-    dynamicPaths,
     readPagedMetrics,
     visibleToPersonasUnion,
     privilegedSurface,
@@ -104,30 +95,6 @@ export async function phase0FinalizeRun(run: Phase0RunCtx): Promise<void> {
     hostsTotal,
     paramSensitivity,
   } = run
-  const siblingVerbRes = signal.aborted
-    ? null
-    : await runPhase0SiblingVerbPass({
-        storage,
-        runId,
-        scopeRevision,
-        broker,
-        grant,
-        signal,
-        approvedOrigins: normalizedOrigins,
-        personas: params.personas,
-        originSnapshots: siblingVerbOrigins,
-        requestTimeoutMs,
-        assignmentId: params.assignmentId,
-        onExchange: params.onExchange,
-      })
-  if (siblingVerbRes) {
-    run.requestsUsed += siblingVerbRes.requestsSent
-    run.endpointsDiscovered += siblingVerbRes.endpointsDiscovered
-    run.paramsDiscovered += siblingVerbRes.paramsDiscovered
-    run.siblingEndpoints += siblingVerbRes.endpointsDiscovered
-    run.soft404Rejected += siblingVerbRes.soft404Rejected
-    for (const d of siblingVerbRes.discovered) dynamicPaths.add(d.pathTemplate)
-  }
   if (signal.aborted) run.stoppedReason = 'aborted'
   readPagedMetrics.sort(
     (a, b) => a.origin.localeCompare(b.origin) || a.phase.localeCompare(b.phase),

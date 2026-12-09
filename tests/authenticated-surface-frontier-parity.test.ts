@@ -74,7 +74,7 @@ describe('authenticated App Router page harvest across the shared surface', () =
       rolePairs: () => [],
       bump: () => undefined,
     })
-    await binding.project({ outDir: join(dir, 'surface'), mode: 'minimal', replay: false })
+    await binding.project({ outDir: join(dir, 'surface'), mode: 'minimal' })
     // No Next.js wire signal on the anonymous harvest => the authenticated lane sends nothing.
     assert.deepEqual(
       sent.filter(s => s.startsWith('owner ')),
@@ -138,7 +138,7 @@ describe('authenticated App Router page harvest across the shared surface', () =
       fetchImpl,
     })
     try {
-      await rt.projectSurface({ outDir: join(dir, 'surface'), mode: 'minimal', replay: false })
+      await rt.projectSurface({ outDir: join(dir, 'surface'), mode: 'minimal' })
       const templates = rt.surface.read()?.templates ?? []
       const actions = templates.filter(t => t.opId?.includes('#next-action:'))
       assert.deepEqual(
@@ -231,7 +231,7 @@ describe('authenticated App Router page harvest across the shared surface', () =
       fetchImpl,
     })
     try {
-      await rt.projectSurface({ outDir: join(dir, 'surface'), mode: 'minimal', replay: false })
+      await rt.projectSurface({ outDir: join(dir, 'surface'), mode: 'minimal' })
       const templates = rt.surface.read()?.templates ?? []
       const actions = templates.filter(t => t.opId?.includes('#next-action:'))
       // Both Next.js 15+ 42-hex ids survive (never dropped by a 40-hex-only filter).
@@ -256,7 +256,7 @@ describe('authenticated App Router page harvest across the shared surface', () =
       const map = buildAdvisorySurfaceMap({
         surfaceTemplates: [
           ...templates,
-          { method: 'POST', pathTemplate: TEMPLATE, opId: staticOp, sources: [], personas2xx: [] },
+          { method: 'POST', pathTemplate: TEMPLATE, opId: staticOp, sources: [] },
         ],
       })
       assert.deepEqual(
