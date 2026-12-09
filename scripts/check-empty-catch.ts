@@ -8,6 +8,7 @@
  *   - `src/server/exec-*.ts`
  *   - `src/server/assignment-claim.ts`
  *   - `src/server/run-disposers.ts`
+ *   - `src/server/orchestration/execution-*.ts` (layered `Execution` bases split out of `execution.ts`)
  *
  * Flags every TypeScript `CatchClause` whose block has zero statements (`catch {}`,
  * `catch { /* comment *\/ }`, `catch (e) {}`), which silently swallows lifecycle
@@ -35,7 +36,7 @@
  *   node scripts/check-empty-catch.ts [--root <dir>] [--json] [--help]
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, posix, relative, resolve, sep } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { aliasMatches, evaluateAliasedCountBaseline, expandPathAliases, isKovoRepoRoot, isPureReexportShim, ledgerLinkedGroup, loadRepoMoveLedger, resolveCanonicalPath } from './lib/path-aliases.ts'
@@ -51,12 +52,18 @@ export const PRE_R3_07_EMPTY_CATCH_TOTAL = 188
  */
 export const BASELINE_EMPTY_CATCH_BY_FILE: Readonly<Record<string, number>> = Object.freeze({
   'src/server/assignment-claim.ts': 0,
-  'src/server/execution.ts': 3,
+  'src/server/execution.ts': 1,
   'src/server/orchestration/assignments/exec-dispatch.ts': 6,
   'src/server/orchestration/assignments/exec-worker-runner.ts': 0,
   'src/server/orchestration/exec-exchange.ts': 0,
+  'src/server/orchestration/execution-grants.ts': 1,
+  'src/server/orchestration/execution-lanes.ts': 5,
+  'src/server/orchestration/execution-patch-workflow.ts': 1,
+  'src/server/orchestration/execution-run-lifecycle.ts': 13,
+  'src/server/orchestration/execution-scheduling.ts': 3,
+  'src/server/orchestration/execution-wake.ts': 1,
   'src/server/orchestration/frontier/exec-board.ts': 10,
-  'src/server/orchestration/planner/exec-recon-planner.ts': 4,
+  'src/server/orchestration/planner/exec-recon-planner.ts': 3,
   'src/server/run-actor.ts': 4,
   'src/server/run-disposers.ts': 0,
   'src/server/verify/inline/exec-verify.ts': 1,
@@ -100,17 +107,40 @@ export interface EmptyCatchAuditResult {
   durationMs: number
 }
 
-const WATCHED_LIFECYCLE_FILE_RE = /^(?:execution|run-actor|assignment-claim|run-disposers|exec-[a-z0-9-]+)\.ts$/i
+/**
+ * Watched lifecycle directories (repo-relative, non-recursive) and the basename pattern scanned in each.
+ * `src/server/orchestration/execution-*.ts` are the layered `Execution` bases split out of `execution.ts`
+ * (run-lifecycle, lanes, scheduling, grants, wake, patch-workflow, ...); a future split lands there too.
+ */
+const WATCHED_LIFECYCLE_DIRS: ReadonlyArray<{ readonly dir: string; readonly basename: RegExp }> = [
+  { dir: 'src/server', basename: /^(?:execution|run-actor|assignment-claim|run-disposers|exec-[a-z0-9-]+)\.ts$/i },
+  { dir: 'src/server/orchestration', basename: /^execution-[a-z0-9-]+\.ts$/i },
+]
 
-function toPosix(p: string): string {
-  return sep === '/' ? p : p.split(sep).join(posix.sep)
+function isWatchedDirEntry(relPath: string): boolean {
+  if (relPath.endsWith('.d.ts')) return false
+  const dir = posix.dirname(relPath)
+  const base = posix.basename(relPath)
+  return WATCHED_LIFECYCLE_DIRS.some(w => w.dir === dir && w.basename.test(base))
 }
 
-/** Watched-path predicate on a repo-relative path (top-level lifecycle name or explicit baseline key). */
+/** Watched-path predicate on a repo-relative path (watched-dir lifecycle name or explicit baseline key). */
 function isWatchedLifecyclePath(relPath: string, baselineByFile: Readonly<Record<string, number>>): boolean {
-  if (Object.hasOwn(baselineByFile, relPath)) return true
-  const m = /^src\/server\/([^/]+)$/.exec(relPath)
-  return Boolean(m && WATCHED_LIFECYCLE_FILE_RE.test(m[1]!) && !m[1]!.endsWith('.d.ts'))
+  return Object.hasOwn(baselineByFile, relPath) || isWatchedDirEntry(relPath)
+}
+
+/** Sorted repo-relative files in the watched lifecycle directories matching their basename pattern. */
+function listWatchedDirFiles(rootDir: string): string[] {
+  const out: string[] = []
+  for (const w of WATCHED_LIFECYCLE_DIRS) {
+    const absDir = join(rootDir, ...w.dir.split('/'))
+    if (!existsSync(absDir)) continue
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const rel = `${w.dir}/${entry.name}`
+      if (entry.isFile() && isWatchedDirEntry(rel)) out.push(rel)
+    }
+  }
+  return out.sort()
 }
 
 function isExistingFile(abs: string): boolean {
@@ -122,7 +152,7 @@ function isExistingFile(abs: string): boolean {
 }
 
 /**
- * Watched lifecycle files: top-level `src/server/` matches plus every ledger-recorded path (source or
+ * Watched lifecycle files: watched-directory matches (`WATCHED_LIFECYCLE_DIRS`) plus every ledger-recorded path (source or
  * destination) whose lineage includes a watched path. Ledger `from` paths that are pure re-export shims
  * are reported separately and never scanned.
  */
@@ -131,15 +161,7 @@ function collectWatchedLifecycleFiles(
   baselineByFile: Readonly<Record<string, number>>,
   ledger: PathMoveLedger,
 ): { files: string[]; ledgerShims: string[] } {
-  const serverDir = join(rootDir, 'src', 'server')
-  const candidates = new Set<string>()
-  if (existsSync(serverDir)) {
-    for (const entry of readdirSync(serverDir, { withFileTypes: true })) {
-      if (entry.isFile() && WATCHED_LIFECYCLE_FILE_RE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
-        candidates.add(toPosix(relative(rootDir, join(serverDir, entry.name))))
-      }
-    }
-  }
+  const candidates = new Set<string>(listWatchedDirFiles(rootDir))
   for (const move of ledger.moves) {
     for (const p of [move.from, move.to]) {
       if (isExistingFile(join(rootDir, p)) && aliasMatches(p, ledger, a => isWatchedLifecyclePath(a, baselineByFile))) candidates.add(p)
@@ -274,22 +296,33 @@ export interface ClaimDisciplineResult {
   violations: ClaimDisciplineViolation[]
 }
 
+/** Fixed claim-owner files; the split `orchestration/execution-*.ts` layers are discovered per root. */
+const CLAIM_OWNER_FILES: readonly string[] = ['src/server/execution.ts', 'src/server/storage/repos/runs.ts']
+
+/** Claim-owner files for `rootDir`: the fixed owners plus every watched `orchestration/execution-*.ts` layer. */
+function claimDisciplineFiles(rootDir: string): string[] {
+  const split = listWatchedDirFiles(rootDir).filter(f => f.startsWith('src/server/orchestration/'))
+  return [...new Set([...CLAIM_OWNER_FILES, ...split])]
+}
+
 /**
- * AST guard (`R3-07`): verifies that migrated claim-owner files (`execution.ts`, `store-runs.ts`)
- * never write assignment `status: 'running'` directly via `updateWorker(...)` outside
- * `claimAssignment()` and never hard-code 10/15-minute `leaseExpiresAt` literals outside
- * `run-safety-budgets.ts`.
+ * AST guard (`R3-07`): verifies that migrated claim-owner files (`execution.ts`, its split
+ * `orchestration/execution-*.ts` layers, `store-runs.ts`) never write assignment `status: 'running'`
+ * directly via `updateWorker(...)` outside `claimAssignment()` and never hard-code 10/15-minute
+ * `leaseExpiresAt` literals outside `run-safety-budgets.ts`. `filesScanned` counts files actually read.
  */
 export function runClaimDisciplineCheck(
   rootDir = resolve(join(fileURLToPath(import.meta.url), '../..')),
-  files: readonly string[] = ['src/server/execution.ts', 'src/server/storage/repos/runs.ts'],
+  files: readonly string[] = claimDisciplineFiles(rootDir),
 ): ClaimDisciplineResult {
   const violations: ClaimDisciplineViolation[] = []
+  let filesScanned = 0
   // W2-D: follow the move ledger so a D3=A `export *` shim never turns this guard vacuous.
   const moveLedger = loadRepoMoveLedger(rootDir)
   for (const rel of files) {
     const abs = join(rootDir, resolveCanonicalPath(rel, moveLedger))
     if (!existsSync(abs)) continue
+    filesScanned += 1
     const source = readFileSync(abs, 'utf8')
     const lines = source.split(/\r?\n/)
     const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -317,7 +350,7 @@ export function runClaimDisciplineCheck(
     }
     visit(sf)
   }
-  return { ok: violations.length === 0, filesScanned: files.length, violations }
+  return { ok: violations.length === 0, filesScanned, violations }
 }
 
 function parseArgs(argv: string[]): { rootDir?: string; json: boolean; help: boolean } {
@@ -338,8 +371,10 @@ export function main(): void {
     process.exit(0)
   }
   const result = runEmptyCatchCheck({ ...(args.rootDir ? { rootDir: args.rootDir } : {}) })
+  const claimDiscipline = runClaimDisciplineCheck(result.rootDir)
+  const ok = result.ok && claimDiscipline.ok
   if (args.json) {
-    console.log(JSON.stringify(result, null, 2))
+    console.log(JSON.stringify({ ...result, ok, claimDiscipline }, null, 2))
   } else {
     const retiredTotal = Object.values(result.retiredByFile).reduce((sum, n) => sum + n, 0)
     const status = result.ok ? 'PASS' : 'FAIL'
@@ -350,8 +385,12 @@ export function main(): void {
     if (result.regressions.length > 0) {
       for (const r of result.regressions) console.error(`  FAIL  ${r}`)
     }
+    console.log(
+      `check-claim-discipline ${claimDiscipline.ok ? 'PASS' : 'FAIL'}: scanned ${claimDiscipline.filesScanned} claim-owner files`,
+    )
+    for (const v of claimDiscipline.violations) console.error(`  FAIL  ${v.file}:${v.line} ${v.kind}: ${v.excerpt}`)
   }
-  process.exit(result.ok ? 0 : 1)
+  process.exit(ok ? 0 : 1)
 }
 
 const isMain = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url

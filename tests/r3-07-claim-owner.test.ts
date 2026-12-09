@@ -300,9 +300,9 @@ describe('R3-07 Assignment Claim Owner, Settlement Reporting & Phase-Agnostic Re
     }
   })
 
-  test('AST claim-owner discipline guard: 0 raw status:running writes or hard-coded 10/15m lease literals in execution.ts and store-runs.ts', () => {
+  test('AST claim-owner discipline guard: 0 raw status:running writes or hard-coded 10/15m lease literals in execution.ts (+ split layers) and store-runs.ts', () => {
     const res = runClaimDisciplineCheck(REPO_ROOT)
     assert.equal(res.ok, true, `unexpected claim discipline violations: ${JSON.stringify(res.violations)}`)
-    assert.equal(res.filesScanned, 2)
+    assert.ok(res.filesScanned > 2, `expected execution.ts + runs.ts + split execution-*.ts layers, got ${res.filesScanned}`)
   })
 })
