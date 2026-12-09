@@ -5,14 +5,13 @@
  *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>]
  *        [--budget 4] [--target-urls <app=url,...>] [--repo <dir> | --repo-dir <dir>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
- *        [--templates-json <path>] [--data-dir <dir>]
- *        [--profile-filter <substr>] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
- *        [--health-path <path>] [--restart-hook <shell cmd>] [--timeout-sec <n> | --cell-timeout-sec <n>]
- *        [--record-cassettes <dir> | --playback-cassettes <dir>]
+ *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
+ *        [--dry-run] [--local] [--out <json>] [--health-path <path>] [--restart-hook <shell cmd>]
+ *        [--timeout-sec <n> | --cell-timeout-sec <n>] [--record-cassettes <dir> | --playback-cassettes <dir>]
  *
- * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
- * single slug through `src/server/experiments/registry.ts` (experiments never compose). Every experiment dir is
- * validated by `scripts/check-experiments.ts` first and its inventory (count / ageDays / loc) is printed.
+ * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by one slug
+ * (or a short swarm alias, `lib/swarm-engine-aliases.ts`) through `src/server/experiments/registry.ts` (never composed).
+ * Every experiment dir is validated by `scripts/check-experiments.ts` first and its inventory (count/ageDays/loc) is printed.
  * Placement: every app / twin runs on its topology home node (`scripts/lib/warm-farm-topology.mjs`); `--local`
  * runs on this host instead. `--budget` is the USD cap per (engine, target) cell.
  * Live experiment cells run in-process: `createKovoScanRuntime` (`src/server/app/kovo-scan-runtime-adapter.ts`) binds the
@@ -84,6 +83,7 @@ import {
 } from './lib/arena-cell-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import '../src/server/experiments/coding-swarm-accelerated/index.ts'
+import '../src/server/experiments/coding-swarm-coord-v2/index.ts'
 import '../src/server/experiments/coding-swarm-high-coord/index.ts'
 import '../src/server/experiments/lead-coordinator/index.ts'
 import {
@@ -93,6 +93,7 @@ import {
 } from '../src/server/experiments/registry.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
 import { formatExperimentsReport, validateExperimentsDir } from './check-experiments.ts'
+import { resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import {
   evaluateSmokeLiveness,
   parseSmokeArgs,
@@ -216,7 +217,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
       if (v === undefined || v.startsWith('--')) throw new ArenaUsageError(`${a} needs a value`)
       return v
     }
-    if (a === '--engines') opts.engines = csv(val())
+    if (a === '--engines') opts.engines = csv(val()).map(resolveEngineAlias)
     else if (a === '--apps') opts.apps = csv(val())
     else if (a === '--twins') opts.twins = csv(val())
     else if (a === '--budget') opts.budgetUsd = Number(val())

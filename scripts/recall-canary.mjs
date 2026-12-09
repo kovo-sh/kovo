@@ -10,7 +10,7 @@
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
  * Engines: `--engines <csv>` (default all three) or the fast single-engine preset `--engine <minimal|high-coord|
- * accelerated>` (1 engine x vuln + twin = 2 cells, `--timeout-sec` defaults to 120). Short aliases resolve to
+ * accelerated|coord-v2>` (1 engine x vuln + twin = 2 cells, `--timeout-sec` defaults to 120). Short aliases resolve to
  * `coding-swarm-<alias>`; only the selected engines are raced, collected, scored and gated.
  * Target header: `loadTargetManifest` (lib) reads the air-gapped foundry manifest
  * `<foundry>/scripts/oss-dogfood/targets/<target>.manifest.json`, overridden by `kovo.target.*` labels from
@@ -59,6 +59,7 @@ import {
   snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
 import { parseCellResultV1 } from './lib/harness-contracts.mts'
+import { ENGINE_ALIASES, resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
 
 export {
@@ -87,17 +88,13 @@ export const CANARY_DEFAULTS = Object.freeze({
 export const TWIN_SUFFIX = '-clean'
 /** `--engine <alias>` fast single-engine canary: default per-cell timeout (vuln + twin = 2 cells). */
 export const FAST_CANARY_TIMEOUT_SEC = 120
-const ENGINE_PREFIX = 'coding-swarm-'
-/** Short engine aliases (`minimal`, `high-coord`, `accelerated`) -> arena engine ids. */
-export const ENGINE_ALIASES = Object.freeze(
-  Object.fromEntries(CANARY_DEFAULTS.engines.map(e => [e.slice(ENGINE_PREFIX.length), e])),
-)
-export const resolveEngineAlias = e => (Object.hasOwn(ENGINE_ALIASES, e) ? ENGINE_ALIASES[e] : e)
+/** Short engine aliases (`minimal`, `high-coord`, `accelerated`, `coord-v2`) -> arena engine ids (shared with arena-race). */
+export { ENGINE_ALIASES, resolveEngineAlias }
 /** Rejection tuples rendered per engine in the TOP_3_REJECTS column (the JSON keeps every tuple). */
 export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
-    [--engine <minimal|high-coord|accelerated> | --engines <csv>]
+    [--engine <minimal|high-coord|accelerated|coord-v2> | --engines <csv>]
     [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
