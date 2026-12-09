@@ -66,25 +66,29 @@ interface CappedOutInput {
   zdr: boolean
 }
 
+/**
+ * Note one capped-out event's gaps; returns whether `ev` is a capped-out event. `matchedTailIds` is run-scoped, so a
+ * tail fact already attributed by an earlier event (multi-origin runs) is never counted again.
+ */
 function noteCappedEvent(
   ev: RunCoverageTelemetry['events'][number],
   unprobedTailFacts: RunCoverageTelemetry['facts'],
+  matchedTailIds: Set<string>,
   input: CappedOutInput,
   noteCapped: (entry: CappedNote) => void,
-): void {
+): boolean {
   const { inScope, defaultOrigin } = input
   if (
     ev.kind !== 'deterministic_engine.capped_out' &&
     ev.kind !== 'coverage.capped_out' &&
     !ev.kind.endsWith('.capped_out')
   ) {
-    return
+    return false
   }
   const detail = ev.detail ?? {}
   const eventOrigin =
     typeof detail.origin === 'string' && detail.origin.trim() ? detail.origin.trim() : defaultOrigin
   const rawRecords = Array.isArray(detail.cappedOut) ? detail.cappedOut : []
-  const matchedTailIds = new Set<string>()
 
   for (const raw of rawRecords) {
     if (!raw || typeof raw !== 'object') continue
@@ -132,6 +136,7 @@ function noteCappedEvent(
     })
     if (matchingTail.length > 0) {
       for (const f of matchingTail) {
+        if (matchedTailIds.has(f.id)) continue
         matchedTailIds.add(f.id)
         if (!inScope(f.origin)) continue
         const norm = normalizeMethodAndRoute(f.data?.method, f.data?.endpoint)
@@ -196,7 +201,17 @@ function noteCappedEvent(
     }
   }
 
-  // Any remaining unprobed tail facts not yet matched by a class record are still surfaced.
+  return true
+}
+
+/** Unprobed tail facts no class record attributed, surfaced exactly once per run (cited to the first capped event). */
+function noteUnmatchedTailFacts(
+  unprobedTailFacts: RunCoverageTelemetry['facts'],
+  matchedTailIds: ReadonlySet<string>,
+  inScope: CappedOutInput['inScope'],
+  eventId: number,
+  noteCapped: (entry: CappedNote) => void,
+): void {
   for (const f of unprobedTailFacts) {
     if (matchedTailIds.has(f.id) || !inScope(f.origin)) continue
     const norm = normalizeMethodAndRoute(f.data?.method, f.data?.endpoint)
@@ -218,7 +233,7 @@ function noteCappedEvent(
       vulnClass: factClass,
       stage,
       count: 1,
-      eventId: ev.id,
+      eventId,
       reason: typeof f.data?.reason === 'string' ? f.data.reason : f.summary,
     })
   }
@@ -252,7 +267,14 @@ export function collectCappedOutGaps(input: CappedOutInput): CoverageGapEntry[] 
     if (entry.eventId !== undefined) bucket.eventIds.push(entry.eventId)
     if (entry.reason) bucket.reasons.add(scrub(entry.reason, secrets, zdr).slice(0, 180))
   }
-  for (const ev of input.runEvents) noteCappedEvent(ev, unprobedTailFacts, input, noteCapped)
+  const matchedTailIds = new Set<string>()
+  let firstCappedEventId: number | null = null
+  for (const ev of input.runEvents) {
+    if (noteCappedEvent(ev, unprobedTailFacts, matchedTailIds, input, noteCapped)) firstCappedEventId ??= ev.id
+  }
+  if (firstCappedEventId !== null) {
+    noteUnmatchedTailFacts(unprobedTailFacts, matchedTailIds, input.inScope, firstCappedEventId, noteCapped)
+  }
   for (const b of cappedByKey.values()) {
     // kovo-cap: render:gap-summary-reasons
     const extra = [...b.reasons].slice(0, 2).join('; ')

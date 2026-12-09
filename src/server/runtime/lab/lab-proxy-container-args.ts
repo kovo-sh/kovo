@@ -208,7 +208,8 @@ export function buildSyntheticEnvArgs(
     if (!SAFE_ENV_KEY.test(k) || FORBIDDEN_ENV_KEYS.has(k)) {
       throw new Error(`Forbidden unsafe environment variable key "${k}" rejected.`)
     }
-    synthetic[k] = String(v).slice(0, 1024)
+    // Intact: silently clipping a DSN/secret/JSON env value corrupts the lab app; the OS argv ceiling (E2BIG) fails closed.
+    synthetic[k] = String(v)
   }
   for (const [k, v] of Object.entries(extraInternalEnv)) {
     synthetic[k] = v
