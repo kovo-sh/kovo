@@ -16,6 +16,10 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import {
+  basicAuthorizationValue,
+  type InProcessPersonaConfig,
+} from '../../src/server/app/in-process-execution-seam.ts'
 import type { RuntimePersonaWire } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 import type {
@@ -73,12 +77,6 @@ export function isPersonaWireObject(v: unknown): v is Record<string, unknown> {
 const optString = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined
 
-/** Primary credential for a warm-farm `basic` persona: `user:pass` is encoded, a pre-encoded token passes through. */
-function basicAuthorization(secret: string): string {
-  if (/^basic\s/i.test(secret)) return secret
-  return `Basic ${secret.includes(':') ? Buffer.from(secret, 'utf8').toString('base64') : secret}`
-}
-
 /** Frame one warm-farm `{ authKind, secret, headerName, headers }` entry through the product's static framing. */
 function warmFarmWire(id: string, rec: Record<string, unknown>): RuntimePersonaWire {
   const kind = String(rec.authKind)
@@ -93,7 +91,7 @@ function warmFarmWire(id: string, rec: Record<string, unknown>): RuntimePersonaW
     primary = secret.replace(/^bearer\s+/i, '')
   } else if (kind === 'basic') {
     persona = { authKind: 'header', headerName: 'Authorization' }
-    primary = basicAuthorization(secret)
+    primary = basicAuthorizationValue(secret)
   } else {
     throw new ArenaUsageError(
       `persona '${id}' has unsupported authKind '${kind}' (arena supports cookie, bearer, header, basic)`,
@@ -172,33 +170,34 @@ function readJsonFile(filePath: string): unknown {
   return JSON.parse(readFileSync(filePath, 'utf8')) as unknown
 }
 
-/** A target-scoped persona document (`{ origin?, personas }` or a bare persona map) for exactly one target. */
-function scopedPersonas(
+/** The persona entries of a target-scoped document (`{ origin?, personas }` or a bare persona map) for one target. */
+function scopedPersonaEntries(
   doc: unknown,
   label: string,
   src: ArenaPersonaSources,
-): Record<string, RuntimePersonaWire> {
+): Record<string, unknown> {
   if (!isRecord(doc)) return {}
   const origin = optString(doc.origin)
   if (origin && src.targetUrl && !sameOrigin(origin, src.targetUrl))
     throw new ArenaUsageError(
       `${label}: persona origin ${origin} does not match cell target ${new URL(src.targetUrl).origin}`,
     )
-  return parsePersonaMap(isRecord(doc.personas) ? doc.personas : doc)
+  return isRecord(doc.personas) ? doc.personas : doc
 }
 
 /**
- * Load the persona wire map for one arena target. Precedence: the target's own warm-farm
+ * The ONE persona document resolution for an arena target. Precedence: the target's own warm-farm
  * `<personasDir>/<target>/personas.json`, then a `<target>` slice of `--personas-json`, then
  * `KOVO_WARM_FARM_META_DIR/<target>.json`, then (apps only) a shared flat `--personas-json`.
  */
-export function loadArenaPersonas(
+function resolveArenaPersonaEntries(
   target: string,
   src: ArenaPersonaSources,
-): Record<string, RuntimePersonaWire> {
+): { readonly label: string; readonly entries: Record<string, unknown> } | null {
   if (src.personasDir) {
     const own = join(resolve(src.personasDir), target, 'personas.json')
-    if (existsSync(own)) return scopedPersonas(readJsonFile(own), own, src)
+    if (existsSync(own))
+      return { label: own, entries: scopedPersonaEntries(readJsonFile(own), own, src) }
   }
   let shared: unknown
   if (src.personasJson) {
@@ -207,20 +206,107 @@ export function loadArenaPersonas(
       throw new ArenaUsageError(`--personas-json not found: ${src.personasJson}`)
     const parsed = readJsonFile(filePath)
     const slice = isRecord(parsed) ? parsed[target] : undefined
-    if (isRecord(slice) && !isPersonaWireObject(slice))
-      return scopedPersonas(slice, `${src.personasJson}[${target}]`, src)
+    if (isRecord(slice) && !isPersonaWireObject(slice)) {
+      const label = `${src.personasJson}[${target}]`
+      return { label, entries: scopedPersonaEntries(slice, label, src) }
+    }
     shared = parsed
   }
   const metaDir = process.env.KOVO_WARM_FARM_META_DIR
   const metaFile = metaDir ? resolve(metaDir, `${target}.json`) : null
-  if (metaFile && existsSync(metaFile)) return scopedPersonas(readJsonFile(metaFile), metaFile, src)
-  if (shared === undefined) return {}
+  if (metaFile && existsSync(metaFile))
+    return { label: metaFile, entries: scopedPersonaEntries(readJsonFile(metaFile), metaFile, src) }
+  if (shared === undefined) return null
   if (src.isTwin)
     throw new ArenaUsageError(
       `clean twin '${target}' must load its own personas (--personas-dir <state>/${target}/personas.json ` +
         `or a '${target}' key in --personas-json); refusing the shared persona map`,
     )
-  return scopedPersonas(shared, src.personasJson!, src)
+  return { label: src.personasJson!, entries: scopedPersonaEntries(shared, src.personasJson!, src) }
+}
+
+/** Load the persona wire map for one arena target (`resolveArenaPersonaEntries` precedence + twin isolation). */
+export function loadArenaPersonas(
+  target: string,
+  src: ArenaPersonaSources,
+): Record<string, RuntimePersonaWire> {
+  const resolved = resolveArenaPersonaEntries(target, src)
+  return resolved ? parsePersonaMap(resolved.entries) : {}
+}
+
+const IN_PROCESS_AUTH_KINDS = ['bearer', 'cookie', 'header', 'basic'] as const
+const IN_PROCESS_PRIVILEGE_TIERS = ['low', 'mid', 'high', 'service'] as const
+
+function declaredOneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
+  const hit = allowed.find(a => a === value)
+  if (hit === undefined)
+    throw new ArenaUsageError(
+      `${what} must be one of ${allowed.join('|')} (declared, never inferred)`,
+    )
+  return hit
+}
+
+/** One warm-farm `authKind` entry as a declared `runCell` persona; every principal field must be declared. */
+function inProcessPersona(
+  id: string,
+  rec: Record<string, unknown>,
+  label: string,
+): InProcessPersonaConfig {
+  const where = `${label}: persona '${id}'`
+  const authKind = declaredOneOf(rec.authKind, IN_PROCESS_AUTH_KINDS, `${where} authKind`)
+  const secret = optString(rec.secret)
+  if (!secret) throw new ArenaUsageError(`${where} (authKind=${authKind}) has no secret`)
+  const tenantId = optString(rec.tenantRef) ?? optString(rec.tenant)
+  const role = optString(rec.roleLabel) ?? optString(rec.role)
+  if (!tenantId || !role)
+    throw new ArenaUsageError(`${where} must declare tenantRef (or tenant) and roleLabel (or role)`)
+  const privilegeTier = declaredOneOf(
+    rec.privilegeTier,
+    IN_PROCESS_PRIVILEGE_TIERS,
+    `${where} privilegeTier`,
+  )
+  if (rec.multiTenant !== undefined && typeof rec.multiTenant !== 'boolean')
+    throw new ArenaUsageError(`${where} multiTenant must be a boolean`)
+  if (rec.headers !== undefined && !isRecord(rec.headers))
+    throw new ArenaUsageError(`${where} headers must be an object of header name -> string`)
+  const extraHeaders = toStringRecord(rec.headers)
+  if (
+    rec.headers !== undefined &&
+    Object.keys(extraHeaders ?? {}).length !== Object.keys(rec.headers).length
+  )
+    throw new ArenaUsageError(`${where} headers must map every header name to a string value`)
+  const headerName = optString(rec.headerName)
+  return {
+    id,
+    tenantId,
+    role,
+    privilegeTier,
+    ...(typeof rec.multiTenant === 'boolean' ? { multiTenant: rec.multiTenant } : {}),
+    authKind,
+    ...(headerName ? { headerName } : {}),
+    secret,
+    ...(extraHeaders ? { extraHeaders } : {}),
+  }
+}
+
+/**
+ * The declared `runCell` personas for one arena target, resolved through the SAME document precedence, twin isolation
+ * and origin check as `loadArenaPersonas`. Only warm-farm `authKind` entries are accepted: a legacy wire entry carries
+ * no declared principal metadata and fails closed.
+ */
+export function loadArenaInProcessPersonas(
+  target: string,
+  src: ArenaPersonaSources,
+): InProcessPersonaConfig[] {
+  const resolved = resolveArenaPersonaEntries(target, src)
+  if (!resolved) return []
+  return Object.entries(resolved.entries).map(([id, entry]) => {
+    if (!isRecord(entry) || typeof entry.authKind !== 'string')
+      throw new ArenaUsageError(
+        `${resolved.label}: persona '${id}' is not a warm-farm authKind entry`,
+      )
+    return inProcessPersona(id, entry, resolved.label)
+  })
 }
 
 /** Named secrets (every persona header / cookie value) scrubbed from durable transcripts. */

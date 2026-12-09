@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { createPersona, newProject, newRun, runCommand } from '../../domain.ts'
+import { normalizePersonaExtraHeaders } from '../boundary/custody/persona-extra-headers.ts'
 import { createProjectPersona } from '../boundary/custody/vault.ts'
 import {
   assertNever,
@@ -47,9 +48,65 @@ export interface InProcessPersonaConfig {
   readonly role: string
   readonly privilegeTier: Exclude<GridPrincipal['privilegeTier'], 'anon'>
   readonly multiTenant?: boolean
-  readonly authKind: 'bearer' | 'cookie' | 'header'
+  /** `basic` is stored as the `Authorization` header persona (`user:pass` is encoded; a pre-encoded value passes). */
+  readonly authKind: 'bearer' | 'cookie' | 'header' | 'basic'
   readonly headerName?: string
   readonly secret: string
+  /** Static headers sent beside the primary credential (validated by `normalizePersonaExtraHeaders`). */
+  readonly extraHeaders?: Readonly<Record<string, string>>
+}
+
+/** `Authorization` value of a `basic` persona: `user:pass` is base64-encoded, a `Basic ...` / bare token passes. */
+export function basicAuthorizationValue(secret: string): string {
+  const trimmed = secret.trim()
+  if (/^basic\s/i.test(trimmed)) return trimmed
+  return `Basic ${trimmed.includes(':') ? Buffer.from(trimmed, 'utf8').toString('base64') : trimmed}`
+}
+
+/** One declared persona's vault credential: primary (`basic` -> the `Authorization` header persona) + extra headers. */
+interface VaultCredential {
+  readonly persona: InProcessPersonaConfig
+  readonly authKind: 'bearer' | 'cookie' | 'header'
+  readonly headerName: string | null
+  readonly secret: string
+  readonly extraHeaders: Readonly<Record<string, string>>
+}
+
+function primaryCredential(
+  p: InProcessPersonaConfig,
+): Pick<VaultCredential, 'authKind' | 'headerName' | 'secret'> {
+  switch (p.authKind) {
+    case 'basic':
+      return {
+        authKind: 'header',
+        headerName: 'Authorization',
+        secret: basicAuthorizationValue(p.secret),
+      }
+    case 'bearer':
+    case 'cookie':
+    case 'header':
+      return { authKind: p.authKind, headerName: p.headerName ?? null, secret: p.secret }
+    default:
+      return assertNever(p.authKind, 'InProcessPersonaConfig.authKind')
+  }
+}
+
+/** Every persona's credential, validated before any project exists (a bad header throws, it is never dropped). */
+function vaultCredentials(personas: readonly InProcessPersonaConfig[]): VaultCredential[] {
+  return personas.map(persona => {
+    const primary = primaryCredential(persona)
+    try {
+      return {
+        persona,
+        ...primary,
+        extraHeaders: normalizePersonaExtraHeaders(persona.extraHeaders, primary),
+      }
+    } catch (err) {
+      throw new Error(`in-process cell persona '${persona.id}': ${(err as Error).message}`, {
+        cause: err,
+      })
+    }
+  })
 }
 
 /** App-lifetime collaborators the caller composed (`AppRuntime.composeExecutionServices` in a hosted process). */
@@ -77,6 +134,8 @@ export interface InProcessExecutionSeamOptions {
   readonly capabilityTier: 0 | 1 | 2 | 3
   readonly goal: string
   readonly personas: readonly InProcessPersonaConfig[]
+  /** `selectProfilePool` substring over the Store's model profiles; a filter matching 0 enabled profiles fails closed. */
+  readonly profileFilter?: string
   readonly budgetUsd: number
   readonly maxDurationMs: number
   readonly signal: AbortSignal
@@ -138,7 +197,10 @@ function mountCellRepo(
 }
 
 /** Project (+ its repo mount) and an approved run; a failed approval removes the mount before the error propagates. */
-function createApprovedRun(opts: InProcessExecutionSeamOptions): {
+function createApprovedRun(
+  opts: InProcessExecutionSeamOptions,
+  credentials: readonly VaultCredential[],
+): {
   run: Run
   repoMount: string | null
 } {
@@ -153,7 +215,7 @@ function createApprovedRun(opts: InProcessExecutionSeamOptions): {
   )
   const repoMount = mountCellRepo(storage, project.id, opts.repo)
   try {
-    return { run: approveRun(opts, project.id), repoMount }
+    return { run: approveRun(opts, credentials, project.id), repoMount }
   } catch (err) {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
     throw err
@@ -161,27 +223,33 @@ function createApprovedRun(opts: InProcessExecutionSeamOptions): {
 }
 
 /** Vault personas + an approved, scoped run, through the domain schemas (every default is the domain's). */
-function approveRun(opts: InProcessExecutionSeamOptions, projectId: string): Run {
+function approveRun(
+  opts: InProcessExecutionSeamOptions,
+  credentials: readonly VaultCredential[],
+  projectId: string,
+): Run {
   const { storage } = opts
   const project = { id: projectId }
   const seeds = storage.project(project.id).seeds
-  const personaIds = opts.personas.map(
-    p =>
-      createProjectPersona(
-        storage,
-        createPersona.parse({
-          requestId: randomUUID(),
-          projectId: project.id,
-          handle: p.id,
-          roleLabel: p.role,
-          tenantRef: p.tenantId,
-          originAllowlist: seeds,
-          authKind: p.authKind,
-          ...(p.headerName ? { headerName: p.headerName } : {}),
-          secret: p.secret,
-        }),
-      ).id,
-  )
+  const personaIds = credentials.map(cred => {
+    const p = cred.persona
+    const extraHeaders = { ...cred.extraHeaders }
+    return createProjectPersona(
+      storage,
+      createPersona.parse({
+        requestId: randomUUID(),
+        projectId: project.id,
+        handle: p.id,
+        roleLabel: p.role,
+        tenantRef: p.tenantId,
+        originAllowlist: seeds,
+        authKind: cred.authKind,
+        ...(cred.headerName ? { headerName: cred.headerName } : {}),
+        secret: cred.secret,
+      }),
+      Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined,
+    ).id
+  })
   const created = storage.createRun(
     newRun.parse({
       requestId: randomUUID(),
@@ -252,11 +320,22 @@ function boundBrowserCounter(port: CodingSwarmSeamContract['browser']): string {
   }
 }
 
+/** The cell's model pool (`selectProfilePool`, arena parity); a filter that matches nothing fails before any run exists. */
+function cellProfilePool(storage: Store, profileFilter: string | undefined) {
+  const pool = selectProfilePool(privateModelProfiles(storage), profileFilter ?? null)
+  if (profileFilter !== undefined && pool.length === 0)
+    throw new Error(
+      `in-process cell profile filter '${profileFilter}' matched 0 enabled model profiles`,
+    )
+  return pool
+}
+
 /** Build one engine cell's real execution seam over a freshly approved in-process run. */
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
 ): Promise<InProcessExecutionSeam> {
-  const { run, repoMount } = createApprovedRun(opts)
+  const profiles = cellProfilePool(opts.storage, opts.profileFilter)
+  const { run, repoMount } = createApprovedRun(opts, vaultCredentials(opts.personas))
   const removeRepoMount = (): void => {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
   }
@@ -270,7 +349,7 @@ export async function createInProcessExecutionSeam(
       {
         storage,
         ...services,
-        profiles: selectProfilePool(privateModelProfiles(storage)), // arena-runtime pool parity
+        profiles, // arena-runtime pool parity
         signal: opts.signal,
         maxDurationMs: opts.maxDurationMs,
         permitted: (r, origin) =>
@@ -302,6 +381,8 @@ export async function createInProcessExecutionSeam(
     bump('seam.in_process.cells_bound')
     bump('seam.in_process.declared_personas', opts.personas.length)
     bump(`seam.in_process.repo_${opts.repo.kind}`)
+    bump('seam.in_process.profiles_selected', profiles.length)
+    if (opts.profileFilter !== undefined) bump('seam.in_process.profile_filter_applied')
     bump(boundBrowserCounter(contract.browser))
     const principals = declared.principals.map(p => ({
       id: p.id,
