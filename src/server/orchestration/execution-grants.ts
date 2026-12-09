@@ -323,7 +323,6 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
     run: Run,
     opts: Parameters<ExecBoardManager['postVerificationVerdict']>[1],
   ): BoardMessageRow | null {
-    this.shadowRuns.verdict(run.id, opts)
     return this.board.postVerificationVerdict(run, opts)
   }
   private postBrokerBlocker(run: Run, origin: string, status?: number): BoardMessageRow | null {

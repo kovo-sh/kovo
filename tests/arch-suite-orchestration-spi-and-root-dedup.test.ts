@@ -9,10 +9,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  type Assignment,
-  type AssignmentLedger,
-  type AssignmentOutcome,
-  type AssignmentPlan,
   createInitialRunState,
   createRunScope,
   type Effect,
@@ -20,12 +16,10 @@ import {
   type FrontierPreview,
   type FrontierRejection,
   type LateWriteAfterDisposeEvent,
-  type Lease,
   type PhaseDriver,
   type PlannerView,
   type Reducer,
   type RunInput,
-  type RunScope,
   RunScopeRegistry,
   type RunState,
   RunTombstonedError,
@@ -499,45 +493,6 @@ describe('W3-A1 orchestration SPI, RunScope, and RunActor bridge', () => {
     assert.equal(committed.size, 0, 'preview performs no writes')
     assert.deepEqual(frontier.commit(preview, preview.revision), { committed: ['p1'], stale: false })
     assert.deepEqual(frontier.commit(preview, preview.revision), { committed: [], stale: true })
-  })
-  test('AssignmentLedger + AssignmentRunner contracts run inside a RunScope', async () => {
-    const inFlight = new Map<string, Lease>()
-    const settled = new Map<string, AssignmentOutcome>()
-    const ledger: AssignmentLedger = {
-      lease(p) {
-        if (inFlight.has(p.id) || settled.has(p.id)) return null
-        const lease: Lease = { leaseId: `lease-${p.id}`, assignmentId: p.id, runId: p.runId, acquiredAt: Date.now() }
-        inFlight.set(p.id, lease)
-        return lease
-      },
-      settle(id, o) {
-        inFlight.delete(id)
-        settled.set(id, o)
-      },
-      inFlight: runId => [...inFlight.values()].filter(l => l.runId === runId).map(l => l.assignmentId),
-    }
-    const runner: spi.AssignmentRunner<'recon'> = {
-      kind: 'recon',
-      async run(a: Assignment<'recon'>, scope: RunScope) {
-        const handle = scope.own(`handle:${a.id}`, () => ({ open: true }), h => { h.open = false })
-        assert.equal(scope.assertAlive('run'), true)
-        assert.equal(handle.open, true)
-        return { assignmentId: a.id, kind: a.kind, status: 'completed', verifyCandidates: [], metrics: { requests: 3 } }
-      },
-    }
-    const plan: AssignmentPlan = { id: 'as-1', runId: 'run-ledger', kind: 'recon', target: 'https://lab.local' }
-    const lease = ledger.lease(plan)
-    assert.ok(lease)
-    assert.equal(ledger.lease(plan), null, 'double lease refused')
-    assert.deepEqual(ledger.inFlight('run-ledger'), ['as-1'])
-    assert.deepEqual(ledger.inFlight('run-other'), [])
-    const scope = createRunScope('run-ledger')
-    const outcome = await runner.run({ id: plan.id, runId: plan.runId, kind: 'recon', plan, leaseId: lease.leaseId }, scope)
-    ledger.settle(outcome.assignmentId, outcome)
-    assert.deepEqual(ledger.inFlight('run-ledger'), [])
-    assert.equal(settled.get('as-1')?.status, 'completed')
-    const report = await scope.dispose('assignment settled')
-    assert.deepEqual(report.disposedKeys, ['handle:as-1'])
   })
   test('spi.ts re-exports the RunScope value exports from the scope module', () => {
     assert.equal(spi.createRunScope, createRunScope)

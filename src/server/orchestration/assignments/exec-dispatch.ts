@@ -27,7 +27,6 @@ import {
 } from '../../../step-status.ts'
 import { findings } from '../../storage/schema.ts'
 import type { ChainStep, Fact, Run, Store } from '../../store.ts'
-import { createAssignmentLedger, createAssignmentPipeline } from './index.ts'
 import { hasActiveSourceAuditContext, isClosedOrRefutedAuditFact } from '../planner/greybox-coverage.ts'
 import type {
   NormalizedCodeAuditSuspect,
@@ -575,9 +574,6 @@ export function openChainHoldForRun(storage: Store, run: Run, opts: { maxDuratio
  */
 export class RunOrchestrationStateStore {
   private readonly byRun = new Map<string, RunOrchestrationState>()
-  /** W3-C: instance-owned assignment ledger + pipeline (no runners registered yet); `disposeRun` releases the run's leases. */
-  private readonly assignmentLedger = createAssignmentLedger()
-  readonly assignmentPipeline = createAssignmentPipeline({ ledger: this.assignmentLedger, runners: {} })
 
   get size(): number { return this.byRun.size }
   has(runId: string): boolean { return this.byRun.has(runId) }
@@ -595,7 +591,6 @@ export class RunOrchestrationStateStore {
 
   /** Single-call atomic cleanup of all per-run orchestration state, timers, and abort controllers. */
   disposeRun(runId: string, hooks?: DisposeRunStateHooks): boolean {
-    this.assignmentLedger.releaseRun(runId)
     const state = this.byRun.get(runId)
     if (!state) return false
     try { state.plannerTimerCancel?.() } catch { /* ignore */ }
