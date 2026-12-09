@@ -384,7 +384,10 @@ function judgeLiveRound(
     personas: input.personas,
     recordedExchanges: withRoundRscJson(round, buildRecordedExchangesFromFactLog(round.factLog)),
     // Tenancy only: an RBAC trace's own privileged role-mutation control would veto it as a run-wide grant.
-    ...(input.runLog && oracle === 'tenancy_canary' && { priorRunExchanges: buildRecordedExchangesFromFactLog(input.runLog) }),
+    ...(input.runLog &&
+      oracle === 'tenancy_canary' && {
+        priorRunExchanges: buildRecordedExchangesFromFactLog(input.runLog),
+      }),
     scopedMintLedger: round.mintLedger,
     // The RBAC path attributes its mutation readback marker from the host mint ledger: the round's own mints only.
     hostMintLedger: round.mintLedger,
