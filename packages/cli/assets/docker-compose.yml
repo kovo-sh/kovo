@@ -8,7 +8,8 @@
 #   docker compose up
 #
 # Local source build:
-#   docker compose up --build
+#   npm run worker:build
+#   KOVO_WORKER_IMAGE=kovo-worker:local docker compose up --build
 
 services:
   docker-proxy:
@@ -51,6 +52,10 @@ services:
     image: ghcr.io/kovo-sh/kovo:${KOVO_VERSION:-latest}
     build:
       context: .
+      args:
+        # Worker image baked into the kovo image. Local builds: `npm run worker:build` tags `kovo-worker:local`,
+        # then `KOVO_WORKER_IMAGE=kovo-worker:local docker compose up --build` keeps kovo and its worker in lockstep.
+        KOVO_WORKER_IMAGE: ${KOVO_WORKER_IMAGE:-ghcr.io/kovo-sh/kovo-worker:${KOVO_VERSION:-latest}}
     restart: unless-stopped
     depends_on:
       - docker-proxy
@@ -86,6 +91,8 @@ services:
       DO_NOT_TRACK: "${DO_NOT_TRACK:-}"
       DOCKER_HOST: tcp://docker-proxy:2375
       KOVO_DATA_DIR: /data
+      # Same tag as build.args above, so a pulled kovo image never spawns a worker from a different release.
+      KOVO_WORKER_IMAGE: ${KOVO_WORKER_IMAGE:-ghcr.io/kovo-sh/kovo-worker:${KOVO_VERSION:-latest}}
       KOVO_WORKER_AUTO_PULL: "1"
       KOVO_CONTAINER_SCRATCH_DIR: /scratch
       # Default mode (works out of the box on macOS Docker Desktop, WSL2, and Linux):
