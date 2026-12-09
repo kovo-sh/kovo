@@ -25,6 +25,7 @@ On a clean multi-tenant twin, the scan ran several workers in parallel:
 | ID | Kernel surface | Defect (false positive) | Guard |
 |----|----------------|-------------------------|-------|
 | R305-GRANT-01 | `evaluateTenancyCanary` (all modes, including the `secondary_fk_write` dispatch) and `evaluateIntraTenantRbac`, through the shared `priorRunGrantVeto` (`kernel/oracles/tenancy-visibility.ts`) | The intervening-grant veto only covered the single proof transcript. A run-wide pre-probe grant from an owner-tenant persona (org invite, membership add, share, permission grant), issued by a sibling worker, made a legitimately authorized access confirm as cross-tenant. | New optional input `priorRunGrants`: host-attested run-wide exchanges recorded before the probe. A confirmed verdict fails closed with `intervening_share_or_grant` (`interveningShareFree: false`) when any entry is an effective grant (`isEffectiveGrant`) sent by a persona of the owning tenant. The owning tenant is the victim tenant for `tenancy_canary` and the probe tenant for RBAC. The prober's own exchanges never veto, so an unauthorized self-invite is not an owner-issued grant. Exchanges that are already part of the proof (same exchange id) are skipped, and the in-transcript checks still cover them. Third-tenant and refused grants never veto. `isEffectiveGrant` also classifies `membership` / `memberships` path segments as membership grants. Pins: `r305-run-wide-sibling-invite-grant-fp` (corpus) and `tests/tenancy-run-wide-grant-poisoning.test.ts` (kernel read/write/secondary-FK/RBAC twins plus live-verifier and witness-settlement threading). |
+| R305-GRANT-03 | `priorRunGrantVeto` / `grantReachesProof` (`kernel/oracles/tenancy-prior-grant-scope.ts`), shared by `tenancy_canary` and `intra_tenant_rbac_bfla` | Collateral FN, not FP: any effective owner-tenant grant anywhere in the run vetoed every later proof on that tenant. On Grafana 4x, permission edits on unrelated resources, member removals, and third-user updates caused 9 collateral `intervening_share_or_grant` vetoes. | Fail-closed scoping that uses only host-stamped wire facts. (a) A DELETE with no verb override and no public audience is a revocation and never vetoes. (b) A resource-scoped grant (`<coll>/<id>/<sub>`) vetoes when its id prefix and the probe path are related or cannot be aligned. It is exempt only for a same-template sibling id that no proof or prober-side exchange ever carried. (c) A public/wildcard audience (`objectHasPublicAudience`) or a share/invite/publish/visibility path always vetoes. An entity update (`<coll>/<id>`) is exempt only as a PUT/PATCH with a flat, identifier-free body, on an id the prober side never saw. A collection add is exempt only when every request value is already in a pre-grant owner-tenant read of the same path, and its identifiers are unlinked to the prober. Opaque or unseen recipients veto. Pins: `r305-grant-scope-{prober-account-invite,same-resource-permission,opaque-org-invite,public-share}-fp` (corpus), plus the must-reject / must-allow matrix and a prove-host third-party twin in `tests/coding-prove-prior-run-grant-fp.test.ts`. |
 
 ## Threading
 
@@ -44,8 +45,12 @@ On a clean multi-tenant twin, the scan ran several workers in parallel:
 
 - A role-less add to a tenant-scoped user collection (for example, a bare `POST <org>/users` with only a login) is
   not yet classified as an effective grant. A role or permission key in the request body is.
-- The veto is intentionally broad and fails closed. Any effective grant from the owning tenant earlier in the run
-  rejects later proofs against that tenant, even when the grant did not target the prober.
+- R305-GRANT-03 narrowed the veto (see the ledger row). Residuals:
+  - Same-collection nesting (a parent folder grant against a child-folder proof) is exempt as a sibling unless the
+    parent id appears in a proof or prober-side exchange.
+  - A flat PATCH body that renames a principal through a non-identifier string value is treated as an attribute edit.
+  - The host does not stamp prober identity (email or user id), so a recipient counts as non-prober only by structural
+    evidence: a pre-existing member entity, or a pre-grant owner roster read.
 
 ## Independent R3-05 review (claude-opus-5-5, 2026-12-08)
 

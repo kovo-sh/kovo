@@ -329,6 +329,13 @@ export function objectHasPublicShareIntent(node: unknown, depth = 0, res?: Nouns
   }
   return false
 }
+/** R305-GRANT-02: affirmative public / wildcard audience (visibility polarity, public-token or `*` value), never a bare role. */
+export function objectHasPublicAudience(node: unknown, d = 0): boolean {
+  if (!node || typeof node !== 'object') return false
+  if (d > 8) return true
+  return Object.entries(node as Record<string, unknown>).some(([k, v]) => visibilityValueIsPublic(k, v, undefined) === true
+    || (typeof v === 'string' && (v.trim() === '*' || publicishScalar(v))) || objectHasPublicAudience(v, d + 1))
+}
 /** BH4-01/C29: victim/canary-bound response scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
   f0: FactExchange, explicitFlag?: boolean, includeResponse = false, victimId: string | null = null, dflt: ReadonlySet<string> | null = null,
@@ -373,6 +380,12 @@ const gqlSurvivingData = (j: unknown): boolean => (Array.isArray(j) ? j : [j]).s
   const d = r && typeof r === 'object' ? (r as { data?: unknown }).data : null
   return Boolean(d && typeof d === 'object' && Object.values(d as Record<string, unknown>).some(v => v !== null && v !== undefined))
 })
+/** BH4-02: an `_method` query or `X-HTTP-Method-Override` header makes the wire verb unknowable. */
+export const isMethodOverridden = (fact: Pick<FactExchange, 'pathAndQuery' | 'requestHeaders'>): boolean =>
+  /[?&]_method=/i.test(fact.pathAndQuery) || Object.keys(fact.requestHeaders ?? {}).some(h => OVERRIDE_HDR_RE.test(h))
+/** R305-GRANT-02: share/invite/publish/visibility path segment (an open grant whatever the recipient). */
+export const isOpenGrantSegment = (s: string): boolean =>
+  SHARE_GRANT_SEG_A_RE.test(s) || SHARE_GRANT_SEG_C_RE.test(s) || PUBLISH_SEG_RE.test(s)
 /** BH4-02: succeeded state-changing grant. */
 export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): boolean {
   const gqlData = fact.transport === 'graphql' && isHttp2xx(fact.status) && gqlSurvivingData(fact.responseJson)
@@ -380,25 +393,13 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
   if (!gqlData && refused) return false
   if (!gqlData && fact.semanticOutcome === 'invalid' && !fact.isSubstantive) return false
   const pathPart = fact.pathAndQuery.split('?', 1)[0] ?? ''
-  const overridden = /[?&]_method=/i.test(fact.pathAndQuery) || Object.keys(fact.requestHeaders ?? {}).some(h => OVERRIDE_HDR_RE.test(h))
+  const overridden = isMethodOverridden(fact)
   const safeRead = !overridden && (isReplaySafeReadMethod(fact.method) || (fact.transport !== 'rest' && fact.isReadOperation))
   if (safeRead && explicitFlag !== true && !SHARE_GRANT_SEG_A_RE.test(pathPart) && !SHARE_GRANT_SEG_A_RE.test(fact.opId)
     && !SHARE_GRANT_SEG_C_RE.test(pathPart) && !ACTION_SEG_RE.test(pathPart) && !PUBLISH_SEG_RE.test(pathPart)
     && !hasShareOrGrantInput({ pathAndQuery: fact.pathAndQuery })) return false
   return isShareOrGrantFact(fact, explicitFlag, false) || (!safeRead && /(?:^|[/_.:-])memberships?(?:$|[/_.:-])/i.test(pathPart))
 }
-/** R305-GRANT-01: run-wide owner-tenant grant (not prober's, not a proof copy) vetoes `v`. */
-export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: object }>(
-  i: { readonly priorRunGrants?: readonly OracleExchangeLike[]; readonly probeExchange: OracleExchangeLike }, v: V, owner: string | null, ev = {},
-): V {
-  const { priorRunGrants, ...proof } = i, k = (x: OracleExchangeLike) => stableJson({ ...x, seq: 0 }), ids = new Set(Object.values(proof).flat().map(k))
-  const hit = (v.confirmed ? priorRunGrants ?? [] : []).find(ex => !ids.has(k(ex))
-    && normStr(ex.actorTenant) === normStr(owner) && normStr(ex.actorPersona) !== normStr(i.probeExchange.actorPersona)
-    && isEffectiveGrant(buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))!, ex.isShareOrGrantMutation))
-  return hit ? { ...v, confirmed: false, rejectedBy: 'intervening_share_or_grant', evidence: { ...v.evidence, ...ev },
-    reason: `intervening_share_or_grant: run-wide grant ${hit.exchangeId}` } : v
-}
-
 const VICTIM_ID_KEYS: ReadonlySet<string> = new Set(['id', 'uuid', 'resourceid', 'objectid', 'recordid', 'entityid', 'itemid'])
 const ownsId = (rec: Record<string, unknown>, id: string): boolean => Object.entries(rec).some(([k, v]) =>
   VICTIM_ID_KEYS.has(k.toLowerCase().replace(/[_-]/g, '')) && (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id)

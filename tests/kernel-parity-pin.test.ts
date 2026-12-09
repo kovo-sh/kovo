@@ -371,6 +371,12 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
   },
+  ...Object.fromEntries([
+    'r305-grant-scope-prober-account-invite-fp', 'r305-grant-scope-same-resource-permission-fp',
+    'r305-grant-scope-opaque-org-invite-fp', 'r305-grant-scope-public-share-fp',
+  ].map(id => [id, {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
+  } satisfies TenancyPin])),
   'r305-review-run-wide-grant-proof-id-collision-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], priorRunGrantIds: { invite: 'entitled' },
     seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },

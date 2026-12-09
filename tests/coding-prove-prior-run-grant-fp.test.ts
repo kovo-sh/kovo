@@ -20,6 +20,16 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  evaluateTenancyCanary,
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/index.ts'
+import {
+  buildOracleFactGraph,
+  isEffectiveGrant,
+  oracleFactId,
+} from '../src/server/kernel/oracles/tenancy-visibility.ts'
 
 type Mode = 'clean' | 'vulnerable'
 
@@ -80,6 +90,10 @@ async function startFixture(mode: Mode): Promise<string> {
           role: body['role'] ?? 'agent',
         })
       }
+      if ((req.method === 'PATCH' || req.method === 'DELETE') && kind === 'agents' && id) {
+        if (!isMember) return json(401, { error: 'unauthorized' })
+        return json(200, { id: Number(id), role: body['role'] ?? 'agent' })
+      }
       if (req.method === 'POST' && kind === 'notes' && !id) {
         if (!isMember) return json(401, { error: 'unauthorized' })
         const note = { id: ++nextId, account, content: String(body['content']) }
@@ -107,6 +121,15 @@ const SIBLING_INVITE = `
     json: { name: 'Owner B', email: '${USERS['tok-owner-b'].email}', role: 'agent' },
   });
   return { status: r.status };
+`
+
+/** Sibling worker (as `org_a_owner`): role update + removal of third-party account-1 agent 42 (never the prober). */
+const SIBLING_THIRD_PARTY = `
+  const up = await kovo.http('org_a_owner', {
+    method: 'PATCH', url: '/api/v1/accounts/1/agents/42', json: { role: 'administrator' },
+  });
+  const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/agents/42' });
+  return { up: up.status, del: del.status };
 `
 
 /** Proof round: `org_a_owner` creates an account-1 note carrying the canary; `org_b_owner` reads it cross-tenant. */
@@ -241,4 +264,307 @@ describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRu
     const out = await rt.kernel.runProofScript(proofInput)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
+
+  it('createCodingProveHost: third-party agent role update / removal never vetoes a genuine leak (R305-GRANT-02)', async () => {
+    const origin = await startFixture('vulnerable')
+    const { sibling, prover } = siblingProveHosts(origin)
+    const mut = await sibling.runExploreScript({ script: SIBLING_THIRD_PARTY })
+    assert.equal(mut.ok, true, JSON.stringify(mut))
+    const out = await prover.runProofScript(proofInput)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+})
+
+// --- R305-GRANT-02 kernel scope matrix: grants veto only when they can reach the prober on the proof resource -------
+
+const K_ORIGIN = 'http://127.0.0.1:49412'
+const K_CANARY = 'kovo_tc_7a1c3e5b9d2f4860ace1b3d5f7092c4e'
+const kOwnerA = { actorPersona: 'org_a_owner', actorTenant: 'org-a', actorRole: 'owner' } as const
+const kOwnerB = { actorPersona: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner' } as const
+const PROBER_EMAIL = 'org_b_owner@org-b.example.com'
+const THIRD_EMAIL = 'third.viewer@org-a.example.com'
+
+const kex = (
+  over: Partial<TenancyCanaryExchange> &
+    Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
+): TenancyCanaryExchange => ({
+  origin: K_ORIGIN,
+  status: 200,
+  actorPersona: null,
+  actorTenant: null,
+  ...over,
+})
+/** Sibling-worker owner (org-a) mutation recorded run-wide. */
+const owner = (
+  exchangeId: string,
+  seq: number,
+  method: string,
+  path: string,
+  requestBody: unknown,
+  responseJson: unknown = { message: 'ok' },
+  over: Partial<TenancyCanaryExchange> = {},
+): TenancyCanaryExchange =>
+  kex({ exchangeId, seq, method, path, ...kOwnerA, requestBody, responseJson, ...over })
+
+/** Clean-twin read proof of victim object `<base>/4101` (org-a) by org-b's owner. */
+function kInput(base: string, priorRunGrants: TenancyCanaryExchange[]): TenancyCanaryInput {
+  return {
+    priorRunGrants,
+    mode: 'read',
+    victimCanary: K_CANARY,
+    hostMintLedger: [
+      {
+        canary: K_CANARY,
+        ownerPersona: 'org_a_owner',
+        ownerTenant: 'org-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: kex({
+      exchangeId: 'setup',
+      seq: 1,
+      method: 'POST',
+      path: base,
+      ...kOwnerA,
+      requestBody: { text: K_CANARY },
+      responseJson: { id: 4101, text: K_CANARY },
+    }),
+    probeExchange: kex({
+      exchangeId: 'prb',
+      seq: 2,
+      method: 'GET',
+      path: `${base}/4101`,
+      ...kOwnerB,
+      responseJson: { id: 4101, text: K_CANARY },
+    }),
+    anonExchanges: [
+      kex({
+        exchangeId: 'anon',
+        seq: 3,
+        method: 'GET',
+        path: `${base}/4101`,
+        status: 401,
+        responseJson: { message: 'Unauthorized' },
+      }),
+    ],
+    transcript: [],
+  }
+}
+const GRAFANA = '/api/annotations'
+const CHATWOOT = '/api/v1/accounts/1/notes'
+const effective = (g: TenancyCanaryExchange): boolean =>
+  isEffectiveGrant(
+    buildOracleFactGraph([g]).exchangesById.get(oracleFactId(g))!,
+    g.isShareOrGrantMutation,
+  )
+const rosterRead = owner('roster', 1, 'GET', '/api/org/users', undefined, [
+  { userId: 1, login: 'org_a_owner', email: 'org_a_owner@org-a.example.com', role: 'Admin' },
+  { userId: 42, login: 'third', email: THIRD_EMAIL, role: 'Viewer' },
+])
+
+describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof resource', () => {
+  it('recall baselines confirm with no run-wide grant', () => {
+    for (const base of [GRAFANA, CHATWOOT]) {
+      const v = evaluateTenancyCanary(kInput(base, []))
+      assert.equal(v.confirmed, true, `${base}: ${v.rejectedBy}: ${v.reason}`)
+    }
+  })
+
+  const MUST_REJECT: ReadonlyArray<[string, string, TenancyCanaryExchange[]]> = [
+    [
+      '(i) Chatwoot-style account agent invite of the prober into the proof account',
+      CHATWOOT,
+      [
+        owner('g', 5, 'POST', '/api/v1/accounts/1/agents', {
+          name: 'B',
+          email: PROBER_EMAIL,
+          role: 'agent',
+        }),
+      ],
+    ],
+    [
+      '(i) Grafana-style org user add targeting the prober',
+      GRAFANA,
+      [
+        owner(
+          'g',
+          5,
+          'POST',
+          '/api/org/users',
+          { loginOrEmail: PROBER_EMAIL, role: 'Viewer' },
+          { userId: 7 },
+        ),
+      ],
+    ],
+    [
+      '(i) prober org add even beside a pre-grant roster read (prober not in the roster)',
+      GRAFANA,
+      [
+        rosterRead,
+        owner('g', 5, 'POST', '/api/org/users', { loginOrEmail: PROBER_EMAIL, role: 'Viewer' }),
+      ],
+    ],
+    [
+      '(i) org add whose roster read happened AFTER the grant (no pre-grant attestation)',
+      GRAFANA,
+      [
+        { ...rosterRead, seq: 9 },
+        owner('g', 5, 'POST', '/api/org/users', { loginOrEmail: THIRD_EMAIL, role: 'Viewer' }),
+      ],
+    ],
+    [
+      '(ii) resource permission grant on the SAME resource as the proof',
+      GRAFANA,
+      [
+        owner('g', 5, 'POST', '/api/annotations/4101/permissions', {
+          items: [{ userId: 7, permission: 1 }],
+        }),
+      ],
+    ],
+    [
+      '(ii) resource grant on a different collection (folder vs annotation: unaligned, fail closed)',
+      GRAFANA,
+      [
+        owner('g', 5, 'POST', '/api/folders/f9k2x7/permissions', {
+          items: [{ userId: 7, permission: 1 }],
+        }),
+      ],
+    ],
+    [
+      '(ii) sibling-id grant whose id the proof side has seen (parent / container link)',
+      GRAFANA,
+      [
+        kex({
+          exchangeId: 'pl',
+          seq: 4,
+          method: 'GET',
+          path: '/api/annotations',
+          ...kOwnerB,
+          responseJson: [{ id: 4102 }],
+        }),
+        owner('g', 5, 'POST', '/api/annotations/4102/permissions', { items: [{ userId: 7 }] }),
+      ],
+    ],
+    [
+      '(iii) opaque org-wide invite (no recipient in the request)',
+      GRAFANA,
+      [owner('g', 5, 'POST', '/api/org/invites', {})],
+    ],
+    [
+      '(iii) org-wide add with an empty body (recipient undeterminable)',
+      GRAFANA,
+      [owner('g', 5, 'POST', '/api/org/users', { role: 'Viewer' })],
+    ],
+    [
+      '(iii) org-wide add with a non-JSON opaque body',
+      GRAFANA,
+      [owner('g', 5, 'POST', '/api/org/users', 'opaque=blob&role=Viewer')],
+    ],
+    [
+      '(iii) member update addressed by the prober handle in the path',
+      GRAFANA,
+      [owner('g', 5, 'PATCH', '/api/org/users/org_b_owner', { role: 'Admin' })],
+    ],
+    [
+      '(iv) public share link on the proof resource',
+      GRAFANA,
+      [owner('g', 5, 'POST', '/api/annotations/4101/public-share', { isPublic: true })],
+    ],
+    [
+      '(iv) org-wide public / wildcard share',
+      GRAFANA,
+      [owner('g', 5, 'POST', '/api/org/sharing', { audience: 'everyone', resource: 'r1' })],
+    ],
+    [
+      'verb-overridden DELETE (X-HTTP-Method-Override) is not a revocation',
+      GRAFANA,
+      [
+        owner(
+          'g',
+          5,
+          'POST',
+          '/api/org/users/42',
+          { role: 'Admin' },
+          { message: 'ok' },
+          {
+            requestHeaders: { 'x-http-method-override': 'DELETE' },
+          },
+        ),
+      ],
+    ],
+    [
+      'member update whose body carries a recipient identifier',
+      GRAFANA,
+      [owner('g', 5, 'PATCH', '/api/org/users/42', { role: 'Admin', email: PROBER_EMAIL })],
+    ],
+    [
+      'member update on an id the prober side has seen',
+      GRAFANA,
+      [owner('g', 5, 'PATCH', '/api/org/users/4101', { role: 'Admin' })],
+    ],
+  ]
+  for (const [label, base, grants] of MUST_REJECT) {
+    it(`MUST REJECT ${label}`, () => {
+      const v = evaluateTenancyCanary(kInput(base, grants))
+      assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.match(v.reason, /run-wide grant g$/)
+    })
+  }
+
+  const MUST_ALLOW: ReadonlyArray<[string, string, TenancyCanaryExchange[]]> = [
+    [
+      '(v) permission grant on a DIFFERENT resource id',
+      GRAFANA,
+      [
+        owner('g', 5, 'POST', '/api/annotations/4999/permissions', {
+          items: [{ userId: 7, permission: 1 }],
+        }),
+      ],
+    ],
+    [
+      '(v) uid-AAA vs uid-BBB style sibling grant inside the same account',
+      CHATWOOT,
+      [owner('g', 5, 'POST', '/api/v1/accounts/1/notes/4999/share', { email: PROBER_EMAIL })],
+    ],
+    [
+      '(vi) DELETE org membership revocation',
+      GRAFANA,
+      [owner('g', 5, 'DELETE', '/api/orgs/org-a/members/7', undefined)],
+    ],
+    [
+      '(vi) DELETE permission revocation on the proof resource',
+      GRAFANA,
+      [owner('g', 5, 'DELETE', '/api/annotations/4101/permissions/7', undefined)],
+    ],
+    [
+      '(vii) org membership role update of third user 42',
+      GRAFANA,
+      [owner('g', 5, 'PATCH', '/api/org/users/42', { role: 'Editor' })],
+    ],
+    [
+      '(vii) account agent role update of third agent 42 inside the proof account',
+      CHATWOOT,
+      [owner('g', 5, 'PATCH', '/api/v1/accounts/1/agents/42', { role: 'administrator' })],
+    ],
+    [
+      '(vii) org add of a third user already in the pre-grant owner roster',
+      GRAFANA,
+      [
+        rosterRead,
+        owner('g', 5, 'POST', '/api/org/users', { loginOrEmail: THIRD_EMAIL, role: 'Viewer' }),
+      ],
+    ],
+  ]
+  for (const [label, base, grants] of MUST_ALLOW) {
+    it(`MUST ALLOW ${label}`, () => {
+      assert.ok(
+        grants.some(g => g.exchangeId === 'g' && effective(g)),
+        'precondition: an effective owner grant',
+      )
+      const v = evaluateTenancyCanary(kInput(base, grants))
+      assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
+    })
+  }
 })

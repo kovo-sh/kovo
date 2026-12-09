@@ -15,10 +15,11 @@ import {
 } from './tenancy-secondary-fk.ts'
 import {
   PUBLIC_TENANTS, ambiguousTarget, boundedContains, buildOracleFactGraph, isAnonExchange, isDeniedOrNotFoundFact,
-  isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, priorRunGrantVeto, requestContainsLiteral, sameConcreteTarget,
+  isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, requestContainsLiteral, sameConcreteTarget,
   serverDefaultedEnums, stableJson, type OracleExchangeLike,
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
+import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
 import { createdObjectIdForProbe } from './tenancy-created-id.ts'
 import { assessPeerIsolation, assessPeerTier, assessUnauthClaim, assessUnauthPrivateWitness } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
