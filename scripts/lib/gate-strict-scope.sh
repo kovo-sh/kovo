@@ -14,6 +14,10 @@
 # Auto-serialize: with GATE_LOW_CPU=1 (<=4 CPUs / CI) or MemAvailable < 12 GiB (`KOVO_STRICT_MIN_FREE_MB`), the job
 # waits for the main tsc process to exit before starting, so two typecheckers never contend for CPU/RAM.
 #
+# The same job also runs the scripts lane: `check-strict-scope.ts --config tsconfig.scripts.json` (checkJs down-only
+# ratchet over clean leaf `.mjs` + `.mts` harness contracts, `.kovo/tsc-scripts.tsbuildinfo`, ~0.5s) and
+# `check-no-new-mjs.mts` (no new untyped `.mjs` under scripts/; down-only `scripts/mjs-legacy-baseline.json`).
+#
 # Interface: strict_scope_enabled, strict_scope_launch [<tsc-pid>], strict_scope_report.
 
 STRICT_SCOPE_CACHE_FILE="${KOVO_STRICT_CACHE_FILE:-${TSC_CACHE_DIR:-${HOME}/.cache/kovo}/strict.tsbuildinfo}"
@@ -75,7 +79,13 @@ strict_scope_job() {
   fi
   echo "strict-scope: ${STRICT_SCOPE_WHY}"
   strict_scope_seed
-  node scripts/check-strict-scope.ts
+  local rc=0
+  node scripts/check-strict-scope.ts || rc=1
+  if [[ -f tsconfig.scripts.json ]]; then
+    node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json || rc=1
+  fi
+  if [[ -f scripts/check-no-new-mjs.mts ]]; then node scripts/check-no-new-mjs.mts || rc=1; fi
+  return "$rc"
 }
 
 strict_scope_launch() {
@@ -106,7 +116,7 @@ strict_scope_report() {
     fail=1
     phase_record ABORTED "strict-scope typecheck ratchet" "$GATE_LOG_DIR/strict-scope.log" "$rcf.t"
   elif (( $(rc_num "$rc") != 0 )); then
-    echo "FAILED: scoped strict typecheck ratchet (node scripts/check-strict-scope.ts)" >&2
+    echo "FAILED: scoped strict typecheck ratchet (check-strict-scope.ts [--config tsconfig.scripts.json] / check-no-new-mjs.mts)" >&2
     fail=1
     phase_record FAIL "strict-scope typecheck ratchet" "$GATE_LOG_DIR/strict-scope.log" "$rcf.t"
   else

@@ -26,6 +26,7 @@ import {
   salvageSummaryHandoff,
 } from './kovo-dispatch-velocity.mjs'
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
+import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130
@@ -527,10 +528,14 @@ export async function runJobDone(argv, deps = {}) {
     logText = ''
   }
   const markers = parseJobLog(logText)
+  // Missing / non-integer JOB_EXIT is a failure (exit 1), never NaN (which JSON-serializes to null).
+  const transportExit = /^\d+$/.test(String(env.JOB_EXIT ?? '').trim()) ? Number(env.JOB_EXIT) : 1
+  /** @type {import('./harness-contracts.mts').JobDoneResultV1} */
   const result = {
+    schema: JOB_DONE_RESULT_SCHEMA,
     stream: job.stream,
     node,
-    exit: resolveJobExit(Number(env.JOB_EXIT), markers),
+    exit: resolveJobExit(transportExit, markers),
     detail: null,
     out: null,
     merge: null,
@@ -661,7 +666,12 @@ export async function runJobDone(argv, deps = {}) {
       result.detail = mergeFailureDetail(merged)
     }
   }
-  writeFileSync(join(ctx.resultsDir, `${job.stream}.json`), JSON.stringify(result))
+  const checked = parseJobDoneResultV1(result) // writer-side contract check: never emit an off-contract file
+  if (!checked.ok)
+    throw new Error(
+      `job-done: result for ${job.stream} violates JobDoneResultV1 (${checked.reason})`,
+    )
+  writeFileSync(join(ctx.resultsDir, `${job.stream}.json`), JSON.stringify(checked.value))
   return 0
 }
 

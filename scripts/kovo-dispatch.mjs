@@ -71,6 +71,7 @@ import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RE
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
 import { mergeFailureDetail, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
+import { parseJobDoneResultV1 } from './lib/harness-contracts.mts'
 import { branchStartTip, rescueWipSubject, withSeamContractPreamble } from './lib/kovo-dispatch-velocity.mjs'
 import {
   checkpointDirtyResumes,
@@ -1099,19 +1100,15 @@ async function executePlan(plan, opts, deps) {
     }
     let registry
     const rows = jobs.map((bj) => {
-      const p = plan.jobs.find((j) => j.stream === bj.name)
+      const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
       registry ??= bj.node ? poolRegistry(deps, env) : undefined
       const cool = bj.node ? recordCooldownLease({ node: bj.node, jobKind: p.kind, registry, env, stderr }) : null
       if (cool) stderr.write(`[kovo-dispatch] POOL_COOLDOWN node=${bj.node} ttl_ms=${cool.ttlMs}\n`)
-      let hook = null
-      try {
-        hook = JSON.parse(readOr(join(resultsDir, `${bj.name}.json`), 'null'))
-      } catch {
-        hook = null // torn / partial result file == the hook never finished
-      }
-      let exit = hook ? hook.exit : resolveJobExit(bj.exit ?? 1, parseJobLog(readOr(bj.logPath, '')))
-      let detail = hook?.detail ?? null
+      // Missing / torn / off-contract (non-JobDoneResultV1) result file == the hook never finished.
+      const hook = p.unplanned ? null : parseJobDoneResultV1(readOr(join(resultsDir, `${bj.name}.json`), '')).value
+      let exit = p.unplanned ? 1 : hook ? hook.exit : resolveJobExit(bj.exit ?? 1, parseJobLog(readOr(bj.logPath, '')))
+      let detail = p.unplanned ? 'unplanned-job' : (hook?.detail ?? null)
       // BH7-07: a clean job whose job-done hook crashed (no result file) never merged / wrote --out: fail closed.
       if (!hook && exit === 0 && (p.autoMerge || p.targetMerge || p.out || (plan.premerge && p.branch))) {
         exit = 1
