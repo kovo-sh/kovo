@@ -12,6 +12,7 @@ import type {
   WireCredentialProvenance,
 } from '../../boundary/transport/broker.ts'
 import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import { KillSwitchTrippedError } from '../../core/kill-switch/kill-switch-state.ts'
 import { extractRequestEntityIds } from '../../boundary/egress/sanitizer.ts'
 import { REDACTION_SENTINEL_RE } from '../../boundary/custody/derived.ts'
 import type { CapabilityConsumptionAttestation } from '../../boundary/custody/derived.ts'
@@ -141,6 +142,16 @@ function maskCredential(name: string, value: string): string {
     : credDigest(v)
 }
 type AppliedCapRequest = ReturnType<VerifyRpcServer['applyCapabilityInjection']>
+
+/** Failed broker exchange transcript code: `denied` only for typed policy refusals (scope, Tier-3 approval, egress, kill switch). */
+export function exchangeErrorCode(error: unknown): 'denied' | 'failed' {
+  return error instanceof BrokerDenied ||
+    error instanceof BrokerApprovalRequired ||
+    error instanceof KillSwitchTrippedError ||
+    (error instanceof EgressDeniedError && error.code !== 'response_too_large')
+    ? 'denied'
+    : 'failed'
+}
 
 export abstract class VerifyRpcExchangeBase extends VerifyRpcSessionBase {
   /** Blind host canaries: Plane-2 only sees `{{kovo_canary:<id>}}`; expansion happens on the outbound wire only. */
@@ -602,18 +613,13 @@ export abstract class VerifyRpcExchangeBase extends VerifyRpcSessionBase {
                 : 'HTTP exchange failed.',
           ),
         )
-        const isPolicyDeny =
-          error instanceof BrokerDenied ||
-          error instanceof BrokerApprovalRequired ||
-          (error instanceof EgressDeniedError && error.code !== 'response_too_large') ||
-          /scope|denied|approval|forbidden|outside|header|kill.?switch/i.test(msg)
         const record = this.transcript.record({
           op: proto,
           startedAt: started,
           durationMs: Math.max(0, this.nextHostTimestampMs() - started),
           request: prep.requestMeta,
           error: msg,
-          errorCode: isPolicyDeny ? 'denied' : 'failed',
+          errorCode: exchangeErrorCode(error),
         })
         throw new Error(`${record.exchangeId}: ${msg}`)
       },
@@ -759,9 +765,7 @@ export abstract class VerifyRpcExchangeBase extends VerifyRpcSessionBase {
             this.scrub(error instanceof Error ? error.message : 'Race burst failed.'),
           ),
           dur = Math.max(0, this.nextHostTimestampMs() - started)
-        const errorCode = /scope|denied|approval|forbidden|outside|header|tier/i.test(msg)
-          ? ('denied' as const)
-          : ('failed' as const)
+        const errorCode = exchangeErrorCode(error)
         const records = items.map(i =>
           this.transcript.record({
             op: 'race',
