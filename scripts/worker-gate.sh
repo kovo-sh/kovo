@@ -442,6 +442,8 @@ async function classify() {
     const config = /(?:^\.|^Dockerfile|^docker-compose|^tsconfig.*\.json$|\.config\.|\.(?:json[5c]?|ya?ml|toml|ini|cfg|conf)$)/i;
     const classifierFiles = new Set([
       'scripts/worker-gate.sh', 'scripts/gen-kernel-manifest.ts', 'scripts/lib/path-aliases.ts', 'scripts/test-tiers.ts',
+      // Full-lane entry points: the dev server and the v5 reverify gate are exercised by many suites at once.
+      'scripts/serve.ts', 'docs/reverify-v5.sh',
     ]);
     const protectedPath = changedFiles.find((file) => {
       const entry = stat(file);
@@ -477,13 +479,15 @@ async function classify() {
     const { isKernelOrCriticalTestFile, parseTestFileTags } =
       await import(pathToFileURL(join(root, 'scripts/test-tiers.ts')));
     const selected = new Set();
+    // A changed script/helper/fixture with no same-named suite can break any caller: run the full fast suite.
+    let unpaired = null;
     for (const file of changedFiles) {
-      if (file.startsWith('scripts/')) {
-        const test = 'tests/' + basename(file, extname(file)) + '.test.ts';
-        if (stat(test)?.isFile()) selected.add(test);
+      if (file.startsWith('scripts/') || !file.endsWith('.test.ts')) {
+        const test = file.startsWith('scripts/') ? 'tests/' + basename(file, extname(file)) + '.test.ts' : null;
+        if (test && stat(test)?.isFile()) selected.add(test);
+        else unpaired ??= file;
         continue;
       }
-      if (!file.endsWith('.test.ts')) continue;
       if (!stat(file) || isKernelOrCriticalTestFile(file) || /(?:^|[/-])kernel(?:[./-]|$)/.test(file)) {
         return full('touches protected or deleted test: ' + file, baseRef, changedFiles);
       }
@@ -498,9 +502,10 @@ async function classify() {
       }
       selected.add(file);
     }
+    const scoped = selected.size > 0 && !unpaired;
     return {
-      ...full('script and test paths', baseRef, changedFiles), mode: 'scripts-only',
-      fastTestMode: selected.size ? 'scoped' : 'full', scopedTestFiles: [...selected].sort(),
+      ...full('script and test paths' + (unpaired ? '; no paired suite for ' + unpaired : ''), baseRef, changedFiles),
+      mode: 'scripts-only', fastTestMode: scoped ? 'scoped' : 'full', scopedTestFiles: scoped ? [...selected].sort() : [],
       scriptLintFiles: changedFiles.filter((file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file)),
     };
   } catch {

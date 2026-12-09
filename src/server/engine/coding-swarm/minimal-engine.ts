@@ -32,6 +32,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
 import {
   isProfileFailoverStatus,
@@ -206,8 +207,10 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
     ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
   })
   const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
-  // Run-scoped host scratch (spills + checkpoints) for workers without a workspace, removed once every lane settled.
-  const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
+  // Host scratch (spills + checkpoints) for workers without a workspace: under the run's persistent scratch root when
+  // bound (kept for the run-file viewer; the orphan sweep owns retention), else a temp dir removed once lanes settle.
+  const runRoot = srt.runScratchDir ? ensureRunScratchRoot(srt.runScratchDir) : null
+  const root = await mkdtemp(join(runRoot ?? tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
   let coverageStop: CoverageStopReason | null = null
   try {
     let active = 0
@@ -430,7 +433,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
       counter('worker.checkpoint_resets', r.checkpointResets)
     }
   } finally {
-    await rm(root, { recursive: true, force: true })
+    if (runRoot === null) await rm(root, { recursive: true, force: true })
   }
   return coverageStop
 }

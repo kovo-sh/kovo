@@ -272,6 +272,8 @@ export interface V9Option7ExecutionSeam {
   readonly swarmRuntime?: {
     readonly factLog?: HostFactLog | null
     readonly sandboxReplPool?: SandboxReplPool | null
+    /** The run's persistent `/kovo-scratch` root (`<dataDir>/scratch/<runId>`), read by the operator run-file viewer. */
+    readonly runScratchDir?: string | null
     readonly closeSandboxRepl?: () => Promise<void>
     readonly verifyFinding?: ((args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>) | null
     readonly scriptRunExchanges?: Map<string, readonly string[]>

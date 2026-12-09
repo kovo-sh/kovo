@@ -5,7 +5,7 @@
  * included), strict credential scrubbing, DOM snapshots on scratch, and the Operation IR read-only browser policy.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -214,6 +214,33 @@ describe('har-scratch-sink: lossless redacted JSONL', () => {
       assert.ok(!Number.isNaN(Date.parse(r.ts)))
     }
     assert.equal(records.find(r => r.status === 200 && r.method === 'POST')!.frameworkRpc, true)
+  })
+})
+
+describe('har-scratch-sink: container-readable modes', () => {
+  test('a host umask 077 never leaves the browser scratch dir or visit files unreadable to uid 10001', t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-har-umask-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const prior = process.umask(0o077)
+    try {
+      const dir = join(root, 'scratch', 'browser')
+      const visit = openBrowserScratchVisit(
+        { dir, containerDir: '/kovo-scratch/browser' },
+        { scrub: text => text },
+      )
+      const snapshot = visit.writeDomSnapshot(0, '<html></html>')
+      const summary = visit.close()
+      assert.equal(statSync(dir).mode & 0o777, 0o755)
+      assert.equal(
+        statSync(join(root, 'scratch')).mode & 0o777,
+        0o755,
+        'created ancestors widened too',
+      )
+      assert.equal(statSync(join(dir, basename(summary.path))).mode & 0o777, 0o644)
+      assert.equal(statSync(join(dir, basename(snapshot))).mode & 0o777, 0o644)
+    } finally {
+      process.umask(prior)
+    }
   })
 })
 

@@ -10,7 +10,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { z } from 'zod'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
-import { isSensitiveRepoEntry } from '../../safety-primitives.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { PTC_CONTAINER_DIR, ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
 import { SANDBOX_RUNTIMES } from './runtimes/index.ts' // W1-C SandboxRuntime SPI registry (docker + process)
@@ -174,7 +173,6 @@ const workerHost: WorkerHost = {
   prepareVerifyScript: (rawCode, runtime, defaultTitle) => prepareVerifyScript(rawCode, runtime, defaultTitle),
   readVerifySdkFiles: () => readVerifySdkFiles(),
   makeOneShotIpcDir: sessionId => makeOneShotIpcDir(sessionId),
-  isSensitiveRepoEntry,
   resolveWorkerImage: explicitImage => resolveWorkerImage(explicitImage),
 }
 const workerName = /^kovo-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/

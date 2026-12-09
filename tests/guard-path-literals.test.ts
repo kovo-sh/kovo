@@ -89,6 +89,14 @@ test('every static repo file path literal in the kernel-review, fix-provenance a
   }
 })
 
+test('every tests/**/*.test.ts literal in docs/reverify-v5.sh exists (a deleted suite fails --full)', () => {
+  const text = readFileSync(join(REPO_ROOT, 'docs/reverify-v5.sh'), 'utf8')
+  const literals = [...new Set(text.match(/\btests\/[\w./-]+\.test\.ts\b/g) ?? [])].sort()
+  assert.ok(literals.length > 0, 'docs/reverify-v5.sh: expected tests/*.test.ts literals')
+  const missing = literals.filter(p => !existsSync(join(REPO_ROOT, p)))
+  assert.deepEqual(missing, [], 'docs/reverify-v5.sh runs suites that no longer exist')
+})
+
 test('check-exhaustive guards every default union from an existing canonical source and fails closed on drift', () => {
   const cli = runScript('scripts/check-exhaustive.ts', ['--json'])
   assert.equal(cli.status, 0, cli.stderr)

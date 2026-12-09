@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { readRegularFile } from '../src/server/core/fs/read-regular-file.ts'
 import { liveStagedScratchDirRegistry } from '../src/server/core/scratch/live-staged-scratch-dirs.ts'
@@ -30,6 +30,7 @@ import { createSeamRepoPort } from '../src/server/engine/coding-swarm/seam-repo-
 import { stageFilteredRepoMount } from '../src/server/runtime/sandbox/repo-mount-stage.ts'
 import { getSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { RepoStagingQuotaExceededError } from '../src/server/runtime/sandbox/worker-backend-helpers.ts'
+import { stageReadableReposTree } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 const tmpRoots: string[] = []
 function tmp(prefix: string): string {
@@ -229,6 +230,54 @@ describe('stageFilteredRepoMount', () => {
       [],
       'a pre-existing target keeps no partial children',
     )
+  })
+})
+
+/** Every regular file under `root`, as sorted root-relative posix paths. */
+function stagedFileList(root: string): string[] {
+  return (readdirSync(root, { recursive: true, withFileTypes: true }) as Dirent[])
+    .filter(e => e.isFile())
+    .map(e => relative(root, join(e.parentPath, e.name)).split(sep).join('/'))
+    .sort()
+}
+
+describe('dual-stager parity: container /repos tree vs host filtered mount', () => {
+  test('both stagers stage the identical secret-free file list', async () => {
+    const repo = tmp('kovo-stager-parity-')
+    const secrets = [
+      '.envrc',
+      '.pgpass',
+      'secrets.yaml',
+      '.secrets/api.txt',
+      '.my.cnf',
+      'deploy/putty.ppk',
+      'keys/id_rsa.old',
+      'config/app.secret',
+      '.azure/config',
+      '.gcloud/credentials.db',
+      '.terraform/terraform.tfstate',
+      '.env.local',
+      'certs/server.pem',
+      'config/github-app.json',
+      'config/service-account.json',
+      'config/vault.json',
+      'token.txt',
+      '.git/config',
+    ]
+    const kept = ['src/app.ts', 'src/routes/credentials.ts', '.env.example', 'README.md']
+    for (const rel of [...secrets, ...kept]) {
+      mkdirSync(join(repo, dirname(rel)), { recursive: true })
+      writeFileSync(join(repo, rel), `needle ${rel}\n`)
+    }
+    for (const rel of secrets) assert.equal(isSensitiveRepoPath(rel), true, rel)
+
+    const host = await stageFilteredRepoMount(repo, join(tmp('kovo-parity-host-'), 'repos'))
+    const container = stageReadableReposTree(repo, join(tmp('kovo-parity-container-'), 'repos'))
+    const hostFiles = stagedFileList(host.mountDir)
+    const containerFiles = stagedFileList(container.mountDir)
+    assert.deepEqual(containerFiles, hostFiles)
+    assert.deepEqual(containerFiles, [...kept].sort())
+    assert.deepEqual(containerFiles.filter(isSensitiveRepoPath), [])
   })
 })
 

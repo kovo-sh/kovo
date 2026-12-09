@@ -348,6 +348,38 @@ describe('run-babysitter pure helpers', () => {
         bs.fixStreamName('babysit-abc-1') === 'babysit-fix-abc-1',
     )
   })
+
+  it('default diagnostic dispatch is placed strictly on the local node (it reads the host-local run.log)', async () => {
+    const dispatch = (await import(
+      pathToFileURL(join(REPO_ROOT, 'scripts/kovo-dispatch.mjs')).href
+    )) as Rec
+    const argv = bs.babysitDispatchArgv({
+      tag: 'babysit-abc-1',
+      model: 'opus',
+      reportPath: '/runs/r1/babysit-report.json',
+      briefPath: '/runs/r1/babysit-brief.md',
+    }) as string[]
+    assert.equal(argv[1], join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'))
+    const plan = (cliArgs: string[]) => {
+      const opts = dispatch.parseDispatchArgs(cliArgs, { readFile: () => 'brief', env: {} })
+      const ctx = {
+        repoRoot: REPO_ROOT,
+        worktreesDir: '/wt',
+        headSha: 'a'.repeat(40),
+        selfInHead: true,
+        worktreeByBranch: new Map(),
+        branchExists: () => false,
+      }
+      return dispatch.buildJobPlan(opts.jobs[0], ctx, { prompt: 'brief', pool: opts.pool })
+    }
+    const job = plan(argv.slice(2))
+    assert.equal(job.mode, 'research')
+    assert.deepEqual(job.placement.candidates, ['local'])
+    assert.equal(job.remote, null)
+    // Teeth: the same research job under `--pool auto` is remote-eligible.
+    const auto = argv.slice(2).map((a, i, all) => (all[i - 1] === '--pool' ? 'auto' : a))
+    assert.deepEqual(plan(auto).placement.candidates, ['local', 'remote'])
+  })
 })
 
 /**
