@@ -3,12 +3,14 @@
  * prompt + opening facts are its frozen head, every later turn is appended, nothing is ever compacted, truncated or
  * rewritten) driving a dynamic swarm of the shared production coding workers (`runMinimalCodingWorker`).
  *
- * Four universal tools: `bash` (read-only discovery in the coordinator's own workspace container), `spawn_worker`
+ * Five universal tools: `bash` (read-only discovery in the coordinator's own workspace container), `spawn_worker`
  * (one worker per coordinator-chosen area, admitted by the shared adaptive concurrency controller; a full pool is a
- * factual refusal, never a throw), `wait_workers` (structured reports of finished workers + new board entries) and
- * `finish` (awaits in-flight workers first). Each turn after the first appends one raw `[host progress]` line (spend /
- * budget, elapsed / deadline, slot occupancy). The only physical guard is the context window: at the registered
- * checkpoint ratio the coordinator stops issuing turns (no compaction) and in-flight workers drain.
+ * factual refusal, never a throw), `wait_workers` (wakes on the next swarm event — a worker settles, a slot unlocks, or
+ * a worker posts to the board — and returns reports, live per-worker facts and new board entries), `message_worker`
+ * (appends a steering note to a running worker's warm session) and `finish` (awaits in-flight workers first). Each
+ * turn after the first appends one raw `[host progress]` line (spend / budget, elapsed / deadline, slot occupancy).
+ * The only physical guard is the context window: at the registered checkpoint ratio the coordinator stops issuing
+ * turns (no compaction) and in-flight workers drain.
  *
  * Every worker (and its workspace) is awaited before `runCoordinator` returns, on every exit path.
  */
@@ -19,6 +21,8 @@ import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-
 import { createTurnProgress, isRunRefusal } from '../../core/budgets/turn-gate.ts'
 import type { TurnProgress } from '../../core/budgets/turn-gate.ts'
 import type {
+  ExploreScriptInput,
+  ExploreScriptOutcome,
   ProofScriptInput,
   ProofScriptOutcome,
   RuntimeTranscriptTurn,
@@ -93,7 +97,7 @@ export interface CoordinatorOptions {
   readonly scratchRoot: string
   readonly facts: Omit<
     CoordinatorOpeningFacts,
-    'workspace' | 'scratchRoot' | 'initialSlots' | 'maxSlots'
+    'workspace' | 'scratchRoot' | 'observedSurface' | 'initialSlots' | 'maxSlots'
   >
   readonly counter: (name: string, delta?: number) => void
   /** A worker or the coordinator itself threw: the engine records it and aborts the run (fails closed). */
@@ -113,10 +117,14 @@ export interface CoordinatorResult {
 class WorkerTally {
   spendUsd = 0
   proveAttempts = 0
+  turns = 0
+  /** Live HTTP exchanges the host recorded for this worker's `kovo-run` explore scripts. */
+  liveProbes = 0
   summary = ''
   private readonly rejects = new Map<string, number>()
 
   noteTurn(res: SwarmLlmResponse): void {
+    this.turns += 1
     this.spendUsd += res.usage.costUsd
     if (res.text.trim()) this.summary = res.text.trim()
   }
@@ -148,17 +156,34 @@ function meteredLlm(llm: SwarmLlmPort, tally: WorkerTally): SwarmLlmPort {
   }
 }
 
-/** The worker's runtime view: identical ports, with kernel proof scripts observed for its report. */
+/** The worker's runtime view: identical ports, with kernel proof + explore scripts observed for its live facts. */
 function observedRuntime(rt: MinimalSwarmRuntime, tally: WorkerTally): MinimalSwarmRuntime {
-  const run = rt.kernel.runProofScript
-  if (run === undefined) return rt
-  const runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
-    tally.proveAttempts += 1
-    const outcome = await run.call(rt.kernel, input)
-    tally.noteProve(outcome)
-    return outcome
-  }
-  return { ...rt, kernel: { ...rt.kernel, runProofScript } }
+  const { runProofScript: prove, runExploreScript: explore } = rt.kernel
+  const kernel = { ...rt.kernel }
+  if (prove !== undefined)
+    kernel.runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
+      tally.proveAttempts += 1
+      const outcome = await prove.call(rt.kernel, input)
+      tally.noteProve(outcome)
+      return outcome
+    }
+  if (explore !== undefined)
+    kernel.runExploreScript = async (input: ExploreScriptInput): Promise<ExploreScriptOutcome> => {
+      const outcome = await explore.call(rt.kernel, input)
+      tally.liveProbes += outcome.exchanges.length
+      return outcome
+    }
+  return { ...rt, kernel }
+}
+
+/** Raw observed runtime surface as JSON lines: broker wire templates, projected `/surface/` templates, role denials. */
+function observedSurfaceLines(rt: MinimalSwarmRuntime): string[] {
+  const snapshot = rt.surface.read()
+  return [
+    ...rt.vault.listTemplates().map(t => ({ source: 'wire', ...t })),
+    ...(snapshot?.templates ?? []).map(t => ({ source: 'surface', ...t })),
+    ...(snapshot?.roleDenials ?? []).map(d => ({ source: 'role_denial', ...d })),
+  ].map(line => JSON.stringify(line))
 }
 
 type ToolArgs = Readonly<Record<string, unknown>>
@@ -181,8 +206,15 @@ function parseToolArgs(name: string, raw: string): ToolArgs | string {
 
 interface RunningWorker {
   readonly area: string
-  readonly done: Promise<void>
+  readonly startedMs: number
+  readonly tally: WorkerTally
+  /** Steering notes queued by `message_worker`, drained by the worker at its next turn boundary. */
+  readonly inbox: string[]
+  done: Promise<void>
 }
+
+/** What woke `wait_workers` (a set: one entry per kind since the last return, bounded by the kind count). */
+type WakeReason = 'worker_settled' | 'slot_unlocked' | 'board_update'
 
 class Coordinator {
   private readonly o: CoordinatorOptions
@@ -203,6 +235,7 @@ class Coordinator {
   private pendingBytes = 0
   private lastUsageTokens = 0
   private finishSummary: string | null = null
+  private readonly wakeReasons = new Set<WakeReason>()
   private wake: () => void = () => {}
   private woken: Promise<void> = new Promise<void>(r => (this.wake = r))
 
@@ -238,6 +271,7 @@ class Coordinator {
         ...this.o.facts,
         workspace,
         scratchRoot: scratch.shownRoot,
+        observedSurface: await this.writeObservedSurface(scratch),
         initialSlots: this.o.pool.target,
         maxSlots: this.o.pool.maxConcurrency,
       })
@@ -331,10 +365,12 @@ class Coordinator {
         return this.spawn(args)
       case 'wait_workers':
         return this.waitWorkers()
+      case 'message_worker':
+        return this.messageWorker(args)
       case 'finish':
         return this.finish(args)
       default:
-        return `unknown tool '${name}' (tools: bash, spawn_worker, wait_workers, finish)`
+        return `unknown tool '${name}' (tools: bash, spawn_worker, wait_workers, message_worker, finish)`
     }
   }
 
@@ -382,16 +418,24 @@ class Coordinator {
       Buffer.byteLength(text.trim(), 'utf8') > SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
         ? ` (brief over the ${SWARM_BOARD_ENTRY_TEXT_MAX_BYTES}-byte board entry ceiling: cut on the board)`
         : ''
-    this.running.set(workerId, { area: brief.area, done: this.runWorker(workerId, brief) })
+    const w: RunningWorker = {
+      area: brief.area,
+      startedMs: this.o.now(),
+      tally: new WorkerTally(),
+      inbox: [],
+      done: Promise.resolve(),
+    }
+    this.running.set(workerId, w)
+    w.done = this.runWorker(workerId, brief, w)
     pool.noteActive(this.running.size)
     counter('spawn.started')
     const slots = `${this.running.size}/${pool.target}`
     return `spawned ${workerId} on area '${brief.area}': brief posted as board #${posted.seq}${cut}; slots ${slots} busy`
   }
 
-  private async runWorker(workerId: string, brief: WorkerBrief): Promise<void> {
+  private async runWorker(workerId: string, brief: WorkerBrief, w: RunningWorker): Promise<void> {
     const o = this.o
-    const tally = new WorkerTally()
+    const { tally } = w
     let workspace: SwarmWorkspace | undefined
     let report: WorkerReport
     try {
@@ -404,13 +448,16 @@ class Coordinator {
         workerId,
         area: brief.area,
         target: o.target,
+        // The coordinator-chosen area is the worker's starting focus label (never an unassigned focus line).
+        suggestedFocusFamily: brief.area,
+        steeringInbox: w.inbox,
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir: workspace?.scratchDir ?? join(o.scratchRoot, workerId),
         ...(workspace ? { workspace } : {}),
         signal: o.signal,
         admitTurn: () => {
           const ok = o.admitTurn()
-          if (ok) o.pool.tryRamp(this.running.size)
+          if (ok) this.noteWorkerBoundary()
           return ok
         },
         budgetUsd: o.budgetUsd,
@@ -447,19 +494,35 @@ class Coordinator {
     } finally {
       await workspace?.release()
       o.board.releaseArea(workerId, brief.area)
+      if (w.inbox.length > 0) o.counter('worker.steering_undelivered', w.inbox.splice(0).length)
       this.running.delete(workerId)
     }
     o.counter(`worker.stop.${report.status}`)
     this.reports.push(report)
     this.unreported.push(report)
+    this.notify('worker_settled')
+  }
+
+  private notify(reason: WakeReason): void {
+    this.wakeReasons.add(reason)
     const wake = this.wake
     this.woken = new Promise<void>(r => (this.wake = r))
     wake()
   }
 
+  /** A worker turn boundary: ramp the shared slot controller, and wake `wait_workers` on an unlock or board update. */
+  private noteWorkerBoundary(): void {
+    const { pool, board } = this.o
+    const before = pool.target
+    pool.tryRamp(this.running.size)
+    if (pool.target > before && this.running.size < pool.target) this.notify('slot_unlocked')
+    const fresh = board.snapshotDelta(this.boardSeq).entries
+    if (fresh.some(e => e.workerId !== COORDINATOR_ID)) this.notify('board_update')
+  }
+
   private async waitWorkers(): Promise<string> {
     const { signal } = this.o
-    if (this.unreported.length === 0 && this.running.size > 0 && !signal.aborted) {
+    if (this.wakeReasons.size === 0 && this.running.size > 0 && !signal.aborted) {
       let onAbort = (): void => {}
       const aborted = new Promise<void>(r => {
         onAbort = () => r()
@@ -471,12 +534,23 @@ class Coordinator {
         signal.removeEventListener('abort', onAbort)
       }
     }
+    const wokeOn = [...this.wakeReasons]
+    this.wakeReasons.clear()
     const reports = this.unreported
     this.unreported = []
     const delta = this.o.board.snapshotDelta(this.boardSeq)
     this.boardSeq = delta.seq
     const board = delta.entries.filter(e => e.workerId !== COORDINATOR_ID).map(renderBoardEntry)
-    const running = [...this.running].map(([workerId, w]) => ({ workerId, area: w.area }))
+    const nowMs = this.o.now()
+    const running = [...this.running].map(([workerId, w]) => ({
+      workerId,
+      area: w.area,
+      status: 'running',
+      turns: w.tally.turns,
+      liveProbes: w.tally.liveProbes,
+      proveCalls: w.tally.proveAttempts,
+      elapsedSec: Math.round((nowMs - w.startedMs) / 1000),
+    }))
     const note =
       reports.length === 0 && running.length === 0
         ? 'no worker is running and none finished since your last check'
@@ -488,7 +562,36 @@ class Coordinator {
       target: this.o.pool.target,
       max: this.o.pool.maxConcurrency,
     }
-    return JSON.stringify({ reports, running, slots, board, ...(note ? { note } : {}) }, null, 1)
+    const out = { wokeOn, reports, running, slots, board, ...(note ? { note } : {}) }
+    return JSON.stringify(out, null, 1)
+  }
+
+  /** Queue a steering note into a running worker's warm session (appended at its next turn boundary). */
+  private messageWorker(args: ToolArgs): string {
+    const workerId = typeof args.workerId === 'string' ? args.workerId.trim() : ''
+    const message = typeof args.message === 'string' ? args.message.trim() : ''
+    if (workerId === '' || message === '')
+      return 'message_worker: workerId and message must be non-empty strings'
+    const w = this.running.get(workerId)
+    if (w === undefined)
+      return `message_worker refused: ${workerId} is not running (running: ${this.runningList() || 'none'})`
+    w.inbox.push(`[coordinator message] ${message}`)
+    return `queued for ${workerId}: it reads the note before its next turn in the same session`
+  }
+
+  /** Write the raw observed runtime surface once into the coordinator scratch; `null` when the host observed none. */
+  private async writeObservedSurface(
+    scratch: WorkerScratch,
+  ): Promise<{ readonly path: string; readonly lines: number } | null> {
+    const lines = observedSurfaceLines(this.o.rt)
+    if (lines.length === 0) return null
+    const dir = join(scratch.root, 'shared')
+    const path = join(dir, 'observed-surface.jsonl')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path, `${lines.join('\n')}\n`)
+    scratch.shareWithWorker(dir, path)
+    this.o.counter('coordinator.observed_surface_lines', lines.length)
+    return { path: scratch.shown(path), lines: lines.length }
   }
 
   private async finish(args: ToolArgs): Promise<string> {

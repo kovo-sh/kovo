@@ -34,6 +34,10 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { SwarmWorkspace } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import { runCoordinator } from '../src/server/experiments/coding-swarm-coord-v2/coordinator-loop.ts'
+import type { AdaptiveWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ENGINE_ID = 'coding-swarm-coord-v2'
@@ -293,7 +297,9 @@ process.env.KOVO_WORKER_CONCURRENCY = '2'
 
 describe('coding-swarm-coord-v2 engine', () => {
   it('maps with bash, spawns 2 disjoint workers, waits for reports, follows up, finishes (append-only KV prefix)', async () => {
-    const coordinator: Script = turn => {
+    // `wait_workers` wakes on any swarm event (a board post can precede the first report): re-wait until one lands.
+    let followedUp = false
+    const coordinator: Script = (turn, req) => {
       if (turn === 0) return reply('map', [bash('grep -rn "route(" . | sort')])
       if (turn === 1)
         return reply('dispatch', [
@@ -312,12 +318,15 @@ describe('coding-swarm-coord-v2 engine', () => {
           ],
           ['spawn_worker', { area: 'billing-api', goal: 'invoice ownership' }],
         ])
-      if (turn === 2) return reply('collect', [['wait_workers', {}]])
-      if (turn === 3)
-        return reply('follow up', [
-          ['spawn_worker', { area: 'billing-api', goal: 'invoice ownership' }],
-        ])
-      return reply('done', [['finish', { summary: 'items + billing confirmed, admin gated' }]])
+      if (followedUp)
+        return reply('done', [['finish', { summary: 'items + billing confirmed, admin gated' }]])
+      const last = req.messages.at(-2)?.content ?? ''
+      if (turn === 2 || !last.startsWith('{') || JSON.parse(last).reports.length === 0)
+        return reply('collect', [['wait_workers', {}]])
+      followedUp = true
+      return reply('follow up', [
+        ['spawn_worker', { area: 'billing-api', goal: 'invoice ownership' }],
+      ])
     }
     const { port, seen } = scriptedLlm(coordinator, areaWorker)
     const { rt, counters, workspaces, turns } = runtime(port)
@@ -336,7 +345,10 @@ describe('coding-swarm-coord-v2 engine', () => {
     assert.equal(workspaces.released, 4, 'zero leaked workspaces')
 
     const coord = seen.filter(s => s.id === 'coordinator')
-    assert.equal(coord.length, 5)
+    const waits = coord.slice(3, -1).map(c => JSON.parse(toolResults(c).at(-1)!.content))
+    assert.ok(waits.length >= 1)
+    for (const w of waits)
+      assert.ok(w.wokeOn.length >= 1, 'every wait_workers names its wake event')
     // Real shell output of the coordinator's architecture mapping reaches its next turn.
     assert.match(toolResults(coord[1]!)[0]!.content, /exit=0\n\.\/api\/admin\.js:1:route\('POST'/)
     const dispatched = toolResults(coord[2]!)
@@ -346,11 +358,10 @@ describe('coding-swarm-coord-v2 engine', () => {
     assert.match(dispatched[1]!, /^spawned w2 on area 'admin-api'/)
     assert.match(dispatched[2]!, /refused: all 2 worker slots are busy .*Call wait_workers\(\)/)
     // Structured reports of the finished worker(s), slot facts and board entries.
-    const waited = JSON.parse(toolResults(coord[3]!).at(-1)!.content) as {
-      reports: Record<string, unknown>[]
-      slots: { target: number }
-    }
+    const waited = waits.at(-1) as { reports: Record<string, unknown>[]; slots: { target: number } }
     assert.ok(waited.reports.length >= 1)
+    const earlier = waits.slice(0, -1).flatMap(w => w.reports as Record<string, unknown>[])
+    waited.reports.unshift(...earlier)
     for (const r of waited.reports)
       assert.deepEqual(Object.keys(r).sort(), [
         'area',
@@ -364,7 +375,7 @@ describe('coding-swarm-coord-v2 engine', () => {
         'workerId',
       ])
     assert.equal(waited.slots.target, 2)
-    assert.match(toolResults(coord[4]!).at(-1)!.content, /^spawned w3 on area 'billing-api'/)
+    assert.match(toolResults(coord.at(-1)!).at(-1)!.content, /^spawned w3 on area 'billing-api'/)
     // `finish` drains in-flight workers; its result (the remaining reports) lands in the durable transcript.
     const finishTurn = turns.filter(t => t.sessionId === 'run-coord-v2:coordinator').at(-1)!
     assert.equal(finishTurn.toolName, 'finish')
@@ -454,6 +465,167 @@ describe('coding-swarm-coord-v2 engine', () => {
     assert.equal(counters.get('coding_swarm_coord_v2.stop.floor_complete'), 1)
     assert.equal(res.turnsUsed, 0)
     assert.equal(workspaces.opened.length, 0)
+  })
+})
+
+describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
+  /** Works until steered: `ls` with an empty stdin, an optional board post, then live probes forever. */
+  const untilSteered =
+    (post: boolean): Script =>
+    (turn, req) => {
+      if (req.messages.some(m => m.role === 'user' && m.content?.includes('[coordinator message]')))
+        return reply('steered: wrapping up')
+      if (turn === 0) return reply('orient', [bash('ls api', '')])
+      if (turn === 1 && post)
+        return reply('post', [bash('kovo-board fact handler api/items.js reads any owner')])
+      return reply('probe', [bash('kovo-run', "await kovo.get('alice', '/api/items/2')")])
+    }
+  const steer: Script = turn => {
+    if (turn === 0)
+      return reply('go', [['spawn_worker', { area: 'items-api', goal: 'item ownership' }]])
+    if (turn === 1 || turn === 3) return reply('wait', [['wait_workers', {}]])
+    if (turn === 2)
+      return reply('nudge', [['message_worker', { workerId: 'w1', message: 'prove it now' }]])
+    if (turn === 4)
+      return reply('late', [['message_worker', { workerId: 'w1', message: 'too late' }]])
+    return reply('done', [['finish', { summary: 's' }]])
+  }
+
+  async function steeredRun(o: { post: boolean; rampOnCall: number | null; surface: boolean }) {
+    const { port, seen } = scriptedLlm(steer, untilSteered(o.post))
+    const fixture = runtime(port)
+    const dirs = new Map<string, string>()
+    const templates = o.surface
+      ? [{ method: 'GET', pathTemplate: '/api/items/{id}', opId: 'getItem' }]
+      : []
+    const rt: MinimalSwarmRuntime = {
+      ...fixture.rt,
+      vault: { listTemplates: () => templates, roleDenialCount: () => 0 },
+      async openWorkspace(id, signal) {
+        const ws = await fixture.rt.openWorkspace!(id, signal)
+        dirs.set(id, ws.scratchDir)
+        return ws
+      },
+    }
+    let target = 1
+    let rampCalls = 0
+    const pool: AdaptiveWorkerConcurrency = {
+      initialConcurrency: 1,
+      maxConcurrency: 2,
+      get target() {
+        return target
+      },
+      tryRamp: () => {
+        if (++rampCalls !== o.rampOnCall) return false
+        target = 2
+        return true
+      },
+      noteActive: () => {},
+    }
+    const failures: unknown[] = []
+    const result = await runCoordinator({
+      rt,
+      llm: port,
+      board: new MinimalSwarmBoard(() => {}),
+      ledger: createSwarmRunLedger(),
+      target: `${origin}/`,
+      sessionPrefix: 'run-steer',
+      signal: new AbortController().signal,
+      admitTurn: () => seen.length < 80,
+      pool,
+      budgetUsd: 50,
+      deadline: { kind: 'none' },
+      contextWindow: 200_000,
+      toolOutputMaxBytes: 16_384,
+      scratchRoot: tempDir('kovo-coord-v2-steer-'),
+      facts: {
+        target: `${origin}/`,
+        origins: [origin],
+        personas: [],
+        oracles: ['bola'],
+        sourceMounted: true,
+        floorSummary: 'none',
+      },
+      counter: () => {},
+      failRun: err => void failures.push(err),
+      now: Date.now,
+    })
+    assert.deepEqual(failures, [])
+    const coord = seen.filter(s => s.id === 'coordinator')
+    const waits = [coord[2]!, coord[4]!].map(c => JSON.parse(toolResults(c).at(-1)!.content))
+    return { result, seen, coord, waits, dirs }
+  }
+
+  it('wakes on a slot unlock (not only a worker exit) with raw live per-worker facts; empty stdin runs', async () => {
+    const { result, seen, coord, waits } = await steeredRun({
+      post: false,
+      rampOnCall: 3,
+      surface: false,
+    })
+    assert.deepEqual(waits[0].wokeOn, ['slot_unlocked'])
+    assert.deepEqual(waits[0].reports, [])
+    assert.equal(waits[0].slots.target, 2)
+    const [live] = waits[0].running
+    assert.deepEqual(Object.keys(live).sort(), [
+      'area',
+      'elapsedSec',
+      'liveProbes',
+      'proveCalls',
+      'status',
+      'turns',
+      'workerId',
+    ])
+    assert.deepEqual([live.workerId, live.status, live.proveCalls], ['w1', 'running', 0])
+    assert.ok(live.turns >= 2 && live.liveProbes >= 1, JSON.stringify(live))
+    // `stdin: ""` is no stdin: the plain `ls` ran in the sandbox (never an exit=2 usage error).
+    const ls = toolResults(seen.filter(s => s.id === 'w1')[1]!)[0]!.content
+    assert.match(ls, /^exit=0\n.*items\.js/s)
+    assert.doesNotMatch(coord[0]!.req.messages[1]!.content!, /Observed runtime surface/)
+    assert.equal(result.stop, 'finished')
+  })
+
+  it('wakes on a board post; message_worker steers the warm session; opening points at the observed surface', async () => {
+    const { result, seen, coord, waits, dirs } = await steeredRun({
+      post: true,
+      rampOnCall: null,
+      surface: true,
+    })
+    assert.deepEqual(waits[0].wokeOn, ['board_update'])
+    assert.deepEqual(waits[0].reports, [])
+    assert.match(waits[0].board.join('\n'), /handler api\/items\.js reads any owner/)
+    // The steering note lands in the SAME conversation (no reset), append-only: the KV prefix is preserved.
+    assert.match(toolResults(coord[3]!).at(-1)!.content, /^queued for w1/)
+    const w1 = seen.filter(s => s.id.startsWith('w1'))
+    assert.ok(w1.every(s => s.id === 'w1'))
+    assert.ok(w1.at(-1)!.req.messages.some(m => m.content === '[coordinator message] prove it now'))
+    assertAppendOnly(seen)
+    assert.equal(waits[1].reports[0].summary, 'steered: wrapping up')
+    assert.match(
+      toolResults(coord[5]!).at(-1)!.content,
+      /^message_worker refused: w1 is not running/,
+    )
+    assert.equal(result.reports.length, 1)
+    // Coordinator opening: a 1-line pointer to the raw observed surface (jq-able JSON lines).
+    const opening = coord[0]!.req.messages[1]!.content!
+    assert.match(
+      opening,
+      /Observed runtime surface: 1 raw JSON lines .* at \/kovo-scratch\/shared\/observed-surface\.jsonl/,
+    )
+    const file = join(dirs.get('coordinator')!, 'shared', 'observed-surface.jsonl')
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+      source: 'wire',
+      method: 'GET',
+      pathTemplate: '/api/items/{id}',
+      opId: 'getItem',
+    })
+    // Workers see their assigned area as the starting focus, never an unassigned focus line.
+    const brief = w1[0]!.req.messages[1]!.content!
+    assert.match(
+      brief,
+      /### \(a\) Suggested starting focus for this worker:\n- items-api \(your assigned area/,
+    )
+    assert.doesNotMatch(brief, /none assigned/)
+    assert.match(brief, /send a live kovo-run probe right away/)
   })
 })
 

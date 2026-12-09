@@ -1049,10 +1049,9 @@ export class Execution extends ExecutionScheduling {
         signal,
         secrets,
         ...(labRetest ? { labRetest } : {}),
-        // Per-project `kovo.repoExec` Tier-2 opt-out (absent = public-registry installs allowed).
-        ...(this.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false
-          ? { allowPublicRegistryDeps: false }
-          : {}),
+        // Stored per-project `kovo.repoExec` Tier-2 opt-out → required policy, converted once here (absent = allowed).
+        registryPolicy:
+          this.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false ? 'offline_only' : 'allow_public',
         onUsage: u => this.storage.recordLlmSpend(run.id, { usd: u.costUsd, tokens: u.inputTokens + u.outputTokens }),
         onCounter: counter => this.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, { counter }),
       })

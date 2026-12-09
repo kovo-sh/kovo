@@ -132,6 +132,7 @@ test('SL3-07-01: validate keeps node_modules/.bin symlinks for Tier 1 (deps copi
   symlinkSync('../left/index.js', join(repo, 'node_modules', '.bin', 'left'))
   const res = await withDockerShim(() =>
     verifyPatchApplicability({
+      registryPolicy: 'allow_public',
       repoRoot: repo,
       repo: 'app',
       diff: APP_DIFF,
@@ -165,7 +166,7 @@ test('SL3-07-02: allowPublicRegistryDeps=false skips egress and surfaces public_
       codeLocations: [{ repo: 'app', file: 'src/app.js', startLine: 2, endLine: 2 }],
       backend,
       testCommand: 'npm test',
-      allowPublicRegistryDeps: false,
+      registryPolicy: 'offline_only',
     })
     assert.equal(existsSync(marker), false, 'opt-out must not start any container')
     return res
@@ -188,7 +189,7 @@ test('SL3-07-02: allowPublicRegistryDeps=false skips egress and surfaces public_
       repo: 'app',
       reposDir,
       backend,
-      allowPublicRegistryDeps: false,
+      registryPolicy: 'offline_only',
       candidatePatch: {
         diff: APP_DIFF,
         fixBefore: '  return true',
@@ -214,6 +215,7 @@ test('SL3-07-03: a failed offline rebuild is dependency_rebuild_failed (toolchai
     return cmd === 'npm rebuild' ? ok({ exitCode: 1, stderr: 'gyp ERR! offline' }) : ok()
   }
   const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: makeRepo(NPM_FILES),
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -267,6 +269,7 @@ test('SL3-07-05: an unrelated vendor/ never selects Tier 1 for a lockfile repo w
     return ok()
   }
   const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -295,6 +298,7 @@ test('SL3-07-05: an unrelated vendor/ never selects Tier 1 for a lockfile repo w
   assert.equal(selectRepoExecToolchain(goRepo), null)
   assert.deepEqual(detectPreinstalledDeps(goRepo), ['vendor'])
   const goRes = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: goRepo,
     command: 'go test ./...',
     image: 'kovo-worker:test',

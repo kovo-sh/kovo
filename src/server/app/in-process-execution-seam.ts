@@ -10,9 +10,17 @@
  * session's handle-classified principals (`projectV9Principals`) are replaced by the declared ones before the seam is
  * built, so the broker's principal tiers, the arm scope and the persona ledger never guess from a handle.
  *
- * `dispose()` drains the run session + graph scope (idempotent); every per-cell counter lives on the returned handle.
+ * Ports are bound exactly as a hosted run binds them (Council #43 W0-05): the white-box repo is mounted under the
+ * project's `/repos` root (the session resolves it like any synced repo; black-box mounts none), and the run's ONE
+ * `ScopedBrowser` is grant-bound by the shared `bindLiveSeamBrowser` (it backs both `rt.browser` and the prove host's
+ * `kovo.browser`). `seam.browser_bound` / `seam.in_process.repo_*` report what was bound.
+ *
+ * `dispose()` drains the run session + graph scope and removes the cell's repo mount (idempotent); every per-cell
+ * counter lives on the returned handle.
  */
 import { randomUUID } from 'node:crypto'
+import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { createPersona, newProject, newRun, runCommand } from '../../domain.ts'
 import { createProjectPersona } from '../boundary/custody/vault.ts'
 import { buildV9LiveSeam, type V9Option7ExecutionSeam } from '../engine/index.ts'
@@ -20,6 +28,7 @@ import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import { createLlmTurnSource } from '../orchestration/run-session-turn-sources.ts'
+import { projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
 import type { Run, Store } from '../store.ts'
 import { composeRun, type RunComposeDeps } from './compose/compose-run.ts'
@@ -42,8 +51,17 @@ export type InProcessServices = Pick<
   'broker' | 'personaAuth' | 'canaryBroker' | 'browser' | 'backend'
 >
 
+/**
+ * The cell's source binding: `whitebox` mounts `repoDir` (a CoW clone, never the operator's checkout itself) under the
+ * project's `/repos` root, where the session resolves it exactly like a synced repo; `blackbox` mounts nothing.
+ */
+export type InProcessRepoBinding =
+  | { readonly kind: 'whitebox'; readonly repoDir: string }
+  | { readonly kind: 'blackbox' }
+
 export interface InProcessExecutionSeamOptions {
   readonly storage: Store
+  readonly repo: InProcessRepoBinding
   readonly services: InProcessServices
   /** Target origin (the run's ONE approved seed). */
   readonly target: string
@@ -75,8 +93,52 @@ export interface InProcessExecutionSeam {
   dispose(): Promise<void>
 }
 
-/** Project + vault personas + an approved, scoped run, through the domain schemas (every default is the domain's). */
-function createApprovedRun(opts: InProcessExecutionSeamOptions): Run {
+/** Mount segment of the cell repo (`/repos/cell/<name>`); a name `listMountedRepos` would skip falls back to `repo`. */
+const mountName = (repoDir: string): string => {
+  const name = basename(repoDir).replace(/[^A-Za-z0-9_.-]/g, '_')
+  return /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(name) && name.length <= 128 ? name : 'repo'
+}
+
+/** White-box: CoW-clone the repo under the project's repos root; returns the mount owner dir to remove at dispose. */
+function mountCellRepo(
+  storage: Store,
+  projectId: string,
+  repo: InProcessRepoBinding,
+): string | null {
+  switch (repo.kind) {
+    case 'blackbox':
+      return null
+    case 'whitebox': {
+      const source = resolve(repo.repoDir)
+      const owner = join(projectReposDir(storage.directory, projectId), 'cell')
+      mkdirSync(owner, { recursive: true })
+      try {
+        // COPYFILE_FICLONE reflinks where the filesystem supports it and copies otherwise; symlinks stay verbatim.
+        cpSync(source, join(owner, mountName(source)), {
+          recursive: true,
+          verbatimSymlinks: true,
+          mode: fsConstants.COPYFILE_FICLONE,
+        })
+      } catch (err) {
+        rmSync(owner, { recursive: true, force: true })
+        throw err
+      }
+      return owner
+    }
+    default:
+      return assertNeverRepo(repo)
+  }
+}
+
+function assertNeverRepo(repo: never): never {
+  throw new Error(`unknown in-process repo binding: ${JSON.stringify(repo)}`)
+}
+
+/** Project (+ its repo mount) and an approved run; a failed approval removes the mount before the error propagates. */
+function createApprovedRun(opts: InProcessExecutionSeamOptions): {
+  run: Run
+  repoMount: string | null
+} {
   const { storage } = opts
   const project = storage.createProject(
     newProject.parse({
@@ -86,6 +148,19 @@ function createApprovedRun(opts: InProcessExecutionSeamOptions): Run {
       environment: opts.environment,
     }),
   )
+  const repoMount = mountCellRepo(storage, project.id, opts.repo)
+  try {
+    return { run: approveRun(opts, project.id), repoMount }
+  } catch (err) {
+    if (repoMount) rmSync(repoMount, { recursive: true, force: true })
+    throw err
+  }
+}
+
+/** Vault personas + an approved, scoped run, through the domain schemas (every default is the domain's). */
+function approveRun(opts: InProcessExecutionSeamOptions, projectId: string): Run {
+  const { storage } = opts
+  const project = { id: projectId }
   const seeds = storage.project(project.id).seeds
   const personaIds = opts.personas.map(
     p =>
@@ -166,27 +241,41 @@ function declaredPrincipals(
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
 ): Promise<InProcessExecutionSeam> {
-  const run = createApprovedRun(opts)
+  const { run, repoMount } = createApprovedRun(opts)
+  const removeRepoMount = (): void => {
+    if (repoMount) rmSync(repoMount, { recursive: true, force: true })
+  }
   const counters = new Map<string, number>()
   const bump = (name: string, by = 1): void =>
     void counters.set(name, (counters.get(name) ?? 0) + by)
   const { storage, services } = opts
-  const graph = composeRun(
-    {
-      storage,
-      ...services,
-      profiles: privateModelProfiles(storage),
-      signal: opts.signal,
-      maxDurationMs: opts.maxDurationMs,
-      permitted: (r, origin) =>
-        r.candidates.some(c => c.origin === origin && r.approved.includes(c.id)),
-    },
-    run,
-  )
+  let graph: ReturnType<typeof composeRun>
+  try {
+    graph = composeRun(
+      {
+        storage,
+        ...services,
+        profiles: privateModelProfiles(storage),
+        signal: opts.signal,
+        maxDurationMs: opts.maxDurationMs,
+        permitted: (r, origin) =>
+          r.candidates.some(c => c.origin === origin && r.approved.includes(c.id)),
+      },
+      run,
+    )
+  } catch (err) {
+    removeRepoMount()
+    throw err
+  }
   const source = createLlmTurnSource()
   let session: RunSession | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
+    // Fail closed: the session must resolve exactly the declared source mode (a white-box cell never runs black-box).
+    if ((opts.repo.kind === 'whitebox') !== (session.repoDir !== null))
+      throw new Error(
+        `in-process cell ${opts.repo.kind} repo binding did not resolve (repoDir=${session.repoDir})`,
+      )
     const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
     session.personaLedger.registerPrincipals(declared.principals)
     const bound = Object.create(session, {
@@ -196,6 +285,8 @@ export async function createInProcessExecutionSeam(
     const seam = buildV9LiveSeam(bound)
     bump('seam.in_process.cells_bound')
     bump('seam.in_process.declared_personas', opts.personas.length)
+    bump(`seam.in_process.repo_${opts.repo.kind}`)
+    bump(seam.browser ? 'seam.browser_bound' : 'seam.in_process.browser_unbound')
     const principals = declared.principals.map(p => ({
       id: p.id,
       tenantId: p.tenantId,
@@ -211,15 +302,20 @@ export async function createInProcessExecutionSeam(
       principals,
       counters: () => ({ ...graph.trace.snapshot(), ...Object.fromEntries(counters) }),
       dispose: () =>
-        (disposing ??= opened.dispose().then(report => {
-          bump('seam.in_process.scope_disposed', report.disposed)
-          if (report.errors.length > 0)
-            bump('seam.in_process.scope_dispose_errors', report.errors.length)
-        })),
+        (disposing ??= opened
+          .dispose()
+          .then(report => {
+            bump('seam.in_process.scope_disposed', report.disposed)
+            if (report.errors.length > 0)
+              bump('seam.in_process.scope_dispose_errors', report.errors.length)
+          })
+          .finally(removeRepoMount)),
     }
   } catch (err) {
     // Fail closed: a cell that could not bind releases its run scope before the bind error propagates.
-    const report = await (session ? session.dispose() : graph.scope.drainAndDispose())
+    const report = await (session ? session.dispose() : graph.scope.drainAndDispose()).finally(
+      removeRepoMount,
+    )
     if (report.errors.length > 0)
       throw new AggregateError([err, ...report.errors], 'cell bind failed')
     throw err

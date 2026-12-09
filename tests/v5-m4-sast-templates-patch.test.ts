@@ -240,6 +240,7 @@ test('M4-T6: Gates 4 and 6 never pass offline; a route-disabling patch is never 
   const fixAfter = '  const id = Number.parseInt(String(req.query.id ?? "1"), 10)\n  res.json(db.query("SELECT * FROM orders WHERE id = $1", [id]))'
 
   const result = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: 'run-m4',
     finding: {
       id: 'finding-m4', origin: 'http://127.0.0.1:3000', title: 'SQL injection', cwe: 'CWE-89',
@@ -268,6 +269,7 @@ test('M4-T6: Gates 4 and 6 never pass offline; a route-disabling patch is never 
   // A route-disabling patch: without a lab, Gate 4 is undecided (only the Gate-6 before/after baseline replay
   // can show breaks_callers), so it must never be certified attacker_only or pass Gates 4/6.
   const breaking = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: 'run-m4-b',
     finding: {
       id: 'finding-m4-b', origin: 'http://127.0.0.1:3000', title: 'Broken patch', cwe: 'CWE-89',

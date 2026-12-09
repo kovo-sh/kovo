@@ -169,6 +169,8 @@ export interface MinimalWorkerOptions {
   readonly familyPriorityRanks?: FamilyPriorityRanks
   /** Optional distinct starting focus family assigned to this worker slot (hint, not a lock-in). */
   readonly suggestedFocusFamily?: string
+  /** Live steering queue (coordinator `message_worker`): drained at each turn boundary into one appended user turn. */
+  readonly steeringInbox?: string[]
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
   readonly deadlineMs?: number
@@ -282,6 +284,9 @@ class MinimalCodingWorker {
         await this.append({ role: 'user', content })
       }
       this.seenSeq = delta.seq
+      const steer = this.o.steeringInbox?.splice(0).join('\n')
+      if (steer)
+        await this.append({ role: 'user', content: steer }, { metadata: { steering: true } })
       await this.checkpointIfOverflowing()
       if (!this.o.admitTurn()) {
         stopReason = 'budget'
@@ -441,6 +446,7 @@ class MinimalCodingWorker {
         maxBytes: Math.floor(spare * (cp ? 0.4 : 0.5)),
         fullMapPath: this.scratch.shown(mapPath),
         ...(surfaceJsonl ? { surfaceJsonlPath: this.scratch.shown(surfaceJsonl.path) } : {}),
+        ...(this.o.suggestedFocusFamily ? { focusLabel: this.o.suggestedFocusFamily } : {}),
       })
       if (rendered.omitted > 0) {
         this.counter('brief.surface_map_omitted', rendered.omitted)
@@ -549,7 +555,8 @@ class MinimalCodingWorker {
     const sandbox = workspace?.sandbox ?? rt.sandbox
     // Unmounted host scratch is invisible to the run sandbox: only then are scratch reads served host-side.
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.isHostPath(p)))) {
-      if (stdin !== undefined) {
+      if (stdin !== undefined && stdin.length > 0) {
+        // An empty `stdin: ""` is no stdin (identical to omitted): only real stdin needs a builtin.
         return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
       }
       this.counter('tool.sandbox_exec')

@@ -437,6 +437,8 @@ export function renderAdvisorySurfaceMap(
     readonly maxBytes?: number
     readonly fullMapPath?: string
     readonly surfaceJsonlPath?: string
+    /** The worker's assigned focus label, rendered in (a) when it names no listed family. */
+    readonly focusLabel?: string
   } = {},
 ): RenderedAdvisoryMap {
   if (map.families.length === 0 && map.compiledActions.length === 0)
@@ -460,7 +462,9 @@ export function renderAdvisorySurfaceMap(
       '### (a) Suggested starting focus for this worker:',
       map.suggestedFocus
         ? line(map.suggestedFocus)
-        : '- (none assigned — pick from the top untouched high-priority families below)',
+        : opts.focusLabel
+          ? `- ${opts.focusLabel} (your assigned area: no listed family matches it exactly; map it from source + below)`
+          : '- (none assigned — pick from the top untouched high-priority families below)',
       '### (b) Remaining untouched high-priority families:',
       ...(map.untouchedFamilies.length > 0
         ? map.untouchedFamilies.map(line)
