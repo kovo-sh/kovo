@@ -4,7 +4,8 @@
  *
  *   - explore (`kovo-run`, script on a heredoc / `stdin`): one zero-custody round (`rt.kernel.runExploreScript`) that
  *     never settles. Rendered as a `[r<N>]` table of the host-recorded exchanges (persona, method, path, status,
- *     length, host-scrubbed preview), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
+ *     length, host-scrubbed preview, and — when the host archived it — the container path, content type, size and
+ *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
  *     `console.*` lines, `kovo.note` labels, and the return value;
  *   - prove (`kovo-run --prove <oracle> [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
  *     confirmation kernel (`rt.kernel.runProofScript`). A confirmation renders as a slim JSON verdict; a rejection as
@@ -18,6 +19,7 @@ import type {
   ExploreScriptOutcome,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 
 /** Parsed `kovo-run` arguments. `prove` absent = explore mode (no other flag is accepted there). */
 export interface KovoRunArgs {
@@ -98,6 +100,16 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
+/** `body: <container path> <content type> <N> B [truncated]` for an archived exchange (or its write failure). */
+function archiveLineOf(ex: ProveExploreExchange): string | undefined {
+  const a = ex.archive
+  if (a) {
+    const parts = [a.artifact, a.contentType || 'unknown-type', `${a.bodyBytes} B`]
+    return `body: ${[...parts, a.bodyTruncated ? 'bodyTruncated' : ''].filter(Boolean).join(' ')}`
+  }
+  return ex.archiveError ? `body: archive failed (${ex.archiveError})` : undefined
+}
+
 /** Explore round as a compact table: `[r<N>]` header, one line per exchange, console, notes, return value. */
 export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
   const n = out.exchanges.length
@@ -108,6 +120,8 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
       `#${i + 1} ${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)` +
         `${snippet ? ` ${snippet}` : ''}`,
     )
+    const archived = archiveLineOf(ex)
+    if (archived) lines.push(`   ${archived}`)
   })
   // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
   const ids = out.exchanges.flatMap((ex, i) =>

@@ -200,6 +200,7 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
+    "src/server/verify/coding-prove/prove-explore.ts::createProveDisabledState",
     "src/server/verify/floor/floor-recipe-engine.ts::buildReplayReceipt",
     "src/server/verify/floor/floor-recipes.ts::FLOOR_RECIPE_IDS",
     "src/server/verify/floor/floor-recipes.ts::browserSinkEnvelopeFromSteps",
@@ -684,6 +685,12 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-explore.ts::createProveDisabledState",
+      "owner": "c41-w0b-explore-archive-state",
+      "ticket": "C41-W1B-PROVE-HOST-STATE-BINDING",
+      "expires": "2026-12-22"
     },
     {
       "key": "src/server/verify/floor/floor-recipe-engine.ts::buildReplayReceipt",
