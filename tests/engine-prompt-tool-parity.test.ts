@@ -37,8 +37,7 @@ const CAPABILITY_MATRIX: readonly Capabilities[] = [
   { repo: true, sandbox: true },
   { repo: false, sandbox: false },
 ]
-const label = (c: Capabilities): string =>
-  `repo=${c.repo} sandbox=${c.sandbox}`
+const label = (c: Capabilities): string => `repo=${c.repo} sandbox=${c.sandbox}`
 
 const names = (tools: readonly { readonly function: { readonly name: string } }[]): string[] =>
   tools.map(t => t.function.name)
