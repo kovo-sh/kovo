@@ -7,17 +7,28 @@
  *   - persona split: page documents are fetched as the first credentialed persona (same-origin redirects followed by
  *     hand, scope-jailed by origin); static build chunks are public assets and are fetched as the anonymous persona,
  *     so a chunk is never a persona-bearing (differential) exchange;
- *   - output: compiled 40-hex Server Action identities bound to their page route, as `POST <page>#next-action:<id>`.
+ *   - `[param]` binding: authenticated landing / page bodies (HTML, RSC flight, JSON) are indexed for structural id
+ *     candidates (`next-route-param-bodies.ts`), so a 200 landing that redirects client-side (no 307 to follow) still
+ *     materializes `/<scope>/:id/...` page templates with this session's ids;
+ *   - output: compiled 40/42-hex Server Action identities (validated by the shared `#next-action:` wire-target rule)
+ *     bound to their page route, as `POST <page>#next-action:<id>`.
  */
 import type { RuntimeHttpResponse, RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import { appRouterCanonicalPaths } from '../discovery/next-flight-canonical.ts'
 import {
   NextPageChunkHarvester,
   extractNextPageChunkRefs,
+  liveAppRouterPageSeeds,
 } from '../discovery/next-page-chunk-harvest.ts'
+import {
+  bindRouteParamCandidates,
+  noteRouteParamBody,
+  routeParamCandidatesFor,
+} from '../discovery/next-route-param-bodies.ts'
 import { NextServerActionLedger } from '../discovery/nextjs-server-actions.ts'
 import { PHASE0_INNER_CONCURRENCY } from '../discovery/providers/phase0/origin-runtime.ts'
 import { extractHtmlLinksAndScripts } from '../discovery/providers/phase0/surface-parsers.ts'
+import { stripSyntheticOperationFragment } from '../protocol/wire-target.ts'
 import { resolveNextPostHarvestPageLaneRequests } from '../run-safety-budgets.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 import type { RuntimeSurfaceDeps } from './kovo-scan-runtime-surface.ts'
@@ -123,12 +134,20 @@ export function createNextActionHarvest(deps: RuntimeSurfaceDeps): NextActionHar
     const scripts = extractNextPageChunkRefs(landing.res.body, onTruncate)
     // A landing document without App Router client chunks has no authenticated chunks to inspect.
     if (scripts.length === 0) return []
-    ceiling = resolveNextPostHarvestPageLaneRequests(
-      ledger.appRouterPageSeeds(deps.repoDir ?? undefined).length,
-    )
+    // Repo page templates plus `[param]` App Router page chunk paths the landing names (black-box parity).
+    const extraSeeds = liveAppRouterPageSeeds(scripts, ledger.hints())
+    const templates = [
+      ...new Set(
+        [...ledger.appRouterPageSeeds(deps.repoDir ?? undefined), ...extraSeeds].map(s => s.route),
+      ),
+    ]
+    ceiling = resolveNextPostHarvestPageLaneRequests(templates.length)
     const links = [...new Set([...first.links, ...appRouterCanonicalPaths(landing.res.body)])]
+    // Run-scoped candidate index (WeakMap-keyed): only this persona's authenticated 200 bodies feed it.
+    const paramScope = {}
     const visit = async (url: URL, body: string) => {
       const page = extractHtmlLinksAndScripts(body, deps.origin)
+      noteRouteParamBody(paramScope, body)
       await harvester.harvestPage(url.href, body)
       for (const path of [...page.links, ...appRouterCanonicalPaths(body)]) {
         if (!links.includes(path)) links.push(path)
@@ -141,24 +160,40 @@ export function createNextActionHarvest(deps: RuntimeSurfaceDeps): NextActionHar
       ...(deps.repoDir ? { reposDir: deps.repoDir } : {}),
       scripts,
       links,
-      concreteUrls: [landing.url.pathname],
+      // Query strings stay: `?<name>Id=<id>` redirect targets bind `:param` templates by stem.
+      concreteUrls: [`${landing.url.pathname}${landing.url.search}`],
+      extraSeeds,
+      ids: () =>
+        bindRouteParamCandidates(routeParamCandidatesFor(paramScope).candidates, templates),
       shouldStop: () => used >= ceiling,
       visit: async route => {
         const page = await get(persona.name, route)
         if (page?.res.status === 200) await visit(page.url, page.res.body)
-        return page ? [page.url.pathname] : []
+        return page ? [`${page.url.pathname}${page.url.search}`] : []
       },
     })
     if (deps.repoDir) ledger.nameFromBuildManifest(deps.repoDir)
     if (truncated || used >= ceiling) deps.bump('surface.next_actions.harvest_truncated')
-    const hints = ledger.hints().filter(h => h.pageRoute && /^[0-9a-f]{40}$/.test(h.actionId))
-    deps.bump('surface.next_actions.harvested', hints.length)
-    return hints.map(h => ({
-      method: 'POST',
-      pathTemplate: h.pageRoute!,
-      opId: `POST ${h.pageRoute}#next-action:${h.actionId}`,
-      ...(h.exportName ? { exportName: h.exportName } : {}),
-    }))
+    const clipped = routeParamCandidatesFor(paramScope).clipped
+    if (clipped > 0) deps.bump('surface.next_actions.param_candidates_truncated', clipped)
+    const out: HarvestedNextAction[] = []
+    for (const h of ledger.hints()) {
+      if (!h.pageRoute) continue
+      // The shared wire-target rule (40-hex, or 42-hex on Next.js 15+) that later translates this opId to the wire.
+      const wire = stripSyntheticOperationFragment(`${h.pageRoute}#next-action:${h.actionId}`)
+      if (!wire.ok || wire.suffix?.protocol !== 'next-action') {
+        deps.bump('surface.next_actions.malformed_action_id')
+        continue
+      }
+      out.push({
+        method: 'POST',
+        pathTemplate: h.pageRoute,
+        opId: `POST ${h.pageRoute}#next-action:${wire.suffix.opId}`,
+        ...(h.exportName ? { exportName: h.exportName } : {}),
+      })
+    }
+    deps.bump('surface.next_actions.harvested', out.length)
+    return out
   }
   return { observe, harvest }
 }

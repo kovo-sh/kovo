@@ -14,6 +14,10 @@
  *     backstop (`coverage-yield.ts`) so an early-stopping worker pivots to untouched high-ranked families instead of
  *     stalling on a single stale endpoint.
  *
+ * Compiled Next.js Server Actions (`#next-action:<40|42-hex>` opIds harvested from live page chunks) render FIRST in a
+ * dedicated wire-ready section (page path, `Next-Action` id, export name); while any exist, uncompiled static
+ * `#action:<export>` source symbols collapse to a per-family count in the inline brief (the spilled full map keeps them).
+ *
  * Target-agnostic (REST, GraphQL, RPC, Next-Action across any framework) and zero arbitrary numeric item caps:
  * inline rendering is bounded strictly by physical byte budgets (`resolveSwarmSessionBriefMaxBytes`).
  */
@@ -32,6 +36,7 @@ import type {
   RuntimeSurfaceTemplate,
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import type { MinimalSwarmBoard } from './board.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE, type SwarmFloorPersona } from './swarm-floor.ts'
 
@@ -65,6 +70,14 @@ export interface AdvisoryFamilyEntry {
   readonly confirmedCount: number
 }
 
+/** One compiled, wire-ready Server Action: invoke as `POST <pagePath>` with header `Next-Action: <actionId>`. */
+export interface AdvisoryCompiledAction {
+  readonly opId: string
+  readonly pagePath: string
+  readonly actionId: string
+  readonly exportName: string | null
+}
+
 export interface AdvisorySurfaceMapInput {
   readonly frontier?: OpenFrontierSnapshot | null
   readonly wireTemplates?: readonly RuntimeWireTemplate[]
@@ -83,6 +96,8 @@ export interface AdvisorySurfaceMap {
   readonly suggestedFocus: AdvisoryFamilyEntry | null
   readonly untouchedFamilies: readonly AdvisoryFamilyEntry[]
   readonly peerActiveOrConfirmed: readonly AdvisoryFamilyEntry[]
+  /** Compiled `#next-action:` operations (shared wire-target id rule), sorted by page path then id. */
+  readonly compiledActions: readonly AdvisoryCompiledAction[]
 }
 
 export interface RenderedAdvisoryMap {
@@ -137,6 +152,43 @@ interface FamilyAccumulator {
   readonly actionNames: Set<string>
   openObligations: number
   attempts: number
+}
+
+/** Uncompiled static Server Action symbol (`METHOD /page#action:<export>` from the repo route IR): no wire id. */
+const isStaticActionOpId = (opId: string): boolean => opId.includes('#action:')
+
+/** `METHOD /path#next-action:<id>` -> compiled action, validated by the shared wire-target rule; else `null`. */
+function compiledActionOf(
+  opId: string | undefined,
+  exportName: string | undefined,
+): AdvisoryCompiledAction | null {
+  const at = opId?.trim().indexOf(' ') ?? -1
+  if (!opId || at < 0) return null
+  const wire = stripSyntheticOperationFragment(opId.trim().slice(at + 1))
+  if (!wire.ok || wire.suffix?.protocol !== 'next-action') return null
+  return {
+    opId: opId.trim(),
+    pagePath: wire.path,
+    actionId: wire.suffix.opId,
+    exportName: exportName?.trim() || null,
+  }
+}
+
+function collectCompiledActions(input: AdvisorySurfaceMapInput): AdvisoryCompiledAction[] {
+  const byId = new Map<string, AdvisoryCompiledAction>()
+  const templates = [...(input.surfaceTemplates ?? []), ...(input.wireTemplates ?? [])]
+  for (const t of templates) {
+    const exportName =
+      'exportName' in t && typeof t.exportName === 'string' ? t.exportName : undefined
+    const action = compiledActionOf(t.opId, exportName)
+    if (!action) continue
+    const key = `${action.pagePath}#${action.actionId}`
+    const prev = byId.get(key)
+    if (!prev || (!prev.exportName && action.exportName)) byId.set(key, action)
+  }
+  return [...byId.values()].sort(
+    (a, b) => byString(a.pagePath, b.pagePath) || byString(a.actionId, b.actionId),
+  )
 }
 
 function compareAdvisoryFamilies(a: AdvisoryFamilyEntry, b: AdvisoryFamilyEntry): number {
@@ -255,7 +307,8 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
       untouchedFamilies.push(entry)
     }
   }
-  return { families, suggestedFocus, untouchedFamilies, peerActiveOrConfirmed }
+  const compiledActions = collectCompiledActions(input)
+  return { families, suggestedFocus, untouchedFamilies, peerActiveOrConfirmed, compiledActions }
 }
 
 /**
@@ -276,14 +329,26 @@ export function assignStartingFocusFamilies(
   return out
 }
 
-/** One compact, high-signal line per route/RPC family. */
-export function renderAdvisoryFamilyLine(entry: AdvisoryFamilyEntry): string {
+/**
+ * One compact, high-signal line per route/RPC family. `collapseStaticActions` replaces uncompiled `#action:<export>`
+ * opIds with their count (used while compiled wire-ready actions are listed above the families).
+ */
+export function renderAdvisoryFamilyLine(
+  entry: AdvisoryFamilyEntry,
+  opts: { readonly collapseStaticActions?: boolean } = {},
+): string {
+  const staticActions = opts.collapseStaticActions ? entry.opIds.filter(isStaticActionOpId) : []
+  const opIds =
+    staticActions.length > 0 ? entry.opIds.filter(o => !isStaticActionOpId(o)) : entry.opIds
   const parts = [
     entry.rank !== null ? `[rank #${entry.rank + 1}]` : '',
     entry.family,
     `| methods=${entry.methods.join(',') || '?'}`,
     `| paths=${entry.samplePaths.join(',')}`,
-    entry.opIds.length > 0 ? `| opIds=${entry.opIds.join(',')}` : '',
+    opIds.length > 0 ? `| opIds=${opIds.join(',')}` : '',
+    staticActions.length > 0
+      ? `| staticActions=${staticActions.length} (uncompiled source symbols, no Next-Action id)`
+      : '',
     entry.actionNames.length > 0 ? `| actionNames=${entry.actionNames.join(',')}` : '',
     entry.openObligations > 0 ? `| open=${entry.openObligations}` : '',
     entry.siblingTouchedBy.length > 0
@@ -329,34 +394,54 @@ function renderHeadWithinBytes(
   return { text, omitted }
 }
 
+/** Wire-ready compiled Server Action line: exact page path, `Next-Action` header id, and export name. */
+function renderCompiledActionLine(action: AdvisoryCompiledAction): string {
+  const name = action.exportName ? ` | export=${action.exportName}` : ''
+  return `- POST ${action.pagePath} | Next-Action: ${action.actionId}${name} | opId=${action.opId}`
+}
+
 /**
- * Render the Advisory Surface Map with three explicit sections:
+ * Render the Advisory Surface Map: compiled wire-ready Server Actions first (when any), then three sections:
  *   (a) suggested starting focus for THIS worker,
  *   (b) remaining untouched high-priority families,
  *   (c) already-claimed / confirmed families on the peer board.
+ * While compiled actions exist, the inline `text` collapses uncompiled `#action:` symbols per family; `fullText`
+ * (the spilled full map) keeps them.
  */
 export function renderAdvisorySurfaceMap(
   map: AdvisorySurfaceMap,
   opts: { readonly maxBytes?: number; readonly fullMapPath?: string } = {},
 ): RenderedAdvisoryMap {
-  if (map.families.length === 0) return { text: '', fullText: '', omitted: 0 }
-  const lines: string[] = [
-    '## Advisory Surface Map (starting hint & coverage tracker — NOT a single-obligation lock-in)',
-    '### (a) Suggested starting focus for this worker:',
-    map.suggestedFocus
-      ? `- ${renderAdvisoryFamilyLine(map.suggestedFocus)}`
-      : '- (none assigned — pick from the top untouched high-priority families below)',
-    '### (b) Remaining untouched high-priority families:',
-    ...(map.untouchedFamilies.length > 0
-      ? map.untouchedFamilies.map(e => `- ${renderAdvisoryFamilyLine(e)}`)
-      : ['- (none — all listed families have peer activity or confirmations)']),
-    '### (c) Already-claimed / confirmed on peer board (avoid duplicating):',
-    ...(map.peerActiveOrConfirmed.length > 0
-      ? map.peerActiveOrConfirmed.map(e => `- ${renderAdvisoryFamilyLine(e)}`)
-      : ['- (none yet)']),
-  ]
-  const fullText = lines.join('\n')
-  if (opts.maxBytes === undefined) return { text: fullText, fullText, omitted: 0 }
+  if (map.families.length === 0 && map.compiledActions.length === 0)
+    return { text: '', fullText: '', omitted: 0 }
+  const linesFor = (collapseStaticActions: boolean): string[] => {
+    const line = (e: AdvisoryFamilyEntry) =>
+      `- ${renderAdvisoryFamilyLine(e, { collapseStaticActions })}`
+    return [
+      '## Advisory Surface Map (starting hint & coverage tracker — NOT a single-obligation lock-in)',
+      ...(map.compiledActions.length > 0
+        ? [
+            '### Compiled Next.js Server Actions (wire-ready: POST the page path with the exact Next-Action header id):',
+            ...map.compiledActions.map(renderCompiledActionLine),
+          ]
+        : []),
+      '### (a) Suggested starting focus for this worker:',
+      map.suggestedFocus
+        ? line(map.suggestedFocus)
+        : '- (none assigned — pick from the top untouched high-priority families below)',
+      '### (b) Remaining untouched high-priority families:',
+      ...(map.untouchedFamilies.length > 0
+        ? map.untouchedFamilies.map(line)
+        : ['- (none — all listed families have peer activity or confirmations)']),
+      '### (c) Already-claimed / confirmed on peer board (avoid duplicating):',
+      ...(map.peerActiveOrConfirmed.length > 0
+        ? map.peerActiveOrConfirmed.map(line)
+        : ['- (none yet)']),
+    ]
+  }
+  const fullText = linesFor(false).join('\n')
+  const lines = linesFor(map.compiledActions.length > 0)
+  if (opts.maxBytes === undefined) return { text: lines.join('\n'), fullText, omitted: 0 }
   const hint = opts.fullMapPath
     ? `full map: sed -n 'A,Bp' ${opts.fullMapPath}`
     : 'full map truncated at physical brief byte ceiling'
