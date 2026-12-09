@@ -41,7 +41,9 @@ async function runtimeSurface() {
     script: `
       kovo.note('members', Object.keys(kovo).sort().join(','))
       kovo.note('browser', Object.keys(kovo.browser).sort().join(','))
-      try { kovo.mint('__unknown_kind__') } catch (e) {
+      // Computed kind: the static pre-flight linter rejects literal unknown kinds before any round runs.
+      const probeKind = ['__unknown', 'kind__'].join('_')
+      try { kovo.mint(probeKind) } catch (e) {
         kovo.note('mintKinds', /one of: \\[([^\\]]*)\\]/.exec(e.message)[1].split(', ').join(','))
       }
       await kovo.http('alice', { url: '/api/x' })
