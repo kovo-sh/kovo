@@ -417,7 +417,6 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         credentialFingerprintOf: p => `fp-${p}`,
         getRoleDenialWitnesses: () => witnesses,
         ensureAnonControl: async () => undefined,
-        priorRunGrantsOf: () => ({}),
       },
       [mk('x1', order[0], 1), mk('x2', order[1], 2)],
       { oracle: 'intra_tenant_rbac', script: '' },

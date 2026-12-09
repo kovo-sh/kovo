@@ -1565,7 +1565,8 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
   }
   const factLog = {
     size: 1,
-    orderedExchanges: (refs: readonly string[]) => (refs.includes('ex-1') ? [fact] : []),
+    // No refs = the whole run log (the prove host's run-wide `priorRunGrants` read), like `HostFactLog`.
+    orderedExchanges: (refs?: readonly string[]) => (!refs || refs.includes('ex-1') ? [fact] : []),
     getExchange: (id: string) => (id === 'ex-1' ? fact : undefined),
   }
   const frontierDb = (): string => {

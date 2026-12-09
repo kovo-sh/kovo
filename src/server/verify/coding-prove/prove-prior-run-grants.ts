@@ -4,17 +4,17 @@
  * Every recorded exchange outside the settling round becomes a kernel `priorRunGrants` candidate, attributed through the
  * host's configured persona directory; the untouched kernel alone decides which entries are effective owner-tenant grants
  * (`priorRunGrantVeto`). The whole log at settlement time is passed (fail closed toward 0 FP): a sibling grant recorded
- * after the probe may still have raced ahead of it on the target.
+ * after the probe may still have raced ahead of it on the target. A two-round proof's round 1 is prior-run for round 2:
+ * round 1 only confirmed because its own transcript held no effective owner grant, so it can never veto round 2.
+ * Tenancy canary only: an intra-tenant RBAC proof's privileged role-mutation control IS an owner-tenant grant, so wiring
+ * this into RBAC settlement would veto every multi-round RBAC proof (needs proof-scoped exclusion first).
  */
-import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
+import type { TenancyCanaryExchange } from '../../kernel/index.ts'
 import { buildRecordedExchangesFromFactLog } from '../adjudicator/transcript-adjudicator.ts'
 import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
-
-/** A run-wide exchange in the shape both the tenancy-canary and intra-tenant-RBAC kernels consume. */
-export type ProvePriorRunGrant = TenancyCanaryExchange & IntraTenantRbacExchange
 
 export interface ProvePriorRunGrantPersonas {
   readonly personaInfoOf: (persona: string) => {
@@ -28,7 +28,7 @@ function toPriorRunGrant(
   ex: RecordedRequestExchange,
   seq: number,
   dir: ProvePriorRunGrantPersonas,
-): ProvePriorRunGrant {
+): TenancyCanaryExchange {
   const url = new URL(ex.pathAndQuery, ex.origin)
   const persona = ex.persona ?? null
   const info = persona ? dir.personaInfoOf(persona) : { tenant: null, role: null }
@@ -61,7 +61,7 @@ export function provePriorRunGrants(
   evidence: ProveEvidenceBinding,
   round: readonly { readonly exchangeId: string }[],
   dir: ProvePriorRunGrantPersonas,
-): { readonly priorRunGrants?: readonly ProvePriorRunGrant[] } {
+): { readonly priorRunGrants?: readonly TenancyCanaryExchange[] } {
   const factLog = evidenceFactLog(evidence)
   if (!factLog) return {}
   return priorRunGrantCandidates(buildRecordedExchangesFromFactLog(factLog), round, (ex, seq) =>

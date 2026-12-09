@@ -1136,7 +1136,6 @@ export class CodingProveHost {
       credentialFingerprintOf: (p: string) => this.credentialFingerprintOf(p),
       getRoleDenialWitnesses: this.getRoleDenialWitnesses,
       ensureAnonControl: (probe: RecordedRoundExchange) => this.ensureAnonControl(state, probe),
-      priorRunGrantsOf: () => this.priorRunGrantsOf(state),
     }
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext

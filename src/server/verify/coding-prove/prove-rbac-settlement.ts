@@ -85,8 +85,6 @@ export interface ProveRbacSettlementDeps {
       }) => readonly LiveDynamicDenialWitness[])
     | undefined
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
-  /** R305-GRANT-01: run-wide exchanges outside this round, read at kernel time (after host-injected controls). */
-  readonly priorRunGrantsOf: () => { readonly priorRunGrants?: readonly IntraTenantRbacExchange[] }
 }
 
 export interface ProveRbacSettlementResult {
@@ -275,7 +273,6 @@ export async function settleProveIntraTenantRbac(
     ...(tenant ? { targetTenant: tenant } : {}),
     ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
     ...(readbackField ? { readbackField } : {}),
-    ...deps.priorRunGrantsOf(),
   }
   const verdict = deps.kernel.evaluateIntraTenantRbac(rbacInput)
   const resolvedPath = normalizePathTemplate(probe.path)
