@@ -94,7 +94,7 @@ async function runEngineBody(
   const roleMeter = createSwarmRoleMeter()
   try {
     bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
-    if (!('llm' in bridge.runtime)) {
+    if (bridge.runtime.llm === null) {
       // Surfaced, never silent: without a seam LLM port the engine runs its deterministic floor only.
       const detail = { engineId: engine.id }
       const msg = `Kovo Swarm (${engine.id}) has no seam LLM port: deterministic floor only.`

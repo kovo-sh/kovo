@@ -836,6 +836,38 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     assert.equal(zero['terminationReason'], 'completed', 'an attested metric passes through')
   })
 
+  it('surfaces exactly one v9.option7.llm_unbound when the seam has no v9Llm, none when it does', async () => {
+    const unbound = (h: Harness) => h.events.filter(e => e.kind === 'v9.option7.llm_unbound')
+    const bare = harness()
+    let sawLlm: unknown = 'unset'
+    const ok = await runCodingSwarmOnSeam(
+      bare.seam,
+      { id: 'run-1' },
+      engine(async rt => void (sawLlm = cast<{ llm: unknown }>(rt).llm)),
+    )
+    assert.equal(ok, true)
+    assert.equal(sawLlm, null, 'the engine runs its deterministic floor with a null LLM port')
+    assert.deepEqual(unbound(bare), [
+      { kind: 'v9.option7.llm_unbound', detail: { engineId: 'test-engine' } },
+    ])
+
+    const bound = harness()
+    ;(bound.seam as { v9Llm?: V9SeamLlm }).v9Llm = cast<V9SeamLlm>({
+      model: 'm',
+      contextWindow: 8000,
+      turnDriver: async () => [],
+    })
+    assert.equal(
+      await runCodingSwarmOnSeam(
+        bound.seam,
+        { id: 'run-2' },
+        engine(async () => {}),
+      ),
+      true,
+    )
+    assert.deepEqual(unbound(bound), [])
+  })
+
   it('emits v9.option7.failed and seam.onError on engine failure or a crashed pre-swarm stage', async () => {
     const order: string[] = []
     const h = harness({
