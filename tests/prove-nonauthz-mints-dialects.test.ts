@@ -1,5 +1,5 @@
 /**
- * C46 S2a Rung-1 (<5s, real loopback wire): non-authz prove-host capabilities exposed through the dialect catalog.
+ * Prove-host non-authz Rung-1 (<5s, real loopback wire): non-authz prove-host capabilities exposed through the dialect catalog.
  *
  * - `query_differential` advertises `sqli_error`; `compute_expr` advertises `stored`.
  * - `kovo.mint('mathChallenge', { openDelim, closeDelim })` settles a custom-delimiter evaluation, `0` FP on raw echo.
@@ -42,7 +42,7 @@ const evalBetween = (open: string, close: string, text: string): string => {
   )
 }
 
-describe('C46 S2a dialect catalog', () => {
+describe('dialect catalog', () => {
   it('advertises sqli_error for query_differential and stored mode for compute_expr', () => {
     const modesOf = (oracle: string) =>
       DEFAULT_PROVE_DIALECTS_CATALOG.dialects.filter(d => d.oracle === oracle).map(d => d.mode)
@@ -54,7 +54,7 @@ describe('C46 S2a dialect catalog', () => {
   })
 })
 
-describe('C46 S2a compute_expr custom delimiters (same exchange)', () => {
+describe('compute_expr custom delimiters (same exchange)', () => {
   it('confirms [[a*b]] evaluation and never confirms a raw echo', async () => {
     const origin = await startLoopback((req, _body, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -85,7 +85,7 @@ describe('C46 S2a compute_expr custom delimiters (same exchange)', () => {
   })
 })
 
-describe('C46 S2a compute_expr stored mode (store -> afterRead render)', () => {
+describe('compute_expr stored mode (store -> afterRead render)', () => {
   it('confirms an evaluated stored render; 0 FP on a verbatim readback and on a missing baseline', async () => {
     const notes = new Map<string, string>()
     const origin = await startLoopback((req, body, res) => {
@@ -139,7 +139,7 @@ describe('C46 S2a compute_expr stored mode (store -> afterRead render)', () => {
   })
 })
 
-describe('C46 S2a booleanOperands mint counter', () => {
+describe('booleanOperands mint counter', () => {
   it('emits coding_prove.mint.booleanOperands on each booleanOperands mint', async () => {
     const counters: string[] = []
     const host = createCodingProveHost({
