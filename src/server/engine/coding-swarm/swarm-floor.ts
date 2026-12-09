@@ -396,6 +396,9 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   a domSnapshot step's path holds the full rendered DOM. Use it when content or XHR calls only appear after
   client-side JS. A run without a browser fails closed (reasonCode browser_unavailable): fall back to kovo.get /
   kovo.fetchPageBundles.
+- Batch independent live reads in ONE explore script: const [a, b, c] = await Promise.all([kovo.get(P, PATH_A),
+  kovo.get(P, PATH_B), kovo.get(Q, PATH_A)]) sends them concurrently in that one round. Await sequentially when a
+  request needs an earlier response (a created id, a cookie) and for every ordered proof step of the skeletons below.
 - kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
