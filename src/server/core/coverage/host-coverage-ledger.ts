@@ -492,7 +492,12 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
 
   private expandConfirmed(parent: LedgerObligation): void {
     const escalations = this.ports.impactEscalationsFor?.(parent.oracleFamily) ?? []
-    const seeds = planConfirmedExpansion(parent, this.surfaces.values(), this.ports.actors, escalations)
+    const seeds = planConfirmedExpansion(
+      parent,
+      this.surfaces.values(),
+      this.ports.actors,
+      escalations,
+    )
     for (const e of seeds) this.mint(e.signature, 0, e.kind, e.handlerRef, parent.key)
   }
 
@@ -518,7 +523,11 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const f = this.frontier()
     const owed = [...f.pending, ...f.blocked]
     const unparked = owed.filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
-    const obligations = orderObligationsByDiversity(unparked, this.obligations.values(), this.familyRanks)
+    const obligations = orderObligationsByDiversity(
+      unparked,
+      this.obligations.values(),
+      this.familyRanks,
+    )
     const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
     const items: CoverageWorkItem[] = []
     let m = 0
@@ -739,7 +748,12 @@ export class HostCompletionGate {
     const all = this.ledger.allObligations()
     const candidates = open.flatMap(w => (w.kind === 'obligation' ? [w.obligation] : []))
     const leases = all.filter(o => claimed.has(o.key))
-    const obligation = selectDiverseNextObligation(candidates, all, leases, this.ledger.familyPriorityRanks)
+    const obligation = selectDiverseNextObligation(
+      candidates,
+      all,
+      leases,
+      this.ledger.familyPriorityRanks,
+    )
     return obligation && { kind: 'obligation', obligation }
   }
 

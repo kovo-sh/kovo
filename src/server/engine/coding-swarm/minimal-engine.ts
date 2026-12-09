@@ -57,10 +57,7 @@ import {
 } from './coverage-yield.ts'
 import type { CoverageWorkItem } from '../../core/coverage/host-coverage-ledger.ts'
 import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
-import {
-  applyLlmRouteTriage,
-  describeRouteTriage,
-} from '../../core/coverage/llm-route-triage.ts'
+import { applyLlmRouteTriage, describeRouteTriage } from '../../core/coverage/llm-route-triage.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -420,7 +417,8 @@ async function runCodingSwarmMinimal(
     if (areas === null && coverage !== null && withinBudget()) {
       // One tool-less model call ranks the open route families BEFORE any lane claims (claim priority after anti-pileup).
       const triage = await applyLlmRouteTriage({ coverage, llm, counter })
-      if (triage !== null) board.postFact(FLOOR_WORKER_ID, ROUTE_TRIAGE_AREA, describeRouteTriage(triage))
+      if (triage !== null)
+        board.postFact(FLOOR_WORKER_ID, ROUTE_TRIAGE_AREA, describeRouteTriage(triage))
     }
     const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
     const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))

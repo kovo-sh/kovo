@@ -352,7 +352,11 @@ describe('model route-family ranks (llm-route-triage) drive within-tier claim or
     ]
     assert.equal(selectDiverseNextObligation(rows, rows, [])?.key, 'a')
     const ranks = ranksOf(['/api/v1/b', '/api/v1/c'])
-    assert.equal(selectDiverseNextObligation(rows, rows, [], ranks)?.key, 'c', 'ranked c beats unranked a')
+    assert.equal(
+      selectDiverseNextObligation(rows, rows, [], ranks)?.key,
+      'c',
+      'ranked c beats unranked a',
+    )
     assert.deepEqual(
       orderObligationsByDiversity(rows, rows, ranks).map(o => o.key),
       ['c', 'a', 'b'],

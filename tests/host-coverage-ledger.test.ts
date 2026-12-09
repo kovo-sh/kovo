@@ -570,7 +570,10 @@ describe('model route-family ranks are run-scoped ledger state', () => {
     ranks.set('/a', -1) // the caller's map is not aliased
     assert.deepEqual(families(), ['/c', '/b', '/a'])
     const snap = JSON.stringify(ledger.exportSnapshot())
-    assert.ok(!snap.includes('familyRanks'), 'the model ranking is never persisted into --resume-run')
+    assert.ok(
+      !snap.includes('familyRanks'),
+      'the model ranking is never persisted into --resume-run',
+    )
     ledger.dispose()
     assert.equal(ledger.familyPriorityRanks.size, 0)
   })
