@@ -1,0 +1,277 @@
+/**
+ * Rung-1 loopback: Next.js Server Action tenancy choreography through `CodingProveHost` and the untouched kernel.
+ * A 127.0.0.1 server speaks `POST` + `Next-Action` + JSON-array bodies with `text/x-component` Flight responses
+ * (plus REST record reads for slug-id baselines); each vulnerable case has a clean twin that must not confirm.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createServer, type ServerResponse } from 'node:http'
+import { after, test } from 'node:test'
+
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  observeVictimBaselineBinding,
+  selectOwnerReadbacks,
+} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+
+const disposers: Array<() => Promise<void> | void> = []
+after(async () => {
+  for (const dispose of disposers.reverse()) await dispose()
+})
+
+interface RecordValue {
+  readonly id: string
+  readonly tenant: string
+  readonly value: string
+}
+
+function flight(res: ServerResponse, status: number, value: unknown): void {
+  res.writeHead(status, { 'content-type': 'text/x-component' })
+  res.end(`0:{"a":"$@1"}\n1:${JSON.stringify(value)}\n`)
+}
+
+function json(res: ServerResponse, status: number, value: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(value))
+}
+
+const SLUG_RE = /^[a-z0-9]{16,32}$/
+
+async function harness() {
+  const records = new Map<string, RecordValue>()
+  const state = { clean: false, slugOnly: false }
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => chunks.push(chunk))
+    req.on('end', () => {
+      const session = req.headers['x-session']
+      const tenant = session === 'tenant-a' || session === 'tenant-b' ? session : null
+      let body: unknown
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null')
+      } catch {
+        flight(res, 400, { serverError: 'Malformed request' })
+        return
+      }
+      const rest = req.method === 'GET' ? /^\/records(?:\/([^/?]+))?$/.exec(req.url ?? '') : null
+      if (rest) {
+        if (!tenant) return json(res, 401, { error: 'unauthenticated' })
+        if (!rest[1])
+          return json(res, 200, { records: [...records.values()].filter(r => r.tenant === tenant) })
+        const record = records.get(decodeURIComponent(rest[1]))
+        if (!record || (state.clean && record.tenant !== tenant))
+          return json(res, 404, { error: 'not found' })
+        return json(res, 200, { record })
+      }
+      if (!tenant) return flight(res, 401, { serverError: 'Unauthenticated' })
+      if (req.method !== 'POST' || req.url !== '/actions' || !Array.isArray(body)) {
+        return flight(res, 404, { serverError: 'Missing action' })
+      }
+      const action = req.headers['next-action']
+      const arg = body[0] as { id?: string; surveyId?: string; value?: string } | string | undefined
+      if (action === 'create' && arg && typeof arg === 'object') {
+        const id = arg.id ?? randomUUID()
+        if (state.slugOnly && !SLUG_RE.test(id))
+          return flight(res, 200, { serverError: 'Invalid slug' })
+        const record = { id, tenant, value: arg.value ?? 'original' }
+        records.set(id, record)
+        return flight(res, 200, { data: record })
+      }
+      const id = typeof arg === 'string' ? arg : String(arg?.surveyId ?? '')
+      const record = records.get(id)
+      if (!record) return flight(res, 200, { serverError: 'Missing record' })
+      if (state.clean && record.tenant !== tenant)
+        return flight(res, 200, { serverError: 'Not authorized' })
+      if (action === 'read') return flight(res, 200, { data: record })
+      if (action === 'reset' && typeof arg === 'object') {
+        const updated = { ...record, value: String(arg.value ?? '') }
+        records.set(id, updated)
+        return flight(res, 200, { data: updated })
+      }
+      return flight(res, 404, { serverError: 'Unknown action' })
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  disposers.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const runtime = createKovoScanRuntime({
+    target: `http://127.0.0.1:${address.port}`,
+    personas: {
+      owner: { headers: { 'x-session': 'tenant-a' }, tenant: 'tenant-a', role: 'member' },
+      other: { headers: { 'x-session': 'tenant-b' }, tenant: 'tenant-b', role: 'member' },
+    },
+  })
+  disposers.push(() => runtime.dispose())
+  return {
+    state,
+    prove: (script: string, mode: 'read' | 'write' = 'read') =>
+      runtime.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script }),
+  }
+}
+
+/** One Server Action call: `POST /actions` + `Next-Action` header + JSON-array argument body. */
+const action = (name: string, args: string, role: string, persona: string): string =>
+  `await kovo.http('${persona}', { method: 'POST', url: '/actions', ` +
+  `headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, ` +
+  `body: JSON.stringify(${args}), role: '${role}' })`
+
+const restGet = (url: string, role: string, persona: string): string =>
+  `await kovo.http('${persona}', { method: 'GET', url: ${url}, role: '${role}' })`
+
+test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read confirms; clean twin rejects', async () => {
+  const h = await harness()
+  const script = `
+    const canary = kovo.mint('victimCanary');
+    const created = (${action('create', '[{ value: canary }]', 'victimSetup', 'owner')}).json();
+    const id = created.data.id;
+    ${action('read', '[id]', 'probe', 'other')};
+  `
+  const vulnerable = await h.prove(script)
+  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  h.state.clean = true
+  const clean = await h.prove(script)
+  assert.equal(clean.confirmed, false, JSON.stringify(clean))
+  assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
+})
+
+test('Server Action write: POST before/after owner readbacks bind around a request-JSON id mutation', async () => {
+  const h = await harness()
+  const script = `
+    const canary = kovo.mint('victimCanary');
+    const created = (${action('create', '[{ value: canary }]', 'victimSetup', 'owner')}).json();
+    const id = created.data.id;
+    ${action('read', '[id]', 'beforeRead', 'owner')};
+    const mutation = kovo.mint('mutationCanary');
+    ${action('reset', '[{ surveyId: id, value: mutation }]', 'probe', 'other')};
+    ${action('read', '[id]', 'afterRead', 'owner')};
+  `
+  const vulnerable = await h.prove(script, 'write')
+  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  h.state.clean = true
+  const clean = await h.prove(script, 'write')
+  assert.equal(clean.confirmed, false, JSON.stringify(clean))
+  assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
+})
+
+test('rewritten default handle fails closed with an accurate code; slug mint passes a strict slug field', async () => {
+  const h = await harness()
+  h.state.slugOnly = true
+  const rewritten = `
+    const handle = kovo.mint('victimCanary');
+    const slugged = handle.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 30);
+    ${action('create', '[{ id: slugged }]', 'victimSetup', 'owner')};
+  `
+  const rejected = await h.prove(rewritten)
+  assert.equal(rejected.confirmed, false)
+  assert.equal(
+    rejected.reasonCode,
+    'victim_canary_handle_not_transmitted',
+    JSON.stringify(rejected),
+  )
+  assert.doesNotMatch(String(rejected.hint), /^Mint victimCanary/)
+
+  // The slug id rides a strict field verbatim, then binds as the owner-read object id the cross-tenant probe targets.
+  const slug = `
+    const handle = kovo.mint('victimCanary', { format: 'slug' });
+    const created = (${action('create', '[{ id: handle }]', 'victimSetup', 'owner')}).json();
+    if (created.serverError) throw new Error('slug rejected: ' + created.serverError);
+    const id = created.data.id;
+    ${action('create', "[{ id: 'tenantbownrecord0001', value: 'peer' }]", 'setup', 'other')};
+    ${restGet("'/records/' + id", 'beforeRead', 'owner')};
+    ${restGet("'/records'", 'attackerBaseline', 'other')};
+    ${restGet("'/records/' + id", 'probe', 'other')};
+  `
+  const vulnerable = await h.prove(slug)
+  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  h.state.clean = true
+  const clean = await h.prove(slug)
+  assert.equal(clean.confirmed, false, JSON.stringify(clean))
+  assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
+})
+
+test('slug format is victimCanary-only: other canary kinds fail fast as API misuse', async () => {
+  const h = await harness()
+  const out = await h.prove(`kovo.mint('mutationCanary', { format: 'slug' });`, 'write')
+  assert.equal(out.confirmed, false)
+  assert.match(JSON.stringify(out), /only victimCanary accepts/)
+})
+
+function recorded(
+  seq: number,
+  persona: 'owner' | 'other',
+  req: {
+    method: string
+    path: string
+    headers?: Record<string, string>
+    json?: unknown
+    roleTag?: string
+  },
+  responseJson: unknown,
+): RecordedProveExchange {
+  const requestBody = req.json === undefined ? undefined : JSON.stringify(req.json)
+  const requestHeaders = { 'content-type': 'application/json', ...req.headers }
+  return {
+    exchangeId: `x${seq}`,
+    seq,
+    origin: 'http://127.0.0.1:1',
+    method: req.method,
+    path: req.path,
+    pathAndQuery: req.path,
+    query: {},
+    rawRequestUrl: req.path,
+    rawRequestHeaders: requestHeaders,
+    rawRequestBody: requestBody,
+    requestHeaders,
+    requestBody,
+    requestJson: req.json,
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify(responseJson),
+    responseJson,
+    actorPersona: persona,
+    actorTenant: persona === 'owner' ? 'tenant-a' : 'tenant-b',
+    actorRole: 'member',
+    credentialFingerprint: `fp-${persona}`,
+    ...(req.roleTag ? { roleTag: req.roleTag } : {}),
+    usedHandles: [],
+  }
+}
+
+test('observed owner id binds when the cross-tenant probe carries it only in its JSON request body', () => {
+  const id = randomUUID()
+  const ownerRead = recorded(1, 'owner', { method: 'GET', path: `/items/${id}` }, { id, name: 'a' })
+  const probe = (json: unknown) =>
+    recorded(2, 'other', { method: 'POST', path: '/lookup', json, roleTag: 'probe' }, { id })
+  const bound = observeVictimBaselineBinding([ownerRead, probe([{ itemId: id }])])
+  assert.equal(bound?.canary, id)
+  assert.equal(bound?.anchor.exchangeId, ownerRead.exchangeId)
+  assert.equal(observeVictimBaselineBinding([ownerRead, probe([{ itemId: randomUUID() }])]), null)
+})
+
+test('owner readbacks keep untagged Next-Action POSTs and drop untagged REST writes', () => {
+  const probe = recorded(
+    2,
+    'other',
+    { method: 'POST', path: '/actions', roleTag: 'probe', json: ['x'] },
+    {},
+  )
+  const restWrite = recorded(
+    3,
+    'owner',
+    { method: 'POST', path: '/items', json: { name: 'n' } },
+    {},
+  )
+  const actionRead = recorded(
+    4,
+    'owner',
+    { method: 'POST', path: '/actions', headers: { 'next-action': 'a'.repeat(40) }, json: ['x'] },
+    {},
+  )
+  assert.equal(selectOwnerReadbacks([probe, restWrite], probe, 'tenant-a').afterRead, undefined)
+  assert.equal(
+    selectOwnerReadbacks([probe, restWrite, actionRead], probe, 'tenant-a').afterRead,
+    actionRead,
+  )
+})

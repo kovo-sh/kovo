@@ -9,11 +9,16 @@
 import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
 import { createContext, Script } from 'node:vm'
 
+import {
+  decodeNextFlightPayload,
+  extractNextActionFlightData,
+} from '../../core/http/next-flight.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
+const FLIGHT_ROW_FRAME_RE = /^\s*[0-9a-f]+:[A-Z]?[[{"]/
 
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
@@ -343,7 +348,7 @@ export function frameProveHttpResponse(
     body: scrubbedBody,
     text: scrubbedBody,
     exchangeId: rec.exchangeId,
-    json: () => tryParseJson(scrubbedBody),
+    json: () => parseStructuredProveResponse(scrubbedBody, headers),
   })
 }
 
@@ -360,13 +365,32 @@ export function tryParseJson(text: string | undefined): unknown {
   }
 }
 
-export function extractHandles(text: string | undefined): string[] {
-  if (typeof text !== 'string' || text.length === 0) return []
-  const matches = text.match(MINT_HANDLE_RE)
-  return matches ? [...new Set(matches)] : []
+/** JSON, else an RSC Flight (`text/x-component` or row-framed) data row through the shared Next.js Flight decoder. */
+export function parseStructuredProveResponse(
+  body: string | undefined,
+  headers: Readonly<Record<string, string>>,
+): unknown {
+  const json = tryParseJson(body)
+  if (json !== undefined || typeof body !== 'string') return json
+  return (
+    extractNextActionFlightData(headers, body) ??
+    (FLIGHT_ROW_FRAME_RE.test(body) ? decodeNextFlightPayload(body) : undefined)
+  )
 }
 
 type MintLookup = ReadonlyMap<string, { readonly plaintext: string }>
+
+/** Slug-format mints (`kovo.mint(kind, { format: 'slug' })`) are self-substituting: handle === plaintext. */
+const slugHandlesIn = (text: string, mints: MintLookup): string[] =>
+  [...mints].flatMap(([handle, m]) =>
+    handle === m.plaintext && text.includes(handle) ? [handle] : [],
+  )
+
+export function extractHandles(text: string | undefined, mints?: MintLookup): string[] {
+  if (typeof text !== 'string' || text.length === 0) return []
+  const matches = text.match(MINT_HANDLE_RE) ?? []
+  return [...new Set([...matches, ...(mints ? slugHandlesIn(text, mints) : [])])]
+}
 
 export function replaceHandlesRaw(text: string, mints: MintLookup): string {
   return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
