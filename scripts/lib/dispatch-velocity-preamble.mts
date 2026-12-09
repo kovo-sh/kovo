@@ -2,10 +2,11 @@
  * Worker Velocity & Headroom preamble for implement-mode `scripts/dispatch-worker.mjs` dispatches
  * (extracted from the dispatcher to keep it under its size ratchet). Pure given `readFile`/`exists`.
  *
- * The preamble carries ONE validation command (`WORKER_VALIDATION_STEPS`), ONE subagent
- * parallelism block, and the worker-facing Worker-Speed Rules (canonical owner: the "Worker sizing &
- * speed rules" section of `.agents/skills/room-manager/rules/parallelism-and-merging.md`). Rule 2
- * (merge-lock scope) is orchestrator-only and deliberately omitted from the worker preamble.
+ * The preamble carries ONE validation command (`WORKER_VALIDATION_STEPS`), ONE read-only subagent
+ * parallelism block, the validation-discipline rules (no nested tsc/test subagents), and the
+ * worker-facing Worker-Speed Rules (canonical owner: the "Worker sizing & speed rules" section of
+ * `.agents/skills/room-manager/rules/parallelism-and-merging.md`). Rule 2 (merge-lock scope) is
+ * orchestrator-only and deliberately omitted from the worker preamble.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -53,20 +54,48 @@ export const WORKER_SPEED_RULE_LINES: readonly string[] = Object.freeze([
     'full-repo `npm test` sweeps or temporary base-diff worktrees.',
 ])
 
-/** The single in-worktree subagent block (fan-out trigger, disjoint leases, WIP checkpoint). */
+/**
+ * Claude Code `--effort` levels accepted by `kovo-dispatch.mjs --effort` / per-job `"effort"` and
+ * `dispatch-worker.mjs --effort` (omitted = the per-mode default in `CLAUDE_EFFORT_BY_MODE`).
+ */
+export const CLAUDE_EFFORT_LEVELS: readonly string[] = Object.freeze([
+  'low',
+  'medium',
+  'high',
+  'max',
+])
+
+/** Usage-error text for an invalid effort value, or null when `value` is a known level. */
+export function effortChoiceError(flag: string, value: unknown): string | null {
+  if (typeof value === 'string' && CLAUDE_EFFORT_LEVELS.includes(value)) return null
+  return `${flag} must be one of ${CLAUDE_EFFORT_LEVELS.join('|')} (got ${JSON.stringify(value)})`
+}
+
+/** The single in-worktree subagent block (read-only fan-out, disjoint leases, WIP checkpoint). */
 export const SUBAGENT_PARALLELISM_LINES: readonly string[] = Object.freeze([
   '- Subagents enabled — In-worktree subagent parallelism & checkpointing:',
   `  - Whenever the task touches >= ${PARALLEL_FILE_THRESHOLD} files, deletes/renames a widely imported symbol or module, ` +
-    'or has >= 2 independent implementation/test/debug clusters, fan out 2–4 parallel `Agent` calls in a SINGLE turn.',
+    'or has >= 2 independent implementation/test/debug clusters, fan out 2–4 parallel `Agent` calls in a SINGLE turn ' +
+    'for read-only mapping.',
   '  - Use fast Haiku/Sonnet `Explore` subagents for parallel read-only caller/import/test mapping BEFORE editing, and ' +
-    '`general-purpose` subagents for parallel edits across strictly disjoint file subsets (e.g. core wiring vs. legacy ' +
-    'test migration batch A vs. batch B vs. new E2E test) or to diagnose >= 2 independent test failures concurrently.',
+    '`general-purpose` subagents only for read-only diagnosis across strictly disjoint file subsets (e.g. core wiring ' +
+    'vs. legacy test migration batch A vs. batch B); YOU apply every edit.',
   `  - Safety: for >=${PARALLEL_FILE_THRESHOLD} disjoint files with strictly non-overlapping file paths, give each subagent ` +
     'an explicit, disjoint file list; subagents MUST NOT run `git add`, `git commit`, or `git checkout`. You (the root ' +
     'session) integrate and run the validation ONCE after they all return (never inside each subagent) — no ' +
     '`index.lock` races or file clobbers.',
   `  - ${WIP_CHECKPOINT_MINUTES}-minute WIP checkpoint: on large refactors (>= ${WIP_CHECKPOINT_FILE_THRESHOLD} files), ` +
     'make a clean, compiling WIP commit once the core production files compile, BEFORE chasing cascading test migrations.',
+])
+
+/** No nested edit/typecheck subagents, batch-then-validate-once, keep the warm tsc buildinfo. */
+export const VALIDATION_DISCIPLINE_LINES: readonly string[] = Object.freeze([
+  '- Validation discipline (each nested typecheck/test loop multiplies wall time):',
+  '  - Do NOT spawn nested `Agent` subagents that edit files or run `tsc` / `node --test` / `vitest` in this worktree ' +
+    '(30x redundant typechecks and file/index lock races); subagents stay read-only.',
+  '  - Batch edits first, then run `tsc` and `bash scripts/worker-gate.sh --preflight` ONCE at the end; mid-stream, run ' +
+    'at most 1 targeted test file and only to verify a tricky behavior.',
+  '  - Warm `tsc` tip: never delete `.kovo/tsc.tsbuildinfo` (a warm incremental typecheck is ~5s, a cold one minutes).',
 ])
 
 /** Ordered worker validation steps; `--preflight` only when the checkout's worker-gate supports it. */
@@ -223,6 +252,7 @@ export function buildVelocityPreamble(
     '- Before committing, run `npm run fmt:write` (oxfmt on your new / already-canonical changed files) then ' +
       '`npm run fmt:check`; in legacy files only wrap the lines you add to <=140 chars — never mass-reformat untouched files.',
     ...SUBAGENT_PARALLELISM_LINES,
+    ...VALIDATION_DISCIPLINE_LINES,
     ...WORKER_SPEED_RULE_LINES,
     `- Test parallelism is capped (\`KOVO_FAST_TEST_JOBS=${workerEnv.KOVO_FAST_TEST_JOBS}\`) so worker runs never ` +
       'starve the main merge gate.',
