@@ -4,10 +4,12 @@
  *
  * File: `KOVO_WARM_FARM_TOPOLOGY`, else `${KOVO_STATE_DIR:-~/.config/kovo}/warm-farm-topology.json`
  * (schema `warm-farm-topology/v1`: `nodes.<name>.{apps, role, maxStandingContainers}` + optional `appToNode`).
- * A missing file resolves to `DEFAULT_TOPOLOGY` (deterministic 4 + 4 + 0 fallback over all 3 headless
- * workers); a malformed file throws `TopologyError` (fail closed, never a silent fallback). Under the
- * `node --test` runner the operator's real file is ignored unless `KOVO_WARM_FARM_TOPOLOGY` points at a test
- * fixture (hermetic, like pool-leases).
+ * A missing file resolves to `fallbackTopology(loadPoolConfig())`: every headless node of the compute-pool registry
+ * (`KOVO_COMPUTE_POOL` / compute-pool.json / DEFAULT_POOL), so a node enrolled by scripts/pool-join.sh joins
+ * `sync-warm-farm.sh --all-pool` with no topology edit; FALLBACK_APP_HOMES pins apps on the nodes that exist.
+ * A malformed topology or pool registry throws `TopologyError` (fail closed, never a silent fallback). Under the
+ * `node --test` runner the operator's real files are ignored unless `KOVO_WARM_FARM_TOPOLOGY` points at a test
+ * fixture (hermetic, like pool-leases): the fallback is `DEFAULT_TOPOLOGY` (= `fallbackTopology(DEFAULT_POOL)`).
  *
  * Routing is per-node SSH: the node name is the ssh host every caller targets. A remote `DOCKER_HOST`
  * (ssh:// / tcp:// / http(s)://) is refused by `assertNoRemoteDockerHost` so no caller drives a
@@ -15,12 +17,12 @@
  *
  * CLI (used by scripts/sync-warm-farm.sh): `node scripts/lib/warm-farm-topology.mjs nodes` prints the
  * headless nodes one per line; `... home <app>` prints that app's home node. Exit 1 malformed, 2 usage.
- * Zero dependencies.
  */
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { DEFAULT_POOL, PoolConfigError, loadPoolConfig } from '../pool-scheduler.mjs'
 
 export const TOPOLOGY_SCHEMA = 'warm-farm-topology/v1'
 const NODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
@@ -31,11 +33,10 @@ const REMOTE_DOCKER_RE = /^(?:ssh|tcp|https?):\/\//i
 
 export class TopologyError extends Error {}
 
-/** Every headless pool worker (pool-profiles DEFAULT_POOL); kovo-worker-3 homes no app yet (slot + sync capacity). */
-const FALLBACK_NODES = Object.freeze({
-  'kovo-worker-1': ['formbricks', 'documenso', 'directus', 'twenty'],
-  'kovo-worker-2': ['chatwoot', 'label-studio', 'xwiki', 'grafana'],
-  'kovo-worker-3': [],
+/** App homes when no topology file exists; a pool headless node not listed here homes no app (slot + sync capacity). */
+const FALLBACK_APP_HOMES = Object.freeze({
+  'kovo-worker-1': Object.freeze(['formbricks', 'documenso', 'directus', 'twenty']),
+  'kovo-worker-2': Object.freeze(['chatwoot', 'label-studio', 'xwiki', 'grafana']),
 })
 
 /** Standing warm-container cap per headless node when no operator topology file sets one. */
@@ -46,18 +47,45 @@ const deepFreeze = obj => {
   return Object.freeze(obj)
 }
 
-/** Deterministic fallback when no topology file exists. */
-export const DEFAULT_TOPOLOGY = deepFreeze(
-  parseTopology({
-    schema: TOPOLOGY_SCHEMA,
-    nodes: Object.fromEntries(
-      Object.entries(FALLBACK_NODES).map(([n, apps]) => [
-        n,
-        { apps, role: 'headless', maxStandingContainers: DEFAULT_MAX_STANDING_CONTAINERS },
-      ]),
-    ),
-  }),
-)
+/**
+ * Fallback topology over the compute-pool registry (pool-scheduler `loadPoolConfig` shape): every non-local,
+ * non-interactive node, in registry order. Apps pinned to a node absent from the pool stay unpinned.
+ */
+export function fallbackTopology(poolNodes, where = 'warm-farm-topology fallback') {
+  const headless = poolNodes.filter(n => !n.local && !n.interactive).map(n => n.name)
+  return parseTopology(
+    {
+      schema: TOPOLOGY_SCHEMA,
+      nodes: Object.fromEntries(
+        headless.map(n => [
+          n,
+          {
+            apps: [...(FALLBACK_APP_HOMES[n] ?? [])],
+            role: 'headless',
+            maxStandingContainers: DEFAULT_MAX_STANDING_CONTAINERS,
+          },
+        ]),
+      ),
+    },
+    where,
+  )
+}
+
+/** Deterministic hermetic fallback: `fallbackTopology(DEFAULT_POOL)`. */
+export const DEFAULT_TOPOLOGY = deepFreeze(fallbackTopology(DEFAULT_POOL))
+
+function poolFallback(env, path) {
+  try {
+    return {
+      ...fallbackTopology(loadPoolConfig({ env }), `compute-pool fallback (${path} absent)`),
+      source: 'fallback',
+      path,
+    }
+  } catch (err) {
+    if (err instanceof PoolConfigError) throw new TopologyError(`compute pool: ${err.message}`)
+    throw err
+  }
+}
 
 /** Strip the clean-twin suffix: `grafana-twin` / `grafana-clean` -> `grafana`. */
 export const baseApp = target => String(target).replace(TWIN_SUFFIX_RE, '')
@@ -125,7 +153,7 @@ export function loadWarmFarmTopology({
   try {
     text = readFile(path)
   } catch (err) {
-    if (err?.code === 'ENOENT') return { ...DEFAULT_TOPOLOGY, source: 'fallback', path }
+    if (err?.code === 'ENOENT') return poolFallback(env, path)
     throw new TopologyError(`${path}: unreadable (${err?.code ?? 'error'})`)
   }
   let raw

@@ -89,8 +89,8 @@ Options:
                          remoteCmd (run locally with KOVO_POOL_HOST set) takes precedence on remote nodes;
                          otherwise a remote bundle target dispatches via git bundle over SSH and pulls back
                          resulting branch commits via git bundle on exit 0.
-  --remote-bundle        Enable git-bundle SSH dispatch for jobs without remoteCmd (uses KOVO_REMOTE_REPO_DIR
-                         or ${DEFAULT_REMOTE_REPO_DIR}).
+  --remote-bundle        Enable git-bundle SSH dispatch for jobs without remoteCmd (remote dir: the node's
+                         compute-pool repoDir, else KOVO_REMOTE_REPO_DIR, else ${DEFAULT_REMOTE_REPO_DIR}).
   --remote-repo-dir <d>  Remote repo dir for git-bundle SSH dispatch (implies --remote-bundle).
   --max-parallel <n>     Hard cap on concurrently running jobs. Passing it alone keeps the legacy
                          static mode (--pool off); combine with --pool auto to keep it as a ceiling.
@@ -182,13 +182,14 @@ function addJob(jobs, job) {
  * Resolve git-bundle SSH dispatch configuration for a job. Returns null when `remoteCmd` owns
  * transport or no remote bundle target is configured (job stays local).
  */
-export function resolveRemoteBundleConfig(job, opts = {}, env = process.env) {
+export function resolveRemoteBundleConfig(job, opts = {}) {
   if (job.remoteCmd) return null
   if (job.remoteBundle === false) return null
   const configured = Boolean(job.remoteBundle || job.remoteBranch || job.remoteRepoDir || opts.remoteBundle || opts.remoteRepoDir)
   if (!configured) return null
   return {
-    remoteRepoDir: job.remoteRepoDir ?? opts.remoteRepoDir ?? env.KOVO_REMOTE_REPO_DIR ?? DEFAULT_REMOTE_REPO_DIR,
+    // Explicit dir only: otherwise remote-exec resolves node repoDir > KOVO_REMOTE_REPO_DIR > default.
+    ...(job.remoteRepoDir || opts.remoteRepoDir ? { remoteRepoDir: job.remoteRepoDir || opts.remoteRepoDir } : {}),
     ...(job.remoteBranch ? { branch: job.remoteBranch } : {}),
     baseRef: job.remoteBaseRef ?? 'HEAD',
     ...(job.repoDir || job.cwd ? { repoDir: job.repoDir ?? job.cwd } : {}),
@@ -197,13 +198,12 @@ export function resolveRemoteBundleConfig(job, opts = {}, env = process.env) {
 
 /** Build argv for `node scripts/pool-scheduler.mjs remote-exec ...` for one remote-bundle job. */
 export function buildRemoteExecArgs(job, node, bundleCfg) {
-  const remoteRepoDir = bundleCfg.remoteRepoDir || node.repoDir || DEFAULT_REMOTE_REPO_DIR
   return [
     POOL_SCHEDULER_SCRIPT,
     'remote-exec',
     '--host', node.host ?? node.name,
     '--repo', bundleCfg.repoDir ?? process.cwd(),
-    '--remote-repo', remoteRepoDir,
+    ...(bundleCfg.remoteRepoDir ? ['--remote-repo', bundleCfg.remoteRepoDir] : []),
     '--base-ref', bundleCfg.baseRef ?? 'HEAD',
     '--job-name', job.name,
     '--job-kind', job.kind ?? DEFAULT_JOB_KIND,
@@ -336,7 +336,7 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
   if (opts.keepRunning && !opts.failFast) throw new BatchUsageError('--keep-running only applies with --fail-fast')
   opts.pool ??= maxParallelGiven || poolOffByEnv(env) ? 'off' : 'auto'
   if (opts.pool === 'remote') {
-    const local = opts.jobs.filter((j) => !j.remoteCmd && !resolveRemoteBundleConfig(j, opts, env)).map((j) => j.name)
+    const local = opts.jobs.filter((j) => !j.remoteCmd && !resolveRemoteBundleConfig(j, opts)).map((j) => j.name)
     if (local.length) {
       throw new BatchUsageError(
         `--pool remote needs a remoteCmd or remote bundle target (--remote-bundle / --remote-repo-dir / remoteBranch) for every job; missing: ${local.join(', ')}`,
@@ -480,12 +480,11 @@ export function poolJobEnv(node, kind) {
  * Jobs without remoteCmd or a remote bundle target only see the local node.
  */
 export function createPoolPlanner(opts, mode, deps = {}) {
-  const plannerEnv = deps.env ?? process.env
   const registry = deps.poolNodes ?? loadPoolConfig({ env: deps.env })
   const localNode = registry.find((n) => n.local) ?? { name: 'local', local: true, interactive: true }
   const remotes = registry.filter((n) => !n.local)
   const probe = deps.probePool ?? ((nodes) => probePool({ nodes, sshTimeoutMs: deps.sshTimeoutMs }))
-  const remoteEligible = (job) => Boolean(job.remoteCmd || resolveRemoteBundleConfig(job, opts, plannerEnv))
+  const remoteEligible = (job) => Boolean(job.remoteCmd || resolveRemoteBundleConfig(job, opts))
   const nodesFor = (job) => {
     if (mode === 'local' || !remoteEligible(job)) return mode === 'remote' ? [] : [localNode]
     return mode === 'remote' ? remotes : [localNode, ...remotes]
@@ -705,7 +704,7 @@ export function runBatch(opts, deps = {}) {
           if (job.remoteCmd) {
             spawnArgs = ['-c', job.remoteCmd]
           } else {
-            const bundleCfg = resolveRemoteBundleConfig(job, opts, env)
+            const bundleCfg = resolveRemoteBundleConfig(job, opts)
             if (bundleCfg) {
               spawnCmd = process.execPath
               spawnArgs = buildRemoteExecArgs(job, node, bundleCfg)

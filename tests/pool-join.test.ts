@@ -69,6 +69,26 @@ function gitRepo(dir: string, file: string): string {
   return git('rev-parse', 'HEAD')
 }
 
+/** Canned all-green step-1 probe (the real probe reads this box's kvm/linger/cpus; covered separately). */
+const PREFLIGHT_OK = [
+  'cpus=32',
+  'ram_kb=97000000',
+  'docker=ok',
+  'node=v99.0.0',
+  'git=2.50.0',
+  'fstype=btrfs',
+  'cow=reflink',
+  'rsync=ok',
+  'claude=ok',
+  'qemu=ok',
+  'user=ops',
+  'linger=yes',
+  'kvm=rw',
+  'npmrc=ok',
+  'uvtoml=ok',
+  'pkg=pacman',
+].join(' ')
+
 /** A local "remote": fake ssh logs each step marker and runs the command under FAKE_HOME with a stub docker. */
 function lab(t: TestContext) {
   const root = tempDir(t)
@@ -83,6 +103,9 @@ function lab(t: TestContext) {
     'printf "%s\\t%s\\n" "$host" "$(printf %s "$1" | tr "\\n" " ")" >>"$SSH_LOG"',
     '[[ "$host" == offline ]] && exit 255',
     'case "$1" in',
+    `  *pool-join:preflight*) printf '%s\\n' ${PREFLIGHT_OK}; exit 0 ;;`,
+    '  *ms-playwright*) echo "$FAKE_HOME/.cache/ms-playwright/x/chrome-headless-shell"; exit 0 ;;',
+    `  *preflight-node-capabilities.ts*) echo '{"ok":true,"codes":[]}'; exit 0 ;;`,
     `  *pool-join:deps*) printf 'npm=skip\\nimage=fresh\\nworker_hash=%s\\n' "$FAKE_WORKER_HASH"; exit 0 ;;`,
     '  *pool-join:warm-farm*) echo warm=up; exit 0 ;;',
     'esac',
@@ -157,7 +180,7 @@ describe('pool-join.sh usage', () => {
 })
 
 describe('pool-join.sh --dry-run', () => {
-  test('prints the ordered six-step plan and generated entry with zero SSH and zero local writes', t => {
+  test('prints the ordered eight-step plan and generated entry with zero SSH and zero local writes', t => {
     const l = lab(t)
     const r = l.live('--targets', 'grafana,chatwoot', '--dry-run')
     assert.equal(r.status, 0, r.stderr)
@@ -170,9 +193,11 @@ describe('pool-join.sh --dry-run', () => {
       '1.preflight',
       '2.bootstrap',
       '3.deps',
-      '4.register',
-      '5.warm-farm',
-      '6.verify',
+      '4.node-check',
+      '5.creds',
+      '6.register',
+      '7.warm-farm',
+      '8.verify',
     ])
     assert.ok(r.stdout.includes(`guardian main@${l.guardianSha.slice(0, 12)}`), r.stdout)
     assert.ok(r.stdout.includes('warm-oss-farm.sh up --targets grafana,chatwoot'), r.stdout)
@@ -286,8 +311,17 @@ describe('pool-join.sh live enrollment (fake ssh)', () => {
 
     const markers = l.sshCalls().map(line => /pool-join:([\w-]+)/.exec(line)?.[1] ?? 'sync')
     assert.deepEqual(markers.slice(0, 2), ['preflight', 'bootstrap'])
-    assert.deepEqual(markers.slice(-3), ['deps', 'warm-farm', 'verify'])
-    assert.ok(markers.slice(2, -3).every(m => m === 'sync'))
+    assert.deepEqual(markers.slice(-2), ['warm-farm', 'verify'])
+    const deps = markers.indexOf('deps')
+    assert.ok(deps > 2 && markers.slice(2, deps).every(m => m === 'sync'), markers.join(','))
+    assert.ok(
+      markers.slice(deps + 1, -2).every(m => m === 'sync'),
+      'node-check runs through sync-warm-farm.sh',
+    )
+    assert.ok(
+      first.stdout.includes('pool-join: NODE_CHECK node=kovo-worker-4 status=PREFLIGHT_OK rc=0'),
+      first.stdout,
+    )
     for (const call of l.sshCalls()) {
       assert.ok(call.startsWith('kovo-worker-4\t'))
       assert.ok(
