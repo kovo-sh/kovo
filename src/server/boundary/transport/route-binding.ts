@@ -1,19 +1,10 @@
 /**
- * Origin + auth-scheme route binding shared by world-graph summaries, planner prompts, worker
- * prompts, and grey-box hypotheses. Every rendered route carries its full origin and (when known)
- * its discovered auth scheme so multi-origin verification plans never drift onto a sibling origin.
- * Pure leaf helpers; zero app-specific vocabulary.
+ * Canonical auth-scheme normalization for discovered endpoint `auth_requirement` values.
+ * Pure leaf helper; zero app-specific vocabulary.
  */
 
 /** Canonical auth-scheme labels surfaced to planners/workers. Unknown scheme names pass through cleaned. */
 export type CanonicalAuthScheme = 'bearer' | 'apiKey' | 'cookie' | 'basic' | 'oauth2' | 'service' | 'none' | 'optional'
-
-export interface BoundRouteInput {
-  origin?: string | null
-  method?: string | null
-  pathTemplate: string
-  authScheme?: string | null
-}
 
 const SCHEME_TOKEN_RE = /^[A-Za-z0-9_.:-]{1,40}$/
 
@@ -46,57 +37,4 @@ export function normalizeAuthScheme(raw?: string | null): string | undefined {
     if (out.length >= 3) break
   }
   return out.length ? out.join('|') : undefined
-}
-
-/**
- * Resolve declared OpenAPI security requirement names against `components.securitySchemes`
- * (OpenAPI 3) / `securityDefinitions` (Swagger 2) so `bearerAuth` becomes `bearer`, an `in: cookie`
- * key becomes `cookie`, and so on. Falls back to name-based normalization.
- */
-export function resolveDeclaredAuthScheme(authRequirement: string | undefined, securitySchemes?: Record<string, unknown> | null): string | undefined {
-  if (!authRequirement) return undefined
-  const resolved = authRequirement.split('|').map(name => {
-    const def = securitySchemes?.[name.trim()]
-    if (!def || typeof def !== 'object' || Array.isArray(def)) return name
-    const rec = def as Record<string, unknown>
-    const type = typeof rec.type === 'string' ? rec.type.toLowerCase() : ''
-    const scheme = typeof rec.scheme === 'string' ? rec.scheme.toLowerCase() : ''
-    const location = typeof rec.in === 'string' ? rec.in.toLowerCase() : ''
-    if (type === 'http') return scheme === 'basic' ? 'basic' : scheme === 'bearer' ? 'bearer' : (scheme || name)
-    if (type === 'apikey') return location === 'cookie' ? 'cookie' : 'apiKey'
-    if (type === 'oauth2' || type === 'openidconnect') return 'oauth2'
-    if (type === 'mutualtls') return 'service'
-    if (type === 'basic') return 'basic'
-    return name
-  })
-  return normalizeAuthScheme(resolved.join('|'))
-}
-
-/** `https://api.example.test` (no trailing slash) or `''` when the origin is unusable. */
-export function canonicalOrigin(origin?: string | null): string {
-  const raw = (origin ?? '').trim()
-  if (!raw) return ''
-  try {
-    return new URL(raw).origin
-  } catch {
-    return raw.replace(/\/+$/, '')
-  }
-}
-
-/** Render `METHOD https://host:port/exact/path [auth=bearer]` (origin/auth omitted only when unknown). */
-export function formatBoundRoute(input: BoundRouteInput): string {
-  const method = (input.method ?? '').trim().toUpperCase()
-  const path = input.pathTemplate.startsWith('/') ? input.pathTemplate : `/${input.pathTemplate}`
-  const origin = canonicalOrigin(input.origin)
-  const auth = normalizeAuthScheme(input.authScheme)
-  return `${method ? `${method} ` : ''}${origin}${path}${auth ? ` [auth=${auth}]` : ''}`
-}
-
-/** Observed auth context from a per-principal status matrix (`anon` 2xx → `none`, persona-only 2xx → `authenticated`). */
-export function observedAuthFromMatrix(matrix: Record<string, { '2xx': number; '401': number; '403': number }>): string | undefined {
-  const anon = matrix.anon
-  if (anon && anon['2xx'] > 0) return 'none'
-  const personaOk = Object.entries(matrix).some(([principal, cell]) => principal !== 'anon' && cell['2xx'] > 0)
-  if (personaOk && anon && anon['401'] + anon['403'] > 0) return 'authenticated'
-  return undefined
 }

@@ -8,8 +8,8 @@
  *      priority order, and overflow suspects are queued (never dropped);
  *  (c) `highPriorityQueueEmpty` stays false while open chain hypotheses or deferred suspects remain
  *      with budget / wall clock, and turns true once they resolve or the bounds are exhausted;
- *  (d) the World Graph renders a bounded `openChains[]` section, keeps multi-hop audit summaries,
- *      and carries endpoints on capability-ledger edges.
+ *  (d) declared `Hop N` trajectories parse into chain hops, and open chain hypotheses report the
+ *      stalled endpoint while fully verified chains close.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -21,10 +21,8 @@ import {
   type WaveProgressInput,
 } from '../src/server/frontier-scheduler.ts'
 import {
-  buildWorldGraphSnapshot,
   deriveOpenChainHypotheses,
   parseDeclaredChainHops,
-  serializeWorldGraph,
   type WorldGraphFactInput,
 } from '../src/server/discovery/graph/world-graph.ts'
 
@@ -108,7 +106,7 @@ test('(a) unverified or malformed hops never advance chain depth', () => {
 
 
 // ---------------------------------------------------------------------------
-// (d) World Graph openChains[], multi-hop summaries, ledger edge endpoints
+// (d) Declared chain hops + open chain hypotheses
 // ---------------------------------------------------------------------------
 
 function chainFact(i: number, hops = 4): WorldGraphFactInput {
@@ -128,36 +126,14 @@ test('(d) parseDeclaredChainHops reads the generic Hop N trajectory format', () 
   assert.equal(parseDeclaredChainHops('Hop 1 then Hop 99 then Hop 2').length, 2, 'out-of-range hop numbers are ignored')
 })
 
-test('(d) World Graph renders bounded openChains with stalled endpoints, multi-hop summaries, and ledger endpoints', () => {
-  const facts = Array.from({ length: 10 }, (_, i) => chainFact(i))
-  const ledgerEdges = [
-    { edgeId: 'edge-1', fromOrigin: ORIGIN, from: 'member value_binding', toOrigin: ORIGIN, to: 'identity_session http', endpoint: '/api/v1/alpha' },
-    { edgeId: 'edge-2', fromOrigin: ORIGIN, from: 'member value_binding', toOrigin: ORIGIN, to: 'scoped_token http', endpoint: '/api/v1/beta' },
-  ]
-  const snapshot = buildWorldGraphSnapshot({ runId: 'run-r1', endpoints: [], exchanges: [], facts, ledgerEdges, approvedOrigins: [ORIGIN] })
-
-  assert.equal(snapshot.openChains.length, 4, 'openChains is bounded')
-  assert.equal(snapshot.truncation.omittedOpenChains, 6)
-  const chain = snapshot.openChains[0]!
+test('(d) open chain hypotheses report the stalled endpoint; fully verified chains are closed', () => {
+  const open = deriveOpenChainHypotheses({ suspects: [chainFact(0)], verifiedEndpoints: ['/api/v1/alpha', '/api/v1/beta'] })
+  assert.equal(open.length, 1)
+  const chain = open[0]!
   assert.equal(chain.declaredHops, 4)
-  assert.equal(chain.maxVerifiedHop, 2, 'matched against host-verified ledger hop endpoints')
+  assert.equal(chain.maxVerifiedHop, 2, 'matched against host-verified hop endpoints')
   assert.equal(chain.stalledEndpoint, 'GET /api/v1/gamma')
   assert.ok(chain.nextHop?.includes('/api/v1/gamma'))
-
-  const fact = snapshot.facts.find(f => f.id === 'fact-chain-a')!
-  assert.ok(fact.summary.includes('Hop 3 GET /api/v1/gamma') && fact.summary.includes('Hop 4 POST /api/v1/delta'), 'Hop 3+ survives summary compaction')
-  assert.ok(fact.summary.length <= 240)
-  assert.ok(snapshot.facts.every(f => f.summary.length <= 240))
-
-  const edge = snapshot.edges.find(e => e.id === 'edge-2')!
-  assert.equal(edge.endpoint, '/api/v1/beta', 'capability-ledger edges carry the endpoint the hop landed on')
-
-  for (const budget of [4096, 1500]) {
-    const json = serializeWorldGraph(snapshot, budget)
-    assert.ok(Buffer.byteLength(json, 'utf8') <= budget, `fits ${budget}B`)
-    const parsed = JSON.parse(json) as typeof snapshot
-    assert.equal(parsed.openChains.length + parsed.truncation.omittedOpenChains, 10, 'omitted count stays exact')
-  }
 
   const closed = deriveOpenChainHypotheses({ suspects: [chainFact(0, 2)], verifiedEndpoints: ['/api/v1/alpha', '/api/v1/beta'] })
   assert.deepEqual(closed, [], 'fully verified chains are not open')

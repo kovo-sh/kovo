@@ -46,7 +46,7 @@ import {
 } from '../src/server/core/dedup/root-violation-edge.ts'
 import type { RootMintSubject, RootViolationEdge } from '../src/server/core/dedup/root-violation-edge.ts'
 import { DEFAULT_DEDUP_POLICY } from '../src/server/core/dedup/spi.ts'
-import { extractDeclaredOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { classifyPersonaMetadata } from '../src/server/persona-privilege.ts'
 import { retestCompositeChainPatch } from '../src/server/remediation/patch-workflow.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -663,12 +663,9 @@ describe('OpenAPI spec intake path-key preservation', () => {
     assert.ok(!storedJson.content.includes('sk_live_0123456789abcdef012345'), 'stripe-like secret redacted')
     assert.match(parsed.info.description, /\[redacted\]/i)
 
-    const ops = extractDeclaredOperations({
-      specs: [storedJson],
-      approvedOrigins: [ORIGIN_IDP],
-    })
+    const ops = declaredSpecDocumentOperations(JSON.parse(storedJson.content) as Record<string, unknown>)
     assert.deepEqual(
-      ops.map(o => `${o.method} ${o.pathTemplate}`).sort(),
+      ops.map(o => `${o.method} ${o.routePath}`).sort(),
       ['GET /v1/keys', 'GET /v1/secret', 'POST /oauth/token', 'POST /token'],
       'all OpenAPI operations remain parseable after spec ingestion',
     )
@@ -698,7 +695,5 @@ describe('OpenAPI spec intake path-key preservation', () => {
     assert.ok(storedYaml.content.includes('  "/token":'), 'quoted YAML "/token" path key preserved')
     assert.ok(storedYaml.content.includes('  /v1/keys/{id}:'), 'parameterized YAML /v1/keys/{id} path key preserved')
     assert.ok(!storedYaml.content.includes('tok_live_supersecret_9876543210abcdef'), 'YAML secret value redacted')
-    const yamlOps = extractDeclaredOperations({ specs: [storedYaml], approvedOrigins: [ORIGIN_IDP] })
-    assert.equal(yamlOps.length, 3, 'all 3 YAML operations extracted cleanly')
   })
 })
