@@ -17,10 +17,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 
 /** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
 export const PROVE_TOOL_NAMES = Object.freeze(['run_proof_script', 'prove', 'prove_kernel'])
@@ -317,4 +319,128 @@ export function snapshotPreflightDataDir(sourceDir, scratchRoot) {
     throw err
   }
   return { dir, cleanup }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Air-gapped warm-farm target manifest (operator diagnostics only; never read by src/server/** or worker/**)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `bugSource` values a target manifest may declare. */
+export const TARGET_BUG_SOURCES = Object.freeze(['upstream-cve', 'planted'])
+/** Docker label namespace whose `<prefix><field>` entries override manifest fields (`surfaceProtocols` is a csv). */
+export const TARGET_LABEL_PREFIX = 'kovo.target.'
+const MANIFEST_STRING_FIELDS = Object.freeze([
+  'app',
+  'vulnVersion',
+  'cleanVersion',
+  'bugSource',
+  'notes',
+])
+const TARGET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
+
+export class TargetManifestError extends Error {}
+
+/** Default foundry checkout for the manifest: `KOVO_FOUNDRY_DIR`, else the repo's sibling `../foundry`. */
+export const defaultManifestFoundryDir = (env = process.env) =>
+  env.KOVO_FOUNDRY_DIR
+    ? resolve(env.KOVO_FOUNDRY_DIR)
+    : resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'foundry')
+
+export const targetManifestPath = (foundryDir, target) =>
+  join(foundryDir, 'scripts', 'oss-dogfood', 'targets', `${target}.manifest.json`)
+
+/** `kovo.target.<field>` Docker labels -> manifest field overrides (only known fields; csv protocols split). */
+function manifestFieldsFromLabels(labels) {
+  const out = {}
+  if (labels === null || labels === undefined) return out
+  if (typeof labels !== 'object' || Array.isArray(labels))
+    throw new TargetManifestError('container labels must be a { label: value } object')
+  for (const field of [...MANIFEST_STRING_FIELDS, 'surfaceProtocols']) {
+    const v = labels[`${TARGET_LABEL_PREFIX}${field}`]
+    if (v === undefined) continue
+    if (typeof v !== 'string')
+      throw new TargetManifestError(`label ${TARGET_LABEL_PREFIX}${field} must be a string`)
+    out[field] =
+      field === 'surfaceProtocols'
+        ? v
+            .split(',')
+            .map(x => x.trim())
+            .filter(Boolean)
+        : v
+  }
+  return out
+}
+
+/** Validate + normalize the merged manifest; any schema violation fails fast (never a half-read header). */
+function validateTargetManifest(raw, where) {
+  const bad = detail => new TargetManifestError(`target manifest (${where}): ${detail}`)
+  for (const f of ['app', 'vulnVersion', 'cleanVersion'])
+    if (typeof raw[f] !== 'string' || raw[f].trim() === '')
+      throw bad(`${f} must be a non-empty string`)
+  if (!TARGET_BUG_SOURCES.includes(raw.bugSource))
+    throw bad(`bugSource must be one of ${TARGET_BUG_SOURCES.join(' | ')}`)
+  const protocols = raw.surfaceProtocols
+  if (!Array.isArray(protocols) || protocols.some(p => typeof p !== 'string' || p.trim() === ''))
+    throw bad('surfaceProtocols must be an array of non-empty strings')
+  if (raw.notes !== undefined && typeof raw.notes !== 'string') throw bad('notes must be a string')
+  const oneLine = v => v.replace(/\s+/g, ' ').trim()
+  return {
+    app: oneLine(raw.app),
+    vulnVersion: oneLine(raw.vulnVersion),
+    cleanVersion: oneLine(raw.cleanVersion),
+    bugSource: raw.bugSource,
+    surfaceProtocols: protocols.map(oneLine),
+    ...(raw.notes !== undefined && oneLine(raw.notes) !== '' ? { notes: oneLine(raw.notes) } : {}),
+  }
+}
+
+/**
+ * Air-gapped target manifest for the canary header: `<foundryDir>/scripts/oss-dogfood/targets/<target>.manifest.json`
+ * merged under any `kovo.target.*` container labels (labels win). Schema: `{ app, vulnVersion, cleanVersion,
+ * bugSource: 'upstream-cve' | 'planted', surfaceProtocols: string[], notes? }`. Returns null when neither a manifest
+ * nor a `kovo.target.*` label exists (ad-hoc targets); a present but malformed one throws `TargetManifestError`.
+ */
+export function loadTargetManifest({
+  target,
+  foundryDir,
+  containerLabels,
+  env = process.env,
+} = {}) {
+  if (!TARGET_NAME_RE.test(String(target ?? '')))
+    throw new TargetManifestError(`invalid target name '${target}'`)
+  const file = targetManifestPath(
+    foundryDir ? resolve(foundryDir) : defaultManifestFoundryDir(env),
+    target,
+  )
+  let fromFile = null
+  if (existsSync(file)) {
+    try {
+      fromFile = JSON.parse(readFileSync(file, 'utf8'))
+    } catch (err) {
+      throw new TargetManifestError(
+        `target manifest ${file} is not valid JSON (${err?.name ?? 'error'})`,
+      )
+    }
+    if (!fromFile || typeof fromFile !== 'object' || Array.isArray(fromFile))
+      throw new TargetManifestError(`target manifest ${file} must hold a JSON object`)
+  }
+  const fromLabels = manifestFieldsFromLabels(containerLabels)
+  const labelled = Object.keys(fromLabels).length > 0
+  if (fromFile === null && !labelled) return null
+  const where = [
+    fromFile !== null ? file : null,
+    labelled ? `${TARGET_LABEL_PREFIX}* labels` : null,
+  ]
+    .filter(Boolean)
+    .join(' + ')
+  return validateTargetManifest({ ...fromFile, ...fromLabels }, where)
+}
+
+/** The 1-2 line diagnostic header: `Target: <app> <vuln> vs <clean> | source=<bugSource> | protocols=[...]`. */
+export function formatTargetManifestHeader(manifest) {
+  if (!manifest) return []
+  const head =
+    `Target: ${manifest.app} ${manifest.vulnVersion} vs ${manifest.cleanVersion} | ` +
+    `source=${manifest.bugSource} | protocols=[${manifest.surfaceProtocols.join(',')}]`
+  return manifest.notes ? [head, `Notes: ${manifest.notes}`] : [head]
 }

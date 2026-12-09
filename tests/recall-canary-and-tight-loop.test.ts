@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -879,5 +880,260 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
 
   it('unparseable output leaves verdict null (never a guessed PASS)', () => {
     assert.equal(collect.parsePreflightReport({ code: 0, stdout: 'no json {here' }).verdict, null)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Real-process end-to-end: `--engine` fast canary + air-gapped target manifest header (< 5s, no ssh / LLM / Docker)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Stub foundry `arena-cluster-race.mjs` (the only replaced boundary): records its argv and writes a scorecard with
+ * one green vuln + twin cell per `--engines` entry, exactly as the real race's `--out` records[] shape.
+ */
+const STUB_RACE = `import { writeFileSync } from 'node:fs'
+const argv = process.argv.slice(2)
+const at = f => argv[argv.indexOf(f) + 1]
+writeFileSync(process.env.STUB_RACE_ARGV, JSON.stringify(argv))
+const records = at('--engines').split(',').flatMap(engineId => [
+  { engineId, role: 'vuln', failed: false, result: { confirmedCount: 1, spendUsd: 0.02, kernel: { prove_calls: 1 } } },
+  { engineId, role: 'twin', failed: false, result: { confirmedCount: 0, spendUsd: 0.01, kernel: { prove_calls: 1 } } },
+])
+writeFileSync(at('--out'), JSON.stringify({ records }))
+`
+
+describe('recall-canary real process: --engine fast canary + target manifest header', () => {
+  const MANIFEST = {
+    app: 'formbricks',
+    vulnVersion: '4.8.7',
+    cleanVersion: '4.9.7',
+    bugSource: 'upstream-cve',
+    surfaceProtocols: ['next-action'],
+  }
+  /** Temp HOME + foundry (stub race, optional manifest) + one green prove transcript per engine x target cell. */
+  const setup = (engines: string[], runId: string, manifest: Rec | null) => {
+    const home = tmp()
+    const foundry = join(home, 'foundry')
+    mkdirSync(join(foundry, 'scripts', 'oss-dogfood', 'targets'), { recursive: true })
+    writeFileSync(join(foundry, 'scripts', 'arena-cluster-race.mjs'), STUB_RACE)
+    if (manifest)
+      writeFileSync(
+        join(foundry, 'scripts', 'oss-dogfood', 'targets', 'formbricks.manifest.json'),
+        JSON.stringify(manifest),
+      )
+    const transcripts = join(home, '.cache', 'kovo', 'arena-cluster', runId, 'transcripts')
+    for (const engine of engines)
+      for (const target of ['formbricks', 'formbricks-clean']) {
+        const dir = join(transcripts, 'c0', collect.cellDirName(engine, target), 'agent-sessions')
+        mkdirSync(dir, { recursive: true })
+        const db = new DatabaseSync(join(dir, 's.sqlite'))
+        db.exec('CREATE TABLE entries (id TEXT, record TEXT)')
+        const model = turn([
+          { id: 'p1', name: 'run_proof_script', args: {}, result: '{"confirmed":true}' },
+        ])
+        db.prepare('INSERT INTO entries VALUES (?, ?)').run('e0', JSON.stringify({ model }))
+        db.close()
+      }
+    const cassettes = join(home, 'cassettes')
+    mkdirSync(cassettes)
+    // PATH `node` shim: run-babysitter launches its LLM diagnostic via bare `node kovo-dispatch.mjs`; refuse it
+    // (and leave a marker) so even a regressing run can never dispatch a live session from this test.
+    const bin = join(home, 'bin')
+    mkdirSync(bin)
+    const dispatchMarker = join(home, 'dispatch-attempted')
+    writeFileSync(
+      join(bin, 'node'),
+      `#!/bin/sh\ncase "$*" in *kovo-dispatch.mjs*) : > '${dispatchMarker}'; exit 1;; esac\n` +
+        `exec '${process.execPath}' "$@"\n`,
+      { mode: 0o755 },
+    )
+    return { home, foundry, cassettes, bin, dispatchMarker, argvFile: join(home, 'race-argv.json') }
+  }
+  const runCli = (s: ReturnType<typeof setup>, runId: string, extra: string[]) => {
+    const out = join(s.home, 'canary.json')
+    const child = spawnSync(
+      process.execPath,
+      [
+        CANARY,
+        '--host',
+        'local',
+        '--run-id',
+        runId,
+        '--playback-cassettes',
+        s.cassettes,
+        '--out',
+        out,
+        ...extra,
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 5000,
+        env: {
+          ...process.env,
+          HOME: s.home,
+          PATH: `${s.bin}:${process.env.PATH}`,
+          KOVO_FOUNDRY_DIR: s.foundry,
+          STUB_RACE_ARGV: s.argvFile,
+        },
+      },
+    )
+    assert.equal(
+      existsSync(s.dispatchMarker),
+      false,
+      'a green canary never wakes the LLM babysitter',
+    )
+    return { child, report: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null }
+  }
+
+  it('--engine minimal races, collects and gates ONLY minimal (2 cells, 120s, 1 clone, cassettes forwarded)', () => {
+    const s = setup(['coding-swarm-minimal'], 'canary-fast', null)
+    const { child, report } = runCli(s, 'canary-fast', ['--engine', 'minimal'])
+    assert.equal(child.status, 0, child.stderr + child.stdout)
+    const argv: string[] = JSON.parse(readFileSync(s.argvFile, 'utf8'))
+    const at = (f: string) => argv[argv.indexOf(f) + 1]
+    assert.equal(at('--engines'), 'coding-swarm-minimal')
+    assert.equal(at('--targets'), 'formbricks,formbricks-clean')
+    assert.deepEqual([at('--clones'), at('--cell-timeout-sec')], ['1', '120'])
+    assert.equal(at('--playback-cassettes'), s.cassettes)
+    assert.equal(argv.includes('--record-cassettes'), false)
+    assert.equal(report.verdict, 'PASS')
+    assert.deepEqual(report.engines, ['coding-swarm-minimal'])
+    assert.deepEqual(
+      report.rows.map((r: Rec) => [r.engine, r.confirmed, r.twinFp, r.proveCalls, r.sessions]),
+      [['coding-swarm-minimal', 1, 0, 2, 2]],
+    )
+    assert.deepEqual(report.failures, [])
+    assert.deepEqual(report.providerPreflight, { skipped: 'cassette_playback' })
+    assert.ok(report.warnings.includes('preflight_skipped_cassette_playback'))
+    assert.equal(report.targetManifest, null)
+    assert.match(child.stdout, /^\| coding-swarm-minimal \|.*\| PASS \|$/m)
+    assert.doesNotMatch(child.stdout, /high-coord|accelerated|^Target:/m)
+    assert.match(child.stdout, /RECALL_CANARY_PASS/)
+  })
+
+  it('a KOVO_FOUNDRY_DIR target manifest is printed as the header and embedded in canary.json', () => {
+    const s = setup(['coding-swarm-minimal'], 'canary-manifest', {
+      ...MANIFEST,
+      notes: 'cross-org\nIDOR',
+    })
+    const { child, report } = runCli(s, 'canary-manifest', ['--engines', 'minimal'])
+    assert.equal(child.status, 0, child.stderr + child.stdout)
+    const lines = child.stdout.split('\n')
+    assert.equal(
+      lines[0],
+      'Target: formbricks 4.8.7 vs 4.9.7 | source=upstream-cve | protocols=[next-action]',
+    )
+    assert.equal(lines[1], 'Notes: cross-org IDOR')
+    assert.deepEqual(report.targetManifest, { ...MANIFEST, notes: 'cross-org IDOR' })
+    // `--engines minimal` is a subset, not the fast preset: the default per-cell timeout stands.
+    assert.equal(report.timeoutSec, 180)
+  })
+})
+
+describe('loadTargetManifest / --engine parsing', () => {
+  const foundryWith = (manifest: unknown) => {
+    const foundry = tmp()
+    const dir = join(foundry, 'scripts', 'oss-dogfood', 'targets')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'formbricks.manifest.json'),
+      typeof manifest === 'string' ? manifest : JSON.stringify(manifest),
+    )
+    return foundry
+  }
+  const base = {
+    app: 'formbricks',
+    vulnVersion: '4.8.7',
+    cleanVersion: '4.9.7',
+    bugSource: 'planted',
+    surfaceProtocols: ['rest'],
+  }
+
+  it('absent manifest + no labels => null (ad-hoc targets never break)', () => {
+    assert.equal(collect.loadTargetManifest({ target: 'adhoc', foundryDir: tmp() }), null)
+  })
+
+  it('kovo.target.* labels override manifest fields; labels alone are enough', () => {
+    const labels = {
+      'kovo.target.bugSource': 'upstream-cve',
+      'kovo.target.surfaceProtocols': 'next-action, trpc',
+      'com.docker.compose.project': 'ignored',
+    }
+    const m = collect.loadTargetManifest({
+      target: 'formbricks',
+      foundryDir: foundryWith(base),
+      containerLabels: labels,
+    })
+    assert.deepEqual(m, {
+      ...base,
+      bugSource: 'upstream-cve',
+      surfaceProtocols: ['next-action', 'trpc'],
+    })
+    const onlyLabels = collect.loadTargetManifest({
+      target: 'formbricks',
+      foundryDir: tmp(),
+      containerLabels: {
+        'kovo.target.app': 'formbricks',
+        'kovo.target.vulnVersion': '1',
+        'kovo.target.cleanVersion': '2',
+        'kovo.target.bugSource': 'planted',
+        'kovo.target.surfaceProtocols': 'rest',
+      },
+    })
+    assert.deepEqual(collect.formatTargetManifestHeader(onlyLabels), [
+      'Target: formbricks 1 vs 2 | source=planted | protocols=[rest]',
+    ])
+  })
+
+  it('a present but malformed manifest fails fast (never a half-read header)', () => {
+    for (const bad of [
+      '{not json',
+      [],
+      { ...base, bugSource: 'guess' },
+      { ...base, surfaceProtocols: 'rest' },
+    ])
+      assert.throws(
+        () => collect.loadTargetManifest({ target: 'formbricks', foundryDir: foundryWith(bad) }),
+        collect.TargetManifestError,
+        JSON.stringify(bad),
+      )
+    assert.throws(
+      () => collect.loadTargetManifest({ target: '../x', foundryDir: tmp() }),
+      collect.TargetManifestError,
+    )
+  })
+
+  it('--engine resolves aliases, excludes --engines, and is the only flag that defaults to 120s', () => {
+    const o = rc.parseCanaryArgs(['--engine', 'high-coord'])
+    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-high-coord'], 120])
+    assert.equal(
+      rc.parseCanaryArgs(['--engine', 'accelerated', '--timeout-sec', '90']).timeoutSec,
+      90,
+    )
+    assert.deepEqual(
+      rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-accelerated']).engines,
+      ['coding-swarm-minimal', 'coding-swarm-accelerated'],
+    )
+    for (const argv of [
+      ['--engine', 'minimal', '--engines', 'accelerated'],
+      ['--playback-cassettes', '/c', '--record-cassettes', '/r'],
+    ])
+      assert.throws(() => rc.parseCanaryArgs(argv), rc.CanaryUsageError, argv.join(' '))
+    const rec = rc.parseCanaryArgs([
+      '--record-cassettes',
+      'rec-dir',
+      '--run-id',
+      'r',
+      '--foundry-dir',
+      '/f',
+    ])
+    const race = rc.buildCanaryPlan(rec, { HOME: '/home/op' }).steps.race as string[]
+    assert.equal(race[race.indexOf('--record-cassettes') + 1], resolve('rec-dir'))
+    // Bare `--record-cassettes` keeps the report-only cassetteDir and forwards nothing.
+    const bare = rc.buildCanaryPlan(rc.parseCanaryArgs(['--record-cassettes', '--run-id', 'r']), {
+      HOME: '/h',
+    })
+    assert.equal((bare.steps.race as string[]).includes('--record-cassettes'), false)
+    assert.equal(bare.cassetteDir, '/h/.cache/kovo/canaries/r/cassettes')
   })
 })
