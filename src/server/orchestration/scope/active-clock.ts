@@ -311,10 +311,6 @@ export function registerRunClock(runId: string, clock: ActiveClock): () => void 
   }
 }
 
-export function getAssignmentClock(assignmentId: string): ActiveClock | undefined {
-  return assignmentClocks.get(assignmentId)
-}
-
 export function pauseAssignmentClock(assignmentId: string, reason: string): boolean {
   const clock = assignmentClocks.get(assignmentId)
   if (!clock) return false

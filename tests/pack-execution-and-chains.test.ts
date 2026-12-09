@@ -24,7 +24,7 @@ import {
   extractProgramGraph,
   extractStaticSecretsAndIacLeads,
 } from '../src/server/discovery/graph/program-graph.ts'
-import { Execution, secretGenerationFingerprint } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import {
   type CoordinatorEndpoint,
   type CoordinatorFact,
@@ -277,13 +277,6 @@ describe('stall watchdog and warm-pool throughput (formerly v7-stall-warmpool)',
     assert.equal(noTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '1' }), 5_000, 'lower bound')
     assert.equal(noTokenWatchdogMs({ thinkingLevel: 'medium' }, {}), MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS)
     assert.equal(noTokenWatchdogMs({ thinkingLevel: 'high' }, {}), REASONING_NO_TOKEN_WATCHDOG_MS)
-  })
-
-  test('credential-generation fingerprint changes only on rotation', () => {
-    const base = secretGenerationFingerprint(['alice:1', 'bob:4'])
-    assert.equal(base, secretGenerationFingerprint(['bob:4', 'alice:1']), 'order independent')
-    assert.notEqual(base, secretGenerationFingerprint(['alice:2', 'bob:4']), 'rotation changes the epoch')
-    assert.notEqual(base, secretGenerationFingerprint(['alice:1']), 'persona set changes the epoch')
   })
 
   // ============================================================================

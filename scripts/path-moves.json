@@ -378,7 +378,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "57f470c4c0759a35ac6855921144597de08e6eaa5101e65b6a7c0a3030c4c1ae"
+      "astFingerprint": "a5afc70c4b1196dd60cb6222816a7617f60dec8a4934c16ad8d5695de4786520"
     },
     {
       "from": "src/server/exec-board.ts",
@@ -386,7 +386,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "107adfc7c9b314356cce7cd76e5bfc283949992e1702f85965e7be375b47365a"
+      "astFingerprint": "c9260d37590926aebd4a6dec2fdb5883bbc33d32350ed29051e748c38ff60208"
     },
     {
       "from": "src/server/probe-plan.ts",
@@ -402,7 +402,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "2fd50ef1578321b686318fb2dd35fd9ea3fea49eb3ad9fe6e1a2348003588de6"
+      "astFingerprint": "a8513e1a4da2b1bf38aa6c73449e8d951d1f478856279aff1c54178edea8a7f4"
     },
     {
       "from": "src/server/exec-worker-runner.ts",
@@ -426,7 +426,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "3d2b725449fb4aacf432d6a7bc6af05cbc50fd42c21645307f2ed0925431b7b5"
+      "astFingerprint": "aa86e2e239d734376fff214a2000b2c895c46d2b6dfe1dfd362563ba53fd1777"
     },
     {
       "from": "src/server/exec-exchange.ts",

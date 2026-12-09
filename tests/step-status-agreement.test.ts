@@ -38,10 +38,7 @@ import {
   type ChainStepStatus,
 } from '../src/step-status.ts'
 import {
-  RETRYABLE_CHAIN_STEP_STATUSES,
-  TERMINAL_CHAIN_STEP_STATUSES,
   dispatchableReadySteps,
-  isTerminalChainStepStatus,
   permanentlyBlockedStepIds,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { Execution } from '../src/server/execution.ts'
@@ -166,9 +163,8 @@ test('R2-07.1: STEP_STATUS is browser-safe, exhaustive, and matches schema/exec-
     assert.equal(stepSatisfiesDependency(s), meta.satisfiesDependency)
     assert.equal(stepKillsDependents(s), meta.killsDependents)
     assert.equal(isLostWorkStepStatus(s), meta.lostWork)
-    assert.equal(isTerminalChainStepStatus(s), meta.terminal)
-    assert.equal(TERMINAL_CHAIN_STEP_STATUSES.has(s), meta.terminal)
-    assert.equal(RETRYABLE_CHAIN_STEP_STATUSES.has(s), meta.retryable)
+    assert.equal(chainStepTerminalStatuses.includes(s as never), meta.terminal)
+    assert.equal(chainStepRetryableStatuses.includes(s as never), meta.retryable)
     assert.equal(chainStepContinuableStatuses.includes(s as never), meta.continuable)
   }
 

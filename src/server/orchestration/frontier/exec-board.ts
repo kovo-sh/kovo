@@ -319,7 +319,6 @@ export class ExecBoardManager {
     const key = input.key ?? `${run.id}:${input.marker ?? ''}:${input.origin}:${input.endpoint ?? ''}:${input.exchangeId ?? ''}`
     if (this.postedCanaryKeys.has(key)) return null
     this.postedCanaryKeys.add(key)
-    const target = /html|render|page|admin/i.test(`${input.endpoint ?? ''} ${input.mediaType ?? ''}`) ? 'browser' : 'injection'
     const body = [
       'Lead · canary surfaced',
       input.endpoint ? `at ${input.endpoint}` : '',
@@ -333,7 +332,8 @@ export class ExecBoardManager {
       authorRole: 'system',
       kind: 'lead',
       body,
-      mentions: [target],
+      // The coordinator triages which specialist follows up; no endpoint-name routing table.
+      mentions: ['coordinator'],
       ...(input.exchangeId ? { refExchangeIds: [input.exchangeId] } : {}),
       sourceOrigins: [input.origin],
     })

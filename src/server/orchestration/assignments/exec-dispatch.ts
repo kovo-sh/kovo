@@ -5,7 +5,6 @@
  * store-backed and env-backed entry points, origin-unavailability reconciliation, the
  * re-investigation guard, code-audit suspect conversion, and `RunOrchestrationStateStore`.
  */
-import { createHash } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { CodeAuditSuspectData } from '../../runtime/agent/agent-session.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
@@ -18,13 +17,7 @@ import {
   rankSuspectsByPriority,
   type OpenChainHoldDecision,
 } from '../../discovery/graph/world-graph.ts'
-import {
-  chainStepRetryableStatuses,
-  chainStepTerminalStatuses,
-  isTerminalStepStatus,
-  type ChainStepStatus,
-  type ChainStepTerminalStatus,
-} from '../../../step-status.ts'
+import { isTerminalStepStatus } from '../../../step-status.ts'
 import { findings } from '../../storage/schema.ts'
 import type { ChainStep, Fact, Run, Store } from '../../store.ts'
 import { hasActiveSourceAuditContext, isClosedOrRefutedAuditFact } from '../planner/greybox-coverage.ts'
@@ -83,7 +76,7 @@ export type {
 export {
   PROVIDER_STALL_TURN_MS, classifyWorkerErrorToStepStatus, collectAllPages, confirmedCategoryFamily,
   dedupePromotableCodeAuditFacts, detectQuarantinedOrigins, hasAuthenticatedPersonaForOrigin, isDetLeadDispatchStep,
-  isLiveNon401HttpStatus, percentile, summarizeTurnLatencies, templatesMentionedInText,
+  isLiveNon401HttpStatus, percentile, summarizeTurnLatencies,
 } from './exec-dispatch-helpers.ts'
 export {
   createRunOrchestrationState,
@@ -96,11 +89,6 @@ export type {
 export const hardChainStepsCeiling = 300
 /** Legacy K=6 label retained for observability tests; it is no longer a halt threshold. */
 export const diminishingReturnsDryThreshold = 6
-
-/** Hard ceiling for Phase A (the sequential deterministic floor that runs before agents). */
-export const deterministicFloorMaxWallClockMs = 180_000
-/** Phase A may consume at most this share of the run's wall clock (25–30% target). */
-export const deterministicFloorWallClockShare = 0.28
 
 /**
  * v6 budget split (Phase-B starvation fix). The run's `budgetRequests` is one shared ledger, but
@@ -145,8 +133,6 @@ export function resolvePhaseRequestBudgets(
   }
 }
 
-export const compactText = (value: string, max = 160): string => value.length <= max ? value : `${value.slice(0, max - 1)}…`
-
 /** clamp(24, crownJewels*2 + suspects, 200); grey-box runs with surface but no SAST suspects get a surface-scaled 80-step floor. */
 export function computeDynamicStepBudget(storage: Store, runId: string, opts: { greyBox?: boolean } = {}): number {
   const endpoints = storage.listEndpoints(runId)
@@ -154,13 +140,6 @@ export function computeDynamicStepBudget(storage: Store, runId: string, opts: { 
   const suspects = storage.listFacts(runId, { includeTainted: false, kind: 'code_audit_suspect', limit: 500 }).length
   if (opts.greyBox === true && suspects === 0 && endpoints.length > 0) return Math.max(80, Math.min(200, crownJewels * 3 + Math.ceil(endpoints.length * 0.4)))
   return Math.max(24, Math.min(200, crownJewels * 2 + suspects))
-}
-
-export const TERMINAL_CHAIN_STEP_STATUSES: ReadonlySet<ChainStepStatus> = new Set<ChainStepStatus>(chainStepTerminalStatuses)
-export const RETRYABLE_CHAIN_STEP_STATUSES: ReadonlySet<ChainStepStatus> = new Set<ChainStepStatus>(chainStepRetryableStatuses)
-
-export function isTerminalChainStepStatus(status: string): status is ChainStepTerminalStatus {
-  return isTerminalStepStatus(status)
 }
 
 /** Canonical `(origin, METHOD, normalizedRoute, classFamily)` coverage key. */
@@ -171,15 +150,6 @@ export function structuredCoverageKey(target: StructuredStepTarget): string {
   const normalizedRoute = normalizeEndpointTemplate(rawRoute.split(/[?#]/, 1)[0] ?? rawRoute)
   const family = confirmedCategoryFamily((target.vulnClass ?? '').trim() || 'unknown')
   return `${origin}\u0000${method}\u0000${normalizedRoute}\u0000${family}`
-}
-
-/** Canonical `(origin, METHOD, normalizedRoute)` key for route-level lookups. */
-export function structuredCoverageRouteMethodKey(origin: string, method: string, route: string): string {
-  const cleanOrigin = (origin ?? '').trim()
-  const cleanMethod = (method ?? 'ANY').trim().toUpperCase() || 'ANY'
-  const rawRoute = (route ?? '').trim().replace(/^[A-Za-z]+\s+/, '')
-  const normalizedRoute = normalizeEndpointTemplate(rawRoute.split(/[?#]/, 1)[0] ?? rawRoute)
-  return `${cleanOrigin}\u0000${cleanMethod}\u0000${normalizedRoute}`
 }
 
 const ORIGIN_QUARANTINE_SKILL_PREFIX = 'kovo:origin_quarantined:'
@@ -398,9 +368,6 @@ export function parseEnvPhaseBConcurrencyOverride(env: NodeJS.ProcessEnv = proce
   return resolveTargetLoadPolicy({ env }).lanes.phaseBConcurrencyOverride ?? undefined
 }
 
-/** Maximum distinct sibling code-audit suspects attached to each Wave-1 multi-hop step. */
-export const MAX_CODE_AUDIT_SIBLING_LEADS = 4
-
 export function countConsecutiveDrySteps(
   storage: Store,
   run: Pick<Run, 'id' | 'goalRevision'>,
@@ -440,20 +407,6 @@ export function countConsecutiveDrySteps(
     }
   }
   return dry
-}
-
-export function derivedResult(result: { exitStatus: number; result: string; stdout: string }) {
-  return JSON.stringify({ exitStatus: result.exitStatus, result: (result.result || result.stdout).slice(0, 1200) })
-}
-
-/** Stable fingerprint of persona credential generations: a rotation changes the warm-pool policy. */
-export function secretGenerationFingerprint(generations: readonly string[]): string {
-  const hash = createHash('sha256')
-  for (const entry of [...generations].sort()) {
-    hash.update(entry)
-    hash.update('\0')
-  }
-  return hash.digest('hex').slice(0, 16)
 }
 
 const CODE_AUDIT_DEFECT_SIGNAL_RE = /\b(?:missing|absent|omits?|lacks?|without|bypass(?:es|able)?|unauthenticated|unverified|untrusted|forged?|spoof(?:ed|ing)?|broken|weak|improper|unsafe|inject(?:ion|able)?|idor|bola|bfla|ssrf|csrf|xss|sqli|rce|desync|smuggl(?:ing|ed)?|asymmetry|asymmetric|mismatch|inconsistent|cross[- ]?tenant|privilege\s+escalation|escalat(?:e|ion)|unauthorized|state[- ]?machine|creator\/approver|self[- ]?approv|replay|race\s+condition|toctou|mass\s+assignment|leak(?:s|ed|ing)?|expos(?:e|es|ed|ure)|plaintext|in[- ]?log|log\s+sink|cache\s+poison|trust[- ]?boundary|secret|token|signing\s+key|hmac|jwt|credential|api[- ]?key|private[- ]?key)\b/i
