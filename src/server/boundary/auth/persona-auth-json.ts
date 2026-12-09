@@ -1,23 +1,29 @@
 /**
- * Persona-auth JSON API login strategy: optional CSRF pre-fetch seeding, credential POST, then bearer
- * (Authorization header / `tokenJsonPath` / standard token fields) or Set-Cookie session minting with an
- * optional single-flight refresh-token loop. Calls back into `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
+ * Persona-auth JSON API login strategy: optional CSRF prefetch, credential POST and session minting
+ * with an optional single-flight bearer refresh. Hosted by `PersonaAuthManager`.
  */
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import {
   checkResponseForCaptchaOrMfa,
   decodeJwtPayload,
-  extractBearerToken,
   getJsonPath,
   rejectUnexpectedRedirect,
   sanitizeErrorText,
 } from './persona-auth-tokens.ts'
-import { cookiesToHeader, extractSetCookies } from './persona-auth-cookies.ts'
-import { credentialOriginHeaders } from './persona-cookie-jar.ts'
-import { extractScrubbableCookieMapNeedles, writePersonaSessionFile } from '../custody/vault.ts'
-import type { ResolvedPersona } from '../custody/vault.ts'
-import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import {
+  assembleJsonLoginSession,
+  buildJsonBearerSession,
+  readJsonLoginCookies,
+} from './persona-auth-json-bundle.ts'
+import { cookiesToHeader } from './persona-auth-cookies.ts'
+import { credentialOriginHeaders, mergeBundleCookies } from './persona-cookie-jar.ts'
+import { refreshPersonaSession, writePersonaSessionFile } from '../custody/vault.ts'
+import type {
+  MintedPersonaSession,
+  PersonaCookieRecord,
+  ResolvedPersona,
+} from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import {
   latestPersonaRefreshToken,
@@ -33,7 +39,6 @@ interface JsonBearerContext {
   readonly config: PersonaLoginConfig
   readonly password: string
   readonly tenantId: string | null | undefined
-  readonly persist: boolean
   readonly runId: string | undefined
   readonly refreshToken: string | null
   readonly refreshUrl: string | null
@@ -42,19 +47,14 @@ interface JsonBearerContext {
   readonly refreshIntervalSec: number
 }
 
-/** Persist a minted JSON-login bearer token and attach its single-flight refresh loop when configured. */
-function persistJsonBearer(
+function jsonBearerRefresh(
   ctx: JsonBearerContext,
-  token: string,
-  scrub: string[],
-): AuthenticateResult {
-  const { deps, persona, config, password, tenantId, persist, runId, refreshToken, refreshUrl } =
-    ctx
+  session: MintedPersonaSession,
+): Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> {
+  const { deps, persona, config, password, tenantId, runId, refreshToken, refreshUrl } = ctx
   const { tokenPath, refreshTokenPath, refreshIntervalSec } = ctx
-  const claims = decodeJwtPayload(token)
-  const expiresAt = claims?.exp ? claims.exp * 1000 : undefined
   const flightKey = personaRefreshFlightKey('json', persona)
-  if (persist) recordPersonaRefreshToken(flightKey, refreshToken, runId)
+  recordPersonaRefreshToken(flightKey, refreshToken, runId)
   let currentRefreshToken = refreshToken
   const doRefresh =
     refreshUrl && refreshToken
@@ -116,40 +116,93 @@ function persistJsonBearer(
               const nextRefresh = rb ? getJsonPath(rb, refreshTokenPath) : null
               currentRefreshToken = nextRefresh ?? currentRefreshToken
               recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
-              writePersonaSessionFile(persona.sessionPath!, {
-                headerType: 'bearer',
-                value: nextToken,
-                expiresAt: decodeJwtPayload(nextToken)?.exp
-                  ? decodeJwtPayload(nextToken)!.exp! * 1000
-                  : undefined,
-                adapterUsed: 'json',
-                scrubTokens: [nextToken, currentRefreshToken ?? '', ...scrub],
-              })
+              const currentSession = refreshPersonaSession(persona) ?? session
+              writePersonaSessionFile(
+                persona.sessionPath!,
+                buildJsonBearerSession(
+                  nextToken,
+                  currentRefreshToken,
+                  currentSession.scrubTokens ?? [],
+                  currentSession.bundle,
+                ),
+              )
             },
             { runId },
           )
         }
       : undefined
-  const session = deps.finishSession(
-    persona.sessionPath,
-    {
-      headerType: 'bearer',
-      value: token,
-      expiresAt,
-      adapterUsed: 'json',
-      scrubTokens: [token, ...(currentRefreshToken ? [currentRefreshToken] : []), ...scrub],
-    },
-    persist,
-  )
-  return {
-    personaId: persona.id,
-    handle: persona.handle,
-    adapterUsed: 'json',
-    headerType: 'bearer',
-    expiresAt,
-    session,
-    ...(persist && doRefresh ? { refresh: doRefresh, refreshIntervalSec } : {}),
+  return doRefresh ? { refresh: doRefresh, refreshIntervalSec } : {}
+}
+
+type CsrfDelivery =
+  | { mode: 'header'; token: string; header: string }
+  | { mode: 'body'; token: string; headerToken: string }
+  | { mode: 'cookie-echo'; token: string }
+
+function csrfMetaToken(html: string): string | null {
+  for (const [tag] of html.matchAll(/<meta(?=\s|\/?>)(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)) {
+    let isCsrf = false
+    let content: string | undefined
+    for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(
+      /(?<=\s)([^\s=/<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/g,
+    )) {
+      const value = doubleQuoted ?? singleQuoted ?? unquoted ?? ''
+      if (/^(?:name|property)$/i.test(name) && /^(?:csrf-token|xsrf-token|_csrf)$/i.test(value))
+        isCsrf = true
+      if (name.toLowerCase() === 'content') content = value
+    }
+    if (isCsrf && content) return content
   }
+  return null
+}
+
+function detectCsrfDelivery(
+  headers: Headers,
+  text: string,
+  cookies: ReadonlyMap<string, string>,
+): CsrfDelivery | null {
+  const echoCookie = cookies.get('XSRF-TOKEN')
+  if (echoCookie) {
+    let token: string
+    try {
+      token = decodeURIComponent(echoCookie)
+    } catch {
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        'CSRF prefetch returned an invalid XSRF-TOKEN encoding.',
+      )
+    }
+    if (/[^\x20-\x7e]/.test(token)) {
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        'CSRF prefetch returned an invalid X-XSRF-TOKEN header value.',
+      )
+    }
+    return { mode: 'cookie-echo', token }
+  }
+
+  let body: unknown
+  let metaToken: string | null = null
+  try {
+    body = text ? (JSON.parse(text) as unknown) : null
+  } catch {
+    metaToken = csrfMetaToken(text)
+  }
+
+  const djangoCookie = cookies.get('csrftoken')
+  const djangoToken = headers.get('x-csrftoken') || (djangoCookie && (metaToken || djangoCookie))
+  if (djangoToken) return { mode: 'header', header: 'X-CSRFToken', token: djangoToken }
+  const headerToken = headers.get('x-csrf-token') || headers.get('x-xsrf-token')
+  const bodyToken = getJsonPath(body, 'csrfToken') ?? getJsonPath(body, 'data.csrfToken')
+  if (bodyToken) return { mode: 'body', token: bodyToken, headerToken: headerToken || bodyToken }
+
+  const token =
+    headerToken ||
+    metaToken ||
+    getJsonPath(body, 'csrf_token') ||
+    getJsonPath(body, 'xsrfToken') ||
+    getJsonPath(body, 'token')
+  return token ? { mode: 'header', header: 'X-CSRF-Token', token } : null
 }
 
 export async function jsonLoginStrategy(
@@ -164,89 +217,98 @@ export async function jsonLoginStrategy(
   persist = true,
   runId?: string,
 ): Promise<AuthenticateResult> {
-  // Optional v5 session-hardening knobs (accepted structurally so older persisted configs stay valid).
-  const ext = config as PersonaLoginConfig & {
-    csrfPrefetchUrl?: string
-    refreshUrl?: string
-    refreshTokenJsonPath?: string
-  }
   const loginUrl = config.loginUrl || `${targetOrigin}/api/auth/login`
   const emailField = config.emailField || 'email'
   const passwordField = config.passwordField || 'password'
+  const contentType =
+    Object.entries(config.headers ?? {}).find(
+      ([name]) => name.toLowerCase() === 'content-type',
+    )?.[1] ?? 'application/json'
+  const formEncoded =
+    contentType.split(';', 1)[0]?.trim().toLowerCase() === 'application/x-www-form-urlencoded'
   const loginHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
+    'Content-Type': formEncoded ? contentType : 'application/json',
     Accept: 'application/json',
     ...credentialOriginHeaders(loginUrl, config.headers),
   }
-  let csrfCookies = new Map<string, string>()
-
-  // Optional CSRF pre-fetch: cookie + token seeding for JSON logins behind CSRF middleware.
-  if (ext.csrfPrefetchUrl) {
-    try {
-      const csrfTarget = await deps.assertCredentialTarget(
-        ext.csrfPrefetchUrl,
-        persona.originAllowlist,
-        'CSRF pre-fetch URL',
-      )
-      const csrfRes = await deps.credentialFetch(
-        ext.csrfPrefetchUrl,
-        {
-          method: 'GET',
-          headers: { Accept: 'application/json,text/html;q=0.9,*/*;q=0.8' },
-          redirect: 'manual',
-        },
-        csrfTarget,
-        signal,
-        Math.min(deps.timeoutMs, 8_000),
-        tenantId,
-      )
-      // kovo-cap: physical:CSRF_PREFETCH_BODY_OOM_GUARD — bytes of the CSRF pre-fetch body scanned for a token.
-      const csrfText = (await csrfRes.text()).slice(0, 100_000)
-      checkResponseForCaptchaOrMfa(csrfText, ext.csrfPrefetchUrl, email, deps.mfaAbortMessage)
-      csrfCookies = extractSetCookies(csrfRes.headers)
-      if (csrfCookies.size > 0) loginHeaders.Cookie = cookiesToHeader(csrfCookies)
-      let token = csrfRes.headers.get('x-csrf-token') || csrfRes.headers.get('x-xsrf-token') || ''
-      if (!token) {
-        try {
-          const parsed = JSON.parse(csrfText) as unknown
-          for (const path of ['csrfToken', 'csrf_token', 'xsrfToken', 'token', 'data.csrfToken']) {
-            const candidate = getJsonPath(parsed, path)
-            if (candidate) {
-              token = candidate
-              break
-            }
-          }
-        } catch {
-          const meta =
-            /<meta[^>]+(?:name|property)=["'](?:csrf-token|xsrf-token|_csrf)["'][^>]*content=["']([^"']+)["']/i.exec(
-              csrfText,
-            )
-          if (meta?.[1]) token = meta[1]
-        }
-      }
-      if (token) loginHeaders['X-CSRF-Token'] = token
-    } catch (err) {
-      if (err instanceof KillSwitchTrippedError) throw err
-      if (err instanceof PersonaAuthError) throw err
-      // Pre-fetch is best-effort; the login itself remains authoritative.
-    }
-  }
-
   const loginTarget = await deps.assertCredentialTarget(
     loginUrl,
     persona.originAllowlist,
     'JSON login URL',
   )
+  let csrfCookies: PersonaCookieRecord[] = []
+  let csrfBody: { csrfToken: string; json: true } | undefined
+
+  // Optional CSRF pre-fetch: cookie + token seeding for JSON logins behind CSRF middleware.
+  if (config.csrfPrefetchUrl) {
+    const csrfTarget = await deps.assertCredentialTarget(
+      config.csrfPrefetchUrl,
+      persona.originAllowlist,
+      'CSRF pre-fetch URL',
+    )
+    const csrfRes = await deps.credentialFetch(
+      config.csrfPrefetchUrl,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json,text/html;q=0.9,*/*;q=0.8' },
+        redirect: 'manual',
+      },
+      csrfTarget,
+      signal,
+      Math.min(deps.timeoutMs, 8_000),
+      tenantId,
+    )
+    // kovo-cap: physical:CSRF_PREFETCH_BODY_OOM_GUARD — bytes of the CSRF pre-fetch body scanned for a token.
+    const csrfText = (await csrfRes.text()).slice(0, 100_000)
+    checkResponseForCaptchaOrMfa(csrfText, config.csrfPrefetchUrl, email, deps.mfaAbortMessage)
+    if (!csrfRes.ok)
+      throw new PersonaAuthError('AUTH_FAILED', `CSRF prefetch failed (${csrfRes.status}).`)
+
+    const prefetched = mergeBundleCookies(
+      undefined,
+      readJsonLoginCookies(csrfRes.headers, csrfTarget.url),
+    )
+    csrfCookies = (prefetched?.cookies ?? []).filter(
+      cookie =>
+        (!cookie.secure || loginTarget.url.protocol === 'https:') &&
+        (cookie.domain === loginTarget.url.hostname ||
+          loginTarget.url.hostname.endsWith(`.${cookie.domain}`)),
+    )
+    const cookies = new Map(csrfCookies.map(({ name, value }) => [name, value]))
+    if (cookies.size) loginHeaders.Cookie = cookiesToHeader(cookies)
+
+    const csrf = detectCsrfDelivery(csrfRes.headers, csrfText, cookies)
+    switch (csrf?.mode) {
+      case 'body':
+        csrfBody = { csrfToken: csrf.token, json: true }
+        loginHeaders['X-CSRF-Token'] = csrf.headerToken
+        break
+      case 'cookie-echo':
+        loginHeaders['X-XSRF-TOKEN'] = csrf.token
+        break
+      case 'header':
+        loginHeaders[csrf.header] = csrf.token
+        break
+    }
+  }
+
+  const fields = {
+    ...(config.extraBodyFields ?? {}),
+    ...csrfBody,
+    [emailField]: email,
+    [passwordField]: password,
+  }
+  const requestBody = formEncoded
+    ? new URLSearchParams(
+        Object.entries(fields).map(([key, value]) => [key, String(value)]),
+      ).toString()
+    : JSON.stringify(fields)
   const res = await deps.credentialFetch(
     loginUrl,
     {
       method: 'POST',
       headers: loginHeaders,
-      body: JSON.stringify({
-        ...(config.extraBodyFields ?? {}),
-        [emailField]: email,
-        [passwordField]: password,
-      }),
+      body: requestBody,
     },
     loginTarget,
     signal,
@@ -275,104 +337,50 @@ export async function jsonLoginStrategy(
     )
   }
 
-  const refreshTokenPath = ext.refreshTokenJsonPath || 'refresh_token'
-  const refreshToken = body && typeof body === 'object' ? getJsonPath(body, refreshTokenPath) : null
-  const refreshUrl = ext.refreshUrl ?? null
-  const tokenPath = config.tokenJsonPath || 'access_token'
-  const refreshIntervalSec =
-    config.refreshIntervalSec ??
-    Math.max(
-      60,
-      Math.min(
-        900,
-        Math.floor(
-          ((decodeJwtPayload(getJsonPath(body ?? {}, tokenPath) ?? '')?.exp ?? 0) * 1000 -
-            Date.now()) /
-            2000,
-        ) || 300,
-      ),
-    )
-
-  const bearerContext: JsonBearerContext = {
-    deps,
-    persona,
-    config,
-    password,
-    tenantId,
-    persist,
-    runId,
+  const refreshTokenPath = config.refreshTokenJsonPath || 'refresh_token'
+  const refreshToken = getJsonPath(body, refreshTokenPath)
+  const minted = assembleJsonLoginSession(
+    res,
+    body,
+    loginTarget.url,
+    csrfCookies,
+    config.tokenJsonPath,
     refreshToken,
-    refreshUrl,
-    tokenPath,
-    refreshTokenPath,
-    refreshIntervalSec,
-  }
-  const persistBearer = (token: string, scrub: string[]): AuthenticateResult =>
-    persistJsonBearer(bearerContext, token, scrub)
-
-  // 1. Explicit Authorization response header (IdP / gateway style).
-  const authResponseToken = extractBearerToken(res.headers.get('authorization') ?? undefined)
-  if (authResponseToken) return persistBearer(authResponseToken, [])
-
-  // 2. Explicit tokenJsonPath.
-  if (config.tokenJsonPath && body) {
-    const token = getJsonPath(body, config.tokenJsonPath)
-    if (!token) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `JSON login succeeded (${res.status}) but tokenJsonPath "${config.tokenJsonPath}" was not found in response.`,
-      )
-    }
-    return persistBearer(token, [])
-  }
-
-  // 3. Set-Cookie session (R4-H-17: apply auth-relevant cookie-name quality rule per pair).
-  // CSRF pre-fetch cookies stay in the jar unless the login response overwrites them by name.
-  const loginCookies = extractSetCookies(res.headers)
-  const cookies = loginCookies.size > 0 ? new Map([...csrfCookies, ...loginCookies]) : loginCookies
-  if (cookies.size > 0) {
-    const cookieHeader = cookiesToHeader(cookies)
-    const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
-    const session = deps.finishSession(
-      persona.sessionPath,
-      {
-        headerType: 'cookie',
-        value: cookieHeader,
-        adapterUsed: 'json',
-        scrubTokens,
-      },
-      persist,
-    )
-    return {
-      personaId: persona.id,
-      handle: persona.handle,
-      adapterUsed: 'json',
-      headerType: 'cookie',
-      session,
-    }
-  }
-
-  // 4. Standard JSON token fields.
-  const candidatePaths = [
-    'access_token',
-    'token',
-    'accessToken',
-    'session.token',
-    'session.access_token',
-    'session.accessToken',
-    'data.token',
-    'data.access_token',
-    'data.accessToken',
-  ]
-  if (body) {
-    for (const path of candidatePaths) {
-      const token = getJsonPath(body, path)
-      if (token) return persistBearer(token, [])
-    }
-  }
-
-  throw new PersonaAuthError(
-    'AUTH_FAILED',
-    `JSON login returned HTTP ${res.status} without Set-Cookie headers or a recognizable token field. Specify tokenJsonPath or verify the login endpoint.`,
   )
+  const session = deps.finishSession(persona.sessionPath, minted, persist)
+  const { headerType, expiresAt } = session
+  let refresh: Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> = {}
+  if (persist && headerType === 'bearer') {
+    const tokenPath = config.tokenJsonPath || 'access_token'
+    const interval = Math.floor(
+      ((decodeJwtPayload(getJsonPath(body, tokenPath) ?? '')?.exp ?? 0) * 1000 - Date.now()) / 2000,
+    )
+    const refreshIntervalSec =
+      config.refreshIntervalSec ?? Math.max(60, Math.min(900, interval || 300))
+    refresh = jsonBearerRefresh(
+      {
+        deps,
+        persona,
+        config,
+        password,
+        tenantId,
+        runId,
+        refreshToken,
+        refreshUrl: config.refreshUrl ?? null,
+        tokenPath,
+        refreshTokenPath,
+        refreshIntervalSec,
+      },
+      session,
+    )
+  }
+  return {
+    personaId: persona.id,
+    handle: persona.handle,
+    adapterUsed: 'json',
+    headerType,
+    session,
+    ...(headerType === 'bearer' ? { expiresAt } : {}),
+    ...refresh,
+  }
 }

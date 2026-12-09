@@ -99,8 +99,6 @@ export function checkResponseForCaptchaOrMfa(
   }
 }
 
-const JWT_SHAPE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/
-
 /** RFC 6238 TOTP over HMAC-SHA1 (6 digits / 30 s by default). */
 export function generateTotp(
   seed: string,
@@ -151,17 +149,9 @@ export function normalizeTotpSeed(seed: string): Buffer | null {
   return bytes.length ? Buffer.from(bytes) : null
 }
 
-function isJwtLike(value: string): boolean {
-  return (
-    value.length > 40 && value.length < 8192 && JWT_SHAPE.test(value) && value.startsWith('eyJ')
-  )
-}
-
-export function extractBearerToken(headerValue: string | undefined): string | null {
-  if (!headerValue) return null
-  const match = /^Bearer\s+(\S+)$/i.exec(headerValue.trim())
-  if (!match || !match[1]) return null
-  return isJwtLike(match[1]) ? match[1] : null
+export function extractBearerToken(headerValue: string | null): string | null {
+  // RFC 6750 allows opaque credentials as well as JWTs.
+  return /^Bearer +([A-Za-z0-9._~+\/-]+=*)$/i.exec(headerValue?.trim() ?? '')?.[1] ?? null
 }
 
 export function rejectUnexpectedRedirect(res: Response, label: string): void {
