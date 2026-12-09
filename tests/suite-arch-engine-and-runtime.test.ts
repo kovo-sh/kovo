@@ -395,8 +395,6 @@ describe('A1 core engine quick wins (agent-script proof, ledger, composite recei
         return {
           async exec() { return { stdout: '', stderr: '', exitCode: 0, outputs: {}, timedOut: false } },
           async stage(name: string) { return name },
-          async analyze() { return { stdout: '', stderr: '', exitCode: 0, outputs: {}, timedOut: false } },
-          async sast() { return {} as never },
           async runScript() { return { runtime: 'node' as const, stdout: '', stderr: '', exitCode: 0, durationMs: 1, timedOut: false } },
           async verifyStaticAst() { return { findings: [], errors: [], durationMs: 1 } as never },
           async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
@@ -557,8 +555,6 @@ describe('B2 Execution decomposition and dead-code retirement', () => {
       openSession: async () => ({
         stage: async (name: string) => `/work/${name}`,
         exec: async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-        analyze: async () => ({ ok: true }),
-        sast: async () => ({ repo: 'app', enginesRun: [], engineStatus: {}, findings: [], durationMs: 1 }),
         runScript: async () => ({ runtime: 'python', exitCode: 0, stdout: '', stderr: '', timedOut: false, durationMs: 1 }),
         close: async () => undefined,
       }),

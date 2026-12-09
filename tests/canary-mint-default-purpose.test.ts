@@ -75,7 +75,7 @@ function realBridgeBackend(): WorkerBackend {
     async openSession(_id: string, _signal: AbortSignal, opts?: WorkerSessionOptions): Promise<WorkerSession> {
       const dir = opts?.rpcMountDir ?? ''
       return {
-        stage: unused, exec: unused, analyze: unused, sast: unused, runScript: unused, verifyStaticAst: unused,
+        stage: unused, exec: unused, runScript: unused, verifyStaticAst: unused,
         async verifyScript(req): Promise<VerifyScriptResult> {
           return runVerifyScript({
             runtime: 'ts', nonce: req.nonce, code: prepareVerifyScript(req.code, 'ts', req.title), sdkFiles: readVerifySdkFiles(),

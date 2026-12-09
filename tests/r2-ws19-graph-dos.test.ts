@@ -26,7 +26,6 @@ import {
   UntrustedComputeWorkerError,
   closeSharedUntrustedComputePool,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { exceedsJsAstNestingDepth, secretScan } from '../worker/analyzers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 /**
@@ -67,22 +66,7 @@ async function measureAsyncMs<T>(fn: () => Promise<T>): Promise<{ result: T; ela
   return { result, elapsedMs }
 }
 
-describe('R2-H-23: nesting guard, linear regexes & child_process crash isolation', () => {
-  test('linear nesting-depth pre-scan rejects depth > 512', () => {
-    assert.equal(exceedsJsAstNestingDepth('const x = (((1 + 2)));'), false)
-    assert.equal(exceedsJsAstNestingDepth('('.repeat(600) + '1' + ')'.repeat(600)), true)
-    assert.equal(exceedsJsAstNestingDepth("const r = /'/; " + '('.repeat(600) + '1' + ')'.repeat(600)), true)
-  })
-
-  test('quadratic secretScan regex blobs stay under a best-of-N backstop', () => {
-    const jwtEvil = '-eyJ'.repeat(100_000) // 400 KB repeated hyphen + eyJ
-    const secretElapsed = measureMs(() => {
-      const scan = secretScan(jwtEvil, 'jwt-evil.js')
-      assert.equal(scan.matches.length, 0)
-    })
-    assert.ok(secretElapsed < CATASTROPHIC_BACKSTOP_MS, `secretScan jwt-hyphen-repeat took ${secretElapsed.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${CATASTROPHIC_BACKSTOP_MS}ms)`)
-  })
-
+describe('R2-H-23: child_process crash isolation', () => {
   test('disposable child_process.fork pool isolates SIGSEGV crashes, strips env, and enforces timeouts', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-ws19-proc-'))
     t.after(async () => {

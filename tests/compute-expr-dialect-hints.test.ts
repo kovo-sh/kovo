@@ -282,8 +282,6 @@ function scriptBackend(
       return {
         stage: unused,
         exec: unused,
-        analyze: unused,
-        sast: unused,
         runScript: unused,
         verifyStaticAst: unused,
         async verifyScript(): Promise<VerifyScriptResult> {

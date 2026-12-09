@@ -38,7 +38,6 @@ const CRITICAL_RUNTIME_ASSETS: ReadonlyArray<{ rel: string; kind: 'file' | 'dir'
   { rel: 'worker/kovo_verify', kind: 'dir' },
   { rel: 'worker/kovo_verify/kovo_verify.ts', kind: 'file' },
   { rel: 'worker/ptc_client.ts', kind: 'file' },
-  { rel: 'worker/analyzers.ts', kind: 'file' },
 ]
 
 function withoutAppRootEnv<T>(fn: () => T): T {

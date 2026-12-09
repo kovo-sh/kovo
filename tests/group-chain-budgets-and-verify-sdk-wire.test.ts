@@ -704,7 +704,7 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
     }
   })
 
-  test('worker/Dockerfile grants world-readable permissions across /opt/kovo-worker and /opt/kovo-rules and runs UID 10001 boot check', () => {
+  test('worker/Dockerfile grants world-readable permissions across /opt/kovo-worker and runs UID 10001 boot check', () => {
     const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
     const dockerfile = readFileSync(join(repoRoot, 'worker', 'Dockerfile'), 'utf8')
 
@@ -720,12 +720,13 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
     )
     assert.match(
       dockerfile,
-      /chmod -R a\+rX \/opt\/kovo-worker \/opt\/kovo-rules/,
-      'Dockerfile must apply chmod -R a+rX across /opt/kovo-worker and /opt/kovo-rules after final COPY',
+      /COPY bridge\.ts shell-exec\.ts \.\/\nRUN chmod [^\n]*\\\n\s*&& chmod -R a\+rX \/opt\/kovo-worker\n/,
+      'Dockerfile must apply chmod -R a+rX across /opt/kovo-worker after the final worker-source COPY',
     )
+    assert.doesNotMatch(dockerfile, /\/opt\/kovo-rules/, 'the vendored rulepack directory is retired from the worker image')
     assert.match(
       dockerfile,
-      /USER 10001:10001[\s\S]*find \/opt\/kovo-worker \/opt\/kovo-rules ! -readable[\s\S]*bridge\.ts --session/,
+      /USER 10001:10001[\s\S]*find \/opt\/kovo-worker ! -readable[\s\S]*bridge\.ts --session/,
       'Dockerfile must verify non-root UID 10001 readability and bridge.ts boot at build time',
     )
   })

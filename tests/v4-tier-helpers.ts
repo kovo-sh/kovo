@@ -734,16 +734,3 @@ export async function stopExecution(engine: {
   }
   await delay(50)
 }
-
-export async function runWorkerSast(
-  backend: { openSession: (aid: string, signal: AbortSignal, opts?: { reposDir?: string }) => Promise<{ sast: (req: Record<string, unknown>, sig: AbortSignal) => Promise<Record<string, unknown>>; close: () => Promise<void> }> },
-  req: { repo: string; engines: string[]; reposDir: string },
-) {
-  const sig = AbortSignal.timeout(90_000)
-  const session = await backend.openSession(randomUUID(), sig, { reposDir: req.reposDir })
-  try {
-    return await session.sast({ repo: req.repo, engines: req.engines }, sig)
-  } finally {
-    await session.close()
-  }
-}

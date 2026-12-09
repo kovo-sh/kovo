@@ -3,8 +3,8 @@
  *
  * Locks in, hermetically (no network / Docker / LLM; the only child processes are local
  * `node worker/bridge.ts` sandboxes over stdin/stdout):
- *  1. Compile-time parity between `worker/protocol.ts`, `worker/analyzers.ts`, the types
- *     re-exported by `worker/bridge.ts`, and the documented wire ↔ host-view relationships.
+ *  1. Compile-time parity between `worker/protocol.ts`, the types re-exported by
+ *     `worker/bridge.ts`, and the documented wire ↔ host-view relationships.
  *  2. Host Zod schema behavior (`src/server/worker-backend.ts` / `ptc-rpc.ts`) on protocol-typed
  *     payloads: valid payloads accepted (and round-tripped), malformed payloads rejected, and
  *     worker-only / host-injected wire fields stripped by the host view.
@@ -13,54 +13,29 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import {
   astVerifyRequestSchema,
   astVerifyResultSchema,
-  callGraphRequestSchema,
-  callGraphResultSchema,
-  callGraphSinkKindSchema,
   offlineScriptRequestSchema,
   offlineScriptResultSchema,
   ptcExecRequestSchema,
   ptcExecResultSchema,
-  sastEngineSchema,
-  sastFindingSchema,
-  sastScanRequestSchema,
-  sastScanResultSchema,
-  sastSeveritySchema,
   verifyScriptRequestSchema,
   verifyScriptResultSchema,
-  type SastScanResult as HostSastScanResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type * as Analyzers from '../worker/analyzers.ts'
 import type * as Bridge from '../worker/bridge.ts'
-import { runVerifyScript, SAST_ENGINES, sastEngineStatus } from '../worker/bridge.ts'
+import { runVerifyScript } from '../worker/bridge.ts'
 import type * as P from '../worker/protocol.ts'
-import { assertTrue, jsonRoundTrip, type Equal, type MutuallyAssignable, type Parity } from './golden/type-parity.ts'
+import { assertTrue, jsonRoundTrip, type Equal, type Parity } from './golden/type-parity.ts'
 
 // ---------------------------------------------------------------------------
 // 1. Compile-time parity (fails `tsc --noEmit` on drift; runtime no-ops)
 // ---------------------------------------------------------------------------
 
-assertTrue<Equal<P.AnalyzerName, Analyzers.AnalyzerName>>()
-assertTrue<Equal<P.CallGraphSinkKind, Analyzers.CallGraphSinkKind>>()
-assertTrue<Parity<P.CallGraphNode, Analyzers.CallGraphNodeOut>>()
-assertTrue<Parity<P.CallGraphEdge, Analyzers.CallGraphEdgeOut>>()
-assertTrue<Parity<P.CallGraphTaintPath, Analyzers.CallGraphTaintPathOut>>()
-assertTrue<Parity<Omit<P.CallGraphResult, 'repo' | 'evidencePath' | 'durationMs'>, Analyzers.CallGraphBuildResult>>()
-
 // `worker/bridge.ts` re-exports the protocol types unchanged.
-assertTrue<Equal<Bridge.SastEngine, P.SastEngine>>()
-assertTrue<Equal<Bridge.SastSeverity, P.SastSeverity>>()
-assertTrue<Equal<Bridge.SastFinding, P.SastFinding>>()
-assertTrue<Equal<Bridge.SastScanRequest, P.SastScanRequest>>()
-assertTrue<Equal<Bridge.SastScanResult, P.SastScanResult>>()
-assertTrue<MutuallyAssignable<HostSastScanResult, P.SastScanResult>>()
 assertTrue<Equal<Bridge.OfflineScriptRequest, P.OfflineScriptRequest>>()
 assertTrue<Equal<Bridge.OfflineScriptResult, P.OfflineScriptResult>>()
 assertTrue<Equal<Bridge.VerifyScriptRequest, P.VerifyScriptRequest>>()
@@ -69,8 +44,6 @@ assertTrue<Equal<Bridge.PtcExecRequest, P.PtcExecRequest>>()
 assertTrue<Equal<Bridge.PtcExecResult, P.PtcExecResult>>()
 assertTrue<Equal<Bridge.AstVerifyRequest, P.AstVerifyRequest>>()
 assertTrue<Equal<Bridge.AstVerifyResult, P.AstVerifyResult>>()
-assertTrue<Equal<Bridge.CallGraphRequest, P.CallGraphRequest>>()
-assertTrue<Equal<Bridge.CallGraphResult, P.CallGraphResult>>()
 
 // Documented wire ↔ host-view relationships.
 assertTrue<Parity<Omit<P.PtcExecRequest, 'clientCode'>, P.HostPtcExecRequest>>()
@@ -78,143 +51,12 @@ assertTrue<Parity<
   Omit<P.VerifyScriptRequest, 'sdkFiles' | 'rpcSocket' | 'rpcTokenFile' | 'rpcContextFile'>,
   Omit<P.HostVerifyScriptRequest, 'title'>
 >>()
-assertTrue<MutuallyAssignable<P.CallGraphResult, P.HostCallGraphResult> extends true ? false : true>()
-assertTrue<P.CallGraphResult extends P.HostCallGraphResult ? true : false>()
 assertTrue<P.WorkerJob extends Extract<P.OneShotInput, { files: unknown }> ? true : false>()
-assertTrue<Equal<P.SessionOp, 'stage' | 'exec' | 'shell_exec' | 'analyze' | 'sast' | 'script' | 'verify' | 'ptc' | 'ast_verify' | 'call_graph' | 'shutdown'>>()
-
-// ---------------------------------------------------------------------------
-// Fixtures (benign synthetic QA values)
-// ---------------------------------------------------------------------------
-
-const SAST_FINDING = {
-  engine: 'opengrep',
-  ruleId: 'kovo.qa.synthetic-rule',
-  severity: 'medium',
-  file: 'src/app/routes.ts',
-  line: 12,
-  endLine: 14,
-  message: 'Synthetic QA finding.',
-  maskedPreview: 'const value = ****',
-  cwe: 'CWE-639',
-} satisfies P.SastFinding
-
-const SAST_REQUEST = {
-  repo: 'acme/web',
-  engines: ['opengrep', 'gitleaks'],
-  paths: ['src/app'],
-  ruleFilter: 'kovo.qa',
-  timeoutMs: 30_000,
-} satisfies P.SastScanRequest
-
-const SAST_RESULT = {
-  repo: 'acme/web',
-  enginesRun: ['opengrep'],
-  engineStatus: {
-    opengrep: { status: 'ran', count: 1, durationMs: 40, toolVersion: '1.0.0' },
-    gitleaks: { status: 'fallback', via: 'builtin-secret', reason: 'spawn gitleaks ENOENT', count: 0, durationMs: 2 },
-    bandit: { status: 'skipped', reason: 'No Python files in target scope.', count: 0, durationMs: 1 },
-    'trivy-fs': { status: 'failed', reason: 'trivy exit 1', count: 0, durationMs: 3 },
-  },
-  findings: [SAST_FINDING],
-  totalFindings: 1,
-  truncated: false,
-  evidencePath: '/evidence/sast.json',
-  durationMs: 41,
-} satisfies P.SastScanResult
-
-const TAINT_PATH = {
-  entrypointId: 'n1',
-  entrypointSymbol: 'GET /api/orders/{id}',
-  entrypointFile: 'src/app/orders.ts',
-  entrypointLine: 3,
-  routeOrAction: '/api/orders/{id}',
-  httpMethod: 'GET',
-  sinkId: 'n2',
-  sinkSymbol: 'db.query',
-  sinkFile: 'src/app/orders.ts',
-  sinkLine: 9,
-  sinkKind: 'db_query',
-  callChain: [
-    { file: 'src/app/orders.ts', line: 3, symbol: 'handler', role: 'entrypoint' },
-    { file: 'src/app/orders.ts', line: 9, symbol: 'db.query', role: 'sink' },
-  ],
-  dominatingGuards: [],
-  partialGuards: [],
-  dominatingSanitizers: [],
-  isAuthUnguarded: true,
-  isInjectionUnsanitized: false,
-  missingTenantScope: true,
-  isUnguardedPath: true,
-  authCheck: 'none',
-  ownershipCheck: 'none',
-  severity: 'high',
-  maskedSnippet: 'db.query(****)',
-} satisfies P.CallGraphTaintPath
-
-const CALL_GRAPH_RESULT = {
-  repo: 'acme/web',
-  filesScanned: 1,
-  nodes: [
-    { id: 'n1', file: 'src/app/orders.ts', line: 3, symbol: 'handler', kind: 'entrypoint', httpMethod: 'GET', routePath: '/api/orders/{id}', guards: [], sanitizers: [], calls: ['n2'] },
-    { id: 'n2', file: 'src/app/orders.ts', line: 9, symbol: 'db.query', kind: 'sink', sinkKind: 'db_query', guards: [], sanitizers: [], calls: [] },
-  ],
-  edges: [{ fromId: 'n1', toId: 'n2', file: 'src/app/orders.ts', line: 9 }],
-  taintPaths: [TAINT_PATH],
-  durationMs: 12,
-} satisfies P.CallGraphResult
+assertTrue<Equal<P.SessionOp, 'stage' | 'exec' | 'shell_exec' | 'script' | 'verify' | 'ptc' | 'ast_verify' | 'shutdown'>>()
 
 // ---------------------------------------------------------------------------
 // 2. Host Zod schema parity
 // ---------------------------------------------------------------------------
-
-describe('golden: host Zod enums match protocol unions', () => {
-  test('engine / severity / sink-kind option lists', () => {
-    assert.deepEqual(sastEngineSchema.options, ['opengrep', 'ast-grep', 'gitleaks', 'trufflehog', 'trivy-fs', 'bandit'])
-    assert.deepEqual(sastSeveritySchema.options, ['critical', 'high', 'medium', 'low', 'info'])
-    assert.deepEqual(callGraphSinkKindSchema.options, [
-      'api_route', 'server_action', 'webhook', 'db_query', 'outbound_fetch', 'redirect', 'postmessage_iframe', 'upload_storage', 'auth_config', 'other',
-    ])
-  })
-})
-
-describe('golden: SAST schemas', () => {
-  test('valid protocol payloads parse unchanged', () => {
-    assert.deepEqual(sastFindingSchema.parse(SAST_FINDING), SAST_FINDING)
-    assert.deepEqual(sastScanRequestSchema.parse(SAST_REQUEST), SAST_REQUEST)
-    assert.deepEqual(sastScanResultSchema.parse(SAST_RESULT), SAST_RESULT)
-    const withStatus = (status: unknown) => ({ ...SAST_RESULT, engineStatus: { gitleaks: status } })
-    const illegal = [
-      { ok: true, count: 0, durationMs: 1 }, // legacy boolean masked fallbacks as success
-      { status: 'ran', reason: 'fallback hidden as ran', count: 0, durationMs: 1 },
-      { status: 'fallback', reason: 'no via', count: 0, durationMs: 1 },
-      { status: 'fallback', via: 'builtin-secret', count: 0, durationMs: 1 },
-      { status: 'failed', count: 0, durationMs: 1 },
-    ]
-    assert.deepEqual(illegal.map(st => sastScanResultSchema.safeParse(withStatus(st)).success), illegal.map(() => false))
-    assert.deepEqual(sastScanRequestSchema.parse({ repo: '.', engines: ['bandit'] }), { repo: '.', engines: ['bandit'] })
-  })
-
-  test('malformed scan requests are rejected', () => {
-    const rejected = [
-      { ...SAST_REQUEST, engines: [] },
-      { ...SAST_REQUEST, engines: ['unlisted-engine'] },
-      { ...SAST_REQUEST, repo: '../outside' },
-      { ...SAST_REQUEST, paths: ['/abs/path'] },
-      { ...SAST_REQUEST, paths: ['src/../sibling'] },
-      { ...SAST_REQUEST, timeoutMs: 4_999 },
-      { ...SAST_REQUEST, timeoutMs: 120_001 },
-      { ...SAST_REQUEST, ruleFilter: '' },
-    ]
-    assert.deepEqual(rejected.map(r => sastScanRequestSchema.safeParse(r).success), rejected.map(() => false))
-  })
-
-  test('malformed findings are rejected', () => {
-    assert.equal(sastFindingSchema.safeParse({ ...SAST_FINDING, severity: 'urgent' }).success, false)
-    assert.equal(sastFindingSchema.safeParse({ ...SAST_FINDING, line: -1 }).success, false)
-    assert.equal(sastFindingSchema.safeParse({ ...SAST_FINDING, ruleId: '' }).success, false)
-  })
-})
 
 describe('golden: script schemas', () => {
   test('offline script request/result round-trip and runtime gate', () => {
@@ -259,7 +101,7 @@ describe('golden: script schemas', () => {
   })
 })
 
-describe('golden: AST verify + call-graph schemas', () => {
+describe('golden: AST verify schemas', () => {
   const AST_REQUEST = {
     repo: 'acme/web', file: 'src/app/orders.ts', startLine: 3, endLine: 9, engine: 'ast-grep', ruleOrPattern: 'db.query($X)', timeoutMs: 5_000,
   } satisfies P.AstVerifyRequest
@@ -280,26 +122,6 @@ describe('golden: AST verify + call-graph schemas', () => {
     assert.deepEqual(astVerifyResultSchema.parse(res), res)
     assert.equal(astVerifyResultSchema.safeParse({ ...res, matchedLines: [0] }).success, false)
   })
-
-  test('call-graph request bounds', () => {
-    const req = {
-      repo: 'acme/web', paths: ['src'], maxDepth: 6,
-      customGuardPatterns: ['requireTenant'], customSanitizerPatterns: ['toSafeId'],
-      customSinkPatterns: [{ pattern: 'ledger.write', sinkKind: 'db_query' }], timeoutMs: 20_000,
-    } satisfies P.CallGraphRequest
-    assert.deepEqual(callGraphRequestSchema.parse(req), req)
-    assert.equal(callGraphRequestSchema.safeParse({ ...req, maxDepth: 1 }).success, false)
-    assert.equal(callGraphRequestSchema.safeParse({ ...req, maxDepth: 13 }).success, false)
-    assert.equal(callGraphRequestSchema.safeParse({ ...req, customSinkPatterns: [{ pattern: 'x', sinkKind: 'unlisted' }] }).success, false)
-  })
-
-  test('call-graph result: host view strips the worker-only taint split flags', () => {
-    const parsed = callGraphResultSchema.parse(CALL_GRAPH_RESULT)
-    const { isAuthUnguarded: _a, isInjectionUnsanitized: _i, missingTenantScope: _m, ...hostTaintPath } = TAINT_PATH
-    const expected: P.HostCallGraphResult = { ...CALL_GRAPH_RESULT, taintPaths: [hostTaintPath] }
-    assert.deepEqual(parsed, expected)
-    assert.equal(callGraphResultSchema.safeParse({ ...CALL_GRAPH_RESULT, nodes: [{ ...CALL_GRAPH_RESULT.nodes[0], kind: 'unlisted' }] }).success, false)
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -310,19 +132,16 @@ const SESSION_MESSAGES: { [Op in P.SessionOp]: Extract<P.SessionMessage, { op: O
   stage: { id: 'm-stage', op: 'stage', name: 'note.txt', content: 'hello' },
   exec: { id: 'm-exec', op: 'exec', command: 'true', outputs: [], timeoutMs: 1_000 },
   shell_exec: { id: 'm-shell', op: 'shell_exec', command: 'true', cwd: '/tmp', timeoutMs: 1_000, maxInlineBytes: 4_096 },
-  analyze: { id: 'm-analyze', op: 'analyze', tool: 'jwt-inspect', args: {} },
-  sast: { id: 'm-sast', op: 'sast', ...SAST_REQUEST },
   script: { id: 'm-script', op: 'script', runtime: 'node', code: 'console.log(1)' },
   verify: { id: 'm-verify', op: 'verify', runtime: 'ts', code: 'export {}', nonce: 'a1b2c3d4e5f60718' },
   ptc: { id: 'm-ptc', op: 'ptc', code: 'return 1', clientCode: 'export {}' },
   ast_verify: { id: 'm-ast', op: 'ast_verify', repo: 'acme/web', file: 'a.ts', startLine: 1, endLine: 1, engine: 'opengrep', ruleOrPattern: 'rule' },
-  call_graph: { id: 'm-cg', op: 'call_graph', repo: 'acme/web' },
   shutdown: { id: 'm-shutdown', op: 'shutdown' },
 }
 
 describe('golden: session message variants', () => {
   test('every op has exactly one fixture and survives NDJSON serialization', () => {
-    assert.deepEqual(Object.keys(SESSION_MESSAGES), ['stage', 'exec', 'shell_exec', 'analyze', 'sast', 'script', 'verify', 'ptc', 'ast_verify', 'call_graph', 'shutdown'])
+    assert.deepEqual(Object.keys(SESSION_MESSAGES), ['stage', 'exec', 'shell_exec', 'script', 'verify', 'ptc', 'ast_verify', 'shutdown'])
     for (const message of Object.values(SESSION_MESSAGES)) {
       const line = JSON.stringify(message)
       assert.equal(line.includes('\n'), false)
@@ -331,12 +150,8 @@ describe('golden: session message variants', () => {
   })
 
   test('request payloads embedded in session messages satisfy the host schemas', () => {
-    const { id: _s, op: _so, ...sast } = SESSION_MESSAGES.sast
     const { id: _a, op: _ao, ...ast } = SESSION_MESSAGES.ast_verify
-    const { id: _c, op: _co, ...cg } = SESSION_MESSAGES.call_graph
-    assert.equal(sastScanRequestSchema.safeParse(sast).success, true)
     assert.equal(astVerifyRequestSchema.safeParse(ast).success, true)
-    assert.equal(callGraphRequestSchema.safeParse(cg).success, true)
   })
 })
 
@@ -351,82 +166,14 @@ function runBridge(args: string[], input: string): { status: number | null; stdo
   return { status: out.status, stdout: out.stdout }
 }
 
-describe('golden: SAST engine outcomes never mask a missing/failing engine as ran', () => {
-  const ENGINE_BUDGET_MS = 4_000
-  const withShimPath = async <T>(shims: Record<string, string>, fn: (repo: string) => Promise<T>): Promise<T> => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-sast-shim-'))
-    const bin = join(root, 'bin')
-    const repo = join(root, 'repo')
-    mkdirSync(bin)
-    mkdirSync(repo)
-    // Benign synthetic canary matched by the builtin secret rules.
-    writeFileSync(join(repo, 'config.env'), 'JWT_SECRET = "qa-benign-canary-value-0001"\n')
-    for (const [name, script] of Object.entries(shims)) {
-      writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`)
-      chmodSync(join(bin, name), 0o755)
-    }
-    const prevPath = process.env.PATH
-    process.env.PATH = bin
-    try {
-      return await fn(repo)
-    } finally {
-      process.env.PATH = prevPath
-      rmSync(root, { recursive: true, force: true })
-    }
-  }
-
-  test('missing gitleaks -> fallback via builtin-secret (findings kept, never ran)', async () => {
-    const outcome = await withShimPath({}, repo => SAST_ENGINES.gitleaks.run(repo, [repo], ENGINE_BUDGET_MS))
-    assert.equal(outcome.status, 'fallback')
-    assert.ok(outcome.status === 'fallback' && outcome.via === 'builtin-secret' && outcome.reason.length > 0)
-    assert.ok(outcome.status === 'fallback' && outcome.findings.some(f => f.ruleId === 'kovo.secret.generic-assignment'))
-    const wire = sastEngineStatus(outcome, 1, 5)
-    const via = wire.status === 'fallback' ? wire.via : null
-    assert.deepEqual({ status: wire.status, via }, { status: 'fallback', via: 'builtin-secret' })
-    assert.equal(sastScanResultSchema.safeParse({ ...SAST_RESULT, engineStatus: { gitleaks: wire } }).success, true)
-  })
-
-  test('failing gitleaks / trufflehog binaries -> fallback (never ran)', async () => {
-    const outcomes = await withShimPath({ gitleaks: 'echo boom >&2; exit 2', trufflehog: 'echo boom >&2; exit 3' }, repo =>
-      Promise.all([SAST_ENGINES.gitleaks.run(repo, [repo], ENGINE_BUDGET_MS), SAST_ENGINES.trufflehog.run(repo, [repo], ENGINE_BUDGET_MS)]))
-    assert.deepEqual(outcomes.map(o => o.status), ['fallback', 'fallback'])
-    assert.deepEqual(outcomes.map(o => (o.status === 'fallback' ? o.reason : '')), ['boom', 'boom'])
-  })
-
-  test('failing trivy without the offline SCA advisory pack -> failed', async t => {
-    if (existsSync('/opt/kovo-rules/sca-advisories.json')) {
-      t.skip('offline SCA advisory pack present: trivy failure degrades to fallback via offline-sca')
-      return
-    }
-    const outcome = await withShimPath({ trivy: 'echo "trivy: db unavailable" >&2; exit 1' }, repo =>
-      SAST_ENGINES['trivy-fs'].run(repo, [repo], ENGINE_BUDGET_MS))
-    assert.equal(outcome.status, 'failed')
-    const reason = outcome.status === 'failed' ? outcome.reason : ''
-    assert.match(reason, /trivy: db unavailable; offline SCA unavailable/)
-    assert.deepEqual(sastEngineStatus(outcome, 0, 3), { status: 'failed', reason, count: 0, durationMs: 3 })
-  })
-
-  test('wire projection is exhaustive over every outcome kind', () => {
-    const outcomes: P.SastEngineOutcome[] = [
-      { status: 'ran', findings: [] },
-      { status: 'fallback', via: 'offline-sca', reason: 'trivy exit 1', findings: [] },
-      { status: 'skipped', reason: 'nothing in scope' },
-      { status: 'failed', reason: 'parse error' },
-    ]
-    const wire = outcomes.map(o => sastEngineStatus(o, 0, 1))
-    assert.deepEqual(wire.map(w => w.status), ['ran', 'fallback', 'skipped', 'failed'])
-    assert.ok(wire.every(w => sastScanResultSchema.safeParse({ ...SAST_RESULT, engineStatus: { e: w } }).success))
-  })
-})
-
 describe('golden: live worker bridge', () => {
-  test('session NDJSON exchange: stage, exec, analyze, malformed, unsupported, shutdown', () => {
+  test('session NDJSON exchange: stage, exec, malformed, unsupported, retired ops, shutdown', () => {
     const lines = [
       JSON.stringify(SESSION_MESSAGES.stage),
       JSON.stringify({ id: 'e1', op: 'exec', command: 'cat /evidence/note.txt > out.txt; echo done', outputs: ['out.txt', 'missing.txt'] } satisfies P.SessionMessage),
       'not-json',
       JSON.stringify({ id: 'u1', op: 'unsupported_op' }),
-      JSON.stringify(SESSION_MESSAGES.analyze),
+      ...['analyze', 'sast', 'call_graph'].map(op => JSON.stringify({ id: `retired-${op}`, op })),
       JSON.stringify(SESSION_MESSAGES.shutdown),
       JSON.stringify({ id: 'after-shutdown', op: 'shutdown' }),
     ]
@@ -438,7 +185,7 @@ describe('golden: live worker bridge', () => {
       { id: 'e1', ok: true, result: { exitCode: 0, stdout: 'done\n', stderr: '', outputs: { 'out.txt': 'hello' }, timedOut: false } },
       { id: 'parse', ok: false, error: 'Invalid NDJSON command.' },
       { id: 'u1', ok: false, error: 'Unsupported worker operation.' },
-      { id: 'm-analyze', ok: true, result: { valid: false, error: 'Not a JWT structure.' } },
+      ...['analyze', 'sast', 'call_graph'].map(op => ({ id: `retired-${op}`, ok: false, error: 'Unsupported worker operation.' })),
       { id: 'm-shutdown', ok: true },
     ])
     const execResult = (responses[1] as { result: P.WorkerResult }).result

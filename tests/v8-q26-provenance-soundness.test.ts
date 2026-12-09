@@ -482,8 +482,6 @@ function makeMockBackend(
       const dir = options?.rpcMountDir ?? ''
       return {
         stage: async () => { throw new Error('unused') },
-        analyze: async () => { throw new Error('unused') },
-        sast: async () => { throw new Error('unused') },
         runScript: async () => { throw new Error('unused') },
         verifyStaticAst: async () => { throw new Error('unused') },
         exec: async () => ({ stdout: '', stderr: '', exitCode: 0, outputs: {}, timedOut: false }),

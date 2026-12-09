@@ -192,8 +192,6 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
         return {
           async stage() { throw new Error('unused') },
           async exec() { throw new Error('unused') },
-          async analyze() { throw new Error('unused') },
-          async sast() { throw new Error('unused') },
           async runScript() { throw new Error('unused') },
           async verifyStaticAst() { throw new Error('unused') },
           async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
