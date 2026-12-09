@@ -39,7 +39,7 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type * as Analyzers from '../worker/analyzers.ts'
 import type * as Bridge from '../worker/bridge.ts'
-import { SAST_ENGINES, sastEngineStatus } from '../worker/bridge.ts'
+import { runVerifyScript, SAST_ENGINES, sastEngineStatus } from '../worker/bridge.ts'
 import type * as P from '../worker/protocol.ts'
 import { assertTrue, jsonRoundTrip, type Equal, type MutuallyAssignable, type Parity } from './golden/type-parity.ts'
 
@@ -456,5 +456,54 @@ describe('golden: live worker bridge', () => {
     assert.equal(status, 0)
     const result = JSON.parse(stdout) as P.WorkerResult
     assert.deepEqual(result, { exitCode: 0, stdout: '', stderr: '', outputs: { 'r.txt': 'abc' }, timedOut: false })
+  })
+})
+
+describe('golden: worker tool exec reaps the whole process group', () => {
+  // The tool prints its pid (= process-group id, it is spawned detached) and the pid of a background
+  // `sleep` that inherits the tool's stdout/stderr pipes, so the pipes stay open after the tool exits.
+  const script = (tail: string) =>
+    [
+      "import { spawn } from 'node:child_process'",
+      "const bg = spawn('sleep', ['30'], { stdio: 'inherit' })",
+      'console.log(JSON.stringify({ pgid: process.pid, bg: bg.pid }))',
+      tail,
+      '',
+    ].join('\n')
+  const gone = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH'
+    }
+  }
+  const assertReaped = async (pids: { pgid: number; bg: number }) => {
+    // The killed `sleep` is re-parented to init; allow a short window for its zombie to be reaped.
+    const deadline = Date.now() + 1_000
+    while (!(gone(-pids.pgid) && gone(pids.bg)) && Date.now() < deadline) await new Promise(r => setTimeout(r, 20))
+    assert.equal(gone(-pids.pgid), true, 'tool process group is gone (ESRCH)')
+    assert.equal(gone(pids.bg), true, 'background descendant is gone (ESRCH)')
+  }
+  const run = async (tail: string) => {
+    const startedAt = Date.now()
+    const res = await runVerifyScript({ runtime: 'ts', code: script(tail), nonce: '0123456789abcdef', timeoutMs: 1_000 })
+    return { res, elapsedMs: Date.now() - startedAt, pids: JSON.parse(res.stdout.trim()) as { pgid: number; bg: number } }
+  }
+
+  test('tool exits while a background descendant holds its stdio pipes -> settles promptly, group reaped', async () => {
+    const { res, elapsedMs, pids } = await run('process.exit(0)')
+    assert.ok(elapsedMs < 2_500, `settled in ${elapsedMs}ms`)
+    assert.equal(res.timedOut, false)
+    assert.equal(res.exitCode, 0)
+    await assertReaped(pids)
+  })
+
+  test('tool hangs past its timeout -> timed out within ~timeout, group reaped', async () => {
+    const { res, elapsedMs, pids } = await run('setInterval(() => {}, 1_000)')
+    assert.ok(elapsedMs < 2_500, `settled in ${elapsedMs}ms`)
+    assert.equal(res.timedOut, true)
+    assert.equal(res.exitCode, 124)
+    await assertReaped(pids)
   })
 })
