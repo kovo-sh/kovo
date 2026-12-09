@@ -25,7 +25,7 @@ import {
   wireTemplateIdentity,
   type FamilyPriorityRanks,
 } from '../src/server/core/coverage/obligation-priority.ts'
-import { buildAdvisorySurfaceMap } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
+import { observedSurfaceLines } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import type {
   CoverageObligation,
   RuntimeWireTemplate,
@@ -177,23 +177,24 @@ describe('engine surface parity: opId-only multiplexed rows keep their family ra
     assert.equal(familyOf(spine.ordered[0]!), GQL_FAMILY, 'top-ranked family')
   })
 
-  test('the worker advisory map ranks opId-only rows under their ranked family and resolves RPC focus families', () => {
-    const { ranks } = spineOrder(true, OPID_ONLY_FIXTURE)
-    const map = buildAdvisorySurfaceMap({
-      wireTemplates: OPID_ONLY_TEMPLATES,
-      familyPriorityRanks: ranks,
-      suggestedFocusFamily: ACTION_FAMILY,
-    })
+  test('the worker observed surface keeps every opId-only spine row raw, unranked and untruncated', () => {
+    const { ordered } = spineOrder(true, OPID_ONLY_FIXTURE)
+    const lines = observedSurfaceLines({
+      vault: { listTemplates: () => OPID_ONLY_TEMPLATES },
+      surface: { read: () => null },
+    } as never)
+    // Raw: one wire line per vault template in vault order (no rank re-order, no static filter, no cap).
     assert.deepEqual(
-      map.families.map(f => [f.family, f.rank]),
-      [
-        [GQL_FAMILY, 0],
-        [ACTION_FAMILY, 1],
-        [REST_FAMILY, 2],
-      ],
+      lines.map(l => l.record),
+      OPID_ONLY_TEMPLATES.map(t => ({ source: 'wire', ...t })),
     )
-    assert.equal(map.suggestedFocus?.family, ACTION_FAMILY)
-    assert.deepEqual(map.suggestedFocus?.opIds, [ACTION_A, ACTION_B])
+    // Every candidate the ranked spine keeps is a raw observed line carrying its protocol opId.
+    const wireKeys = new Set(lines.map(l => familyOf(l.record as unknown as RuntimeWireTemplate)))
+    for (const o of ordered) assert.ok(wireKeys.has(familyOf(o)), familyOf(o))
+    assert.deepEqual(
+      lines.map(l => l.protocol),
+      ['rest', 'rest', 'next-action', 'next-action', 'graphql'],
+    )
   })
 })
 

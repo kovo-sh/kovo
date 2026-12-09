@@ -17,7 +17,7 @@ import { after, describe, test } from 'node:test'
 import { createArenaRaceStop } from '../scripts/lib/arena-graceful-stop.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
-import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
@@ -218,7 +218,7 @@ describe('non-prove shell turns advance explores_since_prove', () => {
     const r = await runMinimalCodingWorker({
       rt,
       llm,
-      board: new MinimalSwarmBoard(() => {}),
+      board: new SwarmBoard(() => {}),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:app',

@@ -8,7 +8,7 @@
  *   - seed: when the seam sandbox prepares the run-shared plane (`seam-workspace.ts`, mounted read-only at
  *     `/kovo-shared` in every workspace) `seedSharedPlane` writes `repo-files.txt` + `repo-tree.md` into it, so the
  *     topology docs ride the ONE host-written plane beside the wire index and page bundles. Black-box runs have no
- *     repo, so nothing is written;
+ *     repo, so nothing is written; `read().repoTree` serves the same digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Templates carry no
  *     provenance claim (`sources: []`): the seam vault mixes captured and session-discovered rows.
@@ -50,6 +50,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       deniedStatus: p.memberStatus,
     })),
     priorityHints: { variantLeads: [] },
+    repoTree: digest?.repoTree ?? null,
   })
   return {
     port: { read },

@@ -11,7 +11,10 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildMinimalSwarmSystemPrompt } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
+import {
+  buildWorkerSystemPrompt,
+  WORKER_TOOL_DOCS,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { COORDINATOR_SESSION_TOOLS } from '../src/server/engine/coding-swarm/coordinator-loop.ts'
 import {
@@ -126,10 +129,15 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
   for (const caps of CAPABILITY_MATRIX) {
     test(`shared worker (${label(caps)}): bash + kovo-run only`, () => {
       const rt = fakeRuntime(caps)
-      const prompt = buildMinimalSwarmSystemPrompt(rt as never, TARGET)
+      const prompt = buildWorkerSystemPrompt(rt as never, TARGET)
       const offered = names(CODING_SWARM_TOOLS)
       assert.deepEqual(unbacked(prompt, offered), [])
       assert.ok(mentions(prompt, 'kovo-run'))
+      assert.ok(mentions(prompt, 'kovo-board'))
+      assert.ok(
+        prompt.includes(WORKER_TOOL_DOCS),
+        'worker prompt embeds the worker tool docs verbatim',
+      )
       for (const n of ['run_proof_script', 'prove_kernel', 'http_request']) {
         assert.equal(mentions(prompt, n), false, n)
       }

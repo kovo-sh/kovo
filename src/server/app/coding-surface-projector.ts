@@ -44,6 +44,7 @@ import {
 import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
 import {
   REPO_TOPOLOGY_DOCS,
+  REPO_TREE_DOC,
   writeRepoTopologyDigest,
   type RepoTopologyTelemetry,
 } from '../discovery/repo-topology.ts'
@@ -498,6 +499,8 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
     templates,
     roleDenials,
     priorityHints: readPriorityHints(dir, target),
+    // A mounted repo always projects the topology digest: a missing doc fails closed (ENOENT), never `null`.
+    repoTree: target.repoMounted === true ? readFileSync(join(dir, REPO_TREE_DOC), 'utf8') : null,
   }
 }
 

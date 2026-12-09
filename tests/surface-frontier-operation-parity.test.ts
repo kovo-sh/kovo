@@ -34,6 +34,8 @@ const SETTINGS = '/environments/:environmentId/settings'
 const ACTION_ID = '7f'.repeat(20)
 const LIVE_PAGE = '/environments/env1/settings'
 const LINKED = '/api/v1/reports'
+/** The `$0` repo topology digest a mounted-repo projection always writes beside `target.json`. */
+const REPO_TREE = '# Repository topology\n\n- app/routes.ts\n'
 
 /** The four bootstrap login templates the vault holds before any repo-discovered surface is merged. */
 const BOOTSTRAP: readonly RuntimeWireTemplate[] = [
@@ -87,6 +89,7 @@ function surfaceDir(): string {
   write('role-denials.json', { pairs: [] })
   write('route-ir.json', { records: ROUTE_IR })
   write('sink-hypotheses.json', { hypotheses: [] })
+  writeFileSync(join(dir, 'repo-tree.md'), REPO_TREE)
   return dir
 }
 
@@ -206,6 +209,13 @@ describe('surface frontier operation parity', () => {
     const staticRows = snap.templates.filter(t => t.sources.length === 0)
     assert.equal(staticRows.length, ROUTE_IR.length - 1, 'static rows never claim live provenance')
     assert.ok(familyCount(snap.templates) > BOOTSTRAP.length, 'more than the bootstrap families')
+    assert.equal(snap.repoTree, REPO_TREE, 'a mounted repo serves its projected topology digest')
+  })
+
+  it('(c1) a mounted-repo projection without repo-tree.md fails closed', () => {
+    const dir = surfaceDir()
+    rmSync(join(dir, 'repo-tree.md'))
+    assert.throws(() => readCodingSurface(dir), { code: 'ENOENT' })
   })
 
   it('(c2) the coverage frontier spans > 4 families, incl. the black-box Link route', () => {

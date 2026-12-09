@@ -1,6 +1,7 @@
 /**
  * Hosted `KovoScanRuntime` read ports: the realpath-jailed white-box `repo` port, the live + seeded wire-template
- * `vault` port, and the `browser` port (attached page, else an HTTP GET through the broker).
+ * `vault` port, and the `browser` port (`navigate`: attached page, else an HTTP GET through the broker; `visitPage` /
+ * `runSession`: the run's ONE grant-bound `ScopedBrowser` when bound — the same binding as the prove host's `browserPort`).
  * Extracted from `kovo-scan-runtime-adapter.ts`.
  */
 import { open, readdir, readFile, realpath } from 'node:fs/promises'
@@ -15,6 +16,7 @@ import type { CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import type { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { wireTemplateIdentity } from '../core/coverage/obligation-priority.ts'
 import type { HostedRepoPort, RuntimeBrowserPage } from './kovo-scan-runtime-adapter.ts'
+import type { RuntimeBrowserBinding } from './kovo-scan-runtime-browser.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
 
@@ -180,8 +182,14 @@ export function createRuntimeBrowserPort(deps: {
   readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
   readonly send: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
   readonly bump: (name: string, delta?: number) => void
+  /** The run's rendered browser: `bound` exposes its `visitPage` / `runSession`; `unavailable` exposes neither. */
+  readonly scoped: RuntimeBrowserBinding
 }): KovoScanRuntime['browser'] {
+  const { scoped } = deps
   return {
+    ...(scoped.kind === 'bound'
+      ? { visitPage: scoped.port.visitPage, runSession: scoped.port.runSession }
+      : {}),
     async navigate(persona: string, url: string) {
       const page = deps.browserPages?.[persona]
       if (page) {

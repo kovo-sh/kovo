@@ -20,7 +20,7 @@ import {
   reserveTurn,
   SwarmTurnRefusedError,
 } from '../src/server/core/budgets/turn-gate.ts'
-import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import {
   createSwarmRunLedger,
@@ -203,7 +203,7 @@ describe('minimal worker progress + sandbox resilience', () => {
     const r = await runMinimalCodingWorker({
       rt,
       llm,
-      board: new MinimalSwarmBoard(() => {}),
+      board: new SwarmBoard(() => {}),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',

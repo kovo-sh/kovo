@@ -107,6 +107,8 @@ export interface RuntimeSurfaceSnapshot {
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
   /** Empty `variantLeads` when no variant-leads file was configured. */
   readonly priorityHints: RuntimeSurfacePriorityHints
+  /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
+  readonly repoTree: string | null
 }
 
 export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_error'

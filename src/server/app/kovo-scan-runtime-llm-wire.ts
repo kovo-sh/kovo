@@ -2,6 +2,7 @@
  * OpenAI-compatible wire payload builders (Chat Completions + Responses) for the hosted runtime LLM port.
  * Extracted from `kovo-scan-runtime-adapter.ts`; pure functions over runtime request types.
  */
+import { withParallelToolCalls } from '../runtime/llm/parallel-tool-calls.ts'
 import type {
   RuntimeLlmMessage,
   RuntimeLlmProfileConfig,
@@ -58,8 +59,8 @@ function normalizeToolCalls(
 }
 
 /**
- * Chat Completions body. Any tool-bearing request opts into `parallel_tool_calls`: the swarm loops dispatch the
- * independent calls of one turn concurrently and append their results in call-index order (`runToolCallBatch`).
+ * Chat Completions body. Any tool-bearing request opts into `parallel_tool_calls` via the shared
+ * `withParallelToolCalls` policy (same primitive the production provider transport applies before egress).
  */
 export function buildChatCompletionsPayload(
   config: RuntimeLlmProfileConfig,
@@ -87,16 +88,16 @@ export function buildChatCompletionsPayload(
       ...(m.name ? { name: m.name } : {}),
     }
   })
-  return {
+  return withParallelToolCalls('chat-completions', {
     model: config.model,
     messages,
     ...(req.maxOutputTokens !== undefined ? { max_tokens: req.maxOutputTokens } : {}),
     reasoning: { effort },
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
     ...(req.tools && req.tools.length > 0
-      ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto', parallel_tool_calls: true }
+      ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto' }
       : {}),
-  }
+  })
 }
 
 /**
@@ -165,14 +166,12 @@ export function buildResponsesPayload(
     description: t.function.description,
     parameters: t.function.parameters,
   }))
-  return {
+  return withParallelToolCalls('responses', {
     model: config.model,
     input,
     ...(req.maxOutputTokens !== undefined ? { max_output_tokens: req.maxOutputTokens } : {}),
     reasoning: { effort },
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(tools.length > 0
-      ? { tools, tool_choice: req.toolChoice ?? 'auto', parallel_tool_calls: true }
-      : {}),
-  }
+    ...(tools.length > 0 ? { tools, tool_choice: req.toolChoice ?? 'auto' } : {}),
+  })
 }

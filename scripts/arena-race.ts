@@ -474,7 +474,8 @@ export async function runExperimentStep(
         ...oob?.runtimeOptions,
       })
       // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
-      // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
+      // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed;
+      // workers read the topology docs from the run-shared `/kovo-shared` plane the runtime's workspace binding seeds.
       const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
       const refused = countConnRefused(rt.broker)
       const llm = cassette.wrap(rt.llm)

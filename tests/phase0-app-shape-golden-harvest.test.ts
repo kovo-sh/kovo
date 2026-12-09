@@ -15,7 +15,7 @@ import {
 import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { buildAdvisorySurfaceMap } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
+import { observedSurfaceLines } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { coverageFrontierTemplates } from '../src/server/engine/runtime-coverage-binding.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { startHttpFixture } from './v4-tier-helpers.ts'
@@ -51,11 +51,8 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
     const wire = runtime.vault.listTemplates()
     const frontier = runtime.coverage?.frontier()
     assert.ok(frontier)
-    const minimal = buildAdvisorySurfaceMap({
-      frontier,
-      wireTemplates: wire,
-      surfaceTemplates: surface.templates,
-    })
+    // The worker surface: raw observed lines (wire + projected templates), unranked and unfiltered.
+    const observed = observedSurfaceLines(runtime)
     // The merged candidate surface (captured wire + projected templates + coverage frontier), keyed by wire identity.
     const candidates = new Map<string, RuntimeWireTemplate>(
       [
@@ -65,36 +62,40 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
       ].map(row => [wireTemplateIdentity(row), row] as const),
     )
 
-    const minimalPaths = sortedUnique(
-      minimal.families.flatMap(family => family.samplePaths.map(routeShape)),
+    const frontierPaths = sortedUnique(
+      [...frontier.pending, ...frontier.blocked].map(o => routeShape(o.pathTemplate)),
     )
     assert.ok(
-      minimalPaths.every(path => !hasStaticAssetExtension(path)),
-      'static assets in the prioritized surface',
+      frontierPaths.every(path => !hasStaticAssetExtension(path)),
+      'static assets in the coverage frontier',
     )
-    for (const asset of staticAssets)
-      assert.ok(!minimalPaths.includes(asset), `${asset} is targetable`)
+    for (const asset of staticAssets) {
+      assert.ok(!frontierPaths.includes(asset), `${asset} is a coverage obligation`)
+      // Raw, not filtered: a captured asset stays one wire line the worker may read past.
+      assert.ok(
+        observed.some(l => l.record.source === 'wire' && l.record.pathTemplate === asset),
+        `${asset} missing from the raw observed surface`,
+      )
+    }
+    assert.equal(
+      observed.length,
+      wire.length + surface.templates.length + surface.roleDenials.length,
+    )
 
-    const minimalKeys = new Set(minimal.families.flatMap(family => family.opIds))
+    const observedByKey = new Map<string, (typeof observed)[number]>(
+      observed
+        .filter(l => l.record.source !== 'role_denial')
+        .map(l => [wireTemplateIdentity(l.record as unknown as RuntimeWireTemplate), l] as const),
+    )
 
-    function expectOperation(key: string, protocol: OperationProtocol, frontierOnly = false) {
+    function expectOperation(key: string, protocol: OperationProtocol) {
       const row = candidates.get(key)
       assert.ok(row, `the candidate surface is missing ${key}`)
       assert.equal(detectOperationProtocol(row.pathTemplate, row.opId), protocol, key)
-      // Minimal renders passive frontier entries by route and method. Captured wire operations also retain their IDs.
-      if (frontierOnly) {
-        const method = key.split(' ', 1)[0]!
-        assert.ok(
-          minimal.families.some(
-            family =>
-              family.samplePaths.includes(normalizeRouteShape(row.pathTemplate)) &&
-              family.methods.includes(method),
-          ),
-          `minimal is missing ${key}`,
-        )
-      } else {
-        assert.ok(minimalKeys.has(key), `minimal is missing ${key}`)
-      }
+      // Every captured / projected operation reaches workers as one raw observed line with its protocol.
+      const line = observedByKey.get(key)
+      assert.ok(line, `the observed surface is missing ${key}`)
+      assert.equal(line.protocol, protocol, key)
     }
 
     return { surface, wire, candidates, expectOperation }

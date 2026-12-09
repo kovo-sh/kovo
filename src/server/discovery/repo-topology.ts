@@ -34,7 +34,8 @@ import {
 } from './route-ir/walker.ts'
 
 const REPO_FILES_DOC = 'repo-files.txt'
-const REPO_TREE_DOC = 'repo-tree.md'
+/** The byte-budgeted topology digest doc (`/kovo-shared/repo-tree.md` on the run-shared plane). */
+export const REPO_TREE_DOC = 'repo-tree.md'
 export const REPO_TOPOLOGY_DOCS: readonly string[] = [REPO_FILES_DOC, REPO_TREE_DOC]
 
 /** Declarative spec documents counted as non-code alongside the executable template / schema extensions. */

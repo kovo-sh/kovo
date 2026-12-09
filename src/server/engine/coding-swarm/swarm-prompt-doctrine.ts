@@ -10,7 +10,12 @@
  *   3. Non-destructive safety rules.
  *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
  *      telemetry; the two universal research-workflow lines close the Coordinator prompt and the worker brief.
+ *
+ * `buildWorkerSystemPrompt` (C44 cutover) is the ONE worker system prompt of the production swarm: every worker
+ * session (Solo-Lead, Coordinator-spawned worker, checkpoint reset) opens with the same byte-identical prefix.
  */
+import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
   'Goal: find and prove, through the host confirmation kernel, the Critical and High impact defects of the ' +
@@ -42,8 +47,9 @@ export const KOVO_ADOPT_RULE =
 /** Part 4 — what every spawned worker can do (the Coordinator plans against it; workers run it). */
 export const WORKER_TOOL_DOCS = `\
 Worker tools (every spawned worker has them in its own workspace):
-- bash: rg / jq / sed -n / ls / find over /repos (white-box source mount) and /kovo-scratch (spilled outputs,
-  browser HAR captures, page bundles, the shared observed surface).
+- bash: rg / jq / sed -n / ls / find over /repos (white-box source mount), /kovo-scratch (your spilled outputs and
+  browser HAR captures) and the run-shared read-only plane /kovo-shared (wire-index.jsonl browser frames, bundles/
+  page bundles, observed-surface.jsonl, and on white-box runs repo-tree.md + repo-files.txt) every worker shares.
 - kovo-run <<'EOF' ... EOF: one explore round of a kovo.* script (kovo.get / kovo.http / kovo.fetchPageBundles /
   kovo.browser / kovo.ws); it prints every recorded exchange and never settles anything.
 - kovo-run --prove <oracle> --mode <mode> [--from r<N>]: two fresh isolated rounds settled ONLY by the kernel.
@@ -71,3 +77,41 @@ export const COORDINATOR_TELEMETRY_DOCS =
   'browserExchanges, live2xx, live3xx, live4xx }; wait_for_workers also wakes on a physical host heartbeat; ' +
   'a worker that exits without final text ' +
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'
+
+/** The host facts needed to build the run-constant worker prefix. */
+export interface WorkerPromptRuntime {
+  readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
+  readonly personas?: readonly SwarmFloorPersona[]
+  readonly repo: KovoScanRuntime['repo']
+  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+}
+
+/** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
+export function personaPromptLabel(p: SwarmFloorPersona): string {
+  const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
+  return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
+}
+
+/** Built per worker session from run-constant facts: every worker of a run receives the byte-identical prefix. */
+export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
+  const personas = rt.personas ?? []
+  const origins = rt.allowedOrigins ?? [new URL(target).origin]
+  const oracles = rt.kernel.listOracles?.() ?? []
+  return [
+    'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
+    SWARM_IMPACT_GOAL,
+    `Target: ${target}`,
+    `In-scope origins: ${origins.join(', ')}`,
+    'Configured personas (never invent credentials): ' +
+      (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : 'anonymous'),
+    `Confirmation-kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : 'see the script API below'}`,
+    OBSERVED_SURFACE_SEED_NOTE,
+    rt.repo
+      ? 'A read-only source checkout is mounted at /repos: follow concrete handlers and data flows.'
+      : 'Black-box run (no source): resolve live routes and state flows with kovo-run.',
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_TOOL_DOCS,
+    WORKER_WORKFLOW_LINE,
+    codingSwarmProofApiPreamble(rt.kernel.runProofScript ? 'bash' : 'brief'),
+  ].join('\n')
+}

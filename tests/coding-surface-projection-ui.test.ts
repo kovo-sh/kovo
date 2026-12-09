@@ -162,10 +162,13 @@ describe('rt.projectSurface -> rt.surface.read', () => {
         'target.json',
         'wire-templates.json',
       ])
+      const repoTree = readFileSync(join(outDir, 'repo-tree.md'), 'utf8')
+      assert.ok(repoTree.startsWith('# Repository topology'), repoTree.slice(0, 80))
       assert.deepEqual(rt.surface.read(), {
         templates: [{ method: 'GET', pathTemplate: '/api/accounts', sources: ['captured'] }],
         roleDenials: [],
         priorityHints: { variantLeads: [] },
+        repoTree,
       })
       assertSecretFree(readSurface(outDir).bytes)
       const personas = JSON.parse(readFileSync(join(outDir, 'personas.json'), 'utf8')) as {
@@ -195,6 +198,11 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       assert.deepEqual(rt.surface.read()?.templates, [
         { method: 'GET', pathTemplate: '/api/x', sources: ['captured'] },
       ])
+      assert.equal(
+        rt.surface.read()?.repoTree,
+        null,
+        'black-box projections carry no repo topology',
+      )
       assertSecretFree(readSurface(outDir).bytes)
     } finally {
       rt.dispose()
@@ -595,6 +603,11 @@ describe('projectCodingSurface priority hints', () => {
     assert.ok(!bytes.includes(MEMBER_COOKIE) && !bytes.includes('free text'))
     const snapshot = readCodingSurface(input.outDir)
     assert.deepEqual(snapshot.templates, [])
+    assert.equal(snapshot.repoTree, readFileSync(join(input.outDir, 'repo-tree.md'), 'utf8'))
+    assert.ok(
+      snapshot.repoTree?.startsWith('# Repository topology'),
+      'white-box serves the topology digest',
+    )
     assert.deepEqual(snapshot.priorityHints, {
       variantLeads: [
         {

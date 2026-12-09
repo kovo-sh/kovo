@@ -281,7 +281,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
       m => m.role === 'user' && m.content?.includes('steer: compare bob against alice'),
     )
     assert.ok(boardAt >= 0, 'board delta appended after turn 0')
-    assert.ok(tail[boardAt]!.content!.startsWith('Board update (seq '))
+    assert.ok(tail[boardAt]!.content!.startsWith('Board update (#'))
     assert.ok(steerAt >= 0, 'steering appended after turn 0')
     for (const m of w3[0]!.messages)
       assert.ok(!m.content?.includes('steer: compare'), 'steering never enters the cached prefix')

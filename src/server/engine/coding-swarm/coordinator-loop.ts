@@ -9,7 +9,9 @@
  *
  *   - H3 footer: every tool result ends with ONE compact `[host progress]` line (raw slots, `idle_slots=<N>`, while
  *     no worker runs `zero_worker_elapsed=<S>s`, the integrated `idle_slot_seconds=<N>s` and the pool's `ramp=<fact>`)
- *     plus the `SwarmBoard` delta since the run-wide cursor and kernel `proveCalls` per oracle.
+ *     plus one raw `reads_since_live_probe` fact per active worker (Law 3: a count, never a gate), the `SwarmBoard`
+ *     delta since the run-wide cursor and kernel `proveCalls` per oracle. `wait_for_workers` returns `wokeOn`
+ *     (including the physical `heartbeat` wake) verbatim.
  *   - H2 `finish_scan`: at most ONE raw-fact reflection per run while workers are still active, or more observed
  *     surface lines than distinct 2xx operations remain with budget and time left; any later call is accepted and
  *     in-flight workers are awaited. `finish_scan` is the ONLY finish: a tool-less narration turn appends one
@@ -25,7 +27,7 @@ import type { Tool } from '@earendil-works/pi-ai'
 import { isRunRefusal, type TurnProgress } from '../../core/budgets/turn-gate.ts'
 import type { RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
-import type { CoordinatedSwarmBoard, SwarmWorkerPool } from './swarm-worker-loop.ts'
+import type { SwarmWorkerPool } from './swarm-worker-loop.ts'
 import { COORDINATOR_BOARD_ID } from './swarm-worker-loop.ts'
 import {
   parseWorkerBrief,
@@ -37,7 +39,7 @@ import { COORDINATOR_SWARM_TOOLS } from './coordinator-tool-surface.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
 import { errorSummary, type WorkerScratch } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import {
   CODING_SWARM_TOOLS,
   codingSwarmCallScheduling,
@@ -115,8 +117,8 @@ export interface CoordinatorSessionOptions {
   readonly rt: MinimalSwarmRuntime
   readonly llm: SwarmLlmPort
   readonly pool: SwarmWorkerPool
-  readonly board: CoordinatedSwarmBoard
-  readonly factsBoard: SwarmBoard
+  /** The run's one board (Coordinator notes, footer deltas). */
+  readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
   readonly state: CoordinatorRunState
   /** Provider conversation id of this session (`coordinator`, then `coordinator.h<N>`). */
@@ -144,22 +146,6 @@ export interface CoordinatorSessionOptions {
 
 /** Scratch file the Coordinator's handoff note is saved to. */
 export const HANDOFF_FILE = 'handoff.md'
-
-/** One raw `SwarmBoard` event as a single line (footer deltas and handoff seeds). */
-export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
-  switch (e.kind) {
-    case 'note':
-      return `#${e.seq} note (${e.workerId}) ${e.text}`
-    case 'lifecycle':
-      return e.phase === 'spawned'
-        ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
-        : `#${e.seq} ${e.workerId} stopped: ${e.reason}`
-    case 'confirmed':
-      return `#${e.seq} confirmed ${e.oracle} by ${e.workerId} (receipt ${e.receiptId})`
-    default:
-      return assertNever(e, 'SwarmBoardEvent')
-  }
-}
 
 type ToolArgs = Readonly<Record<string, unknown>>
 
@@ -358,7 +344,7 @@ class CoordinatorSession {
       case 'spawn_worker':
         return this.spawn(args)
       case 'wait_for_workers':
-        return JSON.stringify(await this.o.pool.wait(this.o.signal), null, 1)
+        return this.waitForWorkers(args)
       case 'message_worker':
         return this.message(args)
       case 'finish_scan':
@@ -381,6 +367,21 @@ class CoordinatorSession {
         return `spawn_worker refused: ${out.reason}`
       default:
         return assertNever(out, 'SwarmSpawnOutcome')
+    }
+  }
+
+  /** Forward the advertised `waitSec` / `timeoutSec` heartbeat to the pool; its range refusal is the tool error. */
+  private async waitForWorkers(args: ToolArgs): Promise<string> {
+    const { waitSec, timeoutSec } = args
+    if (waitSec !== undefined && typeof waitSec !== 'number')
+      return 'wait_for_workers: waitSec must be a number'
+    if (timeoutSec !== undefined && typeof timeoutSec !== 'number')
+      return 'wait_for_workers: timeoutSec must be a number'
+    try {
+      return JSON.stringify(await this.o.pool.wait(this.o.signal, waitSec, timeoutSec), null, 1)
+    } catch (err) {
+      if (err instanceof RangeError) return err.message
+      throw err
     }
   }
 
@@ -410,7 +411,7 @@ class CoordinatorSession {
   /** H3 footer: one `[host progress]` line + the `SwarmBoard` delta since the cursor + per-oracle prove counts. */
   private footer(): string {
     const { o } = this
-    const delta = o.factsBoard.readDeltaSince(o.state.boardCursor)
+    const delta = o.board.readDeltaSince(o.state.boardCursor)
     const from = o.state.boardCursor
     o.state.boardCursor = delta.cursor
     const pool = o.pool
@@ -425,6 +426,13 @@ class CoordinatorSession {
       `ramp=${pool.rampFact}`,
     ].join(' · ')
     const proves = [...pool.proveCountsByOracle()].map(([k, n]) => `${k}=${n}`).join(' ')
+    const active = pool.activeFacts()
+    const reads =
+      active.length > 0
+        ? [
+            `reads_since_live_probe ${active.map(f => `${f.workerId}=${f.readsSinceLiveProbe}`).join(' ')}`,
+          ]
+        : []
     const board =
       delta.events.length > 0
         ? [
@@ -432,12 +440,12 @@ class CoordinatorSession {
             ...delta.events.map(renderSwarmBoardEvent),
           ]
         : []
-    return [progress, ...board, `proveCalls by oracle: ${proves || 'none'}`].join('\n')
+    return [progress, ...reads, ...board, `proveCalls by oracle: ${proves || 'none'}`].join('\n')
   }
 
   private kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput {
     const id = COORDINATOR_BOARD_ID
-    return runKovoBoardCommand(this.o.board, id, id, argv, stdin)
+    return runKovoBoardCommand(this.o.board, id, argv, stdin)
   }
 
   /** Read-only discovery: the workspace sandbox when bound, else the host read-only fallback (ls / cat / sed -n). */
