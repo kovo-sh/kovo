@@ -59,7 +59,6 @@ import * as labRunner from '../src/server/lab-runner.ts'
 import type { DockerRunner, LabContainerStore } from '../src/server/lab-runner.ts'
 import * as labTelemetry from '../src/server/lab-telemetry.ts'
 import type { DifferentialResult } from '../src/server/probes/context.ts'
-import { probeModuleFor, probeModules } from '../src/server/probes/registry.ts'
 import * as githubConnector from '../src/server/remediation/github-connector.ts'
 import * as githubRepoSync from '../src/server/remediation/github-repo-sync.ts'
 import type { Store } from '../src/server/store.ts'
@@ -571,18 +570,6 @@ describe('discovery engine providers and detectors', () => {
   // ---------------------------------------------------------------------------------------------
   // DETECTORS
   // ---------------------------------------------------------------------------------------------
-
-  test('DETECTORS has exactly one SPI-conformant detector per registry-owned probe class', () => {
-    assert.ok(Object.isFrozen(DETECTORS))
-    assert.deepEqual(DETECTORS.map(d => d.probeClass), probeModules.flatMap(m => m.classes).sort())
-    assert.equal(new Set(DETECTORS.map(d => d.id)).size, DETECTORS.length)
-    for (const detector of DETECTORS) {
-      assert.ok(detector.id.endsWith(`:${detector.probeClass}`), detector.id)
-      const owner = probeModuleFor(detector.probeClass)
-      assert.equal(detector.id, `${owner?.family}:${detector.probeClass}`, 'detector family matches the registry owner')
-      for (const fn of [detector.hypotheses, detector.plan, detector.triage]) assert.equal(typeof fn, 'function')
-    }
-  })
 
   function fixtureSurface(): SurfaceView {
     return {

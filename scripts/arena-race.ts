@@ -540,8 +540,9 @@ export async function runExperimentStep(
       }),
       `${cellId} surface projection`,
     )
+    const cfg = { target: url, budgetUsd: step.budgetUsd, ...cellStop.engineStop }
     const result = await settleOrStrand(
-      cellStop.run(engine.run(cellRt, { target: url, budgetUsd: step.budgetUsd })),
+      cellStop.run(engine.run(cellRt, cfg)),
       `${cellId} engine run`,
     )
     const counters = rt.counters()

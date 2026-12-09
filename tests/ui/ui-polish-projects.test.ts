@@ -693,12 +693,30 @@ function defineSuite(): void {
         assert.equal(rowGeo.overflow, false, `${ctx}: persona row overflow`)
         assert.ok(rowGeo.clear, `${ctx}: handle never runs under the actions (A-060)`)
         assert.equal(await filledPrimaryCount(page), 1, `${ctx}: one filled primary on Test Accounts`)
-        const slotCards = page.locator('[data-slot=persona-slots] [data-slot=persona-slot]')
-        assert.equal(await slotCards.count(), 3, `${ctx}: Owner A / Member A / Owner B readiness slots`)
-        assert.deepEqual(await horizontalOverflow(page, '[data-slot=persona-slots]'), [], `${ctx}: readiness slots`)
-        const clipped = await slotCards.evaluateAll(els => els.filter(el => el.scrollHeight > el.clientHeight + 2).length)
-        assert.equal(clipped, 0, `${ctx}: readiness slot text never clipped`)
-        assert.doesNotMatch(await page.locator('[data-slot=persona-slots]').innerText(), /\bnull\b|\bundefined\b/, ctx)
+        // Both seeded accounts are untyped (no `privilege`): the "Tenant administrator ..." label never elevates.
+        const summary = page.locator('[data-slot=persona-access-summary]')
+        assert.match(await summary.innerText(), /0 of 2 typed · 0 tenants/, `${ctx}: typed access summary`)
+        assert.deepEqual(
+          await summary.locator('[data-readiness]').evaluateAll(els =>
+            els.map(el => `${el.getAttribute('data-readiness')}=${el.getAttribute('data-ready')}`)),
+          ['cross_privilege=false', 'cross_tenant=false'],
+          `${ctx}: readiness badges`,
+        )
+        const accessRows = page.locator('section[aria-label="Test accounts"] div.border-t > div.border-b')
+        assert.equal(await accessRows.count(), 2, `${ctx}: one row per persona`)
+        assert.deepEqual(
+          await accessRows.locator('[data-persona-tier]').evaluateAll(els => els.map(el => el.getAttribute('data-persona-tier'))),
+          ['Untyped', 'Untyped'],
+          `${ctx}: account label and handle never confer a tier`,
+        )
+        assert.equal(await accessRows.locator('[data-slot=persona-access-gap]').count(), 2, `${ctx}: untyped gap hints`)
+        const accessSel = '[data-slot=persona-access-summary], [data-slot=persona-access-summary] *, section[aria-label="Test accounts"] div.border-t > div.border-b [data-slot=badge], [data-slot=persona-access-gap]'
+        assert.deepEqual(await horizontalOverflow(page, accessSel), [], `${ctx}: access summary / rows`)
+        const clipped = await page.locator(accessSel).evaluateAll(els => els.filter(el => el.scrollHeight > el.clientHeight + 2).length)
+        assert.equal(clipped, 0, `${ctx}: access summary and badge text never clipped`)
+        assert.doesNotMatch(await summary.innerText(), /\bnull\b|\bundefined\b/, ctx)
+        const rowsText = await accessRows.evaluateAll(els => els.map(el => (el as HTMLElement).innerText).join('\n'))
+        assert.doesNotMatch(rowsText, /\bnull\b|\bundefined\b/, ctx)
         await shot(page, 'project-personas', vp, theme)
 
         await openProject(page, main!, ids!.workbench, 'guardrails')

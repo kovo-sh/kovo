@@ -481,9 +481,8 @@ describe('multi-tenant persona classification, privilege-ordered pairing, and pe
     })
 
     test('[slug=...] / id= annotations never add tenants or phantom memberships', () => {
-      const slugOnly = classifyPersonaPrivilege('member_a', 'member [slug=acme] (org_a)')
+      const slugOnly = classifyPersonaPrivilege('member_a', 'member [slug=acme] (org_a)', { privilege: 'member' })
       assert.deepEqual(slugOnly.tenants, ['org_a'])
-      // Universal ladder (fix-persona-spine): ordinary `member` is `standard` (rank 1), strictly above lowest-tier viewer/guest/outsider (rank 0).
       assert.equal(slugOnly.tier, 'standard')
       const slugAndId = classifyPersonaPrivilege('member_a', 'member [slug=acme; id=usr_123]')
       assert.deepEqual(slugAndId.tenants, [])

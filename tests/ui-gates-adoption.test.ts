@@ -23,7 +23,6 @@ const LEGACY_UNADOPTED = [
   'fix-project-tabs.test.ts',
   'no-model-scan-gate.test.ts',
   'overview-report-consistency.test.ts',
-  'persona-guided-capture.test.ts',
   'r2-ws2-proto-pollute.test.ts',
   'ui-github-inline-onboard.test.ts',
   'ui-polish-foundation.test.ts',

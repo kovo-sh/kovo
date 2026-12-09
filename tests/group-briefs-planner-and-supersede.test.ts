@@ -53,9 +53,18 @@ describe('grey-box discovery and multi-hop guidance (formerly v8-m2-gb-discovery
     const setup = await setupApprovedRun(storage, { seeds: [origin], budgetRequests: 400 })
     const grant = makeLabGrant(origin, { tier: 2 })
     grant.personas = new Map([
-      ['owner_a', { id: 'p-owner', handle: 'owner_a', roleLabel: 'owner (org_a)', originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'owner-tok', canaryMarkers: [] }],
-      ['admin_a', { id: 'p-admin', handle: 'admin_a', roleLabel: 'admin (org_a)', originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'admin-tok', canaryMarkers: [] }],
-      ['member_b', { id: 'p-member', handle: 'member_b', roleLabel: 'member (org_b)', originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'member-tok', canaryMarkers: [] }],
+      ['owner_a', {
+        id: 'p-owner', handle: 'owner_a', roleLabel: 'owner (org_a)', privilege: 'owner',
+        originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'owner-tok', canaryMarkers: [],
+      }],
+      ['admin_a', {
+        id: 'p-admin', handle: 'admin_a', roleLabel: 'admin (org_a)', privilege: 'admin',
+        originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'admin-tok', canaryMarkers: [],
+      }],
+      ['member_b', {
+        id: 'p-member', handle: 'member_b', roleLabel: 'member (org_b)', privilege: 'member',
+        originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'member-tok', canaryMarkers: [],
+      }],
     ])
 
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => runPhase0Recon({

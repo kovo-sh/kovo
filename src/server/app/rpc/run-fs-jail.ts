@@ -33,6 +33,7 @@ import {
 } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import { mintScopedArtifactPath, mintScopedScratchPath } from '../../core/fs/scoped-path.ts'
 import { parseRunId } from '../../core/ids/custody-ids.ts'
+import { resolveRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { scrubText } from '../export/receipt-export-common.ts'
 
@@ -144,7 +145,11 @@ export function resolveRunFsDir(dataDir: string, root: RunFsRoot, runId: string)
   if (parsed === null || !RUN_FS_ROOTS.includes(root)) {
     reject('RUN_FS_PATH_REJECTED', 'run id or root is not a custody token')
   }
-  return { root, runId: parsed, path: join(dataDir, root, parsed) }
+  // `scratch` resolves through the producers' shared run-scratch primitive (one authoritative path).
+  const path =
+    root === 'scratch' ? resolveRunScratchRoot(dataDir, parsed) : join(dataDir, root, parsed)
+  if (path === null) reject('RUN_FS_PATH_REJECTED', 'run id is not a custody token')
+  return { root, runId: parsed, path }
 }
 
 /** Canonical run root, or `null` when the run has nothing under it yet. A symlinked / non-dir root fails closed. */

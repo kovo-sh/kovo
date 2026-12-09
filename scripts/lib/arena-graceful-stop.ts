@@ -10,8 +10,9 @@
  *   - `SIGTERM` / `SIGINT` (`process.once`; a second signal keeps Node's default kill): the running cell stops with
  *     `stopReason: 'signal'` and no further cell starts.
  *
- * `KovoEngineConfig` carries no abort signal, so the stop is enforced host-side: the engine run is raced against the
- * cell signal; on a stop the cell result is read from the HOST runtime (counters, metered spend, elapsed time, the
+ * The cell's deadline and abort signal are threaded into `engine.run` (`ArenaCellStop.engineStop`) so adaptive lane
+ * ramping and the workers' `[host progress]` line see the real wall clock, and the engine aborts its lanes on a stop.
+ * The stop is still enforced host-side: the engine run is raced against the cell signal; on a stop the cell result is read from the HOST runtime (counters, metered spend, elapsed time, the
  * coverage summary via `hostCellStop`), never engine self-report, and the normal cell teardown then disposes the
  * runtime so the engine's in-flight calls fail fast. The abandoned engine promise is tracked (its late settlement is
  * logged, never an unhandled rejection) and `exitAfterArenaStop` force-exits only while one is still pending — after
@@ -265,6 +266,8 @@ function raceCellStop<T>(
 
 /** Per-cell stop: aborted by the cell's wall-clock deadline or by a race-level signal. */
 export interface ArenaCellStop {
+  /** `KovoEngineConfig` stop fields: the cell abort signal and its absolute deadline (epoch ms, when armed). */
+  readonly engineStop: { readonly signal: AbortSignal; readonly deadlineMs?: number }
   /** The engine run, or — once the cell stops — its host-attested partial result. */
   run(work: Promise<KovoEngineResult>): Promise<KovoEngineResult>
   /** `hostCellStop`, with the attested `wall_clock` / `signal` reason and rejection tuples once a stop fired. */
@@ -335,6 +338,7 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       const onRace = (): void => stop('signal')
       if (race.signal.aborted) onRace()
       else race.signal.addEventListener('abort', onRace, { once: true })
+      const deadlineMs = timeoutSec === null ? undefined : Date.now() + timeoutSec * 1000
       const timer =
         timeoutSec === null ? null : setTimeout(() => stop('wall_clock'), timeoutSec * 1000)
       // Unref'd: a stranded cell is still caught by `settleOrStrand` on `beforeExit`, never masked by the deadline.
@@ -346,6 +350,7 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
         | { readonly reason: ArenaStopReason; readonly counters: Readonly<Record<string, number>> }
         | undefined
       return {
+        engineStop: { signal: ctl.signal, ...(deadlineMs !== undefined ? { deadlineMs } : {}) },
         run: work =>
           raceCellStop(work, ctl.signal, label, () => {
             stopped = { reason: reason ?? 'signal', counters: rt.counters() }

@@ -147,7 +147,6 @@
     "src/server/orchestration/planner/greybox-multihop.ts::selectGreyBoxChainPersonas",
     "src/server/orchestration/scope/active-clock.ts::getAssignmentClock",
     "src/server/probes/context.ts::surfaceParamLocations",
-    "src/server/probes/injection.ts::pickGroundTerm",
     "src/server/proof-receipt.ts::safeRegexTest",
     "src/server/proof-tools.ts::proofToolNames",
     "src/server/public-suffix.ts::publicSuffix",
@@ -193,7 +192,6 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/storage/store-session.ts::uniqueArtifactRunDirs",
-    "src/server/surface-engine.ts::probeDifferential",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/tier3-approval.ts::bindBatchApprovalDecision",
     "src/server/tier3-approval.ts::registerBatchStateChangeGrants",
@@ -673,12 +671,6 @@
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/surface-engine.ts::probeDifferential",
-      "owner": "tierb-trim-det-engine",
-      "ticket": "TIERB-N4-DET-ENGINE-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",

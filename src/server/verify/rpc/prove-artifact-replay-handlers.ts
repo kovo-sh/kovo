@@ -152,6 +152,11 @@ function resolveArtifactFromExchange(
   return { value: '', leafPath: DEFAULT_LEAF_CANDIDATES[2]! }
 }
 
+function liveReadCarriesPlaceholder(spec: unknown): boolean {
+  const raw = JSON.stringify(spec) ?? ''
+  return [PLACEHOLDER_ROTATED2, PLACEHOLDER_ARTIFACT, PLACEHOLDER_TOKEN].some(p => raw.includes(p))
+}
+
 function redeemCarriesAuthPlaceholder(spec: unknown): boolean {
   const hdrs = rec(rec(spec).headers)
   for (const [k, v] of Object.entries(hdrs)) {
@@ -331,11 +336,7 @@ async function runArtifactReplayRound(
     : readUniqueLeaf(host, redeem2Step.id, rotatedLeaf)
 
   // Step 5 (serial): live self-read strictly authenticating with X2 + anonymous route control.
-  const liveRaw = JSON.stringify(liveReadSpec)
-  const hasPlaceholder =
-    liveRaw.includes(PLACEHOLDER_ROTATED2) ||
-    liveRaw.includes(PLACEHOLDER_ARTIFACT) ||
-    liveRaw.includes(PLACEHOLDER_TOKEN)
+  const hasPlaceholder = liveReadCarriesPlaceholder(liveReadSpec)
   let liveStep: { readonly id: string; readonly startedAt: number; readonly endedAt: number }
   let liveCtrlStep: { readonly id: string; readonly startedAt: number; readonly endedAt: number }
   let unmask: LiveCredUnmask | undefined
@@ -369,8 +370,9 @@ async function runArtifactReplayRound(
     const credName =
       str(args.liveCredentialName) ||
       (rotatedLeaf.startsWith('cookie:') ? rotatedLeaf.slice(7) : '')
+    // Preflight guarantees `rotatedLeaf`; a failed seal fails closed BEFORE any unauthenticated live read is sent.
     let promotedHandle = ''
-    if (rotated2 && rotatedLeaf) {
+    if (rotated2) {
       try {
         promotedHandle = host.promote({
           exchangeId: redeem2Step.id,
@@ -379,7 +381,20 @@ async function runArtifactReplayRound(
           ...(credName ? { name: credName } : {}),
         }).handle
       } catch (err) {
-        promotedHandle = err instanceof Error ? '' : ''
+        const sentIds = [mintStep.id, bogusStep.id, redeem1Step.id, redeem2Step.id]
+        const reason = `X2 credential promotion failed (${err instanceof Error ? err.message : String(err)}); liveRead not sent.`
+        return {
+          verdict: {
+            confirmed: false,
+            oracleId: 'rotated_artifact_replay',
+            subRule: null,
+            rejectedBy: 'artifact_replay_credential_promote_failed',
+            reason,
+            evidence: { leafPath: rotatedLeaf, target },
+          },
+          exchangeIds: sentIds,
+          target: targetOf(host, redeem2Step.id),
+        }
       }
     }
     const liveActorArgs: Arm = promotedHandle
@@ -393,7 +408,7 @@ async function runArtifactReplayRound(
         }
       : {}
     liveStep = await sendSerialArm(host, liveReadSpec, 'GET', liveActorArgs, 'probe', nonce)
-    if (promotedHandle && rotated2) {
+    if (promotedHandle) {
       const headerKey =
         target === 'cookie'
           ? 'cookie'
@@ -495,6 +510,18 @@ export async function handleProveArtifactReplay(
       host,
       'artifact_replay_spec_incomplete',
       `prove.artifactReplay missing required request spec(s): ${missing.join(', ')}; no request was sent.`,
+    )
+    bumpOutcomeCounters(host, out)
+    return out
+  }
+  // A Location-carried artifact has no response leaf to seal: without a liveRead placeholder X2 is unbindable.
+  const sealLeaf =
+    str(args.rotatedLeafPath) || str(args.artifactLeafPath ?? args.leafPath ?? args.tokenLeafPath)
+  if (str(args.artifactLocationParam) && !sealLeaf && !liveReadCarriesPlaceholder(liveReadSpec)) {
+    const out = refusePreflight(
+      host,
+      'artifact_replay_live_credential_unbindable',
+      'prove.artifactReplay artifactLocationParam needs a {{rotatedArtifact2}} liveRead placeholder or rotatedLeafPath; no request was sent.',
     )
     bumpOutcomeCounters(host, out)
     return out

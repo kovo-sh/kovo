@@ -42,7 +42,6 @@ import {
   structuralDiffNormalized,
 } from '../src/server/kernel/support/structural-diff.ts'
 import * as agentScriptProof from '../src/server/verify/script/agent-script-proof.ts'
-import * as probeContext from '../src/server/probes/context.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import * as verifyRpc from '../src/server/verify/rpc/verify-rpc.ts'
 import * as verifySupport from '../src/server/verify/script/verify-support.ts'
@@ -217,8 +216,7 @@ test('W4-A3.2: a stable real field delta is reported only as keyed HMAC digests'
   assert.equal(computeWorkerVisibleBodyDigest('sealed', () => 'scrubbed').scrubbedBody, 'scrubbed')
 })
 
-test('W4-A3.2: one authoritative similarity implementation is shared by probes and the kernel', () => {
-  assert.equal(probeContext.responseSimilarity, responseSimilarity)
+test('W4-A3.2: one authoritative similarity implementation is shared with the kernel', () => {
   assert.equal(verifySupport.normalizeStructuralTokens, normalizeStructuralTokens)
   assert.equal(verifySupport.structuralDiffNormalized, structuralDiffNormalized)
   assert.equal(verifySupport.structuralSimilarity('{"a":1}', '{"a":1}'), 1)

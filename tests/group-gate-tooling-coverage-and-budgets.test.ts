@@ -22,7 +22,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -51,9 +51,6 @@ import {
   updateFixtureBaselineMonotone,
 } from '../scripts/check-fixture-contamination.ts'
 import { runUnwiredCheck, type UnwiredBaseline, updateBaselineMonotone } from '../scripts/check-unwired.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   categoryToOwaspCoverageCategory,
   coverageStatusRank,
@@ -68,7 +65,6 @@ import { recordReportedFindingCoverage } from '../src/server/orchestration/exec-
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { endpoints, findings } from '../src/server/storage/schema.ts'
-import { probeDifferential, type ProbeDifferentialRequest } from '../src/server/surface-engine.ts'
 import { makeStore, setupApprovedRun, stopExecution, withEnv } from './v4-tier-helpers.ts'
 import { eq } from 'drizzle-orm'
 
@@ -1346,30 +1342,17 @@ describe('R2-19 single-source assignment budget and token telemetry (formerly r2
   })
 })
 
-describe('R2-20 fixture-contamination ratchet, novelVocab, and cache owner marker (formerly r2-20-fixture-lint)', () => {
+describe('R2-20 fixture-contamination ratchet and novelVocab (formerly r2-20-fixture-lint)', () => {
   /**
    * R2-20 fast guard suite:
    *   - PR-20a: Blueprint-derived fixture-contamination ratchet (`scripts/check-fixture-contamination.ts`)
    *   - PR-20b: `novelVocab` out-of-distribution mode (`benchmarks/realistic-bench/generator/variant.ts`)
-   *   - PR-20c: `src/server/probes/cache.ts` owner-marker replacement (fail-closed without `actorMarkers.owner`)
    */
 
   const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
   function makeTempDir(prefix: string): string {
     return mkdtempSync(join(tmpdir(), prefix))
-  }
-
-  async function startFixture(
-    handler: (req: IncomingMessage, res: ServerResponse) => void,
-  ): Promise<{ origin: string; close: () => Promise<void> }> {
-    const srv = createServer(handler)
-    await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
-    const { port } = srv.address() as AddressInfo
-    return {
-      origin: `http://127.0.0.1:${port}`,
-      close: () => new Promise<void>(r => srv.close(() => r())),
-    }
   }
 
   describe('PR-20a: blueprint-derived fixture-contamination ratchet', () => {
@@ -1398,7 +1381,7 @@ describe('R2-20 fixture-contamination ratchet, novelVocab, and cache owner marke
       assert.ok(!rules.templateRoutes.has('/api/users/:param'), 'excludes generic /api/users/:param')
     })
 
-    test('passes on the real repository within its wall-clock budget and confirms src/server/probes/cache.ts has 0 hits', () => {
+    test('passes on the real repository within its wall-clock budget', () => {
       // ~100ms warm locally; shared 2-vCPU CI runners under concurrent shard load have hit ~2.6s, so the
       // budget guards against pathological regressions (e.g. per-line regex compilation), not runner jitter.
       const budgetMs = process.env.CI ? 8000 : 4000
@@ -1408,8 +1391,6 @@ describe('R2-20 fixture-contamination ratchet, novelVocab, and cache owner marke
       assert.equal(res.resolvedEntries.length, 0)
       assert.ok(res.durationMs < budgetMs, `expected <${budgetMs}ms, got ${res.durationMs}ms`)
       assert.ok(res.filesScanned > 50)
-      const cacheHits = res.hits.filter(h => h.file === 'src/server/probes/cache.ts')
-      assert.equal(cacheHits.length, 0, 'PR-20c must eliminate fixture canary grammar hits in src/server/probes/cache.ts')
     })
 
     test('detects synthetic canary, VFS, and route leaks while ignoring generic HTTP code and enforces monotone-shrinking baseline', () => {
@@ -1602,161 +1583,6 @@ describe('R2-20 fixture-contamination ratchet, novelVocab, and cache owner marke
       assert.equal(hA.seedSet, 'held-out')
       assert.notDeepStrictEqual(hA.routes, hB.routes)
       assert.notDeepStrictEqual(hA.params, hB.params)
-    })
-  })
-
-  describe('PR-20c: probes/cache.ts cross-actor body_repeat uses actorMarkers.owner and fails closed', () => {
-    const mkPersona = (handle: string, secret: string, origin: string): ResolvedPersona => ({
-      id: handle,
-      handle,
-      roleLabel: handle,
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: null,
-      secret,
-      canaryMarkers: [],
-    })
-
-    const runCacheProbe = (origin: string, req: Omit<ProbeDifferentialRequest, 'origin' | 'probeClass'>) => {
-      const personas = new Map<string, ResolvedPersona>([
-        ['owner_a', mkPersona('owner_a', 'tok-owner-a', origin)],
-        ['other_b', mkPersona('other_b', 'tok-other-b', origin)],
-      ])
-      const grant: Grant = {
-        origin,
-        tier: 3,
-        allowLocalLab: true,
-        maxRpsPerOrigin: 200,
-        personas,
-        canRead: o => o === origin,
-        isStateChangeApproved: () => true,
-        audit: () => undefined,
-      }
-      return probeDifferential(
-        { origin, probeClass: 'cache_poison_deception', maxRequests: 40, ...req },
-        new RequestBroker({ rejectUnauthorized: false }),
-        grant,
-        new CanaryBroker(),
-        AbortSignal.timeout(20_000),
-      )
-    }
-
-    test('signals on real customer owner marker without any fixture canary grammar, and fails closed without actorMarkers.owner', async () => {
-      // Vulnerable cross-actor cache: caches by _gcb only (ignoring Authorization header).
-      const cacheStore = new Map<string, string>()
-      const fx = await startFixture((req, res) => {
-        const u = new URL(req.url ?? '/', 'http://fixture')
-        const gcb = u.searchParams.get('_gcb') ?? ''
-        const auth = String(req.headers.authorization ?? '')
-        if (u.pathname === '/reports/summary') {
-          if (gcb && cacheStore.has(gcb)) {
-            res.writeHead(200, { 'Content-Type': 'application/json' }).end(cacheStore.get(gcb)!)
-            return
-          }
-          const body = auth.includes('tok-owner-a')
-            ? JSON.stringify({
-                org: 'tenant-alpha-99',
-                // Deliberately includes a synthetic rbc-like token too so we prove the fail-closed test
-                // does NOT fall back to fixture canary regexes when actorMarkers.owner is absent.
-                audit: 'rbc_alpha_0123456789ab',
-                summary: 'Q4 enterprise forecast for Alpha Holdings LLC (18 active workspaces)',
-              })
-            : JSON.stringify({
-                org: 'tenant-beta-42',
-                audit: 'rbc_beta_fedcba987654',
-                summary: 'Q1 retail inventory ledger for Beta Commerce Inc (3 active stores)',
-              })
-          if (gcb) cacheStore.set(gcb, body)
-          res.writeHead(200, { 'Content-Type': 'application/json' }).end(body)
-          return
-        }
-        res.writeHead(404).end('not found')
-      })
-
-      try {
-        // 1. With real owner marker -> signals (body_repeat + web_cache_deception)
-        const withMarker = await runCacheProbe(fx.origin, {
-          pathAndQuery: '/reports/summary',
-          ownerPersona: 'owner_a',
-          otherPersona: 'other_b',
-          actorMarkers: { owner: 'tenant-alpha-99', other: 'tenant-beta-42' },
-        })
-
-        assert.equal(withMarker.verdict, 'signal', withMarker.summary)
-        assert.ok(
-          withMarker.anomalies.some(a => a.type === 'cache_poisoning' && a.proof === 'body_repeat'),
-          'emits cache_poisoning body_repeat anomaly with actorMarkers.owner',
-        )
-        assert.ok(
-          withMarker.anomalies.some(a => a.type === 'web_cache_deception' && a.mode === 'cross_actor'),
-          'emits cross_actor web_cache_deception anomaly',
-        )
-
-        // 2. Without actorMarkers.owner -> MUST FAIL CLOSED even though body has rbc_* token!
-        cacheStore.clear()
-        const withoutMarker = await runCacheProbe(fx.origin, {
-          pathAndQuery: '/reports/summary',
-          ownerPersona: 'owner_a',
-          otherPersona: 'other_b',
-        })
-
-        assert.equal(withoutMarker.verdict, 'no_signal', 'must fail closed when actorMarkers.owner is absent')
-        assert.equal(withoutMarker.anomalies.length, 0)
-        const crossEntries = (withoutMarker.details.crossActor as Array<Record<string, unknown>>) ?? []
-        assert.ok(crossEntries.length > 0)
-        assert.equal(crossEntries[0]!.hasOwnerMarker, false)
-        assert.equal(crossEntries[0]!.hit, false)
-
-        // 3. When owner marker is shared (present in BOTH owner warm AND other fresh) -> fails closed
-        cacheStore.clear()
-        const sharedMarker = await runCacheProbe(fx.origin, {
-          pathAndQuery: '/reports/summary',
-          ownerPersona: 'owner_a',
-          otherPersona: 'other_b',
-          actorMarkers: { owner: 'active' },
-        })
-
-        assert.equal(sharedMarker.verdict, 'no_signal', 'must fail closed when owner marker also appears in fresh other response')
-        assert.equal(sharedMarker.anomalies.length, 0)
-      } finally {
-        await fx.close()
-      }
-    })
-
-    test('stays silent on hardened tenant-keyed cache even with valid actorMarkers.owner', async () => {
-      const cacheStore = new Map<string, string>()
-      const fx = await startFixture((req, res) => {
-        const u = new URL(req.url ?? '/', 'http://fixture')
-        const gcb = u.searchParams.get('_gcb') ?? ''
-        const auth = String(req.headers.authorization ?? '')
-        if (u.pathname === '/reports/summary') {
-          const key = `${gcb}|${auth}`
-          if (gcb && cacheStore.has(key)) {
-            res.writeHead(200, { 'Content-Type': 'application/json' }).end(cacheStore.get(key)!)
-            return
-          }
-          const body = auth.includes('tok-owner-a')
-            ? JSON.stringify({ org: 'tenant-alpha-99', summary: 'Alpha private forecast' })
-            : JSON.stringify({ org: 'tenant-beta-42', summary: 'Beta private ledger' })
-          if (gcb) cacheStore.set(key, body)
-          res.writeHead(200, { 'Content-Type': 'application/json' }).end(body)
-          return
-        }
-        res.writeHead(404).end('not found')
-      })
-
-      try {
-        const res = await runCacheProbe(fx.origin, {
-          pathAndQuery: '/reports/summary',
-          ownerPersona: 'owner_a',
-          otherPersona: 'other_b',
-          actorMarkers: { owner: 'tenant-alpha-99', other: 'tenant-beta-42' },
-        })
-        assert.equal(res.verdict, 'no_signal', res.summary)
-        assert.equal(res.anomalies.length, 0)
-      } finally {
-        await fx.close()
-      }
     })
   })
 })

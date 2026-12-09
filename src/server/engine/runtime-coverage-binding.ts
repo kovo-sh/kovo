@@ -26,6 +26,7 @@ import {
   type RouteSurfaceSeed,
   type SinkSurfaceSeed,
 } from '../core/coverage/host-coverage-ledger.ts'
+import type { FamilyRankSink } from '../core/coverage/llm-route-triage.ts'
 import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
 import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
 import type {
@@ -47,8 +48,11 @@ import { withOperationSuffix } from '../protocol/operation-key.ts'
 import { resolveOracleRoute, tenancyRouteForMethod } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
-/** `rt.coverage`: the ledger port plus the completion barrier, summary, and resumable snapshot. */
-export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort {
+/**
+ * `rt.coverage`: the ledger port plus the completion barrier, summary, resumable snapshot, and the rank sink the
+ * engine's one-call LLM route triage (`applyLlmRouteTriage`) installs its family ranking on (claim order).
+ */
+export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort, FamilyRankSink {
   /** Two-phase quiescence barrier: `continue` with work, `park_quiescent` (await `wake`), or a terminal decision. */
   requestYieldOrComplete(workerId: string): CompletionDirective
   /** Non-parking claim of the best claimable work item; `null` (worker stays active) when nothing is claimable. */
@@ -322,6 +326,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     yieldDecision: () => ledger.yieldDecision(),
     requestYieldOrComplete: workerId => gate.requestYieldOrComplete(workerId),
     claimNextObligation: workerId => gate.claim(workerId),
+    setFamilyPriorityRanks: ranks => gate.setFamilyPriorityRanks(ranks),
     getSummary: () =>
       gate.decision === 'coverage_converged' || gate.decision === 'blocked_fixed_point'
         ? ledger.exportSummary(gate.decision)

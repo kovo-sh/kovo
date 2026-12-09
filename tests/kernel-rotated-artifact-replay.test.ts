@@ -581,12 +581,20 @@ type ServerMode =
 async function withLoopbackTarget(
   t: { after: (fn: () => Promise<void> | void) => void },
   mode: ServerMode,
-): Promise<{ origin: string; rpc: VerifyRpcServer }> {
+): Promise<{
+  origin: string
+  rpc: VerifyRpcServer
+  requests: () => number
+  liveReads: () => number
+}> {
+  let requests = 0
+  let liveReads = 0
   const issued = new Map<string, { used: boolean; successor?: string; live: boolean }>()
   let seq = 0
   const nextTok = (prefix: string) => `${prefix}_${String(++seq).padStart(4, '0')}_a1b2c3d4e5f6`
 
   const server = createServer((req, res) => {
+    requests += 1
     const chunks: Buffer[] = []
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => {
@@ -646,6 +654,7 @@ async function withLoopbackTarget(
       }
 
       if (req.method === 'GET' && url.pathname === '/api/me') {
+        liveReads += 1
         if (mode === 'public_me') return send(200, { id: 'public_guest' })
         const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
         const ckHit = cookie
@@ -703,7 +712,7 @@ async function withLoopbackTarget(
     await rpc.close()
     await new Promise<void>(r => server.close(() => r()))
   })
-  return { origin, rpc }
+  return { origin, rpc, requests: () => requests, liveReads: () => liveReads }
 }
 
 test('live VerifyRpcServer prove.artifactReplay: vulnerable TP confirms (JSON + Cookie); every clean twin & decoy rejects', async t => {
@@ -775,4 +784,39 @@ test('live VerifyRpcServer prove.artifactReplay: vulnerable TP confirms (JSON + 
   })
   assert.equal(badCap.ok, false)
   assert.match(badCap.error ?? '', /Unknown captured template/)
+})
+
+test('live VerifyRpcServer prove.artifactReplay: unsealable X2 fails closed without an unauthenticated liveRead', async t => {
+  const base = {
+    persona: 'alice',
+    mint: { method: 'POST', path: '/api/auth/tokens' },
+    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
+    liveRead: { method: 'GET', path: '/api/me' },
+  }
+  // `header` seal target without a header name: host.promote throws -> distinct code, liveRead never sent.
+  const vuln = await withLoopbackTarget(t, 'vuln')
+  const res = await rpcCall(vuln.rpc, 'prove.artifactReplay', {
+    ...base,
+    liveCredentialTarget: 'header',
+  })
+  assert.equal(res.ok, true, JSON.stringify(res))
+  assert.equal(res.result?.confirmed, false)
+  assert.equal(
+    res.result?.rejectedBy,
+    'artifact_replay_credential_promote_failed',
+    JSON.stringify(res.result),
+  )
+  assert.equal(vuln.liveReads(), 0)
+  assert.equal(vuln.requests(), 4)
+
+  // Location-carried artifact with no liveRead placeholder / rotatedLeafPath: unbindable, nothing is sent.
+  const loc = await withLoopbackTarget(t, 'vuln')
+  const locRes = await rpcCall(loc.rpc, 'prove.artifactReplay', {
+    ...base,
+    artifactLocationParam: 'code',
+  })
+  assert.equal(locRes.ok, true, JSON.stringify(locRes))
+  assert.equal(locRes.result?.confirmed, false)
+  assert.equal(locRes.result?.rejectedBy, 'artifact_replay_live_credential_unbindable')
+  assert.equal(loc.requests(), 0)
 })

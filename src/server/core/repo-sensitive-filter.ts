@@ -23,7 +23,14 @@ const CREDENTIAL_STORE_DIRS: ReadonlySet<string> = new Set([
 
 /** Key-store / client-credential file formats beyond the shared workspace classifier. */
 const KEY_STORE_EXTENSIONS: ReadonlySet<string> = new Set(['.kdbx', '.ppk', '.token'])
-const CLIENT_CREDENTIAL_FILES: ReadonlySet<string> = new Set(['.my.cnf', '.git-credentials'])
+const CLIENT_CREDENTIAL_FILES: ReadonlySet<string> = new Set([
+  '.my.cnf',
+  '.git-credentials',
+  'github-app.json',
+  'service-account.json',
+  'vault.json',
+  'token.txt',
+])
 /** SSH identity files and their siblings (`id_rsa`, `id_rsa.old`, `id_ed25519-cert`, ...). */
 const SSH_IDENTITY_FILE_RE = /^id_(?:rsa|dsa|ecdsa|ed25519)(?:$|[._-])/
 

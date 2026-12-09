@@ -153,21 +153,22 @@ test('Move3.1: finalizeHopCheckpointBrief scrubs secrets, keeps cap:hop_* handle
 
 test('Move3.3: low-privilege-first persona ordering beats alphabetical admin-first everywhere (SF-C3)', () => {
   const inputPersonas = [
-    { handle: 'admin_a', roleLabel: 'admin (org-a)', originAllowlist: [ORIGIN] },
-    { handle: 'owner_root', roleLabel: 'owner (org-a)', originAllowlist: [ORIGIN] },
-    { handle: 'editor_1', roleLabel: 'editor (org-a)', originAllowlist: [ORIGIN] },
-    { handle: 'manager_1', roleLabel: 'manager (org-b)', originAllowlist: [ORIGIN] },
-    { handle: 'member_b', roleLabel: 'member (org-b)', originAllowlist: [ORIGIN] },
-    { handle: 'tenant_admin', roleLabel: 'tenant_admin (org-b)', originAllowlist: [ORIGIN] },
-    { handle: 'guest_0', roleLabel: 'guest (public)', originAllowlist: [ORIGIN] },
-    { handle: 'viewer_1', roleLabel: 'read_only viewer (org-c)', originAllowlist: [ORIGIN] },
+    { handle: 'admin_a', roleLabel: 'admin (org-a)', privilege: 'admin', originAllowlist: [ORIGIN] },
+    { handle: 'owner_root', roleLabel: 'owner (org-a)', privilege: 'owner', originAllowlist: [ORIGIN] },
+    { handle: 'editor_1', roleLabel: 'editor (org-a)', privilege: 'member', originAllowlist: [ORIGIN] },
+    { handle: 'manager_1', roleLabel: 'manager (org-b)', privilege: 'member', originAllowlist: [ORIGIN] },
+    { handle: 'member_b', roleLabel: 'member (org-b)', privilege: 'member', originAllowlist: [ORIGIN] },
+    { handle: 'tenant_admin', roleLabel: 'tenant_admin (org-b)', privilege: 'admin', originAllowlist: [ORIGIN] },
+    { handle: 'guest_0', roleLabel: 'guest (public)', privilege: 'viewer', originAllowlist: [ORIGIN] },
+    { handle: 'viewer_1', roleLabel: 'read_only viewer (org-c)', privilege: 'viewer', originAllowlist: [ORIGIN] },
   ]
-  assert.equal(classifyPersonaPrivilege('viewer_1', 'readonly').rank, 0)
-  // Universal ladder (fix-persona-spine): ordinary `member` is `standard` (rank 1), strictly above lowest-tier viewer/guest/outsider (rank 0).
-  assert.equal(classifyPersonaPrivilege('member_b', 'member').rank, 1)
-  assert.equal(classifyPersonaPrivilege('manager_1', 'manager').rank, 1)
+  assert.equal(classifyPersonaPrivilege('viewer_1', 'readonly', { privilege: 'viewer' }).rank, 0)
+  // Universal ladder: typed `member` is `standard` (rank 1), strictly above typed `viewer` (rank 0).
+  assert.equal(classifyPersonaPrivilege('member_b', 'member', { privilege: 'member' }).rank, 1)
   assert.equal(classifyPersonaPrivilege('revoked_or_demoted', 'revoked member').rank, 3)
-  assert.equal(classifyPersonaPrivilege('tenant_admin', 'tenant_admin').rank, 5)
+  assert.equal(classifyPersonaPrivilege('tenant_admin', 'tenant_admin', { privilege: 'admin' }).rank, 5)
+  // A free-text label alone never ranks a persona as elevated.
+  assert.equal(classifyPersonaPrivilege('tenant_admin', 'tenant_admin').elevated, false)
 
   const sorted = sortPersonasLowPrivFirst(inputPersonas)
   assert.deepEqual(

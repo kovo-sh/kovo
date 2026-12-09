@@ -138,7 +138,7 @@ test('1: real app tenant rewrite resolves UUIDs/slugs from metadata & prior read
   assert.equal((bodyObj.nested as Record<string, unknown>).scope, ORG_A_UUID)
 })
 
-test('2: shared classifyPersonaMetadata finds same-tenant peers & cross-tenant victims when tenant/role are in roleLabel', async () => {
+test('2: shared classifyPersonaMetadata finds same-tenant peers & cross-tenant victims from typed privilege + label tenants', async () => {
   // Personas carry tenant & role ONLY in `roleLabel` (`tenantRef: null`, `privilege: null`) — matches live-tenancy-verifier!
   const personas = new Map<string, ResolvedPersona>([
     ['alice', { handle: 'alice', roleLabel: 'Org Owner (tenant: acme)', tenantRef: null, privilege: null, canaryMarkers: [] } as unknown as ResolvedPersona],
@@ -146,7 +146,31 @@ test('2: shared classifyPersonaMetadata finds same-tenant peers & cross-tenant v
     ['carol', { handle: 'carol', roleLabel: 'Workspace Admin [beta]', tenantRef: null, privilege: null, canaryMarkers: [] } as unknown as ResolvedPersona],
   ])
 
-  // 2a) Same-tenant privileged_control for `bob` finds `alice` (no spurious `no_same_tenant_peer`)!
+  // 2a) Untyped label-only roles never confer privilege: no privileged peer exists, so the control fails closed.
+  {
+    const factLog = new HostFactLog()
+    factLog.recordExchange({
+      exchangeId: 'ex_bob', origin: 'https://app.test', method: 'GET', pathAndQuery: '/api/admin/billing',
+      status: 200, requestHeaders: {}, rawRequestBody: null, responseHeaders: {}, rawResponseBody: JSON.stringify({ plan: 'enterprise' }),
+      actor: 'bob', arm: 'probe',
+    })
+    const sent: string[] = []
+    const res = await choreographMissingControls({
+      slot: 'privileged_control', oracleId: 'intra_tenant_rbac_bfla', factLog, personas, terminalExchangeId: 'ex_bob',
+      sendAsPersona: async persona => {
+        sent.push(persona)
+        return { exchangeId: 'ex_never', status: 200, json: {} }
+      },
+    })
+    assert.equal(res.choreographed, false)
+    assert.notEqual(res.skipReason, null)
+    assert.deepEqual(sent, [])
+  }
+  // Typed privilege config (tenant still declared in the label) pairs `bob` with same-tenant owner `alice`.
+  const typed = (handle: string, privilege: string) => ({ ...personas.get(handle)!, privilege }) as unknown as ResolvedPersona
+  personas.set('alice', typed('alice', 'owner'))
+  personas.set('bob', typed('bob', 'member'))
+  personas.set('carol', typed('carol', 'admin'))
   {
     const factLog = new HostFactLog()
     factLog.recordExchange({

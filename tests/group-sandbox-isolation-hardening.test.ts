@@ -242,15 +242,13 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
             assert.equal(mode & 0o004, 0o004, `staged file must have o+r: ${file}`)
           }
 
-          // Source files (including source code under src/credentials/) and .env.example are preserved.
+          // Source files and .env.example are preserved; a `credentials/` dir is excluded wholesale by the canonical
+          // `isSensitiveRepoPath` filter (parity with the host filtered mount), source inside it included.
           assert.equal(
             readFileSync(join(prepared.mountDir, 'bench', 'sample-app', 'src', 'server.ts'), 'utf8'),
             'export const ok = true\n',
           )
-          assert.equal(
-            readFileSync(join(prepared.mountDir, 'bench', 'sample-app', 'src', 'credentials', 'handler.ts'), 'utf8'),
-            'export function checkAuth() { return true }\n',
-          )
+          assert.equal(existsSync(join(prepared.mountDir, 'bench', 'sample-app', 'src', 'credentials')), false)
           assert.equal(
             readFileSync(join(prepared.mountDir, 'bench', 'sample-app', '.env.example'), 'utf8'),
             'PORT=3000\n',

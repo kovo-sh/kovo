@@ -1169,22 +1169,19 @@ describe('persona privilege ladder spine', () => {
    */
 
   describe('classifyPersonaMetadata universal rank ladder', () => {
-    test('lowest-tier role labels rank 0, strictly below standard member/user/standard (rank 1)', () => {
-      for (const role of ['outsider', 'anon', 'anonymous', 'guest', 'viewer', 'non_member', 'non-member', 'external', 'read-only', 'unauthenticated']) {
+    test('free-text role labels and handles never confer a tier: untyped personas fail closed', () => {
+      for (const role of ['outsider', 'guest', 'viewer', 'member', 'user', 'admin', 'owner', 'moderator', 'service']) {
         const cls = classifyPersonaMetadata({ handle: `p_${role}`, roleLabel: role })
-        assert.equal(cls.rank, 0, `${role} must be rank 0`)
-        assert.equal(cls.tier, 'low', `${role} must be tier low`)
-        assert.equal(isDefaultLowPrivPersona(cls), true)
+        assert.equal(cls.typed, false, `${role} label must stay untyped`)
+        assert.equal(cls.elevated, false, `${role} label must never elevate`)
+        assert.equal(isDefaultLowPrivPersona(cls), false, `${role} label must never be a default low-priv actor`)
       }
-      for (const role of ['member', 'user', 'standard', 'customer', 'employee']) {
-        const cls = classifyPersonaMetadata({ handle: `p_${role}`, roleLabel: role })
-        assert.equal(cls.rank, 1, `${role} must be rank 1`)
-        assert.equal(cls.tier, 'standard', `${role} must be tier standard`)
-        assert.equal(isDefaultLowPrivPersona(cls), true)
+      for (const handle of ['outsider', 'member_b', 'support_admin_free', 'root_owner']) {
+        const cls = classifyPersonaMetadata({ handle })
+        assert.equal(cls.typed, false)
+        assert.equal(cls.elevated, false, `${handle} must never auto-elevate`)
+        assert.equal(isDefaultLowPrivPersona(cls), false)
       }
-      // Handle-only fallback follows the same ladder (outsider no longer inverted behind member_b).
-      assert.equal(classifyPersonaMetadata({ handle: 'outsider' }).rank, 0)
-      assert.equal(classifyPersonaMetadata({ handle: 'member_b' }).rank, 1)
     })
 
     test('explicit privilege: viewer/low -> 0, member -> 1, member + lowest-tier roleLabel -> 0', () => {
@@ -1194,20 +1191,20 @@ describe('persona privilege ladder spine', () => {
       const member = classifyPersonaMetadata({ handle: 'member_b', privilege: 'member', roleLabel: 'member (org_b)', tenantRef: 'org_b' })
       assert.equal(member.rank, 1)
       assert.equal(member.tier, 'standard')
+      // The typed privilege is authoritative: a free-text label never lowers (or raises) it.
       const outsider = classifyPersonaMetadata({ handle: 'outsider', privilege: 'member', roleLabel: 'outsider (no org membership)' })
-      assert.equal(outsider.rank, 0)
-      assert.equal(outsider.tier, 'low')
-      const nonMember = classifyPersonaMetadata({ handle: 'nm', privilege: 'member', roleLabel: 'non_member' })
-      assert.equal(nonMember.rank, 0)
+      assert.equal(outsider.rank, 1)
+      assert.equal(outsider.tier, 'standard')
+      assert.equal(classifyPersonaMetadata({ handle: 'support_admin_free', privilege: 'member' }).elevated, false)
     })
 
     test('full ladder: low 0 < standard 1 < multi_tenant 2 < revoked_stale 3 < elevated 4-5', () => {
       const ranks = {
-        low: classifyPersonaMetadata({ handle: 'x', roleLabel: 'outsider' }),
+        low: classifyPersonaMetadata({ handle: 'x', privilege: 'viewer' }),
         standard: classifyPersonaMetadata({ handle: 'x', privilege: 'member', tenantRef: 'org_a' }),
         multi: classifyPersonaMetadata({ handle: 'x', privilege: 'member', tenants: ['org_a', 'org_b'] }),
         revoked: classifyPersonaMetadata({ handle: 'x', privilege: 'member', roleLabel: 'revoked member' }),
-        mod: classifyPersonaMetadata({ handle: 'x', roleLabel: 'moderator' }),
+        mod: classifyPersonaMetadata({ handle: 'x', privilege: 'moderator' }),
         admin: classifyPersonaMetadata({ handle: 'x', privilege: 'admin', tenantRef: 'org_a' }),
       }
       assert.deepEqual(
@@ -1228,7 +1225,8 @@ describe('persona privilege ladder spine', () => {
       { handle: 'member_b', roleLabel: 'member (org_b)', privilege: 'member', tenantRef: 'org_b' },
       { handle: 'revoked_x', roleLabel: 'revoked member', privilege: 'member', tenantRef: 'org_a' },
       { handle: 'dual_m', roleLabel: 'member', privilege: 'member', tenants: ['org_a', 'org_b'] },
-      { handle: 'outsider', roleLabel: 'outsider (no org membership)', privilege: 'member', tenantRef: null },
+      { handle: 'outsider', roleLabel: 'outsider (no org membership)', privilege: 'viewer', tenantRef: null },
+      { handle: 'untyped_x', roleLabel: 'outsider' },
       { handle: 'member_a', roleLabel: 'member (org_a)', privilege: 'member', tenantRef: 'org_a' },
     ]
 

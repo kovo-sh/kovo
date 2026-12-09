@@ -17,6 +17,7 @@ import {
 } from 'node:fs'
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { tmpdir } from 'node:os'
+import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { emptyIpcDir } from './worker-ipc.ts'
 import {
   DEFAULT_WORKER_PULL_TIMEOUT_MS,
@@ -224,7 +225,7 @@ export function stageReadableReposTree(
           excludedCount += Math.max(1, gitSensitiveCount)
           continue
         }
-        if (host.isSensitiveRepoEntry(relPosix, entry.name, true)) {
+        if (isSensitiveRepoPath(relPosix)) {
           excludedCount += 1
           continue
         }
@@ -242,7 +243,7 @@ export function stageReadableReposTree(
         chmodSync(dstChild, stageDirMode)
         copyDir(srcChild, dstChild, nextDepth)
       } else if (st.isFile()) {
-        if (host.isSensitiveRepoEntry(relPosix, entry.name, false)) {
+        if (isSensitiveRepoPath(relPosix)) {
           excludedCount += 1
           continue
         }

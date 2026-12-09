@@ -367,7 +367,14 @@ export function preflightPrivilegedPersona(
   variantArgs: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const persona = armPersonaOf(variantArgs)
-  if (!nonAuthz || !persona || !isPrivilegedDifferentialPersona(persona)) return null
+  const meta = persona ? host.seededPersonaMetadata?.(persona) : null
+  if (
+    !nonAuthz ||
+    !persona ||
+    !isPrivilegedDifferentialPersona(persona, meta?.roleLabel, meta?.privilege)
+  ) {
+    return null
+  }
   const response = host.scrubRecord(
     privilegedPersonaRejectionResponse({
       mode,

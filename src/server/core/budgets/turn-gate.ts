@@ -78,6 +78,10 @@ export interface TurnProgressInput {
 }
 
 export interface TurnProgress {
+  /**
+   * One executed non-prove exploration action (a `kovo-run` explore round or a workspace shell command such as a
+   * source read): raw telemetry only, so a worker reading source for many turns sees the count grow.
+   */
   noteExplore(): void
   /** A `--prove` attempt at worker turn `turns`: emits `explore_since_prove` (+ `turns_to_first_prove` once). */
   noteProve(turns: number): void

@@ -277,21 +277,25 @@ export async function refreshBrowserSessionWith(
           }),
       })
 
-    // The capture-time minter allowlist carries forward; the `exp` refresh point follows the rotated credential.
+    // The capture-time minter allowlist carries forward; the `exp` refresh point follows the rotated credential,
+    // whether the app sends it as a header or holds it in a (scope-filtered) cookie. With no live JWT observed
+    // this time, the previously captured refresh point stands.
     const nowMs = Date.now()
-    const expRefresh = deriveExpRefreshSchedule(Object.values(mergedHeaders), nowMs)
-    const custodyManifest = options.custodyManifest
-      ? {
-          ...options.custodyManifest,
-          expRefresh: expRefresh
-            ? {
-                issuedAtMs: expRefresh.issuedAtMs,
-                expiresAtMs: expRefresh.expiresAtMs,
-                refreshAtMs: expRefresh.refreshAtMs,
-              }
-            : undefined,
-        }
-      : undefined
+    const expRefresh = deriveExpRefreshSchedule(
+      [...Object.values(mergedHeaders), ...freshStorageState.cookies.map(cookie => cookie.value)],
+      nowMs,
+    )
+    const custodyManifest =
+      options.custodyManifest && expRefresh
+        ? {
+            ...options.custodyManifest,
+            expRefresh: {
+              issuedAtMs: expRefresh.issuedAtMs,
+              expiresAtMs: expRefresh.expiresAtMs,
+              refreshAtMs: expRefresh.refreshAtMs,
+            },
+          }
+        : options.custodyManifest
     const updatedBundle = normalizeBrowserStorageBundle(
       {
         v: 1,

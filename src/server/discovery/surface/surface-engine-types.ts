@@ -3,15 +3,6 @@ import type { HttpMethod } from '../../../domain.ts'
 import type { StopReason, SurfaceParamLocation } from '../../probes/context.ts'
 import type { ProbeRunner } from './surface-engine-runner.ts'
 
-export type SurfaceWordlistName =
-  | 'api-routes'
-  | 'nextjs-routes'
-  | 'graphql-endpoints'
-  | 'swagger-openapi'
-  | 'well-known'
-  | 'debug-actuator'
-  | 'backup-config'
-
 export interface SurfaceCalibration {
   ok: boolean
   statuses: number[]
@@ -36,7 +27,6 @@ export type Classification =
 export interface ProbeSurfaceRequest {
   origin: string
   mode: 'paths' | 'params' | 'methods'
-  wordlists?: SurfaceWordlistName[]
   paths?: string[]
   basePath?: string
   params?: string[]

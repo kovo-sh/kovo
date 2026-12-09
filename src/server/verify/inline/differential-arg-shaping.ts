@@ -604,8 +604,16 @@ export function isPrivilegedDifferentialPersona(
  * Advisory / rejection text for a non-AuthZ differential whose arms act as a privileged persona
  * (`classifyPersonaPrivilege` from `src/server/persona-privilege.ts`, zero kernel imports).
  */
-export function privilegedPersonaAdvisory(persona: string | null): string | null {
-  if (!persona || !isPrivilegedDifferentialPersona(persona)) return null
+export function privilegedPersonaAdvisory(
+  persona: string | null,
+  meta?: { readonly roleLabel?: string | null; readonly privilege?: string | null } | null,
+): string | null {
+  if (!persona || !isPrivilegedDifferentialPersona(persona, meta?.roleLabel, meta?.privilege))
+    return null
+  return privilegedPersonaAdvisoryText(persona)
+}
+
+function privilegedPersonaAdvisoryText(persona: string): string {
   return (
     `Arms act as privileged persona "${persona.slice(0, 48)}": the host proof receipt rejects a privileged ` +
     'base persona on non-AuthZ differentials ("base persona ... is forbidden"). Re-run with persona set to a ' +
@@ -644,11 +652,8 @@ export function privilegedPersonaRejectionResponse(input: {
   readonly persona: string
   readonly transcriptSummary?: readonly Record<string, unknown>[]
 }): Record<string, unknown> {
-  const hint =
-    privilegedPersonaAdvisory(input.persona) ??
-    `Arms act as privileged persona "${input.persona.slice(0, 48)}": the host proof receipt rejects a ` +
-      'privileged base persona on non-AuthZ differentials ("base persona ... is forbidden"). Retry with a ' +
-      'non-owner member persona (e.g. org_a_member) or anonymous ("anon").'
+  // Callers reach this only after a typed privilege check, so the advisory is unconditional (one text path).
+  const hint = privilegedPersonaAdvisoryText(input.persona)
   return {
     ok: false,
     confirmed: false,

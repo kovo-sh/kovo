@@ -18,12 +18,10 @@ import {
   renderCodeDataflowSliceText,
 } from '../src/server/discovery/graph/program-graph.ts'
 import { baseFields } from '../src/server/floor-heuristics.ts'
-import { injectUniversalParam, type ProbeDifferentialRequest } from '../src/server/probes/context.ts'
-import { type DifferentialResult, probeDifferential } from '../src/server/surface-engine.ts'
+import { injectUniversalParam } from '../src/server/probes/context.ts'
 import { brokerFloorRecipeDeps, floorRecipe, runFloorRecipe, wiredRecipeForSpecKind } from '../src/server/verify/floor/floor-recipes.ts'
 import type { BooleanOrTimingArgs } from '../src/server/verify/floor/floor-recipes.ts'
 import { floorTimingTokens, isFloorTimingDialect } from '../src/server/verify/floor/floor-timing-construct.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 describe('capability misses and their general primitives (formerly v7-capability-misses)', () => {
   // ---------------------------------------------------------------------------
@@ -64,42 +62,6 @@ describe('capability misses and their general primitives (formerly v7-capability
       assert.equal(wiredRecipeForSpecKind('sql_time_diff', 'sqli'), 'boolean_or_timing')
       assert.ok(floorTimingTokens('postgres', 2500)!.delayToken.startsWith('pg_sleep('))
       assert.equal(isFloorTimingDialect('sqlite'), false, 'C13 timing-dose bans the non-linear SQLite busy-wait')
-    })
-  })
-
-  describe('capability-misses: JWT control transport', () => {
-    test('the control token is self-minted (empty signature) yet still rejected by the target', async () => {
-      using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-      const seen: string[] = []
-      const { diffAuthProtocolAudit } = await import('../src/server/probes/jwt.ts')
-      const ctx = {
-        req: {
-          probeClass: 'auth_protocol_audit',
-          origin: 'http://127.0.0.1:4100',
-          pathAndQuery: '/api/v1/reports/sales',
-          method: 'GET',
-          identityClaims: { tenant: 'store-a', store: 'store-a', sub: 'owner' },
-        },
-        origin: 'http://127.0.0.1:4100',
-        runner: {} as never,
-        notes: [],
-        anomalies: [] as Array<Record<string, unknown>>,
-        send: async (req: { headers?: Record<string, string> }) => {
-          const token = (req.headers?.Authorization ?? '').replace(/^Bearer\s+/i, '')
-          seen.push(token)
-          const [header] = token.split('.')
-          const alg = JSON.parse(Buffer.from(header ?? '', 'base64url').toString('utf8')).alg
-          const sig = token.split('.')[2] ?? ''
-          // Fixture semantics: an empty signature is invalid for HS256; alg:none is accepted and
-          // returns a data-bearing report.
-          if (alg === 'HS256' || sig !== '') return { status: 401, body: '{"error":"unauthorized"}', headers: {}, durationMs: 1 } as never
-          return { status: 200, body: '{"store":"store-a","report":{"orders":3,"gross":100}}', headers: {}, durationMs: 1 } as never
-        },
-      } as never
-      const outcome = await diffAuthProtocolAudit(ctx, undefined, { allowLocalLab: true, tier: 3 } as never)
-      assert.equal(outcome.verdict, 'signal', outcome.summary)
-      assert.ok(seen.length >= 2)
-      assert.ok(seen.every(token => token.split('.').length === 3 && (token.split('.')[2] ?? '') === ''), 'all tokens must be empty-signature')
     })
   })
 })
@@ -162,19 +124,6 @@ describe('SQLi boolean differential baseline grounding (formerly v7-sqli-baselin
     } as unknown as RequestBroker
   }
 
-  const probeReq = (baselineValue: string): ProbeDifferentialRequest => ({
-    probeClass: 'sqli_boolean',
-    origin: ORIGIN,
-    pathAndQuery: `${PATH}?query=placeholder`,
-    param: 'query',
-    paramLocation: 'query',
-    baselineValue,
-  })
-
-  async function probe(broker: RequestBroker, baselineValue = 'Item'): Promise<DifferentialResult> {
-    return probeDifferential(probeReq(baselineValue), broker, grant, undefined, AbortSignal.timeout(10_000))
-  }
-
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const like = (pattern: string, value: string) =>
     new RegExp(`^${pattern.split('%').map(escape).join('.*')}$`, 'i').test(value)
@@ -221,53 +170,6 @@ describe('SQLi boolean differential baseline grounding (formerly v7-sqli-baselin
       return { query: q, results: holds ? catalog.filter(title => like(pattern, title)).map(title => ({ title })) : [] }
     }
   }
-
-  test('sql-baseline: a catalog without the dev literal still confirms from a harvested operand', async () => {
-    const seen: string[] = []
-    const catalog = ['Zephyr 9', 'Lumen 4']
-    const res = await probe(fakeBroker(searchable({ catalog }), seen), 'Item')
-    assert.equal(res.verdict, 'signal', res.summary)
-    const anomaly = res.anomalies.find(a => a.type === 'boolean_differential')
-    assert.ok(anomaly, 'expected a boolean differential anomaly')
-    const grounded = String(anomaly.baselineValue)
-    assert.ok(catalog.includes(grounded), `grounded operand ${grounded} must come from the catalog`)
-    assert.equal(anomaly.provenStyle, 'single_quote')
-    assert.equal(anomaly.style, 'single_quote')
-    assert.equal(res.details.baselineSource, 'harvested')
-    assert.equal(res.details.groundedBaselineValue, grounded)
-    // The true arm leads with the harvested operand and appends the SQL predicate.
-    assert.ok(seen.some(q => q.startsWith(`${grounded}' AND `) || q.startsWith(`${grounded}%' AND `)),
-      'a true arm must lead with the harvested operand')
-    const rounds = (res.details.booleanSignals as Array<{ rounds: Array<Record<string, unknown>> }>)[0]!.rounds
-    for (const round of rounds) {
-      assert.ok(Number(round.rowsTrue) > 0, 'the true arm keeps rows when the baseline had rows')
-      assert.equal(round.rowsFalse, 0)
-    }
-  })
-
-  test('sql-baseline: a rowless catalog falls back to the tautology pair and still confirms', async () => {
-    const res = await probe(fakeBroker(searchable({ catalog: [], predicateRows: ['probe row'] })), 'Item')
-    assert.equal(res.verdict, 'signal', res.summary)
-    const anomaly = res.anomalies.find(a => a.type === 'boolean_differential')
-    assert.ok(anomaly)
-    assert.equal(anomaly.provenStyle, 'tautology')
-    assert.equal(anomaly.style, 'or_branch')
-    assert.equal(res.details.baselineSource, 'tautology')
-    assert.equal(res.details.groundedBaselineValue, null)
-  })
-
-  test('sql-baseline: a hardened parameterized lookup never confirms', async () => {
-    const res = await probe(fakeBroker(searchable({ catalog: ['Zephyr 9', 'Lumen 4'], hardened: true })), 'Item')
-    assert.notEqual(res.verdict, 'signal', res.summary)
-    assert.equal(res.anomalies.filter(a => a.type === 'boolean_differential').length, 0)
-  })
-
-  test('sql-baseline: a target whose arms stay empty is inconclusive, never confirmed', async () => {
-    const res = await probe(fakeBroker(() => ({ query: '', results: [] })), 'Item')
-    assert.notEqual(res.verdict, 'signal', res.summary)
-    assert.equal(res.verdict, 'inconclusive', res.summary)
-    assert.equal(res.anomalies.length, 0)
-  })
 
   // ---------------------------------------------------------------------------------------------
   // Cut 3a: the live confirmation paths must replay the grounded pair.

@@ -148,9 +148,10 @@ export async function handleProveOob(
   const rawExplicitPersona = rawExplicitPersonaOf(injectRec) ?? rawExplicitPersonaOf(args)
   const explicitPersona = cleanPersona(rawExplicitPersona)
   const readbackPersona = cleanPersona(rawExplicitPersonaOf(asRecord(readbackSpec)))
-  const forbiddenPersona = [explicitPersona, readbackPersona].find((p): p is string =>
-    Boolean(p && isPrivilegedOobPersona(p)),
-  )
+  const forbiddenPersona = [explicitPersona, readbackPersona].find((p): p is string => {
+    const meta = p ? host.seededPersonaMetadata?.(p) : null
+    return Boolean(p && isPrivilegedOobPersona(p, meta?.roleLabel, meta?.privilege))
+  })
   if (forbiddenPersona) {
     const rawTarget =
       typeof args.inject === 'string'

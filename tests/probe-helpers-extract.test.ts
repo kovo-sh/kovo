@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { xmlCanaryPayloadViolation } from '../src/server/core/xml/xml-input-validate.ts'
+import { parseGraphqlSdlOperations } from '../src/server/discovery/audit/data-access-obligations.ts'
 import { countDetectorHypotheses, DETECTORS } from '../src/server/discovery/detectors/index.ts'
 import type { ProgramGraph } from '../src/server/discovery/graph/program-graph.ts'
 import { createGraphView } from '../src/server/discovery/graph/view.ts'
@@ -245,19 +245,28 @@ describe('probe helper extraction', () => {
     assert.equal(schema.types.Query![0]!.isList, true)
   })
 
-  test('xmlCanaryPayloadViolation admits canary placeholders and names forbidden targets', () => {
-    assert.equal(
-      xmlCanaryPayloadViolation('<!DOCTYPE a [<!ENTITY e SYSTEM "{{canary_url}}">]><a>&e;</a>'),
-      null,
+  test('parseGraphqlSdl merges extend type Query/Mutation blocks in parity with parseGraphqlSdlOperations', () => {
+    const sdl = [
+      'type Query {\n  me: User\n}',
+      'type Mutation {\n  login(email: String!): Session\n}',
+      'extend type Query {\n  projects(first: Int): [Project!]!\n  project(id: ID!): Project\n}',
+      'extend type Mutation {\n  archiveProject(id: ID!): Project\n}',
+      'extend type Query {\n  invoices: [Invoice]\n}',
+    ].join('\n\n')
+    const schema = parseGraphqlSdl(sdl)
+    const ops = parseGraphqlSdlOperations(sdl, 'schema.graphql')
+    for (const root of ['Query', 'Mutation'] as const) {
+      const fromOps = ops.filter(o => o.type === root).map(o => o.field)
+      assert.deepEqual(
+        (schema.types[root] ?? []).map(f => f.name),
+        fromOps,
+        root,
+      )
+    }
+    assert.deepEqual(
+      schema.types.Query!.map(f => f.name),
+      ['me', 'projects', 'project', 'invoices'],
     )
-    assert.equal(xmlCanaryPayloadViolation('<a host="{{canary_dns_host}}"/>'), null)
-    assert.match(
-      xmlCanaryPayloadViolation('<!ENTITY e SYSTEM "file:///etc/hostname"> {{canary_url}}') ?? '',
-      /forbidden local-file/,
-    )
-    assert.match(
-      xmlCanaryPayloadViolation('<a>no placeholder</a>') ?? '',
-      /must use \{\{canary_url\}\}/,
-    )
+    assert.equal(schema.types.Query![1]!.args[0]!.rawType, 'Int')
   })
 })

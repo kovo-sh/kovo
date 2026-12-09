@@ -1,11 +1,12 @@
 /**
- * Single authoritative structured persona privilege & tenant metadata classifier
+ * Single authoritative typed persona privilege & tenant metadata classifier
  * (`src/server/persona-privilege.ts`).
  *
- * Prefers explicit structured persona config fields (`privilege`, `tenant`, `tenantRef`,
- * `tenants`, `memberships`, `role` / `roleLabel`) with a minimal safe fallback on `handle`
- * ONLY when structured fields are absent — retiring ad-hoc `_a`/`_b` suffix and `dual`
- * handle-regex classifiers.
+ * Privilege tier comes strictly from explicit typed persona config (`privilege`, structured `memberships`,
+ * typed `tenants`). Free-text `roleLabel` / `role` words and `handle` spelling never confer or lower a tier:
+ * an untyped persona classifies `typed: false` and fails closed (never a default low-privilege actor, so
+ * never one side of a privilege premise). Label annotations only ever remove eligibility (revoked/stale,
+ * `memberships=`) or add declared tenants (`tenantRef` first), which same-tenant vetoes rely on.
  */
 
 export type PersonaPrivilegeLevel = 'low' | 'elevated' | 'revoked'
@@ -39,6 +40,8 @@ export interface PersonaPrivilegeClassification {
   multiTenant: boolean
   revokedStale: boolean
   rank: number
+  /** True only when the tier comes from explicit typed config; untyped personas are premise-ineligible. */
+  typed: boolean
 }
 
 const REVOKED_TOKEN_RE = /(?:^|[^a-z0-9])(?:revoked|demoted|stale|disabled|suspended|former|expired)(?:[^a-z0-9]|$)/i
@@ -54,7 +57,6 @@ const LOWEST_PRIV_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:anon|anonymous|unauthentica
 const STANDARD_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:member|user|standard|customer|employee|analyst|contributor|reader)(?:[^a-z0-9]|$)/i
 const isNonElevatedRoleToken = (text: string): boolean => LOWEST_PRIV_ROLE_TOKEN_RE.test(text) || STANDARD_ROLE_TOKEN_RE.test(text)
 const isRoleToken = (text: string): boolean => ELEVATED_ROLE_TOKEN_RE.test(text) || isNonElevatedRoleToken(text)
-const MULTI_TENANT_ROLE_RE = /(?:^|[^a-z0-9])(?:multi[_-]?tenant|cross[_-]?tenant|shared[_-]?tenant)(?:[^a-z0-9]|$)/i
 const MEMBERSHIP_PAIR_RE = /(?:\[[^\]]+\]|[^,;\s]+[:@][^,;\s]+)/
 const GENERIC_TENANT_TOKENS = new Set([
   'member', 'user', 'admin', 'owner', 'viewer', 'editor', 'guest', 'staff', 'operator', 'manager',
@@ -154,6 +156,7 @@ function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<
       out.push({ tenant, roleText: typeof v === 'string' ? v : '' })
     }
   }
+  // An explicit `memberships=...` annotation is structured config; it can only demote to `multi_tenant`.
   const roleLabel = (input.roleLabel ?? input.role ?? '').trim()
   if (out.length === 0 && roleLabel) {
     for (const m of parseRoleLabelMemberships(roleLabel)) {
@@ -170,6 +173,8 @@ function extractStructuredTenants(input: PersonaMetadataInput, tenants: Set<stri
   if (Array.isArray(input.tenants)) {
     for (const t of input.tenants) addTenant(tenants, t)
   }
+  // Declared tenant annotations in the operator label stay tenant facts: same-tenant vetoes (0 FP) need every
+  // membership a persona declares. They never confer a privilege tier.
   const roleLabel = stripNonTenantMetadata(input.roleLabel ?? input.role ?? '').trim()
   if (!roleLabel) return
   for (const m of roleLabel.matchAll(/(?:tenant|org|workspace|account|team)\s*[:=]\s*([a-z0-9][a-z0-9._-]{1,40})/gi)) {
@@ -189,6 +194,7 @@ function makeClassification(
   rank: number,
   tenants: string[],
   multiTenant = false,
+  typed = true,
 ): PersonaPrivilegeClassification {
   return {
     privilege,
@@ -198,19 +204,22 @@ function makeClassification(
     multiTenant,
     revokedStale: privilege === 'revoked',
     rank,
+    typed,
   }
 }
 
 /**
- * Authoritative structured persona metadata classifier.
+ * Authoritative typed persona metadata classifier.
  * Precedence:
- *   1. Explicit revoked `privilege` / revoked `roleLabel`
- *   2. Explicit multi-tenant `memberships` (structured array/map or `memberships=...` in `roleLabel`):
- *      any non-elevated membership => `multi_tenant` (even when the primary `privilege` is `admin`,
- *      since a single-tenant privilege field cannot describe a persona's other memberships)
- *   3. Explicit single-tenant `privilege` config field
- *   4. Explicit `role` / `roleLabel`
- *   5. Minimal safe fallback on `handle` ONLY when structured fields are absent
+ *   1. Revoked/stale status (explicit `privilege`, else a revoked marker in `roleLabel` / `handle`; only ever
+ *      removes eligibility, never confers a tier)
+ *   2. Explicit multi-tenant structured `memberships` (array/map): any non-elevated membership => `multi_tenant`
+ *      (even when the primary `privilege` is `admin`, since a single-tenant privilege field cannot describe a
+ *      persona's other memberships)
+ *   3. Explicit single-tenant typed `privilege` config field
+ *   4. Explicit typed `tenants: [a, b]` => `multi_tenant`
+ *   5. Otherwise untyped (`typed: false`): free-text `roleLabel` and `handle` spelling never confer a tier, so an
+ *      untyped persona is never a default low-privilege actor nor an elevated one (fail closed).
  */
 export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPrivilegeClassification {
   const handle = (input.handle ?? '').trim()
@@ -226,12 +235,11 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
 
   // 1. Revoked/stale status: privilege field first, then roleLabel or handle whenever not elevated
   //    (a non-elevated privilege enum like `viewer`/`member` cannot itself express revocation).
-  const roleLabelRevoked = Boolean(roleLabel) && REVOKED_TOKEN_RE.test(roleLabel)
-  const handleRevoked = Boolean(handle) && REVOKED_TOKEN_RE.test(handle)
-  const nonElevatedRevokedMeta = roleLabelRevoked || handleRevoked
+  const nonElevatedRevokedMeta = (Boolean(roleLabel) && REVOKED_TOKEN_RE.test(roleLabel)) ||
+    (Boolean(handle) && REVOKED_TOKEN_RE.test(handle))
   if (explicitPriv
     ? (REVOKED_TOKEN_RE.test(explicitPriv) || (nonElevatedRevokedMeta && !ELEVATED_ROLE_TOKEN_RE.test(explicitPriv)))
-    : (roleLabelRevoked || (handleRevoked && !ELEVATED_ROLE_TOKEN_RE.test(roleLabel)))) {
+    : nonElevatedRevokedMeta) {
     return makeClassification('revoked', 'revoked_stale', 3, tenants, false)
   }
 
@@ -246,8 +254,8 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
     return makeClassification('elevated', 'elevated', 5, tenants, false)
   }
 
-  // 3. Explicit single-tenant `privilege` field (never overridden by handle substrings). Without structured
-  //    memberships an elevated privilege over bare `tenants: [a, b]` stays elevated (no non-elevated proof).
+  // 3. Explicit single-tenant typed `privilege` field (never overridden by label or handle text). Without
+  //    structured memberships an elevated privilege over bare `tenants: [a, b]` stays elevated.
   if (explicitPriv) {
     if (HIGH_ADMIN_TOKEN_RE.test(explicitPriv) || explicitPriv === 'elevated') {
       return makeClassification('elevated', 'elevated', 5, tenants, false)
@@ -256,48 +264,20 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
       return makeClassification('elevated', 'elevated', 4, tenants, false)
     }
     if (hasExplicitMultiTenants) return makeClassification('low', 'multi_tenant', 2, tenants, true)
-    // `viewer`/`guest`/`low`-style privileges (or a generic `member` privilege whose role label marks an
-    // outsider / non-member / read-only persona) are the lowest rung; every other non-elevated privilege
-    // (`member`, `user`, ...) is a standard tenant member.
-    const lowestExplicit = LOWEST_PRIV_ROLE_TOKEN_RE.test(explicitPriv) ||
-      (!ELEVATED_ROLE_TOKEN_RE.test(roleLabel) && LOWEST_PRIV_ROLE_TOKEN_RE.test(roleLabel))
-    return lowestExplicit ? makeClassification('low', 'low', 0, tenants, false) : makeClassification('low', 'standard', 1, tenants, false)
+    // `viewer`-style typed privileges are the lowest rung; every other non-elevated typed privilege
+    // (`member`, ...) is a standard tenant member.
+    return LOWEST_PRIV_ROLE_TOKEN_RE.test(explicitPriv)
+      ? makeClassification('low', 'low', 0, tenants, false)
+      : makeClassification('low', 'standard', 1, tenants, false)
   }
 
-  // 4. Explicit `role` / `roleLabel` (authoritative over handle substrings such as `support_bot_free`).
-  if (roleLabel) {
-    if (MULTI_TENANT_ROLE_RE.test(roleLabel) || explicitTenantsCount >= 2) {
-      if (!ELEVATED_ROLE_TOKEN_RE.test(roleLabel) || isNonElevatedRoleToken(roleLabel)) {
-        return makeClassification('low', 'multi_tenant', 2, tenants, true)
-      }
-    }
-    if (HIGH_ADMIN_TOKEN_RE.test(roleLabel)) {
-      return makeClassification('elevated', 'elevated', 5, tenants, false)
-    }
-    if (ELEVATED_ROLE_TOKEN_RE.test(roleLabel)) {
-      return makeClassification('elevated', 'elevated', 4, tenants, false)
-    }
-    if (LOWEST_PRIV_ROLE_TOKEN_RE.test(roleLabel)) {
-      return makeClassification('low', 'low', 0, tenants, false)
-    }
-    return makeClassification('low', 'standard', 1, tenants, false)
-  }
-
-  // 5. Minimal safe fallback on `handle` ONLY when no explicit privilege/role/memberships exist.
-  //    Never flags non-admin words like `bot`/`svc`/`mod`/`staff` or `_a`/`_b`/`dual` suffixes.
-  if (REVOKED_TOKEN_RE.test(handle)) {
-    return makeClassification('revoked', 'revoked_stale', 3, tenants, false)
-  }
-  if (HIGH_ADMIN_TOKEN_RE.test(handle)) {
-    return makeClassification('elevated', 'elevated', 5, tenants, false)
-  }
+  // 4. Typed multi-tenant `tenants` list without a privilege: multi-tenant personas are never default actors.
   if (explicitTenantsCount >= 2) {
     return makeClassification('low', 'multi_tenant', 2, tenants, true)
   }
-  if (LOWEST_PRIV_ROLE_TOKEN_RE.test(handle)) {
-    return makeClassification('low', 'low', 0, tenants, false)
-  }
-  return makeClassification('low', 'standard', 1, tenants, false)
+
+  // 5. Untyped: ordered as a standard member, but `typed: false` keeps it out of every privilege premise.
+  return makeClassification('low', 'standard', 1, tenants, false, false)
 }
 
 /** Backwards-compatible wrapper accepting either `(handle, roleLabel?, extras?)` or a structured `PersonaMetadataInput`. */
@@ -324,11 +304,11 @@ export interface RankedPersona<T> {
 }
 
 /**
- * Default low-privilege origin persona: never elevated, revoked/stale, or multi-tenant. Those personas
- * stay available as explicit fallbacks, but they must never be the default passive/discovery actor.
+ * Default low-privilege origin persona: typed, never elevated, revoked/stale, or multi-tenant. Those (and
+ * untyped) personas stay available as explicit fallbacks, but never as the default passive/discovery actor.
  */
 export function isDefaultLowPrivPersona(cls: PersonaPrivilegeClassification): boolean {
-  return !cls.elevated && !cls.revokedStale && !cls.multiTenant
+  return cls.typed && !cls.elevated && !cls.revokedStale && !cls.multiTenant
 }
 
 /**
@@ -395,62 +375,65 @@ export function selectStratifiedCrawlPersonas(
     .map(entry => entry.item)
 }
 
-/** Why a stratified readiness slot is not (fully) satisfied; `null` when the slot is ready. */
-export type PersonaSlotGap = 'missing_persona' | 'privilege' | 'tenant' | 'disjoint_tenant'
+/** Why one persona cannot anchor a cross-account premise; `null` when it can. */
+export type PersonaAccessGap = 'untyped' | 'tenant' | 'revoked'
 
-/** Non-secret readiness metadata for one stratified crawl slot (never credentials, cookies, or headers). */
-export interface PersonaSlot {
-  handle: string | null
+/** Non-secret typed access descriptor for one configured persona (never credentials, cookies, or headers). */
+export interface PersonaAccessDescriptor {
+  handle: string
   roleLabel: string | null
+  /** Typed privilege tier, or `untyped` when the persona carries no explicit privilege config (fails closed). */
+  privilegeTier: PersonaPrivilegeTier | 'untyped'
   tenantRef: string | null
-  missing: PersonaSlotGap | null
+  /** Picked by the Phase-0 stratified crawl selector itself, so the UI and the crawler never disagree. */
+  crawlSelected: boolean
+  gap: PersonaAccessGap | null
 }
 
-export interface StratifiedPersonaSlots {
-  ownerA: PersonaSlot
-  memberA: PersonaSlot
-  ownerB: PersonaSlot
+/** N-persona typed access matrix: every configured persona, never a fixed number of slots. */
+export interface PersonaAccessMatrix {
+  /** Lowest-privilege first (configured order breaks ties). */
+  personas: PersonaAccessDescriptor[]
+  /** Distinct tenants declared by typed, non-revoked personas. */
+  tenants: string[]
+  /** A typed elevated persona and a typed lower-privilege persona share a tenant. */
+  crossPrivilegeReady: boolean
+  /** Typed single-tenant personas sit in at least two disjoint tenants. */
+  crossTenantReady: boolean
 }
 
-const emptySlot = (missing: PersonaSlotGap): PersonaSlot => ({ handle: null, roleLabel: null, tenantRef: null, missing })
+function accessGap(cls: PersonaPrivilegeClassification): PersonaAccessGap | null {
+  if (cls.revokedStale) return 'revoked'
+  if (!cls.typed) return 'untyped'
+  return cls.tenants.length === 0 ? 'tenant' : null
+}
 
 /**
- * Owner A / Member A / Owner B readiness slots derived directly from `selectStratifiedCrawlPersonas` (the same
- * selector the Phase-0 crawl uses), so guided persona capture and the crawler can never disagree. Revoked/stale
- * and multi-tenant personas never fill a slot; a filled slot whose tenant is unknown reports `missing: 'tenant'`.
+ * Typed access matrix over all `N` configured personas, derived from `classifyPersonaMetadata` and the same
+ * `selectStratifiedCrawlPersonas` selector the Phase-0 crawl uses. Untyped personas report `gap: 'untyped'`
+ * and never count toward cross-privilege / cross-tenant readiness.
  */
-export function stratifiedPersonaSlots(personas: readonly PersonaMetadataInput[]): StratifiedPersonaSlots {
+export function personaAccessMatrix(personas: readonly PersonaMetadataInput[]): PersonaAccessMatrix {
   const byHandle = new Map(personas.map(p => [p.handle, p]))
   const ranked = rankPersonasLowestPrivFirst(byHandle.keys(), handle => byHandle.get(handle)!)
-  const clsOf = new Map(ranked.map(entry => [entry.item, entry.cls]))
-  const eligible = ranked.filter(entry => !entry.cls.revokedStale && !entry.cls.multiTenant)
-  const picked = selectStratifiedCrawlPersonas(ranked).filter(handle => {
-    const cls = clsOf.get(handle)!
-    return !cls.revokedStale && !cls.multiTenant
-  })
-  const isElevated = (handle: string): boolean => clsOf.get(handle)!.elevated
-  const ownerA = picked[0] !== undefined && isElevated(picked[0]) ? picked[0] : undefined
-  const memberA = picked.find(handle => !isElevated(handle))
-  const ownerB = ownerA === undefined ? undefined : picked.slice(1).find(isElevated)
-  const filled = (handle: string): PersonaSlot => {
-    const meta = byHandle.get(handle)!
-    const tenants = clsOf.get(handle)!.tenants
-    return {
-      handle,
-      roleLabel: meta.roleLabel ?? meta.role ?? null,
-      tenantRef: meta.tenantRef ?? tenants[0] ?? null,
-      missing: tenants.length === 0 ? 'tenant' : null,
-    }
-  }
-  const noCandidate = (others: number): PersonaSlot => emptySlot(others > 0 ? 'privilege' : 'missing_persona')
-  const elevatedCount = eligible.filter(entry => entry.cls.elevated).length
-  let ownerBSlot: PersonaSlot
-  if (ownerB !== undefined) ownerBSlot = filled(ownerB)
-  else if (ownerA !== undefined && elevatedCount > 1) ownerBSlot = emptySlot('disjoint_tenant')
-  else ownerBSlot = noCandidate(eligible.filter(entry => entry.item !== ownerA).length)
+  const crawl = new Set(selectStratifiedCrawlPersonas(ranked))
+  const ready = ranked.filter(entry => accessGap(entry.cls) === null && !entry.cls.multiTenant)
+  const elevated = ready.filter(entry => entry.cls.elevated)
+  const lower = ready.filter(entry => isDefaultLowPrivPersona(entry.cls))
+  const tenants = new Set(
+    ranked.filter(entry => entry.cls.typed && !entry.cls.revokedStale).flatMap(entry => entry.cls.tenants),
+  )
   return {
-    ownerA: ownerA !== undefined ? filled(ownerA) : noCandidate(eligible.length),
-    memberA: memberA !== undefined ? filled(memberA) : noCandidate(eligible.length),
-    ownerB: ownerBSlot,
+    personas: ranked.map(({ item, cls }) => ({
+      handle: item,
+      roleLabel: byHandle.get(item)!.roleLabel ?? byHandle.get(item)!.role ?? null,
+      privilegeTier: cls.typed || cls.revokedStale ? cls.tier : 'untyped',
+      tenantRef: byHandle.get(item)!.tenantRef ?? cls.tenants[0] ?? null,
+      crawlSelected: crawl.has(item),
+      gap: accessGap(cls),
+    })),
+    tenants: [...tenants],
+    crossPrivilegeReady: elevated.some(e => lower.some(m => sharesTenant(e.cls.tenants, m.cls.tenants))),
+    crossTenantReady: ready.some(a => ready.some(b => !sharesTenant(a.cls.tenants, b.cls.tenants))),
   }
 }

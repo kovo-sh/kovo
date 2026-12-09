@@ -221,7 +221,6 @@
   "tests/oracle-admission.test.ts": 1300,
   "tests/orchestration-and-planner-architecture.test.ts": 900,
   "tests/org-in-a-box-modern-saas-twins.test.ts": 500,
-  "tests/p0-floor-clean.test.ts": 900,
   "tests/p0-planner-skills-clean.test.ts": 200,
   "tests/p1-1x-replay-kernel.test.ts": 1700,
   "tests/pack-detection-and-whitebox.test.ts": 500,
