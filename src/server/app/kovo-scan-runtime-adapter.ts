@@ -280,6 +280,8 @@ export interface KovoScanRuntimeOptions {
   readonly llm?: RuntimeLlmPort | null
   /** Explicit LLM profile configuration (endpoint, model, protocol, API key, pricing). */
   readonly llmConfig?: RuntimeLlmProfileConfig | null
+  /** Ordered profile pool preloaded by the caller (e.g. once from a data-dir snapshot); wins over `dataDir`. */
+  readonly llmPool?: readonly RuntimeLlmProfileConfig[]
   /** Kovo data directory containing `kovo.sqlite` + `credentials/` for OpenRouter profile lookup. */
   readonly dataDir?: string | null
   /** Optional name/model/endpoint filter over the `dataDir` priority pool (default: every enabled profile). */

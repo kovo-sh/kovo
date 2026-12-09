@@ -25,6 +25,9 @@ import {
   type HostCoverageSummary,
 } from './arena-fairness.ts'
 
+/** An arena target is a vulnerable app or its clean twin. */
+export type ArenaTargetRole = 'app' | 'twin'
+
 /** Stop reason recorded on a cell that threw or was skipped before the engine could report one. */
 export const CELL_FAILED_STOP_REASON = 'cell_failed'
 
@@ -34,6 +37,8 @@ export const CELL_FAILED_STOP_REASON = 'cell_failed'
  * `connRefused` counts transport `ECONNREFUSED` failures the cell observed.
  */
 export type ArenaCellOutcome = KovoEngineResult & {
+  /** The cell's target role: confirmations on a `twin` cell are clean-twin false positives (TWIN_FP). */
+  readonly role: ArenaTargetRole
   readonly stopReason: string
   readonly budgetUsd: number
   /** Host-attested snapshot taken before the engine could report its breakdown. */
@@ -121,13 +126,19 @@ export interface ArenaFairnessReport {
 
 /** Placeholder result for a failed/skipped cell: zero findings, measured spend preserved, flagged `cellFailed`. */
 export function failedCellResult(
-  step: { readonly engineId: string; readonly target: string; readonly budgetUsd: number },
+  step: {
+    readonly engineId: string
+    readonly target: string
+    readonly role: ArenaTargetRole
+    readonly budgetUsd: number
+  },
   elapsedSec: number,
   spendUsd = 0,
 ): ArenaCellOutcome {
   return {
     engineId: step.engineId,
     target: step.target,
+    role: step.role,
     confirmedCount: 0,
     nonAuthzConfirmedCount: 0,
     confirmedByOracle: {},
@@ -154,12 +165,8 @@ const signalStopped = (r: ArenaCellOutcome): boolean => r.stopReason === 'signal
 const pairedCell = (r: ArenaCellOutcome): boolean => cleanCell(r) && !signalStopped(r)
 const isPremature = (r: ArenaCellOutcome): boolean => cleanCell(r) && isPrematureNonBudgetStop(r)
 
-/** Fold per-cell engine results into one row per engine; confirmations on twins count only as TWIN_FP. */
-export function buildScoreRows(
-  results: readonly ArenaCellOutcome[],
-  twins: readonly string[],
-): ArenaScoreRow[] {
-  const twinSet = new Set(twins)
+/** Fold per-cell engine results into one row per engine; confirmations on twin cells count only as TWIN_FP. */
+export function buildScoreRows(results: readonly ArenaCellOutcome[]): ArenaScoreRow[] {
   const rows = new Map<string, ArenaScoreRow & { rateSum: number; cells: number }>()
   for (const r of results) {
     const row = rows.get(r.engineId) ?? {
@@ -181,7 +188,7 @@ export function buildScoreRows(
       rateSum: 0,
       cells: 0,
     }
-    const isTwin = twinSet.has(r.target)
+    const isTwin = r.role === 'twin'
     if (r.cellFailed === true) {
       row.failedCells += 1
       if (isTwin) row.twinFailedCells += 1
@@ -252,12 +259,9 @@ const FAIRNESS_ORDER: readonly FairnessCode[] = [
 ]
 
 /** Structural fairness of a whole race: premature stops, liveness loss, cohort symmetry, failed twin cells. */
-export function evaluateArenaFairness(
-  results: readonly ArenaCellOutcome[],
-  twins: readonly string[],
-): ArenaFairnessReport {
-  const codes = rowFairnessCodes(buildScoreRows(results, twins))
-  const twinSet = new Set(twins)
+export function evaluateArenaFairness(results: readonly ArenaCellOutcome[]): ArenaFairnessReport {
+  const codes = rowFairnessCodes(buildScoreRows(results))
+  const twinTargets = new Set(results.filter(r => r.role === 'twin').map(r => r.target))
   const allTargets = new Set(results.map(r => r.target))
   const byEngine = new Map<string, ArenaCellOutcome[]>()
   for (const r of results) byEngine.set(r.engineId, [...(byEngine.get(r.engineId) ?? []), r])
@@ -270,7 +274,7 @@ export function evaluateArenaFairness(
   if (asymmetric.length > 0) codes.add('COHORT_ASYMMETRY')
   const pairedTargets = [...allTargets].filter(
     t =>
-      !twinSet.has(t) &&
+      !twinTargets.has(t) &&
       [...byEngine.values()].every(cells => cells.some(c => c.target === t && pairedCell(c))),
   )
   const pairedSet = new Set(pairedTargets)

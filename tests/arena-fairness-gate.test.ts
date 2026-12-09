@@ -23,6 +23,7 @@ import {
   type ArenaCellOutcome,
 } from '../scripts/lib/arena-scoring.ts'
 
+const TWINS = ['app1-twin']
 const cell = (
   engineId: string,
   target: string,
@@ -31,6 +32,7 @@ const cell = (
 ): ArenaCellOutcome => ({
   engineId,
   target,
+  role: TWINS.includes(target) ? 'twin' : 'app',
   confirmedCount,
   nonAuthzConfirmedCount: 0,
   confirmedByOracle: {},
@@ -44,10 +46,9 @@ const cell = (
   ...extra,
 })
 
-const TWINS = ['app1-twin']
 const race = (cells: ArenaCellOutcome[]) => {
-  const rows = buildScoreRows(cells, TWINS)
-  const fairness = evaluateArenaFairness(cells, TWINS)
+  const rows = buildScoreRows(cells)
+  const fairness = evaluateArenaFairness(cells)
   return {
     rows,
     fairness,
@@ -270,7 +271,6 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     const settle = (guarded: Awaited<ReturnType<typeof runLivenessGuarded<ArenaCellOutcome>>>) =>
       settleGuardedCell({
         guarded,
-        cleanTwin: true,
         toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1-twin', 0), 0)),
         markDied: markTargetDied,
       })
@@ -332,7 +332,6 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
         run: async () => cell('alpha', 'app1', ++appRuns === 1 ? 3 : 1, { spendUsd: appRuns }),
         probe: probes(true, false, true, true),
       }),
-      cleanTwin: false,
       toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1', 0), 0)),
       markDied: markTargetDied,
     })
@@ -393,7 +392,7 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     assert.equal(exit, 1)
     const failedTwin = race([
       cell('alpha', 'app1', 2),
-      failedCellResult({ engineId: 'alpha', target: 'app1-twin', budgetUsd: 4 }, 1),
+      failedCellResult({ engineId: 'alpha', target: 'app1-twin', role: 'twin', budgetUsd: 4 }, 1),
     ])
     assert.deepEqual(failedTwin.fairness.codes, ['COHORT_ASYMMETRY', 'TWIN_CELL_FAILED'])
   })
