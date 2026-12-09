@@ -8,7 +8,7 @@
  * duplicate an investigation. Confirmations are recorded only from kernel outcomes (`markConfirmed`), never from
  * worker self-assertion.
  */
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import { boundBoardEntryText } from './swarm-board.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
 
@@ -275,12 +275,7 @@ export class MinimalSwarmBoard {
 
   /** Registered per-entry ceiling (`SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`); a cut is reported and marked inline. */
   private boundText(text: string): string {
-    const buf = Buffer.from(text.trim(), 'utf8')
-    if (buf.byteLength <= SWARM_BOARD_ENTRY_TEXT_MAX_BYTES) return buf.toString('utf8')
-    const omitted = buf.byteLength - SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
-    this.onTruncated(omitted)
-    const head = buf.subarray(0, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES).toString('utf8')
-    return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
+    return boundBoardEntryText(text, this.onTruncated)
   }
 
   private assertLive(): void {

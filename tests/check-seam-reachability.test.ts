@@ -187,6 +187,24 @@ describe('check-seam-reachability', () => {
     assert.ok(report.violations[0]!.detail.includes("'http_send' is offered by OPTION7_PI_TOOLS but is not a CODING_SWARM_TOOLS schema"))
   })
 
+  test('Coordinator schemas must be registered in OPTION7_PI_TOOLS (never silently stripped)', () => {
+    const coord = `${ENGINE}/coding-swarm/coordinator-tool-surface.ts`
+    const coordSrc = [
+      "export const SPAWN_WORKER_PI_TOOL = { name: 'spawn_worker', parameters: {} }",
+      'export const COORDINATOR_SWARM_TOOLS = [SPAWN_WORKER_PI_TOOL]',
+    ].join('\n')
+    const registered = [
+      "import { BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'",
+      "import { SPAWN_WORKER_PI_TOOL } from './coding-swarm/coordinator-tool-surface.ts'",
+      'export const OPTION7_PI_TOOLS = [BASH_PI_TOOL, SPAWN_WORKER_PI_TOOL]',
+    ].join('\n')
+    assert.deepEqual(rules(run(fixture({ [coord]: coordSrc, [DRIVER]: registered }))), [])
+    const stripped = run(fixture({ [coord]: coordSrc }))
+    assert.deepEqual(rules(stripped), ['stripped_coordinator_tool'])
+    assert.equal(stripped.violations[0]!.file, coord)
+    assert.ok(stripped.violations[0]!.detail.includes("'spawn_worker' is a COORDINATOR_SWARM_TOOLS schema missing from OPTION7_PI_TOOLS"))
+  })
+
   test('an unresolvable or missing OPTION7_PI_TOOLS declaration fails closed', () => {
     const spread = DRIVER_SRC.replace('[BASH_PI_TOOL]', '[BASH_PI_TOOL, ...legacyTools]')
     assert.deepEqual(rules(run(fixture({ [DRIVER]: spread }))), ['unresolved_schema'])
