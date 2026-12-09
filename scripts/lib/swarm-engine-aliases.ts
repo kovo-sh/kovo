@@ -1,15 +1,13 @@
 /**
  * Short coding-swarm engine aliases shared by the arena CLIs (`scripts/arena-race.ts --engines`,
- * `scripts/recall-canary.mjs --engine / --engines`): `minimal`, `coord-v2` and `coordinator` resolve to
- * their `coding-swarm-<alias>` arena engine ids. Any other selector (a full id, `default`) passes through unchanged and
+ * `scripts/recall-canary.mjs --engine / --engines`): `coordinator` resolves to its `coding-swarm-<alias>` arena
+ * engine id. Any other selector (a full id, `default`) passes through unchanged and
  * is resolved — or rejected — by the experiment registry itself.
  */
 const ENGINE_PREFIX = 'coding-swarm-'
 
 /** Every coding-swarm arena engine id that has a short alias. */
 export const SWARM_ENGINE_IDS: readonly string[] = Object.freeze([
-  'coding-swarm-minimal',
-  'coding-swarm-coord-v2',
   'coding-swarm-coordinator',
 ])
 

@@ -5,7 +5,7 @@
  *   node scripts/recall-canary.mjs [flags]   (see USAGE; `--no-repo` = black-box race, no /repos mount)
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
- * Engines: `--engines <csv>` (default both) or the fast single-engine preset `--engine <minimal|coord-v2>`
+ * Engines: `--engines <csv>` (default `coordinator`) or the fast single-engine preset `--engine <coordinator>`
  * (1 engine x vuln + twin = 2 cells, `--timeout-sec` defaults to 120). Short aliases resolve to
  * `coding-swarm-<alias>`; only the selected engines are raced, collected, scored and gated.
  * Target header: `loadTargetManifest` (lib) reads the air-gapped foundry manifest
@@ -73,7 +73,7 @@ export const CANARY_SCHEMA = 'kovo.recall-canary/v1'
 export const CANARY_DEFAULTS = Object.freeze({
   target: 'formbricks',
   host: 'kovo-worker-1',
-  engines: Object.freeze(['coding-swarm-minimal', 'coding-swarm-coord-v2']),
+  engines: Object.freeze(['coding-swarm-coordinator']),
   timeoutSec: 180,
   budgetUsd: 0.35,
   remoteRepo: DEFAULT_REMOTE_REPO_DIR,
@@ -82,13 +82,13 @@ export const CANARY_DEFAULTS = Object.freeze({
 export const TWIN_SUFFIX = '-clean'
 /** `--engine <alias>` fast single-engine canary: default per-cell timeout (vuln + twin = 2 cells). */
 export const FAST_CANARY_TIMEOUT_SEC = 120
-/** Short engine aliases (`minimal`, `coord-v2`) -> arena engine ids (shared with arena-race). */
+/** Short engine alias (`coordinator`) -> arena engine id (shared with arena-race). */
 export { ENGINE_ALIASES, resolveEngineAlias }
 /** Rejection tuples rendered per engine in the TOP_3_REJECTS column (the JSON keeps every tuple). */
 export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
-    [--engine <minimal|coord-v2> | --engines <csv>]
+    [--engine <coordinator> | --engines <csv>]
     [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin] [--no-repo]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run] [--no-sync-remote]

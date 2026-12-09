@@ -33,11 +33,11 @@ import {
   renderWorkerBrief,
   type CoordinatorHandoffCause,
 } from './coordinator-prompts.ts'
-import { COORDINATOR_SWARM_TOOLS } from '../../engine/coding-swarm/coordinator-tool-surface.ts'
-import { coordinatorWindowSec, renderNarrationOnlyNotice } from '../coordinator-host-notice.ts'
-import { errorSummary, type WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
-import { assertNever } from '../../engine/coding-swarm/seam-contracts.ts'
-import type { SwarmBoard, SwarmBoardEvent } from '../../engine/coding-swarm/swarm-board.ts'
+import { COORDINATOR_SWARM_TOOLS } from './coordinator-tool-surface.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
+import { errorSummary, type WorkerScratch } from './run-artifacts.ts'
+import { assertNever } from './seam-contracts.ts'
+import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import {
   CODING_SWARM_TOOLS,
   dispatchCodingSwarmToolCall,
@@ -45,9 +45,9 @@ import {
   usageError,
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
-} from '../../engine/coding-swarm/tool-surface.ts'
-import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
-import { runKovoBoardCommand } from '../../engine/coding-swarm/worker-activity.ts'
+} from './tool-surface.ts'
+import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
+import { runKovoBoardCommand } from './worker-activity.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmMessage,
@@ -56,7 +56,7 @@ import type {
   SwarmLlmToolCall,
   SwarmLlmToolDef,
   SwarmRunLedger,
-} from '../../engine/coding-swarm/worker-loop.ts'
+} from './worker-loop.ts'
 
 /**
  * Proactive handoff trigger (`DECISION: H3`, operator sign-off `COUNCIL-43-PERMANENT-ARCH: a`): share of the model's

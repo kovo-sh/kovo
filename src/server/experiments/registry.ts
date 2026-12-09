@@ -7,9 +7,8 @@
  * `scripts/check-layer-boundaries.ts`) forbids every `src/server/**` module outside `src/server/experiments/**`
  * from importing it, so the default production engine can never pick an experiment up implicitly.
  */
-import { readFileSync } from 'node:fs'
 import type { ExperimentManifest, KovoEngine } from '../core/ports/kovo-scan-runtime.ts'
-import { codingSwarmCoordinatorEngine } from './coding-swarm-coordinator/coordinator-engine.ts'
+import { codingSwarmEngine } from '../engine/coding-swarm/coordinator-engine.ts'
 
 export interface RegisteredExperiment {
   readonly manifest: Readonly<ExperimentManifest>
@@ -66,14 +65,20 @@ export function listExperimentEngines(): RegisteredExperiment[] {
 }
 
 /**
- * C43 W1: the permanent Coordinator + Dynamic Workers engine (`coding-swarm-coordinator`, alias `coordinator`) races
- * in-process against `minimal` / `solo` / `coord-v2` until the cutover stream promotes it into `engine/coding-swarm/`
- * with a product caller; the registry only admits `experimental` arms, the engine itself is
- * `codingSwarmCoordinatorEngine`. Its manifest is `coding-swarm-coordinator/EXPERIMENT.json`.
+ * C43 cutover: the production coding swarm (`codingSwarmEngine`, `coding-swarm-coordinator`, alias `coordinator`) keeps
+ * its arena slug so challengers race it in-process; the registry only admits `experimental` arms, so it registers a
+ * frozen `experimental` wrapper of the production engine (the engine itself never changes).
  */
 registerExperimentEngine(
-  JSON.parse(
-    readFileSync(new URL('./coding-swarm-coordinator/EXPERIMENT.json', import.meta.url), 'utf8'),
-  ) as ExperimentManifest,
-  Object.freeze({ ...codingSwarmCoordinatorEngine, experimental: true }),
+  {
+    id: codingSwarmEngine.id,
+    owner: 'c43-cutover',
+    createdAt: '2026-12-09T00:00:00Z',
+    hypothesis:
+      'Graduated (C43): Solo-Lead ramping online into Coordinator + Dynamic Workers, raced against challengers.',
+    winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP',
+    killCriterion: 'any clean-twin FP',
+    status: 'graduating',
+  },
+  Object.freeze({ ...codingSwarmEngine, experimental: true }),
 )

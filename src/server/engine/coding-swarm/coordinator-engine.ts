@@ -1,6 +1,6 @@
 /**
  * The permanent Bitter-Lesson Coordinator + Dynamic Workers engine (`coding-swarm-coordinator`, Council #43 W1,
- * `COUNCIL-43-PERMANENT-ARCH: a`, H1 + H2 + H3). Additive beside `coding-swarm-minimal` until the cutover stream.
+ * `COUNCIL-43-PERMANENT-ARCH: a`, H1 + H2 + H3): the single production coding-swarm engine (C43 cutover).
  *
  * Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and agentic
  * mode into the same run ledger; its kernel confirmations land on the board (cited, never re-proved). With a model
@@ -55,32 +55,32 @@ import {
   type ObservedSurfaceLine,
   type ObservedSurfaceSummary,
 } from './coordinator-prompts.ts'
-import { WorkerScratch, type SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
+import { WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import {
   assertNever,
   type RunTimeHorizon,
   type TargetMode,
-} from '../../engine/coding-swarm/seam-contracts.ts'
+} from './seam-contracts.ts'
 import { resolveSwarmStartMode, runSoloLead } from './solo-lead.ts'
-import { SwarmBoard } from '../../engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard } from './swarm-board.ts'
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
   renderNewestWithinBytes,
   runSwarmDeterministicFloor,
-} from '../../engine/coding-swarm/swarm-floor.ts'
+} from './swarm-floor.ts'
 import { CoordinatedSwarmBoard, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import {
   createSwarmRoleMeter,
   SWARM_COORDINATOR_CONVERSATION_ID,
   type SwarmRoleCost,
-} from '../../engine/coding-swarm/types.ts'
-import { createSwarmRunLedger } from '../../engine/coding-swarm/worker-loop.ts'
+} from './types.ts'
+import { createSwarmRunLedger } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
   SwarmRunLedger,
-} from '../../engine/coding-swarm/worker-loop.ts'
+} from './worker-loop.ts'
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'
@@ -619,8 +619,8 @@ async function runCodingSwarmCoordinator(
   }
 }
 
-/** The Coordinator + Dynamic Workers engine (raced as `coordinator`; production cutover is a separate stream). */
-export const codingSwarmCoordinatorEngine: KovoEngine = Object.freeze({
+/** The production coding-swarm engine: Coordinator + Dynamic Workers (arena alias `coordinator`). */
+export const codingSwarmEngine: KovoEngine = Object.freeze({
   id: CODING_SWARM_COORDINATOR_ID,
   run: runCodingSwarmCoordinator,
 })

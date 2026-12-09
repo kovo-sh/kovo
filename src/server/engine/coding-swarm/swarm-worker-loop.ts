@@ -36,17 +36,17 @@ import {
   MinimalSwarmBoard,
   type MinimalBoardEntry,
   type MinimalConfirmation,
-} from '../../engine/coding-swarm/board.ts'
-import { errorSummary, type SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
-import type { SwarmBoard } from '../../engine/coding-swarm/swarm-board.ts'
-import { WorkerActivity } from '../../engine/coding-swarm/worker-activity.ts'
-import { runMinimalCodingWorker } from '../../engine/coding-swarm/worker-loop.ts'
+} from './board.ts'
+import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
+import type { SwarmBoard } from './swarm-board.ts'
+import { WorkerActivity } from './worker-activity.ts'
+import { runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
   MinimalWorkerStopReason,
   SwarmLlmPort,
   SwarmRunLedger,
-} from '../../engine/coding-swarm/worker-loop.ts'
+} from './worker-loop.ts'
 
 /** Board identity of the Coordinator (its own posts never wake its own `wait_for_workers`). */
 export const COORDINATOR_BOARD_ID = 'coordinator'

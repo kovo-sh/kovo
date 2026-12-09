@@ -9,7 +9,7 @@
  */
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { renderSoloLeadBrief } from './coordinator-prompts.ts'
-import { assertNever } from '../../engine/coding-swarm/seam-contracts.ts'
+import { assertNever } from './seam-contracts.ts'
 import type { SwarmWorkerPool } from './swarm-worker-loop.ts'
 
 /** Area label of the Solo-Lead worker (the whole authorized target). */

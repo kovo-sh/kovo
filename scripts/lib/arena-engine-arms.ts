@@ -3,10 +3,10 @@
  *   - `default` arm: the `kovo-bench` subprocess argv. `--no-llm` races the TRUE deterministic baseline
  *     (`--mode no-llm`, never a literal `--mode agentic`) and every cell forwards its USD cap (`--budget-usd`), so
  *     `confirmed(1x) > confirmed(--no-llm)` compares like with like.
- *   - in-process swarm arms: the graduated production coding swarm (raced under its own slug) and the `solo` baseline
- *     (`coding-swarm-solo`): the same production engine with ONE worker lane (`KOVO_WORKER_CONCURRENCY=1` pinned for
- *     the cell, so no ramp) and the cell's full budget / deadline, i.e. no coordinator tax. `coord-v2` vs `minimal`
- *     vs `solo` races out of the box (`--engines coord-v2,minimal,solo`).
+ *   - in-process swarm arms: the production coding swarm (`coding-swarm-coordinator`, registered under its own slug by
+ *     `src/server/experiments/registry.ts`) and the `solo` baseline (`coding-swarm-solo`): the same production engine
+ *     with ONE worker lane (`KOVO_WORKER_CONCURRENCY=1` pinned for the cell, so no ramp -> Solo-Lead mode) and the
+ *     cell's full budget / deadline, i.e. no coordinator tax (`--engines coordinator,solo`).
  *   - reported id: the `--engines` selector stays each cell's `engineId` verbatim (`solo` reports as `solo`, never
  *     rewritten to `coding-swarm-solo`), so callers that join the `--out` JSON on the token they passed (the cluster
  *     runner's per-cell `results[].engineId` lookup) find every cell, partial wall-clock results included.
@@ -19,7 +19,7 @@ import type {
   KovoEngineResult,
   KovoScanRuntime,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
-import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import {
   addSwarmRoleBreakdown,
   EMPTY_SWARM_ROLE_BREAKDOWN,
@@ -111,28 +111,9 @@ export const soloSwarmEngine: KovoEngine = Object.freeze({
   }),
 })
 
-const graduatedSwarmEngine: KovoEngine = Object.freeze({
-  id: codingSwarmEngine.id,
-  experimental: true,
-  run: codingSwarmEngine.run,
-})
-
-/** Register the in-process production-swarm arms (idempotent: the same frozen engines every call). */
+/** Register the in-process `solo` arm (idempotent: the same frozen engine every call). */
 export function registerArenaSwarmArms(): void {
-  // Graduated (C38 W3): the registry only admits `experimental` arms; the engine itself is `codingSwarmEngine`.
-  registerExperimentEngine(
-    {
-      id: codingSwarmEngine.id,
-      owner: 'c38-cutover',
-      createdAt: '2026-12-08T00:00:00Z',
-      hypothesis:
-        'Graduated (C38 W3): the production coding swarm, raced in-process against challengers.',
-      winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP',
-      killCriterion: 'any clean-twin FP',
-      status: 'graduating',
-    },
-    graduatedSwarmEngine,
-  )
+  // The production swarm itself registers in `src/server/experiments/registry.ts` (never twice: the registry rejects it).
   registerExperimentEngine(
     {
       id: SOLO_ENGINE_ID,
@@ -140,7 +121,7 @@ export function registerArenaSwarmArms(): void {
       createdAt: '2026-12-09T00:00:00Z',
       hypothesis:
         'Baseline: one warm production-swarm worker with the full budget/deadline beats paying a coordinator tax.',
-      winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP vs coord-v2 / minimal',
+      winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP vs the multi-lane coordinator',
       killCriterion: 'any clean-twin FP',
       status: 'active',
     },

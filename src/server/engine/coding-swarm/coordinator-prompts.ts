@@ -16,13 +16,13 @@
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { personaPromptLabel } from '../../engine/coding-swarm/advisory-surface-map.ts'
-import { assertNever, type TargetMode } from '../../engine/coding-swarm/seam-contracts.ts'
+import { personaPromptLabel } from './advisory-surface-map.ts'
+import { assertNever, type TargetMode } from './seam-contracts.ts'
 import {
   codingSwarmProofApiPreamble,
   renderNewestWithinBytes,
-} from '../../engine/coding-swarm/swarm-floor.ts'
-import type { SwarmFloorPersona } from '../../engine/coding-swarm/swarm-floor.ts'
+} from './swarm-floor.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 import {
   COORDINATOR_TELEMETRY_DOCS,
   COORDINATOR_WORKFLOW_LINE,
@@ -31,7 +31,7 @@ import {
   SWARM_IMPACT_GOAL,
   WORKER_TOOL_DOCS,
   WORKER_WORKFLOW_LINE,
-} from '../swarm-prompt-doctrine.ts'
+} from './swarm-prompt-doctrine.ts'
 
 /** One line per canonical kernel oracle: settlement, aliases, default mode and the catalog dialect modes. */
 export function renderOracleCatalog(): string {

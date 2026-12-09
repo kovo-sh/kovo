@@ -1,6 +1,6 @@
 /**
  * Production engine entry (C38 W3): `RunSession`'s LLM turn source runs the promoted coding swarm
- * (`minimal-engine.ts`, `codingSwarmEngine`) — or any injected `KovoEngine` — over the live execution seam. The bridge
+ * (`coordinator-engine.ts`, `codingSwarmEngine`) — or any injected `KovoEngine` — over the live execution seam. The bridge
  * (`seam-runtime-bridge.ts`) binds the engine's `KovoScanRuntime` ports to the run's broker, kernel, `FindingSink`,
  * durable transcript and REPL pool; this module owns the lifecycle and the Layer 1/2 event contract:
  *
@@ -19,7 +19,7 @@
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import { isPreSwarmHandle } from '../engine-contracts.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
-import { codingSwarmEngine } from './minimal-engine.ts'
+import { codingSwarmEngine } from './coordinator-engine.ts'
 import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
 import { initialToolCounts } from '../tools/index.ts'
 import {

@@ -94,7 +94,6 @@ import {
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import '../src/server/experiments/coding-swarm-coord-v2/index.ts'
 import {
   listExperimentEngines,
   registerExperimentEngine,

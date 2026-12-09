@@ -1,7 +1,7 @@
 /**
  * Budget + duration + live burn-rate adaptive worker concurrency shared by every swarm engine
- * (`resolveRunWorkerConcurrency` initial / max lanes, `shouldSpawnAdditionalWorkerWith`, `createAdaptiveWorkerConcurrency`,
- * `createAdaptiveLaneSet`). The real minimal-engine loopback lives in `coding-swarm-minimal.test.ts`.
+ * (`resolveRunWorkerConcurrency` initial / max lanes, `shouldSpawnAdditionalWorkerWith`, `createAdaptiveWorkerConcurrency`).
+ * The real coordinator-engine loopback lives in `coding-swarm-coordinator-engine.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -9,7 +9,6 @@ import { shouldSpawnAdditionalWorkerWith } from '../src/server/core/budgets/run-
 import type { AdditionalWorkerInput } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import * as budgets from '../src/server/run-safety-budgets.ts'
 import {
-  createAdaptiveLaneSet,
   createAdaptiveWorkerConcurrency,
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
@@ -253,47 +252,4 @@ test('controller: no window means no live ramp (budget sizing only)', () => {
   })
   assert.equal(pool.initialConcurrency, pool.maxConcurrency)
   assert.equal(pool.tryRamp(pool.initialConcurrency), false)
-})
-
-test('lane set: ramped lanes spawn mid-run and drain deterministically with every outcome settled', async () => {
-  let nowMs = 0
-  let spent = 0
-  const pool = createAdaptiveWorkerConcurrency({
-    budgetUsd: 10,
-    durationSec: 600,
-    approvedHosts: 12,
-    mountedRepos: 0,
-    env: ENV,
-    spendUsd: () => spent,
-    now: () => nowMs,
-    counter: () => {},
-  })
-  let launched = 0
-  let running = 0
-  let maxRunning = 0
-  const lanes = createAdaptiveLaneSet(pool, async (): Promise<number> => {
-    const id = ++launched
-    running += 1
-    maxRunning = Math.max(maxRunning, running)
-    try {
-      for (let turn = 0; turn < 3; turn += 1) {
-        await new Promise(r => setTimeout(r, 2))
-        nowMs += 4_000
-        spent += 0.001
-        lanes.ramp()
-      }
-      if (id === 2) throw new Error('lane 2 failed')
-      return id
-    } finally {
-      running -= 1
-    }
-  })
-  lanes.start(pool.initialConcurrency)
-  const settled = await lanes.drain()
-  assert.equal(lanes.active, 0, 'no orphaned lane')
-  assert.equal(running, 0)
-  assert.ok(launched > pool.initialConcurrency, 'at least one lane ramped mid-run')
-  assert.equal(settled.length, launched)
-  assert.equal(settled.filter(s => s.status === 'rejected').length, 1)
-  assert.equal(maxRunning, pool.target)
 })

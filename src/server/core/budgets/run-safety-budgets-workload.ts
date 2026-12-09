@@ -369,58 +369,6 @@ export function createAdaptiveWorkerConcurrencyWith(
   }
 }
 
-/** Dynamic lane set over one `AdaptiveWorkerConcurrency`: launched + ramped lanes, drained deterministically. */
-export interface AdaptiveLaneSet<T> {
-  /** Launch `count` lanes now. */
-  start(count: number): void
-  /** Ramp check at a turn / work-item boundary (busy workers default to running lanes): may spawn one lane. */
-  ramp(activeWorkers?: number): boolean
-  /** Number of lanes still running. */
-  readonly active: number
-  /** Await every lane (including lanes ramped while draining); settled in completion order. */
-  drain(): Promise<PromiseSettledResult<T>[]>
-}
-
-export function createAdaptiveLaneSet<T>(
-  pool: AdaptiveWorkerConcurrency,
-  lane: () => Promise<T>,
-): AdaptiveLaneSet<T> {
-  const running = new Set<Promise<T>>()
-  const settled: PromiseSettledResult<T>[] = []
-  const spawn = (): void => {
-    const p = lane()
-    running.add(p)
-    pool.noteActive(running.size)
-    p.then(
-      value => {
-        running.delete(p)
-        settled.push({ status: 'fulfilled', value })
-      },
-      (reason: unknown) => {
-        running.delete(p)
-        settled.push({ status: 'rejected', reason })
-      },
-    )
-  }
-  return {
-    start(count) {
-      for (let i = 0; i < count; i += 1) spawn()
-    },
-    ramp(activeWorkers = running.size) {
-      if (!pool.tryRamp(activeWorkers)) return false
-      spawn()
-      return true
-    },
-    get active() {
-      return running.size
-    },
-    async drain() {
-      while (running.size > 0) await Promise.allSettled([...running])
-      return settled
-    },
-  }
-}
-
 export interface ResolvedV9GlobalTurnBudget {
   readonly maxTurns: number
   readonly source: 'duration' | 'budget_scaled'

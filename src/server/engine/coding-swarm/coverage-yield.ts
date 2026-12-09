@@ -46,26 +46,6 @@ type CoverageAssignment =
 
 type Counter = (name: string, delta?: number) => void
 
-const hasBarrier = (port: RuntimeCoveragePort): port is SwarmCoveragePort =>
-  'requestYieldOrComplete' in port &&
-  typeof port.requestYieldOrComplete === 'function' &&
-  'claimNextObligation' in port &&
-  typeof port.claimNextObligation === 'function'
-
-/**
- * `null` when the host tracks no coverage; a ledger bound WITHOUT the completion barrier is a host misconfiguration
- * (workers could never earn completion against it) and fails the run closed.
- */
-export function resolveSwarmCoverage(
-  port: RuntimeCoveragePort | undefined,
-): SwarmCoveragePort | null {
-  if (port === undefined) return null
-  if (!hasBarrier(port)) {
-    throw new Error('coding-swarm: rt.coverage is bound without its completion barrier')
-  }
-  return port
-}
-
 /** Resolve with the wake reason, or `'aborted'` once the run stops; the abort listener never outlives the park. */
 function untilWokenOrAborted<T>(wake: Promise<T>, signal: AbortSignal): Promise<T | 'aborted'> {
   if (signal.aborted) return Promise.resolve('aborted')
@@ -83,7 +63,7 @@ function untilWokenOrAborted<T>(wake: Promise<T>, signal: AbortSignal): Promise<
  * Two-phase barrier loop for one worker: `continue` returns the claimed work; `park_quiescent` waits (no LLM turn)
  * until new work, a terminal decision, disposal, or the run's abort; a terminal decision stops the worker.
  */
-export async function awaitCoverageAssignment(
+async function awaitCoverageAssignment(
   port: SwarmCoveragePort,
   workerId: string,
   signal: AbortSignal,
@@ -194,7 +174,7 @@ export async function yieldToCoverage(
 }
 
 /** Compact, whitespace-free lease label for a work item (transcript / board metadata). */
-export function coverageWorkLabel(work: CoverageWorkItem): string {
+function coverageWorkLabel(work: CoverageWorkItem): string {
   switch (work.kind) {
     case 'obligation': {
       const o = work.obligation

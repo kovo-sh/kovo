@@ -41,7 +41,6 @@ import type {
   WhiteBoxBudgetTables,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 import {
-  createAdaptiveLaneSet,
   createAdaptiveWorkerConcurrencyWith,
   resolvePrepassRequestCeilingWith,
   resolveRunWallClockBudgetWith,
@@ -71,7 +70,7 @@ import type {
 } from './core/budgets/run-safety-budgets-workload.ts'
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
-export { createAdaptiveLaneSet, runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
+export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
 export type { AsyncPollBudgetLedgerOptions, AsyncPollBudgetUsage } from './core/budgets/run-safety-budgets-async-poll.ts'
 export type { BranchEconomyBudgetInput } from './core/budgets/run-safety-budgets-branch-economy.ts'
 export type { BoundedSettled } from './core/budgets/run-safety-budgets-parallel.ts'
@@ -88,7 +87,6 @@ export type {
   PolicyModelScanOverrides,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export type {
-  AdaptiveLaneSet,
   AdaptiveWorkerConcurrency,
   PrepassRequestStopInput,
   ResolvedPrepassRequestCeiling,

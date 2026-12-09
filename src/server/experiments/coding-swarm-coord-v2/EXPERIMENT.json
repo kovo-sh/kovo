@@ -1,9 +1,0 @@
-{
-  "id": "coding-swarm-coord-v2",
-  "owner": "feat-coord-v2-challenger",
-  "createdAt": "2026-12-09T00:00:00Z",
-  "hypothesis": "One LLM coordinator that maps the real application architecture itself with universal read-only workspace tools (rg/jq/find/sed) and dispatches autonomous shared coding workers onto areas it chose (spawn / wait / follow-up), with zero host route-bucketing, obligation claims or framework-specific shaping, converts more of the surface into kernel-confirmed findings per USD than host-bucketed worker lanes.",
-  "winMetric": "kernel-confirmed findings per USD on dev targets at 0 clean-twin FP, strictly above coding-swarm-minimal on the same arena race",
-  "killCriterion": "no confirmed-per-USD lift over coding-swarm-minimal across two consecutive arena races, or any clean-twin FP",
-  "status": "active"
-}
