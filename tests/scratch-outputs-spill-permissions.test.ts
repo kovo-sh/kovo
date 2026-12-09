@@ -30,6 +30,7 @@ import {
   type SwarmLlmToolCall,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { prepareStickyScratchDir } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const INLINE_MAX = 1_024
@@ -61,10 +62,10 @@ function runtime(counters: Map<string, number>): MinimalSwarmRuntime {
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
-    kernel: {
+    kernel: testKernelPort({
       prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => ['bola'],
-    },
+    }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     browser: { navigate: async () => ({ status: 200 }) },
     surface: { read: () => null },

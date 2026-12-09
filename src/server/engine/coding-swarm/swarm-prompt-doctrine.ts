@@ -83,7 +83,7 @@ export interface WorkerPromptRuntime {
   readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
   readonly personas?: readonly SwarmFloorPersona[]
   readonly repo: KovoScanRuntime['repo']
-  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
 }
 
 /** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
@@ -96,7 +96,7 @@ export function personaPromptLabel(p: SwarmFloorPersona): string {
 export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
   const personas = rt.personas ?? []
   const origins = rt.allowedOrigins ?? [new URL(target).origin]
-  const oracles = rt.kernel.listOracles?.() ?? []
+  const oracles = rt.kernel.listOracles()
   return [
     'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
     SWARM_IMPACT_GOAL,
@@ -112,6 +112,6 @@ export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string)
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
-    codingSwarmProofApiPreamble(rt.kernel.runProofScript ? 'bash' : 'brief'),
+    codingSwarmProofApiPreamble('bash'),
   ].join('\n')
 }

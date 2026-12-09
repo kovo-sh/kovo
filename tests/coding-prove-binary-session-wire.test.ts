@@ -230,7 +230,7 @@ function seamRuntime(): RuntimeUnderTest {
         mode: 'A',
       }),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      closeSandboxRepl: async () => {},
+      closeWorkerShellPool: async () => {},
     },
     transcript: { directory: dir, sessionId: 'session-binary' },
     getMetrics: () => ({ probesSent: n, costUsd: 0, tokens: 0, elapsedMs: 1 }),

@@ -44,6 +44,7 @@ import {
 } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const topProfile = (dir: string, filter?: string) =>
   resolveEnabledProfilesFromDataDir(dir, filter)[0] ?? null
@@ -749,14 +750,14 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
         }),
         factLogCount: () => sends,
       },
-      kernel: {
+      kernel: testKernelPort({
         prove: async i => ({
           confirmed: false,
           oracle: i.oracle,
           reasonCode: 'insufficient_evidence',
         }),
         listOracles: () => ['bola'],
-      },
+      }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
       repo: {
