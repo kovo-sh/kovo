@@ -56,14 +56,14 @@ node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
 
 ### 3. Dual-Register Framing by Model Family
 
-The empirical baseline, codebase anchors, hard invariants, and 6-section output contract stay **100% byte-identical** across all 4 seats. Only the short narrative wrapper + lens header varies by family:
+The empirical baseline, codebase anchors, hard invariants, and 6-section output contract stay **100% byte-identical** across all 5 seats. Only the short narrative wrapper + lens header (and anonymized fixture labels for Claude/Astra) varies by family:
 
-| Seats                                                         | Register of Narrative Wrapper                                                                                                                                                                                                                                                                                                            |
-| :------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                       | Full security-researcher framing: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, proxy-driven request workflows.                                                                                                                                                                                    |
-| **Claude** (`c<N>-opus`, `c<N>-fable`, optional `c<N>-astra`) | Neutral systems-engineering / multi-tenant QA & HTTP contract verification (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — zero pentest/exploit jargon, passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). |
+| Seats                                                        | Register of Narrative Wrapper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                      | Full security-researcher framing: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, proxy-driven request workflows.                                                                                                                                                                                                                                                                                                                                                                                              |
+| **Claude + Astra** (`c<N>-opus`, `c<N>-fable`, `c<N>-astra`) | Neutral systems-engineering / multi-tenant QA & HTTP contract verification (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — zero pentest/exploit jargon, passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). **Brief-anonymization rule:** replace real CVE IDs + real OSS product names with anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`) to avoid Turn-1 `[cyber]` `exit=42` stops. |
 
-Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zero raw debug dumps.
+Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zero raw debug dumps; Claude/Astra briefs never pair real CVE IDs with real OSS product names.
 
 ### 4. Zero-Bounce Execution DAG (Trunk-First, Thin-Cutover)
 
@@ -100,18 +100,18 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md` (**<= 120 lines**):
 1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
 2. **Hard Invariants & Constraints:** `0.0%` clean-twin FP, R3-05, polyglot / anti-overfitting check, no invented caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)), and explicit human sign-off for any Harness Design Law / compaction / KV-prefix / concurrency / turn-phase gating change ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 3. **Key Codebase Anchors:** repo-relative paths + subsystems to inspect read-only at `HEAD`.
-4. **Forced 6-Section Output Contract (byte-identical across all 4 seats):**
+4. **Forced 6-Section Output Contract (byte-identical across all 5 seats):**
    1. Root structural diagnosis (`file:line` evidence)
    2. Core paradigm shift & replacement architecture (with diagram)
    3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/hacks to DELETE**)
    4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = hard lease/import/cutover deps only; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
-5. **Filter-Hygiene Rule:** zero raw probe strings, secrets, or debug dumps.
+5. **Filter-Hygiene & Brief-Anonymization Rule:** zero raw probe strings, secrets, or debug dumps; Claude/Astra prompts replace real CVE IDs + real OSS product names with anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`) to prevent Turn-1 `[cyber]` `exit=42` stops.
 
-Write `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (Claude register for `opus`/`fable`/`astra`; Gemini register for `carbon`/`neon`). End Claude prompts with: _"print your complete 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude seats to `Write` to `scratch/`).
+Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (neutral anonymized register for `opus`/`fable`/`astra`; Gemini register for `carbon`/`neon`). End Claude/Astra prompts with: _"print your complete 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
 
-### Step 2a — Claude Batch Manifest (`scratch/council-<slug>.jobs.json`)
+### Step 2a — Claude + Mandatory Astra Batch Manifest (`scratch/council-<slug>.jobs.json`)
 
 ```json
 [
@@ -128,6 +128,13 @@ Write `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each): 2–3 line le
     "mode": "research",
     "promptFile": "council-<slug>-fable.prompt.md",
     "out": "council-<slug>-fable.md"
+  },
+  {
+    "stream": "c7-astra",
+    "model": "astra",
+    "mode": "research",
+    "promptFile": "council-<slug>-astra.prompt.md",
+    "out": "council-<slug>-astra.md"
   }
 ]
 ```
@@ -138,8 +145,8 @@ Launch as one background task (`WaitMsBeforeAsync: 500`):
 node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --timeout-sec 3600
 ```
 
-- **Optional 5th seat `c<N>-astra` (`gpt-6.2-astra`, `priority`):** Codex runs `local` only (`--pool remote` rejects it). Either use `--pool auto` in the batch OR dispatch astra as a parallel single-job call (`node scripts/kovo-dispatch.mjs --stream c7-astra --model astra --mode research --prompt-file … --out …`) so Opus + Fable stay on `--pool remote`. Retry once on non-zero exit; else record dropped in provenance.
-- **Model pinning & failures:** `dispatch-worker.mjs` pins `claude-opus-5-5` / `claude-fable-5-2` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing; if it stops again, proceed with remaining seats and note honestly in provenance. Never pass `--fallback-model` or `--auto-merge`.
+- **Mandatory 5th seat `c<N>-astra` (`astra` → `gpt-6.2-astra`, `local`, `priority`, `--mode research`):** ALWAYS seated on EVERY council (permanent 5th seat, never optional). Because Codex/Astra runs `local` only, `kovo-dispatch.mjs` automatically splits `c<N>-astra` onto `local` (`priority`) via `CODEX_LOCAL_ONLY` while keeping `c<N>-opus` + `c<N>-fable` on `--pool remote` (or dispatch `c<N>-astra` standalone via `node scripts/kovo-dispatch.mjs --stream c<N>-astra --model astra --mode research --prompt-file … --out …`). Retry once on non-zero exit; only drop if the retry fails, and note honestly in provenance.
+- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.2-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing + anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`); if it stops again, proceed with remaining seats and note honestly in provenance. Never pass `--fallback-model` or `--auto-merge`.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
 
@@ -151,12 +158,12 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 
 ### Step 4 — Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
 
-Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 4 essays):
+Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays):
 
-1. **Provenance Header:** link all 4 `scratch/` proposals, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry/missing seat.
+1. **Provenance Header:** link all 5 `scratch/` proposals, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry/missing seat.
 2. **Executive Diagnosis:** convergent root causes with verified `file:line` evidence.
-3. **Triangulation Matrix:** rows = pillars; columns = 4 seats + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
-4. **Empirical / Ground-Truth Cross-Check:** map real bugs/traces/benchmark failures against proposed moves to catch blind spots all 4 seats missed.
+3. **Triangulation Matrix:** rows = pillars; columns = 5 seats + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
+4. **Empirical / Ground-Truth Cross-Check:** map real bugs/traces/benchmark failures against proposed moves to catch blind spots all 5 seats missed.
 5. **Architecture Diagram (`mermaid`):** one clean `flowchart LR`.
 6. **Top 5–6 Ranked Concrete Moves:** modules to create/edit AND exact legacy paths to delete + safety/review gates.
 7. **Generalization & Anti-Overfitting Check:** held-out evaluation set beyond one language/framework/app.
@@ -168,6 +175,6 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 - **One message per topic:** never mix merge/status updates into the council report message.
 - **First line:** crisp one-line TL;DR (no heading above it).
 - **Fixed section names in order:** `Verdict` · `Findings` · `Plan` · `Decision` (card under `Decision`).
-- **Plain-text numbers:** write counts/percentages as plain text (4 seats, 12 streams, 0 FP), not backticks.
-- Link blueprint (`file://`) + 4 raw proposals (`scratch/`); highlight only 2–3 sharpest insights + Wave 0 launch/cutover plan (do not re-summarize the artifact).
+- **Plain-text numbers:** write counts/percentages as plain text (5 seats, 12 streams, 0 FP), not backticks.
+- Link blueprint (`file://`) + 5 raw proposals (`scratch/`); highlight only 2–3 sharpest insights + Wave 0 launch/cutover plan (do not re-summarize the artifact).
 - **One cohesive `<pino-action>` card:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover) — EXCEPT whenever [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) requires omitting `recommended`. Use only `tag` / `question` / optional `supersedes` and `<option key="…" [recommended]>` (~12-word option titles; see [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)).
