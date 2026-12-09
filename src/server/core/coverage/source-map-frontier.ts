@@ -105,8 +105,9 @@ export const POLYGLOT_SOURCE_EXTS: ReadonlySet<string> = new Set([
   '.zig',
 ])
 
-/** Toolchain output / dependency trees beyond the shared walker's skip set. */
+/** Toolchain output / dependency trees beyond the shared walker's skip set (incl. exported framework build assets). */
 const POLYGLOT_EXTRA_SKIP_DIRS: ReadonlySet<string> = new Set([
+  '_next',
   '_build',
   'deps',
   '.gradle',

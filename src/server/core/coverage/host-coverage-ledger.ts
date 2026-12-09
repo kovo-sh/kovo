@@ -16,7 +16,6 @@
  *
  * A `confirmed` settle spawns `variant_sweep` obligations (same handler / oracle family, every actor) and
  * `impact_escalation` obligations (host-declared follow-up families) and wakes parked workers.
- *
  * Completion is earned through `HostCompletionGate.requestYieldOrComplete(workerId)`:
  *   continue            hand the worker the best claimable work item (never let it surrender with work open);
  *   park_quiescent      nothing claimable but siblings are still active (`$0` park, woken by new work);
@@ -44,7 +43,6 @@ import type { BlackBoxSaturationStats } from './blackbox-saturation.ts'
 import {
   byString,
   canonicalOrigin,
-  compareObligations,
   impactTier,
   isTerminalOutcome,
   moduleTier,
@@ -72,6 +70,11 @@ import type {
   RouteSurfaceSeed,
   SinkSurfaceSeed,
 } from './coverage-summary.ts'
+import {
+  isStaticAssetPath,
+  orderObligationsByDiversity,
+  selectDiverseNextObligation,
+} from './obligation-priority.ts'
 import { classifyProveOutcome, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
@@ -147,6 +150,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const o = canonicalOrigin(origin)
     let added = 0
     for (const r of records) {
+      if (isStaticAssetPath(r.pathTemplate)) continue // a build asset is never an obligation surface
       const method = r.method.trim().toUpperCase()
       if (o === null || method.length === 0 || r.pathTemplate.length === 0) {
         this.seedsRejected += 1
@@ -175,6 +179,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const h of hypotheses) {
       const { method: head, path } = splitLeadOperationKey(h.operationKey)
       const method = head.substring(head.lastIndexOf(':') + 1)
+      if (isStaticAssetPath(path)) continue
       if (
         o === null ||
         method.length === 0 ||
@@ -224,7 +229,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     let added = 0
     for (const e of edges) {
       if (this.saturation.observe(e)) changed = true
-      if (e.origin === null || e.pathTemplate === null || e.pathTemplate.length === 0) continue
+      if (e.origin === null || !e.pathTemplate || isStaticAssetPath(e.pathTemplate)) continue
       const o = canonicalOrigin(e.origin)
       const method = (e.method ?? 'GET').trim().toUpperCase()
       if (o === null || method.length === 0) {
@@ -524,14 +529,14 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   }
 
   /**
-   * Every claimable work item, best tier first (obligations before modules within a tier), discovery last. Pending /
-   * blocked rows already attempted at the current epoch are withheld (zero-progress fixed point, no re-dispatch).
+   * Every claimable work item, best tier first (obligations, route-family interleaved, before modules within a tier),
+   * discovery last. Pending / blocked rows already attempted at the current epoch are withheld (no re-dispatch).
    */
   openWork(): readonly CoverageWorkItem[] {
     const f = this.frontier()
-    const obligations = [...f.pending, ...f.blocked]
-      .filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
-      .sort(compareObligations)
+    const owed = [...f.pending, ...f.blocked]
+    const unparked = owed.filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
+    const obligations = orderObligationsByDiversity(unparked, this.obligations.values())
     const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
     const items: CoverageWorkItem[] = []
     let m = 0
@@ -546,6 +551,11 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     if (saturation !== null && !saturation.isSaturated)
       items.push({ kind: 'discovery_frontier', saturation })
     return items
+  }
+
+  /** Every obligation (any outcome): the attempt history route-family diversity reads. */
+  allObligations(): readonly LedgerObligation[] {
+    return [...this.obligations.values()]
   }
 
   /** Anything still owed (pending, blocked, gating module, unsaturated discovery) when no more work is claimable. */
@@ -730,10 +740,17 @@ export class HostCompletionGate {
     const epoch = this.ledger.epoch
     const claimed = new Set<string>()
     for (const w of this.workers.values()) if (w.claim) claimed.add(w.claim.id)
-    return this.ledger.openWork().find(item => {
+    const open = this.ledger.openWork().filter(item => {
       const id = workItemId(item)
       return !claimed.has(id) && this.stalledAt.get(id) !== epoch
     })
+    // A lower-tier module / discovery keeps its slot; obligations spread across route families (sibling claims = leases).
+    if (open[0]?.kind !== 'obligation') return open[0]
+    const all = this.ledger.allObligations()
+    const candidates = open.flatMap(w => (w.kind === 'obligation' ? [w.obligation] : []))
+    const leases = all.filter(o => claimed.has(o.key))
+    const obligation = selectDiverseNextObligation(candidates, all, leases)
+    return obligation && { kind: 'obligation', obligation }
   }
 
   private othersActive(workerId: string | null): string[] {

@@ -24,6 +24,7 @@ import type {
   SaturationEdge,
 } from './blackbox-saturation.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
+import { byString, orderObligationsByDiversity, SAFE_METHODS } from './obligation-priority.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
 /** Where an obligation came from (seed source, post-confirm expansion, or an ad-hoc worker attempt signature). */
@@ -145,14 +146,7 @@ export interface DiscoveryEdgeSeed extends SaturationEdge {
 
 // ---- shared ledger primitives (pure keying / tiering over structural facts) ------------------------------------
 
-/** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
-export const SAFE_METHODS: ReadonlySet<string> = new Set([
-  'GET',
-  'HEAD',
-  'OPTIONS',
-  'TRACE',
-  'QUERY',
-])
+export { byString, SAFE_METHODS }
 
 export interface ImpactFacts {
   readonly stateChanging: boolean
@@ -195,7 +189,6 @@ export const surfaceSignature = (
 })
 export const routeKey = (origin: string, method: string, pathTemplate: string) =>
   JSON.stringify([origin, method, pathTemplate])
-export const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 export const normalizeRel = (p: string): string => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
 
 export function moduleTier(m: SourceModuleRank): ObligationTier {
@@ -205,11 +198,6 @@ export function moduleTier(m: SourceModuleRank): ObligationTier {
 
 export const isTerminalOutcome = (o: ObligationOutcome): boolean =>
   o === 'confirmed' || o === 'enforced_control' || o === 'not_applicable'
-
-/** Best tier first, then fewest attempts, then the stable key (deterministic frontier order). */
-export function compareObligations(a: CoverageObligation, b: CoverageObligation): number {
-  return a.tier - b.tier || a.attempts - b.attempts || byString(a.key, b.key)
-}
 
 function outcomeCounts(): Record<ObligationOutcome, number> {
   return {
@@ -227,15 +215,22 @@ export interface LedgerFrontier extends OpenFrontierSnapshot {
   readonly blocked: readonly LedgerObligation[]
 }
 
-/** `open` + `transient_error` are owed an attempt; `blocked_missing_prereq` waits for a prerequisite. */
+/**
+ * `open` + `transient_error` are owed an attempt; `blocked_missing_prereq` waits for a prerequisite. Both lists are
+ * best tier first and route-family interleaved within a tier (`orderObligationsByDiversity`).
+ */
 export function openFrontierOf(obligations: Iterable<LedgerObligation>): LedgerFrontier {
+  const all = [...obligations]
   const pending: LedgerObligation[] = []
   const blocked: LedgerObligation[] = []
-  for (const o of obligations) {
+  for (const o of all) {
     if (o.outcome === 'open' || o.outcome === 'transient_error') pending.push(o)
     else if (o.outcome === 'blocked_missing_prereq') blocked.push(o)
   }
-  return { pending: pending.sort(compareObligations), blocked: blocked.sort(compareObligations) }
+  return {
+    pending: orderObligationsByDiversity(pending, all),
+    blocked: orderObligationsByDiversity(blocked, all),
+  }
 }
 
 export function summarizeCoverage(

@@ -17,6 +17,7 @@ import {
   isWireTimeout,
   type OriginBudgetDenialReason,
 } from '../../boundary/transport/origin-budget-breaker.ts'
+import { isStaticAssetPath } from '../../core/coverage/obligation-priority.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
@@ -140,12 +141,16 @@ function classifyFloorThrow(err: unknown, stopRequested: boolean): FloorThrow | 
   return transport === null ? null : { kind: 'skip', code: transport }
 }
 
-/** Parameter-free GET operations from the broker vault + host surface projection; the seed path when both are empty. */
+/**
+ * Parameter-free GET operations from the broker vault + host surface projection (static build assets excluded: a
+ * bundle / font / image is never a differential target); the seed path when none remain.
+ */
 function floorOps(rt: KovoScanRuntime, target: string): string[] {
   const paths = new Set<string>()
   const add = (method: string, pathTemplate: string) => {
     if (method.toUpperCase() !== 'GET' || pathTemplate.includes('{') || pathTemplate.includes(':'))
       return
+    if (isStaticAssetPath(pathTemplate)) return
     paths.add(pathTemplate)
   }
   for (const t of rt.vault.listTemplates()) add(t.method, t.pathTemplate)

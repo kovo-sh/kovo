@@ -53,6 +53,7 @@ import {
   type SwarmCoveragePort,
 } from './coverage-yield.ts'
 import type { CoverageWorkItem } from '../../core/coverage/host-coverage-ledger.ts'
+import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -344,6 +345,8 @@ async function runCodingSwarmMinimal(
      * attached to the barrier before any sibling can yield (no early convergence); a lane with nothing claimable
      * parks at `$0` before its worker exists, and spawns it only once the barrier hands it work.
      */
+    /** Distinct route families the lanes' first claims landed on (diversity telemetry; run-scoped). */
+    const laneFamilies = new Set<string>()
     const coverageLane = async (port: SwarmCoveragePort): Promise<void> => {
       const workerId = nextWorkerId()
       const claimed = port.claimNextObligation(workerId)
@@ -356,6 +359,11 @@ async function runCodingSwarmMinimal(
         return
       }
       counter(`coverage.claimed.${first.work.kind}`)
+      if (first.work.kind === 'obligation') {
+        const family = extractRouteFamily(first.work.obligation.pathTemplate)
+        if (!laneFamilies.has(family)) counter('coverage.lane_route_families')
+        laneFamilies.add(family)
+      }
       await runWorker(workerId, coverageWorkLabel(first.work), first.work)
     }
 
