@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
-import { purgeExpiredArtifacts, type ArtifactTtlRunGuard } from '../src/server/storage/artifact-ttl.ts'
+import {
+  purgeExpiredArtifacts,
+  type ArtifactTtlRunGuard,
+} from '../src/server/storage/artifact-ttl.ts'
 import { applyRunStatusCoTransitions } from '../src/server/storage/repos/lifecycle-persistence.ts'
 import type { RunCoTransitionContext } from '../src/server/storage/repos/lifecycle-persistence.ts'
 import { Store } from '../src/server/store.ts'
@@ -27,13 +30,22 @@ function tempStore(t: { after: (fn: () => void) => void }): Store {
 
 /** A terminal run owning one aged evidence artifact (eligible for every TTL guard absent a pin). */
 function seedAgedTerminalArtifact(store: Store) {
-  const project = store.createProject(newProject.parse({
-    requestId: randomUUID(),
-    name: 'Seam App',
-    environment: 'public',
-    seeds: ['https://seam.example'],
-  }))
-  const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Assess', capabilityTier: 1 }))
+  const project = store.createProject(
+    newProject.parse({
+      requestId: randomUUID(),
+      name: 'Seam App',
+      environment: 'public',
+      seeds: ['https://seam.example'],
+    }),
+  )
+  const created = store.createRun(
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'Assess',
+      capabilityTier: 1,
+    }),
+  )
   store.command({ requestId: randomUUID(), runId: created.id, action: 'discover', consent: true })
   const discovered = store.run(created.id)
   store.command({
@@ -47,15 +59,24 @@ function seedAgedTerminalArtifact(store: Store) {
     capabilityTier: 1,
   })
   const run = store.run(created.id)
-  const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'Seam Worker', 'Verify controls')
+  const worker = store.makeWorker(
+    run,
+    'investigation',
+    run.candidates[0]!,
+    'Seam Worker',
+    'Verify controls',
+  )
   const artifact = store.addArtifact(run, worker, 'observation', 'Pinned evidence', 'keep-me')
-  store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(Date.now() - 10 * DAY_MS, artifact.id)
+  store.client
+    .prepare('UPDATE evidence SET created_at = ? WHERE id = ?')
+    .run(Date.now() - 10 * DAY_MS, artifact.id)
   store.updateRun(run.id, { status: 'complete' })
   return { runId: run.id, artifactId: artifact.id }
 }
 
 const evidenceCount = (store: Store, id: string) =>
-  (store.client.prepare('SELECT count(*) AS c FROM evidence WHERE id = ?').get(id) as { c: number }).c
+  (store.client.prepare('SELECT count(*) AS c FROM evidence WHERE id = ?').get(id) as { c: number })
+    .c
 
 test('artifact TTL: pinned run survives terminal_only and hard_wipe guards; unpinned hard_wipe purges', t => {
   const store = tempStore(t)
@@ -73,9 +94,17 @@ test('artifact TTL: pinned run survives terminal_only and hard_wipe guards; unpi
         runGuard,
         pinnedRunIds: new Set([runId]),
       })
-      assert.equal(res.runsScanned, 0, `${runGuard.kind}: pinned run must never be a purge candidate`)
+      assert.equal(
+        res.runsScanned,
+        0,
+        `${runGuard.kind}: pinned run must never be a purge candidate`,
+      )
       assert.equal(res.artifactsDeleted, 0)
-      assert.equal(evidenceCount(store, artifactId), 1, `${runGuard.kind}: pinned evidence must survive`)
+      assert.equal(
+        evidenceCount(store, artifactId),
+        1,
+        `${runGuard.kind}: pinned evidence must survive`,
+      )
     }
   }
 
@@ -103,7 +132,10 @@ test('approval_leases: a real SQL fault propagates instead of reporting leasesUp
   // Forced fault: the table exists but is missing the `updated_at` column the revoke UPDATE writes.
   store.client.exec('DROP TABLE approval_leases')
   store.client.exec('CREATE TABLE approval_leases (id TEXT PRIMARY KEY, run_id TEXT, status TEXT)')
-  assert.throws(() => applyRunStatusCoTransitions(coTransitionCtx(store), run, 'stopped'), /updated_at/)
+  assert.throws(
+    () => applyRunStatusCoTransitions(coTransitionCtx(store), run, 'stopped'),
+    /updated_at/,
+  )
 })
 
 test('approval_leases: an explicitly absent legacy table reports zero leases without faulting', t => {
