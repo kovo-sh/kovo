@@ -66,7 +66,7 @@ node scripts/next-council-gate.mjs --record-proposal '{"id":"C<N>","topic":"<can
 
 ```xml
 <pino-action tag="NEXT-COUNCIL-<N>" question="Launch the next recall council?">
-  <option key="a" recommended>Launch #1 <title> as a 4-seat council-plan (Opus + Fable + Carbon + Neon, read-only --pool remote, stdout-direct) → blueprint → Wave 0 → Exit Gate C<N></option>
+  <option key="a" recommended>Launch #1 <title> as a 5-seat council-plan (Opus + Fable + Carbon + Neon + Astra, read-only, stdout-direct) → blueprint → Wave 0 → Exit Gate C<N></option>
   <option key="b">Launch #1 + #2 in parallel (only when disjoint and headroom allows)</option>
   <option key="c">Snooze <topic> for 24h</option>
 </pino-action>
@@ -95,7 +95,7 @@ A snoozed topic is excluded from the slate (and cannot fire its trigger alone) u
 - At most one open `NEXT-COUNCIL-*` card; a new one `supersedes` the old tag.
 - Never re-pitch a snoozed topic before `snoozeUntilIso`; never pitch on `YIELD` or
   `REFRESH_DATA_FIRST`.
-- Council deliberation is read-only (`--pool remote`, stdout-direct), so it always overlaps Wave-1
+- Council deliberation is read-only (Opus/Fable `--pool remote`, Astra `local` `priority`, Carbon/Neon `inherit`, stdout-direct), so it always overlaps Wave-1
   coding safely. `leaseStatus` governs the _implementation_ that follows: `SAFE_TO_CODE_NOW` (no
   active coding council), `SAFE_TO_PLAN_NOW` (plan now, queue coding behind active leases),
   `WAIT_FOR_CUTOVER` (topic or refactor collides with an in-flight council — plan only, code after
