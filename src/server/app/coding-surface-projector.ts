@@ -27,6 +27,10 @@
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import {
+  operationProtocolOpId,
+  wireTemplateIdentity,
+} from '../core/coverage/obligation-priority.ts'
 import { indexSourceModules } from '../core/coverage/source-map-frontier.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
@@ -171,6 +175,8 @@ export interface ProjectCodingSurfaceResult {
 interface ProjectedTemplate {
   readonly method: string
   readonly pathTemplate: string
+  /** Operation identity (`METHOD /path#<opId>`): keeps multiplexed Server Action / RPC ops apart on one URL. */
+  readonly opId?: string
   readonly sources: RuntimeSurfaceTemplateSource[]
   readonly personas2xx: string[]
 }
@@ -188,11 +194,21 @@ function personaSecrets(personas: readonly SurfacePersonaInput[]): NamedSecret[]
 const isAuthenticated = (p: SurfacePersonaInput): boolean =>
   Object.keys(p.headers ?? {}).length + Object.keys(p.cookies ?? {}).length > 0
 
-/** Merge templates by `METHOD path`, unioning sources and 2xx personas (first-seen order). */
+/**
+ * `opId` of a multiplexed operation (`#next-action:` / `#gql:` / … identity from its opId or template suffix), query
+ * dropped and persona secrets redacted; `{}` for REST rows (their identity stays `METHOD path`).
+ */
+function projectedOpId(t: RuntimeWireTemplate, secrets: readonly NamedSecret[]): { opId?: string } {
+  if (!operationProtocolOpId(t.pathTemplate, t.opId)) return {}
+  const opId = t.opId ?? `${t.method.toUpperCase()} ${t.pathTemplate}`
+  return { opId: redact(opId.replace(/\?[^#\s]*/, ''), secrets) }
+}
+
+/** Merge templates by `wireTemplateIdentity`, unioning sources and 2xx personas (first-seen order). */
 function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] {
   const byKey = new Map<string, ProjectedTemplate>()
   for (const t of all) {
-    const key = `${t.method} ${t.pathTemplate}`
+    const key = wireTemplateIdentity(t)
     const prev = byKey.get(key)
     if (!prev) {
       byKey.set(key, { ...t, sources: [...t.sources], personas2xx: [...t.personas2xx] })
@@ -200,6 +216,7 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
     }
     byKey.set(key, {
       ...prev,
+      ...(prev.opId === undefined && t.opId !== undefined ? { opId: t.opId } : {}),
       sources: [...new Set([...prev.sources, ...t.sources])],
       personas2xx: [...new Set([...prev.personas2xx, ...t.personas2xx])],
     })
@@ -276,6 +293,7 @@ export async function projectCodingSurface(
   const projected: ProjectedTemplate[] = input.capturedWireTemplates.map(t => ({
     method: t.method.toUpperCase(),
     pathTemplate: t.pathTemplate,
+    ...projectedOpId(t, secrets),
     sources: ['captured'],
     personas2xx: [],
   }))
@@ -581,6 +599,11 @@ function str(row: Record<string, unknown>, key: string, name: string): string {
   return v
 }
 
+/** Optional string field: absent -> `{}`, present -> `{ [key]: value }`, any other type throws. */
+function optStr(row: Record<string, unknown>, key: string, name: string): Record<string, string> {
+  return row[key] === undefined ? {} : { [key]: str(row, key, name) }
+}
+
 function int(row: Record<string, unknown>, key: string, name: string): number {
   const v = row[key]
   if (typeof v !== 'number' || !Number.isInteger(v)) {
@@ -639,6 +662,7 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
     r => ({
       method: str(r, 'method', W),
       pathTemplate: str(r, 'pathTemplate', W),
+      ...optStr(r, 'opId', W),
       sources: sourceList(r, W),
       personas2xx: strList(r, 'personas2xx', W),
     }),

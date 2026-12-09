@@ -13,6 +13,7 @@
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
  */
+import { protocolOpIdOf, splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
 
 /** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
@@ -40,6 +41,75 @@ const pathOnly = (path: string): string => {
   return cut === -1 ? path : path.slice(0, cut)
 }
 
+// ---- operation protocol identity -----------------------------------------------------------------------------
+
+/** Transport protocol of one operation; every non-`rest` value is a multiplexed RPC sharing its URL with others. */
+export type OperationProtocol = 'next-action' | 'graphql' | 'trpc' | 'jsonrpc' | 'rest'
+
+/** Canonical protocol opId prefix (`operation-key.ts`) -> protocol. */
+const OP_ID_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
+  ['next-action', 'next-action'],
+  ['gql', 'graphql'],
+  ['trpc', 'trpc'],
+  ['jsonrpc', 'jsonrpc'],
+])
+/** Transport endpoint segment (`/graphql`, `/api/trpc/<proc>`, `/jsonrpc`) -> protocol. */
+const SEGMENT_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
+  ['graphql', 'graphql'],
+  ['trpc', 'trpc'],
+  ['jsonrpc', 'jsonrpc'],
+])
+
+/**
+ * The canonical protocol opId (`next-action:<id>`, `gql:…`) carried by an operation, read from the explicit `opId`
+ * first (full `METHOD /path#<opId>` key or a bare opId), then the template's `#<opId>` suffix; `''` for REST.
+ */
+export function operationProtocolOpId(pathTemplate: string, opId?: string): string {
+  for (const s of [opId ?? '', pathTemplate]) {
+    const id = splitOperationSuffix(s).opId || protocolOpIdOf(s)
+    if (id) return id
+  }
+  return ''
+}
+
+const suffixProtocolOf = (protocolOpId: string): OperationProtocol | undefined =>
+  OP_ID_PROTOCOLS.get(protocolOpId.slice(0, protocolOpId.indexOf(':')))
+
+/**
+ * Protocol of an operation: its protocol opId (explicit `opId` or `#<opId>` template suffix) wins, so
+ * `POST /page#next-action:<id>` is always `next-action`, never a page POST; else a transport endpoint segment.
+ */
+export function detectOperationProtocol(pathTemplate: string, opId?: string): OperationProtocol {
+  const fromOpId = suffixProtocolOf(operationProtocolOpId(pathTemplate, opId))
+  if (fromOpId) return fromOpId
+  for (const seg of segmentsOf(pathTemplate)) {
+    const p = SEGMENT_PROTOCOLS.get(seg.toLowerCase())
+    if (p) return p
+  }
+  return 'rest'
+}
+
+/** `#<protocol>` marker for an operation multiplexed behind its URL by a protocol opId (`''` otherwise). */
+const multiplexMarker = (pathTemplate: string, opId?: string): string => {
+  const p = suffixProtocolOf(operationProtocolOpId(pathTemplate, opId))
+  return p ? `#${p}` : ''
+}
+
+/**
+ * Identity of a runtime wire template for de-duplication: `METHOD path` plus its protocol opId, so distinct
+ * multiplexed operations on one URL (Server Actions, GraphQL / tRPC / JSON-RPC ops) never collapse into one row,
+ * while REST rows keep their `METHOD path` identity (equal across catalog / vault / seed producers).
+ */
+export function wireTemplateIdentity(t: {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly opId?: string
+}): string {
+  const opId = operationProtocolOpId(t.pathTemplate, t.opId)
+  const path = splitOperationSuffix(t.pathTemplate).path
+  return `${t.method.toUpperCase()} ${path}${opId ? `#${opId}` : ''}`
+}
+
 // ---- route family / namespace --------------------------------------------------------------------------------
 
 /** Template placeholders: `:id`, `[id]`, `[...slug]`, `[[...slug]]`, `{id}`, `<id>`, `*` / `*rest`. */
@@ -52,10 +122,11 @@ const VERSION_SEGMENT_RE = /^v\d+(?:[.\w-]*)$/i
 
 const isObjectIdSegment = (s: string): boolean =>
   TEMPLATE_PARAM_RE.test(s) || CONCRETE_ID_RE.test(s)
-const segmentsOf = (pathTemplate: string): string[] =>
-  pathOnly(pathTemplate)
+function segmentsOf(pathTemplate: string): string[] {
+  return pathOnly(pathTemplate)
     .split('/')
     .filter(s => s.length > 0)
+}
 
 /** Route shape: every object-id segment replaced by `{id}` (concrete ids and template syntaxes collapse together). */
 export function normalizeRouteShape(pathTemplate: string): string {
@@ -66,34 +137,41 @@ export function normalizeRouteShape(pathTemplate: string): string {
 
 /**
  * Resource family of a route: the path with every object-id segment removed, so a collection and its per-object
- * routes share one family (`/x/items` and `/x/items/[itemId]`) while nested sub-resources stay distinct.
+ * routes share one family (`/x/items` and `/x/items/[itemId]`) while nested sub-resources stay distinct. A
+ * protocol-multiplexed operation (`#next-action:` / `#gql:` / `#trpc:` / `#jsonrpc:` opId) gets a `#<protocol>`
+ * marker, so Server Actions / RPC ops form their own family instead of hiding inside the page's family.
  */
-export function extractRouteFamily(pathTemplate: string): string {
-  return `/${segmentsOf(pathTemplate)
+export function extractRouteFamily(pathTemplate: string, opId?: string): string {
+  const family = `/${segmentsOf(pathTemplate)
     .filter(s => !isObjectIdSegment(s))
     .join('/')}`
+  return `${family}${multiplexMarker(pathTemplate, opId)}`
 }
 
-/** API namespace: the first segment plus a following version segment (`/api/v1`, `/rest`, `/graphql`, `/`). */
+/** API namespace: first segment plus a following version segment (`/api/v1`, `/rest`, `/`), `#<protocol>`-marked. */
 export function extractApiNamespace(pathTemplate: string): string {
+  const marker = multiplexMarker(pathTemplate)
   const [first, second] = segmentsOf(pathTemplate)
-  if (first === undefined || isObjectIdSegment(first)) return '/'
+  if (first === undefined || isObjectIdSegment(first)) return `/${marker}`
   return second !== undefined && VERSION_SEGMENT_RE.test(second)
-    ? `/${first}/${second}`
-    : `/${first}`
+    ? `/${first}/${second}${marker}`
+    : `/${first}${marker}`
 }
 
 /**
  * Within-tier structural risk (higher = earlier): one point each for an object-id segment (template placeholder or
- * concrete id syntax) and a state-changing method (RFC 9110 method safety). Parameterized / mutating routes therefore
- * rank ahead of unparameterized collection GETs. Never reads path words: segment names carry no risk.
+ * concrete id syntax), a state-changing method (RFC 9110 method safety), and a protocol-multiplexed operation (a
+ * decoded `#<opId>` RPC / Server Action whose arguments ride in the body, never below a bare page read).
+ * Parameterized / mutating routes therefore rank ahead of unparameterized collection GETs. Never reads path words:
+ * segment names carry no risk.
  */
 export function computeObligationRiskScore(
   o: Pick<PrioritizedObligation, 'method' | 'pathTemplate'>,
 ): number {
   const parameterized = segmentsOf(o.pathTemplate).some(isObjectIdSegment)
   const mutating = !SAFE_METHODS.has(o.method.trim().toUpperCase())
-  return Number(parameterized) + Number(mutating)
+  const multiplexed = multiplexMarker(o.pathTemplate) !== ''
+  return Number(parameterized) + Number(mutating) + Number(multiplexed)
 }
 
 /** Route family -> priority rank (`0` = highest). Empty = unranked (structural risk ordering only). */
