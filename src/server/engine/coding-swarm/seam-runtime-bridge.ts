@@ -120,6 +120,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
     | null
   /** One dedicated workspace container per swarm worker (absent when the run has no REPL pool). */
   readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
+  /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
+  readonly runScratchDir: string | null
 }
 
 /** Measured bridge state projected into the run's completion contract (never estimated). */
@@ -669,9 +671,11 @@ export function buildCodingSwarmRuntimeFromSeam(
   const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
   const pool = seam.swarmRuntime?.sandboxReplPool ?? null
   const surfaceDir = (): string | null => runtime.surfaceDir ?? null
+  const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const sandbox = pool
     ? createSeamSandbox({
         pool,
+        runScratchDir,
         ...(seam.signal ? { runSignal: seam.signal } : {}),
         bump: st.bump,
         surfaceDir,
@@ -714,6 +718,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     repo: createSeamRepoPort(seam.v9RepoDir, coverage.observeSourceRead, st.bump),
     ...observed,
     ...(openWorkspace ? { openWorkspace } : {}),
+    runScratchDir,
     ...(seam.v9Llm ? { llm: createSeamLlmPort(seam.v9Llm, allowedOrigins) } : {}),
     transcript: transcript.port,
     telemetry: {
