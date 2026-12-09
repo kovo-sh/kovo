@@ -10,12 +10,14 @@
  *     `kovo.fetchPageBundles` rounds (`har-scratch-sink.ts`, `prove-shared-plane.ts`); this module only counts frames;
  *   - `repo-tree.md` (+ `repo-files.txt` when the live seam seeded it): the `$0` repo topology digest
  *     (`discovery/repo-topology.ts`) the surface port serves; published into the plane when absent so both runtimes
- *     cite one path.
+ *     cite one path;
+ *   - `probe-coverage.jsonl`: deduplicated `(method, pathTemplate, persona, statusBucket)` lines appended after every
+ *     worker's `kovo-run` explore round (`appendProbeCoverage`), bounded by `PROBE_COVERAGE_PLANE_MAX_BYTES`.
  *
  * Inline renders are bounded by physical byte shares only (head-first, omissions counted and pointed at the full doc).
  */
 import { readFile } from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { detectOperationProtocol } from '../../core/coverage/obligation-priority.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
@@ -27,6 +29,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import type { ObservedSurfaceLine } from './coordinator-prompts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { PROBE_COVERAGE_PLANE_MAX_BYTES } from '../../run-safety-budgets.ts'
 
 /** Plane file holding the raw observed runtime surface. */
 export const OBSERVED_SURFACE_FILE = 'observed-surface.jsonl'
@@ -76,6 +79,66 @@ export function publishRepoTree(plane: RunSharedPlane, repoTree: string): string
   return planePath(plane, REPO_TREE_DOC)
 }
 
+/** Plane file holding the run's deduplicated explore probe coverage. */
+export const PROBE_COVERAGE_FILE = 'probe-coverage.jsonl'
+
+/**
+ * One probe-coverage line. Secret-free by construction: the method, the id-folded / query-stripped path template, the
+ * persona NAME (never its credential) and the status class; every field is already model-visible in the `[r<N>]` table.
+ */
+export interface ProbeCoverageRecord {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly persona: string
+  readonly statusBucket: string
+}
+
+/**
+ * Append the records not already in `probe-coverage.jsonl` (deduplicated against the file itself, so every worker of
+ * the run shares one set without per-run host state). Synchronous read + umask-immune atomic rewrite (mode 0644 for
+ * the container uid), so concurrent in-process workers never lose a line. Lines past `PROBE_COVERAGE_PLANE_MAX_BYTES`
+ * are dropped and returned as `dropped` for the caller's truncation counter.
+ */
+export function appendProbeCoverage(
+  plane: RunSharedPlane,
+  records: readonly ProbeCoverageRecord[],
+): { readonly appended: number; readonly dropped: number } {
+  const host = join(plane.hostDir, PROBE_COVERAGE_FILE)
+  let body = ''
+  try {
+    body = readFileSync(host, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // first append of the run: start empty
+  }
+  const seen = new Set(body.split('\n'))
+  let bytes = Buffer.byteLength(body, 'utf8')
+  let appended = 0
+  let dropped = 0
+  for (const r of records) {
+    const line = JSON.stringify({
+      method: r.method,
+      pathTemplate: r.pathTemplate,
+      persona: r.persona,
+      statusBucket: r.statusBucket,
+    })
+    if (seen.has(line)) continue
+    const lineBytes = Buffer.byteLength(line, 'utf8') + 1
+    if (bytes + lineBytes > PROBE_COVERAGE_PLANE_MAX_BYTES) {
+      dropped += 1
+      continue
+    }
+    seen.add(line)
+    body += `${line}\n`
+    bytes += lineBytes
+    appended += 1
+  }
+  if (appended > 0) {
+    mkdirShared(plane.hostDir)
+    writeFileAtomic(host, body, SHARED_FILE_MODE)
+  }
+  return { appended, dropped }
+}
+
 /** Raw frame count of the given wire-index files (non-empty lines; a file no worker appended yet counts 0). */
 export async function countWireIndexFrames(files: readonly string[]): Promise<number> {
   let frames = 0
@@ -104,7 +167,8 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
   return (
     `Run-shared plane (read-only, the same for every worker): ${plane.mountedAt} — ` +
     `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' kovo.browser / ` +
-    'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe.'
+    'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe; every kovo-run ' +
+    `explore round appends its (method, pathTemplate, persona, statusBucket) lines to ${PROBE_COVERAGE_FILE}.`
   )
 }
 
