@@ -5,8 +5,9 @@
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
 import { assertNever } from '../../run-status.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
+import type { HostOobCollectorCustody } from '../compiler/oob-custody-trace-assembly.ts'
 import { createHostFactLog } from '../compiler/trace-to-kernel.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
@@ -98,3 +99,40 @@ export function bindRecordedEvidence(
     evidence: { kind: 'recorded', factLog, recordedIds },
   }
 }
+
+/** Carrier shape of a host-minted OOB canary: `live` = a fetchable callback URL, `inert` = the bare (non-fetching) token. */
+export type ProveOobCarrier = 'live' | 'inert'
+
+/** One run-bound broker canary minted for `kovo.mint('oobCanary')`: `value` is what the script's handle substitutes to. */
+export interface ProveOobMint {
+  readonly token: string
+  readonly carrier: ProveOobCarrier
+  readonly value: string
+}
+
+/** One host-observed broker callback on a minted token (never script-supplied). */
+export interface ProveOobCallback {
+  readonly token: string
+  readonly protocol: string
+  readonly receivedAtMs: number
+}
+
+/**
+ * The prove host's OOB custody (SEAM-ADT-AUDIT). `bound`: the run's canary broker mints routable run-bound callback
+ * canaries, drains their callbacks (bounded by `deadlineMs` / `signal`) and exposes run-scoped collector custody for the
+ * kernel's `oob_custody` oracle. `unavailable`: no broker backs this host; `kovo.mint('oobCanary')` keeps its opaque
+ * handle and an OOB-rule round settles as the glue code `verify_backend_unavailable` (never a refutation).
+ */
+export type ProveOobCustodyPort =
+  | {
+      readonly kind: 'bound'
+      readonly mintOobCallback: (carrier: ProveOobCarrier) => ProveOobMint
+      readonly drainOobEvents: (
+        tokens: readonly string[],
+        bound: { readonly deadlineMs: number; readonly signal: AbortSignal },
+      ) => Promise<readonly ProveOobCallback[]>
+      readonly collector: (
+        sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
+      ) => HostOobCollectorCustody
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }

@@ -15,6 +15,7 @@ import { test } from 'node:test'
 import { obj, str } from '@earendil-works/pi-schema'
 import {
   classifyProviderFailure,
+  defaultExplicitProviderTimeouts,
   provider,
 } from '../src/server/runtime/llm/provider.ts'
 import type { UsageEvent } from '../src/server/runtime/llm/provider.ts'
@@ -290,7 +291,7 @@ test('H-25: End-to-end provider() round-trip delivers unmodified check_canary to
   const { models, model } = provider(
     { endpoint: `http://127.0.0.1:${addr.port}/v1`, model: 'mock-h25', protocol: 'responses', key: providerKey },
     'worker-investigation',
-    { secrets: vaultSecrets },
+    { secrets: vaultSecrets, timeouts: defaultExplicitProviderTimeouts },
   )
   const stream = models.stream(model, {
     systemPrompt: 'Run verification tools.',
@@ -370,9 +371,7 @@ test('H-26: SSE stream sending chunk 1 immediately and chunk 2 AFTER firstEventT
     { endpoint: `http://127.0.0.1:${addr.port}/v1`, model: 'mock-h26', protocol: 'responses', key: providerKey },
     'worker-investigation',
     {
-      firstEventTimeoutMs: 120,
-      idleTimeoutMs: 800,
-      totalTimeoutMs: 5_000,
+      timeouts: { kind: 'explicit', firstEventMs: 120, idleMs: 800, totalMs: 5_000 },
       onUsage: u => usages.push(u),
     },
   )
@@ -415,9 +414,7 @@ test('H-26: SSE server sending headers + ZERO bytes past firstEventTimeoutMs abo
     { endpoint: `http://127.0.0.1:${addr.port}/v1`, model: 'mock-zero-bytes', protocol: 'responses', key: providerKey },
     'worker-investigation',
     {
-      firstEventTimeoutMs: 120,
-      idleTimeoutMs: 3_000,
-      totalTimeoutMs: 6_000,
+      timeouts: { kind: 'explicit', firstEventMs: 120, idleMs: 3_000, totalMs: 6_000 },
     },
   )
 
@@ -453,9 +450,7 @@ test('H-26: Server hanging before response headers aborts cleanly at firstEventT
     { endpoint: `http://127.0.0.1:${addr.port}/v1`, model: 'mock-hang-headers', protocol: 'responses', key: providerKey },
     'worker-investigation',
     {
-      firstEventTimeoutMs: 120,
-      idleTimeoutMs: 3_000,
-      totalTimeoutMs: 6_000,
+      timeouts: { kind: 'explicit', firstEventMs: 120, idleMs: 3_000, totalMs: 6_000 },
     },
   )
 
@@ -495,9 +490,7 @@ test('H-26: Active stream that stalls after chunk 1 is still aborted by idleTime
     { endpoint: `http://127.0.0.1:${addr.port}/v1`, model: 'mock-idle-stall', protocol: 'responses', key: providerKey },
     'worker-investigation',
     {
-      firstEventTimeoutMs: 80,
-      idleTimeoutMs: 180,
-      totalTimeoutMs: 6_000,
+      timeouts: { kind: 'explicit', firstEventMs: 80, idleMs: 180, totalMs: 6_000 },
     },
   )
 

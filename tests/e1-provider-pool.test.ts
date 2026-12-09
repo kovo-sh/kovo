@@ -49,6 +49,7 @@ import {
   extractUsageFromSse,
   orderProfiles,
   provider,
+  defaultExplicitProviderTimeouts,
   providerPool,
   testProvider,
   type UsageEvent,
@@ -267,6 +268,9 @@ describe('Track E1: chat-completions protocol & SSE parsing', () => {
       {
         secrets: [{ value: vaultSecret, placeholder: '[persona:secret]' }],
         onUsage: ev => usageEvents.push(ev),
+        timeouts: defaultExplicitProviderTimeouts,
+      },
+      {
         fetch: async (url, init) => {
           capturedUrls.push(String(url))
           capturedAuthHeaders.push(new Headers(init?.headers).get('authorization'))
@@ -323,6 +327,9 @@ describe('Track E1: chat-completions protocol & SSE parsing', () => {
     const { models: truncModels, model: truncModel } = provider(
       makeProfile(),
       'worker-investigation',
+      {
+        timeouts: defaultExplicitProviderTimeouts,
+      },
       {
         fetch: async () => new Response(truncatedBody, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
       },
@@ -439,6 +446,8 @@ describe('Track E1: sessionId, prompt_cache_key, x-session-id & x-opencode-sessi
 
       const { models, model } = provider(tc.profile, 'worker-investigation', {
         sessionId: tc.sessionIdOpt,
+        timeouts: defaultExplicitProviderTimeouts,
+      }, {
         fetch: async (_url, init) => {
           seenHeaders = new Headers(init?.headers)
           seenBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -491,6 +500,8 @@ describe('Track E1: sessionId, prompt_cache_key, x-session-id & x-opencode-sessi
       let seen: Headers | null = null
       const { models, model } = provider(makeProfile({ id: 'oc-bare', endpoint: 'https://opencode.ai/inference/go/openai/v1' }), 'chain-planner', {
         runId: 'run-bare',
+        timeouts: defaultExplicitProviderTimeouts,
+      }, {
         fetch: async (_url, init) => {
           seen = new Headers(init?.headers)
           return new Response(chatSse([{ id: 'c-1', object: 'chat.completion.chunk', model: 'm', choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] }]), {
@@ -609,14 +620,14 @@ describe('Track E1: 3-tier priority failover, streak-1 429 cooldown & Morph burs
       const { models, model } = providerPool(profiles, 'worker-investigation', {
         runId,
         sessionId: 'sess-3tier',
-        fetch: fetchStub,
+        timeouts: defaultExplicitProviderTimeouts,
         maxTransportRetries: 0,
         onProfileFailure: (id, err, hard, meta) => {
           failureCallbacks.push({ id, hard, kind: meta?.kind, retryAfterMs: meta?.retryAfterMs })
           recordProfileFailure(id, err, hard, storage)
         },
         onProfileSuccess: id => recordProfileSuccess(id, storage),
-      })
+      }, { fetch: fetchStub })
 
       // Turn 1: hits Morph (300) -> 429 Retry-After: 30 -> fails over to OpenCode Go (200)
       const s1 = models.stream(model, {
@@ -774,38 +785,40 @@ describe('Track E1: 3-tier priority failover, streak-1 429 cooldown & Morph burs
 
       const calls: string[] = []
       let morphCallNo = 0
-      const { models, model } = providerPool(privateModelProfiles(storage), 'worker-investigation', {
-        fetch: async url => {
-          const host = new URL(String(url)).hostname
-          calls.push(host)
-          const headers: Record<string, string> = { 'content-type': 'text/event-stream' }
-          if (host === 'api.morphllm.com') {
-            morphCallNo += 1
-            if (morphCallNo === 1) {
-              // Steady=0, Burst=500000 -> keep using Morph!
-              headers['x-morph-ultra-uncached-input-remaining'] = '0'
-              headers['x-morph-ultra-uncached-input-burst-remaining'] = '500000'
-              headers['x-morph-ultra-uncached-input-burst-reset'] = '20'
-            } else {
-              // Both Steady=0 and Burst=0 -> trigger proactive 22s cooldown AFTER this 200 completes!
-              headers['x-morph-ultra-uncached-input-remaining'] = '0'
-              headers['x-morph-ultra-uncached-input-burst-remaining'] = '0'
-              headers['x-morph-ultra-uncached-input-burst-reset'] = '22'
-            }
+      const fetchStub: typeof fetch = async url => {
+        const host = new URL(String(url)).hostname
+        calls.push(host)
+        const headers: Record<string, string> = { 'content-type': 'text/event-stream' }
+        if (host === 'api.morphllm.com') {
+          morphCallNo += 1
+          if (morphCallNo === 1) {
+            // Steady=0, Burst=500000 -> keep using Morph!
+            headers['x-morph-ultra-uncached-input-remaining'] = '0'
+            headers['x-morph-ultra-uncached-input-burst-remaining'] = '500000'
+            headers['x-morph-ultra-uncached-input-burst-reset'] = '20'
+          } else {
+            // Both Steady=0 and Burst=0 -> trigger proactive 22s cooldown AFTER this 200 completes!
+            headers['x-morph-ultra-uncached-input-remaining'] = '0'
+            headers['x-morph-ultra-uncached-input-burst-remaining'] = '0'
+            headers['x-morph-ultra-uncached-input-burst-reset'] = '22'
           }
-          return new Response(
-            chatSse([{
-              id: `c-${calls.length}`,
-              object: 'chat.completion.chunk',
-              model: 'morph-dsv41flash-1017',
-              choices: [{ index: 0, delta: { role: 'assistant', content: `ok-${calls.length}` }, finish_reason: 'stop' }],
-            }]),
-            { status: 200, headers },
-          )
-        },
+        }
+        return new Response(
+          chatSse([{
+            id: `c-${calls.length}`,
+            object: 'chat.completion.chunk',
+            model: 'morph-dsv41flash-1017',
+            choices: [{ index: 0, delta: { role: 'assistant', content: `ok-${calls.length}` }, finish_reason: 'stop' }],
+          }]),
+          { status: 200, headers },
+        )
+      }
+
+      const { models, model } = providerPool(privateModelProfiles(storage), 'worker-investigation', {
+        timeouts: defaultExplicitProviderTimeouts,
         onProfileFailure: (id, err, hard) => recordProfileFailure(id, err, hard, storage),
         onProfileSuccess: id => recordProfileSuccess(id, storage),
-      })
+      }, { fetch: fetchStub })
 
       // Turn 1: Morph steady=0, burst=500000 -> succeeds and stays closed
       const t1 = models.stream(model, { systemPrompt: 's', messages: [{ role: 'user', content: '1', timestamp: Date.now() }], tools: [] })

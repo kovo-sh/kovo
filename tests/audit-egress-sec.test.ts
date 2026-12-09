@@ -74,7 +74,7 @@ import {
   formChromiumLaunchArgs,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import { provider, testProvider } from '../src/server/runtime/llm/provider.ts'
+import { defaultExplicitProviderTimeouts, provider, testProvider } from '../src/server/runtime/llm/provider.ts'
 import { buildSecretEncodingVariants } from '../src/server/redact.ts'
 import { modelProfiles } from '../src/server/storage/schema.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
@@ -407,6 +407,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
         key: 'sk-pin-test-1234',
       },
       'connection',
+      { timeouts: defaultExplicitProviderTimeouts },
       {
         resolveHost: async () => {
           resolveCount += 1

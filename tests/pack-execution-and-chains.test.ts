@@ -39,7 +39,12 @@ import {
   resolveProfileNoTokenWatchdogMs,
   sanitizeProviderStream,
 } from '../src/server/runtime/llm/provider-stream.ts'
-import { provider } from '../src/server/runtime/llm/provider.ts'
+import {
+  defaultExplicitProviderTimeouts,
+  defaultFirstEventTimeoutMs,
+  defaultTotalTimeoutMs,
+  provider,
+} from '../src/server/runtime/llm/provider.ts'
 import {
   type DockerRunner,
   LinuxWorkerBackend,
@@ -139,7 +144,12 @@ describe('execution prep: live SSE activity and watchdog thresholds (formerly v7
         { endpoint, model: 'mock-stream', protocol: 'responses', key: 'sk-test-stream-1234' },
         'worker-investigation',
         {
-          idleTimeoutMs: 120,
+          timeouts: {
+            kind: 'explicit',
+            firstEventMs: defaultFirstEventTimeoutMs,
+            idleMs: 120,
+            totalMs: defaultTotalTimeoutMs,
+          },
           onStreamActivity: () => { activities += 1 },
         },
       )

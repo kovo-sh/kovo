@@ -1,6 +1,6 @@
 /**
  * Worker container owner-PID liveness (H-31), split from the `worker-backend.ts` host-policy facade: PID-namespace
- * and `/proc/<pid>/stat` start-tick probes plus the namespace-safe "is the owner provably dead" decision the stale
+ * and `/proc/<pid>/stat` start-tick probes plus the namespace-safe owner liveness verdict (`OwnerLiveness`) the stale
  * container reaper applies to `kovo.owner_pid*` labels, and the cached worker image identity (`docker image inspect`).
  * The facade re-exports the public probes unchanged, and the lab `ContainerSupervisor` reuses the same probes (one
  * definition).
@@ -59,36 +59,38 @@ export function isOwnerPidAlive(pid: number): boolean {
 }
 
 /**
- * Namespace-safe owner liveness check (H-31):
- * - Returns `true` when the owner is provably dead in the **same** PID namespace
- *   (`ESRCH` or recycled PID whose `/proc/<pid>/stat` start time changed).
- * - Returns `false` when the owner is alive in the **same** PID namespace.
- * - Returns `null` when the container belongs to a **foreign** PID namespace (e.g. host CLI vs
- *   DooD container) so callers fall back to a foreign TTL instead of misreading `ESRCH`.
+ * Namespace-safe owner liveness verdict (H-31) for a `kovo.owner_pid*`-labelled worker container:
+ * - `dead`: provably dead in the **same** PID namespace (`ESRCH`, or a recycled PID whose `/proc/<pid>/stat` start
+ *   time changed).
+ * - `alive`: alive in the **same** PID namespace.
+ * - `foreign_ns`: the owner lives in a **foreign** PID namespace (e.g. host CLI vs DooD container), so local
+ *   `kill(pid, 0)` proves nothing either way; callers apply the foreign-owner TTL instead.
  */
-export function isOwnerProvablyDead(
+export type OwnerLiveness = 'dead' | 'alive' | 'foreign_ns'
+
+export function classifyOwnerLiveness(
   owner: { pid: number; pidNs?: string | null; startTime?: string | null },
   options: {
     currentPidNs?: string | null
     isPidAlive?: (pid: number) => boolean
     readPidStartTime?: (pid: number) => string | null
   } = {},
-): boolean | null {
+): OwnerLiveness {
   const pidNs = normalizeDockerLabel(owner.pidNs ?? undefined)
   const currentNs =
     options.currentPidNs !== undefined ? options.currentPidNs : currentPidNamespace()
   if (pidNs !== null && (!currentNs || pidNs !== currentNs)) {
-    return null
+    return 'foreign_ns'
   }
   const checkAlive = options.isPidAlive ?? isOwnerPidAlive
-  if (!checkAlive(owner.pid)) return true
+  if (!checkAlive(owner.pid)) return 'dead'
   const expectedStart = normalizeDockerLabel(owner.startTime ?? undefined)
   if (expectedStart !== null) {
     const readStart = options.readPidStartTime ?? readProcStartTicks
     const liveStart = readStart(owner.pid)
-    if (liveStart !== null && liveStart !== expectedStart) return true
+    if (liveStart !== null && liveStart !== expectedStart) return 'dead'
   }
-  return false
+  return 'alive'
 }
 
 export function parseOwnerPid(raw: string | undefined): number | null {

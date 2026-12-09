@@ -6,16 +6,20 @@
  *  2. Facade env-default functions read the live host environment at call time; explicit `env` still wins.
  *  3. The auto-pull gate runs before image-reference validation (opt-out stays a zero-Docker no-op).
  *  4. A cold `LinuxWorkerBackend` session round-trips over the NDJSON stdio channel and is reaped on close.
+ *  5. Both reapers (owner-scoped `removeInactive` + stale sweep) switch on the 3-way `OwnerLiveness` verdict: `alive`
+ *     is spared, `dead` is reaped, `foreign_ns` waits for the foreign-owner TTL (never read as alive or dead).
  */
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
 import * as facade from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   LinuxWorkerBackend,
   WarmWorkerPool,
+  classifyOwnerLiveness,
   dockerHost,
   ensureWorkerImageAvailable,
   warmPoolCapacity,
@@ -23,6 +27,7 @@ import {
   workerAutoPullEnabled,
   type DockerRunner,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { workerNamespace } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const PRE_SPLIT_VALUE_EXPORTS = [
@@ -53,6 +58,7 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'callGraphRequestSchema',
   'callGraphResultSchema',
   'callGraphSinkKindSchema',
+  'classifyOwnerLiveness',
   'cleanupLiveWorkerResources',
   'computeDockerVerifyHardwareCap',
   'currentPidNamespace',
@@ -64,7 +70,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'formatWorkerFailure',
   'installLiveExitHooks',
   'isOwnerPidAlive',
-  'isOwnerProvablyDead',
   'offlineScriptRequestSchema',
   'offlineScriptResultSchema',
   'prepareReposMount',
@@ -234,5 +239,113 @@ describe('worker-backend split facade', () => {
       capacity: 0,
     })
     await assert.rejects(session.exec('true', [], new AbortController().signal), /closed/)
+  })
+
+  it('classifies owner liveness three ways and both reapers honour every verdict', async () => {
+    const localNs = 'pid:[4026531836]'
+    const foreignNs = 'pid:[4026539999]'
+    const probes = { isPidAlive: (pid: number) => pid === 7, readPidStartTime: () => '50' }
+    assert.equal(
+      classifyOwnerLiveness(
+        { pid: 7, pidNs: localNs, startTime: '50' },
+        { currentPidNs: localNs, ...probes },
+      ),
+      'alive',
+    )
+    assert.equal(
+      classifyOwnerLiveness({ pid: 8, pidNs: localNs }, { currentPidNs: localNs, ...probes }),
+      'dead',
+    )
+    assert.equal(
+      classifyOwnerLiveness(
+        { pid: 7, pidNs: localNs, startTime: '49' },
+        { currentPidNs: localNs, ...probes },
+      ),
+      'dead',
+    )
+    // A live (or ESRCH) PID in a foreign namespace, or with an unknown local namespace, is never alive or dead.
+    assert.equal(
+      classifyOwnerLiveness({ pid: 7, pidNs: foreignNs }, { currentPidNs: localNs, ...probes }),
+      'foreign_ns',
+    )
+    assert.equal(
+      classifyOwnerLiveness({ pid: 8, pidNs: foreignNs }, { currentPidNs: localNs, ...probes }),
+      'foreign_ns',
+    )
+    assert.equal(
+      classifyOwnerLiveness({ pid: 7, pidNs: localNs }, { currentPidNs: null, ...probes }),
+      'foreign_ns',
+    )
+
+    const now = Date.now()
+    const fresh = now - 60_000
+    const expired = now - 40 * 60_000
+    const rowsOf = (tag: string) => {
+      const ids = {
+        alive: `${tag}a`,
+        dead: `${tag}d`,
+        foreignFresh: `${tag}f`,
+        foreignExpired: `${tag}e`,
+      }
+      const pad = (id: string) => id.padEnd(64, '0')
+      const name = () => `kovo-${crypto.randomUUID()}`
+      const rows = [
+        { id: pad(ids.alive), pid: 7, ns: localNs, created: fresh },
+        { id: pad(ids.dead), pid: 8, ns: localNs, created: fresh },
+        { id: pad(ids.foreignFresh), pid: 7, ns: foreignNs, created: fresh },
+        { id: pad(ids.foreignExpired), pid: 8, ns: foreignNs, created: expired },
+      ]
+      return {
+        ids: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, pad(v)])),
+        rows,
+        name,
+      }
+    }
+    const owned = rowsOf('a')
+    const stale = rowsOf('b')
+    const createdAt = '2026-11-25 00:00:00 +0000 UTC'
+    // removeInactive columns: id, name, created-at label, CreatedAt, session, owner pid, pid ns, start time.
+    const ownedRows = owned.rows
+      .map(r =>
+        [r.id, owned.name(), r.created, createdAt, 'other-sess', r.pid, r.ns, '50'].join('\t'),
+      )
+      .join('\n')
+    // removeStaleCreated columns: id, name, created-at label, CreatedAt, owner pid, pool, pid ns, start time, session.
+    const staleRows = stale.rows
+      .map(r =>
+        [r.id, stale.name(), r.created, createdAt, r.pid, 'pool', r.ns, '50', 'other-sess'].join(
+          '\t',
+        ),
+      )
+      .join('\n')
+    const removed: string[] = []
+    const backend = new LinuxWorkerBackend({
+      workspace: { id: 'ws-owner-liveness', directory: tmpdir() },
+      ownerPidNs: localNs,
+      foreignOwnerTtlMs: 30 * 60_000,
+      ...probes,
+      dockerRunner: async args => {
+        if (args[1] === 'ls') {
+          return args.some(a => a.startsWith(`label=${workerNamespace}=`)) ? ownedRows : staleRows
+        }
+        if (args[1] === 'rm') removed.push(...args.slice(args.indexOf('--force') + 1))
+        return ''
+      },
+    })
+    await backend.reclaimInactive()
+    for (const { ids } of [owned, stale]) {
+      assert.equal(removed.includes(ids.alive!), false, 'same-namespace live owner is spared')
+      assert.equal(removed.includes(ids.dead!), true, 'same-namespace dead owner is reaped')
+      assert.equal(
+        removed.includes(ids.foreignFresh!),
+        false,
+        'foreign namespace inside the TTL is spared',
+      )
+      assert.equal(
+        removed.includes(ids.foreignExpired!),
+        true,
+        'foreign namespace past the TTL is reaped',
+      )
+    }
   })
 })

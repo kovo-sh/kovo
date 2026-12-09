@@ -10,6 +10,7 @@ import type {
   CallRecorder,
   ProviderConfig,
   ProviderOptions,
+  ProviderTimeouts,
   TelemetryCallback,
   UsageCallback,
 } from './runtime/llm/provider.ts'
@@ -152,7 +153,6 @@ export interface ProviderRuntimePolicy {
 
 export interface ProviderOptionsForInput {
   runId?: string
-  profile?: RuntimePolicyProfileInput
   signal?: AbortSignal
   secrets?: SecretSource
   onUsage?: UsageCallback
@@ -163,18 +163,14 @@ export interface ProviderOptionsForInput {
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void
   beforeCall?: () => void
   record?: CallRecorder
-  fetch?: typeof fetch
-  resolveHost?: (hostname: string) => Promise<string[]>
   maxCalls?: number
   maxTransportRetries?: number
   transportRetryBaseMs?: number
   maxRequestBytes?: number
   responseLimit?: number
   thinkingLevel?: ThinkingLevel
-  firstEventTimeoutMs?: number
-  idleTimeoutMs?: number
-  totalTimeoutMs?: number
-  env?: NodeJS.ProcessEnv
+  /** Timeout source; omitted = `{ kind: 'policy' }` (recomputed per failover candidate). */
+  timeouts?: ProviderTimeouts
 }
 
 const DEFAULT_FLASH_MODEL_NORMALIZED = DEFAULT_PROVIDER.model.trim().toLowerCase()
@@ -563,9 +559,8 @@ function extractRunId(run: { id?: string } | string | null | undefined, fallback
  * Single authoritative `ProviderOptions` builder used by all auxiliary and connection call sites
  * (`approval-judge`, `dedupe`, `patch-workflow`, `testProvider`).
  *
- * Derives policy timeouts from `resolveProviderRuntimePolicy`, injects `runId` and telemetry hooks,
- * and marks `runtimePolicyManaged: true` (when timeouts are not explicitly overridden) so
- * `providerPool` recomputes per-candidate timeouts, compaction reserve, and pricing on failover.
+ * Injects `runId` and telemetry hooks, and defaults `timeouts` to `{ kind: 'policy' }` so `providerPool` recomputes per-candidate timeouts,
+ * compaction reserve, and pricing on failover (`{ kind: 'explicit', ... }` pins all three windows).
  */
 export function providerOptionsFor(
   run: { id?: string } | string | null | undefined,
@@ -573,17 +568,7 @@ export function providerOptionsFor(
   purpose: ProviderCallPurpose,
   overrides: ProviderOptionsForInput = {},
 ): ProviderOptions {
-  const policy = resolveProviderRuntimePolicy(overrides.profile, {
-    role,
-    purpose,
-    thinkingLevel: overrides.thinkingLevel,
-    env: overrides.env,
-  })
   const runId = extractRunId(run, overrides.runId)
-  const hasExplicitTimeouts =
-    overrides.firstEventTimeoutMs !== undefined ||
-    overrides.idleTimeoutMs !== undefined ||
-    overrides.totalTimeoutMs !== undefined
 
   return {
     ...(overrides.signal ? { signal: overrides.signal } : {}),
@@ -601,15 +586,10 @@ export function providerOptionsFor(
     ...(overrides.onProfileSuccess ? { onProfileSuccess: overrides.onProfileSuccess } : {}),
     ...(overrides.onProfileFailure ? { onProfileFailure: overrides.onProfileFailure } : {}),
     ...(overrides.onCandidatePolicy ? { onCandidatePolicy: overrides.onCandidatePolicy } : {}),
-    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
-    ...(overrides.resolveHost ? { resolveHost: overrides.resolveHost } : {}),
     ...(runId ? { runId } : {}),
     roleAffinity: role,
     purpose,
     ...(overrides.thinkingLevel !== undefined ? { thinkingLevel: overrides.thinkingLevel } : {}),
-    firstEventTimeoutMs: overrides.firstEventTimeoutMs ?? policy.firstEventTimeoutMs,
-    idleTimeoutMs: overrides.idleTimeoutMs ?? policy.idleTimeoutMs,
-    totalTimeoutMs: overrides.totalTimeoutMs ?? policy.totalTimeoutMs,
-    runtimePolicyManaged: !hasExplicitTimeouts,
+    timeouts: overrides.timeouts ?? { kind: 'policy' },
   }
 }

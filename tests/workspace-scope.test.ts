@@ -1,7 +1,8 @@
 /**
  * Deployed-app workspace scope: a single live origin receives only the deployed monorepo app + its workspace deps,
  * never the routes of undeployed sibling apps; single-app repos and non-discriminated monorepos fail open with full
- * route parity; the route-IR walker prunes out-of-scope app trees before they consume the `maxFiles` budget.
+ * route parity (routes come from each app's declared OpenAPI document); the route-IR walker prunes out-of-scope app
+ * trees before they consume the `maxFiles` budget.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import { codeRoutesProviders } from '../src/server/discovery/providers/code-routes.ts'
-import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
+import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import {
   DEFAULT_ROUTE_IR_BUDGET,
   isPathInRelRoots,
@@ -40,7 +41,22 @@ function fixture(files: Record<string, string>, base?: string): string {
 const pkg = (name: string, dependencies: Record<string, string> = {}): string =>
   JSON.stringify({ name, dependencies })
 
-/** Deployed Remix + tRPC + Express app, undeployed Hono aux app, undeployed Next docs app, shared `packages/lib`. */
+/** Minimal OpenAPI 3 document declaring `methods` per path (`{id}` templates). */
+const oas = (paths: Record<string, readonly string[]>): string =>
+  JSON.stringify({
+    openapi: '3.0.0',
+    paths: Object.fromEntries(
+      Object.entries(paths).map(([p, ms]) => [
+        p,
+        Object.fromEntries(ms.map(m => [m, { responses: {} }])),
+      ]),
+    ),
+  })
+
+/**
+ * Deployed Remix + tRPC + Express app, undeployed Hono aux app, undeployed Next docs app, shared `packages/lib`; each app
+ * declares its HTTP routes in an `openapi.json`.
+ */
 const MONOREPO: Record<string, string> = {
   'package.json': JSON.stringify({
     name: 'fx',
@@ -60,16 +76,19 @@ const MONOREPO: Record<string, string> = {
   'apps/web/server.ts':
     "import express from 'express'\nconst app = express()\n" +
     "app.get('/api/projects/:id', (req, res) => res.json({}))\napp.post('/api/projects', (req, res) => res.json({}))\napp.listen(3000)\n",
+  'apps/web/openapi.json': oas({ '/api/projects/{id}': ['get'], '/api/projects': ['post'] }),
   'apps/web/src/tenant.ts':
     "export const h = (req: { headers: Record<string, string> }) => req.headers['x-org-id']\n",
   'apps/aux/package.json': pkg('@fx/aux', { hono: '4' }),
   'apps/aux/src/index.ts':
     "import { Hono } from 'hono'\nconst app = new Hono()\napp.get('/aux/jobs', c => c.json({}))\nexport default app\n",
+  'apps/aux/openapi.json': oas({ '/aux/jobs': ['get'] }),
   'apps/aux/src/tenant.ts':
     "export const h = (req: { headers: Record<string, string> }) => req.headers['x-workspace-id']\n",
   'apps/docs/package.json': pkg('@fx/docs', { next: '15', react: '19' }),
   'apps/docs/app/guides/page.tsx': 'export default function G() { return null }\n',
   'apps/docs/app/api/search/route.ts': 'export async function GET() { return Response.json({}) }\n',
+  'apps/docs/openapi.json': oas({ '/api/search': ['get'] }),
   'packages/lib/package.json': pkg('@fx/lib'),
   'packages/lib/src/auth.ts':
     "import jwt from 'jsonwebtoken'\nexport const check = (t: string) => jwt.verify(t, 'k')\n",
@@ -140,9 +159,7 @@ describe('code-routes provider workspace scope', () => {
   test('single-app repo keeps 100% route parity (allowedRelRoots === null)', async () => {
     const root = fixture({
       'package.json': pkg('solo', { express: '4' }),
-      'src/server.ts':
-        "import express from 'express'\nconst app = express()\napp.get('/a', (q, s) => s.end())\n" +
-        "app.put('/b/:id', (q, s) => s.end())\napp.delete('/c/:id', (q, s) => s.end())\napp.listen(1)\n",
+      'openapi.json': oas({ '/a': ['get'], '/b/{id}': ['put'], '/c/{id}': ['delete'] }),
     })
     assert.equal(
       resolveDeployedWorkspaceScope({ repoDir: root, allowedOrigins: [ORIGIN] }).allowedRelRoots,
@@ -152,7 +169,10 @@ describe('code-routes provider workspace scope', () => {
       resolveWorkspaceRootScope({ root, allowedOrigins: [ORIGIN] }).allowedRelRoots,
       null,
     )
-    const unscoped = extractRouteGuardIR({ root }).records.filter(r => r.protocol === 'http')
+    const unscoped = extractDeclaredRouteIR({
+      source: { kind: 'root', root, allowedRelRoots: null },
+      signal: null,
+    }).records.filter(r => r.protocol === 'http')
     const delta = await codeRoutes(root, [ORIGIN])
     assert.equal(unscoped.length, 3)
     assert.equal(delta.endpoints.length, unscoped.length)
@@ -170,10 +190,10 @@ describe('route-IR walker allowedRelRoots', () => {
     for (let i = 0; i < 40; i++) files[`apps/aaa-sibling/f${i}.ts`] = 'export const x = 1\n'
     const root = fixture(files)
     const budget = { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 }
-    const unscoped = walkRouteIRFiles(root, budget)
+    const unscoped = walkRouteIRFiles(root, 'source', budget)
     assert.ok(unscoped.truncated.some(t => t.budget === 'maxFiles'))
     assert.ok(!unscoped.files.some(f => f.path.startsWith('apps/web/')))
-    const scoped = walkRouteIRFiles(root, budget, undefined, ['apps/web'])
+    const scoped = walkRouteIRFiles(root, 'source', budget, undefined, ['apps/web'])
     assert.deepEqual(
       scoped.files.map(f => f.path),
       ['apps/web/a.ts', 'apps/web/b.ts'],

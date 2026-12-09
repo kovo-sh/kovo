@@ -26,6 +26,7 @@ import {
 import type { LeadCandidate } from './lead-admission.ts'
 import type { ReviewLeadEscrow } from './lead-escrow.ts'
 import { classifyKernelRejectCode, isHardDropRejectClass } from './reject-lattice.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 /** One structured kernel rejection (codes + ids only; never reason prose or bodies). */
 export interface LeadRejectionObservation {
@@ -82,7 +83,6 @@ export interface LeadRejectionTapDeps {
 }
 
 const OP_HINT_RE = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 const is2xx = (s: number): boolean => s >= 200 && s <= 299
 const lower = (v: string | null | undefined): string => (v ?? '').trim().toLowerCase()
 
@@ -116,7 +116,7 @@ function toHostExchange(
   const handle = ex.persona?.trim() || null
   const meta = handle ? personas.get(handle) : undefined
   const ok = is2xx(ex.status)
-  const digest = READ_METHODS.has(method) && ok ? stateDigest(ex) : undefined
+  const digest = isReplaySafeReadMethod(method) && ok ? stateDigest(ex) : undefined
   const kind: LeadHostExchange['kind'] =
     ex.exchangeId === probeId
       ? 'probe'

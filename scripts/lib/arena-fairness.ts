@@ -15,6 +15,8 @@
  *     `unknown_termination`) are non-budget stops: a missing termination reason never reads as `completed`.
  *   - `TARGET_LIVENESS_LOST` — the target answered the pre-cell probe but not the post-cell probe, or the cell's
  *     transport saw `ECONNREFUSED` (errno code on the error / cause chain).
+ *   - `PERSONA_AUTH_DEAD` — a credentialed persona's broker-framed credentials were refused by the live target before
+ *     the cell started (`lib/arena-persona-liveness.ts`); the cell fails fast instead of burning budget on 401s.
  */
 import { spawnSync } from 'node:child_process'
 import type { KovoScanRuntime } from '../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -215,8 +217,27 @@ export interface LivenessProbe {
   readonly error: string | null
 }
 
-/** Wall-clock bound of one liveness probe request. */
-const LIVENESS_PROBE_TIMEOUT_MS = 5_000
+/** Wall-clock bound of one liveness probe request (target and persona-auth probes alike). */
+export const LIVENESS_PROBE_TIMEOUT_MS = 5_000
+
+/** Fairness violation: a credentialed persona's session was dead on the live target before the cell started. */
+export const PERSONA_AUTH_DEAD = 'PERSONA_AUTH_DEAD'
+
+/** Host-attested stop reason of a cell the persona-auth gate failed before any engine (or LLM) call. */
+export const PERSONA_AUTH_DEAD_STOP_REASON = 'persona_auth_dead'
+
+/** Why a persona's credentials were judged dead: refused outright, or redirected exactly like an anonymous caller. */
+export type PersonaAuthDeadReason = 'auth_status' | 'anonymous_redirect'
+
+/** Secret-free one-line `PERSONA_AUTH_DEAD` report: persona handle + HTTP status only (never cookies / tokens). */
+export function formatPersonaAuthDead(o: {
+  readonly target: string
+  readonly persona: string
+  readonly status: number
+  readonly reason: PersonaAuthDeadReason
+}): string {
+  return `${PERSONA_AUTH_DEAD} ${JSON.stringify(o)}`
+}
 
 export type LivenessFetch = (url: string, init: RequestInit) => Promise<{ status: number }>
 
@@ -259,18 +280,37 @@ export function targetDied(l: CellLiveness): boolean {
   return false
 }
 
+/**
+ * Run one operator hook (`sh -c`, target name in `KOVO_ARENA_TARGET`, base URL in `KOVO_ARENA_TARGET_URL`, plus
+ * `extraEnv`); returns a secret-free error or null. Shared by the target restart and persona refresh hooks.
+ */
+export function runArenaHook(o: {
+  readonly label: string
+  readonly cmd: string
+  readonly target: string
+  readonly targetUrl: string | null
+  readonly extraEnv: Readonly<Record<string, string>>
+}): string | null {
+  const run = spawnSync('sh', ['-c', o.cmd], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: {
+      ...process.env,
+      ...o.extraEnv,
+      KOVO_ARENA_TARGET: o.target,
+      KOVO_ARENA_TARGET_URL: o.targetUrl ?? '',
+    },
+  })
+  if (run.error) return `${o.label} failed: ${run.error.message}`
+  return run.status === 0 ? null : `${o.label} exited ${run.status ?? run.signal}`
+}
+
 /** Run the operator's target restart hook (`sh -c`, target name in `KOVO_ARENA_TARGET`); returns an error or null. */
 export function runRestartHook(
   cmd: string,
   target: string,
   targetUrl: string | null,
 ): string | null {
-  const run = spawnSync('sh', ['-c', cmd], {
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: { ...process.env, KOVO_ARENA_TARGET: target, KOVO_ARENA_TARGET_URL: targetUrl ?? '' },
-  })
-  if (run.error) return `restart hook failed: ${run.error.message}`
-  return run.status === 0 ? null : `restart hook exited ${run.status ?? run.signal}`
+  return runArenaHook({ label: 'restart hook', cmd, target, targetUrl, extraEnv: {} })
 }
 
 /** Outcome of one liveness-guarded cell: its value or its thrown error. */

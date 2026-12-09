@@ -1,7 +1,7 @@
 /**
  * R2-13: Provider fault-injection contract test suite.
  *
- * Covers the full fault matrix against a deterministic stub transport (`options.fetch`) plus
+ * Covers the full fault matrix against a deterministic stub transport (`ProviderTestSeams.fetch`) plus
  * `evaluateRoleProviderCircuit` and `evaluateTier3Approval` integration:
  *   1. HTTP 429 with `Retry-After` (seconds & HTTP-date) -> typed `ProviderFailureError`
  *      (`kind: 'rate_limited'`, `retryAfterMs`, `emitted: false`, `retryable: true`).
@@ -38,7 +38,10 @@ import {
   classifyProviderFailure,
   evaluateRoleProviderCircuit,
   providerPool,
+  type ProviderOptions,
+  type ProviderTimeouts,
 } from '../src/server/runtime/llm/provider.ts'
+import { resolveProviderTimeouts } from '../src/server/runtime/llm/provider-core-options.ts'
 import { makeStore } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -90,20 +93,24 @@ function responsesTextStreamBody(text: string): string {
   ])
 }
 
+const FAULT_TIMEOUTS: ProviderTimeouts = { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 5_000 }
+
+function explicitTimeouts(firstEventMs: number, idleMs: number, totalMs: number): ProviderTimeouts {
+  return { kind: 'explicit', firstEventMs, idleMs, totalMs }
+}
+
 async function drainPoolStream(
   profiles: readonly ResolvedModelProfile[],
   fetchImpl: typeof fetch,
-  extraOptions: Partial<Parameters<typeof providerPool>[2]> = {},
+  extraOptions: Partial<ProviderOptions> = {},
 ) {
-  const { models, model } = providerPool(profiles, 'worker-investigation', {
-    fetch: fetchImpl,
+  const options: ProviderOptions = {
     maxTransportRetries: 0,
     transportRetryBaseMs: 0,
-    firstEventTimeoutMs: 2_000,
-    idleTimeoutMs: 2_000,
-    totalTimeoutMs: 5_000,
+    timeouts: FAULT_TIMEOUTS,
     ...extraOptions,
-  })
+  }
+  const { models, model } = providerPool(profiles, 'worker-investigation', options, { fetch: fetchImpl })
   const stream = models.stream(model, {
     systemPrompt: 'Fault injection probe.',
     messages: [{ role: 'user', content: 'Run check.', timestamp: Date.now() }],
@@ -289,6 +296,47 @@ test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/40
 // 2. Mid-stream drop & stream silence / stall fault injection
 // ============================================================================
 
+test('R2-13.2b: ProviderTimeouts ADT resolves exhaustively; explicit windows reach every failover candidate', async () => {
+  const policyWindows = { firstEventTimeoutMs: 31_000, idleTimeoutMs: 41_000, totalTimeoutMs: 91_000 }
+  assert.deepEqual(resolveProviderTimeouts({ kind: 'policy' }, policyWindows), {
+    firstEventMs: 31_000,
+    idleMs: 41_000,
+    totalMs: 91_000,
+  })
+  assert.deepEqual(resolveProviderTimeouts(explicitTimeouts(60, 70, 80), policyWindows), {
+    firstEventMs: 60,
+    idleMs: 70,
+    totalMs: 80,
+  })
+  const bogus: ProviderTimeouts = JSON.parse('{"kind":"managed"}')
+  assert.throws(() => resolveProviderTimeouts(bogus, policyWindows), /Unknown provider timeouts kind/)
+
+  // Both candidates hang before the first event: the explicit 60ms first-event window (not the 20s+ policy
+  // window) must apply to the primary AND the failover candidate, so the whole pool fails fast.
+  const hits: string[] = []
+  const startedAt = Date.now()
+  let stallErr: unknown
+  try {
+    const { result } = await drainPoolStream(
+      [makeProfile({ id: 'prof-a', priority: 100 }), makeProfile({ id: 'prof-b', priority: 90 })],
+      async (input, init) => {
+        hits.push(String(input))
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')), { once: true })
+        })
+      },
+      { timeouts: explicitTimeouts(60, 200, 2_000), maxTransportRetries: 0 },
+    )
+    stallErr = result.stopReason === 'error' ? classifyProviderFailure(result.errorMessage) : undefined
+  } catch (err) {
+    stallErr = err
+  }
+  assert.ok(stallErr instanceof ProviderFailureError, `expected typed stall failure, got ${String(stallErr)}`)
+  assert.equal(stallErr.kind, 'stall')
+  assert.equal(hits.length, 2, 'primary and failover candidate must both be attempted')
+  assert.ok(Date.now() - startedAt < 3_000, 'explicit first-event window must bound every candidate')
+})
+
 test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFailureError with accurate emitted flag', async () => {
   const profile = makeProfile()
 
@@ -300,7 +348,7 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
       async (_input, init) => new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')), { once: true })
       }),
-      { firstEventTimeoutMs: 60, idleTimeoutMs: 200, totalTimeoutMs: 2_000, maxTransportRetries: 0 },
+      { timeouts: explicitTimeouts(60, 200, 2_000), maxTransportRetries: 0 },
     )
   } catch (err) {
     stallFirstErr = err
@@ -310,7 +358,7 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
   assert.equal(stallFirstErr.emitted, false)
   assert.equal(stallFirstErr.retryable, true)
 
-  // (b) Mid-stream silence (emits one delta, then hangs past idleTimeoutMs)
+  // (b) Mid-stream silence (emits one delta, then hangs past the explicit idle window)
   const encoder = new TextEncoder()
   const { result: idleRes } = await drainPoolStream(
     [profile],
@@ -322,12 +370,12 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
             { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg_idle', role: 'assistant', content: [], status: 'in_progress' } },
             { type: 'response.output_text.delta', output_index: 0, delta: 'half-way ' },
           ])))
-          // Never close -> triggers idleTimeoutMs
+          // Never close -> triggers the explicit idle window
         },
       })
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
     },
-    { firstEventTimeoutMs: 500, idleTimeoutMs: 70, totalTimeoutMs: 2_000, maxTransportRetries: 0 },
+    { timeouts: explicitTimeouts(500, 70, 2_000), maxTransportRetries: 0 },
   )
   assert.equal(idleRes.stopReason, 'error')
   const classifiedIdle = classifyProviderFailure(idleRes.errorMessage, { emitted: true })
@@ -352,7 +400,7 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
       })
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
     },
-    { firstEventTimeoutMs: 500, idleTimeoutMs: 500, totalTimeoutMs: 2_000, maxTransportRetries: 0 },
+    { timeouts: explicitTimeouts(500, 500, 2_000), maxTransportRetries: 0 },
   )
   assert.equal(dropRes.stopReason, 'error')
   const classifiedDrop = classifyProviderFailure(dropRes.errorMessage, { emitted: true })

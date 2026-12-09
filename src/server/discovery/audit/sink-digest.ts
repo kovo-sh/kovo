@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { StaticSurfaceIndex, StaticSurfaceRow } from '../../storage/repos/run-funnel-ledger.ts'
-import type { RouteIRResult } from '../route-ir/index.ts'
+import type { RouteIRResult } from '../route-ir/types.ts'
 import {
   enclosingSymbolAt,
   type RepoSourceIndex,

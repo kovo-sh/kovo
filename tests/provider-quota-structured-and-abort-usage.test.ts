@@ -91,16 +91,24 @@ test('classifyProviderFailure keeps a structured rate-limit 429 retryable and a 
 
 async function runOnce(
   fetchImpl: typeof fetch,
-  timeouts: { firstEventTimeoutMs: number; totalTimeoutMs: number },
+  timeouts: { firstEventMs: number; totalMs: number },
 ) {
   const usages: UsageEvent[] = []
-  const { models, model } = provider(profile, 'worker-investigation', {
-    ...timeouts,
-    idleTimeoutMs: 1_000,
-    maxTransportRetries: 0,
-    onUsage: usage => usages.push(usage),
-    fetch: fetchImpl,
-  })
+  const { models, model } = provider(
+    profile,
+    'worker-investigation',
+    {
+      timeouts: {
+        kind: 'explicit',
+        firstEventMs: timeouts.firstEventMs,
+        idleMs: 1_000,
+        totalMs: timeouts.totalMs,
+      },
+      maxTransportRetries: 0,
+      onUsage: usage => usages.push(usage),
+    },
+    { fetch: fetchImpl },
+  )
   const stream = models.stream(model, {
     systemPrompt: 'Defensive QA check.',
     messages: [{ role: 'user', content: 'Summarize the observation.', timestamp: Date.now() }],
@@ -136,7 +144,7 @@ test('a 429 with a structured rate-limit body surfaces as a rate limit, not quot
         status: 429,
         headers: { 'content-type': 'application/json' },
       }),
-    { firstEventTimeoutMs: 1_000, totalTimeoutMs: 1_500 },
+    { firstEventMs: 1_000, totalMs: 1_500 },
   )
   assert.equal(result.stopReason, 'error')
   assert.match(result.errorMessage ?? '', /rate limit was reached/i)
@@ -145,8 +153,8 @@ test('a 429 with a structured rate-limit body surfaces as a rate limit, not quot
 
 test('a first-event stall before any response records the prompt spend once as an abort estimate', async () => {
   const { usages, result } = await runOnce(hangUntilAborted, {
-    firstEventTimeoutMs: 80,
-    totalTimeoutMs: 1_500,
+    firstEventMs: 80,
+    totalMs: 1_500,
   })
   assert.equal(result.stopReason, 'error')
   assertSingleAbortEstimate(usages)
@@ -154,8 +162,8 @@ test('a first-event stall before any response records the prompt spend once as a
 
 test('a total-timeout abort before any response records the prompt spend once as an abort estimate', async () => {
   const { usages, result } = await runOnce(hangUntilAborted, {
-    firstEventTimeoutMs: 1_000,
-    totalTimeoutMs: 80,
+    firstEventMs: 1_000,
+    totalMs: 80,
   })
   assert.equal(result.stopReason, 'error')
   assertSingleAbortEstimate(usages)
@@ -175,8 +183,8 @@ test('headers without any streamed chunk then a first-event stall records exactl
       },
     )
   const { usages, result } = await runOnce(silentStream, {
-    firstEventTimeoutMs: 80,
-    totalTimeoutMs: 1_500,
+    firstEventMs: 80,
+    totalMs: 1_500,
   })
   assert.equal(result.stopReason, 'error')
   assertSingleAbortEstimate(usages)
@@ -189,8 +197,8 @@ test('a non-abort network failure before any response records no usage', async (
     })
   }
   const { usages, result } = await runOnce(refused, {
-    firstEventTimeoutMs: 1_000,
-    totalTimeoutMs: 1_500,
+    firstEventMs: 1_000,
+    totalMs: 1_500,
   })
   assert.equal(result.stopReason, 'error')
   assert.equal(usages.length, 0)

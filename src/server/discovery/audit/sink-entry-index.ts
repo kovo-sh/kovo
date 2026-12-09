@@ -5,9 +5,13 @@
 import ts from 'typescript'
 import * as rsb from '../../run-safety-budgets.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
-import { isPassthroughMiddlewareFn } from '../route-ir/ts-extractors.ts'
+import { isPassthroughMiddlewareFn } from './middleware-passthrough.ts'
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
-import { anchorRouteIrEntryFiles, repoRelSourcePath } from '../route-ir/walker.ts'
+import {
+  anchorRouteIrEntryFiles,
+  isDeclaredSpecPath,
+  repoRelSourcePath,
+} from '../route-ir/walker.ts'
 import * as dao from './data-access-obligations.ts'
 import { staticEarlyBypass, strip } from './middleware-path-bypass.ts'
 import * as cg from './sink-callgraph-binder.ts'
@@ -32,18 +36,21 @@ export function buildSinkEntryIndex(input: {
   // Server-first 50k-file walk (the Code Auditor sink-index budget): the 20k DAO default truncated 23k-file monorepos.
   const budgets = rsb.resolveCodeAuditorSinkScanBudgets({})
   const walked = cg.walkRelRoots(input, budgets, dao.buildRepoSourceIndex)
-  const routeIr = input.routeIr.map(r => ({
-    ...r,
-    sourceFile: repoRelSourcePath(input.repoDir, r.sourceFile),
-    ...(r.guardOrigins
-      ? {
-          guardOrigins: r.guardOrigins.map(o => ({
-            ...o,
-            file: repoRelSourcePath(input.repoDir, o.file),
-          })),
-        }
-      : {}),
-  }))
+  // Code-anchored records only: a declared-spec operation (`openapi.yaml:12`) has no handler body to bind or anchor.
+  const routeIr = input.routeIr
+    .filter(r => !isDeclaredSpecPath(r.sourceFile))
+    .map(r => ({
+      ...r,
+      sourceFile: repoRelSourcePath(input.repoDir, r.sourceFile),
+      ...(r.guardOrigins
+        ? {
+            guardOrigins: r.guardOrigins.map(o => ({
+              ...o,
+              file: repoRelSourcePath(input.repoDir, o.file),
+            })),
+          }
+        : {}),
+    }))
   const entryFiles = routeIr.map(r => r.sourceFile).filter(f => cg.underRelRoots(f, walked.roots))
   // Physical OOM ceilings only (the operator-tunable walk default must not decide which routes resolve).
   const hard = rsb.DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS

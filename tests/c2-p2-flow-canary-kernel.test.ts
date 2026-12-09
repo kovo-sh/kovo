@@ -277,6 +277,13 @@ test('flow-canary static guard: oracle has zero protocol / parser imports and ne
   const resolved = specifiers.map(s => (s.startsWith('.') ? resolve(dirname(ORACLE_PATH), s) : s))
   const protocolDir = join(ROOT, 'src', 'server', 'protocol')
   assert.deepEqual(resolved.filter(s => s.startsWith(protocolDir) || s.startsWith('<')), [], 'no src/server/protocol/ or dynamic imports')
-  assert.deepEqual(specifiers, ['node:crypto'], 'the byte-level oracle imports only node:crypto (OOB custody HMAC): no codec, parser, or fact-graph dependency')
+  const METHOD_SEMANTICS = '../../core/http/method-semantics.ts'
+  assert.deepEqual(specifiers, ['node:crypto', METHOD_SEMANTICS],
+    'the byte-level oracle imports only node:crypto (OOB custody HMAC) + the canonical method table: no codec / parser / fact-graph')
+  // C42-W1-09: the shared method table stays a zero-import leaf, so the oracle's transitive closure is unchanged.
+  const leafPath = resolve(dirname(ORACLE_PATH), METHOD_SEMANTICS)
+  const leaf = ts.createSourceFile(leafPath, readFileSync(leafPath, 'utf8'), ts.ScriptTarget.Latest, true)
+  const leafImports = leaf.statements.filter(n => ts.isImportDeclaration(n) || ts.isExportDeclaration(n))
+  assert.equal(leafImports.length, 0, 'method-semantics is a zero-import leaf')
   assert.deepEqual(calls.filter(c => c === 'JSON.parse'), [], 'never parses structured bodies')
 })

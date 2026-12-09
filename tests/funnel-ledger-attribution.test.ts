@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { newRun } from '../src/domain.ts'
-import { lineKey, sinkKey } from '../src/server/discovery/audit/sink-digest.ts'
+import { lineKey } from '../src/server/discovery/audit/sink-digest.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -49,6 +49,13 @@ function fixtureRepo(): string {
       'app.listen(3000)',
       '',
     ].join('\n'),
+    'openapi.json': JSON.stringify({
+      openapi: '3.0.0',
+      paths: {
+        '/api/tools/run': { get: { parameters: [{ name: 'target', in: 'query' }], responses: {} } },
+        '/api/items/{id}': { get: { responses: {} } },
+      },
+    }),
   }
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
@@ -104,29 +111,21 @@ describe('funnel ledger attribution', () => {
       const repo = fixtureRepo()
       const surface = buildSurface(store, runId, repo)
       surface.release()
-      assert.ok(surface.sinkHypotheses.length > 0, 'fixture compiles a sink hypothesis')
       const rows = store.client
         .prepare('SELECT * FROM static_surface_rows WHERE run_id = ? ORDER BY row_kind, sink_line')
         .all(runId) as Array<Record<string, unknown>>
       const routes = rows.filter(r => r.row_kind === 'route')
       const sinks = rows.filter(r => r.row_kind === 'sink_hypothesis')
-      assert.ok(routes.length >= 2, 'one route row per route IR record')
+      assert.equal(routes.length, 2, 'one route row per declared-spec route IR record')
       assert.equal(sinks.length, surface.sinkHypotheses.length)
       for (const r of rows) {
         assert.match(String(r.sink_key), HEX64)
         assert.match(String(r.line_key), HEX64)
       }
-      const sink = sinks[0]!
-      assert.equal(
-        sink.sink_key,
-        sinkKey('server.ts', 'runTool'),
-        'sink_key = (file, enclosing function)',
-      )
-      assert.equal(sink.line_key, lineKey('server.ts', Number(sink.sink_line)))
-      assert.equal(sink.family, 'high_impact')
-      assert.equal(sink.method, 'GET')
-      assert.equal(sink.path_template, '/api/tools/run')
-      assert.equal(sink.truncated, 0)
+      const run = routes.find(r => r.path_template === '/api/tools/run')!
+      assert.equal(run.method, 'GET')
+      assert.equal(run.sink_file, 'openapi.json')
+      assert.equal(run.line_key, lineKey('openapi.json', Number(run.sink_line)))
       assert.ok(!JSON.stringify(rows).includes(BODY_TOKEN), 'zero raw source in any row')
 
       const [persisted] = runEvents(store, runId, 'session.static_surface.index_persisted')
@@ -136,11 +135,10 @@ describe('funnel ledger attribution', () => {
       assert.ok(Number(persisted.persisted) > 0)
       assert.equal(persisted.truncated, false)
       const [digest] = runEvents(store, runId, 'session.sink_compiler.digest')
-      assert.equal(digest?.distinctSinkKeys, 1)
       assert.match(String(digest?.sinkKeySetDigest), HEX64)
       const telemetry = JSON.stringify([persisted, digest])
       assert.ok(
-        !telemetry.includes('server.ts') && !telemetry.includes('/api/'),
+        !telemetry.includes('openapi.json') && !telemetry.includes('/api/'),
         'hashed keys only',
       )
 

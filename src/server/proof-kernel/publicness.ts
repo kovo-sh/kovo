@@ -4,6 +4,7 @@
  */
 
 import type { OracleSpec } from '../oracle-spec.ts'
+import { isBodilessReadMethod } from '../core/http/method-semantics.ts'
 import {
   AUTH_OR_BYPASS_HEADER_RE,
   flattenJson,
@@ -86,7 +87,6 @@ export interface PublicnessStageResult {
   readonly replayTelemetry?: PublicnessReplayTelemetry
 }
 
-const SAFE_PUBLICNESS_REPLAY_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
 /** Ownership ids bind a principal; `author`/`subject` are display attribution unless email-, canary- or reference-bound. */
 const PRINCIPAL_IDENTITY_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:owner(?:_?id)?|tenant(?:_?id)?|user(?:_?id)?|email|username|created_?by)$/i
 const ATTRIBUTION_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:author|subject)$/i
@@ -516,9 +516,8 @@ export class PublicnessReplayBudgetLedger {
     const routeKey = `${runKey}::${input.route.split('?')[0]!.replace(/\/+$/, '').toLowerCase() || '/'}`
     const runCount = this.runCounts.get(runKey) ?? 0
     const routeCount = this.routeCounts.get(routeKey) ?? 0
-    const upperMethod = input.method.trim().toUpperCase()
 
-    if (!SAFE_PUBLICNESS_REPLAY_METHODS.has(upperMethod)) {
+    if (!isBodilessReadMethod(input.method)) {
       return {
         allowed: false,
         skippedReason: environmentMode === 'prod_readonly' ? 'prod_readonly_non_read_method' : 'non_read_method',

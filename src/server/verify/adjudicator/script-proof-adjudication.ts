@@ -63,7 +63,6 @@ const SCRIPT_KERNEL_ORACLE_REPLAY_HINT: Readonly<Record<ScriptKernelOracle, stri
 }
 /** Script rejections that carry no kernel verdict yet (the receipt had no rule, or the script recorded no claims). */
 const KERNEL_ORACLE_CLASS_REASONS: ReadonlySet<string> = new Set(['claims_missing', 'receipt_unbuildable'])
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 /** Map a Mode-D script `vulnClass` onto its confirmation-kernel evaluator (`null` = keep the receipt / transcript path). */
 export function scriptKernelOracleFor(vulnClass: string | null | undefined): ScriptKernelOracle | null {
@@ -382,7 +381,7 @@ export function identityBindingClaimFromTranscript(
     const selfRead = newestFirst.find(f =>
       Boolean(f.actor) && f.actor !== mint.ownerPersona && (f.rawResponseBody ?? '').includes(mint.canary))
     if (!selfRead) continue
-    const binding = newestFirst.find(f => f.seq < selfRead.seq && f.actor === selfRead.actor && !READ_METHODS.has(f.method.toUpperCase()))
+    const binding = newestFirst.find(f => f.seq < selfRead.seq && f.actor === selfRead.actor && !f.operation.safeRead)
     return {
       oracle: 'identity_binding', canary: mint.canary, attackerPrincipal: selfRead.actor ?? '', victimPrincipal: mint.ownerPersona,
       bindingExchangeId: binding?.exchangeId ?? '', selfReadExchangeId: selfRead.exchangeId,

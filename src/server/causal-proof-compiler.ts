@@ -52,7 +52,7 @@ export {
 import { HostFactLog, type HostExchangeFact } from './host-fact-log.ts'
 import { extractCsvOrKvTenantMarkers } from './kernel/invariants/baseline-disclosure.ts'
 import { isCleanDeniedExactTextTerminalControl } from './kernel/support/text-export-evidence.ts'; export { isCleanDeniedExactTextTerminalControl }
-import { isReadMethod, parseRoleMemberships, ROLE_RANK, routeFamily, stepReadsState } from './oracle-invariants.ts'
+import { parseRoleMemberships, ROLE_RANK, routeFamily, stepReadsState } from './oracle-invariants.ts'
 import { deriveRecordAuthzDimension, extractTenantMarkers, isJobOrHandleStub, isPreCreationNonexistenceControl, normalizeGuardPath, originsAgree, type V8OracleFamily } from './v8-oracle-families.ts'
 import { buildCapOriginIndex, cleanExactPath, entryMatchesEntity, extractHostTargetMarkers, isPrivilegedActorOrRole, resolveEntryIdentity, type CapOriginIndex, type EconomicAutoHydrateContext, type HydratableEntry, type HydratableTranscriptIndex } from './v8-oracle-hydrate.ts'
 
@@ -235,7 +235,8 @@ function findMutatingStateTransitionEdge(
 ): Extract<CausalEdgeBinding, { kind: 'state_transition_binding' }> | null {
   const fromFacts = fromHop.exchangeIds
     .map(id => factLog.getExchange(id))
-    .filter((f): f is HostExchangeFact => Boolean(f && isExecArm(f.arm, fromHop.hopId === termHopId) && is2xx(f.status) && isFiniteTs(f.timestampMs) && !isReadMethod(f.method)))
+    .filter((f): f is HostExchangeFact => Boolean(f && isExecArm(f.arm, fromHop.hopId === termHopId) && is2xx(f.status)
+      && isFiniteTs(f.timestampMs) && !f.operation.safeRead))
   const toFacts = toHop.exchangeIds
     .map(id => factLog.getExchange(id))
     .filter((f): f is HostExchangeFact => Boolean(f && isExecArm(f.arm, toHop.hopId === termHopId) && is2xx(f.status) && isFiniteTs(f.timestampMs)))
@@ -356,7 +357,7 @@ function inferAsyncPivotEdges(
       if (!toFact || !isExecArm(toFact.arm, isTermB) || !is2xx(toFact.status) || !isFiniteTs(toFact.timestampMs)) continue
       const stub = isJobOrHandleStub(undefined, toFact.rawResponseBody ?? undefined, toFact.status, toFact.method, toFact.pathAndQuery)
       const validAsyncTo = (/^(?:POST|PUT|PATCH)$/i.test(toFact.method) && (toFact.status === 202 || stub))
-        || (isReadMethod(toFact.method) && Boolean(toFact.rawResponseBody?.trim()))
+        || (toFact.operation.safeRead && Boolean(toFact.rawResponseBody?.trim()))
       if (!validAsyncTo) continue
       const explicitCids = new Set<string>([
         ...(toFact.correlationIds ?? []),
@@ -374,7 +375,8 @@ function inferAsyncPivotEdges(
             || Boolean(toFact.correlationIds?.includes(cid))
             || hopA.exchangeIds.some(id => {
               const f = factLog.getExchange(id)
-              return Boolean(f && is2xx(f.status) && factMatchesCorrelation(f, cid) && (!isReadMethod(f.method) || f.status === 202 || f.correlationIds?.includes(cid)))
+              return Boolean(f && is2xx(f.status) && factMatchesCorrelation(f, cid)
+                && (!f.operation.safeRead || f.status === 202 || f.correlationIds?.includes(cid)))
             })
           if (!hasAsyncCue) continue
           if (tryAppendEdge({ kind: 'async_pivot_binding', fromHopId: hopA.hopId, toHopId: hopB.hopId, correlationId: cid, channel: 'async_job' })) break

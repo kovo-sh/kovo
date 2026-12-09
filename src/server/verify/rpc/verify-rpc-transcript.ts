@@ -28,6 +28,7 @@ import {
 } from '../../terminal-oracle-registry.ts'
 import type { TerminalOracleResult } from '../../terminal-oracle-registry.ts'
 import { resolvePersonaIdentity } from '../../oracle-invariants.ts'
+import { canonicalCweForOracle, normalizeOracleCwe } from '../../oracle-spec.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { buildHostAuthPlacement } from '../script/verify-support.ts'
 import { sameSiteFromRecord } from '../../verify-claims.ts'
@@ -419,11 +420,17 @@ export abstract class VerifyRpcTranscriptBase extends VerifyRpcCryptoBase {
       terminalExchangeId,
       route: scrubbedRoute,
     } as Parameters<TranscriptStore['recordCompositeVerification']>[0])
-    const cwe = /\bCWE-\d{1,4}\b/i
-      .exec(
-        `${String(rawObj?.cwe ?? '')} ${String(ti?.cwe ?? '')} ${String(rawObj?.terminalVulnClass ?? '')} ${String(ti?.summary ?? ti?.claimedImpact ?? '')}`,
-      )?.[0]
-      ?.toUpperCase()
+    // C42-W1-09: typed CWE only (a `cwe` field, else the exact-label canonical CWE of the typed terminal vulnClass);
+    // never scraped from prose (`summary` / `claimedImpact`). A reporting label, never a verification input.
+    const typedVulnClass =
+      verdict.terminalVulnClass ||
+      (typeof rawObj?.terminalVulnClass === 'string' ? rawObj.terminalVulnClass : '')
+    const cwe =
+      normalizeOracleCwe(typeof rawObj?.cwe === 'string' ? rawObj.cwe : null) ??
+      normalizeOracleCwe(typeof ti?.cwe === 'string' ? ti.cwe : null) ??
+      (typedVulnClass
+        ? canonicalCweForOracle({ terminalVulnClass: typedVulnClass, exactLabelOnly: true })
+        : null)
     const hopCount = typeof verdict.hopCount === 'number' ? verdict.hopCount : hops.length
     // R2-C-3: Return coarse confirmed/rejected diagnostics to the worker (NEVER raw leaf/stage/edge oracle feedback).
     // C19: the worker never sees an intermediate settling status; anything not confirmed is rejected.

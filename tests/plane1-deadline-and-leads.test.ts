@@ -166,9 +166,11 @@ describe('Plane-1 hard stage deadline (tarpit + auth-error envelope)', () => {
     assert.ok(elapsedMs <= 700, `stage settled in ${elapsedMs}ms (ceiling ~400ms)`)
     assert.ok(seedProbes > 0, 'the tarpit really received seed probes')
     assert.equal(reauthEligible, 0, 'every persona seed probe carries disableAutoReauth')
+    const stop = outcome.handoff.matrixSweep?.stop
+    assert.equal(stop?.kind, 'aborted', 'the deadline-cut sweep settles as an aborted stop')
     assert.ok(
       [PRE_SWARM_STAGE_DEADLINE_STOP_REASON, PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON].includes(
-        String(outcome.handoff.matrixSweep?.stopReason),
+        stop.reason,
       ),
     )
     const tripped = eventsOf(storage, runId, 'pre_swarm.stage_deadline_reached')

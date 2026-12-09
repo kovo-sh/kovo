@@ -73,7 +73,6 @@ export function makeFreshProviderCall(
       routed,
       scenario,
       providerOptionsFor(options.runId, 'reasoning', 'patch-author', {
-        profile: primary,
         signal: options.signal,
         secrets: options.secrets,
         onUsage: options.onUsage,

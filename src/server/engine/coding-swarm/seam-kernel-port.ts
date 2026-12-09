@@ -229,6 +229,11 @@ export function createSeamKernelPort(
     ...(wsTransport ? { sendWebsocket: wsTransport } : {}),
     // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser` (absent => every call fails closed).
     ...(st.seam.browser ? { browserPort: st.seam.browser } : {}),
+    // The run's canary broker: real `kovo.mint('oobCanary')` callbacks + fact-log OOB events on the receipt.
+    oobCustody: st.seam.swarmRuntime?.oobCustody ?? {
+      kind: 'unavailable',
+      reason: 'seam_oob_broker_absent',
+    },
     // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` re-settlement.
   })
   return {

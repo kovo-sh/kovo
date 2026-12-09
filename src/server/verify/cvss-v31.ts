@@ -19,6 +19,7 @@ import {
   type CvssV31Severity,
 } from '../../shared/cvss-v31.ts'
 import { lookupVulnTaxonomy, vulnTaxonomyKey } from '../../vuln-taxonomy.ts'
+import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 
 /**
  * Data class of a confirmed terminal effect: a session / bearer carrier (account-takeover grade), sensitive data
@@ -68,7 +69,6 @@ const BASE: CvssV31Components = {
   I: 'N',
   A: 'N',
 }
-const READ_ONLY_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 const providedPrivilege = (ctx: ProfileContext): CvssV31Components['PR'] =>
   ctx.authenticatedActor ? 'L' : 'N'
@@ -178,7 +178,7 @@ export function deriveVerifiedCvss31(input: VerifiedCvssInput): VerifiedCvss31 |
   if (!profile) return null
   const dataClass = effectDataClassOf(input)
   const ctx: ProfileContext = {
-    write: !READ_ONLY_METHODS.has(input.method.trim().toUpperCase()),
+    write: !isReplaySafeReadMethod(input.method),
     sensitive: dataClass === 'sensitive',
     carrier: dataClass === 'carrier',
     authenticatedActor: input.authenticatedActor,

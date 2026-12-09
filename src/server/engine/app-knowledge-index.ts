@@ -25,7 +25,7 @@ import {
   type MissingRoleGuardLead,
 } from '../discovery/audit/policy-model-extractor.ts'
 import type { CompiledSinkHypothesis } from '../discovery/audit/sink-hypothesis-compiler.ts'
-import type { RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
+import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { type TurnOneBriefingStats } from './app-knowledge-briefing.ts'
 import { type SourceOnlyActionDraft } from './app-knowledge-static-ops.ts'
@@ -106,7 +106,7 @@ export interface AppKnowledgeIndex {
   /** Deterministic, run-wide byte-stable Turn-1 briefing (worker kickoff head; KV-prefix shared by every worker). */
   readonly turnOneBriefing: string
   readonly briefingStats: TurnOneBriefingStats
-  /** Scoped route + guard IR the index was built over (Code Auditor mission planning; empty without a repo). */
+  /** Scoped declared-spec route IR the index was built over (Code Auditor mission planning; empty without a repo). */
   readonly routeIr?: readonly RouteGuardIRRecord[]
   /** Advisory policy leads for Code Auditor missions, kept apart from the kernel's host role premises. */
   readonly advisoryPolicyLeads?: readonly CamAdvisoryLead[]

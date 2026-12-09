@@ -37,6 +37,11 @@ import type { SwarmWorkspace } from '../src/server/engine/coding-swarm/run-artif
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import { runCoordinator } from '../src/server/experiments/coding-swarm-coord-v2/coordinator-loop.ts'
+import {
+  COORDINATOR_SYSTEM_PROMPT,
+  renderWorkerBrief,
+} from '../src/server/experiments/coding-swarm-coord-v2/prompts.ts'
+import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { AdaptiveWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -386,6 +391,12 @@ describe('coding-swarm-coord-v2 engine', () => {
       coord[1]!.snapshot.at(-1)!,
       /\[host progress\] spend .* · workers \d\/2 slots busy/,
     )
+    // Raw per-oracle prove-call counts (zeros included, never a quota): `bola` routes to the tenancy read settlement.
+    assert.match(coord[1]!.snapshot.at(-1)!, /prove_calls tenancy:read=0 .*query_differential=0/)
+    assert.match(
+      coord.at(-1)!.snapshot.at(-1)!,
+      /prove_calls tenancy:read=[1-9]\d* .*compute_expr=0 .*file_boundary=0/,
+    )
 
     // Workers get the coordinator's brief on the board; a rejected prove surfaces its kernel tuple.
     const w2 = seen.find(s => s.id === 'w2')!
@@ -491,13 +502,22 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
     return reply('done', [['finish', { summary: 's' }]])
   }
 
-  async function steeredRun(o: { post: boolean; rampOnCall: number | null; surface: boolean }) {
-    const { port, seen } = scriptedLlm(steer, untilSteered(o.post))
+  async function steeredRun(o: {
+    post: boolean
+    rampOnCall: number | null
+    surface: boolean | readonly { method: string; pathTemplate: string }[]
+    scripts?: { readonly coordinator: Script; readonly worker: Script }
+  }) {
+    const scripts = o.scripts ?? { coordinator: steer, worker: untilSteered(o.post) }
+    const { port, seen } = scriptedLlm(scripts.coordinator, scripts.worker)
     const fixture = runtime(port)
     const dirs = new Map<string, string>()
-    const templates = o.surface
-      ? [{ method: 'GET', pathTemplate: '/api/items/{id}', opId: 'getItem' }]
-      : []
+    const templates =
+      typeof o.surface !== 'boolean'
+        ? o.surface
+        : o.surface
+          ? [{ method: 'GET', pathTemplate: '/api/items/{id}', opId: 'getItem' }]
+          : []
     const rt: MinimalSwarmRuntime = {
       ...fixture.rt,
       vault: { listTemplates: () => templates, roleDenialCount: () => 0 },
@@ -552,6 +572,7 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
     })
     assert.deepEqual(failures, [])
     const coord = seen.filter(s => s.id === 'coordinator')
+    if (o.scripts) return { result, seen, coord, waits: [], dirs }
     const waits = [coord[2]!, coord[4]!].map(c => JSON.parse(toolResults(c).at(-1)!.content))
     return { result, seen, coord, waits, dirs }
   }
@@ -625,7 +646,112 @@ describe('coord-v2 event-driven wait_workers + message_worker steering', () => {
       /### \(a\) Suggested starting focus for this worker:\n- items-api \(your assigned area/,
     )
     assert.doesNotMatch(brief, /none assigned/)
-    assert.match(brief, /send a live kovo-run probe right away/)
+    const full = w1[0]!.req.messages.find(m => m.content?.startsWith('[coordinator brief]'))
+    assert.match(full?.content ?? '', /send a live kovo-run probe right away/)
+  })
+
+  it('a >2500-byte worker brief reaches the spawned worker untruncated (board keeps only a short note)', async () => {
+    const goal = `verify ownership on every nested route ${'and each sibling handler '.repeat(110)}END-OF-GOAL`
+    const args = {
+      area: 'items-api',
+      goal,
+      startingHints: ['api/items.js'],
+      personaHint: 'alice vs bob',
+    }
+    const coordinator: Script = turn => {
+      if (turn === 0) return reply('go', [['spawn_worker', args]])
+      if (turn === 1) return reply('wait', [['wait_workers', {}]])
+      return reply('done', [['finish', { summary: 's' }]])
+    }
+    const worker: Script = () => reply('items-api: done')
+    const { seen, coord } = await steeredRun({
+      post: false,
+      rampOnCall: null,
+      surface: false,
+      scripts: { coordinator, worker },
+    })
+    const expected = renderWorkerBrief('w1', { ...args, startingHints: ['api/items.js'] })
+    assert.ok(
+      Buffer.byteLength(expected, 'utf8') > 2500,
+      'fixture brief exceeds the board entry ceiling',
+    )
+    const w1 = seen.find(s => s.id === 'w1')!
+    const delivered = w1.req.messages.filter(m => m.content?.startsWith('[coordinator brief]'))
+    assert.equal(delivered.length, 1)
+    assert.equal(delivered[0]!.content, `[coordinator brief] ${expected}`)
+    assert.match(delivered[0]!.content!, /END-OF-GOAL/)
+    assert.match(delivered[0]!.content!, /escalate straight to kovo-run --prove/)
+    assert.match(
+      delivered[0]!.content!,
+      /prove every real defect with kovo-run --prove.*for the coordinator\.$/,
+    )
+    assert.match(
+      toolResults(coord[1]!)[0]!.content,
+      /cut on the board only; the worker received the full brief/,
+    )
+  })
+
+  it('opening inlines every observed protocol, its field keys and a uniform sample (multi-protocol surface)', async () => {
+    const rest = Array.from({ length: 400 }, (_, i) => ({
+      method: 'GET',
+      pathTemplate: `/api/r${i}/{id}`,
+    }))
+    const actions = Array.from({ length: 30 }, (_, i) => ({
+      method: 'POST',
+      pathTemplate: '/dashboard',
+      protocol: 'next-action',
+      exportName: `saveThing${i}`,
+    }))
+    const gql = [
+      { method: 'POST', pathTemplate: '/graphql', protocol: 'graphql', opId: 'gql:query:Viewer' },
+    ]
+    const done: Script = turn =>
+      turn === 0 ? reply('look') : reply('done', [['finish', { summary: 's' }]])
+    const { coord, dirs } = await steeredRun({
+      post: false,
+      rampOnCall: null,
+      surface: [...rest, ...actions, ...gql],
+      scripts: { coordinator: done, worker: done },
+    })
+    const opening = coord[0]!.req.messages[1]!.content!
+    assert.match(opening, /Observed surface summary \(431 rows\):/)
+    assert.match(opening, /- protocol: \(absent\)=400, next-action=30, graphql=1/)
+    assert.match(opening, /- source: wire=431/)
+    assert.match(opening, /field keys \(rows carrying each\): .*exportName=30.*opId=1/)
+    assert.match(opening, /"protocol":"next-action".*"exportName":"saveThing\d+"/)
+    assert.match(opening, /"protocol":"graphql".*"opId":"gql:query:Viewer"/)
+    assert.match(opening, /"pathTemplate":"\/api\/r\d+\/\{id\}"/)
+    assert.match(
+      opening,
+      /- \d+ more rows not inlined \(2048-byte sample bound\): rg \/ jq the file/,
+    )
+    assert.match(opening, /at \/kovo-scratch\/shared\/observed-surface\.jsonl/)
+    const file = readFileSync(
+      join(dirs.get('coordinator')!, 'shared', 'observed-surface.jsonl'),
+      'utf8',
+    )
+    assert.equal(file.trim().split('\n').length, 431, 'every raw row stays in the jq-able file')
+  })
+})
+
+describe('coord-v2 coordinator oracle catalog', () => {
+  it('the run-constant system prompt names every oracle family of the canonical describeOracles() manifest', () => {
+    const families = describeOracles().flatMap(r => [
+      r.canonical,
+      ...r.aliases,
+      ...r.dialects.map(d => d.oracle),
+    ])
+    assert.ok(families.length >= 8)
+    for (const f of new Set(families))
+      assert.match(COORDINATOR_SYSTEM_PROMPT, new RegExp(`(?<![\\w-])${f}(?![\\w-])`), f)
+    for (const r of describeOracles())
+      for (const d of r.dialects)
+        assert.ok(COORDINATOR_SYSTEM_PROMPT.includes(d.mode), `${r.canonical} mode ${d.mode}`)
+    assert.match(COORDINATOR_SYSTEM_PROMPT, /secondary_fk_write/)
+    assert.match(
+      COORDINATOR_SYSTEM_PROMPT,
+      /2-4 quick bash turns.*\n?.*spawn parallel workers across ALL distinct/s,
+    )
   })
 })
 

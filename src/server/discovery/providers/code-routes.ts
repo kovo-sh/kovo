@@ -1,9 +1,9 @@
 /**
  * `code-routes` discovery provider (stage `static`, Council 9 Wave 2A) — always registered when a repository is attached.
  *
- * Thin hook over `extractRouteGuardIR` (`../route-ir/index.ts`): projects the unified `RouteGuardIR` records of
- * the run's repository (in-memory `StaticWorkspaceSnapshot` sources when available, else a bounded walk of the
- * repo root) onto the discovery surface — one `EndpointObservation` per HTTP / server-action operation (with its
+ * Thin hook over `extractDeclaredRouteIR` (`../route-ir/declared-spec-routes.ts`): projects the declared-spec
+ * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (in-memory `StaticWorkspaceSnapshot`
+ * sources when available, else a bounded walk of the repo root) onto the discovery surface — one `EndpointObservation` per HTTP / server-action operation (with its
  * `file:line` anchor) and one `DiscoveredParamCandidate` per declared parameter slot. tRPC (`#trpc:`) and GraphQL
  * (`#gql:`) operations have no standalone HTTP path and are not projected. Zero network.
  *
@@ -17,10 +17,9 @@
 import { dottedModuleSegment } from '../../core/url/dotted-module-path.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { SurfaceParamLocation } from '../../probes/context.ts'
-import { extractRouteGuardIR } from '../route-ir/index.ts'
-import type { RouteGuardIRRecord, RouteIRResult, RouteIRSourceFile } from '../route-ir/index.ts'
-import type { RouteIRParamLocation } from '../route-ir/types.ts'
-import { DEFAULT_ROUTE_IR_BUDGET, isPathInRelRoots, walkRouteIRFiles } from '../route-ir/walker.ts'
+import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
+import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile } from '../route-ir/types.ts'
+import { isPathInRelRoots } from '../route-ir/walker.ts'
 import { resolveWorkspaceRootScope } from '../workspace-scope.ts'
 import type {
   DiscoveredParamCandidate,
@@ -103,11 +102,10 @@ function extractScoped(source: CodeRoutesSource, target: DiscoveryTarget, signal
         reason: 'undeployed sibling workspace apps quarantined',
       }]
     : []
-  if (source.files) return { result: extractRouteGuardIR({ files: scopedFiles(source.files, roots)!, signal }), extra }
-  if (!roots) return { result: extractRouteGuardIR({ root: source.root, signal }), extra }
-  const walk = walkRouteIRFiles(source.root!, DEFAULT_ROUTE_IR_BUDGET, signal, roots)
-  const result = extractRouteGuardIR({ files: [...walk.configs, ...walk.files], signal })
-  return { result: { ...result, truncated: [...walk.truncated, ...result.truncated] }, extra }
+  if (source.files) {
+    return { result: extractDeclaredRouteIR({ source: { kind: 'files', files: scopedFiles(source.files, roots)! }, signal }), extra }
+  }
+  return { result: extractDeclaredRouteIR({ source: { kind: 'root', root: source.root!, allowedRelRoots: roots }, signal }), extra }
 }
 
 /** Build the `code-routes` provider over one repository source (root walk or in-memory snapshot). */

@@ -11,6 +11,7 @@
  *     privileged canonical read under that id carries the minted canary. When the cited write yields no id at all, the
  *     run `RunEntityFactory` pre-seeds a fresh benign entity as the privileged persona and the claim binds to it.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { randomBytes } from 'node:crypto'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { BROKER_OWNED_HEADERS, CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -97,9 +98,7 @@ export const reject = (
   mode,
 })
 
-const SAFE_HTTP_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
-const isSafe = (f: Readonly<HostExchangeFact>): boolean =>
-  SAFE_HTTP_METHODS.has(f.method.toUpperCase())
+const isSafe = (f: Readonly<HostExchangeFact>): boolean => isReplaySafeReadMethod(f.method)
 const ok2xx = (f: Readonly<HostExchangeFact>): boolean =>
   typeof f.status === 'number' && f.status >= 200 && f.status < 300
 

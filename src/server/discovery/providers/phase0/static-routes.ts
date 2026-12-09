@@ -15,10 +15,10 @@ import { phase0Host } from './host.ts'
 import { extractDynamicPathParams } from './js-harvest.ts'
 import { lineNumberAt, readRepoRegularFile, walkRepoFiles } from './repo-files.ts'
 import { routeKey } from './route-ranking.ts'
-import { extractServerActionDeclarations } from '../../route-ir/index.ts'
+import { extractServerActionDeclarations } from '../../server-action-declarations.ts'
 import type { StaticExtractedRoute, StaticServerActionHint } from './types.ts'
 
-/** JS/TS sources the route-IR AST extractor parses for `'use server'` declarations. */
+/** JS/TS sources the syntax-only `'use server'` declaration scanner parses. */
 const JS_TS_EXTS: ReadonlySet<string> = new Set([
   '.ts',
   '.tsx',

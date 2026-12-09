@@ -6,6 +6,7 @@
  * Zero app/route hardcoding, zero exploit/injection payloads, zero raw secret/body storage,
  * zero elevated-persona probes, and strictly 0% execution under `--no-llm` / `capabilityTier === 0`.
  */
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { HttpMethod } from '../../../domain.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
@@ -67,7 +68,7 @@ export interface GreyBoxBehavioralDossierSummary {
 
 export const BEHAV_DOSSIER_PROMPT_MAX_BYTES = 10_240
 const DEFAULT_MAX_PROBES = 320, HARD_MAX_PROBES = 360, RESERVED_DISCOVERY_PROBES = 90, DEFAULT_WALL_TIMEOUT_MS = 15_000, DEFAULT_CONCURRENCY = 10, HARD_MAX_CONCURRENCY = 12, DEFAULT_REQUEST_TIMEOUT_MS = 3_500, DEFAULT_STREAM_TIMEOUT_MS = 1_500, ELICITED_ERROR_MAX_CHARS = 120, MAX_SCHEMA_KEYS = 24, MAX_LINKS = 24
-const READ_METHODS = new Set(['GET', 'HEAD']), SAFE_ELICIT_METHODS = new Set(['POST', 'PATCH', 'PUT'])
+const SAFE_ELICIT_METHODS = new Set(['POST', 'PATCH', 'PUT'])
 const STREAM_PATH_RE = /\/(?:events?|streams?|sse|subscribe|watch|feed|notifications?)(?:\/|$)/i
 const AUTH_REDIRECT_PATH_RE = /\/(?:auth|oauth|authorize|callback|redirect|login|sso|oidc|saml)(?:\/|$)/i
 const GRAPHQL_PATH_RE = /\/graphql(?:\/|$)/i, HEALTH_PATH_RE = /\/(?:health|healthz|ready|readyz|livez|status|metrics|ping|version)(?:\/|$)/i
@@ -582,7 +583,7 @@ export async function collectGreyBoxBehavioralDossier(input: BehavioralDossierIn
         const g = graphqlOps.get(`${op.origin}|${normPath}`) ?? { origin: op.origin, path: normPath, opNames: [] }
         if (op.operationName && !g.opNames.includes(op.operationName)) g.opNames.push(op.operationName)
         graphqlOps.set(`${op.origin}|${normPath}`, g)
-      } else if (READ_METHODS.has(op.method) && !seenRead.has(`${op.origin}|${op.method}|${normPath}`)) {
+      } else if (isBodilessReadMethod(op.method) && !seenRead.has(`${op.origin}|${op.method}|${normPath}`)) {
         seenRead.add(`${op.origin}|${op.method}|${normPath}`); readOps.push(op)
       } else if (SAFE_ELICIT_METHODS.has(op.method) && !seenWrite.has(`${op.origin}|${op.method}|${normPath}`)) {
         seenWrite.add(`${op.origin}|${op.method}|${normPath}`); writeOps.push(op)

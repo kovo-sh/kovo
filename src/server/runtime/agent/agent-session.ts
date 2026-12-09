@@ -10,7 +10,7 @@ import { DEFAULT_PROVIDER, defaultWorkerMaxTurns, maxWorkerMaxTurns } from "../.
 import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
 import type { ResolvedModelProfile } from "../llm/model-settings.ts"
-import { defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, defaultMaxCalls, provider, providerPool } from "../llm/provider.ts"
+import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, defaultMaxCalls, provider, providerPool } from "../llm/provider.ts"
 import type { CallRecorder, ProviderConfig, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { redactSecrets } from "../../boundary/egress/sanitizer.ts"
 import { redact } from "../../redact.ts"
@@ -187,6 +187,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     onUsage: job.onUsage,
     onProfileSuccess: job.onProfileSuccess,
     onProfileFailure: job.onProfileFailure,
+    timeouts: defaultExplicitProviderTimeouts,
   }
   const { models, model } = profiles
     ? providerPool(profiles, job.scenario, providerOpts)

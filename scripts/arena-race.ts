@@ -36,7 +36,8 @@
  * `rt.getCoverageSummary()`, read before dispose: C39-E7); the target is probed before and after every cell
  * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
  * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
- * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
+ * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`. `PERSONA_AUTH_DEAD`
+ * (`lib/arena-persona-liveness.ts`, `--auth-check-path`, `--persona-refresh-hook`) fails a cell before any LLM call.
  * LLM cassettes (`lib/arena-cassette.mts`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
  * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath` (+ playback `cassetteTelemetry`).
  * Role cost: in-process cells carry `roleCost` (coordinator vs worker USD + cached-input shares), printed per engine.
@@ -63,6 +64,7 @@ import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cas
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
 import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import * as arenaStop from './lib/arena-graceful-stop.ts'
+import * as personaAuth from './lib/arena-persona-liveness.ts'
 import type { ArenaCellError, SmokePreflightRecord } from './lib/arena-graceful-stop.ts'
 import { atomicWriteJsonSync } from './lib/atomic-json.mts'
 import {
@@ -150,6 +152,7 @@ export interface ArenaOptions {
   restartHook: string | null
   /** LLM cassette mode for every cell (`record` / `playback` read / write `<dir>/<engine>__<target>.jsonl`). */
   cassette: { mode: 'record' | 'playback' | 'none'; dir: string | null }
+  personaAuth: personaAuth.PersonaAuthGateConfig // pre-cell persona auth liveness gate
 }
 
 export interface ArenaStep {
@@ -196,6 +199,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     healthPath: null,
     restartHook: null,
     cassette: { mode: 'none', dir: null },
+    personaAuth: { checkPath: null, refreshHook: null },
   }
   let recordDir: string | null = null
   let playbackDir: string | null = null
@@ -222,6 +226,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--skip-smoke') opts.skipSmoke = true
     else if (a === '--health-path') opts.healthPath = val()
     else if (a === '--restart-hook') opts.restartHook = val()
+    else if (a === '--auth-check-path') opts.personaAuth.checkPath = val()
+    else if (a === '--persona-refresh-hook') opts.personaAuth.refreshHook = val()
     else if (a === '--record-cassettes') recordDir = val()
     else if (a === '--playback-cassettes') playbackDir = val()
     else if (a === '--target-urls') {
@@ -729,6 +735,19 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         }
       }
       const note = (error: string) => errors.push({ engineId: s.engineId, target: s.target, error })
+      const authDead = await personaAuth.gatePersonaAuthCell({
+        step: s,
+        baseUrl: s.benchCmd === null ? experimentTargetUrl(opts, s.target) : null,
+        config: opts.personaAuth,
+        loadPersonas: () => loadPersonasForTarget(opts, s.target),
+        startedMs: started,
+        note,
+      })
+      if (authDead !== null) {
+        results.push(authDead)
+        if (opts.out) checkpoint(false)
+        continue
+      }
       const cleanTwin = opts.twins.includes(s.target)
       const guarded = await runLivenessGuarded<
         ArenaCellOutcome & { teardownErrors?: readonly string[] }

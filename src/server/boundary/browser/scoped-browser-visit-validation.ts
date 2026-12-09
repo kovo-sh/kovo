@@ -4,6 +4,7 @@
  * screening. Everything here runs BEFORE Playwright launches; the destructive-payload predicate stays owned by the
  * `scoped-browser.ts` facade and is passed in.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { Grant } from '../transport/broker.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
@@ -19,7 +20,6 @@ export type DestructiveInputCheck = (text: string) => boolean
 
 export const maxBrowserTimeoutMs = 30_000
 export const maxInteractiveActions = 20
-const safeReadOnlyFetchMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export interface ValidatedSameSiteFetch {
   url: string
@@ -139,7 +139,7 @@ export function validateSameSiteFetch(
   const fetchOrigin = new URL(target.origin).origin
   const fetchPath = target.pathAndQuery
   const fetchMethod = (target.method ?? 'GET').toUpperCase() as 'GET' | 'HEAD' | 'OPTIONS'
-  if (!safeReadOnlyFetchMethods.has(fetchMethod)) {
+  if (!isReplaySafeReadMethod(fetchMethod)) {
     grant.audit('denied', fetchOrigin)
     throw new BrokerDenied('Browser sameSiteFetch only permits read-only GET/HEAD/OPTIONS methods.')
   }

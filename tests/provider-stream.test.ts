@@ -19,6 +19,7 @@ import {
   estimateCostUsd,
   extractUsageFromSse,
   isQuotaBody,
+  defaultExplicitProviderTimeouts,
   orderProfiles,
   providerPool,
 } from '../src/server/runtime/llm/provider.ts'
@@ -406,6 +407,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
   const backupBefore = backupCalls
   const { models, model } = providerPool(privateModelProfiles(storage), 'coordinator', {
     signal: AbortSignal.timeout(8_000),
+    timeouts: defaultExplicitProviderTimeouts,
   })
   const stream = models.stream(model, {
     systemPrompt: 'Test safe window.',

@@ -50,7 +50,7 @@ import { extractDeclaredOperations } from '../src/server/discovery/graph/world-g
 import { classifyPersonaMetadata } from '../src/server/persona-privilege.ts'
 import { retestCompositeChainPatch } from '../src/server/remediation/patch-workflow.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import { provider, providerPool } from '../src/server/runtime/llm/provider.ts'
+import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
 import { syncVerifyArtifactsToLedger } from '../src/server/verify/inline/exec-verify.ts'
 import {
@@ -545,6 +545,8 @@ describe('planner 400 fallback and HRC flood cap', () => {
 
     const { models, model } = providerPool([opencodeProfile], 'chain-planner', {
       runId: 'run-400-test',
+      timeouts: defaultExplicitProviderTimeouts,
+    }, {
       fetch: async (_url, init) => {
         capturedHeaders = new Headers(init?.headers)
         capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -572,6 +574,8 @@ describe('planner 400 fallback and HRC flood cap', () => {
     // HTTP 400 preserves concise redacted diagnostic detail (and never leaks the API key)
     const errProvider = provider(opencodeProfile, 'chain-planner', {
       runId: 'run-400-err',
+      timeouts: defaultExplicitProviderTimeouts,
+    }, {
       fetch: async () => new Response(
         JSON.stringify({
           type: 'error',

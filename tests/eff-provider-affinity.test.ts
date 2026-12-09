@@ -9,7 +9,13 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import { orderProfiles, providerPool, type PoolAffinityState, type ProviderOptions } from '../src/server/runtime/llm/provider.ts'
+import {
+  defaultExplicitProviderTimeouts,
+  orderProfiles,
+  providerPool,
+  type PoolAffinityState,
+  type ProviderOptions,
+} from '../src/server/runtime/llm/provider.ts'
 
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
@@ -79,11 +85,11 @@ function harness(profiles: readonly ResolvedModelProfile[], extra: Partial<Provi
   }
   const failures: Array<{ id: string; hard: boolean }> = []
   const { models, model } = providerPool(profiles, 'eff-provider-affinity', {
-    fetch: fetchStub,
+    timeouts: defaultExplicitProviderTimeouts,
     transportRetryBaseMs: 5,
     onProfileFailure: (id, _err, hard) => failures.push({ id, hard }),
     ...extra,
-  })
+  }, { fetch: fetchStub })
   const turn = async (label: string) => {
     const s = models.stream(model, {
       systemPrompt: 'Affinity behavioral test.',

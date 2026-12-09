@@ -1,5 +1,6 @@
 /** V10-P2 tenancy visibility + FactGraph bridge. */
 import { AUTH_HDR_KEYS, buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   detectShareOrGrantSignals, hasShareOrGrantInput, isAuthDenied, isHttp2xx, isHttpDeniedOrNotFound, isNotFoundOutcome,
 } from '../fact-graph/predicates.ts'
@@ -364,7 +365,6 @@ function ownScopeCaps(f: FactExchange, scopes: readonly string[]): FactExchange 
   return restClean(req, own) && safeSerialize(req) !== safeSerialize(f.requestJson) ? { ...f, requestJson: req, requestBody: null } : f
 }
 
-const SAFE_READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 /** R3-05 BH4-02: mutating verb segment. */
 const ACTION_SEG_RE = /(?:^|[/_.:-])(?:add|set|update|create|enable|disable|make|assign|change|remove|delete|transfer|invite|grant|share)/i
 const PUBLISH_SEG_RE = /(?:^|[/_.:-])publish/i
@@ -381,7 +381,7 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
   if (!gqlData && fact.semanticOutcome === 'invalid' && !fact.isSubstantive) return false
   const pathPart = fact.pathAndQuery.split('?', 1)[0] ?? ''
   const overridden = /[?&]_method=/i.test(fact.pathAndQuery) || Object.keys(fact.requestHeaders ?? {}).some(h => OVERRIDE_HDR_RE.test(h))
-  const safeRead = !overridden && (SAFE_READ_METHODS.has(fact.method.trim().toUpperCase()) || (fact.transport !== 'rest' && fact.isReadOperation))
+  const safeRead = !overridden && (isReplaySafeReadMethod(fact.method) || (fact.transport !== 'rest' && fact.isReadOperation))
   if (safeRead && explicitFlag !== true && !SHARE_GRANT_SEG_A_RE.test(pathPart) && !SHARE_GRANT_SEG_A_RE.test(fact.opId)
     && !SHARE_GRANT_SEG_C_RE.test(pathPart) && !ACTION_SEG_RE.test(pathPart) && !PUBLISH_SEG_RE.test(pathPart)
     && !hasShareOrGrantInput({ pathAndQuery: fact.pathAndQuery })) return false

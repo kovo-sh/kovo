@@ -1,15 +1,14 @@
 /**
- * Unified `RouteGuardIR` contracts (Council 9, Wave 2A).
+ * Unified `RouteGuardIR` contracts (Council 9, Wave 2A; C42-W2-03 declared-spec cutover).
  *
- * One record per reachable operation (HTTP route, Next server action, tRPC procedure, GraphQL root field, Socket.IO event),
- * extracted syntax-only (`ts.createSourceFile`, never `ts.createProgram` / a type checker). Each record carries
- * its fully mounted path, the mount chain that produced it, the ordered structural middleware / guard chain
- * (identifiers as written, never classified by vocabulary), declared parameter slots, and a two-tier
- * provenance:
- *   - `proven`   — every path piece and mount edge was bound directly in the AST (literals or same-file consts,
- *                  imports resolved through the lexical `ImportGraph`);
- *   - `inferred` — at least one piece was dynamic or unresolved (variable path, unmounted router, transitive
- *                  server-action binding), so the record is a lead, not a fact.
+ * One record per reachable operation (HTTP route, Next server action, tRPC procedure, GraphQL root field, Socket.IO
+ * event). The host no longer harvests routes with framework-specific AST extractors: production records come from the
+ * repo's declared API documents (`declared-spec-routes.ts`: OpenAPI / Swagger) and GraphQL SDL operations bound by the
+ * sink compiler; the agent navigates everything else (`/repos` `rg` / `ast-grep`, WireTap HAR). Each record carries
+ * its path template, mount chain, guard chain (declared labels as written, never classified by vocabulary), declared
+ * parameter slots, and a two-tier provenance:
+ *   - `proven`   — the operation is declared verbatim by its source (a spec `paths` entry);
+ *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
  */
 
 export type RouteIRProtocol = 'http' | 'server_action' | 'trpc' | 'graphql' | 'socketio'
@@ -25,6 +24,7 @@ export type RouteIRFramework =
   | 'trpc'
   | 'graphql'
   | 'socketio'
+  | 'openapi'
   // polyglot backends (`polyglot/`): Python, Go, Java, Ruby, PHP, Rust
   | 'fastapi' | 'django' | 'flask' | 'gin' | 'chi' | 'echo' | 'net-http' | 'spring' | 'jaxrs' | 'rails' | 'laravel' | 'axum' | 'actix'
 
@@ -94,7 +94,7 @@ export interface RouteIRBudget {
   readonly maxRecords: number
 }
 
-export type RouteIRBudgetName = keyof RouteIRBudget | 'mountDepth' | 'importDepth'
+export type RouteIRBudgetName = keyof RouteIRBudget
 
 /** Structured truncation telemetry: which ceiling was hit and how much was left out (lower bound). */
 export interface RouteIRTruncation {
@@ -106,15 +106,8 @@ export interface RouteIRTruncation {
 
 /** Bounded, value-free diagnostics (counts only; never file contents). */
 export interface RouteIRDiagnostics {
-  readonly unresolvedMounts: number
-  /** Unimported `'use server'` actions that fell back to the root route. */
-  readonly unboundServerActions: number
-  /** Unimported `'use server'` actions bound `inferred` to their colocated (non-root) `app/` route. */
-  readonly colocatedServerActions: number
-  readonly unresolvedTrpcRefs: number
+  /** Documents carrying an OpenAPI / Swagger version marker that did not parse into a `paths` document. */
   readonly parseFailures: number
-  /** Guard labels clipped at `ROUTE_IR_GUARD_LABEL_BUDGETS` in this extraction (per-call, never process-global). */
-  readonly guardLabelClips: number
 }
 
 export interface RouteIRResult {

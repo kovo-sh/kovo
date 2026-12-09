@@ -26,21 +26,22 @@ import { makeStore, makeTempDir, setupApprovedRun } from './v4-tier-helpers.ts'
 const ORIGIN = 'http://app.seam.test'
 const MOUNT = 'local/c433edf3b24fc1f6'
 
-const GIN_MAIN = `
-package main
-
-import "github.com/gin-gonic/gin"
-
-func main() {
-	r := gin.Default()
-	api := r.Group("/api", RequestID())
-	{
-		v1 := api.Group("/v1")
-		v1.GET("/users/:id", handlers.GetUser)
-		v1.POST("/users", handlers.CreateUser)
-	}
-	r.Run(":8080")
-}
+/** Declared-spec route IR input (the `code-routes` provider projects repo OpenAPI documents). */
+const OPENAPI_YAML = `openapi: 3.0.0
+info:
+  title: seam
+  version: '1'
+paths:
+  /api/v1/users/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+      responses: {}
+  /api/v1/users:
+    post:
+      responses: {}
 `
 
 const EXPRESS_APP = `import express from 'express'
@@ -102,7 +103,7 @@ describe('discovery/broker seam wiring', () => {
   test('in-memory sourceFiles satisfy the repo requirement and the SPI returns its merged delta', async () => {
     const summary = await runPhase0DiscoverySpi({
       runId: 'seam-spi', origins: [ORIGIN], broker: new RequestBroker({ resolve: async () => [] }), grant: grantFor([ORIGIN]),
-      signal: new AbortController().signal, maxRequests: 0, sourceFiles: new Map([[`${MOUNT}/cmd/server/main.go`, GIN_MAIN]]),
+      signal: new AbortController().signal, maxRequests: 0, sourceFiles: new Map([[`${MOUNT}/openapi.yaml`, OPENAPI_YAML]]),
     })
     assert.ok(summary.providers.ran.includes('code-routes'), JSON.stringify(summary.providers))
     const ep = summary.delta.endpoints.find(e => e.method === 'GET' && e.routeTemplate === '/api/v1/users/:id')
@@ -145,7 +146,7 @@ describe('discovery/broker seam wiring', () => {
   test('Phase-0 persists RouteGuardIR + ledger surface BEFORE completion, repo-relative codeLocations', async t => {
     const reposDir = makeTempDir(t, 'seam-repos-')
     writeTree(reposDir, {
-      [`${MOUNT}/cmd/server/main.go`]: GIN_MAIN,
+      [`${MOUNT}/openapi.yaml`]: OPENAPI_YAML,
       [`${MOUNT}/apps/api/src/app.ts`]: EXPRESS_APP,
       [`${MOUNT}/package.json`]: JSON.stringify({ name: 'seam', dependencies: { express: '^4' } }),
     })
@@ -193,7 +194,7 @@ describe('discovery/broker seam wiring', () => {
     const endpoints = storage.listEndpoints(setup.runId, { limit: 500 })
     const ginUser = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === '/api/v1/users/:id')
     assert.ok(ginUser, 'code-routes endpoint persisted')
-    assert.deepEqual({ repo: ginUser.codeLocation?.repo, file: ginUser.codeLocation?.file }, { repo: MOUNT, file: 'cmd/server/main.go' })
+    assert.deepEqual({ repo: ginUser.codeLocation?.repo, file: ginUser.codeLocation?.file }, { repo: MOUNT, file: 'openapi.yaml' })
     assert.ok(storage.listEndpointParams(setup.runId).some(p => p.endpointId === ginUser.id && p.name === 'id' && p.location === 'path'))
 
     // (2) Every recorded codeLocation is repo-relative (AST + regex + code-routes), never `local/<hash>/...`.

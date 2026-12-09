@@ -25,6 +25,7 @@ import type {
   ReceiptTranscript, ReceiptTranscriptEntry, ScriptProofExchange,
 } from './proof-receipt.ts'
 import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts'
+import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
 
 declare module './proof-receipt.ts' {
   interface ReceiptTranscriptEntry {
@@ -257,6 +258,8 @@ export interface HostExchangeFact extends Readonly<HostExchangeCommonFields> {
   readonly hostRedirectCanaryHost?: string | null
   readonly oobCallbacks: readonly HostOobCallbackFact[]
   readonly durationMs: number
+  /** C42-W1-09: host-stamped once per exchange. */
+  readonly operation: OperationStamp
 }
 
 export interface HostExchangeFactInput extends HostExchangeCommonFields {
@@ -934,6 +937,7 @@ export class HostFactLog {
       hostBooleanPair: freezeShallow(input.hostBooleanPair),
       hostRedirectCanary: freezeShallow(input.hostRedirectCanary),
       oobCallbacks,
+      operation: stampOperation({ origin, method, pathAndQuery, requestHeaders, rawRequestBody }),
       durationMs: Math.max(0, Number.isFinite(input.durationMs ?? 0) ? (input.durationMs ?? 0) : 0),
       armProvenance: resolveCanonicalArmWithProvenance(input.sessionRole, input.arm, input.armProvenance).provenance,
       sessionId: resolvedSessionId,
