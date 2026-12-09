@@ -13,8 +13,11 @@
  * reach, method mutability, and protocol shape (GraphQL / Next-Action op ids, tRPC paths via the shared codec). Oracle
  * focus comes from the host's authoritative oracle-family tables. Static frontend build assets never become ops, and
  * every op list (packets, frontier slices) is stratified across API namespaces and resource families
- * (`surface-priority.ts`) so one namespace can never crowd out another. Black-box runs (`repo === null`) and runs the host
- * has not projected yet (`surface.read() === null`) seed from the vault alone.
+ * (`surface-priority.ts`) so one namespace can never crowd out another. In agentic mode one tool-less model call
+ * (`triageSeededSurface`, shared `rankRouteFamiliesWithLlm`) ranks the static-asset-free route families before any
+ * area worker starts; the ranking leads packet and frontier order, structural order stays the tie-break / fallback.
+ * Black-box runs (`repo === null`) and runs the host has not projected yet (`surface.read() === null`) seed from the
+ * vault alone.
  */
 import type {
   KovoScanRuntime,
@@ -30,6 +33,12 @@ import {
   WITNESS_KERNEL_ORACLES,
 } from '../../verify/compiler/trace-to-kernel.ts'
 import type { NonAuthzOracleFamily } from '../../verify/inline/non-authz-dispatch.ts'
+import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
+import {
+  buildCompactRouteCatalog,
+  rankRouteFamiliesWithLlm,
+  type RouteTriageCaller,
+} from '../../core/coverage/llm-route-triage.ts'
 import { isStaticAssetOp, stratifyOps } from './surface-priority.ts'
 
 export type AreaFamily = 'authz_tenancy' | 'query_and_expr' | 'file_and_oob' | 'session_and_state'
@@ -105,6 +114,8 @@ export interface SeededSurface {
   readonly personas: readonly SurfacePersona[]
   /** `false` when the host had not projected `/surface/` (vault-only seeding). */
   readonly surfaceProjected: boolean
+  /** Model route-family ranking (`triageSeededSurface`); empty = structural order (`--no-llm` / failed triage). */
+  readonly familyPriorityRanks: FamilyPriorityRanks
 }
 
 /** Runtime fields the seeder reads beyond the base port (`HostedKovoScanRuntime` satisfies them structurally). */
@@ -381,7 +392,7 @@ export function seedSurface(rt: SeederRuntime): SeededSurface {
   counter('variant_leads', leads.filter(l => l.variantOf !== null).length)
 
   const personas = [...(rt.personas ?? [])].sort((a, b) => a.id.localeCompare(b.id))
-  const anonymous = new Set(personas.filter(p => !p.authenticated).map(p => p.id))
+  const anonymous = anonymousOf(personas)
   const oracleCatalog = [...(rt.kernel.listOracles?.() ?? [])].sort()
   const packets = partitionSurface(ops, oracleCatalog, leads, anonymous)
   counter('ops', ops.length)
@@ -395,6 +406,45 @@ export function seedSurface(rt: SeederRuntime): SeededSurface {
     oracleCatalog,
     personas,
     surfaceProjected: projected,
+    familyPriorityRanks: new Map(),
+  }
+}
+
+const anonymousOf = (personas: readonly SurfacePersona[]): Set<string> =>
+  new Set(personas.filter(p => !p.authenticated).map(p => p.id))
+
+/**
+ * One tool-less model call ranking the seeded surface's static-asset-free route families (shared
+ * `rankRouteFamiliesWithLlm`; never throws). An applied ranking re-orders every packet (same disjoint partition) and
+ * the continuation frontier; a skipped / failed triage returns `seeded` unchanged (structural order) with the reason
+ * recorded under `seed.route_triage.*`.
+ */
+export async function triageSeededSurface(
+  rt: SeederRuntime,
+  callLlm: RouteTriageCaller,
+  seeded: SeededSurface,
+): Promise<SeededSurface> {
+  const counter = (name: string, delta = 1) =>
+    rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.route_triage.${name}`, delta)
+  const catalog = buildCompactRouteCatalog(seeded.packets.flatMap(p => p.ops))
+  const triage = await rankRouteFamiliesWithLlm({ catalog, callLlm })
+  counter('families_total', triage.totalFamilies)
+  counter('duration_ms', triage.durationMs)
+  if (triage.skippedReason !== undefined) counter(`skipped.${triage.skippedReason}`)
+  if (triage.fallbackReason !== undefined) counter(`fallback.${triage.fallbackReason}`)
+  if (triage.unknownFamilies > 0) counter('unknown_families', triage.unknownFamilies)
+  const ranks = triage.familyPriorityRanks
+  if (!triage.ok || ranks.size === 0) return seeded
+  counter('applied')
+  counter('families_ranked', triage.rankedCount)
+  // Model-ranked families in rank order (1-based delta; appended unranked catalog families are not listed).
+  for (const [family, rank] of ranks)
+    if (rank < triage.rankedCount) counter(`family_rank.${family}`, rank + 1)
+  const anonymous = anonymousOf(seeded.personas)
+  return {
+    ...seeded,
+    packets: seeded.packets.map(p => ({ ...p, ops: stratifyOps(p.ops, anonymous, ranks) })),
+    familyPriorityRanks: ranks,
   }
 }
 
@@ -442,6 +492,7 @@ export function renderFrontierItem(item: FrontierItem): string {
 export class SurfaceFrontier {
   private readonly rt: SeederRuntime
   private readonly anonymous: ReadonlySet<string>
+  private readonly ranks: FamilyPriorityRanks
   private readonly ops = new Map<string, SurfaceOp>()
   private readonly leads = new Map<string, PriorityLead>()
   private readonly covered = new Set<string>()
@@ -450,7 +501,8 @@ export class SurfaceFrontier {
 
   constructor(rt: SeederRuntime, seeded: SeededSurface) {
     this.rt = rt
-    this.anonymous = new Set(seeded.personas.filter(p => !p.authenticated).map(p => p.id))
+    this.anonymous = anonymousOf(seeded.personas)
+    this.ranks = seeded.familyPriorityRanks
     for (const packet of seeded.packets) {
       for (const op of packet.ops) {
         this.ops.set(op.opId, op)
@@ -533,8 +585,8 @@ export class SurfaceFrontier {
   }
 
   /**
-   * Uncovered pairs under one lens: ops by that lens' structural affinity (each affinity band stratified across API
-   * namespaces and resource families), then leads by rank.
+   * Uncovered pairs under one lens: ops by that lens' structural affinity (each affinity band led by model-ranked
+   * route families, then stratified across API namespaces and resource families), then leads by rank.
    */
   private uncovered(lens: AreaFamily): FrontierItem[] {
     const bands = new Map<number, SurfaceOp[]>()
@@ -547,7 +599,7 @@ export class SurfaceFrontier {
     }
     const ops = [...bands.entries()]
       .sort(([a], [b]) => b - a)
-      .flatMap(([, band]) => stratifyOps(band, this.anonymous))
+      .flatMap(([, band]) => stratifyOps(band, this.anonymous, this.ranks))
       .map((op): FrontierItem => ({ kind: 'op', lens, op }))
     const leads = [...this.leads.values()]
       .filter(lead => !this.covered.has(pairKey(lens, 'lead', lead.path)))

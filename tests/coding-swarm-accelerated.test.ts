@@ -34,7 +34,13 @@ import type {
 } from '../src/server/experiments/coding-swarm-accelerated/area-workers.ts'
 import { resolveRunWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { seedSurface } from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
+import {
+  seedSurface,
+  SurfaceFrontier,
+  triageSeededSurface,
+} from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
+import { stratifyOps } from '../src/server/experiments/coding-swarm-accelerated/surface-priority.ts'
+import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import type {
   SeederRuntime,
   SurfacePersona,
@@ -195,12 +201,22 @@ interface Turn {
   readonly inputTokens?: number
 }
 
-/** Scripted model: one turn list per area (read from the opening user turn); records every request. */
+const ROUTE_TRIAGE_PROMPT_HEAD = 'Route families ('
+const isRouteTriage = (msgs: readonly AcceleratedLlmMessage[]) =>
+  (msgs.find(m => m.role === 'user')?.content ?? '').startsWith(ROUTE_TRIAGE_PROMPT_HEAD)
+
+/**
+ * Scripted model: one turn list per area (read from the opening user turn); records every worker request. The
+ * one-shot route-family triage call is answered on its own channel (`triage`, reply `triageReply`) so worker request
+ * counts stay exact.
+ */
 function scriptedLlm(
   script: Partial<Record<string, readonly Turn[]>>,
   fail?: string,
   failWith: () => unknown = () => new Error('provider exploded'),
+  triageReply = 'no ranking',
 ) {
+  const triage: { tools: number }[] = []
   const requests: {
     area: string
     worker: string
@@ -212,6 +228,11 @@ function scriptedLlm(
   const port: AcceleratedLlmPort = {
     model: MODEL,
     async complete(req) {
+      if (isRouteTriage(req.messages)) {
+        triage.push({ tools: req.tools.length })
+        const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5 }
+        return { text: triageReply, toolCalls: [], usage, model: MODEL }
+      }
       const opening = req.messages.find(m => m.role === 'user')?.content ?? ''
       const area = /Your area: ([a-z_]+)|Resuming your area '([a-z_]+)'/.exec(opening)
       const name = area?.[1] ?? area?.[2] ?? 'unknown'
@@ -242,7 +263,7 @@ function scriptedLlm(
       }
     },
   }
-  return { port, requests }
+  return { port, requests, triage }
 }
 
 const WORKERS_ENV = 'KOVO_WORKER_CONCURRENCY'
@@ -883,6 +904,11 @@ test('budget-driven refill: a text_stop ends a pass, not the worker; workers ref
     const port: AcceleratedLlmPort = {
       model: MODEL,
       async complete(req) {
+        // The one-shot route triage is answered free here so the budget meters worker turns only.
+        if (isRouteTriage(req.messages)) {
+          const usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }
+          return { text: '', toolCalls: [], usage, model: MODEL }
+        }
         f.spend.usd += 0.01
         // A real provider call is I/O: yield a macrotask so concurrent workers interleave as they do live.
         await new Promise(r => setImmediate(r))
@@ -1259,4 +1285,133 @@ test('a brief-overflowing v2 surface never pushes /api/v1 out of the opening tur
   )
   assert.ok(!opening.includes('/_next/static/'), 'no build chunks in the opening turn')
   assert.ok((f.counters.get('coding_swarm_accelerated.brief.ops_omitted') ?? 0) > 0)
+})
+
+// ---- shared 1-call model route-family triage (`LLM-ROUTE-PRIORITY: a`) ----
+
+const rop = (method: string, pathTemplate: string) => ({
+  opId: `${method} ${pathTemplate}`,
+  method,
+  pathTemplate,
+  protocol: 'rest',
+  personas: [] as string[],
+  roleDenials: [] as unknown[],
+})
+
+/** Triage caller that ranks `order` and records the catalog prompt it was shown. */
+function rankingCaller(order: readonly string[]) {
+  const prompts: string[] = []
+  const call = async ({ user }: { system: string; user: string }) => {
+    prompts.push(user)
+    return '```json\n' + JSON.stringify({ rankedFamilies: order }) + '\n```'
+  }
+  return { call, prompts }
+}
+
+test('stratifyOps: model-ranked route families lead in rank order, one family per round; unranked ops last', () => {
+  const ops = [
+    rop('GET', '/api/v1/users/:id'),
+    rop('DELETE', '/api/v1/users/:id'),
+    rop('GET', '/api/v1/reports/:id'),
+    rop('PUT', '/api/v1/reports/:id'),
+    rop('POST', '/api/v1/exports'),
+    rop('GET', '/api/v1/health'),
+  ]
+  const anon = new Set<string>()
+  const ranks = new Map([
+    ['/api/v1/exports', 0],
+    ['/api/v1/reports', 1],
+    ['/api/v1/users', 2],
+  ])
+  const out = stratifyOps(ops, anon, ranks)
+  assert.equal(out.length, ops.length, 'a permutation: nothing dropped')
+  const fams = out.map(o => extractRouteFamily(o.pathTemplate))
+  // Head round: every ranked family once, in rank order (distinct families for concurrent workers).
+  assert.deepEqual(fams.slice(0, 3), ['/api/v1/exports', '/api/v1/reports', '/api/v1/users'])
+  assert.deepEqual(fams.slice(3, 5), ['/api/v1/reports', '/api/v1/users'])
+  assert.equal(fams.at(-1), '/api/v1/health', 'unranked family after every ranked one')
+  // Structural order within a family: the mutating object-scoped op before the read.
+  assert.equal(out[1]!.method, 'PUT')
+  assert.equal(out[2]!.method, 'DELETE')
+  // Clean fallback: an empty ranking is exactly the structural order.
+  assert.deepEqual(stratifyOps(ops, anon, new Map()), stratifyOps(ops, anon))
+})
+
+test('triage: seeded packets + shards lead with model-ranked families; static assets never reach the catalog', async () => {
+  const f = fixture({ snapshot: multiVersionSnapshot(12) })
+  const seeded = seedSurface(f.rt)
+  const order = ['/api/v1/management/responses', '/api/v2/management/k', '/api/v2/management/c']
+  const { call, prompts } = rankingCaller(['/not/a/family', ...order])
+  const ranked = await triageSeededSurface(f.rt, call, seeded)
+  assert.equal(prompts.length, 1, 'exactly one triage call')
+  assert.ok(!/\.(js|css|woff2|map)\b/.test(prompts[0]!), 'no static build assets in the catalog')
+  assert.equal(ranked.familyPriorityRanks.get('/api/v1/management/responses'), 0)
+  const fam = (o: { pathTemplate: string }) => extractRouteFamily(o.pathTemplate)
+  const authz = ranked.packets.find(p => p.area === 'authz_tenancy')!
+  assert.deepEqual(authz.ops.slice(0, 3).map(fam), order, 'ranked families head the packet')
+  // Same disjoint partition; only the order changed.
+  for (const [i, p] of ranked.packets.entries())
+    assert.deepEqual(p.ops.map(o => o.opId).sort(), seeded.packets[i]!.ops.map(o => o.opId).sort())
+  // Concurrent shards of the packet start on distinct families, top-ranked first.
+  const { shards } = shardAreaPackets(ranked.packets, 6)
+  const heads = shards
+    .filter(s => s.packet.area === 'authz_tenancy')
+    .map(s => fam(s.packet.ops[0]!))
+  assert.equal(heads[0], order[0])
+  assert.equal(new Set(heads).size, heads.length, `distinct families per shard: ${heads}`)
+  // The continuation frontier deals by the same ranking.
+  const frontier = new SurfaceFrontier(f.rt, ranked)
+  const slice = frontier.claim('query_and_expr', 1 << 20).items
+  const firstOps = slice.flatMap(i => (i.kind === 'op' ? [fam(i.op)] : []))
+  assert.ok(firstOps.length > 0)
+  frontier.dispose()
+  const c = (n: string) => f.counters.get(`coding_swarm_accelerated.seed.route_triage.${n}`)
+  assert.equal(c('applied'), 1)
+  assert.equal(c('families_ranked'), order.length)
+  assert.equal(c('unknown_families'), 1)
+  assert.equal(c('family_rank./api/v1/management/responses'), 1)
+  assert.ok((c('families_total') ?? 0) > order.length)
+})
+
+test('triage fallback: a failed or unparseable call keeps the structural seeding unchanged', async () => {
+  for (const [reason, call] of [
+    ['llm_error', async () => Promise.reject(new Error('provider down'))],
+    ['unparseable_response', async () => 'no json here'],
+  ] as const) {
+    const f = fixture({ snapshot: multiVersionSnapshot(4) })
+    const seeded = seedSurface(f.rt)
+    const out = await triageSeededSurface(f.rt, call, seeded)
+    assert.equal(out, seeded, `${reason}: structural seeding kept`)
+    assert.equal(out.familyPriorityRanks.size, 0)
+    assert.equal(f.counters.get(`coding_swarm_accelerated.seed.route_triage.fallback.${reason}`), 1)
+    assert.equal(f.counters.get('coding_swarm_accelerated.seed.route_triage.applied'), undefined)
+  }
+})
+
+test('engine: one tool-less triage call precedes every area worker; its ranking leads the opening briefs', async () => {
+  const order = ['/api/v1/management/surveys', '/api/v2/management/b']
+  const reply = JSON.stringify({ rankedFamilies: order })
+  const {
+    port: llm,
+    requests,
+    triage: triageRequests,
+  } = scriptedLlm({}, undefined, undefined, reply)
+  const f = fixture({ llm, snapshot: multiVersionSnapshot(6) })
+  await run(f, 5, PER_PACKET)
+  assert.deepEqual(triageRequests, [{ tools: 0 }], 'exactly one tool-less triage call')
+  assert.equal(f.counters.get('coding_swarm_accelerated.seed.route_triage.applied'), 1)
+  const opening = requests.find(r => r.area === 'authz_tenancy')!.messages[1]!.content ?? ''
+  const at = (p: string) => opening.indexOf(p)
+  assert.ok(at('/api/v1/management/surveys') >= 0)
+  assert.ok(
+    at('/api/v1/management/surveys') < at('/api/v1/management/responses/:id'),
+    'model-ranked family listed before the structurally preferred unranked op',
+  )
+  // `--no-llm` never calls the model and keeps structural seeding.
+  const nf = fixture({ snapshot: multiVersionSnapshot(6) })
+  await run(nf, 5, PER_PACKET)
+  assert.equal(
+    nf.counters.get('coding_swarm_accelerated.seed.route_triage.families_total'),
+    undefined,
+  )
 })
