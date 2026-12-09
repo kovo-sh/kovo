@@ -12,8 +12,14 @@
  * `readDeltaSince(cursor)` returns only the events appended after the caller's cursor, so a consumer appends the
  * delta to its own history and every earlier turn (its KV-cache prefix) stays byte-identical. A cursor outside
  * `[0, head]` is a caller bug and throws (never a silent full replay). `dispose()` drops all run-scoped state.
+ *
+ * C44 cutover: this is the ONE swarm board of the production engine. Workers, the Coordinator, the deterministic
+ * floor and the worker pool all post to it; it owns the exclusive area leases (one folded `Map`), and `listen()`
+ * binds the single append listener (the worker pool's wake signal). `renderSwarmBoardEvent` is the one line format
+ * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import { assertNever } from './seam-contracts.ts'
 
 /**
  * Trim and bound one board text at the registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling (shared by every swarm
@@ -86,12 +92,34 @@ type EventInput = SwarmBoardEvent extends infer E
     : never
   : never
 
+/** One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). */
+export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
+  switch (e.kind) {
+    case 'note':
+      return `#${e.seq} note (${e.workerId}) ${e.text}`
+    case 'lifecycle':
+      return e.phase === 'spawned'
+        ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
+        : `#${e.seq} ${e.workerId} stopped: ${e.reason}`
+    case 'confirmed': {
+      const op = e.operationKey === undefined ? '' : ` on ${e.operationKey}`
+      return `#${e.seq} confirmed ${e.oracle}${op} by ${e.workerId} (receipt ${e.receiptId})`
+    }
+    default:
+      return assertNever(e, 'SwarmBoardEvent')
+  }
+}
+
+/** The append listener bound by {@link SwarmBoard.listen} (the worker pool's wake signal). */
+export type SwarmBoardListener = (event: SwarmBoardEvent) => void
+
 export class SwarmBoard {
   private readonly log: SwarmBoardEvent[] = []
   private readonly leases = new Map<string, string>()
   private readonly receipts = new Set<string>()
   private readonly operations = new Set<string>()
   private readonly onTruncated: (omittedBytes: number) => void
+  private listener: SwarmBoardListener | null = null
   private disposed = false
 
   /** `onTruncated` reports every note cut at the registered ceiling (wired to run telemetry by the engine). */
@@ -102,6 +130,17 @@ export class SwarmBoard {
   /** Current head sequence number (0 = empty board). */
   get head(): number {
     return this.log.length
+  }
+
+  /** Kernel-settled confirmations on the board (each one distinct receipt). */
+  get confirmedCount(): number {
+    return this.receipts.size
+  }
+
+  /** Bind the single append listener (replaces any earlier one); it sees every event after it is appended. */
+  listen(listener: SwarmBoardListener): void {
+    this.assertLive()
+    this.listener = listener
   }
 
   /** Exclusive raw area labels; only the holder may reclaim or release an area. */
@@ -176,12 +215,14 @@ export class SwarmBoard {
     this.leases.clear()
     this.receipts.clear()
     this.operations.clear()
+    this.listener = null
   }
 
   private append(input: EventInput): SwarmBoardEvent {
     this.assertLive()
     const event = Object.freeze({ ...input, seq: this.log.length + 1 }) as SwarmBoardEvent
     this.log.push(event)
+    this.listener?.(event)
     return event
   }
 

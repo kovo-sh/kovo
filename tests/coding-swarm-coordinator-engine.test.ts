@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -53,7 +53,6 @@ import {
 } from '../src/server/engine/coding-swarm/solo-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
-  CoordinatedSwarmBoard,
   isolatableOutageStatus,
   SwarmWorkerPool,
   type SwarmWakeReason,
@@ -281,15 +280,13 @@ function pool(
   const base = runtime(llm)
   const { counters } = base
   const rt: MinimalSwarmRuntime = { ...base.rt, ...patch }
-  const factsBoard = new SwarmBoard(() => {})
-  const board = new CoordinatedSwarmBoard(() => {}, factsBoard)
+  const board = new SwarmBoard(() => {})
   const controller = new AbortController()
   const failures: unknown[] = []
   const p = new SwarmWorkerPool({
     rt,
     llm,
     board,
-    factsBoard,
     ledger: createSwarmRunLedger(),
     target: `${ORIGIN}/`,
     sessionPrefix: 'run-c43-w1',
@@ -306,7 +303,7 @@ function pool(
     failRun: err => void failures.push(err),
     now,
   })
-  return { pool: p, board, factsBoard, controller, failures, counters }
+  return { pool: p, board, controller, failures, counters }
 }
 
 /** `true` when `p` settles within `ticks` macrotask turns (a pending `wait()` is a real block, never a spin). */
@@ -475,11 +472,11 @@ describe('F1 + F3a: t=0 slot-1 warm lead and free-slot wait_for_workers wakeup',
       await hold.promise
       return reply('lead: ruled out')
     })
-    const { pool: p, factsBoard, controller, counters } = pool(port, slots(2, 2))
+    const { pool: p, board, controller, counters } = pool(port, slots(2, 2))
     const counter = (n: string, d = 1): void => void counters.set(n, (counters.get(n) ?? 0) + d)
     assert.equal(spawnWarmLead({ pool: p, target: `${ORIGIN}/`, counter }), true)
     // Synchronously visible (no await yet): the board, the running handle and the free slot 2.
-    assert.deepEqual(factsBoard.readDeltaSince(0).events, [
+    assert.deepEqual(board.readDeltaSince(0).events, [
       { seq: 1, kind: 'lifecycle', workerId: 'w1', phase: 'spawned', area: SOLO_LEAD_AREA },
     ])
     assert.deepEqual(
@@ -655,7 +652,7 @@ describe('coding-swarm-coordinator: empty-response glitch + raw activity facts',
     assert.deepEqual(
       p.workerWireIndexFiles().map(f => f.split('/').slice(-3).join('/')),
       ['w1/shared/wire-index.jsonl', 'w2/shared/wire-index.jsonl'],
-      'one host-only <scratch>/shared wire index per unmounted worker (feeds the F3 surface fallback)',
+      'one host-only <scratch>/shared wire index per unmounted worker (counted in the opening frame line)',
     )
     assert.equal(pool(port, slots(1, 1)).pool.rampFact, 'at_max')
   })
@@ -758,8 +755,17 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       initialSlots: 2,
       maxSlots: 4,
       activeWorkers: [],
+      sharedPlane: '/kovo-shared: observed-surface.jsonl',
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 3 },
+      repoTopology: null,
     })
     assert.ok(opening.includes(OBSERVED_SURFACE_SEED_NOTE))
+    assert.ok(
+      opening.includes(
+        'Run-shared wire index: /kovo-shared/wire-index.jsonl — 3 browser frame(s) so far',
+      ),
+    )
+    assert.doesNotMatch(opening, /Repository topology/, 'black-box: no repo topology section')
     const briefs = [renderWorkerBrief('w1', brief), renderSoloLeadBrief(ORIGIN)]
     for (const text of briefs) {
       assert.ok(text.includes(SWARM_IMPACT_GOAL))
@@ -840,6 +846,10 @@ describe('coding-swarm-coordinator engine', () => {
       .filter(m => m.role === 'tool')
     assert.ok(coordTools.every(m => m.content.includes('[host progress]')))
     assert.ok(coordTools.some(m => m.content.includes('[board +')))
+    assert.ok(
+      coordTools.some(m => /\nreads_since_live_probe w\d+=\d+/.test(m.content)),
+      'per-worker raw read counts',
+    )
     assert.ok(coordTools.at(-1)!.content.includes('proveCalls by oracle: cross_tenant_read=1'))
     assertAppendOnly(seen, 'coordinator')
     // Per-role cost attribution on the engine result.
@@ -938,15 +948,27 @@ describe('coding-swarm-coordinator engine', () => {
           ? reply('finish', [['finish_scan', { summary: 'done' }]])
           : reply('lead: ruled out'),
       )
+    const opening = (seen: readonly Seen[]): string =>
+      seen.find(s => s.id === 'coordinator')!.req.messages[1]!.content ?? ''
     const repo = { rootDir: tempDir('kovo-f3-repo-'), readSlice: async () => '' }
-    const degraded = runtime(scriptedLlm(finish).port)
+    const degradedLlm = scriptedLlm(finish)
+    const degraded = runtime(degradedLlm.port)
     await withSlots(2, () => runEngine({ ...degraded.rt, repo }))
     assert.equal(degraded.counters.get('session.advisory_stage.degraded'), 1)
-    assert.equal(
-      degraded.counters.get('coding_swarm.coordinator.observed_surface_wire_index_lines'),
-      0,
+    // BB + WB parity: the opening cites the run-shared wire index frame count (never parsed into the surface).
+    assert.equal(degraded.counters.get('coding_swarm.opening.wire_index_frames'), 0)
+    assert.match(
+      opening(degradedLlm.seen),
+      /Run-shared wire index: \S+wire-index\.jsonl — 0 browser frame\(s\) so far/,
     )
-    const routed = runtime(scriptedLlm(finish).port)
+    assert.doesNotMatch(
+      opening(degradedLlm.seen),
+      /Repository topology/,
+      'no repoTree: no topology section',
+    )
+    assert.equal(degraded.counters.get('coding_swarm.opening.repo_topology_bytes'), undefined)
+    const routedLlm = scriptedLlm(finish)
+    const routed = runtime(routedLlm.port)
     const template = {
       method: 'GET',
       pathTemplate: '/api/teams/:id',
@@ -957,6 +979,7 @@ describe('coding-swarm-coordinator engine', () => {
         templates: [template],
         roleDenials: [],
         priorityHints: { focus: [], variantLeads: [] },
+        repoTree: 'src/\n  routes/teams.ts\n',
       }),
     }
     await withSlots(2, () => runEngine({ ...routed.rt, repo, surface }))
@@ -965,6 +988,13 @@ describe('coding-swarm-coordinator engine', () => {
       undefined,
       'advisory /surface/ templates present',
     )
+    assert.equal(routed.counters.get('coding_swarm.opening.wire_index_frames'), 0)
+    assert.match(opening(routedLlm.seen), /Run-shared wire index: .* — 0 browser frame\(s\) so far/)
+    assert.match(
+      opening(routedLlm.seen),
+      /Repository topology \(\$0 digest; full doc \S+\):\n[^]*routes\/teams\.ts/,
+    )
+    assert.ok((routed.counters.get('coding_swarm.opening.repo_topology_bytes') ?? 0) > 0)
   })
 
   it('(H2) finish_scan gets one raw-fact reflection while a worker is active, then is accepted', async () => {
@@ -998,6 +1028,7 @@ describe('coding-swarm-coordinator engine', () => {
 
   it('(e) proactive >= 85% handoff: handoff.md + fresh session seeded while the worker keeps running', async () => {
     const hold = deferred()
+    const explored = deferred()
     const full = Math.ceil(WINDOW * COORDINATOR_HANDOFF_CONTEXT_RATIO) + 1
     let h1Opening = ''
     let done = false
@@ -1006,6 +1037,7 @@ describe('coding-swarm-coordinator engine', () => {
         if (turn === 0)
           return reply('spawn', [['spawn_worker', { area: 'items-api', goal: 'reads' }]], full)
         assert.match(lastContent(req), /physical\s+context window/)
+        await explored.promise // the worker's browser frame lands before the h1 opening counts frames
         return reply('HANDOFF NOTE: items-api in flight on w1; next look at billing')
       }
       if (id === 'coordinator.h1') {
@@ -1032,9 +1064,44 @@ describe('coding-swarm-coordinator engine', () => {
       return reply('w1 done')
     })
     const scratch = tempDir('kovo-c43-run-scratch-')
-    const { rt, counters } = runtime(port, scratch)
+    const base = runtime(port, scratch)
+    const { counters } = base
+    // One browser frame per explore round, appended to the worker's run-shared plane (as the real host does).
+    const rt: MinimalSwarmRuntime = {
+      ...base.rt,
+      kernel: {
+        ...base.rt.kernel,
+        runExploreScript: async input => {
+          const dir = input.archive!.shared.dir
+          mkdirSync(dir, { recursive: true })
+          appendFileSync(
+            join(dir, 'wire-index.jsonl'),
+            `${JSON.stringify({ url: `${ORIGIN}/app` })}\n`,
+          )
+          const out = await base.rt.kernel.runExploreScript!(input)
+          explored.resolve()
+          return out
+        },
+      },
+    }
     const result = await withSlots(2, () => runEngine(rt))
     assert.equal(counters.get('coding_swarm.coordinator.handoff.proactive_context_share'), 1)
+    const firstOpening = seen.find(s => s.id === 'coordinator')!.req.messages[1]!.content ?? ''
+    assert.match(
+      firstOpening,
+      / — 0 browser frame\(s\) so far/,
+      'no worker browsed before the first opening',
+    )
+    assert.match(
+      h1Opening,
+      / — 1 browser frame\(s\) so far/,
+      'the fresh session counts frames across worker planes',
+    )
+    assert.equal(
+      counters.get('coding_swarm.opening.wire_index_frames'),
+      1,
+      '0 + 1 over both openings',
+    )
     assert.match(h1Opening, /\[handoff 1: fresh Coordinator session \(proactive_context_share\)/)
     assert.match(h1Opening, /HANDOFF NOTE: items-api in flight/)
     assert.match(h1Opening, /w2@items-api \(running/)

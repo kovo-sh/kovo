@@ -1,8 +1,10 @@
 /**
  * One area-leased worker in the production coding swarm. The host serves `kovo-run` through the broker and
- * confirmation kernel and serves `kovo-board` through the shared board. Other commands run in the worker's own
- * workspace container (scratch mounted at `/kovo-scratch`, `run-artifacts.ts`), else the run sandbox, with a read-only
- * fallback for repo and host scratch files (`ls`, `cat`, `sed -n 'A,Bp'`) when no sandbox can see them.
+ * confirmation kernel and serves `kovo-board` through the run's one `SwarmBoard` (`swarm-board.ts`). Every session
+ * opens with the run-constant `buildWorkerSystemPrompt()` prefix and the run-shared plane facts (`/kovo-shared`).
+ * Other commands run in the worker's own workspace container (scratch mounted at `/kovo-scratch`, `run-artifacts.ts`),
+ * else the run sandbox, with a read-only fallback for repo and host scratch files (`ls`, `cat`, `sed -n 'A,Bp'`) when
+ * no sandbox can see them.
  * Each session uses a shared system prompt and append-only messages for KV caching. Large tool results spill
  * before append. Context overflow starts a fresh session from a checkpoint with a bounded opening brief.
  */
@@ -20,26 +22,22 @@ import {
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import {
-  collectSurfaceJsonlOps,
-  writeSurfaceJsonl,
-} from '../../core/coverage/surface-jsonl-writer.ts'
-import {
   createTurnProgress,
   isRunRefusal,
   type TurnProgress,
 } from '../../core/budgets/turn-gate.ts'
 import {
-  buildAdvisorySurfaceMap,
-  buildMinimalSwarmSystemPrompt,
-  renderAdvisorySurfaceMap,
-} from './advisory-surface-map.ts'
+  observedSurfaceLines,
+  publishObservedSurface,
+  renderSharedPlaneFacts,
+} from './shared-plane-surface.ts'
+import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
+import { buildWorkerSystemPrompt } from './swarm-prompt-doctrine.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import { parseKovoRunArgv, renderExploreRun, renderProveRun } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
-import { renderBoardDelta, renderBoardEntry } from './board.ts'
-import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
 import {
   CODING_SWARM_TOOLS,
   codingSwarmCallScheduling,
@@ -100,10 +98,18 @@ export function createSwarmRunLedger(): SwarmRunLedger {
   return { turns: 0, sends: 0, sends2xx: 0, ok2xxOps: new Set(), confirmedByOracle: {} }
 }
 
+/** One kernel-settled confirmation a worker scored (receipt-bearing; `subject` = the proved op / path, else oracle). */
+export interface MinimalConfirmation {
+  readonly oracle: string
+  readonly subject: string
+  readonly receiptId: string
+}
+
 export interface MinimalWorkerOptions {
   readonly rt: MinimalSwarmRuntime
   readonly llm: SwarmLlmPort
-  readonly board: MinimalSwarmBoard
+  /** The run's one board: notes, leads, lifecycle and receipt-deduplicated confirmations. */
+  readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
   readonly workerId: string
   readonly area: string
@@ -121,8 +127,6 @@ export interface MinimalWorkerOptions {
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
   readonly toolOutputMaxBytes: number
-  /** Optional distinct starting focus family assigned to this worker slot (hint, not a lock-in). */
-  readonly suggestedFocusFamily?: string
   /** Live steering queue (coordinator `message_worker`): drained at each turn boundary into one appended user turn. */
   readonly steeringInbox?: string[]
   /** Live raw activity tally (`source_reads` / `live_probes` / `prove_calls`) a pool reads while the worker runs. */
@@ -207,7 +211,7 @@ class MinimalCodingWorker {
     this.o = o
     this.outputsDir = join(o.scratchDir, 'outputs')
     this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
-    this.systemPrompt = buildMinimalSwarmSystemPrompt(o.rt, o.target)
+    this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
     this.activity = o.activity ?? new WorkerActivity()
     const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
@@ -233,13 +237,16 @@ class MinimalCodingWorker {
         stopReason = 'aborted'
         break
       }
-      const delta = board.snapshotDelta(this.seenSeq)
-      const foreign = delta.entries.filter(e => e.workerId !== workerId)
+      const delta = board.readDeltaSince(this.seenSeq)
+      const foreign = delta.events.filter(e => e.workerId !== workerId)
       if (foreign.length > 0) {
-        const content = renderBoardDelta({ seq: delta.seq, entries: foreign }, this.seenSeq)
-        await this.append({ role: 'user', content })
+        const title = `Board update (#${this.seenSeq + 1}..#${delta.cursor}):`
+        await this.append({
+          role: 'user',
+          content: [title, ...foreign.map(renderSwarmBoardEvent)].join('\n'),
+        })
       }
-      this.seenSeq = delta.seq
+      this.seenSeq = delta.cursor
       const steer = this.o.steeringInbox?.splice(0).join('\n')
       if (steer)
         await this.append({ role: 'user', content: steer }, { metadata: { steering: true } })
@@ -360,67 +367,45 @@ class MinimalCodingWorker {
   }
 
   /**
-   * Fresh-session opening turn, bounded by the registered brief budget: sibling board entries (and, on a checkpoint
-   * resume, this worker's own posts + last reasoning) render newest-first within their share of the budget. Every
-   * drop is counted and stays readable in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
+   * Fresh-session opening turn, bounded by the registered brief budget: the run-shared plane facts (the observed
+   * surface is published there first), then sibling board events (and, on a checkpoint resume, this worker's own
+   * events + last reasoning) newest-first within their share of the budget. Every drop is counted and stays readable
+   * in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
    */
   private async openingUser(cp?: CheckpointBrief): Promise<string> {
     const { board, workerId, area, scratchDir, rt } = this.o
-    const snapshot = board.snapshotDelta(0)
-    this.seenSeq = snapshot.seq
+    const snapshot = board.readDeltaSince(0)
+    this.seenSeq = snapshot.cursor
     const entries = (own: boolean) =>
-      snapshot.entries.filter(e => (e.workerId === workerId) === own).map(renderBoardEntry)
-    const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, cp?.header ?? '']
+      snapshot.events.filter(e => (e.workerId === workerId) === own).map(renderSwarmBoardEvent)
+    const plane = this.scratch.shared
+    const observed = observedSurfaceLines(rt)
+    let surface = 'Observed surface: none recorded yet (resolve the live surface with kovo-run).'
+    if (observed.length > 0) {
+      const at = publishObservedSurface(plane, observed)
+      this.counter('surface.observed_lines_published', observed.length)
+      surface = `Observed surface: ${observed.length} raw JSON line(s) at ${at} (jq -c . / rg it).`
+    }
+    const head = [
+      `Your area lease: ${area}`,
+      `Worker id: ${workerId}`,
+      cp?.header ?? '',
+      renderSharedPlaneFacts(plane),
+      surface,
+    ]
     const tail =
-      'Orient with the starting focus and Advisory Surface Map, inspect auth/tenancy logic and cross-file flows freely, post brief claims/discoveries with kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads are exhausted.'
-    const surfaceInput = {
-      frontier: null,
-      wireTemplates: rt.vault.listTemplates(),
-      surfaceTemplates: rt.surface.read()?.templates ?? [],
-    }
-    const rawOps = collectSurfaceJsonlOps(surfaceInput)
-    const surfaceJsonl = rawOps.length > 0 ? await writeSurfaceJsonl(scratchDir, rawOps) : null
-    if (surfaceJsonl) {
-      this.scratch.shareWithWorker(surfaceJsonl.path)
-      this.counter('surface.jsonl.ops_written', surfaceJsonl.opsWritten)
-    }
-    const advisory = buildAdvisorySurfaceMap({
-      ...surfaceInput,
-      board,
-      workerId,
-      ...(this.o.suggestedFocusFamily !== undefined
-        ? { suggestedFocusFamily: this.o.suggestedFocusFamily }
-        : {}),
-    })
-    const hasMap = advisory.families.length > 0
-    const fixed =
-      Buffer.byteLength([...head, tail].filter(Boolean).join('\n\n'), 'utf8') + (hasMap ? 4 : 3) * 2
-    let spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
+      'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
+      'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
+      'are exhausted.'
+    const fixed = Buffer.byteLength([...head, tail].filter(Boolean).join('\n\n'), 'utf8') + 3 * 2
+    const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
     const parts: string[] = []
-    if (hasMap) {
-      const mapPath = join(scratchDir, 'surface-map.md')
-      const rendered = renderAdvisorySurfaceMap(advisory, {
-        maxBytes: Math.floor(spare * (cp ? 0.4 : 0.5)),
-        fullMapPath: this.scratch.shown(mapPath),
-        ...(surfaceJsonl ? { surfaceJsonlPath: this.scratch.shown(surfaceJsonl.path) } : {}),
-        ...(this.o.suggestedFocusFamily ? { focusLabel: this.o.suggestedFocusFamily } : {}),
-      })
-      if (rendered.omitted > 0) {
-        this.counter('brief.surface_map_omitted', rendered.omitted)
-        await writeFile(mapPath, rendered.fullText)
-        this.scratch.shareWithWorker(mapPath)
-      }
-      if (rendered.text.length > 0) {
-        parts.push(rendered.text)
-        spare = Math.max(0, spare - Buffer.byteLength(rendered.text, 'utf8') - 2)
-      }
-    }
     const boardPath = join(scratchDir, 'board.md')
-    const title = `Board (seq 1..${snapshot.seq}, sibling entries):`
+    const title = `Board (#1..#${snapshot.cursor}, sibling events):`
     parts.push(await this.brief(title, entries(false), spare * (cp ? 0.5 : 1), boardPath, 'board'))
     if (cp) {
       parts.push(
-        await this.brief('My board posts:', entries(true), spare / 4, cp.path, 'own_posts'),
+        await this.brief('My board events:', entries(true), spare / 4, cp.path, 'own_posts'),
       )
       const reasoning = (cp.reasoning || '(none)').split('\n')
       parts.push(await this.brief('Last reasoning:', reasoning, spare / 4, cp.path, 'reasoning'))
@@ -671,7 +656,6 @@ class MinimalCodingWorker {
       }
       const where = url.origin === targetOrigin ? '' : url.origin
       ledger.ok2xxOps.add(`${ex.method.toUpperCase()} ${where}${url.pathname}`)
-      this.o.board.touchFamily(this.o.workerId, url.pathname)
     }
   }
 
@@ -680,7 +664,7 @@ class MinimalCodingWorker {
     script: string,
     args: KovoRunArgs,
   ): Promise<ToolOutput> {
-    const { rt, board, ledger, workerId, area } = this.o
+    const { rt, board, ledger, workerId } = this.o
     if (!rt.kernel.runProofScript) {
       return usageError('kovo-run --prove: script proofs are unavailable on this host')
     }
@@ -701,7 +685,6 @@ class MinimalCodingWorker {
       return { exitCode: 1, text: `kovo-run --prove: kernel error: ${errorSummary(err)}` }
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
-    if (target) board.touchFamily(workerId, target)
     const r = renderProveRun(
       { oracle, ...(args.mode ? { mode: args.mode } : {}), ...(target ? { target } : {}) },
       outcome,
@@ -715,7 +698,10 @@ class MinimalCodingWorker {
         subject: target ?? oracle,
         receiptId: outcome.receiptId,
       }
-      if (board.markConfirmed(workerId, area, c)) {
+      // Deduplicated by receipt id AND oracle + subject: one evidence set never scores twice.
+      if (
+        board.markConfirmed({ workerId, oracle, receiptId: c.receiptId, operationKey: c.subject })
+      ) {
         this.confirmed.push(c)
         ledger.confirmedByOracle[oracle] = (ledger.confirmedByOracle[oracle] ?? 0) + 1
         this.counter('confirmed')
@@ -727,7 +713,7 @@ class MinimalCodingWorker {
 
   private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {
     this.counter('tool.kovo_board')
-    return runKovoBoardCommand(this.o.board, this.o.workerId, this.o.area, argv, stdin)
+    return runKovoBoardCommand(this.o.board, this.o.workerId, argv, stdin)
   }
 
   /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */
@@ -749,9 +735,9 @@ class MinimalCodingWorker {
       `Turns so far: ${this.turns}; tool calls: ${this.toolCalls}; full checkpoint: ${this.scratch.shown(path)}`,
       `Spilled outputs: ${this.spills} file(s) under ${this.scratch.shown(this.outputsDir)} (ls it; read ranges with sed -n)`,
     ].join('\n')
-    // Own posts (facts, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
-    const own = board.snapshotDelta(0).entries.filter(e => e.workerId === workerId)
-    const posts = `My board posts:\n${own.map(renderBoardEntry).join('\n') || 'none'}`
+    // Own events (notes, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
+    const own = board.readDeltaSince(0).events.filter(e => e.workerId === workerId)
+    const posts = `My board events:\n${own.map(renderSwarmBoardEvent).join('\n') || 'none'}`
     await writeFile(
       path,
       [header, posts, `Last reasoning:\n${this.lastAssistantText || '(none)'}`].join('\n\n'),

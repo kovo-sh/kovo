@@ -10,6 +10,10 @@
  * F1: a wider start (`initialSlots >= 2`) boots the same warm whole-target lead on slot 1 at t=0 (`spawnWarmLead`)
  * alongside the Coordinator, so a worker probes while the Coordinator triages; the pool records its `spawned`
  * lifecycle on the `SwarmBoard` and the Coordinator's opening lists it as an active worker handle.
+ *
+ * C44: in both start modes the warm lead's brief opens with the live-wire-scout pass (`LIVE_WIRE_SCOUT_LINE`: one
+ * universal `kovo.browser` + `kovo.fetchPageBundles` round whose frames / bundles land on the run-shared
+ * `/kovo-shared/wire-index.jsonl` + `/kovo-shared/bundles/` plane), counted as `live_wire_scout.started`.
  */
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { renderSoloLeadBrief } from './coordinator-prompts.ts'
@@ -52,6 +56,7 @@ export function spawnWarmLead(o: Omit<SoloLeadOptions, 'signal'>): boolean {
     case 'started':
     case 'queued':
       o.counter('solo_lead.started')
+      o.counter('live_wire_scout.started')
       return true
     case 'refused':
       o.counter('solo_lead.refused')

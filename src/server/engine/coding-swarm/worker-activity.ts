@@ -14,7 +14,7 @@
  * worker appends ONE host notice (append-only: the KV-cached prefix is untouched) and asks again; after
  * {@link EMPTY_RESPONSE_RETRIES} consecutive empty turns it settles as `empty_response`, never `finished`.
  */
-import type { MinimalSwarmBoard } from './board.ts'
+import type { SwarmBoard } from './swarm-board.ts'
 import { usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
 
 /**
@@ -112,11 +112,10 @@ export class WorkerActivity {
   }
 }
 
-/** `kovo-board fact <text>` / `kovo-board lead <targetArea> <text>` on the shared board (workers + Coordinator). */
+/** `kovo-board fact <text>` / `kovo-board lead <targetArea> <text>` on the run's one `SwarmBoard` (workers + Coordinator). */
 export function runKovoBoardCommand(
-  board: MinimalSwarmBoard,
+  board: SwarmBoard,
   workerId: string,
-  area: string,
   argv: readonly string[],
   stdin: string | undefined,
 ): CodingSwarmToolOutput {
@@ -124,14 +123,14 @@ export function runKovoBoardCommand(
   if (kind === 'fact') {
     const text = rest.join(' ') || stdin || ''
     if (!text.trim()) return usageError('kovo-board fact: empty text')
-    return { exitCode: 0, text: `posted fact #${board.postFact(workerId, area, text).seq}` }
+    return { exitCode: 0, text: `posted fact #${board.postNote(workerId, text).seq}` }
   }
   if (kind === 'lead' && rest.length >= 1) {
     const [targetArea, ...words] = rest
     const text = words.join(' ') || stdin || ''
-    if (!text.trim()) return usageError('kovo-board lead: empty text')
-    const e = board.postLead(workerId, area, targetArea!, text)
-    return { exitCode: 0, text: `posted lead #${e.seq} for area ${e.targetArea}` }
+    if (!text.trim() || !targetArea!.trim()) return usageError('kovo-board lead: empty text')
+    const e = board.postLead(workerId, targetArea!.trim(), text)
+    return { exitCode: 0, text: `posted lead #${e.seq} for area ${targetArea!.trim()}` }
   }
   return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
 }

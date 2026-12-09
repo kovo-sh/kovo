@@ -16,9 +16,9 @@ import type {
   ProofScriptInput,
   RuntimeProveInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { MinimalSwarmBoard, renderBoardDelta } from '../src/server/engine/coding-swarm/board.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { isSwarmNonAuthzOracle } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   renderSandboxResult,
   splitCommandLine,
@@ -193,58 +193,76 @@ const runEngine = (rt: MinimalSwarmRuntime, slots = 1) =>
 // ---- Pure primitives ----
 
 describe('coding-swarm shared primitives: board + tool surface', () => {
-  it('leases areas exclusively, serves immutable deltas, and renders receipt-citing board deltas', () => {
-    const b = new MinimalSwarmBoard(() => assert.fail('no truncation expected'))
+  it('leases areas exclusively, serves immutable deltas, and renders receipt-citing board events', () => {
+    const b = new SwarmBoard(() => assert.fail('no truncation expected'))
     assert.equal(b.claimArea('w1', 'a'), true)
     assert.equal(b.claimArea('w2', 'a'), false)
     assert.equal(b.claimArea('w1', 'a'), true)
     b.releaseArea('w2', 'a')
     assert.equal(b.claimArea('w2', 'a'), false, 'a non-owner release is a no-op')
+    assert.equal(b.areaOwner('a'), 'w1')
     b.releaseArea('w1', 'a')
+    assert.equal(b.areaOwner('a'), undefined)
     assert.equal(b.claimArea('w2', 'a'), true)
 
-    b.postFact('w1', 'a', 'f1')
-    const d1 = b.snapshotDelta(0)
-    b.postLead('w2', 'a', 'b', 'follow')
-    const d2 = b.snapshotDelta(d1.seq)
-    assert.deepEqual(
-      d2.entries.map(e => `${e.seq}:${e.targetArea}`),
-      ['2:b'],
+    b.postNote('w1', 'f1')
+    const d1 = b.readDeltaSince(0)
+    b.postLead('w2', 'b', 'follow')
+    assert.throws(() => b.postLead('w2', '  ', 'no target'), /target area is required/)
+    const d2 = b.readDeltaSince(d1.cursor)
+    assert.equal(d2.cursor, 2)
+    assert.deepEqual(d2.events.map(renderSwarmBoardEvent), ['#2 note (w2) lead -> b: follow'])
+    assert.deepEqual(b.readDeltaSince(0).events[0], d1.events[0])
+    assert.throws(() => ((d1.events[0] as { text: string }).text = 'mutated'))
+    assert.deepEqual(b.readDeltaSince(b.head).events, [], 'a cursor at the head is an empty delta')
+    assert.throws(
+      () => b.readDeltaSince(b.head + 1),
+      RangeError,
+      'a cursor past the head is a caller bug',
     )
-    assert.deepEqual(b.snapshotDelta(0).entries[0], d1.entries[0])
-    assert.throws(() => ((d1.entries[0] as { text: string }).text = 'mutated'))
+    assert.throws(() => b.readDeltaSince(-1), RangeError)
 
-    const c = b.markConfirmed('w1', 'a', { oracle: 'o', subject: 's', receiptId: 'rcpt-9' })
+    const c = b.markConfirmed({
+      workerId: 'w1',
+      oracle: 'o',
+      receiptId: 'rcpt-9',
+      operationKey: 's',
+    })
     assert.ok(c)
-    const dupKey = { oracle: 'o', subject: 's', receiptId: 'rcpt-10' }
-    assert.equal(b.markConfirmed('w2', 'b', dupKey), null, 'same oracle + subject')
-    const dupReceipt = { oracle: 'idor', subject: 'other', receiptId: 'rcpt-9' }
-    assert.equal(b.markConfirmed('w2', 'b', dupReceipt), null, 'same receipt, other alias')
-    assert.equal(b.confirmations().length, 1)
-    // Siblings cite the kernel receipt from the rendered board delta.
-    assert.equal(
-      renderBoardDelta({ seq: c.seq, entries: [c] }, c.seq - 1),
-      `Board update (seq ${c.seq}..${c.seq}):\n#${c.seq} [confirmed o receipt rcpt-9] (w1 @ a) s`,
+    const dupKey = { workerId: 'w2', oracle: 'o', receiptId: 'rcpt-10', operationKey: 's' }
+    assert.equal(b.markConfirmed(dupKey), null, 'same oracle + operation key')
+    const dupReceipt = {
+      workerId: 'w2',
+      oracle: 'idor',
+      receiptId: 'rcpt-9',
+      operationKey: 'other',
+    }
+    assert.equal(b.markConfirmed(dupReceipt), null, 'same receipt, other alias')
+    assert.throws(
+      () => b.markConfirmed({ workerId: 'w2', oracle: 'o', receiptId: '' }),
+      /receipt id is required/,
     )
-    assert.equal(
-      renderBoardDelta(d2, d1.seq),
-      'Board update (seq 2..2):\n#2 [lead -> b] (w2 @ a) follow',
-    )
+    assert.equal(b.confirmedCount, 1)
+    // Siblings cite the kernel receipt from the rendered board event.
+    assert.equal(renderSwarmBoardEvent(c), `#${c.seq} confirmed o on s by w1 (receipt rcpt-9)`)
+    assert.equal(renderSwarmBoardEvent(d1.events[0]!), '#1 note (w1) f1')
     b.dispose()
-    assert.throws(() => b.postFact('w1', 'a', 'late'), /dispose/)
+    assert.throws(() => b.postNote('w1', 'late'), /dispose/)
   })
 
   it('cuts board text only at the registered ceiling and reports every cut', () => {
     const cuts: number[] = []
-    const b = new MinimalSwarmBoard(n => void cuts.push(n))
-    const exact = b.postFact('w1', 'a', 'x'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES))
-    assert.equal(exact.text.length, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES, 'at the ceiling: never cut')
+    const b = new SwarmBoard(n => void cuts.push(n))
+    const text = (e: ReturnType<SwarmBoard['postNote']>): string =>
+      e.kind === 'note' ? e.text : assert.fail(e.kind)
+    const exact = text(b.postNote('w1', 'x'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES)))
+    assert.equal(exact.length, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES, 'at the ceiling: never cut')
     assert.deepEqual(cuts, [])
-    const e = b.postFact('w1', 'a', 'y'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES + 10))
+    const e = text(b.postNote('w1', 'y'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES + 10)))
     assert.deepEqual(cuts, [10])
-    assert.ok(e.text.startsWith('y'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES)))
-    assert.ok(e.text.endsWith('[10 bytes omitted at the board entry ceiling]'))
-    b.postFact('w1', 'a', 'short')
+    assert.ok(e.startsWith('y'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES)))
+    assert.ok(e.endsWith('[10 bytes omitted at the board entry ceiling]'))
+    b.postNote('w1', 'short')
     assert.equal(cuts.length, 1)
     b.dispose()
   })
@@ -307,7 +325,7 @@ describe('runMinimalCodingWorker (shared by every Solo-Lead / Coordinator worker
   ) => ({
     rt: f.rt,
     llm,
-    board: new MinimalSwarmBoard(() => {}),
+    board: new SwarmBoard(() => {}),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc/api',
@@ -370,6 +388,56 @@ describe('runMinimalCodingWorker (shared by every Solo-Lead / Coordinator worker
     assert.equal(f.counters.get('coding_swarm_minimal.kovo_run.from_missing'), 1)
   })
 
+  it('publishes the raw observed surface into the run-shared plane and cites it in the opening', async () => {
+    const llm = scriptedLlm(() => resp('done'))
+    const f = fakeRuntime(llm.port, {
+      vault: {
+        listTemplates: () => [{ method: 'GET', pathTemplate: '/api/items/{id}' }],
+        roleDenialCount: () => 1,
+      },
+      surface: {
+        read: () => ({
+          templates: [{ method: 'POST', pathTemplate: '/api/items', sources: ['captured'] }],
+          roleDenials: [
+            {
+              method: 'GET',
+              path: '/api/admin',
+              allowedPersona: 'admin',
+              deniedPersona: 'alice',
+              deniedStatus: 403,
+            },
+          ],
+          priorityHints: { variantLeads: [] },
+          repoTree: null,
+        }),
+      },
+    })
+    const opts = baseOpts(llm.port, f)
+    assert.equal((await runMinimalCodingWorker(opts)).stopReason, 'finished')
+    const file = join(opts.scratchDir, 'shared', 'observed-surface.jsonl')
+    const lines = readFileSync(file, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map(l => JSON.parse(l) as Record<string, unknown>)
+    assert.deepEqual(
+      lines.map(l => `${l.source} ${l.method} ${l.pathTemplate ?? l.path}`),
+      ['wire GET /api/items/{id}', 'surface POST /api/items', 'role_denial GET /api/admin'],
+    )
+    assert.equal(f.counters.get('coding_swarm_minimal.surface.observed_lines_published'), 3)
+    const opening = (JSON.parse(llm.calls[0]!.snapshot[1]!) as { content: string }).content
+    assert.ok(opening.includes(`Observed surface: 3 raw JSON line(s) at ${file}`), opening)
+    assert.ok(
+      opening.includes(`${join(opts.scratchDir, 'shared')} — observed-surface.jsonl`),
+      opening,
+    )
+    assert.ok(opening.includes('Board (#1..#0, sibling events):'), opening)
+    assert.ok(!opening.includes('Advisory Surface Map'), 'the advisory map is retired')
+    assert.ok(
+      !existsSync(join(opts.scratchDir, 'surface.jsonl')),
+      'no legacy per-worker surface.jsonl',
+    )
+  })
+
   it('checkpoints into a fresh session only at 80% of the real context window', async () => {
     // Window 10_000: 7_000 + 5 reported tokens stays below the 8_000 threshold; 8_500 + 5 crosses it.
     const llm = scriptedLlm(c =>
@@ -387,7 +455,7 @@ describe('runMinimalCodingWorker (shared by every Solo-Lead / Coordinator worker
     assert.equal(f.counters.get('coding_swarm_minimal.checkpoint_reset'), 1)
     const cp = join(opts.scratchDir, 'checkpoint.md')
     assert.ok(existsSync(cp))
-    assert.ok(readFileSync(cp, 'utf8').includes('#1 [fact] (w1 @ repo:svc/api) seen'))
+    assert.ok(readFileSync(cp, 'utf8').includes('My board events:\n#1 note (w1) seen'))
     assert.deepEqual(
       llm.calls.map(c => `${c.id}#${c.turn}`),
       ['w1#0', 'w1#1', 'w1.r1#0'],
@@ -541,8 +609,12 @@ describe('codingSwarmEngine: floor + agentic scoring', () => {
     assert.ok(agentic.f.proofScripts.every(p => p.script === getScript(['alice', '/api/w1'])))
     // The worker's opening turn shows the floor confirmation with its citable receipt + the floor summary fact.
     const opening = (JSON.parse(agentic.llm.calls[0]!.snapshot[1]!) as { content: string }).content
-    const cited = '[confirmed bola receipt floor-r-1] (floor @ deterministic-floor) GET /'
+    const cited = 'confirmed bola on GET / by floor (receipt floor-r-1)'
     assert.ok(opening.includes(cited), opening)
+    assert.ok(
+      opening.includes('Run-shared plane (read-only, the same for every worker): '),
+      opening,
+    )
     const summary = 'deterministic floor: 1 parameter-free GET op(s) probed across personas'
     assert.ok(opening.includes(`${summary}, 1 kernel differential(s), 1 confirmed`), opening)
   })

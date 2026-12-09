@@ -17,7 +17,7 @@ import {
   buildChatCompletionsPayload,
   buildResponsesPayload,
 } from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
-import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   codingSwarmCallScheduling,
   runToolCallBatch,
@@ -207,7 +207,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
   const r = await runMinimalCodingWorker({
     rt: workerRuntime(delays),
     llm,
-    board: new MinimalSwarmBoard(() => {}),
+    board: new SwarmBoard(() => {}),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',
@@ -220,7 +220,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
     toolOutputMaxBytes: 16_384,
     nowMs: () => 0,
   })
-  return { r, seen, elapsed: Date.now() - started }
+  return { r, seen, root, elapsed: Date.now() - started }
 }
 
 describe('minimal worker parallel tool batch', () => {
@@ -247,7 +247,14 @@ describe('minimal worker parallel tool batch', () => {
   test('the next request is byte-identical whatever order the calls complete in', async () => {
     const a = await runWorker({ 'ls a': 90, 'ls b': 10, 'ls c': 60, 'ls d': 30 })
     const b = await runWorker({ 'ls a': 10, 'ls b': 90, 'ls c': 30, 'ls d': 60 })
-    assert.equal(JSON.stringify(a.seen[1]), JSON.stringify(b.seen[1]))
+    // The opening names this run's host scratch plane (`<root>/w1/shared`); only that per-run temp root may differ.
+    const norm = (x: { seen: unknown[]; root: string }) =>
+      JSON.stringify(x.seen[1]).split(x.root).join('<root>')
+    assert.ok(
+      JSON.stringify(a.seen[1]).includes(a.root),
+      'the opening cites the run-shared plane path',
+    )
+    assert.equal(norm(a), norm(b))
   })
 })
 

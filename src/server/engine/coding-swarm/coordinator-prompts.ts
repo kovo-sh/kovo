@@ -8,15 +8,17 @@
  *     (`codingSwarmProofApiPreamble('brief')`, whose oracle lines are the SAME `swarm-floor.ts` catalog every worker
  *     prompt embeds).
  *   - `renderCoordinatorOpening()` — target / scope / personas, white-box `/repos` vs black-box live-only facts, slots,
- *     the host floor result and a compact multi-protocol summary of the raw observed surface (protocol counts, field
- *     keys, sample lines per protocol; the full JSONL stays in scratch).
- *   - `parseWorkerBrief()` / `renderWorkerBrief()` — the FULL, untruncated brief handed straight to a worker session.
+ *     the host floor result, the run-shared `/kovo-shared` plane (its entries and the live wire-index frame count,
+ *     black-box and white-box alike), the compact `$0` repo topology digest (`repo-tree.md`, white-box) and a compact
+ *     multi-protocol summary of the raw observed surface (protocol counts, field keys, sample lines per protocol; the
+ *     full JSONL is `/kovo-shared/observed-surface.jsonl`).
+ *   - `parseWorkerBrief()` / `renderWorkerBrief()` — the FULL, untruncated brief handed straight to a worker session;
+ *     `renderSoloLeadBrief()` — the slot-1 warm lead's brief, opening with the live-wire-scout pass.
  *   - handoff texts (H3): the proactive >= 85% instruction and the fresh-session seed.
  *
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { personaPromptLabel } from './advisory-surface-map.ts'
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import { codingSwarmProofApiPreamble, renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
@@ -25,6 +27,7 @@ import {
   COORDINATOR_WORKFLOW_LINE,
   NON_DESTRUCTIVE_SAFETY_RULES,
   OBSERVED_SURFACE_SEED_NOTE,
+  personaPromptLabel,
   SWARM_IMPACT_GOAL,
   WORKER_TOOL_DOCS,
   WORKER_WORKFLOW_LINE,
@@ -61,15 +64,17 @@ Your tools:
 - spawn_worker({ area, goal, startingHints?, personaHint? }): one autonomous worker on an area you chose. It receives
   your full brief verbatim, explores with kovo-run scripts and proves with kovo-run --prove. When every slot is busy
   the spawn is queued (first in, first out) and starts as soon as a slot frees or unlocks.
-- wait_for_workers(): wakes on the next swarm event (a worker exits, a slot unlocks, a board post or a confirmed
-  finding) and returns the raw facts of every active worker plus reports of exited ones.
+- wait_for_workers(): wakes on the next swarm event (a worker exits, a slot unlocks, a board post, a confirmed
+  finding or the physical host heartbeat) and returns wokeOn, the raw facts of every active worker (readsSinceLiveProbe
+  included) plus reports of exited ones.
 - message_worker({ workerId, message }): appended to that worker's warm session before its next turn (no restart).
 - finish_scan({ summary }): ends the scan; in-flight workers are awaited, never cut off.
 ${WORKER_TOOL_DOCS}
 ${COORDINATOR_TELEMETRY_DOCS}
-The [host progress] line also reports idle_slot_seconds (idle slots integrated over time) and ramp=<fact> from the
-adaptive slot controller: need_full_slots (a lane is added only once every slot is busy), ready, declined (the last
-burn-rate / runway check refused a lane) or at_max. A turn without a tool call never ends the scan: only finish_scan.
+Every tool result also carries a reads_since_live_probe line (one raw count per active worker). The [host progress]
+line also reports idle_slot_seconds (idle slots integrated over time) and ramp=<fact> from the adaptive slot controller:
+need_full_slots (a lane is added only once every slot is busy), ready, declined (the last burn-rate / runway check
+refused a lane) or at_max. A turn without a tool call never ends the scan: only finish_scan.
 ${COORDINATOR_WORKFLOW_LINE}
 Canonical confirmation-kernel oracles (the same catalog every worker proves against):`
 
@@ -92,6 +97,12 @@ export interface CoordinatorOpeningFacts {
   readonly maxSlots: number
   /** Workers already running when this session opens (the Solo-Lead after a ramp, or survivors of a handoff). */
   readonly activeWorkers: readonly string[]
+  /** The run-shared plane fact line (`renderSharedPlaneFacts`: `/kovo-shared` and its entries right now). */
+  readonly sharedPlane: string
+  /** Model-visible path of the run-shared wire index and the frames every worker appended to it so far. */
+  readonly wireIndex: { readonly path: string; readonly frames: number }
+  /** White-box `$0` repo topology digest, bounded inline (`null` = black-box: no repository). */
+  readonly repoTopology: { readonly text: string; readonly path: string } | null
 }
 
 function targetModeLine(mode: TargetMode): string {
@@ -127,6 +138,12 @@ export function renderCoordinatorOpening(f: CoordinatorOpeningFacts): string {
     f.activeWorkers.length > 0
       ? `Active workers (already running): ${f.activeWorkers.join(', ')}`
       : '',
+    f.sharedPlane,
+    `Run-shared wire index: ${f.wireIndex.path} — ${f.wireIndex.frames} browser frame(s) so far (every worker's ` +
+      'rounds append to it; jq / rg it any time).',
+    f.repoTopology
+      ? `Repository topology ($0 digest; full doc ${f.repoTopology.path}):\n${f.repoTopology.text}`
+      : '',
     f.observedSurface ? f.observedSurface.text : 'Observed runtime surface: none recorded yet.',
     OBSERVED_SURFACE_SEED_NOTE,
   ]
@@ -136,7 +153,7 @@ export function renderCoordinatorOpening(f: CoordinatorOpeningFacts): string {
 
 // ---- Turn-1 multi-protocol raw surface summary ----
 
-/** One raw observed-surface line (`/kovo-scratch/shared/observed-surface.jsonl`). */
+/** One raw observed-surface line (`/kovo-shared/observed-surface.jsonl`). */
 export interface ObservedSurfaceLine {
   readonly protocol: string
   readonly record: Readonly<Record<string, unknown>>
@@ -223,12 +240,24 @@ export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
     .join('\n')
 }
 
-/** The Solo-Lead's brief: one warm reviewer that inspects, probes and proves the whole target itself. */
+/**
+ * The live-wire-scout pass the slot-1 warm lead opens with: one universal browser + bundle round over the live target
+ * so the run-shared wire index and page-bundle archive are populated for every sibling (no framework knowledge: the
+ * model chooses the pages; the host only records what the browser and fetches saw).
+ */
+export const LIVE_WIRE_SCOUT_LINE =
+  'Live wire scout first: one kovo-run round that loads the target in kovo.browser (as each configured persona you ' +
+  'need) and kovo.fetchPageBundles on the pages it reaches, so every browser frame lands in ' +
+  '/kovo-shared/wire-index.jsonl and every fetched bundle in /kovo-shared/bundles/ for all siblings; then rg / jq ' +
+  'those files instead of re-fetching them.'
+
+/** The warm lead's brief: one reviewer that scouts the live wire, then inspects, probes and proves the whole target. */
 export function renderSoloLeadBrief(target: string): string {
   return [
-    `[solo-lead brief] You are the only reviewer on ${target} right now: inspect, probe and prove directly across`,
-    'the whole authorized target. If the host unlocks more worker slots, a Coordinator joins and may message you;',
+    `[solo-lead brief] You are the warm lead on ${target}: inspect, probe and prove directly across the whole`,
+    'authorized target. A Coordinator may run beside you (or join once more worker slots unlock) and message you;',
     'keep going in this same session. Reply without a tool call only when high-value leads are exhausted.',
+    LIVE_WIRE_SCOUT_LINE,
     SWARM_IMPACT_GOAL,
     WORKER_WORKFLOW_LINE,
   ].join(' ')

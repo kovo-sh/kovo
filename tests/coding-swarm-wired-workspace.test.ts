@@ -24,7 +24,7 @@ import { isAbsolute, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { RuntimeTranscriptTurn } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import {
   createSwarmRunLedger,
@@ -263,7 +263,7 @@ describe('c41 W1-A wired workspace over the production seam bridge', () => {
         call(`${explore} | rg body:`),
         call('ls /kovo-scratch/exchanges'),
       ]),
-      board: new MinimalSwarmBoard(() => assert.fail('no board truncation expected')),
+      board: new SwarmBoard(() => assert.fail('no board truncation expected')),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'api',
@@ -414,7 +414,7 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
           transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
         },
         llm: scriptedLlm([call(`${explore} | rg body:`), call('ls /kovo-scratch/exchanges')]),
-        board: new MinimalSwarmBoard(() => assert.fail('no board truncation expected')),
+        board: new SwarmBoard(() => assert.fail('no board truncation expected')),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'api',

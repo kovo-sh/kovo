@@ -23,8 +23,9 @@
  *     transport-retryable kind) retires ALONE (`llm.failure.isolated`) and wakes the Coordinator; siblings keep going.
  *     Any other worker throw fails the run closed.
  *
- * `CoordinatedSwarmBoard` mirrors every worker board post and kernel confirmation onto the run's raw `SwarmBoard`
- * (drained by the Coordinator footer and the passive run-facts ledger) and wakes `wait()`.
+ * One `SwarmBoard` (C44 cutover) is the run's only board: workers, the Coordinator and the floor post to it, it owns
+ * every area lease, and the pool's `listen()` binding turns each non-Coordinator note / confirmation into a `wait()`
+ * wake (the Coordinator footer and the passive run-facts ledger drain the same log).
  */
 import { join } from 'node:path'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
@@ -35,14 +36,14 @@ import {
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { failureKindPolicy } from '../../runtime/llm/failure-policy.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
-import { MinimalSwarmBoard, type MinimalBoardEntry, type MinimalConfirmation } from './board.ts'
 import {
   errorSummary,
   sharedPlaneOf,
   sharedWireIndexFile,
   type SwarmWorkspace,
 } from './run-artifacts.ts'
-import type { SwarmBoard } from './swarm-board.ts'
+import { assertNever } from './seam-contracts.ts'
+import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import { WorkerActivity } from './worker-activity.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
 import type {
@@ -74,53 +75,18 @@ export type SwarmWakeReason =
   | 'confirmed'
   | 'heartbeat'
 
-/** Board events the coordinated board reports to the pool. */
-type BoardSignal = (workerId: string, reason: 'board_post' | 'confirmed') => void
-
-/** The shared worker board, mirroring every post + confirmation onto the run's raw `SwarmBoard` and signalling it. */
-export class CoordinatedSwarmBoard extends MinimalSwarmBoard {
-  private readonly facts: SwarmBoard
-  private signal: BoardSignal = () => {}
-
-  constructor(onTruncated: (omittedBytes: number) => void, facts: SwarmBoard) {
-    super(onTruncated)
-    this.facts = facts
-  }
-
-  /** Bind the board-event listener (the worker pool); replaces any earlier one. */
-  listen(signal: BoardSignal): void {
-    this.signal = signal
-  }
-
-  override postFact(workerId: string, area: string, text: string): MinimalBoardEntry {
-    const e = super.postFact(workerId, area, text)
-    if (e.text.length > 0) this.facts.postNote(workerId, e.text)
-    this.signal(workerId, 'board_post')
-    return e
-  }
-
-  override postLead(
-    workerId: string,
-    area: string,
-    targetArea: string,
-    text: string,
-  ): MinimalBoardEntry {
-    const e = super.postLead(workerId, area, targetArea, text)
-    this.facts.postLead(workerId, e.targetArea!, e.text)
-    this.signal(workerId, 'board_post')
-    return e
-  }
-
-  override markConfirmed(
-    workerId: string,
-    area: string,
-    c: MinimalConfirmation,
-  ): MinimalBoardEntry | null {
-    const e = super.markConfirmed(workerId, area, c)
-    if (e === null) return null
-    this.facts.markConfirmed({ workerId, oracle: c.oracle, receiptId: c.receiptId })
-    this.signal(workerId, 'confirmed')
-    return e
+/** The `wait()` wake a board event raises: notes and confirmations wake; lifecycle events are the pool's own. */
+function boardWake(e: SwarmBoardEvent): 'board_post' | 'confirmed' | null {
+  if (e.workerId === COORDINATOR_BOARD_ID) return null // its own posts never wake its own wait_for_workers
+  switch (e.kind) {
+    case 'note':
+      return 'board_post'
+    case 'confirmed':
+      return 'confirmed'
+    case 'lifecycle':
+      return null
+    default:
+      return assertNever(e, 'SwarmBoardEvent')
   }
 }
 
@@ -177,8 +143,8 @@ export interface SwarmWaitResult {
 export interface SwarmWorkerPoolOptions {
   readonly rt: MinimalSwarmRuntime
   readonly llm: SwarmLlmPort
-  readonly board: CoordinatedSwarmBoard
-  readonly factsBoard: SwarmBoard
+  /** The run's one board (area leases, notes, lifecycle, confirmations). */
+  readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
   readonly target: string
   /** Durable transcript session prefix: worker `wN` records under `<prefix>:wN`. */
@@ -246,8 +212,9 @@ export class SwarmWorkerPool {
     this.o = o
     this.zeroSinceMs = o.now()
     this.idleMarkMs = this.zeroSinceMs
-    o.board.listen((workerId, reason) => {
-      if (workerId !== COORDINATOR_BOARD_ID) this.notify(reason)
+    o.board.listen(e => {
+      const reason = boardWake(e)
+      if (reason !== null) this.notify(reason)
     })
   }
 
@@ -318,7 +285,7 @@ export class SwarmWorkerPool {
 
   /** `true` when any running or queued worker holds `area`. */
   private areaBusy(area: string): boolean {
-    return this.o.factsBoard.areaOwner(area) !== undefined || this.queue.some(w => w.area === area)
+    return this.o.board.areaOwner(area) !== undefined || this.queue.some(w => w.area === area)
   }
 
   /** Spawn one worker on `area` with its full brief (queued FIFO when every slot is busy). */
@@ -511,13 +478,12 @@ export class SwarmWorkerPool {
   }
 
   private start(w: PoolWorker): void {
-    const { board, factsBoard, concurrency, counter } = this.o
+    const { board, concurrency, counter } = this.o
     w.status = 'running'
     w.startedMs = this.o.now()
-    board.claimArea(w.workerId, w.area)
-    if (!factsBoard.claimArea(w.workerId, w.area))
+    if (!board.claimArea(w.workerId, w.area))
       throw new Error(`SwarmWorkerPool: area '${w.area}' was claimed before worker start`)
-    factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'spawned', area: w.area })
+    board.recordWorkerLifecycle(w.workerId, { phase: 'spawned', area: w.area })
     this.markIdle()
     this.running.add(w)
     this.reportedFreeSlots = Math.min(this.reportedFreeSlots, this.freeSlots)
@@ -542,7 +508,6 @@ export class SwarmWorkerPool {
         workerId: w.workerId,
         area: w.area,
         target: o.target,
-        suggestedFocusFamily: w.area,
         steeringInbox: w.inbox,
         activity: w.activity,
         sessionId: `${o.sessionPrefix}:${w.workerId}`,
@@ -580,11 +545,10 @@ export class SwarmWorkerPool {
     } finally {
       await workspace?.release()
       o.board.releaseArea(w.workerId, w.area)
-      o.factsBoard.releaseArea(w.workerId, w.area)
       const undelivered = w.inbox.splice(0).length
       if (undelivered > 0) o.counter('worker.steering_undelivered', undelivered)
       w.endedMs = o.now()
-      o.factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'stopped', reason: w.status })
+      o.board.recordWorkerLifecycle(w.workerId, { phase: 'stopped', reason: w.status })
       this.markIdle()
       this.running.delete(w)
       if (this.running.size === 0) this.zeroSinceMs = o.now()

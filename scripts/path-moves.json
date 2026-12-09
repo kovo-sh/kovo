@@ -485,13 +485,6 @@
       "astFingerprint": "c06b9b83581afa2591a6831d709b4c1204c8c86ece6057a9dd5f7b221541d873"
     },
     {
-      "from": "src/server/experiments/coding-swarm-minimal/board.ts",
-      "to": "src/server/engine/coding-swarm/board.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/experiments/coding-swarm-minimal/worker-loop.ts",
       "to": "src/server/engine/coding-swarm/worker-loop.ts",
       "wave": "W4",

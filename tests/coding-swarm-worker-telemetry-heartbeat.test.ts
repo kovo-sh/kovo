@@ -14,10 +14,7 @@ import {
   SWARM_IMPACT_GOAL,
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import {
-  CoordinatedSwarmBoard,
-  SwarmWorkerPool,
-} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import {
   createSwarmRunLedger,
@@ -114,8 +111,7 @@ test(
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
     } as unknown as MinimalSwarmRuntime
-    const factsBoard = new SwarmBoard(() => {})
-    const board = new CoordinatedSwarmBoard(() => {}, factsBoard)
+    const board = new SwarmBoard(() => {})
     const concurrency = {
       target: 1,
       maxConcurrency: 1,
@@ -126,7 +122,6 @@ test(
       rt,
       llm,
       board,
-      factsBoard,
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'c44-test',
@@ -167,7 +162,6 @@ test(
       await pool.drain()
       pool.dispose()
       board.dispose()
-      factsBoard.dispose()
       rmSync(dir, { recursive: true, force: true })
     }
   },

@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
@@ -394,7 +394,7 @@ it('the real worker lists multiple repo paths and rejects operands outside the r
   symlinkSync(outside, join(repoDir, 'linked'))
   const target = 'https://repo-listing.test'
   const rt = createKovoScanRuntime({ target, repoDir, llm: null })
-  const board = new MinimalSwarmBoard(() => {})
+  const board = new SwarmBoard(() => {})
   const commands = ['ls -la dir1', 'ls -l dir1 dir2/two.ts', 'ls -l dir1 ../', 'ls -la linked']
   const replies: string[] = []
   let turns = 0
