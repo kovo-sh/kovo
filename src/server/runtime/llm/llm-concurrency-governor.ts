@@ -89,15 +89,17 @@ export function createLlmConcurrencyGovernor(
     }
   }
 
+  // Single wake path: reclaim abandoned permits at capacity, then grant queued waiters FIFO into any freed headroom.
   const drain = (): void => {
-    if (waiters.length > 0 && held.size >= limit) reclaimStale()
+    if (held.size >= limit) reclaimStale()
     while (waiters.length > 0 && held.size < limit) waiters.shift()!.grant()
   }
 
   return {
     acquire(signal) {
       if (signal?.aborted) return Promise.reject(abortError(signal))
-      if (held.size >= limit) reclaimStale()
+      // Reclaim + wake already-queued waiters first, so a reclaimed slot goes to the FIFO head, never strands it.
+      drain()
       if (waiters.length === 0 && held.size < limit) return Promise.resolve(issue())
       return new Promise<ReleaseLlmPermit>((resolve, reject) => {
         const onAbort = (): void => {
