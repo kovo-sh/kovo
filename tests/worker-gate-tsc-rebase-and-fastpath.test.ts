@@ -3,7 +3,8 @@
  *   - both seeders (the gate tsc seed chain and `scripts/lib/gate-strict-scope.sh`) rebase `../node_modules/…`,
  *     `../../<checkout>/node_modules/…`, and `../worker/node_modules/…` entries onto this worktree's node_modules;
  *   - `--print-plan` classifies a diff confined to tests/** as `testsOnly` (strict-scope skipped unless a changed
- *     file falls under a tsconfig.strict.json include) and any src/, scripts/, worker/, or package.json edit as not.
+ *     file falls under a tsconfig.strict.json include) and any src/, scripts/, worker/, or package.json edit as not;
+ *   - on a build/-less tree a tests/ui/** diff still runs the vite prebuild while a pure backend tests/** diff does not.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -176,6 +177,13 @@ function planFixture(t: TestContext) {
     }),
   )
   put('tests/foo.test.ts')
+  put('package.json', '{"name":"gate-fixture"}\n')
+  // Fast-suite inventory stub: every scoped selection is runnable; suites themselves never run here.
+  const inventory = '{"ok":true,"selectedFiles":["stub"]}'
+  put(
+    'scripts/run-fast-tests.sh',
+    `case " $* " in *" --check-only "*) echo '${inventory}' ;; esac\n`,
+  )
   for (const name of ['gen-kernel-manifest.ts', 'test-tiers.ts'])
     symlinkSync(join(ROOT, 'scripts', name), join(repo, 'scripts', name))
   copyFileSync(join(ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
@@ -195,7 +203,33 @@ function planFixture(t: TestContext) {
     assert.equal(res.status, 0, res.output)
     return JSON.parse(res.output) as Record<string, unknown>
   }
-  return { plan }
+  // Real (non-plan) gate run on a build/-less tree: PATH shims stub node check-* scripts and npm, and
+  // node_modules/.bin stubs vite + tsc, so only the prebuild decision is observable (static checks may fail).
+  const gate = async (files: Record<string, string>) => {
+    git('update-ref', 'refs/heads/feature', 'refs/heads/main')
+    git('symbolic-ref', 'HEAD', 'refs/heads/feature')
+    for (const [path, content] of Object.entries(files)) put(path, content)
+    const bin = join(repo, '.kovo', 'bin')
+    write(
+      join(bin, 'node'),
+      'case "$1" in scripts/check-*) ;; *) exec "$GATE_TEST_NODE" "$@" ;; esac\n',
+      0o755,
+    )
+    write(join(bin, 'npm'), 'exit 0\n', 0o755)
+    for (const tool of ['vite', 'tsc'])
+      write(join(repo, 'node_modules/.bin', tool), 'exit 0\n', 0o755)
+    const res = await exec('bash', ['scripts/worker-gate.sh'], repo, {
+      ...env,
+      PATH: [bin, process.env.PATH].join(delimiter),
+      HOME: join(repo, '.kovo', 'home'),
+      KOVO_TMPDIR: join(repo, '.kovo', 'scratch'),
+      KOVO_TSC_CACHE_DIR: join(repo, '.kovo', 'tsc-cache'),
+      KOVO_FAST_TESTS_POOL: '0',
+      GATE_TEST_NODE: process.execPath,
+    })
+    return res.output
+  }
+  return { plan, gate }
 }
 
 test('pure tests/** diffs classify as tests-only; any src/, scripts/, worker/ or package.json edit does not', async t => {
@@ -249,4 +283,18 @@ test('pure tests/** diffs classify as tests-only; any src/, scripts/, worker/ or
         assert.deepEqual(got[key], value, `${name}: ${key} (${String(got.reason)})`)
     }),
   )
+})
+
+test('tests/ui/** diffs still prebuild on a build/-less tree; a pure backend tests/** diff keeps the fast path', async t => {
+  const prebuild = /== prebuild \(build\/ missing/
+  const [ui, backend] = await Promise.all([
+    planFixture(t).gate({ 'tests/ui/e2e-v9-realistic-blackbox.test.ts': 'export const ui = 1\n' }),
+    planFixture(t).gate({ 'tests/foo.test.ts': 'export const changed = 1\n' }),
+  ])
+  // Both runs must reach the verdict line, so the negative check never passes on a truncated run.
+  for (const out of [ui, backend]) assert.match(out, /\nworker-gate: (?:PASS|FAIL)\b/, out)
+  assert.match(ui, /FAST_LANE=tests-only \(files=1, tests=1\)/, ui)
+  assert.match(ui, prebuild, ui)
+  assert.match(backend, /FAST_LANE=tests-only \(files=1, tests=1\)/, backend)
+  assert.doesNotMatch(backend, prebuild, backend)
 })

@@ -30,7 +30,7 @@ const GRAPHQL_WS_SUBPROTOCOL: Readonly<Record<GraphqlWsDialect, string>> = Objec
 
 /** Client -> server GraphQL-over-WS frame intents. */
 type GraphqlWsClientFrame =
-  | { readonly kind: 'init' }
+  | { readonly kind: 'init'; readonly payload: Readonly<Record<string, unknown>> | null }
   | { readonly kind: 'subscribe'; readonly id: string; readonly payload: Record<string, unknown> }
   | { readonly kind: 'complete'; readonly id: string }
   | { readonly kind: 'pong' }
@@ -104,6 +104,9 @@ function encodeGraphqlWsFrame(
   if (frame.kind === 'subscribe')
     return JSON.stringify({ id: frame.id, type, payload: frame.payload })
   if (frame.kind === 'complete') return JSON.stringify({ id: frame.id, type })
+  if (frame.kind === 'init' && frame.payload !== null) {
+    return JSON.stringify({ type, payload: frame.payload })
+  }
   return JSON.stringify({ type })
 }
 
@@ -150,6 +153,8 @@ export interface GraphqlWsSubscriptionPlan {
   readonly operationName?: string
   /** Send the client `complete` after the first delivered `next` instead of awaiting the server `complete`. */
   readonly untilFirstNext?: boolean
+  /** `connection_init` payload object (e.g. connection params); omitted -> a bare `{ type }` init frame. */
+  readonly initPayload?: Readonly<Record<string, unknown>>
 }
 
 export type GraphqlWsConversationOutcome =
@@ -180,7 +185,7 @@ export interface GraphqlWsConversationSummary {
 /** Client frames the conversation will send, for request admission (destructive-content denylist). */
 export function graphqlWsAdmissionFrames(plan: GraphqlWsSubscriptionPlan): string[] {
   return [
-    encodeGraphqlWsFrame(plan.dialect, { kind: 'init' }),
+    encodeGraphqlWsFrame(plan.dialect, { kind: 'init', payload: plan.initPayload ?? null }),
     encodeGraphqlWsFrame(plan.dialect, {
       kind: 'subscribe',
       id: '1',
@@ -288,7 +293,7 @@ async function converse(
     return state
   }
 
-  const initExhausted = await send({ kind: 'init' })
+  const initExhausted = await send({ kind: 'init', payload: plan.initPayload ?? null })
   if (initExhausted) return finish(initExhausted)
   const ack = await read()
   if (ack !== 'ack') {
@@ -372,13 +377,17 @@ export async function runGraphqlWsExchange(
       upgradeStatus: hs.status,
       upgradeHeaders: hs.headers,
       subprotocol: hs.subprotocol,
-      closeCode: null,
-      closeReason: null,
     }
+    // Read at return time: the server's close frame (e.g. `4401`/`4403` init rejection) lands mid-conversation.
+    const closed = () => ({
+      closeCode: session.closeInfo.code,
+      closeReason: session.closeInfo.reason,
+    })
     if (!hs.accepted) {
       const s = { outcome: 'upgrade_rejected' as const, acked: false, nextCount: 0 }
       return {
         ...base,
+        ...closed(),
         frames: [],
         error: `WebSocket upgrade rejected (status ${hs.status}).`,
         graphqlWs: summary(s),
@@ -386,12 +395,12 @@ export async function runGraphqlWsExchange(
     }
     if (hs.subprotocol !== subprotocol) {
       const s = { outcome: 'subprotocol_rejected' as const, acked: false, nextCount: 0 }
-      return { ...base, frames: [], error: null, graphqlWs: summary(s) }
+      return { ...base, ...closed(), frames: [], error: null, graphqlWs: summary(s) }
     }
     const state = deadline.aborted
       ? { outcome: 'timeout' as const, acked: false, nextCount: 0 }
       : await converse(session, plan, log, deadline, options.timeoutMs)
-    return { ...base, frames: log.frames, error: null, graphqlWs: summary(state) }
+    return { ...base, ...closed(), frames: log.frames, error: null, graphqlWs: summary(state) }
   } finally {
     deadline.removeEventListener('abort', onAbort)
     session.close()

@@ -37,6 +37,12 @@ import {
   stageBrokerRequestBody,
 } from './broker-request-body.ts'
 import { BrokerDenied, type BrokerHttpRequest, toBrokerDenied } from './broker-types.ts'
+import {
+  BrokerOriginQuiesce,
+  PersonaAuthTally,
+  type QuiesceHopGrant,
+  quiesceWorkerId,
+} from './broker-origin-quiesce.ts'
 import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
 
 const defaultRequestTimeoutMs = 30_000
@@ -68,6 +74,14 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   protected abstract collectRequestSecrets(
     ...args: Parameters<RequestBroker['collectRequestSecrets']>
   ): ReturnType<RequestBroker['collectRequestSecrets']>
+  protected abstract probeIsolatedSiblingMint(
+    ...args: Parameters<RequestBroker['probeIsolatedSiblingMint']>
+  ): ReturnType<RequestBroker['probeIsolatedSiblingMint']>
+
+  /** C47: run-scoped origin quiesce barrier (one FIFO lane per origin) every H1/H2 hop enters. */
+  protected readonly originQuiesce = new BrokerOriginQuiesce()
+  /** C47: per-run persona auth custody v2 outcome counters (`broker.persona_auth.*`). */
+  protected readonly personaAuthTally = new PersonaAuthTally()
 
   protected prepareHttpRequest(
     req: BrokerHttpRequest,
@@ -84,7 +98,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     localLab: boolean
     personaHandle: string | undefined
     resolvedPersonaHeaders: Record<string, string> | undefined
-    personaServedGeneration: number | undefined
     syntheticAuthHeader?: { name: string; value: string }
     cleanHeaders: Record<string, string>
     ephemeralObservedAuth: boolean
@@ -161,11 +174,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       personaHandle && !syntheticAuth
         ? this.resolvePersonaHeadersForRequest(req, grant, initialOrigin, personaHandle)
         : undefined
-    // Request-time credential generation of the headers above: the re-auth dedup baseline on a 401.
-    const personaServedGeneration =
-      personaHandle && resolvedPersonaHeaders
-        ? grant.personas?.get(personaHandle)?.session?.generation
-        : undefined
 
     const cleanHeaders = {
       ...(decision.normalizedHeaders ??
@@ -200,7 +208,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       localLab,
       personaHandle,
       resolvedPersonaHeaders,
-      personaServedGeneration,
       cleanHeaders,
       ephemeralObservedAuth,
       preparedBody,
@@ -327,7 +334,11 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     deny(`Persona "${personaHandle}" could not be resolved from run grant.`)
   }
 
-  protected resolveEffectivePersonaHeaders(
+  /**
+   * Shared or isolated persona headers of one exchange. A login freshly minted for an isolated session runs the
+   * custody's one-GET `SessionConcurrencyMode` probe of the shared session (single-session eviction + cookie escrow).
+   */
+  protected async resolveEffectivePersonaHeaders(
     req: BrokerHttpRequest,
     grant: Grant,
     initialOrigin: string,
@@ -337,7 +348,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     extraSecrets: NamedSecret[],
     raceBurst?: boolean,
   ) {
-    return resolveEffectiveBrokerPersonaHeaders({
+    const resolved = await resolveEffectiveBrokerPersonaHeaders({
       req,
       runId: this.resolveScopeRunKey(req, grant),
       initialOrigin,
@@ -351,12 +362,33 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         : {}),
       ...(raceBurst !== undefined ? { raceBurst } : {}),
     })
+    const mint = resolved.isolatedFreshMint
+    if (mint && personaHandle) await this.probeIsolatedSiblingMint(req, grant, personaHandle, mint)
+    return resolved
+  }
+
+  /** C47: enter the run's origin quiesce barrier for one hop (explicit `leaseToken` on its own origin only). */
+  protected enterOriginQuiesceHop(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    hop: { readonly url: URL; readonly initialOrigin: string },
+    method: string,
+    signal: AbortSignal,
+  ): Promise<QuiesceHopGrant> {
+    const origin = hop.url.origin
+    return this.originQuiesce.enterHop({
+      ...{ runKey: this.resolveScopeRunKey(req, grant), origin, workerId: quiesceWorkerId(req) },
+      leaseToken:
+        req.leaseToken !== undefined && origin === hop.initialOrigin ? req.leaseToken : null,
+      mutating: this.isMutatingMethod(method, req.body),
+      signal,
+    })
   }
 
   protected refreshPersonaHeadersForRetry(params: {
     req: BrokerHttpRequest
     grant: Grant
-    prepared: { initialOrigin: string; personaServedGeneration: number | undefined }
+    prepared: { initialOrigin: string }
     urlOrigin: string
     personaHandle: string
     isolatedKey: string | null
@@ -378,8 +410,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         : {}),
       ...(this.reauthHandler !== undefined ? { reauthHandler: this.reauthHandler } : {}),
       callerSignal: params.callerSignal,
-      // Send-time generation, never a post-response live read (a sibling refresh may have bumped it).
-      observedGeneration: prepared.personaServedGeneration,
       rebuildSharedHeaders: () => {
         const p = grant.personas?.get(personaHandle)
         return p ? buildPersonaHeader(p, prepared.initialOrigin) : null

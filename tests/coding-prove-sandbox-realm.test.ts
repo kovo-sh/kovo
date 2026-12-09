@@ -446,7 +446,7 @@ describe('mint substitution and strict-field formats', () => {
     assert.equal(new Set(['slug', 'email', 'uuid', 'dflt'].map(k => form.get(k))).size, 4)
   })
 
-  it('an unknown format, or a format on a non-victim canary, is sandbox_api_misuse', async () => {
+  it('an unknown canary format is sandbox_api_misuse; mutationCanary takes the strict-field formats', async () => {
     const host = hostWith([], 'realm-format-misuse')
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -461,7 +461,7 @@ describe('mint substitution and strict-field formats', () => {
     })
     assert.deepEqual(notesOf(out.hint), {
       phone: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
-      mutation: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
+      mutation: 'minted',
     })
   })
 

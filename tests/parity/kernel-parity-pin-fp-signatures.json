@@ -488,13 +488,15 @@
     "c23-fp-wire-leaves-malformed-nested-anon-control",
     "c23-wire-envelope-multipart-smuggling-fp",
     "c47-fp-conservation-singleflight-idempotency",
+    "c47-fp02-documented-calculator",
     "r305-c23-fp-conservation-burst-only-commit-unreconciled",
     "r305-c23-fp-conservation-burst-workload-not-serial-twin",
     "r305-c23-fp-conservation-replay-beyond-serial-multiplicity",
     "r305-c23-fp-cors-ambient-auth-preflighted-method",
     "r305-c23-fp-multipart-disposition-param-smuggling",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
-    "r305-c23-fp-revocation-scoped-403-effect-decoy"
+    "r305-c23-fp-revocation-scoped-403-effect-decoy",
+    "r305-fp02-calculator-json-escaped-whitespace"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
@@ -723,6 +725,7 @@
     "r305-same-persona-bac-peer-decoy-control-fp",
     "r305-same-persona-bola-read-foreign-control-hop-decoy-fp",
     "r305-same-persona-bola-read-own-403-hop-decoy-fp",
+    "r305-vs5b-jsonrpc-anon-id-mismatch-public-veto-fp",
     "r4-h5-h6-rbac-fp",
     "role-mutation-anon-control-spoof-fp",
     "role-mutation-different-actor-readback-fp",

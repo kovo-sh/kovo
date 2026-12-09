@@ -9,9 +9,10 @@ import type { EgressLoopbackProxy, LoopbackProxyContextBinding } from '../egress
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { personaAuthHealthFeed } from '../transport/persona-auth-custody.ts'
 import { seededPoolKey } from './session-seed.ts'
 import { installWireTap } from './wire-tap.ts'
-import type { WireTapBrokerScope } from './wire-tap.ts'
+import type { WireTapBrokerScope, WireTapContext } from './wire-tap.ts'
 import {
   installScopedBrowserEgressGuards,
   isBrowserConnectPortAllowed,
@@ -70,6 +71,12 @@ interface VisitHarvestSite {
   readonly frameBudget: { chars: number }
 }
 const visitHarvestSites = new WeakMap<PooledVisitState, VisitHarvestSite>()
+
+/** One run's persona auth epochs (custody heal generations off the run-keyed health feed) + its feed subscription. */
+interface RunAuthEpochs {
+  readonly epochs: Map<string, number>
+  readonly unsubscribe: () => void
+}
 
 /** Per-runtime abort for the visit currently leasing it: a renderer crash fails that visit immediately. */
 const activeVisitCrashAborts = new WeakMap<PooledRuntime, AbortController>()
@@ -163,6 +170,56 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
   ): Promise<BrowserSessionBundle | null>
   /** Facade-pinned helpers (destructive-payload screen, secrets, C-8 attestation). */
   protected abstract get visitHelpers(): ScopedBrowserVisitHelpers
+  /** C47-MWPI W1-S2b: per-run persona auth epochs keying pooled contexts; dropped by `releaseRun` / `close`. */
+  private readonly runAuthEpochs = new Map<string, RunAuthEpochs>()
+
+  /** The persona's current auth epoch in `runId` (`0` until its first custody heal; unscoped visits stay at `0`). */
+  private personaAuthEpoch(runId: string | undefined, persona: string | undefined): number {
+    if (runId === undefined || persona === undefined) return 0
+    let run = this.runAuthEpochs.get(runId)
+    if (!run) {
+      const epochs = new Map<string, number>()
+      const unsubscribe = personaAuthHealthFeed.subscribe(runId, event => {
+        if (event.kind !== 'healed' || event.generation <= (epochs.get(event.persona) ?? 0)) return
+        epochs.set(event.persona, event.generation)
+        this.retireAuthRotatedRuntimes(runId, event.persona)
+      })
+      run = { epochs, unsubscribe }
+      this.runAuthEpochs.set(runId, run)
+    }
+    return run.epochs.get(persona) ?? 0
+  }
+
+  /**
+   * The persona's auth epoch advanced: idle contexts minted under the superseded epoch close now; a context still
+   * leased drops its mirrored cookies at once (`clearCookies`) and retires when its lease releases.
+   */
+  private retireAuthRotatedRuntimes(runId: string, persona: string): void {
+    const prefix = `${runId}::persona:${persona}::`
+    for (const entry of [...this.pooled.values()]) {
+      if (!entry.key.startsWith(prefix)) continue
+      entry.closeOnRelease = true
+      if (entry.activeLeases === 0 && entry.active === null && entry.leaseQueue.length === 0) {
+        void this.closePooledRuntime(entry).catch(() => undefined)
+        continue
+      }
+      const mirrored: WireTapContext = entry.context
+      // A context that rejects the clear is already marked to retire on release: it never serves another visit.
+      void mirrored.clearCookies?.().catch(() => undefined)
+    }
+  }
+
+  override async releaseRun(runId: string): Promise<number> {
+    this.runAuthEpochs.get(runId)?.unsubscribe()
+    this.runAuthEpochs.delete(runId)
+    return super.releaseRun(runId)
+  }
+
+  override async close(): Promise<void> {
+    for (const run of this.runAuthEpochs.values()) run.unsubscribe()
+    this.runAuthEpochs.clear()
+    return super.close()
+  }
 
   /** Init scripts, guards, WireTap, the pooled page and its attestation binding / console / WebSocket capture. */
   private async instrumentPooledContext(
@@ -275,11 +332,13 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
     bundle: BrowserSessionBundle | null,
     signal?: AbortSignal,
   ): Promise<PooledRuntime> {
-    // H9: `initialOrigin` in the key keeps cookies/initScripts/storage per origin; the seed fingerprint retires pre-refresh tokens.
+    // H9: `initialOrigin` in the key keeps cookies/initScripts/storage per origin; the seed fingerprint retires pre-refresh
+    // tokens and the persona auth epoch retires contexts minted before an auth rotation.
     const { key, storageSeed } = seededPoolKey(
       `${req.runId ?? 'default'}::${req.persona ? `persona:${req.persona}` : 'anonymous'}::${initialOrigin}`,
       bundle,
       initialOrigin,
+      this.personaAuthEpoch(req.runId, req.persona),
     )
     const existing = this.pooled.get(key)
     if (existing && !existing.closed && !existing.closeOnRelease) {

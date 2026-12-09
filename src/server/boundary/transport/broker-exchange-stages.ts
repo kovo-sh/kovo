@@ -14,15 +14,12 @@ import {
   personaSessionKeeperKey,
   selectEligibleJarCookies,
 } from '../../broker-session-isolation.ts'
+import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import { isServerActionApplicationError, isServerActionPost } from './breaker-status-exemptions.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
-import {
-  createCustodyHost,
-  PERSONA_LIVENESS_PROBE_CLASS,
-  runPersonaSessionSentinel,
-} from './persona-auth-custody.ts'
+import { PERSONA_LIVENESS_PROBE_CLASS, runPersonaSessionSentinel } from './persona-auth-custody.ts'
 import { PersonaSessionKeeper } from '../auth/session-expiry.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
@@ -50,6 +47,7 @@ import {
   computeWireCredentialFingerprint,
   normalizeHeaders,
   normalizeRunKey,
+  type OriginQuiesceStamp,
   type PublicAddress,
   type PublicObservation,
   type RawHttpResponse,
@@ -101,6 +99,10 @@ export interface ExchangeHopState {
   response: RawHttpResponse
   obs: PublicObservation
   rawBody: string
+  /** C47 barrier stamp of the hops so far (`null` until the first hop enters the origin quiesce barrier). */
+  quiesceStamp: OriginQuiesceStamp | null
+  /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
+  evidenceInvalid: 'stale_generation' | null
   /** Secrets minted during this exchange (isolated re-mint, rotated/retired jar values) to redact too. */
   readonly extraSecrets: NamedSecret[]
   readonly defaultRps: number
@@ -205,6 +207,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   protected abstract observeEphemeralResponseTokens(
     ...args: Parameters<RequestBroker['observeEphemeralResponseTokens']>
   ): ReturnType<RequestBroker['observeEphemeralResponseTokens']>
+  protected abstract brokerCustodyHost(
+    ...args: Parameters<RequestBroker['brokerCustodyHost']>
+  ): ReturnType<RequestBroker['brokerCustodyHost']>
 
   protected storeJarCookiesAndCsrf(
     jar: SessionJar,
@@ -480,16 +485,16 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
     // A mutation that preceded a confirmed death of this shared persona session stays quarantined for the run.
     const shared =
-      s.includePersona &&
-      !s.effectivePersona.isolatedKey &&
-      !req.authMutation &&
-      !req.allowSessionDestructive
+      s.includePersona && !s.effectivePersona.isolatedKey && !req.allowSessionDestructive
     const brickKey =
       shared && s.personaHandle ? personaSessionKeeperKey(scopeRunKey, s.personaHandle, null) : null
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
     if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
-    ctx.hop.release = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
+    const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
+    const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
+    s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
+    const slotRelease = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
       this.acquireSlot(
         s.url.origin,
         () => resolveGrantMaxRps(grant, s.maxRps || s.defaultRps),
@@ -505,7 +510,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
           admissionBudgetMs: s.timeoutMs,
         },
       ),
-    )
+    ).catch((err: unknown) => {
+      quiesce.release()
+      throw err
+    })
+    ctx.hop.release = () => (slotRelease(), quiesce.release())
     s.signal ??= lease.signal
     s.deadline = AbortSignal.any([lease.signal, AbortSignal.timeout(s.timeoutMs)]) // wire clock starts after admission
     return chosenAddress
@@ -569,7 +578,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   ): Promise<Awaited<ReturnType<RequestBroker['refreshPersonaHeadersForRetry']>> | null> {
     const { personaHandle } = s,
       wire = ctx.hop.wire
-    if (!s.includePersona || !personaHandle || req.authMutation || s.deadline.aborted) return null
+    if (!s.includePersona || !personaHandle || s.deadline.aborted) return null
     if (!wire || wire.protocol === 'ws') return null
     const runKey = this.resolveScopeRunKey(req, grant)
     const isolatedKey = s.effectivePersona.isolatedKey
@@ -577,7 +586,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const method = ctx.hop.method ?? req.method
     const signal = classifyBrokerSession(wire, s.response, method, persona)
     if (signal.blocked || signal.inconclusive) return null
-    const storage = this.options.storage ?? grant.storage
     const handler = isolatedKey ? this.mintIsolatedSessionHandler : this.reauthHandler
     const exchange = {
       ...{
@@ -594,29 +602,22 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       mutating: this.isMutatingMethod(method, req.body),
       status: s.response.status,
     }
-    return runPersonaSessionSentinel({
+    const shared = isolatedKey === null
+    if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)
+      s.evidenceInvalid = 'stale_generation'
+    const recovery = await runPersonaSessionSentinel({
       ...{ keeper: this.personaSessionKeeper(), custody: this.authCustody, exchange, signal },
-      isolated: isolatedKey !== null,
+      isolated: !shared,
       pathname: s.url.pathname,
-      autoReauth: req.disableAutoReauth !== true && !reauthAttempted,
+      // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.
+      autoReauth: req.disableAutoReauth !== true && !reauthAttempted && !req.authMutation,
       livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
       response: {
         ...{ headers: normalizeHeaders(s.response.headers), body: s.response.body ?? '' },
         mediaType: s.obs.mediaType,
       },
       personaHeaders: s.personaHeaders,
-      host: createCustodyHost({
-        ...{ personaHandle, request: req, callerSignal: s.signal, now: () => this.now() },
-        // A liveness probe rides the full broker pipeline (scope, pacing, audit); it never re-auths or nests a probe.
-        send: (probe, headers) =>
-          this.executePreparedHttp(null, probe, grant, s.signal ?? s.deadline, {
-            ...{ bypassConcurrency: true, reauthAttempted: true },
-            ...(headers ? { refreshedPersonaHeaders: headers } : {}),
-          }),
-        registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
-        event: (kind, message, detail) =>
-          storage?.event?.(runKey === 'default' ? null : runKey, kind, message, detail),
-      }),
+      host: this.brokerCustodyHost(req, grant, personaHandle, s.signal, s.deadline),
       refresh: !handler
         ? null
         : () =>
@@ -627,6 +628,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
             }),
       clearJoinedJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
     })
+    // A recovery that kept the credential in the persona (stale generation, bundle carrier) retries on its current one.
+    const current = recovery?.ok && !recovery.rebuilt && shared && persona
+    const rebuilt = current ? buildPersonaHeader(persona, s.initialOrigin) : null
+    return rebuilt ? { ok: true, rebuilt: { ...rebuilt } } : recovery
   }
 
   /** Capture response Set-Cookie / CSRF sources into the session jar (retired/transient values are redacted). */
@@ -753,6 +758,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       secretMatches,
       ...(response.tls ? { tls: response.tls } : {}),
       observation: obs,
+      ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
+      ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
     }
   }
 
@@ -781,6 +788,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   protected newExchangeHopState(grant: Grant): Partial<ExchangeHopState> {
     return {
       includePersona: false,
+      quiesceStamp: null,
+      evidenceInvalid: null,
       rawBody: '',
       extraSecrets: [],
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,
