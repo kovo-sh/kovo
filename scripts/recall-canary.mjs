@@ -19,8 +19,8 @@
  * Absent => null (ad-hoc targets); malformed => fail fast. Only this operator script reads it.
  *
  * Flow (every artifact lives under `~/.cache/kovo/canaries/<run-id>/`, never `/tmp`):
- *   1. `node scripts/preflight-provider-canary.mjs --json --data-dir <snapshot>`: a red primary provider pool stops
- *      the canary before any cell burns budget (`preflight_failed`). The data dir is an ephemeral owner-only
+ *   1. `node scripts/preflight-provider-canary.mjs --json --data-dir <snapshot>`: a red primary provider pool (or any
+ *      output without a typed `kovo.preflight-canary/v1` PASS report) stops the canary before any cell burns budget (`preflight_failed`). The data dir is an ephemeral owner-only
  *      snapshot under `~/.cache/kovo/tmp/` (`kovo.sqlite` via a read-only `VACUUM INTO` + `credentials/` files at
  *      mode 600, never `process-lock*`), removed afterwards, so a live local scan holding the data dir's process
  *      lock never blocks the canary.
@@ -624,9 +624,12 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     top_rejected_attempts: [],
   }
   const pre = await deps.preflight(plan)
-  report.providerPreflight = parsePreflightReport(pre)
-  if (pre.code !== 0) {
-    const detail = `exit=${pre.code}${pre.error ? ` ${pre.error}` : ''}`
+  const preflight = parsePreflightReport(pre)
+  report.providerPreflight = preflight
+  // Fail closed: a zero exit without a typed PASS report (unparseable / FAIL) never reaches the race.
+  if (pre.code !== 0 || preflight.verdict !== 'PASS') {
+    const why = [pre.error, preflight.parseError && `parse=${preflight.parseError}`].filter(Boolean)
+    const detail = [`exit=${pre.code}`, ...why].join(' ')
     report.failures.push({ engine: null, reason: 'preflight_failed', detail })
     return report
   }

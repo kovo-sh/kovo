@@ -29,8 +29,10 @@ import {
   buildChatCompletionsPayload,
   buildResponsesPayload,
 } from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
+import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mjs'
 
-export const REPORT_SCHEMA = 'kovo.preflight-provider-canary/v1'
+/** `--json` emits the typed envelope (`formatPreflightResult`), parsed only by `parsePreflightResult`. */
+export const REPORT_SCHEMA = PREFLIGHT_SCHEMA
 /** Wall-clock deadline per profile call (the canary as a whole must answer in under a minute). */
 export const CANARY_DEADLINE_MS = 55_000
 export const USAGE = `Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--json] [--require-all]`
@@ -167,7 +169,8 @@ function withDeadline(promise, deadlineMs) {
 
 /**
  * Production invoke: one call through `createOpenRouterLlmPort` (the scan runtime's port). `portOpts` forwards
- * `fetchImpl` / `sleepMs` for hermetic tests; the live CLI passes none (egress-allowlisted fetch, real retry ladder).
+ * `fetchImpl` / `sleepMs` for hermetic tests; the live CLI passes none (egress-allowlisted fetch, real retry ladder), so the
+ * canary dials exactly what real scan cells (`createKovoScanRuntime` -> `createOpenRouterLlmPort`) would dial.
  */
 export function productionInvoke(portOpts = {}) {
   return (profile, request) => createOpenRouterLlmPort(profile, portOpts).complete(request)
@@ -303,13 +306,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const rows = await runProviderCanary({ profiles, invoke: deps.invoke ?? productionInvoke() })
   const verdict = canaryVerdict(rows, { requireAll: opts.requireAll })
   if (opts.json) {
-    console.log(
-      JSON.stringify(
-        { schema: REPORT_SCHEMA, requireAll: opts.requireAll, ...verdict, rows },
-        null,
-        2,
-      ),
-    )
+    console.log(formatPreflightResult({ requireAll: opts.requireAll, ...verdict, rows }))
   } else {
     console.log(
       rows.length > 0

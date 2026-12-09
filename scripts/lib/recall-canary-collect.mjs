@@ -22,56 +22,18 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { jsonObjectsIn, parsePreflightResult } from './script-schemas.mjs'
+
+export { jsonObjectsIn }
 
 /** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
 export const PROVE_TOOL_NAMES = Object.freeze(['run_proof_script', 'prove', 'prove_kernel'])
-/** Schema the provider preflight prints under `--json` (`REPORT_SCHEMA` in preflight-provider-canary.mjs). */
-export const PREFLIGHT_REPORT_SCHEMA = 'kovo.preflight-provider-canary/v1'
 
 const CODE_RE = /^[A-Za-z0-9_.:/-]{1,80}$/
 const EXIT_LINE_RE = /^exit=(\d+)$/
 export const codeOrNull = v => (typeof v === 'string' && CODE_RE.test(v) ? v : null)
 export const cellDirName = (engine, target) =>
   `${engine}@${target}`.replace(/[^A-Za-z0-9._-]/g, '_')
-
-/**
- * Every balanced top-level `{...}` span in `text` that parses as a JSON object, in order. String-aware, so braces
- * inside JSON strings never unbalance the scan; tolerates log prefixes/suffixes, fences, and pretty-printing.
- */
-export function jsonObjectsIn(text) {
-  const s = String(text ?? '')
-  const out = []
-  let depth = 0
-  let start = -1
-  let inStr = false
-  let esc = false
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i]
-    if (inStr) {
-      if (esc) esc = false
-      else if (ch === '\\') esc = true
-      else if (ch === '"') inStr = false
-      continue
-    }
-    if (ch === '"' && depth > 0) inStr = true
-    else if (ch === '{') {
-      if (depth === 0) start = i
-      depth += 1
-    } else if (ch === '}' && depth > 0) {
-      depth -= 1
-      if (depth === 0) {
-        try {
-          const v = JSON.parse(s.slice(start, i + 1))
-          if (v && typeof v === 'object' && !Array.isArray(v)) out.push(v)
-        } catch {
-          // Not JSON (e.g. a brace in prose): rescan from the character after this span's opening brace.
-          i = start
-        }
-      }
-    }
-  }
-  return out
-}
 
 /** Last whole-line JSON value in `text` (single-line machine output such as the remote `collect` subcommand). */
 export function lastJsonLine(text) {
@@ -244,34 +206,30 @@ const intOrNull = v => (Number.isInteger(v) ? v : null)
 
 /**
  * Structured provider preflight summary from `preflight-provider-canary.mjs --json` stdout (pretty-printed, maybe
- * surrounded by log lines): `{ code, verdict: 'PASS'|'FAIL'|null, reason, requireAll, providers[] }`. `verdict` is
- * null only when no report could be parsed; per-provider rows keep code-shaped fields and numbers only.
+ * surrounded by log lines), parsed ONLY through the typed `parsePreflightResult` (`kovo.preflight-canary/v1`):
+ * `{ code, verdict: 'PASS'|'FAIL'|null, parseError, reason, requireAll, error, providers[] }`. `verdict` is null
+ * exactly when the typed parser rejected the output, and then `parseError` carries its stable code — the caller
+ * fails closed on any non-PASS verdict. Per-provider rows keep code-shaped fields and numbers only.
  */
 export function parsePreflightReport({ code, stdout, error } = {}) {
-  const objs = jsonObjectsIn(stdout)
-  const report =
-    objs.findLast(o => o.schema === PREFLIGHT_REPORT_SCHEMA) ??
-    objs.findLast(o => typeof o.pass === 'boolean' || typeof o.verdict === 'string') ??
-    null
-  let verdict = null
-  if (typeof report?.pass === 'boolean') verdict = report.pass ? 'PASS' : 'FAIL'
-  else if (report?.verdict === 'PASS' || report?.verdict === 'FAIL') verdict = report.verdict
-  const rows = Array.isArray(report?.rows) ? report.rows : []
+  const parsed = parsePreflightResult(stdout)
+  const report = parsed.ok ? parsed.value : null
   return {
     code,
-    verdict,
+    verdict: report?.verdict ?? null,
+    parseError: parsed.ok ? null : parsed.error,
     reason: codeOrNull(report?.reason),
     requireAll: typeof report?.requireAll === 'boolean' ? report.requireAll : null,
     error: codeOrNull(error),
-    providers: rows.map(r => ({
-      provider: codeOrNull(r?.provider),
-      model: codeOrNull(r?.model),
-      rank: intOrNull(r?.rank),
-      ok: r?.ok === true,
-      multiToolOk: r?.multiToolOk === true,
-      status: intOrNull(r?.status),
-      latencyMs: intOrNull(r?.latencyMs),
-      errorCode: codeOrNull(r?.errorCode),
+    providers: (report?.providers ?? []).map(r => ({
+      provider: codeOrNull(r.provider),
+      model: codeOrNull(r.model),
+      rank: intOrNull(r.rank),
+      ok: r.ok === true,
+      multiToolOk: r.multiToolOk === true,
+      status: intOrNull(r.status),
+      latencyMs: intOrNull(r.latencyMs),
+      errorCode: codeOrNull(r.errorCode),
     })),
   }
 }

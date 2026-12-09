@@ -26,6 +26,17 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CANARY = join(REPO_ROOT, 'scripts/recall-canary.mjs')
 const LOOP = join(REPO_ROOT, 'scripts/tight-loop.mjs')
 const rc = (await import(pathToFileURL(CANARY).href)) as Rec
+const schemas = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/script-schemas.mjs')).href
+)) as Rec
+/** A green provider preflight as the real producer formats it (`kovo.preflight-canary/v1`). */
+const GREEN_PREFLIGHT_STDOUT: string = schemas.formatPreflightResult({
+  pass: true,
+  reason: null,
+  failing: [],
+  rows: [],
+  requireAll: false,
+})
 const tl = (await import(pathToFileURL(LOOP).href)) as Rec
 
 const roots: string[] = []
@@ -410,7 +421,7 @@ describe('runCanary (injected steps)', () => {
     ],
   }
   const deps = (over: Rec = {}): Rec => ({
-    preflight: async () => ({ code: 0, stdout: '{"verdict":"PASS"}' }),
+    preflight: async () => ({ code: 0, stdout: GREEN_PREFLIGHT_STDOUT }),
     race: async () => ({ code: 0 }),
     readRace: () => race,
     collect: async () => ({
@@ -760,7 +771,7 @@ describe('recall-canary-collect: all three engine wire formats', () => {
     const report = await rc.runCanary(plan, {
       preflight: async () => ({
         code: 0,
-        stdout: '{"schema":"kovo.preflight-provider-canary/v1","pass":true}',
+        stdout: GREEN_PREFLIGHT_STDOUT,
       }),
       race: async () => ({ code: 0 }),
       readRace: () => race,
@@ -841,7 +852,7 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
   }
 
   it('schema constant matches the producer', () => {
-    assert.equal(collect.PREFLIGHT_REPORT_SCHEMA, pf.REPORT_SCHEMA)
+    assert.equal(pf.REPORT_SCHEMA, 'kovo.preflight-canary/v1')
   })
 
   it('exit 0: verdict PASS with per-provider status (pretty-printed JSON inside log lines)', async () => {
@@ -878,8 +889,9 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
     assert.equal(report.providerPreflight.providers[0].status, 401)
   })
 
-  it('unparseable output leaves verdict null (never a guessed PASS)', () => {
-    assert.equal(collect.parsePreflightReport({ code: 0, stdout: 'no json {here' }).verdict, null)
+  it('unparseable output leaves verdict null with a stable parseError (never a guessed PASS)', () => {
+    const p = collect.parsePreflightReport({ code: 0, stdout: 'no json {here' })
+    assert.deepEqual([p.verdict, p.parseError], [null, 'no_json_object'])
   })
 })
 
@@ -1051,7 +1063,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
         ...rc.defaultCanaryDeps(),
         preflight: async () => ({
           code: 0,
-          stdout: '{"schema":"kovo.preflight-provider-canary/v1","pass":true}',
+          stdout: GREEN_PREFLIGHT_STDOUT,
         }),
       })
     } finally {
