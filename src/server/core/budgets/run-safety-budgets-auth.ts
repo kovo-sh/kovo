@@ -25,10 +25,16 @@ export const PERSONA_TOKEN_DISCOVERY_BUDGET = Object.freeze({
 /**
  * Login-capture credential provenance. Capture records at most `maxExchanges` request/response pairs and
  * reads at most `maxResponseBodyChars` of each JSON response body; beyond either bound the custody manifest
- * reports `truncated` (an unrecorded minter is simply never allowlisted, so truncation fails closed).
+ * reports `truncated` (an unrecorded minter is simply never allowlisted, so truncation fails closed);
+ * reads still open at `settleDeadlineMs` after capture completion are abandoned the same way.
  * The JSON walk itself reuses `PERSONA_TOKEN_DISCOVERY_BUDGET`.
  */
 export const CREDENTIAL_PROVENANCE_BUDGET = Object.freeze({
   maxExchanges: 2_048,
   maxResponseBodyChars: 262_144,
+  /**
+   * Capture completion waits at most this long for in-flight header/body reads (an open `x-ndjson` /
+   * `multipart/mixed` stream never ends); unfinished reads keep their headers and mark the manifest `truncated`.
+   */
+  settleDeadlineMs: 1_000,
 })
