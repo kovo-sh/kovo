@@ -13,7 +13,7 @@ description: >-
 
 # Trajectory Audit Skill
 
-The next-council runway is excellent at finding the *next* seam to patch. It is structurally blind
+The next-council runway is excellent at finding the _next_ seam to patch. It is structurally blind
 to whether patching seams is still the right game. This skill steps outside the pipeline: it asks
 whether we are hill-climbing a local optimum and, if so, which clean-slate challenger built on the
 untouched Confirmation Kernel could leapfrog it. It never proposes another incremental seam patch.
@@ -23,12 +23,12 @@ reported for both `--no-llm` (deterministic floor) and `agentic` (increment over
 
 ## When it runs
 
-| Trigger | Source |
-| --- | --- |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `recall_plateau_across_councils` | the last `--plateau-councils` (default `2`) completed councils recorded pairwise non-increasing `recallPct` |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_flat_recall` | rising net non-test LOC (`netLocDelta > 0`) or `ARCH_DEBT_TRIPWIRE`, while live fleet `recallPct` `<=` the window's baseline council snapshot |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_zero_non_authz` | rising LOC / arch debt while every core non-AuthZ class stays at `0` live confirmations in every windowed snapshot and the latest sweep |
-| On demand | operator says "run trajectory-audit" |
+| Trigger                                                               | Source                                                                                                                                        |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RECOMMEND_TRAJECTORY_AUDIT` · `recall_plateau_across_councils`       | the last `--plateau-councils` (default `2`) completed councils recorded pairwise non-increasing `recallPct`                                   |
+| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_flat_recall`    | rising net non-test LOC (`netLocDelta > 0`) or `ARCH_DEBT_TRIPWIRE`, while live fleet `recallPct` `<=` the window's baseline council snapshot |
+| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_zero_non_authz` | rising LOC / arch debt while every core non-AuthZ class stays at `0` live confirmations in every windowed snapshot and the latest sweep       |
+| On demand                                                             | operator says "run trajectory-audit"                                                                                                          |
 
 The gate only reaches this branch after every `YIELD` guard (`main_red_lock`,
 `council_pipeline_full`, `claude_quota_guard`, `recall_target_met`, `low_cluster_headroom`) and
@@ -75,11 +75,11 @@ zero secrets, zero raw probe strings, zero raw logs). It contains:
 
 Three seats from three families answer over the **byte-identical** Step 1 snapshot:
 
-| Seat | Model | Dispatch |
-| --- | --- | --- |
-| `ta<N>-opus` | `claude-opus-5-5` | `scripts/kovo-dispatch.mjs --batch … --mode research --pool remote` (read-only, stdout-direct; follow [`council-plan` Step 2a](../council-plan/SKILL.md#step-2a--dispatch-the-2-claude-seats-opus--fable-as-one-read-only-batch)) |
-| `ta<N>-carbon` | `gemini-4-carbon-high` | read-only `swarm(action="add", workspace="inherit", …)`, writes only `scratch/trajectory-audit-<slug>-carbon.md` ([`council-plan` Step 2b](../council-plan/SKILL.md#step-2b--always-spawn-the-2-gemini-seats-in-parallel)) |
-| `ta<N>-neon` | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | same as Carbon, writes only `scratch/trajectory-audit-<slug>-neon.md` |
+| Seat           | Model                                                 | Dispatch                                                                                                                                                                                                                        |
+| -------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ta<N>-opus`   | `claude-opus-5-5`                                     | `scripts/kovo-dispatch.mjs --dag … --mode research --pool remote` (read-only, stdout-direct; follow [`council-plan` Step 2a](../council-plan/SKILL.md#step-2a--dispatch-the-2-claude-seats-opus--fable-as-one-read-only-batch)) |
+| `ta<N>-carbon` | `gemini-4-carbon-high`                                | read-only `swarm(action="add", workspace="inherit", …)`, writes only `scratch/trajectory-audit-<slug>-carbon.md` ([`council-plan` Step 2b](../council-plan/SKILL.md#step-2b--always-spawn-the-2-gemini-seats-in-parallel))      |
+| `ta<N>-neon`   | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | same as Carbon, writes only `scratch/trajectory-audit-<slug>-neon.md`                                                                                                                                                           |
 
 **Framing.** The snapshot block is identical for all seats. Only the short narrative wrapper follows
 the [`council-plan` §3 dual-register rule](../council-plan/SKILL.md#3-dual-register-framing-by-model-family-operator-directive).
@@ -87,8 +87,8 @@ The Claude seat gets systems-engineering / multi-tenant contract-verification te
 brief must pass `scripts/check-worker-brief.mjs` ([`SAFE-PROMPT-ENCODING: a`](../room-manager/SKILL.md#safe-prompt-encoding-safe-prompt-encoding-a)).
 The Gemini seats get the security-researcher register. Filter hygiene applies to every variant.
 
-**Hard rule in every brief:** *Do NOT propose another incremental seam patch, prompt tweak,
-threshold change, or reject-code fix on the current pipeline. Proposals that do are discarded.*
+**Hard rule in every brief:** _Do NOT propose another incremental seam patch, prompt tweak,
+threshold change, or reject-code fix on the current pipeline. Proposals that do are discarded._
 
 Every seat answers exactly these 4 questions:
 

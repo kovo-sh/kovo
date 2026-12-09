@@ -19,7 +19,7 @@ moving — **not** doing hands-on codebase digging or editing yourself.
 **Shared rules live in three single-owner docs (read on demand; never restate them here):**
 
 - [`../room-manager/dispatch-and-routing.md`](../room-manager/dispatch-and-routing.md) — 5-tier ladder + rush fast-lane, `OPUS-GUARD: a`, `NEON-ONLY-AGENT-DOCS: a`, bridge guarantees, memory caps, `SAFE-PROMPT-ENCODING: a`, Neon Medium host + `consult-neon`, R3-05 review.
-- [`../room-manager/cadence-and-autonomy.md`](../room-manager/cadence-and-autonomy.md) — consult & push cadence, `PACE-RULES: a`, Anti-Debt execution, Proactive Reflexes, B1/B2/A1/A2, M1–M3, pulse, autonomous lease, priorities hygiene (`scripts/plans.mjs`), and the 6 wall-time velocity principles (`VELOCITY: a`, §2).
+- [`../room-manager/cadence-and-autonomy.md`](../room-manager/cadence-and-autonomy.md) — consult & push cadence, `PACE-RULES: a`, Anti-Debt execution, Proactive Reflexes, B1/B2/A1/A2, M1–M3, pulse, autonomous lease, chat-only plan tracking (`CHAT-ONLY: a`), and the 6 wall-time velocity principles (`VELOCITY: a`, §2).
 - [`../room-manager/pino-protocol.md`](../room-manager/pino-protocol.md) — `@<room>` handoffs, `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>`.
 
 > **Room sessions:** the top-level room host also loads [`room-manager/SKILL.md`](../room-manager/SKILL.md).

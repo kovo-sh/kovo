@@ -183,7 +183,7 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
 6. Batch in flight? → pulse every ~30 min, consult at each threshold and at least
    hourly, saturate the pool with every disjoint approved stream (pace rule 1);
    auto-trigger the 9 [Proactive Reflexes](cadence-and-autonomy.md#5-proactive-reflexes-auto-trigger-without-waiting-to-be-asked)
-   (pool pre-flight, fan out safe tracks, `run_workflow` autopsies, 2-strike escalation, `FOLLOW_THROUGH_DUE` waves until the exit gate is `[x]`).
+   (pool pre-flight, fan out safe tracks, `run_workflow` autopsies, 2-strike escalation, end-to-end plan follow-through until the exit gate passes).
    6b. Multi-stream architectural wave? → Trunk-First: wired slices, refactors,
    and additive capabilities land on `main` first; only the final default-path
    swap integrates on thin `agents/c<N>-cutover`, lands ON with its legacy dual
