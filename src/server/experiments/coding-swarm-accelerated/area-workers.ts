@@ -1,7 +1,7 @@
 /**
  * `coding-swarm-accelerated` concurrent area-specialist coding workers, all running concurrently and sharing the run
- * ledger the deterministic floor already wrote into (agentic strictly adds). The host-resolved run worker concurrency
- * (`resolveRunWorkerConcurrency`: workload-scaled default, `KOVO_WORKER_CONCURRENCY` override) sizes the pool: every
+ * ledger the deterministic floor already wrote into (agentic strictly adds). The shared adaptive lane controller
+ * (`createAdaptiveWorkerConcurrency`: budget + window sized, `KOVO_WORKER_CONCURRENCY` override) sizes the pool: every
  * seeded area packet gets at least one worker, and the remaining slots split the most-loaded packets into DISJOINT
  * shards (`shardAreaPackets`: each op / priority lead lives in exactly one shard, every shard owns at least one item),
  * so no two concurrent workers ever share an opening assignment, a scratch dir, or a transcript session.
@@ -41,6 +41,8 @@ import type { SwarmFloorResult } from '../../engine/coding-swarm/swarm-floor.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
 import { executeAreaTool, isGracefulStop } from './area-tools.ts'
 import { isRunRefusal } from '../../core/budgets/turn-gate.ts'
+import { createAdaptiveLaneSet } from '../../run-safety-budgets.ts'
+import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import type {
   AcceleratedRunLedger,
   AcceleratedWorkerRuntime,
@@ -103,8 +105,11 @@ export interface AreaWorkersInput {
   readonly toolOutputMaxBytes: number
   /** Run-shared continuation frontier: next uncovered slices + the sibling facts board. */
   readonly frontier: SurfaceFrontier
-  /** Host-resolved run worker concurrency (`resolveRunWorkerConcurrency`); never fewer workers than packets. */
-  readonly concurrency: number
+  /**
+   * Shared adaptive lane controller (`createAdaptiveWorkerConcurrency`): `initialConcurrency` sizes the opening shards
+   * (never fewer workers than packets); live burn-rate ramps add frontier lanes up to `maxConcurrency`.
+   */
+  readonly pool: AdaptiveWorkerConcurrency
 }
 
 /** One worker's disjoint share of an area packet; `id` keys its scratch dir and durable transcript session. */
@@ -113,6 +118,8 @@ export interface AreaShard {
   readonly index: number
   readonly of: number
   readonly packet: AreaPacket
+  /** Live burn-rate ramp lane: owns no seeded items and opens on the run-shared frontier continuation. */
+  readonly frontierLane?: boolean
 }
 
 type AreaWorkerStopReason = 'finished' | 'budget' | 'aborted' | 'stuck_overflow'
@@ -232,7 +239,9 @@ class AreaWorker {
     const { llm, signal, tools, admitTurn } = this.input
     await mkdir(join(this.scratchDir, 'outputs'), { recursive: true })
     await writeFile(join(this.scratchDir, 'packet.json'), JSON.stringify(this.packet, null, 2))
-    await this.startSession(await this.kickoff())
+    // A ramped frontier lane owns no seeded items: it opens directly on the run-shared frontier continuation.
+    const opening = this.shard.frontierLane === true ? this.continuation() : null
+    await this.startSession(opening ?? (await this.kickoff()))
     let stopReason: AreaWorkerStopReason = 'finished'
     for (;;) {
       if (signal.aborted) {
@@ -603,9 +612,26 @@ export interface AreaWorkerFailure {
 }
 
 /**
- * Run every area shard concurrently (one specialist each). Settled results come back with every failure attributed
- * to its area; `onFailure` fires as soon as one worker throws so the engine can classify it and, unless it is an
- * isolatable upstream outage, abort the siblings promptly.
+ * Ramped frontier lane: an empty packet under the lens of the area with the most seeded items per worker (ties:
+ * seeding order), so the new worker claims uncovered `SurfaceFrontier` slices instead of re-splitting live shards.
+ */
+function rampShard(
+  packets: readonly AreaPacket[],
+  workers: Map<AreaFamily, number>,
+  n: number,
+): AreaShard {
+  const perWorker = (p: AreaPacket): number => itemLoad(p) / (workers.get(p.area) ?? 1)
+  const lens = packets.reduce((hi, p) => (perWorker(p) > perWorker(hi) ? p : hi))
+  workers.set(lens.area, (workers.get(lens.area) ?? 1) + 1)
+  const packet = { ...lens, ops: [], priority: [] }
+  return { id: `${lens.area}.r${n}`, index: 0, of: 1, packet, frontierLane: true }
+}
+
+/**
+ * Run every area shard concurrently (one specialist each), then ramp frontier lanes on live burn rate (every admitted
+ * turn is a `pool` ramp check). Settled results come back with every failure attributed to its area; `onFailure`
+ * fires as soon as one worker throws so the engine can classify it and, unless it is an isolatable upstream outage,
+ * abort the siblings promptly.
  */
 export async function runAreaWorkers(
   input: AreaWorkersInput,
@@ -615,20 +641,39 @@ export async function runAreaWorkers(
   readonly failures: readonly AreaWorkerFailure[]
 }> {
   const system = areaWorkerSystemPrompt(input)
-  const { shards, unfilled } = shardAreaPackets(input.seeded.packets, input.concurrency)
+  const { packets } = input.seeded
+  const { shards, unfilled } = shardAreaPackets(packets, input.pool.initialConcurrency)
   const counter = (name: string, delta: number): void =>
     input.rt.telemetry.recordCounter(`${COUNTER_PREFIX}.${name}`, delta)
   counter('worker.spawned', shards.length)
   if (unfilled > 0) counter('worker.concurrency_unfilled', unfilled)
-  const settled = await Promise.allSettled(
-    shards.map(shard =>
-      new AreaWorker(input, shard, system).run().catch((error: unknown) => {
-        const failure: AreaWorkerFailure = { area: shard.packet.area, error }
-        onFailure(failure)
-        throw failure
-      }),
-    ),
-  )
+  const opening = [...shards]
+  const workers = new Map<AreaFamily, number>()
+  for (const sh of shards) workers.set(sh.packet.area, (workers.get(sh.packet.area) ?? 0) + 1)
+  let ramped = 0
+  const lanes = createAdaptiveLaneSet(input.pool, (): Promise<AreaWorkerResult> => {
+    let shard = opening.shift()
+    if (shard === undefined) {
+      shard = rampShard(packets, workers, ++ramped)
+      counter('worker.spawned', 1)
+    }
+    const { area } = shard.packet
+    return new AreaWorker(laneInput, shard, system).run().catch((error: unknown) => {
+      const failure: AreaWorkerFailure = { area, error }
+      onFailure(failure)
+      throw failure
+    })
+  })
+  const laneInput: AreaWorkersInput = {
+    ...input,
+    admitTurn: () => {
+      const ok = input.admitTurn()
+      if (ok && packets.length > 0) lanes.ramp()
+      return ok
+    },
+  }
+  lanes.start(shards.length)
+  const settled = await lanes.drain()
   const results: AreaWorkerResult[] = []
   const failures: AreaWorkerFailure[] = []
   for (const s of settled) {

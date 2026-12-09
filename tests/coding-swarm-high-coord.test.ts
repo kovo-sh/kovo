@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
 import type {
   RuntimeLlmMessage,
   RuntimeLlmPort,
@@ -1251,7 +1251,7 @@ describe('coding-swarm-high-coord engine', () => {
   })
 
   it('idle workers keep claiming queued leads while other leads wait on the serialized coordinator', async () => {
-    const { concurrency } = resolveRunWorkerConcurrency({
+    const { initialConcurrency: concurrency } = resolveRunWorkerConcurrency({
       budgetUsd: 5,
       approvedHosts: 1,
       mountedRepos: 0,
@@ -1297,7 +1297,10 @@ describe('coding-swarm-high-coord engine', () => {
 
   it('default pool drains leads with >= 6 concurrent workers; KOVO_WORKER_CONCURRENCY scales it', async () => {
     const scaled = resolveRunWorkerConcurrency({ budgetUsd: 2, approvedHosts: 1, mountedRepos: 0 })
-    assert.ok(scaled.concurrency >= 6, 'a $2 cell defaults to at least 6 concurrent workers')
+    assert.ok(
+      scaled.initialConcurrency >= 6,
+      'an unbounded-window $2 cell launches at least 6 workers',
+    )
     const leadCount = 12
     for (const workers of [undefined, 8]) {
       let inflight = 0
@@ -1329,14 +1332,70 @@ describe('coding-swarm-high-coord engine', () => {
         if (saved === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
         else process.env.KOVO_WORKER_CONCURRENCY = saved
       }
-      const expected = workers ?? scaled.concurrency
-      assert.equal(counters['coding_swarm_high_coord.worker_concurrency'], expected)
+      const expected = workers ?? scaled.initialConcurrency
+      assert.equal(counters['coding_swarm_high_coord.concurrency.initial'], expected)
+      assert.equal(
+        counters['coding_swarm_high_coord.concurrency.ramped'],
+        undefined,
+        'no spend signal => no ramp',
+      )
       assert.equal(maxInflight, expected, 'every worker slot claims a lead at once')
       // Each lead is claimed by exactly one worker session (no duplicate claims across concurrent workers).
       const sessions = captured.filter(c => c.req.reasoningEffort === 'medium')
       const ops = workerOps(captured)
       assert.equal(ops.length, leadCount)
       assert.equal(sessions.length, leadCount)
+    }
+  })
+
+  it('adaptive lanes: cheap live burn ramps the wave width on settled leads and every lead drains once', async () => {
+    mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+    const saved = process.env.KOVO_WORKER_CONCURRENCY
+    delete process.env.KOVO_WORKER_CONCURRENCY
+    try {
+      const leadCount = 12
+      let inflight = 0
+      let maxInflight = 0
+      const { port, captured } = routedLlm({
+        coordinator: async user =>
+          taskOf(user).task === 'initial_decomposition'
+            ? reply([
+                tc('emit_plan', {
+                  leads: Array.from({ length: leadCount }, (_, i) => planLead(`/api/d${i}/{id}`)),
+                }),
+              ])
+            : reply([]),
+        worker: async () => {
+          inflight += 1
+          maxInflight = Math.max(maxInflight, inflight)
+          mock.timers.tick(6_000)
+          await new Promise(r => setTimeout(r, 5))
+          inflight -= 1
+          return reply([tc('finish', { note: 'no differential observed' })])
+        },
+      })
+      const { rt, counters } = fakeRuntime({ llm: port })
+      // $2 / 250s: the window sizes 3 initial lanes under the 6-slot ceiling.
+      await codingSwarmHighCoordEngine.run(rt, {
+        target: TARGET,
+        budgetUsd: 2,
+        deadlineMs: Date.now() + 250_000,
+      })
+      assert.equal(counters['coding_swarm_high_coord.concurrency.initial'], 3)
+      assert.equal(counters['coding_swarm_high_coord.concurrency.max'], 6)
+      assert.ok(
+        (counters['coding_swarm_high_coord.concurrency.ramped'] ?? 0) >= 1,
+        'spare runway ramped',
+      )
+      assert.ok(maxInflight > 3, 'ramped lanes ran concurrently above the initial width')
+      assert.ok(maxInflight <= 6)
+      const sessions = captured.filter(c => c.req.reasoningEffort === 'medium')
+      assert.equal(workerOps(captured).length, leadCount)
+      assert.equal(sessions.length, leadCount, 'each lead claimed by exactly one session')
+    } finally {
+      if (saved === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
+      else process.env.KOVO_WORKER_CONCURRENCY = saved
+      mock.timers.reset()
     }
   })
 

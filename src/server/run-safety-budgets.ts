@@ -41,6 +41,8 @@ import type {
   WhiteBoxBudgetTables,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 import {
+  createAdaptiveLaneSet,
+  createAdaptiveWorkerConcurrencyWith,
   resolvePrepassRequestCeilingWith,
   resolveRunWallClockBudgetWith,
   resolveRunWorkerConcurrencyWith,
@@ -50,6 +52,8 @@ import {
   withPrepassRequestCeilingWith,
 } from './core/budgets/run-safety-budgets-workload.ts'
 import type {
+  AdaptiveWorkerConcurrency,
+  AdaptiveWorkerConcurrencyInput,
   PrepassRequestCeilingInput,
   PrepassRequestStopInput,
   ResolvedPrepassRequestCeiling,
@@ -67,7 +71,7 @@ import type {
 } from './core/budgets/run-safety-budgets-workload.ts'
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
-export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
+export { createAdaptiveLaneSet, runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
 export type { AsyncPollBudgetLedgerOptions, AsyncPollBudgetUsage } from './core/budgets/run-safety-budgets-async-poll.ts'
 export type { BranchEconomyBudgetInput } from './core/budgets/run-safety-budgets-branch-economy.ts'
 export type { BoundedSettled } from './core/budgets/run-safety-budgets-parallel.ts'
@@ -84,6 +88,8 @@ export type {
   PolicyModelScanOverrides,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export type {
+  AdaptiveLaneSet,
+  AdaptiveWorkerConcurrency,
   PrepassRequestStopInput,
   ResolvedPrepassRequestCeiling,
   ResolvedRunWallClockBudget,
@@ -371,9 +377,11 @@ export function resolveStartupConcurrency(
 }
 
 /**
- * Worker-concurrency scaling. Small 1–3 host / <6 repo runs keep the historical 6 slots; every 3
+ * Worker-concurrency scaling. Small 1–3 host / <6 repo runs keep the historical 6 slots as the CEILING; every 3
  * extra approved hosts and every 6 mounted repos add one slot, bounded by the run's USD budget
- * (one slot per `usdPerSlot`, never below `base`) and clamped to `[base, maxScaled]`.
+ * (one slot per `usdPerSlot`, never below `base`) and clamped to `[base, maxScaled]`. Lanes launch at
+ * `min(ceiling, budget / usdPerInitialLane, window / secPerInitialLane)` (deep lanes on tight runs) and ramp one at a
+ * time once `rampMinElapsedMs` of realized burn projects inside `rampBudgetShare` of the remaining budget.
  */
 export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
   base: 6,
@@ -382,6 +390,10 @@ export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
   reposPerSlot: 6,
   usdPerSlot: 1,
   maxScaled: 28,
+  usdPerInitialLane: 0.15,
+  secPerInitialLane: 80,
+  rampMinElapsedMs: 15_000,
+  rampBudgetShare: 0.8,
 } as const
 
 /** Hard ceiling shared with `maxWorkerConcurrency` in `src/domain.ts`. */
@@ -729,6 +741,11 @@ export function resolvePolicyModelScanBudget(input: PolicyModelScanInput = {}): 
 /** Workload-scaled run worker concurrency (`resolveRunWorkerConcurrencyWith`). */
 export function resolveRunWorkerConcurrency(input: RunWorkerConcurrencyInput = {}): ResolvedRunWorkerConcurrency {
   return resolveRunWorkerConcurrencyWith(WORKLOAD_TABLES, input)
+}
+
+/** Live adaptive lane controller every swarm engine shares (`createAdaptiveWorkerConcurrencyWith`). */
+export function createAdaptiveWorkerConcurrency(input: AdaptiveWorkerConcurrencyInput): AdaptiveWorkerConcurrency {
+  return createAdaptiveWorkerConcurrencyWith(WORKLOAD_TABLES, input)
 }
 
 /** v9 global turn ceiling from the run window and optional USD budget (`resolveV9GlobalTurnBudgetWith`). */

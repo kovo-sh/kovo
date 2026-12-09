@@ -44,7 +44,7 @@ import type {
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
+import { createAdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import {
   isSwarmNonAuthzOracle,
@@ -144,13 +144,15 @@ async function runCodingSwarmAccelerated(
     // Run-scoped scratch (packets, spills, checkpoints), removed deterministically once every worker settled.
     const scratchRoot = await mkdtemp(join(tmpdir(), `${CODING_SWARM_ACCELERATED_ID}-`))
     const frontier = new SurfaceFrontier(art, seeded)
-    // Registered workload-scaled pool size (`KOVO_WORKER_CONCURRENCY` overrides); extra slots shard the packets.
-    const { concurrency } = resolveRunWorkerConcurrency({
+    // Shared adaptive lanes (`KOVO_WORKER_CONCURRENCY` pins them): budget + window sized initial shards, live ramp.
+    const pool = createAdaptiveWorkerConcurrency({
       budgetUsd: cfg.budgetUsd,
+      ...(cfg.deadlineMs !== undefined ? { deadlineMs: cfg.deadlineMs } : {}),
       approvedHosts: (art.allowedOrigins ?? [new URL(cfg.target).origin]).length,
       mountedRepos: art.repo ? 1 : 0,
+      spendUsd: () => rt.telemetry.spendUsd(),
+      counter,
     })
-    counter('worker_concurrency', concurrency)
     try {
       const { results, failures } = await runAreaWorkers(
         {
@@ -170,7 +172,7 @@ async function runCodingSwarmAccelerated(
           contextWindow,
           toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
           frontier,
-          concurrency,
+          pool,
         },
         // Per-worker isolation is earned only by a typed upstream outage; anything else aborts the siblings.
         failure => {

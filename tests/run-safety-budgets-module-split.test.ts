@@ -147,6 +147,8 @@ const FACADE_RUNTIME_EXPORTS = [
   // C21 W1-A session SCA x config pass ceilings
   'SESSION_SCA_APPS_MAX',
   'SESSION_SCA_CONCURRENCY',
+  'createAdaptiveLaneSet',
+  'createAdaptiveWorkerConcurrency',
   'resolveNextPostHarvestPageLaneRequests',
   'resolvePolicyModelScanBudget',
   'resolvePrepassRequestCeiling',

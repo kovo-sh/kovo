@@ -23,7 +23,7 @@ import {
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { readFileSync } from 'node:fs'
-import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
+import { createAdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -202,7 +202,11 @@ async function triageRouteFamilies(
  * queue after a finished pass starts a re-decomposition over the live surface; two consecutive empty passes with no
  * unvisited host operation left (or the run budget) end the run.
  */
-async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<EngineStopReason> {
+async function dispatchWaves(
+  ctx: SwarmContext,
+  planner: LeadPlanner,
+  deadlineMs: number | undefined,
+): Promise<EngineStopReason> {
   const { rt, board } = ctx
   const discovered = surfaceTemplates(rt)
   await triageRouteFamilies(ctx, discovered)
@@ -216,11 +220,15 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
     prioritizeSurface(surfaceTemplates(rt), board.familyPriorityRanks).filter(
       t => !board.isOperationCovered(t.method, t.pathTemplate, t.opId),
     )
-  // Same registered resolver (and inputs) the worker pool sizes itself with: one wave fills every worker slot.
-  const { concurrency } = resolveRunWorkerConcurrency({
+  // One run-scoped adaptive lane target across every wave (the shared engine controller): a wave projects one lead
+  // per live lane, and work-item ramps inside a wave raise the next wave's width when burn rate leaves runway.
+  const pool = createAdaptiveWorkerConcurrency({
     budgetUsd: ctx.budgetUsd,
+    ...(deadlineMs !== undefined ? { deadlineMs } : {}),
     approvedHosts: rt.allowedOrigins?.length ?? 1,
     mountedRepos: rt.repo ? 1 : 0,
+    spendUsd: () => rt.telemetry.spendUsd(),
+    counter: (name, delta) => rt.telemetry.recordCounter(`coding_swarm_high_coord.${name}`, delta),
   })
   /** Returns the number of host-projected leads posted. */
   const project = (): number => {
@@ -231,7 +239,7 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
     )
     let open = openLeadCount(board)
     let posted = 0
-    while (open < concurrency && pending.length > 0) {
+    while (open < pool.target && pending.length > 0) {
       const t = takeFamilyDiverse(pending, busy)!
       const opId = t.opId ? { opId: t.opId } : {}
       board.addLead({
@@ -259,7 +267,7 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
       if (project() > 0) emptyStreak = 0
       if (openLeadCount(board) > 0) {
         rt.telemetry.recordCounter('coding_swarm_high_coord.worker_waves')
-        await runEscalationSwarm(ctx)
+        await runEscalationSwarm(ctx, pool)
         continue
       }
       if (!planning.done) {
@@ -346,7 +354,7 @@ async function runCodingSwarmHighCoord(
         (messages, sessionId) => syncTranscript(ctx, sessionId, messages),
       )
       ctx.planner = planner
-      stop = await dispatchWaves(ctx, planner)
+      stop = await dispatchWaves(ctx, planner, cfg.deadlineMs)
     }
   } finally {
     rt.telemetry.recordCounter(`coding_swarm_high_coord.stop.${stop}`)

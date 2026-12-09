@@ -7,8 +7,9 @@
  * mode, writing into the same run ledger; its kernel confirmations are posted (receipt ids included) onto the board
  * so workers cite instead of re-proving. With a model bound, the agentic swarm then runs on top (strictly additive).
  *
- * Earned completion (C39): when the host binds `rt.coverage` with claimable work, a dynamic lane pool (width from the
- * registered workload-scaled `resolveRunWorkerConcurrency`) spawns workers on host-claimed work items (Tier 0 -> 1 -> 2
+ * Earned completion (C39): when the host binds `rt.coverage` with claimable work, a dynamic lane pool (shared adaptive
+ * `createAdaptiveWorkerConcurrency`: budget + window sized initial lanes, live burn-rate ramp to the workload ceiling)
+ * spawns workers on host-claimed work items (Tier 0 -> 1 -> 2
  * obligations, gating source modules, the unsaturated discovery frontier); a worker's text-only reply yields to the
  * barrier, which appends its next item, parks it at `$0`, or settles the run (`host.stop.coverage_converged` /
  * `host.stop.blocked_fixed_point`). Before any lane claims, one tool-less model call (`applyLlmRouteTriage`, shared with
@@ -41,7 +42,8 @@ import type {
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
+import { createAdaptiveLaneSet, createAdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
+import type { AdaptiveLaneSet } from '../../run-safety-budgets.ts'
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
@@ -208,12 +210,13 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
     }
     const nextWorkerId = (): string => `w${++spawned}`
 
-    const { concurrency } = resolveRunWorkerConcurrency({
-      budgetUsd: cfg.budgetUsd,
-      approvedHosts: (srt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
-      mountedRepos: srt.repo ? 1 : 0,
-    })
-    counter('concurrency', concurrency)
+    /** Adaptive lane set (launched after triage); every admitted turn is a live burn-rate ramp check. */
+    let laneSet: AdaptiveLaneSet<void> | null = null
+    const laneAdmitTurn = (): boolean => {
+      const ok = admitTurn()
+      if (ok) laneSet?.ramp(active)
+      return ok
+    }
 
     const noteStop = (workerId: string, reason: MinimalWorkerStopReason): void => {
       if (reason === 'coverage_converged' || reason === 'blocked_fixed_point') coverageStop = reason
@@ -255,7 +258,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
           scratchDir: workspace?.scratchDir ?? join(root, workerId),
           ...(workspace ? { workspace } : {}),
           signal: controller.signal,
-          admitTurn,
+          admitTurn: laneAdmitTurn,
           budgetUsd: cfg.budgetUsd,
           ...(cfg.deadlineMs !== undefined ? { deadlineMs: cfg.deadlineMs } : {}),
           contextWindow,
@@ -386,7 +389,18 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
       }
     }
     const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
-    const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))
+    // Budget + window sized initial lanes; the measured burn window starts here (after the floor and triage).
+    const pool = createAdaptiveWorkerConcurrency({
+      budgetUsd: cfg.budgetUsd,
+      ...(cfg.deadlineMs !== undefined ? { deadlineMs: cfg.deadlineMs } : {}),
+      approvedHosts: (srt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
+      mountedRepos: srt.repo ? 1 : 0,
+      spendUsd: () => srt.telemetry.spendUsd(),
+      counter,
+    })
+    laneSet = createAdaptiveLaneSet(pool, lane)
+    laneSet.start(pool.initialConcurrency)
+    const lanes = await laneSet.drain()
     for (const l of lanes) if (l.status === 'rejected') failures.push(l.reason)
     if (isolated.length > 0 && results.length === 0) {
       // Total outage: no worker finished, so there is no degraded result to score.

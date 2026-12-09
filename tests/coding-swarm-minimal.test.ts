@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, mock } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
   HostCompletionGate,
@@ -666,7 +666,10 @@ describe('codingSwarmMinimalEngine', () => {
   it('default pool runs >= 6 concurrent area-leased workers; KOVO_WORKER_CONCURRENCY scales it', async () => {
     const files = Array.from({ length: 10 }, (_, i) => `svc/a${i}/x.ts`)
     const scaled = resolveRunWorkerConcurrency({ budgetUsd: 2, approvedHosts: 1, mountedRepos: 1 })
-    assert.ok(scaled.concurrency >= 6, 'a $2 cell defaults to at least 6 concurrent workers')
+    assert.ok(
+      scaled.initialConcurrency >= 6,
+      'an unbounded-window $2 cell launches at least 6 workers',
+    )
     for (const workers of [undefined, 8]) {
       const llm = mockLlm(() => resp('done'), { delayMs: 10 })
       const repo = { rootDir: '/repo', readSlice: async () => '', listFiles: async () => files }
@@ -674,8 +677,9 @@ describe('codingSwarmMinimalEngine', () => {
       await withWorkerConcurrency(workers, () =>
         codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 2 }),
       )
-      const expected = workers ?? scaled.concurrency
-      assert.equal(f.counters.get('coding_swarm_minimal.concurrency'), expected)
+      const expected = workers ?? scaled.initialConcurrency
+      assert.equal(f.counters.get('coding_swarm_minimal.concurrency.initial'), expected)
+      assert.equal(f.counters.get('coding_swarm_minimal.concurrency.peak'), expected)
       assert.equal(llm.maxInflight(), expected, 'every lane holds a worker at once')
       const owners = new Map<string, Set<string>>()
       for (const c of llm.calls)
@@ -688,6 +692,79 @@ describe('codingSwarmMinimalEngine', () => {
       assertAppendOnly(llm.calls)
     }
   })
+
+  /**
+   * Adaptive lanes end to end: a mocked wall clock advances per LLM call and the host spend meter grows per call, so
+   * the shared controller sees real realized burn. Cheap burn on a generous budget ramps above the budget + window
+   * sized initial width; tight burn stays at the initial deep lanes. Every lane drains (no orphaned worker).
+   */
+  for (const c of [
+    {
+      name: 'cheap burn ramps lanes',
+      budgetUsd: 2,
+      windowMs: 240_000,
+      usdPerCall: 0.001,
+      initial: 3,
+      ramps: true,
+    },
+    {
+      name: 'tight burn keeps deep lanes',
+      budgetUsd: 0.35,
+      windowMs: 180_000,
+      usdPerCall: 0.03,
+      initial: 2,
+      ramps: false,
+    },
+  ]) {
+    it(`adaptive worker concurrency: ${c.name} and drains every lane`, async () => {
+      mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+      try {
+        const files = Array.from({ length: 10 }, (_, i) => `svc/a${i}/x.ts`)
+        let spent = 0
+        const llm = mockLlm(
+          () => {
+            mock.timers.tick(6_000)
+            spent += c.usdPerCall
+            return resp('done')
+          },
+          { delayMs: 10 },
+        )
+        const repo = { rootDir: '/repo', readSlice: async () => '', listFiles: async () => files }
+        const f = fakeRuntime(llm.port, { repo })
+        const telemetry = { ...f.rt.telemetry, spendUsd: () => spent }
+        await withWorkerConcurrency(undefined, () =>
+          codingSwarmMinimalEngine.run(
+            { ...f.rt, telemetry },
+            { target: TARGET, budgetUsd: c.budgetUsd, deadlineMs: Date.now() + c.windowMs },
+          ),
+        )
+        const n = (k: string) => f.counters.get(`coding_swarm_minimal.${k}`)
+        assert.equal(n('concurrency.initial'), c.initial)
+        assert.equal(n('concurrency.max'), 6)
+        if (c.ramps) {
+          assert.ok((n('concurrency.ramped') ?? 0) >= 1, 'spare runway spawned an extra lane')
+          assert.ok(n('concurrency.peak')! > c.initial, 'peak lanes rose above the initial width')
+        } else {
+          assert.equal(n('concurrency.ramped'), undefined, 'tight burn never ramps')
+          assert.equal(n('concurrency.peak'), c.initial)
+          assert.ok(llm.maxInflight() <= c.initial)
+        }
+        // Clean drain: every area ran exactly once, every spawned worker reported a stop, nothing failed.
+        const workerIds = new Set(llm.calls.map(call => call.workerId))
+        assert.equal(new Set(llm.calls.map(call => call.area)).size, files.length)
+        const stops = [...f.counters].filter(([k]) =>
+          k.startsWith('coding_swarm_minimal.worker.stop.'),
+        )
+        assert.equal(
+          stops.reduce((sum, [, v]) => sum + v, 0),
+          workerIds.size,
+        )
+        assert.equal(n('worker.failed'), undefined)
+      } finally {
+        mock.timers.reset()
+      }
+    })
+  }
 
   it('coverage lanes start on distinct route families; the floor never probes static build assets', async () => {
     const ledger = new HostCoverageLedger({
