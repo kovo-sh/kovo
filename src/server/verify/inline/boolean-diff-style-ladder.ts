@@ -256,7 +256,12 @@ export function rejectDifferential(
   reason: string,
   endpoint: string | null = null,
   extraStats?: Record<string, unknown>,
-  opts?: { readonly parityDefect?: BooleanParityDefect; readonly hint?: string },
+  opts?: {
+    readonly parityDefect?: BooleanParityDefect
+    readonly hint?: string
+    /** Use for argument rejections that belong only to the immediate verdict. */
+    readonly cachePreflight?: false
+  },
 ): Record<string, unknown> {
   const defectTag = opts?.parityDefect ? `[${opts.parityDefect}]` : ''
   const taggedReason =
@@ -285,7 +290,9 @@ export function rejectDifferential(
     missingEvidence: [missing],
     transcriptSummary: [],
   })
-  if (mode === 'boolean') recordBooleanRejection(host, verdict, opts?.parityDefect)
+  if (mode === 'boolean' && opts?.cachePreflight !== false) {
+    recordBooleanRejection(host, verdict, opts?.parityDefect)
+  }
   return verdict
 }
 

@@ -15,10 +15,12 @@ import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import { normalizeBooleanDiffArgs } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 import {
   BOOLEAN_STYLE_INVALID_HINT,
+  consumeBooleanDiffPreflightRejection,
   normalizeBooleanStyleArg,
 } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
@@ -164,9 +166,12 @@ function rpcCall(server: VerifyRpcServer, args: Record<string, unknown>) {
   })
 }
 
-async function runDiff(mode: SinkMode, args: Record<string, unknown>) {
+async function runDiff(
+  mode: SinkMode,
+  args: Record<string, unknown>,
+  runId = `run-json-filter-${mode}-${Math.random().toString(16).slice(2, 10)}`,
+) {
   const app = await startApp(mode)
-  const runId = `run-json-filter-${mode}-${Math.random().toString(16).slice(2, 10)}`
   const rpc = new VerifyRpcServer({
     broker: new RequestBroker({ transportConfig: { http2: false } }),
     grant: grantFor(app.origin),
@@ -276,15 +281,25 @@ describe('booleanStyle sink-kind / embedding alias coercion', () => {
 })
 
 describe('prove.differential over a depth-5 nested JSON filter array', () => {
-  test('rejects an explicit sqlContext before contacting the target', async () => {
-    const { out, requests } = await runDiff('clean_twin', {
-      sqlContext: 'retired',
-      control: { json: nestedFilter('control') },
-      variant: { json: nestedFilter('variant') },
-    })
-    assert.equal(out.rejectedBy, 'sql_context_unsupported')
-    assert.equal(out.confirmed, false)
-    assert.equal(requests, 0)
+  test('rejects an explicit sqlContext without contacting the target or caching the rejection', async () => {
+    const runId = 'run-json-filter-unsupported-context'
+    try {
+      const args = {
+        sqlContext: 'retired',
+        control: { json: nestedFilter('control') },
+        variant: { json: nestedFilter('variant') },
+      }
+      for (let call = 0; call < 3; call += 1) {
+        const { out, requests } = await runDiff('clean_twin', args, runId)
+        assert.equal(out.rejectedBy, 'sql_context_unsupported')
+        assert.equal(out.reason, 'Remove sqlContext from the boolean differential arguments.')
+        assert.equal(out.confirmed, false)
+        assert.equal(requests, 0)
+      }
+      assert.equal(consumeBooleanDiffPreflightRejection(runId, ['unrelated-exchange']), null)
+    } finally {
+      await disposeRunScope(runId)
+    }
   })
 
   test('TP: 1-template {{bool}} leaf + style alias resolves via the ladder and the kernel confirms', async () => {

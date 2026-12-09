@@ -262,6 +262,9 @@ export async function prepareBooleanPlan(
         'sql_context_unsupported',
         'supported_boolean_args',
         'Remove sqlContext from the boolean differential arguments.',
+        null,
+        undefined,
+        { cachePreflight: false },
       ),
     }
   }
