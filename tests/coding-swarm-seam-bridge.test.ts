@@ -27,7 +27,15 @@ import {
   type PreSwarmHandle,
 } from '../src/server/engine/engine-contracts.ts'
 import { HostQuarantinedError } from '../src/server/engine/host-timeout-breaker.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import type { V9Option7ExecutionSeam, V9SeamLlm } from '../src/server/engine/index.ts'
+import { attachAssistantOutput } from '../src/server/engine/live-transcript-writer.ts'
+import { attachTurnUsage } from '../src/server/engine/swarm-worker.ts'
+import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import {
+  EMPTY_SWARM_ROLE_BREAKDOWN,
+  swarmRoleCostOf,
+  UNKNOWN_TERMINATION_REASON,
+} from '../src/server/engine/coding-swarm/types.ts'
 import {
   executeVerifyFinding,
   type VerifyFindingArgs,
@@ -765,6 +773,67 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       ['closeSandboxRepl', 'event:v9.option7.completed', 'onComplete'],
     )
     assert.ok(existsSync(h.sessionPath))
+  })
+
+  it('meters per-role LLM cost on the seam and never defaults a missing termination reason to completed', async () => {
+    const h = harness()
+    const seam = h.seam as { v9Llm?: V9SeamLlm; getMetrics?: unknown }
+    seam.v9Llm = cast<V9SeamLlm>({
+      model: 'm',
+      contextWindow: 8000,
+      turnDriver: async () =>
+        attachTurnUsage(
+          attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }] as never[], {
+            text: 'ok',
+          }),
+          { actualInputTokens: 100, cachedInputTokens: 80, costUsd: 0.5 },
+        ),
+    })
+    delete seam.getMetrics
+    const ok = await runCodingSwarmOnSeam(
+      h.seam,
+      { id: 'run-1' },
+      engine(async rt => {
+        const { llm } = cast<{ llm: SwarmLlmPort }>(rt)
+        const ask = { messages: [{ role: 'user' as const, content: 'go' }] }
+        await llm.complete({ ...ask, conversation: { id: 'coordinator', turn: 0 } })
+        await llm.complete({ ...ask, conversation: { id: 'w1', turn: 0 } })
+        await llm.complete({ ...ask, conversation: { id: 'w1.r1', turn: 0 } })
+        await llm.complete(ask)
+      }),
+    )
+    assert.equal(ok, true)
+    const detail = h.events.find(e => e.kind === 'v9.option7.completed')!.detail
+    assert.equal(detail['terminationReason'], UNKNOWN_TERMINATION_REASON)
+    assert.deepEqual(
+      detail['roleCost'],
+      swarmRoleCostOf({
+        ...EMPTY_SWARM_ROLE_BREAKDOWN,
+        coordinatorUsd: 0.5,
+        workerUsd: 1,
+        untaggedUsd: 0.5,
+        coordinatorCalls: 1,
+        workerCalls: 2,
+        untaggedCalls: 1,
+        coordinatorInputTokens: 100,
+        coordinatorCachedInputTokens: 80,
+        workerInputTokens: 200,
+        workerCachedInputTokens: 160,
+      }),
+    )
+    // No LLM port: the role cost is the explicit all-zero breakdown, never absent.
+    const bare = harness()
+    assert.equal(
+      await runCodingSwarmOnSeam(
+        bare.seam,
+        { id: 'run-2' },
+        engine(async () => {}),
+      ),
+      true,
+    )
+    const zero = bare.events.find(e => e.kind === 'v9.option7.completed')!.detail
+    assert.deepEqual(zero['roleCost'], swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN))
+    assert.equal(zero['terminationReason'], 'completed', 'an attested metric passes through')
   })
 
   it('emits v9.option7.failed and seam.onError on engine failure or a crashed pre-swarm stage', async () => {
