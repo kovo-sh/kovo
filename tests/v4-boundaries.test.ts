@@ -39,8 +39,6 @@ import type { LabConfig } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { Store } from '../src/server/store.ts'
-import { probeDifferential } from '../src/server/surface-engine.ts'
-import type { ProbeDifferentialRequest } from '../src/server/surface-engine.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { loadSafeTemplates, parseSafeTemplateYaml, TemplateValidationError } from '../src/templates/loader.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -50,7 +48,6 @@ const repoRootDir = resolve(new URL('..', import.meta.url).pathname)
 
 const RAW_STRIPE = 'sk_live_TESTFIXTURE000000000000000000'
 const RAW_AWS = 'AKIAIOSFODNN7EXAMPLE'
-const GCB_REGEX = /^[a-f0-9-]{16,36}$/i
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -854,14 +851,12 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
 // V4-B3: Mandatory ?_gcb= cache-buster enforcement & cache_differential
 // ============================================================================
 
-test('V4-B3 ?_gcb= enforcement: probeDifferential appends _gcb; Broker/Zod reject missing/malformed/reused _gcb', async t => {
-  const observedUrls: Array<{ url: string; xfh: string | undefined }> = []
+test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb', async t => {
   const poisonedCache = new Map<string, string>()
 
   const cacheServer = await startLoopbackServer((req, res) => {
     const reqUrl = req.url ?? '/'
     const xfh = typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'] : undefined
-    observedUrls.push({ url: reqUrl, xfh })
 
     if (xfh) {
       const poisonedBody = `CACHED_HOST=${xfh}`
@@ -883,37 +878,7 @@ test('V4-B3 ?_gcb= enforcement: probeDifferential appends _gcb; Broker/Zod rejec
     const grant = makeLabGrant(cacheServer.origin, { tier: 2 })
     const sig = AbortSignal.timeout(30_000)
 
-    // 1. probeDifferential('cache_poison_deception') must auto-append valid ?_gcb= on every wire request
-    const probeReq = {
-      probeClass: 'cache_poison_deception',
-      origin: cacheServer.origin,
-      pathAndQuery: '/landing',
-    } as unknown as ProbeDifferentialRequest
-    const diff = await probeDifferential(probeReq, broker, grant, undefined, sig)
-    assert.ok(diff.requestsSent > 0, 'cache_poison_deception must issue wire requests')
-    for (const entry of observedUrls) {
-      const parsed = new URL(entry.url, cacheServer.origin)
-      const gcb = parsed.searchParams.get('_gcb')
-      assert.ok(gcb && GCB_REGEX.test(gcb), `Every cache probe request must include valid ?_gcb=, got: ${entry.url}`)
-    }
-
-    // 1b. Query-string (?tab=1&sort=asc) preservation when appending ?_gcb=
-    observedUrls.length = 0
-    const diffWithQuery = await probeDifferential({
-      probeClass: 'cache_poison_deception',
-      origin: cacheServer.origin,
-      pathAndQuery: '/landing?tab=1&sort=asc',
-    } as unknown as ProbeDifferentialRequest, broker, grant, undefined, sig)
-    assert.ok(diffWithQuery.requestsSent > 0, 'cache_poison_deception with query string must issue wire requests')
-    for (const entry of observedUrls) {
-      const parsed = new URL(entry.url, cacheServer.origin)
-      assert.equal(parsed.searchParams.get('tab'), '1', `Query param tab=1 must be preserved, got: ${entry.url}`)
-      assert.equal(parsed.searchParams.get('sort'), 'asc', `Query param sort=asc must be preserved, got: ${entry.url}`)
-      const gcb = parsed.searchParams.get('_gcb')
-      assert.ok(gcb && GCB_REGEX.test(gcb), `Every cache probe request must include valid ?_gcb=, got: ${entry.url}`)
-    }
-
-    // 2. Reject missing/malformed/reused _gcb in RequestBroker & Zod schema & ReplayVerifier
+    // 1. Reject missing/malformed/reused _gcb in RequestBroker & Zod schema & ReplayVerifier
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         origin: cacheServer.origin,
@@ -1004,7 +969,6 @@ test('V4-B3 ?_gcb= enforcement: probeDifferential appends _gcb; Broker/Zod rejec
       BrokerDenied,
       'RequestBroker must reject reusing the same _gcb across cache_poison_deception requests',
     )
-
   })
 })
 

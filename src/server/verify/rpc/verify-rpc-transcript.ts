@@ -493,6 +493,7 @@ export abstract class VerifyRpcTranscriptBase extends VerifyRpcCryptoBase {
         this.forwardOobCustodyAttestation(token.trim(), boundary)
       },
       oobEligiblePersonas: () => eligibleOobPersonaHandles(this.options.grant?.personas),
+      seededPersonaMetadata: handle => this.options.grant?.personas?.get(handle) ?? null,
       runRace: (args, nonce) => this.handleRace(args, nonce),
       scrubRecord: value => this.scrubRecord(value),
     }

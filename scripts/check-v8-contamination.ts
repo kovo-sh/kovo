@@ -279,8 +279,6 @@ export const LEGACY_V8_ENGINE_RULES: readonly ContaminationRule[] = [
 export const TEMPORARY_STRUCTURAL_ALLOWLIST: Readonly<Record<string, ReadonlySet<string>>> = {
   // Legitimate outbound Stripe webhook secret redactor (not overfitting):
   'src/server/redact.ts': new Set(['lab-whsec-prefix']),
-  // TODO(Phase 0): retired by sibling Phase 0 non-kernel cleanup stream:
-  'src/server/probes/xxe.ts': new Set(['lab-rbs-prefix']),
   // TODO(Phase 1-2): confirmation-kernel & compiler files retired in Phases 1–2 (Opus R3-05 reviewed):
   'src/server/evidence-provenance.ts': new Set(['lab-rbs-prefix']),
   'src/server/oracle-spec.ts': new Set(['lab-split-refund-ledger-break']),

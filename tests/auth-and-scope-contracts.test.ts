@@ -38,7 +38,6 @@ import {
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
-import { probeDifferential } from '../src/server/surface-engine.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -1127,15 +1126,6 @@ describe('persona-scoped request binding', () => {
       /Persona scope mismatch/,
     )
     assert.equal(broker.getPersonaScopeMismatches().length, 1)
-
-    // The differential path likewise stages nothing: no exchange id, no anomaly, no finding.
-    const result = await probeDifferential(
-      { origin, pathAndQuery: '/api/v1/settings/1', probeClass: 'path_traversal_benign', persona: 'persona_a' },
-      broker, grant, undefined, signal,
-    )
-    assert.equal(result.verdict, 'inconclusive')
-    assert.equal(result.exchangeIds.length, 0, 'evidence-invalid exchanges are never staged')
-    assert.equal(result.anomalies.length, 0, 'a scope-mismatched response cannot become an anomaly')
   })
 
   test('two personas riding one server-side session raise broker.persona_scope_mismatch and are evidence-invalid', async () => {
@@ -1175,30 +1165,6 @@ describe('persona-scoped request binding', () => {
     const own = await broker.executeHttp(request('persona_b'), grant, signal)
     assert.equal(own.status, 200, 'distinct sessions keep their own scope')
     assert.equal(broker.getPersonaScopeMismatches().length, 1, 'mismatch records are reported once')
-  })
-
-  test('a differential probe refuses to stage a persona-scope-mismatched exchange', async () => {
-    const { transport } = recordingTransport()
-    const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
-    const grant = makeGrant([
-      persona('persona_a', 'cookie', 'rb_sid=shared_login_session'),
-      persona('viewer', 'cookie', 'rb_sid=shared_login_session'),
-    ])
-    const signal = AbortSignal.timeout(30_000)
-
-    // persona_a establishes ownership of the session first.
-    await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_a' }, grant, signal)
-
-    const result = await probeDifferential({
-      origin,
-      pathAndQuery: '/api/v1/settings/1',
-      probeClass: 'path_traversal_benign',
-      persona: 'viewer',
-    }, broker, grant, undefined, signal)
-
-    assert.equal(result.verdict, 'inconclusive', 'a scope mismatch can never be a finding')
-    assert.equal(result.exchangeIds.length, 0, 'no mismatched exchange is staged as evidence')
-    assert.ok(result.notes.some(note => /scope mismatch/i.test(note)), 'the refusal is explained in the probe notes')
   })
 
   test('the broker rejects a persona it cannot resolve instead of falling back to ambient scope', async () => {

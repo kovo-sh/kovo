@@ -21,7 +21,6 @@ import {
 } from '../ui/dialog.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
 import { Input, NativeSelect, Textarea } from '../ui/input.tsx'
-import type { PersonaCaptureSlotPreset } from './persona-capture-slots.ts'
 import type { ProjectLoaderData } from './types.ts'
 import { LOGIN_URL_PLACEHOLDERS, safeHost } from './types.ts'
 
@@ -177,8 +176,6 @@ interface Props {
   editingPersona?: PublicPersona | null
   onCreated: (created: { id: string; handle: string }) => void
   submitLabel?: string
-  /** Guided slot capture: seeds the account label, privilege, and an editable tenant for a new account. */
-  preset?: PersonaCaptureSlotPreset | null
 }
 
 export function deriveUniqueHandle(
@@ -287,7 +284,6 @@ export function PersonaFormModal({
   editingPersona = null,
   onCreated,
   submitLabel = 'Save test account',
-  preset = null,
 }: Props) {
   const defaultProjectOrigins = useMemo(
     () => buildProjectDefaultOrigins(project, assets),
@@ -469,7 +465,7 @@ export function PersonaFormModal({
   // a different project, or a different target persona). Background loader
   // refreshes re-create `defaultProjectOrigins` / `existingPersonas` /
   // `editingPersona` references while open and must not reset in-progress input.
-  const openKey = open ? `${project.id}:${editingPersona?.id ?? preset?.slot ?? 'new'}` : null
+  const openKey = open ? `${project.id}:${editingPersona?.id ?? 'new'}` : null
   const openKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (openKeyRef.current === openKey) return
@@ -524,11 +520,11 @@ export function PersonaFormModal({
       setAdvancedOpen(false)
       return
     }
-    const nextRoleLabel = preset?.roleLabel ?? suggestNextAccountLabel(existingPersonas)
+    const nextRoleLabel = suggestNextAccountLabel(existingPersonas)
     setRoleLabel(nextRoleLabel)
-    setFormBaseline({ ...blankFormBaseline(nextRoleLabel, defaultProjectOrigins), tenantRef: preset?.tenantRef ?? '' })
-    setTenantRef(preset?.tenantRef ?? '')
-    setPrivilege(preset?.privilege ?? '')
+    setFormBaseline(blankFormBaseline(nextRoleLabel, defaultProjectOrigins))
+    setTenantRef('')
+    setPrivilege('')
     setHeaderName('')
     setLoginEmail('')
     setLoginUrl('')
@@ -541,7 +537,7 @@ export function PersonaFormModal({
     setCurlPaste('')
     setCurlNote('')
     setAdvancedOpen(false)
-  }, [openKey, defaultProjectOrigins, existingPersonas, editingPersona, preset])
+  }, [openKey, defaultProjectOrigins, existingPersonas, editingPersona])
 
   // Stream live CDP JPEG frames onto the embedded <canvas> whenever a capture session is active.
   useEffect(() => {
@@ -1643,15 +1639,15 @@ export function PersonaFormModal({
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[12px] font-medium text-fg-muted">
-                    Privilege role
+                    Privilege tier
                     <NativeSelect
                       className="w-full min-w-0"
                       name="privilege"
-                      aria-label="Privilege role"
+                      aria-label="Privilege tier"
                       value={privilege}
                       onChange={e => setPrivilege(e.target.value as PersonaPrivilege | '')}
                     >
-                      <option value="">Unspecified</option>
+                      <option value="">Untyped</option>
                       <option value="viewer">Viewer</option>
                       <option value="member">Member</option>
                       <option value="admin">Admin</option>
@@ -1672,7 +1668,7 @@ export function PersonaFormModal({
                   </label>
                 </div>
                 <small className="text-[11.5px] font-normal leading-[16px] text-fg-subtle">
-                  Specify privilege and tenant/org so cross-tenant and role-escalation checks work with any account label.
+                  Set a privilege tier and tenant/org: untyped accounts are never used for role-escalation or cross-tenant checks. The account label is display-only.
                 </small>
               </div>
 

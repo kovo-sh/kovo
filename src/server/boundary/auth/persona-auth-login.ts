@@ -400,6 +400,14 @@ async function oidcCaptchaVisible(
   return Boolean(dom && typeof dom === 'object' && dom.captcha)
 }
 
+/** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
+async function isRenderedInput(
+  locator: ReturnType<PlaywrightFormPage['locator']>,
+): Promise<boolean> {
+  if ((await locator.count()) === 0) return false
+  return locator.isVisible ? await locator.isVisible() : true
+}
+
 /**
  * Interactive enterprise SSO login: Playwright-driven OIDC/OAuth2 through the persona's
  * existing origin allowlist (the `authOrigins` contract), with optional TOTP generation.
@@ -545,8 +553,12 @@ export async function oidcLoginStrategy(
     const emailInput = page.locator(emailSelector).first()
     if ((await emailInput.count()) > 0) {
       await emailInput.fill(email, { timeout: 5_000 })
-      await submit(page, emailSelector)
-      await page.waitForTimeout(800)
+      // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
+      // form already renders it, so both fields are filled and submitted once (never an empty password).
+      if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
+        await submit(page, emailSelector)
+        await page.waitForTimeout(800)
+      }
     }
 
     let passwordInput = page.locator(passwordSelector).first()

@@ -23,7 +23,7 @@
  *
  * Layer 2 (pinned Claude Code, default `opus`): on the FIRST anomaly (cells still running) a read-only diagnostic
  * session is dispatched (`node scripts/kovo-dispatch.mjs --stream babysit-<tag> --mode research --model opus
- * --pool auto --out <report> --prompt-file <brief>`; `--babysit-cmd` replaces it in hermetic tests and gets
+ * --pool local --out <report> --prompt-file <brief>`; `--babysit-cmd` replaces it in hermetic tests and gets
  * KOVO_BABYSIT_BRIEF / KOVO_BABYSIT_OUT / KOVO_BABYSIT_TAG / KOVO_BABYSIT_TRIGGER). The brief carries structured
  * metadata only (tag, argv, nodes, log path, the redacted trigger line). Its report must hold one JSON verdict:
  *   { "verdict": "CONTINUE|ABORT_SYSTEMIC|ABORT_TWIN_FP", "rootCause", "fileLine", "isKernelFile",
@@ -400,6 +400,29 @@ ${verdict.recommendedFixLease.map(p => `- \`${p}\``).join('\n')}
 `
 }
 
+/**
+ * Default diagnostic-session argv. Pinned to `--pool local`: the brief points at the host-local `run.log`
+ * (and run workDir), which a remote pool node cannot read.
+ */
+export function babysitDispatchArgv({ tag, model, reportPath, briefPath }) {
+  return [
+    'node',
+    join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'),
+    '--stream',
+    babysitStreamName(tag),
+    '--mode',
+    'research',
+    '--model',
+    model,
+    '--pool',
+    'local',
+    '--out',
+    reportPath,
+    '--prompt-file',
+    briefPath,
+  ]
+}
+
 /** Write the brief, run the diagnostic session, parse its verdict. Never throws. */
 async function consultBabysitter(ctx, attempt, event) {
   const briefPath = join(attempt.workDir, 'babysit-brief.md')
@@ -417,22 +440,7 @@ async function consultBabysitter(ctx, attempt, event) {
   }
   const argv = ctx.babysitCmd
     ? ['bash', '-c', ctx.babysitCmd]
-    : [
-        'node',
-        join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'),
-        '--stream',
-        babysitStreamName(attempt.runTag),
-        '--mode',
-        'research',
-        '--model',
-        ctx.model,
-        '--pool',
-        'auto',
-        '--out',
-        reportPath,
-        '--prompt-file',
-        briefPath,
-      ]
+    : babysitDispatchArgv({ tag: attempt.runTag, model: ctx.model, reportPath, briefPath })
   process.stderr.write(
     `[run-babysitter] ANOMALY ${event.kind} (${event.code}) -> waking ${ctx.model} babysitter (${attempt.runTag})\n`,
   )

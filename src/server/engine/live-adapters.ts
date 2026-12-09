@@ -11,6 +11,7 @@ import { bindScopedBrowserGrant, type ScopedBrowserRuntime } from '../boundary/b
 import type { Grant } from '../boundary/transport/broker.ts'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
+import { resolveRunScratchRoot } from '../core/scratch/run-scratch-root.ts'
 import { countSeamCounter, isSeamCounter } from '../core/ports/run-graph.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
@@ -562,6 +563,7 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
     swarmRuntime: {
       factLog,
       sandboxReplPool,
+      runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id), // worker scratch for the run-file viewer
       ...(sandboxReplPool ? { closeSandboxRepl: () => sandboxReplPool.close() } : {}),
       verifyFinding,
       scriptRunExchanges,

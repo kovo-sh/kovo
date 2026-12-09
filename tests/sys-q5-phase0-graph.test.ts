@@ -237,7 +237,6 @@ describe('Q5.1: Multi-file compose/ingress, spec scaling, raised caps & truncati
       origin: fx.origin,
       mode: 'paths',
       paths: manyPaths,
-      wordlists: [],
       maxRequests: 6,
     }, new RequestBroker({ rejectUnauthorized: false }), makeLabGrant(fx.origin, { tier: 2 }), AbortSignal.timeout(15_000)))
     assert.ok(probeRes.truncations?.some(tr => tr.category === 'worker_paths' && tr.dropped === 5))

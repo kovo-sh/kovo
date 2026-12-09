@@ -14,8 +14,8 @@
  * as complete.
  */
 import { randomBytes } from 'node:crypto'
-import { closeSync, fchmodSync, mkdirSync, openSync, writeSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, writeSync } from 'node:fs'
+import { dirname, join, posix } from 'node:path'
 import { SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import type { WireTapCapturedFrame } from './wire-tap.ts'
 
@@ -144,7 +144,13 @@ export function openBrowserScratchVisit(
   target: BrowserScratchTarget,
   options: BrowserScratchVisitOptions,
 ): BrowserScratchVisit {
-  mkdirSync(target.dir, { recursive: true, mode: SCRATCH_DIR_MODE })
+  const firstCreated = mkdirSync(target.dir, { recursive: true, mode: SCRATCH_DIR_MODE })
+  // `mkdir` modes are umask-masked: chmod the target and every ancestor this call created, so a host umask 027/077
+  // never leaves `/kovo-scratch/browser` untraversable for the container uid 10001 reader.
+  for (let dir = target.dir; ; dir = dirname(dir)) {
+    chmodSync(dir, SCRATCH_DIR_MODE)
+    if (firstCreated === undefined || dir.length <= firstCreated.length) break
+  }
   const visitId = mintVisitId()
   const fileName = `${visitId}.jsonl`
   let fd: number | null = createExclusive(join(target.dir, fileName))
