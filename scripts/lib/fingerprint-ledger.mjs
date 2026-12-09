@@ -7,6 +7,7 @@
  * - `atomicWriteFile`: temp file in the same dir + `renameSync` (mode 600), shared by both ledgers.
  * - `fingerprintOf`: deterministic finding key (explicit `id`, else `file:symbol:class`).
  * - `recordFinding`: upsert one finding by fingerprint, preserving every other ledger field.
+ * - `detectClassFlushAlerts`: `$0` class-flush trigger shared by bug-hunt + shift-left gate output.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -78,10 +79,73 @@ export function recordFinding({ ledgerPath, finding }) {
   const prev = ledger.findings[id] ?? {}
   const pick = k => finding[k] ?? prev[k] ?? null
   const entry = { id, severity: pick('severity'), status, file: pick('file'), line: pick('line') }
+  entry.class = pick('class')
   entry.summary = pick('summary')
   if (pick('fixBranch')) entry.fixBranch = pick('fixBranch')
-  entry.updatedAt = new Date().toISOString()
+  const at = new Date().toISOString()
+  entry.firstSeenAt = prev.firstSeenAt ?? at
+  entry.updatedAt = at
   ledger.findings[id] = entry
   saveLedger(ledgerPath, ledger)
   return { action: 'RECORDED_FINDING', fingerprint: id, created: !prev.id, finding: entry }
+}
+
+const FLUSH_SEVERITIES = Object.freeze(['P0', 'P1'])
+const HOUR_MS = 3_600_000
+
+/**
+ * Latest time a finding entered the ledger as live work: `firstSeenAt`, any `history` transition into
+ * an open status, or (open findings without either) `updatedAt`. `NaN` when no timestamp parses.
+ */
+function lastOpenedMs(f) {
+  const times = [Date.parse(f.firstSeenAt)]
+  for (const h of Array.isArray(f.history) ? f.history : []) {
+    if (isObj(h) && OPEN_STATUSES.includes(h.status)) times.push(Date.parse(h.at))
+  }
+  const parsed = times.filter(Number.isFinite)
+  if (!parsed.length && OPEN_STATUSES.includes(f.status)) parsed.push(Date.parse(f.updatedAt))
+  return parsed.length ? Math.max(...parsed) : Number.NaN
+}
+
+/**
+ * `$0` class-flush trigger: P0/P1 findings opened within the last `windowHours`, grouped by
+ * normalized `class`; every class with `>= threshold` distinct fingerprints yields one alert
+ * recommending a single class-wide flush instead of another point patch. Classless findings and
+ * future-dated timestamps never count. Alerts sort by count desc, then class.
+ */
+export function detectClassFlushAlerts(ledger, { nowMs, windowHours = 24, threshold = 2 }) {
+  if (!Number.isFinite(nowMs)) throw fail('detectClassFlushAlerts: nowMs must be a finite epoch ms')
+  const since = nowMs - windowHours * HOUR_MS
+  const byClass = new Map()
+  for (const [fp, f] of Object.entries(ledger.findings)) {
+    if (!isObj(f) || typeof f.class !== 'string' || !f.class.trim()) continue
+    if (
+      !FLUSH_SEVERITIES.includes(
+        String(f.severity ?? '')
+          .trim()
+          .toUpperCase(),
+      )
+    )
+      continue
+    const opened = lastOpenedMs(f)
+    if (!(opened >= since && opened <= nowMs)) continue
+    const cls = f.class.trim().toLowerCase()
+    const group = byClass.get(cls) ?? { fingerprints: new Set(), files: new Set() }
+    group.fingerprints.add(fp)
+    if (typeof f.file === 'string' && f.file) group.files.add(f.file)
+    byClass.set(cls, group)
+  }
+  const alerts = []
+  for (const [cls, g] of byClass) {
+    if (g.fingerprints.size < threshold) continue
+    alerts.push({
+      class: cls,
+      count: g.fingerprints.size,
+      windowHours,
+      fingerprints: [...g.fingerprints].sort(),
+      files: [...g.files].sort(),
+      recommendation: 'CLASS_FLUSH_RECOMMENDED',
+    })
+  }
+  return alerts.sort((a, b) => b.count - a.count || a.class.localeCompare(b.class))
 }
