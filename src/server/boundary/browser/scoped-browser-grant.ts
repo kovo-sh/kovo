@@ -24,7 +24,9 @@ import { isXhrRecord } from './wire-tap.ts'
 /** Opaque wire-vault placeholders (`BROWSER_PLACEHOLDER_MARKER` family) are handles, never script-visible. */
 const WIRE_PLACEHOLDER_RE = /kovo_ph_(?:ck|auth|hdr)_[0-9a-f]+/g
 
-export type ScopedBrowserRuntime = Required<Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>>
+export type ScopedBrowserRuntime = Required<
+  Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>
+>
 
 export interface ScopedBrowserGrantOptions {
   readonly port: BrowserPort
@@ -47,14 +49,19 @@ function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {
 
 export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): ScopedBrowserRuntime {
   if (options.allowedOrigins.length === 0 || !options.allowedOrigins.every(isCanonicalHttpOrigin)) {
-    throw new TypeError('bindScopedBrowserGrant: allowedOrigins must be non-empty canonical http(s) origins')
+    throw new TypeError(
+      'bindScopedBrowserGrant: allowedOrigins must be non-empty canonical http(s) origins',
+    )
   }
   const allowed = new Set(options.allowedOrigins)
   const base = options.grant
   const grant: Grant = { ...base, canRead: origin => allowed.has(origin) && base.canRead(origin) }
   const secrets = [...(base.personas ? personaSecrets(base.personas) : []), ...(base.secrets ?? [])]
-  const scrub = (text: string) => redactExactValues(text, secrets).replace(WIRE_PLACEHOLDER_RE, '[redacted]')
-  const width = options.maxConcurrent ?? resolveHostComputePoolConcurrency(availableParallelism()).maxConcurrency
+  const scrub = (text: string) =>
+    redactExactValues(text, secrets).replace(WIRE_PLACEHOLDER_RE, '[redacted]')
+  const width =
+    options.maxConcurrent ??
+    resolveHostComputePoolConcurrency(availableParallelism()).maxConcurrency
   const pool = createBoundedBrowserPort(options.port, width)
 
   const project = (r: BrowserVisitResult): RuntimeBrowserVisitResult => ({
@@ -87,7 +94,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     opts: RuntimeBrowserVisitOptions = {},
   ): Promise<RuntimeBrowserVisitResult> => {
     const url = new URL(rawUrl)
-    if (!grant.canRead(url.origin)) throw new Error(`browser refused off-scope origin ${url.origin}`)
+    if (!grant.canRead(url.origin))
+      throw new Error(`browser refused off-scope origin ${url.origin}`)
     const signals = [opts.signal, opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined]
     const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => s !== undefined))
     const scope = { allowedOrigins: [...allowed], scopePolicy: base.scopePolicy, persona }
@@ -108,7 +116,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
   }
 
   return Object.freeze({
-    visitPage: (persona: string, url: string, opts?: RuntimeBrowserVisitOptions) => visit(persona, url, [], opts),
+    visitPage: (persona: string, url: string, opts?: RuntimeBrowserVisitOptions) =>
+      visit(persona, url, [], opts),
     runSession: (
       persona: string,
       url: string,

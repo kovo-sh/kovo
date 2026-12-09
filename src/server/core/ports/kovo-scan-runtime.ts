@@ -472,7 +472,11 @@ export interface KovoScanRuntime {
   readonly browser: {
     navigate(persona: string, url: string): Promise<{ status: number; title?: string }>
     /** Rendered visit through a real broker-proxied `ScopedBrowser` lease (absent on hosts without one). */
-    visitPage?(persona: string, url: string, opts?: RuntimeBrowserVisitOptions): Promise<RuntimeBrowserVisitResult>
+    visitPage?(
+      persona: string,
+      url: string,
+      opts?: RuntimeBrowserVisitOptions,
+    ): Promise<RuntimeBrowserVisitResult>
     /** Rendered visit followed by ordered interactive steps in the same page. */
     runSession?(
       persona: string,

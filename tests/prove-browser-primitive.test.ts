@@ -13,7 +13,11 @@ import { after, before, describe, test } from 'node:test'
 
 import { createBrowserPort, type BrowserHandle } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import type { BrowserVisitRequest, BrowserVisitResult, BrowserXhrRecord } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type {
+  BrowserVisitRequest,
+  BrowserVisitResult,
+  BrowserXhrRecord,
+} from '../src/server/boundary/browser/scoped-browser-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
@@ -31,8 +35,13 @@ before(async () => {
   server = createServer((req, res) => {
     const cookie = req.headers.cookie ?? ''
     if (req.url === '/app') {
-      res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `sid=${SESSION_CANARY}; HttpOnly` })
-      res.end('<html><head><title>Loading</title></head><body><div id="root" data-hydrate="/api/profile"></div></body></html>')
+      res.writeHead(200, {
+        'content-type': 'text/html',
+        'set-cookie': `sid=${SESSION_CANARY}; HttpOnly`,
+      })
+      res.end(
+        '<html><head><title>Loading</title></head><body><div id="root" data-hydrate="/api/profile"></div></body></html>',
+      )
       return
     }
     if (req.url === '/api/profile') {
@@ -42,7 +51,9 @@ before(async () => {
     }
     if (req.url === '/slow') {
       slowStarted += 1
-      res.on('close', () => { slowAborted += 1 })
+      res.on('close', () => {
+        slowAborted += 1
+      })
       return
     }
     res.writeHead(404).end()
@@ -56,11 +67,20 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-interface DriverStats { inFlight: number; maxInFlight: number; closes: number; signals: AbortSignal[] }
+interface DriverStats {
+  inFlight: number
+  maxInFlight: number
+  closes: number
+  signals: AbortSignal[]
+}
 
 /** Deterministic browser driver: real loopback HTTP, structural `data-hydrate` XHR, grant-gated like `ScopedBrowser`. */
 function driver(stats: DriverStats): BrowserHandle {
-  const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> => {
+  const visitPage = async (
+    req: BrowserVisitRequest,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<BrowserVisitResult> => {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     stats.signals.push(signal)
     stats.inFlight += 1
@@ -80,8 +100,22 @@ function driver(stats: DriverStats): BrowserHandle {
         title = (JSON.parse(body) as { title: string }).title
         dom = `<h1>${title}</h1> handle=${PLACEHOLDER}`
         const mediaType = 'application/json'
-        xhrRequests.push({ method: 'GET', url, origin: req.origin, resourceType: 'fetch', status: xhr.status, mediaType, bodyPreview: body })
-        xhrRequests.push({ method: 'GET', url: 'http://127.0.0.1:1/t', origin: 'http://127.0.0.1:1', resourceType: 'fetch', status: null })
+        xhrRequests.push({
+          method: 'GET',
+          url,
+          origin: req.origin,
+          resourceType: 'fetch',
+          status: xhr.status,
+          mediaType,
+          bodyPreview: body,
+        })
+        xhrRequests.push({
+          method: 'GET',
+          url: 'http://127.0.0.1:1/t',
+          origin: 'http://127.0.0.1:1',
+          resourceType: 'fetch',
+          status: null,
+        })
       }
       return {
         origin: req.origin,
@@ -94,7 +128,13 @@ function driver(stats: DriverStats): BrowserHandle {
         xhrRequests,
         blockedOrigins: [],
         consoleMessages: [{ type: 'warning', text: `session ${SESSION_CANARY}` }],
-        postMessageListeners: { count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false },
+        postMessageListeners: {
+          count: 0,
+          hasOnMessage: false,
+          handlers: [],
+          observedEvents: 0,
+          canaryHandledWithoutOriginCheck: false,
+        },
         cookieNames: ['sid'],
         localStorageKeys: [],
         sessionStorageKeys: [],
@@ -125,7 +165,8 @@ function driver(stats: DriverStats): BrowserHandle {
   }
   return {
     visitPage,
-    visitPages: async (reqs, grant, signal) => Promise.all(reqs.map(r => visitPage(r, grant, signal))),
+    visitPages: async (reqs, grant, signal) =>
+      Promise.all(reqs.map(r => visitPage(r, grant, signal))),
     runBrowserSession: async () => [],
   } as BrowserHandle
 }
@@ -133,7 +174,12 @@ function driver(stats: DriverStats): BrowserHandle {
 function harness(maxConcurrent = 2, signal?: AbortSignal) {
   const stats: DriverStats = { inFlight: 0, maxInFlight: 0, closes: 0, signals: [] }
   const port = createBrowserPort({
-    openBrowser: async () => ({ browser: driver(stats), close: async () => { stats.closes += 1 } }),
+    openBrowser: async () => ({
+      browser: driver(stats),
+      close: async () => {
+        stats.closes += 1
+      },
+    }),
   })
   const grant = {
     canRead: () => true,
@@ -183,18 +229,33 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
       { kind: 'click', selector: '#go' },
       { kind: 'waitForSelector', selector: '#done', timeoutMs: 500 },
     ])
-    assert.deepEqual(result.steps.map(s => s.kind), ['fill', 'click', 'wait_for_selector'])
+    assert.deepEqual(
+      result.steps.map(s => s.kind),
+      ['fill', 'click', 'wait_for_selector'],
+    )
     await assert.rejects(api.session('alice', '/app', []), ProveSandboxApiMisuseError)
-    await assert.rejects(api.session('alice', '/app', [{ kind: 'eval', selector: 'x' } as never]), ProveSandboxApiMisuseError)
+    await assert.rejects(
+      api.session('alice', '/app', [{ kind: 'eval', selector: 'x' } as never]),
+      ProveSandboxApiMisuseError,
+    )
   })
 
   test('origin and persona denial fail closed before any lease opens', async () => {
     const { api, runtime, stats, counters } = harness()
-    await assert.rejects(api.visit('alice', 'http://127.0.0.1:1/app'), (e: unknown) =>
-      e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_origin_denied')
-    await assert.rejects(api.visit('alice', `http://u:p@${origin.slice(7)}/app`), ProveSandboxApiMisuseError)
-    await assert.rejects(api.visit('mallory', '/app'), (e: unknown) =>
-      e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_persona_denied')
+    await assert.rejects(
+      api.visit('alice', 'http://127.0.0.1:1/app'),
+      (e: unknown) =>
+        e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_origin_denied',
+    )
+    await assert.rejects(
+      api.visit('alice', `http://u:p@${origin.slice(7)}/app`),
+      ProveSandboxApiMisuseError,
+    )
+    await assert.rejects(
+      api.visit('mallory', '/app'),
+      (e: unknown) =>
+        e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_persona_denied',
+    )
     await assert.rejects(runtime.visitPage('alice', 'http://127.0.0.1:1/app'), /off-scope origin/)
     assert.equal(stats.signals.length, 0)
     assert.equal(stats.closes, 0)

@@ -19,11 +19,14 @@ import type {
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
-const VISIT_USAGE = 'await kovo.browser.visit(persona, url, { attest?: boolean, timeoutMs?: number })'
+const VISIT_USAGE =
+  'await kovo.browser.visit(persona, url, { attest?: boolean, timeoutMs?: number })'
 const SESSION_USAGE =
   "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'click' | 'waitForSelector', selector, value? }])"
 
-export type ProveBrowserPort = Required<Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>>
+export type ProveBrowserPort = Required<
+  Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>
+>
 
 export interface ProveBrowserVisitOptions {
   readonly attest?: boolean
@@ -31,8 +34,16 @@ export interface ProveBrowserVisitOptions {
 }
 
 export interface ProveBrowserApi {
-  visit(persona: string, url: string, opts?: ProveBrowserVisitOptions): Promise<RuntimeBrowserVisitResult>
-  session(persona: string, url: string, steps: readonly RuntimeBrowserStep[]): Promise<RuntimeBrowserVisitResult>
+  visit(
+    persona: string,
+    url: string,
+    opts?: ProveBrowserVisitOptions,
+  ): Promise<RuntimeBrowserVisitResult>
+  session(
+    persona: string,
+    url: string,
+    steps: readonly RuntimeBrowserStep[],
+  ): Promise<RuntimeBrowserVisitResult>
 }
 
 export interface CreateProveBrowserApiOptions {
@@ -52,19 +63,23 @@ function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse
 }
 
 function validateSteps(raw: unknown): RuntimeBrowserStep[] {
-  if (!Array.isArray(raw) || raw.length === 0) misuse('steps must be a non-empty array', SESSION_USAGE)
+  if (!Array.isArray(raw) || raw.length === 0)
+    misuse('steps must be a non-empty array', SESSION_USAGE)
   return raw.map((step: unknown, i): RuntimeBrowserStep => {
     const s = (step ?? {}) as Record<string, unknown>
     const selector = s.selector
-    if (typeof selector !== 'string' || selector.length === 0) misuse(`steps[${i}].selector must be a string`, SESSION_USAGE)
+    if (typeof selector !== 'string' || selector.length === 0)
+      misuse(`steps[${i}].selector must be a string`, SESSION_USAGE)
     if (s.kind === 'click') return { kind: 'click', selector }
     if (s.kind === 'fill') {
-      if (typeof s.value !== 'string') misuse(`steps[${i}].value must be a string for fill`, SESSION_USAGE)
+      if (typeof s.value !== 'string')
+        misuse(`steps[${i}].value must be a string for fill`, SESSION_USAGE)
       return { kind: 'fill', selector, value: s.value }
     }
     if (s.kind === 'waitForSelector') {
       const t = s.timeoutMs
-      if (t !== undefined && (typeof t !== 'number' || !(t > 0))) misuse(`steps[${i}].timeoutMs must be > 0`, SESSION_USAGE)
+      if (t !== undefined && (typeof t !== 'number' || !(t > 0)))
+        misuse(`steps[${i}].timeoutMs must be > 0`, SESSION_USAGE)
       return { kind: 'waitForSelector', selector, ...(t !== undefined ? { timeoutMs: t } : {}) }
     }
     return misuse(`steps[${i}].kind must be fill, click or waitForSelector`, SESSION_USAGE)
@@ -87,13 +102,19 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
 export function createProveBrowserApi(options: CreateProveBrowserApiOptions): ProveBrowserApi {
   const { browserPort, emitCounter, onCapturedExchange, signal } = options
   if (options.allowedOrigins.length === 0 || !options.allowedOrigins.every(isCanonicalHttpOrigin)) {
-    throw new TypeError('createProveBrowserApi: allowedOrigins must be non-empty canonical http(s) origins')
+    throw new TypeError(
+      'createProveBrowserApi: allowedOrigins must be non-empty canonical http(s) origins',
+    )
   }
   const allowed = new Set(options.allowedOrigins)
   const personas = new Set(options.personas)
   const base = options.allowedOrigins[0] as string
 
-  const resolve = (persona: unknown, url: unknown, usage: string): { persona: string; href: string } => {
+  const resolve = (
+    persona: unknown,
+    url: unknown,
+    usage: string,
+  ): { persona: string; href: string } => {
     if (typeof persona !== 'string' || !personas.has(persona)) {
       misuse('persona must be one of the round persona handles', usage, 'browser_persona_denied')
     }
@@ -111,7 +132,10 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     return { persona, href: abs.href }
   }
 
-  const record = (persona: string, result: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult => {
+  const record = (
+    persona: string,
+    result: RuntimeBrowserVisitResult,
+  ): RuntimeBrowserVisitResult => {
     emitCounter('coding_prove.browser.visits')
     if (result.c8Attested) emitCounter('coding_prove.browser.c8_attested')
     for (const exchange of result.exchanges) {
@@ -125,7 +149,8 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     async visit(persona: string, url: string, opts: ProveBrowserVisitOptions = {}) {
       const target = resolve(persona, url, VISIT_USAGE)
       const t = opts?.timeoutMs
-      if (t !== undefined && (typeof t !== 'number' || !(t > 0))) misuse('timeoutMs must be > 0', VISIT_USAGE)
+      if (t !== undefined && (typeof t !== 'number' || !(t > 0)))
+        misuse('timeoutMs must be > 0', VISIT_USAGE)
       const result = await browserPort.visitPage(target.persona, target.href, {
         ...(opts?.attest === true ? { attest: true } : {}),
         ...(t !== undefined ? { timeoutMs: t } : {}),
@@ -136,7 +161,12 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     async session(persona: string, url: string, steps: readonly RuntimeBrowserStep[]) {
       const target = resolve(persona, url, SESSION_USAGE)
       const valid = validateSteps(steps)
-      const result = await browserPort.runSession(target.persona, target.href, valid, signal ? { signal } : {})
+      const result = await browserPort.runSession(
+        target.persona,
+        target.href,
+        valid,
+        signal ? { signal } : {},
+      )
       return record(target.persona, result)
     },
   })
