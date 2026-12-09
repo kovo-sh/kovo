@@ -72,10 +72,7 @@ export function patchRecord(record: Fields, patches: ReadonlyMap<string, unknown
  * string leaf values and NEVER mutates object keys (R3-H-10). Safe with null-prototype objects
  * and reserved keys (`__proto__`, `constructor`, `toString`).
  */
-export function scrubStringValuesOnly(
-  node: unknown,
-  scrubString: (value: string) => string,
-): unknown {
+function scrubStringValuesOnly(node: unknown, scrubString: (value: string) => string): unknown {
   if (typeof node === 'string') return scrubString(node)
   if (Array.isArray(node)) {
     let changed = false
@@ -411,18 +408,4 @@ export function scrubStructuredItem(item: unknown, hooks: ProviderScrubHooks): u
   }
 
   return item
-}
-
-export function isProviderRequestPayload(value: unknown): value is Record<string, unknown> {
-  const rec = fields(value)
-  if (!rec) return false
-  return (
-    typeof ownValue(rec, 'model') === 'string' ||
-    Array.isArray(ownValue(rec, 'input')) ||
-    Array.isArray(ownValue(rec, 'messages')) ||
-    typeof ownValue(rec, 'instructions') === 'string' ||
-    Array.isArray(ownValue(rec, 'tools')) ||
-    ownValue(rec, 'tool_choice') !== undefined ||
-    ownValue(rec, 'reasoning') !== undefined
-  )
 }

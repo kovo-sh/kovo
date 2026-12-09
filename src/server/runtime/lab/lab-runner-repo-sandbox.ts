@@ -21,44 +21,37 @@ import {
 import type { Stats } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import type { ConfigEnv } from '../../core/config/index.ts'
 import { mintScopedScratchPath } from '../../core/fs/scoped-path.ts'
+import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { parseUnifiedDiff } from '../../unified-diff.ts'
-
-const EXCLUDED_DIR_NAMES = new Set(['.git', '.aws', '.ssh', '.gnupg', '.kube'])
-
-const EXCLUDED_FILE_PATTERNS = [
-  /^\.env(?:\..+)?$/i,
-  /\.(?:pem|key|p12|pfx|jks|keystore)$/i,
-  /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$/i,
-  /^\.(?:npmrc|netrc|pypirc|dockercfg)$/i,
-  /^(?:secrets|credentials)\.(?:json|ya?ml|toml|env|txt)$/i,
-]
 
 // ===========================================================================
 // Repository sanitization & confinement-checked unified diff patching
 // ===========================================================================
 
-function shouldSkipCopy(name: string, isDir: boolean): boolean {
-  if (isDir) return EXCLUDED_DIR_NAMES.has(name)
-  return EXCLUDED_FILE_PATTERNS.some(pattern => pattern.test(name))
-}
-
 /** Linux `statfs(2)` f_type of a RAM-backed tmpfs mount (`TMPFS_MAGIC`, linux/magic.h). */
 const TMPFS_FS_TYPE = 0x01021994
 
 /**
- * Disk-backed Kovo scratch root (`~/.cache/kovo/tmp`, owner-only). Lab repo staging, Gate-6 patch
- * work/backup trees and crash-recovery records live here instead of the RAM-backed `/tmp` tmpfs, so a
- * multi-GB monorepo never competes with the lab containers for host memory.
+ * Disk-backed Kovo scratch root: `$KOVO_TMPDIR` (trimmed, resolved absolute) when set, else `~/.cache/kovo/tmp`
+ * (owner-only) — the same contract as `scripts/lib/kovo-tmpdir.mjs`; `TMPDIR`/`os.tmpdir()` are deliberately
+ * ignored. Lab repo staging, Gate-6 patch work/backup trees and crash-recovery records live here instead of the
+ * RAM-backed `/tmp` tmpfs, so a multi-GB monorepo never competes with the lab containers for host memory.
  */
-export function resolveKovoTmpDir(home: string = homedir()): string {
-  const dir = join(home, '.cache', 'kovo', 'tmp')
+export function resolveKovoTmpDir(
+  env: ConfigEnv = runtimeConfigEnv(),
+  home: string = homedir(),
+): string {
+  const explicit = env.KOVO_TMPDIR?.trim() ?? ''
+  const dir = explicit ? resolve(explicit) : join(home, '.cache', 'kovo', 'tmp')
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? 'mkdir failed'
     throw new Error(
-      `Kovo scratch directory ${dir} is not writable (${code}); point HOME at a writable disk.`,
+      `Kovo scratch directory ${dir} is not writable (${code}); point KOVO_TMPDIR (or HOME) at a writable disk.`,
     )
   }
   return dir
@@ -100,12 +93,25 @@ function tmpfsResidentBytes(dir: string, stagedBytes: number): number {
   return statfsSync(dir).type === TMPFS_FS_TYPE ? stagedBytes : 0
 }
 
-/** Symlink-free CoW copy of a tree; `sanitize` also drops VCS/credential directories and secret files. */
+/**
+ * Symlink-free CoW copy of a tree; `sanitize` also drops every entry the canonical `isSensitiveRepoPath`
+ * filter flags (VCS/credential-store directories, `.env*`, private keys, credential files).
+ */
 export function copyTreeCow(
   srcDir: string,
   destDir: string,
   opts: { sanitize: boolean },
   stats: RepoStageStats = newRepoStageStats(),
+): RepoStageStats {
+  return copyTreeCowAt(srcDir, destDir, '', opts, stats)
+}
+
+function copyTreeCowAt(
+  srcDir: string,
+  destDir: string,
+  relDir: string,
+  opts: { sanitize: boolean },
+  stats: RepoStageStats,
 ): RepoStageStats {
   mkdirSync(destDir, { recursive: true, mode: 0o755 })
   // Ensure world-readable directory traversal so --cap-drop ALL (no CAP_DAC_OVERRIDE) containers can read /app.
@@ -113,12 +119,13 @@ export function copyTreeCow(
   for (const entry of readdirSync(srcDir)) {
     const srcPath = join(srcDir, entry)
     const dstPath = join(destDir, entry)
+    const relPath = relDir ? `${relDir}/${entry}` : entry
     const st = lstatSync(srcPath)
+    if (!st.isDirectory() && !st.isFile()) continue
+    if (opts.sanitize && isSensitiveRepoPath(relPath)) continue
     if (st.isDirectory()) {
-      if (opts.sanitize && shouldSkipCopy(entry, true)) continue
-      copyTreeCow(srcPath, dstPath, opts, stats)
-    } else if (st.isFile()) {
-      if (opts.sanitize && shouldSkipCopy(entry, false)) continue
+      copyTreeCowAt(srcPath, dstPath, relPath, opts, stats)
+    } else {
       copyFileCow(srcPath, dstPath, st.size, stats)
       chmodSync(dstPath, st.mode & 0o111 ? 0o755 : 0o644)
     }

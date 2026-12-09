@@ -37,7 +37,6 @@ import {
   provider,
 } from '../src/server/runtime/llm/provider.ts'
 import {
-  scrubExactSecretsValue,
   scrubOutboundProviderRequest,
   verifyOutboundProviderRequestIntegrity,
 } from '../src/server/runtime/llm/provider-stream.ts'
@@ -660,15 +659,6 @@ describe('R3-H-10: Outbound provider request scrubber preserves protocol fields 
     assert.equal(Object.prototype.hasOwnProperty.call(outInput, '__proto__'), true)
     assert.deepEqual(outInput['__proto__'], { nested: 'proto:[persona:np:secret]' })
     assert.equal(({} as Record<string, unknown>).nested, undefined, 'Object.prototype must never be polluted')
-
-    // Generic scrubExactSecretsValue also handles null-prototype objects without rewriting keys
-    const generic = Object.create(null) as Record<string, unknown>
-    generic[secret] = `val:${secret}`
-    generic['toString'] = `s:${secret}`
-    const scrubbedGeneric = scrubExactSecretsValue(generic, 'sk-np-key-1234', secrets) as Record<string, unknown>
-    assert.equal(Object.prototype.hasOwnProperty.call(scrubbedGeneric, secret), true, 'scrubExactSecretsValue must not rewrite object keys')
-    assert.equal(scrubbedGeneric[secret], 'val:[persona:np:secret]')
-    assert.equal(scrubbedGeneric['toString'], 's:[persona:np:secret]')
   })
 })
 

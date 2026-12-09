@@ -22,7 +22,6 @@ import {
   reportHighlights,
 } from '../src/report-summary.ts'
 import { projectRunFindings } from '../src/findings-view.ts'
-import { classifyHostTier } from '../src/server/runtime/agent/agent-session.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -44,7 +43,6 @@ const clerkOrigin = 'https://clerk.northstar.example'
 const sandpackOrigin = 'https://sandpack.northstar.example'
 const docsOrigin = 'https://docs.northstar.example'
 const blogOrigin = 'https://blog.northstar.example'
-const wwwOrigin = 'https://www.northstar.example'
 
 async function httpFixture(handler: (req: IncomingMessage, res: ServerResponse) => void, host = '127.0.0.1') {
   const server = createServer(handler).listen(0, host)
@@ -953,19 +951,6 @@ test('Header hygiene noise collapse, (origin, cwe) chain dedup, 80/20 crown-jewe
   assert.ok(exported.content.includes('### HTTP Security Header Posture (Baseline Hygiene)'))
   assert.ok(exported.content.includes(HEADER_POSTURE_CATEGORY))
   assert.ok(exported.content.includes('Wildcard Subdomain Credentialed CORS Exposure'))
-
-  // --- 6C. Crown-Jewel Host Tiering ---
-  const allOrigins = [clerkOrigin, appOrigin, sandpackOrigin, 'https://bulletin.northstar.example', docsOrigin, blogOrigin, wwwOrigin]
-  const tiers = Object.fromEntries(allOrigins.map(origin => [origin, classifyHostTier(origin)]))
-  assert.equal(tiers[clerkOrigin], 'crown_jewel')
-  assert.equal(tiers[appOrigin], 'crown_jewel')
-  assert.equal(tiers[sandpackOrigin], 'crown_jewel')
-  assert.equal(tiers['https://bulletin.northstar.example'], 'standard')
-  assert.equal(tiers[docsOrigin], 'low_value_static')
-  assert.equal(tiers[blogOrigin], 'low_value_static')
-  assert.equal(tiers[wwwOrigin], 'low_value_static')
-  assert.equal(classifyHostTier('https://stripe-webhooks.example'), 'crown_jewel')
-
 
   // --- 6D. Multi-Persona BOLA Resource Tracking ---
   const extracted = extractPersonaResourcesFromExchange({

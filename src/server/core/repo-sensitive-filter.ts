@@ -26,6 +26,10 @@ const KEY_STORE_EXTENSIONS: ReadonlySet<string> = new Set(['.kdbx', '.ppk', '.to
 const CLIENT_CREDENTIAL_FILES: ReadonlySet<string> = new Set([
   '.my.cnf',
   '.git-credentials',
+  '.dockercfg',
+  'secrets.toml',
+  'secrets.env',
+  'secrets.txt',
   'github-app.json',
   'service-account.json',
   'vault.json',

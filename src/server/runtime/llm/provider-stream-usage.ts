@@ -5,7 +5,7 @@ import { fields } from './provider-stream-scrub.ts'
 // Chat Completions SSE observers & session affinity headers
 // ---------------------------------------------------------------------------
 
-export function collectChatCompletionsDeltaChars(data: Record<string, unknown>): number {
+function collectChatCompletionsDeltaChars(data: Record<string, unknown>): number {
   if (!Array.isArray(data.choices) || data.choices.length === 0) return 0
   const choice = fields(data.choices[0])
   const delta = fields(choice?.delta)

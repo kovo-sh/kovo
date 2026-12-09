@@ -2,7 +2,7 @@
  * R2-13: Provider fault-injection contract test suite.
  *
  * Covers the full fault matrix against a deterministic stub transport (`ProviderTestSeams.fetch`) plus
- * `evaluateRoleProviderCircuit` and `evaluateTier3Approval` integration:
+ * `evaluateTier3Approval` integration:
  *   1. HTTP 429 with `Retry-After` (seconds & HTTP-date) -> typed `ProviderFailureError`
  *      (`kind: 'rate_limited'`, `retryAfterMs`, `emitted: false`, `retryable: true`).
  *   2. HTTP 402 & HTTP 429 quota-body -> throws typed `QuotaExhaustedError`
@@ -14,8 +14,7 @@
  *      `ProviderFailureError` (`kind: 'stream_drop'`, `emitted: true`).
  *   7. Stream silence / stall (first-event & mid-stream idle) -> typed `ProviderFailureError`
  *      (`kind: 'stall'`, `retryable: true`).
- *   8. Role provider circuit opens (`hardOpen`, `kind: 'quota'`) on hard quota exhaustion.
- *   9. Safety Judge transient 1-retry + structured `failSafe: true` / `failSafeReason`
+ *   8. Safety Judge transient 1-retry + structured `failSafe: true` / `failSafeReason`
  *      surfacing to distinguish Judge outage from normal human escalation.
  */
 import assert from 'node:assert/strict'
@@ -26,23 +25,16 @@ import {
   classifyWorkerErrorToStepStatus,
   normalizeDispatchStopReason,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import {
-  privateModelProfiles,
-  recordProfileFailure,
-  saveModelProfile,
-  type ResolvedModelProfile,
-} from '../src/server/runtime/llm/model-settings.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   ProviderFailureError,
   QuotaExhaustedError,
   classifyProviderFailure,
-  evaluateRoleProviderCircuit,
   providerPool,
   type ProviderOptions,
   type ProviderTimeouts,
 } from '../src/server/runtime/llm/provider.ts'
 import { resolveProviderTimeouts } from '../src/server/runtime/llm/provider-core-options.ts'
-import { makeStore } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -447,32 +439,6 @@ test('R2-13.4: single typed classifier drives classifyWorkerErrorToStepStatus an
 
   assert.equal(classifyProviderFailure('The operation was aborted by user'), null)
   assert.equal(normalizeDispatchStopReason('provider_paused'), 'provider_paused')
-})
-
-// ============================================================================
-// 4. Run-level provider_paused circuit on hard quota / auth exhaustion
-// ============================================================================
-
-test('R2-13.5: hard 402 exhaustion on the sole profile opens the role provider circuit (quota)', async t => {
-  const { storage } = makeStore(t, 'kovo-r213-circuit-')
-
-  const saved = await saveModelProfile({
-    name: 'Only Profile',
-    endpoint: 'http://127.0.0.1:18081/v1',
-    model: 'fixture-only',
-    protocol: 'responses',
-    key: 'fixture-key-only-12345',
-    priority: 100,
-    roleAffinity: 'any',
-  }, storage, { skipConnectionCheck: true })
-
-  // Mark the sole profile hard-open for quota (as providerPool.onProfileFailure does on 402).
-  recordProfileFailure(saved.id, 'The provider quota or credit balance was exhausted.', true, storage)
-  const liveProfiles = privateModelProfiles(storage)
-  const circuit = evaluateRoleProviderCircuit(liveProfiles)
-  assert.equal(circuit.hardOpen, true)
-  assert.equal(circuit.kind, 'quota')
-  assert.deepEqual(circuit.profileIds, [saved.id])
 })
 
 // ============================================================================

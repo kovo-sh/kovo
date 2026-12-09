@@ -161,12 +161,6 @@
     "src/server/runtime/agent/agent-prompts.ts::workerInput",
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
-    "src/server/runtime/llm/provider-stream.ts::createProviderStreamTelemetry",
-    "src/server/runtime/llm/provider-stream.ts::resolveProfileNoTokenWatchdogMs",
-    "src/server/runtime/llm/provider-stream.ts::scrubExactSecretsValue",
-    "src/server/runtime/llm/provider.ts::estimateTranscriptTokens",
-    "src/server/runtime/llm/provider.ts::evaluateRoleProviderCircuit",
-    "src/server/runtime/llm/provider.ts::extractUsageFromSse",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
@@ -612,24 +606,6 @@
       "owner": "test-tuneup-2-dead-tests",
       "ticket": "TEST-TUNEUP-2-CAPTURE-MODEL-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/runtime/llm/provider-stream.ts::createProviderStreamTelemetry",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/runtime/llm/provider-stream.ts::resolveProfileNoTokenWatchdogMs",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/runtime/llm/provider.ts::evaluateRoleProviderCircuit",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
     },
     {
       "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",

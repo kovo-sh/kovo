@@ -16,25 +16,17 @@ import * as stream from '../src/server/runtime/llm/provider-stream.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 
 const FACADE_RUNTIME_EXPORTS = [
-  'DEFAULT_NO_TOKEN_WATCHDOG_MS',
-  'MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS',
-  'REASONING_NO_TOKEN_WATCHDOG_MS',
   'SseUsageAccumulator',
   'applySessionAffinityHeaders',
-  'collectChatCompletionsDeltaChars',
   'consumeProfileCooldownHandoff',
-  'createProviderStreamTelemetry',
   'defaultStreamResponseLimit',
   'extractChatCompletionsToolCallDeltas',
-  'maxStreamResponseLimit',
   'noteProfileCooldownHandoff',
   'redactExactSecrets',
   'redactProviderText',
-  'resolveProfileNoTokenWatchdogMs',
   'resolveSecretSource',
   'sanitizeProviderStream',
   'sanitizeProviderValue',
-  'scrubExactSecretsValue',
   'scrubOutboundProviderRequest',
   'verifyInboundProviderFrameIntegrity',
   'verifyOutboundProviderRequestIntegrity',
@@ -84,7 +76,7 @@ describe('provider stream module split', () => {
         checked += 1
       }
     }
-    assert.equal(checked, 10)
+    assert.equal(checked, 9)
   })
 
   test('outbound scrub crosses the walker and integrity seams without touching protocol fields', () => {
@@ -114,13 +106,6 @@ describe('provider stream module split', () => {
       stream.verifyOutboundProviderRequestIntegrity(payload, { ...scrubbed, model: 'other' }),
       'model',
     )
-    const generic = { note: `see ${canary}`, nested: [providerKey] }
-    const genericScrubbed = stream.scrubExactSecretsValue(generic, providerKey, secrets)
-    assert.deepEqual(Object.keys(genericScrubbed as object), ['note', 'nested'])
-    assert.ok(!JSON.stringify(genericScrubbed).includes(canary))
-    assert.ok(!JSON.stringify(genericScrubbed).includes(providerKey))
-    const untouched = { note: 'benign' }
-    assert.strictEqual(stream.scrubExactSecretsValue(untouched, providerKey, secrets), untouched)
   })
 
   test('inbound stream joins split deltas across frames and feeds usage observers', async () => {
