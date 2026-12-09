@@ -3,12 +3,15 @@
  *
  * `execInPatchedRepo` runs a command against a patched repository in a throwaway COW scratch copy and never
  * silently passes:
- *   - Tier 1 (offline, pre-installed): the repo already carries installed deps (`node_modules`, `.venv`, `vendor`) →
- *     run under `--network none --cap-drop ALL`, non-root, bounded tmpfs, zero Kovo/target secrets.
+ *   - Tier 1 (offline, pre-installed): the repo already carries the selected toolchain's own installed deps dir
+ *     (`node_modules`, `.venv`; any present deps dir when no lockfile selects a toolchain) → run under
+ *     `--network none --cap-drop ALL`, non-root, bounded tmpfs, zero Kovo/target secrets. Installed-dependency trees are
+ *     copied verbatim (`.bin/*` and pnpm symlinks intact) from `depsSourceDir`.
  *   - Tier 2 (default ON; per-project opt-out `allowPublicRegistryDeps: false`): Phase 1 installs deps from a staging
  *     dir holding ONLY the manifest + lockfile, `--network none` with a read-only Unix-socket mount to the host
  *     public-registry CONNECT allowlist proxy as the only exit, install scripts disabled, cached by lockfile hash
- *     → Phase 2 offline rebuild + command under `--network none`.
+ *     → Phase 2 offline native rebuild (its own container; a failure is `dependency_rebuild_failed`, never a test
+ *     failure) → the command under `--network none`.
  *   - Tier 3: opt-out, no supported lockfile, Docker/egress unavailable, or a failed (e.g. private-registry) install
  *     → `{ status: 'toolchain_unavailable', reason, exitCode, stdout, stderr }`.
  * Every call emits `remediation.repo_exec.runs`.
@@ -38,7 +41,8 @@ import {
   buildOfflineRunArgs,
   detectPreinstalledDeps,
   lockfileCacheKey,
-  phase2Command,
+  phase2RebuildCommand,
+  presentDepDirs,
   REPO_EXEC_EGRESS_SOCKET_NAME,
   REPO_EXEC_PREINSTALLED_DEP_DIRS,
   REPO_EXEC_REGISTRY_HOSTS,
@@ -90,6 +94,11 @@ export type RepoExecEgress = () => Promise<RepoExecEgressSession>
 export interface RepoExecOptions {
   /** Patched repository directory (host path). Never mutated; a COW scratch copy is executed instead. */
   repoDir: string
+  /**
+   * Host checkout whose installed-dependency dirs are copied verbatim (symlinks intact) into the scratch tree. Defaults
+   * to `repoDir`; a caller whose patched copy was staged without dep dirs passes the original checkout here.
+   */
+  depsSourceDir?: string
   /** Shell command run at the repo root inside the container (`sh -c`). */
   command: string
   /** Toolchain image (pre-built, never pulled: `--pull=never`). */
@@ -299,10 +308,13 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
       excludeSensitive: true,
       skipRootDirs: REPO_EXEC_PREINSTALLED_DEP_DIRS,
     })
+    const depsSource = resolve(opts.depsSourceDir ?? repoDir)
+    for (const dir of presentDepDirs(depsSource)) {
+      copyDepsTree(join(depsSource, dir), join(workDir, dir))
+    }
 
-    const preinstalled = detectPreinstalledDeps(repoDir)
-    if (preinstalled.length > 0) {
-      for (const dir of preinstalled) copyDepsTree(join(repoDir, dir), join(workDir, dir))
+    const toolchain = selectRepoExecToolchain(repoDir)
+    if (detectPreinstalledDeps(depsSource, toolchain).length > 0) {
       openScratchPermissions(workDir)
       const args = buildOfflineRunArgs({
         image: opts.image,
@@ -315,7 +327,6 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
 
     if (opts.allowPublicRegistryDeps === false)
       return unavailable('none', 'public_registry_deps_opted_out')
-    const toolchain = selectRepoExecToolchain(repoDir)
     if (!toolchain) return unavailable('none', 'no_supported_lockfile')
 
     const staging = join(scratch, 'phase1')
@@ -373,10 +384,33 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
 
     copyDepsTree(cachedDeps, join(workDir, toolchain.depsDir))
     openScratchPermissions(workDir)
+    const rebuild = phase2RebuildCommand(toolchain)
+    if (rebuild) {
+      const rebuilt = await docker(
+        buildOfflineRunArgs({
+          image: opts.image,
+          scratchDir: workDir,
+          command: rebuild,
+          name: name('p2-rebuild'),
+        }),
+        signal,
+      )
+      // An environment failure (native rebuild offline), never a verdict on the patch under test.
+      if (rebuilt.spawnError || rebuilt.exitCode !== 0) {
+        return unavailable(
+          'registry_deps',
+          rebuilt.spawnError
+            ? `docker_unavailable: ${rebuilt.spawnError}`
+            : 'dependency_rebuild_failed',
+          rebuilt,
+          cacheHit,
+        )
+      }
+    }
     const args = buildOfflineRunArgs({
       image: opts.image,
       scratchDir: workDir,
-      command: phase2Command(toolchain, opts.command),
+      command: opts.command,
       name: name('p2'),
     })
     return verdictOf('registry_deps', await docker(args, signal), cacheHit)

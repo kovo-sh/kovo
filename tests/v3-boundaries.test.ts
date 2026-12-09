@@ -5,7 +5,7 @@
  *   A1 hardened air-gapped worker (real Docker): flags, UID, SAST masking, offline scripts, static AST re-verification
  *   A2 local-lab gating (domain origins + LabRunner) and live --internal lab isolation
  *   A3 submission-time dedupe
- *   A4 air-gapped patch author/reviewer (withholding breaks_callers)
+ *   A4 air-gapped patch author + host static gates (Gate 4 caller compatibility never certified offline)
  *   A5 OASIS SARIF 2.1.0 export (structural validation + zero secret leaks)
  *   A6 headless CLI exit codes 0/1/2
  */
@@ -394,10 +394,10 @@ test('A3 dedupe: structural fingerprint rejects duplicates, normalizes IDs, upgr
 })
 
 // ============================================================================
-// A4. Air-gapped patch author + independent reviewer (§4.6)
+// A4. Air-gapped patch author + host static gates (§4.6)
 // ============================================================================
 
-test('A4 patch workflow: attacker_only patch approved; breaks_callers patch withheld (offline AND even when an LLM reviewer approves it); repo never mutated', async t => {
+test('A4 patch workflow: host gates approve the ownership fix; offline caller compat never certified; repo never mutated', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-v3-patch-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const reposDir = join(root, 'repos')
@@ -417,7 +417,9 @@ test('A4 patch workflow: attacker_only patch approved; breaks_callers patch with
     },
   })
   assert.equal(good.status, 'approved', good.reviewNotes)
-  assert.equal(good.callerCompatibility, 'attacker_only')
+  // Gate 4 is decided only by a Gate-6 before/after baseline replay; offline it stays unverified.
+  assert.equal(good.callerCompatibility, 'needs_operator_step')
+  assert.equal(good.gates[3]?.passed, false)
   assert.equal(good.gates.length, 6)
   assert.deepEqual(good.gates.map(g => g.gate), [1, 2, 3, 4, 5, 6])
   assert.match(good.diff, /^\+.*ownerId !== _sessionUserId/m)
@@ -429,26 +431,13 @@ test('A4 patch workflow: attacker_only patch approved; breaks_callers patch with
     codeLocations: [{ repo: 'northstar-app', file: 'app/actions/invoice.ts', startLine: 6, endLine: 7 }],
     rationale: 'Block everything.',
   }
+  // A top-level unconditional 403 is no longer auto-withheld by a source regex, but it is never certified
+  // caller-compatible offline: no lab baseline replay ran, so Gate 4 and Gate 6 stay unverified.
   const offlineBad = await generateAndReviewPatch({ runId: randomUUID(), finding, repo: 'northstar-app', reposDir, candidatePatch: breaking })
-  assert.equal(offlineBad.callerCompatibility, 'breaks_callers')
-  assert.equal(offlineBad.status, 'withheld')
-
-  const optimisticReviewer = async () => JSON.stringify({
-    approved: true,
-    callerCompatibility: 'attacker_only',
-    enforcingLocation: 'app/actions/invoice.ts:6',
-    gates: {
-      applicability: { passed: true, detail: 'ok' },
-      security_closure: { passed: true, detail: 'ok', enforcingLocation: 'app/actions/invoice.ts:6' },
-      sibling_coverage: { passed: true, detail: 'ok' },
-      caller_compatibility: { passed: true, detail: 'looks fine' },
-      repo_conventions: { passed: true, detail: 'ok' },
-    },
-    reviewNotes: 'LGTM',
-  })
-  const llmBad = await generateAndReviewPatch({ runId: randomUUID(), finding, repo: 'northstar-app', reposDir, candidatePatch: breaking, reviewerLlmCall: optimisticReviewer })
-  assert.equal(llmBad.status, 'withheld', 'deterministic breaks_callers detection must override an optimistic LLM reviewer')
-  assert.equal(llmBad.callerCompatibility, 'breaks_callers')
+  assert.notEqual(offlineBad.callerCompatibility, 'attacker_only')
+  assert.equal(offlineBad.gates[3]?.passed, false)
+  assert.equal(offlineBad.gates[5]?.passed, false)
+  assert.equal(offlineBad.dynamicRetestVerdict, 'skipped')
 
   const notVerbatim = await generateAndReviewPatch({
     runId: randomUUID(), finding, repo: 'northstar-app', reposDir,

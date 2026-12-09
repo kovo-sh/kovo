@@ -121,22 +121,6 @@ function makeStoreWithRun(t: { after: (fn: () => void) => void }, origin: string
   return { storage, project, run: hydratedRun, worker }
 }
 
-function makeApproveReviewer(enforcingLocation: string) {
-  return async () => JSON.stringify({
-    approved: true,
-    callerCompatibility: 'attacker_only',
-    enforcingLocation,
-    gates: {
-      applicability: { passed: true, detail: 'Applies cleanly.' },
-      security_closure: { passed: true, detail: 'Enforces tenant authorization on export hop.', enforcingLocation },
-      sibling_coverage: { passed: true, detail: 'All sibling export handlers covered.' },
-      caller_compatibility: { passed: true, detail: 'Benign upstream calls preserved.' },
-      repo_conventions: { passed: true, detail: 'Idiomatic TypeScript.' },
-    },
-    reviewNotes: 'Statically approved.',
-  })
-}
-
 function stubBackend(): WorkerBackend {
   return {
     async run() {
@@ -438,7 +422,6 @@ test('Q8-1: Production Gate-6 composite retest reproduces on unpatched lab, conf
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Enforce tenant ownership check on export download.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -598,7 +581,6 @@ test('Q8-2: Write-only composite chain detects 200-sanitized intermediate hop fi
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Redact export token for non-owners.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -659,7 +641,6 @@ test('Q8-3: Production Gate-6 composite retest fails closed on precondition_chan
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Enforce tenant check.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -741,7 +722,6 @@ test('Q8-4: Production Gate-6 composite retest detects still-reproducing chain (
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Ineffective patch.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -794,7 +774,6 @@ test('Q8-5: Composite retest fails closed on untrusted envelopeTrust (H-5) and m
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Enforce check.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,

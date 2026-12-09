@@ -1,8 +1,9 @@
 /**
- * Author -> reviewer -> Gate-6 dynamic retest orchestration (split from `patch-workflow.ts`): the
- * per-run-locked lab trial (composite multi-hop chain or single replay spec), its mandatory unpatched
- * control, the authorized baseline-caller regression probe, and the fail-closed workspace / container
- * rollback. Baseline synthesis and the per-run lock stay facade-owned behind `PatchWorkflowHostPort`.
+ * Gate-6 lab trial (split from `patch-workflow.ts`): the per-run-locked trial (composite multi-hop chain, stored
+ * prove script via `retestProveScript` with fresh mints, or single replay spec), its mandatory unpatched control, the
+ * benign baseline caller replayed BEFORE and AFTER the patch (which alone decides Gate 4 caller compatibility), and the
+ * fail-closed workspace / container rollback. Baseline synthesis and the per-run lock stay facade-owned behind
+ * `PatchWorkflowHostPort`; the author repair loop lives in `patch-workflow-repair-loop.ts`.
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -16,14 +17,16 @@ import {
 } from '../runtime/lab/lab-runner-repo-sandbox.ts'
 import { redact } from '../redact.ts'
 import { invertUnifiedDiff, parseUnifiedDiff } from '../unified-diff.ts'
+import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
+import { retestProveScript } from '../verify/coding-prove/retest-prove-script.ts'
 import { retestReplaySpec } from '../verify/replay/replay-verifier.ts'
-import { exactRedactPatchCode } from './patch-code-redaction.ts'
 import {
   evaluateGate6BaselineDecision,
   type Gate6BaselineDecision,
   type Gate6BaselineReasonCode,
 } from './patch-workflow-gate6-baseline.ts'
 import { retestCompositeChainPatch } from './patch-workflow-composite.ts'
+import { gate6ProveRetestDeps, loadGate6ProveArtifact } from './patch-workflow-gate6-prove.ts'
 import {
   buildIdentityDiffForDir,
   computeCompositeRetestProofDigest,
@@ -35,25 +38,27 @@ import {
   persistProposalGate6CompositeArtifact,
   resolvePersistedCompositeProofForGate6,
 } from './patch-workflow-persist.ts'
-import { runPatchAuthor, runPatchReviewer } from './patch-workflow-review.ts'
 import {
   patchWorkflowHost,
   type BrokerCompositeReplayContext,
+  type CallerCompatibility,
   type CompositePatchRetestProof,
   type CompositePatchRetestVerdict,
   type DynamicRetestVerdict,
   type PatchAuthorOutput,
   type PatchGateResult,
   type PatchLabRetestContext,
-  type PatchProposalResult,
   type PatchStatus,
   type PatchWorkflowParams,
   type SynthesizedBaselineCaller,
 } from './patch-workflow-types.ts'
 
-/** Mutable Gate-6 verdict state shared by the trial stages; folded into the proposal at the end. */
-interface Gate6State {
+/** Mutable Gate-4/6 verdict state shared by the trial stages; folded into the proposal at the end. */
+export interface Gate6State {
   finalStatus: PatchStatus
+  callerCompatibility: CallerCompatibility
+  /** The settled decision's reason (absent when the trial errored or never decided). */
+  reasonCode?: Gate6BaselineReasonCode
   dynamicRetestVerdict: DynamicRetestVerdict
   dynamicRetestSummary?: string
   patchBrokeHopId?: string | null
@@ -80,6 +85,14 @@ interface Gate6Trial {
   proposalId: string
   st: Gate6State
   ws: Gate6Workspace
+  /** The benign baseline caller resolved once per trial and replayed before + after the patch. */
+  baseline: SynthesizedBaselineCaller | null
+  baselineBefore: BaselineProbe | null
+}
+
+interface BaselineProbe {
+  readonly status: number | null
+  readonly healthy: boolean
 }
 
 /** Derive Gate-6 `envelopeTrust` cleanly (H-5): explicit override > DB verification when replaySpecId claimed > host_persisted. */
@@ -99,109 +112,14 @@ export function deriveGate6EnvelopeTrust(
   return 'host_persisted'
 }
 
-export async function generateAndReviewPatch(
-  params: PatchWorkflowParams,
-): Promise<PatchProposalResult> {
-  const now = Date.now(),
-    proposalId = randomUUID()
-  const authorOutput = await runPatchAuthor(params)
-  const review = await runPatchReviewer({
-    finding: params.finding,
-    repo: params.repo,
-    reposDir: params.reposDir,
-    authorOutput,
-    precomputedApplicability: authorOutput.applicability,
-    backend: params.backend,
-    reviewerLlmCall: params.reviewerLlmCall,
-    modelProfiles: params.modelProfiles,
-    signal: params.signal,
-    secrets: params.secrets,
-    onUsage: params.onUsage,
-    runId: params.runId,
-  })
-
-  const st: Gate6State = {
-    finalStatus: review.status,
-    dynamicRetestVerdict: 'skipped',
-    gates: [...review.gates],
-  }
-
-  if (params.labRetest && st.finalStatus === 'approved') {
-    const lr = params.labRetest
-    await patchWorkflowHost().withGate6RunLock(lr.runId, () =>
-      runGate6LabTrial(params, lr, authorOutput, proposalId, st),
-    )
-  } else if (params.labRetest && st.finalStatus !== 'approved') {
-    st.gates[5] = {
-      gate: 6,
-      name: 'dynamic_retest',
-      passed: false,
-      detail: `Dynamic retest skipped because static review status was "${st.finalStatus}".`,
-    }
-  }
-
-  const {
-    finalStatus,
-    dynamicRetestVerdict,
-    dynamicRetestSummary,
-    patchBrokeHopId,
-    compositeVerdict,
-    compositeRetestProof,
-    labRevision,
-    gates,
-  } = st
-  // Code fields: exact-value redaction only (patch-code-redaction.ts); altered bytes => export_blocked, never shipped.
-  const diff = exactRedactPatchCode(authorOutput.diff, params.secrets)
-  const fixBefore = exactRedactPatchCode(authorOutput.fixBefore, params.secrets)
-  const fixAfter = exactRedactPatchCode(authorOutput.fixAfter, params.secrets)
-  const exportBlocked = diff.altered || fixBefore.altered || fixAfter.altered
-  return {
-    id: proposalId,
-    runId: params.runId,
-    findingId: params.finding.id,
-    repo: params.repo,
-    status: exportBlocked ? 'export_blocked' : finalStatus,
-    callerCompatibility: review.callerCompatibility,
-    fixBefore: fixBefore.code,
-    fixAfter: fixAfter.code,
-    diff: diff.code,
-    codeLocations: authorOutput.codeLocations,
-    coverageInventory: authorOutput.coverageInventory,
-    gates,
-    reviewNotes: redact(
-      [
-        ...(exportBlocked ? [PATCH_EXPORT_BLOCKED_NOTE] : []),
-        review.reviewNotes,
-        ...(dynamicRetestSummary
-          ? [`Dynamic retest (${dynamicRetestVerdict}): ${dynamicRetestSummary}`]
-          : []),
-      ].join('\n'),
-      params.secrets,
-    ),
-    dynamicRetestVerdict,
-    dynamicRetestSummary: dynamicRetestSummary
-      ? redact(dynamicRetestSummary, params.secrets)
-      : undefined,
-    ...(patchBrokeHopId !== undefined ? { patchBrokeHopId } : {}),
-    ...(compositeVerdict !== undefined ? { compositeVerdict } : {}),
-    ...(compositeRetestProof ? { compositeRetestProof } : {}),
-    ...(labRevision ? { labRevision } : {}),
-    createdAt: now,
-    updatedAt: Date.now(),
-  }
-}
-
-const PATCH_EXPORT_BLOCKED_NOTE =
-  'Export blocked: the verified diff contains exact credential material; a redacted copy would no longer be the verified patch.'
-
 /** Record the Gate-6 summary and its `dynamic_retest` gate row. */
 function recordGate6(st: Gate6State, passed: boolean, summary: string): void {
   st.dynamicRetestSummary = summary
   st.gates[5] = { gate: 6, name: 'dynamic_retest', passed, detail: summary }
 }
 
-/** One Gate-6 lab trial under the per-run lock: dispatch, fail-closed error capture, and rollback. */
-async function runGate6LabTrial(
+/** One Gate-6 lab trial (call under the per-run lock): dispatch, fail-closed error capture, and rollback. */
+export async function runGate6LabTrial(
   params: PatchWorkflowParams,
   lr: PatchLabRetestContext,
   authorOutput: PatchAuthorOutput,
@@ -218,7 +136,16 @@ async function runGate6LabTrial(
     rebuildSucceeded: false,
     touchedPaths: [],
   }
-  const trial: Gate6Trial = { params, lr, authorOutput, proposalId, st, ws }
+  const trial: Gate6Trial = {
+    params,
+    lr,
+    authorOutput,
+    proposalId,
+    st,
+    ws,
+    baseline: null,
+    baselineBefore: null,
+  }
 
   try {
     try {
@@ -229,8 +156,16 @@ async function runGate6LabTrial(
 
     const resolvedComposite = resolvePersistedCompositeProofForGate6(lr, params.finding)
     const gate6Trust = deriveGate6EnvelopeTrust(lr, params.finding)
+    const proveArtifact = resolvedComposite
+      ? null
+      : loadGate6ProveArtifact(lr.storage, lr.runId, params.finding.id)
+
+    // Gate 4 baseline: resolved once, replayed on the UNPATCHED lab before any patch is applied.
+    trial.baseline = resolveGate6Baseline(trial)
+    trial.baselineBefore = trial.baseline ? await probeBaseline(trial, trial.baseline) : null
 
     if (resolvedComposite) await runCompositeGate6Trial(trial, resolvedComposite, gate6Trust)
+    else if (proveArtifact) await runProveScriptGate6Trial(trial, proveArtifact)
     else await runReplayGate6Trial(trial, gate6Trust)
   } catch (err) {
     st.dynamicRetestVerdict = 'skipped'
@@ -273,14 +208,10 @@ async function applyPatchToLab(trial: Gate6Trial): Promise<void> {
   ws.rebuildSucceeded = true
 }
 
-/** Resolve the safe baseline caller and prove legitimate traffic still succeeds on the patched lab. */
-async function probeGate6Baseline(trial: Gate6Trial): Promise<{
-  resolvedBaseline: SynthesizedBaselineCaller | null
-  baselineStatus: number | null
-  baselineOk: boolean
-}> {
+/** Resolve the safe read-only / idempotent benign baseline caller for this trial (`null` when none exists). */
+function resolveGate6Baseline(trial: Gate6Trial): SynthesizedBaselineCaller | null {
   const { params, lr } = trial
-  const resolvedBaseline = patchWorkflowHost().synthesizeGate6BaselineCaller({
+  return patchWorkflowHost().synthesizeGate6BaselineCaller({
     explicitBaselineCaller: lr.baselineCaller,
     explicitExpectStatus: lr.baselineExpectStatus,
     replaySpec: lr.replaySpec,
@@ -289,22 +220,59 @@ async function probeGate6Baseline(trial: Gate6Trial): Promise<{
     runId: lr.runId,
     grant: lr.grant,
   })
-  let baselineStatus: number | null = null,
-    baselineOk = false
-  if (resolvedBaseline) {
-    try {
-      const baseline = await lr.broker.executeHttp(
-        resolvedBaseline.caller,
-        lr.grant,
-        params.signal ?? AbortSignal.timeout(30_000),
-      )
-      baselineStatus = baseline.status
-      baselineOk = resolvedBaseline.expectStatus.includes(baseline.status)
-    } catch {
-      baselineOk = false
-    }
+}
+
+/** Replay the benign baseline caller once against the lab in its current (unpatched or patched) state. */
+async function probeBaseline(
+  trial: Gate6Trial,
+  baseline: SynthesizedBaselineCaller,
+): Promise<BaselineProbe> {
+  const { params, lr } = trial
+  try {
+    const res = await lr.broker.executeHttp(
+      baseline.caller,
+      lr.grant,
+      params.signal ?? AbortSignal.timeout(30_000),
+    )
+    return { status: res.status, healthy: baseline.expectStatus.includes(res.status) }
+  } catch (err) {
+    trial.lr.storage?.event(
+      lr.runId,
+      'lab.patch_baseline_probe_failed',
+      'Gate-6 baseline probe failed',
+      {
+        error: err instanceof Error ? err.message : String(err),
+      },
+    )
+    return { status: null, healthy: false }
   }
-  return { resolvedBaseline, baselineStatus, baselineOk }
+}
+
+/** Replay the baseline on the PATCHED lab and fold before/after into the shared Gate-4/6 decision input. */
+async function replayBaselineAfterPatch(trial: Gate6Trial): Promise<{
+  baselineObserved: boolean
+  baselineHealthyBefore: boolean
+  baselineHealthy: boolean
+  afterStatus: number | null
+}> {
+  const after = trial.baseline ? await probeBaseline(trial, trial.baseline) : null
+  return {
+    baselineObserved: Boolean(trial.baseline && trial.baselineBefore && after),
+    baselineHealthyBefore: trial.baselineBefore?.healthy ?? false,
+    baselineHealthy: after?.healthy ?? false,
+    afterStatus: after?.status ?? null,
+  }
+}
+
+/** Shared baseline summary fragments (caller label, source tag, before/after statuses). */
+function baselineLabels(trial: Gate6Trial, afterStatus: number | null) {
+  const base = trial.baseline
+  return {
+    caller: base ? `${base.caller.method} ${base.caller.pathAndQuery}` : '',
+    tag: !base || base.source === 'explicit' ? '' : ` [${base.source}]`,
+    before: trial.baselineBefore?.status ?? 'error',
+    after: afterStatus ?? 'error',
+  }
 }
 
 type ResolvedGate6Composite = NonNullable<ReturnType<typeof resolvePersistedCompositeProofForGate6>>
@@ -470,13 +438,33 @@ function recordUnreproducedControl(
   })
 }
 
-/** Map the patched composite retest verdict (plus the baseline-caller probe on `fixed`) onto Gate 6. */
+/** Baseline-driven summaries shared by every trial kind (`what` names the exploit retest that reported fixed). */
+function baselineSummaries(
+  trial: Gate6Trial,
+  afterStatus: number | null,
+  what: string,
+): Pick<
+  Record<Gate6BaselineReasonCode, () => string>,
+  'baseline_missing' | 'baseline_regressed' | 'baseline_precondition_changed'
+> {
+  const { caller, before, after } = baselineLabels(trial, afterStatus)
+  return {
+    // R4-H-9: never pass Gate 6 without a baseline caller proven healthy before and after the patch.
+    baseline_missing: () =>
+      `${what} reports fixed, but Gates 4/6 are unverified: no safe read-only/idempotent baseline caller could be resolved and replayed before and after the patch.`,
+    baseline_regressed: () =>
+      `${what} reports fixed, but the benign baseline caller (${caller}) regressed from HTTP ${before} before the patch to HTTP ${after} after it; the patch breaks legitimate callers.`,
+    baseline_precondition_changed: () =>
+      `${what} reports fixed, but the benign baseline caller (${caller}) was already unhealthy on the UNPATCHED lab (HTTP ${before}); caller compatibility cannot be decided (precondition_changed).`,
+  }
+}
+
+/** Map the patched composite retest verdict plus the before/after baseline replay onto Gates 4 and 6. */
 async function classifyPatchedCompositeProof(
   trial: Gate6Trial,
   proof: CompositePatchRetestProof,
 ): Promise<void> {
-  // Only a `fixed` verdict probes the baseline; drift (precondition_changed) is never `fixed`.
-  const probe = proof.verdict === 'fixed' ? await probeGate6Baseline(trial) : null
+  const replay = await replayBaselineAfterPatch(trial)
   const decision = evaluateGate6BaselineDecision({
     retestVerdict:
       proof.verdict === 'fixed'
@@ -484,22 +472,15 @@ async function classifyPatchedCompositeProof(
         : proof.verdict === 'still_vulnerable'
           ? 'reproduced'
           : 'inconclusive',
-    baselineObserved: Boolean(probe?.resolvedBaseline),
-    baselineHealthy: probe?.baselineOk ?? false,
+    ...replay,
   })
   const hop = proof.patchBrokeHopId ?? 'unknown'
-  const base = probe?.resolvedBaseline
-  const caller = base ? `${base.caller.method} ${base.caller.pathAndQuery}` : ''
-  const tag = !base || base.source === 'explicit' ? '' : ` [${base.source}]`
+  const { caller, tag, after } = baselineLabels(trial, replay.afterStatus)
   trial.st.patchBrokeHopId = decision.outcome === 'fixed' ? proof.patchBrokeHopId : null
   const summaries: Record<Gate6BaselineReasonCode, () => string> = {
     fixed_baseline_healthy: () =>
-      `Zero-LLM dynamic composite fix retest confirmed reproduced → fixed at "${hop}": ${proof.summary}; authorized baseline caller${tag} (${caller}) still HTTP ${probe?.baselineStatus}`,
-    baseline_regressed: () =>
-      `Composite chain retest reports fixed at "${hop}", but the authorized baseline caller (${caller}) regressed (HTTP ${probe?.baselineStatus ?? 'error'}); patch breaks legitimate traffic.`,
-    // R4-H-9: Never pass Gate 6 with no baseline caller just because a benign prefix hop exists.
-    baseline_missing: () =>
-      'Composite chain retest reports fixed, but Gate 6 is unverified: no safe read-only/idempotent baseline caller could be resolved to prove legitimate traffic still works.',
+      `Zero-LLM dynamic composite fix retest confirmed reproduced → fixed at "${hop}": ${proof.summary}; benign baseline caller${tag} (${caller}) healthy before and after the patch (HTTP ${after})`,
+    ...baselineSummaries(trial, replay.afterStatus, `Composite chain retest (fixed at "${hop}")`),
     still_reproduced: () =>
       `Multi-hop composite chain still reproduced after patch rebuild: ${proof.summary}`,
     retest_inconclusive: () =>
@@ -510,7 +491,54 @@ async function classifyPatchedCompositeProof(
   applyGate6Decision(trial.st, decision, summaries[decision.reasonCode]())
 }
 
-/** Single replay-spec Gate 6: patched exploit replay plus the authorized baseline-caller probe. */
+/**
+ * Stored prove-script Gate 6 (`retestProveScript`): a mandatory unpatched control round that must reproduce, then the
+ * patched round with fresh host mints, settled by the untouched kernel; plus the before/after baseline replay.
+ */
+async function runProveScriptGate6Trial(
+  trial: Gate6Trial,
+  artifact: PersistedProveArtifact,
+): Promise<void> {
+  const { params, lr, st } = trial
+  const deps = gate6ProveRetestDeps({
+    runId: lr.runId,
+    ...(lr.assignmentId ? { assignmentId: lr.assignmentId } : {}),
+    broker: lr.broker,
+    grant: lr.grant,
+    artifact,
+    ...(params.onCounter ? { onCounter: params.onCounter } : {}),
+  })
+  const control = await retestProveScript(artifact, deps)
+  if (control.verdict !== 'reproduced') {
+    st.dynamicRetestVerdict = 'skipped'
+    st.finalStatus = 'withheld'
+    st.reasonCode = 'retest_inconclusive'
+    recordGate6(
+      st,
+      false,
+      `Dynamic prove-script retest inconclusive: the unpatched control did not reproduce (${control.verdict}: ${control.reasonCode}).`,
+    )
+    return
+  }
+
+  await applyPatchToLab(trial)
+  const retest = await retestProveScript(artifact, deps)
+  const replay = await replayBaselineAfterPatch(trial)
+  const decision = evaluateGate6BaselineDecision({ retestVerdict: retest.verdict, ...replay })
+  const { caller, tag, after } = baselineLabels(trial, replay.afterStatus)
+  const summaries: Record<Gate6BaselineReasonCode, () => string> = {
+    fixed_baseline_healthy: () =>
+      `Zero-LLM prove-script retest (fresh mints) confirmed reproduced → fixed (${retest.reasonCode}); benign baseline caller${tag} (${caller}) healthy before and after the patch (HTTP ${after})`,
+    ...baselineSummaries(trial, replay.afterStatus, `Prove-script retest (${retest.reasonCode})`),
+    still_reproduced: () =>
+      `Prove script still reproduced on the patched lab (${retest.reasonCode}); the kernel re-confirmed the finding.`,
+    retest_inconclusive: () =>
+      `Dynamic prove-script retest inconclusive on the patched lab (${retest.reasonCode}).`,
+  }
+  applyGate6Decision(st, decision, summaries[decision.reasonCode]())
+}
+
+/** Single replay-spec Gate 6: patched exploit replay plus the before/after benign baseline replay. */
 async function runReplayGate6Trial(
   trial: Gate6Trial,
   gate6Trust: 'host_persisted' | 'untrusted',
@@ -532,44 +560,47 @@ async function runReplayGate6Trial(
     envelopeTrust: gate6Trust,
   })
 
-  const { resolvedBaseline, baselineStatus, baselineOk } = await probeGate6Baseline(trial)
+  const replay = await replayBaselineAfterPatch(trial)
   const decision = evaluateGate6BaselineDecision({
     retestVerdict:
       retest.verdict === 'fixed' || retest.verdict === 'reproduced'
         ? retest.verdict
         : 'inconclusive',
-    baselineObserved: resolvedBaseline !== null,
-    baselineHealthy: baselineOk,
+    ...replay,
   })
   const observed = retest.replay.outcome.observed
-  const caller = resolvedBaseline
-    ? `${resolvedBaseline.caller.method} ${resolvedBaseline.caller.pathAndQuery}`
-    : ''
-  const tag =
-    !resolvedBaseline || resolvedBaseline.source === 'explicit'
-      ? ''
-      : ` [${resolvedBaseline.source}]`
+  const { caller, tag, after } = baselineLabels(trial, replay.afterStatus)
   const summaries: Record<Gate6BaselineReasonCode, () => string> = {
     fixed_baseline_healthy: () =>
-      `Zero-LLM dynamic fix retest confirmed reproduced → fixed: ${observed}; authorized baseline caller${tag} (${caller}) still HTTP ${baselineStatus}`,
-    baseline_missing: () =>
-      'Exploit replay reports fixed, but Gate 6 is unverified: no safe read-only/idempotent baseline caller could be resolved to prove legitimate traffic still succeeds.',
-    baseline_regressed: () =>
-      `Exploit replay reports fixed, but the authorized baseline caller (${caller}) regressed (HTTP ${baselineStatus ?? 'error'}); patch breaks legitimate traffic.`,
+      `Zero-LLM dynamic fix retest confirmed reproduced → fixed: ${observed}; benign baseline caller${tag} (${caller}) healthy before and after the patch (HTTP ${after})`,
+    ...baselineSummaries(trial, replay.afterStatus, 'Exploit replay'),
     still_reproduced: () => `Vulnerability still reproduced after patch rebuild: ${observed}`,
     retest_inconclusive: () => `Dynamic fix retest inconclusive: ${observed}`,
   }
   applyGate6Decision(st, decision, summaries[decision.reasonCode]())
 }
 
-/** Fold a pure Gate-6 baseline decision into the trial state; a `fixed` outcome keeps the status. */
+/** Fold a pure Gate-4/6 decision into the trial state; a `fixed` outcome keeps the status. */
 function applyGate6Decision(
   st: Gate6State,
   decision: Gate6BaselineDecision,
   summary: string,
 ): void {
   st.dynamicRetestVerdict = decision.dynamicRetestVerdict
+  st.reasonCode = decision.reasonCode
   if (decision.outcome !== 'fixed') st.finalStatus = decision.outcome
+  if (decision.callerCompatibility) {
+    st.callerCompatibility = decision.callerCompatibility
+    st.gates[3] = {
+      gate: 4,
+      name: 'caller_compatibility',
+      passed: decision.callerCompatibility === 'attacker_only',
+      detail:
+        decision.callerCompatibility === 'attacker_only'
+          ? 'Benign baseline caller replay: healthy on the unpatched lab and still healthy on the patched lab.'
+          : 'Benign baseline caller replay: healthy on the unpatched lab but regressed on the patched lab (breaks_callers).',
+    }
+  }
   recordGate6(st, decision.gatePassed, summary)
 }
 

@@ -260,13 +260,13 @@ test('static AST guard: no pattern redaction is ever applied to patch code in re
     [],
     'patch code must go through patch-code-redaction.ts (exact-value only)',
   )
-  const gate6 = join(REPO_ROOT, 'src/server/remediation/patch-workflow-gate6.ts')
-  const gate6CodeFields = callsIn(gate6, new Set(['exactRedactPatchCode'])).map(call =>
+  const proposalFold = join(REPO_ROOT, 'src/server/remediation/patch-workflow-repair-loop.ts')
+  const proposalCodeFields = callsIn(proposalFold, new Set(['exactRedactPatchCode'])).map(call =>
     patchCodeFieldOf(call.arg),
   )
   assert.deepEqual(
-    gate6CodeFields.sort(),
+    proposalCodeFields.sort(),
     ['diff', 'fixAfter', 'fixBefore'],
-    'gate6 routes every code field through the code authority',
+    'the proposal fold (repair loop) routes every code field through the code authority',
   )
 })

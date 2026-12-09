@@ -225,47 +225,69 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.deepEqual([drift.verdict, drift.reasonCode], ['inconclusive', 'role_binding_drift'])
 })
 
-test('Gate-6 baseline decision truth table (single and composite share one mapping)', () => {
+test('Gate-4/6 baseline decision truth table: before/after replay decides caller compatibility', () => {
   const d = (
     retestVerdict: 'reproduced' | 'fixed' | 'inconclusive',
     observed: boolean,
-    healthy: boolean,
+    before: boolean,
+    after: boolean,
   ) =>
     evaluateGate6BaselineDecision({
       retestVerdict,
       baselineObserved: observed,
-      baselineHealthy: healthy,
+      baselineHealthyBefore: before,
+      baselineHealthy: after,
     })
-  // healthy baseline
-  assert.deepEqual(d('fixed', true, true), {
+  // healthy -> healthy: fixed, caller-compatible
+  assert.deepEqual(d('fixed', true, true, true), {
     outcome: 'fixed',
     dynamicRetestVerdict: 'fixed',
     gatePassed: true,
     reasonCode: 'fixed_baseline_healthy',
+    callerCompatibility: 'attacker_only',
   })
-  // missing baseline: never pass Gate 6 on an unproven baseline
-  assert.deepEqual(d('fixed', false, false), {
+  // missing baseline: never pass Gate 6 on an unproven baseline, Gate 4 undecided
+  assert.deepEqual(d('fixed', false, false, false), {
     outcome: 'withheld',
     dynamicRetestVerdict: 'skipped',
     gatePassed: false,
     reasonCode: 'baseline_missing',
+    callerCompatibility: null,
   })
-  assert.equal(d('fixed', false, true).outcome, 'withheld')
-  // regressed baseline: the patch breaks legitimate traffic
-  assert.deepEqual(d('fixed', true, false), {
+  // healthy -> unhealthy: the patch breaks legitimate callers
+  assert.deepEqual(d('fixed', true, true, false), {
     outcome: 'rejected',
     dynamicRetestVerdict: 'skipped',
     gatePassed: false,
     reasonCode: 'baseline_regressed',
+    callerCompatibility: 'breaks_callers',
   })
-  for (const [observed, healthy] of [
-    [true, true],
-    [true, false],
-    [false, false],
+  // unhealthy BEFORE the patch: environment drift, never blamed on the patch
+  assert.deepEqual(d('fixed', true, false, false), {
+    outcome: 'withheld',
+    dynamicRetestVerdict: 'skipped',
+    gatePassed: false,
+    reasonCode: 'baseline_precondition_changed',
+    callerCompatibility: null,
+  })
+  for (const [observed, before, after] of [
+    [true, true, true],
+    [true, true, false],
+    [false, false, false],
   ] as const) {
-    assert.equal(d('reproduced', observed, healthy).outcome, 'rejected')
-    assert.equal(d('reproduced', observed, healthy).dynamicRetestVerdict, 'reproduced')
-    assert.equal(d('inconclusive', observed, healthy).outcome, 'withheld')
-    assert.equal(d('inconclusive', observed, healthy).gatePassed, false)
+    assert.equal(d('reproduced', observed, before, after).outcome, 'rejected')
+    assert.equal(d('reproduced', observed, before, after).dynamicRetestVerdict, 'reproduced')
+    assert.equal(d('inconclusive', observed, before, after).gatePassed, false)
   }
+  assert.equal(d('inconclusive', true, true, true).outcome, 'withheld')
+  assert.equal(d('inconclusive', false, false, false).outcome, 'withheld')
+  // A caller-breaking patch that also breaks the retest's control is still a Gate-4 rejection, never masked as drift.
+  assert.deepEqual(d('inconclusive', true, true, false), {
+    outcome: 'rejected',
+    dynamicRetestVerdict: 'skipped',
+    gatePassed: false,
+    reasonCode: 'baseline_regressed',
+    callerCompatibility: 'breaks_callers',
+  })
+  assert.equal(d('reproduced', true, true, false).callerCompatibility, 'breaks_callers')
 })

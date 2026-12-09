@@ -23,13 +23,12 @@ const FACADE_VALUE_EXPORTS = [
   'buildUnifiedDiffFromSnippet',
   'computeCompositeRetestProofDigest',
   'copyRepoTreeWithoutSymlinks',
+  'createPatchAuthorSession',
   'deriveGate6EnvelopeTrust',
-  'detectUnconditionalCallerBreak',
+  'evaluatePatchStaticGates',
   'extractFocusedFileContext',
   'generateAndReviewPatch',
   'retestCompositeChainPatch',
-  'runPatchAuthor',
-  'runPatchReviewer',
   'summarizeCompositePatchClosure',
   'synthesizeGate6BaselineCaller',
   'toPortablePatchRetestProof',
@@ -70,6 +69,27 @@ test('facade-owned classifiers answer through the host port', () => {
     port.detectHttpPreconditionDrift({ status: 200, body: '', isTerminalHop: true, hopIndex: 2 }),
     null,
   )
+  // Decided by status codes and hop position only: response-body wordlists never signal drift.
+  const drift = (
+    status: number,
+    isTerminalHop: boolean,
+    hopIndex: number,
+    originalStatus?: number,
+  ) =>
+    port.detectHttpPreconditionDrift({
+      status,
+      body: 'route not found',
+      isTerminalHop,
+      hopIndex,
+      originalStatus,
+    })
+  assert.match(drift(410, true, 3) ?? '', /410/)
+  assert.match(drift(404, false, 0) ?? '', /404/)
+  assert.match(drift(404, false, 2, 200) ?? '', /404/)
+  assert.equal(drift(404, true, 0), null)
+  assert.equal(drift(404, false, 2, 403), null)
+  assert.equal(drift(400, false, 0), null)
+  assert.equal(drift(200, false, 0), null)
   const entry = {
     exchangeId: 'ex-1',
     origin: 'http://127.0.0.1:1',

@@ -48,7 +48,6 @@ import {
   GITHUB_VCS_PROVIDER,
   PATCH_GATE_NAMES,
   PATCH_PIPELINE,
-  REVIEWER_GATE_NAMES,
 } from '../src/server/remediation/spi.ts'
 import type { PatchStage, VcsProvider } from '../src/server/remediation/spi.ts'
 import { DbContext } from '../src/server/storage/db-context.ts'
@@ -750,17 +749,19 @@ describe('dedup SPI, storage repos and RPC delegation', () => {
   // remediation SPI
   // ---------------------------------------------------------------------------------------------
 
-  test('PATCH_PIPELINE declares author -> review (gates 1-5) -> dynamic retest (gate 6) in gate order', () => {
+  test('PATCH_PIPELINE declares author -> host checks (gates 1/2/3/5) -> dynamic retest (gates 4/6), no reviewer stage', () => {
     const stages: readonly PatchStage[] = PATCH_PIPELINE
-    assert.deepEqual(stages.map(s => s.id), ['author', 'review', 'dynamic_retest'])
-    assert.deepEqual(stages.map(s => s.decidedBy), ['patch_author_llm', 'patch_reviewer_llm', 'host_lab_retest'])
+    assert.deepEqual(stages.map(s => s.id), ['author', 'host_checks', 'dynamic_retest'])
+    assert.deepEqual(stages.map(s => s.decidedBy), ['patch_author_llm', 'host_static_checks', 'host_lab_retest'])
     assert.deepEqual(stages.map(s => s.airGapped), [true, true, false])
-    const gates = stages.flatMap(s => s.gates)
+    // The LLM author decides no gate; Gate 4 (caller compatibility) is decided only by the lab baseline replay.
+    assert.deepEqual(stages.map(s => s.gates.map(g => g.gate)), [[], [1, 2, 3, 5], [4, 6]])
+    const gates = stages.flatMap(s => s.gates).sort((a, b) => a.gate - b.gate)
     assert.deepEqual(gates.map(g => g.gate), [1, 2, 3, 4, 5, 6])
+    assert.deepEqual(gates.map(g => g.name), [...PATCH_GATE_NAMES])
     assert.deepEqual([...PATCH_GATE_NAMES], ['applicability', 'security_closure', 'sibling_coverage', 'caller_compatibility', 'repo_conventions', 'dynamic_retest'])
-    assert.deepEqual([...REVIEWER_GATE_NAMES], PATCH_GATE_NAMES.slice(0, 5))
     assert.ok(Object.isFrozen(PATCH_PIPELINE) && stages.every(s => Object.isFrozen(s) && Object.isFrozen(s.gates)))
-    assert.ok(Object.isFrozen(PATCH_GATE_NAMES) && Object.isFrozen(REVIEWER_GATE_NAMES))
+    assert.ok(Object.isFrozen(PATCH_GATE_NAMES))
   })
 
   test('GITHUB_VCS_PROVIDER members ARE the GitHub connector functions', () => {

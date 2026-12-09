@@ -48,6 +48,7 @@ import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-
 import type { V9TurnTimeoutOverrides } from './engine/live-turn-driver.ts'
 import { privateModelProfiles, type ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 import { generateAndReviewPatch } from './remediation/patch-workflow.ts'
+
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
 import { ProbePlanRegistry } from './orchestration/frontier/probe-plan.ts'
@@ -1048,6 +1049,10 @@ export class Execution extends ExecutionScheduling {
         signal,
         secrets,
         ...(labRetest ? { labRetest } : {}),
+        // Per-project `kovo.repoExec` Tier-2 opt-out (absent = public-registry installs allowed).
+        ...(this.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false
+          ? { allowPublicRegistryDeps: false }
+          : {}),
         onUsage: u => this.storage.recordLlmSpend(run.id, { usd: u.costUsd, tokens: u.inputTokens + u.outputTokens }),
         onCounter: counter => this.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, { counter }),
       })

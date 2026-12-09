@@ -13,18 +13,6 @@ import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
 import { readRegularFileNoFollow } from './patch-workflow-git.ts'
 
-/** Public package registries + official engine CDNs Phase 1 may reach (CONNECT :443 only, public IPs only). */
-export const REPO_EXEC_REGISTRY_HOSTS: readonly string[] = Object.freeze([
-  'registry.npmjs.org',
-  'pypi.org',
-  'files.pythonhosted.org',
-  'proxy.golang.org',
-  'crates.io',
-  'rubygems.org',
-  'repo1.maven.org',
-  'binaries.prisma.sh',
-])
-
 /** Non-root uid:gid every repo-exec container runs as. */
 const REPO_EXEC_CONTAINER_USER = '10001:10001'
 const CONTAINER_WORKDIR = '/work'
@@ -41,9 +29,12 @@ export interface RepoExecToolchain {
   readonly depsDir: string
   readonly install: readonly string[]
   readonly rebuild: readonly string[] | null
+  /** Public registry hosts the installer's default config resolves packages from (allowlisted for Phase 1). */
+  readonly registryHosts: readonly string[]
 }
 
-const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze([
+/** Every supported lockfile-driven installer, in selection-priority order (lockfile wire codecs). */
+export const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze([
   {
     id: 'npm',
     lockfile: 'package-lock.json',
@@ -51,6 +42,7 @@ const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze([
     depsDir: 'node_modules',
     install: ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
     rebuild: ['npm', 'rebuild'],
+    registryHosts: ['registry.npmjs.org'],
   },
   {
     id: 'pnpm',
@@ -59,6 +51,7 @@ const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze([
     depsDir: 'node_modules',
     install: ['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'],
     rebuild: ['pnpm', 'rebuild'],
+    registryHosts: ['registry.npmjs.org'],
   },
   {
     id: 'yarn',
@@ -67,6 +60,8 @@ const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze([
     depsDir: 'node_modules',
     install: ['yarn', 'install', '--frozen-lockfile', '--ignore-scripts', '--non-interactive'],
     rebuild: ['npm', 'rebuild'],
+    // Yarn classic's default registry (`yarn.lock` `resolved` URLs point here, not at registry.npmjs.org).
+    registryHosts: ['registry.yarnpkg.com'],
   },
   {
     id: 'uv',
@@ -75,20 +70,49 @@ const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze([
     depsDir: '.venv',
     install: ['uv', 'sync', '--frozen', '--no-install-project'],
     rebuild: null,
+    registryHosts: ['pypi.org', 'files.pythonhosted.org'],
   },
 ])
 
-/** Installed-dependency directories whose presence makes a workspace Tier-1 (offline, pre-installed) eligible. */
+/**
+ * Public package registries + official engine CDNs Phase 1 may reach (CONNECT :443 only, public IPs only): every
+ * toolchain's own default registry hosts, plus the public module proxies / engine CDNs that installers fetch from.
+ */
+export const REPO_EXEC_REGISTRY_HOSTS: readonly string[] = Object.freeze([
+  ...new Set([
+    ...REPO_EXEC_TOOLCHAINS.flatMap(t => t.registryHosts),
+    'proxy.golang.org',
+    'crates.io',
+    'rubygems.org',
+    'repo1.maven.org',
+    'binaries.prisma.sh',
+  ]),
+])
+
+/** Installed-dependency directories copied verbatim (symlinks intact) into every repo-exec scratch tree. */
 export const REPO_EXEC_PREINSTALLED_DEP_DIRS: readonly string[] = Object.freeze([
   ...new Set([...REPO_EXEC_TOOLCHAINS.map(t => t.depsDir), 'vendor']),
 ])
 
 /** Repo-root installed-dependency directories present as real (non-symlink) directories. */
-export function detectPreinstalledDeps(repoDir: string): string[] {
+export function presentDepDirs(repoDir: string): string[] {
   return REPO_EXEC_PREINSTALLED_DEP_DIRS.filter(name => {
     const full = join(repoDir, name)
     return existsSync(full) && lstatSync(full).isDirectory()
   })
+}
+
+/**
+ * Tier-1 (offline, pre-installed) eligibility: when a lockfile selects a toolchain, ONLY that toolchain's own
+ * `depsDir` counts (an unrelated `vendor/` never stands in for a missing `node_modules`); with no supported lockfile,
+ * any present installed-dependency directory does (e.g. a vendored Go / Ruby tree).
+ */
+export function detectPreinstalledDeps(
+  repoDir: string,
+  toolchain: RepoExecToolchain | null = selectRepoExecToolchain(repoDir),
+): string[] {
+  const present = presentDepDirs(repoDir)
+  return toolchain ? present.filter(dir => dir === toolchain.depsDir) : present
 }
 
 /** First toolchain whose lockfile sits at the repo root as a regular file, else `null`. */
@@ -289,7 +313,7 @@ export function buildDepInstallRunArgs(input: {
   ]
 }
 
-/** Phase 2 command: offline native rebuild (when the toolchain has one) chained before the requested test command. */
-export function phase2Command(toolchain: RepoExecToolchain, command: string): string {
-  return toolchain.rebuild ? `${toolchain.rebuild.join(' ')} && ${command}` : command
+/** Phase 2 offline native rebuild command (install scripts were skipped in Phase 1), or `null` when none. */
+export function phase2RebuildCommand(toolchain: RepoExecToolchain): string | null {
+  return toolchain.rebuild ? toolchain.rebuild.join(' ') : null
 }

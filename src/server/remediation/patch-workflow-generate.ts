@@ -1,5 +1,5 @@
 /**
- * Patch workflow generation: fresh-provider LLM calls with JSON extraction for the author/reviewer, and
+ * Patch workflow generation: fresh-provider LLM calls with JSON extraction for the patch author, and
  * the broker-backed replay of one composite hop (regenerating its signed host transcript evidence).
  *
  * Split from `patch-workflow.ts` (Council 15).
@@ -69,11 +69,10 @@ export function makeFreshProviderCall(
   return async ({ systemPrompt, userPrompt }) => {
     const routed = resolveProfilePoolForRole('reasoning', profiles)
     const primary = routed.find(p => isProfileHealthy(p, Date.now())) ?? routed[0]
-    const purpose = scenario === 'patch-reviewer' ? 'patch-reviewer' : 'patch-author'
     const { models, model } = providerPool(
       routed,
       scenario,
-      providerOptionsFor(options.runId, 'reasoning', purpose, {
+      providerOptionsFor(options.runId, 'reasoning', 'patch-author', {
         profile: primary,
         signal: options.signal,
         secrets: options.secrets,

@@ -6,10 +6,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { parseDependencyManifests } from '../src/server/cve-broker.ts'
-import {
-  detectUnconditionalCallerBreak,
-  generateAndReviewPatch,
-} from '../src/server/remediation/patch-workflow.ts'
+import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import { runSafeTemplates } from '../src/server/surface-engine.ts'
 import {
   loadSafeTemplates,
@@ -222,34 +219,10 @@ test('M4-T4: FastAPI/Flask/Django, Spring, Go gin/chi, and Rails routes resolve 
 })
 
 // ============================================================================
-// M4-T6: Patch Gate 6 — guarded returns, skip semantics, baseline caller
+// M4-T6: Patch Gates 4/6 — skip semantics; caller compatibility only from a lab baseline replay
 // ============================================================================
 
-test('M4-T6: Gate 6 never passes when skipped and guarded 403 guards do not count as breaks_callers', async (t) => {
-  const guardedDiff = [
-    '--- a/server.ts',
-    '+++ b/server.ts',
-    '@@ -1,5 +1,8 @@',
-    ' app.get("/orders", (req, res) => {',
-    '+  if (!req.user) {',
-    '+    return res.status(403).json({ error: "forbidden" })',
-    '+  }',
-    '   res.json(listOrders(req))',
-    ' })',
-  ].join('\n')
-  assert.equal(detectUnconditionalCallerBreak(guardedDiff), false, 'guarded 403 must not break legitimate callers')
-
-  const unconditionalDiff = [
-    '--- a/server.ts',
-    '+++ b/server.ts',
-    '@@ -1,5 +1,6 @@',
-    ' app.get("/orders", (req, res) => {',
-    '+  return res.status(403).end()',
-    '   res.json(listOrders(req))',
-    ' })',
-  ].join('\n')
-  assert.equal(detectUnconditionalCallerBreak(unconditionalDiff), true, 'unconditional top-level block must be flagged')
-
+test('M4-T6: Gates 4 and 6 never pass offline; a route-disabling patch is never certified caller-compatible', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-m4-patch-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = 'app'
@@ -288,9 +261,12 @@ test('M4-T6: Gate 6 never passes when skipped and guarded 403 guards do not coun
   assert.equal(gate6.passed, false, 'Gate 6 must never be passed when no dynamic retest ran')
   assert.match(gate6.detail, /unverified|skipped/i)
   assert.equal(result.dynamicRetestVerdict, 'skipped')
-  assert.equal(result.status, 'approved', 'static gates 1-5 should still approve the safe patch')
+  assert.equal(result.status, 'approved', 'host static gates 1-3 should still approve the safe patch')
+  assert.equal(result.gates[3]?.passed, false, 'Gate 4 stays unverified without a lab baseline replay')
+  assert.equal(result.callerCompatibility, 'needs_operator_step')
 
-  // A breaking patch is withheld even when static gates otherwise pass.
+  // A route-disabling patch: without a lab, Gate 4 is undecided (only the Gate-6 before/after baseline replay
+  // can show breaks_callers), so it must never be certified attacker_only or pass Gates 4/6.
   const breaking = await generateAndReviewPatch({
     runId: 'run-m4-b',
     finding: {
@@ -308,8 +284,10 @@ test('M4-T6: Gate 6 never passes when skipped and guarded 403 guards do not coun
       coverageInventory: [],
     },
   })
-  assert.equal(breaking.callerCompatibility, 'breaks_callers')
-  assert.equal(breaking.status, 'withheld')
+  assert.notEqual(breaking.callerCompatibility, 'attacker_only')
+  assert.equal(breaking.gates[3]?.passed, false)
+  assert.equal(breaking.gates[5]?.passed, false)
+  assert.equal(breaking.dynamicRetestVerdict, 'skipped')
 })
 
 // ============================================================================

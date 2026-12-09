@@ -181,9 +181,9 @@ test('Tier 2: Phase 1 mounts ONLY manifest + lockfile behind the egress proxy; P
   assert.equal(res.tier, 'registry_deps')
   assert.equal(res.cacheHit, false)
   assert.deepEqual(egressState, { opened: 1, closed: 1 })
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3, 'Phase 1 install, Phase 2 offline rebuild, Phase 2 test command')
 
-  const [install, run] = calls
+  const [install, rebuild, run] = calls
   assert.deepEqual(
     install!.tree.sort(),
     ['package-lock.json', 'package.json'],
@@ -211,10 +211,12 @@ test('Tier 2: Phase 1 mounts ONLY manifest + lockfile behind the egress proxy; P
     '--no-fund',
   ])
 
+  assert.deepEqual(argValue(rebuild!.args, '--network'), ['none'])
+  assert.equal(rebuild!.args.at(-1), 'umask 0000\nnpm rebuild', 'rebuild is its own offline step')
   assert.deepEqual(argValue(run!.args, '--network'), ['none'])
   assert.ok(run!.tree.includes('node_modules/left/index.js') && run!.tree.includes('src/app.js'))
   assert.ok(!run!.tree.includes('.env') && !run!.tree.includes('.npmrc'))
-  assert.equal(run!.args.at(-1), 'umask 0000\nnpm rebuild && npm test')
+  assert.equal(run!.args.at(-1), 'umask 0000\nnpm test')
 })
 
 test('Tier 3: per-project opt-out returns toolchain_unavailable, never passed, and still counts the run', async () => {
