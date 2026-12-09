@@ -35,6 +35,10 @@ import { errorSummary, WorkerScratch } from '../../engine/coding-swarm/run-artif
 import type { SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
 import { runMinimalCodingWorker } from '../../engine/coding-swarm/worker-loop.ts'
+import {
+  describeOracles,
+  resolveOracleRoute,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type {
   MinimalSwarmRuntime,
   MinimalWorkerStopReason,
@@ -49,9 +53,11 @@ import {
   COORDINATOR_TOOLS,
   parseWorkerBrief,
   renderCoordinatorOpening,
+  renderWorkerBoardNote,
   renderWorkerBrief,
+  summarizeObservedSurface,
 } from './prompts.ts'
-import type { CoordinatorOpeningFacts, WorkerBrief } from './prompts.ts'
+import type { CoordinatorOpeningFacts, ObservedSurfaceRow, WorkerBrief } from './prompts.ts'
 
 /** Board identity + provider conversation id of the coordinator. */
 export const COORDINATOR_ID = 'coordinator'
@@ -156,13 +162,29 @@ function meteredLlm(llm: SwarmLlmPort, tally: WorkerTally): SwarmLlmPort {
   }
 }
 
+/**
+ * Raw per-oracle prove-call key: the canonical manifest route, split by mode for tenancy settlements (one route
+ * settles read / write / delete / secondary_fk_write); a name the manifest cannot route counts as `unroutable`.
+ */
+function proveCallKey(input: ProofScriptInput): string {
+  const route = resolveOracleRoute(input.oracle)
+  if (route === null) return 'unroutable'
+  if (route.settlement !== 'tenancy') return route.canonical
+  return `tenancy:${input.mode?.trim() || route.defaultMode}`
+}
+
 /** The worker's runtime view: identical ports, with kernel proof + explore scripts observed for its live facts. */
-function observedRuntime(rt: MinimalSwarmRuntime, tally: WorkerTally): MinimalSwarmRuntime {
+function observedRuntime(
+  rt: MinimalSwarmRuntime,
+  tally: WorkerTally,
+  onProve: (input: ProofScriptInput) => void,
+): MinimalSwarmRuntime {
   const { runProofScript: prove, runExploreScript: explore } = rt.kernel
   const kernel = { ...rt.kernel }
   if (prove !== undefined)
     kernel.runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
       tally.proveAttempts += 1
+      onProve(input)
       const outcome = await prove.call(rt.kernel, input)
       tally.noteProve(outcome)
       return outcome
@@ -176,14 +198,14 @@ function observedRuntime(rt: MinimalSwarmRuntime, tally: WorkerTally): MinimalSw
   return { ...rt, kernel }
 }
 
-/** Raw observed runtime surface as JSON lines: broker wire templates, projected `/surface/` templates, role denials. */
-function observedSurfaceLines(rt: MinimalSwarmRuntime): string[] {
+/** Raw observed runtime surface rows: broker wire templates, projected `/surface/` templates, role denials. */
+function observedSurfaceRows(rt: MinimalSwarmRuntime): ObservedSurfaceRow[] {
   const snapshot = rt.surface.read()
   return [
     ...rt.vault.listTemplates().map(t => ({ source: 'wire', ...t })),
     ...(snapshot?.templates ?? []).map(t => ({ source: 'surface', ...t })),
     ...(snapshot?.roleDenials ?? []).map(d => ({ source: 'role_denial', ...d })),
-  ].map(line => JSON.stringify(line))
+  ]
 }
 
 type ToolArgs = Readonly<Record<string, unknown>>
@@ -224,6 +246,14 @@ class Coordinator {
   private messages: SwarmLlmMessage[] = []
   private readonly running = new Map<string, RunningWorker>()
   private readonly reports: WorkerReport[] = []
+  /** Raw kernel prove calls per {@link proveCallKey} across every worker (rendered in `[host progress]`). */
+  private readonly proveCalls = new Map<string, number>(
+    describeOracles().flatMap(r =>
+      r.settlement === 'tenancy'
+        ? r.dialects.map(d => [`tenancy:${d.mode}`, 0] as const)
+        : [[r.canonical, 0] as const],
+    ),
+  )
   private unreported: WorkerReport[] = []
   private workspace: SwarmWorkspace | null = null
   private scratch: WorkerScratch | null = null
@@ -412,17 +442,20 @@ class Coordinator {
       )
     }
     this.spawned += 1
-    const text = renderWorkerBrief(workerId, brief)
-    const posted = board.postLead(COORDINATOR_ID, COORDINATOR_ID, brief.area, text)
+    // Siblings see a short assignment note on the board; the worker reads its full brief verbatim as the first
+    // turn appended to its own session (the byte-bounded board never carries the prove instructions).
+    const note = renderWorkerBoardNote(workerId, brief)
+    const posted = board.postLead(COORDINATOR_ID, COORDINATOR_ID, brief.area, note)
     const cut =
-      Buffer.byteLength(text.trim(), 'utf8') > SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
-        ? ` (brief over the ${SWARM_BOARD_ENTRY_TEXT_MAX_BYTES}-byte board entry ceiling: cut on the board)`
+      Buffer.byteLength(note.trim(), 'utf8') > SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
+        ? ` (board note over the ${SWARM_BOARD_ENTRY_TEXT_MAX_BYTES}-byte entry ceiling: cut on the board only; ` +
+          'the worker received the full brief)'
         : ''
     const w: RunningWorker = {
       area: brief.area,
       startedMs: this.o.now(),
       tally: new WorkerTally(),
-      inbox: [],
+      inbox: [`[coordinator brief] ${renderWorkerBrief(workerId, brief)}`],
       done: Promise.resolve(),
     }
     this.running.set(workerId, w)
@@ -430,7 +463,7 @@ class Coordinator {
     pool.noteActive(this.running.size)
     counter('spawn.started')
     const slots = `${this.running.size}/${pool.target}`
-    return `spawned ${workerId} on area '${brief.area}': brief posted as board #${posted.seq}${cut}; slots ${slots} busy`
+    return `spawned ${workerId} on area '${brief.area}': full brief delivered, note posted as board #${posted.seq}${cut}; slots ${slots} busy`
   }
 
   private async runWorker(workerId: string, brief: WorkerBrief, w: RunningWorker): Promise<void> {
@@ -441,7 +474,10 @@ class Coordinator {
     try {
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(workerId, o.signal) : undefined
       const result = await runMinimalCodingWorker({
-        rt: observedRuntime(o.rt, tally),
+        rt: observedRuntime(o.rt, tally, input => {
+          const key = proveCallKey(input)
+          this.proveCalls.set(key, (this.proveCalls.get(key) ?? 0) + 1)
+        }),
         llm: meteredLlm(o.llm, tally),
         board: o.board,
         ledger: o.ledger,
@@ -582,16 +618,22 @@ class Coordinator {
   /** Write the raw observed runtime surface once into the coordinator scratch; `null` when the host observed none. */
   private async writeObservedSurface(
     scratch: WorkerScratch,
-  ): Promise<{ readonly path: string; readonly lines: number } | null> {
-    const lines = observedSurfaceLines(this.o.rt)
-    if (lines.length === 0) return null
+  ): Promise<CoordinatorOpeningFacts['observedSurface']> {
+    const rows = observedSurfaceRows(this.o.rt)
+    if (rows.length === 0) return null
+    const lines = rows.map(row => JSON.stringify(row))
     const dir = join(scratch.root, 'shared')
     const path = join(dir, 'observed-surface.jsonl')
     await mkdir(dir, { recursive: true })
     await writeFile(path, `${lines.join('\n')}\n`)
     scratch.shareWithWorker(dir, path)
     this.o.counter('coordinator.observed_surface_lines', lines.length)
-    return { path: scratch.shown(path), lines: lines.length }
+    // The inline sample shares the registered terse-bulletin byte ceiling of one board entry; the rest stays in the file.
+    const summary = summarizeObservedSurface(rows, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES)
+    this.o.counter('coordinator.observed_surface_sampled', summary.sampledRows)
+    const unsampled = rows.length - summary.sampledRows
+    if (unsampled > 0) this.o.counter('coordinator.observed_surface_sample_truncated', unsampled)
+    return { path: scratch.shown(path), lines: lines.length, summary: summary.text }
   }
 
   private async finish(args: ToolArgs): Promise<string> {
@@ -620,6 +662,7 @@ class Coordinator {
       `workers ${this.running.size}/${pool.target} slots busy (max ${pool.maxConcurrency})`,
       `finished_unreported ${this.unreported.length}`,
       `spawned ${this.spawned}`,
+      `prove_calls ${[...this.proveCalls].map(([k, n]) => `${k}=${n}`).join(' ')}`,
     ].join(' · ')
   }
 
