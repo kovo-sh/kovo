@@ -55,41 +55,36 @@ jobs:
             tsc-buildinfo-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
       - run: npm ci
       - run: npm run worker:install
-      # Parity with scripts/worker-gate.sh static_checks_launch (+ the merge-stream.sh kernel review
-      # lane): every local static ratchet and git-trailer guard also runs in CI, so a branch merged
-      # outside merge-stream.sh (or a direct PR) cannot skip verdict-flip / kernel-review enforcement.
-      - name: Fast static ratchets (worker-gate.sh parity)
+      # Single-source static ratchets: CI runs EXACTLY the registry `scripts/worker-gate.sh` declares
+      # (`static_checks_declare`, printed by `--print-static-checks`) through the same in-process runner
+      # (`scripts/run-static-checks.ts`), so a check added to the gate can never drift out of CI.
+      # tests/gate-registry.test.ts pins this: no registry check may be re-listed inline here.
+      # The base is an explicit SHA (PR base / push `before`), never a local `main` (absent on PR checkouts).
+      - name: Resolve static-check base (PR base / push before, first-parent fallback)
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/run-static-checks.ts --resolve-ci-base "$EVENT_BASE" >> "$GITHUB_ENV"
+      # `--require` is a fail-closed floor: the run aborts (exit 2) if the registry ever stops declaring one
+      # of these mandatory ratchets / explicit-base trailer guards, so a registry edit cannot silently drop them.
+      - name: Static ratchets + git-trailer guards (worker-gate.sh registry, single-source)
+        run: >-
+          node scripts/run-static-checks.ts --from-gate
+          --require 'node scripts/check-v8-contamination.ts'
+          --require 'node scripts/check-fixture-contamination.ts'
+          --require 'node scripts/check-kernel-purity.ts --strict-verdict-core'
+          --require 'node scripts/check-contract-change.ts --base'
+          --require 'node scripts/check-verdict-flip.ts --base'
+          --require 'node scripts/check-fix-provenance.ts --base'
+      # Not in the static registry: the gate runs check-unwired as its own phase and the strict-scope job
+      # (`strict_scope_job` in scripts/lib/gate-strict-scope.sh, every command mirrored here) beside tsc; the
+      # kernel review lane runs in merge-stream.sh / merge-batch.mjs (a direct PR must not bypass it).
+      - name: Gate phases outside the static registry (unwired, strict scope, kernel review lane)
         run: |
-          node scripts/check-v8-contamination.ts
-          node scripts/check-fixture-contamination.ts
-          node scripts/check-direct-db-writes.ts
-          node scripts/check-run-scoped-state.ts
-          node scripts/check-clones.ts
-          node scripts/check-function-growth.ts --baseline
-          node scripts/check-test-shape.ts
-          node scripts/check-security-optional.ts
-          node scripts/check-empty-catch.ts
-          node scripts/check-exhaustive.ts
-          node scripts/check-kernel-purity.ts --strict-verdict-core
-          node scripts/check-layer-boundaries.ts
-          node scripts/check-boundaries-fast.ts
-          node scripts/check-no-prose-regex.ts
-          node scripts/check-extension-footprint.ts --self-check
-          node scripts/check-prod-deps.ts
           node scripts/check-unwired.ts
           node scripts/check-strict-scope.ts
-      - name: Git-trailer security guards (contract-change, verdict-flip, kernel review lane, fix provenance)
-        env:
-          CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # A brand-new ref push reports an all-zero `before`; fall back to the first parent.
-          if [[ -z "$CONTRACT_BASE" || "$CONTRACT_BASE" =~ ^0+$ ]] || ! git rev-parse --verify --quiet "${CONTRACT_BASE}^{commit}" >/dev/null; then
-            CONTRACT_BASE="$(git rev-parse HEAD~1)"
-          fi
-          node scripts/check-contract-change.ts --base "$CONTRACT_BASE"
-          node scripts/check-verdict-flip.ts --base "$CONTRACT_BASE"
-          node scripts/check-kernel-review.ts --base "$CONTRACT_BASE"
-          node scripts/check-fix-provenance.ts --base "$CONTRACT_BASE"
+          node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json
+          node scripts/check-no-new-mjs.mts
+          node scripts/check-kernel-review.ts --base "$KOVO_GATE_BASE_REF"
       - name: Typecheck (incremental) and enforce tsc memory/time budget
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
@@ -178,6 +173,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # run-fast-tests.sh compares tests/QUARANTINE.json caps against origin/main (no local main on PR
+          # checkouts) and fails closed when it cannot resolve; a depth-1 clone has no origin/main ref.
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'

@@ -33,6 +33,9 @@
  *        # <dir>/static-firstfail (label of the first failing check, for fail-fast)
  *   node scripts/run-static-checks.ts --only check-clones,check-test-shape [--json] [--stats]
  *   node scripts/run-static-checks.ts --subprocess         # force one process per check (A/B timing)
+ *   node scripts/run-static-checks.ts --resolve-ci-base <sha|''> >> "$GITHUB_ENV"
+ *        # CI: print `KOVO_GATE_BASE_REF=<sha>` (PR base / push `before`, else HEAD~1; exit 2 if neither
+ *        # resolves) so `.github/workflows/verify.yml` runs this exact registry with an explicit base.
  *
  * Spec TSV: one check per line, `label<TAB>node<TAB>scripts/check-x.ts[<TAB>arg]...`.
  */
@@ -113,6 +116,15 @@ export function parseStaticCheckSpecs(tsv: string): StaticCheckSpec[] {
 export function specId(spec: Pick<StaticCheckSpec, 'script'>): string {
   const base = spec.script.split('/').pop() ?? spec.script
   return base.replace(/\.[cm]?[jt]s$/, '')
+}
+
+/**
+ * `--require` floor: the required command prefixes (`node scripts/check-x.ts --base`) that no declared spec's
+ * command line (`node <script> <args...>`) equals or extends at a word boundary.
+ */
+export function missingRequiredChecks(specs: readonly StaticCheckSpec[], required: readonly string[]): string[] {
+  const lines = specs.map(s => ['node', s.script, ...s.args].join(' '))
+  return required.filter(req => !lines.some(line => line === req || line.startsWith(`${req} `)))
 }
 
 /** True when a check script can run in-process (exports a top-level `main`). */
@@ -367,11 +379,48 @@ export async function runStaticChecks(specs: readonly StaticCheckSpec[], options
 }
 
 // ---------------------------------------------------------------------------------------------
+// CI base resolution
+// ---------------------------------------------------------------------------------------------
+
+export interface CiBase {
+  sha: string
+  source: 'event' | 'first-parent'
+}
+
+/**
+ * Resolve the static-check base for `.github/workflows/verify.yml`: the PR base / push `before` SHA when it
+ * resolves to a commit, else the first parent (a brand-new ref push reports an all-zero `before`; a force
+ * push may report a pruned one). Throws when neither resolves: a ratchet must never silently diff HEAD
+ * against itself or against a local `main` that `actions/checkout` does not create on PR runs.
+ */
+export function resolveCiBase(eventBase: string, rootDir: string): CiBase {
+  const verify = (ref: string): string => {
+    const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return r.status === 0 ? r.stdout.trim() : ''
+  }
+  const candidate = eventBase.trim()
+  if (candidate && !/^0+$/.test(candidate)) {
+    const sha = verify(candidate)
+    if (sha) return { sha, source: 'event' }
+  }
+  const parent = verify('HEAD~1')
+  if (parent) return { sha: parent, source: 'first-parent' }
+  throw new Error(`cannot resolve a static-check base: event base ${JSON.stringify(candidate)} and HEAD~1 are not commits`)
+}
+
+// ---------------------------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------------------------
 
 interface CliOptions {
   parseCacheMb?: number
+  /** `--require <command prefix>` (repeatable): each must match a declared check or the run fails closed. */
+  require: string[]
+  resolveCiBase?: string
   specsPath?: string
   logDir?: string
   only?: Set<string>
@@ -381,7 +430,7 @@ interface CliOptions {
 }
 
 function parseCli(argv: readonly string[]): CliOptions {
-  const opts: CliOptions = { json: false, stats: false, subprocess: false }
+  const opts: CliOptions = { json: false, require: [], stats: false, subprocess: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     const value = (): string => {
@@ -391,6 +440,8 @@ function parseCli(argv: readonly string[]): CliOptions {
       return v
     }
     if (arg === '--specs') opts.specsPath = value()
+    else if (arg === '--resolve-ci-base') opts.resolveCiBase = value()
+    else if (arg === '--require') opts.require.push(value().trim())
     else if (arg === '--parse-cache-mb') {
       const n = Number(value())
       if (!Number.isFinite(n) || n < 0) throw new Error('--parse-cache-mb must be a non-negative number')
@@ -403,7 +454,11 @@ function parseCli(argv: readonly string[]): CliOptions {
     else if (arg === '--stats') opts.stats = true
     else if (arg === '--subprocess') opts.subprocess = true
     else if (arg === '-h' || arg === '--help') {
-      process.stdout.write('Usage: node scripts/run-static-checks.ts [--specs <tsv> | --from-gate] [--log-dir <dir>] [--only id,id] [--parse-cache-mb N] [--json] [--stats] [--subprocess]\n')
+      process.stdout.write(
+        'Usage: node scripts/run-static-checks.ts [--specs <tsv> | --from-gate] [--log-dir <dir>] [--only id,id]' +
+          ' [--require <cmd prefix>]... [--parse-cache-mb N] [--json] [--stats] [--subprocess]' +
+          ' | --resolve-ci-base <sha|\'\'>\n',
+      )
       process.exit(0)
     } else throw new Error(`unknown option: ${arg}`)
   }
@@ -427,7 +482,15 @@ async function main(argv: readonly string[]): Promise<number> {
   let specs: StaticCheckSpec[]
   try {
     opts = parseCli(argv)
+    if (opts.resolveCiBase !== undefined) {
+      const base = resolveCiBase(opts.resolveCiBase, process.cwd())
+      process.stderr.write(`run-static-checks: static-check base ${base.sha} (${base.source})\n`)
+      process.stdout.write(`KOVO_GATE_BASE_REF=${base.sha}\n`)
+      return 0
+    }
     specs = parseStaticCheckSpecs(opts.specsPath ? readFileSync(resolve(opts.specsPath), 'utf8') : loadGateSpecs(REPO_ROOT))
+    const missing = missingRequiredChecks(specs, opts.require)
+    if (missing.length > 0) throw new Error(`--require: registry no longer declares: ${missing.join(' | ')}`)
     if (opts.only) {
       const known = new Set(specs.map(specId))
       const unknown = [...opts.only].filter(id => !known.has(id))

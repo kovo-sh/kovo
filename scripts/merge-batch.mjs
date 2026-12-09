@@ -43,7 +43,6 @@
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
   unlinkSync, writeFileSync,
@@ -60,16 +59,16 @@ import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, v
 import { attributeFindings, planOpusEjection } from './lib/merge-batch-blame.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
+import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
+export { DEFAULT_GATE_CMD, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
-export const DEFAULT_GATE_CMD = 'bash scripts/worker-gate.sh'
 export const REMOTE_UNREACHABLE = 75
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
-const FALLBACK_ID = { GIT_AUTHOR_NAME: 'kovo-merge-batch', GIT_AUTHOR_EMAIL: 'merge-batch@kovo.local', GIT_COMMITTER_NAME: 'kovo-merge-batch', GIT_COMMITTER_EMAIL: 'merge-batch@kovo.local' }
 
 export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] | --from-queue [--base main]
          [--remote-gate auto|force|off] [--clear-red-lock] [--push] [--sync-warm-farm] [--dry-run]
-         [--no-opus-review] [--review-model opus] [--json]
+         [--no-opus-review] [--review-model opus] [--integration] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL bisects both halves in parallel
@@ -87,6 +86,8 @@ until the guilty branch(es) are isolated.
   --dry-run             gate + bisect, but never stamp notes or move <base>
   --no-opus-review      skip the parallel 8-Rule Opus seam gate (also KOVO_NO_OPUS_REVIEW=1)
   --review-model opus   use pinned Claude Opus (also the default)
+  --integration         integration promotion: an engine/budgets tip also runs the early Layer-1 flip gate
+                        before landing (as for agents/c*-cutover refs; scripts/lib/merge-early-layer1.sh)
   --json                machine-readable result on stdout
 
 Statuses: MERGED WOULD_MERGE NOOP MISSING BLOCKED_RED_MAIN BLOCKED_KERNEL_REVIEW BLOCKED_OPUS_REVIEW
@@ -103,12 +104,6 @@ const revParse = (repo, ref) => { const r = git(repo, ['rev-parse', '--verify', 
 const isAncestor = (repo, a, b) => git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok
 const short = (sha) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
-
-function identityEnv(repo) {
-  const hasName = !!(process.env.GIT_COMMITTER_NAME || git(repo, ['config', '--get', 'user.name'], { allowFail: true }).out)
-  const hasEmail = !!(process.env.GIT_COMMITTER_EMAIL || git(repo, ['config', '--get', 'user.email'], { allowFail: true }).out)
-  return hasName && hasEmail ? {} : FALLBACK_ID
-}
 
 /** Ephemeral merge tip of `branches` on `baseSha` without touching any worktree (merge-tree + commit-tree). */
 export function buildTip(repo, baseSha, branches, idEnv = identityEnv(repo)) {
@@ -321,7 +316,7 @@ export function makeDefaultGate(opts, io = {}) {
   const runSync = io.spawnSync || spawnSync
   const runGate = io.runLogged || runLogged
   const customCmd = process.env.KOVO_MERGE_BATCH_GATE_CMD || ''
-  const gateCmd = customCmd || DEFAULT_GATE_CMD
+  const gateCmd = mergeGateCmd()
   const remoteHost = process.env.KOVO_MERGE_BATCH_REMOTE_HOST || '' // explicit override only
   const say = (m) => process.stderr.write(`${m}\n`)
   const logDir = join(opts.stateDir, 'merge-logs')
@@ -473,47 +468,6 @@ export function blameBranches(repo, baseSha, tipSha, group, blocking) {
   return attributeFindings(git, repo, { baseSha, tipSha, group, findings: blocking })
 }
 
-const REF_UPDATE_SH = `set -u
-base_ref="$1"; old="$2"; new="$3"; label="$4"; red_lock="\${5:-}"; waived_ino="\${6:-}"; waived_body="\${7:-}"
-if [ -n "$red_lock" ] && [ -e "$red_lock" ]; then
-  ino="$(ls -di -- "$red_lock" 2>/dev/null | awk '{print $1}')"
-  if [ -z "$waived_ino" ] || [ "$ino" != "$waived_ino" ] || ! printf '%s' "$waived_body" | cmp -s - "$red_lock"; then
-    echo "BLOCKED_RED_MAIN $red_lock"; exit 5
-  fi
-fi
-cur="$(git rev-parse --verify --quiet "refs/heads/$base_ref^{commit}")" || { echo "FF_FAILED base ref missing"; exit 4; }
-[ "$cur" = "$old" ] || { echo "BASE_MOVED $cur"; exit 3; }
-wt=""; path=""
-while IFS= read -r line; do
-  case "$line" in "worktree "*) path="\${line#worktree }";; "branch refs/heads/$base_ref") wt="$path"; break;; esac
-done <<EOF
-$(git worktree list --porcelain)
-EOF
-if [ -n "$wt" ]; then git -C "$wt" merge --ff-only --quiet "$new" >/dev/null 2>&1 || { echo "FF_FAILED merge --ff-only in $wt"; exit 4; }
-else git update-ref -m "merge-batch: Fast-forward $label" "refs/heads/$base_ref" "$new" "$old" || { echo "FF_FAILED update-ref refused"; exit 4; }; fi
-echo OK`
-
-/**
- * CAS fast-forward of refs/heads/<base> under a short repo-wide flock (.git/kovo-ref-update.lock).
- * `redLockFile` (optional): refuse with BLOCKED_RED_MAIN when it exists, checked under that same flock —
- * unless it still is exactly the `waived` snapshot (same inode + content) that --clear-red-lock observed at preflight.
- */
-export function fastForward(repo, base, oldSha, newSha, label, redLockFile = '', waived = null) {
-  const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']).out
-  const lock = join(common, 'kovo-ref-update.lock')
-  const shArgs = ['-c', REF_UPDATE_SH, 'merge-batch-ff', base, oldSha, newSha, label, redLockFile,
-    waived?.ino || '', waived?.content ?? '']
-  const hasFlock = spawnSync('flock', ['--version'], { encoding: 'utf8' }).status === 0
-  const r = hasFlock
-    ? spawnSync('flock', ['-w', '10', lock, 'bash', ...shArgs], { cwd: repo, encoding: 'utf8' })
-    : spawnSync('bash', shArgs, { cwd: repo, encoding: 'utf8' })
-  const line = (r.stdout || '').trim().split('\n').pop() || (r.stderr || '').trim()
-  if (r.status === 0) return { ok: true }
-  if (r.status === 3) return { ok: false, status: 'BASE_MOVED', current: line.split(' ')[1] || '' }
-  if (r.status === 5) return { ok: false, status: 'BLOCKED_RED_MAIN', reason: 'main-red.lock appeared before the fast-forward' }
-  return { ok: false, status: 'FF_FAILED', reason: line || `ref update exited ${r.status}` }
-}
-
 /** Snapshot of an existing red lock (inode + exact content), or null when absent / unreadable. */
 export function snapshotRedLock(lockFile) {
   try {
@@ -527,12 +481,6 @@ export function isWaivedRedLock(lockFile, waived) {
   if (!waived) return false
   const cur = snapshotRedLock(lockFile)
   return !!cur && cur.ino === waived.ino && cur.content === waived.content
-}
-
-function stampNote(repo, baseSha, tipSha, gateCmd, idEnv) {
-  const tree = git(repo, ['rev-parse', '--verify', `${tipSha}^{tree}`]).out
-  const digest = createHash('sha256').update(`${baseSha}|${tipSha}|${tree}|${gateCmd}`).digest('hex')
-  git(repo, ['notes', '--ref=refs/notes/merge-gate', 'add', '-f', '-m', `merge-gate: PASS ${digest} ${tree}`, tipSha], { env: idEnv, allowFail: true })
 }
 
 export const MERGE_HOOK_ENV_KEYS = ['KOVO_MERGE_AUTO_PUSH', 'KOVO_MERGE_AUTO_SYNC_FARM']
@@ -558,7 +506,7 @@ export async function runMergeBatch(rawOpts, deps = {}) {
     syncWarmFarm: !!rawOpts.syncWarmFarm || envHooks.syncWarmFarm,
     dryRun: !!rawOpts.dryRun,
     stateDir: rawOpts.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
-    opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1',
+    opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1', integration: !!rawOpts.integration,
   }
   opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
   const now = deps.now || Date.now
@@ -571,7 +519,7 @@ export async function runMergeBatch(rawOpts, deps = {}) {
   const opusReview = deps.opusReview || defaultOpusReview
   const opusCleared = new Map() // branch sha -> 'PASS' | 'SKIP' | 'DEGRADED_ASYNC' (reviewed once; bisect/re-gates reuse it)
   const opusFindings = [] // structured P0 findings per ejected branch set, for coordinator auto-dispatch
-  const gateCmd = process.env.KOVO_MERGE_BATCH_GATE_CMD || DEFAULT_GATE_CMD
+  const landingChecks = deps.landingChecks || runLandingChecks
   const idEnv = identityEnv(repo)
   const branchNames = [...new Set(rawOpts.branches || [])]
   const order = branchNames // summary rows follow input order, not landing order
@@ -706,18 +654,21 @@ export async function runMergeBatch(rawOpts, deps = {}) {
       return solve(res.group, false, externalRetries - 1)
     }
     const names = res.group.map((b) => b.name).join(',')
+    // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.
+    const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: res.group.map((b) => b.name),
+      integration: opts.integration, stateDir: opts.stateDir })
+    if (!lc.ok) { for (const b of res.group) set(b.name, 'GATE_FAILED', b.sha, lc.reason); return }
     if (opts.dryRun) {
       state.base = res.tip
       for (const b of res.group) set(b.name, 'WOULD_MERGE', res.tip, `dry-run tip ${short(res.tip)}${opusNote(b)}`)
       return
     }
     // BH16-02: main may have been locked red (CI failure, ci-auto-heal, --set-red-lock) while this tip
-    // gated. Never land onto red main: re-check right before stamp + fast-forward (and again under the flock).
+    // gated. Never land onto red main: re-check right before the flock'd stamp + fast-forward (and again under it).
     // --clear-red-lock waives only the preflight snapshot (BH20-02); a new or rewritten lock still blocks.
     if (existsSync(lockFile) && !isWaivedRedLock(lockFile, waivedRedLock)) {
       blockRed(res.group, 'main became locked red while the gate ran'); return
     }
-    stampNote(repo, res.baseSha, res.tip, gateCmd, idEnv)
     const ff = fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${names}]`, lockFile, waivedRedLock)
     if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, 'main became locked red during the fast-forward'); return }
     if (ff.ok) {
@@ -839,6 +790,7 @@ export function parseArgs(argv) {
     else if (a.startsWith('--review-model=')) o.reviewModel = a.slice(15)
     else if (a === '--json') o.json = true
     else if (a === '--from-queue') o.fromQueue = true
+    else if (a === '--integration') o.integration = true
     else if (a.startsWith('-')) throw new Error(`unknown flag: ${a}`)
     else o.branches.push(a)
   }
