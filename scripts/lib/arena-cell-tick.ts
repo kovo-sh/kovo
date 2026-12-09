@@ -11,6 +11,16 @@
  * `kernel.rejected.<reasonCode>`), `rt.telemetry.spendUsd()` and a sandbox wrapper counting `execBash` exit 127.
  * `fp` is the confirmed count on a clean-twin cell (0 elsewhere). No bodies, commands, or probe strings leave here.
  * The timer is unref'd and stopped by the cell teardown (run-scoped disposal).
+ *
+ * Live scorecard stream (stdout, always on, independent of `KOVO_CELL_TICK_SEC`):
+ *
+ *   [LIVE_CONFIRMED] target=<t> engine=<e> count=<n> elapsed=<s>s spend=$<usd>
+ *   [LIVE_PROGRESS] target=<t> engine=<e> confirmed=<n> proves=<m> elapsed=<s>s spend=$<usd>
+ *
+ * `[LIVE_CONFIRMED]` is written the instant the host `kernel.confirmed` counter rises: it is re-read after every
+ * settled `kernel.prove` / `kernel.runProofScript` / `sandbox.execBash` call of the cell runtime, on each heartbeat,
+ * and once at stop. `[LIVE_PROGRESS]` is written every `LIVE_PROGRESS_SEC`. Scorecard counts only: never a finding
+ * title, route, or body.
  */
 import type { KovoScanRuntime } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
@@ -19,6 +29,10 @@ export const CELL_TICK_TAG = '[cell-tick]'
 export const CELL_TICK_ENV = 'KOVO_CELL_TICK_SEC'
 /** Heartbeat period when `KOVO_CELL_TICK_SEC` is unset. */
 export const CELL_TICK_FALLBACK_SEC = 30
+export const LIVE_CONFIRMED_TAG = '[LIVE_CONFIRMED]'
+export const LIVE_PROGRESS_TAG = '[LIVE_PROGRESS]'
+/** Live `[LIVE_PROGRESS]` heartbeat period. */
+export const LIVE_PROGRESS_SEC = 60
 const SANDBOX_NOT_FOUND_EXIT = 127
 const REJECTED_PREFIX = 'kernel.rejected.'
 
@@ -47,6 +61,31 @@ export function formatCellTick(s: CellTickSnapshot): string {
     `prove=${s.proveCalls} conf=${s.confirmed} fp=${s.fp} rej=${s.rejected} exit127=${s.exit127} ` +
     `topRej=${top} spend=$${s.spendUsd.toFixed(4)}`
   )
+}
+
+/** Scorecard-only live snapshot: identifiers + host counts; never a title, route, or body. */
+export interface LiveScoreSnapshot {
+  readonly engineId: string
+  readonly target: string
+  readonly confirmed: number
+  readonly proveCalls: number
+  readonly elapsedSec: number
+  readonly spendUsd: number
+}
+
+const liveHead = (tag: string, s: LiveScoreSnapshot): string =>
+  `${tag} target=${safeCode(s.target)} engine=${safeCode(s.engineId)}`
+const liveTail = (s: LiveScoreSnapshot): string =>
+  `elapsed=${Math.floor(s.elapsedSec)}s spend=$${s.spendUsd.toFixed(4)}`
+
+/** The line written the instant the confirmed count increases. */
+export function formatLiveConfirmed(s: LiveScoreSnapshot): string {
+  return `${liveHead(LIVE_CONFIRMED_TAG, s)} count=${s.confirmed} ${liveTail(s)}`
+}
+
+/** The periodic live scorecard heartbeat line. */
+export function formatLiveProgress(s: LiveScoreSnapshot): string {
+  return `${liveHead(LIVE_PROGRESS_TAG, s)} confirmed=${s.confirmed} proves=${s.proveCalls} ${liveTail(s)}`
 }
 
 /** Fold host counters into a tick snapshot (pure). */
@@ -99,9 +138,9 @@ export function resolveCellTickSec(env: NodeJS.ProcessEnv = process.env): number
 type TickableRuntime = KovoScanRuntime & { counters(): Readonly<Record<string, number>> }
 
 export interface ArenaCellTick {
-  /** Wrap the cell runtime's sandbox (exit-127 counting) and start the heartbeat. Call once. */
+  /** Wrap the cell runtime's kernel + sandbox (live confirm stream, exit-127 counting) and start the heartbeats. */
   start<R extends TickableRuntime>(rt: R): R
-  /** Stop the heartbeat (idempotent); part of the cell teardown. */
+  /** Stop the heartbeats (idempotent) after a final confirmed-count check; part of the cell teardown. */
   stop(): void
 }
 
@@ -114,35 +153,87 @@ export function createArenaCellTick(
   deps: {
     readonly env?: NodeJS.ProcessEnv
     readonly write?: (line: string) => void
+    /** Live scorecard sink (default: stdout). */
+    readonly writeLive?: (line: string) => void
     readonly now?: () => number
+    /** Live progress period in seconds (default `LIVE_PROGRESS_SEC`). */
+    readonly liveProgressSec?: number
   } = {},
 ): ArenaCellTick {
   const intervalSec = resolveCellTickSec(deps.env)
   const write = deps.write ?? ((line: string) => void process.stderr.write(`${line}\n`))
+  const writeLive = deps.writeLive ?? ((line: string) => void process.stdout.write(`${line}\n`))
+  const liveProgressSec = deps.liveProgressSec ?? LIVE_PROGRESS_SEC
+  if (!Number.isFinite(liveProgressSec) || liveProgressSec <= 0)
+    throw new ArenaUsageError(`live progress period must be positive (got ${liveProgressSec})`)
   const now = deps.now ?? Date.now
-  let timer: ReturnType<typeof setInterval> | null = null
+  let timers: ReturnType<typeof setInterval>[] = []
   let started = false
+  let checkConfirmed: (() => void) | null = null
   return {
     start(rt) {
       if (started) throw new Error(`${step.engineId}@${step.target}: cell tick started twice`)
       started = true
-      let exit127 = 0
-      const sandbox = rt.sandbox
-      const wrapped: typeof rt = sandbox
-        ? {
-            ...rt,
-            sandbox: {
-              async execBash(req) {
-                const res = await sandbox.execBash(req)
-                if (res.exitCode === SANDBOX_NOT_FOUND_EXIT) exit127 += 1
-                return res
-              },
-            },
-          }
-        : rt
-      if (intervalSec === 0) return wrapped
       const t0 = now()
-      timer = setInterval(() => {
+      let exit127 = 0
+      let lastConfirmed = rt.counters()['kernel.confirmed'] ?? 0
+      const live = (): LiveScoreSnapshot => {
+        const counters = rt.counters()
+        return {
+          engineId: step.engineId,
+          target: step.target,
+          confirmed: counters['kernel.confirmed'] ?? 0,
+          proveCalls: counters['kernel.prove_calls'] ?? 0,
+          elapsedSec: (now() - t0) / 1000,
+          spendUsd: rt.telemetry.spendUsd(),
+        }
+      }
+      const check = (): void => {
+        const snap = live()
+        if (snap.confirmed <= lastConfirmed) return
+        lastConfirmed = snap.confirmed
+        writeLive(formatLiveConfirmed(snap))
+      }
+      checkConfirmed = check
+      /** Re-read the confirmed counter the moment a settling call returns (or throws). */
+      const settled = async <T>(call: () => Promise<T>): Promise<T> => {
+        try {
+          return await call()
+        } finally {
+          check()
+        }
+      }
+      const { kernel, sandbox } = rt
+      // Methods are resolved per call, so the wrapper never reads a kernel member the engine does not invoke.
+      const wrapped: typeof rt = {
+        ...rt,
+        kernel: {
+          ...kernel,
+          prove: input => settled(() => kernel.prove(input)),
+          ...(kernel?.runProofScript
+            ? { runProofScript: input => settled(() => kernel.runProofScript!(input)) }
+            : {}),
+        },
+        ...(sandbox
+          ? {
+              sandbox: {
+                async execBash(req) {
+                  const res = await settled(() => sandbox.execBash(req))
+                  if (res.exitCode === SANDBOX_NOT_FOUND_EXIT) exit127 += 1
+                  return res
+                },
+              },
+            }
+          : {}),
+      }
+      const liveTimer = setInterval(() => {
+        check()
+        writeLive(formatLiveProgress(live()))
+      }, liveProgressSec * 1000)
+      liveTimer.unref()
+      timers.push(liveTimer)
+      if (intervalSec === 0) return wrapped
+      const timer = setInterval(() => {
         const snap = cellTickSnapshot({
           engineId: step.engineId,
           target: step.target,
@@ -155,11 +246,15 @@ export function createArenaCellTick(
         write(formatCellTick(snap))
       }, intervalSec * 1000)
       timer.unref()
+      timers.push(timer)
       return wrapped
     },
     stop() {
-      if (timer) clearInterval(timer)
-      timer = null
+      for (const timer of timers) clearInterval(timer)
+      timers = []
+      // A confirmation settled outside the wrapped calls since the last heartbeat still streams before teardown.
+      checkConfirmed?.()
+      checkConfirmed = null
     },
   }
 }
