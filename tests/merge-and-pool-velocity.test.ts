@@ -104,7 +104,17 @@ describe('run-batch placePending backfill (real process)', () => {
     const t0 = Date.now()
     const child = spawn(
       process.execPath,
-      [RUN_BATCH, '--pool', 'auto', '--pool-poll-sec', '1', '--jobs-file', jobsFile, '--log-dir', join(dir, 'logs')],
+      [
+        RUN_BATCH,
+        '--pool',
+        'auto',
+        '--pool-poll-sec',
+        '1',
+        '--jobs-file',
+        jobsFile,
+        '--log-dir',
+        join(dir, 'logs'),
+      ],
       { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
     const killer = setTimeout(() => child.kill('SIGKILL'), 10_000)
@@ -122,17 +132,29 @@ describe('run-batch placePending backfill (real process)', () => {
         onErr = () => {
           if (/POOL_BACKFILL job=small-remote/.test(stderr) && /POOL_WAIT /.test(stderr)) r()
         }
-        child.on('close', () => j(new Error(`run-batch exited before backfill:\n${stderr}\n${stdout}`)))
+        child.on('close', () =>
+          j(new Error(`run-batch exited before backfill:\n${stderr}\n${stdout}`)),
+        )
         onErr()
       })
-      assert.match(stderr, new RegExp(`POOL_BACKFILL job=small-remote node=${REMOTE} behind=local-head`))
+      assert.match(
+        stderr,
+        new RegExp(`POOL_BACKFILL job=small-remote node=${REMOTE} behind=local-head`),
+      )
       assert.match(stderr, /POOL_WAIT reason=\w+/)
-      for (let i = 0; i < 40 && !existsSync(markSmall); i++) await new Promise(r => setTimeout(r, 25))
-      assert.ok(Number(readFileSync(markSmall, 'utf8')) - t0 < 2500, 'small job admitted without a poll stall')
+      for (let i = 0; i < 40 && !existsSync(markSmall); i++)
+        await new Promise(r => setTimeout(r, 25))
+      assert.ok(
+        Number(readFileSync(markSmall, 'utf8')) - t0 < 2500,
+        'small job admitted without a poll stall',
+      )
       assert.equal(existsSync(markHead), false, 'local head job still held while local is leased')
       owner.kill('SIGKILL') // the foreign lease's owner exits: its lease is pruned on the next placement read
       assert.equal(await done, 0, stderr)
-      assert.ok(existsSync(markHead), 'the reserved head job ran once local freed up (no starvation)')
+      assert.ok(
+        existsSync(markHead),
+        'the reserved head job ran once local freed up (no starvation)',
+      )
     } finally {
       clearTimeout(killer)
       owner.kill('SIGKILL')
@@ -146,7 +168,12 @@ describe('post-job cooldown lease: event-driven release', () => {
     const store = leases.createMemoryLeaseStore()
     let finishTeardown = () => {}
     const teardown = new Promise<void>(r => (finishTeardown = r))
-    const lease = helpers.recordCooldownLease({ node: 'kovo-worker-2', jobKind: 'coding-worker', store, teardown })
+    const lease = helpers.recordCooldownLease({
+      node: 'kovo-worker-2',
+      jobKind: 'coding-worker',
+      store,
+      teardown,
+    })
     assert.ok(lease, 'cooldown lease recorded')
     assert.equal(lease.ttlMs, helpers.POST_JOB_COOLDOWN_MS)
     assert.equal(leases.readLeaseSnapshot({ store }).leases.length, 1, 'held while teardown runs')
@@ -161,11 +188,20 @@ describe('post-job cooldown lease: event-driven release', () => {
   it('a failed teardown still releases; releaseCooldown is idempotent', async () => {
     const store = leases.createMemoryLeaseStore()
     const teardown = Promise.reject(new Error('pull-back failed'))
-    const lease = helpers.recordCooldownLease({ node: 'kovo-worker-1', jobKind: 'coding-worker', store, teardown })
+    const lease = helpers.recordCooldownLease({
+      node: 'kovo-worker-1',
+      jobKind: 'coding-worker',
+      store,
+      teardown,
+    })
     await new Promise(r => setImmediate(r))
     assert.equal(leases.readLeaseSnapshot({ store }).leases.length, 0)
     assert.equal(helpers.releaseCooldown(lease, { store }), false, 'already released')
-    const held = helpers.recordCooldownLease({ node: 'kovo-worker-1', jobKind: 'coding-worker', store })
+    const held = helpers.recordCooldownLease({
+      node: 'kovo-worker-1',
+      jobKind: 'coding-worker',
+      store,
+    })
     assert.equal(helpers.releaseCooldown(held, { store }), true)
     assert.equal(leases.readLeaseSnapshot({ store }).leases.length, 0)
     assert.equal(helpers.releaseCooldown(null, { store }), false)
@@ -228,7 +264,10 @@ describe('merge-stream warm-slot build preservation', () => {
       if (stamp !== null) writeFileSync(join(repo, 'build/.kovo-build-sha'), `${stamp}\n`)
     }
     const resetKeeps = (sha: string) =>
-      harness(repo, `reset_worktree "$WORKTREE_DIR" ${sha} && [[ -d build ]] && echo kept || echo wiped`)
+      harness(
+        repo,
+        `reset_worktree "$WORKTREE_DIR" ${sha} && [[ -d build ]] && echo kept || echo wiped`,
+      )
 
     build(base)
     assert.equal(resetKeeps(base), 'kept', 'stamp == reset SHA')
@@ -250,7 +289,10 @@ describe('merge-stream warm-slot build preservation', () => {
   it('wires deferral: the default worker-gate owns a needed build; custom gates and Layer-1 still pre-build', () => {
     const src = readFileSync(MERGE_STREAM, 'utf8')
     assert.match(src, /\[\[ "\$GATE_CMD" == "\$DEFAULT_GATE_CMD" \]\] \|\| defer=0/)
-    assert.match(src, /early_layer1_wanted "\$WORKTREE_DIR" "\$BASE_SHA" "\$MERGED_SHA" [^\n]*&& defer_build=0/)
+    assert.match(
+      src,
+      /early_layer1_wanted "\$WORKTREE_DIR" "\$BASE_SHA" "\$MERGED_SHA" [^\n]*&& defer_build=0/,
+    )
     assert.match(src, /prepare_build "\$CUR_BASE" "\$BUILT_TIP" 1\n/)
     assert.equal(src.match(/^\s+stamp_gate_build "\$(MERGED_SHA|BUILT_TIP)"$/gm)?.length, 2)
   })
