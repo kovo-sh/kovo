@@ -678,6 +678,15 @@ describe('CLI --dry-run', () => {
     assert.equal(plan.steps.race.includes('--nodes'), false)
   })
 
+  it('recall-canary --no-repo: the plan forwards --no-repo to the race and records noRepo', () => {
+    const r = run(CANARY, ['--dry-run', '--host', 'local', '--no-repo'])
+    assert.equal(r.status, 0, r.stderr)
+    const { plan } = JSON.parse(r.stdout)
+    assert.equal(plan.noRepo, true)
+    assert.ok(plan.steps.race.includes('--no-repo'))
+    assert.equal(JSON.parse(run(CANARY, ['--dry-run', '--host', 'local']).stdout).plan.noRepo, false)
+  })
+
   it('tight-loop prints the plan; usage errors exit 2', () => {
     const r = run(LOOP, ['--dry-run', '--auto-fix', '--fast-diag'])
     assert.equal(r.status, 0, r.stderr)
@@ -1241,20 +1250,19 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.match(child.stderr, /--playback-cassettes <dir>/)
   })
 
-  it('--engine minimal races (real babysitter -> stub race), collects and gates ONLY minimal', async () => {
-    const s = setup(['coding-swarm-minimal'], 'canary-fast', null)
+  /** In-process `runCanary` over production deps (real babysitter -> stub race); only the provider pool is replaced. */
+  const raceLocal = async (s: ReturnType<typeof setup>, runId: string, extra: string[]) => {
     const plan = rc.buildCanaryPlan(
       rc.parseCanaryArgs([
         '--host',
         'local',
-        '--engine',
-        'minimal',
         '--run-id',
-        'canary-fast',
+        runId,
         '--record-cassettes',
         s.cassettes,
         '--foundry-dir',
         s.foundry,
+        ...extra,
       ]),
       { HOME: s.home },
     )
@@ -1268,10 +1276,8 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
       PATH: `${s.bin}:${process.env.PATH}`,
       STUB_RACE_ARGV: s.argvFile,
     })
-    let report: Rec
     try {
-      // Only the external provider pool is replaced; race / readRace / collect / listCassettes are production deps.
-      report = await rc.runCanary(plan, {
+      return await rc.runCanary(plan, {
         ...rc.defaultCanaryDeps(),
         preflight: async () => ({
           code: 0,
@@ -1287,6 +1293,11 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
         if (v === undefined) delete process.env[k]
         else process.env[k] = v
     }
+  }
+
+  it('--engine minimal races (real babysitter -> stub race), collects and gates ONLY minimal', async () => {
+    const s = setup(['coding-swarm-minimal'], 'canary-fast', null)
+    const report = await raceLocal(s, 'canary-fast', ['--engine', 'minimal'])
     assert.equal(
       existsSync(s.dispatchMarker),
       false,
@@ -1299,7 +1310,9 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.deepEqual([at('--clones'), at('--cell-timeout-sec')], ['1', '120'])
     assert.equal(at('--record-cassettes'), s.cassettes)
     assert.equal(argv.includes('--playback-cassettes'), false)
+    assert.equal(argv.includes('--no-repo'), false)
     assert.equal(report.verdict, 'PASS')
+    assert.equal(report.noRepo, false)
     assert.deepEqual(report.engines, ['coding-swarm-minimal'])
     assert.deepEqual(
       report.rows.map((r: Rec) => [r.engine, r.confirmed, r.twinFp, r.proveCalls, r.sessions]),
@@ -1312,6 +1325,17 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.deepEqual(report.fairness.codes, [])
     assert.equal(report.fairness.cells[0].liveness.redirected, true)
     assert.equal(JSON.stringify(report).includes('127.0.0.1:1/login'), false)
+  })
+
+  it('--no-repo forwards black-box mode to the real race argv and records noRepo: true', async () => {
+    const s = setup(['coding-swarm-minimal'], 'canary-no-repo', null)
+    const report = await raceLocal(s, 'canary-no-repo', ['--engine', 'minimal', '--no-repo'])
+    const argv: string[] = JSON.parse(readFileSync(s.argvFile, 'utf8'))
+    assert.equal(argv.filter(a => a === '--no-repo').length, 1)
+    // The cassette pair stays last: the legacy-help fallback strips exactly the trailing two args.
+    assert.deepEqual(argv.slice(-2), ['--record-cassettes', s.cassettes])
+    assert.equal(report.noRepo, true)
+    assert.equal(report.verdict, 'PASS')
   })
 
   it('a KOVO_FOUNDRY_DIR target manifest is printed as the header and embedded in canary.json', () => {

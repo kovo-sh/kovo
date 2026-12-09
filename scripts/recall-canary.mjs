@@ -2,11 +2,7 @@
 /**
  * recall-canary: first-class ~3-minute live OSS recall canary (fail-closed gate) over the warm-farm cluster.
  *
- *   node scripts/recall-canary.mjs [--target formbricks] [--host kovo-worker-1]
- *     [--engine minimal | --engines coding-swarm-minimal,coding-swarm-coord-v2]
- *     [--timeout-sec 180] [--budget-usd 0.35] [--include-clean-twin | --no-clean-twin]
- *     [--record-cassettes [<dir>] | --no-record-cassettes | --playback-cassettes <dir>] [--foundry-dir <dir>]
- *     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <json>] [--dry-run] [--no-sync-remote]
+ *   node scripts/recall-canary.mjs [flags]   (see USAGE; `--no-repo` = black-box race, no /repos mount)
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
  * Engines: `--engines <csv>` (default both) or the fast single-engine preset `--engine <minimal|coord-v2>`
@@ -93,7 +89,7 @@ export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
     [--engine <minimal|coord-v2> | --engines <csv>]
-    [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin]
+    [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin] [--no-repo]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run] [--no-sync-remote]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
@@ -194,6 +190,7 @@ export function parseCanaryArgs(argv) {
         '--no-record-cassettes': ['recordCassettes', false],
         '--dry-run': ['dryRun', true],
         '--no-sync-remote': ['noSyncRemote', true],
+        '--no-repo': ['noRepo', true],
       },
       optionals: { '--record-cassettes': ['recordCassettes', true, 'recordCassettesDir'] },
     },
@@ -307,6 +304,7 @@ export function buildCanaryPlan(opts, env = process.env) {
     runId,
     '--out',
     paths.racePath,
+    ...(opts.noRepo ? ['--no-repo'] : []), // before the cassette pair: raceHelp may slice it off
     ...(cassetteFlag ? [cassetteFlag, paths.cassetteDir] : []),
   ]
   // Exit 1 with a written scorecard = scored without a WINNER: not an anomaly for the babysitter.
@@ -325,6 +323,7 @@ export function buildCanaryPlan(opts, env = process.env) {
     budgetUsd: opts.budgetUsd,
     timeoutSec: opts.timeoutSec,
     recordCassettes: opts.recordCassettes,
+    noRepo: Boolean(opts.noRepo),
     cassetteFlag,
     foundryDir,
     targetLabels: opts.targetLabels ?? null,
@@ -655,6 +654,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     engines: plan.engines,
     budgetUsd: plan.budgetUsd,
     timeoutSec: plan.timeoutSec,
+    noRepo: Boolean(plan.noRepo),
     targetManifest: plan.targetManifest ?? null,
     cassetteDir: plan.cassetteDir,
     racePath: plan.racePath,
