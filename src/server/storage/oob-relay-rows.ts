@@ -29,17 +29,28 @@ export function deriveCallbackId(input: OobCallbackInput): string {
   return `oobc_${digest}`
 }
 
-export function subscriptionFromRow(row: SubscriptionRow): OobSubscription {
-  let allowlist: string[] = []
-  if (row.allowlist) {
-    try {
-      const parsed = JSON.parse(row.allowlist)
-      if (Array.isArray(parsed))
-        allowlist = parsed.filter((entry): entry is string => typeof entry === 'string')
-    } catch {
-      /* ignore malformed allowlist */
-    }
+/**
+ * Decode a persisted source allowlist. Fail closed: a malformed / non-array value (or any non-string entry) decodes to
+ * `[]`, which `ipInAllowlist` treats as deny-all — a corrupt row never widens to allow-all.
+ */
+function decodeAllowlistColumn(raw: string | null): string[] {
+  if (!raw) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return [] // malformed JSON => deny-all (fail closed)
   }
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every((entry): entry is string => typeof entry === 'string')
+  )
+    return []
+  return parsed
+}
+
+export function subscriptionFromRow(row: SubscriptionRow): OobSubscription {
+  const allowlist = decodeAllowlistColumn(row.allowlist)
   return {
     id: row.id,
     runId: row.run_id,

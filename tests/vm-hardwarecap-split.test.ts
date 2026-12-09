@@ -1,9 +1,7 @@
 /**
- * A4 #2 + Phase-0 cleanup unit tests:
+ * A4 #2 unit tests:
  *  1. CPU/RAM-bound Docker verify cap (+ explicit worker-concurrency env override).
  *  2. `DockerVerifySemaphore` + `LinuxWorkerBackend` verification concurrency bounding.
- *  3. Phase-0 unexpanded JS template literal route filtering (`${...}`, `$%7B...%7D`, `%24%7B...%7D`, backticks).
- *  4. Generic structural collection/member grouping (no domain-specific lifecycle verb regexes).
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -21,16 +19,9 @@ import {
   LinuxWorkerBackend,
   computeDockerVerifyHardwareCap,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import {
-  hasUnexpandedJsTemplateArtifact,
-  runPhase0Recon,
-} from '../src/server/discovery/providers/phase0-recon.ts'
-import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const GiB = 1024 ** 3
-const ORIGIN = 'https://app.example.invalid'
 
 function fakeSessionProcess(): ChildProcess {
   const proc = new EventEmitter() as ChildProcess
@@ -183,106 +174,6 @@ test('LinuxWorkerBackend bounds 6 concurrent verification sessions to dockerVeri
 // 3. Phase-0 Unexpanded JS Template Literal Route Filtering
 // ============================================================================
 
-test('hasUnexpandedJsTemplateArtifact rejects raw/encoded JS template expressions while preserving valid route templates', () => {
-  for (const bad of [
-    '/api/${e}',
-    '/api/${user.id}/profile',
-    '/api/$%7Be%7D',
-    '/api/$%7bitem.id%7d/edit',
-    '/api/%24%7Be%7D',
-    '/api/%24%7bfoo%7d',
-    '/api/%24{e}',
-    '/api/` + id',
-    '/api/%60items%60',
-  ]) {
-    assert.equal(hasUnexpandedJsTemplateArtifact(bad), true, `expected rejection for ${bad}`)
-  }
-
-  for (const good of [
-    '/api/v1/items/:id',
-    '/api/v1/items/{itemId}',
-    '/api/v1/items/[id]',
-    '/api/v1/items/<int:id>',
-    '/api/$metadata',
-    '/api/$batch',
-    '/api/v1/widgets',
-  ]) {
-    assert.equal(hasUnexpandedJsTemplateArtifact(good), false, `expected valid route to pass: ${good}`)
-  }
-})
-
 // ============================================================================
 // 4. Generic Structural Collection/Member Grouping + End-to-End Phase-0 Filter
 // ============================================================================
-
-test('runPhase0Recon filters JS template artifacts and groups generic structural collection/member mutators without domain verbs', async (t) => {
-  const { storage } = makeStore(t)
-  const { runId, run } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
-  const asset = run.candidates.find(c => c.origin === ORIGIN)!
-  const worker = storage.makeWorker(run, 'threat_model', asset, 'Recon', 'Map', { sourceOrigins: [ORIGIN] })
-
-  // Declared collection/member/sub-route surface (as a declared spec would persist it) for the grouping stage.
-  for (const [method, pathTemplate] of [
-    ['POST', '/api/v1/widgets'],
-    ['PATCH', '/api/v1/widgets/{widgetId}'],
-    ['POST', '/api/v1/widgets/{widgetId}/qux'],
-  ] as const) {
-    storage.upsertEndpoint({ runId, scopeRevision: run.scopeRevision, origin: ORIGIN, method, pathTemplate, source: 'openapi' })
-  }
-
-  const bundleJs = `
-    export async function run(e) {
-      await fetch('/api/\${e}');
-      await fetch('/api/$%7Be%7D');
-      await fetch('/api/%24%7Be%7D');
-      await fetch('/api/v1/catalog');
-    }
-  `
-
-  const makeEx = (method: string, pathAndQuery: string, status: number, mediaType: string, body: string): BrokerExchangeResult => ({
-    origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], method, pathAndQuery,
-    reqHeaders: {}, status, respHeaders: { 'content-type': mediaType }, setCookies: [],
-    mediaType, body, bodyPreview: body.slice(0, 256), bodyBytes: Buffer.byteLength(body, 'utf8'),
-    bodyTruncated: false, bodySha256: '0'.repeat(64), durationMs: 2, personaHandle: null,
-    observation: { origin: ORIGIN, finalOrigin: ORIGIN, status, headers: { 'content-type': mediaType }, setCookies: [], bodyPreview: body.slice(0, 256), bodyBytes: Buffer.byteLength(body, 'utf8') },
-  } as unknown as BrokerExchangeResult)
-
-  const fakeBroker = {
-    async executeHttp(req: { method?: string; pathAndQuery: string }): Promise<BrokerExchangeResult> {
-      const m = (req.method ?? 'GET').toUpperCase()
-      const p = req.pathAndQuery
-      if (p === '/') return makeEx(m, p, 200, 'text/html', '<html><body><script src="/assets/app.js"></script><a href="/api/${e}">bad</a><a href="/api/$%7Be%7D">bad2</a></body></html>')
-      if (p === '/assets/app.js') return makeEx(m, p, 200, 'application/javascript', bundleJs)
-      return makeEx(m, p, 404, 'text/plain', 'not found')
-    },
-  } as unknown as RequestBroker
-
-  await runPhase0Recon({
-    storage, runId, scopeRevision: run.scopeRevision, tier: 2, origins: [ORIGIN],
-    budgetRequests: 300, broker: fakeBroker,
-    grant: { canRead: () => true, canWrite: () => true, personas: new Map() } as unknown as Grant,
-    signal: new AbortController().signal, assignmentId: worker.id,
-  })
-
-  const endpoints = storage.listEndpoints(runId, { limit: 200 })
-  for (const ep of endpoints) {
-    assert.equal(hasUnexpandedJsTemplateArtifact(ep.pathTemplate), false, `template artifact leaked into endpoints: ${ep.method} ${ep.pathTemplate}`)
-  }
-  assert.ok(endpoints.some(ep => ep.pathTemplate === '/api/v1/widgets' && ep.method === 'POST'))
-
-  // Generic structural collection -> member -> sub-route grouping emits edges for non-fintech `widgets` + `qux`
-  const facts = storage.listFacts(runId, { includeTainted: false, limit: 100 })
-  const catalog = {
-    apiDependencies: facts
-      .filter(f => f.origin === ORIGIN && f.data?.subkind === 'runtime_api_dependencies' && Array.isArray(f.data?.apiDependencies))
-      .flatMap(f => f.data!.apiDependencies as Array<{ producer: string; consumer: string }>),
-  }
-  assert.ok(
-    catalog.apiDependencies.some(d => d.producer.includes('/api/v1/widgets') && d.consumer.includes('/api/v1/widgets/{widgetId}') && !d.consumer.includes('/qux')),
-    `expected structural collection->member edge on widgets, got ${JSON.stringify(catalog.apiDependencies)}`,
-  )
-  assert.ok(
-    catalog.apiDependencies.some(d => d.producer.includes('/api/v1/widgets/{widgetId}') && d.consumer.includes('/api/v1/widgets/{widgetId}/qux')),
-    `expected structural member->subroute edge on widgets/qux, got ${JSON.stringify(catalog.apiDependencies)}`,
-  )
-})

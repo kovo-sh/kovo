@@ -281,7 +281,6 @@ export class TeamController {
 describe('C21 physical budget ceilings', async () => {
   const b = await import('../src/server/run-safety-budgets.ts')
   it('registers generous OOM ceilings', () => {
-    assert.equal(b.NEXT_ACTIONS_PER_ORIGIN_MAX, 2_000)
     assert.equal(b.MAX_SINK_CALL_DEPTH, 5)
     assert.equal(b.APP_KNOWLEDGE_BRIEFING_MAX_CHARS, 64_000)
   })

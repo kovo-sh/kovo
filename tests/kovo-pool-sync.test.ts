@@ -184,21 +184,28 @@ describe('kovo-pool-sync: args and node discovery', () => {
       '--with-image',
       '--json',
     ])
-    assert.deepEqual(o.nodes, ['kovo-worker-1', 'kovo-worker-2'])
+    assert.deepEqual(o.nodes, [
+      { name: 'kovo-worker-1', host: 'kovo-worker-1' },
+      { name: 'kovo-worker-2', host: 'kovo-worker-2' },
+    ])
     assert.equal(o.check && o.withCreds && o.withImage && o.json, true)
     assert.throws(() => opts(['--nodes', 'a;rm -rf']), /invalid --nodes/)
     assert.throws(() => opts(['--bogus']), /Unknown option/)
+    for (const bad of ['w1=', '=host', 'w1=a=b', 'w1=a;b'])
+      assert.throws(() => opts(['--nodes', bad]), /invalid --nodes/, bad)
     assert.throws(() => opts(['--remote-data-dir', 'rel/path']), /invalid remote repo dir/)
   })
 
   it('--nodes overrides pool.json; pool.json is parsed with the compute-pool schema and skips local', () => {
     const fx = fixture()
-    const fromFile = ps.resolveNodes(opts([]), { env: fx.env })
+    const fromFile = ps.resolveNodes(opts([]), { env: fx.env }).nodes
     assert.deepEqual(
       fromFile.map((n: { name: string; foundryDir: string }) => [n.name, n.foundryDir]),
       [['w1', join(fx.remote, 'foundry')]],
     )
-    const explicit = ps.resolveNodes(opts(['--nodes', 'local,kovo-worker-3']), { env: fx.env })
+    const explicit = ps.resolveNodes(opts(['--nodes', 'local,kovo-worker-3']), {
+      env: fx.env,
+    }).nodes
     assert.deepEqual(
       explicit.map((n: { host: string; repoDir: string }) => [n.host, n.repoDir]),
       [['kovo-worker-3', '~/guardian-lab/repo']],
@@ -210,6 +217,65 @@ describe('kovo-pool-sync: args and node discovery', () => {
         }),
       /does not exist/,
     )
+  })
+
+  it('--nodes accepts name=host: the node keeps its pool name and ssh targets the host alias', () => {
+    const fx = fixture()
+    const { nodes, warnings } = ps.resolveNodes(opts(['--nodes', 'w1=kovo-worker-1.lan,w2']), {
+      env: fx.env,
+    })
+    assert.deepEqual(
+      nodes.map((n: { name: string; host: string }) => [n.name, n.host]),
+      [
+        ['w1', 'kovo-worker-1.lan'],
+        ['w2', 'w2'],
+      ],
+    )
+    assert.deepEqual(warnings, [])
+  })
+
+  it('a legacy pool.json never shadows compute-pool.json / KOVO_COMPUTE_POOL; alone it is read with a warning', () => {
+    const stateDir = fresh('state')
+    const legacy = join(stateDir, 'pool.json')
+    writeFileSync(legacy, JSON.stringify({ nodes: [{ name: 'legacy-w', host: 'legacy-host' }] }))
+    const env = { HOME: fresh('home'), KOVO_STATE_DIR: stateDir }
+    const names = (e: Record<string, string>) => {
+      const r = ps.resolveNodes(opts([]), { env: e })
+      return [r.nodes.map((n: { name: string }) => n.name), r.warnings]
+    }
+    const [alone, aloneWarn] = names(env)
+    assert.deepEqual(alone, ['legacy-w'])
+    assert.match(
+      aloneWarn[0],
+      /legacy .*pool\.json is deprecated: rename it to .*compute-pool\.json/,
+    )
+
+    const [fromEnv, envWarn] = names({ ...env, KOVO_COMPUTE_POOL: 'local,registry-w' })
+    assert.deepEqual(fromEnv, ['registry-w'])
+    assert.match(envWarn[0], /pool\.json ignored: KOVO_COMPUTE_POOL is the pool registry/)
+
+    writeFileSync(join(stateDir, 'compute-pool.json'), JSON.stringify(['local', 'file-w']))
+    const [fromFile, fileWarn] = names(env)
+    assert.deepEqual(fromFile, ['file-w'])
+    assert.match(fileWarn[0], /pool\.json ignored: .*compute-pool\.json is the pool registry/)
+
+    rmSync(legacy)
+    assert.deepEqual(names(env), [['file-w'], []])
+  })
+
+  it('discovers the local foundry at <repo>/foundry, then the repo sibling, then the home layouts', () => {
+    const lab = fresh('lab')
+    const repo = join(lab, 'repo')
+    const home = join(lab, 'home')
+    const gitDir = (d: string) => mkdirSync(join(d, '.git'), { recursive: true })
+    assert.equal(ps.localFoundryRoot({}, home, repo), null)
+    gitDir(join(home, 'foundry'))
+    assert.equal(ps.localFoundryRoot({}, home, repo), join(home, 'foundry'))
+    gitDir(join(lab, 'foundry'))
+    assert.equal(ps.localFoundryRoot({}, home, repo), join(lab, 'foundry'))
+    gitDir(join(repo, 'foundry'))
+    assert.equal(ps.localFoundryRoot({}, home, repo), join(repo, 'foundry'))
+    assert.equal(ps.localFoundryRoot({ KOVO_FOUNDRY_DIR: '/x/f' }, home, repo), '/x/f')
   })
 })
 
@@ -377,6 +443,51 @@ describe('kovo-pool-sync: credential mirror', () => {
     assert.equal(statSync(credPath).mode & 0o777, 0o600)
   })
 
+  it('a stale remote model shape (32K window, max tokens, thinking level, costs) is drift and converges', async () => {
+    const fx = fixture()
+    const dataDir = await localData(fx.dir)
+    const remoteData = join(fx.dir, 'remote-data')
+    const argv = ['--with-creds', '--data-dir', dataDir, '--remote-data-dir', remoteData]
+    await ps.poolSync(opts(argv), { env: fx.env, run: fx.run })
+    const shape = (dir: string) => {
+      const storage = new Store(dir, { autoRecover: false })
+      try {
+        const row = storage.modelProfileRows.list().find(r => r.name === 'Router')!
+        const { contextWindow, maxTokens, thinkingLevel } = row
+        const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = row
+        const costs = { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok }
+        return { id: row.id, contextWindow, maxTokens, thinkingLevel, ...costs }
+      } finally {
+        storage.close()
+      }
+    }
+    const want = shape(dataDir)
+    const stale = {
+      contextWindow: 32_768,
+      maxTokens: 4_096,
+      thinkingLevel: 'off' as const,
+      inputCostPerMtok: 0,
+      cachedInputCostPerMtok: 0,
+      outputCostPerMtok: 0,
+    }
+    const remote = new Store(remoteData, { autoRecover: false })
+    try {
+      remote.modelProfileRows.update(want.id, stale)
+    } finally {
+      remote.close()
+    }
+    const check = await ps.poolSync(opts([...argv, '--check']), { env: fx.env, run: fx.run })
+    const c = check.nodes[0].creds
+    assert.deepEqual([c.state, c.profiles[0].row, check.exitCode], ['drift', 'drift', 1])
+    assert.deepEqual(shape(remoteData), { id: want.id, ...stale }, 'check never writes')
+    // Only MIRRORED_ROW_FIELDS are written onto an existing row: convergence proves every one is mirrored.
+    const fixed = await ps.poolSync(opts(argv), { env: fx.env, run: fx.run })
+    const f = fixed.nodes[0].creds
+    assert.deepEqual([f.state, f.profiles[0].applied, fixed.exitCode], ['synced', ['row'], 0])
+    assert.deepEqual(shape(remoteData), want)
+    assert.ok(ps.MIRRORED_ROW_FIELDS.includes('contextWindow'))
+  })
+
   it('assertSyncableCredential / buildCredsPayload refuse PAT-shaped and path-shaped ids', () => {
     for (const id of [
       'github.pat',
@@ -420,7 +531,16 @@ describe('kovo-pool-sync: CLI', () => {
     const r = spawnSync(process.execPath, [SCRIPT, '--check', '--json'], { env, encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     const out = JSON.parse(r.stdout)
-    assert.deepEqual(Object.keys(out), ['schema', 'mode', 'ok', 'exitCode', 'local', 'nodes'])
+    assert.deepEqual(Object.keys(out), [
+      'schema',
+      'mode',
+      'ok',
+      'warnings',
+      'exitCode',
+      'local',
+      'nodes',
+    ])
+    assert.deepEqual(out.warnings, [])
     assert.deepEqual([out.schema, out.mode, out.ok], ['kovo-pool-sync/v1', 'check', true])
     assert.deepEqual(Object.keys(out.local), ['branch', 'guardian', 'foundry', 'image', 'creds'])
     assert.deepEqual(Object.keys(out.nodes[0]), [
@@ -441,6 +561,27 @@ describe('kovo-pool-sync: CLI', () => {
     assert.equal(
       spawnSync(process.execPath, [SCRIPT, '--nope'], { env, encoding: 'utf8' }).status,
       2,
+    )
+  })
+
+  it('a sole legacy pool.json still drives the run end to end, with a rename warning on stderr', () => {
+    const fx = fixture()
+    const sshShim = join(fx.fakeBin, 'ssh-shim')
+    writeExec(
+      sshShim,
+      '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\nshift 2\n[ -n "$1" ] || exit 0\nexec sh -c "$1"\n',
+    )
+    mkdirSync(fx.env.KOVO_STATE_DIR, { recursive: true })
+    copyFileSync(fx.env.KOVO_POOL_CONFIG, join(fx.env.KOVO_STATE_DIR, 'pool.json'))
+    const { KOVO_POOL_CONFIG: _file, ...base } = { ...fx.env, ...fx.remoteEnv, HOME: fx.home }
+    const env = { ...base, KOVO_SSH_BIN: sshShim }
+    const r = spawnSync(process.execPath, [SCRIPT, '--check', '--json'], { env, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    const out = JSON.parse(r.stdout)
+    assert.deepEqual([out.ok, out.nodes[0].node, out.warnings.length], [true, 'w1', 1])
+    assert.match(
+      r.stderr,
+      /warning: legacy .*pool\.json is deprecated: rename it to .*compute-pool\.json/,
     )
   })
 })

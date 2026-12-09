@@ -323,7 +323,6 @@
     "src/server/github-auth.ts": "remediation",
     "src/server/graph-coordinator.ts": "orchestration",
     "src/server/host-fact-log.ts": "kernel",
-    "src/server/invariant-runtime-parity.ts": "discovery",
     "src/server/kill-switch.ts": "core",
     "src/server/lab-proxy.ts": "runtime",
     "src/server/lab-runner.ts": "runtime",

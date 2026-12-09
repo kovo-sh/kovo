@@ -5,7 +5,7 @@
  * 1. `ExecReconPlanner.runPhase0IfNeeded` (run before the engine on unseeded black-box scans) persists
  *    `phase0CompletedAt` and is a request-free no-op on the fallback re-entry.
  * 2. Live dyad.sh dogfood (run 8de9d638): linked GitHub repos / JSON OpenAPI specs must NOT skip the pre-engine
- *    Phase-0 crawl (white-box + authenticated scans still need the live/browser surface), persona-allowlisted
+ *    Phase-0 root probe (white-box + authenticated scans still need the live surface), persona-allowlisted
  *    origins are crawled first, and a pre-seeded declared surface only skips Phase-0 when it covers them.
  */
 import assert from 'node:assert/strict'
@@ -209,6 +209,7 @@ describe('needsPhase0BeforeV9 on white-box + authenticated scans (dyad.sh 8de9d6
     assert.ok(prepared.phase0CompletedAt)
     assert.equal(order[0], personaOrigin, 'persona-allowlisted origin must be crawled first within the Phase-0 pool')
     assert.deepEqual(new Set(order), new Set(origins), 'every approved origin is still crawled')
-    assert.ok(browserVisits.some(v => v.origin === personaOrigin), 'tier-2 Phase-0 must browser-crawl the persona-allowlisted origin')
+    // Phase-0 is a raw root probe + declared-spec ingestion; browser navigation belongs to the LLM (`kovo.browser`).
+    assert.deepEqual(browserVisits, [], 'tier-2 Phase-0 must not drive the browser (root-probe only)')
   })
 })

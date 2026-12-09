@@ -38,6 +38,8 @@ function tmp(): string {
   tmpRoots.push(d)
   return d
 }
+// Hermetic state for the whole file (and every child inheriting process.env): never ~/.config/kovo/pool-events.jsonl.
+process.env.KOVO_STATE_DIR = join(tmp(), 'state')
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     encoding: 'utf8',
@@ -79,10 +81,13 @@ const JSONL_OK = [
  * Fake codex: reads the stdin prompt, echoes whether MARKER-7c1 arrived on stdin (never argv), records argv,
  * and with `--yolo` creates a file in its `-C` dir (exercises the host commit).
  */
-function fakeCodex(dir: string, { fail = false, selfCommit = false } = {}) {
+function fakeCodex(
+  dir: string,
+  { fail = false, selfCommit = false, failMessage = 'boom', exit = 0 } = {},
+) {
   const bin = join(dir, 'fake-codex.cjs')
   const events = fail
-    ? `[{type:'thread.started',thread_id:'t'},{type:'turn.failed',error:{message:'boom'}}]`
+    ? `[{type:'thread.started',thread_id:'t'},{type:'turn.failed',error:{message:${JSON.stringify(failMessage)}}}]`
     : `[{type:'thread.started',thread_id:'t'},{type:'item.completed',item:{type:'agent_message',text}},` +
       `{type:'turn.completed',usage:{input_tokens:5,output_tokens:2}}]`
   writeFileSync(
@@ -102,6 +107,7 @@ process.stdin.on('data', c => (stdin += c)).on('end', () => {
   }
   const text = 'stdin-marker=' + stdin.includes('MARKER-7c1') + ' argv-marker=' + argv.join(' ').includes('MARKER-7c1')
   for (const e of ${events}) process.stdout.write(JSON.stringify(e) + '\\n')
+  process.exitCode = ${exit}
 })
 `,
   )
@@ -317,6 +323,43 @@ describe('runCodexWorker (fake codex binary)', () => {
     assert.equal(res.exitCode, 1)
     assert.equal(res.reason, 'codex-turn-failed')
     assert.equal(res.error, 'boom')
+  })
+
+  it('a hardware-key attestation turn failure is codex-turn-failed:hardware_key_gate, even on a non-zero exit', async () => {
+    for (const failMessage of [
+      'Hardware key attestation failed',
+      'hardware-backed security key required',
+    ]) {
+      const dir = tmp()
+      const bin = fakeCodex(dir, { fail: true, failMessage, exit: 1 })
+      const env = { ...process.env, KOVO_DISPATCH_CODEX_BIN: bin, KOVO_DISPATCH_LOG_DIR: dir }
+      const res = await codex.runCodexWorker({
+        mode: 'research',
+        model: 'sol',
+        worktree: dir,
+        prompt: 'x',
+        env,
+      })
+      assert.deepEqual(
+        [res.exitCode, res.reason],
+        [1, codex.CODEX_HARDWARE_KEY_GATE_REASON],
+        failMessage,
+      )
+      assert.equal(res.reason, 'codex-turn-failed:hardware_key_gate')
+    }
+  })
+
+  it('local placement requires the codex capability: a missing CLI fails fast with requires_codex (no spawn)', () => {
+    const dir = tmp()
+    const env = {
+      KOVO_DISPATCH_CODEX_BIN: join(dir, 'absent', 'codex'),
+      KOVO_DISPATCH_LOG_DIR: join(dir, 'logs'),
+    }
+    const args = ['--model', 'sol', '--mode', 'research', '--worktree', dir, '--prompt', 'x']
+    const r = cli(DISPATCH_WORKER, args, dir, env)
+    assert.equal(r.code, 1, r.stderr)
+    assert.match(r.stdout, /^\[dispatch-codex\] DONE status=error exit=1 .* reason=requires_codex /)
+    assert.equal(existsSync(join(dir, 'argv.json')), false)
   })
 
   it('implement: the host commits the worktree diff after a clean exit', async () => {
@@ -760,8 +803,8 @@ process.stdin.resume().on('end', () => {
 })
 
 // ---------------------------------------------------------------------------------------------
-// CODEX-LOCAL-ONLY: every codex job runs on the local machine (any --pool); the `codex` node capability
-// probe stays an advisory pool-scheduler signal (`pick --require-cap`, `status` CAPS).
+// CODEX-LOCAL-ONLY: every codex job runs on the local machine (any --pool); only the `local` node can advertise the
+// `codex` capability (remote probes never do), so `pick --require-cap codex` can only ever place on local.
 // ---------------------------------------------------------------------------------------------
 const POOL_SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
@@ -883,29 +926,27 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
     assert.match(review.stderr, /R3-05/)
   })
 
-  it('selectNode + the run-batch ledger seam skip a node without the codex capability', () => {
-    const nodes = [
+  it('selectNode + the run-batch ledger seam: remote nodes never advertise codex, only local can take it', () => {
+    const remote = [
       { name: 'kw-a', ...ps.parseRemoteProbe(probeLine(0, 0)) },
       { name: 'kw-b', ...ps.parseRemoteProbe(probeLine(4, 1)) },
     ].map(n => ({ ...n, online: true, interactive: false }))
     assert.deepEqual(
-      nodes.map(n => n.hasCodex),
-      [false, true],
+      remote.map(n => n.hasCodex === true),
+      [false, false],
+      'a remote probe reporting codex=1 is ignored (CODEX-LOCAL-ONLY)',
     )
-    assert.notEqual(
-      ps.parseRemoteProbe(probeLine(0, 1).replace(/ 1$/, '')).hasCodex,
-      true,
-      'legacy probe',
-    )
+    const local = { ...remote[1], name: 'local', local: true, hasCodex: true }
+    const nodes = [remote[0], local]
     assert.equal(
       ps.selectNode(nodes, 'coding-worker').node,
       'kw-a',
-      'idler node wins without a cap',
+      'headless idler wins without a cap',
     )
     const d = ps.selectNode(nodes, 'coding-worker', {}, { requiredCap: 'codex' })
-    assert.equal(d.node, 'kw-b')
+    assert.equal(d.node, 'local')
     assert.deepEqual(d.rejected, [{ node: 'kw-a', reason: 'requires_codex' }])
-    const none = ps.selectNode([nodes[0]], 'coding-worker', {}, { requiredCap: 'codex' })
+    const none = ps.selectNode(remote, 'coding-worker', {}, { requiredCap: 'codex' })
     assert.equal(none.action, 'wait')
     assert.equal(none.reason, 'no_eligible_node')
     assert.throws(
@@ -915,14 +956,14 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
     // run-batch's lease transaction forwards the job's requiredCap (kovo-dispatch runBatchJob field).
     const ledger = rb.createInflightLedger({ store: leases.createMemoryLeaseStore() })
     const job = { name: 'rp-x', kind: 'coding-worker', requiredCap: 'codex' }
-    assert.equal(ledger.place(job, { nodes }).decision.node, 'kw-b')
+    assert.equal(ledger.place(job, { nodes }).decision.node, 'local')
     ledger.remove(job)
     const claudeJob = { name: 'rp-y', kind: 'coding-worker' }
     assert.equal(ledger.place(claudeJob, { nodes }).decision.node, 'kw-a')
     ledger.remove(claudeJob)
   })
 
-  it('pool-scheduler pick --require-cap codex / status CAPS over a real ssh probe (shim)', () => {
+  it('pool-scheduler pick --require-cap codex / status CAPS over a real ssh probe (shim): remote never codex', () => {
     const lab = poolLab({ 'kw-a': probeLine(0, 0), 'kw-b': probeLine(4, 1) })
     const pick = (...extra: string[]) => {
       const r = cli(
@@ -937,13 +978,13 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
     assert.equal(plain.code, 0, plain.stderr)
     assert.equal(plain.d.node, 'kw-a')
     const capped = pick('--require-cap', 'codex')
-    assert.equal(capped.code, 0, capped.stderr)
-    assert.equal(capped.d.node, 'kw-b')
-    assert.deepEqual(capped.d.rejected, [{ node: 'kw-a', reason: 'requires_codex' }])
-    assert.match(readFileSync(lab.env.PROBE_LOG, 'utf8'), /command -v codex/)
-    const none = pick('--require-cap', 'codex', '--exclude-node', 'kw-b')
-    assert.equal(none.code, 3)
-    assert.equal(none.d.reason, 'no_eligible_node')
+    assert.equal(capped.code, 3, capped.stderr)
+    assert.equal(capped.d.reason, 'no_eligible_node')
+    assert.deepEqual(capped.d.rejected, [
+      { node: 'kw-a', reason: 'requires_codex' },
+      { node: 'kw-b', reason: 'requires_codex' },
+    ])
+    assert.doesNotMatch(readFileSync(lab.env.PROBE_LOG, 'utf8'), /command -v codex/)
     const bad = pick('--require-cap', 'gpu')
     assert.equal(bad.code, 2)
     const status = cli(POOL_SCHEDULER, ['status'], lab.root, lab.env)
@@ -956,7 +997,7 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
         .split(/\s+/)
         .at(-1)
     assert.equal(caps('kw-a'), 'claude,docker')
-    assert.equal(caps('kw-b'), 'claude,codex,docker')
+    assert.equal(caps('kw-b'), 'claude,docker', 'CODEX-LOCAL-ONLY: no remote codex cap')
   })
 
   it('local probe: codex via the mise shim under $HOME counts; resolveCodexBin spawns the same binary', async () => {
@@ -1032,7 +1073,7 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
     assert.equal(git(repo, 'status', '--porcelain'), '')
   })
 
-  it('pool-join preflight reports the codex capability (mise shim) and WARNs when it is missing', () => {
+  it('pool-join preflight never probes codex on a remote node (local-only) and resolves CLIs via the mise shims', () => {
     const { root, repo } = makeRepo()
     const bin = join(root, 'bin')
     mkdirSync(bin)
@@ -1075,15 +1116,16 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
     const bare = tmp()
     const missing = run(bare)
     assert.equal(missing.status, 1, missing.stderr)
-    assert.match(missing.stdout, /PREFLIGHT node=kw-c .* codex=missing/)
-    assert.match(missing.stdout, /WARN node=kw-c codex CLI not found/)
+    assert.match(missing.stdout, /PREFLIGHT node=kw-c .* claude=missing/)
+    assert.doesNotMatch(missing.stdout + missing.stderr, /codex=|codex CLI/)
     const withShim = tmp()
     const shim = join(withShim, '.local', 'share', 'mise', 'shims')
     mkdirSync(shim, { recursive: true })
-    exe(join(shim, 'codex'), 'exit 0')
+    exe(join(shim, 'claude'), 'exit 0')
     const ok = run(withShim)
-    assert.match(ok.stdout, /PREFLIGHT node=kw-c .* codex=ok/)
-    assert.doesNotMatch(ok.stdout, /codex CLI not found/)
-    assert.match(ok.stdout, /FAILED node=kw-c step=preflight reason=docker-unreachable/)
+    assert.match(ok.stdout, /PREFLIGHT node=kw-c .* claude=ok/)
+    assert.doesNotMatch(ok.stdout + ok.stderr, /codex=|codex CLI/)
+    assert.match(ok.stdout, /FAILED node=kw-c step=preflight reason=.*docker-unreachable/)
+    assert.match(ok.stdout, /^ssh -t kw-c 'sudo .*usermod -aG docker/m)
   })
 })

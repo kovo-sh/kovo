@@ -14,19 +14,12 @@ import {
   selectWorkspaceFiles,
   workspaceEnumerationCeiling,
 } from '../../workspace-file-budget.ts'
-import { extractHtmlLinksAndScripts, parseJsonOrYaml } from './surface-parsers.ts'
+import { parseJsonOrYaml } from './surface-parsers.ts'
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
-const MAX_HTML_BYTES = 2 * 1024 * 1024
 
 interface ParseDocumentPayload {
   text: string
-  maxBytes?: number
-}
-
-interface ExtractHtmlPayload {
-  html: string
-  origin: string
   maxBytes?: number
 }
 
@@ -215,14 +208,6 @@ async function executeDiscoveryTask(kind: string, payload: unknown): Promise<unk
       }
       admitTextBytes(req.text, req.maxBytes, MAX_DOCUMENT_BYTES, 'Document input')
       return parseJsonOrYaml(req.text)
-    }
-    case 'extract_html': {
-      const req = (payload ?? {}) as ExtractHtmlPayload
-      if (typeof req.html !== 'string' || typeof req.origin !== 'string') {
-        throw new Error('extract_html requires html and origin strings')
-      }
-      admitTextBytes(req.html, req.maxBytes, MAX_HTML_BYTES, 'HTML input')
-      return extractHtmlLinksAndScripts(req.html, req.origin)
     }
     case 'grep_source':
       return scanGrepSourceTree(admitGrepSourceRequest(payload))

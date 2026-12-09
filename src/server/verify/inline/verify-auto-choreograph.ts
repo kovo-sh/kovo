@@ -275,12 +275,21 @@ function collectWitnessCandidates(factLog: HostFactLog, termFact: HostExchangeFa
   const factReqs = facts.map(f => requestFromFact(f, 'privileged_control', true, true)).filter(accept)
   return [...explicitReqs, ...orderByEntityFitness(factReqs, termFact.pathAndQuery, r => r.path)]
 }
-/** Pick canonical baseline collection read ONLY from explicit arms, attacker's own facts (never victim's!), or REST parent path. */
+/**
+ * Pick canonical baseline collection read ONLY from explicit arms, attacker's own facts (never victim's!), or REST parent path.
+ * `pairScope`: the attacker's + victim's attested vault tenant refs — the baseline replay rewrites each into the caller's own
+ * context, so an argument equal to one of them is own-scope for both reads (value equality, never an argument-name match).
+ */
 function resolveCanonicalBaselineArm(
-  factLog: HostFactLog, termFact: HostExchangeFact, termDecoded: DecodedRequest, probePersona: string, explicit?: readonly ExperimentArm[],
+  factLog: HostFactLog, termFact: HostExchangeFact, termDecoded: DecodedRequest, probePersona: string,
+  pairScope: ReadonlySet<string>, explicit?: readonly ExperimentArm[],
 ): ChoreographRequest | null {
   const originLc = norm(termFact.origin), attackerLc = norm(probePersona)
-  const isClean = (req: ChoreographRequest): boolean => norm(req.origin) === originLc && isCleanEmptyQueryGet({ method: req.method, path: req.path, requestHeaders: req.headers, ...(req.body !== undefined ? { requestBody: req.body } : {}) })
+  const isClean = (req: ChoreographRequest): boolean => norm(req.origin) === originLc
+    && isCleanEmptyQueryGet(
+      { method: req.method, path: req.path, requestHeaders: req.headers, ...(req.body !== undefined ? { requestBody: req.body } : {}) },
+      pairScope,
+    )
   for (const arm of explicit ?? []) {
     const req = requestFromArm(arm, 'attacker_baseline', false)
     if (decodeProtocolRequest({ origin: req.origin, method: req.method, path: req.path, headers: req.headers, ...(req.body !== undefined ? { body: req.body } : {}) }).transport === termDecoded.transport && isClean(req)) return req
@@ -296,6 +305,10 @@ function resolveCanonicalBaselineArm(
     if (parent && parent !== basePathOf(termFact.pathAndQuery)) return { role: 'attacker_baseline', origin: termFact.origin, method: 'GET', path: parent, headers: sanitizeReplayHeaders(termFact.requestHeaders, 'GET', false, false) }
   }
   return null
+}
+/** Attested vault tenant refs of the baseline-replay pair (exact values, as `isCleanEmptyQueryGet` compares them). */
+function pairTenantRefs(...personas: ReadonlyArray<ResolvedPersona | null | undefined>): ReadonlySet<string> {
+  return new Set(personas.flatMap(p => (p?.tenantRef?.trim() ? [p.tenantRef.trim()] : [])))
 }
 function matchesAnyPremise(premises: readonly IntraTenantRolePremise[] | undefined, decoded: DecodedRequest): boolean {
   return Boolean(premises?.some(p => p.hostVerified === true && (
@@ -588,7 +601,10 @@ export async function choreographMissingControls(input: ChoreographMissingContro
     const victim = findCrossTenantVictim(input.personas, probePersona, input.hostMintLedger, input.factLog, input.ownerExchangeId)
     if (!victim) return empty('no_cross_tenant_victim')
     const baseReq = !hasBoundVictimSeedInFactLog(input.factLog, probeTenant, input.hostMintLedger, victim)
-      ? resolveCanonicalBaselineArm(input.factLog, termFact, termDecoded, probePersona, input.baselineCollectionCandidates) : null
+      ? resolveCanonicalBaselineArm(
+        input.factLog, termFact, termDecoded, probePersona, pairTenantRefs(probeRec, victim), input.baselineCollectionCandidates,
+      )
+      : null
     const anchorDirect = async (): Promise<void> => {
       const vicRes = await dispatch('victim_anchor', victim.handle, requestFromFact(termFact, 'victim_setup', true, true))
       if (!vicRes || !vicRes.ok) return
@@ -612,7 +628,9 @@ export async function choreographMissingControls(input: ChoreographMissingContro
     await dispatch('after_readback', victim.handle, { ...rbReq, role: 'after_readback' })
   } else if (input.slot === 'attacker_baseline') {
     const victim = findCrossTenantVictim(input.personas, probePersona, input.hostMintLedger, input.factLog, input.ownerExchangeId)
-    const baseReq = resolveCanonicalBaselineArm(input.factLog, termFact, termDecoded, probePersona, input.baselineCollectionCandidates)
+    const baseReq = resolveCanonicalBaselineArm(
+      input.factLog, termFact, termDecoded, probePersona, pairTenantRefs(probeRec, victim), input.baselineCollectionCandidates,
+    )
     if (!victim || !baseReq) return empty(!victim ? 'no_cross_tenant_victim' : 'no_baseline_collection_arm')
     await replayBaselineSequence(victim, baseReq)
   } else if (input.slot === 'before_after_readback' || (input.slot === 'anon_denied_control' && input.oracleId === 'intra_tenant_rbac_bfla' && needsBracket())) {

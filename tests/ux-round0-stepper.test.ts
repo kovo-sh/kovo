@@ -412,8 +412,8 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     const graphSrc = readFileSync(join(REPO_ROOT, 'src/components/run/views/workflow-graph.tsx'), 'utf8')
     const formatSrc = readFileSync(join(REPO_ROOT, 'src/components/run/format.ts'), 'utf8')
 
-    assert.match(phase0Src, /storage\.event\(runId,\s*'phase0\.stage'/)
-    assert.match(phase0Src, /'phase0\.discovery'[\s\S]{0,400}frameworksDetected:\s*\[\.\.\.frameworksDetected\]/)
+    assert.match(phase0Src, /storage\.event\(params\.runId,\s*'phase0\.stage'/)
+    assert.match(phase0Src, /'phase0\.discovery'[\s\S]{0,400}frameworksDetected:/)
 
     for (const [name, src] of [
       ['workflow-inspector.tsx', inspectorSrc],

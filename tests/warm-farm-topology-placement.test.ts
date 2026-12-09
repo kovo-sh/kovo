@@ -15,13 +15,17 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 type Mod = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// Hermetic state for the whole file (and every child inheriting process.env): never ~/.config/kovo/pool-events.jsonl.
+const STATE_ROOT = mkdtempSync(join(tmpdir(), 'wf-topology-state-'))
+process.env.KOVO_STATE_DIR = STATE_ROOT
+after(() => rmSync(STATE_ROOT, { recursive: true, force: true }))
 const load = async (rel: string): Promise<Mod> => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const topo = await load('scripts/lib/warm-farm-topology.mjs')
 const place = await load('scripts/lib/warm-farm-placement.mjs')
@@ -557,6 +561,10 @@ describe('pool-kvm-run.mjs: headlessOnly + 45m renewable lease', () => {
       [true, 'kovo-worker-1', 'kvm-cert'],
     )
     assert.deepEqual([report.leaseTtlMs, report.renewEveryMs], [45 * MIN, 15 * MIN])
+    // One TTL source: pool-scheduler pick (pool-profiles) and pool-kvm-run (warm-farm-placement) agree.
+    const ps = await load('scripts/pool-scheduler.mjs')
+    assert.equal(place.KVM_LEASE_TTL_MS, ps.leaseTtlMs(place.KVM_JOB_KIND))
+    assert.equal(ps.leaseTtlMs('kvm-cert'), 45 * MIN)
     const [{ job, live }] = seen as [Mod]
     assert.equal(job.host, 'kovo-worker-1')
     assert.equal(job.jobKind, 'kvm-cert')

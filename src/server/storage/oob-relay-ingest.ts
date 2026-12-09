@@ -53,6 +53,11 @@ export abstract class OobRelayIngest extends OobRelayState {
     )
   }
 
+  /** Operator-configured source allowlist (relay option, else public profile); `[]` means deny-all, never allow-all. */
+  private configuredAllowlist(): string[] {
+    return this.defaultAllowlist.length ? this.defaultAllowlist : this.profile.allowlist
+  }
+
   subscribe(input: OobSubscriptionInput): OobSubscription {
     this.assertOpen()
     const runId = assertValidRunId(input.runId, 'OobRelay.subscribe')
@@ -65,9 +70,7 @@ export abstract class OobRelayIngest extends OobRelayState {
       Math.max(immediateMs, input.windowMs ?? this.defaultWindowMs),
       maxWindowMs,
     )
-    const allowlist =
-      input.allowlist ??
-      (this.defaultAllowlist.length ? this.defaultAllowlist : this.profile.allowlist)
+    const allowlist = input.allowlist ?? this.configuredAllowlist()
     return this.repo.transaction(() => {
       const existing = this.repo.subscriptionForBinding(runId, input.canaryId, input.artifact)
       if (existing) {
@@ -280,8 +283,12 @@ export abstract class OobRelayIngest extends OobRelayState {
     if (!known) return reject('unknown_token')
 
     const subscriptions = this.subscriptionsForToken(token).filter(sub => sub.status === 'pending')
-    const allowlist = subscriptions.flatMap(sub => sub.allowlist)
-    const effectiveAllowlist = allowlist.length > 0 ? allowlist : this.defaultAllowlist
+    // Pending subscriptions carry their own (subscribe-time) allowlists; an empty or malformed one stays deny-all and
+    // never falls back to a wider default. Binding-only tokens use the configured relay allowlist (empty => deny-all).
+    const effectiveAllowlist =
+      subscriptions.length > 0
+        ? subscriptions.flatMap(sub => sub.allowlist)
+        : this.configuredAllowlist()
     if (!ipInAllowlist(sourceIp, effectiveAllowlist)) {
       return reject('source_not_allowlisted', { sourceIp })
     }

@@ -65,7 +65,7 @@ function makeGrant(allowedOrigins: readonly string[] = ['http://127.0.0.1:1']): 
 }
 
 test('H-6: oob.subscribe, oob.wait, oob.check, and prove.oob reject unminted, foreign, and cross-attempt tokens fail-closed', async () => {
-  const canary = new CanaryBroker()
+  const canary = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
   await canary.startLocalListener()
   const runId = `t2-h6-${randomUUID().slice(0, 8)}`
   const sessionA = new VerifyRpcServer({
@@ -163,7 +163,7 @@ test('H-6: oob.subscribe, oob.wait, oob.check, and prove.oob reject unminted, fo
 })
 
 test('M-41: oob.wait promotes its own late callback without clobbering sibling subscriptions', async () => {
-  const canary = new CanaryBroker()
+  const canary = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
   await canary.startLocalListener()
   const runId = `t2-m41-${randomUUID().slice(0, 8)}`
   const server = new VerifyRpcServer({
@@ -235,7 +235,7 @@ test('M-41: oob.wait promotes its own late callback without clobbering sibling s
 })
 
 test('M-41: silent oob.wait on one session does not prematurely consume another session pending_oob callback', async () => {
-  const canary = new CanaryBroker()
+  const canary = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
   await canary.startLocalListener()
   const sharedRunId = `t2-m41-shared-${randomUUID().slice(0, 8)}`
   const session1 = new VerifyRpcServer({

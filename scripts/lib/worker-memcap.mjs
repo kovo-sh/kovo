@@ -36,7 +36,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEFAULT_POOL } from './pool-profiles.mjs'
+import { loadPoolConfig } from './pool-registry.mts'
 
 export const WORKERS_SLICE = 'kovo-workers.slice'
 export const DEFAULT_WORKER_MEM_MAX = '12G'
@@ -84,13 +84,15 @@ function hermeticTest(env) {
 }
 
 /**
- * Node role from `KOVO_POOL_NODE` (set on pool-placed jobs) looked up in the pool registry
- * (default DEFAULT_POOL; the gate CLI passes `loadPoolConfig()`): `interactive` (or `local` with
- * `interactive` unset) -> 'local', else 'headless'. Unknown/unset node -> 'local' (tighter caps).
+ * Node role from `KOVO_POOL_NODE` (set on pool-placed jobs) looked up in the pool registry (default: the
+ * live compute-pool registry, pool-registry.mts `loadPoolConfig({ env })`, read only when `KOVO_POOL_NODE` is set,
+ * so a node enrolled by scripts/pool-join.sh gets headless caps; a malformed registry throws PoolConfigError):
+ * `interactive` (or `local` with `interactive` unset) -> 'local', else 'headless'. Unknown/unset -> 'local'.
  */
-export function nodeRole(env = process.env, registry = DEFAULT_POOL) {
+export function nodeRole(env = process.env, registry = undefined) {
   const name = String(env?.KOVO_POOL_NODE ?? '').trim()
-  const node = name && Array.isArray(registry) ? registry.find((n) => n?.name === name) : undefined
+  if (!name) return 'local'
+  const node = (registry ?? loadPoolConfig({ env: env ?? {} })).find((n) => n?.name === name)
   if (!node) return 'local'
   return (node.interactive ?? node.local) ? 'local' : 'headless'
 }
@@ -116,7 +118,7 @@ export function systemdSliceArgs(kind, role) {
  * Under `node --test` capping is off unless `KOVO_WORKER_MEM_CAP=1` (tests never create real scopes).
  * Throws `Error` with a usage message on an invalid size (callers wrap it as a usage error).
  */
-export function resolveMemCapConfig({ memMax, memTier } = {}, env = process.env, { registry = DEFAULT_POOL } = {}) {
+export function resolveMemCapConfig({ memMax, memTier } = {}, env = process.env, { registry } = {}) {
   if (memTier !== undefined && !MEM_TIERS.includes(memTier)) {
     throw new Error(`invalid --mem-tier "${memTier}" (expected one of: ${MEM_TIERS.join(', ')})`)
   }
@@ -244,7 +246,7 @@ export function resolveGateSlice({
   env = process.env,
   run = makeSystemRunner(env),
   platform = process.platform,
-  registry = DEFAULT_POOL,
+  registry = undefined,
 } = {}) {
   const role = nodeRole(env, registry)
   if (hermeticTest(env)) return { ok: false, role, reason: 'disabled:hermetic-test', argv: [] }
@@ -428,14 +430,7 @@ async function main(argv = process.argv.slice(2)) {
     process.exitCode = 2
     return
   }
-  let registry = DEFAULT_POOL
-  try {
-    const { loadPoolConfig } = await import('../pool-scheduler.mjs')
-    registry = loadPoolConfig({ env: process.env })
-  } catch (err) {
-    process.stderr.write(`worker-memcap: pool registry unavailable (${err?.message ?? err}); using DEFAULT_POOL for the node role\n`)
-  }
-  const r = resolveGateSlice({ registry })
+  const r = resolveGateSlice({})
   process.stdout.write(`${r.ok ? r.argv.join('\n') : r.reason}\n`)
   process.exitCode = r.ok ? 0 : 3
 }

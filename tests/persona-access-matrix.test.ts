@@ -1,17 +1,9 @@
 /**
- * N-persona typed access matrix: any number of personas, typed tiers only, and crawl parity with the Phase-0
- * stratification selector. Free-text labels and handles never elevate (untyped personas fail closed).
+ * N-persona typed access matrix: any number of personas, typed tiers only. Free-text labels and handles never
+ * elevate (untyped personas fail closed).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type {
-  Phase0OriginCtx,
-  Phase0RunCtx,
-} from '../src/server/discovery/providers/phase0/context.ts'
-import {
-  phase0OriginReadHelpers,
-  stratifiedCrawlPersonasFor,
-} from '../src/server/discovery/providers/phase0/stages/origin-setup.ts'
 import {
   classifyPersonaMetadata,
   personaAccessMatrix,
@@ -21,8 +13,6 @@ import {
   personaAccessRows,
   personaAccessSummary,
 } from '../src/components/project/persona-access.ts'
-
-const ORIGIN = 'https://app.example.test'
 
 const persona = (
   handle: string,
@@ -36,29 +26,6 @@ const persona = (
   roleLabel,
 })
 
-/** Crawl-time selection for one origin through the real `phase0OriginReadHelpers` persona spine. */
-function crawlSelection(personas: readonly PersonaMetadataInput[]): string[] {
-  const grantPersonas = new Map(personas.map(p => [p.handle, { ...p, originAllowlist: [ORIGIN] }]))
-  const run = {
-    host: { scoreEndpointRisk: () => 0, STATIC_ASSET_RE: /$^/ },
-    storage: {},
-    runId: 'run-slots',
-    readPagedMetrics: [],
-    scopeRevision: 0,
-    dynamicPaths: new Set<string>(),
-    grant: { personas: grantPersonas },
-    params: { personas: personas.map(p => p.handle) },
-    dynamicParams: new Map(),
-  } as unknown as Phase0RunCtx
-  const oc = {
-    origin: ORIGIN,
-    rejectedPersonas: new Set<string>(),
-    evidenceFor: () => undefined,
-  } as unknown as Phase0OriginCtx
-  phase0OriginReadHelpers(run, oc)
-  return stratifiedCrawlPersonasFor(oc)
-}
-
 /** Five custom, non-English personas: more than the retired three fixed slots. */
 const CUSTOM: readonly PersonaMetadataInput[] = [
   persona('lectora_acme', 'viewer', 'acmé', 'Lectora (solo lectura)'),
@@ -69,7 +36,7 @@ const CUSTOM: readonly PersonaMetadataInput[] = [
 ]
 
 describe('typed N-persona access matrix', () => {
-  test('renders every one of 5 custom non-English personas with typed tiers and crawl parity', () => {
+  test('renders every one of 5 custom non-English personas with typed tiers', () => {
     const matrix = personaAccessMatrix(CUSTOM)
     assert.equal(matrix.personas.length, CUSTOM.length)
     assert.deepEqual(
@@ -85,14 +52,6 @@ describe('typed N-persona access matrix', () => {
     assert.deepEqual(matrix.tenants.sort(), ['acmé', 'ベータ', 'гамма'].sort())
     assert.equal(matrix.crossPrivilegeReady, true)
     assert.equal(matrix.crossTenantReady, true)
-    const crawl = crawlSelection(CUSTOM)
-    assert.deepEqual(
-      matrix.personas
-        .filter(p => p.crawlSelected)
-        .map(p => p.handle)
-        .sort(),
-      [...crawl].sort(),
-    )
     const rows = personaAccessRows(matrix)
     assert.equal(rows.size, CUSTOM.length)
     assert.equal(rows.get('管理者_beta')?.tierLabel, 'Elevated')

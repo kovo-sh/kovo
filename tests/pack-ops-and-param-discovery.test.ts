@@ -1,10 +1,9 @@
 /**
- * Pack suite: Operational hardening (M4 ops) and structural, provenance-aware parameter discovery.
+ * Pack suite: Operational hardening (M4 ops).
  *
- * Test-Suite v2 Phase 2 consolidation: folds these legacy ticket-named suites (one `describe`
+ * Test-Suite v2 Phase 2 consolidation: folds this legacy ticket-named suite (one `describe`
  * block per former file; helpers and hooks stay scoped to their block):
  *   - tests/v7-m4-ops.test.ts
- *   - tests/v7-param-discovery.test.ts
  */
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
@@ -19,11 +18,10 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { type Grant, RequestBroker, type Transport } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -33,14 +31,6 @@ import {
   verifyScopeManifest,
 } from '../src/server/core/scope/policy.ts'
 import { buildCoverageGapReport, formatCoverageGapMarkdown } from '../src/server/discovery/audit/coverage-gaps.ts'
-import {
-  compareDiscoveredParams,
-  isUsefulParamForLocation,
-  listEndpointsPaged,
-  paramDiscoveryConfidence,
-  paramProvenanceOfSource,
-  runPhase0Recon,
-} from '../src/server/discovery/providers/phase0-recon.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import {
   exportRunReceiptBundle,
@@ -60,7 +50,6 @@ import {
   retestRuns,
 } from '../src/server/storage/schema.ts'
 import { Store, TenantIsolationError } from '../src/server/store.ts'
-import { makeLabGrant, makeStore, setupApprovedRun, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
 
 describe('M4 operational hardening (formerly v7-m4-ops)', () => {
   const appOrigin = 'https://target.example.test'
@@ -987,150 +976,5 @@ describe('M4 operational hardening (formerly v7-m4-ops)', () => {
       storage.close()
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-})
-
-describe('structural parameter discovery (formerly v7-param-discovery)', () => {
-  /**
-   * v7 parameter discovery — structural, provenance-aware params for randomized surfaces.
-   *
-   * Layer-2 held-out surfaces may randomize a search/filter parameter name so it never appears
-   * verbatim on the wire. Recon still has evidence the crawler already collected (URL query keys,
-   * form fields, client-bundle literals, response field names, same-origin redirects). Those names
-   * are attached with a provenance: `observed` (wire/declaration/verified differential) or `inferred`
-   * (bundle literal, response field, route vocabulary). An inferred name only lets the floor form a
-   * hypothesis; it is never enough to confirm one.
-   *
-   * Fixtures are synthetic; no benchmark route or challenge literal appears here.
-   */
-
-  const BASE = '/api/v7'
-
-  async function withLocalLab<T>(fn: () => Promise<T>): Promise<T> {
-    return withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, fn)
-  }
-
-  function json(res: ServerResponse, status: number, body: unknown): void {
-    res.statusCode = status
-    res.setHeader('Content-Type', 'application/json')
-    res.end(JSON.stringify(body))
-  }
-
-  /** Root shell: a bundle plus links, in either arrival order. */
-  function shell(options: { links: string[]; reverse?: boolean }): string {
-    const links = options.reverse ? [...options.links].reverse() : options.links
-    return `<html><body><script src="/app.js"></script>${links
-      .map(href => `<a href="${href}">link</a>`)
-      .join('')}</body></html>`
-  }
-
-  async function runRecon(
-    t: TestContext,
-    label: string,
-    handler: (req: IncomingMessage, res: ServerResponse) => boolean,
-  ): Promise<{ storage: Store; runId: string; origin: string; result: Awaited<ReturnType<typeof runPhase0Recon>> }> {
-    const fx = await startHttpFixture(t, (req, _body, res) => {
-      if (handler(req, res)) return
-      res.statusCode = 404
-      res.setHeader('Content-Type', 'text/plain')
-      res.end('not found')
-    })
-    const { storage } = makeStore(t, `kovo-v7-param-discovery-${label}-`)
-    const setup = await setupApprovedRun(storage, { seeds: [fx.origin], budgetRequests: 900 })
-    const result = await withLocalLab(() => runPhase0Recon({
-      storage,
-      runId: setup.runId,
-      scopeRevision: setup.run.scopeRevision,
-      tier: 2,
-      origins: [fx.origin],
-      budgetRequests: 900,
-      broker: new RequestBroker({ rejectUnauthorized: false }),
-      grant: makeLabGrant(fx.origin, { tier: 2 }),
-      signal: AbortSignal.timeout(60_000),
-    }))
-    return { storage, runId: setup.runId, origin: fx.origin, result }
-  }
-
-  describe('v7 parameter discovery: provenance and evidence', () => {
-    test('noise filter keeps dotted JSON body fields and drops JS/UI literals', () => {
-      // A JSON body path like `filter.name` is a real injectable field; a query key never has a dot.
-      assert.equal(isUsefulParamForLocation('filter.name', 'json'), true)
-      assert.equal(isUsefulParamForLocation('filter.name', 'query'), false)
-      for (const noise of ['undefined', 'constructor', 'addEventListener', 'textContent', 'innerHTML', '$props']) {
-        assert.equal(isUsefulParamForLocation(noise, 'json'), false, `${noise} is JS/UI noise`)
-      }
-    })
-
-    test('link ?q= is observed; unrelated route invents nothing', async (t: TestContext) => {
-      const { storage, runId } = await runRecon(t, 'bundle-link', (req, res) => {
-        const url = (req.url ?? '/').split('?')[0] ?? '/'
-        if (req.method === 'GET' && url === '/') {
-          res.setHeader('Content-Type', 'text/html')
-          res.end(shell({ links: [`${BASE}/items?q=alpha`, `${BASE}/health`] }))
-          return true
-        }
-        if (req.method === 'GET' && url === `${BASE}/items`) {
-          json(res, 200, { query: String(new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? ''), items: [] })
-          return true
-        }
-        if (req.method === 'GET' && url === `${BASE}/health`) {
-          json(res, 200, { status: 'ok' })
-          return true
-        }
-        return false
-      })
-
-      const endpoints = listEndpointsPaged(storage, runId)
-      const listed = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === `${BASE}/items`)
-      assert.ok(listed, 'link-referenced route was discovered')
-      const linkParam = storage.listEndpointParams(runId, listed.id).find(param => param.name === 'q')
-      assert.ok(linkParam, 'crawled link query key was recorded')
-      assert.equal(paramProvenanceOfSource(linkParam.source), 'observed', 'link ?key= is observed')
-
-      const health = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === `${BASE}/health`)
-      assert.ok(health, 'health route was discovered')
-      assert.deepEqual(storage.listEndpointParams(runId, health.id).map(param => param.name), [],
-        'no parameter is invented when nothing supports it')
-    })
-
-    test('determinism: shuffled crawl arrival order yields the same ordered parameter set', async (t: TestContext) => {
-      const links = [`${BASE}/search?q=a`, `${BASE}/search?term=b`, `${BASE}/items?filter=c`]
-      const makeHandler = (reverse: boolean) => (req: IncomingMessage, res: ServerResponse): boolean => {
-        const url = (req.url ?? '/').split('?')[0] ?? '/'
-        if (req.method === 'GET' && url === '/') {
-          res.setHeader('Content-Type', 'text/html')
-          res.end(shell({ links, reverse }))
-          return true
-        }
-        if (req.method === 'GET' && (url === `${BASE}/search` || url === `${BASE}/items`)) {
-          json(res, 200, { items: [] })
-          return true
-        }
-        return false
-      }
-      const first = await runRecon(t, 'determinism-forward', makeHandler(false))
-      const second = await runRecon(t, 'determinism-reverse', makeHandler(true))
-      const snapshot = (outcome: Awaited<ReturnType<typeof runRecon>>) => {
-        const endpoints = listEndpointsPaged(outcome.storage, outcome.runId)
-        const rows: Array<{ endpoint: string; name: string; location: string; source: string }> = []
-        for (const endpoint of endpoints) {
-          for (const param of outcome.storage.listEndpointParams(outcome.runId, endpoint.id)) {
-            rows.push({
-              endpoint: `${endpoint.method} ${endpoint.pathTemplate}`,
-              name: param.name,
-              location: param.location,
-              source: param.source,
-            })
-          }
-        }
-        return rows
-          .sort((a, b) => a.endpoint.localeCompare(b.endpoint) || compareDiscoveredParams(
-            { name: a.name, location: a.location as never, source: a.source },
-            { name: b.name, location: b.location as never, source: b.source },
-          ))
-          .map(row => `${row.endpoint}|${row.name}|${row.location}|${paramProvenanceOfSource(row.source)}`)
-      }
-      assert.deepEqual(snapshot(second), snapshot(first), 'identical crawl input yields identical ordered params')
-    })
   })
 })

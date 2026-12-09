@@ -258,7 +258,10 @@ export function awaitH2Connect(session: ClientHttp2Session, signal: AbortSignal)
   })
 }
 
-/** Canonical HTTP/2 request headers: caller headers, header-profile gap fill, then defaults. */
+/**
+ * Canonical HTTP/2 request headers: caller headers, header-profile gap fill, then defaults.
+ * The caller's content-type (or its absence) is sent unchanged; none is invented for a body.
+ */
 export function buildH2RequestHeaders(
   config: TransportConfig,
   options: { headers?: Record<string, string>; body?: string },
@@ -271,8 +274,6 @@ export function buildH2RequestHeaders(
   if (headers['user-agent'] === undefined) headers['user-agent'] = defaultUserAgent
   if (headers.accept === undefined) headers.accept = 'text/html, application/json;q=0.9, */*;q=0.1'
   if (headers['accept-encoding'] === undefined) headers['accept-encoding'] = 'gzip, deflate, br'
-  if (options.body !== undefined && headers['content-type'] === undefined)
-    headers['content-type'] = 'application/json'
   return headers
 }
 

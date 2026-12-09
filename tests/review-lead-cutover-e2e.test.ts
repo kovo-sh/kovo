@@ -172,7 +172,7 @@ function rbacClaimPolicy(origin: string): SynthPolicy {
           'control',
           'afterRead',
         ] as const
-        const script = renderProveScript(
+        const rendered = renderProveScript(
           steps.map((s, i) => ({
             principalId: s.arguments.principalId,
             method: s.arguments.method,
@@ -184,6 +184,14 @@ function rbacClaimPolicy(origin: string): SynthPolicy {
             role: roles[i],
           })),
         )
+        // Single host settlement binds the readback only to a HOST-minted mutation canary (never a script literal):
+        // the probe's rotation label is the round's `kovo.mint('mutationCanary')` handle.
+        const literalProbeBody = `body: ${JSON.stringify(JSON.stringify({ label: MARKER }))}`
+        const script = rendered.replace(
+          literalProbeBody,
+          "body: JSON.stringify({ label: kovo.mint('mutationCanary') })",
+        )
+        if (script === rendered) throw new Error('rbac claim script: probe marker body not found')
         return {
           kind: 'tool_calls',
           label: 'rbac:kovo_prove',

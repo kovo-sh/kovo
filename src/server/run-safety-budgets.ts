@@ -482,6 +482,7 @@ export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
 } as const
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
 export { OOB_PERSONA_HINT_BUDGETS } from './core/budgets/run-safety-budgets-nonauthz.ts'
+export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { FIELD_AUTHORITY_SCAN_BUDGETS, POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
 /** C11 EntityFactory: proof-entity mints per run at the minimum run workload (scales with run workload, see below). */
 export const MAX_PROOF_MINTS_PER_RUN = 256
@@ -498,9 +499,8 @@ export const DISCOVERY_PARSE_CEILINGS = {
   /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
   policyBuilderDefinitionLines: 64,
 } as const
-// C21 physical OOM ceilings: live Next action ids per origin, entrypoint->sink call levels (entry + 2 hops), reached
-// functions per entrypoint (bounds the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
-export const NEXT_ACTIONS_PER_ORIGIN_MAX = 2_000
+// C21 physical OOM ceilings: entrypoint->sink call levels (entry + 2 hops), reached functions per entrypoint (bounds
+// the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
 export const MAX_SINK_CALL_DEPTH = 5
 export const SINK_REACH_FANOUT_MAX = 128
 /** Template sink indexing bounds (reverse include walk, live-route projection, taint fixpoint; truncation reported). */
@@ -586,16 +586,6 @@ export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
  * the file to deduplicate. Records past it are dropped and counted in `coding_swarm.probe_coverage.dropped_at_ceiling`.
  */
 export const PROBE_COVERAGE_PLANE_MAX_BYTES = 4 * 1024 * 1024
-
-/**
- * Physical browser-navigation ceilings for the stratified multi-persona Autorize harvest (`autorize-harvester.ts`):
- * bounds Chromium page visits per primary owner pass, per bootstrap persona pass, and link-expansion depth.
- */
-export const AUTORIZE_HARVEST_NAV_BUDGET = {
-  primaryPages: 24,
-  bootstrapPages: 8,
-  maxDepth: 3,
-} as const
 
 // ---- Table bindings for the resolver sub-modules (`src/server/core/budgets/run-safety-budgets-*.ts`) ----
 

@@ -61,8 +61,8 @@ test('runtime compute files never import discovery; discovery compute files neve
 test('an unregistered compute pool fails closed as an abort instead of degrading to an empty parse', async () => {
   await assert.rejects(
     runComputeTask(
-      'extract_html',
-      { html: '<a href="/x">x</a>', origin: 'https://app.test' },
+      'parse_json_or_yaml',
+      { text: '{"openapi":"3.0.0"}' },
       {},
       {
         lane: 'thread',
@@ -77,15 +77,12 @@ test('an unregistered compute pool fails closed as an abort instead of degrading
 
 test('the runtime pool serves discovery tasks from the discovery worker entry and refuses foreign entries', async () => {
   await import('../src/server/runtime/sandbox/untrusted-compute-pool.ts')
-  const { extractHtmlLinksAndScriptsInWorker } =
+  const { parseJsonOrYamlInWorker } =
     await import('../src/server/discovery/providers/phase0/untrusted-tasks.ts')
-  const surface = await extractHtmlLinksAndScriptsInWorker(
-    '<a href="/docs">d</a><a href="/logo.png?v=1">l</a><script src="/app.js"></script>',
-    'https://app.test',
-    { timeoutMs: 5_000 },
-  )
-  assert.deepEqual(surface.links, ['/docs'])
-  assert.deepEqual(surface.scripts, ['/app.js'])
+  const doc = await parseJsonOrYamlInWorker('openapi: 3.0.0\npaths:\n  /docs:\n    get: {}\n', {
+    timeoutMs: 5_000,
+  })
+  assert.deepEqual(doc, { openapi: '3.0.0', paths: { '/docs': { get: {} } } })
 
   for (const workerEntry of [
     'src/server/../../evil-worker-entry.ts',
@@ -93,7 +90,7 @@ test('the runtime pool serves discovery tasks from the discovery worker entry an
     'src/server/store.ts',
   ]) {
     await assert.rejects(
-      runComputeTask('extract_html', {}, {}, { lane: 'thread', workerEntry }),
+      runComputeTask('parse_json_or_yaml', {}, {}, { lane: 'thread', workerEntry }),
       /Refusing untrusted compute worker entry/,
     )
   }

@@ -9,12 +9,10 @@ import {
   realpathSync,
 } from 'node:fs'
 import { extname, isAbsolute, join, relative, sep } from 'node:path'
-import type { Phase0TruncationRecord } from './types.ts'
 import {
   listMountedRepos,
   type StaticWorkspaceSnapshot,
 } from '../../../static-workspace-snapshot.ts'
-import type { ManifestFile } from '../../../../templates/tech-tags.ts'
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -135,29 +133,6 @@ export function walkRepoFiles(rootDir: string, maxFiles = PHASE0_REPO_WALK_MAX_F
   return out
 }
 
-export function recordTruncationEntry(
-  list: Phase0TruncationRecord[],
-  category: string,
-  cap: number,
-  observed: number,
-  origin?: string,
-): void {
-  if (observed <= cap) return
-  const existing = list.find(entry => entry.category === category && entry.origin === origin)
-  if (existing) {
-    existing.observed = Math.max(existing.observed, observed)
-    existing.dropped = Math.max(0, existing.observed - existing.cap)
-    return
-  }
-  list.push({
-    category,
-    cap,
-    observed,
-    dropped: observed - cap,
-    ...(origin ? { origin } : {}),
-  })
-}
-
 /** Mounted repos as `owner/repo` (snapshot list when present, else the repos-dir listing without the `/repos/` mount root). */
 export function phase0MountedRepos(
   reposDir: string | undefined,
@@ -167,78 +142,4 @@ export function phase0MountedRepos(
     snapshot?.mountedRepos ??
     (reposDir ? listMountedRepos(reposDir).map(mounted => mounted.replace(/^\/repos\//, '')) : [])
   ) // `owner/repo`
-}
-
-const MANIFEST_BASENAMES = new Set([
-  'package.json',
-  'requirements.txt',
-  'pyproject.toml',
-  'pipfile',
-  'go.mod',
-  'pom.xml',
-  'build.gradle',
-  'build.gradle.kts',
-  'gemfile',
-])
-
-function isManifestBasename(name: string): boolean {
-  const base = name.toLowerCase()
-  return MANIFEST_BASENAMES.has(base) || /^requirements[-.].*\.txt$/.test(base)
-}
-
-/** Read dependency manifests from the mounted repo tree (bounded; never executes a package manager). */
-export function readRepoManifests(
-  reposDir: string,
-  maxFiles = 200,
-  staticSnapshot?: StaticWorkspaceSnapshot,
-): ManifestFile[] {
-  if (staticSnapshot) {
-    return staticSnapshot.manifests
-      .slice(0, maxFiles)
-      .map(m => ({ name: m.name, content: m.content }))
-  }
-  if (!reposDir || !existsSync(reposDir)) return []
-  let rootReal: string
-  try {
-    rootReal = realpathSync(reposDir)
-  } catch {
-    return []
-  }
-  const out: ManifestFile[] = []
-  const stack: string[] = [rootReal]
-  while (stack.length > 0 && out.length < maxFiles) {
-    const dir = stack.pop()!
-    let entries: string[]
-    try {
-      entries = readdirSync(dir)
-    } catch {
-      continue
-    }
-    for (const name of entries) {
-      if (out.length >= maxFiles) break
-      if (SKIP_DIRS.has(name) || name.startsWith('.git')) continue
-      const full = join(dir, name)
-      let st
-      try {
-        st = lstatSync(full)
-      } catch {
-        continue
-      }
-      // Symlinked directories/files are never traversed or read: a link named like a manifest
-      // must not make the host parse files outside the mounted repo.
-      if (st.isSymbolicLink()) continue
-      if (st.isDirectory()) {
-        if (isRealPathUnder(rootReal, full)) stack.push(full)
-        continue
-      }
-      if (!st.isFile() || st.size > 256 * 1024 || !isManifestBasename(name)) continue
-      const content = readRepoRegularFile(full)
-      if (content === null) continue
-      out.push({
-        name: relative(rootReal, full).split(sep).join('/'),
-        content,
-      })
-    }
-  }
-  return out
 }

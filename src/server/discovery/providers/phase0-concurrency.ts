@@ -6,10 +6,9 @@
  *     (default 6, `KOVO_PHASE0_ORIGIN_CONCURRENCY`, clamped to `1..12`), starting items in the
  *     caller's priority order (`prioritizePhase0Origins`: auth-allowlisted origins first) and
  *     returning results in input order. Per-origin politeness (broker per-origin in-flight/RPS caps,
- *     dead-host / edge-wall quarantine) is enforced inside each origin's worker and the broker, so
+ *     dead-host / edge-wall liveness facts) is enforced inside each origin's worker and the broker, so
  *     widening lanes parallelizes ACROSS origins without raising the load on any single host.
- *   - `runBoundedPool` is the shared lane runner for inner pools (seed paths, JS chunks, ...).
- *   - `createPhase0Semaphore` bounds a shared scarce resource (browser contexts) across origin lanes.
+ *   - `runBoundedPool` is the shared lane runner (also used by the Autorize replay pool).
  *
  * Lane counts come from the single authoritative `resolveTargetLoadPolicy().lanes` (DD-05), so the
  * policy snapshot and the live Phase-0 pool can never drift.
@@ -71,47 +70,4 @@ export async function mapOriginsWithConcurrency<T, R>(
     results[index] = await worker(origin, index)
   }, options.shouldStop)
   return results
-}
-
-/**
- * Counting semaphore with FIFO waiters and direct permit hand-off (a released permit goes straight
- * to the oldest waiter, so a newly arriving caller can never overshoot `limit`). Abort-aware.
- */
-export function createPhase0Semaphore(limit: number) {
-  const max = Math.max(1, Math.floor(limit))
-  let active = 0
-  const waiters: Array<() => void> = []
-  const release = () => {
-    const next = waiters.shift()
-    if (next) next() // permit transferred: `active` unchanged
-    else active -= 1
-  }
-  return {
-    get active(): number { return active },
-    async withPermit<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-      if (signal?.aborted) throw new Error('aborted')
-      if (active >= max) {
-        await new Promise<void>((resolve, reject) => {
-          const wake = () => {
-            signal?.removeEventListener('abort', onAbort)
-            resolve()
-          }
-          const onAbort = () => {
-            const idx = waiters.indexOf(wake)
-            if (idx >= 0) waiters.splice(idx, 1)
-            reject(new Error('aborted'))
-          }
-          signal?.addEventListener('abort', onAbort, { once: true })
-          waiters.push(wake)
-        })
-      } else {
-        active += 1
-      }
-      try {
-        return await fn()
-      } finally {
-        release()
-      }
-    },
-  }
 }
