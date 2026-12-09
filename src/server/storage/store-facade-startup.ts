@@ -9,6 +9,7 @@ import {
   installPromotedFindingSyncTriggers,
   repairStalePromotedFindingSync,
 } from './store-facade-schema.ts'
+import { BROKER_EXCHANGE_ATTRIBUTION_DDL } from './broker-exchange-attribution.ts'
 import { sqliteMigrationContext, type FtsMode, type MigrationContext } from './store-session.ts'
 
 /** C3-P1 KIS: diagnostic-only, secret-free kernel-input snapshots (read offline by `scripts/kovo-why.ts`). */
@@ -81,7 +82,10 @@ export function repairKnownSchemaDrift(
   if (ctx.tableExists('broker_exchanges')) {
     ctx.ensureColumn('broker_exchanges', 'req_body_artifact_id', 'TEXT')
     ctx.ensureColumn('broker_exchanges', 'credential_fingerprint', 'TEXT')
-  } // C3-P1 S6/KIS + C10 principal fingerprint (additive)
+    for (const [column, definition] of BROKER_EXCHANGE_ATTRIBUTION_DDL) {
+      ctx.ensureColumn('broker_exchanges', column, definition)
+    }
+  } // C3-P1 S6/KIS + C10 principal fingerprint + C47 wireSeq/worker attribution (additive, idempotent)
   if (ctx.tableExists('runs')) client.exec(KERNEL_INPUT_SNAPSHOTS_DDL)
   // Always ensure confirmation triggers match the current strict R2-12 SQL definition.
   installConfirmationGuards(ctx, jsonSupported)
