@@ -19,7 +19,8 @@
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
  * workloads need `committedAmountLeafPath` on EVERY accepted operation's witnessed response and reconcile exactly:
- * the serial twin must satisfy `Δserial = ±Σcommitted`, every burst-accepted request must also be serial-accepted, and
+ * the serial twin must satisfy `Δserial = ±Σcommitted`, every burst-accepted request must also be serial-accepted as
+ * often (multiset: an extra acceptance may be a coalesced idempotent replay with no leaf effect), and
  * the burst confirms `lost_update` only for a non-zero residual with `0 <= effect < Σcommitted`. Unattributed
  * heterogeneous commits fail closed.
  */
@@ -116,8 +117,8 @@ function reconcileCommitted(path: string, s: ConservationTwin, b: ConservationTw
   // Identical amounts with DIFFERENT requests can still admit a different count under a legal reordering (R3-05 review).
   if (new Set(all).size === 1 && new Set(s.mutations.map(mutationIdentity)).size === 1) return null
   // A request the serial twin never admitted has an unwitnessed leaf effect (another account, self-transfer, credit).
-  const seen = new Set(okS.map(mutationIdentity))
-  if (!okB.every(m => seen.has(mutationIdentity(m)))) {
+  const pool = okS.map(mutationIdentity)
+  if (!okB.every(m => { const i = pool.indexOf(mutationIdentity(m)); return i >= 0 && pool.splice(i, 1).length === 1 })) {
     return reject('unattributed_heterogeneous_commits', 'a burst-accepted request was never reconciled by the serial twin', evidence)
   }
   const effect = sign * dB, residual = effect - cB
