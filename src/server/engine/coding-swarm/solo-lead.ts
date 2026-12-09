@@ -6,6 +6,10 @@
  * inspect, probe and prove the whole target itself (0% coordinator spend). Its turn boundaries are live ramp checks:
  * the moment `tryRamp()` unlocks slot 2+, `runSoloLead` returns `ramped` and the engine boots a Coordinator ONLINE with
  * the still-running Solo-Lead as its first active worker handle (it is never restarted or interrupted).
+ *
+ * F1: a wider start (`initialSlots >= 2`) boots the same warm whole-target lead on slot 1 at t=0 (`spawnWarmLead`)
+ * alongside the Coordinator, so a worker probes while the Coordinator triages; the pool records its `spawned`
+ * lifecycle on the `SwarmBoard` and the Coordinator's opening lists it as an active worker handle.
  */
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { renderSoloLeadBrief } from './coordinator-prompts.ts'
@@ -41,20 +45,26 @@ export interface SoloLeadOptions {
   readonly counter: (name: string, delta?: number) => void
 }
 
-/** Spawn the Solo-Lead and wait on pool events until it settles or a second slot unlocks. */
-export async function runSoloLead(o: SoloLeadOptions): Promise<SoloLeadOutcome> {
-  const { pool, signal, counter } = o
-  const spawned = pool.spawn(SOLO_LEAD_AREA, () => renderSoloLeadBrief(o.target))
+/** Spawn the warm whole-target lead on the pool's first slot; `false` when the pool refused it (run stopping). */
+export function spawnWarmLead(o: Omit<SoloLeadOptions, 'signal'>): boolean {
+  const spawned = o.pool.spawn(SOLO_LEAD_AREA, () => renderSoloLeadBrief(o.target))
   switch (spawned.kind) {
     case 'started':
     case 'queued':
-      break
+      o.counter('solo_lead.started')
+      return true
     case 'refused':
-      return { kind: 'aborted' }
+      o.counter('solo_lead.refused')
+      return false
     default:
       return assertNever(spawned, 'SwarmSpawnOutcome')
   }
-  counter('solo_lead.started')
+}
+
+/** Spawn the Solo-Lead and wait on pool events until it settles or a second slot unlocks. */
+export async function runSoloLead(o: SoloLeadOptions): Promise<SoloLeadOutcome> {
+  const { pool, signal, counter } = o
+  if (!spawnWarmLead(o)) return { kind: 'aborted' }
   for (;;) {
     const woke = await pool.wait(signal)
     if (signal.aborted) {

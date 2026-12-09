@@ -7,9 +7,10 @@
  * bound, the agentic swarm then runs on top (strictly additive):
  *
  *   - H1: a 1-slot `AdaptiveWorkerConcurrency` start runs ONE warm Solo-Lead (`solo-lead.ts`, 0% coordinator tax) that
- *     transitions online to Coordinator + N workers the moment `tryRamp()` unlocks slot 2+; a wider start boots the
- *     event-driven Coordinator (`coordinator-loop.ts`) straight away over the host-owned `SwarmWorkerPool`
- *     (`swarm-worker-loop.ts`: FIFO spawn queue, untruncated briefs, warm-prefix steering, isolated outage recovery).
+ *     transitions online to Coordinator + N workers the moment `tryRamp()` unlocks slot 2+; a wider start (F1) boots
+ *     the same warm whole-target lead on slot 1 at t=0 AND the event-driven Coordinator (`coordinator-loop.ts`) over
+ *     the host-owned `SwarmWorkerPool` (`swarm-worker-loop.ts`: FIFO spawn queue, untruncated briefs, warm-prefix
+ *     steering, isolated outage recovery); the Coordinator's opening lists the lead as an active worker handle.
  *   - H2: `PassiveRunFactsLedger` observes every kernel request (floor + workers) and every board lifecycle /
  *     confirmation event and emits the verified host fairness summary at stop; no coverage ledger, completion gate,
  *     route bucketing or invented turn caps (only the operator's own `cfg.maxTurns`, when set, is honored).
@@ -57,7 +58,7 @@ import {
 } from './coordinator-prompts.ts'
 import { WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
-import { resolveSwarmStartMode, runSoloLead } from './solo-lead.ts'
+import { resolveSwarmStartMode, runSoloLead, spawnWarmLead } from './solo-lead.ts'
 import { SwarmBoard } from './swarm-board.ts'
 import {
   floorSummaryFact,
@@ -341,6 +342,7 @@ async function runCoordinatorSessions(i: CoordinatorRunInput): Promise<Coordinat
           seed === null ? i.pool.activeFacts().map(f => `${f.workerId}@${f.area}`) : [],
       })
       const turnsBefore = state.turns
+      i.pool.rearmSlotWake() // this session has seen no free slot yet: its first wait_for_workers reports them
       const end = await runCoordinatorSession({
         rt: srt,
         llm: i.llm,
@@ -459,6 +461,8 @@ async function runAgentic(ctx: AgenticContext): Promise<void> {
         break
       }
       case 'coordinator':
+        // F1: slot 1 probes from t=0 while the Coordinator triages (visible in its first turn's opening).
+        spawnWarmLead({ pool: p, target: cfg.target, counter })
         await runCoordinatorPhase(input)
         break
       default:

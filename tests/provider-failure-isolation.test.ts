@@ -260,7 +260,7 @@ describe('production seam path isolates pool-exhausted provider outages', () => 
     const degraded = swarmRuntime(byArea(429))
     await withSlots(3, () => codingSwarmEngine.run(degraded.rt, { target: TARGET, budgetUsd: 1 }))
     assert.equal(degraded.c('start_mode.coordinator'), 1)
-    assert.equal(degraded.c('worker.started'), 3)
+    assert.equal(degraded.c('worker.started'), 4, 'the t=0 warm lead + one worker per area')
     assert.equal(degraded.c('llm.failure.isolated'), 1)
     assert.equal(degraded.c('worker.failed_isolated.http_429'), 1)
     assert.equal(degraded.c('worker.stop.failed_isolated'), 1)

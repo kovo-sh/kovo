@@ -44,12 +44,13 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   },
 }
 
-/** `wait_for_workers`: block until >= 1 worker finished since the last check; returns raw reports + new board events. */
+/** `wait_for_workers`: block until the next swarm event or an unreported free slot; raw reports + new board events. */
 export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Return reports of workers finished since your last check (waits for the next one when none has finished yet) ' +
-    'plus new board events since your last cursor. Each report frees its slot for a follow-up worker.',
+    'plus new board events since your last cursor. Each report frees its slot for a follow-up worker. Returns at ' +
+    'once with wokeOn slot_unlocked while more worker slots are free than your previous call reported.',
   parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
 }
 
