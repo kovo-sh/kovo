@@ -1,30 +1,19 @@
 /**
- * `CodingProveHost` adapters (`layer: verify`, rank 5) for two already-landed boundary capabilities:
- *   - host-brokered WebSocket / GraphQL-over-WS (`kovo.ws`, RPC `ws`) riding the single brokered
- *     `probeWebsocket` path (`boundary/transport/ws-broker.ts`): the host plans the request (scope,
- *     same-origin `Origin`, dialect plan), the injected broker port injects persona auth and redacts;
- *   - external-HTTP verification (`boundary/external`): the in-band static-traversal differential with a
- *     clean twin, riding the host's brokered HTTP exchange.
+ * `CodingProveHost` adapters (`layer: verify`, rank 5):
+ *   - host-brokered WebSocket (`kovo.ws`, RPC `ws`) riding the single brokered `probeWebsocket` path
+ *     (`boundary/transport/ws-broker.ts`): the host plans only scope and the same-origin `Origin`; the script
+ *     composes every frame (including any GraphQL-over-WS conversation) itself, and the injected broker port
+ *     injects persona auth and redacts;
+ *   - the external-HTTP fail-closed pre-gate over recorded traversal witnesses (`boundary/external`): it can add
+ *     rejections, never confirmations.
  *
- * The traversal adapter is a fail-closed pre-gate only: it can add rejections, never confirmations.
  * The verdict still comes exclusively from the untouched confirmation kernel.
  */
 import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
 } from '../../boundary/transport/broker-ws.ts'
-import {
-  isGraphqlWsDialect,
-  type GraphqlWsConversationSummary,
-  type GraphqlWsSubscriptionPlan,
-} from '../../boundary/transport/ws-broker.ts'
-import {
-  buildExternalStaticTraversalWitness,
-  runExternalStaticTraversalProbe,
-  type ExternalStaticTraversalWitness,
-  type ExternalTraversalFetch,
-  type ExternalTraversalIndicator,
-} from '../../boundary/external/index.ts'
+import type { GraphqlWsConversationSummary } from '../../boundary/transport/ws-broker.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Brokered WebSocket port (`RequestBroker.probeWebsocket` bound to the run grant + signal). */
@@ -37,19 +26,18 @@ export type CodingProveWsSend = (
 export interface CodingProveWsInput {
   readonly url: string
   readonly persona?: string
-  /** GraphQL-over-WS dialect (`graphql-ws` / `subscriptions-transport-ws`) or a raw subprotocol. */
+  /** Subprotocol offered on the upgrade (`Sec-WebSocket-Protocol`), e.g. `graphql-transport-ws`. */
   readonly protocol?: string
-  /** Raw-protocol first frame; rejected for GraphQL dialects (`connection_init` is host-owned). */
+  /** First frame (text / JSON value), e.g. a script-composed `connection_init`. */
   readonly initMessage?: unknown
-  /** GraphQL: query string or `{ query, variables?, operationName? }`; raw: frame text / JSON value. */
+  /** Second frame (text / JSON value), e.g. a script-composed GraphQL `subscribe` / `start` message. */
   readonly subscribeMessage?: unknown
-  /** Raw protocol only: extra ordered frames sent after `initMessage` / `subscribeMessage` (multi-frame flows). */
+  /** Extra ordered frames sent after `initMessage` / `subscribeMessage` (multi-frame flows). */
   readonly messages?: readonly unknown[]
   /** Upgrade request headers (scope, `Origin` and persona auth stay host-owned). */
   readonly headers?: Readonly<Record<string, string>>
   /** Script-declared differential role label (`anon` / `control` / `probe`), recorded with the exchange. */
   readonly role?: string
-  readonly untilFirstNext?: boolean
   readonly timeoutMs?: number
 }
 
@@ -74,7 +62,7 @@ export class ProveWsRequestError extends Error {
 }
 
 const KOVO_WS_FIELDS =
-  'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, untilFirstNext?, timeoutMs?'
+  'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, timeoutMs?'
 export const KOVO_WS_USAGE = `kovo.ws(persona, url | { ${KOVO_WS_FIELDS} }) or kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
@@ -91,7 +79,6 @@ const KOVO_WS_KEYS: ReadonlySet<string> = new Set([
   'messages',
   'headers',
   'role',
-  'untilFirstNext',
   'timeoutMs',
 ])
 
@@ -128,9 +115,6 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   if (typeof raw['url'] !== 'string' || raw['url'].trim().length === 0) {
     throw wsMisuse('url must be a non-empty string')
   }
-  if (raw['untilFirstNext'] !== undefined && typeof raw['untilFirstNext'] !== 'boolean') {
-    throw wsMisuse('"untilFirstNext" must be a boolean')
-  }
   const timeoutMs = raw['timeoutMs']
   if (
     timeoutMs !== undefined &&
@@ -160,9 +144,6 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
     ...str('role'),
     ...(raw['initMessage'] !== undefined ? { initMessage: raw['initMessage'] } : {}),
     ...(raw['subscribeMessage'] !== undefined ? { subscribeMessage: raw['subscribeMessage'] } : {}),
-    ...(typeof raw['untilFirstNext'] === 'boolean'
-      ? { untilFirstNext: raw['untilFirstNext'] }
-      : {}),
     ...(typeof raw['timeoutMs'] === 'number' ? { timeoutMs: raw['timeoutMs'] } : {}),
     ...(headers !== undefined ? { headers } : {}),
     ...(Array.isArray(raw['messages']) ? { messages: Object.freeze([...raw['messages']]) } : {}),
@@ -171,49 +152,6 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
 
 function frameText(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
-}
-
-function graphqlPlanOf(
-  dialect: GraphqlWsSubscriptionPlan['dialect'],
-  input: CodingProveWsInput,
-  resolve: (text: string) => string,
-): GraphqlWsSubscriptionPlan {
-  if (input.initMessage !== undefined) {
-    throw new ProveWsRequestError(
-      'invalid_request',
-      'kovo.ws: initMessage is host-owned for GraphQL dialects (persona auth rides the upgrade headers)',
-    )
-  }
-  if (input.messages !== undefined && input.messages.length > 0) {
-    throw new ProveWsRequestError(
-      'invalid_request',
-      'kovo.ws: messages[] is raw-protocol only (GraphQL dialect frames are host-owned)',
-    )
-  }
-  const sub = input.subscribeMessage
-  const rec = sub !== null && typeof sub === 'object' ? (sub as Record<string, unknown>) : null
-  const query =
-    typeof sub === 'string' ? sub : rec && typeof rec.query === 'string' ? rec.query : ''
-  if (query.trim().length === 0) {
-    throw new ProveWsRequestError(
-      'invalid_request',
-      'kovo.ws: GraphQL subscribeMessage needs a query',
-    )
-  }
-  const variables =
-    rec &&
-    rec.variables !== null &&
-    typeof rec.variables === 'object' &&
-    !Array.isArray(rec.variables)
-      ? (JSON.parse(resolve(JSON.stringify(rec.variables))) as Record<string, unknown>)
-      : undefined
-  return {
-    dialect,
-    query: resolve(query),
-    ...(variables !== undefined ? { variables } : {}),
-    ...(rec && typeof rec.operationName === 'string' ? { operationName: rec.operationName } : {}),
-    ...(input.untilFirstNext === true ? { untilFirstNext: true } : {}),
-  }
 }
 
 /** Caller upgrade headers with mint handles resolved; the broker still enforces its forbidden-caller-header policy. */
@@ -265,9 +203,6 @@ export function planProveWebsocket(
       ? { timeoutMs: Math.floor(input.timeoutMs) }
       : {}),
   }
-  if (isGraphqlWsDialect(input.protocol)) {
-    return { ...base, graphqlSubscription: graphqlPlanOf(input.protocol, input, resolve) }
-  }
   const sendMessages = [input.initMessage, input.subscribeMessage, ...(input.messages ?? [])]
     .filter(m => m !== undefined)
     .map(m => resolve(frameText(m)))
@@ -296,54 +231,4 @@ export function projectProveWebsocket(
     error: res.error === null ? null : scrub(res.error),
     graphqlWs: res.graphqlWs,
   })
-}
-
-// ---------------------------------------------------------------------------------------------
-// External-HTTP adapters
-// ---------------------------------------------------------------------------------------------
-
-export interface CodingProveTraversalInput {
-  readonly assetPath: string
-  readonly controlPath?: string
-  readonly cleanTwinPath?: string
-  readonly indicator: ExternalTraversalIndicator
-}
-
-interface ExternalPreGateResult {
-  readonly reasonCode: string
-  readonly hint: string
-}
-
-/** Run one external static-traversal differential through the host's brokered HTTP exchange. */
-export async function runProveTraversal(
-  origin: string,
-  input: CodingProveTraversalInput,
-  requestPage: ExternalTraversalFetch,
-): Promise<ExternalStaticTraversalWitness> {
-  if (!input || typeof input.assetPath !== 'string' || !input.indicator) {
-    throw new TypeError('kovo.externalTraversal requires assetPath and indicator')
-  }
-  const probe = await runExternalStaticTraversalProbe({
-    origin,
-    assetPath: input.assetPath,
-    ...(typeof input.controlPath === 'string' ? { controlPath: input.controlPath } : {}),
-    ...(typeof input.cleanTwinPath === 'string' ? { cleanTwinPath: input.cleanTwinPath } : {}),
-    indicator: input.indicator,
-    requestPage,
-  })
-  return buildExternalStaticTraversalWitness(probe, input.indicator)
-}
-
-/**
- * Fail-closed pre-gate: every traversal differential the script ran must hold. `null` = defer to the kernel.
- */
-export function traversalPreGate(
-  traversals: readonly ExternalStaticTraversalWitness[],
-): ExternalPreGateResult | null {
-  const broken = traversals.find(w => !w.differentialHeld)
-  if (!broken) return null
-  return {
-    reasonCode: 'external_traversal_differential_failed',
-    hint: `external traversal rejected: ${broken.rejections.join(', ') || 'no_marker_match'}`,
-  }
 }

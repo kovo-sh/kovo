@@ -99,6 +99,10 @@ test('kovo_verify.ts drops dead v6/v7 shims and all redundant snake_case option 
     'expect_delta',
     'immediate_ms',
     'window_ms',
+    // Capability-injection snake_case aliases (`header_name` / `body_field` / `json_path`) — the SDK reads camelCase only.
+    'json_path',
+    "header_name ??",
+    'body_field ??',
   ]
   for (const token of removedTokens) {
     assert.equal(sdk.includes(token), false, `legacy alias/shim "${token}" must be removed from kovo_verify.ts`)
@@ -106,8 +110,8 @@ test('kovo_verify.ts drops dead v6/v7 shims and all redundant snake_case option 
   // Contract update: a small set of call-shape aliases was deliberately reintroduced by the SDK preflight /
   // alias-normalization layer (commits ac312c7e "align kovo_verify SDK ... (R3 lever 3)" and 8d154c4f
   // "hmac_sign / hash argument-alias normalization"): `exchange_id` (EXCHANGE_ARG_KEYS), `secret_handle`
-  // (HMAC_HANDLE_KEYS, runtime mirror of rpc-contract normalizeHmacSignArgs), capability-injection
-  // `json_path` / `cap_id`, and the `hopId` seal alias. They are pinned to those normalizer tables rather than
+  // (HMAC_HANDLE_KEYS, runtime mirror of rpc-contract normalizeHmacSignArgs), and the `hopId` seal alias
+  // (capability-injection `json_path` / `cap_id` guessing was later removed). They are pinned to those normalizer tables rather than
   // scattered option translators. Live coverage: tests/recall-r3-sdk-skills.test.ts,
   // tests/v8-q27-fix-sdk-ergo.test.ts, tests/sdk-hash-and-redacted-preflight.test.ts.
   assert.ok(sdk.includes("EXCHANGE_ARG_KEYS = ['exchangeId', 'exchange', 'exchange_id',"), 'exchange_id must only appear as an EXCHANGE_ARG_KEYS normalizer alias')

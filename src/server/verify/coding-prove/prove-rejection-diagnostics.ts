@@ -3,15 +3,18 @@
  *
  * Pure formatters over the host-recorded round exchanges of a rejected `--prove` run, so the author can fix the
  * script in one turn instead of re-running blind:
- *   - `trace`: one compact line per exchange (`#1 persona [role] METHOD path -> status type | sent:[keys] seen:[keys]`)
- *     carrying JSON / query KEYS and statuses; a 4xx / 5xx line appends the structural error (`err:{path=value, …}`
- *     scalar leaves of a JSON body, else the collapsed text) with every host-substituted mint plaintext swapped back
- *     to its handle and credential shapes redacted (`err:withheld` when a substitution cannot be recovered);
+ *   - `trace`: one compact line per exchange of ANY status
+ *     (`#1 persona [role] METHOD path -> status subtype | sent:[keys] seen:[keys] ct:"…" loc:"…" body:…`) carrying
+ *     JSON / query KEYS, statuses and the raw-wire facts: the response `Content-Type`, the `Location` header, and a
+ *     response excerpt (`body:{path=value, …}` scalar leaves of a JSON body, else the collapsed tag-stripped text).
+ *     Each line is scrubbed on its own by the round's exact-value mint scrub (minted plaintext -> handle, the same
+ *     scrubber as the round's console buffer and response frames), then credential-shape redaction;
  *   - `roundDiff`: Round 1 settled but Round 2 diverged -> the first step whose status changed (`201 -> 409`);
  *   - `expectedRoles`: the role tags the oracle's host settlement looks for vs the tags the round carried;
  *   - `literalIdLint`: id-like path segments hard-coded in the script text that no earlier response of the same
  *     round returned (the classic Round 2 replay bug: Round 1's created id pasted into the script);
- *   - `console` (both rounds, already mint-scrubbed by the round's console buffer) and `errorLine` / `errorSource`.
+ *   - `console` (both rounds, already mint-scrubbed by the round's console buffer; never duplicated into `hint`) and
+ *     `errorLine` / `errorSource`.
  *
  * Every line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
@@ -23,12 +26,11 @@ import type {
   ProofScriptOutcome,
   ProofScriptRoundDiff,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { redact, type NamedSecret } from '../../redact.ts'
+import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
-import { withProveConsole } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import { findHandleSpans, withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
+import { withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -131,10 +133,15 @@ function keyShapeOf(value: unknown): string {
   return '[]'
 }
 
+/** The response header `name` (case-insensitive), `undefined` when absent. */
+function headerOf(headers: Readonly<Record<string, string>>, name: string): string | undefined {
+  const key = Object.keys(headers).find(k => k.toLowerCase() === name)
+  return key === undefined ? undefined : headers[key]
+}
+
 /** Media subtype of the response `content-type` (`json`, `html`, `x-component`), `-` when absent. */
 function mediaTypeOf(headers: Readonly<Record<string, string>>): string {
-  const key = Object.keys(headers).find(k => k.toLowerCase() === 'content-type')
-  const media = key ? (headers[key] ?? '').split(';')[0]!.trim() : ''
+  const media = (headerOf(headers, 'content-type') ?? '').split(';')[0]!.trim()
   if (!media) return '-'
   const sub = media.split('/')[1] ?? media
   return sub.split('+').at(-1) ?? sub
@@ -156,86 +163,16 @@ function requestKeysOf(value: unknown): string[] {
     : []
 }
 
-/**
- * Recover each opaque mint handle's host-substituted plaintext in `resolved` by aligning it against the
- * script-authored `raw` text (literal runs between handles must match verbatim). False when the texts do not align
- * or one handle resolves to two plaintexts: the caller then fails closed.
- */
-function alignSubstitutions(
-  raw: string | undefined,
-  resolved: string | undefined,
-  out: Map<string, string>,
-): boolean {
-  const spans = findHandleSpans(raw)
-  if (spans.length === 0) return true
-  if (raw === undefined || resolved === undefined) return false
-  let [pos, rawPos] = [0, 0]
-  for (const [i, span] of spans.entries()) {
-    const lead = raw.slice(rawPos, span.start)
-    if (!resolved.startsWith(lead, pos)) return false
-    pos += lead.length
-    const next = spans[i + 1]
-    const tail = raw.slice(span.end, next ? next.start : raw.length)
-    // Adjacent handles have no literal between them to anchor the split.
-    if (next && tail === '') return false
-    const end = next ? resolved.indexOf(tail, pos + 1) : resolved.length - tail.length
-    if (end <= pos || (!next && !resolved.endsWith(tail))) return false
-    const plaintext = resolved.slice(pos, end)
-    const prior = out.get(span.handle)
-    if (prior !== undefined && prior !== plaintext) return false
-    if (plaintext !== span.handle) out.set(span.handle, plaintext)
-    ;[pos, rawPos] = [end, span.end]
-  }
-  return true
-}
-
-/** The script-authored path + query exactly as the host re-serializes it before substituting handles. */
-function rawPathAndQueryOf(ex: RecordedProveExchange): string | undefined {
-  try {
-    const url = new URL(ex.rawRequestUrl, ex.origin)
-    const qs = url.search.length > 0 ? url.searchParams.toString() : ''
-    return `${url.pathname}${qs ? `?${qs}` : ''}`
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * The round's scrub for target-returned error text: every host-substituted mint plaintext (recovered from the raw vs
- * resolved request of every exchange) back to its handle, plus credential-shape redaction. Null (fail closed) when a
- * handle-bearing request does not align, or a `kovo.ws` exchange sent frames (they are recorded resolved-only).
- */
-function roundErrorScrubOf(
-  exchanges: readonly RecordedProveExchange[],
-): ((text: string) => string) | null {
-  const subs = new Map<string, string>()
-  for (const ex of exchanges) {
-    if (ex.method === 'WS' && ex.requestBody) return null
-    const aligned =
-      alignSubstitutions(rawPathAndQueryOf(ex) ?? ex.rawRequestUrl, ex.pathAndQuery, subs) &&
-      alignSubstitutions(ex.rawRequestBody, ex.requestBody, subs) &&
-      Object.entries(ex.rawRequestHeaders).every(([k, v]) =>
-        alignSubstitutions(v, ex.requestHeaders[k], subs),
-      )
-    if (!aligned) return null
-  }
-  const secrets: NamedSecret[] = [...subs].map(([handle, value]) => ({
-    value,
-    placeholder: handle,
-  }))
-  return text => redact(text, secrets)
-}
-
 const isJsonScalar = (v: unknown): boolean =>
   v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 
 const formatScalar = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) : String(v))
 
 /**
- * Scalar leaves of a JSON error body as `path=value` in breadth-first order (top-level code / message first, nested
- * validation paths after), stopping once the console line budget is filled (the trace line clip then counts it).
+ * Scalar leaves of a JSON response body as `path=value` in breadth-first order (top-level code / message first,
+ * nested paths after), stopping once the console line budget is filled (the trace line clip then counts it).
  */
-function jsonErrorLeavesOf(root: object): string {
+function jsonLeavesOf(root: object): string {
   const budget = PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes
   const paths = new WeakMap<object, string>([[root, '']])
   const leaves: string[] = []
@@ -260,7 +197,7 @@ function jsonErrorLeavesOf(root: object): string {
 }
 
 /** Collapsed response text; markup media drops tags first (`[^<>]` keeps the target-controlled scan linear). */
-function plainErrorTextOf(ex: RecordedProveExchange): string {
+function plainTextOf(ex: RecordedProveExchange): string {
   const media = mediaTypeOf(ex.responseHeaders)
   const text =
     media === 'html' || media === 'xml'
@@ -270,28 +207,47 @@ function plainErrorTextOf(ex: RecordedProveExchange): string {
   return collapsed ? JSON.stringify(collapsed) : ''
 }
 
-/** ` err:…` structural error tag of a 4xx / 5xx exchange (empty for other statuses or an empty body). */
-function errorTagOf(ex: RecordedProveExchange, scrub: ((text: string) => string) | null): string {
-  if (ex.status < 400) return ''
-  if (scrub === null) return ' err:withheld'
+/** Response excerpt of any status: JSON scalar leaves, a JSON scalar, else the collapsed text (empty when none). */
+function bodyExcerptOf(ex: RecordedProveExchange): string {
   const json = ex.responseJson
-  const text =
-    json !== null && typeof json === 'object'
-      ? jsonErrorLeavesOf(json)
-      : isJsonScalar(json)
-        ? formatScalar(json)
-        : plainErrorTextOf(ex)
-  return text && text !== '{}' ? ` err:${scrub(text)}` : ''
+  if (json !== null && typeof json === 'object') {
+    const leaves = jsonLeavesOf(json)
+    return leaves === '{}' ? '' : leaves
+  }
+  return isJsonScalar(json) ? formatScalar(json) : plainTextOf(ex)
 }
 
-export function traceOf(exchanges: readonly RecordedProveExchange[], clip: Clip): string[] {
-  const scrub = exchanges.some(e => e.status >= 400) ? roundErrorScrubOf(exchanges) : null
+/**
+ * Raw-wire tags of one exchange (` ct:"…" loc:"…" body:…`, each only when present), every value passed through
+ * `wire` (the round's exact-value mint scrub, then credential-shape redaction) before the line clip.
+ */
+function wireTagsOf(ex: RecordedProveExchange, wire: (text: string) => string): string {
+  const contentType = headerOf(ex.responseHeaders, 'content-type')?.trim()
+  const location = headerOf(ex.responseHeaders, 'location')?.trim()
+  const body = bodyExcerptOf(ex)
+  return [
+    contentType ? ` ct:${wire(JSON.stringify(contentType))}` : '',
+    location ? ` loc:${wire(JSON.stringify(location))}` : '',
+    body ? ` body:${wire(body)}` : '',
+  ].join('')
+}
+
+/**
+ * One compact line per exchange of a round. `scrub` is that round's exact-value mint scrub (minted plaintext ->
+ * handle; the same scrubber as the round's console buffer and script-facing response frames), applied per exchange.
+ */
+export function traceOf(
+  exchanges: readonly RecordedProveExchange[],
+  clip: Clip,
+  scrub: (text: string) => string,
+): string[] {
+  const wire = (text: string): string => redact(scrub(text))
   return exchanges.map((ex, i) => {
     const sentKeys = [...Object.keys(ex.query), ...requestKeysOf(ex.requestJson)]
     const line =
       `#${i + 1} ${ex.actorPersona} [${ex.roleTag ?? '-'}] ${ex.method} ${scriptPathOf(ex)} -> ` +
       `${ex.status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ` +
-      `seen:${keyShapeOf(ex.responseJson)}${errorTagOf(ex, scrub)}`
+      `seen:${keyShapeOf(ex.responseJson)}${wireTagsOf(ex, wire)}`
     return clip(line)
   })
 }
@@ -388,41 +344,6 @@ const PERSONA_CHOREOGRAPHY_CODES: ReadonlySet<string> = new Set([
   'unminted_mutation_canary',
 ])
 
-/** The host-minted `booleanPair` record fields the pivot hint reads (handles + minted style; never plaintexts). */
-export interface BooleanPairPivotView {
-  readonly trueHandle: string
-  readonly falseHandle: string
-  readonly pair: { readonly style: string }
-}
-
-/**
- * `identical_error_envelopes` pivot: when the rejected arms carried a host-minted `booleanPair` handle, name the
- * structural cause (quoted styles append a trailing `--` comment, which cuts off any clause text after the slot such
- * as a closing parenthesis or a `::type` cast; the numeric suffix splices a bare predicate into it) and the pivot.
- * Null for any other code or when no `booleanPair` handle reached either arm (the `booleanOperands` path).
- */
-export function booleanPairPivotHint(
-  reasonCode: string,
-  pairs: readonly BooleanPairPivotView[],
-  arms: readonly RecordedProveExchange[],
-): string | null {
-  if (reasonCode !== 'identical_error_envelopes') return null
-  const used = pairs.find(p =>
-    arms.some(e => e.usedHandles.includes(p.trueHandle) || e.usedHandles.includes(p.falseHandle)),
-  )
-  if (!used) return null
-  const cause =
-    used.pair.style === 'numeric'
-      ? 'the numeric booleanPair suffix splices a bare AND predicate into the enclosing clause'
-      : `the ${used.pair.style} booleanPair suffix appends a trailing SQL comment (--) that cuts off clause text ` +
-        'after the slot (a closing parenthesis, a ::type cast)'
-  return (
-    `boolean_pair_pivot: both arms hit the same error envelope; ${cause}. Pivot to kovo.mint("booleanOperands") ` +
-    '(balanced, comment-free operands: trueArm sends a + bEqual, falseArm sends a + bUnequal) or a different ' +
-    'slot / operator.'
-  )
-}
-
 /** Configured run persona metadata the fix hint may name (ids + tenants only, never credentials). */
 export interface ProvePersonaView {
   readonly id: string
@@ -455,44 +376,57 @@ export function withTenantPersonaHint<
   return { ...result, hint: result.hint ? `${result.hint}\n${line}` : line }
 }
 
-export interface RejectedProofRunContext {
-  readonly input: ProofScriptInput
-  readonly round: 1 | 2
-  readonly result: RejectedRoundResult
-  readonly notes: ReadonlyMap<string, ProveScriptNote>
-  readonly round1: readonly RecordedProveExchange[]
-  /** Present only when Round 2 ran (and rejected). */
-  readonly round2?: readonly RecordedProveExchange[]
-  readonly console1: readonly string[]
-  readonly console2: readonly string[]
-  readonly onCounter?: ((name: string) => void) | undefined
+/** One round's host-recorded facts the rejection diagnostics read. */
+export interface RejectedRoundRecord {
+  readonly exchanges: readonly RecordedProveExchange[]
+  /** The round's console buffer snapshot (already mint-scrubbed by that buffer). */
+  readonly console: readonly string[]
+  /** The round's exact-value mint scrub (`scrubMintedSecretsFromBody` bound to that round's state). */
+  readonly scrub: (text: string) => string
 }
 
-/** The rejected `ProofScriptOutcome`: legacy `hint` (notes + console) plus the structured diagnostic fields. */
+/** Which round rejected: Round 2 only ever rejects after Round 1 settled, so it carries both records. */
+export type RejectedProofRounds =
+  | { readonly round: 1; readonly round1: RejectedRoundRecord }
+  | {
+      readonly round: 2
+      readonly round1: RejectedRoundRecord
+      readonly round2: RejectedRoundRecord
+    }
+
+export type RejectedProofRunContext = RejectedProofRounds & {
+  readonly input: ProofScriptInput
+  readonly result: RejectedRoundResult
+  readonly notes: ReadonlyMap<string, ProveScriptNote>
+  readonly onCounter: ((name: string) => void) | undefined
+}
+
+/** The rejected `ProofScriptOutcome`: `hint` (result hint + notes) plus the structured diagnostic fields. */
 export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptOutcome {
-  const { input, round, result: r } = ctx
+  const { input, result: r } = ctx
   const clip = clipperOf(ctx.onCounter)
-  const exchanges = round === 2 ? (ctx.round2 ?? []) : ctx.round1
-  // Round 1's console + the rejecting round's notes (and console, when Round 2 rejected): 1-turn debugging.
-  const withR1 = withProveConsole(withProveNotes(r.hint, ctx.notes), 'round 1', ctx.console1)
-  const hint = round === 2 ? withProveConsole(withR1, 'round 2', ctx.console2) : withR1
-  const diff = round === 2 ? roundDiffOf(ctx.round1, exchanges) : undefined
-  const lint = literalIdLintOf(input.script, exchanges)
+  const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
+  const hint = withProveNotes(r.hint, ctx.notes)
+  const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
+  const lint = literalIdLintOf(input.script, rejecting.exchanges)
   const source = r.errorLine !== undefined ? input.script.split('\n')[r.errorLine - 1] : undefined
   return {
     confirmed: false,
     oracle: input.oracle,
-    round,
+    round: ctx.round,
     ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),
     ...(hint ? { hint } : {}),
-    trace: traceOf(exchanges, clip),
+    trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     ...(diff ? { roundDiff: diff } : {}),
-    expectedRoles: expectedRolesOf(input.oracle, exchanges),
+    expectedRoles: expectedRolesOf(input.oracle, rejecting.exchanges),
     ...(lint.length > 0 ? { literalIdLint: lint } : {}),
-    console: { round1: [...ctx.console1], round2: [...ctx.console2] },
+    console: {
+      round1: [...ctx.round1.console],
+      round2: ctx.round === 2 ? [...ctx.round2.console] : [],
+    },
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     ...(source !== undefined ? { errorSource: clip(source.trim()) } : {}),
   }

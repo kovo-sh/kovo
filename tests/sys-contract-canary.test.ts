@@ -1617,7 +1617,7 @@ test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINA
 })
 
 test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plain runtime <-> VerifyRpcServer never drift', async () => {
-  // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (shared with reproducer.ts).
+  // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (staged kovo_verify.ts SDK).
   assert.ok(Object.getOwnPropertyDescriptor(VerifyContext.prototype, 'prove')?.get, 'the staged SDK serves ctx.prove natively')
   assert.equal(typeof VerifyContext.prototype.promoteCapability, 'function', 'the staged SDK serves ctx.promoteCapability natively')
   assert.deepEqual([...UNIVERSAL_PROVE_SDK_METHODS], Object.keys(UNIVERSAL_PROVE_OPS), 'prompt methods mirror the SDK op table')

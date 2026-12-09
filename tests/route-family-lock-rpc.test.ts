@@ -117,3 +117,33 @@ test('REST keeps its normalized two-segment family key', () => {
   )
   assert.equal(routeFamilyKeyOf(origin, 'PATCH /api/v1/surveys/456'), expected)
 })
+
+test('a decoded request and its --target-path spelling share one operation lease', () => {
+  const gqlBody = JSON.stringify({ query: 'mutation m1 { deleteUser(id: 1) { id } }' })
+  const json = { 'content-type': 'application/json' }
+  const gqlHop = { method: 'POST', path: '/graphql', headers: json, body: gqlBody }
+  assert.equal(
+    routeFamilyKeyOf(origin, gqlHop),
+    routeFamilyKeyOf(origin, 'POST /graphql#gql:mutation:deleteUser'),
+  )
+  // Distinct GraphQL operations on the same endpoint never collapse onto one `/graphql` pathname lease.
+  const other = JSON.stringify({ query: 'mutation m2 { renameUser(id: 1) { id } }' })
+  assert.notEqual(
+    routeFamilyKeyOf(origin, gqlHop),
+    routeFamilyKeyOf(origin, { ...gqlHop, body: other }),
+  )
+  const actionHop = {
+    method: 'POST',
+    path: '/page',
+    headers: { 'next-action': actionA.toUpperCase(), 'content-type': 'text/plain' },
+    body: '[]',
+  }
+  assert.equal(
+    routeFamilyKeyOf(origin, actionHop),
+    routeFamilyKeyOf(origin, `/other-page#next-action:${actionA}`),
+  )
+  assert.equal(
+    routeFamilyKeyOf(origin, { method: 'DELETE', path: '/api/v1/surveys/9?x=1' }),
+    routeFamilyKeyOf(origin, 'PATCH /api/v1/surveys/456'),
+  )
+})

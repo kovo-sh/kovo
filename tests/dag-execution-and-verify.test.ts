@@ -32,7 +32,6 @@ import { ExecutionWake } from '../src/server/orchestration/execution-wake.ts'
 import { proofReceiptMode } from '../src/server/proof-receipt.ts'
 import * as execVerify from '../src/server/verify/inline/exec-verify.ts'
 import * as verifyExchange from '../src/server/verify/inline/exec-verify-exchange.ts'
-import { syncVerifyArtifactsToLedger } from '../src/server/verify/inline/exec-verify-ledger-sync.ts'
 import { ExecVerifierReplay } from '../src/server/verify/inline/exec-verify-replay.ts'
 
 const root = resolve(fileURLToPath(import.meta.url), '../..')
@@ -114,8 +113,7 @@ describe('moved modules re-export one authoritative binding', () => {
     assert.equal(typeof execExchange.llmRunHooks, 'function')
   })
 
-  test('exec-verify.ts re-exports the ledger sync and extends the replay layer', () => {
-    assert.equal(execVerify.syncVerifyArtifactsToLedger, syncVerifyArtifactsToLedger)
+  test('exec-verify.ts extends the replay layer', () => {
     assert.equal(Object.getPrototypeOf(execVerify.ExecVerifier), ExecVerifierReplay)
     assert.equal(Object.getPrototypeOf(ExecVerifierReplay), verifyExchange.ExecServiceModule)
     for (const m of [

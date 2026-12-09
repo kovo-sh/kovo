@@ -44,7 +44,6 @@ import { authorizeStateChange, StateChangeApprovalLedger } from '../src/server/b
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import { signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type {
   CompositeProofReceipt,
@@ -63,11 +62,9 @@ import type {
 import { Store, STORE_SCHEMA_VERSION } from '../src/server/store.ts'
 import { hydrateV8OracleInput, resolveEntryIdentity } from '../src/server/v8-oracle-hydrate.ts'
 import { evaluateClaims, TranscriptStore } from '../src/server/verify-claims.ts'
-import { syncVerifyArtifactsToLedger } from '../src/server/verify/inline/exec-verify.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
-import type { AgentScriptProofResult } from '../src/server/verify/script/agent-script-proof.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -890,7 +887,7 @@ describe('R2-17 typed persona identity', () => {
     assert.ok(ledgerRes.row.notes?.includes('opaque_labels'))
   })
 
-  test('R3-19c: buildCompositeVerifyOptionsFromGrant and syncVerifyArtifactsToLedger honor typed metadata with 0 fallbacks and no default_tenant collapse', t => {
+  test('R3-19c: buildCompositeVerifyOptionsFromGrant honors typed metadata with 0 fallbacks and no default_tenant collapse', () => {
     // 1. buildCompositeVerifyOptionsFromGrant: opaque UI labels + typed privilege/tenantRef incur 0 label fallbacks.
     const origin = 'https://app.example.test'
     const typedPersonas: NonNullable<Grant['personas']> = new Map([
@@ -916,180 +913,6 @@ describe('R2-17 typed persona identity', () => {
     const derivedLegacy = buildCompositeVerifyOptionsFromGrant({ personas: legacyPersonas })!
     assert.deepEqual(derivedLegacy.attackerPersonas, ['legacy_m'])
     assert.equal(countLabelFallbacks([...typedPersonas.values(), ...legacyPersonas.values()]), 1, 'legacy untyped label must increment fallback counter')
-
-    // 2. syncVerifyArtifactsToLedger: typed host-signed metadata populates exact tenantScope with 0 fallbacks;
-    //    unscoped opaque personas persist 'unscoped_hypothesis' (never 'default_tenant') and omit actorContext.tenantScope.
-    const ledger = new CapabilityLedger(':memory:', { runId: 'r3-19c-ledger-run' })
-    t.after(() => ledger.close())
-
-    const signingKey = 'r3-19c-ledger-signing-key-123456'
-    const mkSigned = (partial: Omit<HostTranscriptEntry, 'hostSignature'>): HostTranscriptEntry => ({
-      ...partial,
-      hostSignature: signHostRecord(partial, signingKey),
-    })
-    const h1Entry = mkSigned({
-      exchangeId: 'ex-hop-1', seq: 1, timestampMs: 1000, origin,
-      actorPersona: 'acct_member', actorRoleLabel: 'Account 1', actorTenant: 'acme', actorPrivilege: 'member',
-      emittedCapabilities: ['cap:hop_h1:exp_tok'], cleanSession: true,
-      step: {
-        id: 'ex-hop-1', arm: 'setup', method: 'POST', route: '/v1/exports', pathAndQuery: '/v1/exports', status: 201,
-        actor: { handle: 'acct_member', role: 'member', tenant: 'acme', auth: 'bearer', sameSite: null },
-        json: { ok: true }, body: '{"ok":true}',
-      },
-    })
-    const h2Entry = mkSigned({
-      exchangeId: 'ex-hop-2', seq: 2, timestampMs: 1200, origin,
-      actorPersona: 'acct_unscoped', actorRoleLabel: 'Account Unscoped', actorTenant: null, actorPrivilege: 'member',
-      consumedCapabilities: ['cap:hop_h1:exp_tok'], cleanSession: true,
-      step: {
-        id: 'ex-hop-2', arm: 'probe', method: 'GET', route: '/v1/exports/dl', pathAndQuery: '/v1/exports/dl', status: 200,
-        actor: { handle: 'acct_unscoped', role: 'member', tenant: null, auth: 'bearer', sameSite: null },
-        json: { tenant_id: 'globex' }, body: '{"tenant_id":"globex"}',
-      },
-    })
-    const typedProof: AgentScriptProofResult = {
-      verdict: {
-        confirmed: true, reason: 'confirmed', detail: 'ok', attempts: [],
-        disagreements: [], claimTitle: null, rejectedBy: null, missingEvidence: [], transcriptSummary: [],
-      },
-      exchanges: [],
-      receipt: null,
-      compositeReceipt: {
-        receipt: {
-          chainId: 'chain-r3-19c',
-          terminalVulnClass: 'bola',
-          hops: [
-            {
-              hopId: 'hop_1', surface: 'http',
-              target: { origin, method: 'POST', pathAndQuery: '/v1/exports' },
-              exchangeIds: ['ex-hop-1'], oobEventIds: [], browserTraceIds: [],
-              claimedDelta: 'Mint export cap', producedCapabilities: ['cap:hop_h1:exp_tok'], consumedCapabilities: [],
-            },
-            {
-              hopId: 'hop_2', surface: 'http',
-              target: { origin, method: 'GET', pathAndQuery: '/v1/exports/dl' },
-              exchangeIds: ['ex-hop-2'], oobEventIds: [], browserTraceIds: [],
-              claimedDelta: 'Read foreign tenant export', producedCapabilities: [], consumedCapabilities: ['cap:hop_h1:exp_tok'],
-            },
-          ],
-          causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: 'cap:hop_h1:exp_tok', sourceExchangeId: 'ex-hop-1', targetExchangeId: 'ex-hop-2' }],
-          terminalImpact: {
-            terminalHopId: 'hop_2', terminalExchangeId: 'ex-hop-2',
-            claimedImpact: 'Cross-tenant disclosure', summary: 'Cross-tenant disclosure',
-            preChainControlExchangeIds: [], postChainReadbackExchangeIds: [],
-          },
-          replayMode: 'fresh_clean_replay',
-        },
-        verification: {
-          confirmed: true,
-          chainId: 'chain-r3-19c',
-          terminalVulnClass: 'bola',
-          replayMode: 'fresh_clean_replay',
-          modeBVerified: false,
-          hopCount: 2,
-          reason: 'verified',
-          verifiedEdges: [{ edgeIndex: 0, kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', verified: true, reason: 'ok' }],
-        },
-        hopActors: { hop_1: 'Acct_Member', hop_2: 'acct_unscoped' },
-      },
-      vulnClass: 'bola',
-      transcriptDigests: [],
-      sealedCapabilities: [
-        {
-          handle: 'cap:hop_h1:exp_tok',
-          runId: 'r3-19c-ledger-run',
-          kind: 'bearer_token',
-          hopReceiptId: 'hop_1',
-          slot: 'exp_tok',
-          sha256: 'a'.repeat(64),
-          sha256Prefix: 'aaaaaaaa',
-          createdAtMs: 1000,
-          expiresAtMs: null,
-          allowedOrigins: [origin],
-        },
-        {
-          handle: 'cap:hop_h2:unscoped_tok',
-          runId: 'r3-19c-ledger-run',
-          kind: 'bearer_token',
-          hopReceiptId: 'hop_2',
-          slot: 'unscoped_tok',
-          sha256: 'b'.repeat(64),
-          sha256Prefix: 'bbbbbbbb',
-          createdAtMs: 1200,
-          expiresAtMs: null,
-          allowedOrigins: [origin],
-        },
-      ],
-      transcriptRecords: [
-        {
-          exchangeId: 'ex-hop-1', seq: 1, op: 'http', startedAt: 1000, durationMs: 5, signature: 'sig-1',
-          request: {
-            origin, method: 'POST', pathAndQuery: '/v1/exports', headers: {}, bodyBytes: 0, bodySha256: 'c'.repeat(64),
-            personaHandle: 'acct_member', sessionRole: 'setup',
-            actorRoleLabel: 'Account 1', actorTenant: 'acme', actorPrivilege: 'member', nonce: 'n1',
-          },
-          artifact: { kind: 'capability', capabilityHandle: 'cap:hop_h1:exp_tok' },
-        },
-        {
-          exchangeId: 'ex-hop-2', seq: 2, op: 'http', startedAt: 1200, durationMs: 5, signature: 'sig-2',
-          request: {
-            origin, method: 'GET', pathAndQuery: '/v1/exports/dl', headers: {}, bodyBytes: 0, bodySha256: 'd'.repeat(64),
-            personaHandle: 'acct_unscoped', sessionRole: 'probe',
-            actorRoleLabel: 'Account Unscoped', actorTenant: null, actorPrivilege: 'member', nonce: 'n2',
-          },
-          artifact: { kind: 'capability', capabilityHandle: 'cap:hop_h2:unscoped_tok' },
-        },
-      ],
-      hostTranscript: { entries: [h1Entry, h2Entry], oobEvents: [], browserTraces: [], asyncPollRecords: [] },
-      claimTitle: null,
-      severity: null,
-      description: null,
-    }
-
-    syncVerifyArtifactsToLedger({ ledger, proof: typedProof, defaultOrigin: origin, defaultPersona: 'acct_member' })
-    assert.equal(countLabelFallbacks([h1Entry, h2Entry].map(entryIdentityInput)), 0, 'typed host-signed ledger sync must incur 0 label fallbacks')
-    assert.equal(ledger.getCapability('cap:hop_h1:exp_tok')?.tenantScope, 'acme')
-    assert.equal(ledger.getCapability('cap:hop_h2:unscoped_tok')?.tenantScope, 'unscoped_hypothesis')
-    for (const node of ledger.listCapabilities()) {
-      assert.notEqual(node.tenantScope, 'default_tenant', `capability ${node.capId} must never collapse to default_tenant`)
-    }
-    const unscopedCapEdge = ledger.listCausalEdges().find(e => e.postconditionCapId === 'cap:hop_h2:unscoped_tok')
-    assert.ok(unscopedCapEdge)
-    assert.equal(unscopedCapEdge.actorContext.tenantScope, undefined, 'unscoped actorContext must omit tenantScope rather than inventing default_tenant')
-    const typedCapEdge = ledger.listCausalEdges().find(e => e.postconditionCapId === 'cap:hop_h1:exp_tok')
-    assert.ok(typedCapEdge)
-    assert.equal(typedCapEdge.actorContext.tenantScope, 'acme')
-
-    // Legacy untyped transcript record still falls back via counted resolver.
-    const legacyProof: AgentScriptProofResult = {
-      ...typedProof,
-      compositeReceipt: null,
-      hostTranscript: null,
-      sealedCapabilities: [{
-        handle: 'cap:hop_h9:legacy_tok',
-        runId: 'r3-19c-ledger-run',
-        kind: 'bearer_token',
-        hopReceiptId: 'hop_9',
-        slot: 'legacy_tok',
-        sha256: 'e'.repeat(64),
-        sha256Prefix: 'eeeeeeee',
-        createdAtMs: 1500,
-        expiresAtMs: null,
-        allowedOrigins: [origin],
-      }],
-      transcriptRecords: [{
-        exchangeId: 'ex-hop-9', seq: 9, op: 'http', startedAt: 1500, durationMs: 5, signature: 'sig-9',
-        request: {
-          origin, method: 'POST', pathAndQuery: '/v1/legacy', headers: {}, bodyBytes: 0, bodySha256: 'f'.repeat(64),
-          personaHandle: 'legacy_u', sessionRole: 'setup',
-          actorRoleLabel: 'member (legacy-org)', nonce: 'n9',
-        },
-        artifact: { kind: 'capability', capabilityHandle: 'cap:hop_h9:legacy_tok' },
-      }],
-    }
-    syncVerifyArtifactsToLedger({ ledger, proof: legacyProof, defaultOrigin: origin, defaultPersona: 'legacy_u' })
-    assert.equal(ledger.getCapability('cap:hop_h9:legacy_tok')?.tenantScope, 'legacy-org')
-    assert.ok(countLabelFallbacks(legacyProof.transcriptRecords.map(r => ({ roleLabel: r.request?.actorRoleLabel ?? null }))) >= 1, 'legacy untyped ledger sync must increment fallback counter')
   })
 })
 

@@ -302,7 +302,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
         personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-        ...(browserPort ? { browserPort } : {}),
+        ...(browserPort ? { browserPort: { kind: 'bound', port: browserPort } as const } : {}),
       })
     const wired = host(runtime)
     const explore = await wired.runExploreScript({

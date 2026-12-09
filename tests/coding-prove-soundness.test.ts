@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict'
-import { statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { OriginBudgetBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import {
   createCodingProveHost,
-  createSwarmRpcLineHandler,
-  createSwarmRpcServer,
   DEFAULT_PROVE_DIALECTS_CATALOG,
-  MAX_RPC_FRAME_BYTES,
   parseProveDialectsCatalog,
   PROVE_DIALECTS_SCHEMA,
   CANONICAL_PROVE_ORACLES,
@@ -55,26 +48,6 @@ async function startLoopback(
   const close = () => new Promise<void>(resolve => srv.close(() => resolve()))
   disposers.push(close)
   return { origin, close }
-}
-
-function sendUnixRpc(socketPath: string, payload: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const sock = createConnection(socketPath)
-    let buf = ''
-    sock.once('error', reject)
-    sock.on('data', chunk => {
-      buf += chunk.toString('utf8')
-      const nl = buf.indexOf('\n')
-      if (nl !== -1) {
-        const line = buf.slice(0, nl)
-        sock.end()
-        resolve(line)
-      }
-    })
-    sock.once('connect', () => {
-      sock.write(payload)
-    })
-  })
 }
 
 describe('parseProveDialectsCatalog fail-closed validation', () => {
@@ -286,143 +259,6 @@ describe('Multi-origin allowedOrigins, OriginBudgetBreaker, Origin parity, and k
     assert.equal(proveRes.confirmed, false)
     assert.notEqual(proveRes.reasonCode, 'kernel_rejected')
     assert.ok(proveRes.reasonCode.length > 0)
-  })
-})
-
-describe('SwarmRpcServer auth, frame ceiling, socket permissions, scrubbing, and stdio fallback', () => {
-  it('enforces bearer token auth, MAX_RPC_FRAME_BYTES, 0600 perms, scrubbing, and handleRpcLine', async () => {
-    const secretCookie = 'kovo-super-secret-session-cookie-value-777'
-    const workerToken = 'kovo-worker-bearer-token-abc123456'
-    const app = await startLoopback((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, echoedSecret: secretCookie }))
-    })
-
-    const socketPath = join(tmpdir(), `kovo-rpc-test-${process.pid}-${Date.now()}.sock`)
-    const rt = createKovoScanRuntime({
-      target: app.origin,
-      personas: {
-        userA: {
-          cookies: { session: secretCookie },
-          tenant: 'tenant-a',
-          role: 'member',
-        },
-      },
-      rpcSocketPath: socketPath,
-      rpcWorkerTokens: { 'worker-1': workerToken },
-    })
-    disposers.push(() => rt.dispose())
-
-    assert.ok(rt.rpcServer !== null)
-    await rt.rpcServer.listen()
-    const mode = statSync(socketPath).mode & 0o777
-    assert.equal(mode, 0o600, 'Unix socket must be owner-only 0600')
-
-    // Missing token -> unauthorized
-    const noAuthRaw = await sendUnixRpc(
-      socketPath,
-      `${JSON.stringify({ id: '1', method: 'prove.list' })}\n`,
-    )
-    const noAuth = JSON.parse(noAuthRaw)
-    assert.equal(noAuth.ok, false)
-    assert.equal(noAuth.error.code, 'unauthorized')
-
-    // Wrong token -> unauthorized
-    const badAuthRaw = await sendUnixRpc(
-      socketPath,
-      `${JSON.stringify({ id: '2', workerId: 'worker-1', token: 'wrong-token', method: 'prove.list' })}\n`,
-    )
-    const badAuth = JSON.parse(badAuthRaw)
-    assert.equal(badAuth.ok, false)
-    assert.equal(badAuth.error.code, 'unauthorized')
-
-    // Valid token -> prove.list succeeds
-    const listRaw = await sendUnixRpc(
-      socketPath,
-      `${JSON.stringify({ id: '3', workerId: 'worker-1', token: `Bearer ${workerToken}`, method: 'prove.list' })}\n`,
-    )
-    const listResp = JSON.parse(listRaw)
-    assert.equal(listResp.ok, true)
-    assert.ok(Array.isArray(listResp.result.oracles))
-    assert.ok(listResp.result.oracles.includes('cross_tenant_read'))
-
-    // Credential scrubbing on http.send reply
-    const httpRaw = await sendUnixRpc(
-      socketPath,
-      `${JSON.stringify({
-        id: '4',
-        workerId: 'worker-1',
-        token: workerToken,
-        method: 'http',
-        params: { persona: 'userA', method: 'GET', url: '/echo' },
-      })}\n`,
-    )
-    assert.equal(httpRaw.includes(secretCookie), false, 'persona cookie must be scrubbed')
-    assert.equal(httpRaw.includes(workerToken), false, 'worker token must be scrubbed')
-    const httpResp = JSON.parse(httpRaw)
-    assert.equal(httpResp.ok, true)
-    assert.equal(httpResp.result.status, 200)
-
-    // Board read / post / claim via stdio-mux pure handleRpcLine
-    const postLine = await rt.rpcServer.handleRpcLine(
-      JSON.stringify({
-        id: '5',
-        workerId: 'worker-1',
-        token: workerToken,
-        method: 'board.post',
-        params: { kind: 'note', body: { path: '/items' } },
-      }),
-    )
-    assert.equal(JSON.parse(postLine).ok, true)
-    const readLine = await rt.rpcServer.handleRpcLine(
-      JSON.stringify({
-        id: '6',
-        workerId: 'worker-1',
-        token: workerToken,
-        method: 'board.read',
-      }),
-    )
-    assert.equal(JSON.parse(readLine).result.entries.length, 1)
-    const claimLine = await rt.rpcServer.handleRpcLine(
-      JSON.stringify({
-        id: '7',
-        workerId: 'worker-1',
-        token: workerToken,
-        method: 'board.claim',
-        params: { key: 'route:/items' },
-      }),
-    )
-    assert.equal(JSON.parse(claimLine).result.claimed, true)
-
-    // Oversized frame rejected fail-closed both in handleRpcLine and on socket
-    const smallHandler = createSwarmRpcLineHandler({
-      workerTokens: { w: workerToken },
-      sendHttp: rt.broker.send,
-      proveHost: {
-        listOracles: () => rt.kernel.listOracles(),
-        runProofScript: inp => rt.kernel.runProofScript(inp),
-      },
-      maxFrameBytes: 128,
-    })
-    const bigLine = await smallHandler('x'.repeat(256))
-    assert.equal(JSON.parse(bigLine).error.code, 'frame_too_large')
-    assert.ok(MAX_RPC_FRAME_BYTES >= 1024 * 1024)
-
-    const tinySockPath = join(tmpdir(), `kovo-rpc-small-${process.pid}-${Date.now()}.sock`)
-    const tinySrv = createSwarmRpcServer({
-      socketPath: tinySockPath,
-      workerTokens: { w: workerToken },
-      sendHttp: rt.broker.send,
-      proveHost: {
-        listOracles: () => rt.kernel.listOracles(),
-        runProofScript: inp => rt.kernel.runProofScript(inp),
-      },
-      maxFrameBytes: 128,
-    })
-    disposers.push(() => tinySrv.close())
-    await tinySrv.listen()
-    const sockOversized = await sendUnixRpc(tinySockPath, `${'a'.repeat(300)}\n`)
-    assert.equal(JSON.parse(sockOversized).error.code, 'frame_too_large')
   })
 })
 

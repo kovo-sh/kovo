@@ -14,6 +14,7 @@
  * (socket-proxy 403 classification), and the class
  * chain `-registry` -> `-reaper` -> `ContainerSupervisor` (option resolution, label scans, recovery).
  */
+import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import {
   LAB_LABELS,
@@ -23,6 +24,7 @@ import {
   safeRemoveLabTempDir,
   validateLabRunId,
 } from '../../lab-proxy.ts'
+import type { DockerRunner } from '../../lab-proxy.ts'
 import {
   LAB_OWNER_PID_LABEL,
   LAB_OWNER_PID_NS_LABEL,
@@ -36,7 +38,8 @@ import type {
   LabRunRecord,
   PersistedLabContainerRef,
 } from './container-supervisor-contract.ts'
-import { ContainerSupervisorReaper, isMissingContainerError } from './container-supervisor-reaper.ts'
+import { ContainerSupervisorReaper, dockerArgvBatches, isMissingContainerError } from './container-supervisor-reaper.ts'
+import { errorText } from './container-supervisor-registry.ts'
 import { isDockerProxyDeniedError, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { resolveKovoTmpDir } from '../lab/lab-runner-repo-sandbox.ts'
@@ -44,7 +47,6 @@ import { currentPidNamespace, normalizeDockerLabel, readProcStartTicks } from '.
 import {
   labRunRecordPath,
   readTrustedLabRunRecordText,
-  removeLabRunRecord,
   scanTrustedLabRunRecords,
 } from './container-supervisor-records.ts'
 
@@ -71,8 +73,6 @@ export type { LabSignalHookOptions, LabSignalHookTarget } from './container-supe
 
 export const DEFAULT_LAB_FOREIGN_OWNER_TTL_MS = 30 * 60_000
 
-const MAX_RECOVERED_RUNS = 32
-
 // ===========================================================================
 // Durable crash-recovery state records
 // ===========================================================================
@@ -83,33 +83,61 @@ export function labStateDir(env: NodeJS.ProcessEnv = process.env): string {
   return configured && isAbsolute(configured) ? configured : join(resolveKovoTmpDir(), 'kovo-lab-state')
 }
 
+/**
+ * Parse a crash-recovery record WITHOUT truncating its owned-resource arrays: the only ceiling is the
+ * physical record-byte guard in `-records`, which refuses oversize files fail-closed (`null`).
+ */
 export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord | null {
-  const recordPath = labRunRecordPath(stateDir, runId)
+  const read = readTrustedLabRunRecordText(labRunRecordPath(stateDir, runId))
+  if (!read.ok) return null
+  let parsed: Partial<LabRunRecord>
   try {
-    const read = readTrustedLabRunRecordText(recordPath)
-    if (!read.ok) return null
-    const raw = read.text
-    const parsed = JSON.parse(raw) as Partial<LabRunRecord>
-    if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
-    if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
-    return {
-      version: 1,
-      runId,
-      networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
-      containerNames: parsed.containerNames.filter((name): name is string => typeof name === 'string').slice(0, 32),
-      containerIds: parsed.containerIds.filter((id): id is string => typeof id === 'string').slice(0, 32),
-      ...(typeof parsed.proxyContainerName === 'string' ? { proxyContainerName: parsed.proxyContainerName } : {}),
-      volumes: Array.isArray(parsed.volumes)
-        ? parsed.volumes.filter((name): name is string => typeof name === 'string').slice(0, 32)
-        : [],
-      ...(typeof parsed.sanitizedRepoDir === 'string' ? { sanitizedRepoDir: parsed.sanitizedRepoDir } : {}),
-      ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
-      startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-      pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
-    }
+    parsed = JSON.parse(read.text) as Partial<LabRunRecord>
   } catch {
     return null
+  }
+  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
+  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
+  const strings = (raw: unknown): string[] =>
+    Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
+  return {
+    version: 1,
+    runId,
+    networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
+    containerNames: strings(parsed.containerNames),
+    containerIds: strings(parsed.containerIds),
+    ...(typeof parsed.proxyContainerName === 'string' ? { proxyContainerName: parsed.proxyContainerName } : {}),
+    volumes: strings(parsed.volumes),
+    ...(typeof parsed.sanitizedRepoDir === 'string' ? { sanitizedRepoDir: parsed.sanitizedRepoDir } : {}),
+    ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
+    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
+  }
+}
+
+const DOCKER_OBJECT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
+
+type LabelKind = 'container' | 'network' | 'volume'
+
+/**
+ * Full label listing for one run: callers drain every owned object in argv-bounded batches (never
+ * truncated here). `failure` makes an unknown listing distinct from an empty one.
+ */
+async function labelListing(
+  docker: DockerRunner,
+  kind: LabelKind,
+  runId: string,
+): Promise<{ ids: string[]; failure: 'denied' | 'error' | null }> {
+  const filter = `label=${LAB_LABELS.run}=${runId}`
+  const args = kind === 'container' ? ['ps', '-aq', '--filter', filter] : [kind, 'ls', '-q', '--filter', filter]
+  try {
+    const out = await docker(args, AbortSignal.timeout(10_000))
+    return { ids: out.trim().split(/\s+/).filter(Boolean), failure: null }
+  } catch (err) {
+    if (isDockerProxyDeniedError(err)) return { ids: [], failure: 'denied' }
+    console.warn(`[container-supervisor] ${kind} ls for lab run ${runId} failed: ${errorText(err)}`)
+    return { ids: [], failure: 'error' }
   }
 }
 
@@ -157,18 +185,9 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     runId: string,
     denied?: Set<string>,
   ): Promise<string[]> {
-    const args = kind === 'container'
-      ? ['ps', '-aq', '--filter', `label=${LAB_LABELS.run}=${runId}`]
-      : kind === 'network'
-        ? ['network', 'ls', '-q', '--filter', `label=${LAB_LABELS.run}=${runId}`]
-        : ['volume', 'ls', '-q', '--filter', `label=${LAB_LABELS.run}=${runId}`]
-    try {
-      const out = await this.docker(args, AbortSignal.timeout(10_000))
-      return out.trim().split(/\s+/).filter(Boolean).slice(0, 64)
-    } catch (err) {
-      if (isDockerProxyDeniedError(err)) denied?.add(`${kind} ls`)
-      return []
-    }
+    const listing = await labelListing(this.docker, kind, runId)
+    if (listing.failure === 'denied') denied?.add(`${kind} ls`)
+    return listing.ids
   }
 
   deleteContainerRow(
@@ -178,21 +197,10 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   ): void {
     if (!storage) return
     try {
-      const extended = storage as unknown as {
-        deleteLabContainer?: (runId: string, containerName: string) => void
-        client?: { prepare: (sql: string) => { run: (...params: unknown[]) => unknown } }
-      }
-      if (typeof extended.deleteLabContainer === 'function') {
-        extended.deleteLabContainer(runId, containerName)
-        return
-      }
-      if (extended.client) {
-        extended.client
-          .prepare('DELETE FROM lab_containers WHERE run_id = ? AND container_name = ?')
-          .run(runId, containerName)
-      }
-    } catch {
-      // Best-effort: a stale row is reclaimed on the next restart.
+      storage.deleteLabContainer(runId, containerName)
+    } catch (err) {
+      // A stale row is reclaimed on the next restart; surface why it survived this one.
+      console.warn(`[container-supervisor] lab registry row ${runId}/${containerName} not deleted: ${errorText(err)}`)
     }
   }
 
@@ -206,7 +214,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   ): Promise<LabReclaimResult> {
     const result: LabReclaimResult = { removed: 0, skipped: 0, mismatched: 0 }
     const seen = new Set<string>()
-    for (const ref of containers.slice(0, 64)) {
+    for (const ref of containers) {
       if (
         typeof ref?.runId !== 'string' ||
         typeof ref?.containerName !== 'string' ||
@@ -272,6 +280,9 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       await this.stopRun(runId)
     }
     const record = readLabRunRecord(this.stateDir, runId)
+    // A record file that exists but cannot be loaded (oversize, untrusted, corrupt) may name resources
+    // this pass never sees: it is never deleted or overwritten here.
+    const recordRefused = record === null && existsSync(labRunRecordPath(this.stateDir, runId))
     const result: LabRecoveryResult = {
       runId,
       containersRemoved: 0,
@@ -281,49 +292,64 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       recoveredFromRecord: record !== null,
     }
     const denied = new Set<string>()
+    let listingIncomplete = false
+    const listOwned = async (kind: LabelKind): Promise<string[]> => {
+      const listing = await labelListing(this.docker, kind, runId)
+      if (listing.failure === 'denied') denied.add(`${kind} ls`)
+      if (listing.failure !== null) listingIncomplete = true
+      return listing.ids
+    }
+    const residualContainers: string[] = []
 
     const containerTargets = new Set<string>([
       ...(record?.containerNames ?? []),
       ...(record?.containerIds ?? []),
       ...(record?.proxyContainerName ? [record.proxyContainerName] : []),
       ...extraContainerNames,
-      ...(await this.listByLabel('container', runId, denied)),
+      ...(await listOwned('container')),
     ])
     const processedContainers = new Set<string>()
+    const reapContainer = async (target: string): Promise<void> => {
+      const outcome = await this.removeContainerOutcome(storage, runId, target)
+      if (outcome === 'removed') result.containersRemoved += 1
+      if (outcome === 'retained') residualContainers.push(target)
+    }
     for (const target of containerTargets) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(target)) continue
-      if (await this.removeContainerAndRow(storage, runId, target)) result.containersRemoved += 1
+      if (!DOCKER_OBJECT_NAME_RE.test(target)) continue
+      await reapContainer(target)
       processedContainers.add(target)
     }
     if (storage) {
       try {
         for (const row of storage.listLabContainers(runId)) {
-          if (processedContainers.has(row.containerName)) continue
-          if (await this.removeContainerAndRow(storage, runId, row.containerName)) result.containersRemoved += 1
+          if (!processedContainers.has(row.containerName)) await reapContainer(row.containerName)
         }
-      } catch {
-        // Registry cleanup is best-effort; the next recoverAll() retries.
+      } catch (err) {
+        listingIncomplete = true
+        console.warn(`[container-supervisor] lab registry rows for run ${runId} unreadable: ${errorText(err)}`)
       }
     }
 
     const networkTargets = new Set<string>([
       ...(record?.networkName ? [record.networkName] : []),
-      ...(await this.listByLabel('network', runId, denied)),
+      ...(await listOwned('network')),
     ])
+    const residualNetworks: string[] = []
     for (const network of networkTargets) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(network)) continue
-      if (await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)) result.networksRemoved += 1
+      if (!DOCKER_OBJECT_NAME_RE.test(network)) continue
+      const outcome = await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)
+      if (outcome === 'removed') result.networksRemoved += 1
+      if (outcome === 'retained') {
+        residualNetworks.push(network)
+        continue
+      }
+      // Only a gone network returns its `/28` subnet slot to the allocator pool.
       releaseLabNetworkSubnet(network)
     }
 
-    const volumeTargets = new Set<string>([
-      ...(record?.volumes ?? []),
-      ...(await this.listByLabel('volume', runId, denied)),
-    ])
-    for (const volume of volumeTargets) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(volume)) continue
-      if (await removeDockerArtifact(this.docker, ['volume', 'rm', '--force', volume], denied)) result.volumesRemoved += 1
-    }
+    const volumeTargets = new Set<string>([...(record?.volumes ?? []), ...(await listOwned('volume'))])
+    const drained = await this.drainVolumes(runId, [...volumeTargets].filter(v => DOCKER_OBJECT_NAME_RE.test(v)), denied)
+    result.volumesRemoved = drained.removed
     if (denied.size > 0) {
       result.proxyDenied = [...denied].sort()
       // Distinct from "0 removed": the Docker endpoint refused these verbs, so resources may remain.
@@ -336,7 +362,18 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     if (safeRemoveLabTempDir(record?.sanitizedRepoDir, [LAB_PATHS.repoPrefix])) result.tempDirsRemoved += 1
     if (safeRemoveLabTempDir(record?.proxyDir, [LAB_PATHS.proxyPrefix])) result.tempDirsRemoved += 1
 
-    removeLabRunRecord(this.stateDir, runId)
+    if (recordRefused) {
+      console.warn(`[container-supervisor] lab run ${runId} recovery record unreadable or untrusted; left in place`)
+      return result
+    }
+    // Extra networks beyond the record's one are label-discoverable; the record keeps the first for resumption.
+    const residualNetwork = residualNetworks[0] ?? ''
+    const residual = this.settleRunRecord(
+      runId,
+      { containerNames: residualContainers, networkName: residualNetwork, volumes: drained.remaining, listingIncomplete },
+      record,
+    )
+    if (residual) result.residual = residual
     return result
   }
 
@@ -457,62 +494,60 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       }
     }
 
-    // 3. Docker label scan (`dev.kovo.lab=1`), checking `dev.kovo.owner-pid` + namespace/start-time when present
+    // 3. Docker label scan (`dev.kovo.lab=1`), checking `dev.kovo.owner-pid` + namespace/start-time when present.
+    // Every listed container is inspected, in argv-bounded batches (no truncated scan).
+    let ids: string[] = []
     try {
-      const ids = (await this.docker(['ps', '-aq', '--filter', `label=${LAB_LABELS.lab}=1`], AbortSignal.timeout(10_000)))
+      ids = (await this.docker(['ps', '-aq', '--filter', `label=${LAB_LABELS.lab}=1`], AbortSignal.timeout(10_000)))
         .trim()
         .split(/\s+/)
         .filter(Boolean)
-        .slice(0, 64)
-      if (ids.length > 0) {
-        const labels = await this.docker(
-          [
-            'inspect',
-            '-f',
-            `{{index .Config.Labels "${LAB_LABELS.run}"}}\t{{index .Config.Labels "${LAB_OWNER_PID_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_PID_NS_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_START_TIME_LABEL}"}}\t{{.CreatedAt}}`,
-            ...ids,
-          ],
-          AbortSignal.timeout(10_000),
-        )
-        const lines = labels.split('\n').map(l => l.trim()).filter(Boolean)
-        for (let i = 0; i < lines.length; i += 1) {
-          const line = lines[i]
-          const [rawRunId = '', ownerPidRaw = '', ownerPidNsRaw = '', ownerStartTimeRaw = '', createdAtRaw = ''] = line.split('\t')
-          const runId = rawRunId.trim()
-          const ownerPidNum = /^\d+$/.test(ownerPidRaw.trim()) ? Number(ownerPidRaw.trim()) : 0
-          const parsedCreatedAt = createdAtRaw.trim() ? Date.parse(createdAtRaw.trim()) : NaN
-          const isOtherLiveOwner = !options.includeLiveOwners
-            && this.isOwnerLiveOrProtected({
-              pid: ownerPidNum,
-              pidNs: ownerPidNsRaw,
-              startTime: ownerStartTimeRaw,
-              createdAtMs: Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : null,
-            })
-          if (isOtherLiveOwner) {
-            if (runId && runId !== '<no value>') liveOwnerRunIds.add(runId)
-            continue
-          }
+    } catch (err) {
+      console.warn(`[container-supervisor] lab label scan unavailable: ${errorText(err)}`)
+    }
+    const labelFormat =
+      `{{index .Config.Labels "${LAB_LABELS.run}"}}\t{{index .Config.Labels "${LAB_OWNER_PID_LABEL}"}}\t` +
+      `{{index .Config.Labels "${LAB_OWNER_PID_NS_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_START_TIME_LABEL}"}}\t{{.CreatedAt}}`
+    for (const batch of dockerArgvBatches(ids)) {
+      let labels: string
+      try {
+        labels = await this.docker(['inspect', '-f', labelFormat, ...batch], AbortSignal.timeout(10_000))
+      } catch (err) {
+        console.warn(`[container-supervisor] lab label inspect of ${batch.length} container(s) failed: ${errorText(err)}`)
+        continue
+      }
+      const lines = labels.split('\n').map(l => l.trim()).filter(Boolean)
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i]
+        const [rawRunId = '', ownerPidRaw = '', ownerPidNsRaw = '', ownerStartTimeRaw = '', createdAtRaw = ''] = line.split('\t')
+        const runId = rawRunId.trim()
+        const ownerPidNum = /^\d+$/.test(ownerPidRaw.trim()) ? Number(ownerPidRaw.trim()) : 0
+        const parsedCreatedAt = createdAtRaw.trim() ? Date.parse(createdAtRaw.trim()) : NaN
+        const isOtherLiveOwner = !options.includeLiveOwners
+          && this.isOwnerLiveOrProtected({
+            pid: ownerPidNum,
+            pidNs: ownerPidNsRaw,
+            startTime: ownerStartTimeRaw,
+            createdAtMs: Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : null,
+          })
+        if (isOtherLiveOwner) {
+          if (runId && runId !== '<no value>') liveOwnerRunIds.add(runId)
+          continue
+        }
 
-          if (
-            runId
-            && runId !== '<no value>'
-            && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(runId)
-          ) {
-            if (!isProtectedRun(runId)) {
-              runIds.add(runId)
-            }
-          } else if (ids[i] && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(ids[i])) {
-            // Unlabelled-run container carrying `dev.kovo.lab=1` with dead/no owner PID: reap directly.
-            await this.tryDocker(['container', 'rm', '--force', ids[i]], AbortSignal.timeout(10_000))
+        if (runId && runId !== '<no value>' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(runId)) {
+          if (!isProtectedRun(runId)) {
+            runIds.add(runId)
           }
+        } else if (batch[i] && DOCKER_OBJECT_NAME_RE.test(batch[i])) {
+          // Unlabelled-run container carrying `dev.kovo.lab=1` with dead/no owner PID: reap directly.
+          await this.tryDocker(['container', 'rm', '--force', batch[i]], AbortSignal.timeout(10_000))
         }
       }
-    } catch {
-      // Docker unavailable: records still get cleaned up.
     }
 
     const results: LabRecoveryResult[] = []
-    for (const runId of [...runIds].slice(0, MAX_RECOVERED_RUNS)) {
+    for (const runId of runIds) {
       if (runId === '<no value>' || isProtectedRun(runId) || liveOwnerRunIds.has(runId)) continue
       results.push(await this.recover(runId, storage, extraContainersByRun.get(runId)))
     }

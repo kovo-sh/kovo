@@ -11,7 +11,6 @@ import type {
   HostMintedExpressionChallenge,
   HostMintedOracle,
 } from '../../proof-receipt.ts'
-import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
@@ -77,7 +76,6 @@ export interface RoundState {
   readonly booleanOperands: BooleanOperandsMintRecord[]
   readonly exchanges: RecordedRoundExchange[]
   readonly deferred: Array<() => unknown>
-  readonly traversals: ExternalStaticTraversalWitness[]
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
   seq: number

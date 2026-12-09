@@ -13,7 +13,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { CapabilityLedger, DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, finalizeHopCheckpointBrief, formatDerivedCapabilityHandle, sanitizeProofDraft, type CompactCheckpointHop, type HopCheckpointBrief, type HopProofDraft } from '../src/server/capability-ledger.ts'
+import { CapabilityLedger, DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, finalizeHopCheckpointBrief, sanitizeProofDraft, type CompactCheckpointHop, type HopCheckpointBrief, type HopProofDraft } from '../src/server/capability-ledger.ts'
+import { formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

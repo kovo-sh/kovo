@@ -1,9 +1,6 @@
 // @kernel @fixes R3-05
 /**
  * R9 Confirmation-Kernel Soundness & Custody Fixes Suite (`R3-05`):
- *  1. `syncVerifyArtifactsToLedger`: resolves ephemeral `"cap:..."` handles back to their owning
- *     approved base persona (never storing `"cap:..."` as `CapabilityNode.actorPersona`), and
- *     persists producer `endpoint`, `method`, and `fieldName` (when present) in `CapabilityNode.metadata`.
  *  2. `VerifyRpcServer` (`parseHttpArgs` / `applyCapabilityInjection`): auto-lifts sealed `cap:*`
  *     handles passed via `as` / `persona` into capability injection while preserving all vault scope,
  *     origin, and provenance invariants, and fails closed on unknown or conflicting `cap:*` handles.
@@ -24,7 +21,6 @@ import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
-import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -33,14 +29,10 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
-import { syncVerifyArtifactsToLedger, type V8AgentScriptProofResult } from '../src/server/verify/inline/exec-verify.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import { VerifyRpcServer, VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify/rpc/verify-rpc.ts'
-
-/** Full typed `V8AgentScriptProofResult` fixture (the ledger sync reads only its `LedgerSyncProofArtifacts` slice). */
-const agentProof = (p: V8AgentScriptProofResult): V8AgentScriptProofResult => p
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -119,120 +111,6 @@ async function rpcPost(
     req.end()
   })
 }
-
-// ============================================================================
-// 1. syncVerifyArtifactsToLedger: Base-Persona Resolution + Producer Metadata
-// ============================================================================
-
-test('1: syncVerifyArtifactsToLedger resolves ephemeral cap:* actorPersona to owning base persona and persists endpoint/method/fieldName metadata', () => {
-  const ledger = new CapabilityLedger(':memory:', { runId: 'run-r9-sync-1' })
-  const cap1 = 'cap:hop_h1:session_tok'
-  const cap2 = 'cap:hop_h2:delegated_tok'
-  const cap3 = 'cap:hop_h3:nested_key'
-
-  const h1Entry = signedEntry('ex-1', makeStep({
-    id: 'ex-1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/auth/session', status: 200,
-    json: { sessionToken: 'tok_1' },
-  }), { seq: 1, timestampMs: 1000, actorPersona: 'member_a', emittedCapabilities: [cap1] })
-  const h2Entry = signedEntry('ex-2', makeStep({
-    id: 'ex-2', arm: 'probe', method: 'GET', pathAndQuery: '/v1/delegations/export?format=json', status: 200,
-    json: { delegation: { token: 'tok_2' } },
-  }), { seq: 2, timestampMs: 1100, actorPersona: cap1, consumedCapabilities: [cap1], emittedCapabilities: [cap2] })
-  const h3Entry = signedEntry('ex-3', makeStep({
-    id: 'ex-3', arm: 'probe', method: 'POST', pathAndQuery: '/v1/keys/rotate', status: 201,
-    json: { signing_salt: 'salt_3' },
-  }), { seq: 3, timestampMs: 1200, actorPersona: cap2, consumedCapabilities: [cap2], emittedCapabilities: [cap3] })
-
-  const proof: V8AgentScriptProofResult = {
-    verdict: {
-      confirmed: false, reason: 'checkpoint_only', detail: '', attempts: [],
-      disagreements: [], claimTitle: null, rejectedBy: null, missingEvidence: [], transcriptSummary: [],
-    },
-    exchanges: [],
-    receipt: null,
-    compositeReceipt: null,
-    vulnClass: null,
-    transcriptDigests: [],
-    sealedCapabilities: [
-      {
-        handle: cap1, runId: 'run-r9-sync-1', kind: 'bearer_token', hopReceiptId: 'h1', slot: 'session_tok',
-        sha256: '1'.repeat(64), sha256Prefix: '11111111', createdAtMs: 1000, expiresAtMs: null, allowedOrigins: [ORIGIN],
-      },
-      {
-        handle: cap2, runId: 'run-r9-sync-1', kind: 'api_token', hopReceiptId: 'h2', slot: 'delegated_tok',
-        sha256: '2'.repeat(64), sha256Prefix: '22222222', createdAtMs: 1100, expiresAtMs: null,
-        derivedFromCapabilityId: cap1, allowedOrigins: [ORIGIN],
-      },
-      {
-        handle: cap3, runId: 'run-r9-sync-1', kind: 'signing_salt', hopReceiptId: 'h3', slot: 'nested_key',
-        sha256: '3'.repeat(64), sha256Prefix: '33333333', createdAtMs: 1200, expiresAtMs: null,
-        derivedFromCapabilityId: cap2, allowedOrigins: [ORIGIN],
-      },
-    ],
-    transcriptRecords: [
-      {
-        exchangeId: 'ex-seal-1', seq: 1, op: 'capability', startedAt: 1005, durationMs: 0, signature: 's1',
-        request: {
-          origin: ORIGIN, method: 'SEAL', pathAndQuery: '/capability/seal/session_tok',
-          headers: { 'x-kovo-seal-endpoint': '/v1/auth/session', 'x-kovo-seal-method': 'POST', 'x-kovo-seal-field': 'sessionToken' },
-          bodyBytes: 0, bodySha256: 'a'.repeat(64), personaHandle: 'member_a', sessionRole: 'probe',
-          actorRoleLabel: 'member (org_alpha)', actorTenant: 'org_alpha', actorPrivilege: 'member', nonce: 'n1',
-        },
-        artifact: { kind: 'capability', capabilityHandle: cap1 },
-      },
-      {
-        exchangeId: 'ex-seal-2', seq: 2, op: 'capability', startedAt: 1105, durationMs: 0, signature: 's2',
-        request: {
-          origin: ORIGIN, method: 'SEAL', pathAndQuery: '/capability/seal/delegated_tok',
-          headers: { 'x-kovo-seal-endpoint': '/v1/delegations/export', 'x-kovo-seal-method': 'GET', 'x-kovo-seal-field': 'delegation.token' },
-          bodyBytes: 0, bodySha256: 'b'.repeat(64), personaHandle: cap1, sessionRole: 'probe',
-          actorRoleLabel: 'member (org_alpha)', actorTenant: 'org_alpha', actorPrivilege: 'member', nonce: 'n1',
-        },
-        artifact: { kind: 'capability', capabilityHandle: cap2 },
-      },
-      {
-        exchangeId: 'ex-seal-3', seq: 3, op: 'capability', startedAt: 1205, durationMs: 0, signature: 's3',
-        request: {
-          origin: ORIGIN, method: 'SEAL', pathAndQuery: '/capability/seal/nested_key',
-          headers: { 'x-kovo-seal-endpoint': '/v1/keys/rotate', 'x-kovo-seal-method': 'POST', 'x-kovo-seal-field': 'signing_salt' },
-          bodyBytes: 0, bodySha256: 'c'.repeat(64), personaHandle: cap2, sessionRole: 'probe',
-          actorRoleLabel: 'member (org_alpha)', actorTenant: 'org_alpha', actorPrivilege: 'member', nonce: 'n1',
-        },
-        artifact: { kind: 'capability', capabilityHandle: cap3 },
-      },
-    ],
-    hostTranscript: { entries: [h1Entry, h2Entry, h3Entry], oobEvents: [], browserTraces: [], asyncPollRecords: [] },
-    claimTitle: null,
-    severity: null,
-    description: null,
-  }
-
-  syncVerifyArtifactsToLedger({ ledger, proof, defaultOrigin: ORIGIN, defaultPersona: 'fallback_user' })
-
-  const n1 = ledger.getCapability(cap1)
-  const n2 = ledger.getCapability(cap2)
-  const n3 = ledger.getCapability(cap3)
-  assert.ok(n1 && n2 && n3)
-
-  // Every node resolves actorPersona back to base persona `member_a` — NEVER `cap:*`!
-  for (const node of ledger.listCapabilities()) {
-    assert.equal(node.actorPersona.startsWith('cap:'), false, `CapabilityNode ${node.capId} must never store cap:* as actorPersona`)
-  }
-  assert.equal(n1.actorPersona, 'member_a')
-  assert.equal(n2.actorPersona, 'member_a')
-  assert.equal(n3.actorPersona, 'member_a')
-
-  // Producer endpoint, method, and fieldName persisted cleanly in CapabilityNode.metadata (never /capability/seal or SEAL)
-  assert.equal(n1.metadata.endpoint, '/v1/auth/session')
-  assert.equal(n1.metadata.method, 'POST')
-  assert.equal(n1.metadata.fieldName, 'sessionToken')
-  assert.equal(n2.metadata.endpoint, '/v1/delegations/export')
-  assert.equal(n2.metadata.method, 'GET')
-  assert.equal(n2.metadata.fieldName, 'delegation.token')
-  assert.equal(n3.metadata.endpoint, '/v1/keys/rotate')
-  assert.equal(n3.metadata.method, 'POST')
-  assert.equal(n3.metadata.fieldName, 'signing_salt')
-})
 
 // ============================================================================
 // 2. VerifyRpcServer: Auto-Lift `as`/`persona: "cap:..."` + Fail-Closed Unknown
@@ -350,32 +228,6 @@ test('2: VerifyRpcServer auto-lifts sealed cap:* passed via as/persona (http & r
       exchangeId: viaAsObj.exchangeId, hopReceiptId: 'nested', slot: 'k', jsonPath: '$.nested.key', kind: 'api_token', allowedOrigins: [targetOrigin],
     })
     assert.equal(sealNested.ok, true)
-    const nestedHandle = (sealNested.result as { handle: string }).handle
-
-    // Sync real VerifyRpcServer transcript -> CapabilityLedger and verify actorPersona & metadata!
-    const ledger = new CapabilityLedger(':memory:', { runId: 'run-r9-rpc-2' })
-    syncVerifyArtifactsToLedger({
-      ledger,
-      defaultOrigin: targetOrigin,
-      defaultPersona: 'fallback_actor',
-      proof: agentProof({
-        verdict: {
-          confirmed: false, reason: 'checkpoint_only', detail: '', attempts: [],
-          disagreements: [], claimTitle: null, rejectedBy: null, missingEvidence: [], transcriptSummary: [],
-        },
-        exchanges: [], receipt: null, compositeReceipt: null, vulnClass: null, transcriptDigests: [],
-        sealedCapabilities: vault.list(),
-        transcriptRecords: rpc.transcript.list(),
-        hostTranscript: rpc.buildHostSignedTranscript(),
-        claimTitle: null, severity: null, description: null,
-      }),
-    })
-    const nestedNode = ledger.getCapability(nestedHandle)
-    assert.ok(nestedNode)
-    assert.equal(nestedNode.actorPersona, 'member_a', 'Nested capability sealed under ephemeral cap handle must resolve to base persona member_a')
-    assert.equal(nestedNode.metadata.endpoint, '/v1/protected')
-    assert.equal(nestedNode.metadata.method, 'GET')
-    assert.equal(nestedNode.metadata.fieldName, 'nested.key')
 
     // Fail-closed: unknown `cap:*` handle NOT in vault -> clear diagnostic
     const unknownCap = await rpcPost(socketPath, token, nonce, 'http.send', {
@@ -677,7 +529,7 @@ test('3B: balance_minting rejects bare single benign capture (including padded d
 // 4. R3-05 Independent Review (claude-opus-5-5-high) Hardening Regressions
 // ============================================================================
 
-test('4 (R3-05 Opus B1/A1/A2): same-wallet repeated deposits & partial captures stay conserved (confirmed=false), partial over-capture confirms, and A1/A2 seal metadata & null-persona lineage hold', () => {
+test('4 (R3-05 Opus B1): same-wallet deposits & partial captures stay conserved; partial over-capture confirms', () => {
   // B1(a): Same-wallet repeated benign deposits with top-level JSON `id` AND wallet path segment -> MUST NOT under-count!
   const wBase = signedEntry('wal-base', makeStep({ id: 'wal-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/wallets/wal_901', json: { id: 'wal_901', balance: 100 } }), { seq: 1, timestampMs: 1000 })
   const wDep1 = signedEntry('wal-d1', makeStep({ id: 'wal-d1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/wallets/wal_901/deposit', requestJson: { amount: 50 }, json: { id: 'wal_901', balance: 150 } }), { seq: 2, timestampMs: 1100 })
@@ -758,54 +610,6 @@ test('4 (R3-05 Opus B1/A1/A2): same-wallet repeated deposits & partial captures 
     replayMode: 'fresh_clean_replay',
   }, [pBase, pCreate, pOver1, pOver2, pOverFin])
   assert.equal(partialOver.confirmed, true, `Over-capture 30+30 against in-window 50 order must confirm, got: ${partialOver.reason}`)
-
-  // A1 & A2: Worker-spoofed `x-kovo-seal-field` on HTTP record MUST be ignored; null personaHandle with consumedCapabilityId resolves owning persona!
-  const ledger = new CapabilityLedger(':memory:', { runId: 'run-r9-a1a2' })
-  const parentCap = 'cap:hop_owner:seed_tok'
-  const childCap = 'cap:hop_child:derived_url'
-  const parentEntry = signedEntry('a2-parent', makeStep({ id: 'a2-parent', arm: 'probe', method: 'POST', pathAndQuery: '/v1/auth/login', status: 200, json: { tok: 'p1' } }), { seq: 1, timestampMs: 1000, actorPersona: 'real_owner', emittedCapabilities: [parentCap] })
-  const childEntry = signedEntry('a2-child', makeStep({ id: 'a2-child', arm: 'probe', method: 'GET', pathAndQuery: '/v1/exports/link', status: 200, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null }, json: { url: 'https://api.example.test/dl' } }), { seq: 2, timestampMs: 1100, actorPersona: null, consumedCapabilities: [parentCap], emittedCapabilities: [childCap] })
-  syncVerifyArtifactsToLedger({
-    ledger,
-    defaultOrigin: ORIGIN,
-    defaultPersona: 'unrelated_default',
-    proof: agentProof({
-      verdict: { confirmed: false, reason: 'checkpoint_only', detail: '', attempts: [], disagreements: [], claimTitle: null, rejectedBy: null, missingEvidence: [], transcriptSummary: [] },
-      exchanges: [], receipt: null, compositeReceipt: null, vulnClass: null, transcriptDigests: [],
-      sealedCapabilities: [
-        { handle: parentCap, runId: 'run-r9-a1a2', kind: 'bearer_token', hopReceiptId: 'owner', slot: 'seed_tok', sha256: 'a'.repeat(64), sha256Prefix: 'aaaaaaaa', createdAtMs: 1000, expiresAtMs: null, allowedOrigins: [ORIGIN] },
-        { handle: childCap, runId: 'run-r9-a1a2', kind: 'signed_url', hopReceiptId: 'child', slot: 'derived_url', sha256: 'b'.repeat(64), sha256Prefix: 'bbbbbbbb', createdAtMs: 1100, expiresAtMs: null, allowedOrigins: [ORIGIN] },
-      ],
-      transcriptRecords: [
-        {
-          exchangeId: 'a2-parent', seq: 1, op: 'http', startedAt: 1000, durationMs: 5, signature: 's1',
-          request: {
-            origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/auth/login',
-            headers: { 'x-kovo-seal-field': 'spoofed_http_field' },
-            bodyBytes: 0, bodySha256: 'c'.repeat(64), personaHandle: 'real_owner', sessionRole: 'probe', nonce: 'n1',
-          },
-          artifact: { kind: 'capability', capabilityHandle: parentCap },
-        },
-        {
-          exchangeId: 'a2-child', seq: 2, op: 'http', startedAt: 1100, durationMs: 5, signature: 's2',
-          request: {
-            origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/exports/link',
-            headers: { 'x-kovo-seal-field': 'spoofed_child_field' },
-            bodyBytes: 0, bodySha256: 'd'.repeat(64), personaHandle: null, consumedCapabilityId: parentCap, sessionRole: 'probe', nonce: 'n1',
-          },
-          artifact: { kind: 'capability', capabilityHandle: childCap },
-        },
-      ],
-      hostTranscript: { entries: [parentEntry, childEntry], oobEvents: [], browserTraces: [], asyncPollRecords: [] },
-      claimTitle: null, severity: null, description: null,
-    }),
-  })
-  const parentNode = ledger.getCapability(parentCap)
-  const childNode = ledger.getCapability(childCap)
-  assert.ok(parentNode && childNode)
-  assert.equal(parentNode.metadata.fieldName, undefined, 'A1: non-capability HTTP request headers must NEVER spoof CapabilityNode.metadata.fieldName')
-  assert.equal(childNode.metadata.fieldName, undefined, 'A1: non-capability HTTP request headers must NEVER spoof child CapabilityNode.metadata.fieldName')
-  assert.equal(childNode.actorPersona, 'real_owner', 'A2: null personaHandle with consumedCapabilityId must walk lineage to owning persona real_owner')
 })
 
 // ============================================================================

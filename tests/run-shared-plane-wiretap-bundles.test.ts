@@ -163,7 +163,7 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
       void counters.set(name, (counters.get(name) ?? 0) + delta)
     const open = (io: ExploreRoundIo) => {
       const verbs = kovoHttpVerbs(http, io.bundleArchive ?? null)
-      const browser = roundBrowserApi(port, op => op(), io, {
+      const browser = roundBrowserApi({ kind: 'bound', port }, op => op(), io, {
         origin: APP,
         origins: [APP],
         personas: ['alice'],

@@ -11,7 +11,7 @@ import { after, test } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  observeVictimBaselineBinding,
+  adoptedVictimBinding,
   selectOwnerReadbacks,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -239,15 +239,27 @@ function recorded(
   }
 }
 
-test('observed owner id binds when the cross-tenant probe carries it only in its JSON request body', () => {
+test('an adopted owner id binds when the probe-tagged request carries it only in its JSON body; never observed', () => {
   const id = randomUUID()
   const ownerRead = recorded(1, 'owner', { method: 'GET', path: `/items/${id}` }, { id, name: 'a' })
-  const probe = (json: unknown) =>
-    recorded(2, 'other', { method: 'POST', path: '/lookup', json, roleTag: 'probe' }, { id })
-  const bound = observeVictimBaselineBinding([ownerRead, probe([{ itemId: id }])])
+  const probe = (json: unknown, roleTag?: string) =>
+    recorded(
+      2,
+      'other',
+      { method: 'POST', path: '/lookup', json, ...(roleTag ? { roleTag } : {}) },
+      { id },
+    )
+  const adopted = [{ value: id, exchangeId: ownerRead.exchangeId }]
+  const bound = adoptedVictimBinding([ownerRead, probe([{ itemId: id }], 'probe')], adopted)
   assert.equal(bound?.canary, id)
   assert.equal(bound?.anchor.exchangeId, ownerRead.exchangeId)
-  assert.equal(observeVictimBaselineBinding([ownerRead, probe([{ itemId: randomUUID() }])]), null)
+  assert.equal(
+    adoptedVictimBinding([ownerRead, probe([{ itemId: randomUUID() }], 'probe')], adopted),
+    null,
+  )
+  // The host never observes the id on its own, and never falls back to an untagged exchange as the probe.
+  assert.equal(adoptedVictimBinding([ownerRead, probe([{ itemId: id }], 'probe')], []), null)
+  assert.equal(adoptedVictimBinding([ownerRead, probe([{ itemId: id }])], adopted), null)
 })
 
 test('owner readbacks keep untagged Next-Action POSTs and drop untagged REST writes', () => {

@@ -21,10 +21,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import {
-  computeArtifactDigest,
-  formatDerivedCapabilityHandle,
-} from '../src/server/capability-ledger.ts'
+import { computeArtifactDigest, formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 import { makeStore } from './v4-tier-helpers.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
