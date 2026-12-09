@@ -111,8 +111,26 @@ describe('kovo.ws untilFirstNext', () => {
       ...base,
       protocol: 'graphql-transport-ws',
       subscribeMessage: subscribe('subscribe'),
-      initMessage: { type: 'connection_init', payload: { token: 'x' } },
+      initMessage: { type: 'start' },
     })
+    invalid({
+      ...base,
+      protocol: 'graphql-transport-ws',
+      subscribeMessage: subscribe('subscribe'),
+      messages: ['x'],
+    })
+    // A script `connection_init` rides the conversation as its init payload (VS-FIX-5B).
+    const carried = planProveWebsocket(
+      {
+        ...base,
+        protocol: 'graphql-transport-ws',
+        subscribeMessage: subscribe('subscribe'),
+        initMessage: { type: 'connection_init', payload: { token: 'x' } },
+      },
+      scope,
+      t => t,
+    )
+    assert.deepEqual(carried.graphqlSubscription?.initPayload, { token: 'x' })
   })
 })
 

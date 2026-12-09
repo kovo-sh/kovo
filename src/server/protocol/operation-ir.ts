@@ -19,8 +19,8 @@ import { decodeJsonRpcRequest, decodeJsonRpcResponse, decodeWsRequest, decodeWsR
 import { decodeNextActionRequest, decodeNextActionResponse } from './codecs/next-action.ts'
 import { decodeSocketIoRequest, decodeSocketIoResponse, isSocketIoDecodeFailure } from './codecs/socketio.ts'
 import {
-  decodeFormFields, decodeRestRequest, decodeRestResponse, hasMediaType, headerCI, isOversizedJsonText, isRecord, isSubstantive, parseJsonLoose,
-  parseMultipartFields, setArg,
+  decodeFormFields, decodeRestRequest, decodeRestResponse, hasMediaType, headerCI, isOversizedJsonText, isRecord, isSubstantive,
+  multipartJsonField, parseJsonLoose, parseMultipartFields, setArg,
 } from './codecs/rest.ts'
 import { decodeTrpcRequest, decodeTrpcResponse, isTrpcResponseEnvelope } from './codecs/trpc.ts'
 export type { GraphqlSlotInfo, GraphqlSlotSelection }
@@ -232,7 +232,30 @@ export function decodeProtocolResponse(req: ProtocolRequestInput | DecodedReques
     }
     default: body = decodeRestResponse(view)
   }
-  return { transport, ...body }
+  return { transport, ...guardBatchArity(transport, decoded, view.json, body) }
+}
+
+const DIGIT_KEY_RE = /^\d+$/
+/**
+ * SL4-05: GraphQL / tRPC batch under-arity or JSON-RPC response ids != request ids fail closed (`error`). A
+ * non-batch-shaped refusal without a JSON-RPC `id` keeps its decode; a non-batch-shaped `ok` fails closed.
+ */
+function guardBatchArity(
+  transport: ProtocolTransport, decoded: DecodedRequest, json: unknown, body: CodecResponseDecode,
+): CodecResponseDecode {
+  if (json === undefined) return body
+  const failed: CodecResponseDecode = { outcome: 'error', hasSubstantiveData: false }
+  if (transport === 'jsonrpc' && decoded.rpcIds !== undefined && decoded.rpcIds.length > 0) {
+    if (!Array.isArray(json) && !(isRecord(json) && hasOwn.call(json, 'id')) && body.outcome !== 'ok') return body
+    const want = decoded.rpcIds.filter(id => id !== '').sort(), got = (Array.isArray(json) ? json : [json]).map(rpcIdKey).sort()
+    return want.length === got.length && want.every((id, i) => id === got[i]) ? body : failed
+  }
+  const expected = decoded.isBatch === true && (transport === 'graphql' || transport === 'trpc') ? decoded.subOperations?.length ?? 0 : 0
+  if (expected === 0) return body
+  const digitKeys = transport === 'trpc' && isRecord(json) ? Object.keys(json).filter(k => DIGIT_KEY_RE.test(k)).length : 0
+  const items = Array.isArray(json) ? json.length : digitKeys > 0 ? digitKeys : null
+  if (items === null) return body.outcome === 'ok' ? failed : body
+  return items < expected ? failed : body
 }
 
 export function isSemanticDenial(decoded: Pick<DecodedResponse, 'outcome'>): boolean { return decoded.outcome === 'denied' }
@@ -411,7 +434,8 @@ function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
     return hasOwn.call(v.query, 'query') ? null : [{ ...v.query, query: v.bodyText }]
   }
   if (!hasB) return qEnv()
-  return qk.length ? null : Array.isArray(v.bodyJson) ? v.bodyJson.slice(0, 32) : isRecord(v.bodyJson) ? [v.bodyJson] : null
+  const body = v.bodyJson ?? multipartJsonField(v, 'operations') // multipart `operations`
+  return qk.length ? null : Array.isArray(body) ? body.slice(0, 32) : isRecord(body) ? [body] : null
 }
 export function decodeRequestArgsMeta(
   req: ProtocolRequestInput, decoded: DecodedRequest,
