@@ -17,11 +17,18 @@ import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.t
 export type ProvePriorRunGrant = TenancyCanaryExchange & IntraTenantRbacExchange
 
 export interface ProvePriorRunGrantPersonas {
-  readonly personaInfoOf: (persona: string) => { readonly tenant: string | null; readonly role: string | null }
+  readonly personaInfoOf: (persona: string) => {
+    readonly tenant: string | null
+    readonly role: string | null
+  }
   readonly credentialFingerprintOf: (persona: string) => string | null
 }
 
-function toPriorRunGrant(ex: RecordedRequestExchange, seq: number, dir: ProvePriorRunGrantPersonas): ProvePriorRunGrant {
+function toPriorRunGrant(
+  ex: RecordedRequestExchange,
+  seq: number,
+  dir: ProvePriorRunGrantPersonas,
+): ProvePriorRunGrant {
   const url = new URL(ex.pathAndQuery, ex.origin)
   const persona = ex.persona ?? null
   const info = persona ? dir.personaInfoOf(persona) : { tenant: null, role: null }

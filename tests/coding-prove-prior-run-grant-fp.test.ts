@@ -24,8 +24,18 @@ import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 type Mode = 'clean' | 'vulnerable'
 
 const USERS = {
-  'tok-owner-a': { handle: 'org_a_owner', email: 'owner-a@example.test', tenant: 'tenant-a', account: '1' },
-  'tok-owner-b': { handle: 'org_b_owner', email: 'owner-b@example.test', tenant: 'tenant-b', account: '2' },
+  'tok-owner-a': {
+    handle: 'org_a_owner',
+    email: 'owner-a@example.test',
+    tenant: 'tenant-a',
+    account: '1',
+  },
+  'tok-owner-b': {
+    handle: 'org_b_owner',
+    email: 'owner-b@example.test',
+    tenant: 'tenant-b',
+    account: '2',
+  },
 } as const
 type Token = keyof typeof USERS
 
@@ -58,11 +68,17 @@ async function startFixture(mode: Mode): Promise<string> {
       if (!m) return json(404, { error: 'not_found' })
       const [, account, kind, id] = m as unknown as [string, string, string, string | undefined]
       const isMember = members.get(account)?.has(user.email) ?? false
-      const body = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, string>) : {}
+      const body = chunks.length
+        ? (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, string>)
+        : {}
       if (req.method === 'POST' && kind === 'agents' && !id) {
         if (!isMember) return json(401, { error: 'unauthorized' })
         members.get(account)!.add(String(body['email']))
-        return json(200, { id: members.get(account)!.size, email: body['email'], role: body['role'] ?? 'agent' })
+        return json(200, {
+          id: members.get(account)!.size,
+          email: body['email'],
+          role: body['role'] ?? 'agent',
+        })
       }
       if (req.method === 'POST' && kind === 'notes' && !id) {
         if (!isMember) return json(401, { error: 'unauthorized' })
@@ -146,7 +162,11 @@ function siblingProveHosts(origin: string) {
       actor: persona === 'anonymous' ? null : persona,
       actorTenant: PERSONAS.find(p => p.id === persona)?.tenant ?? null,
     })
-    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body }
+    return {
+      status: res.status,
+      headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
+      body,
+    }
   }
   const host = () => {
     const recording = bindRecordedEvidence(factLog, send)
@@ -175,9 +195,17 @@ function scanRuntime(origin: string) {
   return rt
 }
 
-const assertVetoed = (out: { confirmed: boolean; reasonCode?: string | undefined; hint?: string | undefined }) => {
+const assertVetoed = (out: {
+  confirmed: boolean
+  reasonCode?: string | undefined
+  hint?: string | undefined
+}) => {
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.match(`${out.reasonCode} ${out.hint ?? ''}`, /intervening_share_or_grant/, JSON.stringify(out))
+  assert.match(
+    `${out.reasonCode} ${out.hint ?? ''}`,
+    /intervening_share_or_grant/,
+    JSON.stringify(out),
+  )
   assert.match(out.hint ?? '', /run-wide grant/, JSON.stringify(out))
 }
 
