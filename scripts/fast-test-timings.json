@@ -5,7 +5,6 @@
   "tests/a3-policy-judge-and-verify-fix.test.ts": 300,
   "tests/agent-contract.test.ts": 100,
   "tests/agent-script-proof-module-split.test.ts": 300,
-  "tests/agent-trace-module-split.test.ts": 100,
   "tests/app-runtime-di.test.ts": 500,
   "tests/approval-judge-module-split.test.ts": 100,
   "tests/approval-judge.test.ts": 300,

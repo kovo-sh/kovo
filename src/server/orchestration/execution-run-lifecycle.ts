@@ -241,17 +241,6 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
         }
       },
     })
-    actor.registerResource('trace:close', () => {
-      const trace = this.runTraces.get(runId)
-      if (trace) {
-        this.runTraces.delete(runId)
-        try {
-          trace.closeTrace()
-        } catch {
-          /* ignore */
-        }
-      }
-    })
     actor.registerResource('broker-custody:dispose', () => {
       this.broker.disposeRun(runId)
       resetRunCustodyBudgets(runId)
@@ -496,13 +485,6 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
       for (const entry of tracked) entry.clone.dispose()
       this.workerSessionClones.delete(assignmentId)
     }
-    for (const trace of this.runTraces.values()) {
-      try {
-        trace.closeTrace()
-      } catch {
-        /* tracing must never break shutdown */
-      }
-    }
     for (const runId of [...this.capabilityVaults.keys()]) {
       this.evictCapabilityVault(runId)
       try {
@@ -547,61 +529,11 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     // When Phase A deterministic floor is still in flight (e.g. overlapped with code_audit), defer
     // `post-floor` until `startDeterministicLane` settles so snapshots capture completed floor.
     if (checkpoint === 'post-floor' && this.agenticLaneJobs.has(runId)) return
-    this.traceLifecycle(runId, 'checkpoint', { checkpoint })
     if (!this.onCheckpoint) return
     try {
       this.onCheckpoint({ runId, checkpoint })
     } catch {
       /* snapshot capture is best-effort; never disturb the engine */
-    }
-  }
-
-  protected traceLifecycle(
-    runId: string,
-    kind: 'lane_start' | 'lane_end' | 'checkpoint' | 'verdict' | 'abort',
-    payload: Record<string, unknown> = {},
-  ) {
-    const trace = this.runTraces.get(runId)
-    if (!trace) return
-    try {
-      trace.recordLifecycle(kind, payload)
-    } catch {
-      /* tracing is best-effort */
-    }
-  }
-
-  protected tracePlannerDecision(
-    runId: string,
-    payload: {
-      roundIdx: number
-      factsCount: number
-      detLeadsCount: number
-      alreadyConfirmedCount: number
-      spawnedSteps: number
-      k6DryStreak: number
-      dynamicStepBudget: number
-      durationMs: number
-      costUsd: number
-      inputStateHash?: string
-    },
-  ) {
-    const trace = this.runTraces.get(runId)
-    if (!trace) return
-    try {
-      trace.recordPlannerDecision({
-        roundIdx: payload.roundIdx,
-        inputStateHash: payload.inputStateHash ?? '',
-        factsCount: payload.factsCount,
-        detLeadsCount: payload.detLeadsCount,
-        alreadyConfirmedCount: payload.alreadyConfirmedCount,
-        spawnedSteps: payload.spawnedSteps,
-        k6DryStreak: payload.k6DryStreak,
-        dynamicStepBudget: payload.dynamicStepBudget,
-        durationMs: payload.durationMs,
-        costUsd: payload.costUsd,
-      })
-    } catch {
-      /* tracing is best-effort */
     }
   }
 

@@ -233,7 +233,7 @@ export class Execution extends ExecutionScheduling {
   protected readonly active = new Map<string, Active>()
   /** Unified per-run orchestration state (Move O5: single-call atomic cleanup on run disposal). */
   readonly runState = new RunOrchestrationStateStore()
-  readonly shadowRuns = new RunSupervisorRegistry({ onDiff: d => this.traceLifecycle(d.runId, 'checkpoint', { checkpoint: 'shadow_diff', ...d }) }) // W3-A2 shadow-observe FSM; diffs go to the opt-in run trace only
+  readonly shadowRuns = new RunSupervisorRegistry() // W3-A2 shadow-observe FSM (no diff sink wired)
   // Live projection views over `runState` keeping legacy external hosts & test seams intact.
   protected readonly coordinator = this.runState.mapView('coordinatorTask')
   protected readonly threatModeling = this.runState.mapView('threatModelingTask')
@@ -309,7 +309,6 @@ export class Execution extends ExecutionScheduling {
   protected readonly detLeadConsumedByRun = this.runState.mapView('detLeadConsumedIds')
   /** Tier-A Program-Graph facts/steps: seeded first, exempt from the generic lead cap. */
   private readonly tierAStepIds = new Set<string>()
-  protected readonly runTraces = this.runState.mapView('runTrace')
   protected readonly onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
@@ -441,7 +440,6 @@ export class Execution extends ExecutionScheduling {
       noteCappedReinvestigation: (run, key, attempted) => this.noteCappedReinvestigation(run, key, attempted),
       recordDispatchFunnel: (runId, f) => this.recordDispatchFunnel(runId, f),
       noteStrandedReadySteps: (runId, d) => this.noteStrandedReadySteps(runId, d),
-      tracePlannerDecision: (runId, payload) => this.tracePlannerDecision(runId, payload),
       codeSliceForAssignment: (run, step, facts) => this.codeSliceForAssignment(run, step, facts),
       shouldCoordinatorAnswer: content => this.shouldCoordinatorAnswer(content),
       resetBoardHops: run => this.board.resetBoardHops(run),

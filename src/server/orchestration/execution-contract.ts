@@ -80,7 +80,6 @@ export abstract class ExecutionContract {
   protected abstract activeDetLeadRunId: Execution['activeDetLeadRunId']
   protected abstract readonly detLeadConsumed: Execution['detLeadConsumed']
   protected abstract readonly detLeadConsumedByRun: Execution['detLeadConsumedByRun']
-  protected abstract readonly runTraces: Execution['runTraces']
   protected abstract readonly onCheckpoint?: Execution['onCheckpoint']
   protected abstract readonly warm: Execution['warm']
   protected abstract readonly stagingTaggedMutations: Execution['stagingTaggedMutations']

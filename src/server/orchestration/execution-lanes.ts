@@ -378,7 +378,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
     } catch {
       /* run may be gone */
     }
-    this.traceLifecycle(run.id, 'abort', { reason })
     try {
       lane.controller.abort(new Error(reason))
     } catch {
