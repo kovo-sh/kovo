@@ -397,8 +397,8 @@ describe('dispatch-worker: claude invocation builder', () => {
     const { command, args } = mod.buildClaudeInvocation({ mode: 'implement', worktree: wt, prompt: 'p', claudeBin: 'claude' })
     assert.equal(command, 'claude')
     assert.deepEqual(args, [
-      '-p', '--permission-mode', 'bypassPermissions', '--no-session-persistence',
-      '--model', 'opus', '--output-format', 'stream-json', '--verbose',
+      '-p', '--permission-mode', 'bypassPermissions', '--strict-mcp-config', '--no-session-persistence',
+      '--model', 'opus', '--effort', 'high', '--output-format', 'stream-json', '--verbose',
     ])
     assert.ok(!args.includes('--safe-mode'))
   })
@@ -406,8 +406,8 @@ describe('dispatch-worker: claude invocation builder', () => {
   it('review mode: --safe-mode + read-only tools, no bypassPermissions', () => {
     const { args } = mod.buildClaudeInvocation({ mode: 'review', worktree: wt, prompt: 'p' })
     assert.deepEqual(args, [
-      '-p', '--safe-mode', '--tools', 'Read,Grep,Glob', '--no-session-persistence',
-      '--model', 'opus', '--output-format', 'stream-json', '--verbose',
+      '-p', '--safe-mode', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence',
+      '--model', 'opus', '--effort', 'high', '--output-format', 'stream-json', '--verbose',
     ])
     assert.ok(!args.includes('bypassPermissions'))
     assert.ok(!args.includes('--permission-mode'))
@@ -568,7 +568,7 @@ describe('dispatch-worker: standard tier runner', () => {
     const h = readHandoff(worktree)
     assert.ok(h.detectedModels.includes('claude-opus-4-8'))
     assert.match(h.reason, /claude-opus-4-8/)
-    assert.equal(h.nextTier, 'gemini-neon')
+    assert.equal(h.nextTier, 'sol-fast')
     assert.equal(h.tertiaryTier, 'opencode-go/deepseek-v4.1-flash')
     assert.equal(h.tier, 'standard')
     assert.equal(h.worktree, worktree)
@@ -895,7 +895,7 @@ describe('dispatch-worker: research mode runner', () => {
     const h = JSON.parse(readFileSync(join(handoffDir, files[0]), 'utf8')) as HandoffRecord
     assert.equal(h.mode, 'research')
     assert.equal(h.worktree, repo)
-    assert.equal(h.nextTier, 'gemini-neon')
+    assert.equal(h.nextTier, 'sol-fast')
     assert.ok(h.detectedModels.includes('claude-opus-4-8'))
   })
 
@@ -1016,7 +1016,10 @@ describe('dispatch-worker: security-adjacent pre-router', () => {
     const h = readHandoff(worktree)
     assert.deepEqual(
       { reason: h.reason, tier: h.tier, detectedModels: h.detectedModels, safetyStops: h.safetyStops, fallbackCredit: h.fallbackCredit, worktree: h.worktree, nextTier: h.nextTier, tertiaryTier: h.tertiaryTier },
-      { reason: 'pre-routed:security-adjacent', tier: 'security-adjacent', detectedModels: [], safetyStops: 0, fallbackCredit: null, worktree, nextTier: 'gemini-neon', tertiaryTier: 'opencode-go/deepseek-v4.1-flash' },
+      {
+        reason: 'pre-routed:security-adjacent', tier: 'security-adjacent', detectedModels: [], safetyStops: 0, fallbackCredit: null,
+        worktree, nextTier: 'sol-fast', tertiaryTier: 'opencode-go/deepseek-v4.1-flash',
+      },
     )
     assertWorktreePreserved(worktree, true)
   })
@@ -1193,7 +1196,7 @@ describe('dispatch-worker: CLI', () => {
           assert.equal(plan.mode, mode)
           assert.equal(plan.worktree, wt)
           assert.equal(plan.expectedModel, EXPECTED)
-          assert.equal(plan.handoffPreview.nextTier, 'gemini-neon')
+          assert.equal(plan.handoffPreview.nextTier, 'sol-fast')
           assert.equal(plan.readOnly, mode !== 'implement')
           const handoffPath = String(plan.handoffPath)
           if (mode === 'research') assert.ok(handoffPath.startsWith(`${hoDir}/`), handoffPath)

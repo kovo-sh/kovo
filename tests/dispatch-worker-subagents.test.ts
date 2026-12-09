@@ -137,7 +137,7 @@ describe('dispatch-worker: hybrid subagent frames', () => {
     assert.deepEqual(credit.fallbackCredit, { amount: 1 })
   })
 
-  it('research mode: Agent + read-only --agents explorer alongside --safe-mode; review unchanged', () => {
+  it('research mode: Agent tool under --safe-mode, no dead --agents explorer; review unchanged', () => {
     const { args } = mod.buildClaudeInvocation({
       mode: 'research',
       worktree: '/tmp/wt',
@@ -146,13 +146,7 @@ describe('dispatch-worker: hybrid subagent frames', () => {
     assert.ok(args.includes('--safe-mode'))
     assert.ok(!args.includes('--permission-mode'))
     assert.equal(args[args.indexOf('--tools') + 1], 'Read,Grep,Glob,Agent')
-    const agents = JSON.parse(args[args.indexOf('--agents') + 1]) as Record<
-      string,
-      { description: string; tools: string[] }
-    >
-    assert.deepEqual(Object.keys(agents), ['explorer'])
-    assert.equal(agents.explorer.description, 'Read-only parallel codebase explorer')
-    assert.deepEqual(agents.explorer.tools, ['Read', 'Grep', 'Glob'])
+    assert.ok(!args.includes('--agents'), '--safe-mode drops custom agents; never pass them')
     const review = mod.buildClaudeInvocation({
       mode: 'review',
       worktree: '/tmp/wt',
