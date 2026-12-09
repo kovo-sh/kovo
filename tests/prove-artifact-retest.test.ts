@@ -143,7 +143,9 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
         },
         swarmRuntime: {
           verifyFinding: async () => {
-            throw new Error('a host-settled proof script is never re-replayed through verifyFinding')
+            throw new Error(
+              'a host-settled proof script is never re-replayed through verifyFinding',
+            )
           },
           // The FindingSink stub (C46 single settlement): persists the host's 2-round receipt as a finding row.
           persistHostConfirmedReceipt: ({ oracle }) => {

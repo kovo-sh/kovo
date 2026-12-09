@@ -366,7 +366,9 @@ describe('kovo.state through the real CodingProveHost', () => {
     assert.notEqual(prove.errorClass, 'script_error', JSON.stringify(prove))
     assert.deepEqual(prove.console?.round1, ['{"page":3} undefined', '1'])
     // The explore file is never written by a proving round.
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')), { cursor: { page: 3 } })
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')), {
+      cursor: { page: 3 },
+    })
   })
 
   test('explore exchanges archive under the host scratch dir with worker-readable modes', async () => {

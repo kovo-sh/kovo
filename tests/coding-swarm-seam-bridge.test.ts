@@ -608,7 +608,11 @@ describe('coding swarm seam bridge: kernel port', () => {
       cited.length > 0 && cited.every(id => h.sent.length >= Number(id.slice(3))),
       JSON.stringify(cited),
     )
-    assert.equal(h.verifyCalls.length, 0, 'no Mode-A verifyFinding re-replay (C46 single settlement)')
+    assert.equal(
+      h.verifyCalls.length,
+      0,
+      'no Mode-A verifyFinding re-replay (C46 single settlement)',
+    )
     persisted = false
     const downgraded = await bridge.runtime.kernel.runProofScript(input)
     assert.equal(downgraded.confirmed, false)

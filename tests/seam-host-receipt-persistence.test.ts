@@ -260,7 +260,11 @@ test('C46 single settlement: classes verify_finding knows persist the host recei
   assert.equal(out.confirmed, true)
   assert.equal(out.receiptId, 'finding-1')
   assert.equal(h.confirms.length, 1)
-  assert.equal(h.verifyCalls.length, 0, 'no Mode-A verifyFinding re-replay of a host-settled receipt')
+  assert.equal(
+    h.verifyCalls.length,
+    0,
+    'no Mode-A verifyFinding re-replay of a host-settled receipt',
+  )
   assert.equal(h.confirms[0]!.vulnClass, resolveOracleRoute('cross_tenant_read')!.kernelVulnClass)
   assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), 1)
 })

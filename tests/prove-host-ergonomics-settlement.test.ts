@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, `$0`, no network) pins for Council #46 Stream S3 prove ergonomics:
+ * Rung-1 (<5s, `$0`, no network) pins for the prove-host ergonomics + single-settlement contract:
  *   - canary-ranked `beforeRead`: an untagged write / delete readback prefers the earlier owner 2xx read echoing the
  *     bound victim canary (`coding_prove.before_read.canary_matched`), and anchor / target-mismatch facts name the
  *     anchor step, bound id, anchor id keys, probe-targeted ids and owner canary echoes;
@@ -78,7 +78,7 @@ const ex = (
   } as RecordedProveExchange
 }
 
-describe('C46 tenancy: canary-ranked beforeRead and anchor facts', () => {
+describe('tenancy: canary-ranked beforeRead and anchor facts', () => {
   const echo = ex({
     exchangeId: 'echo',
     seq: 1,
@@ -129,8 +129,18 @@ describe('C46 tenancy: canary-ranked beforeRead and anchor facts', () => {
       TENANCY_ANCHOR_DIAG_COUNTERS.get('victim_anchor_unverified'),
       'coding_prove.diag.anchor_unverified',
     )
-    const note = tenancyAnchorFactsNote(all, echo, probe, CANARY, null, 'probe_target_object_mismatch')
-    assert.match(note, /^\nprobe_target_object_mismatch_facts: anchor=#1 \[-\] HTTP 200 org_a \(tenant tenant-a\)/)
+    const note = tenancyAnchorFactsNote(
+      all,
+      echo,
+      probe,
+      CANARY,
+      null,
+      'probe_target_object_mismatch',
+    )
+    assert.match(
+      note,
+      /^\nprobe_target_object_mismatch_facts: anchor=#1 \[-\] HTTP 200 org_a \(tenant tenant-a\)/,
+    )
     assert.match(note, /boundObjectId=seed canary/)
     assert.match(note, /anchorIdKeys=\[id="n1", ownerId="u-7"\]/)
     assert.match(note, /probe #3 \[probe\] HTTP 200 targetedIds=\["n1"\]/)
@@ -160,7 +170,7 @@ function stubHost(counters: Map<string, number>, guardAnchors?: ProveGuardAnchor
   })
 }
 
-describe('C46 sandbox: frozen kovo.state and kovo.matrix', () => {
+describe('sandbox: frozen kovo.state and kovo.matrix', () => {
   it('a proving round reads the frozen snapshot; its writes stay round-local', async () => {
     const counters = new Map<string, number>()
     const out = await stubHost(counters).runProofScript({
@@ -197,7 +207,9 @@ describe('C46 sandbox: frozen kovo.state and kovo.matrix', () => {
     ])
     assert.equal(out.exchanges.length, 3)
     assert.equal(counters.get('coding_prove.matrix.cells'), 4)
-    const misuse = await host.runExploreScript({ script: "await kovo.matrix('owner', [1], () => 1)" })
+    const misuse = await host.runExploreScript({
+      script: "await kovo.matrix('owner', [1], () => 1)",
+    })
     assert.equal(misuse.ok, false)
     assert.equal(misuse.error?.reasonCode, 'sandbox_api_misuse')
   })
@@ -226,7 +238,7 @@ function guardRepo(t: TestContext, denyExit: boolean): string {
   return root
 }
 
-describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
+describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
   const personas = [
     { id: 'owner', tenant: 'tenant-a', role: 'owner' },
     { id: 'member', tenant: 'tenant-a', role: 'member' },
@@ -241,7 +253,10 @@ describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () 
       responseJson: { id: '42' },
       ...(roleTag ? { roleTag } : {}),
     })
-  const exchanges = () => [team('c', 'owner', 1, 'privilegedControl'), team('p', 'member', 2, 'probe')]
+  const exchanges = () => [
+    team('c', 'owner', 1, 'privilegedControl'),
+    team('p', 'member', 2, 'probe'),
+  ]
 
   async function settle(
     guardAnchors: ProveGuardAnchorPort,
@@ -253,7 +268,12 @@ describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () 
     const kernel = {
       evaluateIntraTenantRbac: (i: IntraTenantRbacInput) => {
         seen = i
-        return { confirmed: false, rejectedBy: 'stub', reason: 'stub', oracleId: 'intra_tenant_rbac' }
+        return {
+          confirmed: false,
+          rejectedBy: 'stub',
+          reason: 'stub',
+          oracleId: 'intra_tenant_rbac',
+        }
       },
     } as unknown as BoundKernel
     const out = await settleProveIntraTenantRbac(
@@ -278,9 +298,10 @@ describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () 
 
   it('auto-resolves a verified route guard with a live deny exit; the no-deny-exit twin binds nothing (0 FP)', async t => {
     const vuln = await settle(camGuardAnchorPortOf(guardRepo(t, true), () => undefined))
-    assert.equal(vuln.premise?.kind, 'whitebox_guard')
+    const p = vuln.premise
+    assert.ok(p?.kind === 'whitebox_guard', JSON.stringify(p))
     assert.deepEqual(
-      [vuln.premise?.scope, vuln.premise?.requiredRole, vuln.premise?.file, vuln.premise?.line],
+      [p.scope, p.requiredRole, p.file, p.line],
       ['target', 'owner', 'src/routes/teams.ts', 4],
     )
     assert.equal(vuln.counters.get('coding_prove.guard_anchor.auto_resolved'), 1)
@@ -288,7 +309,10 @@ describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () 
 
     const twin = await settle(camGuardAnchorPortOf(guardRepo(t, false), () => undefined))
     assert.equal(twin.premise, null)
-    assert.equal(twin.counters.get('coding_prove.guard_anchor.auto_unresolved.no_role_guard_ast'), 1)
+    assert.equal(
+      twin.counters.get('coding_prove.guard_anchor.auto_unresolved.no_role_guard_ast'),
+      1,
+    )
 
     const blackBox = await settle({ kind: 'unavailable', reason: 'no_source_repo' })
     assert.equal(blackBox.premise, null)
@@ -304,16 +328,25 @@ describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () 
     }
     const scriptGuardAnchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' } as const
     const bound = await settle(counted, { scriptGuardAnchor })
-    assert.equal(bound.premise?.line, 4)
+    assert.ok(bound.premise?.kind === 'whitebox_guard' && bound.premise.line === 4)
     assert.equal(resolves, 0, 'a named anchor never auto-resolves')
-    const conflict = await settle(counted, { scriptGuardAnchor }, { anchor: 'src/routes/teams.ts:5', scope: 'target' })
+    const conflict = await settle(
+      counted,
+      { scriptGuardAnchor },
+      { anchor: 'src/routes/teams.ts:5', scope: 'target' },
+    )
     assert.equal(conflict.out.reasonCode, 'guard_anchor_conflict')
     assert.equal(conflict.premise, null)
   })
 
   it('kovo.bind control / guardAnchor / guardScope aliases and dotted kovo.adopt pointers', () => {
     const rows = [
-      ex({ exchangeId: 'a', seq: 1, actorPersona: 'owner', responseJson: { data: [{ id: 'obj-9' }] } }),
+      ex({
+        exchangeId: 'a',
+        seq: 1,
+        actorPersona: 'owner',
+        responseJson: { data: [{ id: 'obj-9' }] },
+      }),
       ex({ exchangeId: 'b', seq: 2, actorPersona: 'member' }),
     ]
     const bindings = newProveRoundBindings()
@@ -350,7 +383,7 @@ describe('C46 RBAC: kovo.bind guard anchors and auto-resolved route guards', () 
   })
 })
 
-describe('C46 single settlement', () => {
+describe('single settlement', () => {
   it('a host-confirmed receipt persists its sub-class via persistHostConfirmedReceipt, never verifyFinding', async t => {
     const outcome: ProofScriptOutcome = {
       confirmed: true,
@@ -377,7 +410,11 @@ describe('C46 single settlement', () => {
         runId: 'run-c46',
         seam: {
           browser: null,
-          storage: { event() {}, listEndpoints: () => [], run: id => ({ id, approvedPersonaIds: [] }) },
+          storage: {
+            event() {},
+            listEndpoints: () => [],
+            run: id => ({ id, approvedPersonaIds: [] }),
+          },
           hostRolePremises: [],
           swarmRuntime: {
             factLog: createHostFactLog(),
@@ -385,7 +422,10 @@ describe('C46 single settlement', () => {
               verifyCalls += 1
               throw new Error('never re-replayed')
             },
-            persistHostConfirmedReceipt: r => (receipts.push(r), { findingId: 'f-1', created: true }),
+            persistHostConfirmedReceipt: r => (
+              receipts.push(r),
+              { findingId: 'f-1', created: true }
+            ),
           },
         },
         bump: () => undefined,
@@ -396,7 +436,11 @@ describe('C46 single settlement', () => {
       [ORIGIN],
       [],
     )
-    const out = await kernel.runProofScript({ oracle: 'compute_expr', mode: 'cmdi', script: 'await 0' })
+    const out = await kernel.runProofScript({
+      oracle: 'compute_expr',
+      mode: 'cmdi',
+      script: 'await 0',
+    })
     assert.equal(out.confirmed, true)
     assert.equal(out.receiptId, 'f-1')
     assert.equal(verifyCalls, 0)
