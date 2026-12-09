@@ -127,19 +127,23 @@ export function safeReadRepoFile(repoRoot: string, relFile: string): string | nu
   return file === null ? null : readRegularFileNoFollow(file)
 }
 
-/** Copy a repo into an isolated work dir without following links (optionally excluding H-39 sensitive entries). */
+/**
+ * Copy a repo into an isolated work dir without following links (optionally excluding H-39 sensitive entries and
+ * repo-root directories named in `skipRootDirs`, e.g. installed-dependency trees the caller copies separately).
+ */
 export function copyRepoTreeWithoutSymlinks(
   repoRoot: string,
   destRoot: string,
-  options: { excludeSensitive?: boolean } = {},
+  options: { excludeSensitive?: boolean; skipRootDirs?: readonly string[] } = {},
 ): void {
   const excludeSensitive = options.excludeSensitive === true
+  const skipRoot = new Set((options.skipRootDirs ?? []).map(name => join(repoRoot, name)))
   cpSync(repoRoot, destRoot, {
     recursive: true,
     dereference: false,
     verbatimSymlinks: false,
     filter: src => {
-      if (isSymlink(src)) return false
+      if (isSymlink(src) || skipRoot.has(src)) return false
       if (!excludeSensitive || src === repoRoot) return true
       const relPosix = relative(repoRoot, src).replace(/\\/g, '/')
       if (!relPosix || relPosix.startsWith('..')) return false

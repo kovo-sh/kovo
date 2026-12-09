@@ -47,7 +47,7 @@ import {
   materializeGitTreeBounded,
 } from './github-repo-sync-snapshot.ts'
 
-export const defaultMaxFileBytes = 512 * 1024
+const defaultMaxFileBytes = 512 * 1024
 const defaultHistoryDepth = DEFAULT_CLONE_DEPTH
 
 /** Run-wide clone limits resolved once (options, then env overrides, then defaults) before any disk write. */

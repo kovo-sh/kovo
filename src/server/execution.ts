@@ -1049,6 +1049,7 @@ export class Execution extends ExecutionScheduling {
         secrets,
         ...(labRetest ? { labRetest } : {}),
         onUsage: u => this.storage.recordLlmSpend(run.id, { usd: u.costUsd, tokens: u.inputTokens + u.outputTokens }),
+        onCounter: counter => this.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, { counter }),
       })
     } finally {
       retestClaim?.settle({ status: 'complete', outcome: 'Patch Gate 6 retest finished.' })

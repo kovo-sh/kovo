@@ -43,6 +43,7 @@ import {
   startGithubDeviceFlow,
   syncGithubRepos,
 } from '../src/server/remediation/github-connector.ts'
+import { resolveFreshGithubCredential } from '../src/server/github-auth.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 describe('GitHub device-flow connection (formerly v7-github-device-flow)', () => {
@@ -355,18 +356,6 @@ describe('GitHub device-flow connection (formerly v7-github-device-flow)', () =>
         return
       }
 
-      if (req.method === 'GET' && url === '/repos/acme/refreshed-app') {
-        seenApiTokens.push(String(req.headers.authorization ?? ''))
-        res.end(JSON.stringify({ default_branch: 'main', private: true, description: 'App', language: 'TypeScript' }))
-        return
-      }
-
-      if (req.method === 'GET' && url.includes('/git/trees/')) {
-        seenApiTokens.push(String(req.headers.authorization ?? ''))
-        res.end(JSON.stringify({ truncated: false, tree: [] }))
-        return
-      }
-
       res.statusCode = 404
       res.end(JSON.stringify({ message: 'Not Found' }))
     })
@@ -404,14 +393,11 @@ describe('GitHub device-flow connection (formerly v7-github-device-flow)', () =>
       assert.equal(rotated.authKind, 'github_app_device')
       assert.ok(Date.parse(rotated.expiresAt!) > Date.now() + 60 * 60 * 1000)
 
-      // Subsequent syncGithubRepos uses the rotated token WITHOUT refreshing again
-      const synced = await syncGithubRepos(['acme/refreshed-app'], undefined, {
-        dataDir,
-        apiBaseUrl: server.baseUrl,
-        githubBaseUrl: server.baseUrl,
-      })
+      // Subsequent credential resolution (the step every repo clone performs) reuses the rotated token
+      // WITHOUT refreshing again.
+      const fresh = await resolveFreshGithubCredential({ dataDir, githubBaseUrl: server.baseUrl })
       assert.equal(refreshCalls, 1)
-      assert.equal(synced.length, 1)
+      assert.equal(fresh.accessToken, newAccess)
       assert.equal(seenApiTokens.every(auth => auth === `Bearer ${newAccess}`), true)
     } finally {
       await server.close()
@@ -733,31 +719,26 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
     assert.deepEqual(defaultSelectedRepoNames(makeRepos(6), 5), [])
   })
 
-  test('syncGithubRepos uses vault PAT via dataDir option', async () => {
+  test('syncGithubRepos resolves the vault PAT via dataDir and fails closed without cloneDir', async () => {
     const dataDir = tempDataDir('kovo-gh-sync-')
     const rawToken = 'github_pat_11SYNC_VAULT_TOKEN_999888777666'
     try {
       mkdirSync(dataDir, { recursive: true })
       saveGithubPat(dataDir, rawToken)
 
-      let sawBearer = false
-      const stubFetch: typeof fetch = async (input, init) => {
-        const url = String(input)
-        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
-        if (auth === `Bearer ${rawToken}`) sawBearer = true
-        if (url.endsWith('/repos/acme/demo')) {
-          return new Response(JSON.stringify({ default_branch: 'main', private: true, description: 'Demo', language: 'TypeScript' }), { status: 200 })
-        }
-        if (url.includes('/git/trees/')) {
-          return new Response(JSON.stringify({ truncated: false, tree: [] }), { status: 200 })
-        }
+      const cred = await resolveFreshGithubCredential({ dataDir })
+      assert.equal(cred.accessToken, rawToken)
+
+      let fetched = 0
+      const stubFetch: typeof fetch = async () => {
+        fetched += 1
         return new Response('Not Found', { status: 404 })
       }
-
-      const synced = await syncGithubRepos(['acme/demo'], undefined, { dataDir, fetchImpl: stubFetch })
-      assert.equal(sawBearer, true)
-      assert.equal(synced.length, 1)
-      assert.equal(synced[0]!.fullName, 'acme/demo')
+      await assert.rejects(
+        syncGithubRepos(['acme/demo'], undefined, { dataDir, fetchImpl: stubFetch }),
+        /requires options\.cloneDir/,
+      )
+      assert.equal(fetched, 0, 'no REST sampling fallback is attempted')
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

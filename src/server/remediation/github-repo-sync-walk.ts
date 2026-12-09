@@ -97,7 +97,7 @@ export function walkClonedRepo(
         if (lstat.size <= defaultMaxLockfileBytes) {
           try {
             const raw = readFileSync(fullPath, 'utf8')
-            allDependencies.push(...parseDependenciesFromFile(relPath, raw))
+            allDependencies.push(...parseDependenciesFromFile(relPath, raw, warnings))
             const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
             files.push({
               path: relPath,

@@ -39,6 +39,7 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
 
   let locations: PatchCodeLocation[], fixBefore: string, fixAfter: string, diff: string
   let coverageInventory: CoverageInventoryEntry[], rationale: string
+  let testCommand: string | undefined
 
   if (
     params.candidatePatch?.diff ||
@@ -63,6 +64,7 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
           notes: 'Primary vulnerable code location.',
         }))
     rationale = params.candidatePatch.rationale || `Minimal patch for ${params.finding.title}.`
+    testCommand = params.candidatePatch.testCommand
   } else {
     const authorCall =
       params.authorLlmCall ??
@@ -95,7 +97,9 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
       '1. Build a Coverage Inventory listing the primary vulnerable sink and any sibling routes/handlers/writers sharing the broken invariant.',
       '2. Provide exact verbatim `fixBefore` and `fixAfter`, plus a valid unified `diff` (`--- a/<file>`, `+++ b/<file>`, `@@ ... @@`).',
       '3. Keep edits minimal and strictly adhere to repository conventions. Never introduce hardcoded secrets or block legitimate authenticated callers.',
-      'Return STRICT JSON ONLY matching: { coverageInventory, fixBefore, fixAfter, diff, codeLocations, rationale }.',
+      '4. Optionally give `testCommand`: one shell command, run offline at the repo root, '
+        + 'that executes the repository’s own tests for the patched code.',
+      'Return STRICT JSON ONLY matching: { coverageInventory, fixBefore, fixAfter, diff, codeLocations, rationale, testCommand? }.',
     ].join('\n')
     const userPrompt = JSON.stringify(
       {
@@ -125,6 +129,7 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
     diff = parsed.diff ?? ''
     coverageInventory = parsed.coverageInventory
     rationale = parsed.rationale
+    testCommand = parsed.testCommand
   }
 
   if (!diff && locations.length > 0 && fixBefore) {
@@ -149,6 +154,8 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
     backend: params.backend,
     signal: params.signal,
     runId: params.runId,
+    ...(testCommand ? { testCommand } : {}),
+    ...(params.onCounter ? { onCounter: params.onCounter } : {}),
   })
   return {
     repo: params.repo,
@@ -158,6 +165,7 @@ export async function runPatchAuthor(params: PatchWorkflowParams): Promise<Patch
     diff,
     codeLocations: locations,
     rationale,
+    ...(testCommand ? { testCommand } : {}),
     syntaxCheck: check.syntaxCheck,
     applicability: check,
   }
@@ -198,7 +206,8 @@ const detectDeterministicCallerBreak = (a: PatchAuthorOutput) =>
 const isGate1SyntaxPassing = (app: PatchApplicabilityResult) =>
   app.applicable &&
   !app.syntaxCheck.toolchainUnavailable &&
-  (!app.syntaxCheck.ran || app.syntaxCheck.passed)
+  (!app.syntaxCheck.ran || app.syntaxCheck.passed) &&
+  app.repoExec?.status !== 'failed'
 
 function deterministicOfflineReview(
   authorOutput: PatchAuthorOutput,
@@ -416,6 +425,7 @@ export async function runPatchReviewer(params: PatchReviewerParams): Promise<Pat
       backend: params.backend,
       signal: params.signal,
       ...(params.runId ? { runId: params.runId } : {}),
+      ...(params.authorOutput.testCommand ? { testCommand: params.authorOutput.testCommand } : {}),
     }))
 
   const reviewerCall =

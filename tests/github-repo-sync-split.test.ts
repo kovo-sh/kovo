@@ -132,10 +132,11 @@ test('moved pure helpers keep their behavior through the facade', () => {
   const deps = facade.parseDependenciesFromFile(
     'web/package.json',
     JSON.stringify({
-      dependencies: { left: '^1.2.3' },
-      devDependencies: { right: '~0.4.0', bad: 'latest' },
+      dependencies: { left: '1.2.3', ranged: '^2.0.0' },
+      devDependencies: { right: '=0.4.0', loose: '~0.5.0', bad: 'latest' },
     }),
   )
+  // Delegates to the SCA `parsePackageJson` exact-pin extraction: ranges and tags yield no version.
   assert.deepEqual(
     deps.map(d => `${d.ecosystem}:${d.package}@${d.version}:${d.sourceFile}`),
     ['npm:left@1.2.3:web/package.json', 'npm:right@0.4.0:web/package.json'],

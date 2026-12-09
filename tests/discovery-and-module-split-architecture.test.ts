@@ -775,14 +775,18 @@ describe('lab-runner and github-connector module split', () => {
     const labProxyLines = lineCount('lab-proxy.ts')
     const githubConnectorLines = lineCount('github-connector.ts')
     const githubAuthLines = lineCount('github-auth.ts')
-    const githubRepoSyncLines = lineCount('github-repo-sync.ts')
+    // The repo-sync facade is itself split into `github-repo-sync-*.ts` stage modules; measure the family.
+    const repoSyncDir = dirname(canonicalServerFile('github-repo-sync.ts'))
+    const githubRepoSyncLines = readdirSync(repoSyncDir)
+      .filter(name => name.startsWith('github-repo-sync') && name.endsWith('.ts'))
+      .reduce((total, name) => total + readFileSync(join(repoSyncDir, name), 'utf8').split('\n').length, 0)
 
     assert.ok(labRunnerLines <= 1800, `Expected lab-runner.ts <= 1800 LOC, got ${labRunnerLines}`)
     assert.ok(githubConnectorLines <= 150, `Expected github-connector.ts <= 150 LOC barrel, got ${githubConnectorLines}`)
     assert.ok(labTelemetryLines > 100, `Expected lab-telemetry.ts to hold extracted telemetry logic, got ${labTelemetryLines}`)
     assert.ok(labProxyLines > 300, `Expected lab-proxy.ts to hold extracted proxy/network logic, got ${labProxyLines}`)
     assert.ok(githubAuthLines > 400, `Expected github-auth.ts to hold extracted auth/discovery logic, got ${githubAuthLines}`)
-    assert.ok(githubRepoSyncLines > 400, `Expected github-repo-sync.ts to hold extracted clone/sync logic, got ${githubRepoSyncLines}`)
+    assert.ok(githubRepoSyncLines > 400, `Expected github-repo-sync*.ts to hold extracted clone/sync logic, got ${githubRepoSyncLines}`)
   })
 
   test('arch-c3 module boundaries: strictly acyclic imports and pure github-connector barrel', () => {
