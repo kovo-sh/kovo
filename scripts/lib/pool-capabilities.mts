@@ -6,9 +6,11 @@
  * + auth. `requiredCap` (pool-scheduler `selectNode` opts, run-batch job field, `pick --require-cap`) names that
  * capability; a node that does not advertise it is refused with `requires_<cap>` before headroom selection.
  *
- * The codex CLI is detected the way scripts/lib/dispatch-codex.mjs `resolveCodexBin` resolves it on the node that
- * runs the job: `$KOVO_DISPATCH_CODEX_BIN`, the mise command wrapper, the mise shim, or `codex` on PATH (remote probes
- * and remote jobs both prepend pool-scheduler `REMOTE_PATH_PREFIX`, which includes the mise shims dir).
+ * `codex` is LOCAL-ONLY policy (CODEX-LOCAL-ONLY, scripts/lib/dispatch-codex.mjs): only the local node can advertise
+ * it, detected the way dispatch-codex `resolveCodexBin` resolves the binary it spawns (`$KOVO_DISPATCH_CODEX_BIN`, the
+ * mise command wrapper, the mise shim, or `codex` on PATH). Remote probes never set `hasCodex`.
+ * `kvm` needs `/dev/kvm` readable AND writable by the probing user AND `qemu-system-x86_64` on PATH (a root-only
+ * device node or a host without qemu cannot run a VM gauntlet): `localKvmAvailable` / REMOTE_KVM_PROBE_SH.
  *
  * Zero dependencies.
  */
@@ -34,11 +36,11 @@ type NodeState = { name: string } & Partial<
   Record<(typeof NODE_CAPABILITY_FLAGS)[NodeCapability], boolean>
 >
 
-/** Remote probe fragment (POSIX sh): `x=1` when the codex CLI resolves on the node. Field: REMOTE_CODEX_PROBE_FIELD. */
-export const REMOTE_CODEX_PROBE_SH =
-  `x=0; { command -v codex || [ -x "$HOME/${CODEX_MISE_WRAPPER_REL}" ] || [ -x "$HOME/${CODEX_MISE_SHIM_REL}" ]; } ` +
-  '>/dev/null 2>&1 && x=1'
-export const REMOTE_CODEX_PROBE_FIELD = '$x'
+export const KVM_DEVICE = '/dev/kvm'
+export const KVM_QEMU_BIN = 'qemu-system-x86_64'
+
+/** Remote probe fragment (POSIX sh): `k=1` when /dev/kvm is R/W for the probing user and qemu resolves on PATH. */
+export const REMOTE_KVM_PROBE_SH = `k=0; [ -r ${KVM_DEVICE} ] && [ -w ${KVM_DEVICE} ] && command -v ${KVM_QEMU_BIN} >/dev/null 2>&1 && k=1`
 
 /** Throws `ErrorClass` unless `cap` is a known node capability. */
 export function assertNodeCapability(
@@ -74,13 +76,30 @@ export function partitionByCapability<T extends NodeState>(
   return { capable, rejected }
 }
 
-const canExec = (path: string) => {
+const canAccess = (path: string, mode: number) => {
   try {
-    accessSync(path, fsConstants.X_OK)
+    accessSync(path, mode)
     return true
   } catch {
-    return false // not executable / absent: this candidate does not provide codex
+    return false // absent / not permitted for this user: the candidate does not provide the capability
   }
+}
+const canExec = (path: string) => canAccess(path, fsConstants.X_OK)
+const canReadWrite = (path: string) => canAccess(path, fsConstants.R_OK | fsConstants.W_OK)
+const onPathWith = (env: NodeJS.ProcessEnv, exec: (path: string) => boolean, bin: string) =>
+  String(env.PATH ?? '')
+    .split(delimiter)
+    .some(d => d && exec(join(d, bin)))
+
+/** Local `hasKvm`: /dev/kvm R/W for this user AND qemu-system-x86_64 executable on PATH (REMOTE_KVM_PROBE_SH parity). */
+export function localKvmAvailable(
+  env: NodeJS.ProcessEnv = process.env,
+  {
+    rw = canReadWrite,
+    exec = canExec,
+  }: { rw?: (path: string) => boolean; exec?: (path: string) => boolean } = {},
+): boolean {
+  return rw(KVM_DEVICE) && onPathWith(env, exec, KVM_QEMU_BIN)
 }
 
 /** Local `hasCodex`: the same candidates dispatch-codex `resolveCodexBin` spawns. */
@@ -88,10 +107,7 @@ export function localCodexAvailable(
   env: NodeJS.ProcessEnv = process.env,
   { home = homedir(), exec = canExec }: { home?: string; exec?: (path: string) => boolean } = {},
 ): boolean {
-  const onPath = (bin: string) =>
-    String(env.PATH ?? '')
-      .split(delimiter)
-      .some(d => d && exec(join(d, bin)))
+  const onPath = (bin: string) => onPathWith(env, exec, bin)
   const fromEnv = env[CODEX_BIN_ENV]?.trim()
   if (fromEnv) return fromEnv.includes('/') ? exec(fromEnv) : onPath(fromEnv)
   return (

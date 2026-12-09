@@ -17,8 +17,11 @@
  *
  * `--mode review` is FORBIDDEN: R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session.
  * Placement (CODEX-LOCAL-ONLY): every codex job is pinned to the local machine (`codexLocalPin`), even under
- * `--pool auto|remote`; remote kovo-worker-N nodes only run Claude jobs. Implement jobs run in the local stream
- * worktree, and the host commits the worktree diff after a clean exit.
+ * `--pool auto|remote`; remote kovo-worker-N nodes only run Claude jobs (pool-scheduler never advertises `codex` on
+ * them). The local placement REQUIRES the `codex` capability (pool-capabilities `localCodexAvailable`): a missing CLI
+ * fails fast with `requires_codex` before any spawn. Implement jobs run in the local stream worktree, and the host
+ * commits the worktree diff after a clean exit. A turn refused by the hardware-key attestation gate is classified
+ * `codex-turn-failed:hardware_key_gate` (an operator/device fix, never a model or prompt problem).
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -30,7 +33,13 @@ import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { checkpointWorktree } from './kovo-dispatch-timeout-rescue.mjs'
-import { CODEX_BIN_ENV, CODEX_MISE_SHIM_REL, CODEX_MISE_WRAPPER_REL } from './pool-capabilities.mts'
+import {
+  CODEX_BIN_ENV,
+  CODEX_CAPABILITY,
+  CODEX_MISE_SHIM_REL,
+  CODEX_MISE_WRAPPER_REL,
+  localCodexAvailable,
+} from './pool-capabilities.mts'
 
 export const CODEX_BACKEND = 'codex'
 export const CODEX_PASSTHROUGH_TIER = 'priority'
@@ -386,9 +395,18 @@ export function commitCodexWorktree(wt, { subject, git = defaultGit, startHead =
   return { committed: moved(), error: null }
 }
 
+/** Terminal codex error of a hardware-key attestation gate (device / operator fix, not a model failure). */
+export const CODEX_HARDWARE_KEY_GATE_RE =
+  /\bhardware[\s_-]*(?:backed[\s_-]*)?(?:security[\s_-]*)?keys?\b|\battestation\b/i
+export const CODEX_HARDWARE_KEY_GATE_REASON = 'codex-turn-failed:hardware_key_gate'
+
 function codexExit(r) {
+  if (r.missingCap) return { exitCode: 1, reason: `requires_${r.missingCap}` }
   if (r.aborted) return { exitCode: ABORT_EXIT_CODE, reason: 'aborted' }
   if (r.spawnError) return { exitCode: 1, reason: `codex-spawn-error:${r.spawnError}` }
+  // Checked before the exit code: codex exits non-zero on a failed turn, and the gate must stay distinguishable.
+  if (r.events.error && !r.events.turnCompleted && CODEX_HARDWARE_KEY_GATE_RE.test(r.events.error))
+    return { exitCode: r.code || 1, reason: CODEX_HARDWARE_KEY_GATE_REASON }
   if (r.code !== 0) return { exitCode: r.code || 1, reason: `codex-exit:${r.code}` }
   if (r.events.error && !r.events.turnCompleted) return { exitCode: 1, reason: 'codex-turn-failed' }
   if (!r.events.text) return { exitCode: 1, reason: 'codex-no-agent-message' }
@@ -418,16 +436,30 @@ export async function runCodexWorker(o) {
   const sink = createLogSink(logPath)
   let r
   try {
-    r = await spawnCodex({
-      bin,
-      argv,
-      cwd: worktree,
-      env,
-      input: codexPrompt(mode, prompt),
-      signal,
-      spawnImpl,
-      sink,
-    })
+    // Local placement requires the `codex` capability: a missing CLI fails fast (no spawn, no host commit).
+    if (!localCodexAvailable(env)) {
+      sink.write(
+        `[dispatch-codex] ${bin}: codex CLI not found on the local node (requires_${CODEX_CAPABILITY})\n`,
+      )
+      r = {
+        code: null,
+        spawnError: null,
+        stdinError: null,
+        aborted: false,
+        missingCap: CODEX_CAPABILITY,
+        events: parseCodexJsonlOutput(''),
+      }
+    } else
+      r = await spawnCodex({
+        bin,
+        argv,
+        cwd: worktree,
+        env,
+        input: codexPrompt(mode, prompt),
+        signal,
+        spawnImpl,
+        sink,
+      })
   } finally {
     sink.close()
   }
