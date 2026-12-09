@@ -392,6 +392,12 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     }
 
     return new Promise<RawHttpResponse>((resolve, reject) => {
+      // Reject an already-aborted signal before `http.request` exists (no unlistened async AbortError).
+      if (signal.aborted) {
+        socket?.destroy()
+        reject(signal.reason ?? new Error('Proxied HTTP/1.1 request aborted.'))
+        return
+      }
       let done = false
       let activeDecomp: Duplex | undefined
       let activeRes: IncomingMessage | undefined
@@ -425,13 +431,14 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
       const req = useTls
         ? httpsRequest(requestOptions as never, onResponse)
         : httpRequest(requestOptions as never, onResponse)
+      // `on` + attached before any abort/destroy path: fail() is idempotent, so no 'error' can escape.
+      req.on('error', err => fail(err))
       const onAbort = () => fail(signal.reason ?? new Error('Proxied HTTP/1.1 request aborted.'))
       if (signal.aborted) {
         onAbort()
         return
       }
       signal.addEventListener('abort', onAbort, { once: true })
-      req.once('error', err => fail(err))
       if (options.body !== undefined) req.write(options.body)
       req.end()
     })

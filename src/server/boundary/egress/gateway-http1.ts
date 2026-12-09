@@ -391,6 +391,13 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
         }
       }
 
+      // Reject an already-aborted signal before `http.request` exists: Node would otherwise emit an
+      // async AbortError on a request with no 'error' listener (uncaughtException).
+      if (signal.aborted) {
+        finished = true
+        reject(signal.reason ?? new Error('HTTP/1.1 egress request aborted.'))
+        return
+      }
       const family = address.family === 4 || address.family === 6 ? address.family : undefined
       const requestPath = rawWirePathOf(url) ?? `${url.pathname}${url.search}`
       const req = isHttps
@@ -423,6 +430,8 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
             onResponse,
           )
 
+      // `on` + attached before any abort/destroy path: fail() is idempotent, so no 'error' can escape.
+      req.on('error', err => fail(err))
       const onAbort = () => {
         fail(signal.reason ?? new Error('HTTP/1.1 egress request aborted.'))
       }
@@ -432,7 +441,6 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
       }
       signal.addEventListener('abort', onAbort, { once: true })
 
-      req.once('error', err => fail(err))
       if (options.body !== undefined) req.write(options.body)
       req.end()
     })

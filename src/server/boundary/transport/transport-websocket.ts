@@ -1,6 +1,6 @@
 /** Turn-aware WebSocket session helper for the RequestBroker (split from `transport.ts`). */
 import { createHash, randomBytes } from 'node:crypto'
-import { connect as netConnect } from 'node:net'
+import { isIP, connect as netConnect } from 'node:net'
 import type { Socket as NetSocket } from 'node:net'
 import { connect as tlsConnect, TLSSocket } from 'node:tls'
 import type { PublicAddress } from './broker.ts'
@@ -20,7 +20,10 @@ export type WsSessionOptions = {
   cookie?: string
   subprotocols?: string[] | undefined
   rejectUnauthorized?: boolean
+  /** Bounds the whole opening handshake: TCP/TLS connect + HTTP upgrade response. Default 10s. */
   timeoutMs?: number
+  /** Caller deadline; aborting it destroys the socket and rejects the connect at any handshake stage. */
+  signal?: AbortSignal
   userAgent?: string
 }
 
@@ -59,6 +62,30 @@ function encodeClientFrame(opcode: number, payload: Buffer, fin = true): Buffer 
   const masked = Buffer.alloc(len)
   for (let i = 0; i < len; i += 1) masked[i] = payload.readUInt8(i) ^ mask.readUInt8(i % 4)
   return Buffer.concat([header, mask, masked])
+}
+
+/** Await `connect`/`secureConnect`, rejecting on socket error or `deadline` abort; listeners always removed. */
+function awaitSocketConnected(
+  socket: NetSocket | TLSSocket,
+  event: 'connect' | 'secureConnect',
+  deadline: AbortSignal,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const settle = (err?: unknown) => {
+      socket.off(event, onConnect)
+      socket.off('error', onError)
+      deadline.removeEventListener('abort', onAbort)
+      if (err === undefined) resolve()
+      else reject(err)
+    }
+    const onConnect = () => settle()
+    const onError = (err: Error) => settle(err)
+    const onAbort = () => settle(deadline.reason ?? new Error('WebSocket connect aborted.'))
+    socket.once(event, onConnect)
+    socket.once('error', onError)
+    if (deadline.aborted) onAbort()
+    else deadline.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 export class WebSocketSession {
@@ -115,29 +142,6 @@ export class WebSocketSession {
     const expectedAccept = createHash('sha1')
       .update(key + wsGuid)
       .digest('base64')
-    let socket: NetSocket | TLSSocket
-    if (isSecure) {
-      socket = tlsConnect({
-        host: address.address,
-        port,
-        servername: url.hostname,
-        rejectUnauthorized: options.rejectUnauthorized ?? true,
-      })
-    } else {
-      socket = netConnect({ host: address.address, port })
-    }
-
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const event = isSecure ? 'secureConnect' : 'connect'
-        socket.once(event, () => resolve())
-        socket.once('error', reject)
-      })
-    } catch (err) {
-      socket.destroy()
-      throw err
-    }
-
     const headers = canonicalizeUniqueHeaders(
       {
         host: url.host,
@@ -167,6 +171,26 @@ export class WebSocketSession {
     }
     if (crlf.test(options.userAgent ?? ''))
       throw new TransportConfigError('WebSocket user agent contains CR/LF/NUL')
+    // One deadline spans the whole opening handshake, started BEFORE the TCP/TLS dial.
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000)
+    const deadline = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
+    if (deadline.aborted) throw deadline.reason ?? new Error('WebSocket connect aborted.')
+    const socket: NetSocket | TLSSocket = isSecure
+      ? tlsConnect({
+          host: address.address,
+          port,
+          // SNI must be a DNS name: Node throws on IP-literal servernames (RFC 6066 §3).
+          ...(isIP(url.hostname.replace(/^\[|\]$/g, '')) ? {} : { servername: url.hostname }),
+          rejectUnauthorized: options.rejectUnauthorized ?? true,
+        })
+      : netConnect({ host: address.address, port })
+    try {
+      await awaitSocketConnected(socket, isSecure ? 'secureConnect' : 'connect', deadline)
+    } catch (err) {
+      socket.destroy()
+      throw err
+    }
+
     const requestLines = [
       `GET ${url.pathname}${url.search} HTTP/1.1`,
       ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
@@ -176,7 +200,6 @@ export class WebSocketSession {
     socket.write(requestLines.join('\r\n'))
 
     const reader = new SocketReader(socket)
-    const deadline = AbortSignal.timeout(options.timeoutMs ?? 10_000)
     let head: string
     try {
       head = await reader.readUntil('\r\n\r\n', 64 * 1024, deadline)
