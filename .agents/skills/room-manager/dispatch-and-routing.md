@@ -27,17 +27,17 @@ existing branch to `local` and `wt-new.sh --reuse`s it; `.kovo-handoff.json` is 
 (`--model sol-6`) → **(3)** Claude Opus → **(4)** Gemini Neon → **(5)** OpenCode. Neon still needs the Opus
 `exit=42` proof, so a rush-lane task reaches Neon only after its Tier 3 Opus run exits `42`.
 
-- **Scope:** the Rush ladder (`sol` → `sol-6` → `opus` → `neon` → `opencode`) applies to **ALL non-kernel
-  tasks** — `implement`, `research`, codebase/transcript debugging & forensics, AND `--mode ops` (SSH/Docker/SQLite
+- **Scope:** the Rush ladder (`sol` → `sol-6` → `opus` → `neon` → `opencode`) applies to non-kernel
+  implementation, research, codebase/transcript debugging and forensics, and `--mode ops` (SSH/Docker/SQLite
   inspection) — placed across the cluster (`local` + `kovo-worker-1..3`) via `--pool auto` (the dispatcher still
   pins `--mode ops` jobs to the local node, `scripts/lib/dispatch-ops-mode.mjs`).
 - **Neutral framing, no cross-task bleed-through:** a refusal or `exit 42` on an earlier stream (e.g. an ops canary
   run) NEVER justifies skipping `sol` on a brand-new debugging or forensics task. Frame the new brief in neutral
   systems-engineering / multi-tenant QA contract terms (no CVE IDs, no offensive-security jargon), start at `sol`
   (`--pool auto`), and escalate only if *this* stream fails or refuses.
-- **`KOVO_RUSH_MODE=1`:** routes non-kernel pre-merge diff reviews (`opus-diff-review.mjs` / `merge-batch.mjs`) to
-  Codex `sol-fast` (~20s); every R3-05 confirmation-kernel review (`--mode review`, files in
-  `scripts/kernel-manifest.json`) stays strictly pinned to fresh Claude Opus.
+- **Code reviews (`SOL-CODE-REVIEWS: a`).** Codex `sol` and `sol-fast` are never used for code reviews, including
+  in rush mode. Non-kernel `--dag` branches merge on the deterministic `worker-gate.sh` (~75s). Explicit LLM
+  diff reviews (`opus-diff-review.mjs` and `merge-batch.mjs`) always use pinned Claude Opus (`claude-opus-5-5`).
 - **`.agents/**` edits → Claude Opus:** Codex's `workspace-write` sandbox mounts `.agents/` read-only, so route any
   edit under `.agents/**` to `--model opus`.
 
