@@ -51,7 +51,12 @@ function setup(t: { after: (fn: () => void) => void }, loginConfig: Record<strin
     roleLabel: 'Member',
     originAllowlist: [APP],
     authKind: 'login',
-    loginConfig: { adapter: 'json', email: 'member@token-discovery.example', loginUrl: `${APP}/rpc/login`, ...loginConfig },
+    loginConfig: {
+      adapter: 'json',
+      email: 'member@token-discovery.example',
+      loginUrl: `${APP}/rpc/login`,
+      ...loginConfig,
+    },
     secret: 'DiscoveryPassword!31',
     canaryMarkers: [],
   })
@@ -63,7 +68,11 @@ test('discoverLoginTokenCandidates walks any path and skips non-credential and e
   const idJwt = makeJwt({ sub: 'u1', nonce: 'n' }, 'id')
   const body = {
     result: { envelope: [{ grant: { credential: jwt } }] },
-    profile: { email: 'member@token-discovery.example', created: '2026-12-08T10:00:00Z', name: 'Member Person' },
+    profile: {
+      email: 'member@token-discovery.example',
+      created: '2026-12-08T10:00:00Z',
+      name: 'Member Person',
+    },
     echoed: 'DiscoveryPassword!31',
     oidc: { idt: idJwt },
     path: '/api/v1/users/profile/2026',
@@ -108,7 +117,10 @@ test('JSON login mints a bearer from a non-standard nested JWT path without repl
   t.after(() => manager.stopAll())
   const res = await manager.authenticatePersona(storage, projectId, personaId)
   assert.equal(res.headerType, 'bearer')
-  assert.equal(resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!.value, jwt)
+  assert.equal(
+    resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!.value,
+    jwt,
+  )
   assert.deepEqual(requests, [`${APP}/rpc/login`], 'an unambiguous JWT needs no replay')
 })
 
@@ -118,19 +130,31 @@ test('ambiguous opaque candidates are decided by replay against anonymous + deco
   const manager = new PersonaAuthManager({
     fetchImpl: async (input, init) => {
       const url = urlOf(input)
-      if (url.endsWith('/rpc/login')) return Response.json({ k1: OPAQUE_A, nested: { k2: OPAQUE_B } })
+      if (url.endsWith('/rpc/login'))
+        return Response.json({ k1: OPAQUE_A, nested: { k2: OPAQUE_B } })
       const auth = new Headers(init?.headers).get('authorization')
       probes.push({ url, auth })
-      return auth === `Bearer ${OPAQUE_B}` ? Response.json({ me: 'member' }) : new Response('denied', { status: 401 })
+      return auth === `Bearer ${OPAQUE_B}`
+        ? Response.json({ me: 'member' })
+        : new Response('denied', { status: 401 })
     },
   })
   t.after(() => manager.stopAll())
   const res = await manager.authenticatePersona(storage, projectId, personaId)
   assert.equal(res.headerType, 'bearer')
-  assert.equal(resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!.value, OPAQUE_B)
-  assert.ok(probes.every(p => p.url === `${APP}/rpc/me`), 'replay only targets the allowlisted probe')
+  assert.equal(
+    resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!.value,
+    OPAQUE_B,
+  )
+  assert.ok(
+    probes.every(p => p.url === `${APP}/rpc/me`),
+    'replay only targets the allowlisted probe',
+  )
   assert.equal(probes[0]!.auth, null, 'first replay is anonymous')
-  assert.ok(probes[1]!.auth && ![`Bearer ${OPAQUE_A}`, `Bearer ${OPAQUE_B}`].includes(probes[1]!.auth), 'second is a decoy')
+  assert.ok(
+    probes[1]!.auth && ![`Bearer ${OPAQUE_A}`, `Bearer ${OPAQUE_B}`].includes(probes[1]!.auth),
+    'second is a decoy',
+  )
 })
 
 test('an unstable replay baseline fails closed with an actionable error', async t => {
@@ -145,4 +169,51 @@ test('an unstable replay baseline fails closed with an actionable error', async 
   })
   t.after(() => manager.stopAll())
   await assert.rejects(manager.authenticatePersona(storage, projectId, personaId), /tokenJsonPath/)
+})
+
+function cookieLogin(body: unknown): Response {
+  const headers = new Headers({ 'content-type': 'application/json' })
+  headers.append('set-cookie', 'sid=cookie_session_value_77ab; Path=/; HttpOnly')
+  return new Response(JSON.stringify(body), { status: 200, headers })
+}
+
+test('a lone opaque token beside a cookie session is kept as a dual bearer + scoped cookie bundle', async t => {
+  const { storage, projectId, personaId } = setup(t, { verifyPath: '/rpc/me' })
+  const probes: Array<{ auth: string | null; cookie: string | null }> = []
+  const manager = new PersonaAuthManager({
+    fetchImpl: async (input, init) => {
+      if (urlOf(input).endsWith('/rpc/login')) return cookieLogin({ data: { k: OPAQUE_A } })
+      const headers = new Headers(init?.headers)
+      probes.push({ auth: headers.get('authorization'), cookie: headers.get('cookie') })
+      return Response.json({ me: 'member' })
+    },
+  })
+  t.after(() => manager.stopAll())
+  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  assert.equal(res.headerType, 'bearer')
+  const session = resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!
+  assert.equal(session.value, OPAQUE_A)
+  assert.ok(session.bundle?.cookies?.some(c => c.name === 'sid'))
+  assert.deepEqual(probes, [
+    { auth: null, cookie: 'sid=cookie_session_value_77ab' },
+    { auth: `Bearer ${OPAQUE_A}`, cookie: 'sid=cookie_session_value_77ab' },
+  ])
+})
+
+test('a lone opaque value that breaks the cookie session on replay is refuted; the cookie session stands', async t => {
+  const { storage, projectId, personaId } = setup(t, { verifyPath: '/rpc/me' })
+  const manager = new PersonaAuthManager({
+    fetchImpl: async (input, init) => {
+      if (urlOf(input).endsWith('/rpc/login')) return cookieLogin({ user: { ref: OPAQUE_B } })
+      const auth = new Headers(init?.headers).get('authorization')
+      return auth
+        ? new Response('invalid bearer', { status: 401 })
+        : Response.json({ me: 'member' })
+    },
+  })
+  t.after(() => manager.stopAll())
+  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  assert.equal(res.headerType, 'cookie')
+  const session = resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!
+  assert.ok(!session.bundle?.headers?.Authorization, 'refuted candidate never becomes a bearer')
 })

@@ -15,9 +15,13 @@ import { assembleJsonLoginSession, buildJsonBearerSession } from './persona-auth
 import { cookiesToHeader, readSetCookieRecords } from './persona-auth-cookies.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { normalizeVerifyPath } from './session-liveness.ts'
-import type { TokenReplayProbe } from './persona-token-discovery.ts'
+import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
 import { credentialOriginHeaders, mergeBundleCookies } from './persona-cookie-jar.ts'
-import { refreshPersonaSession, writePersonaSessionFile } from '../custody/vault.ts'
+import {
+  frameForSessionOrigin,
+  refreshPersonaSession,
+  writePersonaSessionFile,
+} from '../custody/vault.ts'
 import type {
   MintedPersonaSession,
   PersonaCookieRecord,
@@ -339,23 +343,59 @@ export async function jsonLoginStrategy(
 
   const refreshTokenPath = config.refreshTokenJsonPath || 'refresh_token'
   const refreshToken = getJsonPath(body, refreshTokenPath)
-  const probeUrl = new URL(normalizeVerifyPath(config.verifyPath), config.verifyOrigin ?? loginTarget.url).href
-  const probe: TokenReplayProbe = async headers => {
-    const probeTarget = await deps.assertCredentialTarget(probeUrl, persona.originAllowlist, 'Token replay probe URL')
-    const probeInit = { method: 'GET', headers: { Accept: '*/*', ...headers }, redirect: 'manual' as const }
+  const probeUrl = new URL(
+    normalizeVerifyPath(config.verifyPath),
+    config.verifyOrigin ?? loginTarget.url,
+  ).href
+  const probe: JsonLoginReplayProbe = async (bearer, cookieBundle) => {
+    const probeTarget = await deps.assertCredentialTarget(
+      probeUrl,
+      persona.originAllowlist,
+      'Token replay probe URL',
+    )
+    const probeOrigin = probeTarget.url.origin
+    // Only cookies the custody jar would attach to the probe origin ride along — never a widened header.
+    const jar = cookieBundle && {
+      headerType: 'cookie' as const,
+      value: '',
+      adapterUsed: 'json',
+      bundle: cookieBundle,
+    }
+    const frameCookies = jar
+      ? (frameForSessionOrigin(jar, [probeOrigin], probeOrigin)?.cookies ?? [])
+      : []
+    const headers: Record<string, string> = { Accept: '*/*' }
+    if (bearer) headers.Authorization = `Bearer ${bearer}`
+    if (frameCookies.length)
+      headers.Cookie = frameCookies.map(({ name, value }) => `${name}=${value}`).join('; ')
+    const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
-    const probeRes = await deps.credentialFetch(probeUrl, probeInit, probeTarget, signal, probeTimeoutMs, tenantId)
+    const probeRes = await deps.credentialFetch(
+      probeUrl,
+      probeInit,
+      probeTarget,
+      signal,
+      probeTimeoutMs,
+      tenantId,
+    )
     // kovo-cap: physical:SESSION_LIVENESS_BUDGET — replay evidence body bound shared with session liveness.
-    return { status: probeRes.status, body: (await probeRes.text()).slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars) }
+    return {
+      status: probeRes.status,
+      body: (await probeRes.text()).slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars),
+    }
   }
-  const { session: minted, tokenPath: discoveredTokenPath } = await assembleJsonLoginSession(res, body, {
-    loginUrl: loginTarget.url,
-    csrfCookies,
-    tokenJsonPath: config.tokenJsonPath,
-    refreshToken,
-    submittedSecrets: [email, password],
-    probe,
-  })
+  const { session: minted, tokenPath: discoveredTokenPath } = await assembleJsonLoginSession(
+    res,
+    body,
+    {
+      loginUrl: loginTarget.url,
+      csrfCookies,
+      tokenJsonPath: config.tokenJsonPath,
+      refreshToken,
+      submittedSecrets: [email, password],
+      probe,
+    },
+  )
   const session = deps.finishSession(persona.sessionPath, minted, persist)
   const { headerType, expiresAt } = session
   let refresh: Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> = {}

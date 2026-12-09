@@ -121,7 +121,11 @@ export function readSetCookieRecords(headers: Headers, url: URL): PersonaCookieR
   for (const line of setCookieLines(headers)) {
     const cookie = parseSetCookieLine(line, url)
     if (!cookie || (cookie.secure && url.protocol !== 'https:')) continue
-    if (cookie.domain !== host && (!host.endsWith(`.${cookie.domain}`) || isPublicSuffixHost(cookie.domain))) continue
+    if (
+      cookie.domain !== host &&
+      (!host.endsWith(`.${cookie.domain}`) || isPublicSuffixHost(cookie.domain))
+    )
+      continue
     records.push(cookie)
   }
   return records
@@ -133,7 +137,10 @@ export function extractSetCookies(headers: Headers, url: URL): PersonaCookieReco
 }
 
 /** Value of the live `name` cookie scoped closest to the root path (`/` beats `/api`). */
-export function setCookieValue(cookies: readonly PersonaCookieRecord[], name: string): string | undefined {
+export function setCookieValue(
+  cookies: readonly PersonaCookieRecord[],
+  name: string,
+): string | undefined {
   const matches = cookies.filter(cookie => cookie.name === name)
   return matches.sort((a, b) => a.path.length - b.path.length)[0]?.value
 }

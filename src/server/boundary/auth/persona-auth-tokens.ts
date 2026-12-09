@@ -304,7 +304,10 @@ export function createClerkTokenMinter(
             'Clerk token refresh returned non-JSON response.',
           )
         }
-        const rotatedClient = setCookieValue(extractSetCookies(tokRes.headers, tokenTarget.url), '__client')
+        const rotatedClient = setCookieValue(
+          extractSetCookies(tokRes.headers, tokenTarget.url),
+          '__client',
+        )
         const previousClientCookie = clientCookie
         if (rotatedClient) clientCookie = rotatedClient
 

@@ -9,7 +9,12 @@ import { decodeJwtPayload, extractBearerToken, getJsonPath } from './persona-aut
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { mergeBundleCookies } from './persona-cookie-jar.ts'
 import { confirmLoginToken, discoverLoginTokenCandidates } from './persona-token-discovery.ts'
-import type { TokenReplayProbe } from './persona-token-discovery.ts'
+
+/** Allowlist-bound replay of a GET on the probe target; `cookies` (when set) is scoped to that target by the caller. */
+export type JsonLoginReplayProbe = (
+  bearer: string | null,
+  cookies: PersonaCredentialBundle | undefined,
+) => Promise<{ status: number; body: string } | null>
 
 export function buildJsonBearerSession(
   token: string,
@@ -38,7 +43,7 @@ export interface JsonLoginSessionInputs {
   /** Submitted secrets that must never be mistaken for a minted credential. */
   readonly submittedSecrets: readonly string[]
   /** Allowlist-bound replay probe deciding between ambiguous token candidates. */
-  readonly probe: TokenReplayProbe | null
+  readonly probe: JsonLoginReplayProbe | null
 }
 
 /** Minted JSON-login session plus the body path its bearer came from (drives refresh-response parsing). */
@@ -51,7 +56,7 @@ async function readLoginToken(
   res: Response,
   body: unknown,
   inputs: JsonLoginSessionInputs,
-  hasCookieSession: boolean,
+  bundle: PersonaCredentialBundle | undefined,
 ): Promise<{ token: string; path: string | null } | null> {
   const headerToken = extractBearerToken(res.headers.get('authorization'))
   if (headerToken) return { token: headerToken, path: null }
@@ -66,11 +71,20 @@ async function readLoginToken(
     }
     return { token, path: tokenJsonPath }
   }
-  const exclude = [...inputs.submittedSecrets, ...(inputs.refreshToken ? [inputs.refreshToken] : [])]
+  const exclude = [
+    ...inputs.submittedSecrets,
+    ...(inputs.refreshToken ? [inputs.refreshToken] : []),
+  ]
   const discovery = discoverLoginTokenCandidates(body, exclude)
-  const verdict = await confirmLoginToken(discovery, { hasCookieSession, probe: inputs.probe })
+  const hasCookieSession = Boolean(bundle?.cookies?.length)
+  const { probe } = inputs
+  const replay =
+    probe &&
+    ((bearer: string | null, withSession: boolean) =>
+      probe(bearer, withSession ? bundle : undefined))
+  const verdict = await confirmLoginToken(discovery, { hasCookieSession, probe: replay })
   if (verdict.token) return { token: verdict.token.value, path: verdict.token.path }
-  if (verdict.verdict === 'ambiguous' && !hasCookieSession) {
+  if (verdict.verdict !== 'none' && !hasCookieSession) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
       `JSON login returned HTTP ${res.status} with ${discovery.candidates.length} credential-shaped fields ` +
@@ -92,7 +106,7 @@ export async function assembleJsonLoginSession(
     : undefined
   const cookies = new Map((bundle?.cookies ?? []).map(({ name, value }) => [name, value]))
   const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
-  const found = await readLoginToken(res, body, inputs, cookies.size > 0)
+  const found = await readLoginToken(res, body, inputs, bundle)
   if (found) {
     const session = buildJsonBearerSession(found.token, inputs.refreshToken, scrubTokens, bundle)
     return { session, tokenPath: found.path }
