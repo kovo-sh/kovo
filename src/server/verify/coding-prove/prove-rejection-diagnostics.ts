@@ -14,7 +14,11 @@
  *   - `literalIdLint`: id-like path segments hard-coded in the script text that no earlier response of the same
  *     round returned (the classic Round 2 replay bug: Round 1's created id pasted into the script);
  *   - `console` (both rounds, already mint-scrubbed by the round's console buffer; never duplicated into `hint`) and
- *     `errorLine` / `errorSource`.
+ *     `errorLine` / `errorSource`;
+ *   - a 3-part `ProveDiagnostic` (`code` / `observed` / `expected` / `fix`) appended to `hint` (`observed` renders as
+ *     `recorded:`, the host's own facts — never an id the host guessed): `observed` is pure
+ *     host counts of the rejecting round (exchanges, personas, role tags, statuses, mint kinds — never values), and
+ *     `fix` is derived from the structured facts above (missing role tags, literal ids, Round 2 divergence).
  *
  * Every line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
@@ -386,6 +390,8 @@ export function withTenantPersonaHint<
 /** One round's host-recorded facts the rejection diagnostics read. */
 export interface RejectedRoundRecord {
   readonly exchanges: readonly RecordedProveExchange[]
+  /** Distinct kinds of the round's host mint ledger (kinds only, never handles or plaintexts). */
+  readonly mintKinds: readonly string[]
   /** The round's console buffer snapshot (already mint-scrubbed by that buffer). */
   readonly console: readonly string[]
   /** The round's exact-value mint scrub (`scrubMintedSecretsFromBody` bound to that round's state). */
@@ -408,14 +414,109 @@ export type RejectedProofRunContext = RejectedProofRounds & {
   readonly onCounter: ((name: string) => void) | undefined
 }
 
-/** The rejected `ProofScriptOutcome`: `hint` (result hint + notes) plus the structured diagnostic fields. */
+/**
+ * A 3-part structured diagnostic of a failed `--prove`: the exact `code`, what the host `observed` (counts and
+ * tags only, never bodies or secrets), what the oracle `expected`, and concrete `fix` lines.
+ */
+export interface ProveDiagnostic {
+  readonly code: string
+  readonly observed: string
+  readonly expected: string
+  readonly fix: readonly string[]
+  /** 1-based script line the diagnostic points at (pre-flight lint / script errors). */
+  readonly errorLine?: number
+}
+
+/** `[a:2,b:1]` histogram in first-seen order. */
+function histogramOf(values: readonly string[]): string {
+  const counts = new Map<string, number>()
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1)
+  return `[${[...counts].map(([k, n]) => `${k}:${n}`).join(',')}]`
+}
+
+/** Host-recorded counts of one round (`exchanges=6, personas=[..], roles=[untagged:6], statuses=[200:6], ...`). */
+function roundObservationOf(record: RejectedRoundRecord): string {
+  const ex = record.exchanges
+  return [
+    `exchanges=${ex.length}`,
+    `personas=${histogramOf(ex.map(e => e.actorPersona))}`,
+    `roles=${histogramOf(ex.map(e => e.roleTag ?? 'untagged'))}`,
+    `statuses=${histogramOf(ex.map(e => String(e.status)))}`,
+    `mints=[${record.mintKinds.join(',')}]`,
+  ].join(', ')
+}
+
+/** Fix lines derived from the structured rejection facts (never from reason-code text). */
+function fixLinesOf(
+  input: ProofScriptInput,
+  r: RejectedRoundResult,
+  roles: ProofScriptExpectedRoles,
+  lint: readonly ProofScriptLiteralIdLint[],
+  diff: ProofScriptRoundDiff | undefined,
+): string[] {
+  const lines = roles.missing.map(
+    tag =>
+      `tag the step that plays ${tag}: kovo.http(persona, 'METHOD /path', { role: '${tag.split('|')[0]}' })`,
+  )
+  for (const l of lint) {
+    lines.push(
+      `step ${l.step}: ${l.segment} is hard-coded; read it from this round's setup response instead`,
+    )
+  }
+  if (diff) {
+    lines.push(
+      `Round 2 step ${diff.step} ${diff.method ?? ''} ${diff.path ?? ''} went ${diff.r1Status ?? '-'} -> ` +
+        `${diff.r2Status ?? '-'}: create fresh state in every round (mint per round, no Round 1 ids)`,
+    )
+  }
+  if (r.errorLine !== undefined) {
+    lines.push(`fix script line ${r.errorLine} (errorSource), then re-run`)
+  }
+  if (lines.length === 0) lines.push(`supply the missing fact the hint names for ${r.reasonCode}`)
+  lines.push(`re-run: kovo-run --prove ${input.oracle}${input.mode ? ` --mode ${input.mode}` : ''}`)
+  return lines
+}
+
+/** The `hint`-embedded text of a `ProveDiagnostic`, each line clipped to the console line budget. */
+function renderProveDiagnostic(d: ProveDiagnostic, clip: Clip): string {
+  return [
+    `diagnostic ${d.code}${d.errorLine !== undefined ? ` (line ${d.errorLine})` : ''}`,
+    clip(`  recorded: ${d.observed}`),
+    clip(`  expected: ${d.expected}`),
+    ...d.fix.map((line, i) => clip(`  ${i === 0 ? 'fix:' : '    '} ${line}`)),
+  ].join('\n')
+}
+
+/** Render a pre-flight `ProveDiagnostic` with the host's console line budget. */
+export function renderPreflightDiagnostic(
+  d: ProveDiagnostic,
+  onCounter: ((name: string) => void) | undefined,
+): string {
+  return renderProveDiagnostic(d, clipperOf(onCounter))
+}
+
+/** The rejected `ProofScriptOutcome`: `hint` (result hint + notes + diagnostic) plus the structured fields. */
 export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptOutcome {
   const { input, result: r } = ctx
   const clip = clipperOf(ctx.onCounter)
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
-  const hint = withProveNotes(r.hint, ctx.notes)
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
   const lint = literalIdLintOf(input.script, rejecting.exchanges)
+  const roles = expectedRolesOf(input.oracle, rejecting.exchanges, input.mode)
+  const diagnostic = renderProveDiagnostic(
+    {
+      code: r.reasonCode,
+      observed: `round ${ctx.round}: ${roundObservationOf(rejecting)}`,
+      expected:
+        `${roles.settlement} settlement; role tags [${roles.required.join(', ')}]; ` +
+        `missing [${roles.missing.join(', ')}]`,
+      fix: fixLinesOf(input, r, roles, lint, diff),
+      ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
+    },
+    clip,
+  )
+  const withDiagnostic = r.hint ? `${r.hint}\n${diagnostic}` : diagnostic
+  const hint = withProveNotes(withDiagnostic, ctx.notes) ?? withDiagnostic
   const source = r.errorLine !== undefined ? input.script.split('\n')[r.errorLine - 1] : undefined
   return {
     confirmed: false,
@@ -425,10 +526,10 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),
-    ...(hint ? { hint } : {}),
+    hint,
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     ...(diff ? { roundDiff: diff } : {}),
-    expectedRoles: expectedRolesOf(input.oracle, rejecting.exchanges, input.mode),
+    expectedRoles: roles,
     ...(lint.length > 0 ? { literalIdLint: lint } : {}),
     console: {
       round1: [...ctx.round1.console],
