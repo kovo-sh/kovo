@@ -43,6 +43,8 @@ export interface EconomicConservationInput {
   /**
    * Canonical wire-leaf path of the per-operation committed amount on each accepted mutation's witnessed RESPONSE.
    * Required for heterogeneous workloads (absent => they fail closed as `unattributed_heterogeneous_commits`).
+   * Trust boundary: the path must name the amount the server COMMITTED, not an echo of the requested amount; an echo
+   * path on a partial-fill ledger can mislabel a partial fill as lost value.
    */
   readonly committedAmountLeafPath?: string
   /** Host assertion: no mutation outside the twins touched the leaf during either window. */
@@ -93,9 +95,9 @@ function committedAmount(m: WitnessedWireExchange, path: string): number | null 
 }
 
 /**
- * Exact per-commit reconciliation of a workload with an attested committed-amount path. Returns `null` only when every
- * accepted operation in both twins committed the SAME amount and the serial twin reconciles exactly (strictly
- * homogeneous: the caller's unit-multiple logic is then sound); otherwise the final verdict.
+ * Exact per-commit reconciliation of a workload with an attested committed-amount path. Returns `null` only for
+ * byte-identical requests whose accepted operations all committed the SAME amount, with an exactly reconciling serial
+ * twin (strictly homogeneous: the caller's unit-multiple logic is then sound); otherwise the final verdict.
  */
 function reconcileCommitted(path: string, s: ConservationTwin, b: ConservationTwin, dS: number, dB: number,
   ev: Record<string, unknown>): EconomicConservationVerdict | null {
@@ -110,7 +112,8 @@ function reconcileCommitted(path: string, s: ConservationTwin, b: ConservationTw
   const sign = near(dS, cS) ? 1 : near(dS, -cS) ? -1 : 0
   const evidence = { ...ev, committedAmountLeafPath: path, serialCommitted: cS, burstCommitted: cB }
   if (sign === 0) return reject('serial_twin_unreconciled', 'the serial twin delta is not the exact sum of its committed amounts', evidence)
-  if (new Set(all).size === 1) return null
+  // Identical amounts with DIFFERENT requests can still admit a different count under a legal reordering (R3-05 review).
+  if (new Set(all).size === 1 && new Set(s.mutations.map(mutationIdentity)).size === 1) return null
   const effect = sign * dB, residual = effect - cB
   const full = { ...evidence, burstEffect: effect, residual }
   if (near(effect, cB)) return reject('burst_conserved', 'every committed burst amount reconciles exactly (zero residual)', full)
