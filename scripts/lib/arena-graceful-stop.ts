@@ -18,7 +18,10 @@
  * the result document has been written synchronously.
  */
 import type { CoverageSummary } from '../../src/server/core/coverage/coverage-summary.ts'
-import type { KovoEngineResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoEngineResult,
+  KovoScanRuntime,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
 import { hostCellStop, type CellHostStop } from './arena-host-coverage.ts'
 
@@ -90,10 +93,57 @@ const TIMEOUT_FLAGS: ReadonlySet<string> = new Set(['--timeout-sec', '--cell-tim
 const REJECTED_PREFIX = 'kernel.rejected.'
 
 /** Host runtime surface a stopped cell is read from (the in-process `createKovoScanRuntime` result). */
-export interface ArenaStopRuntime {
+export interface ArenaStopRuntime extends Pick<KovoScanRuntime, 'broker' | 'kernel'> {
+  readonly allowedOrigins: readonly string[]
   counters(): Readonly<Record<string, number>>
   readonly telemetry: { spendUsd(): number; elapsedSec(): number }
   getCoverageSummary?: (() => CoverageSummary) | undefined
+}
+
+/** Observe the engine's completed broker sends and explore exchanges on their way back from the host. */
+function observeCellExchanges(rt: ArenaStopRuntime) {
+  // The hosted runtime always puts the cell's primary origin first.
+  const [origin] = rt.allowedOrigins
+  const okOps = new Set<string>()
+  let sends = 0
+  let sends2xx = 0
+  let disposed = false
+  const record = (method: string, path: string, status: number) => {
+    if (disposed) return
+    sends += 1
+    if (status < 200 || status >= 300) return
+    sends2xx += 1
+    const url = URL.parse(path, origin)
+    if (!url) return // Same as the worker ledger: count the status even when the operation cannot be keyed.
+    const where = url.origin === origin ? '' : url.origin
+    okOps.add(`${method.toUpperCase()} ${where}${url.pathname}`)
+  }
+  // arena-race's engine broker forwards to this same port. Surface projection and proof rounds use the
+  // runtime's internal sender, so their traffic does not inflate the engine metrics.
+  const { broker, kernel } = rt
+  const { send } = broker
+  const { runExploreScript } = kernel
+  broker.send = async (persona, req) => {
+    const res = await send.call(broker, persona, req)
+    record(req.method, req.url, res.status)
+    return res
+  }
+  if (runExploreScript) {
+    kernel.runExploreScript = async input => {
+      const outcome = await runExploreScript.call(kernel, input)
+      for (const ex of outcome.exchanges) record(ex.method, ex.path, ex.status)
+      return outcome
+    }
+  }
+  return {
+    summary: () => ({ distinct2xxOps: okOps.size, twoXxRate: sends > 0 ? sends2xx / sends : 0 }),
+    dispose() {
+      disposed = true
+      broker.send = send
+      if (runExploreScript) kernel.runExploreScript = runExploreScript
+      okOps.clear()
+    },
+  }
 }
 
 /** Rejected prove attempts by host reason code (`kernel.rejected.<reasonCode>` counters), most frequent first. */
@@ -107,13 +157,13 @@ function topRejectedAttempts(
 }
 
 /**
- * Host-attested partial result of a stopped cell: confirmations / turns from host counters, spend and elapsed time
- * from the host meter. Per-oracle and 2xx-surface metrics are engine-reported only, so they stay empty and the cell
- * is flagged `partialResult` (its `wall_clock` / `signal` stop reason marks it truncated as well).
+ * Host-attested partial result of a stopped cell, from host counters, completed exchanges and the spend meter.
+ * The per-oracle confirmation breakdown is only available from the completed engine result.
  */
 function stoppedCellResult(
   rt: ArenaStopRuntime,
   step: { readonly engineId: string; readonly target: string },
+  http: Pick<KovoEngineResult, 'distinct2xxOps' | 'twoXxRate'>,
 ): KovoEngineResult & { readonly partialResult: true } {
   const counters = rt.counters()
   return {
@@ -122,8 +172,7 @@ function stoppedCellResult(
     confirmedCount: counters['kernel.confirmed'] ?? 0,
     nonAuthzConfirmedCount: 0,
     confirmedByOracle: {},
-    distinct2xxOps: 0,
-    twoXxRate: 0,
+    ...http,
     turnsUsed: counters['llm.calls'] ?? 0,
     spendUsd: rt.telemetry.spendUsd(),
     elapsedSec: rt.telemetry.elapsedSec(),
@@ -253,13 +302,14 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       // Unref'd: a stranded cell is still caught by `settleOrStrand` on `beforeExit`, never masked by the deadline.
       timer?.unref()
       const label = `${step.engineId}@${step.target}`
+      const exchangeMetrics = observeCellExchanges(rt)
       /** Set only when the stop (not the engine) settled the run: a deadline firing after the engine returned is moot. */
       let stoppedBy: ArenaStopReason | null = null
       return {
         run: work =>
           raceCellStop(work, ctl.signal, label, () => {
             stoppedBy = reason ?? 'signal'
-            return stoppedCellResult(rt, step)
+            return stoppedCellResult(rt, step, exchangeMetrics.summary())
           }),
         hostStop(counters, budgetUsd) {
           const host = hostCellStop(rt, counters, budgetUsd)
@@ -272,6 +322,7 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
           }
         },
         dispose(): void {
+          exchangeMetrics.dispose()
           if (timer !== null) clearTimeout(timer)
           race.signal.removeEventListener('abort', onRace)
         },

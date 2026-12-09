@@ -1,22 +1,11 @@
 /**
- * Production coding swarm (`coding-swarm-minimal`, C38 W3) — one area-leased coding worker: a single-tool (`bash`)
- * agent loop over the static tool surface in `tool-surface.ts`:
- *   - `kovo-run` (explore / `--prove`) and `kovo-board` are ALWAYS served host-side (prove host / confirmation kernel /
- *     board), so every request crosses the host broker and every verdict is settled by `rt.kernel` — never
- *     self-asserted;
- *   - any other command runs through `rt.sandbox.execBash` when a sandbox is bound; in-process (hermetic) runs fall
- *     back to a read-only subset (`ls`, `cat`, `sed -n 'A,Bp'`) over the repo port and this worker's scratch dir.
- *
- * KV-cache discipline: `messages[]` is strictly append-only within a session. The system prompt is identical for
- * every worker of a run (shared cache prefix); area context lives in the first user turn; board deltas and tool
- * results are appended, never spliced in. Large tool outputs are spilled to `<scratch>/outputs/turn-<N>.txt`
- * BEFORE they are appended (above the registered `resolveToolOutputMaxBytes` bound), leaving a head+tail preview and
- * the spill path inline. The only reset is the physical overflow guard: at the registered checkpoint ratio of the
- * model's real context window the worker writes `<scratch>/checkpoint.md` and starts a fresh session from it (a new
- * array — no earlier entry is ever edited). Every opening turn is bounded by `resolveSwarmSessionBriefMaxBytes`
- * (strictly below the checkpoint ratio), so a run-scoped board of any size never re-triggers the reset by replay.
+ * One area-leased worker in the production coding swarm. The host serves `kovo-run` through the broker and
+ * confirmation kernel and serves `kovo-board` through the shared board. Other commands use the sandbox when
+ * available, with a read-only fallback for repo and scratch files (`ls`, `cat`, `sed -n 'A,Bp'`).
+ * Each session uses a shared system prompt and append-only messages for KV caching. Large tool results spill
+ * before append. Context overflow starts a fresh session from a checkpoint with a bounded opening brief.
  */
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type {
   ExploreScriptExchange,
@@ -544,8 +533,7 @@ class MinimalCodingWorker {
         return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
       }
       this.counter('tool.sandbox_exec')
-      // No `cwd`: `rt.repo.rootDir` is a HOST path; the sandbox mounts the same checkout at its own repo root
-      // (`/repos`) and starts there, so repo-relative paths resolve identically host-side and in the sandbox.
+      // The sandbox starts at its own checkout root, not the host path.
       const r = await rt.sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratchRoot } })
       return { exitCode: r.exitCode, text: renderSandboxResult(r) }
     }
@@ -745,15 +733,35 @@ class MinimalCodingWorker {
         if (!m) return { exitCode: 2, text: "sed: only -n 'A,Bp' <file> is supported" }
         return { exitCode: 0, text: await this.readFileLines(args[2]!, Number(m[1]), Number(m[2])) }
       }
-      if (cmd === 'ls' && args.length <= 1) {
-        const dir = args[0]
-        if (dir !== undefined && this.isScratchPath(dir)) {
-          return { exitCode: 0, text: (await readdir(resolve(dir))).sort().join('\n') }
-        }
+      if (cmd === 'ls') {
         const repo = this.o.rt.repo
-        if (!repo?.listFiles) return { exitCode: 1, text: 'ls: no source listing on this run' }
-        const files = await repo.listFiles(dir === undefined || dir === '.' ? undefined : dir)
-        return { exitCode: 0, text: files.join('\n') }
+        const paths: string[] = []
+        let options = true
+        // Accept common display flags while retaining the repo port's names-only output.
+        for (const arg of args) {
+          if (options && arg === '--') options = false
+          else if (!options || !arg.startsWith('-') || arg === '-') paths.push(arg)
+          else if (!/^(?:-[1aAhl]+|--all|--almost-all|--human-readable)$/.test(arg))
+            return usageError(`ls: unsupported option: ${arg}`)
+        }
+        const listings: string[] = []
+        for (const path of paths.length > 0 ? paths : ['.']) {
+          const scratch = this.isScratchPath(path)
+          const base = scratch ? this.scratchRoot : repo?.rootDir
+          if (!base) return { exitCode: 1, text: 'ls: no source listing on this run' }
+          const root = resolve(base)
+          const abs = resolve(root, path)
+          const outside = { exitCode: 1, text: `ls: path outside the read-only root: ${path}` }
+          if (!within(root, abs)) return outside
+          const actual = path === '.' ? root : await realpath(abs)
+          if (path !== '.' && !within(await realpath(root), actual)) return outside
+          if (path !== '.' && (await stat(actual)).isFile()) listings.push(path)
+          else if (scratch) listings.push((await readdir(actual)).sort().join('\n'))
+          else if (repo?.listFiles)
+            listings.push((await repo.listFiles(relative(root, abs) || undefined)).join('\n'))
+          else return { exitCode: 1, text: 'ls: no source listing on this run' }
+        }
+        return { exitCode: 0, text: listings.filter(Boolean).join('\n') }
       }
     } catch (err) {
       return { exitCode: 1, text: `${cmd}: ${errorSummary(err)}` }

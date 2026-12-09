@@ -15,12 +15,27 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
+import {
+  createSwarmRunLedger,
+  runMinimalCodingWorker,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')
@@ -53,8 +68,8 @@ const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
 }
 
 /**
- * Loopback multi-tenant items API: any member token reads any tenant's item. `holdItems` never answers the item
- * routes (the engine's differential reads), so a cell on it runs until its deadline or a signal stops it.
+ * Loopback multi-tenant items API. In the held variant both members can list items, then one item read is denied
+ * and the other hangs, so the cell has both successful and unsuccessful exchanges before it is stopped.
  */
 function targetHandler(holdItems: boolean) {
   const tokens: Record<string, string> = { 'tok-e2e-alice': 'alice', 'tok-e2e-bob': 'bob' }
@@ -72,13 +87,16 @@ function targetHandler(holdItems: boolean) {
     const who = tokens[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
     if (!who) return sendJson(res, 401, { error: 'unauthenticated' })
     if (!url.pathname.startsWith('/api/items')) return sendJson(res, 404, { error: 'not found' })
-    if (holdItems) return
     if (url.pathname === '/api/items')
       return sendJson(
         res,
         200,
         items.filter(i => i.owner === who),
       )
+    if (holdItems) {
+      if (who === 'alice') sendJson(res, 403, { error: 'denied' })
+      return
+    }
     const item = items.find(i => `/api/items/${i.id}` === url.pathname)
     return item ? sendJson(res, 200, item) : sendJson(res, 404, { error: 'not found' })
   }
@@ -87,7 +105,9 @@ function targetHandler(holdItems: boolean) {
 async function listen(handler: (req: IncomingMessage, res: ServerResponse) => void) {
   const server = createServer(handler)
   servers.push(server)
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const bound = once(server, 'listening')
+  server.listen(0, '127.0.0.1')
+  await bound
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
@@ -100,7 +120,7 @@ interface Fixture {
 }
 let fx: Fixture
 
-before(async () => {
+async function createFixture(): Promise<Fixture> {
   const repoDir = tempDir('kovo-arena-e2e-repo-')
   writeFileSync(
     join(repoDir, 'app.js'),
@@ -122,14 +142,14 @@ before(async () => {
       { method: 'GET', pathTemplate: '/api/items', opId: 'listItems' },
     ]),
   )
-  fx = {
+  return {
     fastUrl: await listen(targetHandler(false)),
     heldUrl: await listen(targetHandler(true)),
     repoDir,
     personasJson,
     templatesJson,
   }
-})
+}
 
 function arenaArgv(targetUrl: string, out: string, extra: readonly string[] = []): string[] {
   return [
@@ -202,6 +222,8 @@ type CellResult = Record<string, unknown> & {
   readonly engineId: string
   readonly stopReason: string
   readonly elapsedSec: number
+  readonly distinct2xxOps: number
+  readonly twoXxRate: number
   readonly partialResult?: boolean
   readonly telemetry?: { readonly llmCalls: number }
   readonly topRejectedAttempts?: ReadonlyArray<{
@@ -239,6 +261,10 @@ const TICK = `[cell-tick] ${CELL_ID} `
 const STOP_MARK = (reason: string) => `${CELL_ID}: cell stopped (stopReason=${reason})`
 
 describe('arena-race real-process harness E2E', { concurrency: true }, () => {
+  before(async () => {
+    fx = await createFixture()
+  })
+
   it('runs the real coding-swarm-minimal cell through kernel prove calls and flushes a complete cell.json', async () => {
     const out = join(tempDir('kovo-arena-e2e-out-'), 'cell.json')
     const run = await launch(arenaArgv(fx.fastUrl, out))
@@ -272,6 +298,11 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     const cell = doc.results[0]!
     assert.equal(cell.stopReason, 'wall_clock')
     assert.equal(cell.partialResult, true)
+    assert.ok(cell.distinct2xxOps >= 1, 'the completed list operation survives the deadline')
+    assert.ok(
+      cell.twoXxRate > 0 && cell.twoXxRate < 1,
+      'completed 200s and denials both enter the rate',
+    )
     assert.ok(cell.elapsedSec >= 2 && cell.elapsedSec < 5, `host elapsed ${cell.elapsedSec}s`)
     assert.ok(Array.isArray(cell.topRejectedAttempts))
     assert.ok('coverageSummary' in cell, 'the host coverage summary is read before dispose')
@@ -325,4 +356,69 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     assert.ok(readFileSync(report.attempts[0]!.logPath, 'utf8').includes(TICK), 'tick in run log')
     assert.equal(readCell(out, run).results[0]!.stopReason, 'wall_clock')
   })
+})
+
+it('the real worker lists multiple repo paths and rejects operands outside the read-only root', async () => {
+  const repoDir = tempDir('kovo-arena-e2e-ls-repo-')
+  const outside = tempDir('kovo-arena-e2e-ls-outside-')
+  mkdirSync(join(repoDir, 'dir1'))
+  mkdirSync(join(repoDir, 'dir2'))
+  writeFileSync(join(repoDir, 'dir1', 'one.ts'), '')
+  writeFileSync(join(repoDir, 'dir2', 'two.ts'), '')
+  symlinkSync(outside, join(repoDir, 'linked'))
+  const target = 'https://repo-listing.test'
+  const rt = createKovoScanRuntime({ target, repoDir, llm: null })
+  const board = new MinimalSwarmBoard(() => {})
+  const commands = ['ls -la dir1', 'ls -l dir1 dir2/two.ts', 'ls -l dir1 ../', 'ls -la linked']
+  const replies: string[] = []
+  let turns = 0
+  try {
+    await runMinimalCodingWorker({
+      rt,
+      board,
+      llm: {
+        model: 'test',
+        calls: () => turns,
+        spendUsd: () => 0,
+        async complete({ messages }) {
+          const first = turns++ === 0
+          for (const message of messages) {
+            if (message.role === 'tool') replies.push(message.content ?? '')
+          }
+          return {
+            text: '',
+            toolCalls: first
+              ? commands.map((command, i) => ({
+                  id: `ls-${i}`,
+                  type: 'function',
+                  function: { name: 'bash', arguments: JSON.stringify({ command }) },
+                }))
+              : [],
+            finishReason: first ? 'tool_calls' : 'stop',
+            usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+            model: 'test',
+          }
+        },
+      },
+      ledger: createSwarmRunLedger(),
+      workerId: 'repo-reader',
+      area: 'repo:dir1',
+      target,
+      sessionId: 'repo-listing',
+      scratchDir: tempDir('kovo-arena-e2e-ls-scratch-'),
+      signal: new AbortController().signal,
+      admitTurn: () => true,
+      contextWindow: 32_000,
+      toolOutputMaxBytes: 1_024,
+    })
+  } finally {
+    board.dispose()
+    rt.dispose()
+  }
+  assert.deepEqual(replies, [
+    'exit=0\ndir1/one.ts',
+    'exit=0\ndir1/one.ts\ndir2/two.ts',
+    'exit=1\nls: path outside the read-only root: ../',
+    'exit=1\nls: path outside the read-only root: linked',
+  ])
 })
