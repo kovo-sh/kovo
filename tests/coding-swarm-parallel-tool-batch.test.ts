@@ -72,6 +72,7 @@ describe('runToolCallBatch', () => {
         committed.push(call.id)
       },
       stopped: () => false,
+      counter: () => {},
     })
     const elapsed = Date.now() - started
     assert.deepEqual(finished, ['c1', 'c3', 'c2', 'c0'], 'calls really overlapped')
@@ -94,6 +95,7 @@ describe('runToolCallBatch', () => {
       },
       commit: async call => void log.push(`commit:${call.id}`),
       stopped: () => finished,
+      counter: () => {},
     })
     assert.deepEqual(log, [
       'start:a',
@@ -129,6 +131,7 @@ describe('runToolCallBatch', () => {
         },
         commit: async call => void committed.push(call.id),
         stopped: () => false,
+        counter: () => {},
       }),
       /transcript sink down/,
     )

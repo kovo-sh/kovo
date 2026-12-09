@@ -10,7 +10,8 @@
  *     session (its KV-cached prefix stays byte-identical; nothing restarts).
  *   - `wait()` wakes on ANY swarm event — a worker exits, a free slot is available, a worker posts to the board, or a
  *     finding is confirmed — and returns raw per-worker facts
- *     `{ workerId, area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }` (one shared
+ *     `{ workerId, area, status, turns, sourceReads, liveProbes, proveCalls, live401, live5xx, probesSinceProve,
+ *     unprovedDiffs, lastReject, ... }` in native units (one shared
  *     `WorkerActivity` tally per worker: the same counts its own `[host progress]` line shows). `slot_unlocked` is
  *     edge-triggered on the raw free-slot count (`target - busy - queued`): `wait()` returns at once while more slots
  *     are free than its previous return reported (a ramp, an exit, or slots the caller has not filled yet), and a
@@ -44,7 +45,7 @@ import {
 } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
-import { WorkerActivity } from './worker-activity.ts'
+import { WorkerActivity, type WorkerLastReject } from './worker-activity.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -108,13 +109,26 @@ export interface SwarmWorkerFacts {
   readonly sourceReads: number
   readonly readsSinceLiveProbe: number
   readonly browserExchanges: number
-  /** Live HTTP exchanges of its `kovo-run` explore scripts. */
+  /** Live exchanges (HTTP + browser) of its `kovo-run` explore scripts. */
   readonly liveProbes: number
+  /** Live HTTP exchanges; `live2xx + live3xx + live401 + live4xx + live5xx + liveOther` sums to it exactly. */
+  readonly httpExchanges: number
   readonly live2xx: number
   readonly live3xx: number
+  readonly live401: number
+  /** 4xx statuses other than 401. */
   readonly live4xx: number
+  readonly live5xx: number
+  /** Statuses outside 200–599. */
+  readonly liveOther: number
   /** `kovo-run --prove` calls. */
   readonly proveCalls: number
+  /** Live exchanges since its latest prove attempt. */
+  readonly probesSinceProve: number
+  /** Kernel-view route keys with a live 2xx/5xx flip or 2xx byte delta and no prove attempt targeting them. */
+  readonly unprovedDiffs: readonly string[]
+  /** The outstanding kernel rejection streak (`null` when none, or after a confirmation). */
+  readonly lastReject: WorkerLastReject | null
   readonly elapsedSec: number
 }
 
@@ -563,29 +577,27 @@ export class SwarmWorkerPool {
     const end = w.endedMs ?? this.o.now()
     const elapsedSec = w.startedMs === null ? 0 : Math.round((end - w.startedMs) / 1000)
     const { workerId, area, status, turns } = w
-    const {
-      sourceReads,
-      readsSinceLiveProbe,
-      browserExchanges,
-      liveProbes,
-      live2xx,
-      live3xx,
-      live4xx,
-      proveCalls,
-    } = w.activity
+    const a = w.activity
     return {
       workerId,
       area,
       status,
       turns,
-      sourceReads,
-      readsSinceLiveProbe,
-      browserExchanges,
-      liveProbes,
-      live2xx,
-      live3xx,
-      live4xx,
-      proveCalls,
+      sourceReads: a.sourceReads,
+      readsSinceLiveProbe: a.readsSinceLiveProbe,
+      browserExchanges: a.browserExchanges,
+      liveProbes: a.liveProbes,
+      httpExchanges: a.httpExchanges,
+      live2xx: a.live2xx,
+      live3xx: a.live3xx,
+      live401: a.live401,
+      live4xx: a.live4xx,
+      live5xx: a.live5xx,
+      liveOther: a.liveOther,
+      proveCalls: a.proveCalls,
+      probesSinceProve: a.probesSinceProve,
+      unprovedDiffs: a.unprovedDiffRoutes(),
+      lastReject: a.lastReject,
       elapsedSec,
     }
   }
@@ -610,9 +622,12 @@ export class SwarmWorkerPool {
     }
   }
 
-  /** The worker's runtime view: identical ports, its kernel prove calls counted per oracle (results untouched). */
+  /**
+   * The worker's runtime view: identical ports; the ONE writer of its exchange / prove activity facts and the per-oracle
+   * prove counts (results untouched).
+   */
   private observedRuntime(w: PoolWorker): MinimalSwarmRuntime {
-    const { rt } = this.o
+    const { rt, counter } = this.o
     const { runProofScript: prove } = rt.kernel
     const byOracle = this.proveCallsByOracle
     const kernel = { ...rt.kernel }
@@ -620,13 +635,18 @@ export class SwarmWorkerPool {
     if (explore !== undefined)
       kernel.runExploreScript = async input => {
         const outcome = await explore.call(rt.kernel, input)
+        const before = w.activity.live5xx
         w.activity.noteExplore(outcome.exchanges, outcome.browserExchanges)
+        if (w.activity.live5xx > before) counter('activity.http_5xx', w.activity.live5xx - before)
         return outcome
       }
     if (prove !== undefined)
-      kernel.runProofScript = (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
+      kernel.runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
         byOracle.set(input.oracle, (byOracle.get(input.oracle) ?? 0) + 1)
-        return prove.call(rt.kernel, input)
+        w.activity.noteProveAttempt(input)
+        const outcome = await prove.call(rt.kernel, input)
+        w.activity.noteProveOutcome(outcome)
+        return outcome
       }
     return { ...rt, kernel }
   }

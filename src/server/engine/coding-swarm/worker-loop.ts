@@ -135,7 +135,7 @@ export interface MinimalWorkerOptions {
   readonly toolOutputMaxBytes: number
   /** Live steering queue (coordinator `message_worker`): drained at each turn boundary into one appended user turn. */
   readonly steeringInbox?: string[]
-  /** Live raw activity tally (`source_reads` / `live_probes` / `prove_calls`) a pool reads while the worker runs. */
+  /** Live raw activity tally a pool reads while the worker runs (the pool's observed kernel records exchanges + proves). */
   readonly activity?: WorkerActivity
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
@@ -470,6 +470,7 @@ class MinimalCodingWorker {
       await this.append(msg, { toolName: call.function.name })
     },
     stopped: () => false,
+    counter: name => this.o.rt.telemetry.recordCounter(`coding_swarm.${name}`),
   }
 
   /** Spill-before-append: large outputs go to disk first; the inline result is a head+tail preview + path. */
@@ -510,7 +511,7 @@ class MinimalCodingWorker {
       try {
         const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
         this.progress?.noteExplore() // an executed command (source read / probe) counts toward [host progress]
-        this.activity.sourceReads += 1
+        this.activity.noteCommand()
         return { exitCode: r.exitCode, text: renderSandboxResult(r) }
       } catch (err) {
         return this.sandboxError(err)
@@ -520,7 +521,7 @@ class MinimalCodingWorker {
     const served = await this.scratch.readOnly(argv, rt.repo)
     if (served !== null) {
       this.progress?.noteExplore()
-      this.activity.sourceReads += 1
+      this.activity.noteCommand()
     }
     return (
       served ?? {
@@ -609,8 +610,6 @@ class MinimalCodingWorker {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
     }
-    // Live recon = brokered HTTP exchanges + same-origin XHR / fetch the round's rendered browser visits captured.
-    this.activity.liveProbes += out.exchanges.length + out.browserExchanges
     this.recordRunExchanges(out.exchanges)
     const text = renderExploreRun(id, out)
     try {
@@ -674,7 +673,6 @@ class MinimalCodingWorker {
       return usageError(anchored)
     }
     this.progress?.noteProve(this.turns)
-    this.activity.proveCalls += 1
     let outcome: ProofScriptOutcome
     try {
       outcome = await rt.kernel.runProofScript({

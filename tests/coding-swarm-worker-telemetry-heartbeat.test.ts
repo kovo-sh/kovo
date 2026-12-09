@@ -63,16 +63,18 @@ test('regex-free board keeps exclusive leases and renders a lead without parsing
 
 test('activity records read streaks, HTTP classes and browser exchanges from host facts', () => {
   const activity = new WorkerActivity()
-  activity.sourceReads += 2
+  activity.noteCommand()
+  activity.noteCommand()
   assert.equal(activity.readsSinceLiveProbe, 2)
-  activity.noteExplore([{ status: 204 }, { status: 302 }, { status: 404 }], 1)
-  activity.liveProbes += 4
+  const ex = (status: number) => ({ method: 'GET', path: '/x', status, bytes: 1 })
+  activity.noteExplore([ex(204), ex(302), ex(404)], 1)
+  assert.equal(activity.liveProbes, 4)
   assert.equal(activity.readsSinceLiveProbe, 0)
   assert.deepEqual(
     [activity.browserExchanges, activity.live2xx, activity.live3xx, activity.live4xx],
     [1, 1, 1, 1],
   )
-  activity.sourceReads += 1
+  activity.noteCommand()
   assert.ok(activity.progressFacts().includes('reads_since_live_probe 1'))
 })
 
