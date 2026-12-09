@@ -13,7 +13,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { buildCoverageSarifResult } from '../src/server/app/export/sarif-export-coverage.ts'
-import { extractCoverageEvidenceMetadata } from '../src/server/coverage-category.ts'
+import {
+  categoryToOwaspCoverageCategory,
+  extractCoverageEvidenceMetadata,
+} from '../src/server/coverage-category.ts'
 import {
   createV9CoverageLedger,
   V9_SWEEP_COVERAGE_CATEGORY,
@@ -185,7 +188,10 @@ test('real store: zero-candidate sweep cell keeps the wildcard route (no inferre
   const host = {
     storage,
     recordCoverage: (r: Run, assignmentId: string, entry: V9CoverageEntry) =>
-      void storage.upsertCoverageEntry(storage.run(r.id), assignmentId, entry),
+      void storage.upsertCoverageEntry(storage.run(r.id), assignmentId, {
+        ...entry,
+        category: categoryToOwaspCoverageCategory(entry.category)!,
+      }),
   } as unknown as Parameters<typeof createV9CoverageLedger>[0]
   const ledger = createV9CoverageLedger(host, run, worker.id)
   ledger.closeSweep([ORIGIN], [exchange(ex.id)], COMPLETED)
