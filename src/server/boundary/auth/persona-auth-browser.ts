@@ -67,6 +67,7 @@ import {
 } from './persona-auth-cookies.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { personaRefreshFlightKey, runPersonaRefreshFlight } from './persona-refresh-flight.ts'
+import { firstPresentLocator, LOGIN_AFFORDANCES } from './login-affordances.ts'
 
 export function formChromiumLaunchArgs(options: FormChromiumLaunchOptions = {}): string[] {
   return buildChromiumLaunchArgs({
@@ -403,11 +404,8 @@ export async function formLoginStrategy(
     // Strict Invariant #2: Check for CAPTCHA/Turnstile/MFA BEFORE interacting!
     await assertNoCaptchaInPage(page)
 
-    const emailSelector =
-      'input[type="email"], input[name*="email" i], input[name="identifier"], input[name*="user" i], input[autocomplete="email"], input[autocomplete="username"]'
-    const passwordSelector = 'input[type="password"]'
-    const submitSelector =
-      'button[type="submit"], input[type="submit"], button:has-text("Sign in"), button:has-text("Log in"), button:has-text("Continue")'
+    const emailSelector = LOGIN_AFFORDANCES.identifier
+    const passwordSelector = LOGIN_AFFORDANCES.password
 
     const emailInput = page.locator(emailSelector).first()
     if ((await emailInput.count()) === 0) {
@@ -421,8 +419,8 @@ export async function formLoginStrategy(
     let passwordInput = page.locator(passwordSelector).first()
     if ((await passwordInput.count()) === 0) {
       // Two-step login form: submit identifier first, then check CAPTCHA again before entering password
-      const nextBtn = page.locator(submitSelector).first()
-      if ((await nextBtn.count()) > 0) {
+      const nextBtn = await firstPresentLocator(page, LOGIN_AFFORDANCES.submitControls)
+      if (nextBtn) {
         await nextBtn.click({ timeout: 5_000 })
       } else {
         await emailInput.press?.('Enter', { timeout: 5_000 })
@@ -440,8 +438,8 @@ export async function formLoginStrategy(
 
     await passwordInput.fill(password, { timeout: 5_000 })
 
-    const submitBtn = page.locator(submitSelector).first()
-    if ((await submitBtn.count()) > 0) {
+    const submitBtn = await firstPresentLocator(page, LOGIN_AFFORDANCES.submitControls)
+    if (submitBtn) {
       await submitBtn.click({ timeout: 5_000 })
     } else {
       await passwordInput.press?.('Enter', { timeout: 5_000 })
@@ -638,6 +636,7 @@ export async function browserSessionLoginStrategy(
             verifyPath,
             loginUrl: config.loginUrl,
             livenessCalibration: bundle.livenessCalibration,
+            custodyManifest: bundle.custodyManifest,
             allowLocalLab,
             priorObservedHeaders: bundle.observedHeaders,
             priorObservedHeadersByOrigin: bundle.observedHeadersByOrigin,
@@ -674,15 +673,13 @@ export async function browserSessionLoginStrategy(
 
   const initial = await runRefreshOnce(signal)
 
-  // Choose a sensible automatic refresh cadence: respect explicit config, otherwise adapt to
-  // short-lived tokens (e.g., 60s JWT -> ~35s refresh) or default to 240s.
-  let refreshIntervalSec = config.refreshIntervalSec ?? 240
-  if (!config.refreshIntervalSec && initial.expiresAt) {
-    const remainingSec = Math.floor((initial.expiresAt - Date.now()) / 1000)
-    if (remainingSec > 10 && remainingSec < 400) {
-      refreshIntervalSec = Math.max(30, Math.min(240, Math.floor(remainingSec * 0.6)))
-    }
-  }
+  // Refresh cadence: explicit config, else the refreshed JWT credential's own `iat`/`exp` refresh point, kept within
+  // the existing 30s..240s cadence band (a non-rotating JWT never turns into a Chromium relaunch storm).
+  const refreshIntervalSec =
+    config.refreshIntervalSec ??
+    (initial.expRefresh
+      ? Math.max(30, Math.min(240, Math.ceil(initial.expRefresh.intervalMs / 1000)))
+      : 240)
 
   return {
     personaId: persona.id,

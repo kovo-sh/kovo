@@ -69,6 +69,8 @@ import { bindBrowserSessionPersonaHost } from './browser-session-auth-persona.ts
 import { refreshBrowserSessionWith } from './browser-session-auth-refresh.ts'
 import type { BrowserSessionRefreshHost } from './browser-session-auth-refresh.ts'
 import { classifyCapturedOriginsWithIdpHosts } from './browser-session-auth-interactive.ts'
+import { credentialMintingOrigins, isRefreshRequestAllowed } from './observed-custody-manifest.ts'
+import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import {
   assertAllowedBrowserHost,
   normalizeTargetOrigin,
@@ -208,6 +210,8 @@ export interface BrowserSessionEgressPolicy {
   readonly allowLocalLab: boolean
   /** Effective ScopePolicy (with approved `idpOrigins` merged into `authOrigins`) when provided. */
   readonly scopePolicy?: ScopePolicy
+  /** Login-capture custody manifest: its exact `(origin, method, path)` minters may be replayed unattended. */
+  readonly custodyManifest?: ObservedCustodyManifest
 }
 
 /**
@@ -224,8 +228,9 @@ export function resolveBrowserSessionEgressPolicy(params: {
   allowedOrigins?: readonly string[] | undefined
   idpOrigins?: readonly string[] | undefined
   scopePolicy?: ScopePolicy | undefined
+  custodyManifest?: ObservedCustodyManifest | undefined
 }): BrowserSessionEgressPolicy {
-  const { targetUrl, allowLocalLab, allowedOrigins, idpOrigins, scopePolicy } = params
+  const { targetUrl, allowLocalLab, allowedOrigins, idpOrigins, scopePolicy, custodyManifest } = params
   const targetOrigin = normalizeScopeOrigin(targetUrl.origin)
   if (!targetOrigin) {
     throw new Error('targetOrigin must be a valid HTTP(S) origin.')
@@ -288,6 +293,7 @@ export function resolveBrowserSessionEgressPolicy(params: {
     allowedOrigins: unionSet,
     allowLocalLab,
     ...(effectiveScopePolicy ? { scopePolicy: effectiveScopePolicy } : {}),
+    ...(custodyManifest ? { custodyManifest } : {}),
   }
 }
 
@@ -354,12 +360,15 @@ export function evaluateBrowserSessionProxyOrigin(
     upperMethod !== 'CONNECT'
   ) {
     const allowedTokenPost =
-      upperMethod === 'POST' &&
-      (isApprovedIdpOrigin || FIRST_PARTY_TOKEN_REFRESH_PATH_RE.test(url.pathname))
+      (upperMethod === 'POST' &&
+        (isApprovedIdpOrigin || FIRST_PARTY_TOKEN_REFRESH_PATH_RE.test(url.pathname))) ||
+      isRefreshRequestAllowed(policy.custodyManifest, { method: upperMethod, url })
     if (!allowedTokenPost) {
       return {
         allowed: false,
-        reason: `Browser session refresher blocked non-GET/HEAD method "${upperMethod}" to "${normalized}${url.pathname}" (only approved IdP token endpoints may accept POST).`,
+        reason:
+          `Browser session refresher blocked non-GET/HEAD method "${upperMethod}" to "${normalized}${url.pathname}" ` +
+          '(only approved IdP token endpoints or custody-manifest minters may accept mutations).',
       }
     }
   }
@@ -417,40 +426,6 @@ export async function createBrowserSessionProxy(params: {
   })
 }
 
-const KNOWN_HOSTED_IDP_SUFFIXES: readonly string[] = [
-  'clerk.accounts.dev',
-  'clerk.com',
-  'auth0.com',
-  'okta.com',
-  'oktapreview.com',
-  'accounts.google.com',
-  'login.microsoftonline.com',
-  'login.live.com',
-  'github.com',
-  'appleid.apple.com',
-  'supabase.co',
-  'firebaseapp.com',
-  'identitytoolkit.googleapis.com',
-  'securetoken.googleapis.com',
-  'amazoncognito.com',
-  'stytch.com',
-  'workos.com',
-  'authkit.app',
-  'descope.com',
-  'kinde.com',
-  'frontegg.com',
-  'onelogin.com',
-  'pingidentity.com',
-  'fusionauth.io',
-  'b2clogin.com',
-]
-
-function isKnownHostedIdpHost(hostname: string): boolean {
-  const host = normalizeHostname(hostname)
-  if (!host) return false
-  return KNOWN_HOSTED_IDP_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`))
-}
-
 /**
  * Classify origins visited/observed during interactive sign-in into:
  * - `verifyOrigin` + `verifyPath`: exact signed-in origin & path (e.g. `https://academy.dyad.sh` + `/dashboard`)
@@ -458,9 +433,14 @@ function isKnownHostedIdpHost(hostname: string): boolean {
  * - `capturedIdpOrigins`: visited auth/IdP origins approved by the human operator during sign-in
  */
 export function classifyInteractiveCapturedOrigins(
-  params: Parameters<typeof classifyCapturedOriginsWithIdpHosts>[1],
+  params: Parameters<typeof classifyCapturedOriginsWithIdpHosts>[1] & {
+    /** Login-capture custody manifest: its credential-minting origins are the observed IdP/auth origins. */
+    custodyManifest?: ObservedCustodyManifest | undefined
+  },
 ): InteractiveCaptureMetadata {
-  return classifyCapturedOriginsWithIdpHosts(isKnownHostedIdpHost, params)
+  const { custodyManifest, ...rest } = params
+  const minting = credentialMintingOrigins(custodyManifest)
+  return classifyCapturedOriginsWithIdpHosts(origin => minting.has(origin), rest)
 }
 
 /**

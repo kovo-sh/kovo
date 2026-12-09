@@ -47,6 +47,11 @@ import type {
 import { buildObservedHeaderMaps, findJwtInStorage } from './browser-session-headers.ts'
 import { fingerprintLoginShell } from './session-liveness.ts'
 import {
+  captureCustodyManifest,
+  createCustodyExchangeRecorder,
+} from './observed-custody-manifest.ts'
+import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
+import {
   mainFrameNavigationResponse,
   type BrowserDocumentResponse,
 } from './browser-session-auth-document.ts'
@@ -216,6 +221,7 @@ function buildCapturedBrowserBundle(
   storageState: PlaywrightStorageState,
   meta: InteractiveCaptureMetadata,
   headersByOrigin: InteractiveRequestObserver['headersByOrigin'],
+  custodyManifest: ObservedCustodyManifest,
   livenessCalibration?: BrowserLivenessCalibration,
 ): BrowserStorageBundle {
   // H-8 credential isolation: extract observed auth headers ONLY from first-party app origins
@@ -240,6 +246,7 @@ function buildCapturedBrowserBundle(
       ...(livenessCalibration ? { livenessCalibration } : {}),
       ...(Object.keys(headers).length ? { observedHeaders: headers } : {}),
       ...(observedHeadersByOrigin ? { observedHeadersByOrigin } : {}),
+      custodyManifest,
     },
     meta.verifyOrigin,
   )
@@ -406,7 +413,9 @@ export async function runInteractiveLoginCapture(
   }, ttlMs)
   ttlTimer.unref?.()
 
+  const custodyRecorder = createCustodyExchangeRecorder()
   page.on?.('response', (value: unknown) => {
+    custodyRecorder.onResponse(value)
     const response = mainFrameNavigationResponse(page, value)
     if (response) latestDocument = response
   })
@@ -490,7 +499,10 @@ export async function runInteractiveLoginCapture(
     lastTitle = await page.title().catch(() => '')
   }
 
-  const computeMetadata = (storageState?: PlaywrightStorageState): InteractiveCaptureMetadata => {
+  const computeMetadata = (
+    storageState?: PlaywrightStorageState,
+    custodyManifest?: ObservedCustodyManifest,
+  ): InteractiveCaptureMetadata => {
     const current = state === 'active' && page ? page.url() || lastKnownUrl : lastKnownUrl
     recordVisitedUrl(current)
     return host.classifyInteractiveCapturedOrigins({
@@ -501,6 +513,7 @@ export async function runInteractiveLoginCapture(
       observedRequestOrigins,
       storageState,
       allowLocalLab,
+      custodyManifest,
     })
   }
 
@@ -602,7 +615,8 @@ export async function runInteractiveLoginCapture(
       try {
         const rawState = await context.storageState()
         const storageState = normalizePlaywrightStorageState(rawState)
-        const meta = computeMetadata(storageState)
+        const custodyManifest = captureCustodyManifest(await custodyRecorder.settle())
+        const meta = computeMetadata(storageState, custodyManifest)
         completedMeta = meta
         const capturedDocument = latestDocument
         const calibration =
@@ -614,6 +628,7 @@ export async function runInteractiveLoginCapture(
           storageState,
           meta,
           headersByOrigin,
+          custodyManifest,
           capturedDocument === latestDocument ? calibration : undefined,
         )
       } finally {

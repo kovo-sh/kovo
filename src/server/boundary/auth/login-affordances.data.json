@@ -1,0 +1,18 @@
+{
+  "schema": "kovo-login-affordances/v1",
+  "identifierInputs": [
+    "input[autocomplete~=\"username\"]",
+    "input[autocomplete~=\"email\"]",
+    "input[type=\"email\"]",
+    "input[name=\"identifier\"]",
+    "input[name*=\"email\" i]",
+    "input[name*=\"user\" i]"
+  ],
+  "passwordInputs": ["input[type=\"password\"]"],
+  "submitControls": [
+    "button[type=\"submit\"]",
+    "input[type=\"submit\"]",
+    "input[type=\"image\"]",
+    "form button:not([type])"
+  ]
+}

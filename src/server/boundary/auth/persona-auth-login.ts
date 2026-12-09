@@ -27,6 +27,7 @@ import { isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
+import { firstPresentLocator, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import {
   allowedHostnames,
   allowlistOrigins,
@@ -488,12 +489,8 @@ export async function oidcLoginStrategy(
       .first()
       .count()) > 0
   const submit = async (p: PlaywrightFormPage, fallbackSelector: string): Promise<void> => {
-    const btn = p
-      .locator(
-        'button[type="submit"], input[type="submit"], button:has-text("Sign in"), button:has-text("Log in"), button:has-text("Continue"), button:has-text("Verify"), button:has-text("Next")',
-      )
-      .first()
-    if ((await btn.count()) > 0) await btn.click({ timeout: 5_000 })
+    const btn = await firstPresentLocator(p, LOGIN_AFFORDANCES.submitControls)
+    if (btn) await btn.click({ timeout: 5_000 })
     else await p.locator(fallbackSelector).first().press?.('Enter', { timeout: 5_000 })
   }
 
@@ -543,9 +540,8 @@ export async function oidcLoginStrategy(
       await page.waitForTimeout(600)
     }
 
-    const emailSelector =
-      'input[type="email"], input[name="identifier"], input[name*="email" i], input[name*="user" i], input[autocomplete="email"], input[autocomplete="username"]'
-    const passwordSelector = 'input[type="password"]'
+    const emailSelector = LOGIN_AFFORDANCES.identifier
+    const passwordSelector = LOGIN_AFFORDANCES.password
     const emailInput = page.locator(emailSelector).first()
     if ((await emailInput.count()) > 0) {
       await emailInput.fill(email, { timeout: 5_000 })

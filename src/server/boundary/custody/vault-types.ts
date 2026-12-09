@@ -43,6 +43,30 @@ export interface BrowserLivenessCalibration {
   spaCatchallFp?: string | undefined
 }
 
+/** One `(origin, method, path)` endpoint whose response minted a credential the app sent during login capture. */
+export interface CustodyTuple {
+  origin: string
+  method: string
+  path: string
+}
+
+/** Proactive refresh point derived from an observed JWT credential's own `iat` / `exp` claims. */
+export interface ExpRefreshPoint {
+  issuedAtMs: number
+  expiresAtMs: number
+  refreshAtMs: number
+}
+
+/** Login-capture custody manifest (`observed-custody-manifest.ts`); holds no credential values. */
+export interface ObservedCustodyManifest {
+  v: 1
+  capturedAt: number
+  refreshTuples: CustodyTuple[]
+  expRefresh?: ExpRefreshPoint | undefined
+  /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */
+  truncated: boolean
+}
+
 /**
  * Storable universal browser session bundle persisted ONLY in the persona's mode-0600
  * credential file on disk (never in SQLite or PublicPersona).
@@ -58,6 +82,8 @@ export interface BrowserStorageBundle {
   observedHeaders?: Record<string, string>
   /** Q4: Optional per-origin observed auth headers when captured across sibling origins. */
   observedHeadersByOrigin?: Record<string, Record<string, string>>
+  /** Login-capture custody manifest: unattended-refresh minter allowlist + JWT `exp` refresh point. */
+  custodyManifest?: ObservedCustodyManifest
 }
 
 export type BrowserSessionLoginConfig = Omit<PersonaLoginConfig, 'adapter'> & {
