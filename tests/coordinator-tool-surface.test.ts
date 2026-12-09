@@ -1,0 +1,138 @@
+/**
+ * Coordinator tool surface on the live turn driver: `OPTION7_PI_TOOLS` registers every `COORDINATOR_SWARM_TOOLS`
+ * schema, a Coordinator session receives its tools on the provider wire (never silently stripped), worker sessions keep
+ * a byte-identical `[bash]` tool list, and a requested-but-undeclared tool name is counted (never dropped silently).
+ * Loopback only: the driver streams to a local mock Responses server.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
+import {
+  COORDINATOR_TURN_COUNTER,
+  createV9TurnDriver,
+  OPTION7_PI_TOOLS,
+  option7ActiveTools,
+  UNDECLARED_TOOL_DROPPED_COUNTER,
+  type V9TurnDriverMetrics,
+} from '../src/server/engine/live-turn-driver.ts'
+import {
+  COORDINATOR_SWARM_TOOLS,
+  requestsCoordinatorTools,
+} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { CODING_SWARM_BASH_PI_TOOL } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { createMockResponsesServer } from './sim/mock-provider.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const dataDir = mkdtempSync(join(tmpdir(), 'kovo-coordinator-tools-'))
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
+const env = withEnv({ KOVO_DATA_DIR: dataDir, KOVO_OFFLINE: undefined })
+after(() => {
+  env[Symbol.dispose]()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+const COORDINATOR_NAMES = ['spawn_worker', 'wait_for_workers', 'message_worker', 'finish_scan']
+
+function profile(endpoint: string): ResolvedModelProfile {
+  return {
+    id: 'coord-fixture',
+    name: 'coord-fixture',
+    endpoint,
+    model: 'coord-fixture-model',
+    protocol: 'responses',
+    key: 'sk-coord-fixture-0123456789abcdef',
+    enabled: true,
+    priority: 100,
+    contextWindow: 128_000,
+    maxTokens: 2048,
+    thinkingLevel: 'off',
+    roleAffinity: 'any',
+    inputCostPerMtok: 0,
+    cachedInputCostPerMtok: 0,
+    outputCostPerMtok: 0,
+    healthState: 'closed',
+    cooldownUntil: null,
+    lastError: null,
+  }
+}
+
+function turn(branchId: string, toolNames: readonly string[]): Option7TurnRequest {
+  return {
+    asset: { assetId: 'coding-swarm', title: 'coding-swarm', routes: [], invariants: [] } as never,
+    branchId,
+    turn: 0,
+    toolNames: [...toolNames],
+    messages: [
+      { role: 'system', content: 'Verify.' },
+      { role: 'user', content: 'Go.' },
+    ],
+  } as Option7TurnRequest
+}
+
+test('OPTION7_PI_TOOLS registers every Coordinator schema; worker surfaces stay exactly [bash]', () => {
+  assert.deepEqual(
+    COORDINATOR_SWARM_TOOLS.map(t => t.name),
+    COORDINATOR_NAMES,
+  )
+  for (const tool of COORDINATOR_SWARM_TOOLS) assert.ok(OPTION7_PI_TOOLS.includes(tool), tool.name)
+  assert.deepEqual(option7ActiveTools(['bash']), [CODING_SWARM_BASH_PI_TOOL])
+  assert.deepEqual(
+    option7ActiveTools(['bash', ...COORDINATOR_NAMES]).map(t => t.name),
+    ['bash', ...COORDINATOR_NAMES],
+  )
+  assert.equal(requestsCoordinatorTools(['bash']), false)
+  assert.equal(requestsCoordinatorTools(['bash', 'spawn_worker']), true)
+})
+
+test('the live driver puts Coordinator tools on the provider wire and counts undeclared names', async t => {
+  const server = await createMockResponsesServer({
+    strategy: () => ({
+      kind: 'tool_calls',
+      calls: [{ name: 'bash', arguments: { command: 'ls' } }],
+    }),
+  })
+  const runId = `coord-tools-${process.pid}`
+  t.after(async () => {
+    await server.close()
+    await runAllRunDisposers(runId)
+  })
+  const metrics: V9TurnDriverMetrics = { costUsd: 0, tokens: 0, terminationReason: 'completed' }
+  const driver = createV9TurnDriver({
+    storage: { event: () => undefined, recordLlmSpend: () => undefined } as never,
+    signal: new AbortController().signal,
+    run: { id: runId, projectId: 'p', budgetUsd: 5, candidates: [], approved: [] } as never,
+    pool: [profile(server.baseUrl)],
+    secrets: [],
+    metrics,
+    deadlineMs: Date.now() + 30_000,
+    turnTimeouts: { firstEventTimeoutMs: 2_000, idleTimeoutMs: 2_000, totalTimeoutMs: 4_000 },
+    checkRunLimit: () => null,
+    assertRunLimit: () => undefined,
+  })
+
+  await driver(turn('w1', ['bash']))
+  await driver(turn('coordinator', ['bash', ...COORDINATOR_NAMES]))
+  await driver(turn('legacy', ['bash', 'wait_workers']))
+  const [worker, coordinator, legacy] = server.telemetry.requests
+  assert.deepEqual(worker!.toolNames, ['bash'])
+  assert.deepEqual(coordinator!.toolNames, ['bash', ...COORDINATOR_NAMES])
+  assert.deepEqual(legacy!.toolNames, ['bash'])
+  // Worker KV prefix: the worker tool list serializes byte-identically to a bash-only surface.
+  assert.equal(
+    JSON.stringify((worker!.body as { tools?: unknown }).tools),
+    JSON.stringify((legacy!.body as { tools?: unknown }).tools),
+  )
+  const spawn = (
+    coordinator!.body as { tools: { name: string; parameters: unknown }[] }
+  ).tools.find(x => x.name === 'spawn_worker')
+  assert.deepEqual((spawn!.parameters as { required: string[] }).required, ['area', 'goal'])
+  assert.equal(metrics.traceCounters?.[COORDINATOR_TURN_COUNTER], 1)
+  assert.equal(metrics.traceCounters?.[UNDECLARED_TOOL_DROPPED_COUNTER], 1)
+})
