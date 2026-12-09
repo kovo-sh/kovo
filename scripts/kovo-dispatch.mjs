@@ -55,6 +55,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
 import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
+import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
@@ -131,14 +132,14 @@ const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
-JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why')
+JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort')
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>] [--service-tier <t>]
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
-      [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>]
-  node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote]
+      [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>] [--effort <level>]
+  node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--auto-merge] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
       [--target-branch <ref> [--promote-main]] [--preflight-review] [--enqueue-merge] [--wave-title <str>]
 
@@ -153,6 +154,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
   --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
+  --effort <level>       Claude only: ${CLAUDE_EFFORT_LEVELS.join('|')} reasoning effort forwarded as dispatch-worker --effort
+                         (omitted: dispatch-worker's per-mode default). With --dag it is the default for Claude jobs;
+                         a per-job "effort" wins. Codex jobs keep their own effort (a codex "effort" is a usage error).
   --mode <m>             implement (default): own worktree + branch agents/<stream>;
                          research | review: read-only (Read,Grep,Glob), no commits;
                          ops: live SSH/Docker/SQLite/VM ops (${OPS_TOOLS}, never Edit/Write) in the repo root,
@@ -170,7 +174,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          echoed JSON-quoted on start lines and stored in worker-registry.json. --wave-title labels a DAG.
   --dag <dag.json>       JSON array or {"title"?: "<wave title>", "jobs": [...]}; paths are relative to the manifest.
                          Worker entries take "stream", "promptFile", and optional per-job settings such as "model",
-                         "mode", "out", and "lease" (repo-relative globs). DAG fields include "id"? (default stream),
+                         "mode", "out", "effort", and "lease" (repo-relative globs). DAG fields include "id"? (default stream),
                          "dependsOn"?: [ids], and "autoMerge"? (per-job override). Supports local {"id", "cmd"} jobs.
                          Validated up front (missing ref / cycle). Each job starts the moment its upstreams
                          succeed (and merge, when auto-merge applies); a failure skips only its transitive
@@ -272,6 +276,11 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   if (allowRaw !== undefined && typeof allowRaw !== 'boolean') {
     throw new KovoDispatchUsageError(`${where} (${stream}): allowRawSecurityTerms must be a boolean`)
   }
+  if (raw.effort !== undefined) {
+    if (isCodexModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): effort only applies to Claude models`)
+    const bad = effortChoiceError(`${where} (${stream}) effort`, raw.effort)
+    if (bad) throw new KovoDispatchUsageError(bad)
+  }
   if (raw.jobKind !== undefined) choice(`${where} (${stream}) jobKind`, raw.jobKind, DISPATCH_JOB_KINDS)
   if (raw.lane !== undefined) choice(`${where} (${stream}) lane`, raw.lane, Object.keys(QUOTA_LANES))
   const mirrorAt = { baseDir, where, stream }
@@ -289,6 +298,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
+    ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
   }
 }
@@ -348,6 +358,7 @@ export function parseDispatchArgs(
     if (flag === '-h' || flag === '--help') opts.help = true
     else if (BOOL_FLAGS[flag]) opts[BOOL_FLAGS[flag]] = true
     else if (flag === '--target-branch') opts.targetBranch = take()
+    else if (flag === '--effort') opts.effort = take()
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
     else if (flag === '--dag' || flag === '--batch') {
@@ -365,6 +376,8 @@ export function parseDispatchArgs(
     else throw new KovoDispatchUsageError(flag.startsWith('-') ? `unknown option ${flag}` : `unexpected argument ${JSON.stringify(flag)}`)
   }
   if (opts.help) return opts
+  const effortError = opts.effort === undefined ? null : effortChoiceError('--effort', opts.effort)
+  if (effortError) throw new KovoDispatchUsageError(effortError)
   if (manifest !== undefined) {
     if (Object.keys(single).length) {
       const flags = Object.keys(single).map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)
@@ -378,6 +391,9 @@ export function parseDispatchArgs(
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
     opts.jobs.push(normalizeJob(single, { baseDir: cwd, where: 'job' }))
+  }
+  if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isCodexModel(j.model))) {
+    throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex)')
   }
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
   validateTargetOpts(opts)
@@ -487,7 +503,7 @@ export function detachResumeWorktree({ worktree, git = defaultGit }) {
 }
 
 /** The dispatch-worker argv a node runs (the prompt file is materialized on that node). */
-export function buildWorkerArgv({ mode, model, worktree, promptFile, labels }) {
+export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, effort = null }) {
   const { expectedModel } = resolveModel(model)
   return [
     '--tier', 'standard',
@@ -497,6 +513,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels }) {
     '--expected-model', expectedModel,
     '--worktree', worktree,
     '--prompt-file', promptFile,
+    ...(effort ? ['--effort', effort] : []),
     ...labelArgv(labels),
   ]
 }
@@ -508,6 +525,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels }) {
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
+  effort = null,
 }) {
   const args = [
     'worker-exec',
@@ -515,6 +533,7 @@ export function buildJobCommand({
     '--mode', mode,
     '--model', model,
     ...(serviceTier ? ['--service-tier', serviceTier] : []),
+    ...(effort ? ['--effort', effort] : []),
     '--base', baseSha,
     ...(localWorktree ? ['--local-worktree', localWorktree] : []),
     ...(targetMirror ? ['--target-mirror', targetMirror] : []),
@@ -567,6 +586,8 @@ function resumeFor(branch, ctx, remoteEligible) {
 /** Pure plan for one job. `prompt` is the brief text. */
 export function buildJobPlan(job, ctx, opts = {}) {
   const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble } = opts
+  // Per-job "effort" wins over the CLI --effort default; codex jobs never take a Claude effort.
+  const effort = job.effort ?? (isCodexModel(job.model) ? null : opts.effort ?? null)
   const { pathPreflight = [], fileSizeWarnings = [] } = opts
   const promptBytes = Buffer.byteLength(prompt, 'utf8')
   if (promptBytes === 0) throw new KovoDispatchUsageError(`${job.stream}: prompt file ${job.promptFile} is empty`)
@@ -590,6 +611,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const cmd = buildJobCommand({
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
+    effort,
   })
   return {
     stream: job.stream,
@@ -597,6 +619,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     model: job.model,
     claudeModel: alias,
     expectedModel,
+    ...(effort ? { effort } : {}),
     ...labels,
     kind,
     lane: job.lane ?? defaultQuotaLane(job.mode),
@@ -640,7 +663,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       script: 'scripts/dispatch-worker.mjs',
       argv: buildWorkerArgv({
         mode: job.mode, model: job.model, worktree: implement ? localWorktree : '<node repo dir>',
-        promptFile: '<node temp prompt file>', labels,
+        promptFile: '<node temp prompt file>', labels, effort,
       }),
       claudeArgs: ['-p', '--model', alias],
       memoryMax: 'dispatch-worker default (12G scope)',
@@ -719,7 +742,8 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
       mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES,
     })
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
-    const jp = buildJobPlan(job, ctx, { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam })
+    const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
+    const jp = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort })
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
     return { ...jp, injectedRules, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
@@ -794,6 +818,7 @@ function parseWorkerExecArgs(argv) {
     else if (flag === '--mode') o.mode = choice('worker-exec --mode', val(), DISPATCH_MODES)
     else if (flag === '--model') o.model = modelChoice('worker-exec --model', val())
     else if (flag === '--service-tier') o.serviceTier = val()
+    else if (flag === '--effort') o.effort = val()
     else if (flag === '--base') o.base = val()
     else if (flag === '--local-worktree') o.localWorktree = val()
     else if (flag === '--prompt-b64') o.promptB64 = val()
@@ -806,6 +831,10 @@ function parseWorkerExecArgs(argv) {
   }
   if (o.mode === 'implement' && !o.localWorktree) throw new KovoDispatchUsageError('worker-exec: implement needs --local-worktree')
   if (o.resumeTip !== undefined && !SHA_RE.test(o.resumeTip)) throw new KovoDispatchUsageError('worker-exec: --resume-tip needs a commit sha')
+  const effortError = o.effort === undefined ? null : effortChoiceError('worker-exec --effort', o.effort)
+  if (effortError || (o.effort !== undefined && isCodexModel(o.model))) {
+    throw new KovoDispatchUsageError(effortError ?? 'worker-exec: --effort only applies to Claude models')
+  }
   const mirrorAt = { baseDir: '/', where: 'worker-exec', stream: o.stream }
   if (o.targetMirror !== undefined) o.targetMirror = normalizeTargetMirror(o.targetMirror, o.mode, mirrorAt)
   return o
@@ -936,7 +965,7 @@ export async function runWorkerExec(argv, deps = {}) {
       res = await (deps.runCodexWorker ?? runCodexWorker)({ ...codexOpts, spawnImpl: deps.codexSpawnImpl })
       for (const w of res.warnings ?? []) stderr.write(`[dispatch-codex] WARN ${w}\n`)
       capture.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
-    } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ mode: o.mode, model: o.model, worktree, promptFile, labels }), {
+    } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ ...o, worktree, promptFile, labels }), {
       // Labels ride explicit worker argv; the env copies are dropped so nested dispatches never inherit them.
       env: { ...withoutLabelEnv(env), [WORKER_STREAM_ENV]: o.stream }, // shared-checkout registry key + log name
       stdout: capture,
