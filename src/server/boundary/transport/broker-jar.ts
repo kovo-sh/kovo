@@ -204,7 +204,7 @@ function workerCsrfHandle(base: SessionJar, worker: string): SessionJar {
     },
     vaultRefreshedAt: {
       get: () => base.vaultRefreshedAt,
-      set: (v: number | undefined) => void (base.vaultRefreshedAt = v),
+      set: (v: number) => void (base.vaultRefreshedAt = v),
     },
   })
   return handle

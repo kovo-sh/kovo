@@ -236,7 +236,7 @@ function matchesAnonymousShell(input: AuthStateObservation, body: string | undef
   return fingerprintLoginShell(body) === anonymous
 }
 
-export type ForbiddenDriftVerdict = 'not_forbidden' | 'authorization_denial' | 'anonymous_equivalent' | 'privilege_drift'
+export type ForbiddenDriftClass = 'not_forbidden' | 'authorization_denial' | 'anonymous_equivalent' | 'privilege_drift'
 
 /**
  * `403` role-downgrade / privilege-drift sentinel: a `403` is drift only on a route the SAME persona is known to be
@@ -248,7 +248,7 @@ export function classifyForbiddenDrift(input: {
   readonly status: number | undefined
   readonly priorSuccess: boolean
   readonly anonymousStatus: number | null
-}): ForbiddenDriftVerdict {
+}): ForbiddenDriftClass {
   if (input.status !== 403) return 'not_forbidden'
   if (!input.priorSuccess) return 'authorization_denial'
   return input.anonymousStatus === 403 ? 'anonymous_equivalent' : 'privilege_drift'
