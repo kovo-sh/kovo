@@ -60,8 +60,8 @@ import {
   heartbeatLease,
   releaseLease,
 } from './pool-daemon.mjs'
-import { forceLocalLease, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mjs'
-import { runTagEnv } from './lib/pool-run-tag.mjs'
+import { forceLocalLease, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
+import { runTagEnv } from './lib/pool-run-tag.mts'
 import { artifactExit, buildArtifactStageScript, parsePullArtifact, pullLocalArtifacts, pullRemoteArtifacts } from './lib/pool-artifact-pull.mjs'
 import { MIRROR_ENV, buildMirrorHydrateScript, ensureMirror, mirrorDirExpr, parseMirrorSpec } from './lib/oss-mirror-cache.mjs'
 

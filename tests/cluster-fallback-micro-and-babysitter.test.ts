@@ -2,7 +2,7 @@
  * Rung-1 (<5s per case) real-process / loopback guards for the cluster-fallback, codex, micro-runner, babysitter,
  * pool-join and ex5 failure classes:
  *  1. `pool-exec --node auto` falling back from an unreachable remote releases that node's lease and runs `local`
- *     under a forced local lease (shared `scripts/lib/pool-lease-rehome.mjs` with run-batch REMOTE_FALLBACK_LOCAL).
+ *     under a forced local lease (shared `scripts/lib/pool-lease-rehome.mts` with run-batch REMOTE_FALLBACK_LOCAL).
  *  2. A codex worker whose prompt hit EPIPE on stdin fails closed (`codex-stdin:<code>`) and is never host-committed,
  *     even when the binary exits 0 with an agent message.
  *  3. The micro sweep reconciles streamed host-kernel confirmations with the twin's persisted count: a clean-twin FP
@@ -28,7 +28,8 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { rehomeLeaseToLocal } from '../scripts/lib/pool-lease-rehome.mts'
 import {
   CONFIRM_COUNT_MISMATCH,
   formatMicroDone,
@@ -46,11 +47,6 @@ import type { ExerciseMode } from './fixtures/micro-exercises/types.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const script = (rel: string): string => join(REPO_ROOT, 'scripts', rel)
-const { rehomeLeaseToLocal } = (await import(
-  pathToFileURL(script('lib/pool-lease-rehome.mjs')).href
-)) as {
-  rehomeLeaseToLocal: <T>(steps: { release: () => unknown; placeLocal: () => T }) => T | Promise<T>
-}
 
 const roots: string[] = []
 after(() => {

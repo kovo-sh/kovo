@@ -72,7 +72,7 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { createInfraErrorTracker, formatInfraErrors } from './lib/infra-error-counters.mts'
 import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
 import { loadPoolConfig, sshExec } from './pool-scheduler.mjs'
-import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mjs'
+import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'

@@ -55,7 +55,7 @@ import {
   validateRemoteRepoDir,
 } from './pool-scheduler.mjs'
 import { createInflightLedger } from './lib/run-batch-leases.mjs'
-import { rehomeLeaseToLocal } from './lib/pool-lease-rehome.mjs'
+import { rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
 import { admitPending, createWaitReporter } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger }
