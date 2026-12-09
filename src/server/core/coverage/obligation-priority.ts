@@ -15,6 +15,7 @@
  */
 import { protocolOpIdOf, splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
+import type { OperationKey, OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
 
 /** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
 export const SAFE_METHODS: ReadonlySet<string> = new Set([
@@ -41,10 +42,27 @@ const pathOnly = (path: string): string => {
   return cut === -1 ? path : path.slice(0, cut)
 }
 
+// ---- branded identity constructors (sole mint sites for OperationKey / RouteFamilyKey) ------------------------
+
+/** Non-blank `METHOD` token, one space, then the (possibly `#<opId>`-suffixed) path on a single line. */
+const OPERATION_KEY_RE = /^\S+ [^\r\n]*$/
+
+/** Fail-closed: throws on a malformed key instead of branding it. */
+function toOperationKey(raw: string): OperationKey {
+  if (!OPERATION_KEY_RE.test(raw)) throw new TypeError('malformed operation key')
+  return raw as OperationKey
+}
+
+/** Fail-closed: a route family is always an absolute path (optionally `#<protocol>`-marked). */
+function toRouteFamilyKey(raw: string): RouteFamilyKey {
+  if (!raw.startsWith('/')) throw new TypeError('malformed route family key')
+  return raw as RouteFamilyKey
+}
+
 // ---- operation protocol identity -----------------------------------------------------------------------------
 
-/** Transport protocol of one operation; every non-`rest` value is a multiplexed RPC sharing its URL with others. */
-export type OperationProtocol = 'next-action' | 'graphql' | 'trpc' | 'jsonrpc' | 'rest'
+/** Canonical protocol union lives at the ports boundary (`surface-types.ts`); re-exported for existing importers. */
+export type { OperationProtocol }
 
 /** Canonical protocol opId prefix (`operation-key.ts`) -> protocol. */
 const OP_ID_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
@@ -104,10 +122,10 @@ export function wireTemplateIdentity(t: {
   readonly method: string
   readonly pathTemplate: string
   readonly opId?: string
-}): string {
+}): OperationKey {
   const opId = operationProtocolOpId(t.pathTemplate, t.opId)
   const path = splitOperationSuffix(t.pathTemplate).path
-  return `${t.method.toUpperCase()} ${path}${opId ? `#${opId}` : ''}`
+  return toOperationKey(`${t.method.toUpperCase()} ${path}${opId ? `#${opId}` : ''}`)
 }
 
 // ---- route family / namespace --------------------------------------------------------------------------------
@@ -141,11 +159,11 @@ export function normalizeRouteShape(pathTemplate: string): string {
  * protocol-multiplexed operation (`#next-action:` / `#gql:` / `#trpc:` / `#jsonrpc:` opId) gets a `#<protocol>`
  * marker, so Server Actions / RPC ops form their own family instead of hiding inside the page's family.
  */
-export function extractRouteFamily(pathTemplate: string, opId?: string): string {
+export function extractRouteFamily(pathTemplate: string, opId?: string): RouteFamilyKey {
   const family = `/${segmentsOf(pathTemplate)
     .filter(s => !isObjectIdSegment(s))
     .join('/')}`
-  return `${family}${multiplexMarker(pathTemplate, opId)}`
+  return toRouteFamilyKey(`${family}${multiplexMarker(pathTemplate, opId)}`)
 }
 
 /** API namespace: first segment plus a following version segment (`/api/v1`, `/rest`, `/`), `#<protocol>`-marked. */

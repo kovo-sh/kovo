@@ -14,7 +14,10 @@
  *     attacker baseline, attribution marker, public veto — still decide).
  *
  * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
+ * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
+ * reach them through the fail-closed `toAuthenticatedPersona` boundary, which refuses it.
  */
+import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
@@ -22,7 +25,7 @@ import {
   isNamedTenant,
   norm,
 } from '../inline/live-tenancy-baseline-helpers.ts'
-import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import { toAuthenticatedPersona } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
@@ -48,7 +51,7 @@ export interface ProveCanaryMint {
   readonly handle: string
   readonly kind: 'victimCanary' | 'mutationCanary'
   readonly plaintext: string
-  ownerPersona?: string
+  ownerPersona?: AuthenticatedPersona
   ownerTenant?: string
   mintedInExchangeId?: string
   mintedSeq?: number
@@ -61,9 +64,7 @@ type ActorView = Pick<
 
 /** True for a host-credentialed (authenticated) persona, whatever its tenant. */
 function isAuthenticatedActor(ex: ActorView): boolean {
-  return (
-    canonicalPersonaId(ex.actorPersona) !== ANONYMOUS_PERSONA && ex.credentialFingerprint !== null
-  )
+  return toAuthenticatedPersona(ex.actorPersona) !== null && ex.credentialFingerprint !== null
 }
 
 /** True for a host-credentialed persona with a named (non-public) configured tenant. */
@@ -86,11 +87,12 @@ export function attributeCanaryMints(
     readonly seq: number
   },
 ): void {
-  if (!sender.authenticated || !isNamedTenant(sender.tenant)) return
+  const owner = toAuthenticatedPersona(sender.persona)
+  if (!sender.authenticated || owner === null || !isNamedTenant(sender.tenant)) return
   const used = new Set(usedHandles)
   for (const canary of canaries) {
     if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
-    canary.ownerPersona = sender.persona
+    canary.ownerPersona = owner
     canary.ownerTenant = sender.tenant
     canary.mintedInExchangeId = sender.exchangeId
     canary.mintedSeq = sender.seq
@@ -135,7 +137,7 @@ export function selectSettlementProbe<E extends RecordedProveExchange>(
 export interface ObservedVictimBinding<E> {
   readonly canary: string
   readonly anchor: E
-  readonly ownerPersona: string
+  readonly ownerPersona: AuthenticatedPersona
   readonly ownerTenant: string
 }
 
@@ -189,7 +191,9 @@ export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
         sameOwner.find(a => a.roleTag === 'victimSetup' && READ_METHODS.has(a.method)) ??
         sameOwner.filter(a => READ_METHODS.has(a.method)).at(-1) ??
         first
-      return { canary, anchor, ownerPersona: anchor.actorPersona, ownerTenant: anchor.actorTenant! }
+      const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
+      if (ownerPersona === null) continue
+      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
     }
   }
   return null
