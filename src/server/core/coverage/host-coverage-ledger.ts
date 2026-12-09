@@ -50,6 +50,7 @@ import {
   openFrontierOf,
   paramShapeHash,
   parseCoverageLedgerSnapshot,
+  planConfirmedExpansion,
   routeKey,
   SAFE_METHODS,
   sourceModulesGateCompletion,
@@ -72,6 +73,7 @@ import type {
 } from './coverage-summary.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
 import { orderObligationsByDiversity, selectDiverseNextObligation } from './obligation-priority.ts'
+import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { classifyProveOutcome, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
@@ -114,6 +116,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   private seedsRejected = 0
   private staticAssetSeedsSkipped = 0
   private progressEpoch = 0
+  /** Run-scoped model route-family ranking (`llm-route-triage.ts`); empty = structural ordering only. */
+  private familyRanks: FamilyPriorityRanks = new Map()
   private readonly ports: HostCoverageLedgerPorts
   readonly whiteBox: boolean
   readonly dynamicDiscovery: boolean
@@ -399,7 +403,16 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   }
 
   frontier(): LedgerFrontier {
-    return openFrontierOf(this.obligations.values())
+    return openFrontierOf(this.obligations.values(), this.familyRanks)
+  }
+
+  get familyPriorityRanks(): FamilyPriorityRanks {
+    return this.familyRanks
+  }
+
+  /** Install the run's model route-family ranking (copied; within-tier primary key after anti-pileup tallies). */
+  setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void {
+    this.familyRanks = new Map(ranks)
   }
 
   /** Gate-agnostic view (as if every worker were quiescent and nothing were stalled). */
@@ -478,45 +491,9 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   // ---- post-confirm expansion --------------------------------------------------------------------------------
 
   private expandConfirmed(parent: LedgerObligation): void {
-    const own: CoverageSurface = {
-      origin: parent.origin,
-      method: parent.method,
-      pathTemplate: parent.pathTemplate,
-      paramOrBodyShapeHash: parent.paramOrBodyShapeHash,
-      handlerRef: parent.handlerRef,
-      guarded: false,
-      callerControlledInput: false,
-    }
-    const siblings = new Map<string, CoverageSurface>([[surfaceKey(own), own]])
-    for (const s of this.surfaces.values()) {
-      const sameHandler =
-        parent.handlerRef !== null
-          ? s.handlerRef === parent.handlerRef
-          : s.origin === parent.origin && s.pathTemplate === parent.pathTemplate
-      if (sameHandler) siblings.set(surfaceKey(s), s)
-    }
-    for (const s of siblings.values()) {
-      for (const actor of this.ports.actors) {
-        const sig = {
-          ...surfaceSignature(s),
-          actorRole: actor.role,
-          oracleFamily: parent.oracleFamily,
-        }
-        this.mint(sig, 0, 'variant_sweep', s.handlerRef, parent.key)
-      }
-    }
     const escalations = this.ports.impactEscalationsFor?.(parent.oracleFamily) ?? []
-    if (escalations.length === 0) return
-    const targets = new Map<string, CoverageSurface>([[surfaceKey(own), own]])
-    for (const s of this.surfaces.values()) {
-      if (s.guarded && s.origin === parent.origin) targets.set(surfaceKey(s), s)
-    }
-    for (const oracleFamily of escalations) {
-      for (const s of targets.values()) {
-        const sig = { ...surfaceSignature(s), actorRole: parent.actorRole, oracleFamily }
-        this.mint(sig, 0, 'impact_escalation', s.handlerRef, parent.key)
-      }
-    }
+    const seeds = planConfirmedExpansion(parent, this.surfaces.values(), this.ports.actors, escalations)
+    for (const e of seeds) this.mint(e.signature, 0, e.kind, e.handlerRef, parent.key)
   }
 
   // ---- frontier views for the completion gate ----------------------------------------------------------------
@@ -541,7 +518,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const f = this.frontier()
     const owed = [...f.pending, ...f.blocked]
     const unparked = owed.filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
-    const obligations = orderObligationsByDiversity(unparked, this.obligations.values())
+    const obligations = orderObligationsByDiversity(unparked, this.obligations.values(), this.familyRanks)
     const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
     const items: CoverageWorkItem[] = []
     let m = 0
@@ -631,6 +608,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.modules.clear()
     this.parkedAt.clear()
     this.listeners.clear()
+    this.familyRanks = new Map()
     this.saturation.dispose()
   }
 }
@@ -682,6 +660,11 @@ export class HostCompletionGate {
 
   get decision(): YieldDecision {
     return this.lastDecision
+  }
+
+  /** Route claims by the run's model family ranking (anti-pileup lease / attempt tallies still come first). */
+  setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void {
+    this.ledger.setFamilyPriorityRanks(ranks)
   }
 
   attachWorker(workerId: string): void {
@@ -756,7 +739,7 @@ export class HostCompletionGate {
     const all = this.ledger.allObligations()
     const candidates = open.flatMap(w => (w.kind === 'obligation' ? [w.obligation] : []))
     const leases = all.filter(o => claimed.has(o.key))
-    const obligation = selectDiverseNextObligation(candidates, all, leases)
+    const obligation = selectDiverseNextObligation(candidates, all, leases, this.ledger.familyPriorityRanks)
     return obligation && { kind: 'obligation', obligation }
   }
 

@@ -25,6 +25,7 @@ import type {
 } from './blackbox-saturation.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
 import { byString, orderObligationsByDiversity, SAFE_METHODS } from './obligation-priority.ts'
+import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
 /** Where an obligation came from (seed source, post-confirm expansion, or an ad-hoc worker attempt signature). */
@@ -190,6 +191,66 @@ export const surfaceSignature = (
   pathTemplate: s.pathTemplate,
   paramOrBodyShapeHash: s.paramOrBodyShapeHash,
 })
+
+/** One obligation a confirmation expands into (minted by the ledger in list order). */
+export interface ConfirmedExpansionSeed {
+  readonly signature: CoverageObligationSignature
+  readonly kind: 'variant_sweep' | 'impact_escalation'
+  readonly handlerRef: string | null
+}
+
+/**
+ * Post-confirm expansion of `parent`: `variant_sweep` over its own surface plus every same-handler sibling (same
+ * origin + path when the handler is unknown) for every actor, then `impact_escalation` over its own surface plus every
+ * guarded same-origin surface for each host-declared follow-up family (`escalations`). Pure; the ledger mints the rows.
+ */
+export function planConfirmedExpansion(
+  parent: LedgerObligation,
+  surfaces: Iterable<CoverageSurface>,
+  actors: readonly CoverageActor[],
+  escalations: readonly string[],
+): ConfirmedExpansionSeed[] {
+  const own: CoverageSurface = {
+    origin: parent.origin,
+    method: parent.method,
+    pathTemplate: parent.pathTemplate,
+    paramOrBodyShapeHash: parent.paramOrBodyShapeHash,
+    handlerRef: parent.handlerRef,
+    guarded: false,
+    callerControlledInput: false,
+  }
+  const all = [...surfaces]
+  const siblings = new Map<string, CoverageSurface>([[surfaceKey(own), own]])
+  for (const s of all) {
+    const sameHandler =
+      parent.handlerRef !== null
+        ? s.handlerRef === parent.handlerRef
+        : s.origin === parent.origin && s.pathTemplate === parent.pathTemplate
+    if (sameHandler) siblings.set(surfaceKey(s), s)
+  }
+  const out: ConfirmedExpansionSeed[] = []
+  for (const s of siblings.values()) {
+    for (const actor of actors) {
+      const signature = {
+        ...surfaceSignature(s),
+        actorRole: actor.role,
+        oracleFamily: parent.oracleFamily,
+      }
+      out.push({ signature, kind: 'variant_sweep', handlerRef: s.handlerRef })
+    }
+  }
+  if (escalations.length === 0) return out
+  const targets = new Map<string, CoverageSurface>([[surfaceKey(own), own]])
+  for (const s of all) if (s.guarded && s.origin === parent.origin) targets.set(surfaceKey(s), s)
+  for (const oracleFamily of escalations) {
+    for (const s of targets.values()) {
+      const signature = { ...surfaceSignature(s), actorRole: parent.actorRole, oracleFamily }
+      out.push({ signature, kind: 'impact_escalation', handlerRef: s.handlerRef })
+    }
+  }
+  return out
+}
+
 export const routeKey = (origin: string, method: string, pathTemplate: string) =>
   JSON.stringify([origin, method, pathTemplate])
 export const normalizeRel = (p: string): string => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
@@ -220,9 +281,13 @@ export interface LedgerFrontier extends OpenFrontierSnapshot {
 
 /**
  * `open` + `transient_error` are owed an attempt; `blocked_missing_prereq` waits for a prerequisite. Both lists are
- * best tier first and route-family interleaved within a tier (`orderObligationsByDiversity`).
+ * best tier first and route-family interleaved within a tier (`orderObligationsByDiversity`, model family rank first
+ * when `familyPriorityRanks` is non-empty).
  */
-export function openFrontierOf(obligations: Iterable<LedgerObligation>): LedgerFrontier {
+export function openFrontierOf(
+  obligations: Iterable<LedgerObligation>,
+  familyPriorityRanks?: FamilyPriorityRanks,
+): LedgerFrontier {
   const all = [...obligations]
   const pending: LedgerObligation[] = []
   const blocked: LedgerObligation[] = []
@@ -231,8 +296,8 @@ export function openFrontierOf(obligations: Iterable<LedgerObligation>): LedgerF
     else if (o.outcome === 'blocked_missing_prereq') blocked.push(o)
   }
   return {
-    pending: orderObligationsByDiversity(pending, all),
-    blocked: orderObligationsByDiversity(blocked, all),
+    pending: orderObligationsByDiversity(pending, all, familyPriorityRanks),
+    blocked: orderObligationsByDiversity(blocked, all, familyPriorityRanks),
   }
 }
 

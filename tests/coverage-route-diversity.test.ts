@@ -313,3 +313,50 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     )
   })
 })
+
+describe('model route-family ranks (llm-route-triage) drive within-tier claim order', () => {
+  const RANKED = [`${V1}/webhooks`, `${V1}/teams`, `${V1}/surveys`]
+  const ranksOf = (families: readonly string[]) => new Map(families.map((f, i) => [f, i]))
+
+  test('ranked families are served first (beating alphabetical and structural tie-breaks) without pileup', () => {
+    const ledger = newLedger()
+    ledger.seedRouteIr(ORIGIN, API_ROUTES)
+    const gate = new HostCompletionGate(ledger)
+    try {
+      gate.setFamilyPriorityRanks(ranksOf(RANKED))
+      const first = ['w1', 'w2', 'w3'].map(w =>
+        extractRouteFamily(claimedObligation(gate.claim(w)).pathTemplate),
+      )
+      assert.deepEqual(first, RANKED, 'rank 0, 1, 2 families claimed first, one worker each')
+      // Rank 0 is still leased by w1: the 4th concurrent worker goes to the next unleased ranked/unranked family.
+      const fourth = extractRouteFamily(claimedObligation(gate.claim('w4')).pathTemplate)
+      assert.ok(!RANKED.includes(fourth), 'no second worker piles onto a leased ranked family')
+      assert.ok(FAMILIES.has(fourth))
+      // The rendered frontier lists rows in rank order too (ledger-level ranks).
+      const head = ledger.frontier().pending.slice(0, 3)
+      assert.deepEqual(
+        head.map(o => extractRouteFamily(o.pathTemplate)),
+        RANKED,
+      )
+    } finally {
+      gate.dispose()
+      ledger.dispose()
+    }
+  })
+
+  test('without ranks the structural order is unchanged; tier always outranks the model rank', () => {
+    const rows: PrioritizedObligation[] = [
+      { key: 'a', method: 'GET', pathTemplate: '/api/v1/a', tier: 0, attempts: 0 },
+      { key: 'b', method: 'GET', pathTemplate: '/api/v1/b', tier: 1, attempts: 0 },
+      { key: 'c', method: 'GET', pathTemplate: '/api/v1/c', tier: 0, attempts: 0 },
+    ]
+    assert.equal(selectDiverseNextObligation(rows, rows, [])?.key, 'a')
+    const ranks = ranksOf(['/api/v1/b', '/api/v1/c'])
+    assert.equal(selectDiverseNextObligation(rows, rows, [], ranks)?.key, 'c', 'ranked c beats unranked a')
+    assert.deepEqual(
+      orderObligationsByDiversity(rows, rows, ranks).map(o => o.key),
+      ['c', 'a', 'b'],
+      'tier 0 first (ranked before unranked), then tier 1',
+    )
+  })
+})

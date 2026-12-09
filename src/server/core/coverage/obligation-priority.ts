@@ -5,7 +5,10 @@
  *
  * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt and
  * lease counts) — never target names, semantic words, or numeric caps. Tier semantics are always preserved: diversity
- * only reorders rows inside one impact tier. Static build-asset exclusion is not decided here: every coverage caller
+ * only reorders rows inside one impact tier. An optional model-ranked family order (`FamilyPriorityRanks`, produced
+ * once per run by `llm-route-triage.ts`) becomes the primary within-tier key right after the anti-pileup lease /
+ * attempt tallies; the structural risk score is then only the `--no-llm` / unranked tie-breaker. Static build-asset
+ * exclusion is not decided here: every coverage caller
  * routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
@@ -54,6 +57,13 @@ const segmentsOf = (pathTemplate: string): string[] =>
     .split('/')
     .filter(s => s.length > 0)
 
+/** Route shape: every object-id segment replaced by `{id}` (concrete ids and template syntaxes collapse together). */
+export function normalizeRouteShape(pathTemplate: string): string {
+  return `/${segmentsOf(pathTemplate)
+    .map(s => (isObjectIdSegment(s) ? '{id}' : s))
+    .join('/')}`
+}
+
 /**
  * Resource family of a route: the path with every object-id segment removed, so a collection and its per-object
  * routes share one family (`/x/items` and `/x/items/[itemId]`) while nested sub-resources stay distinct.
@@ -86,6 +96,10 @@ export function computeObligationRiskScore(
   return Number(parameterized) + Number(mutating)
 }
 
+/** Route family -> priority rank (`0` = highest). Empty = unranked (structural risk ordering only). */
+export type FamilyPriorityRanks = ReadonlyMap<string, number>
+const NO_RANKS: FamilyPriorityRanks = new Map()
+
 // ---- diversity index -----------------------------------------------------------------------------------------
 
 interface RouteShape {
@@ -102,7 +116,14 @@ class DiversityIndex {
   readonly familyLeases = new Map<string, number>()
   readonly namespaceLeases = new Map<string, number>()
 
-  constructor(all: Iterable<PrioritizedObligation>, leases: Iterable<PrioritizedObligation> = []) {
+  readonly ranks: FamilyPriorityRanks
+
+  constructor(
+    all: Iterable<PrioritizedObligation>,
+    leases: Iterable<PrioritizedObligation> = [],
+    ranks: FamilyPriorityRanks = NO_RANKS,
+  ) {
+    this.ranks = ranks
     for (const o of all) {
       const s = this.shape(o)
       bump(this.familyAttempts, s.family, o.attempts)
@@ -137,12 +158,18 @@ class DiversityIndex {
       a.tier - b.tier ||
       tally(this.familyLeases, sa.family) - tally(this.familyLeases, sb.family) ||
       tally(this.familyAttempts, sa.family) - tally(this.familyAttempts, sb.family) ||
+      this.rank(sa.family) - this.rank(sb.family) ||
       tally(this.namespaceLeases, sa.namespace) - tally(this.namespaceLeases, sb.namespace) ||
       tally(this.namespaceAttempts, sa.namespace) - tally(this.namespaceAttempts, sb.namespace) ||
       a.attempts - b.attempts ||
       sb.risk - sa.risk ||
       byString(a.key, b.key)
     )
+  }
+
+  /** Model rank of a family; an unranked family sorts after every ranked one (all-equal when no ranks are set). */
+  private rank(family: string): number {
+    return this.ranks.size === 0 ? 0 : (this.ranks.get(family) ?? Number.MAX_SAFE_INTEGER)
   }
 }
 
@@ -155,15 +182,16 @@ const bump = (m: Map<string, number>, k: string, by: number): void => {
  * The next obligation to hand a worker from `candidates` (claimable rows), given every ledger obligation (attempt
  * history) and the obligations other workers currently hold (`activeLeases`). Order: tier; fewest active leases on
  * the route family (never pile two workers on one family while an unleased family exists); fewest attempts across
- * the family; fewest leases / attempts across the API namespace; fewest attempts on the row; highest structural
- * risk; obligation key (final stable tie-break only).
+ * the family; model family rank (when `familyPriorityRanks` is non-empty); fewest leases / attempts across the API
+ * namespace; fewest attempts on the row; highest structural risk; obligation key (final stable tie-break only).
  */
 export function selectDiverseNextObligation<O extends PrioritizedObligation>(
   candidates: readonly O[],
   allObligations: Iterable<PrioritizedObligation>,
   activeLeases: Iterable<PrioritizedObligation>,
+  familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
 ): O | undefined {
-  const index = new DiversityIndex(allObligations, activeLeases)
+  const index = new DiversityIndex(allObligations, activeLeases, familyPriorityRanks)
   let best: O | undefined
   for (const c of candidates) if (best === undefined || index.compare(c, best) < 0) best = c
   return best
@@ -172,13 +200,15 @@ export function selectDiverseNextObligation<O extends PrioritizedObligation>(
 /**
  * Tier-preserving, route-family-interleaved order for frontier rendering and work listing: inside each tier, round
  * `r` lists the `r`-th best row of every family, families ordered by attempt history and alternated across API
- * namespaces, so the head of the list spans every resource family rather than one family's rows.
+ * namespaces, so the head of the list spans every resource family rather than one family's rows. With non-empty
+ * `familyPriorityRanks` the families keep model-rank order (no namespace alternation overriding the ranking).
  */
 export function orderObligationsByDiversity<O extends PrioritizedObligation>(
   obligations: readonly O[],
   allObligations: Iterable<PrioritizedObligation> = obligations,
+  familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
 ): O[] {
-  const index = new DiversityIndex(allObligations)
+  const index = new DiversityIndex(allObligations, [], familyPriorityRanks)
   const byTier = new Map<ObligationTier, Map<string, O[]>>()
   for (const o of [...obligations].sort((a, b) => index.compare(a, b))) {
     const families = byTier.get(o.tier) ?? new Map<string, O[]>()
@@ -190,7 +220,8 @@ export function orderObligationsByDiversity<O extends PrioritizedObligation>(
   }
   const out: O[] = []
   for (const tier of [...byTier.keys()].sort((a, b) => a - b)) {
-    const families = interleaveByNamespace([...byTier.get(tier)!.values()], index)
+    const ranked = [...byTier.get(tier)!.values()]
+    const families = index.ranks.size > 0 ? ranked : interleaveByNamespace(ranked, index)
     for (let round = 0, emitted = true; emitted; round++) {
       emitted = false
       for (const rows of families) {
