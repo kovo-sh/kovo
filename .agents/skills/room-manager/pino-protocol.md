@@ -37,6 +37,7 @@ live room:
 ## 2. Spinning off a room (`<pino-room>`, `ROOM-UX: a`)
 
 **When to propose a room:**
+
 - The user asks for one, e.g. "Spin off a room for: …" or "+ → New room from here".
 - A workstream would outlive this turn and needs its own long-lived host. Examples: a multi-day investigation, a separate repo, a different harness.
 - Don't propose a room for one-shot jobs. Those go through the [routing ladder](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
@@ -72,11 +73,12 @@ p95 < 120 ms in `pino-room-switch-perf.test.mjs`; PR on `agents/switcher-perf`.
   - the user's verbatim ask, quoted as `> [User]: "…"`.
   - Max 8000 chars.
 - **One block per proposed room.** Never put it in a code fence, which is shown as code and not parsed. Never wrap a `<pino-action>` around it.
-- **After Create:** the new room shows "↩ from <this room>", linking back to the card. Don't re-propose the same room. If the card reads *Created*, hand further work to it with an `@<slug>` paragraph.
+- **After Create:** the new room shows "↩ from <this room>", linking back to the card. Don't re-propose the same room. If the card reads _Created_, hand further work to it with an `@<slug>` paragraph.
 
 ## 3. Delegating implementation to `@coordinator` (`DELEGATE: b`, scoped by repo)
 
 **A room implements its own repo; work in other repos goes to the coordinator.**
+
 - **Own repo → implement here:** each room owns the repo it was set up for (its
   workspace) and runs the [routing ladder](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) for it
   directly: dispatch, review, merge, deploy. The Pino room (`@pino`) owns
@@ -84,10 +86,10 @@ p95 < 120 ms in `pino-room-switch-perf.test.mjs`; PR on `agents/switcher-perf`.
 - **Other repos → `@coordinator`:** implementation in the Kovo OSS repo
   (`~/guardian`) or `foundry`, or any repo the room doesn't own, is handed to the
   coordinator room as described below, instead of this room dispatching workers
-  there. The room owns the *what*
-(spec, the user's intent, acceptance checks, the report to the user); the
-coordinator owns the *how* (routing ladder, worker dispatch, retries, merge,
-deploy) and sees the whole cluster's load.
+  there. The room owns the _what_
+  (spec, the user's intent, acceptance checks, the report to the user); the
+  coordinator owns the _how_ (routing ladder, worker dispatch, retries, merge,
+  deploy) and sees the whole cluster's load.
 
 1. **Write a full brief as an `@coordinator` handoff** (the relay saves a
    multi-line section to a private brief file and the coordinator reads it, see
@@ -180,11 +182,14 @@ unfenced.
   has exactly one `recommended` option, and sends `[auto-picked] TAG: key`.
   So mark `recommended` only on an option you would stand behind unattended;
   leave it off for taste calls and irreversible steps (public releases,
-  force-pushes, prod deploys, spend raises, destructive deletes, and proposed
-  hard numeric caps, count limits, LOC limits, or TTL hard-fails
+  force-pushes, prod deploys, spend raises, destructive deletes, proposed hard
+  numeric caps, count limits, LOC limits, or TTL hard-fails
   (`NO-ARBITRARY-CAPS-PROPOSALS`; prefer structural invariants + informational
-  telemetry, AGENTS.md *Systemic fixes* #4) — a card with
-  no `recommended` always waits for the human. Treat `[auto-picked] TAG: key`
+  telemetry, AGENTS.md _Systemic fixes_ #4), and any change to
+  conversation/message/tool-output compaction or context-rewriting policies
+  (`NO-AUTONOMOUS-COMPACTION`; requires explicit operator sign-off — never
+  decided autonomously, AGENTS.md _Bitter-Lesson Engineering Doctrine_)) — a
+  card with no `recommended` always waits for the human. Treat `[auto-picked] TAG: key`
   like a pick (`DECISION: TAG → key (auto-picked)`); the user reviews/acks it
   later and may override with a normal `TAG: …` reply.
 
@@ -207,8 +212,8 @@ unfenced.
 **Neutral-question guard (`NEUTRAL-QUESTION-GUARD: a`):**
 
 - **Neutral questions are not implicit directives.** When the user asks a
-  neutral, diagnostic, or factual question (*"did X fan out?"*, *"why did Y
-  happen?"*, *"how does Z work?"*), answer factually and stop. Never read it
+  neutral, diagnostic, or factual question (_"did X fan out?"_, _"why did Y
+  happen?"_, _"how does Z work?"_), answer factually and stop. Never read it
   as an implicit instruction to pivot strategy, reshape/cancel/fan out a
   running stream, or commit to an unapproved follow-up action.
 - **Action card before direction changes.** Before any direction change —
@@ -216,7 +221,7 @@ unfenced.
   track — emit one cohesive `<pino-action>` card and wait for the user's pick
   instead of deciding it quietly in prose. Exempt: obvious mechanical bug
   fixes, already-approved DAG steps, and strongly implied directives (e.g.
-  *"why aren't you doing X already?"*).
+  _"why aren't you doing X already?"_).
 
 **Legacy TAG-line fallback** (only where `<pino-action>` cannot render):
 
