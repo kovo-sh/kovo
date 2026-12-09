@@ -32,6 +32,10 @@
  *   --merge-cmd <cmd>     Merge command prefix (default: `bash <scripts>/merge-stream.sh`; env
  *                         KOVO_MERGE_QUEUE_MERGE_CMD). Invoked as `<cmd> --train b1 b2 …` and `<cmd> <branch>`.
  *   --lock-wait <s>       Wait up to <s> seconds for the queue lock (default 0 = skip pass if busy)
+ *   --coalesce-ms <ms>    Rolling train (--drain/--watch/--queued-only): hold a LONE claimable ticket up to <ms>
+ *                         while feeder leases (coding-worker / worker-gate in the pool-leases ledger) are live,
+ *                         so concurrently finishing branches share one merge-batch gate (default
+ *                         KOVO_MERGE_COALESCE_MS, else 15000; 0 under `node --test` unless set; 0 disables)
  *   --retry-failed        Re-queue branches whose deterministic rework brief matches their head SHA
  *   --prefix <p>          Branch namespace to scan (default: agents/)
  *   --remote-gate <mode>  Merged-tree gate placement passed EXPLICITLY to every merge-stream invocation:
@@ -78,7 +82,7 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
   merge-queue-daemon.mjs --status [--json]
   merge-queue-daemon.mjs --drain|--watch [--interval 60] [--push] [--json]
-options: --base <ref> --repo <dir> --merge-cmd <cmd> --lock-wait <s> --retry-failed --prefix <p>
+options: --base <ref> --repo <dir> --merge-cmd <cmd> --lock-wait <s> --coalesce-ms <ms> --retry-failed --prefix <p>
          --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
 
 export function parseArgs(argv) {
@@ -96,6 +100,7 @@ export function parseArgs(argv) {
     retryFailed: false,
     prefix: 'agents/',
     remoteGate: process.env.KOVO_MERGE_REMOTE_GATE || 'auto',
+    coalesceMs: null,
     help: false,
   }
   const need = (i, flag) => {
@@ -125,6 +130,7 @@ export function parseArgs(argv) {
         break
       case '--interval': opts.interval = positiveNumber(need(i, a), a); i++; break
       case '--lock-wait': opts.lockWait = nonNegativeNumber(need(i, a), a); i++; break
+      case '--coalesce-ms': opts.coalesceMs = nonNegativeNumber(need(i, a), a); i++; break
       case '--base': opts.base = need(i, a); i++; break
       case '--repo': opts.repo = resolve(need(i, a)); i++; break
       case '--merge-cmd': opts.mergeCmd = need(i, a); i++; break
