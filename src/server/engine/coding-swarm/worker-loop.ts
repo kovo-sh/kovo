@@ -122,6 +122,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime {
     | null
   /** Host-provisioned per-worker workspace (dedicated container + `/kovo-scratch` mount); absent = host-only scratch. */
   openWorkspace?(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
+  /** The run's persistent scratch root (`<dataDir>/scratch/<runId>`); absent/null = ephemeral temp host scratch. */
+  readonly runScratchDir?: string | null
 }
 
 /** Run ledger: the deterministic floor and every worker write into the same one (agentic adds to the floor). */

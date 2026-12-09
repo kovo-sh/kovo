@@ -7,7 +7,10 @@
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
  *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the runtime's host-projected
  *                        `/surface/` read-only at `/kovo-surface` when one is bound. The container opens lazily on the
- *                        worker's first command; `release()` disposes it and removes the scratch in `finally`.
+ *                        worker's first command; `release()` disposes it in `finally`. With a `runScratchDir` the
+ *                        scratch lives under the run's persistent root (`<dataDir>/scratch/<runId>/ws-*`) and survives
+ *                        release for the run-file viewer (the orphan sweep owns retention); without one (or when DooD
+ *                        cannot mount it: `workspace.run_scratch_unmountable`) it is ephemeral and removed on release.
  *
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent).
  */
@@ -53,6 +56,8 @@ export interface SeamSandboxDeps {
   readonly bump: (name: string, delta?: number) => void
   /** The runtime's host-projected `/surface/` directory (mounted read-only into each workspace when non-null). */
   readonly surfaceDir: () => string | null | undefined
+  /** The run's persistent scratch root (`resolveRunScratchRoot`); absent/null => ephemeral per-workspace scratch. */
+  readonly runScratchDir?: string | null
 }
 
 export interface SeamSandbox {
@@ -125,7 +130,10 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const openWorkspace = async (workerId: string, signal: AbortSignal): Promise<SwarmWorkspace> => {
     const laneSignal = AbortSignal.any([signal, closed])
     assertOpen(laneSignal)
-    const scratch = prepareStickyScratchDir(runtimeConfigEnv())
+    const runScratchDir = deps.runScratchDir ?? undefined
+    const scratch = prepareStickyScratchDir(runtimeConfigEnv(), runScratchDir)
+    if (runScratchDir !== undefined && !scratch.persistent)
+      bump('workspace.run_scratch_unmountable')
     const surfaceDir = deps.surfaceDir() ?? undefined
     const mounts: SandboxReplMounts = {
       scratchDir: scratch.scratchDir,
@@ -174,7 +182,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
           try {
             scratch.cleanup()
           } catch {
-            // Container-created subtrees the host cannot unlink: unregistered, so the orphan sweeper reclaims them.
+            // Ephemeral scratch the host cannot unlink: unregistered, so the orphan sweeper reclaims it.
             bump('workspace.scratch_cleanup_failed')
           }
         })

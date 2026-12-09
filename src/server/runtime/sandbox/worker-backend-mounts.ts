@@ -23,7 +23,7 @@ import {
   statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   VERIFY_RPC_CONTAINER_DIR,
   VERIFY_RPC_CONTEXT_ENV,
@@ -34,6 +34,7 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../../core/ports/runtime-and-boundary.ts'
 import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
+import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import {
   cleanupSessionSubdir,
   prepareSessionScratchDir,
@@ -71,27 +72,47 @@ function workerScratchConfig(env: NodeJS.ProcessEnv) {
   return config
 }
 
-/** Own the backing tree separately from the RPC directory, which the worker can only see read-only. */
-export function prepareStickyScratchDir(env: NodeJS.ProcessEnv) {
+/**
+ * The run scratch root (`<dataDir>/scratch/<runId>`) a sticky workspace can live under, or `null` when DooD scratch
+ * translation cannot reach it (it must sit inside `KOVO_CONTAINER_SCRATCH_DIR` to be mountable into a sibling).
+ */
+function mountableRunScratchRoot(env: NodeJS.ProcessEnv, runScratchDir: string): string | null {
+  const dood = workerScratchConfig(env)
+  if (dood && !isWithinDir(resolve(dood.containerScratchDir), resolve(runScratchDir))) return null
+  return ensureRunScratchRoot(runScratchDir)
+}
+
+/**
+ * Own the backing tree separately from the RPC directory, which the worker can only see read-only. With a mountable
+ * `runScratchDir` the tree is a fresh `<runScratchDir>/ws-*` that `cleanup()` only unregisters (`persistent: true`):
+ * it outlives the lane for the run-file viewer and the orphan sweep owns its retention. Otherwise it is an ephemeral
+ * session / temp dir that `cleanup()` removes.
+ */
+export function prepareStickyScratchDir(env: NodeJS.ProcessEnv, runScratchDir?: string) {
   const uid = process.getuid?.()
   const sharedGid = resolveWorkerSharedGid(env)
   if (uid !== 0 && uid !== WORKER_UID && sharedGid === null) {
     throw new Error('Worker scratch requires UID 10001 or a shared worker group.')
   }
+  const runRoot = runScratchDir === undefined ? null : mountableRunScratchRoot(env, runScratchDir)
   const root = realpathSync(
-    workerScratchConfig(env)
-      ? prepareSessionScratchDir(`repl-${randomUUID()}`, undefined, env)
-      : mkdtempSync(join(tmpdir(), 'kovo-repl-')),
+    runRoot !== null
+      ? mkdtempSync(join(runRoot, 'ws-'))
+      : workerScratchConfig(env)
+        ? prepareSessionScratchDir(`repl-${randomUUID()}`, undefined, env)
+        : mkdtempSync(join(tmpdir(), 'kovo-repl-')),
   )
+  const persistent = runRoot !== null
   const scratchDir = join(root, 'scratch')
   const liveScratchDirs = liveStagedScratchDirRegistry()
-  const cleanup = () => {
+  const remove = () => {
     try {
       rmSync(root, { recursive: true, force: true })
     } finally {
       liveScratchDirs.delete(root)
     }
   }
+  const cleanup = persistent ? () => void liveScratchDirs.delete(root) : remove
   try {
     chmodSync(root, 0o700)
     // Precreate the spill and explore-archive directories so a host with a different UID can unlink worker-owned
@@ -106,9 +127,9 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv) {
       }
     }
     liveScratchDirs.add(root)
-    return { scratchDir, cleanup }
+    return { scratchDir, cleanup, persistent }
   } catch (error) {
-    cleanup()
+    remove()
     throw error
   }
 }

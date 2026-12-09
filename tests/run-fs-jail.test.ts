@@ -6,10 +6,20 @@
  * - one run's root can never reach another run's files, and the RPC refuses a run from another project;
  * - persona secret needles + credential heuristics are scrubbed (also across a slice boundary and in file names);
  * - slices are bounded (registered ceiling), paginate to EOF without splitting UTF-8, and count served slices;
- * - a retained-but-inactive run's `scratch/<runId>` survives the orphan sweep; a purged run's is swept.
+ * - a retained-but-inactive run's `scratch/<runId>` survives the orphan sweep; a purged run's is swept;
+ * - producer -> consumer loopback: the real swarm workspace scratch (`createSeamSandbox`) and the engine's host-only
+ *   worker scratch (`codingSwarmEngine`) write under the run root the viewer lists, and survive normal lane exit.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -22,6 +32,15 @@ import {
   RunFsError,
 } from '../src/server/app/rpc/run-fs-jail.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
+import { resolveRunScratchRoot } from '../src/server/core/scratch/run-scratch-root.ts'
+import { prepareStickyScratchDir } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pins.ts'
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
 
@@ -249,5 +268,141 @@ describe('orphan sweep retains run-keyed scratch while the run row is retained',
       code(() => readRunFileSlice(dirB, 'private.txt', SCRUB)),
       'RUN_FS_NOT_FOUND',
     )
+  })
+})
+
+describe('run scratch producer -> run-file viewer loopback', () => {
+  const RUN_C = 'run_charlie_0003'
+  const ctx = {
+    store: () => ({
+      directory: dataDir,
+      run: (runId: string) => ({ id: runId, projectId: 'p1', approvedPersonaIds: [] }),
+    }),
+  } as unknown as ActionContext
+  const list = (path: string) =>
+    runsRpc.listRunFiles(ctx, { projectId: 'p1', runId: RUN_C, root: 'scratch', path })
+  const read = (path: string) =>
+    runsRpc.readRunFileSlice(ctx, { projectId: 'p1', runId: RUN_C, root: 'scratch', path })
+
+  test('a released sticky workspace leaves its spill under <dataDir>/scratch/<runId>', async () => {
+    const runRoot = resolveRunScratchRoot(dataDir, RUN_C)!
+    assert.equal(list('').rootExists, false)
+    const counters: string[] = []
+    const sandbox = createSeamSandbox({
+      pool: { acquire: () => Promise.reject(new Error('no container in this loopback')) },
+      bump: name => void counters.push(name),
+      surfaceDir: () => null,
+      runScratchDir: runRoot,
+    })
+    const ws = await sandbox.openWorkspace('w1', new AbortController().signal)
+    writeFileSync(join(ws.scratchDir, 'outputs', 'turn-1.txt'), 'spill body\nend\n')
+    await ws.release()
+    await sandbox.dispose()
+
+    assert.equal(statSync(runRoot).mode & 0o777, 0o755)
+    assert.ok(!counters.includes('workspace.run_scratch_unmountable'))
+    const top = list('')
+    assert.equal(top.rootExists, true)
+    const wsDir = top.entries.find(e => e.kind === 'dir' && e.name.startsWith('ws-'))
+    assert.ok(wsDir?.path, 'workspace dir listed under the run root')
+    const outputs = list(`${wsDir.path}/scratch/outputs`)
+    assert.deepEqual(
+      outputs.entries.map(e => e.name),
+      ['turn-1.txt'],
+    )
+    const slice = read(`${wsDir.path}/scratch/outputs/turn-1.txt`)
+    assert.equal(slice.text, 'spill body\nend\n')
+  })
+
+  test('DooD: a run root outside the container scratch dir stays ephemeral; inside it persists', () => {
+    const containerScratch = join(dataDir, 'dood-scratch')
+    const env = {
+      KOVO_HOST_SCRATCH_DIR: '/srv/kovo-scratch',
+      KOVO_CONTAINER_SCRATCH_DIR: containerScratch,
+    }
+    const outside = prepareStickyScratchDir(env, resolveRunScratchRoot(dataDir, RUN_C)!)
+    assert.equal(outside.persistent, false)
+    assert.ok(outside.scratchDir.startsWith(containerScratch))
+    outside.cleanup()
+    const inside = prepareStickyScratchDir(env, join(containerScratch, RUN_C))
+    assert.equal(inside.persistent, true)
+    writeFileSync(join(inside.scratchDir, 'outputs', 'kept.txt'), 'kept\n')
+    inside.cleanup()
+    assert.equal(statSync(join(inside.scratchDir, 'outputs', 'kept.txt')).size, 5)
+  })
+
+  test('host-only worker scratch (no workspace) spills under the run root and is kept', async () => {
+    const BIG = `HEAD-MARK\n${'x'.repeat(100_000)}\nTAIL-MARK`
+    let calls = 0
+    const resp = (text: string, command?: string): SwarmLlmResponse => ({
+      text,
+      toolCalls: command
+        ? [
+            {
+              id: `c${calls}`,
+              type: 'function',
+              function: { name: 'bash', arguments: JSON.stringify({ command }) },
+            },
+          ]
+        : [],
+      finishReason: command ? 'tool_calls' : 'stop',
+      usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+      model: 'mock',
+    })
+    const llm: SwarmLlmPort = {
+      model: 'mock',
+      calls: () => calls,
+      spendUsd: () => 0,
+      async complete(req) {
+        calls += 1
+        const replied = req.messages.some(m => m.role === 'tool')
+        return replied ? resp('done') : resp('read', 'cat svc/big.txt')
+      },
+    }
+    const rt: MinimalSwarmRuntime = {
+      runId: RUN_C,
+      runScratchDir: resolveRunScratchRoot(dataDir, RUN_C),
+      allowedOrigins: ['http://app.test'],
+      llm,
+      personas: [{ id: 'alice', authenticated: true }],
+      broker: {
+        send: async () => ({ status: 200, headers: {}, body: '{}' }),
+        factLogCount: () => 0,
+      },
+      kernel: {
+        prove: async input => ({
+          confirmed: false,
+          oracle: input.oracle,
+          reasonCode: 'insufficient_evidence',
+        }),
+        listOracles: () => ['bola'],
+      },
+      vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+      browser: { navigate: async () => ({ status: 200 }) },
+      repo: {
+        rootDir: '/repo',
+        readSlice: async (_p, s, e) =>
+          BIG.split('\n')
+            .slice(s - 1, e)
+            .join('\n'),
+        listFiles: async () => ['svc/big.txt'],
+      },
+      transcript: { recordTurn: () => undefined, flush: async () => undefined },
+      telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 1 },
+      surface: { read: () => null },
+    }
+    await codingSwarmEngine.run(rt, { target: 'http://app.test', budgetUsd: 1 })
+    assert.ok(calls >= 2, 'the worker ran a spilling command')
+
+    const top = list('')
+    assert.equal(top.rootExists, true)
+    const laneDir = top.entries.find(e => e.kind === 'dir')
+    assert.ok(laneDir?.path, 'engine lane scratch kept under the run root')
+    const workers = list(laneDir.path).entries.filter(e => e.kind === 'dir')
+    assert.ok(workers.length >= 1)
+    const outputs = list(`${workers[0]!.path}/outputs`).entries.filter(e => e.kind === 'file')
+    assert.ok(outputs.length >= 1, 'spill file listed')
+    const slice = read(outputs[0]!.path!)
+    assert.ok(slice.text.startsWith('HEAD-MARK') && slice.totalBytes === BIG.length)
   })
 })
