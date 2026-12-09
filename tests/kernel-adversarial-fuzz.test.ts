@@ -32,6 +32,7 @@ import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler
 import {
   evaluateLiveTenancyOrRbac, registerBaselineIdsFromExchange, type HostCanaryMintRecord, type LiveTenancyVerificationOutcome,
 } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const SEED = Number(process.env.KOVO_KERNEL_FUZZ_SEED ?? 0x5eed_c0de) >>> 0
 const CASES = Math.max(1_000, Number(process.env.KOVO_KERNEL_FUZZ_CASES ?? 1_200) | 0)
@@ -46,18 +47,6 @@ type Rng = () => number
 type Ex = RecordedRequestExchange
 type Json = Record<string, unknown>
 
-/** mulberry32: tiny deterministic PRNG (same seed -> same 1,000+ shapes on every machine). */
-function mulberry32(seed: number): Rng {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
-  }
-}
-const pick = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]!
 const hex = (rng: Rng, n: number): string => Array.from({ length: n }, () => Math.floor(rng() * 16).toString(16)).join('')
 const ident = (rng: Rng): string => `${pick(rng, ['k', 'q', 'ref', 'note', 'trace', 'tag', 'ctx', 'label'])}${hex(rng, 3)}`
 

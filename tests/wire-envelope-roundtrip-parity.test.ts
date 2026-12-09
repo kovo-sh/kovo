@@ -27,23 +27,12 @@ import {
   patchWireSlot,
   type WireEnvelopeInput,
 } from '../src/server/protocol/slot-codec.ts'
+import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const SEED = 0x42_08
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
-  }
-}
-
 type Rng = () => number
-const pick = <T>(r: Rng, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!
 const word = (r: Rng): string =>
   pick(r, ['alpha', 'beta', 'gamma', 'delta', 'n_51c2', 'inv_8Tz3', 'x y', 'ünï', '42'])
 const fieldName = (r: Rng): string =>
