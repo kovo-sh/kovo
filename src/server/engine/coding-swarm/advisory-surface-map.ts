@@ -106,14 +106,7 @@ export function buildMinimalSwarmSystemPrompt(rt: AdvisoryPromptRuntime, target:
     personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : 'anonymous'
   const oracles = rt.kernel.listOracles?.() ?? []
   const repoGuidance = rt.repo
-    ? [
-        'A read-only source checkout is available. Reason from first principles across the codebase:',
-        'inspect authentication, authorization, session, and tenant-isolation middleware or helpers first;',
-        'grep across route handlers, API controllers, RPC endpoints, GraphQL resolvers, and Server Actions',
-        'for missing, bypassed, or inconsistent permission checks (such as accepting caller-supplied',
-        'tenant, organization, account, or resource IDs without deriving ownership from the authenticated',
-        'session or target record), and trace cross-file data and state flows.',
-      ].join(' ')
+    ? 'A read-only source checkout is available. Reason from first principles across the codebase: inspect authentication, authorization, session, and tenant-isolation middleware or helpers first; grep across route handlers, API controllers, RPC endpoints, GraphQL resolvers, and Server Actions for missing, bypassed, or inconsistent permission checks (such as accepting caller-supplied tenant, organization, account, or resource IDs without deriving ownership from the authenticated session or target record), and trace cross-file data and state flows.'
     : 'Black-box run: no source checkout. Explore reachable routes, RPC/GraphQL operations, and cross-persona state flows from first principles.'
   return [
     'You are one autonomous worker in a concurrent defensive QA swarm verifying multi-tenant HTTP and RPC contracts of an authorized target.',

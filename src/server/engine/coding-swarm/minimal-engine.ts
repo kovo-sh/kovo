@@ -48,6 +48,7 @@ import {
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
 import { MinimalSwarmBoard } from './board.ts'
+import { assignStartingFocusFamilies, buildAdvisorySurfaceMap } from './advisory-surface-map.ts'
 import {
   awaitCoverageAssignment,
   coverageWorkLabel,
@@ -165,114 +166,35 @@ function reconcileConfirmations(
   return errors
 }
 
-async function runCodingSwarmMinimal(
-  rt: KovoScanRuntime,
-  cfg: KovoEngineConfig,
-): Promise<KovoEngineResult> {
-  const srt = rt as MinimalSwarmRuntime
-  const counter = (name: string, delta = 1) =>
-    rt.telemetry.recordCounter(`coding_swarm_minimal.${name}`, delta)
-  const llm = srt.llm ?? null
-  const coverage = resolveSwarmCoverage(rt.coverage)
-  /** Latest terminal decision the host barrier handed a worker (`null` until earned). */
-  let coverageStop: CoverageStopReason | null = null
-  const board = new MinimalSwarmBoard(omittedBytes => {
-    counter('board.text_truncated')
-    counter('board.text_truncated_bytes', omittedBytes)
+interface MinimalLanesContext {
+  readonly srt: MinimalSwarmRuntime
+  readonly cfg: KovoEngineConfig
+  readonly llm: SwarmLlmPort
+  readonly coverage: SwarmCoveragePort | null
+  readonly board: MinimalSwarmBoard
+  readonly ledger: SwarmRunLedger
+  readonly controller: AbortController
+  readonly results: MinimalWorkerResult[]
+  readonly failures: unknown[]
+  readonly counter: (name: string, delta?: number) => void
+  readonly stop: (reason: string, scope?: string) => false
+  readonly withinBudget: () => boolean
+  readonly admitTurn: () => boolean
+}
+
+/** Run the agentic worker lanes (coverage-barrier lanes or structural area lanes) inside a run-scoped scratch dir. */
+async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageStopReason | null> {
+  const { srt, cfg, llm, coverage, board, ledger, controller, results, failures } = ctx
+  const { counter, stop, withinBudget, admitTurn } = ctx
+  const contextWindow = resolveProfileContextWindow({
+    model: llm.model,
+    ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
   })
-  const ledger = createSwarmRunLedger()
-  const controller = new AbortController()
-  const results: MinimalWorkerResult[] = []
-  const failures: unknown[] = []
-  let admitted = 0
-
-  const stop = (reason: string, scope = 'stop'): false => {
-    if (!controller.signal.aborted) {
-      counter(`${scope}.${reason}`)
-      controller.abort(new Error(`coding-swarm-minimal stopped: ${reason}`))
-    }
-    return false
-  }
-  // One operator gate for both phases: abort + USD budget always; the turn budget only meters LLM turns.
-  const withinBudget = (): boolean => {
-    if (controller.signal.aborted) return false
-    return rt.telemetry.spendUsd() >= cfg.budgetUsd ? stop('usd_budget') : true
-  }
-  const admitTurn = (): boolean => {
-    if (!withinBudget()) return false
-    if (cfg.maxTurns !== undefined && admitted >= cfg.maxTurns) return stop('turn_budget')
-    admitted += 1
-    return true
-  }
-
+  const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
+  // Run-scoped scratch (spills + checkpoints), removed deterministically once every lane settled.
+  const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
+  let coverageStop: CoverageStopReason | null = null
   try {
-    const floor = await runSwarmDeterministicFloor({
-      rt,
-      personas: srt.personas,
-      target: cfg.target,
-      ledger,
-      shouldStop: () => !withinBudget(),
-      counterPrefix: 'coding_swarm_minimal',
-    })
-    for (const c of floor.confirmations) {
-      const posted = board.markConfirmed(FLOOR_WORKER_ID, FLOOR_AREA, {
-        oracle: c.oracle,
-        subject: c.opId,
-        receiptId: c.receiptId,
-      })
-      if (posted) {
-        // The board's confirmed entry is keyed by oracle + op; the persona pair rides beside it as a fact.
-        board.postFact(
-          FLOOR_WORKER_ID,
-          FLOOR_AREA,
-          `${c.oracle} ${c.opId} differential personas: ${c.personas.join(' vs ')}`,
-        )
-        continue
-      }
-      // Same receipt or oracle + op confirmed twice by the floor: keep the ledger equal to the board (never double-score).
-      ledger.confirmedByOracle[c.oracle] = (ledger.confirmedByOracle[c.oracle] ?? 1) - 1
-      counter('floor.confirmed_duplicate')
-    }
-    board.postFact(FLOOR_WORKER_ID, FLOOR_AREA, floorSummaryFact(floor))
-    if (llm) await runAgenticSwarm(llm)
-    failures.push(...reconcileConfirmations(board, ledger, results, counter))
-    if (failures.length > 0) {
-      // The run-level message carries each failure's own reason: an aggregate count alone is blind evidence.
-      const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
-      throw new AggregateError(
-        failures,
-        `coding-swarm-minimal: ${failures.length} failure(s) (${results.length} worker(s) finished); aborted: ${reasons}`,
-      )
-    }
-  } finally {
-    if (coverageStop !== null && failures.length === 0) stop(coverageStop, 'host.stop')
-    stop('run_end')
-    await rt.transcript?.flush()
-    board.dispose()
-  }
-
-  /** Agentic increment on top of the floor: area-leased workers sharing the run ledger + board. */
-  async function runAgenticSwarm(llm: SwarmLlmPort): Promise<void> {
-    const contextWindow = resolveProfileContextWindow({
-      model: llm.model,
-      ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
-    })
-    const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
-    // Run-scoped scratch (spills + checkpoints), removed deterministically once every lane settled.
-    const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
-    try {
-      await runLanes(llm, root, contextWindow, toolOutputMaxBytes)
-    } finally {
-      await rm(root, { recursive: true, force: true })
-    }
-  }
-
-  async function runLanes(
-    llm: SwarmLlmPort,
-    root: string,
-    contextWindow: number,
-    toolOutputMaxBytes: number,
-  ): Promise<void> {
     let active = 0
     let spawned = 0
     /** Workers retired by an isolatable upstream LLM outage (area-lane mode only). */
@@ -287,8 +209,8 @@ async function runCodingSwarmMinimal(
 
     const { concurrency } = resolveRunWorkerConcurrency({
       budgetUsd: cfg.budgetUsd,
-      approvedHosts: (rt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
-      mountedRepos: rt.repo ? 1 : 0,
+      approvedHosts: (srt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
+      mountedRepos: srt.repo ? 1 : 0,
     })
     counter('concurrency', concurrency)
 
@@ -359,11 +281,6 @@ async function runCodingSwarmMinimal(
       }
     }
 
-    /**
-     * One coverage lane = one worker session for the whole run. The first claim is synchronous so every lane is
-     * attached to the barrier before any sibling can yield (no early convergence); a lane with nothing claimable
-     * parks at `$0` before its worker exists, and spawns it only once the barrier hands it work.
-     */
     /** Distinct route families the lanes' first claims landed on (diversity telemetry; run-scoped). */
     const laneFamilies = new Set<string>()
     const coverageLane = async (port: SwarmCoveragePort): Promise<void> => {
@@ -396,6 +313,17 @@ async function runCodingSwarmMinimal(
       coverage?.yieldDecision() === 'continue' ? null : await discoverAreas(srt, cfg.target)
     const queue = [...(areas ?? [])]
     const queued = new Set(queue)
+    const areaFocusQueue =
+      areas !== null
+        ? assignStartingFocusFamilies(
+            buildAdvisorySurfaceMap({
+              wireTemplates: srt.vault.listTemplates(),
+              surfaceTemplates: srt.surface.read()?.templates ?? [],
+              board,
+            }).families,
+            Math.max(concurrency, queue.length),
+          ).filter((f): f is string => f !== null)
+        : []
     let leadSeq = 0
     const pullLeads = () => {
       const delta = board.snapshotDelta(leadSeq)
@@ -424,7 +352,7 @@ async function runCodingSwarmMinimal(
         }
         const suggestedFocusFamily = area.startsWith('http:/')
           ? extractRouteFamily(area.slice('http:'.length))
-          : undefined
+          : areaFocusQueue.shift()
         if (suggestedFocusFamily !== undefined) board.touchFamily(workerId, suggestedFocusFamily)
         await runWorker(workerId, area, {
           ...(suggestedFocusFamily !== undefined ? { suggestedFocusFamily } : {}),
@@ -466,6 +394,112 @@ async function runCodingSwarmMinimal(
       counter('worker.spills', r.spills)
       counter('worker.checkpoint_resets', r.checkpointResets)
     }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+  return coverageStop
+}
+
+async function runCodingSwarmMinimal(
+  rt: KovoScanRuntime,
+  cfg: KovoEngineConfig,
+): Promise<KovoEngineResult> {
+  const srt = rt as MinimalSwarmRuntime
+  const counter = (name: string, delta = 1) =>
+    rt.telemetry.recordCounter(`coding_swarm_minimal.${name}`, delta)
+  const llm = srt.llm ?? null
+  const coverage = resolveSwarmCoverage(rt.coverage)
+  /** Latest terminal decision the host barrier handed a worker (`null` until earned). */
+  let coverageStop: CoverageStopReason | null = null
+  const board = new MinimalSwarmBoard(omittedBytes => {
+    counter('board.text_truncated')
+    counter('board.text_truncated_bytes', omittedBytes)
+  })
+  const ledger = createSwarmRunLedger()
+  const controller = new AbortController()
+  const results: MinimalWorkerResult[] = []
+  const failures: unknown[] = []
+  let admitted = 0
+
+  const stop = (reason: string, scope = 'stop'): false => {
+    if (!controller.signal.aborted) {
+      counter(`${scope}.${reason}`)
+      controller.abort(new Error(`coding-swarm-minimal stopped: ${reason}`))
+    }
+    return false
+  }
+  // One operator gate for both phases: abort + USD budget always; the turn budget only meters LLM turns.
+  const withinBudget = (): boolean => {
+    if (controller.signal.aborted) return false
+    return rt.telemetry.spendUsd() >= cfg.budgetUsd ? stop('usd_budget') : true
+  }
+  const admitTurn = (): boolean => {
+    if (!withinBudget()) return false
+    if (cfg.maxTurns !== undefined && admitted >= cfg.maxTurns) return stop('turn_budget')
+    admitted += 1
+    return true
+  }
+
+  try {
+    const floor = await runSwarmDeterministicFloor({
+      rt,
+      personas: srt.personas,
+      target: cfg.target,
+      ledger,
+      shouldStop: () => !withinBudget(),
+      counterPrefix: 'coding_swarm_minimal',
+    })
+    for (const c of floor.confirmations) {
+      const posted = board.markConfirmed(FLOOR_WORKER_ID, FLOOR_AREA, {
+        oracle: c.oracle,
+        subject: c.opId,
+        receiptId: c.receiptId,
+      })
+      if (posted) {
+        // The board's confirmed entry is keyed by oracle + op; the persona pair rides beside it as a fact.
+        board.postFact(
+          FLOOR_WORKER_ID,
+          FLOOR_AREA,
+          `${c.oracle} ${c.opId} differential personas: ${c.personas.join(' vs ')}`,
+        )
+        continue
+      }
+      // Same receipt or oracle + op confirmed twice by the floor: keep the ledger equal to the board (never double-score).
+      ledger.confirmedByOracle[c.oracle] = (ledger.confirmedByOracle[c.oracle] ?? 1) - 1
+      counter('floor.confirmed_duplicate')
+    }
+    board.postFact(FLOOR_WORKER_ID, FLOOR_AREA, floorSummaryFact(floor))
+    if (llm) {
+      coverageStop = await runMinimalSwarmLanes({
+        srt,
+        cfg,
+        llm,
+        coverage,
+        board,
+        ledger,
+        controller,
+        results,
+        failures,
+        counter,
+        stop,
+        withinBudget,
+        admitTurn,
+      })
+    }
+    failures.push(...reconcileConfirmations(board, ledger, results, counter))
+    if (failures.length > 0) {
+      // The run-level message carries each failure's own reason: an aggregate count alone is blind evidence.
+      const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
+      throw new AggregateError(
+        failures,
+        `coding-swarm-minimal: ${failures.length} failure(s) (${results.length} worker(s) finished); aborted: ${reasons}`,
+      )
+    }
+  } finally {
+    if (coverageStop !== null && failures.length === 0) stop(coverageStop, 'host.stop')
+    stop('run_end')
+    await rt.transcript?.flush()
+    board.dispose()
   }
 
   let confirmedCount = 0
