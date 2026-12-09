@@ -74,7 +74,7 @@ const bearer = (token: string): RuntimePersonaWire => ({
   role: 'member',
 })
 const session = (value: string): RuntimePersonaWire => ({ cookies: { session: value } })
-const STEP = { engineId: 'eng', target: 'app', budgetUsd: 1 }
+const STEP = { engineId: 'eng', target: 'app', role: 'app' as const, budgetUsd: 1 }
 
 async function gate(o: {
   readonly baseUrl: string

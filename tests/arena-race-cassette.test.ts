@@ -131,6 +131,8 @@ function arena(extra: readonly string[], out: string): Promise<Run> {
     '--skip-smoke',
     '--out',
     out,
+    '--run-dir',
+    tempDir('kovo-arena-cassette-run-'),
     ...extra,
   ]
   const env: NodeJS.ProcessEnv = {

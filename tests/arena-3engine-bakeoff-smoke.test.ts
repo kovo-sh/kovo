@@ -75,9 +75,12 @@ before(async () => {
   const started = Date.now()
   vuln = await startLoopbackTarget(true, servers)
   twin = await startLoopbackTarget(false, servers)
-  // One white-box repo for both cells: the clean twin must stay 0-FP even when the source reads as vulnerable.
+  // Each cell gets its own checkout (`--repo-dirs`: a twin never shares an app's realpath), but both read as
+  // vulnerable source: the clean twin must stay 0-FP even then.
   const repo = tempDir('kovo-bakeoff-repo-', roots)
   writeBakeoffRepo(repo, true)
+  const twinRepo = tempDir('kovo-bakeoff-twin-repo-', roots)
+  writeBakeoffRepo(twinRepo, true)
   const seeds = writeBakeoffSeeds(tempDir('kovo-bakeoff-cfg-', roots), [VULN, TWIN])
   outDir = tempDir('kovo-bakeoff-out-', roots)
   run = await launchArena(
@@ -94,8 +97,10 @@ before(async () => {
       seeds.personasJson,
       '--templates-json',
       seeds.templatesJson,
-      '--repo-dir',
-      repo,
+      '--repo-dirs',
+      `${VULN}=${repo},${TWIN}=${twinRepo}`,
+      '--run-dir',
+      tempDir('kovo-bakeoff-run-', roots),
       '--no-llm',
       '--budget',
       '1',

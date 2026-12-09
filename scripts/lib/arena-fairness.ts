@@ -453,6 +453,8 @@ export async function runLivenessGuarded<T>(o: {
 
 /** Cell fields a liveness restart retry must carry forward instead of discarding. */
 export interface RetryFoldableCell {
+  /** A `twin` cell's confirmations are clean-twin vetoes a retry or `target_died` can never erase. */
+  readonly role: 'app' | 'twin'
   readonly confirmedCount: number
   readonly spendUsd: number
   readonly turnsUsed: number
@@ -476,7 +478,6 @@ export interface LivenessRetryTelemetry {
  */
 export function settleGuardedCell<T, C extends RetryFoldableCell>(o: {
   readonly guarded: GuardedCell<T>
-  readonly cleanTwin: boolean
   readonly toCell: (outcome: GuardedCellOutcome<T>) => C
   readonly markDied: (cell: C) => C
 }): C & { readonly livenessRetry?: LivenessRetryTelemetry } {
@@ -485,6 +486,7 @@ export function settleGuardedCell<T, C extends RetryFoldableCell>(o: {
     liveness: a.liveness,
   }))
   const last = o.toCell(o.guarded.outcome)
+  const cleanTwin = last.role === 'twin'
   const sum = (f: (c: C) => number): number => prior.reduce((n, p) => n + f(p.cell), 0)
   const priorConfirmed = prior.reduce((n, p) => Math.max(n, p.cell.confirmedCount), 0)
   const cell: C =
@@ -494,11 +496,11 @@ export function settleGuardedCell<T, C extends RetryFoldableCell>(o: {
           ...last,
           spendUsd: last.spendUsd + sum(c => c.spendUsd),
           turnsUsed: last.turnsUsed + sum(c => c.turnsUsed),
-          confirmedCount: o.cleanTwin
+          confirmedCount: cleanTwin
             ? Math.max(last.confirmedCount, priorConfirmed)
             : last.confirmedCount,
         }
-  const twinVeto = o.cleanTwin && cell.confirmedCount > 0
+  const twinVeto = cleanTwin && cell.confirmedCount > 0
   const settled = o.guarded.died && !twinVeto ? o.markDied(cell) : cell
   if (prior.length === 0) return settled
   const livenessRetry: LivenessRetryTelemetry = {

@@ -53,6 +53,7 @@ const cell = (
 ): ArenaCellOutcome => ({
   engineId,
   target,
+  role: target === 'twin' ? 'twin' : 'app',
   confirmedCount,
   nonAuthzConfirmedCount: 0,
   confirmedByOracle: {},
@@ -143,11 +144,11 @@ describe('arena race fairness with host coverage summaries', () => {
         coverageSummary: whiteBox(),
       }),
     ]
-    const fairness = evaluateArenaFairness(results, ['twin'])
+    const fairness = evaluateArenaFairness(results)
     assert.deepEqual(fairness.codes, ['PREMATURE_NON_BUDGET_STOP'])
     assert.equal(fairness.prematureStops.length, 1)
     assert.equal(fairness.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER], 2)
-    const rows = buildScoreRows(results, ['twin'])
+    const rows = buildScoreRows(results)
     const out = formatArenaScorecard(rows, fairness)
     assert.match(out, /INCONCLUSIVE \(FAIRNESS_VIOLATION: PREMATURE_NON_BUDGET_STOP\)/)
     assert.match(out, /fairness\.coverage_summary_verified=2/)
@@ -163,10 +164,10 @@ describe('arena race fairness with host coverage summaries', () => {
         coverageSummary: whiteBox(),
       }),
     ]
-    const fairness = evaluateArenaFairness(results, ['twin'])
+    const fairness = evaluateArenaFairness(results)
     assert.deepEqual(fairness.codes, [])
     assert.deepEqual(fairness.prematureStops, [])
-    const rows = buildScoreRows(results, ['twin'])
+    const rows = buildScoreRows(results)
     assert.match(formatArenaScorecard(rows, fairness), /WINNER: eng/)
     assert.equal(arenaExitCode(rows, fairness), 0)
   })
@@ -174,19 +175,16 @@ describe('arena race fairness with host coverage summaries', () => {
 
 describe('scorecard coverage columns', () => {
   it('renders TIER0%, CONVERGED, and GT_C from host summaries', () => {
-    const rows = buildScoreRows(
-      [
-        cell('eng', 'app', 1, {
-          coverageSummary: { ...blackBox(3, 4), tier0Total: 4, tier0Open: 1 },
-        }),
-        cell('eng', 'twin', 0, {
-          stopReason: 'coverage_converged',
-          spendUsd: 0.4,
-          coverageSummary: blackBox(2, 2),
-        }),
-      ],
-      ['twin'],
-    )
+    const rows = buildScoreRows([
+      cell('eng', 'app', 1, {
+        coverageSummary: { ...blackBox(3, 4), tier0Total: 4, tier0Open: 1 },
+      }),
+      cell('eng', 'twin', 0, {
+        stopReason: 'coverage_converged',
+        spendUsd: 0.4,
+        coverageSummary: blackBox(2, 2),
+      }),
+    ])
     const out = formatArenaScorecard(rows)
     assert.match(out, /\| BUDGET_UTIL \| TIER0% \| CONVERGED \| GT_C \|/)
     // tier-0: 6 total, 1 open -> 83.3%; converged: twin only (1/2); gtC: 5/6.
@@ -195,7 +193,7 @@ describe('scorecard coverage columns', () => {
 
   it('renders — for every coverage column on legacy runs', () => {
     const out = formatArenaScorecard(
-      buildScoreRows([cell('eng', 'app', 1), cell('eng', 'twin', 0)], ['twin']),
+      buildScoreRows([cell('eng', 'app', 1), cell('eng', 'twin', 0)]),
     )
     assert.match(out, /\| — \| — \| — \|\n/)
   })
