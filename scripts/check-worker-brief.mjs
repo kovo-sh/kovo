@@ -5,8 +5,8 @@
  * Authorized defensive-QA dispatch briefs occasionally trip a model-side cyber-safety classifier
  * (`exit=42` / `<synthetic>`), not because the work is unsafe but because the brief phrases routine
  * contract-verification work in offensive vocabulary while also describing HTTP/shell/script execution.
- * This linter flags exactly that pairing and suggests the neutral defensive-QA nouns the rest of the
- * codebase already uses (`principal_a`/`principal_b`, `control_arm`/`variant_arm`, oracle IDs).
+ * This linter flags that pairing and suggests neutral defensive-QA nouns used in the codebase.
+ * It also rejects hardcoded home-directory repository paths, which vary across worker nodes.
  *
  * Three layers share this module:
  *   1. `lintWorkerBrief` — pure lint, wired into scripts/kovo-dispatch.mjs before any worker spawns.
@@ -24,6 +24,15 @@ import { kovoStateDir } from './sync-priorities.mjs'
 
 export const SAFETY_STOP_LEDGER_FILENAME = 'safety-stop-ledger.jsonl'
 export const ALLOW_RAW_SECURITY_TERMS_FLAG = '--allow-raw-security-terms'
+
+const HOME_REPO_PATH_RULE = {
+  id: 'hardcoded-home-repo-path',
+  // Match a repo root or its descendants while allowing sibling directories like guardian-data.
+  pattern:
+    /\/home\/[a-zA-Z0-9._-]+\/(?:guardian|foundry|worktrees)(?:\/|\b(?!-|\.[a-zA-Z0-9._/-]))/g,
+  replacement: 'a repo-relative path or $HOME',
+  rationale: 'Worker nodes have different home directories.',
+}
 
 /**
  * Offensive phrasing that is only flagged when the brief ALSO describes execution/transport.
@@ -103,14 +112,20 @@ export const BRIEF_LINT_RULES = Object.freeze([
 export const EXECUTION_CONTEXT_PATTERN =
   /\b(?:curl|wget|fetch|https?|requests?|bash|shell|spawn|exec(?:ute|utes|uting|ution)?|run(?:s|ning)?|script|sandbox|docker)\b/i
 
-/** Pure lint. `ok` is false only when trigger phrasing co-occurs with execution context. */
+/** Pure lint. Home-directory repository paths fail independently of execution context. */
 export function lintWorkerBrief(text) {
-  const lines = String(text ?? '').split(/\r?\n/)
-  const executionContext = EXECUTION_CONTEXT_PATTERN.test(String(text ?? ''))
+  const brief = String(text ?? '')
+  const executionContext = EXECUTION_CONTEXT_PATTERN.test(brief)
+  const rules = [HOME_REPO_PATH_RULE, ...BRIEF_LINT_RULES]
+  const triggerTerms = new Set()
   const findings = []
-  lines.forEach((line, i) => {
-    for (const rule of BRIEF_LINT_RULES) {
+  brief.split(/\r?\n/).forEach((line, i) => {
+    for (const rule of rules) {
       for (const m of line.matchAll(rule.pattern)) {
+        if (rule !== HOME_REPO_PATH_RULE) {
+          triggerTerms.add(rule.id)
+          if (!executionContext) continue
+        }
         findings.push({
           id: rule.id,
           line: i + 1,
@@ -121,8 +136,7 @@ export function lintWorkerBrief(text) {
       }
     }
   })
-  const matchedTriggerTerms = [...new Set(findings.map(f => f.id))].sort()
-  if (!executionContext) return { ok: true, findings: [], matchedTriggerTerms, executionContext }
+  const matchedTriggerTerms = [...triggerTerms].sort()
   return { ok: findings.length === 0, findings, matchedTriggerTerms, executionContext }
 }
 
@@ -138,16 +152,19 @@ export function formatBriefLintFailure(
     out.push(
       `  L${f.line} [${f.id}] ${JSON.stringify(f.matched)} -> ${f.replacement} — ${f.rationale}`,
     )
-  out.push(
-    `  Rephrase with neutral defensive-QA nouns (principal_a/principal_b, control_arm/variant_arm, oracle IDs, ` +
-      `clean_twin_negative_control), or pass ${ALLOW_RAW_SECURITY_TERMS_FLAG} / "allowRawSecurityTerms": true when unavoidable.`,
-  )
+  if (findings.some(f => f.id !== HOME_REPO_PATH_RULE.id)) {
+    out.push(
+      '  For wording findings, use neutral defensive-QA nouns (principal_a/principal_b, ' +
+        'control_arm/variant_arm, oracle IDs, clean_twin_negative_control), or pass ' +
+        `${ALLOW_RAW_SECURITY_TERMS_FLAG} / "allowRawSecurityTerms": true when unavoidable.`,
+    )
+  }
   return `${out.join('\n')}\n`
 }
 
 /**
  * Lint every dispatch job's brief. `allowAll` (CLI escape hatch) or a job's `allowRawSecurityTerms`
- * keeps the verdict visible but non-blocking. An unreadable prompt file is reported as `unreadable`
+ * makes wording findings non-blocking. An unreadable prompt file is reported as `unreadable`
  * (with its error code); the dispatcher's plan step owns that usage error (--dag dry-runs never read briefs).
  */
 export function lintDispatchJobs(
@@ -168,7 +185,8 @@ export function lintDispatchJobs(
     }
     const verdict = lintWorkerBrief(text)
     const allowed = Boolean(allowAll || job.allowRawSecurityTerms)
-    const status = verdict.ok ? 'pass' : allowed ? 'allowed' : 'fail'
+    const hasHardcodedPath = verdict.findings.some(f => f.id === HOME_REPO_PATH_RULE.id)
+    const status = verdict.ok ? 'pass' : allowed && !hasHardcodedPath ? 'allowed' : 'fail'
     return {
       stream: job.stream,
       promptFile: job.promptFile,

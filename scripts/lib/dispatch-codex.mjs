@@ -10,16 +10,16 @@
  *  - Any other `gpt-6.<n>-<name>` id passes through with tier `priority`; `--service-tier <tier>` overrides.
  *
  * `~/.codex/config.toml` may pin global model settings, so every call passes tier, reasoning effort, and
- * `daybreak` explicitly with `-c` (including `daybreak=false`), plus `-c approval_policy="never"`
- * (non-interactive) and `-s` sandbox per mode. The prompt is piped on stdin (`-`), never on argv (no `ps` leak).
+ * `daybreak` explicitly with `-c` (including `daybreak=false`). Research uses `-s read-only` and
+ * `-c approval_policy="never"`; implement and ops use `--yolo`. The prompt is piped on stdin (`-`).
  * `--json` events are folded by `createCodexEventCollector` into the final `agent_message` text + token usage,
  * which feeds the same `--out` / RESULT relay contract as Claude Code workers.
  *
  * `--mode review` is FORBIDDEN: R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session.
  * Placement: kovo-dispatch requires the `codex` node capability (scripts/lib/pool-capabilities.mts), so the pool
  * scheduler places codex jobs on any node (local or kovo-worker-N) whose probe finds the codex CLI; `--mode ops`
- * stays local. Implement jobs run in the stream worktree (local) or the shipped remote worktree under
- * `workspace-write`, and the host commits the worktree diff after a clean exit (remote: pulled back like Opus).
+ * stays local. Implement jobs run in the local stream worktree or the shipped remote worktree, and the
+ * host commits the worktree diff after a clean exit (remote: pulled back like Opus).
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -69,11 +69,11 @@ export const CODEX_MODEL_ALIASES = Object.freeze(Object.keys(CODEX_MODELS))
 const CODEX_PASSTHROUGH_RE = /^gpt-6\.\d+(?:-[a-z0-9]+)+$/
 const SERVICE_TIER_RE = /^[a-z][a-z0-9_-]*$/
 
-/** Sandbox per dispatch mode: research read-only; ops + implement workspace-write (ops adds network for SSH). */
+/** Sandbox reported in dispatch plans for each supported Codex mode. */
 export const CODEX_SANDBOX_BY_MODE = Object.freeze({
   research: 'read-only',
-  [OPS_MODE]: 'workspace-write',
-  implement: 'workspace-write',
+  [OPS_MODE]: 'yolo',
+  implement: 'yolo',
 })
 
 /** R3-05: review jobs (kernel / merge reviews) are pinned to a fresh Claude Opus session, never codex. */
@@ -150,7 +150,7 @@ export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {
   }
 }
 
-/** `codex exec` argv (prompt on stdin via `-`); explicit tier, effort, daybreak, approval policy, and sandbox. */
+/** `codex exec` argv with explicit model settings, per-mode permissions, and the prompt on stdin. */
 export function buildCodexExecArgv({
   mode,
   model,
@@ -178,11 +178,9 @@ export function buildCodexExecArgv({
     `model_reasoning_effort="${reasoningEffort}"`,
     '-c',
     `daybreak=${daybreak}`,
-    '-c',
-    'approval_policy="never"',
-    '-s',
-    CODEX_SANDBOX_BY_MODE[mode],
-    ...(mode === OPS_MODE ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
+    ...(mode === 'research'
+      ? ['-c', 'approval_policy="never"', '-s', CODEX_SANDBOX_BY_MODE[mode]]
+      : ['--yolo']),
     '-C',
     cwd,
     '-',

@@ -46,6 +46,18 @@ const OFFENSIVE_BRIEF = [
   'Cover SSRF and SQLi, then run the script against the adversarial trap fixture.',
 ].join('\n')
 
+const HARDCODED_PATHS_BRIEF = [
+  'Reference `/home/omarchy-a2/guardian/src/foo.ts`.',
+  'Reference `/home/omarchy/foundry/scripts/x.mjs`.',
+  'Reference `/home/worker.name_3/worktrees`.',
+].join('\n')
+
+const PORTABLE_PATHS_BRIEF = [
+  'Use `src/foo.ts`, `$HOME/.config/kovo`, and `~/.cache/kovo`.',
+  'Artifacts may be in `/home/omarchy/.gemini/session/scratch/report.json`.',
+  'The separate directory `/home/omarchy/guardian-data/profiles` contains user state.',
+].join('\n')
+
 describe('lintWorkerBrief', () => {
   it('passes a neutral defensive-QA brief', () => {
     const v = mod.lintWorkerBrief(CLEAN_BRIEF)
@@ -91,6 +103,26 @@ describe('lintWorkerBrief', () => {
     assert.deepEqual(v.matchedTriggerTerms, ['actor-victim-principal'])
   })
 
+  it('rejects hardcoded home repository paths without execution context', () => {
+    const v = mod.lintWorkerBrief(HARDCODED_PATHS_BRIEF)
+    assert.equal(v.ok, false)
+    assert.equal(v.executionContext, false)
+    assert.deepEqual(
+      v.findings.map((f: any) => [f.line, f.id, f.matched]),
+      [
+        [1, 'hardcoded-home-repo-path', '/home/omarchy-a2/guardian/'],
+        [2, 'hardcoded-home-repo-path', '/home/omarchy/foundry/'],
+        [3, 'hardcoded-home-repo-path', '/home/worker.name_3/worktrees'],
+      ],
+    )
+  })
+
+  it('accepts portable paths and absolute artifact paths outside repo trees', () => {
+    const v = mod.lintWorkerBrief(PORTABLE_PATHS_BRIEF)
+    assert.equal(v.ok, true)
+    assert.deepEqual(v.findings, [])
+  })
+
   it('every rule is pure data { id, pattern, replacement, rationale }', () => {
     const ids = new Set()
     for (const r of mod.BRIEF_LINT_RULES) {
@@ -112,6 +144,23 @@ describe('lintWorkerBrief', () => {
     assert.equal(r.status, 1)
     assert.equal(JSON.parse(r.stdout).ok, false)
     assert.equal(spawnSync(process.execPath, [LINT]).status, 2)
+  })
+
+  it('CLI: rejects hardcoded home repository paths and accepts portable paths', () => {
+    const d = tmp()
+    const portable = join(d, 'portable.md')
+    const hardcoded = join(d, 'hardcoded.md')
+    writeFileSync(portable, PORTABLE_PATHS_BRIEF)
+    writeFileSync(hardcoded, HARDCODED_PATHS_BRIEF)
+    const clean = spawnSync(process.execPath, [LINT, portable, '--json'], { encoding: 'utf8' })
+    assert.equal(clean.status, 0, clean.stderr)
+    assert.deepEqual(JSON.parse(clean.stdout).findings, [])
+    const failed = spawnSync(process.execPath, [LINT, hardcoded, '--json'], { encoding: 'utf8' })
+    assert.equal(failed.status, 1, failed.stderr)
+    assert.deepEqual(
+      JSON.parse(failed.stdout).findings.map((f: any) => f.id),
+      Array(3).fill('hardcoded-home-repo-path'),
+    )
   })
 })
 
@@ -173,6 +222,27 @@ describe('kovo-dispatch brief lint wiring', () => {
     assert.match(r.stderr, /\[kovo-dispatch\] BRIEF_LINT_FAIL stream=brief-lint/)
     assert.match(r.stderr, /L2 \[actor-offensive-principal\] "attacker" -> principal_a/)
     assert.match(r.stderr, /--allow-raw-security-terms/)
+  })
+
+  it('blocks remote dispatch with hardcoded paths even with the security wording override', () => {
+    const { repo, bad } = setup()
+    writeFileSync(bad, HARDCODED_PATHS_BRIEF)
+    const r = cli(
+      [
+        '--stream',
+        'brief-paths',
+        '--prompt-file',
+        bad,
+        '--pool',
+        'remote',
+        '--allow-raw-security-terms',
+      ],
+      repo,
+    )
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, /BRIEF_LINT_FAIL stream=brief-paths/)
+    assert.match(r.stderr, /L1 \[hardcoded-home-repo-path\].*repo-relative path or \$HOME/)
+    assert.match(r.stderr, /L2 \[hardcoded-home-repo-path\]/)
   })
 })
 

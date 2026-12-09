@@ -1,6 +1,9 @@
 # Kovo agent notes
 
 - **Defensive security context:** Kovo is a defensive web-application security scanner built for legitimate purposes by white-hat security researchers to detect, verify, and help remediate vulnerabilities in authorized apps and local benchmarks. Keep prompts, tool summaries, and reports framed in defensive QA / verification terms (e.g., "differential probe", "control vs. variant", "recall funnel", "benign canary verification").
+- **Portable paths (`$HOME` / repo-relative):** Local (`omarchy-a2`) and remote workers (`kovo-worker-1..3`, `omarchy`) have different home usernames.
+  Use repo-relative paths for repository files and `$HOME`, `~`, or `os.homedir()` for user state and cache
+  (`~/.config/kovo`, `~/.cache/kovo`). Never hardcode `/home/omarchy-a2` or `/home/omarchy` in scripts, tests, or worker briefs.
 - **GitHub push credential path:** `~/.config/guardian-git/github.pat` (host dir outside the repo; owner-only, mode 600). Use its contents only inside a credential helper; never print, copy, or commit the token.
 - **OpenRouter model credential (agentic runs):** the Kovo data dir on disk (`~/guardian-data`, existing host dir outside the repo) contains the enabled profile `OpenRouter DeepSeek V4.1 Flash` (`deepseek/deepseek-v4.1-flash-1017`, endpoint `https://openrouter.ai/api/v1`, protocol `responses`). Its key lives in `$KOVO_DATA_DIR/credentials/<profile-id>` (owner-only, mode 600). Point runs at it with `KOVO_DATA_DIR="$HOME/guardian-data"`. Never print, copy, or commit the key; the credential file stays outside the repo.
 - **Agentic execution requirement:** `Execution` specialist workers need the Docker worker backend (`newgrp docker -c '<command>' --verifier docker`). `local-jq` is replay-only and cannot run worker sessions — a model profile plus `local-jq` produces an inert run. The M0 harness must fail fast in that combination.
