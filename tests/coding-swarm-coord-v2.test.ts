@@ -915,17 +915,18 @@ describe('coord-v2 CLI registration (real processes)', () => {
     const [code] = (await once(child, 'close')) as [number]
     // A floor-only cell with nothing confirmed and budget unspent is truthfully INCONCLUSIVE (fairness gate), not a crash.
     assert.equal(code, 1, stderr)
-    assert.match(stderr, /PREMATURE_NON_BUDGET_STOP \{"engine":"coding-swarm-coord-v2"/)
+    // Cells report under the verbatim `--engines` selector (the `--out` join key), not the resolved registry id.
+    assert.match(stderr, /PREMATURE_NON_BUDGET_STOP \{"engine":"coord-v2"/)
     const doc = JSON.parse(readFileSync(out, 'utf8')) as {
       results: { engineId: string; stopReason: string }[]
     }
     assert.deepEqual(
       doc.results.map(r => [r.engineId, r.stopReason]),
-      [[ENGINE_ID, 'floor_complete']],
+      [['coord-v2', 'floor_complete']],
     )
     const planned = await plan
     assert.equal(planned.code, 0, planned.stderr)
-    assert.deepEqual(JSON.parse(planned.stdout).engines, ['coding-swarm-minimal', ENGINE_ID])
+    assert.deepEqual(JSON.parse(planned.stdout).engines, ['minimal', 'coord-v2'])
   })
 
   it('recall-canary accepts --engine coord-v2', () => {
