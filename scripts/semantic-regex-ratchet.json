@@ -38,7 +38,6 @@
     "engine/matrix-sweep-protocol-slots.ts": {"NO-SEMANTIC-REGEX": 2},
     "engine/next-action-hydrate.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "engine/persona-object-ledger.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "engine/static-route-vocab.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 3},
     "engine/workspace-apps.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "evidence-provenance.ts": {"NO-SEMANTIC-REGEX": 1},
     "graph-coordinator.ts": {"NO-SEMANTIC-REGEX": 3},

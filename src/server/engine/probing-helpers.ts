@@ -1,6 +1,4 @@
 
-import type { CodeAuditHypothesis, CodeGuidedHypothesis } from './engine-types.ts'
-
 /** Live Next.js App Router Server Action extracted during Phase-0 client-bundle analysis. */
 export interface RuntimeServerAction {
   readonly origin: string
@@ -11,20 +9,10 @@ export interface RuntimeServerAction {
 }
 
 const HEX_ACTION_ID_RE = /^[0-9a-f]{40,42}$/i
-const REPEATED_SLASH_RE = /\/{2,}/g
 
 /** True when `raw` is a live 40- or 42-hex Next.js Server Action hash (never a JS export name). */
 export function isHexActionId(raw: string | undefined): boolean {
   return typeof raw === 'string' && HEX_ACTION_ID_RE.test(raw.trim())
-}
-
-/** Resolve the concrete page path on which a live Next.js Server Action is invoked (`POST <pagePath>`). */
-export function resolveServerActionPagePath(action: Pick<RuntimeServerAction, 'pagePath' | 'pageRoute'>): string {
-  const raw = (action.pagePath ?? action.pageRoute ?? '/').trim()
-  if (!raw) return '/'
-  const withSlash = raw.startsWith('/') ? raw : `/${raw}`
-  const collapsed = withSlash.replace(REPEATED_SLASH_RE, '/')
-  return collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed
 }
 
 /** Read Phase-0 `next_server_actions` note facts persisted by `NextServerActionLedger.flush` from storage. */
@@ -63,18 +51,4 @@ export function loadRuntimeServerActionsFromStorage(
     }
   } catch { /* Phase-0 facts are additive */ }
   return out
-}
-
-export type HeaderPresenceLeadView = Partial<Pick<CodeAuditHypothesis, 'origin' | 'method' | 'pathTemplate' | 'authCheck' | 'sinkKind' | 'summary' | 'detail'>>
-  & Partial<Pick<CodeGuidedHypothesis, 'anomalyKind' | 'authStrength'>>
-
-/** True when a dossier lead indicates a header-presence-only, weak-guard, or missing-gateway auth boundary. */
-export function isHeaderPresenceOrGatewayHypothesis(h: HeaderPresenceLeadView): boolean {
-  if (h.anomalyKind === 'missing_gateway_vs_siblings' || h.anomalyKind === 'weak_guard_vs_siblings' || h.authStrength === 'header_presence_only') return true
-  const auth = typeof h.authCheck === 'string' ? h.authCheck.toLowerCase() : ''
-  if (auth.includes('header_presence_only') || auth.includes('missing_gateway_vs_siblings') || auth.includes('weak_guard_vs_siblings')) return true
-  const detail = typeof h.detail === 'string' ? h.detail.toLowerCase() : ''
-  if (detail.includes('header_presence_only') || detail.includes('missing_gateway_vs_siblings') || detail.includes('weak_guard_vs_siblings')) return true
-  const summary = typeof h.summary === 'string' ? h.summary.toLowerCase() : ''
-  return summary.includes('header_presence_only') || summary.includes('missing_gateway_vs_siblings') || summary.includes('weak_guard_vs_siblings')
 }

@@ -81,7 +81,6 @@ const TARGET_APP_BIGRAMS = [['cal', 'com']] as const
  */
 const PLATFORM_INTEGRATION_CEILINGS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   'src/server/boundary/custody/vault-secret-needles.ts': { supabase: 1 },
-  'src/server/engine/static-route-vocab.ts': { supabase: 3 },
   'src/server/public-suffix-list.ts': { supabase: 5 },
 }
 

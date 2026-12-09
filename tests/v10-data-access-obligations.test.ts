@@ -1,8 +1,7 @@
 /**
  * v10-P1 polyglot Data-Access Obligation Graph + repo-root monorepo closure (defensive QA, hermetic fixtures only).
  * Covers: TS/Prisma unscoped entity lookup, secondary-FK binding, permissive-schema mass assignment; Django / Pydantic;
- * Rails `find` + `permit!`; GORM `First`; the ORM query-scoping sibling diff; the validator vocabulary no longer treating
- * PK fetchers as validation; tRPC / GraphQL-resolver logical operations; workspace closure detection; repo_bash allowlist.
+ * Rails `find` + `permit!`; GORM `First`; the ORM query-scoping sibling diff; workspace closure detection.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,8 +13,6 @@ import { goGormAdapter, javaJpaAdapter, POLYGLOT_ORM_ADAPTERS, rubyActiveRecordA
 import { pythonDjangoSqlaAdapter } from '../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import { diffOrmQueryScoping, type OrmAccessSite } from '../src/server/engine/sibling-guard-diff.ts'
-import { buildStaticRouteMatrix } from '../src/server/engine/static-route-matrix.ts'
-import { isValidatorCall } from '../src/server/engine/static-route-vocab.ts'
 import { detectWorkspaceApps, workspaceDependencyClosure } from '../src/server/engine/workspace-apps.ts'
 
 const ALL_ADAPTERS: readonly OrmObligationAdapter[] = [tsPrismaTypeormAdapter, pythonDjangoSqlaAdapter, ...POLYGLOT_ORM_ADAPTERS]
@@ -239,18 +236,7 @@ test('ORM query-scoping sibling diff flags the one unscoped access among tenant-
   assert.deepEqual(diffOrmQueryScoping([site(1, 'a', []), site(2, 'b', ['environmentId'])]), [])
 })
 
-// ---- validator vocabulary -------------------------------------------------------------------------------------
-
-test('PK fetchers (findUnique / findFirst / findOne / findById / findByPk) no longer count as validation', () => {
-  for (const op of ['findUnique', 'findFirst', 'findOne', 'findById', 'findByPk']) {
-    assert.equal(isValidatorCall(['prisma', 'survey', op], '@prisma/client'), false, `${op} on a business model is not a validator`)
-  }
-  // A lookup against a credential store (session / API key) still proves the caller's credential.
-  assert.equal(isValidatorCall(['prisma', 'session', 'findUnique'], '@prisma/client'), true)
-  assert.equal(isValidatorCall(['db', 'apiKey', 'findFirst'], undefined), true)
-})
-
-// ---- workspace closure + logical operations -------------------------------------------------------------------
+// ---- workspace closure -------------------------------------------------------------------
 
 test('workspace closure: consumers resolve internal packages; security-bearing packages are never inert libraries', () => {
   withRepo(TS_MONOREPO, root => {
@@ -262,35 +248,5 @@ test('workspace closure: consumers resolve internal packages; security-bearing p
     assert.ok(trpc.surfaceKind !== 'library' || trpc.securitySymbols?.includes('trpc'), 'tRPC package is auditable (served surface or trpc symbols)')
     assert.ok(db.securitySymbols?.includes('orm_repository'), 'ORM package carries orm_repository symbols')
     assert.equal(ui.securitySymbols, undefined, 'pure UI package stays an inert library')
-  })
-})
-
-test('static route matrix emits tRPC procedures and NestJS GraphQL resolver operations as logical operations', () => {
-  withRepo({
-    ...TS_MONOREPO,
-    'apps/api/package.json': JSON.stringify({ name: '@acme/api', dependencies: { '@nestjs/core': '10.0.0', '@nestjs/graphql': '12.0.0' } }),
-    'apps/api/src/survey.resolver.ts': [
-      "import { Resolver, Query, Mutation, Args } from '@nestjs/graphql'",
-      "import { UseGuards } from '@nestjs/common'",
-      '@Resolver()',
-      'export class SurveyResolver {',
-      '  @Query(() => String)',
-      "  survey(@Args('id') id: string) { return id }",
-      "  @Mutation(() => String, { name: 'renameSurvey' })",
-      '  @UseGuards(GqlAuthGuard)',
-      "  rename(@Args('id') id: string) { return id }",
-      '}',
-    ].join('\n'),
-  }, root => {
-    const det = detectWorkspaceApps(root, 'acme')
-    const trpc = buildStaticRouteMatrix(det.apps.find(a => a.relRoot === 'packages/trpc')!)
-    const paths = trpc.routes.map(r => `${r.method} ${r.path}`)
-    for (const want of ['GET trpc:health', 'GET trpc:survey.byId', 'POST trpc:survey.rename']) assert.ok(paths.includes(want), `${want} missing; have ${paths.join(', ')}`)
-    assert.ok(!paths.includes('GET trpc:byId'), 'nested router procedures are emitted once with their dotted prefix')
-    const api = buildStaticRouteMatrix(det.apps.find(a => a.relRoot === 'apps/api')!)
-    const gql = api.routes.filter(r => r.kind === 'graphql_endpoint').map(r => r.path).sort()
-    assert.deepEqual(gql, ['graphql:Mutation.renameSurvey', 'graphql:Query.survey'])
-    const guarded = api.routes.find(r => r.path === 'graphql:Mutation.renameSurvey')!
-    assert.ok(guarded.guards.some(g => g.name.includes('GqlAuthGuard')))
   })
 })

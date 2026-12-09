@@ -1,51 +1,30 @@
 /**
- * Repo-level static route projection: ONE workspace audit walk (`buildWorkspaceAuditMatrix`, whose per-app matrices
- * already carry every static route) plus the repo Server Action parameter shapes, split into concrete HTTP routes and
- * logical `trpc:<proc>` procedures.
+ * Repo-level static projection: the repo Server Action parameter shapes (`extractServerActionParamShapesFromRepo`).
  *
  * The run session (`orchestration/session-static-surface.ts`) builds it once per run and holds it for the session's
- * lifetime, so every consumer that enriches routes from the same repo (the `--no-llm` / agentic matrix sweep and the
- * Turn-1 App Knowledge Index briefing via `enrichMatrixSweepRoutes`) reads the held projection instead of re-walking
- * the workspace. Outside a session (unit harnesses) the same builder runs on demand.
+ * lifetime, so every consumer that pairs Server Actions from the same repo (session pairing and the matrix sweep via
+ * `enrichMatrixSweepRoutes`) reads the held projection instead of re-walking the workspace. Outside a session (unit
+ * harnesses) the same builder runs on demand. HTTP routes come from the session's declared-spec route IR and
+ * observed wire traffic, never from a host-side framework route harvester.
  */
-import { buildWorkspaceAuditMatrix, type WorkspaceAuditMatrix } from './multirepo-layout.ts'
 import {
   extractServerActionParamShapesFromRepo,
   type ServerActionParamShape,
 } from './next-action-hydrate.ts'
 
 export interface StaticRouteProjection {
-  /** The workspace audit matrix (tRPC mount resolution reads its app layout); undefined when the walk failed. */
-  readonly audit: WorkspaceAuditMatrix | undefined
-  readonly httpRoutes: ReadonlyArray<{ readonly method: string; readonly path: string }>
-  readonly trpcProcedures: ReadonlyArray<{ readonly method: string; readonly proc: string }>
   readonly serverActionShapes: readonly ServerActionParamShape[]
 }
 
-const TRPC_PREFIX = 'trpc:'
-
 /** Build the projection for `repoDir` (advisory: an unreadable workspace degrades to an empty projection). */
 function buildStaticRouteProjection(repoDir: string): StaticRouteProjection {
-  let audit: WorkspaceAuditMatrix | undefined
-  const httpRoutes: Array<{ method: string; path: string }> = []
-  const trpcProcedures: Array<{ method: string; proc: string }> = []
-  try {
-    audit = buildWorkspaceAuditMatrix(repoDir)
-    for (const r of audit.routes) {
-      if (r.path.startsWith(TRPC_PREFIX))
-        trpcProcedures.push({ method: r.method, proc: r.path.slice(TRPC_PREFIX.length) })
-      else if (r.path.startsWith('/')) httpRoutes.push({ method: r.method, path: r.path })
-    }
-  } catch {
-    /* advisory: a failed walk contributes no static routes */
-  }
   let serverActionShapes: ServerActionParamShape[] = []
   try {
     serverActionShapes = extractServerActionParamShapesFromRepo(repoDir)
   } catch {
     /* advisory */
   }
-  return { audit, httpRoutes, trpcProcedures, serverActionShapes }
+  return { serverActionShapes }
 }
 
 /** Session-held projections by repo dir (ref-counted: concurrent runs over one repo share one projection). */

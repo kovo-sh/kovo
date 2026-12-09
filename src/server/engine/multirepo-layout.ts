@@ -1,30 +1,14 @@
 /**
  * Multi-repo white-box workspace layout (`<owner>/<repo>/...` parent dirs produced when a project links
- * several GitHub repos). Shared by the session static route projection (`static-route-projection.ts`) and
- * `auth-xray.ts` so every white-box consumer agrees on: (1) which directories are independent repo roots, (2) a
- * distinct per-repo service key (never collapsing every repo under its `<owner>`), (3) fair-share per-repo walk /
- * pack budgets so no alphabetically-early repo starves the rest, and (4) the workspace audit matrix (per-app static
- * route x auth x sink matrices). Deployed-app scoping lives in `discovery/workspace-scope.ts`. Zero hardcoded app or
- * domain names; no network; no code execution.
+ * several GitHub repos). Shared by the run session static surface and live adapters so every white-box consumer
+ * agrees on: (1) which directories are independent repo roots and (2) a distinct per-repo service key (never
+ * collapsing every repo under its `<owner>`). Deployed-app scoping lives in `discovery/workspace-scope.ts`. Zero
+ * hardcoded app or domain names; no network; no code execution.
  */
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import {
-  bindUnmappedServicesByName, matchAppToOrigins, sharedNameTokens,
-  type AppOriginMatch, type AppOriginMatchInput, type NamedServiceOriginMapping,
-} from '../core/url/app-origin-match.ts'
-import { buildStaticRouteMatrix, type StaticRouteEntry, type StaticRouteMatrix } from './static-route-matrix.ts'
-import type { SiblingGuardAnomaly } from './sibling-guard-diff.ts'
-import { detectWorkspaceApps, type WorkspaceAppUnit } from './workspace-apps.ts'
+import { join } from 'node:path'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import type { Store } from '../store.ts'
-
-export type { StaticRouteEntry, StaticRouteMatrix, StaticRouteKind, StaticSinkTag, StaticGuardRef, StaticAuthCall, StaticSinkHit, StaticConfigSignal } from './static-route-matrix.ts'
-export type { SiblingGuardAnomaly, SiblingGuardAnomalyType, SuggestedAuthState } from './sibling-guard-diff.ts'
-export type { WorkspaceAppUnit, WorkspaceDetection, WorkspaceFramework, WorkspaceSurfaceKind } from './workspace-apps.ts'
-// The name-token app -> origin matcher lives in `core` (shared with Phase-0 discovery); re-exported for v9 callers.
-export { bindUnmappedServicesByName, matchAppToOrigins, sharedNameTokens }
-export type { AppOriginMatch, AppOriginMatchInput, NamedServiceOriginMapping }
 
 export interface RepoRoot {
   /** Posix path of the repo root relative to the workspace root (`owner/repo` or `repo`). */
@@ -41,8 +25,6 @@ export interface RepoLayout {
   readonly repos: readonly RepoRoot[]
 }
 const MAX_LAYOUT_REPOS = 256
-// Workspace audit matrix ceiling: whole-workspace file budget (OOM / wall-clock).
-const MAX_WORKSPACE_AUDIT_FILES = 24_000
 
 const REPO_MARKERS: readonly string[] = [
   '.git', 'package.json', 'go.mod', 'pyproject.toml', 'requirements.txt', 'setup.py', 'Pipfile', 'Cargo.toml', 'Gemfile',
@@ -116,77 +98,6 @@ export function repoForRelPath(layout: RepoLayout | undefined, relPath: string):
     if ((norm === r.relRoot || norm.startsWith(`${r.relRoot}/`)) && (!best || r.relRoot.length > best.relRoot.length)) best = r
   }
   return best
-}
-
-export interface WorkspaceAuditApp {
-  /** Service key of the owning repo (`RepoRoot.key`, or the lowercase root dir name for a single repo). */
-  readonly repoKey: string
-  /** Workspace-relative posix app root (`''` when the workspace root is itself a single-app repo). */
-  readonly relRoot: string
-  readonly unit: WorkspaceAppUnit
-}
-
-export interface WorkspaceAuditMatrix {
-  readonly apps: readonly WorkspaceAuditApp[]
-  readonly matrices: readonly StaticRouteMatrix[]
-  readonly routes: readonly StaticRouteEntry[]
-  readonly anomalies: readonly SiblingGuardAnomaly[]
-  /** App ids whose per-app walk hit its safety ceiling. */
-  readonly truncatedApps: readonly string[]
-  /** Apps skipped or shortened because the whole-workspace ceiling was reached. */
-  readonly workspaceTruncated: boolean
-}
-
-export interface WorkspaceAuditOptions {
-  readonly layout?: RepoLayout
-  /** Restrict to these repo keys (default: every repo). */
-  readonly repoKeys?: ReadonlySet<string>
-  readonly maxFilesPerApp?: number
-  readonly maxBytesPerApp?: number
-  readonly maxTotalFiles?: number
-  /** Skip pure `library` workspace units (default false: every unit is indexed). */
-  readonly skipLibraries?: boolean
-}
-
-const joinRel = (a: string, b: string): string => (a ? (b ? `${a}/${b}` : a) : b)
-
-/**
- * Split every repo in the workspace into monorepo app units and build each unit's full static
- * route x middleware x auth x sink matrix plus its sibling-guard anomalies. Works for both `single`
- * (the workspace root is one repo, possibly a monorepo) and `repo_parent` layouts.
- */
-export function buildWorkspaceAuditMatrix(rootDir: string, opts: WorkspaceAuditOptions = {}): WorkspaceAuditMatrix {
-  let root: string
-  try { root = realpathSync(rootDir) } catch { return { apps: [], matrices: [], routes: [], anomalies: [], truncatedApps: [], workspaceTruncated: false } }
-  const layout = opts.layout ?? detectRepoLayout(root)
-  const repos: Array<{ key: string; relRoot: string; name: string }> = layout.kind === 'repo_parent'
-    ? layout.repos.map(r => ({ key: r.key, relRoot: r.relRoot, name: r.name }))
-    : [{ key: basename(root).toLowerCase(), relRoot: '', name: basename(root) }]
-  const apps: WorkspaceAuditApp[] = [], matrices: StaticRouteMatrix[] = [], truncatedApps: string[] = []
-  let remaining = Math.max(1, Math.floor(opts.maxTotalFiles ?? MAX_WORKSPACE_AUDIT_FILES)), workspaceTruncated = false
-  for (const repo of repos) {
-    if (opts.repoKeys && !opts.repoKeys.has(repo.key)) continue
-    const detection = detectWorkspaceApps(join(root, repo.relRoot), repo.name)
-    workspaceTruncated ||= detection.truncated
-    const unitRoots = detection.apps.map(a => a.absRoot)
-    for (const unit of detection.apps) {
-      if (opts.skipLibraries && unit.surfaceKind === 'library') continue
-      if (remaining <= 0) { workspaceTruncated = true; break }
-      const relRoot = joinRel(repo.relRoot, unit.relRoot)
-      const nested = unitRoots.filter(r => r !== unit.absRoot && r.startsWith(`${unit.absRoot}/`))
-      const m = buildStaticRouteMatrix(unit, {
-        pathPrefix: relRoot, skipAbsDirs: nested, maxFiles: Math.min(remaining, opts.maxFilesPerApp ?? Number.POSITIVE_INFINITY),
-        ...(opts.maxBytesPerApp !== undefined ? { maxBytes: opts.maxBytesPerApp } : {}),
-      })
-      remaining -= m.telemetry.filesScanned
-      if (m.telemetry.truncated) truncatedApps.push(unit.appId)
-      apps.push({ repoKey: repo.key, relRoot, unit })
-      matrices.push(m)
-    }
-  }
-  return {
-    apps, matrices, routes: matrices.flatMap(m => m.routes), anomalies: matrices.flatMap(m => m.anomalies), truncatedApps, workspaceTruncated,
-  }
 }
 
 /** Resolve the run's white-box repo root: the single mounted repo directly, else the multi-repo `<owner>/<repo>` parent. */

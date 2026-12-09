@@ -93,13 +93,6 @@ export const BUG_MUSEUM_FAULTS: readonly BugMuseumFault[] = [
     expectedRows: ['monorepo-closure-reads'],
   },
   {
-    id: 'findunique-validator-whitelist', bugClass: 'orm-unguarded-pk-lookup',
-    file: 'src/server/engine/static-route-vocab.ts',
-    find: "if (PK_FETCHERS.has(lower)) return chain.slice(0, -1).some(seg => CREDENTIAL_STORE_MODELS.has(seg.toLowerCase().split('_').join('')))",
-    replace: 'if (PK_FETCHERS.has(lower)) return true',
-    expectedRows: ['orm-ts-vulnerable', 'orm-ts-clean'],
-  },
-  {
     id: 'permissive-schema-omission', bugClass: 'orm-unguarded-pk-lookup',
     file: 'src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts',
     find: "if (m[2] === 'looseObject' || tail.startsWith('.passthrough(')",

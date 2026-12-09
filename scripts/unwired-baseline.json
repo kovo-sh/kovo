@@ -83,8 +83,6 @@
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
     "src/server/engine/coding-swarm/swarm-floor.ts::scriptOracleRedirect",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
-    "src/server/engine/probing-helpers.ts::isHeaderPresenceOrGatewayHypothesis",
-    "src/server/engine/probing-helpers.ts::resolveServerActionPagePath",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
     "src/server/github-auth.ts::DEFAULT_GITHUB_PAT_PATH",
@@ -337,18 +335,6 @@
       "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
       "owner": "agents/c21-w1b-swarm-cutover",
       "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/engine/probing-helpers.ts::isHeaderPresenceOrGatewayHypothesis",
-      "owner": "c22-w0c-prompt-budget-purge",
-      "ticket": "C22-W0C-PROMPT-VIEW-PURGE-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/engine/probing-helpers.ts::resolveServerActionPagePath",
-      "owner": "c22-w0c-prompt-budget-purge",
-      "ticket": "C22-W0C-PROMPT-VIEW-PURGE-CASCADE-ORPHANS",
       "expires": "2026-12-19"
     },
     {

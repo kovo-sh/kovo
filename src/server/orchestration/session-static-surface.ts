@@ -9,7 +9,7 @@
  *   4. policy model (walked ONCE inside the deployed scope and reused by `verify_finding` premise resolution) + ORM
  *      data-access obligations (+ disk GraphQL SDL operations);
  *   5. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR + scope;
- *   6. the repo static route projection the matrix sweep / knowledge index enrich routes from (held for the session);
+ *   6. the repo Server Action shape projection the matrix sweep pairs actions from (held for the session);
  *   7. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
@@ -407,8 +407,6 @@ export function buildSessionStaticSurface(
     policyMountPrefixes: mountPrefixes.length,
     restrictedFieldPremises: surface.restrictedFieldPremises.length,
     sinkHypotheses: surface.sinkHypotheses.length,
-    staticRoutes: projectionStage.value?.projection.httpRoutes.length ?? 0,
-    trpcProcedures: projectionStage.value?.projection.trpcProcedures.length ?? 0,
     ...labProvisioningCounts(run.id),
   })
   return surface

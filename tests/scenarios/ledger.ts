@@ -8,8 +8,7 @@
  *   2. `monorepo-closure`     the hunters' repo-root source jail (`loadJailedSourceLines`) over a materialized workspace
  *                             repo with workspace detection + dependency closure (`packages/*` reads, escapes denied).
  *   3. `orm-obligations`      `collectDataAccessObligations` with every production ORM adapter + the sibling scoping
- *                             diff, over TS (Prisma / Zod), Python (Django), and Ruby (ActiveRecord) twins, plus the
- *                             static-route validator vocabulary (PK fetchers are never validation).
+ *                             diff, over TS (Prisma / Zod), Python (Django), and Ruby (ActiveRecord) twins.
  *   4. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
  *                             (distinct procedures / actions never collapse onto one `OperationKey`).
  *
@@ -25,7 +24,6 @@ import { POLYGLOT_ORM_ADAPTERS } from '../../src/server/discovery/audit/orm-adap
 import { pythonDjangoSqlaAdapter } from '../../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import { diffOrmQueryScoping } from '../../src/server/engine/sibling-guard-diff.ts'
-import { isValidatorCall } from '../../src/server/engine/static-route-vocab.ts'
 import { loadJailedSourceLines } from '../../src/server/engine/source-tools.ts'
 import { detectWorkspaceApps, workspaceDependencyClosure } from '../../src/server/engine/workspace-apps.ts'
 import {
@@ -95,12 +93,12 @@ export const LEDGER_ROWS: readonly LedgerRow[] = [
       'orm:typescript:unscoped_entity_lookup:getSurvey', 'orm:typescript:unverified_secondary_fk_binding:createSurvey',
       'orm:typescript:permissive_schema_mass_assignment:renameSurvey',
     ],
-    mustNotFind: ['orm:typescript:unscoped_entity_lookup:listSurveys', 'orm:typescript:unscoped_entity_lookup:countSurveys', 'orm:validator:prisma.survey.*'],
+    mustNotFind: ['orm:typescript:unscoped_entity_lookup:listSurveys', 'orm:typescript:unscoped_entity_lookup:countSurveys'],
   },
   {
     id: 'orm-ts-clean', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'clean', fixture: 'orm:ts:clean',
-    mustFind: ['orm:validator:prisma.session.findUnique', 'orm:scanned:typescript'],
-    mustNotFind: ['orm:typescript:*', 'orm:validator:prisma.survey.*'],
+    mustFind: ['orm:scanned:typescript'],
+    mustNotFind: ['orm:typescript:*'],
   },
   {
     id: 'orm-py-vulnerable', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'vulnerable', fixture: 'orm:py:vulnerable',
@@ -237,9 +235,6 @@ async function runMonorepoScenario(): Promise<Set<string>> {
 }
 
 const ORM_ADAPTERS: readonly OrmObligationAdapter[] = [tsPrismaTypeormAdapter, pythonDjangoSqlaAdapter, ...POLYGLOT_ORM_ADAPTERS]
-const VALIDATOR_PROBES: ReadonlyArray<readonly string[]> = [
-  ['prisma', 'survey', 'findUnique'], ['prisma', 'survey', 'findFirst'], ['prisma', 'session', 'findUnique'],
-]
 
 async function runOrmScenario(files: FileMap, language: string): Promise<Set<string>> {
   return withTempRepo(files, repoRoot => {
@@ -248,7 +243,6 @@ async function runOrmScenario(files: FileMap, language: string): Promise<Set<str
     for (const e of report.adapterErrors) signals.add(`orm:adapter-error:${e.split(':')[0]}`)
     if (report.filesScanned > 0 && report.tenantModels > 0) signals.add(`orm:scanned:${language}`)
     for (const o of report.obligations) signals.add(`orm:${o.language}:${o.kind}:${o.enclosingSymbol}`)
-    for (const chain of VALIDATOR_PROBES) if (isValidatorCall(chain, '@prisma/client')) signals.add(`orm:validator:${chain.join('.')}`)
     return signals
   })
 }
