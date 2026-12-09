@@ -9,6 +9,9 @@
  *   - `unavailable`: the scorecard has no `violations[]` (or a violation without a string `code`). Fails closed:
  *     a missing violation list never reads as "no fairness violations".
  *
+ * `fairnessGateFailures` turns every violation with a blocking code (liveness lost, premature non-budget stop,
+ * failed vuln/twin cell, cohort asymmetry) into a `fairness_violation` canary gate failure.
+ *
  * Real TypeScript (`.mts`), run natively by Node's type stripping: no enums, no parameter properties.
  */
 
@@ -107,4 +110,38 @@ export function canaryFairnessFromRace(raceDoc: unknown): CanaryFairness {
     violations,
     cells: records.map(cellOf),
   }
+}
+
+/** Race fairness codes that make a canary inconclusive: a broken or unfair race can never read as PASS. */
+const BLOCKING_FAIRNESS_CODES: ReadonlySet<string> = new Set([
+  'TARGET_LIVENESS_LOST',
+  'PREMATURE_NON_BUDGET_STOP',
+  'TWIN_CELL_FAILED',
+  'VULN_CELL_FAILED',
+  'COHORT_ASYMMETRY',
+])
+
+interface CanaryGateFailure {
+  readonly engine: string | null
+  readonly reason: 'fairness_violation'
+  readonly detail: string
+}
+
+/**
+ * Pure: one `fairness_violation` gate failure per scorecard violation carrying a blocking code (attributed to its
+ * engine). Absent (no scorecard read) and `unavailable` add none here: the gate's own row checks decide those.
+ */
+export function fairnessGateFailures(
+  fairness: CanaryFairness | null | undefined,
+): readonly CanaryGateFailure[] {
+  if (fairness == null || fairness.kind === 'unavailable') return []
+  return fairness.violations
+    .filter(v => BLOCKING_FAIRNESS_CODES.has(v.code))
+    .map(v => ({
+      engine: v.engineId,
+      reason: 'fairness_violation',
+      detail: [v.code, v.target && `target=${v.target}`, v.host && `host=${v.host}`, v.detail]
+        .filter(Boolean)
+        .join(' '),
+    }))
 }

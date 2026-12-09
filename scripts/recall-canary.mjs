@@ -32,7 +32,8 @@
  *      when every cell reports it), `exit=127` tool results, and the top
  *      `{ oracle, failedStage, reasonCode }` prove-rejection tuples. Raw tool text never leaves SQLite.
  *   4. Gate (`evaluateCanaryGate`): exit 0 ONLY when every requested engine has `confirmed >= 1`, `twinFp === 0`,
- *      `exit127 === 0`, `proveCalls >= 1` (and, with a twin, a twin cell that actually ran); else exit 1 with
+ *      `exit127 === 0`, `proveCalls >= 1` (and, with a twin, a twin cell that actually ran) and the race scorecard
+ *      carries no blocking fairness code (`fairness_violation`: an inconclusive race never passes); else exit 1 with
  *      structured `failures[]` + `cassetteDir` in `--out`. Missing telemetry fails closed (`telemetry_unavailable`).
  *
  * Cassettes: recording defaults to `<runDir>/cassettes`. When supported, the foundry cluster runner forwards the
@@ -52,10 +53,11 @@ import {
   lastJsonLine,
   loadTargetManifest,
   parsePreflightReport,
+  readJsonOrNull,
   snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
 import { parseCellResultV1 } from './lib/harness-contracts.mts'
-import { canaryFairnessFromRace } from './lib/recall-canary-fairness.mts'
+import { canaryFairnessFromRace, fairnessGateFailures } from './lib/recall-canary-fairness.mts'
 import { canarySyncStep, syncCanaryRemote } from './lib/recall-canary-sync.mts'
 import { ENGINE_ALIASES, resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
@@ -480,9 +482,9 @@ export function mergeCanaryRows(raceRows, telemetry) {
 /**
  * Fail-closed gate: PASS only when every requested engine has a row with `confirmed >= 1`, `twinFp === 0`,
  * `exit127 === 0`, `proveCalls >= 1`, >= 1 readable and 0 unreadable transcript sessions and (with a twin) a
- * twin cell that ran. Each violation is one failure.
+ * twin cell that ran, and no blocking race `fairness` code. Each violation is one failure.
  */
-export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true } = {}) {
+export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true, fairness } = {}) {
   const failures = []
   const fail = (engine, reason, detail) => failures.push({ engine, reason, detail })
   const byEngine = new Map(rows.map(r => [r.engine, r]))
@@ -515,6 +517,7 @@ export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true } = 
     if (r.exit127 !== 0) fail(engine, 'exit_127', `exit127=${r.exit127}`)
     if (!(r.proveCalls >= 1)) fail(engine, 'prove_calls_zero', `proveCalls=${r.proveCalls}`)
   }
+  failures.push(...fairnessGateFailures(fairness))
   return { pass: failures.length === 0, failures }
 }
 
@@ -556,14 +559,6 @@ export function runArgv(argv, { cwd = REPO_ROOT, env = process.env, stream = fal
     child.on('error', err => res({ code: 127, stdout, error: err.code ?? 'spawn_error' }))
     child.on('close', code => res({ code: code ?? 1, stdout }))
   })
-}
-
-const readJsonOrNull = path => {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return null
-  }
 }
 
 /** Preflight against an ephemeral data-dir snapshot (never the live dir or its process lock); always cleaned. */
@@ -716,6 +711,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
   const gate = evaluateCanaryGate(report.rows, {
     engines: plan.engines,
     includeCleanTwin: plan.twin !== null,
+    fairness: report.fairness,
   })
   if (race.code !== 0)
     gate.failures.unshift({

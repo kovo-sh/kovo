@@ -148,7 +148,8 @@ static_checks_declare() {
   static_check "test-shape source-text regex ratchet" node scripts/check-test-shape.ts
   static_check "security-optional & test-seam boundary ratchet" node scripts/check-security-optional.ts
   # SEAM-ADT-AUDIT a (<1s, parser-only): no NEW optional callables / runtime controls on port & seam types.
-  if [[ -f scripts/check-port-optionality.mts && -f scripts/port-optionality-baseline.json ]]; then
+  # Registered whenever the script exists — a deleted baseline must exit 2, never skip the ratchet.
+  if [[ -f scripts/check-port-optionality.mts ]]; then
     static_check "port/seam optionality shrink-only ratchet" node scripts/check-port-optionality.mts
   fi
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
