@@ -180,7 +180,8 @@
     "oob-negative-claim-not-oracle-fp"
   ],
   "claims/terminal_impact_unproven": [
-    "s1-impact-only-pending-draft-stub-neon-fp"
+    "s1-impact-only-pending-draft-stub-neon-fp",
+    "sl2-05-worker-oracle-events-impact-label-fp"
   ],
   "dag_topology/-": [
     "bh11-fp-state-witness-untrusted-evidence-role",
