@@ -212,6 +212,8 @@ for (const protocol of ['responses', 'messages'] as const) {
       settings: { endpoint: 'http://127.0.0.1:' + address.port, model: 'synthetic', protocol, key },
       secrets: personaSecretsList,
       scenario: 'coordinator',
+      roleAffinity: 'fast',
+      thinkingLevel: 'off',
       signal: AbortSignal.timeout(8_000),
       record: call => recorded.push(call),
       onUsage: usage => usages.push(usage),
@@ -384,6 +386,8 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
     prompt: 'Analyze target.',
     profiles: initialProfiles,
     scenario: 'coordinator',
+    roleAffinity: 'fast',
+    thinkingLevel: 'off',
     signal: AbortSignal.timeout(8_000),
     onProfileFailure: (id, err, hard) => {
       failures.push({ id, hard })

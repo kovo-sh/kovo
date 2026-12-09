@@ -11,7 +11,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { scenarioInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import {
   DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES,
   finalizeHopCheckpointBrief,
@@ -175,10 +174,6 @@ test('Move3.3: low-privilege-first persona ordering beats alphabetical admin-fir
     sorted.map(p => p.handle),
     ['guest_0', 'viewer_1', 'editor_1', 'manager_1', 'member_b', 'admin_a', 'owner_root', 'tenant_admin'],
   )
-
-  // Verify prompt guidance carries both SF-C3 low-priv-first and SF-C2/SF-C4 closure evidence directives.
-  assert.match(scenarioInstructions['worker-investigation'], /lowest-privilege persona first/i)
-  assert.match(scenarioInstructions['worker-investigation'], /single 403\/404 probe/i)
 })
 
 // ============================================================================

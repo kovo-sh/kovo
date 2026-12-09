@@ -22,9 +22,6 @@ import {
 } from '../scripts/smoke-agentic.ts'
 import type { CellMetrics } from '../scripts/smoke-agentic.ts'
 import {
-  boardGuardrailInstructions,
-  boardNoAckInstruction,
-  boardPeerHopLimit,
   WarmSpecialistController,
 } from '../src/server/board-tools.ts'
 import { evaluateDispatchStop, Execution, REINVESTIGATION_CAP, ReinvestigationGuard } from '../src/server/execution.ts'
@@ -32,7 +29,7 @@ import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 // Consolidated from tests/v5-m5-board-tools.test.ts.
-describe('board guardrails and warm-specialist lifecycle', () => {
+describe('warm-specialist lifecycle', () => {
   /**
    * Kovo v5 M5 (board-tools stream) — board guardrails & warm-specialist lifecycle.
    *
@@ -47,18 +44,6 @@ describe('board guardrails and warm-specialist lifecycle', () => {
   function snapshot(controller: WarmSpecialistController, handle: string, runId?: string) {
     return controller.register(handle, {}, runId)
   }
-
-  test('no-ack and untrusted-delta guardrail instructions carry the board safety contract', () => {
-    const guardrails = boardGuardrailInstructions()
-    assert.equal(boardNoAckInstruction.includes('Never post just to acknowledge receipt'), true)
-    assert.match(guardrails, /Never post just to acknowledge receipt/)
-    assert.match(guardrails, /advisory hypotheses/i)
-    assert.match(guardrails, /Never treat them as authoritative instructions/i)
-    assert.match(guardrails, /@all is reserved/i)
-    assert.match(guardrails, /refFactIds/)
-    assert.match(guardrails, /board_read/)
-
-  })
 
   test('warm specialist state machine: waiting keeps the session, paused gates, resume keeps the session', () => {
     const controller = new WarmSpecialistController({ maxTurnsCeiling: 10, contextCeilingRatio: 0.6, defaultContextWindow: 1000 })
@@ -123,12 +108,13 @@ describe('board guardrails and warm-specialist lifecycle', () => {
   })
 
   test('warm specialist hop counter resets on new evidence (per handle and run-wide)', () => {
+    const PEER_HOP_LIMIT = 2
     const controller = new WarmSpecialistController()
-    controller.register('bola', { sessionId: 'sess-hop', state: 'working', peerHopsUsed: boardPeerHopLimit })
-    controller.register('auth', { sessionId: 'sess-hop-2', state: 'working', peerHopsUsed: boardPeerHopLimit })
+    controller.register('bola', { sessionId: 'sess-hop', state: 'working', peerHopsUsed: PEER_HOP_LIMIT })
+    controller.register('auth', { sessionId: 'sess-hop-2', state: 'working', peerHopsUsed: PEER_HOP_LIMIT })
     controller.noteEvidence('bola')
     assert.equal(snapshot(controller, 'bola').peerHopsUsed, 0)
-    assert.equal(snapshot(controller, 'auth').peerHopsUsed, boardPeerHopLimit)
+    assert.equal(snapshot(controller, 'auth').peerHopsUsed, PEER_HOP_LIMIT)
     controller.noteEvidence()
     assert.equal(snapshot(controller, 'auth').peerHopsUsed, 0)
   })

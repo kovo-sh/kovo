@@ -2,12 +2,11 @@
  * Regression suite for CLAUDE_AUDIT_R2 WS-7:
  *  - R2-H-2: Provider pool per-candidate API key isolation across round-robin, failover,
  *            mixed protocols (responses <-> messages <-> openrouter), and poisoned caller opts.
- *  - H-25:   Exact-only scrubbing on executable tool arguments (`derive_evidence.command`),
- *            `headers.Cookie` preservation in `llm_tool_args`, and exact-only Anthropic
+ *  - H-25:   `headers.Cookie` preservation in `llm_tool_args` and exact-only Anthropic
  *            `signature` streaming channel.
  *  - H-8:    Live model-boundary secret scrubbing (dynamic getter) so secrets rotated/minted
- *            mid-run are immediately scrubbed from tool outputs, outbound provider requests,
- *            and inbound provider streams.
+ *            mid-run are immediately scrubbed from outbound provider requests and inbound
+ *            provider streams.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -77,34 +76,6 @@ function responsesTextTurn(text: string): string {
         status: 'completed',
         output: [item],
         usage: { input_tokens: 20, output_tokens: 10 },
-      },
-    },
-  ])
-}
-
-function responsesToolCallTurn(callId: string, name: string, args: Record<string, unknown>): string {
-  const argsJson = JSON.stringify(args)
-  const item = {
-    type: 'function_call',
-    id: `fc_${callId}`,
-    call_id: callId,
-    name,
-    arguments: argsJson,
-    status: 'completed',
-  }
-  return responsesSse([
-    { type: 'response.created', response: { id: `resp_${callId}`, status: 'in_progress' } },
-    { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '', status: 'in_progress' } },
-    { type: 'response.function_call_arguments.delta', output_index: 0, delta: argsJson },
-    { type: 'response.function_call_arguments.done', output_index: 0, arguments: argsJson },
-    { type: 'response.output_item.done', output_index: 0, item },
-    {
-      type: 'response.completed',
-      response: {
-        id: `resp_${callId}`,
-        status: 'completed',
-        output: [item],
-        usage: { input_tokens: 25, output_tokens: 15 },
       },
     },
   ])
@@ -493,7 +464,7 @@ describe('H-25: Non-destructive executable tool arguments and llm_tool_args Cook
 // ============================================================================
 
 describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid-run', () => {
-  test('agentTurn scrubs secrets rotated mid-run across tool outputs, outbound requests, and inbound streams', async t => {
+  test('agentTurn scrubs secrets rotated mid-run across outbound requests and inbound streams', async t => {
     const env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
     t.after(() => env[Symbol.dispose]())
 
@@ -508,22 +479,14 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
     ]
 
     const receivedRequestBodies: string[] = []
-    let turnCount = 0
-
     const server = createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', c => chunks.push(Buffer.from(c)))
       req.on('end', () => {
         receivedRequestBodies.push(Buffer.concat(chunks).toString('utf8'))
-        turnCount += 1
+        // Simulate mid-run session rotation minting a brand new secret while the turn streams.
+        liveSecrets.push({ value: rotatedSecret, placeholder: '[persona:actor:rotated]' })
         res.writeHead(200, { 'content-type': 'text/event-stream' })
-        if (turnCount === 1) {
-          res.end(responsesToolCallTurn('call_rot_1', 'derive_evidence', {
-            command: 'rg -n "token=" /evidence/sample.txt',
-          }))
-          return
-        }
-        // Turn 2: model attempts to echo the rotated secret in its final answer
         res.end(responsesTextTurn(`Completed analysis with ${rotatedSecret} and ${rotatedB64}.`))
       })
     }).listen(0, '127.0.0.1')
@@ -534,7 +497,6 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
     })
     const port = (server.address() as AddressInfo).port
 
-    let observedCmd = ''
     const answer = await agentTurn({
       directory: dir,
       sessionId: 'ws7-live-scrub-session',
@@ -545,34 +507,20 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
         protocol: 'responses',
         key: 'sk-h8-local-fixture-key-1234',
       },
-      scenario: 'worker-investigation',
-      prompt: `Investigate target using ${initialSecret}.`,
+      scenario: 'coordinator',
+      roleAffinity: 'fast',
+      thinkingLevel: 'off',
+      prompt: `Summarize status using ${initialSecret}.`,
       signal: AbortSignal.timeout(10_000),
-      maxTurns: 4,
       secrets: () => liveSecrets,
-      derive: async command => {
-        observedCmd = command
-        // Simulate mid-run session rotation minting a brand new secret!
-        liveSecrets.push({ value: rotatedSecret, placeholder: '[persona:actor:rotated]' })
-        return `rotated=${rotatedSecret} b64=${rotatedB64}`
-      },
     })
 
-    // H-25 check inside live agentTurn: derive_evidence command was NOT heuristically mangled
-    assert.equal(observedCmd, 'rg -n "token=" /evidence/sample.txt')
-
-    // H-8 checks:
-    assert.equal(receivedRequestBodies.length, 2)
-    // Turn 1 request scrubbed initialSecret
-    assert.ok(!receivedRequestBodies[0]!.includes(initialSecret), 'Turn 1 request must not leak initial secret')
+    // H-8: the outbound request scrubbed the initial secret.
+    assert.equal(receivedRequestBodies.length, 1)
+    assert.ok(!receivedRequestBodies[0]!.includes(initialSecret), 'request must not leak initial secret')
     assert.ok(receivedRequestBodies[0]!.includes('[persona:actor:init]'))
 
-    // Turn 2 request scrubbed rotatedSecret from the tool output!
-    assert.ok(!receivedRequestBodies[1]!.includes(rotatedSecret), 'Turn 2 outbound request must NOT contain mid-run rotated secret')
-    assert.ok(!receivedRequestBodies[1]!.includes(rotatedB64), 'Turn 2 outbound request must NOT contain base64 of mid-run rotated secret')
-    assert.ok(receivedRequestBodies[1]!.includes('[persona:actor:rotated]'))
-
-    // Inbound response stream scrubbed rotatedSecret live before returning the answer!
+    // Inbound response stream scrubbed the secret minted mid-run before returning the answer.
     assert.ok(!answer.includes(rotatedSecret), 'answer must NOT contain mid-run rotated secret')
     assert.ok(!answer.includes(rotatedB64), 'answer must NOT contain base64 of mid-run rotated secret')
     assert.ok(answer.includes('[persona:actor:rotated]'))

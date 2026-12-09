@@ -61,6 +61,7 @@
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
+    "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
     "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
@@ -125,7 +126,6 @@
     "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
-    "src/server/runtime/agent/agent-prompts.ts::workerInput",
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
@@ -160,6 +160,12 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
+      "owner": "bl-r5-stream-4",
+      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
+      "expires": "2026-12-23"
+    },
     {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",
@@ -495,12 +501,6 @@
       "owner": "agents/c21-w1b-swarm-cutover",
       "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/runtime/agent/agent-prompts.ts::workerInput",
-      "owner": "test-tuneup-2-dead-tests",
-      "ticket": "TEST-TUNEUP-2-CAPTURE-MODEL-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",

@@ -32,7 +32,6 @@ import {
   replayStepSchema,
   sqlBooleanDiffReplaySpecSchema,
 } from '../src/replay-spec.ts'
-import { roleAffinityForScenario } from '../src/server/runtime/agent/agent-prompts.ts'
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
@@ -4430,14 +4429,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(pool[1].name, 'AnyHigherPrio')
   })
 
-  test('T2-25c: Code Audit & Patch roles route to reasoning; Specialist routes to tactical', async () => {
-    assert.equal(roleAffinityForScenario('code-auditor'), 'reasoning')
-    assert.equal(roleAffinityForScenario('patch-author'), 'reasoning')
-    assert.equal(roleAffinityForScenario('worker-investigation'), 'tactical')
-    assert.equal(roleAffinityForScenario('worker-analysis'), 'fast')
-    assert.equal(roleAffinityForScenario('compactor'), 'fast')
-  })
-
   test('T2-25d: privateModelProfiles and listModelProfiles expose roleAffinity cleanly without keys', async (t) => {
     const { storage } = makeStore(t)
     await saveModelProfile({
@@ -5368,9 +5359,9 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     await saveModelProfile({ ...base, name: 'ReasonProf', priority: 100, roleAffinity: 'reasoning' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
     await saveModelProfile({ ...base, name: 'TacticalProf', priority: 100, roleAffinity: 'tactical' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
     await saveModelProfile({ ...base, name: 'FastProf', priority: 100, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
-    assert.equal(resolvePool(roleAffinityForScenario('code-auditor'), storage)[0].name, 'ReasonProf')
-    assert.equal(resolvePool(roleAffinityForScenario('worker-investigation'), storage)[0].name, 'TacticalProf')
-    assert.equal(resolvePool(roleAffinityForScenario('worker-analysis'), storage)[0].name, 'FastProf')
+    assert.equal(resolvePool('reasoning', storage)[0].name, 'ReasonProf')
+    assert.equal(resolvePool('tactical', storage)[0].name, 'TacticalProf')
+    assert.equal(resolvePool('fast', storage)[0].name, 'FastProf')
   })
 
   test('T3-28: Legacy v3 kovo.sqlite opened by v4 Store auto-migrates losslessly and completes v4 ops', async (t) => {
