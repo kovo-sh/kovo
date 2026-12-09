@@ -33,7 +33,7 @@ export type SessionLivenessState =
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
     }
   | { status: 'blocked'; reason: 'mfa' | 'captcha' | 'lockout' }
-  | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' }
+  | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' | 'privilege_drift' }
 type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
 
 export interface LivenessProbeResult {
@@ -236,6 +236,24 @@ function matchesAnonymousShell(input: AuthStateObservation, body: string | undef
   return fingerprintLoginShell(body) === anonymous
 }
 
+export type ForbiddenDriftClass = 'not_forbidden' | 'authorization_denial' | 'anonymous_equivalent' | 'privilege_drift'
+
+/**
+ * `403` role-downgrade / privilege-drift sentinel: a `403` is drift only on a route the SAME persona is known to be
+ * allowed on (`priorSuccess`: a calibrated `2xx` route, or a `2xx` liveness template of this run). A `403` on a route
+ * never seen allowed is an ordinary authorization denial; a `403` the anonymous session also receives cannot tell a
+ * lost role from a dead session. Status + attested prior outcomes only — never response wording.
+ */
+export function classifyForbiddenDrift(input: {
+  readonly status: number | undefined
+  readonly priorSuccess: boolean
+  readonly anonymousStatus: number | null
+}): ForbiddenDriftClass {
+  if (input.status !== 403) return 'not_forbidden'
+  if (!input.priorSuccess) return 'authorization_denial'
+  return input.anonymousStatus === 403 ? 'anonymous_equivalent' : 'privilege_drift'
+}
+
 /** Classify a response against wire evidence and calibrated observations of the same route. */
 export function classifyAuthState(input: AuthStateObservation): AuthState {
   const { status } = input
@@ -283,6 +301,10 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
         code === 'session_expired' || code === 'token_expired' || code === 'jwt_expired' || matchedAnonymous) {
       return { status: 'dead', reason: 'http_403_session_expired', ...(revoked ? { revoked: true } : {}) }
     }
+    const calibratedAllowed = input.expectedStatus !== undefined && input.expectedStatus >= 200 &&
+      input.expectedStatus < 300 && onRequestedRoute
+    const drift = classifyForbiddenDrift({ status, priorSuccess: calibratedAllowed, anonymousStatus: input.anonymousStatus ?? null })
+    if (drift === 'privilege_drift') return { status: 'inconclusive', reason: 'privilege_drift' }
   }
 
   if (moved && matchesLoginUrl(landed, login)) {
