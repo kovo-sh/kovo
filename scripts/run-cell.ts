@@ -4,14 +4,17 @@
  * `RunCellResult` as JSON on stdout.
  *
  *   node scripts/run-cell.ts --cell-json <path> [--engine <slug>] [--data-dir <dir>] [--budget-usd <n>]
- *        [--duration-sec <n>]
+ *        [--duration-sec <n>] [--repo-dir <dir>] [--record-cassettes <dir> | --playback-cassettes <dir>]
  *
  * `--cell-json` declares the cell: `{ target, environment, capabilityTier, goal?, personas: [{ id, tenantId, role,
  * privilegeTier, multiTenant?, authKind, headerName?, secret }] }`. Persona privilege / tenant / role are taken as
  * declared (never classified from the persona id). `--engine` resolves through the arena's experiment registry
  * (default: the production coding swarm). `--data-dir` (else `KOVO_DATA_DIR`) holds the model profiles; the cell's
  * project, personas and run are created there. App-lifetime services are composed by `AppRuntime` exactly as
- * `Execution` composes them.
+ * `Execution` composes them. `--repo-dir` runs the cell white-box (the repo is mounted under the project's `/repos`
+ * root); without it the cell is black-box. `--record-cassettes` records the cell's LLM turns to
+ * `<dir>/<engine>__<target>.jsonl`; `--playback-cassettes` replays them over the `$0` loopback lane (the cell's Store
+ * opens on the lane's seeded data dir, so no paid endpoint is resolved). The arena cassette primitive serves both.
  *
  * Exit: 0 = the cell stopped for a host reason (completed / budget / deadline / abort), 1 = engine error, 2 = usage.
  */
@@ -20,12 +23,19 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
-import { runCell, type RunCellResult } from '../src/server/app/run-cell.ts'
+import { runCell, type RunCellResult, type RunLlmBinding } from '../src/server/app/run-cell.ts'
+import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
 import { createBroker } from '../src/server/execution.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
 import { Store } from '../src/server/store.ts'
 import { loadExperimentEngines } from './arena-race.ts'
+import {
+  openArenaCellCassette,
+  resolveArenaCassetteMode,
+  type ArenaCassetteSelection,
+  type ArenaCellCassetteSummary,
+} from './lib/arena-cassette.mts'
 
 class RunCellUsageError extends Error {}
 
@@ -43,6 +53,8 @@ interface RunCellCliOptions {
   readonly dataDir: string
   readonly budgetUsd: number
   readonly durationSec: number
+  readonly repoDir: string | null
+  readonly cassette: ArenaCassetteSelection
 }
 
 const TIERS: readonly unknown[] = [0, 1, 2, 3]
@@ -66,7 +78,16 @@ function parseRunCellArgs(argv: readonly string[]): RunCellCliOptions {
     flags.set(flag, value)
     i += 1
   }
-  const known = new Set(['--cell-json', '--engine', '--data-dir', '--budget-usd', '--duration-sec'])
+  const known = new Set([
+    '--cell-json',
+    '--engine',
+    '--data-dir',
+    '--budget-usd',
+    '--duration-sec',
+    '--repo-dir',
+    '--record-cassettes',
+    '--playback-cassettes',
+  ])
   for (const flag of flags.keys())
     if (!known.has(flag)) throw new RunCellUsageError(`unknown flag ${flag}`)
   const cellJson = flags.get('--cell-json')
@@ -79,6 +100,11 @@ function parseRunCellArgs(argv: readonly string[]): RunCellCliOptions {
     dataDir: resolve(dataDir),
     budgetUsd: positiveNumber('--budget-usd', flags.get('--budget-usd') ?? '1'),
     durationSec: positiveNumber('--duration-sec', flags.get('--duration-sec') ?? '600'),
+    repoDir: flags.has('--repo-dir') ? resolve(flags.get('--repo-dir')!) : null,
+    cassette: resolveArenaCassetteMode({
+      recordDir: flags.get('--record-cassettes') ?? null,
+      playbackDir: flags.get('--playback-cassettes') ?? null,
+    }),
   }
 }
 
@@ -124,13 +150,24 @@ function loadCellFile(path: string): CellFile {
   }
 }
 
-async function main(argv: readonly string[]): Promise<RunCellResult> {
-  const opts = parseRunCellArgs(argv)
-  const cell = loadCellFile(opts.cellJson)
-  await loadExperimentEngines()
-  const { engine } = resolveExperimentEngine(opts.engine)
-  const storage = new Store(opts.dataDir)
-  const runtime = getAppRuntime({ dataDir: opts.dataDir, store: storage })
+type RunCellCliResult = RunCellResult & ArenaCellCassetteSummary
+type CellCassette = Awaited<ReturnType<typeof openArenaCellCassette>>
+
+/** The cell over its own Store + app services (all released before the result returns). */
+async function runBoundCell(
+  opts: RunCellCliOptions,
+  cell: CellFile,
+  engine: KovoEngine,
+  cassette: CellCassette,
+): Promise<RunCellResult> {
+  const llm: RunLlmBinding =
+    opts.cassette.mode === 'none'
+      ? { kind: 'live' }
+      : { kind: 'cassette', mode: opts.cassette.mode, wrap: port => cassette.wrap(port) }
+  // Playback: the replay lane's seeded `$0` data dir holds the cell's ONE (replay) model profile.
+  const dataDir = cassette.runtimeOptions.dataDir ?? opts.dataDir
+  const storage = new Store(dataDir)
+  const runtime = getAppRuntime({ dataDir, store: storage })
   const services = runtime.composeExecutionServices(storage, {}, createBroker)
   const abort = new AbortController()
   const onSignal = (): void => abort.abort()
@@ -139,6 +176,8 @@ async function main(argv: readonly string[]): Promise<RunCellResult> {
   try {
     return await runCell({
       storage,
+      repo: opts.repoDir ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
+      llm,
       services,
       engine,
       target: cell.target,
@@ -157,6 +196,30 @@ async function main(argv: readonly string[]): Promise<RunCellResult> {
     await runtime.dispose()
     storage.close()
   }
+}
+
+async function main(argv: readonly string[]): Promise<RunCellCliResult> {
+  const opts = parseRunCellArgs(argv)
+  const cell = loadCellFile(opts.cellJson)
+  await loadExperimentEngines()
+  const { engine } = resolveExperimentEngine(opts.engine)
+  // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
+  const cassette = await openArenaCellCassette({
+    ...opts.cassette,
+    engineId: engine.id,
+    target: cell.target,
+    dataDir: opts.dataDir,
+    origins: [new URL(cell.target).origin],
+    secrets: cell.personas.map(p => ({ value: p.secret, placeholder: `[persona:${p.id}:secret]` })),
+  })
+  let result: RunCellResult
+  try {
+    result = await runBoundCell(opts, cell, engine, cassette)
+  } finally {
+    await cassette.close()
+  }
+  // After `close()`: secret-free `{ cassetteMode, cassettePath }` (+ replay telemetry); throws on a replay-wire leak.
+  return { ...result, ...cassette.finalSummary() }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -113,6 +113,8 @@ async function withCell<T>(engine: KovoEngine, fn: (r: Awaited<ReturnType<typeof
   try {
     const result = await runCell({
       storage,
+      repo: { kind: 'blackbox' },
+      llm: { kind: 'live' },
       services: {
         broker,
         personaAuth: new PersonaAuthManager(),
