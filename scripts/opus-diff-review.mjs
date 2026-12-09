@@ -64,6 +64,20 @@ export const HARNESS_REAL_PROCESS_RULE_TEXT = `R6 scope extension: mock-only scr
   (< 5s) loopback boundary (127.0.0.1 HTTP/SSE server or a PATH shim). Read the changed tests/** files in the diff stat
   to verify. Allowlist: pure doc/JSON/config edits, helper-only library modules under scripts/lib/** with no main(),
   and scripts already covered by an existing real-process test that the diff keeps exercising.`
+/**
+ * Blocking R5 scope extension (AGENTS.md "One shared runtime spine", `SHIFT-LEFT-VERTICAL-LADDER: a`): an engine-local
+ * surface/protocol/static-asset classifier is a second implementation beside the shared spine, so it reports as R5 / P0.
+ */
+export const SHARED_SPINE_RULE_TEXT = `R5 scope extension: engine-local surface classifiers (P0, report as ruleId "R5"):
+  a diff under src/server/experiments/coding-swarm-*/** (or another engine wrapper) that re-implements a shared-spine
+  classifier instead of importing it: hand-rolled static-asset regexes or suffix checks (.js/.css/font/image
+  extensions, _next/static, /static/ dirs), hand-rolled protocol checks (next-action: prefixes, graphql/gql:, trpc,
+  jsonrpc path or opId tests), local route-family/namespace keys, or local LLM route-triage / prove choreography.
+  The single owners are core/discovery/harvest-route-class.ts (hasStaticAssetExtension), core/coverage/obligation-priority.ts
+  (detectOperationProtocol, extractRouteFamily, wireTemplateIdentity), core/coverage/llm-route-triage.ts,
+  verify/coding-prove/**, and engine/coding-swarm/seam-runtime-bridge.ts; engines differ ONLY in coordination
+  topology. Allowlist: mapping the shared OperationProtocol onto an engine enum, comparing an already-classified
+  protocol value, and comments/docs. tests/engine-surface-parity-contract.test.ts pins the parity.`
 const RULE_SPAN = `${SEAM_RULE_IDS[0]}-${SEAM_RULE_IDS.at(-1)}`
 const VERDICT_SHAPE =
   '{"verdict":"PASS"|"BLOCK","findings":[{"severity":"P0"|"P1",' +
@@ -176,6 +190,7 @@ EXHAUSTIVE CONTRACT (one pass, no follow-up rounds):
 Rules (report a finding only when the rule is clearly violated AND not covered by its allowlist):
 ${REVIEWER_RULES_TEXT}
 ${HARNESS_REAL_PROCESS_RULE_TEXT}
+${SHARED_SPINE_RULE_TEXT}
 
 Reply with STRICT JSON ONLY (no prose, no markdown fences), exactly this shape:
 ${VERDICT_SHAPE}
@@ -211,7 +226,8 @@ ${diff}
 
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
-  [buildPrompt.toString(), REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL]
+  [buildPrompt.toString(), REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT, VERDICT_SHAPE,
+    MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL]
     .join('\n'),
 ).slice(0, 16)
 

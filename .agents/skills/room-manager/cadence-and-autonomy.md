@@ -141,6 +141,24 @@ Operator-approved and permanent; they override any slower default above.
    a `scripts/kernel-manifest.json` / `src/server/kernel/**` file with `KERNEL_MANIFEST_VIOLATION <files>`
    before any merge (branch kept). Declare kernel work up front: `"allowKernel": true` (`--allow-kernel`) or
    `"kernelReview": true` (`--kernel-review`, the R3-05 lane); otherwise re-lease the stream off the kernel.
+11. **Shift-left vertical ladder (`SHIFT-LEFT-VERTICAL-LADDER: a`; AGENTS.md meta-process 4–6).** Live remote runs
+   are never the first integration test. Before dispatching any live-run fix or bake-off, the coordinator:
+   - **Prints the 5-hop funnel check** in the dispatch note / `DECISION:` line, one verdict per hop in order —
+     `1 target truth` (air-gapped foundry target manifest lists the expected finding) → `2 surface/protocol capture`
+     (the op is in the run's surface with the right protocol: REST / GraphQL / tRPC / `next-action`, static assets
+     dropped) → `3 route/exploration selection` (triage/frontier ranked and leased it) → `4 prove choreography`
+     (`prove-host` ran the controls) → `5 kernel verdict` — each backed by a structured `top_rejected_attempts`
+     tuple (`{ tool, oracle, method, pathTemplate, opId, failedStage, reasonCode, count }`) from the kept
+     `kovo.sqlite`, never raw bodies/logs. The brief targets the EARLIEST broken hop only; later hops wait.
+   - **Never jumps to Rung 4.** A fix brief must name its Rung 1 guard (`<10s` real-process loopback in
+     `worker-gate`) and Rung 2 cassette replay; a multi-engine / multi-app bake-off (or KVM cert, item 4) is queued
+     only after Rung 3 shows `>= 1` finding at `0` FP / `0` twin FP on one target with `--engine minimal`. A rung
+     that has no harness yet is the next stream, not a reason to skip it.
+   - **Keeps the shared spine shared.** Surface discovery, static-asset filtering, protocol classification, LLM
+     route triage, and `prove-host` choreography fixes are leased to the spine (`src/server/core/coverage/`,
+     `src/server/verify/coding-prove/`, `src/server/engine/coding-swarm/seam-runtime-bridge.ts`), never to an engine
+     wrapper; an engine-local copy is an Opus R5 P0 (`SHARED_SPINE_RULE_TEXT`) and fails
+     `tests/engine-surface-parity-contract.test.ts`. Engine briefs change coordination topology only.
 
 ## 4. Anti-Debt Protocol execution
 
