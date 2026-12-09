@@ -139,7 +139,9 @@ function resolveBooleanOperandArms(
       ok: false,
       failedStage: 'missing_minted_operand_handle',
       reasonCode: 'missing_minted_operand_handle',
-      hint: 'Send trueArm carrying ops.a and ops.bEqual, and falseArm carrying ops.a and ops.bUnequal.',
+      hint:
+        'Missing minted operand handle: trueArm needs ops.a and ops.bEqual; ' +
+        'falseArm needs ops.a and ops.bUnequal. Place the minted handles directly in the target query/JSON value slot.',
     }
   }
   const missingBaseline = (path: string): ArmsRejection => ({

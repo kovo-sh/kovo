@@ -42,6 +42,9 @@ describe('micro-exercise registry', () => {
     assert.equal(MICRO_EXERCISES.length, 5)
     assert.equal(new Set(MICRO_EXERCISES.map(e => e.appName)).size, 5)
     assert.deepEqual(MICRO_EXERCISES.map(exerciseKey), ['ex1', 'ex2', 'ex3', 'ex4', 'ex5'])
+    assert.deepEqual(MICRO_EXERCISES.find(ex => exerciseKey(ex) === 'ex5')?.expectedOracles, [
+      'missing_authentication',
+    ])
     assert.deepEqual(
       selectExercises(['ex3', 'ex1-two-step-oob-json']).map(e => e.id),
       ['ex3-cross-org-write-auth-trap', 'ex1-two-step-oob-json'],
