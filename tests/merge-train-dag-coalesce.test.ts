@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+
+const scripts = fileURLToPath(new URL('../scripts/', import.meta.url))
+
+type DrainSummary = {
+  status: string
+  cycles: { dequeued: number; gateCalls: number; landings: number; settled: { failed: string[] } }[]
+}
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-dag-train-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  const state = join(root, 'state')
+  mkdirSync(repo)
+  const gateTrace = join(root, 'gates')
+  const opusTrace = join(root, 'opus')
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'train-test',
+    GIT_AUTHOR_EMAIL: 'train@test.local',
+    GIT_COMMITTER_NAME: 'train-test',
+    GIT_COMMITTER_EMAIL: 'train@test.local',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_TMPDIR: join(root, 'tmp'),
+    KOVO_GATE_CACHE_BYPASS: '1',
+    KOVO_MERGE_AUTO_PUSH: '0',
+    KOVO_MERGE_AUTO_SYNC_FARM: '0',
+    KOVO_MERGE_BATCH_GATE_CMD: '',
+    KOVO_MERGE_REMOTE_GATE: 'local',
+    KOVO_NO_OPUS_REVIEW: '0',
+    KOVO_OPUS_REVIEW_CMD: 'echo unexpected > "$OPUS_TRACE"; exit 1',
+    GATE_TRACE: gateTrace,
+    GATE_BARRIER: '',
+    OPUS_TRACE: opusTrace,
+  }
+  const git = (args: string[], input?: string) => {
+    const r = spawnSync('git', args, { cwd: repo, env, input, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  const put = (path: string, content: string) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), content)
+  }
+  git(['init', '-q', '-b', 'main'])
+  const manifest = JSON.stringify({ version: 1, files: ['src/server/kernel/registered.ts'] })
+  put('scripts/kernel-manifest.json', manifest)
+  put('scripts/kovo-dispatch.mjs', '// Worker transport is provided by the test PATH shim.\n')
+  put(
+    'scripts/worker-gate.sh',
+    `set -eu
+files=$(git ls-tree -r --name-only HEAD src/waves | paste -sd' ' -)
+printf '%s\\n' "$files" >> "$GATE_TRACE"
+if [ -n "$GATE_BARRIER" ]; then read -r release < "$GATE_BARRIER"; fi
+test ! -f src/waves/bad.ts
+`,
+  )
+  git(['add', '-A'])
+  const base = git(['commit-tree', git(['write-tree']), '-m', 'base'])
+  git(['update-ref', 'refs/heads/main', base])
+  const run = (script: string, args: string[], expectedExit = 0) => {
+    const r = spawnSync(process.execPath, [join(scripts, script), ...args], {
+      cwd: repo,
+      env,
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(r.status, expectedExit, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
+    assert.doesNotMatch(r.stdout + r.stderr, /BASE_MOVED/)
+    return JSON.parse(r.stdout)
+  }
+  const branch = (
+    name: string,
+    path = `src/waves/${name}.ts`,
+    body = 'export const feature = true\n',
+  ) => {
+    git(['read-tree', base])
+    const blob = git(['hash-object', '-w', '--stdin'], body)
+    git(['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`])
+    const sha = git(['commit-tree', git(['write-tree']), '-p', base, '-m', name])
+    git(['update-ref', `refs/heads/agents/${name}`, sha])
+    git(['read-tree', base])
+    run('lib/merge-train-queue.mjs', [
+      'enqueue',
+      '--branch',
+      `agents/${name}`,
+      '--skip-preflight-review',
+    ])
+  }
+  const tickets = () =>
+    run('lib/merge-train-queue.mjs', ['status']).entries as {
+      branch: string
+      state: string
+      status: string
+      attempts: number
+    }[]
+  const drain = (expectedExit = 0): DrainSummary =>
+    run('merge-queue-daemon.mjs', ['--once', '--json'], expectedExit)
+  const gates = () => readFileSync(gateTrace, 'utf8').trimEnd().split('\n')
+  const mainFiles = () => git(['ls-tree', '-r', '--name-only', 'main']).split('\n')
+  return {
+    root,
+    repo,
+    env,
+    branch,
+    tickets,
+    drain,
+    gates,
+    mainFiles,
+    gateTrace,
+    opusTrace,
+    git,
+    manifest,
+  }
+}
+
+test('one real --once coalesces three DAG tickets with no review notes', { timeout: 5000 }, t => {
+  const f = fixture(t)
+  for (const name of ['first', 'second', 'third']) f.branch(name)
+  const s = f.drain()
+  assert.equal(s.status, 'DRAINED')
+  assert.deepEqual(
+    s.cycles.map(c => [c.dequeued, c.gateCalls, c.landings]),
+    [[3, 1, 1]],
+  )
+  assert.deepEqual(f.gates(), ['src/waves/first.ts src/waves/second.ts src/waves/third.ts'])
+  assert.deepEqual(
+    f.tickets().map(e => [e.state, e.status, e.attempts]),
+    Array(3).fill(['landed', 'MERGED', 1]),
+  )
+  assert.equal(f.git(['notes', '--ref=premerge-opus-review', 'list']), '')
+  assert.equal(existsSync(f.opusTrace), false)
+})
+
+test(
+  'the same --once bisects a failed candidate and lands both healthy branches',
+  { timeout: 5000 },
+  t => {
+    const f = fixture(t)
+    for (const name of ['first', 'bad', 'third']) f.branch(name)
+    const s = f.drain(1)
+    assert.equal(s.status, 'DRAINED')
+    assert.deepEqual(
+      s.cycles.map(c => [c.dequeued, c.settled.failed]),
+      [[3, ['agents/bad']]],
+    )
+    assert.equal(f.gates()[0], 'src/waves/bad.ts src/waves/first.ts src/waves/third.ts')
+    assert.ok(f.gates().length > 1)
+    assert.deepEqual(
+      f.tickets().map(e => [e.branch, e.status, e.attempts]),
+      [
+        ['agents/first', 'MERGED', 1],
+        ['agents/bad', 'GATE_FAILED', 1],
+        ['agents/third', 'MERGED', 1],
+      ],
+    )
+    assert.deepEqual(
+      f.mainFiles().filter(p => p.startsWith('src/waves/')),
+      ['src/waves/first.ts', 'src/waves/third.ts'],
+    )
+    assert.equal(existsSync(f.opusTrace), false)
+  },
+)
+
+test(
+  'concurrent consumers serialize and SIGTERM leaves the active verdict durable',
+  { timeout: 5000 },
+  async t => {
+    const f = fixture(t)
+    f.branch('healthy')
+    const fifo = join(f.root, 'release')
+    assert.equal(spawnSync('mkfifo', [fifo]).status, 0)
+    const release = openSync(fifo, 'r+')
+    const first = spawn(
+      process.execPath,
+      [join(scripts, 'merge-queue-daemon.mjs'), '--once', '--json'],
+      {
+        cwd: f.repo,
+        env: { ...f.env, GATE_BARRIER: fifo },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    let stdout = ''
+    let stderr = ''
+    first.stdout.on('data', chunk => (stdout += chunk))
+    first.stderr.on('data', chunk => (stderr += chunk))
+    const closed = once(first, 'close')
+    try {
+      const deadline = Date.now() + 2000
+      while (!existsSync(f.gateTrace) && Date.now() < deadline) await delay(10)
+      assert.ok(existsSync(f.gateTrace), stderr)
+      assert.equal(f.drain().status, 'LOCK_BUSY')
+      first.kill('SIGTERM')
+    } finally {
+      writeSync(release, 'finish\n')
+      try {
+        assert.deepEqual(await closed, [0, null], stderr)
+      } finally {
+        closeSync(release)
+      }
+    }
+    assert.equal(JSON.parse(stdout).status, 'STOPPED')
+    assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
+    assert.deepEqual(
+      f.tickets().map(e => [e.status, e.attempts]),
+      [['MERGED', 1]],
+    )
+  },
+)
+
+test(
+  'gate-only tickets for unreviewed kernel diffs fail closed before the gate',
+  { timeout: 5000 },
+  t => {
+    const f = fixture(t)
+    f.branch('kernel', 'src/server/kernel/new.ts')
+    f.branch('manifest', 'scripts/kernel-manifest.json', f.manifest + '\n')
+    f.branch('healthy')
+    f.drain(1)
+    assert.deepEqual(
+      f.tickets().map(e => [e.branch, e.status]),
+      [
+        ['agents/kernel', 'BLOCKED_KERNEL_REVIEW'],
+        ['agents/manifest', 'BLOCKED_KERNEL_REVIEW'],
+        ['agents/healthy', 'MERGED'],
+      ],
+    )
+    assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
+    assert.equal(existsSync(f.opusTrace), false)
+  },
+)
+
+test(
+  'the real dispatcher releases a dependent after landing and skips dependents of rejected tickets',
+  { timeout: 5000 },
+  t => {
+    const f = fixture(t)
+    const bin = join(f.root, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    writeFileSync(
+      join(bin, 'node'),
+      `#!/bin/sh
+set -eu
+if [ "$1" != scripts/kovo-dispatch.mjs ] || [ "$2" != worker-exec ]; then
+  exec "$REAL_NODE" "$@"
+fi
+stream=$4
+base=$(git rev-parse HEAD)
+export GIT_INDEX_FILE="$KOVO_TMPDIR/$stream.index"
+git read-tree "$base"
+blob=$(printf 'export const feature = true\\n' | git hash-object -w --stdin)
+git update-index --add --cacheinfo "100644,$blob,src/waves/$stream.ts"
+sha=$(git commit-tree "$(git write-tree)" -p "$base" -m "$stream")
+git update-ref "refs/heads/agents/$stream" "$sha"
+`,
+      { mode: 0o755 },
+    )
+    writeFileSync(join(f.root, 'brief.md'), 'Add a fixture module.\n')
+    const dag = join(f.root, 'dag.json')
+    writeFileSync(
+      dag,
+      JSON.stringify([
+        { stream: 'healthy', promptFile: 'brief.md' },
+        { stream: 'bad', promptFile: 'brief.md' },
+        {
+          id: 'after-healthy',
+          dependsOn: ['healthy'],
+          cmd: 'git merge-base --is-ancestor agents/healthy main',
+        },
+        { id: 'after-bad', dependsOn: ['bad'], cmd: 'exit 17' },
+      ]),
+    )
+    const r = spawnSync(
+      process.execPath,
+      [join(scripts, 'kovo-dispatch.mjs'), '--dag', dag, '--auto-merge', '--pool', 'local'],
+      {
+        cwd: f.repo,
+        encoding: 'utf8',
+        timeout: 4800,
+        env: {
+          ...f.env,
+          REAL_NODE: process.execPath,
+          PATH: `${bin}:${process.env.PATH}`,
+          KOVO_WORKER_REGISTRY: '0',
+          KOVO_POOL_LEASES_OFF: '1',
+          KOVO_MERGE_TRAIN: '1',
+        },
+      },
+    )
+    assert.equal(r.status, 1, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /MERGE_ENQUEUED job=healthy/)
+    assert.match(r.stderr, /MERGE_ENQUEUED job=bad/)
+    assert.match(r.stderr, /DAG_DONE id=after-healthy exit=0/)
+    assert.match(r.stderr, /DAG_SKIP id=after-bad reason=upstream-failed/)
+    assert.doesNotMatch(r.stderr, /BASE_MOVED/)
+  },
+)

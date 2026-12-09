@@ -50,6 +50,7 @@ function setupRepo(t: TestContext, branches: string[]) {
   }
   git('init', '-q', '-b', 'main')
   commit('README.md', 'base\n')
+  commit('scripts/kernel-manifest.json', '{"version":1,"files":["src/server/kernel/example.ts"]}\n')
   for (const b of branches) {
     git('checkout', '-q', '-b', b, 'main')
     commit(`${b}.txt`, b)
@@ -186,6 +187,44 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
 })
 
 describe('merge-train queue: rolling drain through merge-batch --from-queue', () => {
+  for (const validNote of [true, false]) {
+    test(`a gate-only DAG ticket shares a batch with a legacy ticket (valid note: ${validNote})`, async t => {
+      const env = setupRepo(t, ['agents/dag', 'agents/legacy'])
+      const dagSha = env.head('agents/dag')
+      const legacySha = env.head('agents/legacy')
+      q.enqueueBranch(
+        { branch: 'agents/dag', sha: dagSha, skipPreflightReview: true },
+        { file: env.file },
+      )
+      q.enqueueBranch(
+        { branch: 'agents/legacy', sha: legacySha, preflightVerified: true },
+        { file: env.file },
+      )
+      env.note(legacySha, {
+        tree: env.git('rev-parse', 'agents/legacy^{tree}'),
+        base: validNote ? env.head('main') : legacySha,
+        reviewer: REVIEWER,
+      })
+      let reviews = 0
+      const s = await mb.runQueuedBatch(
+        { repo: env.repo, stateDir: env.stateDir, remoteGate: 'off' },
+        {
+          gate: async () => ({ ok: true }),
+          kernelReview: okKernel,
+          opusReview: async () => {
+            reviews++
+            return { verdict: 'PASS' }
+          },
+          skipSync: true,
+        },
+        { file: env.file },
+      )
+      assert.deepEqual(s.merged, ['agents/dag', 'agents/legacy'])
+      assert.equal(s.gateCalls, 1)
+      assert.equal(reviews, validNote ? 0 : 1)
+    })
+  }
+
   test('one gate per cycle; a branch arriving mid-gate lands in the very next cycle', async t => {
     const env = setupRepo(t, ['agents/a', 'agents/b', 'agents/late'])
     for (const b of ['agents/a', 'agents/b'])
