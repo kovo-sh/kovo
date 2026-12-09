@@ -10,6 +10,7 @@ import type { DataAccessObligation, GraphqlSdlOperation } from '../discovery/aud
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import { attestSiblingRolePremise } from '../discovery/audit/sibling-role-attestation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
+import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -280,6 +281,8 @@ export interface V9Option7ExecutionSeam {
     readonly liveRoleDenialLedger?: LiveRoleDenialLedger | null
     /** The run's silent kernel-rejection tap (`ReviewLeadEscrow`): rejected proof rounds become leads. */
     readonly leadTap?: LeadRejectionTap | null
+    /** Store a host-confirmed proof script as its finding's Gate-6 retest artifact (`finding_prove_artifacts`). */
+    readonly persistProveArtifact?: ((findingId: string, artifact: PersistedProveArtifact) => void) | null
   }
   readonly deadlineMs?: number
   readonly maxDurationMs?: number

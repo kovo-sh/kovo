@@ -60,6 +60,9 @@ import {
 } from './findings-endpoints.ts'
 import type { FindingsFacadeHost } from './findings-host.ts'
 import { preserveSecondaryCompositeReceipts } from './findings-secondary-receipts.ts'
+import {
+  loadFindingProveArtifact, recordFindingProveArtifact, type FindingProveArtifactRow,
+} from './finding-prove-artifacts.ts'
 export { listProtectedExchangeIdsForRun, type PruneExchangesWithProtectionOptions } from './findings-queries.ts'
 export { isConfirmedFloorFinding } from './findings-mutations.ts'
 export {
@@ -98,6 +101,18 @@ export class FindingsRepository extends FindingsInventoryRepository {
   private recordBestEffortDrop(operation: 'producer_endpoint' | 'resource_sample' | 'api_dependency'): void {
     this.bestEffortDropped += 1
     console.warn(JSON.stringify({ event: 'storage.best_effort_dropped', operation, ...this.bestEffortWriteCounters() }))
+  }
+
+  // --- Persisted coding-prove artifacts (additive sidecar; historical findings have none) ---
+
+  /** Upsert the canonical artifact JSON (`verify/coding-prove/prove-artifact.ts` serializes and validates it). */
+  recordProveArtifact(runId: string, findingId: string, row: FindingProveArtifactRow): void {
+    recordFindingProveArtifact(this.session.client, runId, findingId, row)
+  }
+
+  /** `null` for a finding without a persisted artifact (every historical record). */
+  proveArtifact(runId: string, findingId: string): FindingProveArtifactRow | null {
+    return loadFindingProveArtifact(this.session.client, runId, findingId)
   }
 
   // --- Broker Exchanges & FTS5 Search ---

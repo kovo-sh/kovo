@@ -131,6 +131,7 @@ import {
   type VerifyCustodyTerminal,
 } from '../verify/inline/tenant-custody-lease.ts'
 import type { PolicyOperationIndex } from '../verify/inline/role-premise-coverage.ts'
+import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 
 export {
   bootstrapV9Routes,
@@ -568,6 +569,8 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       personas: grant.personas ?? new Map(),
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
       leadTap, // rejected proof rounds -> review leads (same tap as verify_finding rejections)
+      persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
+        host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
     },
     ...(session.obligations.length > 0 ? { dataAccessObligations: session.obligations } : {}),
     ...(policyLeads.length > 0 ? { policyLeads } : {}),
