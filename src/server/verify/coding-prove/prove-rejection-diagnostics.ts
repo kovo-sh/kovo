@@ -388,6 +388,41 @@ const PERSONA_CHOREOGRAPHY_CODES: ReadonlySet<string> = new Set([
   'unminted_mutation_canary',
 ])
 
+/** The host-minted `booleanPair` record fields the pivot hint reads (handles + minted style; never plaintexts). */
+export interface BooleanPairPivotView {
+  readonly trueHandle: string
+  readonly falseHandle: string
+  readonly pair: { readonly style: string }
+}
+
+/**
+ * `identical_error_envelopes` pivot: when the rejected arms carried a host-minted `booleanPair` handle, name the
+ * structural cause (quoted styles append a trailing `--` comment, which cuts off any clause text after the slot such
+ * as a closing parenthesis or a `::type` cast; the numeric suffix splices a bare predicate into it) and the pivot.
+ * Null for any other code or when no `booleanPair` handle reached either arm (the `booleanOperands` path).
+ */
+export function booleanPairPivotHint(
+  reasonCode: string,
+  pairs: readonly BooleanPairPivotView[],
+  arms: readonly RecordedProveExchange[],
+): string | null {
+  if (reasonCode !== 'identical_error_envelopes') return null
+  const used = pairs.find(p =>
+    arms.some(e => e.usedHandles.includes(p.trueHandle) || e.usedHandles.includes(p.falseHandle)),
+  )
+  if (!used) return null
+  const cause =
+    used.pair.style === 'numeric'
+      ? 'the numeric booleanPair suffix splices a bare AND predicate into the enclosing clause'
+      : `the ${used.pair.style} booleanPair suffix appends a trailing SQL comment (--) that cuts off clause text ` +
+        'after the slot (a closing parenthesis, a ::type cast)'
+  return (
+    `boolean_pair_pivot: both arms hit the same error envelope; ${cause}. Pivot to kovo.mint("booleanOperands") ` +
+    '(balanced, comment-free operands: trueArm sends a + bEqual, falseArm sends a + bUnequal) or a different ' +
+    'slot / operator.'
+  )
+}
+
 /** Configured run persona metadata the fix hint may name (ids + tenants only, never credentials). */
 export interface ProvePersonaView {
   readonly id: string

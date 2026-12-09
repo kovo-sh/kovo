@@ -29,6 +29,7 @@ import {
 } from './prove-tenant-choreography.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
+  booleanPairPivotHint,
   withTenantPersonaHint,
   type RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
@@ -433,12 +434,14 @@ async function settleQueryDifferential(
   })
   const resolvedPath = normalizePathTemplate(trueEx.path)
   if (!out.confirmed) {
+    const pivot = booleanPairPivotHint(out.reasonCode, state.booleanPairs, [trueEx, falseEx])
+    if (pivot) core.onCounter?.('coding_prove.query_diff.boolean_pair_pivot_hint')
     return {
       confirmed: false,
       pathTemplate: resolvedPath,
       failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
       reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
-      hint: out.reason,
+      hint: pivot ? `${out.reason}\n${pivot}` : out.reason,
     }
   }
   return {

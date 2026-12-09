@@ -11,6 +11,8 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { isAuthDenied } from '../../kernel/fact-graph/predicates.ts'
+import { buildOracleFactGraph, oracleFactId } from '../../kernel/oracles/tenancy-visibility.ts'
 import type {
   BoundKernel,
   IntraTenantRbacExchange,
@@ -101,6 +103,37 @@ const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
 /** Target statuses that mean the probe itself was refused: access control is enforced on it. */
 const PROBE_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
+const probeDeniedNote = (status: number, typed: boolean): string =>
+  ` probe_denied_by_target — access control enforced, stop retrying (the target answered ${status}` +
+  `${typed ? ' with a typed denial error' : ''}).`
+
+/**
+ * The target refused the probe itself: the kernel's own fact view of the probe is an auth denial (HTTP 401 / 403 or a
+ * typed structured denial) and not a semantic success, so the kernel's probe gate rejects it whatever premise, control
+ * or replay follows. Settling here never changes a verdict; it only skips the anonymous-control replay, the live
+ * premise resolution and the downstream premise-gap re-check (`missing_role_restriction_premise` is never reported).
+ */
+function probeDeniedByTarget(
+  probe: RecordedProveExchange,
+  pathTemplate: string,
+): ProveRbacSettlementResult | null {
+  const view = toRbacExchange(probe)
+  const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
+  if (!fact || !isAuthDenied(fact) || (fact.semanticOutcome === 'ok' && !fact.hasTypedDenialError))
+    return null
+  return {
+    confirmed: false,
+    pathTemplate,
+    failedStage: 'probe_denied_by_target',
+    reasonCode: 'probe_not_ok',
+    hint:
+      `probe=${probe.method.toUpperCase()} ${pathTemplate} status=${probe.status}.` +
+      probeDeniedNote(probe.status, fact.hasTypedDenialError) +
+      ' The lower-role probe was refused, so no role premise or replay can confirm this operation for that persona;' +
+      ' probe a different operation or pursue a different oracle.',
+  }
+}
+
 /** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
 export interface PremiseHintProbe {
   readonly method: string
@@ -124,9 +157,7 @@ export function missingPremiseHint(
   const facts =
     `probe=${probe.method.toUpperCase()} ${probe.template} status=${probe.status} ` +
     `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}`
-  const denied = PROBE_DENIED_STATUSES.has(probe.status)
-    ? ` probe_denied_by_target — access control enforced, stop retrying (the target answered ${probe.status}).`
-    : ''
+  const denied = PROBE_DENIED_STATUSES.has(probe.status) ? probeDeniedNote(probe.status, false) : ''
   const shape =
     ' A live role premise is host-derived, never script-declared: record (1) an outranking same-tenant persona GET ' +
     'of a sibling resource under the probe path prefix returning 2xx, (2) the probe persona on that same sibling GET ' +
@@ -176,6 +207,9 @@ export async function settleProveIntraTenantRbac(
         'recorded denial witness), or bind it: kovo.bind({ probe: res }).',
     }
   }
+
+  const denied = probeDeniedByTarget(probe, normalizePathTemplate(probe.path))
+  if (denied) return denied
 
   await deps.ensureAnonControl(probe)
 
