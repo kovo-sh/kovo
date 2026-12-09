@@ -24,7 +24,7 @@ import {
   mkdirShared,
   SHARED_FILE_MODE,
   writeFileAtomic,
-} from '../../verify/coding-prove/prove-shared-plane.ts'
+} from '../../core/scratch/shared-plane-files.ts'
 import type { ObservedSurfaceLine } from './coordinator-prompts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 

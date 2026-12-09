@@ -34,6 +34,11 @@ import {
 } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import type { RuntimeBrowserRequestBody } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  mkdirShared,
+  SHARED_DIR_MODE,
+  SHARED_FILE_MODE,
+} from '../../core/scratch/shared-plane-files.ts'
 import { wireTemplateIdentity } from '../../protocol/operation-key.ts'
 import { canonicalArgShape, decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
@@ -49,10 +54,6 @@ export const REDACTED_HEADER_VALUE = '[redacted]'
 export const WIRETAP_OPS_INDEXED_COUNTER = 'browser.wiretap_ops_indexed'
 /** File name of the run-shared append-only wire index (`<shared>/wire-index.jsonl`). */
 export const WIRE_INDEX_FILE = 'wire-index.jsonl'
-
-const SCRATCH_DIR_MODE = 0o755
-/** Container workers run as a different uid than the host: artifacts stay world-readable, never writable. */
-const SCRATCH_FILE_MODE = 0o644
 
 /** Host scratch root + its container-visible twin (`/kovo-scratch/browser`), plus the run-shared plane. */
 export interface BrowserScratchTarget {
@@ -254,7 +255,7 @@ function widenCreatedDirs(target: string, firstCreated: string | undefined): voi
   // `mkdir` modes are umask-masked: chmod the target and every ancestor this call created, so a host umask 027/077
   // never leaves a scratch dir untraversable for the container uid 10001 reader.
   for (let dir = target; ; dir = dirname(dir)) {
-    chmodSync(dir, SCRATCH_DIR_MODE)
+    chmodSync(dir, SHARED_DIR_MODE)
     if (firstCreated === undefined || dir.length <= firstCreated.length) break
   }
 }
@@ -264,13 +265,12 @@ function widenCreatedDirs(target: string, firstCreated: string | undefined): voi
  * so concurrent workers never interleave a record). A pre-existing plane root keeps its private mount mode.
  */
 function openWireIndex(dir: string): number {
-  const created = mkdirSync(dir, { recursive: true, mode: SCRATCH_DIR_MODE })
-  if (created !== undefined) widenCreatedDirs(dir, created)
+  mkdirShared(dir)
   const path = join(dir, WIRE_INDEX_FILE)
   const append = constants.O_WRONLY | constants.O_APPEND
   try {
-    const fd = openSync(path, append | constants.O_CREAT | constants.O_EXCL, SCRATCH_FILE_MODE)
-    fchmodSync(fd, SCRATCH_FILE_MODE)
+    const fd = openSync(path, append | constants.O_CREAT | constants.O_EXCL, SHARED_FILE_MODE)
+    fchmodSync(fd, SHARED_FILE_MODE)
     return fd
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
@@ -280,8 +280,8 @@ function openWireIndex(dir: string): number {
 
 function createExclusive(path: string): number {
   // `wx`: a visit id collision fails closed instead of interleaving two visits in one file.
-  const fd = openSync(path, 'wx', SCRATCH_FILE_MODE)
-  fchmodSync(fd, SCRATCH_FILE_MODE)
+  const fd = openSync(path, 'wx', SHARED_FILE_MODE)
+  fchmodSync(fd, SHARED_FILE_MODE)
   return fd
 }
 
@@ -290,7 +290,7 @@ export function openBrowserScratchVisit(
   target: BrowserScratchTarget,
   options: BrowserScratchVisitOptions,
 ): BrowserScratchVisit {
-  widenCreatedDirs(target.dir, mkdirSync(target.dir, { recursive: true, mode: SCRATCH_DIR_MODE }))
+  widenCreatedDirs(target.dir, mkdirSync(target.dir, { recursive: true, mode: SHARED_DIR_MODE }))
   const visitId = mintVisitId()
   const fileName = `${visitId}.jsonl`
   const visitPath = posix.join(target.containerDir, fileName)
