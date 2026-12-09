@@ -596,10 +596,10 @@ elif (( PRINT_PLAN == 1 )); then
   exit 0
 fi
 
-# Build-artifact consumers: suites that read build/server|build/client (or lazily `npm run build`
-# themselves). Only these, plus check-prod-deps (scans build/server/**), need the SSR/client bundle.
+# Build-artifact consumers (+ check-prod-deps): suites reading build/server|client or running `npm run build`, and
+# every tests/ui/** suite (boots the built server, so a tests/**-only diff still prebuilds on a clean worktree).
 test_needs_build() {
-  case "$1" in tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
+  case "$1" in tests/ui/*|tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
   grep -Eq "build/(server|client)|npm run build|['\"]build['\"]" "$1" 2>/dev/null
 }
 FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
