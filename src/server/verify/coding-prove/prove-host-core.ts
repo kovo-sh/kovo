@@ -8,7 +8,11 @@ import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { BoundKernel } from '../../kernel/index.ts'
+import type {
+  BoundKernel,
+  IntraTenantRbacInput,
+  IntraTenantRbacVerdict,
+} from '../../kernel/index.ts'
 import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
@@ -54,8 +58,22 @@ export type ProveGuardAnchorVerdict =
   | { readonly verified: false; readonly reason: string }
 
 /**
- * Source guard-anchor verifier the RBAC settlement binds `--guard-anchor` through (injected: `verify` never imports
- * the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
+ * Auto-resolution of an operation's white-box route guard (no `--guard-anchor`): the policy model's verified premise
+ * site, re-verified by the same AST verifier (`verify`), so it binds only a guard with a resolved deny-exit body.
+ */
+export type ProveGuardAnchorResolution =
+  | {
+      readonly kind: 'resolved'
+      /** The `relPath:line` anchor the verifier accepted. */
+      readonly anchor: string
+      readonly verdict: Extract<ProveGuardAnchorVerdict, { verified: true }>
+    }
+  | { readonly kind: 'unresolved'; readonly reason: string }
+
+/**
+ * Source guard-anchor verifier the RBAC settlement binds `--guard-anchor` / `kovo.bind({ guardAnchor })` through, and
+ * auto-resolves the probe operation's verified route guard with when neither names one (injected: `verify` never
+ * imports the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
  */
 export type ProveGuardAnchorPort =
   | {
@@ -65,6 +83,7 @@ export type ProveGuardAnchorPort =
         readonly operationKey: string
         readonly scope: 'target' | 'sibling'
       }) => ProveGuardAnchorVerdict
+      readonly resolve: (input: { readonly operationKey: string }) => ProveGuardAnchorResolution
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -76,6 +95,17 @@ export type ProveBrowserBinding =
 /** The run's brokered WebSocket port (`kovo.ws`); `unavailable` => every call fails closed. */
 export type ProveWebsocketPort =
   | { readonly kind: 'bound'; readonly send: CodingProveWsSend }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * Kernel-Input Snapshot tap on every host RBAC kernel evaluation (`bound`: the run's KIS store, so the lead tap's
+ * `premise_gap` admission replays the rejected round's exact kernel input); `unavailable` => no snapshot is kept.
+ */
+export type ProveKernelSnapshotPort =
+  | {
+      readonly kind: 'bound'
+      readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
+    }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 export interface CodingProveHostOptions {
@@ -120,6 +150,8 @@ export interface CodingProveHostOptions {
   readonly oobCustody: ProveOobCustodyPort
   /** Host source guard-anchor verifier (`mounted` over the run's repo) for `--guard-anchor` RBAC premises. */
   readonly guardAnchors: ProveGuardAnchorPort
+  /** Kernel-Input Snapshot tap for host RBAC kernel evaluations (`unavailable` => none persisted). */
+  readonly kernelSnapshots: ProveKernelSnapshotPort
 }
 
 /** The run-scoped host configuration shared by every round (immutable after construction). */
@@ -131,6 +163,7 @@ export interface ProveHostCore {
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
   readonly guardAnchors: ProveGuardAnchorPort
+  readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   readonly evidence: ProveEvidenceBinding
   readonly roleWitnesses: ProveRoleWitnessPort
@@ -164,6 +197,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     guardAnchors: opts.guardAnchors,
+    kernelSnapshots: opts.kernelSnapshots,
     wire: { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),
     evidence: opts.evidence,

@@ -281,9 +281,13 @@ test('owner readbacks keep untagged Next-Action POSTs and drop untagged REST wri
     { method: 'POST', path: '/actions', headers: { 'next-action': 'a'.repeat(40) }, json: ['x'] },
     {},
   )
-  assert.equal(selectOwnerReadbacks([probe, restWrite], probe, 'tenant-a').afterRead, undefined)
+  const readMode = { mode: 'read', canary: null } as const
   assert.equal(
-    selectOwnerReadbacks([probe, restWrite, actionRead], probe, 'tenant-a').afterRead,
+    selectOwnerReadbacks([probe, restWrite], probe, 'tenant-a', readMode).afterRead,
+    undefined,
+  )
+  assert.equal(
+    selectOwnerReadbacks([probe, restWrite, actionRead], probe, 'tenant-a', readMode).afterRead,
     actionRead,
   )
 })

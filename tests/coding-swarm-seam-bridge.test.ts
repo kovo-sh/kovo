@@ -2,8 +2,8 @@
  * Hermetic Layer-1 contract suite for the production `V9Option7ExecutionSeam -> KovoScanRuntime` bridge: every port
  * binding (broker safety gate + shared breaker, kernel -> direct FindingSink persistence, durable transcript + live
  * `onTurn`, worker-shell-pool `shell_exec` sandbox) and the `runCodingSwarmOnSeam` lifecycle run against a stubbed live
- * seam. Every kernel / prove-host confirmation persists ONCE through the run FindingSink (`verifyFinding` is reached
- * only by the white-box premise-gap bridge).
+ * seam. Every kernel / prove-host confirmation persists ONCE through the run FindingSink (the kernel port never
+ * reaches `verifyFinding`).
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -1062,8 +1062,8 @@ function evaluatingApp(
 }
 
 /**
- * A seam over a REAL `HostFactLog` + REAL FindingSink persistence (`executeVerifyFinding` backs only the premise-gap
- * re-check): the transport records each exchange the way `live-egress.ts` does (applying the request's host custody
+ * A seam over a REAL `HostFactLog` + REAL FindingSink persistence (`executeVerifyFinding` is wired but never reached by
+ * the kernel port): the transport records each exchange the way `live-egress.ts` does (applying the request's host custody
  * stamper to the broker exchange id).
  */
 interface CustodyHarnessOptions {

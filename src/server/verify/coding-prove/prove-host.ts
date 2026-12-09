@@ -39,7 +39,6 @@ import {
 import { ProveHttpTransportError, settlementTransportRejection } from './prove-transport-error.ts'
 import {
   compileProveScript,
-  ExploreStateError,
   lineSuffixOf,
   PROOF_ROUND_IO,
   runExploreRound,
@@ -47,6 +46,7 @@ import {
   type ProveExploreInput,
   type ProveExploreOutcome,
 } from './prove-explore.ts'
+import { ExploreStateError } from './prove-explore-state.ts'
 import { describeRejection, type VmRejectionScope } from './vm-rejection-scope.ts'
 import {
   CANONICAL_PROVE_ORACLES,

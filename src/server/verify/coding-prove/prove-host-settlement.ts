@@ -28,6 +28,8 @@ import {
   type SettlementProbeSelection,
   strayMutationCanaryNote,
   taintedCanaryReuseNote,
+  TENANCY_ANCHOR_DIAG_COUNTERS,
+  tenancyAnchorFactsNote,
   victimObjectBindingNote,
 } from './prove-tenant-choreography.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -149,7 +151,14 @@ async function settleTenancy(
 
   await ensureAnonControl(core, state, probe, undefined, mode === 'read', mutationMint?.plaintext)
 
-  const { beforeRead, afterRead } = selectOwnerReadbacks(state.exchanges, probe, victimTenant)
+  const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
+  const { beforeRead, afterRead, beforeReadBasis } = selectOwnerReadbacks(
+    state.exchanges,
+    probe,
+    victimTenant,
+    { mode, canary: victimMint ? victimCanary : null },
+  )
+  if (beforeReadBasis === 'canary') core.onCounter?.('coding_prove.before_read.canary_matched')
   const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = state.exchanges.filter(
@@ -161,8 +170,6 @@ async function settleTenancy(
   )
 
   const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
-
-  const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
   const verdict = core.kernel.evaluateTenancyCanary({
     mode,
     victimCanary,
@@ -185,12 +192,25 @@ async function settleTenancy(
       ? ''
       : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
   const shadowed = victimMint ? state.bindings.adopted.length : 0
+  const anchorDiag = verdict.rejectedBy
+    ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
+    : undefined
+  if (anchorDiag) core.onCounter?.(anchorDiag)
   const note =
     verdict.rejectedBy === 'victim_object_binding_missing'
       ? victimObjectBindingNote(state.exchanges, victimSetup, probe, victimCanary, shadowed)
       : verdict.rejectedBy === 'canary_provenance_tainted'
         ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
-        : ''
+        : anchorDiag
+          ? tenancyAnchorFactsNote(
+              state.exchanges,
+              victimSetup,
+              probe,
+              victimCanary,
+              baseline?.canary ?? null,
+              verdict.rejectedBy!,
+            )
+          : ''
   return stray || note ? { ...result, hint: `${result.hint ?? ''}${stray}${note}` } : result
 }
 
@@ -207,6 +227,9 @@ async function settleIntraTenantRbac(
     roleWitnesses: core.roleWitnesses,
     ensureAnonControl: (probe: RecordedRoundExchange) => ensureAnonControl(core, state, probe),
     guardAnchors: core.guardAnchors,
+    scriptGuardAnchor: state.bindings.guardAnchor ?? null,
+    kernelSnapshots: core.kernelSnapshots,
+    onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext

@@ -16,6 +16,7 @@ import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
   sandboxScopeMetadataOf,
   kovoHttpVerbs,
+  kovoMatrixApi,
   roundBrowserApi,
   roundStateApi,
   type ExploreRoundIo,
@@ -37,17 +38,19 @@ import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 
+const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
+
 /**
  * One round's isolated sandbox (fresh state, `kovo.*` API, buffered `console`, VM realm, rejection scope, call
  * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds;
- * explore `io` binds `kovo.state` (with a scratch dir), proof rounds a refusing one (`state_unavailable_in_prove`).
+ * explore `io` binds `kovo.state` (with a scratch dir), proof rounds a round-local view of the frozen explore snapshot.
  * `sessionSeq` is the host's run-unique session counter value for this round's transport jar key.
  */
 export function openRoundSandbox(
   core: ProveHostCore,
   sessionSeq: number,
   round: 0 | 1 | 2,
-  input: Pick<ProofScriptInput, 'args' | 'mode'>,
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot'>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
   exchanges: RecordedRoundExchange[],
@@ -128,7 +131,13 @@ export function openRoundSandbox(
       signal: state.signal,
       emitCounter: (name, delta) => core.onCounter?.(name, delta),
     }),
-    ...roundStateApi(round, io),
+    matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
+    ...roundStateApi(round, io, {
+      snapshot: input.stateSnapshot ?? EMPTY_STATE_SNAPSHOT,
+      // The realm exists before any script (and so any `kovo.state` call) runs.
+      realm: () => vmContext,
+      onCounter: core.onCounter,
+    }),
   })
 
   const sandbox = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console))
