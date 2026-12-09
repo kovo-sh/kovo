@@ -42,6 +42,7 @@
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/browser-session-auth.ts::getBrowserCaptureManager",
     "src/server/boundary/auth/browser-session-auth.ts::redeemCapturedBrowserSession",
+    "src/server/boundary/browser/scoped-browser-grant.ts::bindScopedBrowserGrant",
     "src/server/boundary/browser/scoped-browser.ts::visitPage",
     "src/server/boundary/egress/sanitizer.ts::describeJsonTopKeys",
     "src/server/boundary/egress/sanitizer.ts::extractSafeSealRegexMatch",
@@ -200,6 +201,7 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
+    "src/server/verify/coding-prove/prove-browser.ts::createProveBrowserApi",
     "src/server/verify/floor/floor-recipe-engine.ts::buildReplayReceipt",
     "src/server/verify/floor/floor-recipes.ts::FLOOR_RECIPE_IDS",
     "src/server/verify/floor/floor-recipes.ts::browserSinkEnvelopeFromSteps",
@@ -217,6 +219,12 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/boundary/browser/scoped-browser-grant.ts::bindScopedBrowserGrant",
+      "owner": "c41-w0d-real-scoped-browser-bridge",
+      "ticket": "C41-W1A-W1B-PROVE-BROWSER-WIRING",
+      "expires": "2026-12-22"
+    },
     {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",
@@ -684,6 +692,12 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-browser.ts::createProveBrowserApi",
+      "owner": "c41-w0d-real-scoped-browser-bridge",
+      "ticket": "C41-W1A-W1B-PROVE-BROWSER-WIRING",
+      "expires": "2026-12-22"
     },
     {
       "key": "src/server/verify/floor/floor-recipe-engine.ts::buildReplayReceipt",
