@@ -90,7 +90,7 @@ function makeTempStore(t: TestContext, prefix = 'kovo-qa-lifecycle-'): { dir: st
 }
 
 function parseDomainStringUnion(typeName: string): string[] {
-  const domainPath = join(REPO_ROOT, 'src', 'domain.ts')
+  const domainPath = join(REPO_ROOT, 'src', 'domain', 'run.ts')
   const sourceText = readFileSync(domainPath, 'utf8')
   const sf = ts.createSourceFile(domainPath, sourceText, ts.ScriptTarget.Latest, true)
   const found: string[] = []
@@ -111,7 +111,7 @@ function parseDomainStringUnion(typeName: string): string[] {
   }
   visit(sf)
 
-  assert.ok(found.length > 0, `Failed to locate \`export type ${typeName}\` in src/domain.ts`)
+  assert.ok(found.length > 0, `Failed to locate \`export type ${typeName}\` in src/domain/run.ts`)
   return found
 }
 
