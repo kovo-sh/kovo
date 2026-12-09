@@ -1,0 +1,232 @@
+/**
+ * THE request carrier encoder shared by `kovo.http` (`prove-sandbox-api.ts`) and every `ctx.prove.*` arm
+ * (`verify-prove-handlers-shared.ts`), so both speak one wire contract:
+ *   - exactly one body carrier (`json` | `form` | `multipart` | `body` | `bodyBase64`); a second carrier, a
+ *     non-JSON-serializable value, or a nested `form` value is a `RequestCarrierError` (never a silent fallback);
+ *   - `query` records URL-encode scalars, repeat scalar arrays, and JSON-encode object / non-scalar-array values (the
+ *     GET carrier of a tRPC `input` or a GraphQL `variables` document); functions / symbols fail closed;
+ *   - binary carriers (`multipart`, `bodyBase64`, byte `body`) are projected by the caller-injected `binary` codec
+ *     (the verify layer owns byte custody; this core module stays pure).
+ * Pure, sync, zero I/O.
+ */
+
+export const REQUEST_BODY_CARRIERS = ['json', 'form', 'multipart', 'body', 'bodyBase64'] as const
+export type RequestBodyCarrier = (typeof REQUEST_BODY_CARRIERS)[number]
+
+/** Structured carrier refusal: `problem` names the offending key (never its value). */
+export class RequestCarrierError extends TypeError {
+  readonly problem: string
+  constructor(problem: string) {
+    super(problem)
+    this.name = 'RequestCarrierError'
+    this.problem = problem
+  }
+}
+
+/** A binary carrier's projection: text body (text transport) XOR structured wire body (byte transport). */
+export interface BinaryCarrierProjection<W> {
+  readonly text?: string
+  readonly wire?: W
+  /** `null` drops any content type (the byte transport owns the multipart boundary). */
+  readonly contentType: string | null
+  readonly force: boolean
+}
+
+export interface RequestBodyEncodeOptions<W> {
+  /** Binary carrier codec; `undefined` when the request carries none. */
+  readonly binary: (
+    raw: Readonly<Record<string, unknown>>,
+  ) => BinaryCarrierProjection<W> | undefined
+  /** Resolve a `URLSearchParams`-like carrier (e.g. a sandbox-realm shim) to host params. */
+  readonly searchParams?: (value: unknown) => URLSearchParams | undefined
+  /** `true`: `json` is serialized here; `false`: the caller keeps `json` structured. */
+  readonly serializeJson: boolean
+}
+
+type Primitive = string | number | boolean | bigint
+
+function isPrimitive(v: unknown): v is Primitive {
+  return (
+    typeof v === 'string' ||
+    typeof v === 'number' ||
+    typeof v === 'boolean' ||
+    typeof v === 'bigint'
+  )
+}
+
+function isRecordLike(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+function isSet(raw: Readonly<Record<string, unknown>>, key: string): boolean {
+  return raw[key] !== undefined && raw[key] !== null
+}
+
+function defaultSearchParams(v: unknown): URLSearchParams | undefined {
+  return v instanceof URLSearchParams ? v : undefined
+}
+
+/** Exact JSON text; functions, symbols, bigints, non-finite numbers, array holes and cycles fail closed. */
+export function strictJsonText(value: unknown, field: string): string {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(value, function (this: unknown, _k: string, v: unknown) {
+      if (typeof v === 'function' || typeof v === 'symbol' || typeof v === 'bigint') {
+        throw new RequestCarrierError(`"${field}" holds a non-JSON ${typeof v} value`)
+      }
+      if (typeof v === 'number' && !Number.isFinite(v)) {
+        throw new RequestCarrierError(`"${field}" holds a non-finite number`)
+      }
+      if (v === undefined && Array.isArray(this)) {
+        throw new RequestCarrierError(`"${field}" holds an undefined array element`)
+      }
+      return v
+    })
+  } catch (err) {
+    if (err instanceof RequestCarrierError) throw err
+    throw new RequestCarrierError(`"${field}" is not JSON-serializable (cyclic value)`)
+  }
+  if (text === undefined) throw new RequestCarrierError(`"${field}" is not JSON-serializable`)
+  return text
+}
+
+/** Wire pairs of a `query` record: scalars, repeated scalar arrays, JSON-encoded documents; `null` is absent. */
+export function queryPairsOf(
+  record: Readonly<Record<string, unknown>>,
+): Array<readonly [string, string]> {
+  const out: Array<readonly [string, string]> = []
+  for (const [k, v] of Object.entries(record)) {
+    if (v === undefined || v === null) continue
+    if (isPrimitive(v)) out.push([k, String(v)])
+    else if (Array.isArray(v) && v.every(isPrimitive))
+      for (const item of v) out.push([k, String(item)])
+    else if (typeof v === 'object') out.push([k, strictJsonText(v, `query.${k}`)])
+    else
+      throw new RequestCarrierError(
+        `"query.${k}" must be a scalar, a scalar array, or a JSON document`,
+      )
+  }
+  return out
+}
+
+/** `form` record pairs: scalars or scalar arrays only (a nested form value has no portable wire form). */
+function formPairsOf(record: Readonly<Record<string, unknown>>): Array<readonly [string, string]> {
+  const out: Array<readonly [string, string]> = []
+  for (const [k, v] of Object.entries(record)) {
+    if (v === undefined) continue
+    const items = Array.isArray(v) ? v : [v]
+    for (const item of items) {
+      if (!isPrimitive(item))
+        throw new RequestCarrierError(`"form.${k}" must be a string, number, or boolean`)
+      out.push([k, String(item)])
+    }
+  }
+  return out
+}
+
+/** `query` / `form`: a `URLSearchParams` (or resolvable shim) or a record (see `queryPairsOf` / `formPairsOf`). */
+export function searchParamsOf(
+  key: 'query' | 'form',
+  val: unknown,
+  resolve: (v: unknown) => URLSearchParams | undefined = defaultSearchParams,
+): URLSearchParams {
+  const host = resolve(val)
+  if (host) return new URLSearchParams(host)
+  if (!isRecordLike(val))
+    throw new RequestCarrierError(`"${key}" must be a URLSearchParams or a plain object`)
+  return new URLSearchParams(
+    (key === 'query' ? queryPairsOf : formPairsOf)(val).map(([k, v]) => [k, v]),
+  )
+}
+
+/** Field record of an urlencoded body (a repeated key keeps every value, in order). */
+export function formRecordOf(text: string): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {}
+  for (const [k, v] of new URLSearchParams(text)) {
+    const cur = Object.hasOwn(out, k) ? out[k] : undefined
+    Object.defineProperty(out, k, {
+      value: cur === undefined ? v : Array.isArray(cur) ? [...cur, v] : [cur, v],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return out
+}
+
+/** Append encoded `query` params to a url (before any fragment). */
+export function withQueryParams(url: string, query: URLSearchParams): string {
+  const qs = query.toString()
+  if (qs.length === 0) return url
+  const hashAt = url.indexOf('#')
+  const base = hashAt === -1 ? url : url.slice(0, hashAt)
+  const hash = hashAt === -1 ? '' : url.slice(hashAt)
+  const sep = base.includes('?') ? (base.endsWith('?') || base.endsWith('&') ? '' : '&') : '?'
+  return `${base}${sep}${qs}${hash}`
+}
+
+export function headerKeyOf(
+  headers: Readonly<Record<string, string>>,
+  name: string,
+): string | undefined {
+  return Object.keys(headers).find(k => k.toLowerCase() === name)
+}
+
+/** Set the content type unless one exists (`force` replaces it; `ct: null` drops every content type). */
+export function setContentType(h: Record<string, string>, ct: string | null, force: boolean): void {
+  const existing = Object.keys(h).filter(k => k.toLowerCase() === 'content-type')
+  if (existing.length > 0 && !force) return
+  for (const k of existing) delete h[k]
+  if (ct !== null) h['content-type'] = ct
+}
+
+/** Wire text of a non-binary `body`: strings pass through; params / JSON documents pick a matching content type. */
+function bodyText(
+  body: unknown,
+  headers: Record<string, string>,
+  resolve: (v: unknown) => URLSearchParams | undefined,
+): string {
+  if (typeof body === 'string') return body
+  if (typeof body === 'number' || typeof body === 'boolean') return String(body)
+  const params = resolve(body)
+  if (params) {
+    setContentType(headers, 'application/x-www-form-urlencoded', false)
+    return params.toString()
+  }
+  if (typeof body !== 'object' || body === null) {
+    throw new RequestCarrierError(
+      '"body" must be a string, Uint8Array, URLSearchParams, or a JSON-serializable object',
+    )
+  }
+  setContentType(headers, 'application/json', false)
+  return strictJsonText(body, 'body')
+}
+
+/**
+ * Encode the request's single body carrier into `headers` + a text `body` or a structured `wire` body. Conflicting
+ * carriers and unsupported values throw `RequestCarrierError`; the binary codec's own refusals propagate unchanged.
+ */
+export function encodeRequestBody<W>(
+  raw: Readonly<Record<string, unknown>>,
+  headers: Record<string, string>,
+  opts: RequestBodyEncodeOptions<W>,
+): { readonly body?: string; readonly wire?: W } {
+  const carriers = REQUEST_BODY_CARRIERS.filter(k => isSet(raw, k))
+  if (carriers.length > 1)
+    throw new RequestCarrierError(`set only one body carrier, got ${carriers.join(' + ')}`)
+  const resolve = opts.searchParams ?? defaultSearchParams
+  const bin = opts.binary(raw)
+  if (bin) {
+    setContentType(headers, bin.contentType, bin.force)
+    return bin.wire !== undefined ? { wire: bin.wire } : { body: bin.text ?? '' }
+  }
+  if (isSet(raw, 'form')) {
+    setContentType(headers, 'application/x-www-form-urlencoded', false)
+    return { body: searchParamsOf('form', raw['form'], resolve).toString() }
+  }
+  if (isSet(raw, 'json') && opts.serializeJson) {
+    setContentType(headers, 'application/json', false)
+    return { body: strictJsonText(raw['json'], 'json') }
+  }
+  return isSet(raw, 'body') ? { body: bodyText(raw['body'], headers, resolve) } : {}
+}

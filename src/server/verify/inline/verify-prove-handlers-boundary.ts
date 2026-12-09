@@ -23,6 +23,7 @@ import {
   normalizeArmTarget,
   nextActionIdOf,
   addressesNextAction,
+  ARM_BODY_KEYS,
   armHasBody,
   proofEntry,
   readFieldValue,
@@ -48,11 +49,7 @@ function withArmDefaults(
 ): Record<string, unknown> {
   const own = arm ?? {}
   const base = armHasBody(own)
-    ? Object.fromEntries(
-        Object.entries(shared).filter(
-          ([k]) => !['body', 'jsonBody', 'json', 'textBody'].includes(k),
-        ),
-      )
+    ? Object.fromEntries(Object.entries(shared).filter(([k]) => !ARM_BODY_KEYS.includes(k)))
     : shared
   const sharedHeaders = asRecord(shared.headers)
   const ownHeaders = asRecord(own.headers)
@@ -151,7 +148,7 @@ export async function handleProveAccessBoundary(
   const parseOptBody = (b: unknown): unknown =>
     b === undefined || b === null ? undefined : typeof b === 'string' ? (parseJsonSafe(b) ?? b) : b
   // The request body the arm actually sent (Server Action `[arg]` framing included) for any arm body key
-  // (`body` / `jsonBody` / `json` / `textBody`, same precedence as `armHasBody`).
+  // (any `ARM_BODY_KEYS` carrier, as `armHasBody` reads it).
   const controlReqBody = parseOptBody(armHasBody(controlOpts) ? controlArgs.body : undefined)
   const probeReqBody = parseOptBody(armHasBody(probeOpts) ? probeArgs.body : undefined)
   const actorRoles = asRecord(args.actorRoles ?? args.actor_roles) as Record<string, string> | null

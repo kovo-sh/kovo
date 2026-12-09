@@ -18,7 +18,12 @@ import {
 import { exactPathnameOf } from '../../proof-receipt.ts'
 import { asRecord } from '../../verify-claims.ts'
 import { GRAPHQL_DOCUMENT_KEYS, wrapGraphqlDocumentArm } from './request-document-shaping.ts'
-import { paramMapFromArmArgs, parseJsonSafe } from './verify-prove-handlers-shared.ts'
+import { formRecordOf } from '../../protocol/request-body-encoder.ts'
+import {
+  ARM_BODY_KEYS,
+  paramMapFromArmArgs,
+  parseJsonSafe,
+} from './verify-prove-handlers-shared.ts'
 
 const ALIAS_RULES: readonly (readonly [RegExp, string])[] = Object.freeze([
   [/\{\{\s*(?:bool[_-]?base|boolean[_-]?base|base)\s*\}\}/gi, '{{boolBase}}'],
@@ -84,10 +89,7 @@ const TEMPLATE_REQUEST_KEYS: readonly string[] = Object.freeze([
   'as',
   'as_persona',
   'query',
-  'body',
-  'json',
-  'jsonBody',
-  'textBody',
+  ...ARM_BODY_KEYS,
   'actionId',
   'action_id',
   'nextAction',
@@ -96,10 +98,7 @@ const TEMPLATE_REQUEST_KEYS: readonly string[] = Object.freeze([
 const PAYLOAD_SCAN_KEYS: readonly string[] = Object.freeze([
   ...PATH_STRING_KEYS,
   'query',
-  'json',
-  'jsonBody',
-  'body',
-  'textBody',
+  ...ARM_BODY_KEYS,
 ])
 const AGREED_ENVELOPE_KEYS: readonly string[] = Object.freeze([
   'method',
@@ -454,9 +453,7 @@ function mergeWithShared(
   }
   if (!hasAnyKey(shared, TARGET_KEYS)) return null
   const promoted =
-    hasAnyKey(rec, ['method', 'body', 'json', 'jsonBody', 'textBody']) || asRecord(rec.query)
-      ? rec
-      : { json: rec }
+    hasAnyKey(rec, ['method', ...ARM_BODY_KEYS]) || asRecord(rec.query) ? rec : { json: rec }
   return wrapGraphqlDocumentArm({ ...shared, ...promoted, ...mergeHeaders(shared, promoted) })
 }
 
@@ -477,7 +474,7 @@ function extractTemplateArm(
   const topLevel = hasTopTarget ? wrapGraphqlDocumentArm(pickKeys(args, topKeys)) : null
   const topHasPayload =
     topLevel !== null &&
-    (hasAnyKey(topLevel, ['body', 'json', 'jsonBody', 'textBody']) ||
+    (hasAnyKey(topLevel, ARM_BODY_KEYS) ||
       asRecord(topLevel.query) ||
       PATH_STRING_KEYS.some(
         k => typeof topLevel[k] === 'string' && (topLevel[k] as string).includes('?'),
@@ -499,9 +496,7 @@ function extractTemplateArm(
         Object.keys(baseRec).length > 0
       ) {
         const payload =
-          hasAnyKey(baseRec, ['body', 'json', 'jsonBody', 'textBody']) || asRecord(baseRec.query)
-            ? baseRec
-            : { json: baseRec }
+          hasAnyKey(baseRec, ARM_BODY_KEYS) || asRecord(baseRec.query) ? baseRec : { json: baseRec }
         return { ...topLevel, ...payload }
       }
     }
@@ -567,12 +562,22 @@ function readQuerySlot(arm: Record<string, unknown>, key: string): string | null
   return null
 }
 
-function readFormSlot(arm: Record<string, unknown>, key: string): string | null {
+/** Urlencoded fields of an arm: a structured `form` record, else a form-shaped text body. */
+function formFieldsOf(arm: Record<string, unknown>): Record<string, unknown> | null {
+  const form = asRecord(arm.form)
+  if (form) return form
   const raw =
     typeof arm.body === 'string' ? arm.body : typeof arm.textBody === 'string' ? arm.textBody : ''
   if (!raw || !raw.includes('=') || parseJsonSafe(raw) !== undefined) return null
-  const sp = new URLSearchParams(raw)
-  return sp.has(key) ? (sp.get(key) ?? '') : null
+  return formRecordOf(raw)
+}
+
+function readFormSlot(arm: Record<string, unknown>, key: string): string | null {
+  const fields = formFieldsOf(arm)
+  if (!fields || !Object.hasOwn(fields, key)) return null
+  const val = fields[key]
+  const first = Array.isArray(val) ? val[0] : val
+  return isScalar(first) ? String(first) : null
 }
 
 /**
@@ -704,12 +709,10 @@ function applySlot(
     return { ...rest, json: clone }
   }
   if (hit.kind === 'form') {
-    const raw = typeof arm.body === 'string' ? arm.body : String(arm.textBody ?? '')
-    const out = [...new URLSearchParams(raw).entries()].map(
-      ([k, v]) => `${encodeURIComponent(k)}=${k === hit.key ? repl : encodeURIComponent(v)}`,
-    )
-    const { textBody: _tb, ...rest } = arm
-    return { ...rest, body: out.join('&') }
+    // Structured `form` carrier: the placeholder renders before the one shared urlencoding pass.
+    const form = { ...formFieldsOf(arm), [hit.key]: repl }
+    const { body: _b, textBody: _tb, ...rest } = arm
+    return { ...rest, form }
   }
   const { textBody: _tb, ...rest } = arm
   return { ...rest, body: repl }

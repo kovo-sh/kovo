@@ -16,6 +16,13 @@ import {
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
+import {
+  encodeRequestBody,
+  headerKeyOf,
+  RequestCarrierError,
+  searchParamsOf,
+  withQueryParams,
+} from '../../protocol/request-body-encoder.ts'
 
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 const FLIGHT_ROW_FRAME_RE = /^\s*[0-9a-f]+:[A-Z]?[[{"]/
@@ -130,7 +137,6 @@ const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set([
   'role',
   'followRedirects',
 ])
-const BODY_CARRIERS = ['json', 'form', 'multipart', 'body', 'bodyBase64'] as const
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -151,9 +157,7 @@ function optionalString(raw: Record<string, unknown>, key: string): string | und
   return val
 }
 
-type Primitive = string | number | boolean | bigint
-
-function isPrimitive(v: unknown): v is Primitive {
+function isPrimitive(v: unknown): v is string | number | boolean | bigint {
   return ['string', 'number', 'boolean', 'bigint'].includes(typeof v)
 }
 
@@ -163,39 +167,21 @@ function hostSearchParamsOf(v: unknown): URLSearchParams | undefined {
   return v !== null && typeof v === 'object' ? SEARCH_PARAMS_OF_SHIM.get(v) : undefined
 }
 
-/** `query` / `form`: `URLSearchParams` or a record of primitives (`query` also takes primitive arrays). */
-function searchParamsOf(key: 'query' | 'form', val: unknown): URLSearchParams {
-  const host = hostSearchParamsOf(val)
-  if (host) return new URLSearchParams(host)
-  if (!isPlainObject(val)) throw misuse(`"${key}" must be a URLSearchParams or a plain object`)
-  const out = new URLSearchParams()
-  for (const [k, v] of Object.entries(val)) {
-    if (v === undefined) continue
-    const items = Array.isArray(v) && key === 'query' ? (v as unknown[]) : [v]
-    for (const item of items) {
-      if (!isPrimitive(item)) {
-        throw misuse(
-          `"${key}.${k}" must be a string, number, or boolean${key === 'query' ? ' (or an array of them)' : ''}`,
-        )
-      }
-      out.append(k, String(item))
+/** Shared-encoder / byte-body refusals surface as `sandbox_api_misuse` (or the byte refusal's own reason). */
+function asMisuse<T>(fn: () => T): T {
+  try {
+    return fn()
+  } catch (err) {
+    if (err instanceof RequestCarrierError) throw misuse(err.problem)
+    if (err instanceof ProveHttpBodyError) {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.http: ${err.message}`,
+        KOVO_HTTP_USAGE,
+        err.reasonCode,
+      )
     }
+    throw err
   }
-  return out
-}
-
-function withQuery(url: string, query: URLSearchParams): string {
-  const qs = query.toString()
-  if (qs.length === 0) return url
-  const hashAt = url.indexOf('#')
-  const base = hashAt === -1 ? url : url.slice(0, hashAt)
-  const hash = hashAt === -1 ? '' : url.slice(hashAt)
-  const sep = base.includes('?') ? (base.endsWith('?') || base.endsWith('&') ? '' : '&') : '?'
-  return `${base}${sep}${qs}${hash}`
-}
-
-function headerKeyOf(headers: Record<string, string>, name: string): string | undefined {
-  return Object.keys(headers).find(k => k.toLowerCase() === name)
 }
 
 /** `cookies` join any script-set `cookie` header; persona session cookies stay owned by the transport. */
@@ -212,62 +198,20 @@ function applyCookies(headers: Record<string, string>, cookies: unknown): void {
   headers[key] = [headers[key], ...pairs].filter(Boolean).join('; ')
 }
 
-/** `ct: null` drops every content type (the byte transport owns the multipart boundary). */
-function setContentType(h: Record<string, string>, ct: string | null, force: boolean): void {
-  const existing = Object.keys(h).filter(k => k.toLowerCase() === 'content-type')
-  if (existing.length > 0 && !force) return
-  for (const k of existing) delete h[k]
-  if (ct !== null) h['content-type'] = ct
-}
-
-/** Wire text for a non-binary `body`: strings pass through; form params / objects pick a matching content type. */
-function bodyText(body: unknown, headers: Record<string, string>): string {
-  if (typeof body === 'string') return body
-  if (typeof body === 'number' || typeof body === 'boolean') return String(body)
-  const params = hostSearchParamsOf(body)
-  if (params) {
-    setContentType(headers, 'application/x-www-form-urlencoded', false)
-    return params.toString()
-  }
-  if (typeof body !== 'object' || body === null) {
-    throw misuse(
-      '"body" must be a string, Uint8Array, URLSearchParams, or a JSON-serializable object',
-    )
-  }
-  setContentType(headers, 'application/json', false)
-  return JSON.stringify(body)
-}
-
-/** Exactly one body carrier: `json` stays structured (the host serializes it); binary carriers go through the one
- *  `binaryCarrierBodyOf` projection (structured wire body on a byte transport, byte-exact UTF-8 text otherwise). */
+/** Exactly one body carrier via the shared `encodeRequestBody`: `json` stays structured (the host serializes it);
+ *  binary carriers go through the one `binaryCarrierBodyOf` projection. */
 function normalizeBody(
   raw: Record<string, unknown>,
   headers: Record<string, string>,
   byteBodies: boolean,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
-  const carriers = BODY_CARRIERS.filter(k => isSet(raw, k))
-  if (carriers.length > 1) throw misuse(`set only one body carrier, got ${carriers.join(' + ')}`)
-  try {
-    const bin = binaryCarrierBodyOf(raw, byteBodies)
-    if (bin) {
-      setContentType(headers, bin.contentType, bin.force)
-      return bin.wire ? { wire: bin.wire } : { body: bin.text! }
-    }
-    if (isSet(raw, 'form')) {
-      setContentType(headers, 'application/x-www-form-urlencoded', false)
-      return { body: searchParamsOf('form', raw['form']).toString() }
-    }
-    return isSet(raw, 'body') ? { body: bodyText(raw['body'], headers) } : {}
-  } catch (err) {
-    if (err instanceof ProveHttpBodyError) {
-      throw new ProveSandboxApiMisuseError(
-        `kovo.http: ${err.message}`,
-        KOVO_HTTP_USAGE,
-        err.reasonCode,
-      )
-    }
-    throw err
-  }
+  return asMisuse(() =>
+    encodeRequestBody(raw, headers, {
+      binary: r => binaryCarrierBodyOf(r, byteBodies),
+      searchParams: hostSearchParamsOf,
+      serializeJson: false,
+    }),
+  )
 }
 
 /** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */
@@ -334,7 +278,10 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0)
     throw misuse('url must be a non-empty string')
   const url = isSet(raw, 'query')
-    ? withQuery(rawUrl, searchParamsOf('query', raw['query']))
+    ? withQueryParams(
+        rawUrl,
+        asMisuse(() => searchParamsOf('query', raw['query'], hostSearchParamsOf)),
+      )
     : rawUrl
   const rawHeaders = raw['headers']
   if (rawHeaders !== undefined && rawHeaders !== null && !isPlainObject(rawHeaders)) {

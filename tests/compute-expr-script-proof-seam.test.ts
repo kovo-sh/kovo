@@ -592,12 +592,12 @@ describe('prove.injection host arm shaping', () => {
     })
   })
 
-  test('object query values are URL-encoded and appended (scalars and scalar arrays only)', () => {
+  test('object query values are URL-encoded and appended (nested documents JSON-encoded)', () => {
     const arm = normalizeArmTarget(ORIGIN, {
       path: '/s?page=1',
       query: { q: 'a b&c', tag: ['x', 2], skip: { nested: 1 } },
     })
-    assert.equal(arm.path, '/s?page=1&q=a+b%26c&tag=x&tag=2')
+    assert.equal(arm.path, '/s?page=1&q=a+b%26c&tag=x&tag=2&skip=%7B%22nested%22%3A1%7D')
     assert.equal(normalizeArmTarget(ORIGIN, { path: '/s', query: 'raw-string-ignored' }).path, '/s')
   })
 
