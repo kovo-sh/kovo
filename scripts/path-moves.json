@@ -563,6 +563,13 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"
+    },
+    {
+      "from": "src/server/engine/sca-lockfile-parsers.ts",
+      "to": "src/server/core/sca/lockfile-parsers.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
     }
   ]
 }

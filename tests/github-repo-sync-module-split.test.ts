@@ -1,8 +1,8 @@
 /**
  * Clone / workspace stage split of `github-repo-sync.ts`: the facade re-exports the moved stages by
- * identity, binds its repo-content policy (path classification, dependency parsing, spec windows, env
- * and raw-`fetch` fallbacks) into the host port at load, and the moved clone + REST sync pipelines
- * still compose that policy end to end.
+ * identity, binds its repo-content policy (SCA-parser dependency dispatch, spec windows, env and
+ * raw-`fetch` fallbacks) into the host port at load, the moved clone pipeline still composes that
+ * policy end to end, and `syncGithubRepos` is clone-only (no REST sampling fallback).
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -46,7 +46,10 @@ function createBareOrigin(work: string, owner: string, repo: string): string {
   execFileSync('git', ['init', '-b', 'main', source], { stdio: 'ignore' })
   git(['config', 'user.email', 'qa@example.test'])
   git(['config', 'user.name', 'QA Bot'])
-  writeFileSync(join(source, 'package.json'), JSON.stringify({ dependencies: { left: '^1.2.3' } }))
+  writeFileSync(
+    join(source, 'package.json'),
+    JSON.stringify({ dependencies: { left: '1.2.3', loose: '^2.0.0' } }),
+  )
   writeFileSync(join(source, 'openapi.json'), '{"openapi":"3.0.0","paths":{}}')
   mkdirSync(join(source, 'node_modules', 'left'), { recursive: true })
   writeFileSync(
@@ -73,13 +76,23 @@ test('facade re-exports the moved clone and workspace stages by identity', () =>
 test('loading the facade binds its repo-content policy into the host port', () => {
   const host = githubRepoSyncHost()
   assert.strictEqual(host.parseDependenciesFromFile, facade.parseDependenciesFromFile)
-  assert.deepEqual(host.classifyRepoPath('src/app/api/users/route.ts'), {
-    category: 'route',
-    priority: 78,
-  })
-  assert.equal(host.classifyRepoPath('dist/bundle.min.js'), null)
+  assert.equal('classifyRepoPath' in host, false, 'REST path classifier is gone from the host port')
+  assert.equal('buildRepoSpecs' in host, false, 'REST spec builder is gone from the host port')
   assert.equal(host.skippedDirNames.has('node_modules'), true)
-  assert.equal(host.lockfileNames.has('pnpm-lock.yaml'), true)
+  assert.deepEqual(
+    [...host.lockfileNames].sort(),
+    [
+      'go.mod',
+      'package-lock.json',
+      'pnpm-lock.yaml',
+      'poetry.lock',
+      'pyproject.toml',
+      'requirements.txt',
+      'uv.lock',
+      'yarn.lock',
+    ],
+    'the walk indexes exactly the lockfiles with an authoritative SCA parser',
+  )
   assert.deepEqual(Object.keys(host.gitProcessEnv()), ['PATH', 'HOME'])
   assert.strictEqual(host.resolveFetch(undefined), globalThis.fetch)
   const injected = (async () => new Response('{}')) as typeof fetch
@@ -158,48 +171,83 @@ test('moved clone pipeline keeps continue-on-error and fail-closed protocol chec
   )
 })
 
-test('moved REST sync path classifies, parses, and builds specs through the host port', async t => {
-  const work = makeTempDir(t, 'kovo-repo-sync-module-split-rest-')
-  const blobs: Record<string, string> = {
-    'sha-pkg': JSON.stringify({ dependencies: { left: '^1.2.3' } }),
-    'sha-route': 'export const handler = () => null\n',
-  }
-  const fetchImpl = (async (input: string | URL | Request) => {
-    const url = new URL(String(input))
-    const body = url.pathname.endsWith('/repos/acme/shop')
-      ? { default_branch: 'trunk', private: true, description: 'Shop', language: 'TypeScript' }
-      : url.pathname.includes('/git/trees/')
-        ? {
-            tree: [
-              { path: 'package.json', type: 'blob', sha: 'sha-pkg', size: 40 },
-              { path: 'src/routes/orders.ts', type: 'blob', sha: 'sha-route', size: 30 },
-              { path: 'dist/app.min.js', type: 'blob', sha: 'sha-skip', size: 10 },
-            ],
-          }
-        : {
-            content: Buffer.from(blobs[url.pathname.split('/').pop()!]!).toString('base64'),
-            encoding: 'base64',
-          }
-    return new Response(JSON.stringify(body), { status: 200 })
+test('syncGithubRepos is clone-only and fails closed without cloneDir', async t => {
+  const work = makeTempDir(t, 'kovo-repo-sync-module-split-noclone-')
+  let fetched = 0
+  const fetchImpl = (async () => {
+    fetched += 1
+    return new Response('{}', { status: 200 })
   }) as typeof fetch
+  await assert.rejects(
+    facade.syncGithubRepos(['acme/shop'], undefined, { patPath: writeTestPat(work), fetchImpl }),
+    /requires options\.cloneDir/,
+  )
+  assert.equal(fetched, 0, 'no GitHub REST sampling happens before the fail-closed check')
 
+  const originRoot = createBareOrigin(work, 'acme', 'shop')
   const [synced] = await facade.syncGithubRepos(['acme/shop'], undefined, {
     patPath: writeTestPat(work),
-    apiBaseUrl: 'https://api.example.test',
-    fetchImpl,
+    cloneDir: join(work, 'repos'),
+    gitBaseUrl: `file://${originRoot}`,
+    allowLocalFileProtocol: true,
   })
-  assert.ok(synced)
-  assert.equal(synced.defaultBranch, 'trunk')
+  assert.equal(synced?.localPath !== undefined && existsSync(synced.localPath), true)
+})
+
+test('parseDependenciesFromFile delegates to the authoritative SCA lockfile parsers', () => {
+  const lockV3 = JSON.stringify({
+    name: 'app',
+    lockfileVersion: 3,
+    packages: {
+      '': { name: 'app', version: '0.0.0' },
+      'node_modules/left-pad': { version: '1.3.0' },
+      'node_modules/@scope/pkg': { version: '2.1.0', dev: true },
+      'node_modules/linked': { link: true },
+    },
+  })
+  assert.deepEqual(facade.parseDependenciesFromFile('web/package-lock.json', lockV3), [
+    {
+      ecosystem: 'npm',
+      package: 'left-pad',
+      version: '1.3.0',
+      sourceFile: 'web/package-lock.json',
+    },
+    {
+      ecosystem: 'npm',
+      package: '@scope/pkg',
+      version: '2.1.0',
+      sourceFile: 'web/package-lock.json',
+    },
+  ])
+
+  const goMod = [
+    'module example.com/app',
+    '',
+    'go 1.22',
+    '',
+    'require (',
+    '\tgithub.com/gin-gonic/gin v1.9.1',
+    '\tgolang.org/x/net v0.17.0 // indirect',
+    ')',
+    'require github.com/google/uuid v1.6.0',
+  ].join('\n')
   assert.deepEqual(
-    synced.files.map(f => `${f.category}:${f.path}`),
-    ['manifest:package.json', 'route:src/routes/orders.ts'],
+    facade
+      .parseDependenciesFromFile('svc/GO.MOD', goMod)
+      .map(d => `${d.ecosystem}:${d.package}@${d.version}`),
+    [
+      'Go:github.com/gin-gonic/gin@v1.9.1',
+      'Go:golang.org/x/net@v0.17.0',
+      'Go:github.com/google/uuid@v1.6.0',
+    ],
   )
-  assert.deepEqual(
-    synced.dependencies.map(d => `${d.package}@${d.version}`),
-    ['left@1.2.3'],
-  )
-  assert.deepEqual(
-    synced.specs.map(s => s.kind),
-    ['routes', 'notes'],
-  )
+
+  const warnings: string[] = []
+  assert.deepEqual(facade.parseDependenciesFromFile('package-lock.json', '{not json', warnings), [])
+  assert.equal(warnings.length, 1, 'parser diagnostics reach the caller-supplied warnings sink')
+  assert.match(warnings[0]!, /package-lock\.json: invalid JSON/)
+
+  for (const unsupported of ['Cargo.lock', 'go.sum', 'bun.lock', 'README.md']) {
+    assert.deepEqual(facade.parseDependenciesFromFile(unsupported, 'anything'), [], unsupported)
+  }
 })

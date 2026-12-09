@@ -1314,15 +1314,15 @@ test('clones full repos without .git/credentials, extracts deep lockfiles, and m
     join(srcRepo, 'services', 'py-svc', 'pyproject.toml'),
     '[project]\nname = "py-svc"\ndependencies = [\n  "fastapi>=0.115.0",\n  "django==5.1.2",\n]\n',
   )
-  mkdirSync(join(srcRepo, 'services', 'rust-svc'), { recursive: true })
+  mkdirSync(join(srcRepo, 'services', 'poetry-svc'), { recursive: true })
   writeFileSync(
-    join(srcRepo, 'services', 'rust-svc', 'Cargo.lock'),
-    '[[package]]\nname = "actix-web"\nversion = "4.9.0"\n',
+    join(srcRepo, 'services', 'poetry-svc', 'poetry.lock'),
+    '[[package]]\nname = "requests"\nversion = "2.32.3"\n',
   )
   mkdirSync(join(srcRepo, 'services', 'go-svc'), { recursive: true })
   writeFileSync(
-    join(srcRepo, 'services', 'go-svc', 'go.sum'),
-    'github.com/gin-gonic/gin v1.10.0 h1:abc=\n',
+    join(srcRepo, 'services', 'go-svc', 'go.mod'),
+    'module example.com/go-svc\n\ngo 1.22\n\nrequire github.com/gin-gonic/gin v1.10.0\n',
   )
 
   await exec('git', ['-C', srcRepo, 'add', '.'])
@@ -1355,10 +1355,14 @@ test('clones full repos without .git/credentials, extracts deep lockfiles, and m
     repo.dependencies.some(d => d.ecosystem === eco && d.package === pkg && d.version === ver)
   assert.equal(hasDep('npm', 'next', '14.2.20'), true, 'Lockfile next@14.2.20 should override package.json range.')
   assert.equal(hasDep('npm', 'fastify', '4.28.1'), true, 'yarn.lock fastify should be extracted.')
-  assert.equal(hasDep('PyPI', 'fastapi', '0.115.0'), true, 'pyproject.toml fastapi should be extracted.')
+  assert.equal(
+    repo.dependencies.some(d => d.package === 'fastapi'),
+    false,
+    'pyproject.toml fastapi>= range is not a pinned version (SCA parser semantics).',
+  )
   assert.equal(hasDep('PyPI', 'django', '5.1.2'), true, 'pyproject.toml django should be extracted.')
-  assert.equal(hasDep('crates.io', 'actix-web', '4.9.0'), true, 'Cargo.lock actix-web should be extracted.')
-  assert.equal(hasDep('Go', 'github.com/gin-gonic/gin', '1.10.0'), true, 'go.sum gin should be extracted.')
+  assert.equal(hasDep('PyPI', 'requests', '2.32.3'), true, 'poetry.lock requests should be extracted.')
+  assert.equal(hasDep('Go', 'github.com/gin-gonic/gin', 'v1.10.0'), true, 'go.mod gin should be extracted.')
 
   // Verify compact inventory spec emitted instead of 512 KB routes blob
   const inventorySpec = repo.specs.find(s => s.name === 'acme/demo-app:inventory')

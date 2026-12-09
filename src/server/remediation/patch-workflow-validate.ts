@@ -13,6 +13,7 @@ import { extname, join } from 'node:path'
 import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
+import { execInPatchedRepo } from './repo-exec.ts'
 import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import {
   copyRepoTreeWithoutSymlinks,
@@ -309,6 +310,8 @@ export async function verifyPatchApplicability(params: {
   backend?: WorkerBackend
   signal?: AbortSignal
   runId?: string
+  testCommand?: string
+  onCounter?: (name: string) => void
 }): Promise<PatchApplicabilityResult> {
   const {
     repoRoot,
@@ -566,6 +569,16 @@ export async function verifyPatchApplicability(params: {
       }
     }
 
+    const repoExec = params.testCommand
+      ? await execInPatchedRepo({
+          repoDir: workDir,
+          command: params.testCommand,
+          image: backend?.workerImage ?? '',
+          cacheDir: join(tmpdir(), 'kovo-repo-exec-cache'),
+          ...(signal ? { signal } : {}),
+          ...(params.onCounter ? { onCounter: params.onCounter } : {}),
+        })
+      : undefined
     return {
       applicable: true,
       filesModified,
@@ -573,13 +586,18 @@ export async function verifyPatchApplicability(params: {
       hasSubstantiveDiffChange,
       citedFileModified,
       fixAppliedToCitedFile,
+      ...(repoExec ? { repoExec } : {}),
       ...(!syntaxCheck.passed
         ? {
             error: syntaxCheck.toolchainUnavailable
               ? `Syntax toolchain unavailable (refusing false-green pass): ${syntaxCheck.output}`
               : `Offline syntax check failed: ${syntaxCheck.output}`,
           }
-        : {}),
+        : repoExec?.status === 'failed'
+          ? {
+              error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode ?? 'timeout'}).`,
+            }
+          : {}),
     }
   } catch (err) {
     return failApplicability(err instanceof Error ? err.message : String(err))

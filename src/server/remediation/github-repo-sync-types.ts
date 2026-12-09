@@ -10,7 +10,7 @@ export interface RepoDependency {
 
 export interface SyncedRepoFile {
   path: string
-  category: 'manifest' | 'lockfile' | 'openapi' | 'graphql' | 'route' | 'config'
+  category: 'manifest' | 'lockfile' | 'openapi' | 'graphql'
   size: number
   truncated: boolean
   content: string
@@ -54,9 +54,7 @@ export interface GithubSyncOptions {
   gitBaseUrl?: string
   cloneDir?: string
   fetchImpl?: typeof fetch
-  maxFilesPerRepo?: number
   maxFileBytes?: number
-  maxRepoBytes?: number
   cloneTimeoutMs?: number
   /** Bounded clone history depth (default 1 for shallow clone). `.git` is preserved unless explicitly stripped. */
   historyDepth?: number

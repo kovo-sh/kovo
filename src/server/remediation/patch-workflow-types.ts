@@ -3,6 +3,7 @@
  *
  * Split from `patch-workflow.ts` (Council 15); public types are re-exported unchanged by the facade.
  */
+import type { RepoExecResult } from './repo-exec.ts'
 import { z } from 'zod'
 import type { Finding } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
@@ -83,6 +84,8 @@ export interface PatchApplicabilityResult {
   citedFileModified: boolean
   fixAppliedToCitedFile: boolean
   error?: string
+  /** `kovo.repoExec` run of the author's `testCommand` against the patched scratch copy (absent when none given). */
+  repoExec?: RepoExecResult
 }
 export interface PatchAuthorOutput {
   repo: string
@@ -92,6 +95,8 @@ export interface PatchAuthorOutput {
   diff: string
   codeLocations: PatchCodeLocation[]
   rationale: string
+  /** Author-synthesized repo test command run via `kovo.repoExec` on the patched copy (optional). */
+  testCommand?: string
   syntaxCheck: PatchSyntaxCheckResult
   applicability?: PatchApplicabilityResult
 }
@@ -179,6 +184,8 @@ export interface PatchWorkflowParams {
   signal?: AbortSignal
   secrets?: readonly NamedSecret[]
   onUsage?: UsageCallback
+  /** Run-scoped telemetry counter sink (e.g. `remediation.repo_exec.runs`). */
+  onCounter?: (name: string) => void
 }
 export interface FocusedFileContext {
   file: string
@@ -467,6 +474,7 @@ export const authorOutputSchema = z.object({
     )
     .min(1),
   rationale: z.string().min(1),
+  testCommand: z.string().min(1).optional(),
 })
 
 const reviewerGateSchema = z.object({ passed: z.boolean(), detail: z.string().min(1) })
