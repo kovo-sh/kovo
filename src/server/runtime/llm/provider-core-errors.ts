@@ -147,7 +147,9 @@ function parseJsonBody(body: string): unknown {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
 }
 
 /**
@@ -159,7 +161,12 @@ function structuredErrorTokens(body: string): string[] {
   const parsed = asRecord(parseJsonBody(body))
   if (!parsed) return []
   const nested = asRecord(parsed.error)
-  const candidates = [nested?.code, nested?.type, parsed.code, parsed.type === 'error' ? undefined : parsed.type]
+  const candidates = [
+    nested?.code,
+    nested?.type,
+    parsed.code,
+    parsed.type === 'error' ? undefined : parsed.type,
+  ]
   const tokens: string[] = []
   for (const value of candidates) {
     if (typeof value === 'string' && value.trim()) tokens.push(value.trim())
@@ -187,7 +194,9 @@ export function notifyUsageObserver(onUsage: UsageCallback | undefined, event: U
   try {
     onUsage(event)
   } catch (error) {
-    console.warn(`[provider] usage observer threw; record dropped: ${error instanceof Error ? error.name : typeof error}`)
+    console.warn(
+      `[provider] usage observer threw; record dropped: ${error instanceof Error ? error.name : typeof error}`,
+    )
   }
 }
 

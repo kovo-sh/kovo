@@ -14,7 +14,14 @@ import { createSynthTurnDriver } from './helpers/synth-turn-driver.ts'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
 const req: Option7TurnRequest = {
-  asset: { assetId: 'asset_a', title: 'asset_a', score: 50, routes: [], invariants: [], signals: [] } as never,
+  asset: {
+    assetId: 'asset_a',
+    title: 'asset_a',
+    score: 50,
+    routes: [],
+    invariants: [],
+    signals: [],
+  } as never,
   branchId: 'b1',
   turn: 1,
   toolNames: [],
@@ -31,7 +38,12 @@ function rateLimitedOnce(seconds: number, arrivals: number[]): SynthPolicy {
     plan: () => {
       arrivals.push(Date.now())
       return arrivals.length === 1
-        ? { kind: 'text', text: 'never delivered', label: '429', faults: { http: { kind: 'http_429', retryAfter: 'numeric', seconds } } }
+        ? {
+            kind: 'text',
+            text: 'never delivered',
+            label: '429',
+            faults: { http: { kind: 'http_429', retryAfter: 'numeric', seconds } },
+          }
         : { kind: 'text', text: 'served after retry', label: 'ok' }
     },
   }
@@ -51,7 +63,11 @@ test('a single-profile 429 waits out Retry-After before re-sending to the same p
     assert.ok(gapMs >= 900, `the retry honored Retry-After (gap ${gapMs}ms)`)
     const wait = events.find(e => e.kind === 'v9.option7.provider_retry_after')
     assert.equal(wait?.detail?.retryAfterMs, 1000)
-    assert.equal(wait?.detail?.failureKind, 'rate_limited', 'a structured rate-limit body is never reclassified as quota')
+    assert.equal(
+      wait?.detail?.failureKind,
+      'rate_limited',
+      'a structured rate-limit body is never reclassified as quota',
+    )
   } finally {
     runAllRunDisposers(runId)
     await server.close()
@@ -66,13 +82,22 @@ test('the Retry-After wait is clamped to the run deadline', async () => {
     server.registerSession('only', { policy: rateLimitedOnce(3600, arrivals), seed: 1 })
     const started = Date.now()
     const { driver, events } = createSynthTurnDriver({
-      runId, server, sessions: [{ sid: 'only' }], deadlineMs: started + 1_200,
+      runId,
+      server,
+      sessions: [{ sid: 'only' }],
+      deadlineMs: started + 1_200,
     })
     await driver(req).catch(() => [])
-    assert.ok(Date.now() - started < 3_000, 'an hour-long Retry-After never outlives the run deadline')
+    assert.ok(
+      Date.now() - started < 3_000,
+      'an hour-long Retry-After never outlives the run deadline',
+    )
     const wait = events.find(e => e.kind === 'v9.option7.provider_retry_after')
     assert.equal(wait?.detail?.retryAfterMs, 3_600_000)
-    assert.ok(Number(wait?.detail?.waitMs) <= 1_200, `wait clamped (${String(wait?.detail?.waitMs)}ms)`)
+    assert.ok(
+      Number(wait?.detail?.waitMs) <= 1_200,
+      `wait clamped (${String(wait?.detail?.waitMs)}ms)`,
+    )
   } finally {
     runAllRunDisposers(runId)
     await server.close()

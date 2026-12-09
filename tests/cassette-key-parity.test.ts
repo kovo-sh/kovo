@@ -34,7 +34,11 @@ after(() => rmSync(dir, { recursive: true, force: true }))
 const LONG_RUN = `run-${'r'.repeat(40)}`
 const LONG_ASSET = `asset_${'compacted_segment_'.repeat(3)}`
 
-function req(assetId: string, branchId: string, toolNames: readonly string[] = []): Option7TurnRequest {
+function req(
+  assetId: string,
+  branchId: string,
+  toolNames: readonly string[] = [],
+): Option7TurnRequest {
   return {
     asset: { assetId, title: assetId, score: 50, routes: [], invariants: [], signals: [] } as never,
     branchId,
@@ -52,7 +56,11 @@ const livePolicy = (text: string): SynthPolicy => ({
   id: 'scripted',
   plan: view =>
     view.wireToolNames.includes('bash')
-      ? { kind: 'tool_calls', calls: [{ name: 'bash', arguments: { command: `echo ${text}` } }], label: 'live' }
+      ? {
+          kind: 'tool_calls',
+          calls: [{ name: 'bash', arguments: { command: `echo ${text}` } }],
+          label: 'live',
+        }
       : { kind: 'text', text, label: 'live' },
 })
 
@@ -73,7 +81,11 @@ test('the shared helper reports the asset segment exactly as it appears in the (
   assert.ok(compacted.key.length <= 48)
   assert.notEqual(compacted.assetSegment, LONG_ASSET, 'the over-long asset collapses to a digest')
   assert.equal(sessionKeyHasSegment(stripRunId(compacted.key), compacted.assetSegment), true)
-  assert.equal(sessionKeyHasSegment(stripRunId(compacted.key), LONG_ASSET), false, 'the raw id is not on the wire')
+  assert.equal(
+    sessionKeyHasSegment(stripRunId(compacted.key), LONG_ASSET),
+    false,
+    'the raw id is not on the wire',
+  )
   // A colon-bearing asset id spans several `:` segments and still matches as one delimited run.
   assert.equal(sessionKeyHasSegment('v9:route:items:b1', 'route:items'), true)
   assert.equal(sessionKeyHasSegment('v9:route:items2:b1', 'route:items'), false)
@@ -85,14 +97,21 @@ for (const surface of [
 ]) {
   test(`a compacted-key ${surface.name} live recording replays over the SSE wire with zero divergence`, async () => {
     const path = join(dir, `compacted-${surface.name}.jsonl`)
-    writeFileSync(path, '{"seq":99,"callKind":"turn","assetKey":"stale","turnIndex":1,"toolCalls":[]}\n')
+    writeFileSync(
+      path,
+      '{"seq":99,"callKind":"turn","assetKey":"stale","turnIndex":1,"toolCalls":[]}\n',
+    )
     const turn = req(LONG_ASSET, 'hunter-1', surface.toolNames)
     const live = await createSynthLlmServer()
     const replay = await createSynthLlmServer()
     try {
       live.registerSession('live', { policy: livePolicy('recorded-reply'), seed: 1 })
       const recorded = await withRecordPath(path, async () => {
-        const d = createSynthTurnDriver({ runId: LONG_RUN, server: live, sessions: [{ sid: 'live' }] })
+        const d = createSynthTurnDriver({
+          runId: LONG_RUN,
+          server: live,
+          sessions: [{ sid: 'live' }],
+        })
         return { actions: await d.driver(turn), metrics: d.metrics }
       })
       assert.equal(recorded.actions.length, 1)
@@ -103,11 +122,18 @@ for (const surface of [
       assert.equal(parsed.manifest?.mode, 'v9-option7', 'every run truncates to a fresh manifest')
       const segment = v9SessionKeyParts(LONG_RUN, LONG_ASSET, 'hunter-1').assetSegment
       const suffix = surface.toolNames.length === 0 ? CASSETTE_TEXT_KEY_SUFFIX : ''
-      assert.deepEqual(parsed.entries.map(e => e.assetKey), [`${segment}${suffix}`])
+      assert.deepEqual(
+        parsed.entries.map(e => e.assetKey),
+        [`${segment}${suffix}`],
+      )
 
       const policy = replayCassettePolicy(path, [])
       replay.registerSession('replay', { policy, seed: 1 })
-      const { driver } = createSynthTurnDriver({ runId: LONG_RUN, server: replay, sessions: [{ sid: 'replay' }] })
+      const { driver } = createSynthTurnDriver({
+        runId: LONG_RUN,
+        server: replay,
+        sessions: [{ sid: 'replay' }],
+      })
       const replayed = await driver(turn)
       assert.deepEqual(replayed, recorded.actions, 'playback reproduces the recorded turn')
       assert.equal(policy.served(), 1)
@@ -146,9 +172,15 @@ test('a second recorder on the same path starts a fresh file (never appends to a
   const path = join(dir, 'fresh.jsonl')
   for (const app of ['first', 'second']) {
     const recorder = createCassetteRecorder(path, { manifest: { app } })
-    recorder.recordWireTurn({ messages: [] }, { assetKey: app, turnIndex: 1, text: app, toolCalls: [], stopReason: 'stop' })
+    recorder.recordWireTurn(
+      { messages: [] },
+      { assetKey: app, turnIndex: 1, text: app, toolCalls: [], stopReason: 'stop' },
+    )
   }
   const parsed = loadCassetteFile(path)
   assert.equal(parsed.manifest?.app, 'second')
-  assert.deepEqual(parsed.entries.map(e => e.assetKey), ['second'])
+  assert.deepEqual(
+    parsed.entries.map(e => e.assetKey),
+    ['second'],
+  )
 })

@@ -37,7 +37,13 @@ function writeCassette(name: string, entries: readonly Record<string, unknown>[]
   return path
 }
 
-const turn = (seq: number, assetKey: string, turnIndex: number, toolNames: readonly string[], extra = {}) => ({
+const turn = (
+  seq: number,
+  assetKey: string,
+  turnIndex: number,
+  toolNames: readonly string[],
+  extra = {},
+) => ({
   seq,
   callKind: 'turn',
   assetKey,
@@ -48,7 +54,10 @@ const turn = (seq: number, assetKey: string, turnIndex: number, toolNames: reado
   ...extra,
 })
 
-async function withReplay<T>(path: string, fn: (post: (key: string) => Promise<WireReply>) => Promise<T>) {
+async function withReplay<T>(
+  path: string,
+  fn: (post: (key: string) => Promise<WireReply>) => Promise<T>,
+) {
   const synth = await createSynthLlmServer()
   const policy = replayCassettePolicy(path, [])
   synth.registerSession('replay', { policy, seed: 1 })
@@ -84,7 +93,11 @@ test('a faithful replay reports zero divergence and serves the recorded usage fr
   ])
   const { result, policy } = await withReplay(path, post => post('kovo:run1:v9:asset_a:b1'))
   assert.deepEqual(calls(result), ['http_send'])
-  assert.equal(result.usage?.input_tokens, 1234, 'recorded input tokens reach the SSE/JSON usage frame')
+  assert.equal(
+    result.usage?.input_tokens,
+    1234,
+    'recorded input tokens reach the SSE/JSON usage frame',
+  )
   assert.equal(result.usage?.output_tokens, 56)
   assert.deepEqual(policy.divergence(), { unmatched: 0, outOfOrder: 0, droppedCalls: 0 })
 })
@@ -165,7 +178,11 @@ test('the arena cell fails closed with cassette_replay_diverged on any divergenc
 test('playback scopes the loopback-model opt-in to the cell and restores the prior env on close', async () => {
   const unset: Record<string, string | undefined> = {}
   const cell = await openPlayback(unset, telemetry())
-  assert.equal(unset[LOCAL_MODEL_ENV], '1', 'the replay profile needs the loopback opt-in while the cell runs')
+  assert.equal(
+    unset[LOCAL_MODEL_ENV],
+    '1',
+    'the replay profile needs the loopback opt-in while the cell runs',
+  )
   await cell.close()
   assert.equal(Object.hasOwn(unset, LOCAL_MODEL_ENV), false, 'an unset opt-in is deleted again')
 

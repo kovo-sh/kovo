@@ -23,7 +23,11 @@ export interface V9SessionKeyParts {
  * (sim servers parse them); otherwise the run id becomes a 12-hex digest, then an over-long branch keeps a readable
  * prefix plus an 8-hex digest of its RAW value, and finally the asset collapses to a digest. Deterministic per input.
  */
-export function v9SessionKeyParts(runId: string, assetId: string, branchId: string): V9SessionKeyParts {
+export function v9SessionKeyParts(
+  runId: string,
+  assetId: string,
+  branchId: string,
+): V9SessionKeyParts {
   const raw = `kovo:${runId}:v9:${assetId}:${branchId}`
   if (raw.length <= V9_SESSION_KEY_MAX_CHARS) return { key: raw, assetSegment: assetId }
   const head = `kovo:${sessionDigest(runId, 12)}:v9:`
@@ -31,7 +35,10 @@ export function v9SessionKeyParts(runId: string, assetId: string, branchId: stri
     const room = V9_SESSION_KEY_MAX_CHARS - head.length - asset.length - 1
     if (branchId.length <= room) return { key: `${head}${asset}:${branchId}`, assetSegment: asset }
     if (room < 12) return undefined
-    return { key: `${head}${asset}:${branchId.slice(0, room - 9)}~${sessionDigest(branchId, 8)}`, assetSegment: asset }
+    return {
+      key: `${head}${asset}:${branchId.slice(0, room - 9)}~${sessionDigest(branchId, 8)}`,
+      assetSegment: asset,
+    }
   }
   return fit(assetId) ?? fit(sessionDigest(assetId, 8))!
 }
