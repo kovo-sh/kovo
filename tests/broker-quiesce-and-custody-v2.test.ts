@@ -75,7 +75,13 @@ test('exclusive hold gates foreign mutations, lets reads and leaseToken re-entry
   const aborter = new AbortController()
   const abortedWrite = broker.executeHttp(patch('w-c'), grant, aborter.signal)
   const read = await broker.executeHttp(
-    { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/items/1', runId: RUN, assignmentId: 'w-b' },
+    {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: '/api/items/1',
+      runId: RUN,
+      assignmentId: 'w-b',
+    },
     grant,
     AbortSignal.timeout(4_000),
   )
@@ -195,7 +201,8 @@ test('stale-generation 401: retried once on the healed generation; an opted-out 
 })
 
 test('an auth-mutated persona hop routes through custody but never re-auths or retries', async t => {
-  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXIiLCJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJlLXZhbHVl'
+  const jwt =
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXIiLCJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJlLXZhbHVl'
   const persona: ResolvedPersona = {
     id: 'persona-member',
     handle: 'member',

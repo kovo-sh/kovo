@@ -215,9 +215,6 @@ test('composed broker threads the caller signal into PersonaAuthManager.requestR
   )
   assert.ok(captured, 'owned broker is wired to persona re-auth')
   const signal = new AbortController().signal
-  assert.equal(
-    await captured('member_a', 'run-1', APP_ORIGIN, { signal }),
-    true,
-  )
+  assert.equal(await captured('member_a', 'run-1', APP_ORIGIN, { signal }), true)
   assert.deepEqual(requested, [['member_a', undefined, 'run-1', signal]])
 })

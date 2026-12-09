@@ -733,12 +733,11 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   protected async probeIsolatedSiblingMint(
     req: BrokerHttpRequest,
     grant: Grant,
-    initialOrigin: string,
     personaHandle: string,
     mint: IsolatedFreshMint,
   ): Promise<void> {
     const persona = grant.personas?.get(personaHandle)
-    const shared = persona ? buildPersonaHeader(persona, initialOrigin) : null
+    const shared = persona ? buildPersonaHeader(persona, mint.origin) : null
     const host = this.brokerCustodyHost(req, grant, personaHandle, undefined, AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS))
     await this.authCustody.probeSessionConcurrency(
       { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },

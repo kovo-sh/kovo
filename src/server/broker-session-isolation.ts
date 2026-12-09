@@ -31,6 +31,7 @@ export type IsolatedSessionLookup = CachedIsolatedSession & { readonly fresh: bo
 
 /** A login this resolution minted for an isolated session: drives the one-GET `SessionConcurrencyMode` probe. */
 export interface IsolatedFreshMint {
+  readonly origin: string
   readonly startedAt: number
   readonly headers: Record<string, string>
 }
@@ -461,7 +462,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
     const cached = await isolatedSessions.getOrMint({ runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin }, mintIsolatedSession)
     if (cached) {
       extraSecrets.push(...extractIsolatedSessionSecrets(personaHandle, cached.headers))
-      const isolatedFreshMint = cached.fresh ? { startedAt, headers: cached.headers } : null
+      const isolatedFreshMint = cached.fresh ? { origin: initialOrigin, startedAt, headers: cached.headers } : null
       return { personaHeaders: cached.headers, isolatedKey, isolatedMintedAt: cached.mintedAt, isolatedFreshMint }
     }
   }

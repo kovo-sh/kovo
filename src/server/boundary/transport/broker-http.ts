@@ -362,8 +362,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         : {}),
       ...(raceBurst !== undefined ? { raceBurst } : {}),
     })
-    if (resolved.isolatedFreshMint && personaHandle)
-      await this.probeIsolatedSiblingMint(req, grant, initialOrigin, personaHandle, resolved.isolatedFreshMint)
+    const mint = resolved.isolatedFreshMint
+    if (mint && personaHandle) await this.probeIsolatedSiblingMint(req, grant, personaHandle, mint)
     return resolved
   }
 
@@ -371,15 +371,17 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   protected enterOriginQuiesceHop(
     req: BrokerHttpRequest,
     grant: Grant,
-    hop: { origin: string; initialOrigin: string; method: string; signal: AbortSignal },
+    hop: { readonly url: URL; readonly initialOrigin: string },
+    method: string,
+    signal: AbortSignal,
   ): Promise<QuiesceHopGrant> {
+    const origin = hop.url.origin
     return this.originQuiesce.enterHop({
-      runKey: this.resolveScopeRunKey(req, grant),
-      origin: hop.origin,
-      workerId: quiesceWorkerId(req),
-      leaseToken: req.leaseToken !== undefined && hop.origin === hop.initialOrigin ? req.leaseToken : null,
-      mutating: this.isMutatingMethod(hop.method, req.body),
-      signal: hop.signal,
+      ...{ runKey: this.resolveScopeRunKey(req, grant), origin, workerId: quiesceWorkerId(req) },
+      leaseToken:
+        req.leaseToken !== undefined && origin === hop.initialOrigin ? req.leaseToken : null,
+      mutating: this.isMutatingMethod(method, req.body),
+      signal,
     })
   }
 

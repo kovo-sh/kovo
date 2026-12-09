@@ -491,10 +491,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
     if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
-    const quiesce = await this.enterOriginQuiesceHop(req, grant, {
-      ...{ origin: s.url.origin, initialOrigin: s.initialOrigin },
-      ...{ method: lease.method, signal: lease.signal },
-    })
+    const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
     const slotRelease = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
