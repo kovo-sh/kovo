@@ -10,8 +10,10 @@
  * replays two completed tool calls, so the Responses wire must carry them interleaved `[fc1, out1, fc2, out2]`;
  * it also exercises `reasoning.effort`, auth/billing, and tool-schema acceptance.
  *
- * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--json] [--require-all]
+ * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json] [--require-all]
  *   --data-dir     Kovo data dir (default `$KOVO_DATA_DIR`, else `~/guardian-data`).
+ *   --profile-filter  Test only profiles whose name, model, or endpoint contains <substr> (the scan runtime's
+ *                  `selectProfilePool` filter; a filter matching nothing fails with `no_enabled_profiles`).
  *   --json         Print the structured report instead of the table.
  *   --require-all  Every profile must pass (default: only the top-priority profile must pass).
  *
@@ -35,7 +37,8 @@ import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mt
 export const REPORT_SCHEMA = PREFLIGHT_SCHEMA
 /** Wall-clock deadline per profile call (the canary as a whole must answer in under a minute). */
 export const CANARY_DEADLINE_MS = 55_000
-export const USAGE = `Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--json] [--require-all]`
+export const USAGE =
+  'Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json] [--require-all]'
 
 const CALL_IDS = Object.freeze(['call_canary_1', 'call_canary_2'])
 
@@ -271,6 +274,7 @@ export function formatFailures(failing) {
 export function parseCanaryArgs(argv, env = process.env) {
   const opts = {
     dataDir: env.KOVO_DATA_DIR || join(homedir(), 'guardian-data'),
+    profileFilter: null,
     json: false,
     requireAll: false,
     help: false,
@@ -284,6 +288,10 @@ export function parseCanaryArgs(argv, env = process.env) {
       const v = argv[++i]
       if (!v) throw new Error('--data-dir requires a value')
       opts.dataDir = v
+    } else if (a === '--profile-filter') {
+      const v = argv[++i]
+      if (!v || !v.trim()) throw new Error('--profile-filter requires a non-empty value')
+      opts.profileFilter = v
     } else throw new Error(`unknown argument: ${a}`)
   }
   opts.dataDir = resolve(opts.dataDir)
@@ -302,7 +310,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     console.log(USAGE)
     return 0
   }
-  const profiles = (deps.resolveProfiles ?? resolveEnabledProfilesFromDataDir)(opts.dataDir)
+  const profiles = (deps.resolveProfiles ?? resolveEnabledProfilesFromDataDir)(
+    opts.dataDir,
+    opts.profileFilter,
+  )
   const rows = await runProviderCanary({ profiles, invoke: deps.invoke ?? productionInvoke() })
   const verdict = canaryVerdict(rows, { requireAll: opts.requireAll })
   if (opts.json) {
