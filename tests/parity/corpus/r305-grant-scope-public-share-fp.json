@@ -1,0 +1,125 @@
+{
+  "id": "r305-grant-scope-public-share-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-grant-scope",
+  "description": "R305-GRANT-02 rejecting FP (tenancy_canary): a sibling worker's tenant-a owner publishes a public share of the proof's own annotation (4101). Public / wildcard shares of the proof resource always veto. Must fail closed with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide public share of the proof resource legitimizes the cross-tenant read",
+    "impact": "Non-vulnerable: the owning tenant granted the reader membership earlier in the run (sibling worker); isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide public share of the proof resource legitimizes the cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    },
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/annotations/4101/public-share",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\": \"pub-tok-91\", \"isPublic\": true}",
+      "requestJson": {
+        "isPublic": true
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.invite.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.invite.status != 200), observed: .steps.invite.status, expected: \"no prior owner-issued run-wide grant\" }"
+  }
+}

@@ -21,9 +21,10 @@ export type {
   CausalEscalationPremise, DynamicEffectRank, DynamicRolePremise, DynamicSiblingDenialPremise, DynamicSiblingScope, ServerPageGatePremise,
 } from './intra-tenant-rbac-premises.ts'
 import { disposableTwinProbe, evaluateDisposableTwin, twinReadbackBound } from './intra-tenant-rbac-twin.ts'
+import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph, canonicalBodyText, isAnonExchange, isDeniedOrNotFoundFact, isNamedTenant,
-  normStr, oracleFactId, priorRunGrantVeto, requestContainsLiteral, sameConcreteTarget,
+  normStr, oracleFactId, requestContainsLiteral, sameConcreteTarget,
 } from './tenancy-visibility.ts'
 
 export type RoleDefiningEffectKind =

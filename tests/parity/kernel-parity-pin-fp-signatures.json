@@ -240,6 +240,9 @@
   "intra_tenant_rbac_bfla/intervening_role_mutation": [
     "mk-c4a-rbac-303-intervening-delete-fp"
   ],
+  "intra_tenant_rbac_bfla/intervening_share_or_grant": [
+    "r305-review-rbac-prober-member-promotion-fp"
+  ],
   "intra_tenant_rbac_bfla/invalid_actor_attribution": [
     "c10-fp-rbac-placeholder-probe-role"
   ],
@@ -527,6 +530,10 @@
     "v10-tenancy-canary-reflection-fp"
   ],
   "tenancy_canary/intervening_share_or_grant": [
+    "r305-grant-scope-opaque-org-invite-fp",
+    "r305-grant-scope-prober-account-invite-fp",
+    "r305-grant-scope-public-share-fp",
+    "r305-grant-scope-same-resource-permission-fp",
     "r305-review-run-wide-grant-proof-id-collision-fp",
     "r305-run-wide-sibling-invite-grant-fp",
     "r305-run-wide-sibling-invite-write-grant-fp",
