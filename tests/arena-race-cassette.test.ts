@@ -176,9 +176,11 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
   let recordedTurns = 0
   let recordedToolCalls = 0
   let recordedCalls = 0
-  // Per-call worker tool dispatch counters of the two scripted calls (`kovo-board fact ...`, then `ls`).
+  // Per-call worker tool dispatch counters of the two scripted calls (`kovo-board fact ...`, then `ls`). `ls` runs
+  // in the run sandbox when the host opened one (`tool.sandbox_exec`), else host-side read-only (`tool.read_only`).
   const TOOL_COUNTERS = [
     'coding_swarm_minimal.tool.kovo_board',
+    'coding_swarm_minimal.tool.sandbox_exec',
     'coding_swarm_minimal.tool.read_only',
   ]
   const toolCalls = (c: Record<string, number>): number =>
@@ -221,7 +223,10 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     recordedTurns = cell.turnsUsed
     recordedCalls = liveCalls
     recordedToolCalls = toolCalls(counters)
-    assert.ok(recordedToolCalls >= 2, 'the worker executed the scripted tool calls')
+    assert.ok(
+      recordedToolCalls >= 2,
+      `the worker executed the scripted tool calls: ${JSON.stringify(counters)}`,
+    )
   })
 
   it('replays the cell at $0 over the SSE replay lane with the recording listener shut down', async () => {
