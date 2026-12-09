@@ -79,7 +79,7 @@ const JSONL_OK = [
  * Fake codex: reads the stdin prompt, echoes whether MARKER-7c1 arrived on stdin (never argv), records argv,
  * and in workspace-write mode creates a file in its `-C` dir (exercises the host commit).
  */
-function fakeCodex(dir: string, { fail = false } = {}) {
+function fakeCodex(dir: string, { fail = false, selfCommit = false } = {}) {
   const bin = join(dir, 'fake-codex.cjs')
   const events = fail
     ? `[{type:'thread.started',thread_id:'t'},{type:'turn.failed',error:{message:'boom'}}]`
@@ -95,6 +95,11 @@ process.stdin.on('data', c => (stdin += c)).on('end', () => {
   const cwd = argv[argv.indexOf('-C') + 1]
   fs.writeFileSync(path.join(${JSON.stringify(dir)}, 'argv.json'), JSON.stringify(argv))
   if (argv[argv.indexOf('-s') + 1] === 'workspace-write') fs.writeFileSync(path.join(cwd, 'codex-edit.txt'), 'edit\\n')
+  if (${selfCommit}) {
+    const g = (...a) => require('node:child_process').execFileSync('git', ['-C', cwd, '-c', 'user.name=a', '-c', 'user.email=a@a', ...a])
+    g('add', 'codex-edit.txt')
+    g('commit', '-q', '-m', 'agent commit')
+  }
   const text = 'stdin-marker=' + stdin.includes('MARKER-7c1') + ' argv-marker=' + argv.join(' ').includes('MARKER-7c1')
   for (const e of ${events}) process.stdout.write(JSON.stringify(e) + '\\n')
 })
@@ -388,7 +393,7 @@ describe('runCodexWorker (fake codex binary)', () => {
 describe('CLI dry-runs', () => {
   const planOf = (stdout: string) => JSON.parse(stdout).jobs as Record<string, any>[]
 
-  it('kovo-dispatch --model sol / astra --mode research --dry-run: backend codex, exact model + tier, pinned local', () => {
+  it('kovo-dispatch --model sol / astra --mode research --dry-run: backend codex, exact model + tier, pool-placed', () => {
     const { repo, brief } = makeRepo()
     for (const [model, id, tier] of [
       ['sol', 'gpt-6.2-sol', 'ultrafast'],
@@ -412,13 +417,16 @@ describe('CLI dry-runs', () => {
       assert.equal(j.serviceTier, tier)
       assert.ok(j.codexArgv.includes(`service_tier="${tier}"`))
       assert.equal(j.codexArgv[j.codexArgv.indexOf('-s') + 1], 'read-only')
-      assert.deepEqual(j.placement.candidates, ['local'])
-      assert.equal(j.remote, null)
+      assert.deepEqual(j.placement.candidates, ['local', 'remote'])
+      assert.equal(j.placement.pinnedLocal, null)
+      assert.equal(j.placement.requiredCap, 'codex')
+      assert.equal(j.runBatchJob.requiredCap, 'codex')
+      assert.equal(j.remote.relayResult, true)
       assert.doesNotMatch(JSON.stringify(j.codexArgv), /MARKER-7c1/)
     }
   })
 
-  it('--batch mixes Claude and codex seats; serviceTier override; --pool remote rejects a codex job', () => {
+  it('--batch mixes Claude and codex seats; serviceTier override; --pool remote places codex seats by capability', () => {
     const { root, repo } = makeRepo()
     const jobs = [
       { stream: 'c9-opus', promptFile: 'brief.md', mode: 'research', out: 'opus.md' },
@@ -455,10 +463,14 @@ describe('CLI dry-runs', () => {
       ['--batch', join(root, 'jobs.json'), '--pool', 'remote', '--dry-run'],
       repo,
     )
-    assert.equal(remote.code, 2)
-    assert.match(
-      remote.stderr,
-      /c9-astra: --pool remote impossible: codex gpt-6\.2-astra runs on the local node/,
+    assert.equal(remote.code, 0, remote.stderr)
+    assert.deepEqual(
+      planOf(remote.stdout).map(j => [j.stream, j.placement.candidates, j.runBatchJob.requiredCap ?? null]),
+      [
+        ['c9-opus', ['remote'], null],
+        ['c9-astra', ['remote'], 'codex'],
+        ['c9-s61', ['remote'], 'codex'],
+      ],
     )
   })
 
@@ -702,5 +714,245 @@ process.stdin.resume().on('end', () => {
     )
     assert.equal(worker.code, 2)
     assert.match(worker.stderr, /R3-05/)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// CODEX-REMOTE-POOL: codex jobs place on any pool node advertising the `codex` capability.
+// ---------------------------------------------------------------------------------------------
+const POOL_SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
+const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
+const ps = (await import(pathToFileURL(POOL_SCHEDULER).href)) as Record<string, any>
+const rb = (await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'run-batch.mjs')).href)) as Record<string, any>
+const leases = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-leases.mjs')).href
+)) as Record<string, any>
+
+/** Remote probe line: `l1 l5 nproc memTotalKb memAvailKb claude docker kvm heavy dk dc dr ds psiCpu psiMem codex`. */
+const probeLine = (load1: number, codexCap: 0 | 1) =>
+  `${load1} ${load1} 16 67108864 60000000 1 1 0 0 104857600 0 0 0 0 0 ${codexCap}`
+
+/** ssh shim on KOVO_SSH_BIN: answers the pool probe per host; records the shipped probe script. */
+function poolLab(lines: Record<string, string>) {
+  const root = tmp()
+  const ssh = join(root, 'ssh')
+  writeFileSync(
+    ssh,
+    [
+      '#!/usr/bin/env bash',
+      'while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done; shift; host="$1"; printf %s "$2" >"$PROBE_LOG"',
+      'case "$host" in',
+      ...Object.entries(lines).map(([h, l]) => `  ${h}) echo "${l}" ;;`),
+      '  *) exit 255 ;;',
+      'esac',
+    ].join('\n'),
+  )
+  chmodSync(ssh, 0o755)
+  const env = {
+    KOVO_SSH_BIN: ssh,
+    PROBE_LOG: join(root, 'probe.sh'),
+    KOVO_COMPUTE_POOL: Object.keys(lines).join(','),
+    KOVO_STATE_DIR: join(root, 'state'),
+    KOVO_POOL_LEASES_PATH: join(root, 'leases.json'),
+    KOVO_POOL_EVENTS_OFF: '1',
+  }
+  return { root, env }
+}
+
+describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
+  const planOf = (stdout: string) => JSON.parse(stdout).jobs as Record<string, any>[]
+
+  it('--dry-run --pool remote --model sol-fast|sol|sol-6 plans a remote bundle job that requires the codex cap', () => {
+    const { repo, brief } = makeRepo()
+    for (const [model, tier] of [
+      ['sol-fast', 'fast'],
+      ['sol', 'ultrafast'],
+      ['sol-6', 'fast'],
+    ]) {
+      const stream = `rp-${model}`
+      const r = cli(
+        KOVO_DISPATCH,
+        ['--stream', stream, '--prompt-file', brief, '--model', model, '--pool', 'remote', '--dry-run'],
+        repo,
+      )
+      assert.equal(r.code, 0, `${model}: ${r.stderr}`)
+      const [j] = planOf(r.stdout)
+      assert.equal(j.backend, 'codex')
+      assert.equal(j.serviceTier, tier)
+      assert.deepEqual(j.placement.candidates, ['remote'])
+      assert.equal(j.placement.pinnedLocal, null)
+      assert.equal(j.placement.requiredCap, 'codex')
+      assert.equal(j.runBatchJob.requiredCap, 'codex')
+      assert.equal(j.runBatchJob.remoteBundle, true)
+      assert.equal(j.runBatchJob.remoteBranch, `agents/${stream}`)
+      assert.equal(j.remote.pullBack.refspec, `+HEAD:refs/heads/agents/${stream}`)
+      // The remote node re-enters worker-exec with the same codex alias (the bundle transport Opus jobs use).
+      assert.match(j.runBatchJob.cmd, new RegExp(`'--model' '${model}'`))
+    }
+  })
+
+  it('--mode ops stays pinned local and --mode review stays rejected for codex models', () => {
+    const { repo, brief } = makeRepo()
+    const base = ['--stream', 'rp-ops', '--prompt-file', brief, '--model', 'sol-fast', '--dry-run']
+    const ops = cli(KOVO_DISPATCH, [...base, '--mode', 'ops', '--pool', 'remote'], repo)
+    assert.equal(ops.code, 2)
+    assert.match(ops.stderr, /--pool remote impossible/)
+    const auto = cli(KOVO_DISPATCH, [...base, '--mode', 'ops'], repo)
+    assert.equal(auto.code, 0, auto.stderr)
+    const [j] = planOf(auto.stdout)
+    assert.deepEqual(j.placement.candidates, ['local'])
+    assert.equal(j.runBatchJob.requiredCap, undefined)
+    const review = cli(KOVO_DISPATCH, [...base, '--mode', 'review', '--pool', 'remote'], repo)
+    assert.equal(review.code, 2)
+    assert.match(review.stderr, /R3-05/)
+  })
+
+  it('selectNode + the run-batch ledger seam skip a node without the codex capability', () => {
+    const nodes = [
+      { name: 'kw-a', ...ps.parseRemoteProbe(probeLine(0, 0)) },
+      { name: 'kw-b', ...ps.parseRemoteProbe(probeLine(4, 1)) },
+    ].map(n => ({ ...n, online: true, interactive: false }))
+    assert.deepEqual(
+      nodes.map(n => n.hasCodex),
+      [false, true],
+    )
+    assert.notEqual(ps.parseRemoteProbe(probeLine(0, 1).replace(/ 1$/, '')).hasCodex, true, 'legacy probe')
+    assert.equal(ps.selectNode(nodes, 'coding-worker').node, 'kw-a', 'idler node wins without a cap')
+    const d = ps.selectNode(nodes, 'coding-worker', {}, { requiredCap: 'codex' })
+    assert.equal(d.node, 'kw-b')
+    assert.deepEqual(d.rejected, [{ node: 'kw-a', reason: 'requires_codex' }])
+    const none = ps.selectNode([nodes[0]], 'coding-worker', {}, { requiredCap: 'codex' })
+    assert.equal(none.action, 'wait')
+    assert.equal(none.reason, 'no_eligible_node')
+    assert.throws(() => ps.selectNode(nodes, 'coding-worker', {}, { requiredCap: 'gpu' }), /unknown node capability/)
+    // run-batch's lease transaction forwards the job's requiredCap (kovo-dispatch runBatchJob field).
+    const ledger = rb.createInflightLedger({ store: leases.createMemoryLeaseStore() })
+    const job = { name: 'rp-x', kind: 'coding-worker', requiredCap: 'codex' }
+    assert.equal(ledger.place(job, { nodes }).decision.node, 'kw-b')
+    ledger.remove(job)
+    const claudeJob = { name: 'rp-y', kind: 'coding-worker' }
+    assert.equal(ledger.place(claudeJob, { nodes }).decision.node, 'kw-a')
+    ledger.remove(claudeJob)
+  })
+
+  it('pool-scheduler pick --require-cap codex / status CAPS over a real ssh probe (shim)', () => {
+    const lab = poolLab({ 'kw-a': probeLine(0, 0), 'kw-b': probeLine(4, 1) })
+    const pick = (...extra: string[]) => {
+      const r = cli(POOL_SCHEDULER, ['pick', '--job', 'coding-worker', '--dry-run', '--json', ...extra], lab.root, lab.env)
+      return { ...r, d: r.stdout.trim() ? JSON.parse(r.stdout) : null }
+    }
+    const plain = pick()
+    assert.equal(plain.code, 0, plain.stderr)
+    assert.equal(plain.d.node, 'kw-a')
+    const capped = pick('--require-cap', 'codex')
+    assert.equal(capped.code, 0, capped.stderr)
+    assert.equal(capped.d.node, 'kw-b')
+    assert.deepEqual(capped.d.rejected, [{ node: 'kw-a', reason: 'requires_codex' }])
+    assert.match(readFileSync(lab.env.PROBE_LOG, 'utf8'), /command -v codex/)
+    const none = pick('--require-cap', 'codex', '--exclude-node', 'kw-b')
+    assert.equal(none.code, 3)
+    assert.equal(none.d.reason, 'no_eligible_node')
+    const bad = pick('--require-cap', 'gpu')
+    assert.equal(bad.code, 2)
+    const status = cli(POOL_SCHEDULER, ['status'], lab.root, lab.env)
+    assert.equal(status.code, 0, status.stderr)
+    const caps = (node: string) => status.stdout.split('\n').find(l => l.startsWith(node))?.trim().split(/\s+/).at(-1)
+    assert.equal(caps('kw-a'), 'claude,docker')
+    assert.equal(caps('kw-b'), 'claude,codex,docker')
+  })
+
+  it('local probe: codex via the mise shim under $HOME counts; resolveCodexBin spawns the same binary', async () => {
+    const caps = (await import(
+      pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-capabilities.mts')).href
+    )) as Record<string, any>
+    const home = tmp()
+    const env = { PATH: join(home, 'empty-bin') }
+    assert.equal(caps.localCodexAvailable(env, { home }), false)
+    const shim = join(home, '.local', 'share', 'mise', 'shims', 'codex')
+    mkdirSync(dirname(shim), { recursive: true })
+    writeFileSync(shim, '#!/bin/sh\n')
+    chmodSync(shim, 0o755)
+    assert.equal(caps.localCodexAvailable(env, { home }), true)
+    assert.equal(codex.resolveCodexBin(env, { home }), shim)
+    const local = await ps.probeLocal(
+      { name: 'local', local: true, interactive: true },
+      { codexAvailable: () => true, ps: async () => null },
+    )
+    assert.equal(local.hasCodex, true)
+  })
+
+  it('implement host commit: ignored node_modules symlink + .kovo* run state never fail the add', async () => {
+    const { root, repo } = makeRepo()
+    writeFileSync(join(repo, '.gitignore'), 'node_modules\n/.kovo/\n')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'ignore')
+    symlinkSync(root, join(repo, 'node_modules'))
+    mkdirSync(join(repo, '.kovo'))
+    writeFileSync(join(repo, '.kovo', 'tsc.tsbuildinfo'), '{}')
+    writeFileSync(join(repo, '.kovo-handoff.json'), '{}')
+    const env = { ...process.env, KOVO_DISPATCH_CODEX_BIN: fakeCodex(root), KOVO_DISPATCH_LOG_DIR: join(root, 'logs') }
+    const head = git(repo, 'rev-parse', 'HEAD')
+    const res = await codex.runCodexWorker({ mode: 'implement', model: 'sol-fast', worktree: repo, prompt: 'x', env, stream: 'hc1' })
+    assert.equal(res.reason, null)
+    assert.equal(res.exitCode, 0)
+    assert.equal(res.committed, true)
+    assert.equal(git(repo, 'rev-parse', 'HEAD~1'), head)
+    assert.equal(git(repo, 'show', '--name-only', '--format=', 'HEAD'), 'codex-edit.txt')
+  })
+
+  it('implement host commit: an agent that already committed cleanly exits 0 (committed=1, no empty commit)', async () => {
+    const { root, repo } = makeRepo()
+    const env = {
+      ...process.env,
+      KOVO_DISPATCH_CODEX_BIN: fakeCodex(root, { selfCommit: true }),
+      KOVO_DISPATCH_LOG_DIR: join(root, 'logs'),
+    }
+    const head = git(repo, 'rev-parse', 'HEAD')
+    const res = await codex.runCodexWorker({ mode: 'implement', model: 'sol-6', worktree: repo, prompt: 'x', env, stream: 'hc2' })
+    assert.equal(res.exitCode, 0, res.reason)
+    assert.equal(res.committed, true)
+    assert.equal(git(repo, 'rev-parse', 'HEAD~1'), head)
+    assert.equal(git(repo, 'log', '-1', '--format=%s'), 'agent commit')
+    assert.equal(git(repo, 'status', '--porcelain'), '')
+  })
+
+  it('pool-join preflight reports the codex capability (mise shim) and WARNs when it is missing', () => {
+    const { root, repo } = makeRepo()
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    const exe = (p: string, body: string) => {
+      writeFileSync(p, `#!/usr/bin/env bash\n${body}\n`)
+      chmodSync(p, 0o755)
+    }
+    exe(join(bin, 'docker'), 'exit 1') // docker down: preflight stops right after the PREFLIGHT line
+    exe(
+      join(bin, 'ssh'),
+      'while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done; shift; shift\n' +
+        'HOME="$FAKE_HOME" PATH="$FAKE_BIN:/usr/bin:/bin" exec bash -c "$1"',
+    )
+    const run = (home: string) =>
+      spawnSync(
+        'bash',
+        [POOL_JOIN, 'kw-c', '--repo-dir', repo, '--foundry-dir', repo, '--pool-config', join(root, 'pool.json')],
+        {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          timeout: 15_000,
+          env: { ...process.env, KOVO_SSH_BIN: join(bin, 'ssh'), FAKE_HOME: home, FAKE_BIN: bin, KOVO_TMPDIR: join(root, 'scratch') },
+        },
+      )
+    const bare = tmp()
+    const missing = run(bare)
+    assert.equal(missing.status, 1, missing.stderr)
+    assert.match(missing.stdout, /PREFLIGHT node=kw-c .* codex=missing/)
+    assert.match(missing.stdout, /WARN node=kw-c codex CLI not found/)
+    const withShim = tmp()
+    const shim = join(withShim, '.local', 'share', 'mise', 'shims')
+    mkdirSync(shim, { recursive: true })
+    exe(join(shim, 'codex'), 'exit 0')
+    const ok = run(withShim)
+    assert.match(ok.stdout, /PREFLIGHT node=kw-c .* codex=ok/)
+    assert.doesNotMatch(ok.stdout, /codex CLI not found/)
+    assert.match(ok.stdout, /FAILED node=kw-c step=preflight reason=docker-unreachable/)
   })
 })

@@ -18,14 +18,17 @@
  *    and heavy process groups classified by executable, deduplicated by pgid, weighted per kind with a 180s
  *    launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
- *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem]]]]`
+ *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [hasCodex]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
+ *  - capabilities (CAPS: claude, codex, docker, kvm): scripts/lib/pool-capabilities.mts; `codex` = the codex CLI resolves
+ *    (mise wrapper / shim / PATH) where dispatch-codex would spawn it.
  *  - both: `diskAvailGb`, `activeContainers`, `containerRssGb`, `standingWarmContainers`, `activeEphemeralContainers`
  *    (scripts/lib/pool-disk-quota.mjs). A timeout or error marks the node `offline` and never throws.
  *
  * Placement (`selectNode`, math in scripts/lib/pool-headroom.mjs): reserves, per-kind heavy reserve, PSI ceilings,
  * in-flight ramp, `headlessOnly` tier, disk floors, the active-ephemeral container ceiling, headless-first, and
- * near-tie breaking. Wait reasons: `no_eligible_node`, `pool_saturated` (admission backpressure), and
+ * near-tie breaking. `opts.requiredCap` (a job's backend capability, e.g. `codex`) refuses nodes without it
+ * (`requires_<cap>`) first. Wait reasons: `no_eligible_node`, `pool_saturated` (admission backpressure), and
  * `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit it right now).
  *
  * Cross-process leases (`scripts/lib/pool-leases.mjs`): `pick` folds every live lease into the
@@ -37,7 +40,7 @@
  * CLI:
  *   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
  *   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
- *        [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>]
+ *        [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
  *   node scripts/pool-scheduler.mjs release --lease-id <id>
  *   node scripts/pool-scheduler.mjs renew --lease-id <id>   (exit 0 renewed, 3 lease gone)
  *     (exit 0 = placed, 3 = wait / no eligible node, 2 = usage error)
@@ -70,6 +73,8 @@ import { MIN_HEADROOM, REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHead
 import { parseRemotePsiFields, probeLocalPsi, selectNodeForProfile, inflightWeight } from './lib/pool-headroom.mjs'
 import { billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
 import { gcPool } from './lib/docker-node-gc.mjs'
+import { REMOTE_CODEX_PROBE_FIELD, REMOTE_CODEX_PROBE_SH, assertNodeCapability, localCodexAvailable } from './lib/pool-capabilities.mts'
+import { nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
 import { HEAVY_PS_ARGS, REMOTE_HEAVY_PROC_AWK, countHeavyProcesses, parseHeavyField } from './lib/pool-heavy-procs.mjs'
 import {
   REMOTE_CMD_PID_LINE,
@@ -284,6 +289,7 @@ export async function probeLocal(node = DEFAULT_POOL[0], deps = {}) {
     memTotalKb,
     memAvailKb,
     hasClaude: onPath('claude', env),
+    hasCodex: (deps.codexAvailable ?? localCodexAvailable)(env),
     hasDocker: onPath('docker', env) && (deps.dockerWritable ?? dockerSocketWritable)(env),
     hasKvm: exists('/dev/kvm'),
     heavyProcs: psText == null ? null : countHeavyProcesses(psText),
@@ -312,10 +318,11 @@ export const REMOTE_PROBE_SCRIPT = [
   `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
   ...REMOTE_PSI_PROBE_SH,
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} ${REMOTE_PSI_PROBE_FIELDS}"`,
+  REMOTE_CODEX_PROBE_SH,
+  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} ${REMOTE_PSI_PROBE_FIELDS} ${REMOTE_CODEX_PROBE_FIELD}"`,
 ].join('; ')
 
-/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk... [standing [psi...]]]]`. */
+/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk... [standing [psi... [hasCodex]]]]]`. */
 export function parseRemoteProbe(stdout) {
   const line = String(stdout).trim().split('\n').at(-1) ?? ''
   const f = line.trim().split(/\s+/)
@@ -333,6 +340,7 @@ export function parseRemoteProbe(stdout) {
     heavyProcs: f.length > 8 ? parseHeavyField(f[8]) : null,
     ...(f.length > 9 ? parseRemoteDiskFields(nums.slice(9, 13)) : {}),
     ...(f.length > 13 ? parseRemotePsiFields(nums.slice(13, 15)) : {}),
+    ...(f.length > 15 ? { hasCodex: nums[15] === 1 } : {}), // legacy probes: no codex field -> cap not advertised
   }
 }
 
@@ -423,8 +431,10 @@ export function resolveProfile(jobKind) {
  * (see inflightLoad / pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
  */
 export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode = {}, opts = {}) {
-  const nodes = Array.isArray(poolState) ? poolState : poolState?.nodes ?? []
-  return selectNodeForProfile(nodes, resolveProfile(jobKind), inflightByNode, opts)
+  const { requiredCap, ...rest } = opts
+  const { capable, rejected } = partitionByCapability(Array.isArray(poolState) ? poolState : poolState?.nodes ?? [], requiredCap)
+  const d = selectNodeForProfile(capable, resolveProfile(jobKind), inflightByNode, rest)
+  return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 
 /** Sum predicted in-flight cost per node from [{ node, kind, startedAt }]. */
@@ -1157,7 +1167,7 @@ export async function runRemoteJob({
 export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
-      [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>]
+      [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs gc [--node-name <name>] [--dry-run] [--json]
@@ -1207,6 +1217,7 @@ export function parseCliArgs(argv) {
     leasePid: undefined,
     leaseTtlMs: undefined,
     leaseId: undefined,
+    requiredCap: undefined,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -1242,6 +1253,7 @@ export function parseCliArgs(argv) {
     else if (flag === '--job-kind') opts.jobKind = take()
     else if (flag === '--node-name') opts.nodeName = take()
     else if (flag === '--exclude-node') opts.excludeNode = take()
+    else if (flag === '--require-cap') opts.requiredCap = assertNodeCapability(take(), PoolConfigError)
     else if (flag === '--ssh-timeout-ms') {
       const v = take()
       if (!/^[1-9]\d{2,5}$/.test(v)) throw new PoolConfigError(`--ssh-timeout-ms must be 100..999999 (got "${v}")`)
@@ -1289,7 +1301,7 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
   const rows = state.nodes.map((n) => {
     if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})`, ...Array(head.length - 2).fill('-')]
     const h = computeHeadroom(n, inflightByNode[n.name])
-    const caps = [n.hasClaude && 'claude', n.hasDocker && 'docker', n.hasKvm && 'kvm'].filter(Boolean).join(',') || '-'
+    const caps = nodeCapabilities(n).join(',') || '-'
     return [
       n.name,
       n.interactive ? 'online(interactive)' : 'online(headless)',
@@ -1338,14 +1350,14 @@ let memoryLeaseStore = null
  * process-local memory store; a ledger error is a `lease_ledger_unavailable` wait, never a lease-less placement.
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
-  const { job, dryRun = false, noLease = false, leasePid, leaseTtlMs: ttlOverride, nodeName, excludeNode } = opts
+  const { job, dryRun = false, noLease = false, leasePid, leaseTtlMs: ttlOverride, nodeName, excludeNode, requiredCap } = opts
   const prof = resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
   const nodes = (Array.isArray(state) ? state : state?.nodes ?? [])
     .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
   const select = ({ lastPlacedAt, leases }) =>
-    selectNode(withContainerReservations(nodes, leases, now), job, leaseInflight(leases, now), { lastPlacedAt })
+    selectNode(withContainerReservations(nodes, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap })
   const lease = dryRun || noLease
     ? null
     : () => ({
