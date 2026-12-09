@@ -88,7 +88,15 @@ function makeStubBrowser(capture: { launches: number }) {
         route: async () => undefined,
         routeWebSocket: async () => undefined,
         newPage: async () => ({
-          goto: async url => { visited.push(url) },
+          goto: async url => {
+            visited.push(url)
+            return {
+              url: () => url,
+              status: () => 200,
+              headers: () => ({ 'content-type': 'text/html' }),
+              text: async () => '<html><main>Account home</main></html>',
+            }
+          },
           waitForLoadState: async () => undefined,
           waitForTimeout: async () => undefined,
           url: () => visited[visited.length - 1] ?? 'about:blank',

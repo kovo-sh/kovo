@@ -51,6 +51,9 @@ export interface LivenessProbeResult {
 
 export type LivenessProbeFn = (method: string, path: string) => Promise<LivenessProbeResult>
 
+/** Existing probe body limit, checked against the registered character budget. */
+export const LIVENESS_MAX_BODY_BYTES: typeof SESSION_LIVENESS_BUDGET.maxBodyChars = 262_144
+
 const WIRE_AUTH_ERROR = z.enum([
   'session_revoked', 'token_revoked', 'session_expired', 'token_expired', 'jwt_expired', 'invalid_token',
   'needs_second_factor', 'mfa_required', 'totp_required', 'captcha_required', 'account_locked',
@@ -121,7 +124,7 @@ type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | {
 }
 
 const evidenceBody = (text: string | undefined): string | undefined =>
-  text !== undefined && text.length <= SESSION_LIVENESS_BUDGET.maxBodyChars ? text : undefined
+  text !== undefined && text.length <= LIVENESS_MAX_BODY_BYTES ? text : undefined
 
 function httpUrl(raw: string | undefined | null, base = PROBE_BASE): URL | null {
   if (!raw || !URL.canParse(raw, base)) return null
