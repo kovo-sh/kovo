@@ -5,14 +5,9 @@ import type { ParamLocation } from '../../../../../domain.ts'
 import { mergeTechTags, techTagsFromResponse } from '../../../../../templates/tech-tags.ts'
 import { normalizeRouteTemplate } from '../../../../core/url/route-template.ts'
 import { accessKey } from '../../../explorer/access-verdict.ts'
-import { appRouterCanonicalPaths } from '../../../next-flight-canonical.ts'
-import {
-  extractNextChunkMapUrls,
-  routeParamIdsFromCollections,
-} from '../../../nextjs-server-actions.ts'
 import { runBoundedPool } from '../../phase0-concurrency.ts'
-import type { Phase0OriginCtx, Phase0RequestLane, Phase0RunCtx } from '../context.ts'
-import { safeExtractHtmlInWorker } from '../declared-surface.ts'
+import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
+import { inspectHtmlInWorker, noteIncompleteInspection } from '../declared-surface.ts'
 import { CSRF_PARAM_RE, OBJECT_ID_PARAM_RE, PHASE0_SEED_PATHS } from '../js-harvest.ts'
 import {
   STANDARD_GRAPHQL_MOUNTS,
@@ -22,25 +17,6 @@ import {
 } from '../json-harvest.ts'
 import { PHASE0_INNER_CONCURRENCY, isHtmlLikeResponse } from '../origin-runtime.ts'
 import { isUsefulParamForLocation, isUsefulParamName } from '../param-discovery.ts'
-import { stratifiedPrimaryOwnerFor } from './origin-setup.ts'
-import { browserHarvestSlice } from './origin-surface.ts'
-
-/**
- * Authenticated App Router page-seed fetch: the stratified primary owner/admin persona first (owner-only pages and
- * their privileged chunk manifests), then the default discovery persona when the owner view is refused.
- */
-export async function fetchPageSeedAsPrimaryOwner(
-  oc: Pick<Phase0OriginCtx, 'safeGet' | 'discoveryPersona'>,
-  owner: string | undefined,
-  path: string,
-  opts?: { readonly exceedCap?: boolean; readonly lane?: Phase0RequestLane },
-): ReturnType<Phase0OriginCtx['safeGet']> {
-  const lane = opts?.lane ? { lane: opts.lane } : opts?.exceedCap ? { exceedCap: true } : undefined
-  if (!owner || owner === oc.discoveryPersona) return oc.safeGet(path, lane)
-  const asOwner = await oc.safeGet(path, { persona: owner, ...lane })
-  if (asOwner && asOwner.status < 400) return asOwner
-  return (await oc.safeGet(path, lane)) ?? asOwner
-}
 
 export function phase0OriginParamRecorders(run: Phase0RunCtx, oc: Phase0OriginCtx): void {
   const { capRecordedParams } = run.host
@@ -96,19 +72,8 @@ export function phase0OriginParamRecorders(run: Phase0RunCtx, oc: Phase0OriginCt
 
 export function phase0OriginRootSurface(run: Phase0RunCtx, oc: Phase0OriginCtx): void {
   const { capRootHtmlLinks } = run.host
-  const {
-    techFingerprint,
-    signal,
-    noteTruncation,
-    dynamicPaths,
-    storage,
-    runId,
-    dynamicParams,
-    nextActionLedger,
-    normalizedOrigins,
-    params,
-    perOriginCap,
-  } = run
+  const { techFingerprint, signal, noteTruncation, dynamicPaths, storage, runId, dynamicParams } =
+    run
   const {
     recordEndpoint,
     tagVisibility,
@@ -118,10 +83,6 @@ export function phase0OriginRootSurface(run: Phase0RunCtx, oc: Phase0OriginCtx):
     MAX_CANDIDATE_PATHS,
     queueJsonDoc,
     navSeeds,
-    jsReserve,
-    softNotFoundResponse,
-    queueJsChunk,
-    jsPageByScript,
   } = oc
   const processRootSurface = async (
     status: number,
@@ -149,13 +110,19 @@ export function phase0OriginRootSurface(run: Phase0RunCtx, oc: Phase0OriginCtx):
         tagVisibility('GET', '/', oc.discoveryPersona ?? 'anonymous')
       }
     }
-    const html = await safeExtractHtmlInWorker(body, origin, signal)
+    const inspection = await inspectHtmlInWorker(body, origin, signal)
+    if (inspection.kind === 'incomplete') {
+      noteIncompleteInspection(storage, runId, {
+        origin,
+        stage: 'root_html',
+        path: '/',
+        reason: inspection.reason,
+      })
+      queuePageAssets([], body, '/')
+      return
+    }
+    const html = inspection.value
     queuePageAssets(html.scripts, body, '/')
-    // Next.js runtime / flight chunk references inlined in the root document (escaped `static/chunks/*.js` literals).
-    for (const sc of extractNextChunkMapUrls(body, (category, cap, observed) =>
-      noteTruncation(category, cap, observed, origin),
-    ))
-      queueJsChunk(sc, '/')
     if (html.links.length > 160) noteTruncation('html_links', 160, html.links.length, origin)
     for (const l of capRootHtmlLinks(html.links)) {
       dynamicPaths.add(normalizeRouteTemplate(l))
@@ -181,57 +148,6 @@ export function phase0OriginRootSurface(run: Phase0RunCtx, oc: Phase0OriginCtx):
         run.paramsDiscovered += 1
       }
     }
-    // C10-A: visit high-value App Router pages (repo `app/<route>/page.tsx` + root links) so their page chunks queue with the exact pageRoute.
-    // Visits run as the stratified primary owner and never eat into the reserved browser harvest slice.
-    const pageSeedOwner = stratifiedPrimaryOwnerFor(oc)
-    const browserSlice = params.browser ? browserHarvestSlice(perOriginCap) : 0
-    await nextActionLedger.visitPageSeeds({
-      origin,
-      origins: normalizedOrigins,
-      reposDir: params.reposDir,
-      scripts: html.scripts,
-      links: html.links,
-      // The root document's flight canonical path names an authenticated landing reached through a redirect.
-      concreteUrls: appRouterCanonicalPaths(body),
-      // Tenant / entity ids harvested from JSON collection listings so far (re-read per pass) bind `:param` templates
-      // (`/environments/:environmentId/surveys`); redirect-URL query ids are added by the ledger itself.
-      ids: () => routeParamIdsFromCollections(oc.idsByCollection),
-      shouldStop: () =>
-        oc.originHalted ||
-        signal.aborted ||
-        oc.originUsed + jsReserve + browserSlice >= perOriginCap,
-      visit: async p => {
-        const ex = await fetchPageSeedAsPrimaryOwner(oc, pageSeedOwner, p)
-        if (!ex || ex.status >= 400 || softNotFoundResponse(ex)) return []
-        // Authenticated redirect targets / final URL materialize `[param]` page templates in the next pass.
-        const landed = [
-          ...(ex.redirectPaths ?? []),
-          ...(ex.finalPathAndQuery ? [ex.finalPathAndQuery] : []),
-          ...appRouterCanonicalPaths(ex.body),
-        ]
-        const finalPage = (ex.finalPathAndQuery ?? p).split(/[?#]/, 1)[0] || p
-        const surface = await safeExtractHtmlInWorker(ex.body, origin, signal)
-        // A page seed redirected onto a credential form (structural: an HTML `type=password` input) landed on a
-        // sign-in wall; its chunks belong to that wall, not this route's actions.
-        if (
-          finalPage !== p &&
-          surface.inputs.some(i => i.type?.trim().toLowerCase() === 'password')
-        )
-          return landed
-        recordEndpoint('GET', finalPage, 'surface_probe')
-        for (const sc of surface.scripts) {
-          queueJsChunk(sc, finalPage)
-          jsPageByScript.set(sc, finalPage)
-        }
-        // Inline build manifests / flight payloads list lazily loaded chunks; they are not bound to this page
-        // (an App Router page chunk path still carries its own route).
-        const noteChunkMapCap = (category: string, cap: number, observed: number): void =>
-          noteTruncation(category, cap, observed, origin)
-        for (const sc of extractNextChunkMapUrls(ex.body, noteChunkMapCap))
-          queueJsChunk(sc, finalPage)
-        return landed
-      },
-    })
   }
   oc.processRootSurface = processRootSurface
 }

@@ -2,7 +2,7 @@
  * Canonical ascending persona rank + `--guard-anchor` soundness (Rung 1, hermetic, 127.0.0.1 loopback):
  *   (a) `core/auth/persona-rank.ts` is the kernel's ASCENDING ladder (superadmin > owner > admin > manager > member >
  *       viewer/guest, opaque = -1) and the persona order never reads a handle spelling;
- *   (b) the source guard-anchor verifier accepts structural guards (TS handler / Express router / tRPC procedure,
+ *   (b) the source guard-anchor verifier accepts structural guards (TS handler / resolved Express middleware / tRPC procedure,
  *       Python decorator, Ruby before_action, Go in-body check, Java @PreAuthorize) and rejects comments, string
  *       literals, `if (false)`, authn-only, `isOwner(user, doc)`, defanged local guards and path traversal (0 FP);
  *   (c) `kovo-run --prove intra_tenant_rbac --guard-anchor` through the hosted runtime's real port wiring confirms a
@@ -90,7 +90,7 @@ describe('canonical ascending persona rank (kernel parity)', () => {
 const TS_GUARDS = [
   '// guard-anchor fixture (line numbers annotated below)',
   "import { Router } from 'express'",
-  "import { requireRole, requireAuth } from './auth'",
+  "import { requireAuth } from './auth'",
   'export const router = Router()',
   "router.patch('/api/members/:id/role', requireRole('admin'), async (req, res) => {", // 5
   '  res.json({ ok: true })',
@@ -131,6 +131,16 @@ const TS_GUARDS = [
   'export const appRouter = router({', // 41
   '  removeMember: adminProcedure.input(z.string()).mutation(async ({ input }) => input),', // 42
   '  listMine: publicProcedure.query(() => []),', // 43
+  '})',
+  'function requireRole(role: string) {', // 45: resolved guard bodies (a guard name confers no role)
+  '  return (req: any, res: any, next: () => void) => {',
+  '    if (req.user.role !== role) return res.status(403).end()',
+  '    next()',
+  '  }',
+  '}',
+  'const adminProcedure = t.procedure.use(({ ctx, next }: any) => {',
+  "  if (ctx.user.role !== 'admin') throw new TRPCError({ code: 'FORBIDDEN' })",
+  '  return next()',
   '})',
   '',
 ].join('\n')
@@ -286,10 +296,16 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
   const repo = repoWith({
     'src/routes.ts': TS_GUARDS,
     'src/teams.ts': [
-      "import { requireRole } from './auth'",
+      '// team routes',
       "router.delete('/api/teams/:tid/projects/:pid', requireRole('admin'), async (req, res) => {", // 2
       '  res.status(204).end()',
       '})',
+      'function requireRole(role: string) {',
+      '  return (req: any, res: any, next: () => void) => {',
+      '    if (req.user.role !== role) return res.status(403).end()',
+      '    next()',
+      '  }',
+      '}',
       '',
     ].join('\n'),
   })

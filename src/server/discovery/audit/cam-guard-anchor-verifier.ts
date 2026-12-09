@@ -4,10 +4,11 @@
  *
  *   - TS / JS: the TypeScript AST of the exported handler, router registration (`router.post(path, ...mw, fn)`) or
  *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is a decorator role
- *     argument, a statement-position role assertion, an `if` role check whose branch has a live deny exit, a router
- *     middleware argument or a procedure-builder root. Comments, string literals, dead `if (false)` branches,
- *     authentication-only checks, resource-binding predicates (`isOwner(user, doc)`) and same-file guard functions
- *     with no live deny exit never count.
+ *     argument, an `if` role check whose branch has a live deny exit, or a statement-position call / router middleware
+ *     / procedure-builder root that RESOLVES to a same-file body whose own role check has a live deny exit (role
+ *     arguments bind to that body's parameters). A guard's name never confers a role: unresolved (imported) guards,
+ *     comments, string literals, dead `if (false)` branches, authentication-only checks, resource-binding predicates
+ *     (`isOwner(user, doc)`) and resolved bodies with no live deny exit never count.
  *   - Python / Ruby / Go / Java / PHP: the shared polyglot policy extractor's structural guards (decorators /
  *     `Depends`, `before_action`, middleware, `@PreAuthorize`) bound to the anchor by their enclosing handler.
  */
@@ -131,23 +132,6 @@ const identWords = (name: string): string[] =>
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
-
-/**
- * Privileged roles a guard NAME asserts (`requireAdmin`, `adminProcedure`, `is_superuser`), by whole words only. A
- * multi-argument call binds a resource (`isOwner(user, doc)`), and a boolean `is` / `has` flag never asserts the
- * resource-binding owner tier: neither confers a role.
- */
-function rolesFromName(name: string, argCount: number): string[] {
-  if (argCount > 1) return []
-  const words = identWords(name)
-  const flag = words[0] === 'is' || words[0] === 'has'
-  return ascending(
-    words.flatMap(w => {
-      const r = normRole(w)
-      return r && isPrivilegedRole(r) && !(flag && r === 'owner') ? [r] : []
-    }),
-  )
-}
 
 /** Ranked roles named by identifiers / string literals inside one expression (AST tokens, never raw text). */
 function rolesFromExpr(expr: ts.Node): string[] {
@@ -346,17 +330,35 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
   return out.sort((a, b) => a.span - b.span)[0] ?? null
 }
 
-/** Same-file function bodies by name (top-level declarations and `const x = (...) => { ... }`). */
-function localFunctionBodies(sf: ts.SourceFile): ReadonlyMap<string, ts.Node> {
-  const out = new Map<string, ts.Node>()
+/** A same-file guard definition: positional parameter names (`rest` for `...xs`) and the node its checks live in. */
+interface LocalGuard {
+  readonly params: readonly { readonly name: string; readonly rest: boolean }[]
+  readonly node: ts.Node
+}
+
+const paramsOf = (fn: ts.SignatureDeclaration): LocalGuard['params'] =>
+  fn.parameters.map(p => ({
+    name: ts.isIdentifier(p.name) ? p.name.text : '',
+    rest: p.dotDotDotToken !== undefined,
+  }))
+
+/**
+ * Same-file guard definitions by name: function declarations, `const x = (...) => { ... }`, and builder chains
+ * (`const adminProcedure = t.procedure.use(({ ctx, next }) => { ... })`) whose nested callbacks hold the checks.
+ */
+function localGuards(sf: ts.SourceFile): ReadonlyMap<string, LocalGuard> {
+  const out = new Map<string, LocalGuard>()
   for (const st of sf.statements) {
-    if (ts.isFunctionDeclaration(st) && st.name && st.body) out.set(st.name.text, st.body)
+    if (ts.isFunctionDeclaration(st) && st.name && st.body)
+      out.set(st.name.text, { params: paramsOf(st), node: st.body })
     else if (ts.isVariableStatement(st))
-      for (const d of st.declarationList.declarations)
-        if (ts.isIdentifier(d.name) && d.initializer && ts.isFunctionLike(d.initializer)) {
-          const body = (d.initializer as ts.FunctionLikeDeclarationBase).body
-          if (body) out.set(d.name.text, body)
-        }
+      for (const d of st.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) continue
+        const init = d.initializer
+        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
+          out.set(d.name.text, { params: paramsOf(init), node: init.body })
+        else if (ts.isCallExpression(init)) out.set(d.name.text, { params: [], node: init })
+      }
   }
   return out
 }
@@ -368,17 +370,49 @@ function isStatementCall(n: ts.CallExpression): boolean {
   return ts.isExpressionStatement(p)
 }
 
+/** True when any live deny exit exists anywhere in a guard definition (nested middleware callbacks included). */
+function hasAnyDenyExit(node: ts.Node): boolean {
+  if (hasLiveDenyExit(node)) return true
+  let found = false
+  const walk = (n: ts.Node): void => {
+    if (found) return
+    if (ts.isFunctionLike(n) && (n as ts.FunctionLikeDeclarationBase).body)
+      found = hasLiveDenyExit((n as ts.FunctionLikeDeclarationBase).body!)
+    ts.forEachChild(n, walk)
+  }
+  walk(node)
+  return found
+}
+
+/**
+ * Roles a guard expression binds through the guard's parameters: each parameter identifier in `expr` (never a
+ * property name) contributes the roles of the call argument at its position (`requireRole('admin')` +
+ * `if (req.user.role !== role)`).
+ */
+function paramBoundRoles(
+  expr: ts.Node,
+  guard: LocalGuard,
+  args: readonly ts.Expression[],
+): string[] {
+  const out: string[] = []
+  const walk = (n: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(n)) return walk(n.expression)
+    if (ts.isIdentifier(n)) {
+      const i = guard.params.findIndex(p => p.name === n.text)
+      const p = guard.params[i]
+      if (p) out.push(...(p.rest ? args.slice(i) : args.slice(i, i + 1)).flatMap(rolesFromExpr))
+      return
+    }
+    ts.forEachChild(n, walk)
+  }
+  walk(expr)
+  return out
+}
+
 function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
   const hits: GuardHit[] = []
   let sawVacuous = false
-  const local = localFunctionBodies(sf)
-  /** A same-file guard function with no live deny exit is defanged: its name asserts nothing. */
-  const defanged = (name: string): boolean => {
-    const body = local.get(name)
-    const dead = body !== undefined && !hasLiveDenyExit(body)
-    if (dead) sawVacuous = true
-    return dead
-  }
+  const local = localGuards(sf)
   const push = (roles: readonly string[], node: ts.Node) => {
     const priv = roles.filter(isPrivilegedRole)
     if (priv.length > 0)
@@ -388,22 +422,74 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
         pattern: node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120),
       })
   }
-  /** Roles a guard call asserts: its name, else role arguments of a role-named assertion (`assertRole(u, 'admin')`). */
+  /** Same-file guard a plain identifier names (a member callee `auth.x(...)` never resolves to a local `x`). */
+  const resolve = (callee: ts.Expression): LocalGuard | undefined =>
+    ts.isIdentifier(callee) ? local.get(callee.text) : undefined
+  /**
+   * Roles a resolved guard definition requires: every negative role check (`role !== x`, `!roles.includes(r)`)
+   * whose branch has a live deny exit, plus nested resolved guard calls. `inProgress` breaks recursion cycles.
+   */
+  const definitionRoles = (
+    guard: LocalGuard,
+    args: readonly ts.Expression[],
+    inProgress: ReadonlySet<LocalGuard>,
+  ): string[] => {
+    if (!hasAnyDenyExit(guard.node)) {
+      sawVacuous = true
+      return []
+    }
+    const next = new Set(inProgress).add(guard)
+    const out: string[] = []
+    const walk = (n: ts.Node): void => {
+      if (ts.isIfStatement(n)) {
+        if (isFalsy(n.expression)) return n.elseStatement ? walk(n.elseStatement) : undefined
+        const cond = n.expression
+        if (hasLiveDenyExit(n.thenStatement) && isNegativeCheck(cond) && readsRoleAttribute(cond))
+          out.push(...rolesFromExpr(cond), ...paramBoundRoles(cond, guard, args))
+      } else if (ts.isCallExpression(n) && isStatementCall(n)) {
+        const inner = resolve(n.expression)
+        if (inner && !next.has(inner)) out.push(...definitionRoles(inner, n.arguments, next))
+      }
+      ts.forEachChild(n, walk)
+    }
+    walk(guard.node)
+    return ascending(out)
+  }
+  /** Roles a guard call asserts: only through its resolved same-file definition (a name confers nothing). */
   const callRoles = (n: ts.CallExpression): string[] => {
-    const c = calleeName(n)
-    if (defanged(c)) return []
-    const byName = rolesFromName(c, n.arguments.length)
-    if (byName.length > 0) return byName
-    return identWords(c).some(w => w === 'role' || w === 'roles')
-      ? ascending(n.arguments.flatMap(rolesFromExpr))
-      : []
+    const guard = resolve(n.expression)
+    return guard ? definitionRoles(guard, n.arguments, new Set()) : []
+  }
+  /**
+   * Roles a predicate in a denying condition tests (`if (!hasRole(u, 'admin')) throw`): the resolved same-file
+   * predicate's returned role-attribute comparison, with role arguments bound to its parameters.
+   */
+  const predicateRoles = (n: ts.CallExpression): string[] => {
+    const guard = resolve(n.expression)
+    if (!guard) return []
+    const out: string[] = []
+    const take = (e: ts.Expression): void => {
+      // Only a POSITIVE test (`u.role === r`) names the role the caller's negation requires.
+      if (readsRoleAttribute(e) && !isNegativeCheck(e))
+        out.push(...rolesFromExpr(e), ...paramBoundRoles(e, guard, n.arguments))
+    }
+    if (ts.isBlock(guard.node)) {
+      const walk = (x: ts.Node): void => {
+        if (ts.isFunctionLike(x)) return
+        if (ts.isReturnStatement(x) && x.expression) take(x.expression)
+        ts.forEachChild(x, walk)
+      }
+      walk(guard.node)
+    } else if (guard.params.length > 0 && ts.isExpression(guard.node)) take(guard.node)
+    return ascending(out)
   }
   for (const dec of h.decs)
     if (ts.isCallExpression(dec.expression))
       push(dec.expression.arguments.flatMap(rolesFromExpr), dec)
   for (const g of h.gates) {
     if (ts.isIdentifier(g)) {
-      if (!defanged(g.text)) push(rolesFromName(g.text, 0), g)
+      const guard = resolve(g)
+      if (guard) push(definitionRoles(guard, [], new Set()), g)
     } else if (ts.isCallExpression(g)) push(callRoles(g), g)
   }
   const visit = (n: ts.Node): void => {
@@ -419,9 +505,9 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
           ts.isBinaryExpression(cond) &&
           (cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
             cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken)
-        const predicateRoles: string[] = []
+        const testedRoles: string[] = []
         const scan = (x: ts.Node): void => {
-          if (ts.isCallExpression(x)) predicateRoles.push(...callRoles(x))
+          if (ts.isCallExpression(x)) testedRoles.push(...predicateRoles(x))
           ts.forEachChild(x, scan)
         }
         scan(cond)
@@ -430,7 +516,7 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
           sawVacuous = true
         } else if (isNegativeCheck(cond)) {
           const attr = readsRoleAttribute(cond) ? rolesFromExpr(cond) : []
-          push(ascending([...attr, ...predicateRoles]), cond)
+          push(ascending([...attr, ...testedRoles]), cond)
         }
       }
       visit(n.thenStatement)
