@@ -1283,6 +1283,17 @@ else
   echo "skipped (pass --app <app> [--class <class>] to include it)"
 fi
 
+# reverify-v5.sh --full under `newgrp docker`. Retried without newgrp ONLY when newgrp itself cannot run (absent,
+# or exit 126/127); a real reverify failure under newgrp is final — never re-run hoping for a different verdict.
+run_full_release_gate() {
+  local rc=127
+  if command -v newgrp >/dev/null 2>&1; then newgrp docker -c "cd '$ROOT' && bash docs/reverify-v5.sh --full"; rc=$?; fi
+  if (( rc == 126 || rc == 127 )); then
+    echo "worker-gate: newgrp unavailable (rc=$rc); running reverify-v5.sh --full with the current groups" >&2
+    bash docs/reverify-v5.sh --full; rc=$?
+  fi
+  return "$rc"
+}
 if (( FULL == 1 && fail != 0 )); then
   step "full release gate"
   echo "skipped (fail-fast: gate already failed)"
@@ -1290,10 +1301,9 @@ elif (( FULL == 1 )); then
   step "full release gate"
   pre_fail=$fail
   _st="$EPOCHREALTIME"
-  if newgrp docker -c "cd '$ROOT' && bash docs/reverify-v5.sh --full"; then :; else
-    # newgrp may be unavailable; fall back only if docker is already accessible.
-    if bash docs/reverify-v5.sh --full; then :; else echo "FAILED: full gate" >&2; fail=1; fi
-  fi
+  full_rc=0
+  run_full_release_gate || full_rc=$?
+  (( full_rc == 0 )) || { echo "FAILED: full gate (reverify-v5.sh --full exit $full_rc)" >&2; fail=1; }
   printf '%s %s\n' "$_st" "$EPOCHREALTIME" >"$GATE_LOG_DIR/full.t"
   phase_record "$([[ $fail -eq $pre_fail ]] && echo PASS || echo FAIL)" "full release gate (reverify-v5.sh --full)" "" "$GATE_LOG_DIR/full.t"
 fi

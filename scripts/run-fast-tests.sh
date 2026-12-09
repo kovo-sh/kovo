@@ -328,7 +328,7 @@ UI_PINNED_JOINED="$(printf '%s\n' "${UI_TIER_PINNED[@]}")"
 export UI_PINNED_JOINED
 
 node --input-type=module <<'EOF'
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -535,12 +535,28 @@ function loadPreviousQuarantineSnapshots(absQ) {
   }
   if (!skipGitCapCheck) {
     const relQ = relative(repoRoot, absQ).split(sep).join(posix.sep)
-    for (const ref of ['HEAD', 'main']) {
+    // Base = local `main`, else `origin/main` (GitHub Actions checkouts have no local main). Neither -> fail
+    // closed: comparing only HEAD against itself would let a branch silently grow the quarantine cap.
+    const baseRef = ['main', 'origin/main'].find(ref => gitCommitResolves(ref))
+    if (!baseRef) {
+      errors.push(
+        `${relQ}: cannot resolve a quarantine-cap base (neither 'main' nor 'origin/main' is a commit); fetch main or pass --prev-quarantine <file>`,
+      )
+    }
+    for (const ref of baseRef ? ['HEAD', baseRef] : ['HEAD']) {
       const snap = readGitV2QuarantineSnapshot(ref, relQ)
       if (snap) snapshots.push(snap)
     }
   }
   return snapshots
+}
+
+function gitCommitResolves(ref) {
+  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], {
+    cwd: repoRoot,
+    stdio: 'ignore',
+  })
+  return r.status === 0
 }
 
 const errors = []
