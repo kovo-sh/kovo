@@ -265,8 +265,8 @@ export class Execution extends ExecutionWake {
   protected readonly verificationDraining = this.runState.setView('verificationDraining')
   /** Post-completion drain/throughput summaries (retained after disposeRun, cleared on deleteRun). */
   protected readonly lastOobDrain = new Map<string, RunOobDrainSummary>()
-  /** assignmentId → per-worker composite persona session clones (v6 credential isolation). */
-  protected readonly workerSessionClones = new Map<string, Array<{ handle: string; clone: PersonaSessionClone }>>()
+  /** assignmentId → per-worker composite persona session clones (v6 credential isolation); disposed per run (R7). */
+  protected readonly workerSessionClones = new Map<string, Array<{ handle: string; clone: PersonaSessionClone; runId: string }>>()
   protected readonly laneStartedAt = this.runState.mapView('laneStartedAt')
   protected readonly laneWallByRun = this.runState.mapView('laneWallMs')
   protected readonly assignmentWallByRun = this.runState.mapView('assignmentWalls')
@@ -466,6 +466,7 @@ export class Execution extends ExecutionWake {
     this.budgetTracker.deleteRun(runId)
     this.board.cleanupRun(runId)
     this.broker.disposeRun(runId)
+    this.disposeRunWorkerSessionClones(runId)
     deferRunCleanup(runId, 'scoped-browser:release', () => releaseScopedBrowserForRun(this.browser, runId)) // fx-4: awaited in the LIFO scope drain below (no-op if adopted at actor start); per-run contexts only, the shared pool stays warm
     resetRunCustodyBudgets(runId)
     clearRunLivenessState(this.livenessEmittedByRun, runId)
@@ -501,7 +502,8 @@ export class Execution extends ExecutionWake {
     custody.registerPersonas(resolvedPersonas)
     if (!this.capabilityVaults.has(run.id)) this.capabilityVaults.set(run.id, custody.vault)
     // v6: every worker (always-on floor lane and agentic specialists alike) gets its own composite
-    // session clone. A logout/rotation in one clone can never 401 a sibling worker.
+    // session clone. A logout/rotation in one clone can never 401 a sibling worker. A re-grant replaces prior clones.
+    this.disposeWorkerSessionClones(job.assignment.id)
     const personas = new Map(
       [...resolvedPersonas.entries()].map(([handle, persona]) => {
         let usedUnscopedClone = false
@@ -527,7 +529,7 @@ export class Execution extends ExecutionWake {
         )
         if (!cloned) return [handle, persona] as const
         const tracked = this.workerSessionClones.get(job.assignment.id) ?? []
-        tracked.push({ handle: cloned.persona.handle, clone: cloned.clone })
+        tracked.push({ handle: cloned.persona.handle, clone: cloned.clone, runId: run.id })
         this.workerSessionClones.set(job.assignment.id, tracked)
         return [handle, cloned.persona] as const
       }),
@@ -743,6 +745,7 @@ export class Execution extends ExecutionWake {
       getLabTargetHandle: id => this.getLabTargetHandle(id),
       approvedOriginsSet: r => this.approvedOriginsSet(r),
       buildGrant: (job, r, allowed) => this.buildGrant(job, r, allowed),
+      disposeWorkerSessionClones: assignmentId => this.disposeWorkerSessionClones(assignmentId),
       safeEvent: (id, k, m, d) => this.safeEvent(id, k, m, d),
     }
     return runExecutionPatchWorkflow(host, runId, findingId, repoOverride, signal)

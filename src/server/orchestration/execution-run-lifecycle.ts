@@ -390,6 +390,22 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     this.scheduleWake()
   }
 
+  /** Dispose and forget one assignment's persona session clones (cancel, re-grant, Gate-6 retest, stop). */
+  protected disposeWorkerSessionClones(assignmentId: string): void {
+    const tracked = this.workerSessionClones.get(assignmentId)
+    if (!tracked) return
+    this.workerSessionClones.delete(assignmentId)
+    for (const entry of tracked) entry.clone.dispose()
+  }
+
+  /** R7: dispose every persona session clone still tracked for `runId` (failed/aborted/reaped jobs). */
+  protected disposeRunWorkerSessionClones(runId: string): void {
+    for (const [assignmentId, tracked] of [...this.workerSessionClones]) {
+      if (tracked.some(entry => entry.runId === runId))
+        this.disposeWorkerSessionClones(assignmentId)
+    }
+  }
+
   stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     this.stopPromise = this.performStop()
@@ -480,10 +496,8 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
       /* teardown is best-effort */
     }
     await closeOwnedScopedBrowser(this.browser, this.ownsBrowser) // terminate pooled Chromium + EgressLoopbackProxy so the process can exit
-    for (const [assignmentId, tracked] of this.workerSessionClones) {
-      for (const entry of tracked) entry.clone.dispose()
-      this.workerSessionClones.delete(assignmentId)
-    }
+    for (const assignmentId of [...this.workerSessionClones.keys()])
+      this.disposeWorkerSessionClones(assignmentId)
     for (const runId of [...this.capabilityVaults.keys()]) {
       this.evictCapabilityVault(runId)
       try {

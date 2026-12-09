@@ -54,6 +54,7 @@ export abstract class ExecutionWake extends ExecutionScheduling {
       )
       this.claimRegistry.unregister(id, job.assignment.lease ?? undefined)
       this.active.delete(id)
+      this.disposeWorkerSessionClones(id)
     }
 
     for (const [runId, task] of this.coordinator) {
