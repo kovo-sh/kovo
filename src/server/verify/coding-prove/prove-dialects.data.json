@@ -107,6 +107,13 @@
       "mode": "state_transition",
       "mintKinds": [],
       "requiresAnonControl": true
+    },
+    {
+      "id": "auth_bypass_client_identity",
+      "oracle": "auth_bypass",
+      "mode": "client_supplied_identity",
+      "mintKinds": [],
+      "requiresAnonControl": true
     }
   ]
 }
