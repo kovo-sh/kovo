@@ -82,10 +82,7 @@ import {
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import '../src/server/experiments/coding-swarm-accelerated/index.ts'
 import '../src/server/experiments/coding-swarm-coord-v2/index.ts'
-import '../src/server/experiments/coding-swarm-high-coord/index.ts'
-import '../src/server/experiments/lead-coordinator/index.ts'
 import {
   listExperimentEngines,
   registerExperimentEngine,

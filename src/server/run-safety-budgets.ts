@@ -426,15 +426,6 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
   maxTurns: 6_000,
 } as const
 
-// ---- Option 7 branch stall guard (per-branch turn ceilings: `resolveBranchMaxTurns`, Council 12 below) ----
-
-/**
- * Consecutive zero-progress turns that end a branch as stalled. A turn makes progress when it issues any new distinct
- * call, sends a live request on the wire (identical live probes are legitimate rate-limit / race evidence), or runs a
- * verifier (a VerdictGate cooldown is a pivot hint, never a halt: C17); turns that only repeat already-answered source
- * calls or refused requests count toward the stall.
- */
-export const OPTION7_BRANCH_STALL_TURNS = 3
 export {
   WITNESS_CAPTURED_READBACK_MAX_CANDIDATES,
   TEMPLATE_SLICE_HEADER_BUDGETS,
