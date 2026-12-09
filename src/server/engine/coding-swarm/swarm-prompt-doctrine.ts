@@ -63,7 +63,10 @@ export const COORDINATOR_TELEMETRY_DOCS =
   'Raw host telemetry: a [host progress] line with spend / budget, elapsed / deadline, slots busy, idle_slots, ' +
   'zero_worker_elapsed (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
   'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec, readsSinceLiveProbe, ' +
-  'browserExchanges, live2xx, live3xx, live4xx }; wait_for_workers also wakes on a physical host heartbeat; ' +
+  'browserExchanges, live2xx, live3xx, live4xx (non-401), live401, live5xx, liveOther, httpExchanges (the ' +
+  'status buckets sum to it), probesSinceProve, unprovedDiffs (routes with a live 2xx/5xx flip or 2xx byte delta ' +
+  'and no prove attempt), lastReject { oracle, reasonCode, count } }; the footer repeats the live ones per active ' +
+  'worker (worker_live_facts); wait_for_workers also wakes on a physical host heartbeat; ' +
   'a worker that exits without final text ' +
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'
 

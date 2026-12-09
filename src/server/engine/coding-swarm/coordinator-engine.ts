@@ -30,6 +30,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import {
+  personaAuthHealthFeed,
+  type PersonaAuthHealthEvent,
+} from '../../boundary/transport/persona-auth-custody.ts'
+import {
   resolveSwarmSessionBriefMaxBytes,
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
@@ -88,6 +92,7 @@ import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'
+const HOST_ID = 'host'
 
 /** The engine result with the measured per-role LLM cost of the run. */
 export type CoordinatorEngineResult = KovoEngineResult &
@@ -473,6 +478,44 @@ async function runCoordinatorPhase(i: CoordinatorRunInput): Promise<void> {
 }
 
 /** Every worker confirmation is on the board, and the ledger total equals the board's confirmations. */
+function renderPersonaAuthNote(e: PersonaAuthHealthEvent): string {
+  switch (e.kind) {
+    case 'degraded':
+      return (
+        `[auth_degraded] persona=${e.persona} generation=${e.generation} reason=${e.reason}: its session is confirmed ` +
+        'dead (its known-good liveness endpoint now answers 401/419/440) and could not be healed; its requests now ' +
+        'fail authentication, so their denials are NOT authorization evidence.'
+      )
+    case 'healed':
+      return `[auth_healed] persona=${e.persona} generation=${e.generation} via=${e.via}: its session is live again.`
+    default:
+      return assertNever(e, 'PersonaAuthHealthEvent')
+  }
+}
+
+/**
+ * Post ONE host note per (persona, generation) from the broker's run-keyed persona auth health feed
+ * (`broker.persona_auth.degraded` / `.healed`); returns the unsubscribe. A runtime without a run id has no feed.
+ */
+export function bindPersonaAuthNotes(
+  srt: MinimalSwarmRuntime,
+  board: SwarmBoard,
+  counter: Counter,
+): () => void {
+  if (srt.runId === undefined) {
+    counter('persona_auth.feed_unbound')
+    return () => undefined
+  }
+  const posted = new Set<string>()
+  return personaAuthHealthFeed.subscribe(srt.runId, event => {
+    const key = `${event.kind}\0${event.persona}\0${event.generation}`
+    if (posted.has(key)) return
+    posted.add(key)
+    counter(`persona_auth.${event.kind}`)
+    board.postNote(HOST_ID, renderPersonaAuthNote(event))
+  })
+}
+
 function reconcile(board: SwarmBoard, ledger: SwarmRunLedger): Error[] {
   const onBoard = board.confirmedCount
   const inLedger = Object.values(ledger.confirmedByOracle).reduce((a, n) => a + n, 0)
@@ -496,6 +539,7 @@ async function runCodingSwarmCoordinator(
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
   const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))
   facts.observeBoard(board)
+  const unbindAuthNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
   const gate = new RunStopGate(hostRt, cfg, now)
   const failures: unknown[] = []
@@ -554,6 +598,7 @@ async function runCodingSwarmCoordinator(
     gate.stop('run_end')
     await hostRt.transcript?.flush()
     facts.emitHostSummary(hostRt.telemetry, { distinct2xxOps: ledger.ok2xxOps.size, stopReason })
+    unbindAuthNotes()
     board.dispose()
   }
   const role = roleMeter.snapshot()

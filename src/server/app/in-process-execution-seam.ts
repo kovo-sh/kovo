@@ -23,6 +23,7 @@ import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { createPersona, newProject, newRun, runCommand } from '../../domain.ts'
 import { normalizePersonaExtraHeaders } from '../boundary/custody/persona-extra-headers.ts'
+import type { PersonaReauth } from '../boundary/transport/persona-auth-custody.ts'
 import { createProjectPersona } from '../boundary/custody/vault.ts'
 import {
   assertNever,
@@ -54,6 +55,21 @@ export interface InProcessPersonaConfig {
   readonly secret: string
   /** Static headers sent beside the primary credential (validated by `normalizePersonaExtraHeaders`). */
   readonly extraHeaders?: Readonly<Record<string, string>>
+  /**
+   * How a confirmed-dead session of this persona recovers (`remint` = mint a fresh credential for its header). Absent
+   * resolves explicitly to `static_unrecoverable` ({@link personaReauth}): a declared static secret cannot re-mint.
+   */
+  readonly reauth?: PersonaReauth
+}
+
+/** The persona's required recovery ADT: its declared `reauth`, else the explicit static-credential default. */
+export function personaReauth(p: InProcessPersonaConfig): PersonaReauth {
+  return (
+    p.reauth ?? {
+      kind: 'static_unrecoverable',
+      reason: `declared static ${p.authKind} credential has no re-mint path`,
+    }
+  )
 }
 
 /** `Authorization` value of a `basic` persona: `user:pass` is base64-encoded, a `Basic ...` / bare token passes. */
@@ -343,6 +359,17 @@ export async function createInProcessExecutionSeam(
   const bump = (name: string, by = 1): void =>
     void counters.set(name, (counters.get(name) ?? 0) + by)
   const { storage, services } = opts
+  // Run-scoped persona custody: each persona's recovery ADT + the clone pool an adopted credential heals.
+  const reauth = new Map(opts.personas.map(p => [p.id, personaReauth(p)] as const))
+  for (const r of reauth.values()) bump(`seam.in_process.reauth_${r.kind}`)
+  const unbindCustody = services.broker.bindRunPersonaCustody(run.id, {
+    reauth,
+    pool: services.personaAuth.sessions,
+  })
+  const releaseCell = (): void => {
+    unbindCustody()
+    removeRepoMount()
+  }
   let graph: ReturnType<typeof composeRun>
   try {
     graph = composeRun(
@@ -358,7 +385,7 @@ export async function createInProcessExecutionSeam(
       run,
     )
   } catch (err) {
-    removeRepoMount()
+    releaseCell()
     throw err
   }
   const source = createLlmTurnSource()
@@ -411,12 +438,12 @@ export async function createInProcessExecutionSeam(
             if (report.errors.length > 0)
               bump('seam.in_process.scope_dispose_errors', report.errors.length)
           })
-          .finally(removeRepoMount)),
+          .finally(releaseCell)),
     }
   } catch (err) {
     // Fail closed: a cell that could not bind releases its run scope before the bind error propagates.
     const report = await (session ? session.dispose() : graph.scope.drainAndDispose()).finally(
-      removeRepoMount,
+      releaseCell,
     )
     if (report.errors.length > 0)
       throw new AggregateError([err, ...report.errors], 'cell bind failed')
