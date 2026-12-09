@@ -1,113 +1,20 @@
 /**
- * Hosted `KovoScanRuntime` kernel port: single-hop proof receipt derivation from the run's `HostFactLog` (never mints
- * verdicts) plus the `kernel.prove` / proof-script / explore-script facade over the public confirmation kernel.
+ * Hosted `KovoScanRuntime` kernel port: the `kernel.prove` / proof-script / explore-script facade over the public
+ * confirmation kernel (single-hop settlement lives in `verify/coding-prove/prove-single-hop.ts`; never mints verdicts).
  * Extracted from `kovo-scan-runtime-adapter.ts`.
  */
 import type { ProofScriptOutcome, RuntimeProveResult } from '../core/ports/kovo-scan-runtime.ts'
 import type { PremiseGapBridge } from '../engine/coding-swarm/prove-premise-gap.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { BoundKernel } from '../kernel/index.ts'
-import { roleRank } from '../oracle-invariants.ts'
-import type { ImpactStep } from '../oracle-invariants.ts'
 import {
   oracleNotRoutableHint,
   resolveKernelVulnClass,
   resolveOracleRoute,
   type CodingProveHost,
 } from '../verify/coding-prove/index.ts'
+import { evaluateSingleHopProof } from '../verify/coding-prove/prove-single-hop.ts'
 import type { HostedKovoScanRuntime } from './kovo-scan-runtime-adapter.ts'
-
-// ---------------------------------------------------------------------------
-// Single-hop proof receipt derivation from HostFactLog (never mints verdicts)
-// ---------------------------------------------------------------------------
-
-const AUTHZ_SINGLE_HOP_ORACLES = new Set(['bola', 'idor', 'bfla', 'authorization'])
-/** Authz oracles incl. every tenancy / RBAC route alias (`cross_tenant_write`, ...) — fail closed on clean twins. */
-function isAuthzSingleHopOracle(oracle: string): boolean {
-  const settlement = resolveOracleRoute(oracle)?.settlement
-  return (
-    AUTHZ_SINGLE_HOP_ORACLES.has(oracle.toLowerCase()) ||
-    settlement === 'tenancy' ||
-    settlement === 'intra_tenant_rbac'
-  )
-}
-
-function buildSingleHopProof(
-  factLog: HostFactLog,
-  origin: string,
-  input: {
-    readonly oracle: string
-    readonly hypothesis: string
-    readonly opId?: string
-    readonly evidenceRefs: readonly string[]
-  },
-): {
-  receipt: Record<string, unknown>
-  armOverrides: Map<string, ImpactStep['arm']>
-  attackerPersonas: string[]
-} {
-  const facts = factLog.orderedExchanges(input.evidenceRefs)
-  const first = facts[0]
-  const isStatus2xx = (s: number | null): boolean => s !== null && s >= 200 && s < 300
-  const last2xx = [...facts].reverse().find(f => isStatus2xx(f.status)) ?? first
-  const armOverrides = new Map<string, ImpactStep['arm']>()
-  const okTenants = [
-    ...new Set(facts.filter(f => isStatus2xx(f.status) && f.actorTenant).map(f => f.actorTenant!)),
-  ]
-  const resourceTenant = okTenants[0] ?? undefined
-  const highRank = roleRank('admin') ?? 2
-  const hasHighPrivControl = facts.some(
-    f =>
-      isStatus2xx(f.status) &&
-      (roleRank(f.actorPrivilege) ?? -1) >= highRank &&
-      (!resourceTenant || f.actorTenant === resourceTenant),
-  )
-  const attackerPersonas = new Set<string>()
-  let hasProbe = false
-  for (const f of facts) {
-    const isAnon = !f.actor || f.actor === 'anonymous'
-    if (isAnon) {
-      armOverrides.set(f.exchangeId, 'control')
-      continue
-    }
-    // Cross-tenant actor is ALWAYS the probe arm (even when it received 403/401 on a clean twin).
-    if (resourceTenant && f.actorTenant && f.actorTenant !== resourceTenant) {
-      armOverrides.set(f.exchangeId, 'probe')
-      attackerPersonas.add(f.actor)
-      hasProbe = true
-      continue
-    }
-    // Lower-privilege actor in the same tenant is ALWAYS the probe arm when a privileged control exists.
-    const actorRank = roleRank(f.actorPrivilege)
-    if (hasHighPrivControl && actorRank !== null && actorRank < highRank) {
-      armOverrides.set(f.exchangeId, 'probe')
-      attackerPersonas.add(f.actor)
-      hasProbe = true
-      continue
-    }
-    armOverrides.set(f.exchangeId, 'control')
-  }
-  // Never promote an authorized control actor into a probe on authz oracles (fail closed on clean twins).
-  if (!hasProbe && last2xx && !isAuthzSingleHopOracle(input.oracle)) {
-    armOverrides.set(last2xx.exchangeId, 'probe')
-    if (last2xx.actor && last2xx.actor !== 'anonymous') attackerPersonas.add(last2xx.actor)
-  }
-  return {
-    receipt: {
-      vulnClass: input.oracle,
-      target: {
-        origin,
-        ...(last2xx?.method ? { method: last2xx.method } : {}),
-        ...(last2xx?.pathAndQuery ? { pathAndQuery: last2xx.pathAndQuery } : {}),
-      },
-      exchangeIds: [...input.evidenceRefs],
-      claimedDelta: input.hypothesis || `Verified ${input.oracle} on ${input.opId ?? origin}`,
-      ...(resourceTenant ? { resourceTenant } : {}),
-    },
-    armOverrides,
-    attackerPersonas: [...attackerPersonas],
-  }
-}
 
 export function createRuntimeKernelPort(deps: {
   readonly runId: string
@@ -188,26 +95,15 @@ export function createRuntimeKernelPort(deps: {
               },
               { runId, allowedExchangeIds: new Set(refs) },
             )
-          : (() => {
-              const { receipt, armOverrides, attackerPersonas } = buildSingleHopProof(
-                factLog,
-                origin,
-                {
-                  ...input,
-                  oracle: vulnClass ?? input.oracle,
-                  evidenceRefs: refs,
-                },
-              )
-              return kernel.evaluateTerminalOracle(
-                factLog,
-                { kind: 'single_hop', receipt, armOverrides },
-                {
-                  runId,
-                  allowedExchangeIds: new Set(refs),
-                  ...(attackerPersonas.length > 0 ? { attackerPersonas } : {}),
-                },
-              )
-            })()
+          : evaluateSingleHopProof(
+              { runId, origin, factLog, kernel },
+              {
+                oracle: vulnClass ?? input.oracle,
+                hypothesis: input.hypothesis,
+                opId: input.opId ?? null,
+                evidenceRefs: refs,
+              },
+            )
       if (!res.confirmed) return reject(oracle, res.reason || 'kernel_rejected')
       bump('kernel.confirmed')
       // Canonical receipt id: reordered evidence for the same verdict maps to one id.

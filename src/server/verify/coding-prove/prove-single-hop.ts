@@ -1,0 +1,127 @@
+/**
+ * Single-hop proof settlement over the run's `HostFactLog` (never mints verdicts).
+ *
+ * Derives a single-hop receipt (target, cited exchange ids, resource tenant) and per-exchange probe / control arm
+ * overrides from host-recorded facts only, then settles it directly through the untouched kernel's
+ * `evaluateTerminalOracle`. Authz oracles (every tenancy / RBAC route alias) never promote an authorized control actor
+ * into a probe, so a clean twin (cross-tenant 403, same-tenant privileged read only) fails closed.
+ */
+import type { HostFactLog } from '../../host-fact-log.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
+import { roleRank, type ImpactStep } from '../../oracle-invariants.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
+
+export interface SingleHopProofInput {
+  /** Kernel vulnClass (route-resolved) the receipt claims. */
+  readonly oracle: string
+  readonly hypothesis: string
+  readonly opId: string | null
+  /** De-duplicated host exchange ids, every one already recorded in `factLog`. */
+  readonly evidenceRefs: readonly string[]
+}
+
+export interface SingleHopProofContext {
+  readonly runId: string
+  readonly origin: string
+  readonly factLog: HostFactLog
+  readonly kernel: BoundKernel
+}
+
+const AUTHZ_SINGLE_HOP_ORACLES = new Set(['bola', 'idor', 'bfla', 'authorization'])
+
+/** Authz oracles incl. every tenancy / RBAC route alias (`cross_tenant_write`, ...) — fail closed on clean twins. */
+function isAuthzSingleHopOracle(oracle: string): boolean {
+  const settlement = resolveOracleRoute(oracle)?.settlement
+  return (
+    AUTHZ_SINGLE_HOP_ORACLES.has(oracle.toLowerCase()) ||
+    settlement === 'tenancy' ||
+    settlement === 'intra_tenant_rbac'
+  )
+}
+
+const isStatus2xx = (s: number | null): boolean => s !== null && s >= 200 && s < 300
+
+function buildSingleHopProof(
+  factLog: HostFactLog,
+  origin: string,
+  input: SingleHopProofInput,
+): {
+  readonly receipt: Record<string, unknown>
+  readonly armOverrides: Map<string, ImpactStep['arm']>
+  readonly attackerPersonas: readonly string[]
+} {
+  const facts = factLog.orderedExchanges(input.evidenceRefs)
+  const last2xx = [...facts].reverse().find(f => isStatus2xx(f.status)) ?? facts[0]
+  const armOverrides = new Map<string, ImpactStep['arm']>()
+  const okTenants = [
+    ...new Set(facts.filter(f => isStatus2xx(f.status) && f.actorTenant).map(f => f.actorTenant!)),
+  ]
+  const resourceTenant = okTenants[0]
+  const highRank = roleRank('admin') ?? 2
+  const hasHighPrivControl = facts.some(
+    f =>
+      isStatus2xx(f.status) &&
+      (roleRank(f.actorPrivilege) ?? -1) >= highRank &&
+      (!resourceTenant || f.actorTenant === resourceTenant),
+  )
+  const attackerPersonas = new Set<string>()
+  let hasProbe = false
+  for (const f of facts) {
+    if (!f.actor || f.actor === 'anonymous') {
+      armOverrides.set(f.exchangeId, 'control')
+      continue
+    }
+    // Cross-tenant actor is ALWAYS the probe arm (even when it received 403/401 on a clean twin); a lower-privilege
+    // actor in the same tenant is ALWAYS the probe arm when a privileged control exists.
+    const actorRank = roleRank(f.actorPrivilege)
+    const crossTenant = Boolean(resourceTenant && f.actorTenant && f.actorTenant !== resourceTenant)
+    if (crossTenant || (hasHighPrivControl && actorRank !== null && actorRank < highRank)) {
+      armOverrides.set(f.exchangeId, 'probe')
+      attackerPersonas.add(f.actor)
+      hasProbe = true
+      continue
+    }
+    armOverrides.set(f.exchangeId, 'control')
+  }
+  // Never promote an authorized control actor into a probe on authz oracles (fail closed on clean twins).
+  if (!hasProbe && last2xx && !isAuthzSingleHopOracle(input.oracle)) {
+    armOverrides.set(last2xx.exchangeId, 'probe')
+    if (last2xx.actor && last2xx.actor !== 'anonymous') attackerPersonas.add(last2xx.actor)
+  }
+  return {
+    receipt: {
+      vulnClass: input.oracle,
+      target: {
+        origin,
+        ...(last2xx?.method ? { method: last2xx.method } : {}),
+        ...(last2xx?.pathAndQuery ? { pathAndQuery: last2xx.pathAndQuery } : {}),
+      },
+      exchangeIds: [...input.evidenceRefs],
+      claimedDelta: input.hypothesis || `Verified ${input.oracle} on ${input.opId ?? origin}`,
+      ...(resourceTenant ? { resourceTenant } : {}),
+    },
+    armOverrides,
+    attackerPersonas: [...attackerPersonas],
+  }
+}
+
+/** Settle one single-hop proof directly through the kernel's terminal oracle (the kernel's verdict, relayed verbatim). */
+export function evaluateSingleHopProof(
+  ctx: SingleHopProofContext,
+  input: SingleHopProofInput,
+): ReturnType<BoundKernel['evaluateTerminalOracle']> {
+  const { receipt, armOverrides, attackerPersonas } = buildSingleHopProof(
+    ctx.factLog,
+    ctx.origin,
+    input,
+  )
+  return ctx.kernel.evaluateTerminalOracle(
+    ctx.factLog,
+    { kind: 'single_hop', receipt, armOverrides },
+    {
+      runId: ctx.runId,
+      allowedExchangeIds: new Set(input.evidenceRefs),
+      ...(attackerPersonas.length > 0 ? { attackerPersonas: [...attackerPersonas] } : {}),
+    },
+  )
+}
