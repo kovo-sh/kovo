@@ -251,6 +251,16 @@ function ensureRuntimeDirs() {
   }
 }
 
+/** Signals the whole process group led by a detached tool child; ESRCH means it is already gone. */
+function killToolProcessGroup(pid: number | undefined, signal: NodeJS.Signals): void {
+  if (!pid) return
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
 function execTool(
   cmd: string,
   args: string[],
@@ -267,13 +277,15 @@ function execTool(
     let timedOut = false
     let settled = false
 
+    // detached: the tool leads its own process group so timeout/abort/exit can reap every descendant.
     const child = spawn(cmd, args, {
       cwd: opts.cwd ?? '/tmp',
       env: toolEnv(opts.env),
+      detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
-    const onAbort = () => { try { child.kill('SIGKILL') } catch { /* ignore */ } }
+    const onAbort = () => killToolProcessGroup(child.pid, 'SIGKILL')
     const finish = (exitCode: number) => {
       if (settled) return
       settled = true
@@ -292,10 +304,8 @@ function execTool(
     let killTimer: NodeJS.Timeout | undefined
     const timer = setTimeout(() => {
       timedOut = true
-      try { child.kill('SIGTERM') } catch { /* ignore */ }
-      killTimer = setTimeout(() => {
-        try { child.kill('SIGKILL') } catch { /* ignore */ }
-      }, 1500)
+      killToolProcessGroup(child.pid, 'SIGTERM')
+      killTimer = setTimeout(() => killToolProcessGroup(child.pid, 'SIGKILL'), 1500)
       killTimer.unref()
     }, opts.timeoutMs)
     timer.unref()
@@ -320,6 +330,8 @@ function execTool(
       errChunks.push(Buffer.from(err.message))
       finish(127)
     })
+    // A backgrounded descendant inheriting stdio keeps the pipes (and 'close') open after the tool exits: reap the group.
+    child.once('exit', () => killToolProcessGroup(child.pid, 'SIGKILL'))
     child.once('close', code => {
       finish(timedOut ? 124 : (code ?? 1))
     })
