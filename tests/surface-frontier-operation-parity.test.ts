@@ -215,7 +215,9 @@ describe('surface frontier operation parity', () => {
 
   it('(c2) the minimal engine route triage sees the coverage frontier (> 4 families, incl. the Server Action)', async () => {
     const { binding } = seededCoverage(surfaceDir())
-    assert.ok(coverageFrontierTemplates(binding.port, []).some(t => t.opId === `POST ${actionPath}`))
+    assert.ok(
+      coverageFrontierTemplates(binding.port, []).some(t => t.opId === `POST ${actionPath}`),
+    )
     const prompts: string[] = []
     const counters: Record<string, number> = {}
     await applyLlmRouteTriage({
@@ -234,7 +236,11 @@ describe('surface frontier operation parity', () => {
       counters['route_triage.families_total']! > BOOTSTRAP.length,
       'route triage sees more than the bootstrap families',
     )
-    assert.match(prompts[0]!, new RegExp(`next-action:${ACTION_ID}`), 'frontier Server Action listed')
+    assert.match(
+      prompts[0]!,
+      new RegExp(`next-action:${ACTION_ID}`),
+      'frontier Server Action listed',
+    )
     assert.match(prompts[0]!, /\/api\/v1\/webhooks/, 'route-IR REST family listed')
   })
 })

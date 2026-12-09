@@ -1,5 +1,5 @@
 /**
- * The ONE LLM turn-admission primitive shared by every coding-swarm engine (`minimal`, `accelerated`, `high-coord`):
+ * The ONE LLM turn-admission primitive shared by every coding-swarm engine (`minimal`, `coord-v2`):
  *   - `reserveTurn` / `createTurnGate` reserve a turn synchronously BEFORE `complete()` is awaited, so concurrent
  *     workers can never overshoot the operator's `maxTurns` between a check and the post-response increment;
  *   - `isRunRefusal` is the single classifier for "the run itself refused this turn" (USD / turn budget, deadline,
@@ -38,11 +38,6 @@ export function reserveTurn(state: TurnReservations, maxTurns: number | undefine
   if (maxTurns !== undefined && state.turns >= maxTurns) return false
   state.turns += 1
   return true
-}
-
-/** Hand back a reserved turn the serving port refused (it was never served, so it must not count as used). */
-export function releaseTurn(state: TurnReservations): void {
-  state.turns = Math.max(0, state.turns - 1)
 }
 
 export interface TurnGateInput {

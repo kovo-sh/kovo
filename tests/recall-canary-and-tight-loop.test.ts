@@ -881,7 +881,15 @@ describe('recall-canary-collect: every prove wire format', () => {
     const { telemetry } = collect.lastJsonLine(child.stdout)
     const plan = rc.buildCanaryPlan(
       rc.parseCanaryArgs([
-        ...['--engines', ENGINE_IDS.join(','), '--no-clean-twin', '--run-id', 'c-e2e', '--foundry-dir', '/f'],
+        ...[
+          '--engines',
+          ENGINE_IDS.join(','),
+          '--no-clean-twin',
+          '--run-id',
+          'c-e2e',
+          '--foundry-dir',
+          '/f',
+        ],
       ]),
       { HOME: tmp() },
     )
@@ -1318,14 +1326,11 @@ describe('loadTargetManifest / --engine parsing', () => {
   it('--engine resolves aliases, excludes --engines, and is the only flag that defaults to 120s', () => {
     const o = rc.parseCanaryArgs(['--engine', 'coord-v2'])
     assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-coord-v2'], 120])
-    assert.equal(
-      rc.parseCanaryArgs(['--engine', 'minimal', '--timeout-sec', '90']).timeoutSec,
-      90,
-    )
-    assert.deepEqual(
-      rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-coord-v2']).engines,
-      ['coding-swarm-minimal', 'coding-swarm-coord-v2'],
-    )
+    assert.equal(rc.parseCanaryArgs(['--engine', 'minimal', '--timeout-sec', '90']).timeoutSec, 90)
+    assert.deepEqual(rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-coord-v2']).engines, [
+      'coding-swarm-minimal',
+      'coding-swarm-coord-v2',
+    ])
     assert.deepEqual(rc.parseCanaryArgs(['--engine', 'high-coord']).engines, ['high-coord'])
     assert.throws(
       () => rc.parseCanaryArgs(['--engine', 'minimal', '--engines', 'coord-v2']),

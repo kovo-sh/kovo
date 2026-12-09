@@ -17,7 +17,6 @@ import {
   createTurnGate,
   createTurnProgress,
   isRunRefusal,
-  releaseTurn,
   reserveTurn,
   SwarmTurnRefusedError,
 } from '../src/server/core/budgets/turn-gate.ts'
@@ -84,8 +83,6 @@ describe('shared turn gate', () => {
     const st = { turns: 0 }
     assert.equal(reserveTurn(st, 1), true)
     assert.equal(reserveTurn(st, 1), false)
-    releaseTurn(st)
-    assert.equal(st.turns, 0)
     assert.equal(reserveTurn(st, undefined), true)
   })
 
