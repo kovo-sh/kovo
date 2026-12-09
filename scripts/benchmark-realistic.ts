@@ -3388,7 +3388,7 @@ export async function startSynthBenchSession(input: { storage: Store; policy: Sy
     if (priorLocalModel === undefined) delete process.env.KOVO_ALLOW_LOCAL_MODEL
     else process.env.KOVO_ALLOW_LOCAL_MODEL = priorLocalModel
   }
-  server.registerSession(sid, { policy: coverageProbe(buildSynthPolicy(input.policy), bits), seed: input.seed, secrets })
+  server.registerSession(sid, { policy: coverageProbe(buildSynthPolicy(input.policy, 'same_profile'), bits), seed: input.seed, secrets })
   try {
     const profileId = await seedLoopbackProfile(input.storage, server.baseUrlFor(sid), `Synth-LLM ${input.policy}`)
     process.env.KOVO_ALLOW_LOCAL_MODEL = '1'

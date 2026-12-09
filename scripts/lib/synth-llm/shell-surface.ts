@@ -220,12 +220,18 @@ function decodeExploreTable(body: string): JsonRecord {
   return out
 }
 
+/**
+ * The worker loop's `shapeOutput` header: `exit=<n>`, plus ` (output <B> bytes spilled to <path>)` when the output
+ * exceeded the inline budget (the body is then a head + tail preview; the decoders read whatever rows survive).
+ */
+const EXIT_HEADER_RE = /^exit=(-?\d+)(?: \(output \d+ bytes spilled to [^)\n]+\))?$/
+
 /** One `exit=<n>`-framed builtin output -> a structured result for the virtual call. */
 function decodeResult(r: ObservedToolResult, name: string): ObservedToolResult {
   const nl = r.output.indexOf('\n')
   const head = nl < 0 ? r.output : r.output.slice(0, nl)
   const body = nl < 0 ? '' : r.output.slice(nl + 1)
-  const exit = /^exit=(-?\d+)$/.exec(head)
+  const exit = EXIT_HEADER_RE.exec(head)
   if (!exit) return { ...r, toolName: name }
   const json: JsonRecord = { exitCode: Number(exit[1]) }
   if (name === SHELL_HTTP_TOOL) Object.assign(json, decodeExploreTable(body))
