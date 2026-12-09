@@ -211,7 +211,8 @@ function seamRuntime(): RuntimeUnderTest {
     hostRolePremises: [],
     principals: [principal('victim', 'tenant-a'), principal('peer', 'tenant-b')],
     swarmRuntime: {
-      factLog: { size: 0, getExchange: () => undefined },
+      // Empty run log: the prove host's run-wide `priorRunGrants` read sees no sibling exchanges.
+      factLog: { size: 0, getExchange: () => undefined, orderedExchanges: () => [] },
       personas: new Map([
         ['victim', {}],
         ['peer', {}],
