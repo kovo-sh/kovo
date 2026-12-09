@@ -20,7 +20,7 @@ import type {
   RuntimeCoveragePort,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isTerminalOutcome } from '../../core/coverage/coverage-summary.ts'
-import { isStaticAssetPath } from '../../core/coverage/obligation-priority.ts'
+import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import { coverageObligationKey } from '../../core/coverage/prove-outcome-classifier.ts'
 import {
   FrontierStore,
@@ -134,7 +134,7 @@ export function resumeCoverageFromFrontier(
       if (
         parsed === null ||
         !isAttemptCount(row.attempts) ||
-        isStaticAssetPath(parsed.pathTemplate)
+        hasStaticAssetExtension(parsed.pathTemplate)
       ) {
         rejected += 1
         continue

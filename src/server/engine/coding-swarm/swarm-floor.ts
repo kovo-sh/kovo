@@ -17,7 +17,7 @@ import {
   isWireTimeout,
   type OriginBudgetDenialReason,
 } from '../../boundary/transport/origin-budget-breaker.ts'
-import { isStaticAssetPath } from '../../core/coverage/obligation-priority.ts'
+import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
@@ -150,7 +150,7 @@ function floorOps(rt: KovoScanRuntime, target: string): string[] {
   const add = (method: string, pathTemplate: string) => {
     if (method.toUpperCase() !== 'GET' || pathTemplate.includes('{') || pathTemplate.includes(':'))
       return
-    if (isStaticAssetPath(pathTemplate)) return
+    if (hasStaticAssetExtension(pathTemplate)) return
     paths.add(pathTemplate)
   }
   for (const t of rt.vault.listTemplates()) add(t.method, t.pathTemplate)

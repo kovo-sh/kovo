@@ -12,11 +12,11 @@ import {
   computeObligationRiskScore,
   extractApiNamespace,
   extractRouteFamily,
-  isStaticAssetPath,
   orderObligationsByDiversity,
   selectDiverseNextObligation,
   type PrioritizedObligation,
 } from '../src/server/core/coverage/obligation-priority.ts'
+import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
 
 const ORIGIN = 'https://app.test'
 const ANON: CoverageActor = { role: 'anonymous', authenticated: false }
@@ -77,11 +77,10 @@ const claimedObligation = (w: CoverageWorkItem | null) => {
 }
 
 describe('static build assets never become coverage obligations', () => {
-  test('isStaticAssetPath: bundles, styles, fonts, images, maps (query ignored); dotted API ids kept', () => {
+  test('coverage seeding uses the shared structural extension classifier (no path-word mounts)', () => {
     for (const p of [
       '/_next/static/chunks/main-abc.js',
       '/_next/static/css/app.css?v=3',
-      '/_next/image?url=%2Fa.png&w=64',
       '/static/js/bundle.mjs',
       '/assets/index-9f8e.js',
       '/assets/logo.avif',
@@ -90,16 +89,20 @@ describe('static build assets never become coverage obligations', () => {
       '/favicon.ico',
       '/app.css.map',
     ])
-      assert.equal(isStaticAssetPath(p), true, p)
+      assert.equal(hasStaticAssetExtension(p), true, p)
+    // Extension-less framework handlers and extension-bearing generated responses under any mount stay obligations.
     for (const p of [
       '/api/v1/users/foo.bar',
       '/rest/wikis/xwiki',
       '/static/about',
+      '/static/report.pdf',
+      '/assets/export.csv',
+      '/_next/image?url=%2Fa.png&w=64',
       '/api/v1/management/surveys/[surveyId]',
       '/api/export.json',
       '/',
     ])
-      assert.equal(isStaticAssetPath(p), false, p)
+      assert.equal(hasStaticAssetExtension(p), false, p)
   })
 
   test('Route-IR and black-box discovery seeding skip static assets but keep real API paths', () => {
@@ -122,15 +125,32 @@ describe('static build assets never become coverage obligations', () => {
         '/fonts/a.woff2',
         '/img/a.svg',
         '/rest/wikis/xwiki',
+        '/static/report.pdf',
       ].map(edge),
     )
     const paths = new Set(ledger.frontier().pending.map(o => o.pathTemplate))
-    assert.deepEqual([...paths].sort(), ['/api/v1/users/foo.bar', '/rest/wikis/xwiki'])
-    assert.equal(
-      ledger.exportSnapshot().seedsRejected,
-      0,
-      'a skipped asset is not a malformed seed',
+    assert.deepEqual(
+      [...paths].sort(),
+      ['/api/v1/users/foo.bar', '/rest/wikis/xwiki', '/static/report.pdf'],
+      'an extension-bearing non-asset under a static mount is still owed coverage',
     )
+    const snapshot = ledger.exportSnapshot()
+    assert.equal(snapshot.seedsRejected, 0, 'a skipped asset is not a malformed seed')
+    assert.equal(snapshot.staticAssetSeedsSkipped, 5, 'every static-asset skip is counted')
+    assert.equal(ledger.exportSummary().staticAssetSeedsSkipped, 5)
+    const resumed = HostCoverageLedger.hydrateFromSnapshot(JSON.parse(JSON.stringify(snapshot)), {
+      actors: [ANON, MEMBER],
+      oracleFamiliesFor: () => ['authz', 'tenancy'],
+    })
+    assert.equal(resumed.exportSnapshot().staticAssetSeedsSkipped, 5, 'the counter survives resume')
+    const { staticAssetSeedsSkipped: _dropped, ...legacy } = snapshot
+    const fromLegacy = HostCoverageLedger.hydrateFromSnapshot(JSON.parse(JSON.stringify(legacy)), {
+      actors: [ANON, MEMBER],
+      oracleFamiliesFor: () => ['authz', 'tenancy'],
+    })
+    assert.equal(fromLegacy.exportSnapshot().staticAssetSeedsSkipped, 0)
+    resumed.dispose()
+    fromLegacy.dispose()
     ledger.dispose()
   })
 })
@@ -149,13 +169,14 @@ describe('route family, namespace, and structural risk', () => {
     assert.equal(extractApiNamespace('/'), '/')
   })
 
-  test('parameterized / mutating API routes outrank collection GETs and HTML routes', () => {
+  test('parameterized / mutating routes outrank collection GETs; path words carry no risk', () => {
     const risk = (method: string, pathTemplate: string) =>
       computeObligationRiskScore({ method, pathTemplate })
     assert.ok(risk('PUT', `${V1}/surveys/[id]`) > risk('GET', `${V1}/surveys/[id]`))
     assert.ok(risk('GET', `${V1}/surveys/[id]`) > risk('GET', `${V1}/surveys`))
     assert.ok(risk('POST', `${V1}/surveys`) > risk('GET', `${V1}/surveys`))
-    assert.ok(risk('GET', `${V1}/surveys`) > risk('GET', '/settings/profile'))
+    assert.equal(risk('GET', `${V1}/surveys`), risk('GET', '/settings/profile'))
+    assert.equal(risk('PATCH', '/graphql'), risk('PATCH', '/settings/profile'))
   })
 })
 

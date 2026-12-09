@@ -1,11 +1,12 @@
 /**
- * Within-tier work ordering for the host earned-completion ledger: static build-asset exclusion and route-family
- * diversity, so concurrent workers spread across every resource family / API namespace instead of all receiving the
- * alphabetically first route for the whole run.
+ * Within-tier work ordering for the host earned-completion ledger: route-family diversity, so concurrent workers
+ * spread across every resource family / API namespace instead of all receiving the alphabetically first route for the
+ * whole run.
  *
  * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt and
  * lease counts) — never target names, semantic words, or numeric caps. Tier semantics are always preserved: diversity
- * only reorders rows inside one impact tier.
+ * only reorders rows inside one impact tier. Static build-asset exclusion is not decided here: every coverage caller
+ * routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
  */
@@ -31,53 +32,9 @@ export interface PrioritizedObligation {
   readonly attempts: number
 }
 
-// ---- static build assets -------------------------------------------------------------------------------------
-
-/** Client bundle / stylesheet / source-map / image / font file extensions (never a request handler). */
-const STATIC_ASSET_EXTS: ReadonlySet<string> = new Set([
-  '.js',
-  '.mjs',
-  '.cjs',
-  '.css',
-  '.map',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.svg',
-  '.ico',
-  '.webp',
-  '.woff',
-  '.woff2',
-  '.ttf',
-  '.eot',
-  '.otf',
-])
-/** Framework build-output mounts that only ever serve compiled assets. */
-const BUILD_ASSET_PREFIXES: readonly string[] = ['/_next/static/', '/_next/image']
-/** Conventional static mounts: an extension-bearing file under them is an asset. */
-const STATIC_MOUNT_SEGMENTS: ReadonlySet<string> = new Set(['static', 'assets'])
-/** A trailing `name.ext` file segment (alphanumeric extension). */
-const FILE_EXT_RE = /\.([A-Za-z0-9]+)$/
-
 const pathOnly = (path: string): string => {
   const cut = path.search(/[?#]/)
   return cut === -1 ? path : path.slice(0, cut)
-}
-
-/**
- * `true` for static frontend build assets (framework build mounts, asset-extension files, extension-bearing files
- * under a root `static` / `assets` mount). Query strings are ignored. API routes whose segments merely contain a
- * dot (`/api/v1/users/foo.bar`) are kept.
- */
-export function isStaticAssetPath(path: string): boolean {
-  const p = pathOnly(path)
-  if (BUILD_ASSET_PREFIXES.some(prefix => p.startsWith(prefix))) return true
-  const segments = p.split('/').filter(s => s.length > 0)
-  const ext = FILE_EXT_RE.exec(segments[segments.length - 1] ?? '')?.[1]
-  if (ext === undefined) return false
-  if (STATIC_ASSET_EXTS.has(`.${ext.toLowerCase()}`)) return true
-  return segments.length > 1 && STATIC_MOUNT_SEGMENTS.has(segments[0]!)
 }
 
 // ---- route family / namespace --------------------------------------------------------------------------------
@@ -89,8 +46,6 @@ const CONCRETE_ID_RE =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|[0-9a-f]{24})$/i
 /** API version segment (`v1`, `v2beta`, `v1.2`). */
 const VERSION_SEGMENT_RE = /^v\d+(?:[.\w-]*)$/i
-/** Root mounts that conventionally carry a machine API (path-shape vocabulary, not target names). */
-const API_ROOT_SEGMENTS: ReadonlySet<string> = new Set(['api', 'rest', 'graphql', 'trpc'])
 
 const isObjectIdSegment = (s: string): boolean =>
   TEMPLATE_PARAM_RE.test(s) || CONCRETE_ID_RE.test(s)
@@ -119,19 +74,16 @@ export function extractApiNamespace(pathTemplate: string): string {
 }
 
 /**
- * Within-tier structural risk (higher = earlier): one point each for an object-id segment, a state-changing method,
- * and an API mount (`/api`, `/rest`, `/graphql`, `/trpc`, or a root version segment). Parameterized / mutating API
- * routes therefore rank ahead of unparameterized collection GETs and non-API HTML routes.
+ * Within-tier structural risk (higher = earlier): one point each for an object-id segment (template placeholder or
+ * concrete id syntax) and a state-changing method (RFC 9110 method safety). Parameterized / mutating routes therefore
+ * rank ahead of unparameterized collection GETs. Never reads path words: segment names carry no risk.
  */
 export function computeObligationRiskScore(
   o: Pick<PrioritizedObligation, 'method' | 'pathTemplate'>,
 ): number {
-  const segments = segmentsOf(o.pathTemplate)
-  const first = segments[0] ?? ''
-  const api = API_ROOT_SEGMENTS.has(first.toLowerCase()) || VERSION_SEGMENT_RE.test(first)
-  const parameterized = segments.some(isObjectIdSegment)
+  const parameterized = segmentsOf(o.pathTemplate).some(isObjectIdSegment)
   const mutating = !SAFE_METHODS.has(o.method.trim().toUpperCase())
-  return Number(parameterized) + Number(mutating) + Number(api)
+  return Number(parameterized) + Number(mutating)
 }
 
 // ---- diversity index -----------------------------------------------------------------------------------------

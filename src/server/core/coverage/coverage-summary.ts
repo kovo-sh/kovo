@@ -76,6 +76,8 @@ export interface CoverageLedgerSnapshot {
   readonly saturation: BlackBoxSaturationSnapshot
   /** Seeds dropped because their signature had no valid exact key (fail-closed seeding telemetry). */
   readonly seedsRejected: number
+  /** Seeds skipped as static assets by the shared structural extension classifier (exclusion telemetry). */
+  readonly staticAssetSeedsSkipped: number
 }
 
 export interface CoverageSummary extends RuntimeCoverageSummary {
@@ -90,6 +92,7 @@ export interface CoverageSummary extends RuntimeCoverageSummary {
   readonly expansions: { readonly variantSweep: number; readonly impactEscalation: number }
   readonly blackBox: BlackBoxSaturationStats | null
   readonly seedsRejected: number
+  readonly staticAssetSeedsSkipped: number
 }
 
 export const OBLIGATION_OUTCOMES: readonly ObligationOutcome[] = [
@@ -266,6 +269,7 @@ export function summarizeCoverage(
     expansions: { variantSweep, impactEscalation },
     blackBox,
     seedsRejected: snapshot.seedsRejected,
+    staticAssetSeedsSkipped: snapshot.staticAssetSeedsSkipped,
   }
 }
 
@@ -378,5 +382,10 @@ export function parseCoverageLedgerSnapshot(input: unknown): CoverageLedgerSnaps
     sourceModules: rows(input.sourceModules, 'sourceModules').map(parseSourceModule),
     saturation: parseSaturation(input.saturation),
     seedsRejected: count(input.seedsRejected, 'seedsRejected'),
+    // Absent in snapshots written before the counter existed (a resumed run starts it at 0).
+    staticAssetSeedsSkipped:
+      input.staticAssetSeedsSkipped === undefined
+        ? 0
+        : count(input.staticAssetSeedsSkipped, 'staticAssetSeedsSkipped'),
   }
 }

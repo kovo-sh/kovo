@@ -70,11 +70,8 @@ import type {
   RouteSurfaceSeed,
   SinkSurfaceSeed,
 } from './coverage-summary.ts'
-import {
-  isStaticAssetPath,
-  orderObligationsByDiversity,
-  selectDiverseNextObligation,
-} from './obligation-priority.ts'
+import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
+import { orderObligationsByDiversity, selectDiverseNextObligation } from './obligation-priority.ts'
 import { classifyProveOutcome, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
@@ -115,6 +112,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   private saturation = new BlackBoxSaturationEstimator()
   private routeIrRecords = 0
   private seedsRejected = 0
+  private staticAssetSeedsSkipped = 0
   private progressEpoch = 0
   private readonly ports: HostCoverageLedgerPorts
   readonly whiteBox: boolean
@@ -150,7 +148,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const o = canonicalOrigin(origin)
     let added = 0
     for (const r of records) {
-      if (isStaticAssetPath(r.pathTemplate)) continue // a build asset is never an obligation surface
+      if (this.skipStaticAsset(r.pathTemplate)) continue // a static asset is never an obligation surface
       const method = r.method.trim().toUpperCase()
       if (o === null || method.length === 0 || r.pathTemplate.length === 0) {
         this.seedsRejected += 1
@@ -172,6 +170,13 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return added
   }
 
+  /** Shared structural static-asset extension classifier; every skip is counted (`staticAssetSeedsSkipped`). */
+  private skipStaticAsset(pathTemplate: string): boolean {
+    if (!hasStaticAssetExtension(pathTemplate)) return false
+    this.staticAssetSeedsSkipped += 1
+    return true
+  }
+
   /** Seed Tier 0 sink obligations (family = the hypothesis' suggested oracle) for every actor. */
   seedSinkHypotheses(origin: string, hypotheses: readonly SinkSurfaceSeed[]): number {
     const o = canonicalOrigin(origin)
@@ -179,7 +184,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const h of hypotheses) {
       const { method: head, path } = splitLeadOperationKey(h.operationKey)
       const method = head.substring(head.lastIndexOf(':') + 1)
-      if (isStaticAssetPath(path)) continue
+      if (this.skipStaticAsset(path)) continue
       if (
         o === null ||
         method.length === 0 ||
@@ -229,7 +234,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     let added = 0
     for (const e of edges) {
       if (this.saturation.observe(e)) changed = true
-      if (e.origin === null || !e.pathTemplate || isStaticAssetPath(e.pathTemplate)) continue
+      if (e.origin === null || !e.pathTemplate || this.skipStaticAsset(e.pathTemplate)) continue
       const o = canonicalOrigin(e.origin)
       const method = (e.method ?? 'GET').trim().toUpperCase()
       if (o === null || method.length === 0) {
@@ -583,6 +588,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       sourceModules: [...this.modules.values()].sort((a, b) => byString(a.rel, b.rel)),
       saturation: this.saturation.toSnapshot(),
       seedsRejected: this.seedsRejected,
+      staticAssetSeedsSkipped: this.staticAssetSeedsSkipped,
     }
   }
 
@@ -607,6 +613,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     ledger.saturation = BlackBoxSaturationEstimator.fromSnapshot(s.saturation)
     ledger.routeIrRecords = s.routeIrRecords
     ledger.seedsRejected = s.seedsRejected
+    ledger.staticAssetSeedsSkipped = s.staticAssetSeedsSkipped
     for (const surface of s.surfaces) ledger.addSurface(surface)
     for (const m of s.sourceModules) ledger.modules.set(m.rel, m)
     for (const o of s.obligations) {
