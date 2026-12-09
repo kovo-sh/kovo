@@ -42,11 +42,14 @@ import { renderBoardDelta, renderBoardEntry } from './board.ts'
 import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
 import {
   CODING_SWARM_TOOLS,
+  codingSwarmCallScheduling,
   dispatchCodingSwarmToolCall,
   renderSandboxResult,
+  runToolCallBatch,
   usageError,
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
+  type ToolCallBatch,
 } from './tool-surface.ts'
 import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
@@ -312,7 +315,7 @@ class MinimalCodingWorker {
         stopReason = textOnly.kind === 'exhausted' ? 'empty_response' : 'finished'
         break
       }
-      for (const call of res.toolCalls) await this.executeToolCall(call)
+      await runToolCallBatch(res.toolCalls, this.toolBatch)
     }
     // Run-scoped explore scripts die with the session (deterministic disposal).
     this.exploreScripts.clear()
@@ -463,14 +466,19 @@ class MinimalCodingWorker {
     await this.append({ role: 'user', content: await this.openingUser(checkpoint) }, meta)
   }
 
-  private async executeToolCall(call: SwarmLlmToolCall): Promise<void> {
-    this.toolCalls += 1
-    const out = await dispatchCodingSwarmToolCall(call, this.toolHandlers)
-    const content = await this.shapeOutput(out)
-    await this.append(
-      { role: 'tool', tool_call_id: call.id, content },
-      { toolName: call.function.name },
-    )
+  /** Independent calls of a turn dispatch concurrently; spill + append run in call-index order. */
+  private readonly toolBatch: ToolCallBatch<ToolOutput> = {
+    schedule: codingSwarmCallScheduling,
+    execute: call => {
+      this.toolCalls += 1
+      return dispatchCodingSwarmToolCall(call, this.toolHandlers)
+    },
+    commit: async (call, out) => {
+      const content = await this.shapeOutput(out)
+      const msg = { role: 'tool', tool_call_id: call.id, content } as const
+      await this.append(msg, { toolName: call.function.name })
+    },
+    stopped: () => false,
   }
 
   /** Spill-before-append: large outputs go to disk first; the inline result is a head+tail preview + path. */
