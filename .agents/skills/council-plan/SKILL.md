@@ -464,6 +464,17 @@ Write `<artifactDir>/<slug>-architecture.md` with `ArtifactMetadata: { UserFacin
 ---
 
 ### Step 5 — Deliver Concisely to the User
+- **One message per topic:** the council report message never also carries merge or status updates; send those in a
+  separate turn/message.
+- **TL;DR on the first line:** start the reply directly with a crisp one-line TL;DR (no preamble or heading above it).
+- **Fixed section names, in order:** `Verdict` · `Findings` · `Plan` · `Decision` (the card goes under `Decision`).
+- **Plain-text numbers:** write numbers, counts, and percentages as plain text (e.g. 4 seats, 12 streams, 0 FP), not
+  wrapped in backticks; keep backticks for code, paths, and identifiers.
 - Link the blueprint artifact (`file://`) and the 4 raw proposals (`scratch/`).
 - **Do NOT re-summarize the entire artifact** — highlight only the 2–3 sharpest convergent insights, any ground-truth surprises, and the exact Wave 0 parallel launch + auto-chained cutover plan.
 - Present one cohesive `<pino-action>` card whose **Option `a` (`recommended`) is ALWAYS "Execute the entire blueprint all at once"** (launch ALL disjoint streams across the full DAG right now + auto-chain remaining dependent/cutover streams as blockers merge) — NEVER recommend "start Phase 1 only" or hold back disjoint work out of caution.
+- **Card format:** use **only** the documented `tag` / `question` (optional `supersedes`) attributes with
+  `<option key="…" [recommended]>` children
+  ([`pino-protocol.md` §4](../room-manager/pino-protocol.md#4-short-tagged-decisions-pino-action)).
+  Never invent `id=`, `default=`, `label=` with `"(Recommended)"`, `mode="single"`, or child `<title>` elements.
+- **Short option titles:** keep each option to about 12 words; put extra detail in the message body above the card.
