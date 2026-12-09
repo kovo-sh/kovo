@@ -171,8 +171,8 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
       allowedOrigins: [TARGET],
       llm,
       personas: [
-        { id: 'a', authenticated: true },
-        { id: 'b', authenticated: true },
+        { id: 'a', authenticated: true, tenant: null, role: null },
+        { id: 'b', authenticated: true, tenant: null, role: null },
       ],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {

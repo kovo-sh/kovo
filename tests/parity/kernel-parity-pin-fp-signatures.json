@@ -603,6 +603,9 @@
     "v10-tenancy-canary-opus-bypass-r5-create-privacy-nested-authenticated-fp",
     "v10-tenancy-canary-opus-bypass-r5-create-unpublished-false-fp"
   ],
+  "tenancy_canary/victim_anchor_unverified": [
+    "r3-05-tenancy-subresource-parent-create-after-write-fp"
+  ],
   "tenancy_canary/victim_canary_not_deleted": [
     "v10-tenancy-canary-opus-bypass-r3-delete-empty-list-session-lapse-fp"
   ],
