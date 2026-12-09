@@ -3,8 +3,8 @@
  *   1. `collectPollutedSecondaryFkIds`: harvests exploration-polluted FK ids (RSC HTML readbacks, 2xx terminal,
  *      prior same-op attacker writes, and attacker reads in `sourceLog`);
  *   2. `findVictimFkCreateStep` + `mintFreshVictimFkPreAnchor`: pre-anchor (`seq < anchor.seq`) fresh victim FK
- *      minting when static baseline ids are exhausted (recorded victim create via `replaySetupWithRecovery`, else
- *      `entityFactory` fallback into a discard mint ledger, bounded by `maxSecondaryFkVictimMintsPerRound`);
+ *      minting when static baseline ids are exhausted, ONLY by replaying the recorded victim create
+ *      (`replaySetupWithRecovery`, bounded by `maxSecondaryFkVictimMintsPerRound`); no recorded create => no mint;
  *   3. `findAttackerCleanupDeleteTemplate` + `cleanupAttackerCreatedRecords`: provenance-bound housekeeping of ONLY
  *      attacker-owned records minted by our own `terminal` / `attacker_probe`, executed strictly outside every round's
  *      `HostFactLog` and bounded by `maxSecondaryFkCleanupDeletesPerReplay`.
@@ -12,7 +12,6 @@
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { BROKER_OWNED_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import {
   compileControlEnvelope,
@@ -31,14 +30,8 @@ import {
   extractBaselineObjectIds,
   isValidBaselineId,
 } from '../inline/live-tenancy-baseline-helpers.ts'
-import { extractChildFkRefValues } from '../inline/live-tenancy-secondary-fk-plan.ts'
-import { mintTenancyCanaryIntoLedger } from '../inline/live-tenancy-verifier.ts'
+import { extractChildFkRefValues } from '../inline/secondary-fk-child-refs.ts'
 import { projectRscFlightProps } from '../inline/rsc-flight-projection.ts'
-import {
-  singularizeSegment,
-  type FactorySetupRequest,
-  type FactorySetupResponse,
-} from './trace-witness-factory-seed.ts'
 import {
   endsWithDynamicSegment,
   extractFlightAwareJsonLeaves,
@@ -55,7 +48,6 @@ import {
   type WitnessReplayRound,
 } from './trace-witness-plan.ts'
 import { compileWith, stepCreds, type RoundCtx } from './trace-witness-round-io.ts'
-import { recordRoundExchange } from './trace-witness-round-recorder.ts'
 import {
   carriedRequestText,
   hasFreeTextBodySlot,
@@ -68,12 +60,7 @@ import {
 } from './trace-witness-seed-slots.ts'
 import { replaySetupWithRecovery, victimSetupFailure } from './trace-witness-setup-retry.ts'
 import { witnessSecondaryFkScanSink } from './trace-witness-slot-helpers.ts'
-import {
-  entityKindStem,
-  idStem,
-  isArrayElementSlot,
-  slotPropertyKey,
-} from './trace-witness-slot-key.ts'
+import { isArrayElementSlot, slotPropertyKey } from './trace-witness-slot-key.ts'
 import { discoverTenantHeaders, templateOf } from './trace-witness-tenant-headers.ts'
 import { saltNonce, saltSlotValue } from './trace-witness-unique-slots.ts'
 
@@ -83,8 +70,6 @@ const BODY_FRAMING_HEADERS: ReadonlySet<string> = new Set([
   'transfer-encoding',
   'content-encoding',
 ])
-// @syntactic-regex: wire-grammar — API version path segment (`v1`, `v2.0`), never an entity kind hint.
-const VERSION_SEG_RE = /^v\d+(?:\.\d+)?$/i
 
 const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
 const tOf = (ps: ReadonlyMap<string, ResolvedPersona>, p: string) => norm(ps.get(p)?.tenantRef)
@@ -251,30 +236,15 @@ function mintedOwnEntityId(
   return isValidBaselineId(lastSeg) && !opts.exclude?.has(lastSeg) ? lastSeg : null
 }
 
-function deriveFactoryKindHints(secFk: SecondaryFkWriteModePlan): string[] {
-  const stem = idStem(secFk.fkField) || entityKindStem(secFk.fkField)
-  const segs =
-    secFk.anchorKind === 'own_id'
-      ? barePath(secFk.victimBaseline.fact.pathAndQuery)
-          .split('/')
-          .filter(s => s.length >= 2 && !/\d/.test(s) && !VERSION_SEG_RE.test(s))
-          .reverse()
-          .flatMap(s => [singularizeSegment(s), s])
-      : []
-  const raw = [stem, singularizeSegment(stem), ...segs]
-  return [...new Set(raw.map(h => h.trim()).filter(h => h.length >= 2))]
-}
-
 /**
- * Mint one fresh victim FK entity pre-anchor (`seq < anchor.seq`) when static baseline ids are exhausted.
- * Path 1 replays a recorded victim create (`replaySetupWithRecovery`, benign label, never `round.mintLedger`);
- * Path 2 falls back to `entityFactory.mintAndBind` with a local discard ledger.
+ * Mint one fresh victim FK entity pre-anchor (`seq < anchor.seq`) when static baseline ids are exhausted, by replaying
+ * the recorded victim create (`replaySetupWithRecovery`, benign label, never `round.mintLedger`). Without a recorded
+ * create there is nothing to replay: `null` (no entity-kind guess from the FK name or the anchor path).
  */
 export async function mintFreshVictimFkPreAnchor(
   ctx: RoundCtx,
   plan: TracePlan,
   usedBaselineIds: ReadonlySet<string>,
-  round: number,
 ): Promise<{ readonly ok: true; readonly mintedFkId: string } | WitnessReplayFailure | null> {
   const secFk = plan.secondaryFk
   if (!secFk || WITNESS_REPLAY_RECOVERY_BUDGETS.maxSecondaryFkVictimMintsPerRound <= 0) return null
@@ -324,36 +294,6 @@ export async function mintFreshVictimFkPreAnchor(
         return { ok: true, mintedFkId: mintedId }
       }
     }
-  }
-  const factory = ctx.input.entityFactory
-  if (!factory) return null
-  const personas = ctx.input.personas
-  const transport = async (req: FactorySetupRequest): Promise<FactorySetupResponse> => {
-    const res = await ctx.input.transport({ ...req, principalId: plan.victimPersona })
-    recordRoundExchange(ctx.log, personas, { req, res }, plan.victimPersona)
-    return res
-  }
-  const scratchLedger: HostCanaryMintRecord[] = []
-  const scratchMint = (persona: string, purpose: string): string =>
-    mintTenancyCanaryIntoLedger(
-      { purpose: purpose === 'attacker_mutation' ? purpose : 'victim_seed', principalId: persona },
-      personas,
-      scratchLedger,
-    )!.token
-  const planId = `witness:secfk:${plan.terminal.fact.exchangeId}:${round}`
-  for (const kind of deriveFactoryKindHints(secFk)) {
-    const out = await factory.mintAndBind(plan.victimPersona, kind, 'victim_seed', planId, {
-      transport,
-      mintCanary: scratchMint,
-    })
-    if (out.ok) {
-      if (isValidBaselineId(out.handle.entityId) && !usedBaselineIds.has(out.handle.entityId)) {
-        emitCounter(ctx.input, 'secondary_fk_victim_minted')
-        return { ok: true, mintedFkId: out.handle.entityId }
-      }
-      break
-    }
-    if (out.reasonCode !== 'no_recipe') break
   }
   return null
 }
@@ -496,7 +436,7 @@ export function createSecondaryFkLifecycleState(
     ),
   )
   return {
-    canAttemptMint: Boolean(secFk && (hasCreate || input.entityFactory)),
+    canAttemptMint: hasCreate,
     explorationQueued: false,
     cleanupExecuted: 0,
     cleanupCapHitEmitted: false,
@@ -707,14 +647,13 @@ export async function prepareSecondaryFkRound(
   ctx: RoundCtx,
   plan: TracePlan,
   usedBaselineIds: Set<string>,
-  round: number,
   secFkState: SecondaryFkLifecycleState,
 ): Promise<{ readonly ok: true; readonly mintedFkId: string | null } | WitnessReplayFailure> {
   const secFk = plan.secondaryFk
   if (!secFk || hasUnpollutedStaticSecondaryFk(ctx.input, secFk, usedBaselineIds))
     return { ok: true, mintedFkId: null }
   const minted = secFkState.canAttemptMint
-    ? await mintFreshVictimFkPreAnchor(ctx, plan, usedBaselineIds, round)
+    ? await mintFreshVictimFkPreAnchor(ctx, plan, usedBaselineIds)
     : null
   if (isFailure(minted)) return minted
   if (minted) return { ok: true, mintedFkId: minted.mintedFkId }

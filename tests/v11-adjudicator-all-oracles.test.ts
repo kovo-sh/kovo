@@ -85,15 +85,20 @@ test('K1 ONF tenancy canary: the auto-assembled adjudicator path matches every g
       personas: inp.personas, hostMintLedger: inp.hostMintLedger, terminalExchangeId: f.bindings.probe,
     })
     if (f.side === 'fp') assert.equal(out.confirmed, false, `HARD FAIL: clean twin ${f.id} confirmed`)
-    else assert.equal(out.confirmed, f.expectedCurrentConfirm, `${f.id}: ${out.rejectedBy ?? 'confirmed'}`)
+    else if (f.bindings.mode === 'secondary_fk_write') {
+      // No inferred FK planner: the auto-assembled path fails closed; explicit bindings confirm (golden kernel corpus replay).
+      assert.equal(out.confirmed, false, `${f.id}: secondary-FK write must not confirm without an explicit binding`)
+      assert.equal(out.rejectedBy, 'missing_secondary_fk_binding', f.id)
+    } else assert.equal(out.confirmed, f.expectedCurrentConfirm, `${f.id}: ${out.rejectedBy ?? 'confirmed'}`)
     if (out.confirmed) {
       confirmed += 1
       assert.equal(out.adjudicatorPath, 'tenancy_canary')
       assert.equal(out.receiptRow?.verification.rule, 'tenancy_canary')
     }
   }
-  // nested-connect-project-members-tp is the K1 ONF-unlocked archetype; GraphQL / tRPC / Next-Action ride the same canary binding.
-  assert.ok(confirmed >= 8, `expected >= 8 confirmed tenancy TPs, got ${confirmed}`)
+  // nested-connect-project-members-tp is the K1 ONF-unlocked archetype (explicit-binding replay); GraphQL / tRPC /
+  // Next-Action ride the same canary binding.
+  assert.ok(confirmed >= 6, `expected >= 6 confirmed tenancy TPs, got ${confirmed}`)
   for (const id of ['nested-connect-project-members-tp', 'graphql-document-cross-tenant-read-tp', 'trpc-task-secondary-fk-write-tp',
     'next-action-document-cross-tenant-read-tp']) {
     assert.equal(fx(id).expectedCurrentConfirm, true, id)

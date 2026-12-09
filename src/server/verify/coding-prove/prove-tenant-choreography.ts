@@ -31,6 +31,7 @@ import {
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { findHandleSpans, tryParseJson } from './prove-sandbox-api.ts'
+import { retagRecordedExchange } from './prove-wire-body.ts'
 
 /** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
 const UNAUTH_CONTROL_ROLE = 'unauth_control'
@@ -248,8 +249,8 @@ export function selectSettlementProbe<E extends RecordedProveExchange>(
     ) ??
     candidates[0]
   if (!pick) return tagged
-  const probe = { ...pick, roleTag: 'probe' }
-  exchanges[exchanges.indexOf(tagged)] = { ...tagged, roleTag: UNAUTH_CONTROL_ROLE }
+  const probe = retagRecordedExchange(pick, 'probe')
+  exchanges[exchanges.indexOf(tagged)] = retagRecordedExchange(tagged, UNAUTH_CONTROL_ROLE)
   exchanges[exchanges.indexOf(pick)] = probe
   return probe
 }
@@ -331,6 +332,38 @@ export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
       if (ownerPersona === null) continue
       return { canary, anchor, probe, ownerPersona, ownerTenant: anchor.actorTenant! }
     }
+  }
+  return null
+}
+
+/**
+ * The script-declared counterpart of {@link observeVictimBaselineBinding}: a `kovo.adopt`-ed value (latest first)
+ * anchored on the exact recorded exchange it came from, probed by a later other-tenant authenticated request that
+ * targets it (path segment, query value, or JSON string leaf), the `probe` tag first. No host id guessing.
+ */
+export function adoptedVictimBinding<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  adopted: readonly { readonly value: string; readonly exchangeId: string }[],
+): ObservedVictimBinding<E> | null {
+  const attributed = exchanges.filter(isTenantAttributedActor)
+  const probes = [
+    ...attributed.filter(e => e.roleTag === 'probe'),
+    ...attributed.filter(e => e.roleTag !== 'probe' && !isHostSlot(e)),
+  ]
+  for (const a of [...adopted].reverse()) {
+    const anchor = attributed.find(e => e.exchangeId === a.exchangeId)
+    const ownerPersona = anchor ? toAuthenticatedPersona(anchor.actorPersona) : null
+    if (!anchor || ownerPersona === null || !isHttp2xx(anchor.status)) continue
+    const probe = probes.find(
+      p =>
+        p.seq > anchor.seq &&
+        norm(p.actorTenant) !== norm(anchor.actorTenant) &&
+        [...pathSegmentsOf(p.path), ...Object.values(p.query), ...requestStringLeaves(p)].includes(
+          a.value,
+        ),
+    )
+    if (probe)
+      return { canary: a.value, anchor, probe, ownerPersona, ownerTenant: anchor.actorTenant! }
   }
   return null
 }

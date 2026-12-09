@@ -34,7 +34,7 @@ import {
   isBindableCreateResponse,
   isValidBaselineId,
 } from '../inline/live-tenancy-baseline-helpers.ts'
-import { extractChildFkRefValues } from '../inline/live-tenancy-secondary-fk-plan.ts'
+import { extractChildFkRefValues } from '../inline/secondary-fk-child-refs.ts'
 import { parseJsonOrFlight } from './trace-witness-modes.ts'
 import {
   compileWith,
@@ -71,6 +71,7 @@ import {
   selectMutationCanaryBinding,
   witnessSecondaryFkScanSink,
 } from './trace-witness-slot-helpers.ts'
+import { secondaryFkFieldPath } from './trace-witness-slot-key.ts'
 import {
   ANON_PRINCIPAL,
   carriedValues,
@@ -379,7 +380,6 @@ async function runBaselinePrelude(
   arms: Partial<Record<WitnessArm, string>>,
   termCreds: readonly HopCredentialBinding[],
   usedBaselineIds: Set<string>,
-  round: number,
   secFkState: SecondaryFkLifecycleState,
 ): Promise<{ victimCanary: string; hopIds: string[] } | WitnessReplayFailure> {
   const secFk = plan.witnessMode === 'secondary_fk_write' ? plan.secondaryFk : null
@@ -388,7 +388,7 @@ async function runBaselinePrelude(
     plan.witnessMode === 'secondary_fk_write'
       ? [plan.secondaryFk.victimFkId, plan.secondaryFk.victimFkPath]
       : [plan.baselineRead.baselineId, plan.baselineRead.baselineIdPath]
-  const prep = await prepareSecondaryFkRound(ctx, plan, usedBaselineIds, round, secFkState)
+  const prep = await prepareSecondaryFkRound(ctx, plan, usedBaselineIds, secFkState)
   if (isFailure(prep)) return prep
   const { mintedFkId } = prep
   const vTpl = base.victimBaseline.tpl
@@ -531,7 +531,7 @@ async function runRound(
     case 'baseline_read':
     case 'secondary_fk_write': {
       isBaselineMode = true
-      const baseArgs = [ledger, arms, termCreds, usedBaselineIds, round, secFkState] as const
+      const baseArgs = [ledger, arms, termCreds, usedBaselineIds, secFkState] as const
       const pre = await runBaselinePrelude(ctx, plan, ...baseArgs)
       if (isFailure(pre)) return pre
       ;[victimCanary, hopIds] = [pre.victimCanary, pre.hopIds]
@@ -589,10 +589,10 @@ async function runRound(
   let anon = buildAnon(control, probe)
   const termVals = carriedValues([plan.terminal])
   const consumed = [...ctx.caps].filter(([v]) => termVals.has(v)).map(([, h]) => h)
-  const steps: Array<[WitnessArm | null, CompileVariantResult | null, string | null]> = []
+  const steps: Array<[WitnessArm, CompileVariantResult | null, string | null]> = []
   // Mode 3 victim readback pair: when the primary readback runs as the attacker, the victim also re-reads its anchor
   // collection around the probe, so a child row persisted only under the victim parent still has a before/after pair
-  // (the kernel's `isVictimReadback` arm). Unrecorded as an arm: the plan resolver selects pairs from the fact log.
+  // (the kernel's `isVictimReadback` arm), recorded as the explicit `victim_readback_*` arms.
   const vTpl = plan.secondaryFk?.victimBaseline.tpl
   const victimRb =
     vTpl && rbPersona !== plan.victimPersona && plan.mode === 'write'
@@ -615,11 +615,11 @@ async function runRound(
     steps.push(['privileged_control', control, plan.privilegedPersona])
   if (!plan.baselineRead && !skipActionReadback)
     steps.push(['readback_before', readback, rbPersona])
-  if (victimRb) steps.push([null, victimRb, plan.victimPersona])
+  if (victimRb) steps.push(['victim_readback_before', victimRb, plan.victimPersona])
   if (isDelete) steps.push(['anon_control', anon, null])
   steps.push(['attacker_probe', probe, plan.terminal.persona])
   if (plan.mode !== 'read') steps.push(['readback_after', readback, rbPersona])
-  if (victimRb) steps.push([null, victimRb, plan.victimPersona])
+  if (victimRb) steps.push(['victim_readback_after', victimRb, plan.victimPersona])
   // RBAC delete brackets the probe: a `whitebox_guard` premise binds a post-probe denial, a delete-effect premise
   // (`org_delete`) a pre-probe one; denied (non-2xx) anon exchanges never count as intervening mutations.
   if (!isDelete || rbac) steps.push(['anon_control', anon, null])
@@ -635,7 +635,7 @@ async function runRound(
       ? termCreds
       : isRb
         ? stepCreds(plan, plan.readback, persona)
-        : arm === null
+        : arm === 'victim_readback_before' || arm === 'victim_readback_after'
           ? stepCreds(plan, plan.secondaryFk?.victimBaseline, persona)
           : []
     if (arm === 'privileged_control') {
@@ -661,7 +661,7 @@ async function runRound(
         ? await sendRscReadback(ctx, rscLatch, frame, persona, creds)
         : await send(ctx, frame, persona, isProbe ? { consumed } : undefined, creds)
     if (isFailure(fact)) return fact
-    if (arm) arms[arm] = fact.exchangeId
+    arms[arm] = fact.exchangeId
   }
   secFkState.lastSealedHopCreds = ctx.sealedHopCreds
   const capabilities = [...new Set([...ctx.caps.values(), ...ctx.sealedHopCreds.keys()])]
@@ -671,6 +671,12 @@ async function runRound(
     mintLedger: ledger,
     victimCanary,
     mutationCanary,
+    ...(plan.secondaryFk && {
+      secondaryFkField:
+        (plan.secondaryFk.ownFkSlotPath &&
+          secondaryFkFieldPath(plan.secondaryFk.ownFkSlotPath, mutation[0]?.slotPath ?? null)) ||
+        plan.secondaryFk.fkField,
+    }),
     arms,
     hops: hopIds,
     capabilities,

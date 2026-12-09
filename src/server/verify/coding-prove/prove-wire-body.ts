@@ -167,6 +167,17 @@ export function rememberProveWireBody(exchange: object, body: ProveWireBody | un
   if (body) WIRE_BODY_OF_EXCHANGE.set(exchange, body)
 }
 
+/** A re-tagged copy of a recorded exchange keeps its wire body (settlement replays still resend the exact bytes). */
+export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
+  ex: E,
+  roleTag?: string,
+): E {
+  const { roleTag: _prior, ...rest } = ex
+  const copy = (roleTag === undefined ? rest : { ...rest, roleTag }) as E
+  rememberProveWireBody(copy, WIRE_BODY_OF_EXCHANGE.get(ex))
+  return copy
+}
+
 /** Replay fields of a recorded exchange: its wire body (text-mapped by `fn`), or nothing for text exchanges. */
 export function replayProveWireBody(exchange: object, fn?: (t: string) => string): ProveWireBody {
   const body = WIRE_BODY_OF_EXCHANGE.get(exchange)

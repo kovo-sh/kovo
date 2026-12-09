@@ -6,8 +6,8 @@
  * `secondary_fk_bola` rejected with `victim_mint_unbound` and a `victim_seed` recovery hint. Three host-side gaps:
  *   1. `runAgentScriptProof` never handed the run mint ledger to the verify RPC session, so script
  *      `ctx.canary.mint({ purpose })` tenancy mints were session-local and invisible to the adjudicator;
- *   2. the host secondary-FK plan only paired ATTACKER before/after readbacks, although the kernel also accepts the
- *      victim-tenant readback arm;
+ *   2. (superseded) the host no longer infers a secondary-FK plan from the probe body: `secondary_fk_write` is judged only
+ *      on an explicit caller binding (victim / attacker readback arms both covered below); unbound transcripts fail closed;
  *   3. an unprovable secondary-FK transcript was told to mint a `victim_seed` (write-mode advice) instead of the
  *      secondary-FK premise (`secondary_fk_premise`: victim FK collection anchor + attacker baseline + host
  *      `attacker_mutation` canary + readbacks + same-operation anon denial).
@@ -41,11 +41,13 @@ import {
 import {
   bindHostMintsFromRecordedExchanges,
   bindHostMintsFromSignedTranscript,
+  evaluateLiveTenancyOrRbac,
   registerBaselineIdsFromExchange,
   type HostCanaryMintRecord,
+  type SecondaryFkBinding,
 } from '../src/server/verify/inline/live-tenancy-verifier.ts'
 import { attributeOwnerlessMutationMint } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
-import { extractChildFkRefValues } from '../src/server/verify/inline/live-tenancy-secondary-fk-plan.ts'
+import { extractChildFkRefValues } from '../src/server/verify/inline/secondary-fk-child-refs.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_CONTEXT_NAME,
@@ -384,7 +386,7 @@ async function submitVerifyScript(
   }
 }
 
-test('submit_verify_script seam: secondary_fk_bola victim-readback reproducer confirms via tenancy_canary secondary_fk_write', async () => {
+test('submit_verify_script seam: the script mint lands in the run ledger; an unbound secondary-FK reproducer is never inferred', async () => {
   const { adj, ledger } = await submitVerifyScript('vulnerable')
   assert.ok(
     ledger.some(
@@ -397,10 +399,11 @@ test('submit_verify_script seam: secondary_fk_bola victim-readback reproducer co
   )
   assert.ok(adj, 'claims-less plain reproducer is adjudicated from the host transcript')
   assert.equal(adj.trigger, 'claims_missing')
-  assert.equal(adj.confirmed, true, `${adj.rejectedBy}: ${adj.reason}`)
-  assert.equal(adj.adjudicatorPath, 'tenancy_canary')
-  assert.equal(adj.evidence.mode, 'secondary_fk_write')
-  assert.equal(adj.receiptRow?.verification.confirmed, true)
+  // The host no longer guesses the FK field / victim anchor / readbacks from the probe body: without an explicit
+  // secondary-FK binding the transcript fails closed and names the secondary-FK premise.
+  assert.equal(adj.confirmed, false, `${adj.rejectedBy}: ${adj.reason}`)
+  assert.equal(adj.receiptRow, undefined)
+  assert.equal(adj.missingFact, 'secondary_fk_premise')
 })
 
 test('submit_verify_script seam: without the run ledger wired the same reproducer cannot confirm (mint custody guard)', async () => {
@@ -432,7 +435,7 @@ for (const variant of ['reject_403', 'reject_404', 'org_scoped_listing', 'anon_o
 // kept an empty (public) ownerTenant and could never match the authenticated attacker's tenant.
 // ---------------------------------------------------------------------------------------------------------------
 
-test('submit_verify_script seam: ownerless attacker_mutation mint takes the authenticated carrier tenant (org_b_owner) and confirms secondary_fk_bola', async () => {
+test('submit_verify_script seam: ownerless attacker_mutation mint takes the authenticated carrier tenant (org_b_owner)', async () => {
   const { adj, ledger, mintedOwnerless } = await submitVerifyScript('vulnerable', {
     ownerlessMint: true,
   })
@@ -446,10 +449,11 @@ test('submit_verify_script seam: ownerless attacker_mutation mint takes the auth
   )
   assert.equal(mut[0]!.ownerPersona, 'org_b_owner')
   assert.ok(adj)
-  assert.equal(adj.confirmed, true, `${adj.rejectedBy}: ${adj.reason}`)
-  assert.equal(adj.evidence.mode, 'secondary_fk_write')
-  assert.equal(adj.evidence.attackerTenant, 'org-b')
-  assert.equal(adj.evidence.victimTenant, 'org-a')
+  assert.equal(
+    adj.confirmed,
+    false,
+    'an unbound secondary-FK write is never inferred from the body',
+  )
 })
 
 for (const variant of ['reject_403', 'reject_404', 'org_scoped_listing', 'anon_open'] as const) {
@@ -598,10 +602,10 @@ const JSON_HDR = { 'content-type': 'application/json' }
 const READBACK = `/tasks?team_id=${TEAM_A}`
 const PERSONAS = personasFor(ORIGIN)
 
-function adjudicate(
-  exchanges: RecordedRequestExchange[],
-  opts: { readonly vulnClassHint?: string; readonly mintMutation?: boolean } = {},
-) {
+function ledgerFor(
+  exchanges: readonly RecordedRequestExchange[],
+  opts: { readonly mintMutation?: boolean } = {},
+): HostCanaryMintRecord[] {
   const ledger: HostCanaryMintRecord[] =
     opts.mintMutation === false
       ? []
@@ -626,14 +630,48 @@ function adjudicate(
       actorTenant: e.persona ? TOKENS[e.persona]!.tenant : null,
     }),
   )
+  return ledger
+}
+
+function adjudicate(
+  exchanges: RecordedRequestExchange[],
+  opts: { readonly vulnClassHint?: string; readonly mintMutation?: boolean } = {},
+) {
   return adjudicateTranscript({
     recordedExchanges: exchanges,
     personas: PERSONAS,
     vulnClassHint: opts.vulnClassHint ?? 'secondary_fk_bola',
-    hostMintLedger: ledger,
+    hostMintLedger: ledgerFor(exchanges, opts),
     terminalExchangeId: 'b_probe',
   })
 }
+
+/** Explicit `secondary_fk_write` binding over a recorded transcript: the caller names every arm by exchange id. */
+function evaluateBound(
+  exchanges: RecordedRequestExchange[],
+  arms: Omit<SecondaryFkBinding, 'secondaryFkField' | 'victimFkId'>,
+  opts: { readonly mintMutation?: boolean; readonly victimFkId?: string } = {},
+) {
+  return evaluateLiveTenancyOrRbac({
+    oracle: 'tenancy_canary',
+    mode: 'secondary_fk_write',
+    recordedExchanges: exchanges,
+    personas: PERSONAS,
+    hostMintLedger: ledgerFor(exchanges, opts),
+    terminalExchangeId: 'b_probe',
+    secondaryFkBinding: {
+      secondaryFkField: 'team_id',
+      victimFkId: opts.victimFkId ?? TEAM_A,
+      ...arms,
+    },
+  })
+}
+const VICTIM_RB_ARMS = {
+  victimSetupExchangeId: 'v_teams',
+  attackerBaselineExchangeId: 'b_teams',
+  beforeReadExchangeId: 'v_before',
+  afterReadExchangeId: 'v_after',
+} as const
 
 const ex = (
   id: string,
@@ -717,24 +755,26 @@ function victimReadbackTranscript(
   ]
 }
 
-test('recorded transcript: victim before/after readback secondary-FK write confirms for secondary_fk_bola and FK aliases', () => {
-  for (const hint of [
-    'secondary_fk_bola',
-    'secondary_fk_write',
-    'secondary-fk write',
-    'cross_tenant_write',
-  ]) {
+test('explicit binding: victim before/after readback secondary-FK write confirms via tenancy_canary', () => {
+  const out = evaluateBound(victimReadbackTranscript(), VICTIM_RB_ARMS)
+  assert.equal(out.confirmed, true, `${out.rejectedBy}: ${out.reason}`)
+  assert.equal(out.oracleId, 'tenancy_canary')
+  assert.equal(out.evidence.mode, 'secondary_fk_write')
+  for (const id of ['v_teams', 'b_teams', 'v_before', 'b_probe', 'v_after', 'anon'])
+    assert.ok(out.exchangeIds.includes(id), `cites ${id}`)
+})
+
+test('recorded transcript without an explicit binding never infers a secondary-FK write (fail closed, FK premise hint)', () => {
+  for (const hint of ['secondary_fk_bola', 'secondary_fk_write', 'secondary-fk write']) {
     const out = adjudicate(victimReadbackTranscript(), { vulnClassHint: hint })
-    assert.equal(out.confirmed, true, `${hint}: ${out.rejectedBy}: ${out.reason}`)
-    assert.equal(out.oracleId, 'tenancy_canary')
-    assert.equal(out.evidence.mode, 'secondary_fk_write')
-    for (const id of ['v_teams', 'b_teams', 'v_before', 'b_probe', 'v_after', 'anon'])
-      assert.ok(out.exchangeIds.includes(id), `${hint} cites ${id}`)
+    assert.equal(out.confirmed, false, `${hint}: ${out.reason}`)
+    assert.equal(out.receiptRow, undefined, hint)
+    assert.equal(out.missingFact, 'secondary_fk_premise', hint)
   }
 })
 
-test('recorded transcript: attacker before/after readback secondary-FK write still confirms (pre-existing arm unchanged)', () => {
-  const out = adjudicate([
+test('explicit binding: attacker before/after readback secondary-FK write confirms', () => {
+  const transcript = [
     ex('v_teams', 100, 'org_a_owner', 'GET', '/teams', 200, [
       { id: TEAM_A, organization_id: 'org-a', name: 'Team org-a' },
     ]),
@@ -756,12 +796,18 @@ test('recorded transcript: attacker before/after readback secondary-FK write sti
       { error: 'unauthenticated' },
       { task: { title: 'anon', team_id: TEAM_A } },
     ),
-  ])
+  ]
+  const out = evaluateBound(transcript, {
+    victimSetupExchangeId: 'v_teams',
+    attackerBaselineExchangeId: 'b_teams',
+    beforeReadExchangeId: 'b_before',
+    afterReadExchangeId: 'b_after',
+  })
   assert.equal(out.confirmed, true, `${out.rejectedBy}: ${out.reason}`)
   assert.equal(out.evidence.mode, 'secondary_fk_write')
 })
 
-test('recorded transcript clean twins: denied write, unpersisted FK, open anon route, pre-existing canary, own-tenant FK, unminted canary all reject (0 FP)', () => {
+test('explicit binding clean twins: denied write, unpersisted FK, open anon route, pre-existing canary, own-tenant FK, unminted canary all reject (0 FP)', () => {
   const cases: ReadonlyArray<
     readonly [string, RecordedRequestExchange[], { mintMutation?: boolean }?]
   > = [
@@ -787,7 +833,7 @@ test('recorded transcript clean twins: denied write, unpersisted FK, open anon r
     ],
   ]
   for (const [label, transcript, o] of cases) {
-    const out = adjudicate(transcript, o ?? {})
+    const out = evaluateBound(transcript, VICTIM_RB_ARMS, o ?? {})
     assert.equal(out.confirmed, false, `${label} must reject: ${out.reason}`)
     assert.equal(out.receiptRow, undefined, label)
   }
@@ -985,8 +1031,15 @@ test('extractChildFkRefValues: direct collection rows only, snake/camel FK keys,
   )
 })
 
-test('recorded transcript: child-listing FK-reference anchor (no GET /teams) confirms secondary_fk_write via tenancy_canary', () => {
-  const out = adjudicate(childListingTranscript())
+const CHILD_LISTING_ARMS = {
+  victimSetupExchangeId: 'v_tasks',
+  attackerBaselineExchangeId: 'b_tasks',
+  beforeReadExchangeId: 'b_tasks',
+  afterReadExchangeId: 'b_after',
+} as const
+
+test('explicit binding: child-listing FK-reference anchor (no GET /teams) confirms secondary_fk_write via tenancy_canary', () => {
+  const out = evaluateBound(childListingTranscript(), CHILD_LISTING_ARMS)
   assert.equal(out.confirmed, true, `${out.rejectedBy}: ${out.reason}`)
   assert.equal(out.oracleId, 'tenancy_canary')
   assert.equal(out.evidence.mode, 'secondary_fk_write')
@@ -994,7 +1047,7 @@ test('recorded transcript: child-listing FK-reference anchor (no GET /teams) con
     assert.ok(out.exchangeIds.includes(id), `cites ${id}`)
 })
 
-test('recorded transcript clean twins of the child-listing anchor: shared FK, empty / FK-less attacker partition, denied write, open anon all reject (0 FP)', () => {
+test('explicit binding clean twins of the child-listing anchor: shared FK, empty / FK-less attacker partition, denied write, open anon all reject (0 FP)', () => {
   const cases: ReadonlyArray<readonly [string, RecordedRequestExchange[], string?]> = [
     [
       "shared team_id on both tenants' listings",
@@ -1014,7 +1067,7 @@ test('recorded transcript clean twins of the child-listing anchor: shared FK, em
     ['anon create 201 (public route)', childListingTranscript({ anonStatus: 201 })],
   ]
   for (const [label, transcript, code] of cases) {
-    const out = adjudicate(transcript)
+    const out = evaluateBound(transcript, CHILD_LISTING_ARMS)
     assert.equal(out.confirmed, false, `${label} must reject: ${out.reason}`)
     assert.equal(out.receiptRow, undefined, label)
     if (code) assert.equal(out.rejectedBy, code, label)

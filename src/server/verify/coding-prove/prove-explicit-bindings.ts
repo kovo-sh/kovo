@@ -1,0 +1,233 @@
+/**
+ * Explicit settlement bindings for `CodingProveHost` proof scripts (`layer: verify`, selection only).
+ *
+ *   - `kovo.bind({ probe, victimSetup, beforeRead, afterRead, attackerBaseline, privilegedControl, controls, fkLeafPath })`
+ *     names WHICH recorded exchange of the round fills each kernel slot (an `exchangeId` string or the `kovo.http`
+ *     response itself). `role:` tags on `kovo.http` are the send-time spelling of the same slots: binding rewrites the
+ *     round's slot tags, so tenancy, RBAC and secondary-FK settlement (and every rejection diagnostic) read ONE
+ *     authoritative slot assignment. An id that is not a recorded exchange of the round, or an exchange already
+ *     holding a different slot, fails closed at bind time (`ProveSandboxApiMisuseError`).
+ *   - `fkLeafPath` (JSON pointer `/a/b` or dotted `a.b`) names the probe body leaf carrying the other tenant's
+ *     foreign key; it becomes the kernel's `secondaryFkField` verbatim (no host name canonicalization).
+ *   - `kovo.adopt(exchange, jsonPointer)` returns a target-generated scalar from a recorded authenticated, tenant-attributed
+ *     2xx response and records its provenance, so settlement binds it as a `victim_baseline_id` anchored on that
+ *     exact exchange instead of guessing which response produced it.
+ *
+ * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
+ */
+import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { retagRecordedExchange } from './prove-wire-body.ts'
+
+/** Single-exchange kernel slots a script may bind (each holds at most one exchange per round). */
+const SINGLE_SLOTS: ReadonlySet<string> = new Set([
+  'probe',
+  'victimSetup',
+  'beforeRead',
+  'afterRead',
+  'attackerBaseline',
+  'privilegedControl',
+])
+const CONTROL_SLOT = 'control'
+/** Host-assigned control tags a script binding may restate as `controls` (never a script slot conflict). */
+const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([CONTROL_SLOT, 'anon', 'unauth_control'])
+
+const KOVO_BIND_USAGE =
+  'kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, ' +
+  "controls?: [..], fkLeafPath?: '/field' }) — each slot an exchangeId or a kovo.http response of this round"
+const KOVO_ADOPT_USAGE =
+  "kovo.adopt(exchangeIdOrResponse, '/json/pointer') -> string (a scalar from a recorded authenticated tenant 2xx response)"
+
+/** A script-adopted target-generated value and the recorded exchange it came from. */
+export interface ProveAdoptedValue {
+  readonly value: string
+  readonly exchangeId: string
+  readonly pointer: string
+}
+
+/** Per-round explicit-binding state (`kovo.bind` / `kovo.adopt`), discarded with the round. */
+export interface ProveRoundBindings {
+  /** True once `kovo.bind` assigned at least one slot or control (settlement counter). */
+  explicit: boolean
+  fkLeafPath?: readonly string[]
+  readonly adopted: ProveAdoptedValue[]
+}
+
+export const newProveRoundBindings = (): ProveRoundBindings => ({ explicit: false, adopted: [] })
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+function exchangeIdOf(raw: unknown, where: string, usage: string): string {
+  const id = isPlainObject(raw) ? raw['exchangeId'] : raw
+  if (typeof id === 'string' && id.length > 0) return id
+  throw new ProveSandboxApiMisuseError(
+    `${where}: expected an exchangeId or a kovo.http response`,
+    usage,
+  )
+}
+
+function indexOfRecorded(
+  exchanges: readonly RecordedProveExchange[],
+  id: string,
+  where: string,
+  usage: string,
+): number {
+  const i = exchanges.findIndex(e => e.exchangeId === id)
+  if (i >= 0) return i
+  throw new ProveSandboxApiMisuseError(
+    `${where}: ${id} is not a recorded exchange of this round`,
+    usage,
+  )
+}
+
+/** Unescaped segments of a JSON pointer (`/a/b~1c`) or a dotted path (`a.b`); empty segments fail closed. */
+function pathSegmentsOfPointer(raw: unknown, where: string, usage: string): string[] {
+  if (typeof raw !== 'string' || raw.trim() !== raw || raw.length === 0) {
+    throw new ProveSandboxApiMisuseError(
+      `${where}: expected a non-empty JSON pointer or dotted path`,
+      usage,
+    )
+  }
+  const segs = raw.startsWith('/')
+    ? raw
+        .slice(1)
+        .split('/')
+        .map(s => s.replace(/~1/g, '/').replace(/~0/g, '~'))
+    : raw.split('.')
+  if (segs.some(s => s.length === 0 || /\s/.test(s))) {
+    throw new ProveSandboxApiMisuseError(
+      `${where}: empty or whitespace path segment in "${raw}"`,
+      usage,
+    )
+  }
+  return segs
+}
+
+/**
+ * Apply one `kovo.bind(...)` call: rewrites the round's slot tags in place (a bound slot leaves every other exchange
+ * of the round) and records `fkLeafPath`. Unknown keys, unrecorded ids, and slot conflicts fail closed.
+ */
+export function applyProveBindCall(
+  bindings: ProveRoundBindings,
+  exchanges: RecordedProveExchange[],
+  raw: unknown,
+): void {
+  if (!isPlainObject(raw)) {
+    throw new ProveSandboxApiMisuseError('kovo.bind: expected one plain object', KOVO_BIND_USAGE)
+  }
+  const unknown = Object.keys(raw).filter(
+    k => !SINGLE_SLOTS.has(k) && k !== 'controls' && k !== 'fkLeafPath',
+  )
+  if (unknown.length > 0) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.bind: unknown key(s): ${unknown.join(', ')}`,
+      KOVO_BIND_USAGE,
+    )
+  }
+  const assign = (slot: string, value: unknown): void => {
+    const where = `kovo.bind ${slot === CONTROL_SLOT ? 'controls' : slot}`
+    const i = indexOfRecorded(
+      exchanges,
+      exchangeIdOf(value, where, KOVO_BIND_USAGE),
+      where,
+      KOVO_BIND_USAGE,
+    )
+    const ex = exchanges[i]!
+    const held = ex.roleTag
+    const hostControl = slot === CONTROL_SLOT && held !== undefined && HOST_CONTROL_TAGS.has(held)
+    if (held !== undefined && held !== slot && !hostControl && SINGLE_SLOTS.has(held)) {
+      throw new ProveSandboxApiMisuseError(
+        `${where}: ${ex.exchangeId} already holds slot "${held}"`,
+        KOVO_BIND_USAGE,
+      )
+    }
+    if (slot !== CONTROL_SLOT) {
+      exchanges.forEach((other, j) => {
+        if (j !== i && other.roleTag === slot) exchanges[j] = retagRecordedExchange(other)
+      })
+    }
+    if (!hostControl) exchanges[i] = retagRecordedExchange(ex, slot)
+    bindings.explicit = true
+  }
+  for (const slot of SINGLE_SLOTS) if (raw[slot] !== undefined) assign(slot, raw[slot])
+  if (raw['controls'] !== undefined) {
+    if (!Array.isArray(raw['controls'])) {
+      throw new ProveSandboxApiMisuseError('kovo.bind controls: expected an array', KOVO_BIND_USAGE)
+    }
+    for (const c of raw['controls']) assign(CONTROL_SLOT, c)
+  }
+  if (raw['fkLeafPath'] !== undefined) {
+    bindings.fkLeafPath = pathSegmentsOfPointer(
+      raw['fkLeafPath'],
+      'kovo.bind fkLeafPath',
+      KOVO_BIND_USAGE,
+    )
+    bindings.explicit = true
+  }
+}
+
+/** RFC 6901 lookup over parsed JSON (`""` is the document; array segments are decimal indices). */
+function valueAtPointer(root: unknown, segs: readonly string[]): unknown {
+  let cur = root
+  for (const seg of segs) {
+    if (Array.isArray(cur)) cur = /^(?:0|[1-9]\d*)$/.test(seg) ? cur[Number(seg)] : undefined
+    else if (isPlainObject(cur)) cur = Object.hasOwn(cur, seg) ? cur[seg] : undefined
+    else return undefined
+  }
+  return cur
+}
+
+/**
+ * `kovo.adopt(exchange, pointer)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed 2xx
+ * response of this round. A value carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption
+ * never leaks a minted secret into the script realm.
+ */
+export function adoptRecordedValue(
+  bindings: ProveRoundBindings,
+  exchanges: readonly RecordedProveExchange[],
+  rawExchange: unknown,
+  rawPointer: unknown,
+  carriesMintedSecret: (text: string) => boolean,
+): string {
+  const id = exchangeIdOf(rawExchange, 'kovo.adopt', KOVO_ADOPT_USAGE)
+  const ex = exchanges[indexOfRecorded(exchanges, id, 'kovo.adopt', KOVO_ADOPT_USAGE)]!
+  if (ex.status < 200 || ex.status >= 300) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${id} answered HTTP ${ex.status}, not 2xx`,
+      KOVO_ADOPT_USAGE,
+    )
+  }
+  if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${id} was not sent by an authenticated persona with a configured tenant`,
+      KOVO_ADOPT_USAGE,
+    )
+  }
+  if (typeof rawPointer !== 'string' || (rawPointer !== '' && !rawPointer.startsWith('/'))) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.adopt: pointer must be an RFC 6901 JSON pointer',
+      KOVO_ADOPT_USAGE,
+    )
+  }
+  const segs =
+    rawPointer === '' ? [] : pathSegmentsOfPointer(rawPointer, 'kovo.adopt', KOVO_ADOPT_USAGE)
+  const v = valueAtPointer(ex.responseJson, segs)
+  const value =
+    typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
+  if (value === null || value.length === 0) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${rawPointer || '""'} of ${id} is not a non-empty string or number`,
+      KOVO_ADOPT_USAGE,
+    )
+  }
+  if (carriesMintedSecret(value)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${rawPointer} of ${id} reflects a host-minted value`,
+      KOVO_ADOPT_USAGE,
+    )
+  }
+  bindings.adopted.push({ value, exchangeId: id, pointer: rawPointer })
+  return value
+}

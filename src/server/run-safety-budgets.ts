@@ -506,11 +506,11 @@ export const WITNESS_RESPONSE_MAX_JSON_LEAVES = 4096
 /** Witness replay Flight walk: React element scaffolding nodes visited per response (fails closed, structured cause). */
 export const WITNESS_FLIGHT_MAX_STRUCTURAL_NODES = 131_072
 /**
- * Secondary-FK body walk (depth / array elements / pairs) + child-listing FK-ref walk (`maxListingDepth` depth,
- * `maxListingRefs` unique refs); a clipped walk emits `verify.secondary_fk.body_scan_truncated`.
+ * Secondary-FK body walk (`maxDepth` depth / `maxArrayElements` array elements) + child-listing FK-ref walk
+ * (`maxListingDepth` depth, `maxListingRefs` unique refs); a clipped walk emits `verify.secondary_fk.body_scan_truncated`.
  */
 export const SECONDARY_FK_SCAN_BUDGETS = {
-  maxDepth: 6, maxArrayElements: 64, maxPairs: 512, maxListingDepth: 8, maxListingRefs: 4096,
+  maxDepth: 6, maxArrayElements: 64, maxListingDepth: 8, maxListingRefs: 4096,
 } as const
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
 export { OOB_PERSONA_HINT_BUDGETS } from './core/budgets/run-safety-budgets-nonauthz.ts'

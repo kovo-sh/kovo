@@ -17,14 +17,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import {
-  createKernel,
-  type BoundKernel,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-  type IntraTenantRolePremise,
-  type TenancyCanaryMode,
-} from '../../kernel/index.ts'
+import { createKernel, type BoundKernel, type TenancyCanaryMode } from '../../kernel/index.ts'
 import {
   dispatchNonAuthzCustody,
   type NonAuthzCustodyOutcome,
@@ -37,7 +30,6 @@ import {
   type BooleanPairStyle,
   type HostMintedBooleanPair,
 } from '../../kernel/support/boolean-pair.ts'
-import { normalizeRole, roleRank } from '../../oracle-invariants.ts'
 import {
   defaultHostMintedOracle,
   HostMintedOracle,
@@ -50,12 +42,15 @@ import {
   type ProveCustodyMint,
   type ProveExchangeStamper,
 } from './prove-exchange-custody.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import {
-  resolveLiveDynamicRolePremise,
-  type LiveDynamicDenialWitness,
-} from '../inline/live-dynamic-role-premises.ts'
+  adoptRecordedValue,
+  applyProveBindCall,
+  newProveRoundBindings,
+  type ProveRoundBindings,
+} from './prove-explicit-bindings.ts'
+import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
 import {
   ALLOWED_BOOLEAN_STYLES,
   ALLOWED_MINT_KINDS,
@@ -69,6 +64,7 @@ import {
 import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
+  adoptedVictimBinding,
   attributeCanaryMints,
   bindMutationCanary,
   bindVictimCanary,
@@ -162,7 +158,6 @@ import {
   queryRecordOf,
   toComputeExprExchange,
   toQueryDiffExchange,
-  toRbacExchange,
   toTenancyExchange,
 } from './prove-exchange-views.ts'
 import {
@@ -312,6 +307,8 @@ interface RoundState {
   readonly console: ProveConsoleBuffer
   /** Round-isolated transport jar key: a round's `Set-Cookie` rides only that round's later sends. */
   readonly session: string
+  /** `kovo.bind` / `kovo.adopt` explicit settlement bindings (round-scoped). */
+  readonly bindings: ProveRoundBindings
 }
 
 /**
@@ -408,6 +405,37 @@ interface RoundExecutionResult {
   readonly hint?: string | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
   readonly errorLine?: number | undefined
+}
+
+/** A tenancy kernel verdict as a round result (rejections carry the kernel's machine code + reason). */
+function tenancyVerdictResult(
+  verdict: ReturnType<BoundKernel['evaluateTenancyCanary']>,
+  probePath: string,
+  exchanges: readonly RecordedRoundExchange[],
+): RoundExecutionResult {
+  const pathTemplate = normalizePathTemplate(probePath)
+  if (!verdict.confirmed) {
+    const code = machineCode('tenancy_canary_rejected', verdict.rejectedBy)
+    return {
+      confirmed: false,
+      pathTemplate,
+      failedStage: code,
+      reasonCode: code,
+      hint: verdict.reason,
+    }
+  }
+  return {
+    confirmed: verdict.confirmed,
+    pathTemplate,
+    reasonCode: machineCode('kernel_confirmed', verdict.reason),
+    receipt: {
+      oracle: verdict.oracleId,
+      mode: verdict.mode,
+      operationKey: verdict.operationKey,
+      evidence: verdict.evidence,
+      exchangeIds: exchanges.map(e => e.exchangeId),
+    },
+  }
 }
 
 export class CodingProveHost {
@@ -983,10 +1011,14 @@ export class CodingProveHost {
   ): Promise<RoundExecutionResult> {
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const mode = (input.mode ?? 'read') as TenancyCanaryMode
+    if (mode === 'secondary_fk_write') return this.settleSecondaryFk(state, pathTemplate)
     const victimMint = bindVictimCanary(state.canaries, state.exchanges)
-    // No seed mint: bind a host-observed tenant-A object id tenant B later targeted (the kernel's baseline is read-only).
+    // No seed mint: bind a `kovo.adopt`-ed (else host-observed) tenant-A object id tenant B later targeted (read only).
     const observed =
-      victimMint || mode !== 'read' ? null : observeVictimBaselineBinding(state.exchanges)
+      victimMint || mode !== 'read'
+        ? null
+        : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
+          observeVictimBaselineBinding(state.exchanges))
     if (!victimMint && !observed) {
       const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges)
       return { confirmed: false, pathTemplate, failedStage: missing.reasonCode, ...missing }
@@ -1046,173 +1078,44 @@ export class CodingProveHost {
       transcript: state.exchanges.map(toTenancyExchange),
     })
 
-    const resolvedPath = normalizePathTemplate(probe.path)
-    if (!verdict.confirmed) {
-      return {
-        confirmed: false,
-        pathTemplate: resolvedPath,
-        failedStage: machineCode('tenancy_canary_rejected', verdict.rejectedBy),
-        reasonCode: machineCode('tenancy_canary_rejected', verdict.rejectedBy),
-        hint: verdict.reason,
-      }
-    }
-    return {
-      confirmed: verdict.confirmed,
-      pathTemplate: resolvedPath,
-      reasonCode: machineCode('kernel_confirmed', verdict.reason),
-      receipt: {
-        oracle: verdict.oracleId,
-        mode: verdict.mode,
-        operationKey: verdict.operationKey,
-        evidence: verdict.evidence,
-        exchangeIds: state.exchanges.map(e => e.exchangeId),
-      },
-    }
+    return tenancyVerdictResult(verdict, probe.path, state.exchanges)
   }
 
   private async settleIntraTenantRbac(
     state: RoundState,
     input: ProofScriptInput,
   ): Promise<RoundExecutionResult> {
+    const deps = {
+      kernel: this.kernel,
+      personas: [...this.personaMap.values()],
+      personaInfoOf: (p: string) => this.personaInfoOf(p),
+      credentialFingerprintOf: (p: string) => this.credentialFingerprintOf(p),
+      getRoleDenialWitnesses: this.getRoleDenialWitnesses,
+      ensureAnonControl: (probe: RecordedRoundExchange) => this.ensureAnonControl(state, probe),
+    }
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
-    const highRank = roleRank('admin') ?? 2
-    const lowerRank = (e: RecordedRoundExchange) =>
-      (roleRank(normalizeRole(e.actorRole ?? '')) ?? 0) < highRank
-    const probe = selectSettlementProbe(
-      state.exchanges,
-      e => e.actorPersona !== 'anonymous' && lowerRank(e),
-      lowerRank,
-    )
-    if (!probe) {
-      return {
-        confirmed: false,
-        pathTemplate,
-        failedStage: 'missing_member_probe',
-        reasonCode: 'missing_member_probe',
-        hint: 'Execute a lower-privilege member probe exchange inside the same tenant.',
-      }
-    }
+    const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
+    return settleProveIntraTenantRbac(deps, state.exchanges, input, pathTemplate, marker)
+  }
 
-    await this.ensureAnonControl(state, probe)
-
-    const privControl =
-      state.exchanges.find(e => e.roleTag === 'privilegedControl' || e.roleTag === 'control') ??
-      state.exchanges.find(
-        e =>
-          e.actorPersona !== 'anonymous' &&
-          e.actorTenant === probe.actorTenant &&
-          (roleRank(normalizeRole(e.actorRole ?? '')) ?? -1) >= highRank &&
-          e.exchangeId !== probe.exchangeId,
-      )
-    const beforeRead = state.exchanges.find(e => e.roleTag === 'beforeRead')
-    const afterRead = state.exchanges.find(e => e.roleTag === 'afterRead')
-    const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
-    const controlExchanges = state.exchanges.filter(
-      e => e.roleTag === 'control' || e.exchangeId === privControl?.exchangeId,
-    )
-
-    let premise: IntraTenantRolePremise | null =
-      (input.rolePremise as IntraTenantRolePremise | null | undefined) ?? null
-    const extraTranscript: IntraTenantRbacExchange[] = []
-
-    if (!premise && this.getRoleDenialWitnesses && probe.actorTenant) {
-      const witnesses = this.getRoleDenialWitnesses({
-        origin: probe.origin,
-        tenant: probe.actorTenant,
-      })
-      const probeReq = decodeProtocolRequest({
-        origin: probe.origin,
-        method: probe.method,
-        path: probe.path,
-        query: probe.query,
-        headers: probe.requestHeaders,
-        body: probe.requestJson ?? probe.requestBody,
-      })
-      const resolved = resolveLiveDynamicRolePremise({
-        probe: toRbacExchange(probe),
-        probeReq,
-        allExchanges: state.exchanges.map(ex => toRbacExchange(ex)),
-        witnesses,
-        roleOf: p => {
-          if (!p) return undefined
-          const info = this.personaInfoOf(p)
-          return {
-            role: info.role,
-            roleRank: roleRank(normalizeRole(info.role ?? '')) ?? 0,
-            tenant: info.tenant,
-          }
-        },
-        probeRank: roleRank(normalizeRole(probe.actorRole ?? '')) ?? 0,
-        tenant: probe.actorTenant,
-      })
-      if (resolved) {
-        premise = resolved.premise
-        // Witnesses are host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
-        for (const [i, inj] of resolved.injectedExchanges.entries()) {
-          const pInfo = this.personaInfoOf(inj.persona ?? 'anonymous')
-          extraTranscript.push({
-            exchangeId: inj.exchangeId,
-            seq: i,
-            origin: inj.origin,
-            method: inj.method,
-            path: inj.pathAndQuery.split('?')[0] ?? inj.pathAndQuery,
-            ...(inj.requestHeaders ? { requestHeaders: inj.requestHeaders } : {}),
-            ...(inj.requestBody !== undefined ? { requestBody: inj.requestBody } : {}),
-            status: inj.status,
-            ...(inj.responseHeaders ? { responseHeaders: inj.responseHeaders } : {}),
-            ...(inj.responseBody !== undefined ? { responseBody: inj.responseBody } : {}),
-            responseJson: inj.responseJson ?? tryParseJson(inj.responseBody),
-            actorPersona: inj.persona ?? null,
-            actorTenant: pInfo.tenant,
-            actorRole: pInfo.role,
-            credentialFingerprint: inj.persona ? this.credentialFingerprintOf(inj.persona) : null,
-          })
-        }
-      }
-    }
-
-    const mutationMint = state.canaries.find(c => c.kind === 'mutationCanary')
-    const toKernel = (ex: RecordedRoundExchange) => toRbacExchange(ex, extraTranscript.length)
-    // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
-    const readbackField =
-      mutationMint && afterRead
-        ? findMarkerField(afterRead.responseJson, beforeRead?.responseJson, mutationMint.plaintext)
-        : null
-    const rbacInput: IntraTenantRbacInput = {
-      probeExchange: toKernel(probe),
-      premise,
-      ...(privControl ? { privilegedControlExchange: toKernel(privControl) } : {}),
-      ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
-      ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
-      controlExchanges: controlExchanges.map(toKernel),
-      anonExchanges: anonExchanges.map(toKernel),
-      transcript: [...extraTranscript, ...state.exchanges.map(toKernel)],
-      ...(probe.actorTenant ? { targetTenant: probe.actorTenant } : {}),
-      ...(mutationMint ? { readbackMarker: mutationMint.plaintext } : {}),
-      ...(readbackField ? { readbackField } : {}),
-    }
-    const verdict = this.kernel.evaluateIntraTenantRbac(rbacInput)
-    const resolvedPath = normalizePathTemplate(probe.path)
-    if (!verdict.confirmed) {
-      return {
-        confirmed: false,
-        pathTemplate: resolvedPath,
-        failedStage: machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy),
-        reasonCode: machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy),
-        hint: verdict.reason,
-      }
-    }
-    return {
-      confirmed: verdict.confirmed,
-      pathTemplate: resolvedPath,
-      reasonCode: machineCode('kernel_confirmed', verdict.reason),
-      receipt: {
-        oracle: verdict.oracleId,
-        operationKey: verdict.operationKey,
-        evidence: verdict.evidence,
-        exchangeIds: state.exchanges.map(e => e.exchangeId),
-      },
-    }
+  /** `secondary_fk_write`: explicit `kovo.bind` / `kovo.adopt` bindings resolved, then the untouched kernel judges. */
+  private async settleSecondaryFk(
+    state: RoundState,
+    pathTemplate: string | undefined,
+  ): Promise<RoundExecutionResult> {
+    const plan = planSecondaryFkSettlement({
+      exchanges: state.exchanges,
+      canaries: state.canaries,
+      adopted: state.bindings.adopted,
+      fkLeafPath: state.bindings.fkLeafPath,
+      onCounter: this.onCounter,
+    })
+    if (!('probe' in plan))
+      return { confirmed: false, pathTemplate, failedStage: plan.reasonCode, ...plan }
+    // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
+    await this.ensureAnonControl(state, plan.probe)
+    const verdict = this.kernel.evaluateTenancyCanary(plan.kernelInput())
+    return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
   }
 
   private async settleComputeExpr(
@@ -1492,6 +1395,7 @@ export class CodingProveHost {
       notes,
       console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), this.onCounter),
       session: `${round === 0 ? 'explore' : `r${round}`}:${++this.sessionSeq}`,
+      bindings: newProveRoundBindings(),
     }
 
     const normalize = this.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
@@ -1627,6 +1531,15 @@ export class CodingProveHost {
         state.deferred.push(fn as () => unknown)
       },
       note: (label: unknown, detail?: unknown) => recordProveNote(state.notes, label, detail),
+      bind: (raw: unknown) => applyProveBindCall(state.bindings, state.exchanges, raw),
+      adopt: (ex: unknown, pointer: unknown) =>
+        adoptRecordedValue(
+          state.bindings,
+          state.exchanges,
+          ex,
+          pointer,
+          t => scrubMintedSecretsFromBody(t, state) !== t,
+        ),
       browser: roundBrowserApi(this.browserPort, op => callGate(op), io, {
         origin: this.targetOrigin,
         origins: this.allowedOrigins,
@@ -1777,6 +1690,7 @@ export class CodingProveHost {
       const pathTemplate = this.inferPathTemplate(input, state.exchanges)
       return { confirmed: false, pathTemplate, failedStage: 'external_pre_gate', ...gate }
     }
+    if (state.bindings.explicit) this.onCounter?.('coding_prove.explicit_bindings.settled')
     // Settle strictly through the untouched confirmation kernel (script return value is ignored).
     switch (resolveOracleRoute(input.oracle)?.settlement) {
       case 'tenancy':
@@ -1784,7 +1698,6 @@ export class CodingProveHost {
           await this.settleTenancy(state, input),
           state.exchanges,
           this.personaMap.values(),
-          input.mode,
         )
       case 'intra_tenant_rbac':
         return this.settleIntraTenantRbac(state, input)

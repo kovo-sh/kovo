@@ -31,6 +31,8 @@ export type WitnessArm =
   | 'readback_before'
   | 'attacker_probe'
   | 'readback_after'
+  | 'victim_readback_before'
+  | 'victim_readback_after'
   | 'anon_control'
 export type WitnessReplayFailureCode =
   | 'trace_not_found'
@@ -73,6 +75,8 @@ export interface WitnessReplayRound {
   readonly mintLedger: readonly HostCanaryMintRecord[]
   readonly victimCanary: string
   readonly mutationCanary: string | null
+  /** Mode 3 only: kernel `secondaryFkField` of the FK slot this round replayed (`secondaryFkFieldPath`). */
+  readonly secondaryFkField?: string
   readonly arms: Readonly<Partial<Record<WitnessArm, string>>>
   readonly hops: readonly string[]
   readonly capabilities: readonly string[]
