@@ -44,8 +44,15 @@
  * once, babysat again, under a fresh `KOVO_RUN_TAG` (a single structured post-fix verification, no retry loop).
  * Kernel leases never auto-merge: `autoFixStatus: "requires_r305_review"` plus the `--kernel-review` command.
  *
+ * Infra error counters (`scripts/lib/infra-error-counters.mts`, always on, $0 LLM): every captured stdout/stderr line,
+ * the readable artifact paths it mentions and `--run-dir` are scanned for tool-level infra failures (browser launch
+ * unavailable, `/kovo-shared` / `/kovo-scratch` EACCES, missing core binary). Counts land in `infraErrors` (report +
+ * each attempt) and the summary (`infraErrors=0` | `infraErrors=N(classes=...)`). `--fail-on-infra-errors` (smoke
+ * gates) turns a clean exit into `INFRA_ERROR_GATE_FAIL` (exit 4) when `infraErrors.total > 0`.
+ *
  * The incident report JSON goes to `--out` (default `<scratch>/run-babysitter-<tag>.json`); stdout gets a <=8-line
- * summary. Exit: 0 green (or CONTINUE + child exit 0), 3 aborted, 2 usage, 1 babysitter error, else child's code.
+ * summary. Exit: 0 green (or CONTINUE + child exit 0), 3 aborted, 4 infra error gate, 2 usage, 1 babysitter error,
+ * else child's code.
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -62,6 +69,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { loadKernelManifest } from './lib/kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { createInfraErrorTracker, formatInfraErrors } from './lib/infra-error-counters.mts'
 import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
 import { sshExec } from './pool-scheduler.mjs'
 
@@ -83,6 +91,7 @@ const TICK_THRESHOLD_FLAGS = Object.freeze({
   '--reject-cliff': 'rejectCliff',
 })
 export const ABORT_EXIT_CODE = 3
+export const INFRA_ERROR_GATE_EXIT_CODE = 4
 export const USAGE_EXIT_CODE = 2
 export const BABYSITTER_ERROR_EXIT_CODE = 1
 /** SIGTERM -> SIGKILL escalation window for the wrapped process group (physical wall-clock guard). */
@@ -100,7 +109,7 @@ const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 export const USAGE = `Usage: node scripts/run-babysitter.mjs [--tag <run-tag>] [--out <incident.json>] [--nodes <w1,w2>]
     [--run-dir <dir>] [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus|fable]
     [--grace-ms <ms>] [--max-exit127 <n>] [--stall-sec <s>] [--stall-turns <n>] [--reject-cliff <n>]
-    -- <command> [args...]`
+    [--fail-on-infra-errors] -- <command> [args...]`
 
 export class BabysitterUsageError extends Error {}
 
@@ -143,6 +152,7 @@ export function parseArgs(argv) {
     nodes: [],
     runDir: '',
     autoFix: false,
+    failOnInfraErrors: false,
     babysitCmd: '',
     fixCmd: '',
     model: DEFAULT_DIAG_MODEL,
@@ -160,6 +170,7 @@ export function parseArgs(argv) {
       return v
     }
     if (flag === '--auto-fix') opts.autoFix = true
+    else if (flag === '--fail-on-infra-errors') opts.failOnInfraErrors = true
     else if (flag === '--tag') opts.tag = take()
     else if (flag === '--out') opts.out = resolve(take())
     else if (flag === '--nodes')
@@ -539,6 +550,7 @@ export async function superviseRun(ctx, runTag) {
     anomalies: [],
     consult: null,
     abort: null,
+    infra: createInfraErrorTracker(),
   }
   const env = { ...ensureKovoTmpEnv(process.env), KOVO_RUN_TAG: runTag }
   const child = spawn(ctx.command[0], ctx.command.slice(1), {
@@ -598,11 +610,13 @@ export async function superviseRun(ctx, runTag) {
       const lines = buf.split('\n')
       buf = lines.pop() ?? ''
       for (const line of lines) {
+        attempt.infra.line(line)
         const ev = classifyLine(line, ctx.tickThresholds)
         if (ev) onAnomaly(ev)
       }
     })
     stream.on('end', () => {
+      if (buf) attempt.infra.line(buf)
       const ev = buf ? classifyLine(buf, ctx.tickThresholds) : null
       if (ev) onAnomaly(ev)
     })
@@ -633,8 +647,21 @@ export async function superviseRun(ctx, runTag) {
     anomalies: attempt.anomalies,
     babysitter: attempt.consult,
     abort: attempt.abort,
+    infraErrors: attempt.infra.finish(ctx.runDir ? [ctx.runDir] : []),
     durationMs: Date.now() - started,
   }
+}
+
+/** `--fail-on-infra-errors`: infra failures turn an otherwise clean exit into INFRA_ERROR_GATE_FAIL (exit 4). */
+export function infraErrorGate(enabled, attempt) {
+  const exitCode = exitCodeFor(attempt)
+  const status = !enabled ? 'off' : attempt.infraErrors.total > 0 ? 'fail' : 'pass'
+  if (status !== 'fail') return { status, verdict: attempt.verdict, exitCode }
+  process.stderr.write(
+    `[run-babysitter] INFRA_ERROR_GATE_FAIL ${formatInfraErrors(attempt.infraErrors)}\n`,
+  )
+  if (exitCode !== 0) return { status, verdict: attempt.verdict, exitCode }
+  return { status, verdict: 'INFRA_ERROR_GATE_FAIL', exitCode: INFRA_ERROR_GATE_EXIT_CODE }
 }
 
 function exitCodeFor(attempt) {
@@ -708,7 +735,8 @@ export function summarize(report) {
   const last = report.attempts[report.attempts.length - 1]
   const first = report.attempts[0]
   const lines = [
-    `[run-babysitter] ${report.verdict} exit=${report.exitCode} tag=${report.runTag} invocations=${report.babysitterInvocations}`,
+    `[run-babysitter] ${report.verdict} exit=${report.exitCode} tag=${report.runTag} ` +
+      `invocations=${report.babysitterInvocations} ${formatInfraErrors(report.infraErrors)}`,
     `  first anomaly: ${first.anomalies[0] ? `${first.anomalies[0].kind} (${first.anomalies[0].code})` : 'none'}`,
   ]
   const v = first.babysitter?.verdict
@@ -754,10 +782,13 @@ export async function main(argv = process.argv.slice(2)) {
     attempts.push(await superviseRun(ctx, relaunchTag))
   }
   const last = attempts[attempts.length - 1]
+  const gate = infraErrorGate(opts.failOnInfraErrors, last)
   const report = {
     schema: REPORT_SCHEMA,
-    verdict: last.verdict,
-    exitCode: exitCodeFor(last),
+    verdict: gate.verdict,
+    exitCode: gate.exitCode,
+    infraErrors: last.infraErrors,
+    infraErrorGate: gate.status,
     runTag,
     command: opts.command.map(redactLine),
     nodes: opts.nodes,
