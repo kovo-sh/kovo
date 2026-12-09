@@ -5,7 +5,7 @@
  * Inspects a git diff for edits to:
  *   1. Exported tunable/cap constants (`*_DEFAULT`, `*_DEFAULTS`, `*_BUDGET`, `*_MS`, `*_CAP`,
  *      `*_MAX_*`, `MAX_*`, `*_IN_FLIGHT`, `*_RPS`, `*_LIMIT`, plus camelCase `default*`/`max*`
- *      tunables) in `src/server/**`, `src/domain.ts`, or `scripts/benchmark-core.ts` — including
+ *      tunables) in `src/server/**`, `src/domain.ts` (+ `src/domain/*.ts`), or `scripts/benchmark-core.ts` — including
  *      property lines inside multi-line `export const *_DEFAULTS = { ... }` objects — OR
  *   2. Numeric literals inside `assert.*` lines of gate, precision-kernel, `tests/r2-*`,
  *      `tests/r3-*`, or `tests/*security*` test suites.
@@ -362,7 +362,7 @@ export function isGateOrKernelTestFile(
 
 export function isTunableSourceFile(relPath: string): boolean {
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '')
-  if (norm === 'scripts/benchmark-core.ts' || norm === 'src/domain.ts') return true
+  if (norm === 'scripts/benchmark-core.ts' || norm === 'src/domain.ts' || /^src\/domain\/[^/]+\.ts$/.test(norm)) return true
   if (!norm.startsWith('src/server/')) return false
   if (/(?:\.test|\.spec)\.[^./]+$/i.test(norm)) return false
   return norm.endsWith('.ts')

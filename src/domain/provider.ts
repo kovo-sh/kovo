@@ -1,0 +1,218 @@
+/** Model provider defaults, context-window policy, provider endpoint validation, and public profiles. */
+import { z } from 'zod'
+import { id, shortText } from './primitives.ts'
+import {
+  type RoleAffinity,
+  roleAffinities,
+  type ThinkingLevel,
+  thinkingLevels,
+} from './swarm-board.ts'
+
+export const DEFAULT_PROVIDER = {
+  name: 'OpenRouter DeepSeek V4.1 Flash',
+  endpoint: 'https://openrouter.ai/api/v1',
+  model: 'deepseek/deepseek-v4.1-flash-1017',
+  protocol: 'responses' as const,
+  contextWindow: 1_048_576,
+  maxTokens: 16_384,
+  thinkingLevel: 'medium' as ThinkingLevel,
+  roleAffinity: 'any' as RoleAffinity,
+  inputCostPerMtok: 0.15,
+  cachedInputCostPerMtok: 0.003,
+  outputCostPerMtok: 0.6,
+}
+
+/** Conservative context window for unknown / custom / local models that omit an explicit `contextWindow`. */
+export const CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW = 32_768
+/** Smallest explicit profile context window accepted (small local models). */
+export const MIN_EXPLICIT_CONTEXT_WINDOW = 8_192
+
+/**
+ * DeepSeek V4.1 Flash served under any provider's model alias, case-insensitive: vendor-prefixed or bare, any date
+ * suffix (`deepseek/deepseek-v4.1-flash-1017`, `DeepSeek-V4.1-Flash-1017`, `deepseek-v4.1-flash`, `<vendor>-dsv41flash-1017`).
+ */
+const FLASH_FAMILY_MODEL_RE =
+  /(?:^|[/:_-])(?:deepseek[-_.]?v4[-_.]?1|dsv4[-_.]?1)[-_.]?flash(?:$|[-_.:@])/i
+export function isFlashFamilyModelId(model: string | undefined | null): boolean {
+  if (typeof model !== 'string') return false
+  const trimmed = model.trim()
+  return (
+    trimmed.toLowerCase() === DEFAULT_PROVIDER.model.toLowerCase() ||
+    FLASH_FAMILY_MODEL_RE.test(trimmed)
+  )
+}
+
+/**
+ * Default context window when a profile omits `contextWindow`: only the known 1M Flash family inherits
+ * `DEFAULT_PROVIDER.contextWindow`; every other model gets the conservative 32K floor (never a silent 1M).
+ */
+export function defaultContextWindowForModel(model: string | undefined | null): number {
+  return isFlashFamilyModelId(model)
+    ? DEFAULT_PROVIDER.contextWindow
+    : CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW
+}
+
+export function isLocalModelEnvEnabled(): boolean {
+  return (
+    typeof process !== 'undefined' &&
+    (process.env?.KOVO_OFFLINE === '1' || process.env?.KOVO_ALLOW_LOCAL_MODEL === '1')
+  )
+}
+
+function isBlockedProviderHostname(rawHostname: string): boolean {
+  const bare =
+    rawHostname
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '')
+      .split('%')[0] ?? ''
+  if (!bare) return true
+  if (
+    bare === 'localhost' ||
+    bare.endsWith('.localhost') ||
+    bare === 'metadata' ||
+    bare === 'metadata.google.internal' ||
+    bare === 'metadata.goog' ||
+    bare === 'instance-data'
+  ) {
+    return true
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(bare)
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map(Number)
+    if (octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return true
+    const [a, b] = octets as [number, number, number, number]
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224 ||
+      bare === '100.100.100.200'
+    ) {
+      return true
+    }
+    return false
+  }
+  // Reject non-public IPv6 literals (loopback ::1, unspecified ::, ULA fc00::/7, link-local fe80::/10,
+  // IPv4-mapped ::ffff:*, multicast ff00::/8, AWS IPv6 IMDS fd00:ec2::254). Only global unicast 2000::/3 is public.
+  if (bare.includes(':')) {
+    if (bare === '::' || bare === '::1' || bare.startsWith('::ffff:')) return true
+    const firstHextet = bare.split(':')[0] ?? ''
+    if (!/^[0-9a-f]{1,4}$/.test(firstHextet)) return true
+    const firstWord = parseInt(firstHextet, 16)
+    // Global unicast 2000::/3 -> top 3 bits === 001 (0x2000..0x3fff)
+    if (firstWord < 0x2000 || firstWord > 0x3fff) return true
+    return false
+  }
+  return false
+}
+
+const providerUrl = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .transform((input, ctx) => {
+    try {
+      const url = new URL(input)
+      if (url.username || url.password || url.search || url.hash) throw new Error()
+      const host = url.hostname.toLowerCase()
+      const isLocalLoopbackHttp =
+        url.protocol === 'http:' &&
+        Boolean(url.port) &&
+        (host === '127.0.0.1' || (host === 'localhost' && isLocalModelEnvEnabled()))
+      if (isLocalLoopbackHttp) {
+        return url.origin + url.pathname.replace(/\/+$/, '')
+      }
+      if (url.protocol !== 'https:' || isBlockedProviderHostname(host)) throw new Error()
+      return url.origin + url.pathname.replace(/\/+$/, '')
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Enter a public HTTPS provider base URL (or an explicitly enabled local loopback model endpoint).',
+      })
+      return z.NEVER
+    }
+  })
+
+export const providerProtocols = ['responses', 'messages', 'chat-completions'] as const
+export type ProviderProtocol = (typeof providerProtocols)[number]
+
+export const providerSettings = z
+  .object({
+    id: id.optional(),
+    name: shortText.default(DEFAULT_PROVIDER.name),
+    endpoint: providerUrl,
+    model: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/),
+    protocol: z.enum(providerProtocols),
+    key: z.string().trim().max(512).default(''),
+    priority: z.number().int().min(0).max(1000).default(100),
+    enabled: z.boolean().default(true),
+    contextWindow: z.number().int().min(MIN_EXPLICIT_CONTEXT_WINDOW).max(2_000_000).optional(),
+    maxTokens: z.number().int().min(512).max(393_216).default(DEFAULT_PROVIDER.maxTokens),
+    thinkingLevel: z.enum(thinkingLevels).default(DEFAULT_PROVIDER.thinkingLevel),
+    roleAffinity: z.enum(roleAffinities).default(DEFAULT_PROVIDER.roleAffinity),
+    inputCostPerMtok: z.number().min(0).max(500).default(DEFAULT_PROVIDER.inputCostPerMtok),
+    cachedInputCostPerMtok: z
+      .number()
+      .min(0)
+      .max(500)
+      .default(DEFAULT_PROVIDER.cachedInputCostPerMtok),
+    outputCostPerMtok: z.number().min(0).max(500).default(DEFAULT_PROVIDER.outputCostPerMtok),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.key) {
+      if (!val.id) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['key'],
+          message: 'API key is required when adding a new model profile.',
+        })
+      }
+      return
+    }
+    if (val.key.length < 8 || !/^[\x21-\x7e]+$/.test(val.key)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: 'API key must be 8-512 printable ASCII characters.',
+      })
+    }
+  })
+  .transform(val => ({
+    ...val,
+    contextWindow: val.contextWindow ?? defaultContextWindowForModel(val.model),
+  }))
+
+export type ProviderSettings = z.output<typeof providerSettings>
+
+export interface PublicModelProfile {
+  id: string
+  name: string
+  endpoint: string
+  model: string
+  protocol: ProviderProtocol
+  priority: number
+  enabled: boolean
+  contextWindow: number
+  maxTokens: number
+  thinkingLevel: ThinkingLevel
+  roleAffinity: RoleAffinity
+  inputCostPerMtok: number
+  cachedInputCostPerMtok: number
+  outputCostPerMtok: number
+  healthState: 'closed' | 'open' | 'half_open'
+  cooldownUntil: number | null
+  lastError: string | null
+  updatedAt: number
+}

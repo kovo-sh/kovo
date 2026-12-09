@@ -3,7 +3,6 @@
   "generator": "node scripts/check-strict-scope.ts --update-baseline",
   "description": "Per-file diagnostic counts under tsconfig.strict.json. Down-only ratchet: counts may only fall.",
   "files": {
-    "src/domain.ts": 8,
     "src/findings-view.ts": 6,
     "src/replay-spec.ts": 13,
     "src/server/approval-pattern.ts": 4,

@@ -669,7 +669,7 @@ describe('acyclic store graph and leaf module isolation', () => {
     // depends only on the pure shared `finding-keys.ts` and the pure canonical operation-key
     // primitive `protocol/operation-key.ts` (type-only Operation IR imports + the zero-import
     // `operation-key-serializer.ts` leaf); approval-pattern.ts depends only on the
-    // shared lease-eligibility primitives in `domain.ts` and the pure scope helpers in
+    // shared lease-eligibility primitives in `domain/approval.ts` and the pure scope helpers in
     // `core/scope/policy.ts`. The invariant is unchanged: the leaf's full transitive runtime
     // closure is pinned to those pure modules, so it can never reach back into storage/store,
     // dedupe.ts, or approval-judge.ts and form a cycle.
@@ -698,7 +698,7 @@ describe('acyclic store graph and leaf module isolation', () => {
       ],
       // policy.ts is a facade over its pure, leaf-only `policy-*.ts` sub-modules.
       'server/approval-pattern.ts': [
-        'domain.ts',
+        'domain/approval.ts',
         'server/core/scope/policy.ts',
         'server/core/scope/policy-graphql.ts',
         'server/core/scope/policy-manifest.ts',

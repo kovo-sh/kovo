@@ -5,11 +5,11 @@
  * Fast (<2s), parser-only TypeScript AST linter over `src/**\/*.{ts,tsx}` that enforces
  * consumer closure for core discriminated string unions:
  *   - `ChainStepStatus` (derived dynamically from `STEP_STATUS` in `src/step-status.ts`)
- *   - `RunStatus` (`src/domain.ts`)
- *   - `WorkerStatus` (`src/domain.ts`)
- *   - `FindingStatus` (`src/domain.ts`)
+ *   - `RunStatus` (`src/domain/run.ts`)
+ *   - `WorkerStatus` (`src/domain/run.ts`)
+ *   - `FindingStatus` (`src/domain/verification.ts`)
  *   - `ReplayVerdict` & `RetestVerdict` (`src/server/verify/replay/replay-verifier.ts`)
- *   - `DynamicRetestVerdict` (`src/domain.ts`)
+ *   - `DynamicRetestVerdict` (`src/domain/verification.ts`)
  *   - `FindingDisposition` (`src/findings-view.ts`)
  *   - `RunStatusCategory` (`src/shared/run-status.ts`)
  *   - `TracePlanWitnessMode` (`src/server/verify/compiler/trace-witness-plan-types.ts`, the `TracePlan` arm key)
@@ -158,10 +158,10 @@ type UnionParser = 'string-union' | 'const-array' | 'step-status-keys'
  */
 const GUARDED_UNION_SOURCES: readonly { name: string; sourceFile: string; parser: UnionParser; symbol: string }[] = [
   { name: 'ChainStepStatus', sourceFile: 'src/step-status.ts', parser: 'step-status-keys', symbol: 'STEP_STATUS' },
-  { name: 'RunStatus', sourceFile: 'src/domain.ts', parser: 'string-union', symbol: 'RunStatus' },
-  { name: 'WorkerStatus', sourceFile: 'src/domain.ts', parser: 'string-union', symbol: 'WorkerStatus' },
-  { name: 'FindingStatus', sourceFile: 'src/domain.ts', parser: 'const-array', symbol: 'findingStatuses' },
-  { name: 'DynamicRetestVerdict', sourceFile: 'src/domain.ts', parser: 'const-array', symbol: 'dynamicRetestVerdicts' },
+  { name: 'RunStatus', sourceFile: 'src/domain/run.ts', parser: 'string-union', symbol: 'RunStatus' },
+  { name: 'WorkerStatus', sourceFile: 'src/domain/run.ts', parser: 'string-union', symbol: 'WorkerStatus' },
+  { name: 'FindingStatus', sourceFile: 'src/domain/verification.ts', parser: 'const-array', symbol: 'findingStatuses' },
+  { name: 'DynamicRetestVerdict', sourceFile: 'src/domain/verification.ts', parser: 'const-array', symbol: 'dynamicRetestVerdicts' },
   { name: 'ReplayVerdict', sourceFile: 'src/server/verify/replay/replay-verifier.ts', parser: 'string-union', symbol: 'ReplayVerdict' },
   { name: 'RetestVerdict', sourceFile: 'src/server/verify/replay/replay-verifier.ts', parser: 'string-union', symbol: 'RetestVerdict' },
   { name: 'FindingDisposition', sourceFile: 'src/findings-view.ts', parser: 'string-union', symbol: 'FindingDisposition' },

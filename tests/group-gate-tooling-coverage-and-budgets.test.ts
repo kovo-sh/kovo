@@ -422,6 +422,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
 
   test('check-contract-change catches src/domain.ts defaultMaxRpsPerOrigin, widened *_CAP/*_IN_FLIGHT/*_RPS/*_LIMIT, and tests/r2-*/r3-*/*security*', () => {
     assert.equal(isTunableSourceFile('src/domain.ts'), true)
+    assert.equal(isTunableSourceFile('src/domain/primitives.ts'), true)
     assert.equal(isGateOrKernelTestFile('tests/r2-ws19-graph-dos.test.ts'), true)
     assert.equal(isGateOrKernelTestFile('tests/r3-provider-scrub.test.ts'), true)
     assert.equal(isGateOrKernelTestFile('tests/auth-security-regression.test.ts'), true)

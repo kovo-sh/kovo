@@ -1,0 +1,235 @@
+/** Persona credential/login configuration schemas and the public persona view. */
+import { z } from 'zod'
+import { id, shortText } from './primitives.ts'
+import { scopedAssetOrigin } from './project-inputs.ts'
+
+export const personaHandle = z
+  .string()
+  .trim()
+  .regex(/^[a-z0-9][a-z0-9_-]{0,47}$/)
+
+export const personaAuthKinds = ['login', 'cookie', 'bearer', 'header'] as const
+export type PersonaAuthKind = (typeof personaAuthKinds)[number]
+
+/**
+ * The three universal persona login adapters: `browser_session` (headless-Chromium login, or a captured browser
+ * session), `json` (headless JSON API login), and `imported` (operator-imported cookie/token custody).
+ */
+export const personaLoginAdapters = ['browser_session', 'json', 'imported'] as const
+export type PersonaLoginAdapter = (typeof personaLoginAdapters)[number]
+
+/** Login session refresh cadence bounds (seconds): operator config and credential-derived (`exp`) cadences alike. */
+export const personaRefreshIntervalSec = Object.freeze({ min: 10, max: 3600 })
+
+/** Persisted pre-universal adapter ids and the universal adapter each one maps onto (read-time migration). */
+const legacyPersonaLoginAdapters: Readonly<Record<string, PersonaLoginAdapter>> = Object.freeze({
+  auto: 'browser_session',
+  form: 'browser_session',
+  oidc: 'browser_session',
+  clerk: 'browser_session',
+  supabase: 'browser_session',
+  clerk_client: 'imported',
+})
+
+/**
+ * Deterministic adapter migration: a universal id passes through, a persisted legacy id maps onto its universal
+ * adapter, an absent id is `browser_session`, and anything else is `null` (callers fail closed).
+ */
+export function canonicalPersonaLoginAdapter(raw: unknown): PersonaLoginAdapter | null {
+  if (raw === undefined || raw === null) return 'browser_session'
+  if (typeof raw !== 'string') return null
+  const universal = personaLoginAdapters.find(adapter => adapter === raw)
+  if (universal) return universal
+  return Object.hasOwn(legacyPersonaLoginAdapters, raw)
+    ? (legacyPersonaLoginAdapters[raw] ?? null)
+    : null
+}
+
+const personaLoginUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .transform((input, ctx) => {
+    if (!input) return undefined
+    try {
+      const url = new URL(input)
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) {
+        throw new Error()
+      }
+      return url.toString()
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Enter a valid HTTP(S) login URL.' })
+      return z.NEVER
+    }
+  })
+
+export const personaLoginConfigSchema = z
+  .object({
+    adapter: z.preprocess(
+      raw => canonicalPersonaLoginAdapter(raw) ?? raw,
+      z.enum(personaLoginAdapters),
+    ),
+    email: z
+      .string()
+      .trim()
+      .max(320)
+      .transform(v => v || undefined)
+      .optional(),
+    loginUrl: personaLoginUrl.optional(),
+    emailField: z.string().trim().min(1).max(64).optional(),
+    passwordField: z.string().trim().min(1).max(64).optional(),
+    tokenJsonPath: z.string().trim().min(1).max(160).optional(),
+    refreshIntervalSec: z
+      .number()
+      .int()
+      .min(personaRefreshIntervalSec.min)
+      .max(personaRefreshIntervalSec.max)
+      .optional(),
+    // Optional public client key (e.g. Supabase anon/publishable key) or custom auth headers.
+    apikey: z.string().trim().min(1).max(2048).optional(),
+    apiKey: z.string().trim().min(1).max(2048).optional(),
+    headers: z
+      .record(
+        z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9-]{1,64}$/),
+        z.string().trim().max(2048),
+      )
+      .optional(),
+    // Optional M2 session-hardening knobs (URLs/paths only — never tokens).
+    refreshUrl: personaLoginUrl.optional(),
+    refreshTokenJsonPath: z.string().trim().min(1).max(160).optional(),
+    csrfPrefetchUrl: personaLoginUrl.optional(),
+    // Optional browser_session verification & IdP allowlist hints (origins/paths only — never tokens).
+    verifyOrigin: scopedAssetOrigin.optional(),
+    verifyPath: z
+      .string()
+      .trim()
+      .max(512)
+      .refine(
+        value => !value || (value.startsWith('/') && !value.startsWith('//')),
+        'Verify path must start with "/".',
+      )
+      .optional(),
+    idpOrigins: z.array(scopedAssetOrigin).max(32).optional(),
+    // Optional non-secret JSON login body fields (e.g. tenant selector for multi-membership personas);
+    // the email/password fields always win and can never be overridden by these.
+    extraBodyFields: z
+      .record(z.string().trim().min(1).max(64), z.string().trim().max(512))
+      .optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.adapter !== 'imported' && !val.email) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['email'],
+        message: 'Email is required for password-based login adapters.',
+      })
+    }
+  })
+export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
+
+export const personaPrivileges = ['viewer', 'member', 'admin', 'owner'] as const
+export type PersonaPrivilege = (typeof personaPrivileges)[number]
+export const personaTenantRefSchema = z
+  .string()
+  .trim()
+  .max(120)
+  .transform(v => (v.length > 0 ? v : null))
+  .nullable()
+  .optional()
+export const personaPrivilegeSchema = z.enum(personaPrivileges).nullable().optional()
+
+export const createPersona = z
+  .object({
+    requestId: id,
+    projectId: id,
+    handle: personaHandle,
+    roleLabel: shortText,
+    tenantRef: personaTenantRefSchema,
+    privilege: personaPrivilegeSchema,
+    originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
+    authKind: z.enum(personaAuthKinds),
+    headerName: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9-]{1,64}$/)
+      .optional(),
+    loginConfig: personaLoginConfigSchema.optional(),
+    secret: z.string().min(1).max(4096),
+    canaryMarkers: z.array(shortText).max(16).default([]),
+  })
+  .superRefine((val, ctx) => {
+    if (val.authKind === 'login') {
+      if (!val.loginConfig) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['loginConfig'],
+          message: 'Email and login configuration are required for Email + Password personas.',
+        })
+      } else if (val.loginConfig.adapter === 'imported' && !val.secret.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secret'],
+          message: 'Imported cookie or token value is required.',
+        })
+      }
+    } else if (!val.secret.trim()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['secret'],
+        message: 'Credential secret is required.',
+      })
+    }
+  })
+
+export const deletePersona = z.object({
+  requestId: id,
+  projectId: id,
+  personaId: id,
+})
+
+export const updatePersona = z
+  .object({
+    requestId: id,
+    projectId: id,
+    personaId: id,
+    roleLabel: shortText,
+    tenantRef: personaTenantRefSchema,
+    privilege: personaPrivilegeSchema,
+    originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
+    authKind: z.enum(personaAuthKinds),
+    headerName: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9-]{1,64}$/)
+      .optional(),
+    loginConfig: personaLoginConfigSchema.optional(),
+    secret: z.string().max(4096).optional(),
+    canaryMarkers: z.array(shortText).max(16).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.authKind === 'login' && !val.loginConfig) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['loginConfig'],
+        message: 'Email and login configuration are required for Email + Password personas.',
+      })
+    }
+  })
+
+export interface PublicPersona {
+  id: string
+  projectId: string
+  handle: string
+  roleLabel: string
+  tenantRef?: string | null
+  privilege?: PersonaPrivilege | null
+  originAllowlist: string[]
+  authKind: PersonaAuthKind
+  headerName: string | null
+  loginConfig: PersonaLoginConfig | null
+  canaryMarkers: string[]
+  createdAt: number
+}

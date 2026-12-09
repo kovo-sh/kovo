@@ -14,12 +14,12 @@ import {
   isNonDestructiveMutationMethod,
   isPrefixApprovalPattern,
   NON_DESTRUCTIVE_MUTATION_METHODS,
-} from '../domain.ts'
+} from '../domain/approval.ts'
 import type {
   ApprovalLeaseScope,
   ApprovalPathPatternSource,
   ApprovedEndpointPattern,
-} from '../domain.ts'
+} from '../domain/approval.ts'
 import {
   canonicalPathAndQuery,
   detectMethodOverride,
