@@ -7,20 +7,20 @@
  *   node scripts/run-micro-exercises.ts [--only ex1,ex3 | --exercises ex1,ex3] [--filter <substr>]
  *        [--budget 0.25] [--timeout-sec 120] [--no-llm] [--concurrency 6] [--no-stop-on-first-confirm]
  *        [--stream-jsonl <path|->] [--cells-dir <dir>] [--out <scorecard.json>] [--data-dir <dir>]
- *        [--profile-filter <substr>] [--local | --remote auto|<node> | --shard-nodes <n1,n2,..>] [--dry-run]
+ *        [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run] [--local | --remote auto|<node> |
+ *        --shard-nodes <n1,n2,..>]
  *
  * Each twin is a fresh `127.0.0.1:0` app mounted white-box; every twin's HTTP contract (`verifyBehavior`) is checked
  * first so a broken fixture fails fast. Live cells serve `--data-dir` (else `KOVO_DATA_DIR`) profiles narrowed by
  * `--profile-filter` (0 matches fails closed); `--no-llm` runs the deterministic floor. `--budget` / `--timeout-sec`
- * bound EACH cell. Up to `--concurrency` cells run at once (an exercise's twins are scheduled together), each over its
- * own `prepareIsolatedDataDir` store (own sqlite DB; model keys read in place, never copied) under `--cells-dir`,
- * retained for forensics. The first host-kernel confirmation on a VULN twin aborts that cell only (`earlyStopped`,
- * `timeToConfirmSec`); a clean twin always runs to completion / timeout (honest 0-FP). The instant an exercise
- * settles, a `[MICRO_DONE]` line is printed and its JSON record appended to `--stream-jsonl` (`-` = stdout).
- * `--remote auto` shards across the pool's headless nodes, `--remote <node>` / `--shard-nodes` across named ones
- * (`local` never is a shard): each shard ships HEAD via `pool-scheduler.mjs remote-exec`, re-runs this script with
- * `--local --stream-jsonl -` and its records re-stream here; an unreachable node fails closed (no local fallback).
- * `--dry-run` prints the placement plan as JSON and launches nothing.
+ * bound EACH cell; `--capability-tier` (default 3 = local-lab PUT / DELETE probes) is its broker tier. Up to
+ * `--concurrency` cells run at once, each over its own `prepareIsolatedDataDir` store (own sqlite DB) under
+ * `--cells-dir`, retained for forensics. The first host-kernel confirmation on a VULN twin aborts that cell only; a
+ * clean twin always runs to completion / timeout (honest 0-FP). As each exercise settles a `[MICRO_DONE]` line is
+ * printed and its JSON record appended to `--stream-jsonl` (`-` = stdout). `--remote auto` shards across the pool's
+ * headless nodes, `--remote <node>` / `--shard-nodes` across named ones (never `local`): each shard ships HEAD via
+ * `pool-scheduler.mjs remote-exec`, re-runs this script with `--local --stream-jsonl -` (profile filter + tier
+ * forwarded), re-streaming its records here; an unreachable node fails closed. `--dry-run` only prints the plan.
  *
  * Exit: 0 = every cell stopped for a host reason and no clean twin confirmed; 1 = broken fixture, engine error,
  * failed shard, or a clean-twin false positive; 2 = usage.
@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { capabilityTiers, type CapabilityTier } from '../src/domain/approval.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import {
   runCell,
@@ -59,6 +60,7 @@ import { formatLiveConfirmed } from './lib/arena-cell-tick.ts'
 class MicroUsageError extends Error {}
 
 const DEFAULT_PROFILE_FILTER = 'deepseek-v4.1-flash'
+const LOCAL_LAB_CAPABILITY_TIER: CapabilityTier = 3
 const DEFAULT_CONCURRENCY = 6
 const MICRO_DONE_TAG = '[MICRO_DONE]'
 const POOL_SCHEDULER = join(dirname(fileURLToPath(import.meta.url)), 'pool-scheduler.mjs')
@@ -93,6 +95,7 @@ export interface MicroCliOptions {
   /** Source data dir of the per-cell isolated stores; required for local execution only. */
   readonly dataDir: string | null
   readonly profileFilter: string
+  readonly capabilityTier: CapabilityTier
   readonly concurrency: number
   readonly stopOnFirstConfirm: boolean
   /** JSONL sink path, `-` for stdout, or `null`. */
@@ -182,12 +185,18 @@ function positive(flag: string, raw: string): number {
 const VALUE_FLAGS: ReadonlySet<string> = new Set(
   (
     '--exercises --only --filter --budget --timeout-sec --out --data-dir --profile-filter --concurrency ' +
-    '--stream-jsonl --cells-dir --remote --shard-nodes'
+    '--stream-jsonl --cells-dir --remote --shard-nodes --capability-tier'
   ).split(' '),
 )
 const BOOL_FLAGS: ReadonlySet<string> = new Set(
   '--no-llm --local --dry-run --stop-on-first-confirm --no-stop-on-first-confirm'.split(' '),
 )
+
+function tierFlag(raw = `${LOCAL_LAB_CAPABILITY_TIER}`): CapabilityTier {
+  const tier = capabilityTiers.find(t => `${t}` === raw)
+  if (tier === undefined) throw new MicroUsageError('--capability-tier must be 0|1|2|3')
+  return tier
+}
 
 function pickExercises(flags: ReadonlyMap<string, string>): MicroExercise[] {
   if (flags.has('--exercises') && flags.has('--only'))
@@ -269,6 +278,7 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
     out: flags.has('--out') ? resolve(flags.get('--out')!) : null,
     dataDir: dataDir ? resolve(dataDir) : null,
     profileFilter: flags.get('--profile-filter') ?? DEFAULT_PROFILE_FILTER,
+    capabilityTier: tierFlag(flags.get('--capability-tier')),
     concurrency,
     stopOnFirstConfirm: !bools.has('--no-stop-on-first-confirm'),
     streamJsonl: stream === undefined ? null : stream === '-' ? '-' : resolve(stream),
@@ -346,9 +356,8 @@ function scoreExercise(
   clean: MicroCellScore,
   elapsedSec: number,
 ): MicroExerciseScore {
-  const hit = Object.entries(vuln.confirmedByOracle).some(
-    ([o, n]) => n > 0 && ex.expectedOracles.includes(o),
-  )
+  const fired = Object.entries(vuln.confirmedByOracle).filter(([, n]) => n > 0)
+  const hit = fired.some(([o]) => ex.expectedOracles.includes(o))
   return {
     id: ex.id,
     shape: ex.shape,
@@ -400,10 +409,8 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
     input.exercises.map(async ex => {
       let firstStart = Number.POSITIVE_INFINITY
       const started = (t: number): void => void (firstStart = Math.min(firstStart, t))
-      const [vuln, clean] = await Promise.all([
-        runOne(ex, 'vuln', started),
-        runOne(ex, 'clean', started),
-      ])
+      const pair = [runOne(ex, 'vuln', started), runOne(ex, 'clean', started)] as const
+      const [vuln, clean] = await Promise.all(pair)
       const score = scoreExercise(ex, vuln, clean, (now() - firstStart) / 1000)
       input.onExerciseDone(score)
       return score
@@ -516,7 +523,7 @@ function engineTwinRunner(
         engine: codingSwarmEngine,
         target: app.origin,
         environment: 'local-lab',
-        capabilityTier: 2,
+        capabilityTier: opts.capabilityTier,
         goal: exerciseGoal(ex),
         personas: app.personas.map(p => ({
           id: p.id,
@@ -597,7 +604,7 @@ export function shardCommand(opts: MicroCliOptions, shard: MicroShard): string {
   const llm = opts.noLlm ? '--no-llm' : `--profile-filter ${pool.shellQuote(opts.profileFilter)}`
   const args =
     `--local --only ${ids} --concurrency ${opts.concurrency} --budget ${opts.budgetUsd} ` +
-    `--timeout-sec ${opts.timeoutSec} --stream-jsonl - ${llm}` +
+    `--timeout-sec ${opts.timeoutSec} --capability-tier ${opts.capabilityTier} --stream-jsonl - ${llm}` +
     (opts.stopOnFirstConfirm ? '' : ' --no-stop-on-first-confirm')
   return `KOVO_DATA_DIR=${REMOTE_DATA_DIR_EXPR} node ${SELF_SCRIPT} ${args}`
 }
@@ -631,13 +638,8 @@ function runShard(
   const { node } = shard
   const job = `micro-${shard.exercises.map(exerciseKey).join('-')}`
   const cli = ['remote-exec', '--host', node.host, '--node-name', node.name, '--job-name', job]
-  const child = spawn(
-    process.execPath,
-    [POOL_SCHEDULER, ...cli, '--cmd', shardCommand(opts, shard)],
-    {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  )
+  const args = [POOL_SCHEDULER, ...cli, '--cmd', shardCommand(opts, shard)]
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
   const scores: MicroExerciseScore[] = []
   createInterface({ input: child.stdout }).on('line', line => {
     const record = parseRecord(line)
@@ -661,9 +663,8 @@ async function runRemote(
   nodes: readonly MicroShardNode[],
 ): Promise<{ scores: MicroExerciseScore[]; missing: number }> {
   const done = createDoneSink(opts.streamJsonl, stdoutLine)
-  const outcomes = await Promise.all(
-    planShards(opts.exercises, nodes).map(s => runShard(opts, s, done)),
-  )
+  const shards = planShards(opts.exercises, nodes)
+  const outcomes = await Promise.all(shards.map(s => runShard(opts, s, done)))
   let missing = 0
   for (const o of outcomes) {
     const lost = o.shard.exercises.filter(ex => !o.scores.some(s => s.id === ex.id))
@@ -790,9 +791,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.exitCode = t.engineErrors > 0 || t.falsePositives > 0 || t.missing > 0 ? 1 : 0
     },
     (err: unknown) => {
-      process.stderr.write(
-        `run-micro-exercises: ${err instanceof Error ? err.message : String(err)}\n`,
-      )
+      const why = err instanceof Error ? err.message : String(err)
+      process.stderr.write(`run-micro-exercises: ${why}\n`)
       process.exitCode = err instanceof MicroUsageError ? 2 : 1
     },
   )
