@@ -35,6 +35,9 @@ export interface CodingSwarmToolHandlers {
   counter(name: string): void
 }
 
+/** Executables advertised to the model; `worker/Dockerfile`'s final smoke RUN version-checks each one. */
+export const ADVERTISED_CONTAINER_TOOLS = ['rg', 'jq', 'python3', 'sg', 'opengrep'] as const
+
 const BASH_TOOL: SwarmLlmToolDef = {
   type: 'function',
   function: {
@@ -47,7 +50,7 @@ const BASH_TOOL: SwarmLlmToolDef = {
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
       "Pipe successful builtin output to one stdin-only jq or rg filter in the workspace sandbox (for example `| rg '200'`).",
       'Builtin chaining, redirection and shell substitution are refused.',
-      'Available container tools: rg, jq, python3, ast-grep (sg), opengrep, /opt/kovo-worker/analyzers/call-graph.ts. ' +
+      `Available container tools: ${ADVERTISED_CONTAINER_TOOLS.map(t => (t === 'sg' ? 'ast-grep (sg)' : t)).join(', ')}. ` +
         'curl and wget are absent in the --network none container. Use kovo-run for all live HTTP.',
       'Other commands run in the workspace sandbox when one is bound; otherwise only read-only',
       '`ls [dir]`, `cat <file>`, `sed -n "A,Bp" <file>` are available. Large outputs are spilled to a file;',

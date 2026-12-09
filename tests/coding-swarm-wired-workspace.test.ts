@@ -7,6 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +22,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { RuntimeTranscriptTurn } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -340,5 +343,77 @@ describe('c41 W1-A wired workspace over the production seam bridge', () => {
     assert.equal(existsSync(ws.scratchDir), false)
     assert.equal(pool.stats().dedicated, 0)
     await assert.rejects(ws.sandbox.execBash({ command: 'true' }), /released|closed/)
+  })
+})
+
+describe('hosted (arena) runtime wires the same sticky workspace', () => {
+  it('mounts /kovo-scratch per worker and pipes explore spills through rg in the workspace (no 127)', async () => {
+    const server = createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(req.url === '/big' ? BIG_BODY : 'ok')
+    })
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const root = tempDir('hosted-ws-')
+    mkdirSync(join(root, 'repo'))
+    const commands: string[] = []
+    const mounts: { scratchDir?: string }[] = []
+    let closedSessions = 0
+    const rt = createKovoScanRuntime({
+      target: `${origin}/`,
+      repoDir: join(root, 'repo'),
+      shellSession: shellSession(undefined, commands),
+      workspaceSessions: {
+        async open(m) {
+          mounts.push({ ...(m.scratchDir ? { scratchDir: m.scratchDir } : {}) })
+          const s = shellSession(m.scratchDir, commands)
+          return { shellExec: s.shellExec, close: async () => void (closedSessions += 1) }
+        },
+      },
+      personas: { victim: { headers: { authorization: 'Bearer hosted-ws' } } },
+      llm: null,
+    })
+    try {
+      const controller = new AbortController()
+      const ws = await rt.openWorkspace!('w1', controller.signal)
+      assert.equal(ws.mountedAt, '/kovo-scratch')
+      const explore = "kovo-run <<'EOF'\nawait kovo.http('victim', 'GET /big')\nEOF"
+      const transcript: RuntimeTranscriptTurn[] = []
+      const result = await runMinimalCodingWorker({
+        rt: {
+          ...rt,
+          transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
+        },
+        llm: scriptedLlm([call(`${explore} | rg body:`), call('ls /kovo-scratch/exchanges')]),
+        board: new MinimalSwarmBoard(() => assert.fail('no board truncation expected')),
+        ledger: createSwarmRunLedger(),
+        workerId: 'w1',
+        area: 'api',
+        target: origin,
+        sessionId: 'hosted:w1',
+        scratchDir: ws.scratchDir,
+        workspace: ws,
+        signal: controller.signal,
+        admitTurn: () => true,
+        contextWindow: 200_000,
+        toolOutputMaxBytes: 16_000,
+      })
+      assert.equal(result.stopReason, 'finished')
+      const toolText = transcript.filter(t => t.role === 'tool').map(t => t.content)
+      assert.match(toolText[0]!, /^exit=0\n.*body: \/kovo-scratch\/exchanges\//)
+      assert.match(toolText[1]!, /^exit=0\n/)
+      assert.ok(!toolText.some(t => t.startsWith('exit=127')), toolText.join('\n---\n'))
+      assert.ok(commands.some(c => /^cat '?\/kovo-scratch\/last-run\.out'? \| /.test(c)))
+      const counters = rt.counters()
+      assert.equal(counters['workspace.container_opened'], 1)
+      assert.equal(counters['coding_swarm_minimal.tool.read_only'] ?? 0, 0)
+      assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir }])
+      await ws.release()
+      assert.equal(existsSync(ws.scratchDir), false)
+      assert.equal(closedSessions, 1)
+    } finally {
+      rt.dispose()
+      await new Promise(r => server.close(r))
+    }
   })
 })

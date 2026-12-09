@@ -9,15 +9,21 @@ import { channel } from 'node:diagnostics_channel'
 import {
   chmodSync,
   chownSync,
+  closeSync,
+  constants,
   existsSync,
+  fchmodSync,
+  fchownSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   realpathSync,
   rmSync,
   statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import {
   VERIFY_RPC_CONTAINER_DIR,
   VERIFY_RPC_CONTEXT_ENV,
@@ -88,13 +94,15 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv) {
   }
   try {
     chmodSync(root, 0o700)
-    // Precreate the spill directory so a host with a different UID can unlink worker-owned spills.
-    for (const dir of [scratchDir, join(scratchDir, 'outputs')]) {
+    // Precreate the spill and explore-archive directories so a host with a different UID can unlink worker-owned
+    // files. Setgid makes every host-written file inherit the shared worker group (`ensureWorkerReadablePath`
+    // then only adds the group read bit); `resolvePrivateWorkerDir` checks only the 0o777 permission bits.
+    for (const dir of [scratchDir, join(scratchDir, 'outputs'), join(scratchDir, 'exchanges')]) {
       mkdirSync(dir, { mode: 0o700 })
       if (uid === 0) chownSync(dir, WORKER_UID, WORKER_UID)
       else if (sharedGid !== null) {
         chownSync(dir, -1, sharedGid)
-        chmodSync(dir, 0o770)
+        chmodSync(dir, 0o2770)
       }
     }
     liveScratchDirs.add(root)
@@ -102,6 +110,45 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv) {
   } catch (error) {
     cleanup()
     throw error
+  }
+}
+
+/**
+ * Make one host-written file or directory under a worker scratch mount readable (directories: traversable) by the
+ * container UID 10001, from attested runtime values only (no env): a root host hands it to `10001:10001`; any other
+ * host copies the mount root's group (the shared worker group `prepareStickyScratchDir` set) and grants that group
+ * read (+ setgid on directories). A UID 10001 host already owns what it writes. "Other" bits are cleared, never
+ * widened. Symlinks, hard-linked files and paths resolving outside `mountRoot` are refused; every failure throws.
+ */
+export function ensureWorkerReadablePath(path: string, mountRoot: string): void {
+  const uid = process.getuid?.()
+  if (uid === undefined || uid === WORKER_UID) return
+  const root = realpathSync(mountRoot)
+  const parent = realpathSync(dirname(path))
+  if (!isWithinDir(root, parent))
+    throw new Error('Worker-readable path resolves outside its scratch mount.')
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  const fd = openSync(join(parent, basename(path)), flags)
+  try {
+    const st = fstatSync(fd)
+    const dir = st.isDirectory()
+    if (!dir && !(st.isFile() && st.nlink === 1)) {
+      throw new Error(
+        'Worker-readable scratch path must be a directory or a single-link regular file.',
+      )
+    }
+    if (uid === 0) {
+      if (st.uid !== WORKER_UID || st.gid !== WORKER_UID) fchownSync(fd, WORKER_UID, WORKER_UID)
+    } else {
+      const gid = statSync(root).gid
+      if (st.gid !== gid) fchownSync(fd, -1, gid)
+    }
+    const mode = st.mode & 0o7777
+    const grant = uid === 0 ? (dir ? 0o500 : 0o400) : dir ? 0o2050 : 0o040
+    const next = (mode | grant) & ~0o7
+    if (next !== mode) fchmodSync(fd, next)
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -150,13 +197,8 @@ function privateMountArgs(
   readonly: boolean,
   env: NodeJS.ProcessEnv,
 ): string[] {
-  const mount = resolveDoodMountArg(path, target, { readonly, env })
-  if (mount.startsWith('type=volume,')) return ['--mount', mount]
-  const source = mount.slice('type=bind,source='.length, mount.indexOf(',target='))
-  // The legacy bind syntax uses colons as delimiters. Docker's long syntax handles drive paths.
-  return source.includes(':')
-    ? ['--mount', mount]
-    : ['-v', `${source}:${target}:${readonly ? 'ro' : 'rw'}`]
+  // Long `--mount` syntax only: a missing bind source fails fast instead of Docker auto-creating a root-owned dir.
+  return ['--mount', resolveDoodMountArg(path, target, { readonly, env })]
 }
 
 export function resolveScratchMountArgs(

@@ -15,12 +15,15 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import type { RuntimeSandboxPort } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import {
   createLocalLoopbackReplBackend,
   createSandboxReplPool,
@@ -30,7 +33,10 @@ import {
   resolveWorkerSharedGid,
   workerContainerCreateArgs,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { prepareStickyScratchDir } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import {
+  prepareStickyScratchDir,
+  resolveScratchMountArgs,
+} from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import type { ExploreRpcServer } from '../src/server/verify/rpc/explore-rpc.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -141,11 +147,12 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
     const lane = await pool.acquire(signal, { scratchDir: first.scratchDir, surfaceDir })
     const [file] = readdirSync(captures)
     const args = readFileSync(join(captures, file!), 'utf8').split('\0').filter(Boolean)
-    const volumes = args.flatMap((arg, i) => (arg === '-v' ? [args[i + 1]!] : []))
+    const mounts = args.flatMap((arg, i) => (arg === '--mount' ? [args[i + 1]!] : []))
     const scratchRel = first.scratchDir.slice(root.length + 1)
-    assert.deepEqual(volumes, [
-      `/var/lib/kovo/scratch/${scratchRel}:/kovo-scratch:rw`,
-      '/var/lib/kovo/scratch/archive:/kovo-surface:ro',
+    assert.ok(!args.includes('-v'), 'legacy -v bind syntax would auto-create a missing source')
+    assert.deepEqual(mounts.slice(-2), [
+      `type=bind,source=/var/lib/kovo/scratch/${scratchRel},target=/kovo-scratch`,
+      'type=bind,source=/var/lib/kovo/scratch/archive,target=/kovo-surface,readonly',
     ])
     assert.equal(args[args.indexOf('--network') + 1], 'none')
     assert.equal(args[args.indexOf('--user') + 1], '10001:10001')
@@ -224,8 +231,173 @@ test('mount translation fails closed on tmpdir, world-writable, traversal, overl
       'type=volume,source=kovo_scratch,target=/kovo-surface,volume-subpath=archive,readonly',
     ),
   )
-  assert.ok(argv({}, scratch.scratchDir).includes(`${scratch.scratchDir}:/kovo-scratch:rw`))
+  assert.ok(
+    argv({}, scratch.scratchDir).includes(
+      `type=bind,source=${scratch.scratchDir},target=/kovo-scratch`,
+    ),
+  )
   assert.deepEqual(counts, [1])
+  // Static shape: every private mount is long-syntax `--mount type=bind|volume,...`, never `-v src:dst:rw`.
+  const shared = resolveWorkerSharedGid(env)
+  for (const mountEnv of [env, {}]) {
+    const out = resolveScratchMountArgs(
+      { scratchDir: scratch.scratchDir, surfaceDir },
+      mountEnv,
+      shared,
+    )
+    assert.ok(!out.includes('-v'))
+    out.forEach((arg, i) => {
+      if (arg.startsWith('type=')) assert.equal(out[i - 1], '--mount')
+      if (arg === '--mount')
+        assert.match(out[i + 1]!, /^type=(?:bind|volume),source=[^,]+,target=\//)
+    })
+    assert.equal(out.filter(a => a === '--mount').length, 2)
+  }
+})
+
+/** What UID 10001 (primary group 10001 + the shared worker group, if any) can read, from a host `stat`. */
+function workerCanRead(st: { uid: number; gid: number; mode: number }, mountGid: number): boolean {
+  if (st.uid === 10001) return (st.mode & 0o400) !== 0
+  if (st.gid === 10001 || st.gid === mountGid) return (st.mode & 0o040) !== 0
+  return (st.mode & 0o004) !== 0
+}
+
+test('host-written scratch files (last-run.out, outputs/turn-N spills, explore archive) are workerCanRead under umask 077', async () => {
+  const uid = process.getuid?.()
+  // Exercise a real chgrp when the host user has a supplementary group; else the shared group is the primary gid.
+  const alt = process.getgroups?.().find(g => g > 0 && g !== process.getgid?.())
+  using _env = withEnv({
+    KOVO_CONTAINER_SCRATCH_DIR: undefined,
+    KOVO_HOST_SCRATCH_DIR: undefined,
+    KOVO_WORKER_SCRATCH_VOLUME: undefined,
+    KOVO_WORKER_SHARED_GID: alt === undefined ? undefined : String(alt),
+  })
+  const previous = process.umask(0o077)
+  const scratch = prepareStickyScratchDir(process.env)
+  try {
+    const mountGid = statSync(scratch.scratchDir).gid
+    if (uid !== 0 && uid !== 10001) assert.equal(mountGid, resolveWorkerSharedGid(process.env))
+    const seen: string[] = []
+    const sandbox: RuntimeSandboxPort = {
+      async execBash({ command }) {
+        seen.push(command)
+        return { exitCode: 0, stdout: 'filtered', stderr: '' }
+      },
+    }
+    const workspace = {
+      scratchDir: scratch.scratchDir,
+      mountedAt: '/kovo-scratch',
+      sandbox,
+      release: async () => {},
+    }
+    const ws = new WorkerScratch(scratch.scratchDir, workspace)
+    const piped = await ws.pipeBuiltin('builtin output', ['jq', '.'], sandbox, true)
+    assert.deepEqual(piped, { exitCode: 0, text: 'filtered' })
+    assert.equal(seen[0], "cat '/kovo-scratch/last-run.out' | 'jq' '.'")
+    // A turn-N spill nested under `outputs/` (written by the host exactly as `shapeOutput` does).
+    const outputs = join(scratch.scratchDir, 'outputs')
+    const spill = join(outputs, 'turn-1.txt')
+    writeFileSync(spill, 'spilled')
+    ws.shareWithWorker(outputs, spill)
+    // An explore archive round: files written at 0640 (the archive writer's mode) and cited by container path.
+    const exchanges = join(scratch.scratchDir, 'exchanges')
+    for (const f of ['x1-e1.body', 'x1-e1.meta.json'])
+      writeFileSync(join(exchanges, f), '{}', { mode: 0o640 })
+    const archive = {
+      artifact: '/kovo-scratch/exchanges/x1-e1.body',
+      meta: '/kovo-scratch/exchanges/x1-e1.meta.json',
+    }
+    const ex = {
+      exchangeId: 'e1',
+      persona: 'p',
+      method: 'GET',
+      path: '/',
+      status: 200,
+      bytes: 2,
+      preview: '',
+    }
+    ws.shareExploreArchive([
+      {
+        ...ex,
+        archive: {
+          ...archive,
+          contentType: '',
+          bodyBytes: 2,
+          bodyDigest: '',
+          bodyTruncated: false,
+        },
+      },
+    ])
+    const files = [
+      'last-run.out',
+      'outputs/turn-1.txt',
+      'exchanges/x1-e1.body',
+      'exchanges/x1-e1.meta.json',
+    ]
+    for (const rel of files) {
+      const st = statSync(join(scratch.scratchDir, rel))
+      assert.ok(
+        workerCanRead(st, mountGid),
+        `${rel} mode ${(st.mode & 0o7777).toString(8)} gid ${st.gid}`,
+      )
+      assert.equal(st.mode & 0o7, 0, `${rel} never widens other bits`)
+    }
+    for (const dir of [scratch.scratchDir, outputs, exchanges]) {
+      const st = statSync(dir)
+      assert.ok(workerCanRead(st, mountGid) && (st.mode & 0o7) === 0, dir)
+    }
+    // The mount still passes the private-permission check (setgid on the precreated dirs is compatible).
+    const gidEnv = { KOVO_WORKER_SHARED_GID: process.env.KOVO_WORKER_SHARED_GID }
+    assert.equal(
+      statSync(scratch.scratchDir).mode & 0o2000,
+      uid === 0 || uid === 10001 ? 0 : 0o2000,
+    )
+    assert.ok(
+      argv(gidEnv, scratch.scratchDir).includes(
+        `type=bind,source=${scratch.scratchDir},target=/kovo-scratch`,
+      ),
+    )
+    // Archive refs outside the exchanges dir and symlinked paths fail closed instead of being chowned.
+    assert.throws(
+      () =>
+        ws.shareExploreArchive([
+          {
+            ...ex,
+            archive: {
+              ...archive,
+              artifact: '/kovo-scratch/../etc/x',
+              contentType: '',
+              bodyBytes: 0,
+              bodyDigest: '',
+              bodyTruncated: false,
+            },
+          },
+        ]),
+      /outside/,
+    )
+    symlinkSync(join(scratch.scratchDir, 'last-run.out'), join(outputs, 'link'))
+    assert.throws(() => ws.shareWithWorker(join(outputs, 'link')), /ELOOP|symbolic/)
+    // Unmounted scratch is host-only: sharing is a no-op.
+    new WorkerScratch(scratch.scratchDir, undefined).shareWithWorker(join(outputs, 'link'))
+  } finally {
+    process.umask(previous)
+    scratch.cleanup()
+  }
+})
+
+test('pipeBuiltin turns a sandbox exec failure into a model-visible bash error instead of throwing', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-pipe-sandbox-error-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const sandbox: RuntimeSandboxPort = {
+    async execBash() {
+      throw Object.assign(new Error('lease broken'), { status: 503 })
+    },
+  }
+  const ws = new WorkerScratch(dir, undefined)
+  assert.deepEqual(await ws.pipeBuiltin('out', ['jq', '.'], sandbox, false), {
+    exitCode: 1,
+    text: 'bash: sandbox error: Error (status 503): lease broken',
+  })
 })
 
 test('dedicated leases never wait on shared capacity, dispose on release, and are released by pool.close', async t => {
