@@ -46,6 +46,22 @@ export interface ReplayLlmTelemetry {
   readonly droppedCalls: number
 }
 
+/**
+ * The ONE strict-replay divergence check shared by warm-farm replay (`replay_llm_diverged`) and arena cassette
+ * playback (`cassette_replay_diverged`): `null` only when playback followed the recording exactly, else the non-zero
+ * `unmatched` / `outOfOrder` / `droppedCalls` / `remaining` (unserved recorded turns) counts as `key=n` pairs.
+ */
+export function replayDivergenceDetail(t: ReplayLlmTelemetry): string | null {
+  const counts: readonly (readonly [string, number])[] = [
+    ['unmatched', t.unmatched],
+    ['outOfOrder', t.outOfOrder],
+    ['droppedCalls', t.droppedCalls],
+    ['remaining', t.remaining],
+  ]
+  const diverged = counts.filter(([, n]) => n !== 0)
+  return diverged.length > 0 ? diverged.map(([k, n]) => `${k}=${n}`).join(' ') : null
+}
+
 export interface ReplayLlm {
   /** Model-profile base URL (`http://127.0.0.1:<port>/s/<session>/v1`). */
   readonly endpoint: string

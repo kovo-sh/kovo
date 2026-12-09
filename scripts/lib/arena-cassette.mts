@@ -33,7 +33,11 @@ import {
 import { buildResponsesPayload } from '../../src/server/app/kovo-scan-runtime-llm-wire.ts'
 import { resolveEnabledProfilesFromDataDir } from '../../src/server/app/kovo-scan-runtime-llm-pool.ts'
 import { parseResponsesRequest } from './synth-llm/world-tracker.ts'
-import { REPLAY_PROFILE_NAME, startReplayLlm } from './warm-farm-llm-replay.ts'
+import {
+  REPLAY_PROFILE_NAME,
+  replayDivergenceDetail,
+  startReplayLlm,
+} from './warm-farm-llm-replay.ts'
 
 /** Key-only wire config: `buildResponsesPayload` reads `model`/`reasoningEffort`; nothing here is ever sent. */
 const KEY_CONFIG: RuntimeLlmProfileConfig = {
@@ -91,7 +95,7 @@ export class ArenaCassetteError extends Error {
 
 /** Fail-closed reason when the replay wire saw a registered secret (parity: `warm-farm-cassette-replay.mjs`). */
 export const CASSETTE_SECRET_LEAK = 'cassette_secret_leak_detected' as const
-/** Fail-closed reason when strict playback did not follow the recording (unmatched / out-of-order / dropped calls). */
+/** Fail-closed reason when strict playback did not follow the recording (`replayDivergenceDetail`, shared). */
 export const CASSETTE_REPLAY_DIVERGED = 'cassette_replay_diverged' as const
 
 /** Cassette mode for the race from `--record-cassettes <dir>` / `--playback-cassettes <dir>` (mutually exclusive). */
@@ -186,7 +190,7 @@ const NO_CASSETTE: ArenaCellCassette = Object.freeze<ArenaCellCassette>({
 /**
  * Playback summary over the replay lane's wire telemetry (snapshotted at `close()`, before the listener stops).
  * Fails closed with `cassette_secret_leak_detected` when a registered secret reached the replay wire, and with
- * `cassette_replay_diverged` when strict replay silently diverged from the recording.
+ * `cassette_replay_diverged` when strict replay diverged from the recording (incl. unserved `remaining` turns).
  */
 function playbackFinalSummary(
   summary: ArenaCellCassetteSummary,
@@ -200,10 +204,10 @@ function playbackFinalSummary(
       `${CASSETTE_SECRET_LEAK}: ${secretLeaksDetected} registered secret(s) reached the replay wire for ${cellId}`,
       CASSETTE_SECRET_LEAK,
     )
-  if (unmatched + outOfOrder + droppedCalls > 0)
+  const diverged = replayDivergenceDetail(telemetry)
+  if (diverged)
     throw new ArenaCassetteError(
-      `${CASSETTE_REPLAY_DIVERGED}: ${cellId} replay diverged ` +
-        `(unmatched=${unmatched} outOfOrder=${outOfOrder} droppedCalls=${droppedCalls})`,
+      `${CASSETTE_REPLAY_DIVERGED}: ${cellId} replay diverged (${diverged})`,
       CASSETTE_REPLAY_DIVERGED,
     )
   return {
