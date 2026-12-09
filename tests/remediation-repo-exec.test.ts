@@ -117,6 +117,7 @@ test('Tier 1: pre-installed workspace runs offline, hardened, with no secrets in
   }
   const counters: string[] = []
   const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -146,6 +147,7 @@ test('Tier 1: pre-installed workspace runs offline, hardened, with no secrets in
   assert.ok(!existsSync(mountSource(args)), 'scratch disposed after the run')
 
   const failed = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -170,6 +172,7 @@ test('Tier 2: Phase 1 mounts ONLY manifest + lockfile behind the egress proxy; P
     return ok()
   }
   const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: repo,
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -226,7 +229,7 @@ test('Tier 3: per-project opt-out returns toolchain_unavailable, never passed, a
     command: 'npm test',
     image: 'kovo-worker:test',
     cacheDir: tempDir('repo-exec-cache-'),
-    allowPublicRegistryDeps: false,
+    registryPolicy: 'offline_only',
     docker: () => assert.fail('opt-out must not start any container'),
     egress: () => assert.fail('opt-out must not open egress'),
     onCounter: c => counters.push(c),
@@ -241,6 +244,7 @@ test('Tier 3: per-project opt-out returns toolchain_unavailable, never passed, a
 
 test('Tier 3: private-registry install failure surfaces egress denials as toolchain_unavailable', async () => {
   const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: makeRepo(NPM_REPO),
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -258,6 +262,7 @@ test('Tier 3: private-registry install failure surfaces egress denials as toolch
   assert.match(res.stderr, /\[egress denied\] npm\.internal\.corp:443/)
 
   const noDocker = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: makeRepo({ ...NPM_REPO, 'node_modules/x.js': '' }),
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -268,6 +273,7 @@ test('Tier 3: private-registry install failure surfaces egress denials as toolch
   assert.match(noDocker.reason!, /^docker_unavailable/)
 
   const noLock = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: makeRepo({ 'src/app.js': '' }),
     command: 'npm test',
     image: 'kovo-worker:test',
@@ -290,6 +296,7 @@ test('lockfile-hash cache keying: identical lockfiles reuse Phase 1, changed loc
   const egressState = { opened: 0, closed: 0 }
   const run = (files: Record<string, string>) =>
     execInPatchedRepo({
+      registryPolicy: 'allow_public',
       repoDir: makeRepo(files),
       command: 'npm test',
       image: 'kovo-worker:test',
@@ -300,6 +307,7 @@ test('lockfile-hash cache keying: identical lockfiles reuse Phase 1, changed loc
   assert.equal((await run(NPM_REPO)).cacheHit, false)
   const counters: string[] = []
   const hit = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
     repoDir: makeRepo({ ...NPM_REPO, 'src/app.js': 'changed source does not change the key\n' }),
     command: 'npm test',
     image: 'kovo-worker:test',

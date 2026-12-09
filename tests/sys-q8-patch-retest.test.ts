@@ -412,6 +412,7 @@ test('Q8-1: Production Gate-6 composite retest reproduces on unpatched lab, conf
   })
 
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding,
     repo: 'svc',
@@ -571,6 +572,7 @@ test('Q8-2: Write-only composite chain detects 200-sanitized intermediate hop fi
   })
 
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding,
     repo: 'svc',
@@ -631,6 +633,7 @@ test('Q8-3: Production Gate-6 composite retest fails closed on precondition_chan
   })
 
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding,
     repo: 'svc',
@@ -712,6 +715,7 @@ test('Q8-4: Production Gate-6 composite retest detects still-reproducing chain (
   })
 
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding,
     repo: 'svc',
@@ -764,6 +768,7 @@ test('Q8-5: Composite retest fails closed on untrusted envelopeTrust (H-5) and m
 
   // H-5: untrusted envelopeTrust must withhold even if compositeReceipt is supplied!
   const untrustedRes = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding: { ...finding, replaySpecId: 'forged-unpersisted-spec-id' },
     repo: 'svc',

@@ -219,6 +219,7 @@ test('moved Gate-6 orchestration skips the lab when the host static gates reject
   const { reposDir } = makeRepos(t)
   let rebuilds = 0
   const res = await facade.generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: 'run-split-rejected',
     finding,
     repo: 'svc',
@@ -277,6 +278,7 @@ test('moved Gate-6 orchestration fails closed on a lab rebuild error and restore
     grant: makeGrant(),
   } as unknown as PatchLabRetestContext
   const res = await facade.generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: lr.runId,
     finding,
     repo: 'svc',

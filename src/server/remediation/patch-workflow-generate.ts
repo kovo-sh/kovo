@@ -209,6 +209,7 @@ function hopReplaySuccessResult(
   const { replayedBrowserTraceIds, asyncPollRecords, ablationByEdge, pollByEdge } = acc
   const { reboundValueDigests } = acc
   return {
+    outcome: 'succeeded',
     entries,
     replayedExchangeIds,
     ...(oobEvents.length ? { oobEvents, replayedOobEventIds } : {}),
@@ -419,6 +420,7 @@ async function replayBrowserOnlyHop(
   try {
     const visit = await visitAndSignBrowserTrace(scope, browser, persona, visitPath)
     return {
+      outcome: 'succeeded',
       entries,
       browserTraces,
       replayedExchangeIds,

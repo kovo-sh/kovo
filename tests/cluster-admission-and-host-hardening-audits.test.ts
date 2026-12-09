@@ -1309,7 +1309,9 @@ describe('medium-severity audit fixes', () => {
 
     for (const tc of failureCases) {
       await assert.rejects(
-        () => generateAndReviewPatch({ runId: randomUUID(), finding, repo, reposDir: root, authorLlmCall: tc.authorLlmCall }),
+        () => generateAndReviewPatch({
+          registryPolicy: 'allow_public',
+          runId: randomUUID(), finding, repo, reposDir: root, authorLlmCall: tc.authorLlmCall }),
         tc.error,
         `${tc.name} must fail closed without a patch proposal`,
       )
@@ -1317,7 +1319,9 @@ describe('medium-severity audit fixes', () => {
 
     // Host static gates: a well-formed patch is approved statically but Gate 4 stays unverified (no reviewer claims
     // caller safety; only the Gate-6 before/after baseline replay can settle it).
-    const okRes = await generateAndReviewPatch({ runId: randomUUID(), finding, repo, reposDir: root, candidatePatch })
+    const okRes = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
+      runId: randomUUID(), finding, repo, reposDir: root, candidatePatch })
     assert.equal(okRes.status, 'approved', okRes.reviewNotes)
     assert.equal(okRes.callerCompatibility, 'needs_operator_step')
     assert.equal(okRes.gates.find(g => g.gate === 4)?.passed, false)
@@ -1333,6 +1337,7 @@ describe('medium-severity audit fixes', () => {
       '',
     ].join('\n')
     const unrelatedRes = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: randomUUID(),
       finding,
       repo,
@@ -1344,6 +1349,7 @@ describe('medium-severity audit fixes', () => {
 
     // Gate 3: an author-inventoried sibling route left uncovered MUST reject, whatever the rest of the patch claims.
     const siblingRes = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: randomUUID(),
       finding,
       repo,

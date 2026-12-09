@@ -349,6 +349,7 @@ for (const fw of FRAMEWORKS) {
     }
 
     const breaking = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       ...base,
       candidatePatch: candidate(fw, fw.breaking),
     })
@@ -366,7 +367,11 @@ for (const fw of FRAMEWORKS) {
     )
     assert.equal(readFileSync(join(lab.liveDir, fw.file), 'utf8'), fw.source, 'lab rolled back')
 
-    const valid = await generateAndReviewPatch({ ...base, candidatePatch: candidate(fw, fw.fix) })
+    const valid = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
+      ...base,
+      candidatePatch: candidate(fw, fw.fix),
+    })
     assert.equal(valid.status, 'approved', valid.reviewNotes)
     assert.equal(valid.dynamicRetestVerdict, 'fixed')
     assert.equal(valid.callerCompatibility, 'attacker_only')
@@ -384,6 +389,7 @@ test('a baseline already unhealthy on the unpatched lab is never blamed on the p
   const fw = FRAMEWORKS[0]!
   const lab = makeLab(t, fw, { ownerAlwaysFails: true })
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: lab.labRetest.runId,
     finding: lab.finding,
     repo: 'app',
@@ -430,6 +436,7 @@ test('LLM author uses rg/read, gets the real Gate-6 regression verbatim, and rep
   ]
   const counters: string[] = []
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: lab.labRetest.runId,
     finding: lab.finding,
     repo: 'app',
@@ -475,6 +482,7 @@ test('author repeating an already-tested diff ends the loop (no progress) with t
     rationale: 'Deny.',
   })
   const res = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: lab.labRetest.runId,
     finding: lab.finding,
     repo: 'app',
@@ -565,6 +573,7 @@ test('Gate 6 retests a stored prove artifact via retestProveScript (unpatched co
   const counters: string[] = []
   const run = (fixAfter: string) =>
     generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId,
       finding: {
         id: findingId,
