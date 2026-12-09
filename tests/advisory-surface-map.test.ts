@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  HostCompletionGate,
-  HostCoverageLedger,
-} from '../src/server/core/coverage/host-coverage-ledger.ts'
+import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
   buildAdvisorySurfaceMap,
   buildMinimalSwarmSystemPrompt,
   renderAdvisorySurfaceMap,
-  selectBackstopUntouchedFamilies,
 } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
-import {
-  yieldToCoverage,
-  type SwarmCoveragePort,
-} from '../src/server/engine/coding-swarm/coverage-yield.ts'
 
 const TARGET = 'http://app.test'
 
@@ -37,24 +29,10 @@ function seededCoverage(
       paramSlots: [],
     })),
   )
-  const gate = new HostCompletionGate(ledger)
-  const port: SwarmCoveragePort & { setFamilyPriorityRanks: typeof gate.setFamilyPriorityRanks } = {
-    register: ledger.register.bind(ledger),
-    settle: ledger.settle.bind(ledger),
-    frontier: () => ledger.frontier(),
-    yieldDecision: () => ledger.yieldDecision(),
-    requestYieldOrComplete: id => gate.requestYieldOrComplete(id),
-    claimNextObligation: id => gate.claim(id),
-    setFamilyPriorityRanks: gate.setFamilyPriorityRanks.bind(gate),
-  }
   return {
     ledger,
-    gate,
-    port,
-    dispose: () => {
-      gate.dispose()
-      ledger.dispose()
-    },
+    port: { frontier: () => ledger.frontier() },
+    dispose: () => ledger.dispose(),
   }
 }
 
@@ -168,95 +146,6 @@ describe('Advisory Surface Map', () => {
     assert.ok(p1.includes('Server Actions'))
     assert.ok(p1.includes('kovo-run --prove'))
     assert.ok(p1.includes('kovo-board'))
-  })
-
-  it('steers early-stopping workers toward untouched high-ranked families via the non-idle backstop', async () => {
-    const cov = seededCoverage([
-      { method: 'POST', pathTemplate: '/api/v1/alpha' },
-      { method: 'POST', pathTemplate: '/api/v1/bravo' },
-      { method: 'POST', pathTemplate: '/api/v1/charlie' },
-      { method: 'POST', pathTemplate: '/api/v1/delta' },
-    ])
-    const board = new MinimalSwarmBoard(() => {})
-    const counters = new Map<string, number>()
-    try {
-      const ranks = new Map<string, number>([
-        ['/api/v1/delta', 0],
-        ['/api/v1/charlie', 1],
-        ['/api/v1/bravo', 2],
-        ['/api/v1/alpha', 3],
-      ])
-      cov.port.setFamilyPriorityRanks(ranks)
-
-      // w1 starts on /api/v1/delta; w2 already confirmed /api/v1/charlie on the peer board.
-      const first = cov.port.claimNextObligation('w1')
-      assert.equal(first?.kind, 'obligation')
-      board.touchFamily('w1', '/api/v1/delta')
-      board.markConfirmed('w2', 'obligation:POST:/api/v1/charlie@alice', {
-        oracle: 'bola',
-        subject: 'POST /api/v1/charlie',
-        receiptId: 'rcpt-charlie-1',
-      })
-
-      const preMap = buildAdvisorySurfaceMap({
-        frontier: cov.port.frontier(),
-        familyPriorityRanks: ranks,
-        board,
-      })
-      assert.deepEqual(
-        selectBackstopUntouchedFamilies(preMap).map(f => f.family),
-        ['/api/v1/bravo', '/api/v1/alpha'],
-      )
-
-      // w1 tries to exit early -> non-idle backstop steers it to /api/v1/bravo and /api/v1/alpha,
-      // skipping already-touched /api/v1/delta and already-confirmed /api/v1/charlie.
-      const next = await yieldToCoverage(
-        {
-          coverage: cov.port,
-          workerId: 'w1',
-          signal: new AbortController().signal,
-          board,
-          familyPriorityRanks: ranks,
-        },
-        (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-      )
-      assert.equal(next.kind, 'work')
-      const backstopIdx = next.content.indexOf('untouched high-priority families remaining')
-      assert.ok(backstopIdx > 0, 'backstop nudge must include untouched families section')
-      const backstopSection = next.content.slice(backstopIdx)
-      const bravoPos = backstopSection.indexOf('/api/v1/bravo')
-      const alphaPos = backstopSection.indexOf('/api/v1/alpha')
-      assert.ok(bravoPos > 0 && alphaPos > bravoPos, 'untouched families stay in ranked order')
-      assert.ok(!backstopSection.includes('/api/v1/delta'), 'already-touched family skipped')
-      assert.ok(!backstopSection.includes('/api/v1/charlie'), 'already-confirmed family skipped')
-      assert.equal(counters.get('coverage.backstop_nudge'), 1)
-
-      // w1 was only SUGGESTED /api/v1/bravo (it claimed /api/v1/charlie): a suggestion never marks a family touched,
-      // so w2's early stop still sees /api/v1/bravo (now its own claim) and /api/v1/alpha as untouched.
-      const nextW2 = await yieldToCoverage(
-        {
-          coverage: cov.port,
-          workerId: 'w2',
-          signal: new AbortController().signal,
-          board,
-          familyPriorityRanks: ranks,
-        },
-        (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-      )
-      assert.equal(nextW2.kind, 'work')
-      const w2Section = nextW2.content.slice(
-        nextW2.content.indexOf('untouched high-priority families remaining'),
-      )
-      assert.ok(w2Section.includes('/api/v1/alpha'))
-      assert.ok(
-        w2Section.includes('/api/v1/bravo'),
-        'suggested-but-unprobed family stays untouched',
-      )
-      assert.equal(nextW2.metadata.coverageWork, 'obligation:POST:/api/v1/bravo@alice')
-    } finally {
-      board.dispose()
-      cov.dispose()
-    }
   })
 })
 

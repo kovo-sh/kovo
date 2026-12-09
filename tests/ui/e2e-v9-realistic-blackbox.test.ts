@@ -3,7 +3,7 @@
  *
  * Locks in the StatusGator live-scan failure class end to end through the REAL product stack
  * (`Execution` -> `prepareRunForV9` Phase-0 -> `buildV9LiveSeam` -> `runCodingSwarmOnSeam` (the promoted
- * `coding-swarm-minimal` engine, `src/server/engine/coding-swarm/`) -> `RequestBroker` -> SQLite `Store` ->
+ * `coding-swarm-coordinator` engine, `src/server/engine/coding-swarm/`) -> `RequestBroker` -> SQLite `Store` ->
  * `scripts/serve.ts` -> Workflow UI), with $0 LLM and zero external network:
  *
  *   - 4 simultaneous loopback origins: `app` (HTML SPA + script + login form + >64 KB export),

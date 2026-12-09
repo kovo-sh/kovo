@@ -6,7 +6,7 @@
  * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt and
  * lease counts) — never target names, semantic words, or numeric caps. Without a model ranking, tier semantics are
  * preserved: diversity only reorders rows inside one impact tier. An optional model-ranked family order
- * (`FamilyPriorityRanks`, produced once per run by `llm-route-triage.ts`) becomes the primary key right after the
+ * (`FamilyPriorityRanks`, installed via the coverage port's `setFamilyPriorityRanks`) becomes the primary key right after the
  * anti-pileup family / protocol lease tallies, ahead of the keyword tier and attempt tallies; the structural order is
  * then only the unranked tie-breaker (and the whole `--no-llm` order). Static build-asset exclusion is not decided
  * here: every coverage caller routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
@@ -282,34 +282,6 @@ export function selectDiverseNextObligation<O extends PrioritizedObligation>(
   let best: O | undefined
   for (const c of candidates) if (best === undefined || index.compare(c, best) < 0) best = c
   return best
-}
-
-/**
- * Whether serving `chosen` put the model's ranking ahead of round-robin: `chosen`'s family is LLM-ranked and some
- * other `owed` row sits in an unranked or lower-ranked family with fewer family attempts (which the structural
- * order would have served first). Family attempt tallies come from `chosen` plus `owed` (the open frontier).
- * Always `false` without ranks (`--no-llm`). Feeds the `coverage.llm_rank_served_first` counter.
- */
-export function llmRankServedFirst(
-  chosen: PrioritizedObligation,
-  owed: Iterable<PrioritizedObligation>,
-  familyPriorityRanks: FamilyPriorityRanks,
-): boolean {
-  if (familyPriorityRanks.size === 0) return false
-  const rows = [...owed]
-  const index = new DiversityIndex(
-    rows.some(o => o.key === chosen.key) ? rows : [chosen, ...rows],
-    [],
-    familyPriorityRanks,
-  )
-  const family = index.shape(chosen).family
-  if (!familyPriorityRanks.has(family)) return false
-  const rank = index.rank(family)
-  const attempts = tally(index.familyAttempts, family)
-  return rows.some(o => {
-    const other = index.shape(o).family
-    return index.rank(other) > rank && tally(index.familyAttempts, other) < attempts
-  })
 }
 
 /**

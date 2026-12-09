@@ -5,8 +5,8 @@
  *   (b) the hosted `/surface/` projection (`opId` written and read back), and the Next.js action lane gated on the
  *       anonymous landing exchange (a Next.js landing harvests a page-bound Server Action; a plain twin never dials);
  *   (c) `detectOperationProtocol` on full operation keys and bare protocol opIds;
- *   (d) the compact LLM route-triage catalog (protocol + distinct operation count, never a plain page POST),
- *       and the structural risk fallback (an RPC op never ranks below a bare page read).
+ *   (d) obligation families / namespaces keep the multiplex marker, and the structural risk order (an RPC op never
+ *       ranks below a bare page read).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -20,10 +20,6 @@ import {
 } from '../src/server/app/coding-surface-projector.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createRuntimeSurfaceBinding } from '../src/server/app/kovo-scan-runtime-surface.ts'
-import {
-  buildCompactRouteCatalog,
-  renderRouteCatalogPrompt,
-} from '../src/server/core/coverage/llm-route-triage.ts'
 import {
   computeObligationRiskScore,
   detectOperationProtocol,
@@ -254,7 +250,7 @@ describe('Next.js action lane gated on the anonymous landing exchange', () => {
   })
 })
 
-describe('protocol identity in route triage', () => {
+describe('protocol identity in route families', () => {
   it('(c) detectOperationProtocol reads full operation keys, bare opIds, and template suffixes', () => {
     assert.equal(detectOperationProtocol(PAGE, opKey('abc')), 'next-action')
     assert.equal(detectOperationProtocol('/', 'POST /#next-action:abc'), 'next-action')
@@ -271,32 +267,7 @@ describe('protocol identity in route triage', () => {
     assert.equal(detectOperationProtocol('/settings#section'), 'rest')
   })
 
-  it('(d) the catalog surfaces Server Actions as a protocol family with a distinct-operation count', () => {
-    const catalog = buildCompactRouteCatalog([
-      { method: 'GET', pathTemplate: PAGE },
-      ...ACTION_TEMPLATES,
-      { method: 'POST', pathTemplate: '/', opId: 'POST /#next-action:root1' },
-      { method: 'GET', pathTemplate: '/' },
-    ])
-    const page = catalog.find(e => e.family === '/environments/env1/surveys')
-    const actions = catalog.find(e => e.family === '/environments/env1/surveys#next-action')
-    assert.equal(page?.protocol, 'rest')
-    assert.deepEqual(page?.methods, ['GET'], 'Server Actions are not folded into the page family')
-    assert.equal(actions?.protocol, 'next-action')
-    assert.equal(actions?.operationIds?.length, ACTION_IDS.length)
-    assert.equal(actions?.namespace, '/environments#next-action')
-    assert.equal(catalog.find(e => e.family === '/#next-action')?.namespace, '/#next-action')
-    const prompt = renderRouteCatalogPrompt(catalog)
-    const line = prompt
-      .split('\n')
-      .find(l => l.startsWith('/environments/env1/surveys#next-action |'))
-    assert.ok(line?.includes('protocol=next-action | operations=3'), String(line))
-    for (const id of ACTION_IDS) assert.ok(line?.includes(`next-action:${id}`))
-    const pageLine = prompt.split('\n').find(l => l.startsWith('/environments/env1/surveys |'))
-    assert.ok(pageLine && !pageLine.includes('protocol='), 'plain REST lines stay unchanged')
-  })
-
-  it('obligation families / namespaces / risk keep the multiplex marker from the template suffix', () => {
+  it('(d) obligation families / namespaces / risk keep the multiplex marker from the template suffix', () => {
     const action = `${PAGE}#next-action:abc`
     assert.equal(extractRouteFamily(action, undefined), '/environments/env1/surveys#next-action')
     assert.equal(extractRouteFamily(PAGE, opKey('abc')), extractRouteFamily(action, undefined))

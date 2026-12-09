@@ -1,6 +1,6 @@
 /**
- * R13 hop-3 Rung-1 guard (<5s): multiplexed RPC wire templates reach the host coverage ledger, triage, and the
- * parallel claim wave.
+ * R13 hop-3 Rung-1 guard (<5s): multiplexed RPC wire templates reach the host coverage ledger and the parallel
+ * claim wave.
  *   (a) `seedFromProjection` seeds every multiplexed (`#next-action:` / `#gql:` / `#trpc:`) projected wire template, so
  *       those families have open obligations (before: route IR + sink hypotheses only, multiplexed families invisible);
  *   (b) concrete ids (25-char CUIDs, ULIDs) collapse through the canonical route normalizer into one family, and the
@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { buildCompactRouteCatalog } from '../src/server/core/coverage/llm-route-triage.ts'
 import {
   detectOperationProtocol,
   extractRouteFamily,
@@ -123,7 +122,7 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
     )
   })
 
-  test('every multiplexed family has open obligations and a non-REST catalog entry with operations', () => {
+  test('every multiplexed family has open obligations classified under its RPC protocol', () => {
     const { binding, counters } = seededBinding()
     assert.equal(counters['coverage.seeded.wire_templates'], 3, 'REST templates are not re-seeded')
     const { pending } = binding.port.frontier()
@@ -137,14 +136,16 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
       ),
     )
 
-    const catalog = buildCompactRouteCatalog(pending)
-    const entry = (family: string) => catalog.find(e => e.family === family)
-    const action = entry(ACTION_FAMILY)
-    assert.equal(action?.protocol, 'next-action')
-    assert.deepEqual(action?.operationIds, [`next-action:${ACTION_ID}`, 'action:removeTeam'].sort())
-    assert.equal(entry('/graphql#graphql')?.protocol, 'graphql')
-    assert.ok((entry('/graphql#graphql')?.operationIds?.length ?? 0) > 0)
-    assert.equal(entry('/api/trpc/team.delete')?.protocol, 'trpc')
+    const protocols = (family: string) => [
+      ...new Set(
+        pending
+          .filter(o => familyOf(o) === family)
+          .map(o => detectOperationProtocol(o.pathTemplate)),
+      ),
+    ]
+    assert.deepEqual(protocols(ACTION_FAMILY), ['next-action'])
+    assert.deepEqual(protocols('/graphql#graphql'), ['graphql'])
+    assert.deepEqual(protocols('/api/trpc/team.delete'), ['trpc'])
 
     // Engines fold the wire rows first: the id-normalized ledger rows of those same operations are not re-emitted.
     const reEmitted = coverageFrontierTemplates(binding.port, TEMPLATES).map(t => t.pathTemplate)

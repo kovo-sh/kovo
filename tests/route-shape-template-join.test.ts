@@ -8,7 +8,6 @@ import {
   kernelRoute,
   matchesTemplate,
 } from '../src/server/core/url/route-shape.ts'
-import { buildCompactRouteCatalog } from '../src/server/core/coverage/llm-route-triage.ts'
 import {
   buildCoverageGapReport,
   formatCoverageGapMarkdown,
@@ -53,15 +52,6 @@ describe('route shape views', () => {
     assert.equal(matchesTemplate('/orgs/{orgId}/items/:itemId', '/orgs/42/users/99'), false)
     assert.equal(matchesTemplate('/orgs/{orgId}', '/orgs/42/items/99'), false)
     assert.equal(matchesTemplate('/Orgs/{orgId}', '/orgs/42'), false)
-  })
-
-  test('route triage catalog keeps raw param-named templates in samplePaths', () => {
-    const [entry] = buildCompactRouteCatalog([
-      { method: 'GET', pathTemplate: '/orgs/{orgId}/items/{itemId}' },
-      { method: 'GET', pathTemplate: '/orgs/7/items/9' },
-    ])
-    assert.deepEqual(entry!.samplePaths, ['/orgs/{id}/items/{id}', '/orgs/{orgId}/items/{itemId}'])
-    assert.equal(entry!.parameterized, true)
   })
 })
 

@@ -10,9 +10,6 @@
  *     families (plus live wire / `/surface/` templates and `opId`s) together with peer-board touch/confirmation status,
  *     separated into (a) suggested starting focus for this worker, (b) untouched high-priority families, and
  *     (c) already-claimed / confirmed families on the peer board.
- *   - `selectBackstopUntouchedFamilies` / `renderBackstopUntouchedSection`: feeds the non-idle Earned Completion
- *     backstop (`coverage-yield.ts`) so an early-stopping worker pivots to untouched high-ranked families instead of
- *     stalling on a single stale endpoint.
  *
  * Compiled Next.js Server Actions (`#next-action:<40|42-hex>` opIds harvested from live page chunks) render FIRST in a
  * dedicated wire-ready section (page path, `Next-Action` id, export name); while any exist, uncompiled static
@@ -436,33 +433,4 @@ export function renderAdvisorySurfaceMap(
     : 'full map truncated at physical brief byte ceiling'
   const bounded = renderHeadWithinBytes(lines, opts.maxBytes, hint)
   return { text: bounded.text, fullText, omitted: bounded.omitted }
-}
-
-/**
- * Untouched high-priority families for the non-idle Earned Completion backstop: skips every family already touched
- * or confirmed on the peer board (by any worker, including self and deterministic floor).
- */
-export function selectBackstopUntouchedFamilies(
-  map: AdvisorySurfaceMap,
-): readonly AdvisoryFamilyEntry[] {
-  return map.families.filter(f => f.touchedBy.length === 0 && f.confirmedCount === 0)
-}
-
-/** Render the non-idle backstop steer block pointing an early-stopping worker at untouched high-ranked families. */
-export function renderBackstopUntouchedSection(
-  untouched: readonly AdvisoryFamilyEntry[],
-  maxBytes?: number,
-): string {
-  if (untouched.length === 0) return ''
-  const lines: string[] = [
-    'Advisory Surface Map — untouched high-priority families remaining (non-idle backstop):',
-    ...untouched.map(e => `- ${renderAdvisoryFamilyLine(e)}`),
-    'Do not stall on a single stale endpoint: pivot freely to any untouched high-priority family above or related cross-file auth/tenancy logic, post a brief claim with kovo-board, and prove every real defect with kovo-run --prove.',
-  ]
-  if (maxBytes === undefined) return lines.join('\n')
-  return renderHeadWithinBytes(
-    lines,
-    maxBytes,
-    'additional untouched families omitted at brief byte ceiling',
-  ).text
 }

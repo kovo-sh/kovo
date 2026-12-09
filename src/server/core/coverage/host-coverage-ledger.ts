@@ -116,7 +116,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   private seedsRejected = 0
   private staticAssetSeedsSkipped = 0
   private progressEpoch = 0
-  /** Run-scoped model route-family ranking (`llm-route-triage.ts`); empty = structural ordering only. */
+  /** Run-scoped model route-family ranking (`setFamilyPriorityRanks`); empty = structural ordering only. */
   private familyRanks: FamilyPriorityRanks = new Map()
   private readonly ports: HostCoverageLedgerPorts
   readonly whiteBox: boolean

@@ -71,9 +71,9 @@ export const SHARED_SPINE_RULE_TEXT = `R5 scope extension: engine-local surface 
   a diff under src/server/experiments/coding-swarm-*/** (or another engine wrapper) that re-implements a shared-spine
   classifier instead of importing it: hand-rolled static-asset regexes or suffix checks (.js/.css/font/image
   extensions, _next/static, /static/ dirs), hand-rolled protocol checks (next-action: prefixes, graphql/gql:, trpc,
-  jsonrpc path or opId tests), local route-family/namespace keys, or local LLM route-triage / prove choreography.
+  jsonrpc path or opId tests), local route-family/namespace keys, or local prove choreography.
   The single owners are core/discovery/harvest-route-class.ts (hasStaticAssetExtension), core/coverage/obligation-priority.ts
-  (detectOperationProtocol, extractRouteFamily, wireTemplateIdentity), core/coverage/llm-route-triage.ts,
+  (detectOperationProtocol, extractRouteFamily, wireTemplateIdentity),
   verify/coding-prove/**, and engine/coding-swarm/seam-runtime-bridge.ts; engines differ ONLY in coordination
   topology. Allowlist: mapping the shared OperationProtocol onto an engine enum, comparing an already-classified
   protocol value, and comments/docs. tests/engine-surface-parity-contract.test.ts pins the parity.`

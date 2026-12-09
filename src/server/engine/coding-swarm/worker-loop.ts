@@ -19,7 +19,6 @@ import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
-import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
 import {
   collectSurfaceJsonlOps,
   writeSurfaceJsonl,
@@ -40,8 +39,6 @@ import { parseKovoRunArgv, renderExploreRun, renderProveRun } from './kovo-run-r
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
 import { renderBoardDelta, renderBoardEntry } from './board.ts'
-import { renderCoverageWork, yieldToCoverage } from './coverage-yield.ts'
-import type { CoverageStopReason, CoverageWorkItem, SwarmCoveragePort } from './coverage-yield.ts'
 import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
 import {
   CODING_SWARM_TOOLS,
@@ -120,12 +117,6 @@ export interface MinimalWorkerOptions {
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
   readonly toolOutputMaxBytes: number
-  /** Host earned-completion barrier (`rt.coverage`): a text-only reply yields to it instead of ending the session. */
-  readonly coverage?: SwarmCoveragePort
-  /** Coverage work item this worker was spawned on (rendered into its opening turn). */
-  readonly assignment?: CoverageWorkItem
-  /** Optional LLM route-family triage ranks feeding the Advisory Surface Map and backstop. */
-  readonly familyPriorityRanks?: FamilyPriorityRanks
   /** Optional distinct starting focus family assigned to this worker slot (hint, not a lock-in). */
   readonly suggestedFocusFamily?: string
   /** Live steering queue (coordinator `message_worker`): drained at each turn boundary into one appended user turn. */
@@ -144,7 +135,6 @@ export type MinimalWorkerStopReason =
   | 'budget'
   | 'aborted'
   | 'empty_response'
-  | CoverageStopReason
 
 export interface MinimalWorkerResult {
   readonly workerId: string
@@ -196,8 +186,6 @@ class MinimalCodingWorker {
   private lastAssistantText = ''
   /** Turns served in the current (post-reset) conversation. */
   private sessionTurns = 0
-  /** Current coverage work item (re-briefed on a checkpoint reset). */
-  private work: CoverageWorkItem | undefined
   /** `kovo-run` explore scripts by id (`r<N>`), oldest first; total bytes bounded by the session brief budget. */
   private readonly exploreScripts = new Map<string, string>()
   private exploreScriptBytes = 0
@@ -221,7 +209,6 @@ class MinimalCodingWorker {
     this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
     this.systemPrompt = buildMinimalSwarmSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
-    this.work = o.assignment
     this.activity = o.activity ?? new WorkerActivity()
     const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
     this.progress = !bound
@@ -317,23 +304,9 @@ class MinimalCodingWorker {
           await this.append({ role: 'user', content: textOnly.notice }, { metadata })
           continue
         }
-        // Text-only reply: the host barrier (if bound) steers toward untouched families or settles the worker.
-        const next = await yieldToCoverage(
-          {
-            ...this.o,
-            wireTemplates: this.o.rt.vault.listTemplates(),
-            surfaceTemplates: this.o.rt.surface.read()?.templates ?? [],
-          },
-          this.toolHandlers.counter,
-        )
-        if (next.kind === 'stop') {
-          const empty = textOnly.kind === 'exhausted' && next.reason === 'finished'
-          stopReason = empty ? 'empty_response' : next.reason
-          break
-        }
-        this.work = next.work
-        await this.append({ role: 'user', content: next.content }, { metadata: next.metadata })
-        continue
+        // Text-only reply ends the session; exhausted empty-glitch retries settle as `empty_response`.
+        stopReason = textOnly.kind === 'exhausted' ? 'empty_response' : 'finished'
+        break
       }
       for (const call of res.toolCalls) await this.executeToolCall(call)
     }
@@ -385,20 +358,18 @@ class MinimalCodingWorker {
    * drop is counted and stays readable in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
    */
   private async openingUser(cp?: CheckpointBrief): Promise<string> {
-    const { board, workerId, area, scratchDir, rt, coverage } = this.o
+    const { board, workerId, area, scratchDir, rt } = this.o
     const snapshot = board.snapshotDelta(0)
     this.seenSeq = snapshot.seq
     const entries = (own: boolean) =>
       snapshot.entries.filter(e => (e.workerId === workerId) === own).map(renderBoardEntry)
-    const work = this.work ? renderCoverageWork(this.work) : ''
-    const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, work, cp?.header ?? '']
+    const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, cp?.header ?? '']
     const tail =
       'Orient with the starting focus and Advisory Surface Map, inspect auth/tenancy logic and cross-file flows freely, post brief claims/discoveries with kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads are exhausted.'
     const surfaceInput = {
-      frontier: coverage?.frontier() ?? null,
+      frontier: null,
       wireTemplates: rt.vault.listTemplates(),
       surfaceTemplates: rt.surface.read()?.templates ?? [],
-      ...(this.o.familyPriorityRanks ? { familyPriorityRanks: this.o.familyPriorityRanks } : {}),
     }
     const rawOps = collectSurfaceJsonlOps(surfaceInput)
     const surfaceJsonl = rawOps.length > 0 ? await writeSurfaceJsonl(scratchDir, rawOps) : null

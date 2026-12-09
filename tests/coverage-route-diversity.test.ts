@@ -321,7 +321,7 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
   })
 })
 
-describe('model route-family ranks (llm-route-triage) drive within-tier claim order', () => {
+describe('model route-family ranks drive within-tier claim order', () => {
   const RANKED = [`${V1}/webhooks`, `${V1}/teams`, `${V1}/surveys`]
   const ranksOf = (families: readonly string[]) => new Map(families.map((f, i) => [f, i]))
 

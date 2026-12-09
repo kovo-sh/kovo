@@ -2,7 +2,7 @@
  * Single raw `/kovo-scratch/surface.jsonl` writer: one JSON line per distinct operation the host knows about (open
  * coverage obligations, broker-captured wire templates, projected `/surface/` templates), with the verbatim
  * param-preserving path template, the `canonicalRoute` shape, the opId-aware family, the protocol, the LLM triage rank
- * (`llm-route-triage.ts`; `null` when unranked) and provenance.
+ * (`FamilyPriorityRanks`; `null` when unranked) and provenance.
  *
  * Raw host facts, not a ranking: operations are ordered by a stable lexical key only. The model filters and orders
  * them itself (`jq -c 'select(.rank != null)' surface.jsonl | sort_by(.rank)`, `rg '"method":"DELETE"'`). No item caps;

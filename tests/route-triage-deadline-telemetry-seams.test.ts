@@ -1,7 +1,7 @@
 /**
  * R12 hop-3 hollow-seam guards (Rung-1, <5s):
- *   (a) the hosted coverage port (`createRuntimeCoverageBinding`) is a family-rank sink, so a one-call LLM route
- *       triage (`rankRouteFamiliesWithLlm`) can install its ranking and the claim order follows it;
+ *   (a) the hosted coverage port (`createRuntimeCoverageBinding`) accepts a model route-family ranking via
+ *       `setFamilyPriorityRanks`, and the claim order follows it over the structural demotion;
  *   (b) an armed arena cell hands the engine its real abort signal and absolute deadline (`engineStop`), so adaptive
  *       lane ramping and `[host progress]` see the cell's wall clock instead of `/none`;
  *   (c) executed workspace shell commands (source reads) count toward `explores_since_prove` in the append-only
@@ -16,13 +16,6 @@ import { after, describe, test } from 'node:test'
 
 import { createArenaRaceStop } from '../scripts/lib/arena-graceful-stop.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import {
-  acceptsFamilyRanks,
-  buildCompactRouteCatalog,
-  createRouteTriageCallerFromSwarmLlm,
-  rankRouteFamiliesWithLlm,
-  ROUTE_TRIAGE_SYSTEM_PROMPT,
-} from '../src/server/core/coverage/llm-route-triage.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import {
@@ -47,7 +40,7 @@ const fresh = (prefix: string): string => {
   return d
 }
 
-// ---- (a) LLM route triage reaches the hosted claim order ----------------------------------------------------------
+// ---- (a) model route-family ranks reach the hosted claim order ----------------------------------------------------
 
 const rec = (method: string, path: string, guardChain: string[]) => ({
   opKey: `http:${method} ${path}`,
@@ -110,8 +103,8 @@ const claimedFamily = (binding: ReturnType<typeof seededBinding>, workerId: stri
   return extractRouteFamily(item.obligation.pathTemplate, undefined)
 }
 
-describe('hosted coverage port accepts the LLM route triage ranking', () => {
-  test('setFamilyPriorityRanks is wired and the ranked authenticated family is claimed first', async () => {
+describe('hosted coverage port accepts a model route-family ranking', () => {
+  test('setFamilyPriorityRanks is wired and the ranked authenticated family is claimed first', () => {
     const baseline = seededBinding()
     assert.notEqual(
       claimedFamily(baseline, 'w0'),
@@ -120,22 +113,7 @@ describe('hosted coverage port accepts the LLM route triage ranking', () => {
     )
 
     const binding = seededBinding()
-    assert.equal(acceptsFamilyRanks(binding.port), true, 'the hosted port is a family-rank sink')
-    const prompts: string[] = []
-    const { pending, blocked } = binding.port.frontier()
-    const triage = await rankRouteFamiliesWithLlm({
-      catalog: buildCompactRouteCatalog([...pending, ...blocked]),
-      callLlm: createRouteTriageCallerFromSwarmLlm({
-        async complete(req) {
-          const system = req.messages.find(m => m.role === 'system')?.content ?? ''
-          prompts.push(system)
-          return { text: JSON.stringify({ rankedFamilies: [MANAGEMENT] }) }
-        },
-      }),
-    })
-    assert.deepEqual(prompts, [ROUTE_TRIAGE_SYSTEM_PROMPT], 'exactly one triage call')
-    assert.equal(triage.ok, true)
-    binding.port.setFamilyPriorityRanks(triage.familyPriorityRanks)
+    binding.port.setFamilyPriorityRanks(new Map([[MANAGEMENT, 0]]))
     assert.equal(claimedFamily(binding, 'w1'), MANAGEMENT)
   })
 })

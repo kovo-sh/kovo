@@ -29,8 +29,10 @@ import {
   type RouteSurfaceSeed,
   type SinkSurfaceSeed,
 } from '../core/coverage/host-coverage-ledger.ts'
-import type { FamilyRankSink } from '../core/coverage/llm-route-triage.ts'
-import { operationProtocolOpId } from '../core/coverage/obligation-priority.ts'
+import {
+  operationProtocolOpId,
+  type FamilyPriorityRanks,
+} from '../core/coverage/obligation-priority.ts'
 import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
 import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
 import type {
@@ -57,9 +59,14 @@ import {
 import { resolveOracleRoute, tenancyRouteForMethod } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
+/** A coverage port that accepts a model route-family ranking (claim order; the hosted completion gate). */
+export interface FamilyRankSink {
+  setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void
+}
+
 /**
- * `rt.coverage`: the ledger port plus the completion barrier, summary, resumable snapshot, and the rank sink the
- * one-call LLM route triage (`rankRouteFamiliesWithLlm`) installs its family ranking on (claim order).
+ * `rt.coverage`: the ledger port plus the completion barrier, summary, resumable snapshot, and the family-rank sink
+ * (`setFamilyPriorityRanks`) that orders claims.
  */
 export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort, FamilyRankSink {
   /** Two-phase quiescence barrier: `continue` with work, `park_quiescent` (await `wake`), or a terminal decision. */

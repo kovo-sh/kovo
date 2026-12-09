@@ -2,10 +2,10 @@
  * Engine surface-parity contract (`SHIFT-LEFT-VERTICAL-LADDER: a`, AGENTS.md *One shared runtime spine*).
  *
  * Coding-swarm engines may differ only in coordination topology: static-asset filtering, operation-protocol
- * classification, route-family identity, and the 1-call model route triage all come from the shared spine
- * (`core/discovery/harvest-route-class.ts`, `core/coverage/obligation-priority.ts`, `core/coverage/llm-route-triage.ts`).
- * This file feeds one realistic multi-protocol template set plus one deterministic triage reply through the shared
- * spine (catalog, `rankRouteFamiliesWithLlm` triage, ledger order) and asserts its surface decisions; it also walks the
+ * classification, route-family identity, and the family-rank claim order all come from the shared spine
+ * (`core/discovery/harvest-route-class.ts`, `core/coverage/obligation-priority.ts`).
+ * This file feeds one realistic multi-protocol template set plus one deterministic family-rank map through the shared
+ * spine (static filter, wire identity, ledger order) and asserts its surface decisions; it also walks the
  * TypeScript AST of the production Coordinator (`engine/coding-swarm/`, C43) and of any experiment engine to reject
  * hand-rolled static-asset / protocol classifiers and to pin that the Coordinator orders no host surface at all.
  * Hermetic, `$0`, well under 5s.
@@ -26,10 +26,6 @@ import {
   type FamilyPriorityRanks,
 } from '../src/server/core/coverage/obligation-priority.ts'
 import { buildAdvisorySurfaceMap } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
-import {
-  buildCompactRouteCatalog,
-  rankRouteFamiliesWithLlm,
-} from '../src/server/core/coverage/llm-route-triage.ts'
 import type {
   CoverageObligation,
   RuntimeWireTemplate,
@@ -56,15 +52,14 @@ const REST_FAMILY = '/api/v1/items'
 const ACTION_FAMILY = '/environments/env1/surveys#next-action'
 const GQL_FAMILY = '/graphql#graphql'
 /**
- * Deterministic triage reply. The top-ranked family is the unparameterized REST collection read, which the
+ * Deterministic model family ranking. The top-ranked family is the unparameterized REST collection read, which the
  * structural (`--no-llm`) order never places first (mutating RPC ops lead) — so the rank map, not structure, must move it.
  */
 const RANKED_FAMILIES = [REST_FAMILY, ACTION_FAMILY, GQL_FAMILY]
-const TRIAGE_REPLY = JSON.stringify({ rankedFamilies: RANKED_FAMILIES })
 
 /**
  * opId-only variant (vault / seed rows: `{ pathTemplate: '/graphql', opId: 'gql:...' }`): the multiplexed operations
- * carry their protocol opId ONLY in `opId`, never as a `#<opId>` path suffix. The triage ranks the GraphQL family
+ * carry their protocol opId ONLY in `opId`, never as a `#<opId>` path suffix. The ranking puts the GraphQL family
  * first, so an ordering that keys a family without its opId (collapsing it into `/graphql` / the page family) misses
  * the rank and leads with the REST row instead.
  */
@@ -76,22 +71,24 @@ const OPID_ONLY_TEMPLATES: readonly RuntimeWireTemplate[] = [
   { method: 'POST', pathTemplate: '/graphql', opId: 'gql:query:items' },
 ]
 const OPID_ONLY_RANKED = [GQL_FAMILY, ACTION_FAMILY, REST_FAMILY]
-const OPID_ONLY_REPLY = JSON.stringify({ rankedFamilies: OPID_ONLY_RANKED })
 
 interface Fixture {
   readonly templates: readonly RuntimeWireTemplate[]
-  readonly reply: string
+  readonly rankedFamilies: readonly string[]
 }
-const PATH_SUFFIX_FIXTURE: Fixture = { templates: TEMPLATES, reply: TRIAGE_REPLY }
-const OPID_ONLY_FIXTURE: Fixture = { templates: OPID_ONLY_TEMPLATES, reply: OPID_ONLY_REPLY }
+const PATH_SUFFIX_FIXTURE: Fixture = { templates: TEMPLATES, rankedFamilies: RANKED_FAMILIES }
+const OPID_ONLY_FIXTURE: Fixture = {
+  templates: OPID_ONLY_TEMPLATES,
+  rankedFamilies: OPID_ONLY_RANKED,
+}
 
 const familyOf = (t: { readonly pathTemplate: string; readonly opId?: string }): string =>
   extractRouteFamily(t.pathTemplate, t.opId)
 
-// ---- shared-spine driver (catalog -> triage -> ledger order) -------------------------------------------------
+// ---- shared-spine driver (static filter -> wire identity -> ledger order) -------------------------------------
 
-/** Shared catalog of the open frontier + `rankRouteFamiliesWithLlm` triage, then the shared ledger order. */
-async function spineOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
+/** Open frontier (static assets dropped, rows keyed by wire identity), then the shared ledger order under `ranks`. */
+function spineOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
   const pending: CoverageObligation[] = fx.templates
     .filter(t => !hasStaticAssetExtension(t.pathTemplate))
     .map((t, i) => ({
@@ -109,40 +106,17 @@ async function spineOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) 
       lastReasonCode: null,
       receiptId: null,
     }))
-  let ranks: FamilyPriorityRanks = new Map()
-  if (useRanks) {
-    const triage = await rankRouteFamiliesWithLlm({
-      catalog: buildCompactRouteCatalog(pending),
-      callLlm: async () => fx.reply,
-    })
-    assert.ok(triage.ok, `triage applied (${triage.fallbackReason ?? triage.skippedReason})`)
-    ranks = triage.familyPriorityRanks
-  }
+  const ranks: FamilyPriorityRanks = useRanks
+    ? new Map(fx.rankedFamilies.map((family, rank) => [family, rank]))
+    : new Map()
   return { ordered: orderObligationsByDiversity(pending, pending, ranks), ranks }
 }
 
 // ---- behavioral parity ---------------------------------------------------------------------------------------
 
 describe('engine surface parity: the shared spine drives every engine surface decision', () => {
-  test('shared catalog drops the build chunk and keeps both same-page Server Actions in one next-action family', () => {
-    const catalog = buildCompactRouteCatalog(TEMPLATES)
-    assert.deepEqual(
-      catalog.map(e => [e.family, e.protocol]),
-      [
-        [REST_FAMILY, 'rest'],
-        [ACTION_FAMILY, 'next-action'],
-        [GQL_FAMILY, 'graphql'],
-      ],
-    )
-    assert.deepEqual(catalog.find(e => e.family === ACTION_FAMILY)?.operationIds, [
-      ACTION_A,
-      ACTION_B,
-    ])
-  })
-
-  test('shared spine: static chunk dropped, both Server Actions kept, top-ranked family first', async () => {
-    const { ordered, ranks } = await spineOrder(true)
-    assert.deepEqual([...ranks.keys()], RANKED_FAMILIES)
+  test('shared spine: static chunk dropped, both Server Actions kept, top-ranked family first', () => {
+    const { ordered } = spineOrder(true)
     assert.equal(
       ordered.some(o => o.pathTemplate === STATIC_CHUNK),
       false,
@@ -154,22 +128,33 @@ describe('engine surface parity: the shared spine drives every engine surface de
         .sort(),
       [`/environments/env1/surveys#${ACTION_A}`, `/environments/env1/surveys#${ACTION_B}`],
     )
+    assert.deepEqual(
+      [
+        ...new Set(
+          ordered
+            .filter(o => detectOperationProtocol(o.pathTemplate) === 'next-action')
+            .map(familyOf),
+        ),
+      ],
+      [ACTION_FAMILY],
+      'both same-page Server Actions share one next-action family',
+    )
     assert.equal(familyOf(ordered[0]!), REST_FAMILY)
   })
 
-  test('the shared spine keeps the ranked family set, and the rank map (not structure) leads with the REST family', async () => {
-    const spine = await spineOrder(true)
+  test('the shared spine keeps the ranked family set, and the rank map (not structure) leads with the REST family', () => {
+    const spine = spineOrder(true)
     const families = (xs: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
       [...new Set(xs.map(familyOf))].sort()
     const expected = [...RANKED_FAMILIES].sort()
     assert.deepEqual(families(spine.ordered), expected)
     // The structural (`--no-llm`) order does not lead with the unparameterized REST read:
     // the shared ranking, not structure, is what moves it first.
-    assert.notEqual(familyOf((await spineOrder(false)).ordered[0]!), REST_FAMILY)
+    assert.notEqual(familyOf(spineOrder(false).ordered[0]!), REST_FAMILY)
   })
 })
 
-describe('engine surface parity: opId-only multiplexed rows keep their triage rank', () => {
+describe('engine surface parity: opId-only multiplexed rows keep their family rank', () => {
   const families = (xs: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
     [...new Set(xs.map(familyOf))].sort()
 
@@ -186,15 +171,14 @@ describe('engine surface parity: opId-only multiplexed rows keep their triage ra
     }
   })
 
-  test('the shared spine keys opId-only rows by familyOf and leads with the top-ranked RPC family', async () => {
-    const spine = await spineOrder(true, OPID_ONLY_FIXTURE)
-    assert.deepEqual([...spine.ranks.keys()], OPID_ONLY_RANKED)
+  test('the shared spine keys opId-only rows by familyOf and leads with the top-ranked RPC family', () => {
+    const spine = spineOrder(true, OPID_ONLY_FIXTURE)
     assert.deepEqual(families(spine.ordered), [...OPID_ONLY_RANKED].sort())
     assert.equal(familyOf(spine.ordered[0]!), GQL_FAMILY, 'top-ranked family')
   })
 
-  test('the worker advisory map ranks opId-only rows under their triage family and resolves RPC focus families', async () => {
-    const { ranks } = await spineOrder(true, OPID_ONLY_FIXTURE)
+  test('the worker advisory map ranks opId-only rows under their ranked family and resolves RPC focus families', () => {
+    const { ranks } = spineOrder(true, OPID_ONLY_FIXTURE)
     const map = buildAdvisorySurfaceMap({
       wireTemplates: OPID_ONLY_TEMPLATES,
       familyPriorityRanks: ranks,
@@ -333,7 +317,7 @@ describe('engine surface parity: the Coordinator and experiment engines never du
   // The Coordinator orders no host surface (its LLM chooses areas from source and live facts): it imports no host
   // route-bucketing / claim-order module, and from `obligation-priority.ts` only the shared protocol classifiers.
   test('coding-swarm-coordinator: imports no host route-bucketing / obligation-claim module', () => {
-    const bucketing = ['llm-route-triage.ts', 'host-coverage-ledger.ts']
+    const bucketing = ['host-coverage-ledger.ts']
     for (const { file, text } of coordinatorSources()) {
       const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
       for (const stmt of sf.statements) {
