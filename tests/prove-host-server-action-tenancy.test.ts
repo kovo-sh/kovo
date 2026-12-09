@@ -191,11 +191,11 @@ test('rewritten default handle fails closed with an accurate code; slug mint pas
   assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
 })
 
-test('slug format is victimCanary-only: other canary kinds fail fast as API misuse', async () => {
+test('canary format is closed: an unsupported mutationCanary format fails fast as API misuse', async () => {
   const h = await harness()
-  const out = await h.prove(`kovo.mint('mutationCanary', { format: 'slug' });`, 'write')
+  const out = await h.prove(`kovo.mint('mutationCanary', { format: 'phone' });`, 'write')
   assert.equal(out.confirmed, false)
-  assert.match(JSON.stringify(out), /only victimCanary accepts/)
+  assert.match(JSON.stringify(out), /only victimCanary \/ mutationCanary accept/)
 })
 
 function recorded(
