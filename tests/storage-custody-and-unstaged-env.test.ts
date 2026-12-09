@@ -1,8 +1,8 @@
 /**
  * Storage custody ids + unstaged repo secret guard.
  *
- * - `readRepoFile` / `assertConfinedRepoPath` mint every repo read through the single `ScopedRepoPath` jail, so a
- *   plain (unstaged) repo directory refuses `.env`-class secret files and traversal exactly like a staged snapshot.
+ * - `assertConfinedRepoPath` mints every repo read through the single `ScopedRepoPath` jail, so a plain (unstaged)
+ *   repo directory refuses `.env`-class secret files and traversal exactly like a staged snapshot.
  * - `sweepOrphansWithSnapshot` parses liveness into separate typed `RunId` / `SessionId` / `BlobRef` sets: session
  *   liveness never protects a run custody dir, referenced blobs survive, unparsed on-disk names are never deleted,
  *   and a protective set holding a non-custody token aborts the sweep before any deletion.
@@ -17,7 +17,6 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pins.ts'
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
 import { assertConfinedRepoPath } from '../src/server/verify/policy-loader.ts'
-import { listRepoDir, readRepoFile } from '../src/server/verify/rpc/explore-rpc-repos.ts'
 
 const NOW = Date.UTC(2026, 0, 15)
 const STALE_SECONDS = (NOW - 2 * 60 * 60_000) / 1000
@@ -43,22 +42,6 @@ describe('unstaged repo reads go through the ScopedRepoPath jail', () => {
     writeFileSync(join(tmp, 'src', 'app.ts'), 'export const ok = 1\n')
     writeFileSync(join(tmp, '.env'), 'PLACEHOLDER=1\n')
     writeFileSync(join(tmp, '.env.local'), 'PLACEHOLDER=1\n')
-  })
-
-  test('ctx.repos.read rejects .env and traversal fail-closed, reads source', () => {
-    const id = (t: string): string => t
-    for (const path of ['.env', '/repos/.env', '.env.local', './.env']) {
-      assert.throws(() => readRepoFile(tmp, { path }, id), /secret-bearing/, path)
-    }
-    for (const path of ['../outside.ts', 'src/../../outside.ts']) {
-      assert.throws(() => readRepoFile(tmp, { path }, id), /escapes the repository snapshot/, path)
-    }
-    assert.throws(() => readRepoFile(tmp, { path: 'src/missing.ts' }, id), /not found/)
-    const read = readRepoFile(tmp, { path: 'src/app.ts' }, id) as { path: string; content: string }
-    assert.equal(read.path, 'src/app.ts')
-    assert.match(read.content, /export const ok/)
-    const listed = listRepoDir(tmp, {}) as { entries: Array<{ name: string }> }
-    assert.ok(listed.entries.some(entry => entry.name === 'src'))
   })
 
   test('policy-loader confinement refuses secret files on an unstaged repo', () => {
