@@ -175,13 +175,15 @@ const factStartMs = (f: Readonly<HostExchangeFact>): number =>
 /**
  * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the kernel `oob_custody`
  * oracle and, ONLY on a confirmed verdict, record the carrier's first post-send broker callback into the fact log with
- * the kernel-attested boundary. A round that minted no live canary yields `none` (the kernel then rejects the receipt
- * for its missing OOB event, as before).
+ * the kernel-attested boundary. An `oob_custody` round that minted no live canary rejects with
+ * `oob_missing_live_mint` (+ mint usage); any other OOB-rule oracle yields `none` (its own receipt rule settles it).
  */
 export async function attestRoundOobCustody(args: {
   readonly port: ProveOobCustodyPort
   readonly evidence: ProveEvidenceBinding
   readonly runId: string
+  /** The round's terminal oracle (`oob_custody` rounds must mint a live canary). */
+  readonly oracle: string
   readonly mode: string | undefined
   readonly mints: readonly ProveOobMint[]
   readonly recordedRefs: readonly string[]
@@ -199,6 +201,17 @@ export async function attestRoundOobCustody(args: {
   }
   const factLog = evidenceFactLog(args.evidence)
   const live = args.mints.filter(m => m.carrier === 'live')
+  if (args.oracle === 'oob_custody' && live.length === 0) {
+    args.onCounter?.('coding_prove.oob.missing_live_mint')
+    return {
+      kind: 'rejected',
+      reasonCode: 'oob_missing_live_mint',
+      hint:
+        'kovo-run --prove oob_custody needs a live out-of-band canary minted in the proof script: call ' +
+        'kovo.mint("oobCanary") and send it in the probe request (plus an inert control twin). ' +
+        OOB_MINT_USAGE,
+    }
+  }
   if (!factLog || live.length === 0) return NO_OOB_ATTESTATION
   const drainSignal = AbortSignal.timeout(PROVE_OOB_DRAIN_MS)
   const callbacks = await port.drainOobEvents(
