@@ -1,5 +1,5 @@
 /**
- * `<15s` `$0`-LLM real-seam reference proof-script E2E suite for all 11 paired (`vuln` + `clean`) micro-exercises
+ * Bounded-wall-clock `$0`-LLM real-seam reference proof-script E2E suite for all 11 paired (`vuln` + `clean`) micro-exercises
  * (`tests/fixtures/micro-exercises/`, `ex1..ex11`).
  *
  * Every twin boots on `127.0.0.1:0` through `createInProcessExecutionSeam` (`environment: 'local-lab'`,
@@ -14,11 +14,14 @@
  *     silently skipped).
  *
  * All 11 exercises execute concurrently via `Promise.all` with strict `try/finally` teardown and zero open handles.
+ * The wall-clock budget is the host OOB drain window (`ex1`'s silent clean twin waits it out by contract) plus a fixed
+ * 12s headroom for everything else on the critical path.
  */
 import assert from 'node:assert/strict'
 import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { PROVE_OOB_DRAIN_MS } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './fixtures/micro-exercises/ex2-query-boolean-diff.ts'
 import { ex3CrossOrgWriteAuthTrap } from './fixtures/micro-exercises/ex3-cross-org-write-auth-trap.ts'
@@ -430,6 +433,9 @@ const wiredResults = new Map<string, PairedProofOutcome>()
 const pendingResults = new Map<string, { vuln: PairedRoutingProbe; clean: PairedRoutingProbe }>()
 let ex11ProtocolStateRouting: { listed: boolean; reasonCode: string | null } | null = null
 let parallelWallMs = 0
+/** Non-drain headroom: boot + every other twin's proof, unchanged since the drain was 3s under a 15s budget. */
+const NON_DRAIN_HEADROOM_MS = 12_000
+const PARALLEL_WALL_BUDGET_MS = PROVE_OOB_DRAIN_MS + NON_DRAIN_HEADROOM_MS
 
 async function runPendingTwin(
   spec: PendingTier1Spec,
@@ -495,14 +501,14 @@ after(async () => {
 })
 
 describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => {
-  it('covers all 11 registered micro-exercises concurrently within <15s', () => {
+  it('covers all 11 registered micro-exercises concurrently within the OOB drain window + headroom', () => {
     const allIds = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES].map(e => e.id).sort()
     const covered = [...wiredResults.keys(), ...pendingResults.keys()].sort()
     assert.equal(allIds.length, 11)
     assert.deepEqual(covered, allIds, 'every registered micro-exercise (ex1..ex11) is exercised')
     assert.ok(
-      parallelWallMs < 15_000,
-      `concurrent 11-exercise suite exceeded 15s budget (${parallelWallMs}ms)`,
+      parallelWallMs < PARALLEL_WALL_BUDGET_MS,
+      `concurrent 11-exercise suite exceeded ${PARALLEL_WALL_BUDGET_MS}ms budget (${parallelWallMs}ms)`,
     )
   })
 
