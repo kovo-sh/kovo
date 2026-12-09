@@ -36,7 +36,9 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       },
       personaHint: {
         type: 'string',
-        description: 'Configured persona pair or role contrast worth testing first.',
+        description:
+          'Configured persona pair or role contrast; with zero accounts, compare an unauthenticated ' +
+          'control_arm against a variant_arm carrying an explicit identity header or cookie.',
       },
     },
     required: ['area', 'goal'],

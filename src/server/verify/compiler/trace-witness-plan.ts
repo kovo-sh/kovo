@@ -293,9 +293,13 @@ function terminalFailure(
     )
   const approved = [...personas.keys()].join(', ') || '(none)'
   const actor = fact.actor ?? ANON_PRINCIPAL
+  const recovery =
+    personas.size === 0
+      ? 'No configured accounts: compare denied anonymous control_arm with header/cookie variant_arm via kovo-run --prove auth_bypass. '
+      : ''
   return fail(
     'terminal_actor_unapproved',
-    `terminal ${fact.exchangeId} was sent by actor "${actor}", not an approved attacker persona (approved: ${approved})`,
+    `${recovery}terminal ${fact.exchangeId} was sent by actor "${actor}", not an approved attacker persona (approved: ${approved})`,
   )
 }
 
@@ -630,7 +634,13 @@ export function planTrace(input: ReplayTraceInput): TracePlan | WitnessReplayFai
       hops,
       uncitedWrites,
     })
-    return fail('no_victim_setup', detail, key)
+    return fail(
+      'no_victim_setup',
+      input.personas.size === 0
+        ? `No configured accounts: compare anonymous control_arm and header/cookie variant_arm via kovo-run --prove auth_bypass. ${detail}`
+        : detail,
+      key,
+    )
   }
   const victimHop = victimPersonaStepDetail(hops, victim, terminal)
   if (victimHop) return fail('attacker_step_invalid', victimHop, key)
