@@ -38,6 +38,7 @@ import { cn, runBtn, runIconBtn, RW } from '../tw.ts'
 import { fmtTurns, LocalTime, localTimeText, useHydrated } from '../turn-format.ts'
 import { isLive, nodeLineage, QUEUE_ID, queuedSteps, requestCamera, setExpanded, useExpanded, useWorkflowLayout } from './workflow-layout.ts'
 import type { WfLayout } from './workflow-layout.ts'
+import { RunFilesViewer, WorkerArtifacts } from './run-files-viewer.tsx'
 import { fmtSince, useNowTick } from './workflow.tsx'
 import { createWorkerSessionPoller } from './worker-session-poll.ts'
 import type { WorkerSessionPoller, WorkerSessionPollState } from './worker-session-poll.ts'
@@ -487,44 +488,6 @@ function ToolCallBlock({ tc, open, onToggle }: { tc: SessionTurn['tools'][number
   </div>
 }
 
-function Artifacts({ s }: { s: SessionState }) {
-  const links = useLinks()
-  const [open, setOpen] = useState<Record<string, boolean>>({})
-  const arts = s.data?.artifacts ?? []
-  if (!arts.length) return null
-  return <Section title="Shell & artifacts" right={arts.length}>
-    {arts.map((art, i) => {
-      const isOpen = open[art.id] ?? i === 0
-      const shell = !!art.command
-      return <div key={art.id} className="mb-1.5 overflow-hidden rounded-[7px] shadow-[inset_0_0_0_1px_var(--line)]">
-        <button
-          type="button"
-          className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-none border-0 bg-transparent px-[9px] text-left font-sans text-fg-subtle shadow-none transition-colors duration-[var(--d1)] hover:bg-hover"
-          onClick={() => setOpen(o => ({ ...o, [art.id]: !isOpen }))}
-          aria-expanded={isOpen}
-        >
-          {shell
-            ? <span className={cn('inline-flex h-[18px] flex-none items-center rounded-[9px] bg-sunk px-1.5 font-mono text-[10.5px] shadow-[inset_0_0_0_1px_var(--line-2)]', art.exitStatus ? 'text-danger' : 'text-fg-muted')}>exit {art.exitStatus ?? 0}</span>
-            : <Tag>{art.kind}</Tag>}
-          <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg">{shell ? art.command : art.title}</code>
-          <Icon name={isOpen ? 'chevU' : 'chevD'} size={12} />
-        </button>
-        {isOpen && <div className="border-t border-line px-[9px] pb-2">
-          <div className="flex items-center justify-between gap-2 pt-1.5 text-[11.5px] text-fg-subtle">
-            <span>{art.title} · <LocalTime ms={art.createdAt} format={fmtTimeS} /></span>
-            <button type="button" className={runBtn({ variant: 'ghost', size: 'xs' })} onClick={() => links.evidence(art.id)}>Open<Icon name="ext" /></button>
-          </div>
-          {shell ? <>
-            {art.stdout && <pre className={WF_PRE_JSON}>{art.stdout}</pre>}
-            {art.stderr && <pre className={cn(WF_PRE_JSON, 'text-danger')}>{art.stderr}</pre>}
-            {!art.stdout && !art.stderr && <p className={WF_NONE}>No stdout or stderr.</p>}
-          </> : <pre className={WF_PRE_JSON}>{art.preview || '(empty artifact)'}</pre>}
-        </div>}
-      </div>
-    })}
-  </Section>
-}
-
 // ---------------------------------------------------------------- cancel step
 
 function useCancelStep(step: ChainStep | undefined) {
@@ -933,7 +896,8 @@ export function WorkerInspector({ sel }: InspectorProps) {
       {tab === 'transcript' && <Transcript a={a} s={session} />}
       {tab === 'evidence' && <>
         {facts.length > 0 && <Section title="Facts" right={facts.length}><div className={WF_CTX}>{facts.map(f => <FactItem key={f.id} f={f} />)}</div></Section>}
-        <Artifacts s={session} />
+        <WorkerArtifacts arts={session.data?.artifacts ?? []} />
+        <RunFilesViewer runId={detail.run.id} projectId={detail.run.projectId} />
         {exs.length > 0 && (
           round0 && exs.length > 20
             ? <Disclosure

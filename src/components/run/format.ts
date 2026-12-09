@@ -129,7 +129,6 @@ const EVENT_KIND_LABELS: Record<string, string> = {
   'phase0.stage': 'Recon stage',
   'phase0.discovery': 'Recon discovery summary',
   'phase0.completed': 'Recon completed',
-  'phase0.crawl_paged': 'State-graph crawl read',
   'phase0.read_paged': 'Surface store read',
   'phase0.privileged_surface': 'Privileged routes surfaced',
   'phase0.code_slices': 'Code slices attached',
@@ -471,7 +470,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
   let discoveryRequests = 0
   let hasPhase0Discovery = false
   let hasPhase0Completed = false
-  let hasCrawlPaged = false
   let hasTemplateRead = false
   let hasPrivilegedEvent = false
   let hasParamDiscoveryEvent = false
@@ -511,9 +509,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
       if (Array.isArray(d.frameworksDetected)) d.frameworksDetected.forEach(noteFramework)
     } else if (ev.kind === 'phase0.completed') {
       hasPhase0Completed = true
-    } else if (ev.kind === 'phase0.crawl_paged') {
-      hasCrawlPaged = true
-      if (typeof d.origin === 'string' && d.origin) eventMappedOrigins.add(d.origin)
     } else if (ev.kind === 'phase0.read_paged') {
       if (typeof d.origin === 'string' && d.origin) eventMappedOrigins.add(d.origin)
       if (d.phase === 'template_api_paths' || d.phase === 'detail_methods') hasTemplateRead = true
@@ -678,7 +673,7 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
         activeStepIndex = 0
         break
       case 'host_fingerprint':
-        activeStepIndex = totalHosts > 1 && (mappedHosts > 0 || endpoints > 0 || hasCrawlPaged) ? 1 : 0
+        activeStepIndex = totalHosts > 1 && (mappedHosts > 0 || endpoints > 0) ? 1 : 0
         break
       case 'crawl_state_graph':
         activeStepIndex = 1
@@ -691,14 +686,14 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
         activeStepIndex = 3
         break
       default:
-        activeStepIndex = endpoints > 0 || hasCrawlPaged ? 1 : 0
+        activeStepIndex = endpoints > 0 ? 1 : 0
         break
     }
   } else {
     // Fallback for historical / already-running runs without phase0.stage telemetry
     if (hasPrivilegedEvent || hasParamDiscoveryEvent) activeStepIndex = 3
     else if (hasTemplateRead) activeStepIndex = 2
-    else if (hasCrawlPaged || endpoints > 0 || mappedHosts >= 2 || requests >= 5) activeStepIndex = 1
+    else if (endpoints > 0 || mappedHosts >= 2 || requests >= 5) activeStepIndex = 1
     else activeStepIndex = 0
   }
 

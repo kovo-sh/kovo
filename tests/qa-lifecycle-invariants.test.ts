@@ -484,18 +484,22 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
       )
     }
 
-    // 3. StorageMaintenanceController.sweepOrphans() protects every non-terminal run's scratch dir
-    //    and sweeps aged scratch files for terminal runs.
+    // 3. StorageMaintenanceController.sweepOrphans() retains a run-keyed scratch dir for as long as the run row is
+    //    retained (every RunStatus, terminal included: the run-file inspector reads it), and sweeps aged scratch dirs
+    //    whose run row is gone (TTL purge releases them).
+    const orphanScratchDir = join(dir, 'scratch', `run-gone-${randomUUID()}`)
+    mkdirSync(orphanScratchDir, { recursive: true })
+    const orphanScratchFile = join(orphanScratchDir, 'stale.txt')
+    writeFileSync(orphanScratchFile, 'scratch-orphan')
+    utimesSync(orphanScratchFile, staleMtimeSec, staleMtimeSec)
+    utimesSync(orphanScratchDir, staleMtimeSec, staleMtimeSec)
     maint.sweepOrphans({ graceMs: 60_000, now: baseNow })
     for (const status of RUN_STATUSES) {
       const { scratchDir } = runByStatus.get(status)!
-      const stillExists = existsSync(scratchDir)
-      if (isNonTerminalRunStatus(status)) {
-        assert.equal(stillExists, true, `Non-terminal run ("${status}") scratch dir MUST be protected from orphan sweep`)
-      } else {
-        assert.equal(stillExists, false, `Terminal run ("${status}") aged scratch dir should be swept cleanly`)
-      }
+      const kind = isNonTerminalRunStatus(status) ? 'Non-terminal' : 'Terminal'
+      assert.equal(existsSync(scratchDir), true, `${kind} run ("${status}") scratch dir MUST be retained with its run row`)
     }
+    assert.equal(existsSync(orphanScratchDir), false, 'Aged scratch dir with no run row should be swept cleanly')
   })
 })
 
