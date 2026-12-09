@@ -38,7 +38,8 @@ import {
   type Store,
 } from '../store.ts'
 import type { SeamTrace } from '../core/ports/run-graph.ts'
-import { deriveVerifiedCvss31, type EffectDataClass } from './cvss-v31.ts'
+import { assertNever } from '../run-status.ts'
+import { confirmedCvssOf } from './confirmed-finding-copy.ts'
 
 export type ConfirmedOutcomeKind = 'kernel' | 'script_proof' | 'matrix_tenancy' | 'corroborated'
 
@@ -83,24 +84,34 @@ interface ConfirmedOutcomeBase {
   /** Durable receipt artifact (JSON-serialized by the sink under a per-kind `<prefix>:<findingId>` key). */
   readonly artifact: { readonly title: string; readonly payload: unknown }
   readonly receipt: ReplayProofReceiptRow
-  /** Proof script digest; defaults to the serialized-receipt digest (host-adjudicated proofs carry no script). */
-  readonly scriptSha256?: string
   readonly replaySpec:
     | DeclarativeReplaySpec
     | ((proof: ConfirmedProofBinding) => DeclarativeReplaySpec)
 }
 
-/** Tagged union of every kernel-confirmed outcome the host persists. */
+/**
+ * Tagged union of every kernel-confirmed outcome the host persists. Only `script_proof` carries (and must carry) its
+ * proof-script digest; host-custody kinds carry no script, so their proof digest is the serialized-receipt digest.
+ */
 export type ConfirmedOutcome =
   | (ConfirmedOutcomeBase & {
-      readonly kind: 'kernel' | 'script_proof'
+      readonly kind: 'kernel'
       /** Pre-minted id (the confirm-veto judge records it before persistence); a fresh UUID otherwise. */
       readonly findingId?: string
+      readonly scriptSha256?: never
+    })
+  | (ConfirmedOutcomeBase & {
+      readonly kind: 'script_proof'
+      /** Pre-minted id (the confirm-veto judge records it before persistence); a fresh UUID otherwise. */
+      readonly findingId?: string
+      /** SHA-256 of the executed proof script (or of the host adjudicator stub that stood in for one). */
+      readonly scriptSha256: string
     })
   | (ConfirmedOutcomeBase & {
       readonly kind: 'matrix_tenancy' | 'corroborated'
       /** Deterministic per-(run, oracle, route) id: a repeat confirm is a no-op `created: false`. */
       readonly findingId: string
+      readonly scriptSha256?: never
     })
 
 export interface ConfirmedFindingRef {
@@ -133,23 +144,28 @@ type FindingSinkStorage = Pick<
   | 'supersedeVerificationLeadByOperation'
 >
 
-interface FindingSinkDeps {
-  readonly storage: FindingSinkStorage
-  readonly run: Run
-  readonly assignment: Assignment
-  readonly secrets: readonly NamedSecret[]
-  readonly coverage?: FindingCoverageLedger
+/** Run observers every confirm reports to; all required (no silent skip when a seam forgets one). */
+export interface FindingSinkObservers {
+  readonly coverage: FindingCoverageLedger
   /** Live run metrics the counter writes through to (`getMetrics()` / worker outcome text). */
-  readonly metrics?: { confirmedPersisted: number }
+  readonly metrics: { confirmedPersisted: number }
   /** Run seam trace: counts `finding.cvss_v31.calibrated` (snapshotted on `seam.session.closed`). */
-  readonly trace?: Pick<SeamTrace, 'count'>
+  readonly trace: Pick<SeamTrace, 'count'>
   /** C19 W1: every confirmed operation suppresses the run's review leads on it (`RunSession` escrow). */
-  readonly onConfirmedOperation?: (
+  readonly onConfirmedOperation: (
     origin: string,
     method: string,
     path: string,
     opId?: string,
   ) => void
+}
+
+interface FindingSinkDeps {
+  readonly storage: FindingSinkStorage
+  readonly run: Run
+  readonly assignment: Assignment
+  readonly secrets: readonly NamedSecret[]
+  readonly observers: FindingSinkObservers
 }
 
 export interface FindingSink {
@@ -336,49 +352,24 @@ function resolveFindingAttribution(
   return { attribution, operationKey, opId }
 }
 
-/** Host-custody outcome kinds: their receipt rows are built by host confirmers, never copied from worker claims. */
-const HOST_CUSTODY_OUTCOME_KINDS: ReadonlySet<ConfirmedOutcome['kind']> = new Set([
-  'kernel',
-  'matrix_tenancy',
-  'corroborated',
-])
-
-/**
- * Structural data class of a confirmed effect, read from the live receipt only: a host-custody outcome whose
- * host-confirmed receipt carries the closed-enum `secret_disclosed` oracle event is `sensitive`. Worker-built
- * (`script_proof`) or unconfirmed receipts yield `undefined` (the verified-class default applies), so worker
- * assertions can never raise a score. Exact enum-code membership only; no word-list matching.
- */
-function effectDataClassOf(outcome: ConfirmedOutcome): EffectDataClass | undefined {
-  if (!HOST_CUSTODY_OUTCOME_KINDS.has(outcome.kind)) return undefined
-  if (outcome.receipt.verification?.confirmed !== true) return undefined
-  const events = outcome.receipt.receipt?.oracleEvents ?? []
-  return events.includes('secret_disclosed') ? 'sensitive' : undefined
-}
-
 /**
  * C27-E01: attach the deterministic CVSS v3.1 vector/score of a confirmed outcome and calibrate its severity to the
- * CVSS band. Inputs are host-verified only (kernel class, terminal method, receipt role/tenant provenance, typed
- * effect data class); an unmapped class keeps the producer severity uncalibrated.
+ * CVSS band, through the SAME `confirmedCvssOf` producers read their band from. Inputs are host-verified only; only a
+ * host-custody receipt's `secret_disclosed` event may raise the data class (worker `script_proof` assertions never
+ * can). An unmapped class keeps the producer severity uncalibrated.
  */
 function calibrateFindingCvss(
   outcome: ConfirmedOutcome,
-  trace: Pick<SeamTrace, 'count'> | undefined,
+  trace: Pick<SeamTrace, 'count'>,
 ): ConfirmedFindingCopy {
-  // Untyped producers may hand a partial receipt: absent provenance falls back to the outcome's own route/class.
-  const receipt: Partial<ReplayProofReceiptRow['receipt']> = outcome.receipt.receipt ?? {}
-  const verification: Partial<ReplayProofReceiptRow['verification']> =
-    outcome.receipt.verification ?? {}
-  const effectDataClass = effectDataClassOf(outcome)
-  const cvss = deriveVerifiedCvss31({
-    vulnClass: verification.vulnClass || outcome.vulnClass,
-    method: receipt.target?.method || outcome.method,
-    authenticatedActor: Boolean(receipt.requiredRole || receipt.resourceTenant),
-    crossTenant: Boolean(receipt.resourceTenant),
-    ...(effectDataClass ? { effectDataClass } : {}),
+  const cvss = confirmedCvssOf({
+    vulnClass: outcome.vulnClass,
+    method: outcome.method,
+    receipt: outcome.receipt,
+    hostCustody: isHostCustodyOutcome(outcome.kind),
   })
   if (!cvss) return outcome.finding
-  trace?.count('finding.cvss_v31.calibrated')
+  trace.count('finding.cvss_v31.calibrated')
   return {
     ...outcome.finding,
     severity: cvss.severity,
@@ -388,14 +379,28 @@ function calibrateFindingCvss(
   }
 }
 
+/** Host-custody outcome kinds: their receipt rows are built by host confirmers, never copied from worker claims. */
+function isHostCustodyOutcome(kind: ConfirmedOutcomeKind): boolean {
+  switch (kind) {
+    case 'kernel':
+    case 'matrix_tenancy':
+    case 'corroborated':
+      return true
+    case 'script_proof':
+      return false
+    default:
+      return assertNever(kind, 'FindingSink outcome kind')
+  }
+}
+
 /** Build the run-bound sink every confirmer persists through (one per live seam / `--no-llm` sweep). */
 export function createFindingSink(deps: FindingSinkDeps): FindingSink {
-  const { storage, run, assignment, secrets } = deps
+  const { storage, run, assignment, secrets, observers } = deps
   let confirmedPersisted = 0
   const count = (ref: ConfirmedFindingRef): void => {
     if (!ref.created) return
     confirmedPersisted += 1
-    if (deps.metrics) deps.metrics.confirmedPersisted += 1
+    observers.metrics.confirmedPersisted += 1
   }
   const confirm = (outcome: ConfirmedOutcome): ConfirmedFindingRef => {
     // Runtime guard for untyped producers: anything but `confirmed` belongs in `verification_leads`, never here.
@@ -432,7 +437,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       findingId,
       verdict: 'confirmed',
       runtime: 'ts',
-      scriptSha256: outcome.scriptSha256 ?? receiptSha256,
+      scriptSha256: outcome.kind === 'script_proof' ? outcome.scriptSha256 : receiptSha256,
       artifactId: artifact.id,
       receipt: outcome.receipt,
       createdAt: confirmedAt,
@@ -448,7 +453,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       proof,
     })
     const finding: Finding & FindingAttribution = {
-      ...calibrateFindingCvss(outcome, deps.trace),
+      ...calibrateFindingCvss(outcome, observers.trace),
       id: findingId,
       origin: outcome.origin,
       ...attribution,
@@ -465,7 +470,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     // Canonical attribution dedupes same (origin, template, method, cwe) terminals into one row: keep the PERSISTED id.
     const stored = storage.upsertChainFinding(run, assetId, finding, specRow.id, origins)
     const persistedId = stored?.id ?? findingId
-    deps.coverage?.report({
+    observers.coverage.report({
       origin: outcome.origin,
       category: finding.category ?? outcome.vulnClass,
       status: 'reported',
@@ -476,7 +481,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     })
     // BH16-04: the repository matches the minted key and its canonical lead form (`:id` params, `#<opId>` kept).
     storage.supersedeVerificationLeadByOperation(run.id, outcome.origin, operationKey, persistedId)
-    deps.onConfirmedOperation?.(outcome.origin, outcome.method, outcome.path, opId || undefined)
+    observers.onConfirmedOperation(outcome.origin, outcome.method, outcome.path, opId || undefined)
     const ref = { findingId: persistedId, created: persistedId === findingId }
     count(ref)
     return ref

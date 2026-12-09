@@ -18,6 +18,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
+import { NOOP_FINDING_SINK_OBSERVERS } from './helpers/finding-sink-fake.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -179,10 +180,15 @@ test('composeRun builds one frozen graph per run and fails fast instead of detac
   assert.equal(fresh, true, 'a fresh run holds no tenant custody')
 
   const assignment = storage.makeWorker(run, 'investigation', run.candidates[0]!, 'graph', 'test')
-  const sink = graph.findingSink.bind({ assignment, secrets: [] })
+  const sink = graph.findingSink.bind({
+    assignment,
+    secrets: [],
+    observers: NOOP_FINDING_SINK_OBSERVERS,
+  })
   assert.equal(graph.findingSink.bound, sink)
   assert.throws(
-    () => graph.findingSink.bind({ assignment, secrets: [] }),
+    () =>
+      graph.findingSink.bind({ assignment, secrets: [], observers: NOOP_FINDING_SINK_OBSERVERS }),
     /already bound/,
     'a second FindingSink fails fast',
   )

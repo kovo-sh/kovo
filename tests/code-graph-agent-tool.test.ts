@@ -12,6 +12,7 @@ import type { Assignment, Run } from '../src/server/store.ts'
 import { createCodeGraphToolSession, type CodeGraphToolSession } from '../src/server/engine/code-graph-tool.ts'
 import type { V9LiveMetrics, LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 
 const KIT = resolve(import.meta.dirname, 'fixtures/mechanism-kit-twins')
 const ORIGIN = 'http://127.0.0.1:4810'
@@ -158,12 +159,15 @@ test('index failures fail closed without leaking error text', async () => {
 })
 
 test('live oracle handlers carry a run-scoped code_graph session bound to the run repo root', async () => {
+  const signal = new AbortController().signal
+  const host = { storage: { event: () => {} }, broker: {}, canaryBroker: {}, signal } as unknown as LiveRunGraph
+  const run = { id: 'run-code-graph' } as Run, assignment = { id: 'asg-1' } as Assignment
   const deps = {
-    host: { storage: { event: () => {} }, broker: {}, canaryBroker: {}, signal: new AbortController().signal } as unknown as LiveRunGraph,
-    run: { id: 'run-code-graph' } as Run, assignment: { id: 'asg-1' } as Assignment,
+    host, run, assignment,
     grant: { canRead: () => true, secrets: [] } as unknown as Grant, secrets: [],
     metrics: { probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt: 0, terminationReason: 'completed' } as V9LiveMetrics,
     approvedOrigins: [ORIGIN], verifyBackend: null,
+    findingSink: createRecordingFindingSink({ storage: host.storage, run, assignment }).sink,
   }
   const live = createV9LiveOracleHandlers({ ...deps, repoRoot: resolve(KIT, 'railforge/vulnerable') })
   assert.ok(live.codeGraph)
