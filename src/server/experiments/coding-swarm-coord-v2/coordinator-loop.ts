@@ -463,7 +463,8 @@ class Coordinator {
     pool.noteActive(this.running.size)
     counter('spawn.started')
     const slots = `${this.running.size}/${pool.target}`
-    return `spawned ${workerId} on area '${brief.area}': full brief delivered, note posted as board #${posted.seq}${cut}; slots ${slots} busy`
+    const delivered = `full brief delivered, note posted as board #${posted.seq}${cut}`
+    return `spawned ${workerId} on area '${brief.area}': ${delivered}; slots ${slots} busy`
   }
 
   private async runWorker(workerId: string, brief: WorkerBrief, w: RunningWorker): Promise<void> {
