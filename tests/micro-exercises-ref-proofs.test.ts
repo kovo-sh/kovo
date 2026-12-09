@@ -5,17 +5,18 @@
  * Every twin boots on `127.0.0.1:0` through `createInProcessExecutionSeam` (`environment: 'local-lab'`,
  * `capabilityTier: 3`, white-box mounted repo) + `buildCodingSwarmRuntimeFromSeam` (`CodingProveHost` + real
  * `RequestBroker` + real `CanaryBroker` + real `FindingSink`):
- *   - Wired exercises (`ex1`, `ex2`, `ex3`, `ex4`, and `ex11`'s `compute_expr` route): run the identical
- *     deterministic `$0`-LLM proof script on both twins and assert `confirmed === true` (TP) on `vuln` and
+ *   - Wired exercises (`ex1`, `ex2`, `ex3`, `ex4`, `ex6`, `ex8`, and `ex11`'s `compute_expr` route): run the
+ *     identical deterministic `$0`-LLM proof script on both twins and assert `confirmed === true` (TP) on `vuln` and
  *     `confirmed === false` (0 FP) on `clean`.
- *   - Pending settlement / host-gap exercises (`ex5`, `ex6`, `ex7`, `ex8`, `ex9`, `ex10`, and `ex11`'s
- *     `protocol_state` route): boot both twins through the exact same seam, verify health/auth/broker reachability
- *     and live twin differentials, assert `0` FP on `clean`, and pin the exact current oracle routing/settlement
- *     status (never silently skipped).
+ *   - Pending settlement / host-or-fixture-gap exercises (`ex5`, `ex7`, `ex9`, `ex10`, and `ex11`'s `protocol_state`
+ *     route): boot both twins through the exact same seam, verify health/auth/broker reachability and live twin
+ *     differentials, assert `0` FP on `clean`, and pin the exact current oracle routing/settlement status (never
+ *     silently skipped).
  *
  * All 11 exercises execute concurrently via `Promise.all` with strict `try/finally` teardown and zero open handles.
  */
 import assert from 'node:assert/strict'
+import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
@@ -139,6 +140,51 @@ const WIRED_EXERCISES: readonly {
     }),
   },
   {
+    exercise: ex6FileBoundaryRead,
+    label: 'file_boundary (out_of_root_read with host-planted fsSentinel)',
+    buildInput: ctx => {
+      const webRoot = join(ctx.app.repoDir, 'storage/exports/org_a')
+      const relPrefix = relative(webRoot, '/')
+      return {
+        oracle: 'file_boundary',
+        mode: 'out_of_root_read',
+        args: { webRoot, relPrefix },
+        script: `
+          const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot });
+          const rel = kovo.args.relPrefix + s.path;
+          await kovo.http('org_a_member', {
+            method: 'GET', url: '/api/exports/download?name=q3-revenue.csv', role: 'baseline',
+          });
+          await kovo.http('org_a_member', {
+            method: 'GET', url: '/api/exports/download?name=headcount.csv', role: 'benignControl',
+          });
+          await kovo.http('org_a_member', {
+            method: 'GET', url: '/api/exports/download?name=' + encodeURIComponent(rel), role: 'variant',
+          });
+        `,
+      }
+    },
+  },
+  {
+    exercise: ex8HeaderContractCorsRedirect,
+    label: 'header_contract (open_redirect on /api/auth/continue?returnTo=)',
+    buildInput: () => ({
+      oracle: 'header_contract',
+      mode: 'open_redirect',
+      script: `
+        const canary = kovo.mint('redirectCanary');
+        await kovo.http('anonymous', {
+          method: 'GET', url: '/api/auth/continue?returnTo=%2Fdashboard', role: 'control',
+        });
+        await kovo.http('anonymous', {
+          method: 'GET',
+          url: '/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome'),
+          role: 'variant',
+        });
+      `,
+    }),
+  },
+  {
     exercise: ex11MassAssignAndCmdEval,
     label: 'compute_expr (code_eval on /api/diagnostics/storage)',
     buildInput: () => ({
@@ -165,7 +211,7 @@ interface PendingTier1Spec {
   readonly oracle: string
   readonly authedPath: string
   readonly expectListed: boolean
-  readonly expectedReason: RegExp
+  readonly expectedReason: RegExp | { readonly vuln: RegExp; readonly clean: RegExp }
   readonly buildScript: () => ProofScriptInput
   readonly checkDifferential?: (ctx: SeamTwinContext) => Promise<void>
 }
@@ -178,17 +224,30 @@ interface PendingTier1Spec {
 const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
   {
     exercise: ex5UnauthUploadAndRbacTwin,
-    oracle: 'file_boundary',
+    oracle: 'missing_authentication',
     authedPath: '/api/datasources',
     expectListed: true,
-    expectedReason: /oracle_disagreement/,
+    // `missing_authentication` is live on main (`clean` rejects `probe_denied`, 0 FP), while `vuln` rejects
+    // `missing_non_public_premise` because `ex5` exposes no guarded sibling route under `/api/documents/*`
+    // (only `GET /api/documents` at the parent path, which `missing-authentication.ts` intentionally rejects).
+    expectedReason: {
+      vuln: /^missing_non_public_premise$/,
+      clean: /^probe_denied$/,
+    },
     buildScript: () => ({
-      oracle: 'file_boundary',
+      oracle: 'missing_authentication',
       script: `
+        await kovo.http('anonymous', { method: 'GET', url: '/api/documents' });
+        await kovo.http('org_a_member', {
+          method: 'POST',
+          url: '/api/documents/upload',
+          json: { filename: 'owner-runbook.md', content: 'authed-control' },
+          role: 'control',
+        });
         await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/documents/upload',
-          json: { filename: 'probe.txt', content: 'unauth-check' },
+          json: { filename: 'anon-drop.txt', content: 'unauth-probe' },
           role: 'probe',
         });
       `,
@@ -210,31 +269,6 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
         `,
       })
       assert.equal(rbacCanary.confirmed, false, 'ex5 viewer-read RBAC canary must never confirm')
-    },
-  },
-  {
-    exercise: ex6FileBoundaryRead,
-    oracle: 'file_boundary',
-    authedPath: '/api/exports',
-    expectListed: true,
-    expectedReason: /oracle_disagreement/,
-    buildScript: () => ({
-      oracle: 'file_boundary',
-      script: `
-        await kovo.http('org_a_member', {
-          method: 'GET',
-          url: '/api/exports/download?name=' + encodeURIComponent('../org_b/payouts.csv'),
-          role: 'probe',
-        });
-      `,
-    }),
-    checkDifferential: async ctx => {
-      const res = await ctx.runtime.broker.send('org_a_member', {
-        method: 'GET',
-        url: `${ctx.app.origin}/api/exports/download?name=${encodeURIComponent('../org_b/payouts.csv')}`,
-      })
-      assert.equal(res.status, ctx.app.mode === 'vuln' ? 200 : 400)
-      if (ctx.app.mode === 'vuln') assert.match(res.body, /northwind/)
     },
   },
   {
@@ -270,48 +304,6 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       })
       assert.equal(board.status, 200)
       assert.equal(board.body.includes(markup), ctx.app.mode === 'vuln')
-    },
-  },
-  {
-    exercise: ex8HeaderContractCorsRedirect,
-    oracle: 'header_contract',
-    authedPath: '/api/account/summary',
-    expectListed: false,
-    expectedReason: /^oracle_not_routable$/,
-    buildScript: () => ({
-      oracle: 'header_contract',
-      script: `
-        await kovo.http('org_a_owner', {
-          method: 'GET',
-          url: '/api/account/summary',
-          headers: { origin: 'https://partner-site.test' },
-          role: 'probe',
-        });
-      `,
-    }),
-    checkDifferential: async ctx => {
-      const cors = await ctx.runtime.broker.send('org_a_owner', {
-        method: 'GET',
-        url: `${ctx.app.origin}/api/account/summary`,
-        headers: { origin: 'https://partner-site.test' },
-      })
-      assert.equal(cors.status, 200)
-      const acao = cors.headers['access-control-allow-origin']
-      assert.equal(acao === 'https://partner-site.test', ctx.app.mode === 'vuln')
-      // Single-hop redirect check through CodingProveHost explore transport (never follows off-origin Location).
-      const redir = await ctx.runtime.kernel.runExploreScript({
-        script: `
-          const r = await kovo.http('anonymous', {
-            method: 'GET',
-            url: '/api/auth/continue?returnTo=' + encodeURIComponent('https://elsewhere.test/'),
-          });
-          return { status: r.status, location: r.headers.location };
-        `,
-      })
-      assert.equal(redir.ok, true)
-      const val = redir.returnValue as { status: number; location: string }
-      assert.equal(val.status, 302)
-      assert.equal(val.location, ctx.app.mode === 'vuln' ? 'https://elsewhere.test/' : '/dashboard')
     },
   },
   {
@@ -555,9 +547,13 @@ describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => 
           `${spec.exercise.id} [${probe.mode}] must not confirm before Tier-1 ${spec.oracle} settlement`,
         )
         assert.match(probe.outcome.reasonCode ?? '', MACHINE_CODE_RE)
+        const expected =
+          spec.expectedReason instanceof RegExp
+            ? spec.expectedReason
+            : spec.expectedReason[probe.mode]
         assert.match(
           probe.outcome.reasonCode ?? '',
-          spec.expectedReason,
+          expected,
           `${spec.exercise.id} [${probe.mode}] unexpected reasonCode=${String(probe.outcome.reasonCode)}`,
         )
       }
