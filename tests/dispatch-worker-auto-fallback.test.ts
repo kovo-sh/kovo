@@ -347,7 +347,7 @@ describe('dispatch-worker auto-fallback: CLI', () => {
     const h = readHandoff(join(wt, mod.HANDOFF_FILENAME))
     assert.match(String(h.reason), /safety_stops:1/)
     assert.equal(h.autoFallback?.outcome, 'failed')
-    assert.equal(h.nextTier, 'gemini-neon')
+    assert.equal(h.nextTier, 'sol-fast')
   })
 
   it('rejects an exit-0 opencode run that leaves no commit, a dirty tree, or commits the handoff record', () => {

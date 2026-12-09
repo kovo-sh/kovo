@@ -7,7 +7,7 @@
  *
  *  - Option 2 (risk-tiered pre-router): `--tier security-adjacent` never
  *    spawns `claude`; it writes `<worktree>/.kovo-handoff.json` immediately and
- *    either exits 42 (Gemini Neon handoff) or runs OpenCode on the worktree.
+ *    either exits 42 (sol-fast handoff) or runs OpenCode on the worktree.
  *  - Option 3 (pinned-model watchdog): `--tier standard` spawns `claude` with
  *    the three fallback kill-switch env vars, never passes `--fallback-model`,
  *    and inspects every `stream-json` / `json` frame live. Any model downgrade
@@ -38,8 +38,8 @@
  *    `src/server/*.ts` file the prompt names). Disable with `--no-preamble`.
  *
  *  - Read-only research (`--mode research`): same pinned-model watchdog and escalation
- *    ladder as `review` (`--safe-mode --tools "Read,Grep,Glob,Agent"` plus a read-only
- *    `--agents` explorer subagent, no write/Bash tools, no velocity preamble),
+ *    ladder as `review` (`--safe-mode --tools "Read,Grep,Glob,Agent"`; built-in subagents inherit
+ *    the same read-only tool pool, no write/Bash tools, no velocity preamble),
  *    but aimed at ANY repo directory (typically a main checkout, no scratch worktree).
  *    Its `.kovo-handoff.json` is written OUTSIDE the repo (`$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR`,
  *    default `$TMPDIR/kovo-research-handoffs/`) so a refusal never dirties a tracked tree,
@@ -70,8 +70,8 @@
  * Zero dependencies. Pure helpers and `runDispatch(options, deps)` are exported
  * for hermetic tests; the CLI only runs when executed directly.
  *
- * Exit codes: 0 clean (or dry-run/help), 2 usage error, 42 handoff to Gemini
- * Neon, otherwise the propagated OpenCode exit code.
+ * Exit codes: 0 clean (or dry-run/help), 2 usage error, 42 handoff to the
+ * sol-fast tier, otherwise the propagated OpenCode exit code.
  */
 
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
@@ -99,7 +99,8 @@ import {
 } from './lib/worker-registry.mjs'
 import { labelLogFields, normalizeLabels, resolveLabels } from './lib/dispatch-title-why.mjs'
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
-import { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES } from './lib/dispatch-subagent-velocity.mjs'
+import { createSubagentInvocationCounter } from './lib/dispatch-subagent-velocity.mjs'
+import { buildVelocityPreamble, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import {
@@ -112,7 +113,8 @@ import {
 import {
   classifyDispatchOutcome, exitCodeForOutcome, handoffOutcomeFields, isTransientViolation, makeViolation, violationSignal,
 } from './lib/dispatch-outcome.mjs'
-export { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES }
+export { createSubagentInvocationCounter }
+export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
 export { classifyDispatchOutcome, isTransientViolation }
 
 export { HANDOFF_EXIT_CODE }
@@ -120,7 +122,8 @@ export const USAGE_EXIT_CODE = 2
 export const HANDOFF_FILENAME = '.kovo-handoff.json'
 export const DEFAULT_EXPECTED_MODEL = 'claude-opus-5-5'
 export const OPENCODE_MODEL = 'opencode-go/deepseek-v4.1-flash'
-export const NEXT_TIER = 'gemini-neon'
+/** Next rung after an exit-42 handoff (`CODEX-5TIER-LADDER-V2: a`). */
+export const NEXT_TIER = 'sol-fast'
 export const TERTIARY_TIER = OPENCODE_MODEL
 /** Structured JSONL events (one per line) in the worker log, read by Pino's activity pane. */
 export const OPENCODE_FORMAT_ARGS = Object.freeze(['--format', 'json'])
@@ -132,18 +135,9 @@ export const REVIEW_TOOLS = 'Read,Grep,Glob'
 /**
  * research mode: read-only tools + `Agent`. `--tools` bounds EVERY subagent's tool pool too (built-in
  * `Explore`/`general-purpose` subagents only see Read/Grep/Glob/Agent), so research stays write/Bash-free.
- * The explicit read-only `explorer` (`--agents`) is belt-and-braces: current CLIs drop custom agents under `--safe-mode`.
+ * No custom `--agents`: `--safe-mode` drops them, so built-in subagents are the only research fan-out.
  */
 export const RESEARCH_TOOLS = `${REVIEW_TOOLS},Agent`
-export const RESEARCH_AGENTS = Object.freeze({
-  explorer: Object.freeze({
-    description: 'Read-only parallel codebase explorer',
-    prompt:
-      'You are a read-only codebase explorer. Locate code with Read, Grep, and Glob and report concise findings (file:line). ' +
-      'Never modify anything.',
-    tools: Object.freeze(REVIEW_TOOLS.split(',')),
-  }),
-})
 /** Subagent frames (`parent_tool_use_id` set) may run any Anthropic Claude model, never a foreign one. */
 export const SUBAGENT_MODEL_RE = /^claude-/i
 /** Default out-of-repo directory for `--mode research` handoff records. */
@@ -154,13 +148,6 @@ export const RESEARCH_OPENCODE_DIRECTIVE =
 export const DEFAULT_KILL_GRACE_MS = 3000
 /** Backoff before the single retry of a transient CLI/network failure (env: KOVO_DISPATCH_TRANSIENT_RETRY_MS). */
 export const TRANSIENT_RETRY_DELAY_MS = 5000
-export const WORKER_FAST_TEST_JOBS = '4'
-export const SIZE_BASELINE_REL = 'scripts/size-baseline.json'
-export const INCREMENTAL_TSC_COMMAND = 'npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo'
-/** Files with less than this many lines of headroom get an explicit "extract helpers" warning. */
-export const TIGHT_HEADROOM_LINES = 50
-/** Non-baselined files are reported once they are within this many lines of `maxFileLines`. */
-export const NEAR_LIMIT_LINES = 200
 /** Default worker-log subdirectory under `${KOVO_STATE_DIR:-~/.config/kovo}`. */
 export const WORKER_LOG_DIRNAME = 'worker-logs'
 /** Max chars / lines of the worker's final `result` text echoed in the stdout summary. */
@@ -188,7 +175,7 @@ export const CLAUDE_KILL_SWITCH_ENV = Object.freeze({
 export const USAGE = `Usage: node scripts/dispatch-worker.mjs [options]
 
 Dispatch a Claude Code worker pinned to one model, with a hard no-fallback
-watchdog and a Gemini Neon / OpenCode escalation ladder on a preserved worktree.
+watchdog and a ${NEXT_TIER} / OpenCode escalation ladder on a preserved worktree.
 
 Options:
   --no-preamble                        Do not prepend the Worker Velocity & Headroom preamble.
@@ -201,7 +188,7 @@ Options:
   --expected-model <id>                Pinned model id (default: ${DEFAULT_EXPECTED_MODEL}).
   --mode <implement|review|research>   implement: --permission-mode bypassPermissions;
                                        review: --safe-mode --tools "${REVIEW_TOOLS}"; research: --safe-mode
-                                       --tools "${RESEARCH_TOOLS}" + a read-only --agents explorer (read-only,
+                                       --tools "${RESEARCH_TOOLS}" (built-in read-only subagents only,
                                        no velocity preamble). research writes ${HANDOFF_FILENAME} outside
                                        the repo (default $TMPDIR/${RESEARCH_HANDOFF_DIRNAME}/) (default: implement).
   --mode ops                           Live SSH/Docker/SQLite/VM ops: --permission-mode bypassPermissions
@@ -250,7 +237,7 @@ is_error / no result frame / spawn error / non-zero exit with safety_stops=0 —
 KOVO_WORKER_MEM_MAX (per-worker cap, default 18G on >= 64 GiB hosts, else 12G), KOVO_WORKERS_MEM_MAX (${WORKERS_SLICE} total, default 64G),
 KOVO_WORKER_MEM_CAP=0 (run uncapped; capping also falls back to uncapped, with one warning, when
 systemd-run --user is unavailable: no user bus, CI, macOS).
-Exit codes: 0 clean (incl. status=${CLEAN_FALLBACK_STATUS}), ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} handoff to Gemini Neon, ${OOM_EXIT_CODE} worker
+Exit codes: 0 clean (incl. status=${CLEAN_FALLBACK_STATUS}), ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} handoff to ${NEXT_TIER}, ${OOM_EXIT_CODE} worker
 killed by its memory cap (status=oom), else OpenCode's exit code.
 `
 
@@ -450,170 +437,63 @@ export function resolveWorkerEnv(baseEnv = process.env) {
   return { KOVO_FAST_TEST_JOBS: jobs }
 }
 
-/** Build the `claude -p` invocation. The prompt is written to stdin. */
-export function buildClaudeInvocation({ mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude' }) {
+/**
+ * `KOVO_GATE_BASE_REF` + `KOVO_CONTRACT_BASE` pinned to the worktree's fork point from `main` (the same
+ * base `merge-stream.sh` exports), so worker `worker-gate.sh --preflight` runs the identical base ratchets.
+ * `{}` when the worktree is not a git checkout with a `main` ref (worker-gate then resolves its own base).
+ */
+export function resolveGateBaseEnv(worktree, git = gitOut) {
+  const sha = worktree ? git(worktree, ['merge-base', 'HEAD', 'main']) : null
+  return sha && /^[0-9a-f]{40,64}$/.test(sha) ? { KOVO_GATE_BASE_REF: sha, KOVO_CONTRACT_BASE: sha } : {}
+}
+
+/** Explicit Claude reasoning effort per mode (`--effort`); never inherit a host default. */
+export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 'high', research: 'high', [OPS_MODE]: 'high' })
+
+/**
+ * Build the `claude -p` invocation. The prompt is written to stdin. `--strict-mcp-config` (no `--mcp-config`)
+ * keeps unversioned host MCP servers out of every worker; `--model opus` stays the alias kovo-dispatch rewrites.
+ */
+export function buildClaudeInvocation({
+  mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude', gateEnv = resolveGateBaseEnv(worktree),
+}) {
   assertChoice('--mode', mode, MODES)
   const modeArgs =
     mode === OPS_MODE
       ? opsClaudeModeArgs()
       : mode === 'research'
-        ? ['--safe-mode', '--tools', RESEARCH_TOOLS, '--agents', JSON.stringify(RESEARCH_AGENTS)]
+        ? ['--safe-mode', '--tools', RESEARCH_TOOLS]
         : READ_ONLY_MODES.includes(mode)
           ? ['--safe-mode', '--tools', REVIEW_TOOLS]
           : ['--permission-mode', 'bypassPermissions']
-  const args = ['-p', ...modeArgs, '--no-session-persistence', '--model', 'opus', '--output-format', 'stream-json', '--verbose']
+  const effort = CLAUDE_EFFORT_BY_MODE[mode]
+  const args = ['-p', ...modeArgs, '--strict-mcp-config', '--no-session-persistence', '--model', 'opus', '--effort', effort]
+  args.push('--output-format', 'stream-json', '--verbose')
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV }
   const workerEnv = resolveWorkerEnv(baseEnv)
-  const env = { ...baseEnv, ...workerEnv, ...envOverrides }
-  return { command: claudeBin, args, env, envOverrides, workerEnv, cwd: worktree, stdin: prompt }
+  const env = { ...baseEnv, ...workerEnv, ...gateEnv, ...envOverrides }
+  return { command: claudeBin, args, env, envOverrides, workerEnv, gateEnv, cwd: worktree, stdin: prompt }
 }
 
 /**
  * Build the tertiary OpenCode invocation on the exact same worktree. OpenCode has no
  * read-only tool flag, so `--mode research` prefixes the prompt with a read-only directive.
  */
-export function buildOpencodeInvocation({ worktree, prompt, mode = 'implement', baseEnv = process.env, opencodeBin = 'opencode' }) {
+export function buildOpencodeInvocation({
+  worktree, prompt, mode = 'implement', baseEnv = process.env, opencodeBin = 'opencode', gateEnv = resolveGateBaseEnv(worktree),
+}) {
   const workerEnv = resolveWorkerEnv(baseEnv)
   const directive = mode === 'research' ? RESEARCH_OPENCODE_DIRECTIVE : mode === OPS_MODE ? OPS_OPENCODE_DIRECTIVE : ''
   const text = `${directive}${prompt}`
   return {
     command: opencodeBin,
     args: ['run', ...OPENCODE_FORMAT_ARGS, '-m', OPENCODE_MODEL, '--auto', '--archived', text],
-    env: { ...baseEnv, ...workerEnv },
+    env: { ...baseEnv, ...workerEnv, ...gateEnv },
     envOverrides: {},
     workerEnv,
+    gateEnv,
     cwd: worktree,
   }
-}
-
-// ---------- Worker Velocity & Headroom preamble ----------
-
-/**
- * Line count with the exact semantics of `analyzeSource` in
- * `scripts/check-function-growth.ts` (TypeScript line map: CRLF, CR, LF, U+2028/9
- * are line breaks; a trailing newline opens one more line; empty file = 0).
- */
-export function countSourceLines(text) {
-  if (typeof text !== 'string' || text.length === 0) return 0
-  return text.split(/\r\n|[\n\r\u2028\u2029]/).length
-}
-
-/** Read `<worktree>/scripts/size-baseline.json`; null when absent/unreadable (headroom is advisory). */
-export function loadSizeBaselineFile(worktree, readFile = (p) => readFileSync(p, 'utf8')) {
-  try {
-    const parsed = JSON.parse(readFile(join(worktree, SIZE_BASELINE_REL)))
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.files !== 'object' || parsed.files === null) return null
-    return {
-      dir: typeof parsed.dir === 'string' ? parsed.dir : 'src/server',
-      maxFileLines: Number.isFinite(parsed.maxFileLines) ? parsed.maxFileLines : 2000,
-      files: parsed.files,
-    }
-  } catch {
-    return null
-  }
-}
-
-const TS_PATH_TOKEN_RE = /[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]\.ts(?![A-Za-z0-9_])/g
-
-/**
- * Resolve every `.ts` path the prompt names to repo-relative paths under the
- * baseline dir (default `src/server`). Full `src/server/...` paths resolve as-is;
- * partial paths / bare basenames (`execution.ts`) resolve only when they suffix-match
- * exactly ONE baselined file.
- */
-export function extractPromptServerFiles(prompt, baseline) {
-  const dir = (baseline?.dir ?? 'src/server').replace(/\/+$/, '')
-  const baselined = Object.keys(baseline?.files ?? {})
-  const found = new Set()
-  for (const m of String(prompt ?? '').matchAll(TS_PATH_TOKEN_RE)) {
-    const token = m[0].replace(/^(?:\.{1,2}\/)+/, '')
-    if (token.endsWith('.d.ts')) continue
-    const at = token.indexOf(`${dir}/`)
-    if (at >= 0) {
-      found.add(token.slice(at))
-      continue
-    }
-    const hits = baselined.filter((f) => f === token || f.endsWith(`/${token}`))
-    if (hits.length === 1) found.add(hits[0])
-  }
-  return [...found].sort()
-}
-
-/**
- * Exact size-ratchet headroom for the server files named in `prompt`.
- * Baselined files: allowance = baseline line count. Non-baselined existing files
- * are reported only within `NEAR_LIMIT_LINES` of `maxFileLines` (growth past the
- * limit is a NEW over-limit file and bounces at merge).
- */
-export function computePromptHeadroom(prompt, { worktree, baseline, readFile = (p) => readFileSync(p, 'utf8') } = {}) {
-  const base = baseline === undefined ? loadSizeBaselineFile(worktree, readFile) : baseline
-  if (!base) return []
-  const out = []
-  for (const file of extractPromptServerFiles(prompt, base)) {
-    let text
-    try {
-      text = readFile(join(worktree, file))
-    } catch {
-      continue // file to be created by the worker: no current size to report
-    }
-    const currentLines = countSourceLines(text)
-    const baselined = Object.prototype.hasOwnProperty.call(base.files, file)
-    const allowance = baselined ? Number(base.files[file]) : base.maxFileLines
-    const headroom = allowance - currentLines
-    if (!baselined && headroom > NEAR_LIMIT_LINES) continue
-    out.push({ file, currentLines, allowance, headroom, baselined })
-  }
-  return out.sort((a, b) => a.headroom - b.headroom || a.file.localeCompare(b.file))
-}
-
-/** `src/server/execution.ts: 4235 / 4236L (1L headroom — extract helpers to a new file!)` */
-export function formatHeadroomLine(h) {
-  let note
-  if (h.headroom < 0) note = `OVER by ${-h.headroom}L — shrink below the allowance or the size ratchet bounces this branch!`
-  else if (h.headroom < TIGHT_HEADROOM_LINES) note = `${h.headroom}L headroom — extract helpers to a new file!`
-  else note = `${h.headroom}L headroom`
-  return `${h.file}: ${h.currentLines} / ${h.allowance}L (${h.baselined ? '' : 'file limit, not baselined; '}${note})`
-}
-
-/** True when `worktree` is a Kovo checkout (the preamble only references Kovo scripts). */
-export function isKovoWorktree(worktree, exists = existsSync) {
-  return exists(join(worktree, 'scripts', 'worker-gate.sh')) && exists(join(worktree, SIZE_BASELINE_REL))
-}
-
-/**
- * Build the Worker Velocity & Headroom preamble. Pure given `readFile`/`exists`.
- * Returns `{ text, headroom }` (`text` ends with a separator line).
- */
-export function buildVelocityPreamble(prompt, { worktree, readFile = (p) => readFileSync(p, 'utf8'), baseline, workerEnv = { KOVO_FAST_TEST_JOBS: WORKER_FAST_TEST_JOBS } } = {}) {
-  let preflight = false
-  try {
-    preflight = readFile(join(worktree, 'scripts', 'worker-gate.sh')).includes('--preflight')
-  } catch {
-    preflight = false
-  }
-  const headroom = computePromptHeadroom(prompt, { worktree, baseline, readFile })
-  const validate = ['targeted `node --test <the test files you touched>`']
-  if (preflight) validate.push('`bash scripts/worker-gate.sh --preflight`')
-  validate.push('`bash scripts/sim-gate.sh`')
-  const lines = [
-    '## Worker velocity & headroom (auto-injected by scripts/dispatch-worker.mjs)',
-    `- Typecheck ONLY incrementally: \`${INCREMENTAL_TSC_COMMAND}\` (~5s warm vs ~28s cold). If \`.kovo/tsc.tsbuildinfo\` is missing, seed it first with \`bash scripts/wt-new.sh --seed-only .\`.`,
-    `- NEVER run the full \`scripts/worker-gate.sh\`; the merge gate runs it once on the merged tree. Validate with ${validate.join(' + ')}.`,
-    '- `node_modules` / `worker/node_modules` symlinks are excluded via `.git/info/exclude`; do not spend turns removing them unless `git status --short` lists them as untracked.',
-    '- Before committing, run `npm run fmt:write` (oxfmt on your new / already-canonical changed files) then `npm run fmt:check`; in legacy files only wrap the lines you add to <=140 chars — never mass-reformat untouched files.',
-    '- Subagents enabled: fast Haiku/Sonnet `Explore` for parallel reads/greps; parallel `Agent` subagents for >=4 disjoint files ' +
-      'with strictly non-overlapping file paths.',
-    '  Run `tsc`/tests ONCE after they all return (never inside each subagent).',
-    ...SUBAGENT_PARALLELISM_LINES,
-    `- Test parallelism is capped (\`KOVO_FAST_TEST_JOBS=${workerEnv.KOVO_FAST_TEST_JOBS}\`) so worker runs never starve the main merge gate.`,
-  ]
-  if (headroom.length > 0) {
-    lines.push(`- Size-ratchet headroom (\`${SIZE_BASELINE_REL}\`; growth past the allowance bounces at merge — plan extractions up front):`)
-    for (const h of headroom) lines.push(`  - ${formatHeadroomLine(h)}`)
-    lines.push('  Find extractable functions: `node scripts/check-function-growth.ts --suggest --json`.')
-  }
-  lines.push('---', '')
-  return { text: lines.join('\n'), headroom }
 }
 
 /**
@@ -922,12 +802,15 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
         : {}),
     },
     workerEnv: resolveWorkerEnv(baseEnv),
+    gateEnv: resolveGateBaseEnv(worktree),
     velocity: velocity
       ? { preambleChars: velocity.preamble ? velocity.preamble.length : 0, headroom: velocity.headroom }
       : { preambleChars: 0, headroom: [] },
   }
-  const opencode = buildOpencodeInvocation({ worktree, prompt: workerPrompt, mode: opts.mode, baseEnv, opencodeBin })
-  const claudeInv = opts.tier === 'security-adjacent' ? null : buildClaudeInvocation({ mode: opts.mode, worktree, prompt: workerPrompt, baseEnv, claudeBin })
+  const { gateEnv } = common
+  const opencode = buildOpencodeInvocation({ worktree, prompt: workerPrompt, mode: opts.mode, baseEnv, opencodeBin, gateEnv })
+  const claudeArgs = { mode: opts.mode, worktree, prompt: workerPrompt, baseEnv, claudeBin, gateEnv }
+  const claudeInv = opts.tier === 'security-adjacent' ? null : buildClaudeInvocation(claudeArgs)
   common.memCap = buildMemCapPlan(memCap, claudeInv ?? opencode, claudeInv ? null : 'opencode')
   const handoffBase = {
     tier: opts.tier,
@@ -1151,7 +1034,7 @@ function runOpencode({ worktree, prompt, mode, env, opencodeBin, spawnImpl, stde
       child = spawnImpl(inv.command, inv.args, { cwd: inv.cwd, env: inv.env, stdio: ['ignore', 'pipe', 'pipe'] })
       scope?.tracker.start()
     } catch (err) {
-      writeLine(stderr, `[dispatch-worker] opencode spawn failed (${err?.code ?? err?.message}); falling back to Gemini Neon handoff`)
+      writeLine(stderr, `[dispatch-worker] opencode spawn failed (${err?.code ?? err?.message}); falling back to ${NEXT_TIER} handoff`)
       done(HANDOFF_EXIT_CODE)
       return
     }
@@ -1163,7 +1046,7 @@ function runOpencode({ worktree, prompt, mode, env, opencodeBin, spawnImpl, stde
     })
     child.stderr?.on('data', (c) => rawErr?.write?.(c))
     child.on('error', (err) => {
-      writeLine(stderr, `[dispatch-worker] opencode spawn failed (${err?.code ?? err?.message}); falling back to Gemini Neon handoff`)
+      writeLine(stderr, `[dispatch-worker] opencode spawn failed (${err?.code ?? err?.message}); falling back to ${NEXT_TIER} handoff`)
       done(HANDOFF_EXIT_CODE)
     })
     child.on('close', (code, sig) => {
