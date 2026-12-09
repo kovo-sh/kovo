@@ -5,12 +5,8 @@
  * Strictly zero app/route hardcoding, zero `new RegExp(...)`, and strictly 0% effect under
  * `--no-llm` / `capabilityTier === 0` / white-box (`sourceMounted === true`).
  */
-import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { listMountedRepos, projectReposDir } from '../../remediation/github-repo-sync.ts'
 import type { Run, Store } from '../../store.ts'
-
-export interface StructuredChainHopInput { hop?: number; origin?: string; method?: string; endpoint: string; role?: string }
-export interface StructuredMultiHopStepFields { stepKind?: 'single_surface' | 'multi_hop_chain'; chainHops?: readonly StructuredChainHopInput[]; terminalVulnClass?: string }
 
 const CODE_AUDIT_CLOSED_TEXT_RE = /\b(?:closed|ruled[-_\s]?out|refuted|hardened|not[\s-]+vulnerable|false[\s-]+positive|re-?verified|benign|confirmed[\s-]+safe)\b/i
 const CODE_AUDIT_CLOSED_STATUSES = new Set([
@@ -19,11 +15,6 @@ const CODE_AUDIT_CLOSED_STATUSES = new Set([
   'confirmed_safe', 'confirmed-safe', 'safe', 'negative', 'not_reproducible',
 ])
 
-export function normalizeHopEndpoint(raw: string): { origin?: string; path: string } {
-  const trimmed = raw.trim()
-  if (/^https?:\/\//i.test(trimmed)) { try { const url = new URL(trimmed); return { origin: url.origin, path: normalizeRouteTemplate(`${url.pathname}${url.search}`) } } catch { return { path: '/' } } }
-  return { path: normalizeRouteTemplate(trimmed.startsWith('/') ? trimmed : `/${trimmed}`) }
-}
 /** True when a code-audit / policy-gap fact reports closure, refutation, or hardening (never promotable). */
 export function isClosedOrRefutedAuditFact(fact: { summary: string; data: unknown }): boolean {
   const data = (fact.data && typeof fact.data === 'object' ? fact.data : {}) as Record<string, unknown>

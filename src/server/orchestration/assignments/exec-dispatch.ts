@@ -30,7 +30,6 @@ import type { ChainStep, Fact, Run, Store } from '../../store.ts'
 import { createAssignmentLedger, createAssignmentPipeline } from './index.ts'
 import { hasActiveSourceAuditContext, isClosedOrRefutedAuditFact } from '../planner/greybox-coverage.ts'
 import type {
-  CodeAuditChainRole,
   NormalizedCodeAuditSuspect,
   OriginQuarantineReason,
   PhaseRequestBudgets,
@@ -45,9 +44,6 @@ import {
   collectAllPages,
   confirmedCategoryFamily,
   dedupePromotableCodeAuditFacts,
-  inferServiceScopeFromSuspect,
-  inferSinkKindFromFactText,
-  sinkCategoryAndSkills,
   templatesMentionedInText,
 } from './exec-dispatch-helpers.ts'
 import {
@@ -505,63 +501,6 @@ export function isPromotableCodeAuditFact(fact: { kind: string; summary: string;
   return false
 }
 
-function classifyCodeAuditChainRoles(input: {
-  sinkKind: string
-  text: string
-}): ReadonlySet<CodeAuditChainRole> {
-  const roles = new Set<CodeAuditChainRole>()
-  const sink = input.sinkKind.toLowerCase()
-  const lower = input.text.toLowerCase()
-
-  if (
-    sink === 'outbound_fetch'
-    || sink === 'redirect'
-    || /\b(?:outbound[- ]?fetch|ssrf|url[- ]?fetch|render(?:er)?|headless|pdf|open\s+redirect|redirect\s+to|edge\s+proxy|reverse\s+proxy|follows?\s+redirects?)\b/.test(lower)
-  ) {
-    roles.add('outbound_fetch')
-  }
-  if (
-    sink === 'webhook'
-    || /\b(?:webhook|hmac|x-signature|x-hub-signature|signature\s+verif|signing[- ]?key|signing[- ]?secret|signing[- ]?material|jwt\s+(?:sign|forg|mint)|jwks|hs256|rs256)\b/.test(lower)
-  ) {
-    roles.add('signing_webhook')
-  }
-  if (
-    /\b(?:leak(?:s|ed|ing)?|expos(?:e|es|ed|ure)|disclos(?:e|es|ed|ure)|plaintext|in[- ]?log|log\s+sink|debug\s+endpoint|diagnostic|directory(?:\s+(?:listing|leak|expos|lookup|endpoint))?|member\s+list|user\s+lookup|enumerat(?:e|ion)|cache[- ]?key|cache\s+(?:deception|poison))\b/.test(lower)
-  ) {
-    roles.add('info_disclosure')
-  }
-  if (
-    sink === 'auth_config'
-    || /\b(?:session|jwt|oauth|oidc|sso|saml|invite|magic[- ]?link|impersonat|x-forwarded|forwarded[- ]?(?:role|user|identity|header)|trust[- ]?boundary|role[- ]?grant|roles\/grant|identity|token\s+(?:mint|forg|exchange|leak|expos)|revok(?:e|ed|ation)|cookie\s+scope)\b/.test(lower)
-  ) {
-    roles.add('auth_session')
-  }
-  if (
-    sink === 'upload_storage'
-    || sink === 'db_query'
-    || /\b(?:transfer|payout|approve|self[- ]?approv|ledger|refund|credit|debit|billing|admin|roles\/grant|export|download|batch|delete|mutat(?:e|ion)|write|state[- ]?(?:machine|change)|creator\/approver|mass\s+assignment|cross[- ]?tenant|bola|bfla|idor|escalat(?:e|ion)|missing\s+authz?)\b/.test(lower)
-  ) {
-    roles.add('privileged_mutation')
-  }
-  if (
-    /\b(?:async[- ]?worker|background\s+worker|queue|job|export|download|deliver|render(?:er)?|webhook|sse|stream|poll|callback)\b/.test(lower)
-  ) {
-    roles.add('async_worker')
-  }
-  if (
-    /\b(?:cache[- ]?key|permission[- ]?cache|rbac[- ]?cache|policy[- ]?cache|tenant(?:less)?[- ]?cache|shared[- ]?cache|cache[- ]?(?:prime|priming|poison|deception|bleed)|edge[- ]?cache)\b/.test(lower)
-  ) {
-    roles.add('cache_permission')
-  }
-  if (
-    /\b(?:request[- ]?pars(?:e|er|ing)|parser[- ]?differential|smuggl(?:e|ing)|desync|path[- ]?normaliz|url[- ]?normaliz|duplicate[- ]?(?:key|param|header)|content[- ]?type\s+(?:mismatch|confusion)|parameter\s+pollution|header\s+override|multipart\s+pars|json\s+pars)\b/.test(lower)
-  ) {
-    roles.add('request_parsing')
-  }
-  return roles
-}
-
 /**
  * Recall Lever 1: priority-ranked conversion plan over every eligible audit suspect. A suspect is
  * converted once a step cites it as its primary dependency (sibling-lead mentions do not count), so
@@ -584,18 +523,14 @@ function planCodeAuditSuspectConversion(storage: Store, run: Run, suspects: read
     const endpointHint = text(data.endpoint) || routeOrAction || templatesMentionedInText(fact.summary)[0] || ''
     const fileLoc = text(data.file) ? `${text(data.file)}${typeof data.line === 'number' ? `:${data.line}` : ''}` : ''
     const hypothesisBody = text(data.hypothesis) || fact.summary
-    const sinkKind = text(data.sinkKind) || inferSinkKindFromFactText(`${fact.summary} ${hypothesisBody} ${endpointHint}`)
     const authCheck = typeof data.authCheck === 'string' ? data.authCheck : 'unknown'
     const ownershipCheck = typeof data.ownershipCheck === 'string' ? data.ownershipCheck : 'unknown'
-    const mapped = sinkCategoryAndSkills(sinkKind)
     normalized.push({
-      fact, asset, routeOrAction, endpointHint, fileLoc, hypothesisBody, sinkKind, authCheck, ownershipCheck,
+      fact, asset, routeOrAction, endpointHint, fileLoc, hypothesisBody, authCheck, ownershipCheck,
       explicitSuspect: String(fact.kind) === 'code_audit_suspect' || data.subkind === 'code_audit_suspect',
-      explicitCategory: text(data.category) || mapped.category, mappedSkills: mapped.skills, host: new URL(fact.origin).hostname,
+      host: new URL(fact.origin).hostname,
       isCrown: (hostTiers?.[fact.origin] ?? classifyHostTier(fact.origin)) === 'crown_jewel',
       missingAuthOrOwner: /missing|none|weak|bypass|absent|unverified|no |asymmetry|leak|expos|untrusted|forged|spoof/i.test(`${authCheck} ${ownershipCheck} ${fact.summary}`),
-      serviceScope: inferServiceScopeFromSuspect(fileLoc, endpointHint, fact.origin),
-      roles: classifyCodeAuditChainRoles({ sinkKind, text: `${fact.summary} ${hypothesisBody} ${endpointHint} ${fileLoc}` }),
     })
   }
 
