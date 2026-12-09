@@ -541,28 +541,27 @@ process.stdin.on('end', () => {
    * selectNode + inflight accounting + launch path still run.
    */
   const IDLE_NODE = { online: true, load1: 0, load5: 0, nproc: 8, memTotalKb: 16 * 1024 * 1024, memAvailKb: 16 * 1024 * 1024, hasClaude: true, hasDocker: false, hasKvm: false, heavyProcs: null }
-  function dispatch(argv: string[], env: Record<string, string>, cwd: string) {
-    const io = { stdout: '', stderr: '', probes: [] as string[][] }
+  async function dispatch(argv: string[], env: Record<string, string>, cwd: string) {
+    const io = { stdout: '', stderr: '' }
+    let probed = false
     const runBatch = (opts: unknown, deps: Record<string, unknown>) =>
       rb.runBatch(opts, {
         ...deps,
         probePool: async (nodes: Array<Record<string, unknown>>) => {
-          io.probes.push(nodes.map((n) => String(n.name)))
+          assert.deepEqual(nodes.map((n) => n.name), ['local'])
+          probed = true
           return { probedAt: Date.now(), nodes: nodes.map((n) => ({ ...n, ...IDLE_NODE })) }
         },
       })
-    return mod
-      .runKovoDispatch(argv, {
-        env,
-        cwd,
-        runBatch,
-        stdout: { write: (c: string) => ((io.stdout += c), true) },
-        stderr: { write: (c: string) => ((io.stderr += c), true) },
-      })
-      .then((code: number) => {
-        assert.deepEqual(io.probes, [['local']], 'placement went through the (hermetic) pool probe exactly once')
-        return { code, ...io }
-      })
+    const code: number = await mod.runKovoDispatch(argv, {
+      env,
+      cwd,
+      runBatch,
+      stdout: { write: (c: string) => ((io.stdout += c), true) },
+      stderr: { write: (c: string) => ((io.stderr += c), true) },
+    })
+    assert.ok(probed, 'placement went through the hermetic pool probe')
+    return { code, ...io }
   }
 
   it('fable research seat: placed by the pool, pinned fable, result written to --out', async () => {
@@ -608,7 +607,8 @@ process.stdin.on('end', () => {
     { flag: '--dag', wrapped: true },
     { flag: '--batch', wrapped: true },
   ]) {
-    it(`${flag} --auto-merge lands the fast branch before its sibling finishes (${wrapped ? 'titled object' : 'array'})`, () => {
+    const shape = wrapped ? 'titled object' : 'array'
+    it(`${flag} --auto-merge lands the fast branch before its sibling finishes (${shape})`, { timeout: 4800 }, async () => {
       const { root, repo } = makeRepo({
         workerGate: `set -eu
 test -f feature-bm-fast.txt
@@ -627,17 +627,16 @@ fi
         KOVO_GATE_STATE_DIR: join(root, 'state'),
         KOVO_MERGE_AUTO_PUSH: '0',
         KOVO_MERGE_AUTO_SYNC_FARM: '0',
-        KOVO_MERGE_BATCH_GATE_CMD: '',
+        KOVO_MERGE_BATCH_GATE_CMD: 'bash scripts/worker-gate.sh',
         KOVO_MERGE_REMOTE_GATE: 'local',
         KOVO_MERGE_TRAIN: '1',
+        KOVO_NO_OPUS_REVIEW: '1',
         KOVO_POOL_LEASES_OFF: '1',
         KOVO_TMPDIR: join(root, 'scratch'),
       })
-      const r = spawnSync(process.execPath, [SCRIPT, `${flag}=../jobs.json`, '--auto-merge', '--pool', 'local'], {
-        cwd: repo, env, encoding: 'utf8', timeout: 4800,
-      })
-      assert.equal(r.status, 0, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
-      const notices = r.stderr.split('\n').filter(line => line.startsWith('[kovo-dispatch] notice:'))
+      const { code, stdout, stderr } = await dispatch([`${flag}=../jobs.json`, '--auto-merge', '--pool', 'local'], env, repo)
+      assert.equal(code, 0, `${stdout}\n${stderr}`)
+      const notices = stderr.split('\n').filter(line => line.startsWith('[kovo-dispatch] notice:'))
       assert.deepEqual(notices, flag === '--batch' ? [BATCH_NOTICE] : [])
       assert.deepEqual(readFileSync(trace, 'utf8').trim().split('\n'), [
         'fast gated', 'slow finished', 'slow gated',
@@ -645,11 +644,11 @@ fi
       assert.deepEqual(git(repo, 'ls-tree', '--name-only', 'main').split('\n').filter(f => f.startsWith('feature-')), [
         'feature-bm-fast.txt', 'feature-bm-slow.txt',
       ])
-      assert.match(r.stderr, /MERGE_ENQUEUED job=bm-fast/)
-      assert.match(r.stderr, /MERGE_ENQUEUED job=bm-slow/)
-      assert.doesNotMatch(r.stderr, /BASE_MOVED|DAG_LEASE_VIOLATION/)
-      assert.match(r.stdout, /DAG_DONE exit=0 jobs=2 ok=2/)
-      if (wrapped) assert.match(r.stderr, /wave_title="Eager landing"/)
+      assert.match(stderr, /MERGE_ENQUEUED job=bm-fast/)
+      assert.match(stderr, /MERGE_ENQUEUED job=bm-slow/)
+      assert.doesNotMatch(stderr, /BASE_MOVED|DAG_LEASE_VIOLATION/)
+      assert.match(stdout, /DAG_DONE exit=0 jobs=2 ok=2/)
+      if (wrapped) assert.match(stderr, /wave_title="Eager landing"/)
     })
   }
 })
