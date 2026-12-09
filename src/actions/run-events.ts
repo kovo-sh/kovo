@@ -8,6 +8,13 @@ import { id } from '../domain.ts'
 import { getAppRuntime, store } from '../server/app-runtime.ts'
 import { serializeRunEventFrame } from '../shared/run-events.ts'
 
+/** Events read from the store per bounded batch; `desiredSize` is re-checked before each one. */
+const SSE_EVENT_BATCH_SIZE = 1000
+/** Byte-sized queue high-water mark: past it the stream stops reading the store until the client reads. */
+const SSE_QUEUE_HIGH_WATER_BYTES = 256 * 1024
+
+const yieldToEventLoop = () => new Promise<void>(resolve => setImmediate(resolve))
+
 /** Stream `runId`'s events after the `Last-Event-ID` / `since` cursor, honoring the tenant kill switch. */
 export function eventsResponse(request: Request, runId: string) {
   if (!id.safeParse(runId).success) return new Response('Invalid run ID.', { status: 400 })
@@ -45,6 +52,7 @@ export function eventsResponse(request: Request, runId: string) {
   let closed = false
   let stopped = false
   let stop = () => {}
+  let drain: () => Promise<void> = () => Promise.resolve()
   const encoder = new TextEncoder()
   const stream = new ReadableStream<Uint8Array>(
     {
@@ -59,37 +67,60 @@ export function eventsResponse(request: Request, runId: string) {
             stop()
           }
         }
-        const flush = () => {
-          if (closed || (controller.desiredSize ?? 0) <= 0) return
+        const fail = () => {
+          if (closed) return
+          stop()
           try {
-            while (!closed) {
-              const batch = db.eventsAfter(runId, cursor, 1000)
-              if (!batch.length) break
-              write(
-                batch
-                  .map(event =>
-                    serializeRunEventFrame({ type: 'event', id: event.id, data: event }),
-                  )
-                  .join(''),
-              )
-              if (closed) break
-              cursor = batch.at(-1)!.id
-              if (batch.length < 1000) break
-            }
+            controller.error(new Error('Cannot read run events.'))
           } catch {
-            if (closed) return
-            stop()
-            try {
-              controller.error(new Error('Cannot read run events.'))
-            } catch {
-              /* already closed */
-            }
+            /* already closed */
           }
         }
-        const unsubscribe = db.onRunEvent(runId, () => flush())
+        // One bounded batch per iteration; `desiredSize` is re-checked before EVERY batch and the
+        // loop yields to the event loop between batches, so a large backlog never monopolizes the
+        // thread (kill switch, other requests) and a slow reader resumes via `pull()`.
+        const drainBatches = async () => {
+          while (!closed && (controller.desiredSize ?? 0) > 0) {
+            const batch = db.eventsAfter(runId, cursor, SSE_EVENT_BATCH_SIZE)
+            if (!batch.length || closed) return
+            write(
+              batch
+                .map(event => serializeRunEventFrame({ type: 'event', id: event.id, data: event }))
+                .join(''),
+            )
+            if (closed) return
+            cursor = batch.at(-1)!.id
+            if (batch.length < SSE_EVENT_BATCH_SIZE) return
+            await yieldToEventLoop()
+          }
+        }
+        let draining: Promise<void> | null = null
+        let rerun = false
+        // Single-flight drain: a wake-up (new event, `pull()`, keepalive) during an active drain
+        // re-runs it once more instead of starting a second concurrent reader of the cursor.
+        drain = () => {
+          if (draining) {
+            rerun = true
+            return draining
+          }
+          draining = (async () => {
+            try {
+              do {
+                rerun = false
+                await drainBatches()
+              } while (rerun && !closed)
+            } catch {
+              fail()
+            } finally {
+              draining = null
+            }
+          })()
+          return draining
+        }
+        const unsubscribe = db.onRunEvent(runId, () => void drain())
         const keepalive = setInterval(() => {
           if (closed) return
-          flush()
+          void drain()
           if (!closed && Date.now() - lastWrite >= 15_000)
             write(serializeRunEventFrame({ type: 'keepalive' }))
         }, 15_000)
@@ -123,15 +154,19 @@ export function eventsResponse(request: Request, runId: string) {
           return
         }
         write(serializeRunEventFrame({ type: 'retry', retryMs: 700 }))
-        flush()
         if (request.signal.aborted) abort()
+        // Backlog draining starts from the stream's first `pull()`.
+      },
+      pull() {
+        if (closed) return
+        return drain()
       },
       cancel() {
         closed = true
         stop()
       },
     },
-    { highWaterMark: 64 },
+    { highWaterMark: SSE_QUEUE_HIGH_WATER_BYTES, size: chunk => chunk.byteLength },
   )
   return new Response(stream, {
     headers: {

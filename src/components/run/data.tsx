@@ -20,6 +20,8 @@ import { operatorErrorCopy } from './format.ts'
 import { Button } from '../ui/button.tsx'
 import { CopyDiagnosticsButton, StatePanel } from '../ui/state-panel.tsx'
 import type { Detail, RunEvent, RunModel, Verdict } from './model.ts'
+import { historyBackfillNotice } from './history-backfill.ts'
+import type { HistoryBackfillOutcome } from './history-backfill.ts'
 
 /** A run command without the envelope fields (runId, requestId) the data layer adds. */
 export type Command = RunCommand extends infer C ? C extends RunCommand ? Omit<C, 'requestId' | 'runId'> : never : never
@@ -566,8 +568,9 @@ export function parseSseEventsChunk(carry: string, chunk: string): { events: Run
 /**
  * Hydrate historical events (`id <= targetCursor`) from the SSE endpoint when a page reloads
  * or opens a finished run whose snapshot cursor is already > 0. Aborts immediately once
- * `targetCursor` is reached (or after a brief idle pause if the cursor row was pruned),
- * without triggering any `runData` or `runShellData` refreshes.
+ * `targetCursor` is reached (or after a brief idle pause), without triggering any `runData` or
+ * `runShellData` refreshes. Resolves with a `HistoryBackfillOutcome` so idle timeouts, failed
+ * requests, and window truncation are surfaced instead of being swallowed as a clean history.
  */
 export async function hydrateHistoricalEvents(
   runId: string,
@@ -581,10 +584,16 @@ export async function hydrateHistoricalEvents(
     idleMs?: number
     maxEvents?: number
   },
-): Promise<void> {
-  if (targetCursor <= 0 || opts.signal.aborted) return
+): Promise<HistoryBackfillOutcome> {
+  let delivered = 0
+  let truncated = 0
+  let maxSeenId = 0
+  let timedOut = false
+  const outcome = (status: HistoryBackfillOutcome['status']): HistoryBackfillOutcome =>
+    ({ status, targetCursor, reachedId: maxSeenId, delivered, truncated })
+  if (targetCursor <= 0 || opts.signal.aborted) return outcome(targetCursor <= 0 ? 'complete' : 'cancelled')
   const fetcher = opts.fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
-  if (!fetcher) return
+  if (!fetcher) return outcome('failed')
   const maxEvents = opts.maxEvents ?? MAX_CLIENT_RUN_EVENTS
   const localAbort = new AbortController()
   const forwardAbort = () => localAbort.abort()
@@ -593,19 +602,21 @@ export async function hydrateHistoricalEvents(
   const idleMs = opts.idleMs ?? 450
   const armIdle = (ms: number) => {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => localAbort.abort(), ms)
+    idleTimer = setTimeout(() => { timedOut = true; localAbort.abort() }, ms)
   }
+  // Classify how the stream ended instead of swallowing every abort as success.
+  const settled = (): HistoryBackfillOutcome =>
+    outcome(maxSeenId >= targetCursor ? 'complete' : opts.signal.aborted ? 'cancelled' : timedOut ? 'timeout' : 'failed')
   try {
     armIdle(Math.max(idleMs, 2500))
     const response = await fetcher(`/api/runs/${runId}/events`, {
       headers: { Accept: 'text/event-stream' },
       signal: localAbort.signal,
     })
-    if (!response.ok || !response.body) return
+    if (!response.ok || !response.body) return outcome('failed')
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let carry = ''
-    let maxSeenId = 0
     armIdle(idleMs)
     while (!localAbort.signal.aborted) {
       const { value, done } = await reader.read()
@@ -626,6 +637,8 @@ export async function hydrateHistoricalEvents(
           const bounded = maxEvents > 0 && historical.length > maxEvents
             ? historical.slice(historical.length - maxEvents)
             : historical
+          truncated += historical.length - bounded.length
+          delivered += bounded.length
           opts.onBatch(bounded)
         }
         if (maxSeenId >= targetCursor) {
@@ -634,9 +647,11 @@ export async function hydrateHistoricalEvents(
         }
       }
     }
-    try { await reader.cancel() } catch { /* ignore */ }
+    try { await reader.cancel() } catch { /* stream already released */ }
+    return settled()
   } catch {
-    // Expected AbortError once targetCursor is reached or on cleanup/offline.
+    // AbortError on target reached / idle timeout / unmount, or a network failure: classified below.
+    return settled()
   } finally {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
     opts.signal.removeEventListener('abort', forwardAbort)
@@ -811,6 +826,9 @@ export function RunDataProvider({ initial, children, onError }: {
           setEvents(prev => mergeRunEvents(prev, batch, eventWindowCapRef.current))
         },
         onQuarantine: samples => { if (!disposed) quarantineStream(samples) },
+      }).then(outcome => {
+        const notice = disposed ? null : historyBackfillNotice(outcome)
+        if (notice) onErrorRef.current?.(notice)
       }).finally(() => {
         if (disposed) return
         historyDone = true
