@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  buildCoordinatorSystemPrompt,
+  renderWorkerBrief,
+} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
-  buildWorkerSystemPrompt,
-  NON_DESTRUCTIVE_SAFETY_RULES,
   SWARM_IMPACT_GOAL,
-  WORKER_TOOL_DOCS,
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import {
@@ -28,25 +29,21 @@ import type {
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { AdaptiveWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 
-test('worker prompt contains the universal four-part doctrine in a stable prefix', () => {
-  const rt = {
-    allowedOrigins: ['http://127.0.0.1:9'],
-    personas: [{ id: 'reader', authenticated: true }],
-    repo: null,
-    kernel: { listOracles: () => ['oracle'], runProofScript: undefined },
-  } as unknown as MinimalSwarmRuntime
-  const prompt = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/')
-  assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/'), prompt)
-  for (const part of [
-    SWARM_IMPACT_GOAL,
-    NON_DESTRUCTIVE_SAFETY_RULES,
-    WORKER_TOOL_DOCS,
-    WORKER_WORKFLOW_LINE,
-  ])
-    assert.ok(prompt.includes(part))
-  assert.ok(prompt.includes('arbitrary file read / write'))
-  assert.ok(prompt.includes('before reading transitive helpers'))
-  assert.ok(prompt.includes('Configured personas'))
+test('production coordinator prompt and worker brief carry the updated research facts', () => {
+  const prompt = buildCoordinatorSystemPrompt()
+  assert.equal(buildCoordinatorSystemPrompt(), prompt)
+  assert.ok(prompt.includes(SWARM_IMPACT_GOAL))
+  assert.ok(prompt.includes('readsSinceLiveProbe'))
+  assert.ok(prompt.includes('browserExchanges, live2xx, live3xx, live4xx'))
+  assert.ok(prompt.includes('wait_for_workers also wakes on a physical host heartbeat'))
+  const brief = renderWorkerBrief('worker-1', {
+    area: 'area',
+    goal: 'verify a concrete boundary',
+    startingHints: [],
+    personaHint: null,
+  })
+  assert.ok(brief.includes(WORKER_WORKFLOW_LINE))
+  assert.ok(brief.includes('before reading transitive helpers'))
 })
 
 test('regex-free board keeps exclusive leases and renders a lead without parsing it', () => {

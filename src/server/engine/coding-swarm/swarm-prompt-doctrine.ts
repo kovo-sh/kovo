@@ -11,47 +11,6 @@
  *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
  *      telemetry; the two universal research-workflow lines close the Coordinator prompt and the worker brief.
  */
-import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
-import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
-
-/** The host facts needed to build one run-constant worker prefix. */
-export interface WorkerPromptRuntime {
-  readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
-  readonly personas?: readonly SwarmFloorPersona[]
-  readonly repo: KovoScanRuntime['repo']
-  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
-}
-
-export function personaPromptLabel(p: SwarmFloorPersona): string {
-  const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
-  return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
-}
-
-/** Build once per run: the first worker and every sibling receive the same byte-identical system prefix. */
-export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
-  const personas = rt.personas ?? []
-  const origins = rt.allowedOrigins ?? [new URL(target).origin]
-  const scope = [
-    `Target: ${target}`,
-    `In-scope origins: ${origins.join(', ')}`,
-    `Configured personas (never invent credentials): ${personas.length ? personas.map(personaPromptLabel).join(', ') : 'anonymous'}`,
-    `Confirmation-kernel oracles: ${rt.kernel.listOracles?.().join(', ') || 'host catalog'}`,
-    OBSERVED_SURFACE_SEED_NOTE,
-    rt.repo
-      ? 'A read-only source checkout is available in /repos; follow concrete handlers and data flows.'
-      : 'Black-box run: resolve live routes and state flows with kovo-run.',
-  ]
-  return [
-    'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
-    SWARM_IMPACT_GOAL,
-    ...scope,
-    NON_DESTRUCTIVE_SAFETY_RULES,
-    WORKER_TOOL_DOCS,
-    WORKER_WORKFLOW_LINE,
-    codingSwarmProofApiPreamble(rt.kernel.runProofScript ? 'bash' : 'brief'),
-  ].join('\n')
-}
-
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
   'Goal: find and prove, through the host confirmation kernel, the Critical and High impact defects of the ' +
