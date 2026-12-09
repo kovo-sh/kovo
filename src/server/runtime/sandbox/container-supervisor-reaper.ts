@@ -3,6 +3,7 @@
  * registry-row reconciliation, signal-hook arming, synchronous crash reaping, and graceful stop.
  * Label scans and orphan recovery live in the `ContainerSupervisor` facade class.
  */
+import type { Server as TcpServer, Socket } from 'node:net'
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import type {
@@ -18,6 +19,57 @@ import { ACTIVE_SUPERVISORS, installSupervisorSignalHooks } from './container-su
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
   return /no such container|no such object|not found/i.test(msg)
+}
+
+/**
+ * Grace window for in-flight forwarder traffic during teardown. `server.close()` alone waits for
+ * every client socket, so a lingering keep-alive / SSE / WebSocket client would stall teardown
+ * before `docker rm --force`; after the grace the tracked sockets are destroyed, and after a second
+ * grace teardown proceeds regardless (removing the proxy container severs any untracked relay).
+ */
+// kovo-cap: physical:LAB_TEARDOWN_LIVENESS_GUARD — bounded forwarder close before docker rm --force.
+export const FORWARDER_CLOSE_GRACE_MS = 1_000
+
+/** Live client sockets per forwarder; weakly keyed so a dropped server never pins its sockets. */
+const FORWARDER_SOCKETS = new WeakMap<TcpServer, Set<Socket>>()
+
+export function trackForwarderSockets(server: TcpServer): void {
+  if (FORWARDER_SOCKETS.has(server)) return
+  const sockets = new Set<Socket>()
+  FORWARDER_SOCKETS.set(server, sockets)
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+}
+
+export type ForwarderCloseOutcome = 'closed' | 'forced' | 'abandoned'
+
+/**
+ * Close a run's loopback forwarder within a bounded time: graceful close first, then destroy the
+ * tracked client sockets, then give up waiting. Never hangs teardown on a client-held socket.
+ */
+export async function closeForwarderBounded(
+  server: TcpServer,
+  graceMs: number = FORWARDER_CLOSE_GRACE_MS,
+): Promise<ForwarderCloseOutcome> {
+  // The close callback also fires with ERR_SERVER_NOT_RUNNING for an already-closed server.
+  const closed = new Promise<true>(res => server.close(() => res(true)))
+  const waitGrace = async (): Promise<boolean> => {
+    let timer: NodeJS.Timeout | undefined
+    const expired = new Promise<false>(res => {
+      timer = setTimeout(() => res(false), graceMs)
+      timer.unref()
+    })
+    try {
+      return await Promise.race([closed, expired])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  if (await waitGrace()) return 'closed'
+  for (const socket of FORWARDER_SOCKETS.get(server) ?? []) socket.destroy()
+  return (await waitGrace()) ? 'forced' : 'abandoned'
 }
 
 export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegistry {
@@ -42,6 +94,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   registerActiveRun(runId: string, state: SupervisedTargetState): void {
     installSupervisorSignalHooks()
     ACTIVE_SUPERVISORS.add(this)
+    trackForwarderSockets(state.forwarder)
     this.inFlightBootIds.delete(runId)
     this.active.set(runId, state)
     this.persistState(runId)
@@ -190,7 +243,13 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     }
     this.active.delete(runId)
 
-    await new Promise<void>(res => state.forwarder.close(() => res())).catch(() => undefined)
+    const forwarderClose = await closeForwarderBounded(state.forwarder)
+    if (forwarderClose === 'abandoned') {
+      console.warn(
+        `[lab] run ${runId}: forwarder still held open after ${2 * FORWARDER_CLOSE_GRACE_MS}ms; ` +
+          'proceeding to docker rm --force',
+      )
+    }
     await Promise.all([
       this.removeContainerAndRow(state.storage, runId, state.proxyContainerName),
       ...state.containerNames.map(cname => this.removeContainerAndRow(state.storage, runId, cname)),

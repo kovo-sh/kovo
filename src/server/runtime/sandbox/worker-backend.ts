@@ -44,7 +44,7 @@ import {
 } from './worker-backend-types.ts'
 
 export {
-  BoundedLineDecoder, DEFAULT_FOREIGN_OWNER_TTL_MS, MAX_WORKER_LINE_BYTES, MAX_WORKER_OUTPUT_BYTES, WORKER_OWNER_PID_LABEL,
+  BoundedLineDecoder, DEFAULT_FOREIGN_OWNER_TTL_MS, MAX_WORKER_LINE_BYTES, WORKER_OWNER_PID_LABEL,
   WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL, WORKER_POOL_INSTANCE_LABEL,
   astVerifyRequestSchema, astVerifyResultSchema, callGraphRequestSchema, callGraphResultSchema,
   callGraphSinkKindSchema, offlineScriptRequestSchema, offlineScriptResultSchema, sastEngineSchema, sastFindingSchema,

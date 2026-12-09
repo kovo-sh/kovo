@@ -415,14 +415,16 @@ export type DoodScratchConfig =
 
 export const maxDockerStderrBytes = 8 * 1024
 
-/** Per-line cap for worker NDJSON responses (a single flood line must not exhaust memory). */
+/**
+ * Per-line cap for worker NDJSON responses (a single flood line must not exhaust memory). This is
+ * the decoder's only byte ceiling: completed lines are handed off immediately, so host memory is
+ * bounded by the buffered incomplete line, never by a sticky session's lifetime traffic.
+ */
 export const MAX_WORKER_LINE_BYTES = 64 * 1024
-/** Total stdout cap for a long-lived worker session. */
-export const MAX_WORKER_OUTPUT_BYTES = 4 * 1024 * 1024
 
 export class WorkerOutputStreamError extends Error {
-  readonly limit: 'line' | 'total'
-  constructor(limit: 'line' | 'total', message: string) {
+  readonly limit: 'line'
+  constructor(limit: 'line', message: string) {
     super(message)
     this.name = 'WorkerOutputStreamError'
     this.limit = limit
@@ -430,23 +432,17 @@ export class WorkerOutputStreamError extends Error {
 }
 
 /**
- * Bounded NDJSON line decoder for a worker container's stdout. Caps both an individual line and
- * the cumulative stream so a hostile/flooding worker cannot grow host memory without limit; the
- * session terminates on overflow instead of buffering the whole stream.
+ * Bounded NDJSON line decoder for a worker container's stdout. Byte accounting is per line: only
+ * the buffered incomplete line is retained, and it (or any completed line) exceeding
+ * `maxLineBytes` terminates the session, so a hostile/flooding worker cannot grow host memory while
+ * a healthy long-lived sticky session may stream any number of normal-sized lines.
  */
 export class BoundedLineDecoder {
   private pending: Buffer = Buffer.alloc(0)
-  private total = 0
   private readonly maxLineBytes: number
-  private readonly maxTotalBytes: number
 
-  constructor(limits: { maxLineBytes?: number; maxTotalBytes?: number } = {}) {
+  constructor(limits: { maxLineBytes?: number } = {}) {
     this.maxLineBytes = limits.maxLineBytes ?? MAX_WORKER_LINE_BYTES
-    this.maxTotalBytes = limits.maxTotalBytes ?? MAX_WORKER_OUTPUT_BYTES
-  }
-
-  get totalBytes(): number {
-    return this.total
   }
 
   get pendingBytes(): number {
@@ -455,43 +451,28 @@ export class BoundedLineDecoder {
 
   push(chunk: Buffer | string): string[] {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
-    this.total += buf.length
-    if (this.total > this.maxTotalBytes) {
-      throw new WorkerOutputStreamError(
-        'total',
-        `Worker output exceeded the ${this.maxTotalBytes}-byte session limit.`,
-      )
-    }
     const combined = this.pending.length === 0 ? buf : Buffer.concat([this.pending, buf])
-    if (combined.indexOf(10) === -1 && combined.length > this.maxLineBytes) {
-      throw new WorkerOutputStreamError(
-        'line',
-        `Worker output line exceeded the ${this.maxLineBytes}-byte line limit.`,
-      )
-    }
     const lines: string[] = []
     let start = 0
     for (let idx = combined.indexOf(10); idx !== -1; idx = combined.indexOf(10, start)) {
       const raw = combined.subarray(start, idx)
-      if (raw.length > this.maxLineBytes) {
-        throw new WorkerOutputStreamError(
-          'line',
-          `Worker output line exceeded the ${this.maxLineBytes}-byte line limit.`,
-        )
-      }
+      if (raw.length > this.maxLineBytes) throw this.lineOverflow()
       const withoutCr =
         raw.length > 0 && raw[raw.length - 1] === 13 ? raw.subarray(0, raw.length - 1) : raw
       lines.push(withoutCr.toString('utf8'))
       start = idx + 1
     }
-    this.pending = start === 0 ? combined : combined.subarray(start)
-    if (this.pending.length > this.maxLineBytes) {
-      throw new WorkerOutputStreamError(
-        'line',
-        `Worker output line exceeded the ${this.maxLineBytes}-byte line limit.`,
-      )
-    }
+    if (combined.length - start > this.maxLineBytes) throw this.lineOverflow()
+    // Copy the partial tail so the retained bytes are exactly the incomplete line, not the chunk.
+    this.pending = start === 0 ? combined : Buffer.from(combined.subarray(start))
     return lines
+  }
+
+  private lineOverflow(): WorkerOutputStreamError {
+    return new WorkerOutputStreamError(
+      'line',
+      `Worker output line exceeded the ${this.maxLineBytes}-byte line limit.`,
+    )
   }
 }
 
