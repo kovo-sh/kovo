@@ -1,6 +1,7 @@
 /**
  * C32-E5 / C32-E6 / C32-E7 `$0` end-to-end loopback tests:
- *   1. Next.js Server Action confirms via Tier 1 (`server_page_gate`) with static `SessionPolicySurface` stripped;
+ *   1. Next.js Server Action Tier 1 (`server_page_gate`) with static `SessionPolicySurface` stripped fails closed: the live
+ *      page-denial witness carries no host-verified `routeExclusiveVerified: true`, so no premise is synthesized;
  *   2. REST RBAC confirms via Tier 2 (`dynamic_sibling_denial` Scope A `same_owner_entity` & Scope B `collection_read_gate`)
  *      with static `SessionPolicySurface` stripped;
  *   3. Clean twins (`200 OK` hidden button, member `PATCH` vs owner `DELETE 403`, support-ticket create into
@@ -224,7 +225,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 }
 
 describe('C32-E6 Tier-1 & Tier-2 dynamic RBAC loopback confirmation (0 static premises)', () => {
-  it('Tier 1 (server_page_gate): Next.js Server Action confirms with static SessionPolicySurface stripped', async t => {
+  it('Tier 1 (server_page_gate): Next.js Server Action without a route-exclusivity witness fails closed (0 FP)', async t => {
     let settingNote = 'initial-owner-note'
     const origin = await startLoopbackApp(t, (req, body, res) => {
       const actor = actorFromAuth(req)
@@ -319,14 +320,23 @@ describe('C32-E6 Tier-1 & Tier-2 dynamic RBAC loopback confirmation (0 static pr
       'static SessionPolicySurface must be completely stripped',
     )
     assert.ok(res.pairsRecorded > 0, 'rbac.live_denial_ledger.pairs_recorded > 0')
-    assert.ok(
+    // Route exclusivity is a witness fact, never inferred from transport shape: absent => no server_page_gate premise.
+    assert.equal(
       res.dynamicEvaluatedEvents.some(
         e => e.detail?.kind === 'server_page_gate' && e.detail?.confirmed === true,
       ),
-      'kernel.intra_tenant_rbac.dynamic_premise_evaluated > 0 for server_page_gate',
+      false,
+      'server_page_gate must not confirm without an explicit routeExclusiveVerified witness',
     )
-    assert.ok(res.summary.confirmedPersisted >= 1, 'Tier-1 server_page_gate finding confirmed')
-    assert.ok(res.findings.some(f => f.status === 'confirmed'))
+    assert.equal(
+      res.summary.confirmedPersisted,
+      0,
+      'Tier-1 without exclusivity witness fails closed',
+    )
+    assert.equal(
+      res.findings.some(f => f.status === 'confirmed'),
+      false,
+    )
   })
 
   it('Tier 2 (dynamic_sibling_denial Scope A same_owner_entity): REST RBAC confirms with static surface stripped', async t => {
