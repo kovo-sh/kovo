@@ -383,6 +383,68 @@ export interface RuntimeCoveragePort {
   yieldDecision(): YieldDecision
 }
 
+/** One interactive step of a rendered browser session (selectors are CSS; values never leave the browser). */
+export type RuntimeBrowserStep =
+  | { readonly kind: 'click'; readonly selector: string }
+  | { readonly kind: 'fill'; readonly selector: string; readonly value: string }
+  | { readonly kind: 'waitForSelector'; readonly selector: string; readonly timeoutMs?: number }
+
+export interface RuntimeBrowserVisitOptions {
+  /** Wall-clock bound of the whole visit; the lease is torn down when it fires. */
+  readonly timeoutMs?: number
+  /** Request host-minted isolated-world execution attestation (C-8) for this visit. */
+  readonly attest?: boolean
+  /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
+  readonly signal?: AbortSignal
+}
+
+/** A same-origin XHR/fetch exchange the rendered page issued (wire-tap), secret-scrubbed; never headers. */
+export interface RuntimeBrowserExchange {
+  readonly method: string
+  readonly url: string
+  readonly status: number | null
+  readonly mediaType?: string
+  readonly bodyPreview?: string
+}
+
+export interface RuntimeBrowserStepOutcome {
+  readonly kind: string
+  readonly ok: boolean
+  readonly detail?: string
+}
+
+/** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
+export interface RuntimeBrowserVisitResult {
+  readonly status: number | null
+  readonly finalUrl: string
+  readonly title: string
+  readonly domText: string
+  readonly exchanges: readonly RuntimeBrowserExchange[]
+  readonly console: readonly { readonly type: 'error' | 'warning'; readonly text: string }[]
+  readonly steps: readonly RuntimeBrowserStepOutcome[]
+  /** True ONLY when the host attestation binding received the visit's exact host-minted nonce. */
+  readonly c8Attested: boolean
+}
+
+export interface RuntimeRepoSearchOptions {
+  /** Repo-relative glob restricting the searched files. */
+  readonly glob?: string
+  readonly maxMatches?: number
+}
+
+export interface RuntimeRepoSearchMatch {
+  readonly path: string
+  /** 1-based line number. */
+  readonly line: number
+  readonly text: string
+}
+
+export interface RuntimeRepoSearchResult {
+  readonly matches: readonly RuntimeRepoSearchMatch[]
+  /** `maxMatches` (or a registered host ceiling) stopped the search before it finished. */
+  readonly truncated: boolean
+}
+
 export interface KovoScanRuntime {
   /** Host-owned earned-completion ledger (C39); absent on hosts that do not track coverage obligations. */
   readonly coverage?: RuntimeCoveragePort
@@ -409,12 +471,23 @@ export interface KovoScanRuntime {
   }
   readonly browser: {
     navigate(persona: string, url: string): Promise<{ status: number; title?: string }>
+    /** Rendered visit through a real broker-proxied `ScopedBrowser` lease (absent on hosts without one). */
+    visitPage?(persona: string, url: string, opts?: RuntimeBrowserVisitOptions): Promise<RuntimeBrowserVisitResult>
+    /** Rendered visit followed by ordered interactive steps in the same page. */
+    runSession?(
+      persona: string,
+      url: string,
+      steps: readonly RuntimeBrowserStep[],
+      opts?: RuntimeBrowserVisitOptions,
+    ): Promise<RuntimeBrowserVisitResult>
   }
   /** Host-projected `/surface/` directory, read back from disk; `null` until the host projects one. */
   readonly surface: { read(): RuntimeSurfaceSnapshot | null }
   readonly repo: {
     rootDir: string
     readSlice(relPath: string, startLine: number, endLine: number): Promise<string>
+    /** Host-side code search (sandboxless runs); `pattern` is a literal-or-regex source per the host searcher. */
+    search?(pattern: string, opts?: RuntimeRepoSearchOptions): Promise<RuntimeRepoSearchResult>
   } | null
   readonly sandbox?: RuntimeSandboxPort
   readonly surfaceDir?: string | null

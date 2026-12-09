@@ -1,0 +1,230 @@
+/**
+ * C41 W0-D: `kovo.browser` sandbox bridge end to end over the real grant binder + bounded lease pool + `BrowserPort`
+ * against a real `127.0.0.1` loopback target. The browser handle is a deterministic lightweight driver (real HTTP to
+ * the loopback server, structural same-origin hydration) so the test needs no Chromium and stays well under 5s.
+ *
+ * Defensive QA verification only: benign loopback GETs against a host-owned fixture; the "secret" is a fixture canary.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+
+import { createBrowserPort, type BrowserHandle } from '../src/server/boundary/browser/port.ts'
+import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
+import type { BrowserVisitRequest, BrowserVisitResult, BrowserXhrRecord } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RuntimeBrowserExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+
+const SESSION_CANARY = `sess_${randomBytes(12).toString('hex')}`
+const PLACEHOLDER = `kovo_ph_ck_${randomBytes(16).toString('hex')}`
+
+let server: Server
+let origin = ''
+let slowStarted = 0
+let slowAborted = 0
+
+before(async () => {
+  server = createServer((req, res) => {
+    const cookie = req.headers.cookie ?? ''
+    if (req.url === '/app') {
+      res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `sid=${SESSION_CANARY}; HttpOnly` })
+      res.end('<html><head><title>Loading</title></head><body><div id="root" data-hydrate="/api/profile"></div></body></html>')
+      return
+    }
+    if (req.url === '/api/profile') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ title: 'Dashboard', echo: cookie }))
+      return
+    }
+    if (req.url === '/slow') {
+      slowStarted += 1
+      res.on('close', () => { slowAborted += 1 })
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+
+after(async () => {
+  server.closeAllConnections()
+  await new Promise<void>(resolve => server.close(() => resolve()))
+})
+
+interface DriverStats { inFlight: number; maxInFlight: number; closes: number; signals: AbortSignal[] }
+
+/** Deterministic browser driver: real loopback HTTP, structural `data-hydrate` XHR, grant-gated like `ScopedBrowser`. */
+function driver(stats: DriverStats): BrowserHandle {
+  const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> => {
+    if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
+    stats.signals.push(signal)
+    stats.inFlight += 1
+    stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight)
+    try {
+      const headers = { cookie: `sid=${SESSION_CANARY}` }
+      const page = await fetch(`${req.origin}${req.pathAndQuery}`, { signal, headers })
+      const html = await page.text()
+      let title = /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? ''
+      let dom = 'Loading'
+      const xhrRequests: BrowserXhrRecord[] = []
+      const hydrate = /data-hydrate="([^"]+)"/.exec(html)?.[1]
+      if (hydrate && grant.canRead(new URL(hydrate, req.origin).origin)) {
+        const url = new URL(hydrate, req.origin).href
+        const xhr = await fetch(url, { signal, headers })
+        const body = await xhr.text()
+        title = (JSON.parse(body) as { title: string }).title
+        dom = `<h1>${title}</h1> handle=${PLACEHOLDER}`
+        const mediaType = 'application/json'
+        xhrRequests.push({ method: 'GET', url, origin: req.origin, resourceType: 'fetch', status: xhr.status, mediaType, bodyPreview: body })
+        xhrRequests.push({ method: 'GET', url: 'http://127.0.0.1:1/t', origin: 'http://127.0.0.1:1', resourceType: 'fetch', status: null })
+      }
+      return {
+        origin: req.origin,
+        finalUrl: page.url,
+        title,
+        status: page.status,
+        domSnippet: dom,
+        links: [],
+        forms: [],
+        xhrRequests,
+        blockedOrigins: [],
+        consoleMessages: [{ type: 'warning', text: `session ${SESSION_CANARY}` }],
+        postMessageListeners: { count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false },
+        cookieNames: ['sid'],
+        localStorageKeys: [],
+        sessionStorageKeys: [],
+        canaryCheck: { token: null, triggered: false, detail: null },
+        ...(req.attestationNonce
+          ? {
+              attestation: {
+                nonce: req.attestationNonce,
+                bindingName: 'b',
+                verified: true,
+                callbackCount: 1,
+                rejectedAttempts: 0,
+                attestedSinks: [],
+                frameOrigin: req.origin,
+                attestedAt: 1,
+              },
+            }
+          : {}),
+        domSinkTraces: [],
+        actionResults: (req.actions ?? []).map(a => ({ type: a.type, ok: true })),
+        exchangeIds: [],
+        exchanges: [],
+        durationMs: 1,
+      }
+    } finally {
+      stats.inFlight -= 1
+    }
+  }
+  return {
+    visitPage,
+    visitPages: async (reqs, grant, signal) => Promise.all(reqs.map(r => visitPage(r, grant, signal))),
+    runBrowserSession: async () => [],
+  } as BrowserHandle
+}
+
+function harness(maxConcurrent = 2, signal?: AbortSignal) {
+  const stats: DriverStats = { inFlight: 0, maxInFlight: 0, closes: 0, signals: [] }
+  const port = createBrowserPort({
+    openBrowser: async () => ({ browser: driver(stats), close: async () => { stats.closes += 1 } }),
+  })
+  const grant = {
+    canRead: () => true,
+    audit: () => undefined,
+    secrets: [{ value: SESSION_CANARY, placeholder: '[redacted:sid]' }],
+  } as unknown as Grant
+  const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin], maxConcurrent })
+  const counters = new Map<string, number>()
+  const captured: Array<{ persona: string; exchange: RuntimeBrowserExchange }> = []
+  const api = createProveBrowserApi({
+    browserPort: runtime,
+    emitCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCapturedExchange: (persona, exchange) => captured.push({ persona, exchange }),
+    allowedOrigins: [origin],
+    personas: ['alice'],
+    ...(signal ? { signal } : {}),
+  })
+  return { api, runtime, stats, counters, captured }
+}
+
+describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
+  test('rendered visit sees hydrated DOM a raw GET cannot; telemetry + wire capture; zero credential leakage', async () => {
+    const raw = await (await fetch(`${origin}/app`)).text()
+    assert.match(raw, /<title>Loading<\/title>/)
+    const { api, stats, counters, captured } = harness()
+    const result = await api.visit('alice', '/app', { attest: true })
+    assert.equal(result.title, 'Dashboard')
+    assert.match(result.domText, /Dashboard/)
+    assert.equal(result.c8Attested, true)
+    assert.equal(result.exchanges.length, 1, 'cross-origin XHR records are dropped')
+    assert.equal(captured.length, 1)
+    assert.equal(captured[0]?.persona, 'alice')
+    assert.ok((counters.get('coding_prove.browser.visits') ?? 0) > 0)
+    assert.equal(counters.get('wire_catalog.from_browser'), 1)
+    const serialized = JSON.stringify({ result, captured })
+    assert.ok(!serialized.includes(SESSION_CANARY), 'session canary must never reach the script')
+    assert.ok(!serialized.includes(PLACEHOLDER), 'wire placeholders must never reach the script')
+    assert.ok(!/set-cookie|"cookie"|authorization/i.test(serialized), 'no header material')
+    assert.ok(Object.isFrozen(result) && Object.isFrozen(result.exchanges))
+    assert.equal(stats.closes, 1, 'lease torn down after the visit')
+  })
+
+  test('session maps interactive steps and validates them fail-closed', async () => {
+    const { api } = harness()
+    const result = await api.session('alice', `${origin}/app`, [
+      { kind: 'fill', selector: '#q', value: 'benign' },
+      { kind: 'click', selector: '#go' },
+      { kind: 'waitForSelector', selector: '#done', timeoutMs: 500 },
+    ])
+    assert.deepEqual(result.steps.map(s => s.kind), ['fill', 'click', 'wait_for_selector'])
+    await assert.rejects(api.session('alice', '/app', []), ProveSandboxApiMisuseError)
+    await assert.rejects(api.session('alice', '/app', [{ kind: 'eval', selector: 'x' } as never]), ProveSandboxApiMisuseError)
+  })
+
+  test('origin and persona denial fail closed before any lease opens', async () => {
+    const { api, runtime, stats, counters } = harness()
+    await assert.rejects(api.visit('alice', 'http://127.0.0.1:1/app'), (e: unknown) =>
+      e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_origin_denied')
+    await assert.rejects(api.visit('alice', `http://u:p@${origin.slice(7)}/app`), ProveSandboxApiMisuseError)
+    await assert.rejects(api.visit('mallory', '/app'), (e: unknown) =>
+      e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_persona_denied')
+    await assert.rejects(runtime.visitPage('alice', 'http://127.0.0.1:1/app'), /off-scope origin/)
+    assert.equal(stats.signals.length, 0)
+    assert.equal(stats.closes, 0)
+    assert.equal(counters.get('coding_prove.browser.origin_denied'), 2)
+    assert.equal(counters.get('coding_prove.browser.visits'), undefined)
+  })
+
+  test('AbortSignal cancellation tears the lease down and frees the pool slot', async () => {
+    const round = new AbortController()
+    const { api, stats } = harness(1, round.signal)
+    const pending = api.visit('alice', '/slow')
+    const queued = api.visit('alice', '/app')
+    while (slowStarted === 0) await new Promise(r => setImmediate(r))
+    round.abort(new Error('round cancelled'))
+    await assert.rejects(pending)
+    await assert.rejects(queued, /round cancelled/, 'queued waiter leaves the FIFO on abort')
+    assert.equal(stats.signals[0]?.aborted, true)
+    assert.equal(stats.closes, 1)
+    while (slowAborted === 0) await new Promise(r => setImmediate(r))
+    const fresh = harness(1)
+    assert.equal((await fresh.api.visit('alice', '/app')).title, 'Dashboard')
+  })
+
+  test('timeout tears down; hardware-bounded FIFO pool never exceeds its width', async () => {
+    const { api, runtime, stats } = harness(1)
+    await assert.rejects(runtime.visitPage('alice', `${origin}/slow`, { timeoutMs: 100 }))
+    assert.equal(stats.closes, 1)
+    const results = await Promise.all([1, 2, 3].map(() => api.visit('alice', '/app')))
+    assert.ok(results.every(r => r.title === 'Dashboard'))
+    assert.equal(stats.maxInFlight, 1)
+    assert.equal(stats.closes, 4)
+  })
+})
