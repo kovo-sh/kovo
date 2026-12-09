@@ -97,13 +97,21 @@ const isRefusal = s =>
   ((s.kind === 'is_error' || s.kind === 'result_error') &&
     REFUSAL_SUBTYPE_RE.test(String(s.detail.subtype)))
 
+/** A root `<synthetic>` gateway placeholder frame (deferred by the frame inspector), never a real model. */
+const isRootSynthetic = s =>
+  s.kind === 'model_mismatch' &&
+  s.detail.where === 'assistant' &&
+  s.detail.model === SYNTHETIC_MODEL
+
 /**
  * True when every signal is a transient CLI/network failure worth ONE retry (non-refusal / non-max-turns
- * `is_error`, no result frame, spawn error, non-zero exit) and `safetyStops === 0`.
+ * `is_error`, no result frame, spawn error, non-zero exit, or an unrecovered root `<synthetic>` frame, never
+ * mixed with another mismatch) and `safetyStops === 0`.
  */
 export function isTransientViolation(violation, { safetyStops = 0 } = {}) {
   const signals = Array.isArray(violation?.signals) ? violation.signals : []
   if (signals.length === 0 || (finite(safetyStops) ?? 0) !== 0) return false
+  if (signals.every(isRootSynthetic)) return true
   return signals.every(
     s =>
       TRANSIENT_KINDS.has(s.kind) ||
@@ -130,7 +138,7 @@ const STOP_CLASS = {
   fallback_credit: 'fallback-credit',
 }
 
-function pickStopKind({ oom, preRouted, signals, safetyStops, fallbackCredit, retried }) {
+function pickStopKind({ oom, preRouted, signals, safetyStops, fallbackCredit }) {
   if (oom) return { stopKind: 'oom', stopClass: null }
   if (preRouted) return { stopKind: 'pre_routed', stopClass: null }
   if (signals.length === 0) return { stopKind: 'clean', stopClass: null }
@@ -139,11 +147,11 @@ function pickStopKind({ oom, preRouted, signals, safetyStops, fallbackCredit, re
   if (signals.some(isRefusal)) return { stopKind: 'safety_stop', stopClass: 'refusal' }
   const mismatches = signals.filter(s => s.kind === 'model_mismatch')
   if (mismatches.length > 0) {
+    // A second `<synthetic>` blip after the in-worker transient retry is still a gateway blip, not a downgrade.
     const synthetic =
-      !retried &&
       fallbackCredit == null &&
       mismatches.length === signals.length &&
-      mismatches.every(s => s.detail.where === 'assistant' && s.detail.model === SYNTHETIC_MODEL)
+      mismatches.every(isRootSynthetic)
     const stopKind = synthetic ? 'transient_synthetic' : 'model_downgrade'
     return { stopKind, stopClass: STOP_CLASS[stopKind] }
   }
@@ -175,7 +183,6 @@ export function classifyDispatchOutcome(facts = {}) {
     signals,
     safetyStops,
     fallbackCredit,
-    retried,
   })
   const outcome = {
     schemaVersion: HANDOFF_SCHEMA_VERSION,

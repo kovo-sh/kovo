@@ -51,14 +51,23 @@ export const SEAM_CONTRACT_PREAMBLE = [
   '  (optionally `bash scripts/worker-gate.sh --preflight` once), then commit and hand off.',
 ].join('\n')
 
+/** Structured stderr line when the seam preamble is dropped near `MAX_PROMPT_BYTES` (sizes only, never prompt text). */
+const SEAM_PREAMBLE_OMITTED = 'SEAM_PREAMBLE_OMITTED'
+
 /**
  * -> `{ prompt, applied, reason }`. Applies only to `mode === 'implement'`, unless `disabled`
  * (`--no-seam-preamble`) or the brief already carries the sentinel. When appending would push a brief that
- * fits `maxBytes` over it, the preamble is omitted (`reason: 'max-prompt-bytes'`) instead of failing.
+ * fits `maxBytes` over it, the preamble is omitted (`reason: 'max-prompt-bytes'`) instead of failing, and a
+ * `[kovo-dispatch] SEAM_PREAMBLE_OMITTED` warning (byte counts only) goes to `warn` (default: stderr).
  */
 export function withSeamContractPreamble(
   prompt,
-  { mode, disabled = false, maxBytes = Infinity } = {},
+  {
+    mode,
+    disabled = false,
+    maxBytes = Infinity,
+    warn = line => process.stderr.write(`${line}\n`),
+  } = {},
 ) {
   const text = String(prompt ?? '')
   if (mode !== 'implement') return { prompt: text, applied: false, reason: 'mode' }
@@ -66,8 +75,15 @@ export function withSeamContractPreamble(
   if (text.includes(SEAM_CONTRACT_SENTINEL))
     return { prompt: text, applied: false, reason: 'present' }
   const next = `${text.replace(/\n*$/, '')}\n\n${SEAM_CONTRACT_PREAMBLE}\n`
-  if (Buffer.byteLength(next, 'utf8') > maxBytes)
+  const nextBytes = Buffer.byteLength(next, 'utf8')
+  if (nextBytes > maxBytes) {
+    const briefBytes = Buffer.byteLength(text, 'utf8')
+    warn(
+      `[kovo-dispatch] ${SEAM_PREAMBLE_OMITTED} reason=max-prompt-bytes brief_bytes=${briefBytes} ` +
+        `with_preamble_bytes=${nextBytes} max_bytes=${maxBytes}`,
+    )
     return { prompt: text, applied: false, reason: 'max-prompt-bytes' }
+  }
   return { prompt: next, applied: true, reason: null }
 }
 

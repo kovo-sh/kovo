@@ -177,14 +177,19 @@ describe('kovo-dispatch brief lint wiring', () => {
 })
 
 describe('defensive-QA banner + safety-stop ledger', () => {
-  it('banner only for implement/research when enabled', () => {
+  it('banner for implement/research/ops/review when enabled', () => {
     assert.ok(
       mod
         .withDefensiveQaBanner('T.', { mode: 'implement' })
         .prompt.startsWith(mod.DEFENSIVE_QA_BANNER),
     )
     assert.ok(mod.withDefensiveQaBanner('T.', { mode: 'research' }).prompt.endsWith('T.'))
-    assert.equal(mod.withDefensiveQaBanner('T.', { mode: 'review' }).prompt, 'T.')
+    assert.ok(
+      mod
+        .withDefensiveQaBanner('T.', { mode: 'review' })
+        .prompt.startsWith(mod.DEFENSIVE_QA_BANNER),
+    )
+    assert.equal(mod.withDefensiveQaBanner('T.', { mode: 'other' }).prompt, 'T.')
     assert.equal(
       mod.withDefensiveQaBanner('T.', { mode: 'implement', enabled: false }).prompt,
       'T.',
@@ -220,6 +225,7 @@ describe('defensive-QA banner + safety-stop ledger', () => {
       'model',
       'node',
       'reason',
+      'stopKind',
       'matchedTriggerTerms',
     ])
     assert.equal(rows[0].ts, '1970-01-01T00:00:00.000Z')

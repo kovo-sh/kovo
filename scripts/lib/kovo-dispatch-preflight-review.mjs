@@ -197,22 +197,128 @@ export function buildSelfRepairPrompt({ stream, branch, base, gate, findings }) 
   return lines.join('\n')
 }
 
+/** `{ cmd, args, opts }` of the preflight gate (shared by `runPreflightGate` and the concurrent gate + review round). */
+function preflightGateSpec({ worktree, base, env }) {
+  const custom = env[PREFLIGHT_GATE_CMD_ENV]
+  const [cmd, ...args] = custom ? ['bash', '-c', custom] : PREFLIGHT_GATE_CMD
+  const opts = {
+    env: { ...ensureKovoTmpEnv(env), KOVO_GATE_BASE_REF: base },
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+    cwd: worktree,
+    timeout: PREFLIGHT_GATE_TIMEOUT_SEC * 1000,
+  }
+  return { cmd, args, opts }
+}
+const gateResult = r => ({ ok: r.status === 0, tail: tail(r) })
+
 /**
  * `bash scripts/worker-gate.sh --preflight` in `worktree` with `KOVO_GATE_BASE_REF=<base>` (so the size /
  * contract / trailer / format checks diff against the stream's real base) -> `{ ok, tail }`. Shared by this
  * chain and the pre-`fastMergeOntoTarget` fail-fast (kovo-dispatch-helpers.mjs).
  */
 export function runPreflightGate({ worktree, base, env = process.env, spawnSync = nodeSpawnSync }) {
-  const custom = env[PREFLIGHT_GATE_CMD_ENV]
-  const [cmd, ...args] = custom ? ['bash', '-c', custom] : PREFLIGHT_GATE_CMD
-  const r = spawnSync(cmd, args, {
-    env: { ...ensureKovoTmpEnv(env), KOVO_GATE_BASE_REF: base },
+  const { cmd, args, opts } = preflightGateSpec({ worktree, base, env })
+  return gateResult(spawnSync(cmd, args, opts))
+}
+
+/** `{ cmd, args, opts }` of the `opus-diff-review.mjs --json` seam review over `base..head`. */
+function reviewSpec({ worktree, base, head, env }) {
+  const args = [REVIEW_SCRIPT, '--base', base, '--head', head, '--cwd', worktree, '--json']
+  const opts = {
+    env,
     encoding: 'utf8',
     maxBuffer: 64 << 20,
     cwd: worktree,
-    timeout: PREFLIGHT_GATE_TIMEOUT_SEC * 1000,
+    timeout: REVIEW_TIMEOUT_SEC * 1000,
+  }
+  return { cmd: process.execPath, args, opts }
+}
+function reviewResult(r) {
+  const last =
+    String(r.stdout ?? '')
+      .trim()
+      .split('\n')
+      .pop() || ''
+  try {
+    return JSON.parse(last)
+  } catch (err) {
+    return {
+      verdict: 'ERROR',
+      reason: `exit=${r.status ?? 'signal'}: ${err.message}`,
+      findings: [],
+    }
+  }
+}
+
+/**
+ * Driver for `spawnAllSync`: reads `[{ cmd, args, cwd, env, timeout, maxBuffer }]` on stdin, launches EVERY child
+ * at once, and prints one JSON array of spawnSync-shaped `{ status, signal, stdout, stderr, error }` when all exit.
+ */
+const SPAWN_ALL_DRIVER = `
+const { spawn } = require('node:child_process')
+let input = ''
+process.stdin.setEncoding('utf8').on('data', c => (input += c)).on('end', () => {
+  const specs = JSON.parse(input)
+  const out = specs.map(() => null)
+  let left = specs.length
+  specs.forEach((s, i) => {
+    const r = { status: null, signal: null, stdout: '', stderr: '', error: null }
+    const child = spawn(s.cmd, s.args, { cwd: s.cwd, env: s.env, timeout: s.timeout, stdio: ['ignore', 'pipe', 'pipe'] })
+    const take = key => c => {
+      if (r[key].length + c.length > s.maxBuffer) (r.error = 'ENOBUFS'), child.kill('SIGTERM')
+      else r[key] += c
+    }
+    child.stdout.setEncoding('utf8').on('data', take('stdout'))
+    child.stderr.setEncoding('utf8').on('data', take('stderr'))
+    child.on('error', e => (r.error = e.code || e.message))
+    child.on('close', (code, sig) => {
+      Object.assign(r, { status: code, signal: sig })
+      out[i] = r
+      if (--left === 0) process.stdout.write(JSON.stringify(out))
+    })
   })
-  return { ok: r.status === 0, tail: tail(r) }
+})`
+
+/**
+ * Run `specs` (`{ cmd, args, opts }`) CONCURRENTLY from synchronous code (the job-done seam is not awaited):
+ * one `spawnSync` of a node driver that launches every child together and waits for all -> spawnSync-shaped
+ * results in order, so a round costs max(gate, review) instead of their sum. A driver failure fails closed:
+ * every result gets `status: null` and the driver's error, so the gate reads FAIL and the review ERROR.
+ */
+export function spawnAllSync(specs, { spawnSync = nodeSpawnSync, env = process.env } = {}) {
+  const wire = specs.map(({ cmd, args, opts = {} }) => ({
+    cmd,
+    args,
+    cwd: opts.cwd,
+    env: opts.env ?? env,
+    timeout: opts.timeout,
+    maxBuffer: opts.maxBuffer ?? 64 << 20,
+  }))
+  const r = spawnSync(process.execPath, ['--input-type=commonjs', '-e', SPAWN_ALL_DRIVER], {
+    env,
+    input: JSON.stringify(wire),
+    encoding: 'utf8',
+    maxBuffer: wire.reduce((n, w) => n + 2 * w.maxBuffer, 1 << 20),
+    timeout: Math.max(0, ...wire.map(w => w.timeout ?? 0)) + 30_000,
+  })
+  let results = null
+  try {
+    results = JSON.parse(String(r.stdout ?? ''))
+  } catch (err) {
+    const error = `spawn-all driver exit=${r.status ?? r.signal}: ${err.message}`
+    results = wire.map(() => ({
+      status: null,
+      signal: r.signal ?? null,
+      stdout: '',
+      stderr: String(r.stderr ?? ''),
+      error,
+    }))
+  }
+  // A child spawn error / ENOBUFS kill is surfaced in the stderr tail the gate + repair brief report.
+  return results.map(x =>
+    x.error ? { ...x, stderr: `${x.stderr}\n[spawn-all] ${x.error}`.trim() } : x,
+  )
 }
 
 /** Default runners (all synchronous: runJobDone calls the pre-merge seam without awaiting). */
@@ -220,29 +326,19 @@ function defaultRunners(deps) {
   const spawnSync = deps.spawnSync ?? nodeSpawnSync
   const env = ensureKovoTmpEnv(deps.env ?? process.env)
   const opts = { env, encoding: 'utf8', maxBuffer: 64 << 20 }
+  const runGate = ({ worktree, base }) => runPreflightGate({ worktree, base, env, spawnSync })
+  const runReview = range => {
+    const { cmd, args, opts: o } = reviewSpec({ ...range, env })
+    return reviewResult(spawnSync(cmd, args, o))
+  }
   return {
-    runGate: ({ worktree, base }) => runPreflightGate({ worktree, base, env, spawnSync }),
-    runReview: ({ worktree, base, head }) => {
-      const args = [REVIEW_SCRIPT, '--base', base, '--head', head, '--cwd', worktree, '--json']
-      const r = spawnSync(process.execPath, args, {
-        ...opts,
-        cwd: worktree,
-        timeout: REVIEW_TIMEOUT_SEC * 1000,
-      })
-      const last =
-        String(r.stdout ?? '')
-          .trim()
-          .split('\n')
-          .pop() || ''
-      try {
-        return JSON.parse(last)
-      } catch (err) {
-        return {
-          verdict: 'ERROR',
-          reason: `exit=${r.status ?? 'signal'}: ${err.message}`,
-          findings: [],
-        }
-      }
+    runGate,
+    runReview,
+    /** Both children launched together (`spawnAllSync`), joined before `classifyRound`. */
+    runGateAndReview: range => {
+      const specs = [preflightGateSpec({ ...range, env }), reviewSpec({ ...range, env })]
+      const [g, r] = spawnAllSync(specs, { spawnSync, env })
+      return { gate: gateResult(g), review: reviewResult(r) }
     },
     runRepair: ({ worktree, prompt }) => {
       const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-preflight-repair-'))
@@ -316,7 +412,15 @@ function resolveRange(repoRoot, branch, reviewBase) {
 export function runPreflightReviewChain(job, deps) {
   const { repoRoot, env = process.env, say = () => {} } = deps
   const spawnSync = deps.spawnSync ?? nodeSpawnSync
-  const run = { ...defaultRunners(deps), ...pickRunners(deps) }
+  const injected = { ...defaultRunners(deps), ...pickRunners(deps) }
+  // An injected (hermetic) runGate / runReview is an opaque sync function: the pair then runs through it in order.
+  const run =
+    deps.runGate || deps.runReview
+      ? {
+          ...injected,
+          runGateAndReview: a => ({ gate: injected.runGate(a), review: injected.runReview(a) }),
+        }
+      : injected
   const fail = reason => {
     say(`[kovo-dispatch] PREFLIGHT_REVIEW_FAILED job=${job.stream} ${reason}`)
     return { ok: false, detail: PREFLIGHT_REVIEW_FAILED, reason }
@@ -329,8 +433,7 @@ export function runPreflightReviewChain(job, deps) {
   for (;;) {
     const range = resolveRange(repoRoot, job.branch, reviewBase)
     if (!range) return fail(`cannot resolve ${reviewBase}...${job.branch}`)
-    const gate = run.runGate({ worktree, ...range })
-    const review = run.runReview({ worktree, ...range })
+    const { gate, review } = run.runGateAndReview({ worktree, ...range })
     const round = classifyRound({ gate, review })
     const what = `gate=${gate.ok ? 'PASS' : 'FAIL'} review=${review.verdict} findings=${round.findings.length}`
     say(

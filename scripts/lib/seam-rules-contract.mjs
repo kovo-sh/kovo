@@ -94,7 +94,9 @@ export const SEAM_RULES_CONTRACT = Object.freeze(
       title: 'Mode parity & silent fallbacks',
       worker:
         'Fail closed with mode parity: no silent `catch {}`, `{}` tool-arg fallback, or unintended fallback, and ' +
-        'no shared capability wired into only agentic or only `--no-llm` mode.',
+        'no shared capability wired into only agentic or only `--no-llm` mode. Every new or modified `scripts/**` ' +
+        'CLI/harness needs >= 1 real-process test spawning the actual script end to end against a fast (< 5s) ' +
+        'loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests.',
       reviewer:
         'catch {} error erasure, silent {} tool-arg fallback, or a shared capability wired into only agentic or ' +
         'only --no-llm mode.',

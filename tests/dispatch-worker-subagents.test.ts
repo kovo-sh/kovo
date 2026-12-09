@@ -22,6 +22,7 @@ interface InspectorState {
   safetyStops: number
   fallbackCredit: unknown
   sawCleanResult: boolean
+  syntheticFrames: number
   violation: { reason: string; signals: unknown[] } | null
 }
 
@@ -113,12 +114,17 @@ describe('dispatch-worker: hybrid subagent frames', () => {
   })
 
   it('subagent frame on a foreign non-Claude model fails closed', () => {
-    for (const foreign of ['gpt-4o', 'gemini-4-neon-high', '<synthetic>']) {
+    for (const foreign of ['gpt-4o', 'gemini-4-neon-high']) {
       const st = parse([init(), assistant(foreign, 'toolu_abc'), result()])
       assert.match(st.violation?.reason ?? '', /^model-mismatch:subagent\.assistant:/, foreign)
       assert.equal(st.sawCleanResult, false)
       assert.equal(stopKindOf(st), 'model_downgrade')
     }
+    // A subagent <synthetic> gateway placeholder is counted and deferred, never a model downgrade.
+    const synthetic = parse([init(), assistant('<synthetic>', 'toolu_abc'), result()])
+    assert.equal(synthetic.violation, null)
+    assert.equal(synthetic.syntheticFrames, 1)
+    assert.equal(synthetic.sawCleanResult, true)
   })
 
   it('safety_stops and fallback_credit fail closed on subagent frames', () => {

@@ -22,6 +22,8 @@
  *    Transient CLI/network failures (`is_error:*` other than refusal/safety/policy/max-turns,
  *    `claude-no-result-frame`, `claude-spawn-error:*`, `claude-exit:*`, all with safety_stops = 0)
  *    are retried ONCE after a 5s backoff before escalating; safety stops / refusals never retry.
+ *    A `<synthetic>` gateway frame never kills the child (scripts/lib/dispatch-frame-inspector.mts): the result
+ *    frame / close handler classifies the session, and an unrecovered one takes the same single transient retry.
  *  - Auto-fallback (`--auto-fallback opencode` / `KOVO_DISPATCH_AUTO_FALLBACK=opencode`, default none):
  *    on a GENUINE exit-42 stop of the standard tier (safety_stops / refusal / downgrade / fallback
  *    credit — never a persistent transient error) the handoff is written as usual, then opencode
@@ -79,7 +81,6 @@ import { createHash } from 'node:crypto'
 import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { StringDecoder } from 'node:string_decoder'
 import { pathToFileURL } from 'node:url'
 import { kovoStateDir } from './sync-priorities.mjs'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
@@ -111,8 +112,10 @@ import {
 } from './lib/kovo-dispatch-timeout-rescue.mjs'
 
 import {
-  classifyDispatchOutcome, exitCodeForOutcome, handoffOutcomeFields, isTransientViolation, makeViolation, violationSignal,
+  classifyDispatchOutcome, exitCodeForOutcome, handoffOutcomeFields, isTransientViolation, makeViolation, SYNTHETIC_MODEL, violationSignal,
 } from './lib/dispatch-outcome.mjs'
+import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
+export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
 export { classifyDispatchOutcome, isTransientViolation }
@@ -138,8 +141,6 @@ export const REVIEW_TOOLS = 'Read,Grep,Glob'
  * No custom `--agents`: `--safe-mode` drops them, so built-in subagents are the only research fan-out.
  */
 export const RESEARCH_TOOLS = `${REVIEW_TOOLS},Agent`
-/** Subagent frames (`parent_tool_use_id` set) may run any Anthropic Claude model, never a foreign one. */
-export const SUBAGENT_MODEL_RE = /^claude-/i
 /** Default out-of-repo directory for `--mode research` handoff records. */
 export const RESEARCH_HANDOFF_DIRNAME = 'kovo-research-handoffs'
 /** Prefix for the OpenCode fallback prompt of a read-only research dispatch. */
@@ -413,20 +414,6 @@ export function resolvePrompt(opts, readFile = (p) => readFileSync(p, 'utf8')) {
 }
 
 /**
- * True when `modelId` is the pinned model or a dated/variant suffix of it
- * (`claude-opus-5-5-20261101`, `claude-opus-5-5[1m]`). Any other version
- * (`claude-opus-4-8`) or family (`sonnet`, `haiku`) is rejected.
- */
-export function isExpectedModel(modelId, expectedModel) {
-  if (typeof modelId !== 'string' || typeof expectedModel !== 'string' || !expectedModel) return false
-  return (
-    modelId === expectedModel ||
-    modelId.startsWith(`${expectedModel}-`) ||
-    modelId.startsWith(`${expectedModel}[`)
-  )
-}
-
-/**
  * Env forced into every worker child (claude + opencode). The coordinator's own
  * `KOVO_FAST_TEST_JOBS` (sized for the merge gate) is deliberately NOT inherited;
  * `KOVO_DISPATCH_FAST_TEST_JOBS` (positive integer) overrides the worker cap.
@@ -574,178 +561,12 @@ export function writeHandoff(worktree, record, target = join(worktree, HANDOFF_F
   return target
 }
 
-function finiteNumber(v) {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
-
-/**
- * Stateful frame inspector for Claude Code `stream-json` (NDJSON) and
- * single-object / array `json` output. `inspect(frame)` returns the first
- * violation (sticky) or null.
- */
-export function createFrameInspector(expectedModel = DEFAULT_EXPECTED_MODEL) {
-  const state = {
-    frames: 0,
-    detectedModels: [],
-    subagentModels: [],
-    subagentInvocations: 0,
-    safetyStops: 0,
-    fallbackCredit: null,
-    sawResult: false,
-    sawCleanResult: false,
-    resultText: null,
-    violation: null,
-  }
-
-  const subagentCounter = createSubagentInvocationCounter()
-  const noteModel = (m) => {
-    if (typeof m === 'string' && m && !state.detectedModels.includes(m)) state.detectedModels.push(m)
-  }
-  const checkModel = (m, where, reasons) => {
-    if (typeof m !== 'string' || !m) return
-    noteModel(m)
-    if (!isExpectedModel(m, expectedModel)) reasons.push(violationSignal('model_mismatch', { where, model: m }))
-  }
-  // Subagent frames may run any Claude model (fast Explore/Agent subagents); never a foreign one.
-  const checkSubagentModel = (m, where, reasons) => {
-    if (typeof m !== 'string' || !m) return
-    if (!SUBAGENT_MODEL_RE.test(m)) {
-      noteModel(m)
-      reasons.push(violationSignal('model_mismatch', { where: `subagent.${where}`, model: m }))
-    } else if (!state.subagentModels.includes(m)) {
-      state.subagentModels.push(m)
-    }
-  }
-  // Root `modelUsage` aggregates subagent usage too: a non-pinned key passes only when it was
-  // already observed on a subagent frame (a silent root downgrade never appears there).
-  const checkUsageModel = (m, where, reasons) => {
-    if (typeof m !== 'string' || !m || isExpectedModel(m, expectedModel)) return checkModel(m, where, reasons)
-    if (state.subagentModels.some((s) => isExpectedModel(m, s) || isExpectedModel(s, m))) return
-    checkModel(m, where, reasons)
-  }
-  // safety_stops / fallback_credit are enforced on EVERY frame (root and subagent).
-  const checkStops = (frame, reasons) => {
-    const usages = [frame, frame.usage, frame.message?.usage]
-    const stops = Math.max(0, ...usages.map((u) => finiteNumber(u?.safety_stops) ?? 0))
-    if (stops > 0) {
-      state.safetyStops = Math.max(state.safetyStops, stops)
-      reasons.push(violationSignal('safety_stops', { count: stops }))
-    }
-    const credit = usages.map((u) => u?.fallback_credit).find((c) => c != null)
-    if (credit != null) {
-      state.fallbackCredit = credit
-      reasons.push(violationSignal('fallback_credit'))
-    }
-  }
-
-  function inspectOne(frame) {
-    if (!frame || typeof frame !== 'object') return
-    state.frames++
-    subagentCounter.observe(frame)
-    state.subagentInvocations = subagentCounter.count()
-    const reasons = []
-    const type = frame.type
-    const isSubagentFrame = typeof frame.parent_tool_use_id === 'string' && frame.parent_tool_use_id.length > 0
-    const check = isSubagentFrame ? checkSubagentModel : checkModel
-
-    if (type === 'system' && frame.subtype === 'init') check(frame.model, 'init', reasons)
-    if (type === 'assistant') check(frame.message?.model, 'assistant', reasons)
-    if (type === 'stream_event' && frame.event?.type === 'message_start') {
-      check(frame.event.message?.model, 'stream_event', reasons)
-    }
-    check(frame.canonicalModel, `${type ?? 'frame'}.canonicalModel`, reasons)
-    checkStops(frame, reasons)
-
-    if (type === 'result' && !isSubagentFrame) {
-      state.sawResult = true
-      if (typeof frame.result === 'string') state.resultText = frame.result
-      const subtype = typeof frame.subtype === 'string' ? frame.subtype : ''
-      if (frame.is_error === true) {
-        reasons.push(violationSignal('is_error', { subtype: subtype || 'unknown' }))
-      } else if (/error|refus/i.test(subtype) && (frame.status === 'error' || frame.error != null)) {
-        reasons.push(violationSignal('result_error', { subtype }))
-      }
-      if (frame.stop_reason === 'refusal') reasons.push(violationSignal('refusal'))
-      if (frame.modelUsage && typeof frame.modelUsage === 'object') {
-        for (const [key, entry] of Object.entries(frame.modelUsage)) {
-          checkUsageModel(key, 'modelUsage', reasons)
-          checkUsageModel(entry?.canonicalModel, 'modelUsage.canonicalModel', reasons)
-        }
-      }
-      if (reasons.length === 0) state.sawCleanResult = true
-    }
-
-    if (reasons.length > 0 && !state.violation) state.violation = makeViolation(reasons)
-  }
-
-  function inspect(frame) {
-    if (state.violation) return state.violation
-    if (Array.isArray(frame)) {
-      for (const f of frame) {
-        inspectOne(f)
-        if (state.violation) break
-      }
-    } else {
-      inspectOne(frame)
-    }
-    return state.violation
-  }
-
-  return { state, inspect }
-}
-
-/**
- * Line-buffered stdout parser feeding a frame inspector. `push(chunk)` and
- * `end()` return the sticky violation or null. Non-JSON lines are kept so a
- * pretty-printed single `json` object can still be parsed at end of stream.
- */
-export function createStreamParser(expectedModel = DEFAULT_EXPECTED_MODEL) {
-  const inspector = createFrameInspector(expectedModel)
-  const decoder = new StringDecoder('utf8')
-  let buffer = ''
-  const unparsed = []
-
-  const handleLine = (line) => {
-    const trimmed = line.trim()
-    if (!trimmed) return
-    let frame
-    try {
-      frame = JSON.parse(trimmed)
-    } catch {
-      unparsed.push(line)
-      return
-    }
-    inspector.inspect(frame)
-  }
-
-  function push(chunk) {
-    buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk)
-    let nl
-    while ((nl = buffer.indexOf('\n')) !== -1) {
-      handleLine(buffer.slice(0, nl))
-      buffer = buffer.slice(nl + 1)
-      if (inspector.state.violation) break
-    }
-    return inspector.state.violation
-  }
-
-  function end() {
-    buffer += decoder.end()
-    if (buffer) handleLine(buffer)
-    buffer = ''
-    if (!inspector.state.violation && unparsed.length > 0) {
-      try {
-        inspector.inspect(JSON.parse(unparsed.join('\n')))
-        unparsed.length = 0
-      } catch {
-        // not a multi-line JSON document; leave as unparsed diagnostics
-      }
-    }
-    return inspector.state.violation
-  }
-
-  return { push, end, state: inspector.state, unparsedLineCount: () => unparsed.length }
-}
+/** Typed dispatch-outcome builders the frame inspector (scripts/lib/dispatch-frame-inspector.mts) folds signals with. */
+const FRAME_DEPS = Object.freeze({ syntheticModel: SYNTHETIC_MODEL, violationSignal, makeViolation, createSubagentInvocationCounter })
+/** Stateful `stream-json` / `json` frame inspector pinned to `expectedModel`; `<synthetic>` frames are deferred. */
+export const createFrameInspector = (expectedModel = DEFAULT_EXPECTED_MODEL) => inspectorFor({ ...FRAME_DEPS, expectedModel })
+/** Line-buffered stdout parser feeding a frame inspector (`push`/`end` return the sticky violation or null). */
+export const createStreamParser = (expectedModel = DEFAULT_EXPECTED_MODEL) => parserFor({ ...FRAME_DEPS, expectedModel })
 
 /** Parse a full stdout capture (NDJSON or single JSON) into its final state. */
 export function parseFrames(text, expectedModel = DEFAULT_EXPECTED_MODEL) {
@@ -1358,6 +1179,7 @@ export async function runDispatch(options, deps = {}) {
   }
   let memPeak = null
   let postCommit = null
+  let stopKind = null // the escalated outcome's typed variant, recorded in safety-stop-ledger.jsonl
   const oomResult = (mem) => {
     writeLine(stderr, `[dispatch-worker] oom: scope ${mem.unit} hit MemoryMax=${memCap.config.memMax} (${mem.evidence}, peak ${mem.memPeak ?? '?'}B); worktree preserved, no handoff`)
     const exitCode = exitCodeForOutcome(classifyDispatchOutcome({ oom: true }))
@@ -1402,6 +1224,7 @@ export async function runDispatch(options, deps = {}) {
     }
   }
   const escalate = async (rawRecord, outcome) => {
+    stopKind = outcome.stopKind
     const stopClass = outcome.stopClass
     postCommit = opts.mode === 'implement' ? postCommitStop({ startHead, facts: progress() }) : null
     const record = postCommit ? { ...rawRecord, postCommit } : rawRecord
@@ -1500,7 +1323,8 @@ export async function runDispatch(options, deps = {}) {
     const stream = branch && branch !== 'HEAD' ? branch.replace(/^agents\//, '') : basename(worktree)
     const node = env.KOVO_POOL_NODE || 'local'
     try {
-      deps.onSafetyStop?.(buildSafetyStopEntry({ stream, mode: opts.mode, model: startModel(opts), node, reason: res.reason, prompt }))
+      const entry = { stream, mode: opts.mode, model: startModel(opts), node, reason: res.reason, stopKind, prompt }
+      deps.onSafetyStop?.(buildSafetyStopEntry(entry))
     } catch (err) {
       writeLine(stderr, `[dispatch-worker] safety-stop ledger hook failed: ${err?.message ?? err}`)
     }

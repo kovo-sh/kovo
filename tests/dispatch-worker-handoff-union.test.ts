@@ -137,11 +137,6 @@ describe('DispatchOutcome union: variant -> exitCode + salvageEligible', () => {
         'model_downgrade',
       ],
       [
-        'synthetic after a transient retry',
-        { signals: [synthetic()], retried: true },
-        'model_downgrade',
-      ],
-      [
         'synthetic + fallback credit',
         { signals: [synthetic()], fallbackCredit: 1 },
         'model_downgrade',
@@ -176,6 +171,13 @@ describe('DispatchOutcome union: variant -> exitCode + salvageEligible', () => {
     )
   })
 
+  it('a second <synthetic> blip after the in-worker transient retry stays transient_synthetic', () => {
+    const o = du.classifyDispatchOutcome({ signals: [synthetic()], retried: true })
+    assert.equal(o.stopKind, 'transient_synthetic')
+    assert.equal(o.retryable, true)
+    assert.equal(o.exitCode, 42)
+  })
+
   it('the real frame inspector feeds typed signals (reason text is display-only)', () => {
     const line = (f: Rec) => `${JSON.stringify(f)}\n`
     const st = worker.parseFrames(
@@ -192,14 +194,29 @@ describe('DispatchOutcome union: variant -> exitCode + salvageEligible', () => {
       ].join(''),
       EXPECTED,
     )
+    // The <synthetic> frame is deferred; the result frame's real refusal classifies the session.
     assert.ok(st.violation)
     assert.deepEqual(
       st.violation.signals.map(s => s.kind),
+      ['refusal'],
+    )
+    assert.equal(st.syntheticFrames, 1)
+    const o = du.classifyDispatchOutcome({ ...st, signals: st.violation.signals })
+    assert.equal(o.stopKind, 'safety_stop')
+    assert.equal(du.makeViolation(st.violation.signals).reason, st.violation.reason)
+    const unrecovered = worker.parseFrames(
+      `${line({ type: 'assistant', message: { model: '<synthetic>', content: [] } })}`,
+      EXPECTED,
+    )
+    assert.deepEqual(
+      unrecovered.violation?.signals.map(s => s.kind),
       ['model_mismatch'],
     )
-    const o = du.classifyDispatchOutcome({ ...st, signals: st.violation.signals })
-    assert.equal(o.stopKind, 'transient_synthetic')
-    assert.equal(du.makeViolation(st.violation.signals).reason, st.violation.reason)
+    const u = du.classifyDispatchOutcome({
+      ...unrecovered,
+      signals: unrecovered.violation?.signals,
+    })
+    assert.equal(u.stopKind, 'transient_synthetic')
   })
 })
 

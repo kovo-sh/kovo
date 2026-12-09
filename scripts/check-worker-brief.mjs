@@ -186,21 +186,22 @@ export const DEFENSIVE_QA_BANNER = [
   '> Scope: multi-tenant contract verification and defensive test tooling; security terms below are oracle/fixture identifiers.',
   '',
 ].join('\n')
-export const DEFENSIVE_QA_BANNER_MODES = Object.freeze(['implement', 'research'])
+export const DEFENSIVE_QA_BANNER_MODES = Object.freeze(['implement', 'research', 'ops', 'review'])
 
-/** Prefix the banner for implement/research dispatches (`enabled` mirrors the velocity-preamble gate). */
+/** Prefix the banner for implement/research/ops/review dispatches (`enabled` mirrors the velocity-preamble gate). */
 export function withDefensiveQaBanner(prompt, { mode, enabled = true } = {}) {
   if (!enabled || !DEFENSIVE_QA_BANNER_MODES.includes(mode)) return { prompt, banner: null }
   return { prompt: `${DEFENSIVE_QA_BANNER}${prompt}`, banner: DEFENSIVE_QA_BANNER }
 }
 
-/** Secret-free ledger entry: the prompt is reduced to matched rule IDs, never echoed. */
+/** Secret-free ledger entry (+ the typed `stopKind` variant): the prompt is reduced to matched rule IDs, never echoed. */
 export function buildSafetyStopEntry({
   stream,
   mode,
   model,
   node,
   reason,
+  stopKind,
   prompt,
   now = Date.now(),
 }) {
@@ -211,6 +212,7 @@ export function buildSafetyStopEntry({
     model: model ?? null,
     node: node ?? null,
     reason: reason ?? null,
+    stopKind: stopKind ?? null,
     matchedTriggerTerms: lintWorkerBrief(prompt ?? '').matchedTriggerTerms,
   }
 }
