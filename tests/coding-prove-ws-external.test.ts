@@ -347,9 +347,10 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
       sendMessages: ['{"type":"connection_init"}'],
     },
   )
+  // untilFirstNext rides only the broker GraphQL-over-WS conversation: without a GraphQL subprotocol it fails closed.
   assert.throws(
-    () => planProveWebsocket({ url: '/graphql', untilFirstNext: true } as never, scope, t => t),
-    /unknown option key\(s\): untilFirstNext/,
+    () => planProveWebsocket({ url: '/graphql', untilFirstNext: true }, scope, t => t),
+    (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
   )
 
   const counted: string[] = []

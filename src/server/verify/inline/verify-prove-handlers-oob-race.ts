@@ -433,6 +433,8 @@ function raceShadowCustody(
     batchId,
     burst,
     serial: [serial],
+    // The serial replay runs on the burst-mutated state (no reset): one honest shared state, no readbacks.
+    state: { kind: 'shared_state' },
   })
   return dispatchNonAuthzCustody(req)
 }
