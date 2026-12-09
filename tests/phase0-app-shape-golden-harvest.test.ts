@@ -68,9 +68,11 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
       surfaceTemplates: surface.templates,
     })
     const candidates = new Map(
-      [...wire, ...surface.templates, ...coverageFrontierTemplates(runtime.coverage)].map(
-        row => [wireTemplateIdentity(row), row] as const,
-      ),
+      [
+        ...wire,
+        ...surface.templates,
+        ...coverageFrontierTemplates(runtime.coverage, [...wire, ...surface.templates]),
+      ].map(row => [wireTemplateIdentity(row), row] as const),
     )
     const highCoord = prioritizeSurface([...candidates.values()])
     const accelerated = seedSurface(runtime).packets.flatMap(packet => packet.ops)
