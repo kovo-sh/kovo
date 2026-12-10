@@ -12,6 +12,12 @@
  *   2. Pure human-facing copy or brand-copy (`Kovo Hunter` <-> `Kovo`) string literal edits that are
  *      NOT inside any logic-sensitive context (regex, comparison, route/path/URL/header/key lookup,
  *      `Set`/`Map`/`Record` key, `switch`/`case`, type/enum literal, `oracleFamily`, or object property name).
+ *
+ * `verifyFormatEquivalentTsAst()` is the STRICT paren-tolerant mode used by the format-equivalence
+ * predicate (`kernel-format-equivalence.ts`): zero identifier / literal-value / operator / string changes;
+ * redundant parentheses are transparent EXCEPT where they carry semantics (`NodeFlags.OptionalChain`,
+ * a parenthesized string statement vs. a directive); stray `;` may disappear only from statement lists
+ * and class bodies; quoted property names may lose their quotes (`'a': 1` -> `a: 1`).
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -397,12 +403,104 @@ function formatLine(sf: ts.SourceFile, node: ts.Node): string {
   return `line ${sf.getLineAndCharacterOfPosition(pos).line + 1}`
 }
 
-function compareAstNodes(
+const CONTINUE_COMPARE = Symbol('continue-compare')
+
+function skipFormatParens(node: ts.Node): ts.Node {
+  let cur = node
+  while (ts.isParenthesizedExpression(cur) || ts.isParenthesizedTypeNode(cur)) {
+    cur = ts.isParenthesizedExpression(cur) ? cur.expression : cur.type
+  }
+  return cur
+}
+
+/** `/x/gi` === `/x/ig`: flag order is not semantic (formatters may sort it); the pattern is byte-exact. */
+function sortRegexFlags(text: string): string {
+  const slash = text.lastIndexOf('/')
+  return `${text.slice(0, slash + 1)}${[...text.slice(slash + 1)].sort().join('')}`
+}
+
+const PROPERTY_NAME_PARENTS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.PropertyAssignment,
+  ts.SyntaxKind.PropertySignature,
+  ts.SyntaxKind.PropertyDeclaration,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.MethodSignature,
+  ts.SyntaxKind.GetAccessor,
+  ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.EnumMember,
+])
+
+function isPropertyNameSlot(node: ts.Node): boolean {
+  const parent = node.parent as (ts.Node & { name?: ts.Node }) | undefined
+  return !!parent && PROPERTY_NAME_PARENTS.has(parent.kind) && parent.name === node
+}
+
+/** Statement lists / class bodies may drop stray `;` (EmptyStatement / SemicolonClassElement) — nowhere else. */
+function getStrictFormatChildren(node: ts.Node): ts.Node[] {
+  const children = getAstChildren(node)
+  if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node) || ts.isCaseOrDefaultClause(node)) {
+    return children.filter(c => !ts.isEmptyStatement(c))
+  }
+  if (ts.isClassLike(node)) return children.filter(c => !ts.isSemicolonClassElement(c))
+  return children
+}
+
+/**
+ * Strict format-mode node rules (parens already skipped). Returns a mismatch, `null` (equal leaf), or
+ * `CONTINUE_COMPARE` (fall through to the shared structural comparison).
+ */
+function compareStrictFormatNodes(
   baseNode: ts.Node,
   headNode: ts.Node,
+  headSf: ts.SourceFile,
+): string | null | typeof CONTINUE_COMPARE {
+  const at = formatLine(headSf, headNode)
+  const chainMask = ts.NodeFlags.OptionalChain
+  if ((baseNode.flags & chainMask) !== (headNode.flags & chainMask)) {
+    return `${at}: optional-chain extent changed (parenthesization of ?. is semantic)`
+  }
+  if (ts.isExpressionStatement(baseNode) && ts.isExpressionStatement(headNode)) {
+    const baseParen = ts.isParenthesizedExpression(baseNode.expression)
+    const headParen = ts.isParenthesizedExpression(headNode.expression)
+    const inner = skipFormatParens(baseNode.expression)
+    if (baseParen !== headParen && (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner))) {
+      return `${at}: parenthesized string statement <-> directive prologue changed`
+    }
+  }
+  const nameSwap =
+    isPropertyNameSlot(baseNode) &&
+    isPropertyNameSlot(headNode) &&
+    ((ts.isIdentifier(baseNode) && ts.isStringLiteral(headNode)) ||
+      (ts.isStringLiteral(baseNode) && ts.isIdentifier(headNode)))
+  if (nameSwap) {
+    const same = (baseNode as ts.Identifier).text === (headNode as ts.Identifier).text
+    return same ? null : `${at}: property name changed`
+  }
+  if (isSimpleStringLike(baseNode) || isSimpleStringLike(headNode) || isTemplateLiteralChunk(baseNode)) {
+    if (baseNode.kind !== headNode.kind) {
+      return `${at}: string literal kind changed (${ts.SyntaxKind[baseNode.kind]} -> ${ts.SyntaxKind[headNode.kind]})`
+    }
+    const b = baseNode as ts.LiteralLikeNode & { rawText?: string }
+    const h = headNode as ts.LiteralLikeNode & { rawText?: string }
+    const rawChanged = b.rawText !== h.rawText
+    return b.text === h.text && !rawChanged ? null : `${at}: string literal value changed`
+  }
+  return CONTINUE_COMPARE
+}
+
+function compareAstNodes(
+  baseIn: ts.Node,
+  headIn: ts.Node,
   baseSf: ts.SourceFile,
   headSf: ts.SourceFile,
+  strict = false,
 ): string | null {
+  const baseNode = strict ? skipFormatParens(baseIn) : baseIn
+  const headNode = strict ? skipFormatParens(headIn) : headIn
+  if (strict) {
+    const verdict = compareStrictFormatNodes(baseNode, headNode, headSf)
+    if (verdict !== CONTINUE_COMPARE) return verdict
+  }
   if (isSimpleStringLike(baseNode) && isSimpleStringLike(headNode)) {
     return checkAllowedStringChange(baseNode, headNode, baseNode.text, headNode.text, headSf)
   }
@@ -444,7 +542,8 @@ function compareAstNodes(
   }
 
   if (ts.isRegularExpressionLiteral(baseNode) && ts.isRegularExpressionLiteral(headNode)) {
-    if (baseNode.text !== headNode.text) {
+    const norm = strict ? sortRegexFlags : (text: string) => text
+    if (norm(baseNode.text) !== norm(headNode.text)) {
       return `${formatLine(headSf, headNode)}: regex literal changed`
     }
     return null
@@ -534,14 +633,14 @@ function compareAstNodes(
     }
   }
 
-  const baseChildren = getAstChildren(baseNode)
-  const headChildren = getAstChildren(headNode)
+  const baseChildren = strict ? getStrictFormatChildren(baseNode) : getAstChildren(baseNode)
+  const headChildren = strict ? getStrictFormatChildren(headNode) : getAstChildren(headNode)
   if (baseChildren.length !== headChildren.length) {
     return `${formatLine(headSf, headNode)}: AST child count changed in ${ts.SyntaxKind[headNode.kind]} (${baseChildren.length} -> ${headChildren.length})`
   }
 
   for (let i = 0; i < baseChildren.length; i += 1) {
-    const mismatch = compareAstNodes(baseChildren[i]!, headChildren[i]!, baseSf, headSf)
+    const mismatch = compareAstNodes(baseChildren[i]!, headChildren[i]!, baseSf, headSf, strict)
     if (mismatch) return mismatch
   }
 
@@ -565,6 +664,15 @@ export function verifyCosmeticTsChange(
   baseSource: string,
   headSource: string,
 ): CosmeticFileCheckResult {
+  return verifyTsAstChange(filePath, baseSource, headSource, false)
+}
+
+function verifyTsAstChange(
+  filePath: string,
+  baseSource: string,
+  headSource: string,
+  strict: boolean,
+): CosmeticFileCheckResult {
   if (!TS_FILE_RE.test(filePath)) {
     return { ok: false, reason: 'only TypeScript (.ts/.tsx/.mts/.cts) kernel files can be AST-verified as cosmetic' }
   }
@@ -581,11 +689,23 @@ export function verifyCosmeticTsChange(
     return { ok: false, reason: `head file failed TypeScript parse (${headDiags.length} diagnostic(s))` }
   }
 
-  const mismatch = compareAstNodes(baseSf, headSf, baseSf, headSf)
+  const mismatch = compareAstNodes(baseSf, headSf, baseSf, headSf, strict)
   if (mismatch) {
     return { ok: false, reason: mismatch }
   }
   return { ok: true, reason: null }
+}
+
+/**
+ * STRICT paren-tolerant AST identity for formatter-only rewrites (see the header): both sides must parse,
+ * and every identifier, literal value, operator, and optional-chain extent must be unchanged.
+ */
+export function verifyFormatEquivalentTsAst(
+  filePath: string,
+  baseSource: string,
+  headSource: string,
+): CosmeticFileCheckResult {
+  return verifyTsAstChange(filePath, baseSource, headSource, true)
 }
 
 function readGitBlob(rootDir: string, spec: string): string | null {

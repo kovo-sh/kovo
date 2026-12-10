@@ -175,42 +175,47 @@ function createPlaywrightUploadDriver(primitives: {
       const calls: UploadSinkCall[] = []
       const startedAtMs = Date.now()
       let bindingInstalled = false
-      if (page.exposeBinding) {
-        await page.exposeBinding(request.bindingName, (source, ...args) => {
-          if (calls.length >= UPLOAD_BROWSER_CHOREO_BUDGETS.maxBindingWitnesses * 4) return
-          const payload = typeof args[0] === 'string' ? args[0] : ''
-          const frameOrigin = typeof source?.origin === 'string' ? source.origin : ''
-          calls.push({
-            nonce: payload.slice(0, UPLOAD_BROWSER_CHOREO_BUDGETS.maxNonceChars),
-            origin: frameOrigin,
-            context: 'isolated_binding',
-            navigationId,
-            observedAtMs: Date.now(),
-          })
-        })
-        bindingInstalled = true
-      }
       let status = 0
       let headers: Record<string, string> = {}
+      let body = ''
+      // One teardown for every exit: a binding/navigation/evaluate throw must never leak the isolated page.
       try {
-        const response = await page.goto(new URL(request.path, request.origin).href, {
-          waitUntil: 'load',
-          timeout: request.timeoutMs,
-        })
-        status = response?.status() ?? 0
-        headers = response?.headers() ?? {}
+        if (page.exposeBinding) {
+          await page.exposeBinding(request.bindingName, (source, ...args) => {
+            if (calls.length >= UPLOAD_BROWSER_CHOREO_BUDGETS.maxBindingWitnesses * 4) return
+            const payload = typeof args[0] === 'string' ? args[0] : ''
+            const frameOrigin = typeof source?.origin === 'string' ? source.origin : ''
+            calls.push({
+              nonce: payload.slice(0, UPLOAD_BROWSER_CHOREO_BUDGETS.maxNonceChars),
+              origin: frameOrigin,
+              context: 'isolated_binding',
+              navigationId,
+              observedAtMs: Date.now(),
+            })
+          })
+          bindingInstalled = true
+        }
+        try {
+          const response = await page.goto(new URL(request.path, request.origin).href, {
+            waitUntil: 'load',
+            timeout: request.timeoutMs,
+          })
+          status = response?.status() ?? 0
+          headers = response?.headers() ?? {}
+        } finally {
+          if (page.waitForTimeout) await page.waitForTimeout(250).catch(() => undefined)
+        }
+        body = await page
+          .evaluate(() =>
+            String(
+              (globalThis as { document?: { documentElement?: { outerHTML?: string } } }).document
+                ?.documentElement?.outerHTML ?? '',
+            ),
+          )
+          .catch(() => '')
       } finally {
-        if (page.waitForTimeout) await page.waitForTimeout(250).catch(() => undefined)
+        await page.close?.().catch(() => undefined)
       }
-      const body = await page
-        .evaluate(() =>
-          String(
-            (globalThis as { document?: { documentElement?: { outerHTML?: string } } }).document
-              ?.documentElement?.outerHTML ?? '',
-          ),
-        )
-        .catch(() => '')
-      await page.close?.().catch(() => undefined)
       const header = (name: string): string | null => {
         for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === name) return v
         return null

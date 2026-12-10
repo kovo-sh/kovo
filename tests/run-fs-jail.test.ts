@@ -49,6 +49,8 @@ import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintena
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
+/** Bounded run horizon: a stalled engine loop aborts in seconds instead of hanging the file-level timeout. */
+const RUN_DEADLINE_MS = 20_000
 const RUN_A = 'run_alpha_0001'
 const RUN_B = 'run_bravo_0002'
 const NEEDLE = 'persona-canary-needle-7f3a9c'
@@ -413,7 +415,11 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     }
     // One operator-pinned slot: the Root alone spills, then ends via finish_scan.
     await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
-      codingSwarmEngine.run(rt, { target: 'http://app.test', budgetUsd: 1 }),
+      codingSwarmEngine.run(rt, {
+        target: 'http://app.test',
+        budgetUsd: 1,
+        signal: AbortSignal.timeout(RUN_DEADLINE_MS),
+      }),
     )
     assert.ok(calls >= 2, 'the worker ran a spilling command')
 

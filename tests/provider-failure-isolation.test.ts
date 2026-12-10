@@ -49,6 +49,12 @@ after(() => {
 })
 
 const TARGET = 'http://app.test'
+/** Bounded run horizon: a stalled engine loop aborts in seconds instead of hanging the file-level timeout. */
+const RUN_DEADLINE_MS = 20_000
+const boundedRun = (signal?: AbortSignal) => {
+  const deadline = AbortSignal.timeout(RUN_DEADLINE_MS)
+  return { signal: signal ? AbortSignal.any([signal, deadline]) : deadline }
+}
 
 /** Run with `slots` operator-pinned worker slots (1 = one Solo-Lead worker that settles on a text-only reply). */
 const withSlots = <T>(slots: number, run: () => Promise<T>): Promise<T> =>
@@ -204,7 +210,9 @@ describe('production seam path isolates pool-exhausted provider outages', () => 
       // The Universal Root Agent hits the same total outage on Turn 0: the run fails closed with the typed error.
       const f = swarmRuntime(port)
       await assert.rejects(
-        withSlots(1, () => codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })),
+        withSlots(1, () =>
+          codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, ...boundedRun() }),
+        ),
         (e: unknown) =>
           e instanceof AggregateError &&
           e.errors.length === 1 &&
@@ -257,7 +265,9 @@ describe('production seam path isolates pool-exhausted provider outages', () => 
       }
     }
     const degraded = swarmRuntime(byArea(429))
-    await withSlots(4, () => codingSwarmEngine.run(degraded.rt, { target: TARGET, budgetUsd: 1 }))
+    await withSlots(4, () =>
+      codingSwarmEngine.run(degraded.rt, { target: TARGET, budgetUsd: 1, ...boundedRun() }),
+    )
     assert.equal(degraded.c('worker.started'), 3, 'one Root-spawned sub-worker per area')
     assert.equal(degraded.c('llm.failure.isolated'), 1)
     assert.equal(degraded.c('worker.failed_isolated.http_429'), 1)
@@ -268,7 +278,9 @@ describe('production seam path isolates pool-exhausted provider outages', () => 
 
     const rejected = swarmRuntime(byArea(400))
     await assert.rejects(
-      withSlots(4, () => codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1 })),
+      withSlots(4, () =>
+        codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1, ...boundedRun() }),
+      ),
       AggregateError,
     )
     assert.equal(rejected.c('stop.worker_failed'), 1)
@@ -315,7 +327,7 @@ describe('upstream run cancellation reaches every lane', () => {
     const upstream = new AbortController()
     upstream.abort(new Error('operator stop'))
     await withSlots(1, () =>
-      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal }),
+      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, ...boundedRun(upstream.signal) }),
     )
     assert.equal(calls, 0)
     assert.equal(f.c('stop.upstream_aborted'), 1)
@@ -340,7 +352,11 @@ describe('upstream run cancellation reaches every lane', () => {
       }),
     })
     await withSlots(1, () =>
-      codingSwarmEngine.run(settled.rt, { target: TARGET, budgetUsd: 1, signal: later.signal }),
+      codingSwarmEngine.run(settled.rt, {
+        target: TARGET,
+        budgetUsd: 1,
+        ...boundedRun(later.signal),
+      }),
     )
     later.abort(new Error('after the run'))
     assert.equal(settled.c('stop.upstream_aborted'), undefined, 'no listener survives the run')
@@ -371,7 +387,7 @@ describe('upstream run cancellation reaches every lane', () => {
       },
     })
     await withSlots(3, () =>
-      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal }),
+      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, ...boundedRun(upstream.signal) }),
     )
     assert.equal(f.c('stop.upstream_aborted'), 1)
     assert.ok(calls <= 3, `each lane stops after the in-flight turn (calls=${calls})`)

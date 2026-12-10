@@ -328,10 +328,16 @@ it('every versioned harness parser has a production importer', () => {
   })
   const unimported = new Set(exportedNames.filter(name => /^parse\w+V1$/.test(name)))
   assert.ok(unimported.size > 0)
-  // Recursive readdirSync follows symlinked dirs (worker/node_modules) into ELOOP; walk real dirs only.
+  // Hand-rolled walk: never descend into dependency/build/state trees or symlinked dirs (a poisoned
+  // `worker/node_modules/node_modules` self-link ELOOPs a blind `readdirSync({ recursive: true })`).
+  const SKIP_DIRS = new Set(['node_modules', '.git', 'build', '.kovo'])
   const walk = (dir: string): Dirent[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
-      entry.isDirectory() && entry.name !== 'node_modules' ? walk(join(dir, entry.name)) : [entry],
+      entry.isDirectory() && !SKIP_DIRS.has(entry.name)
+        ? walk(join(dir, entry.name))
+        : entry.isFile()
+          ? [entry]
+          : [],
     )
   for (const dir of ['scripts', 'src', 'worker']) {
     for (const entry of walk(join(REPO_ROOT, dir))) {

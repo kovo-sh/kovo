@@ -306,8 +306,12 @@ export function buildRemoteExecScript({
   }
   lines.push(
     'git -C "$REMOTE_REPO" worktree add --quiet --detach "$WT" "$SHA"',
-    'if [ -e "$REMOTE_REPO/node_modules" ] && [ ! -e "$WT/node_modules" ] && [ ! -L "$WT/node_modules" ]; then ln -s "$REMOTE_REPO/node_modules" "$WT/node_modules"; fi',
-    'if [ -e "$REMOTE_REPO/worker/node_modules" ] && [ -d "$WT/worker" ] && [ ! -e "$WT/worker/node_modules" ] && [ ! -L "$WT/worker/node_modules" ]; then ln -s "$REMOTE_REPO/worker/node_modules" "$WT/worker/node_modules"; fi',
+    // Self-heal: a nested `<dep>/node_modules` symlink is always poison (a past `ln -s` into an existing link dir
+    // created it; it loops/dangles and ELOOPs recursive walkers). `-sfnT` never descends into an existing dst.
+    'for d in "$REMOTE_REPO/node_modules" "$REMOTE_REPO/worker/node_modules"; do' +
+      ' if [ -L "$d/node_modules" ]; then rm -f "$d/node_modules"; fi; done',
+    'if [ -e "$REMOTE_REPO/node_modules" ] && [ ! -e "$WT/node_modules" ] && [ ! -L "$WT/node_modules" ]; then ln -sfnT "$REMOTE_REPO/node_modules" "$WT/node_modules"; fi',
+    'if [ -e "$REMOTE_REPO/worker/node_modules" ] && [ -d "$WT/worker" ] && [ ! -e "$WT/worker/node_modules" ] && [ ! -L "$WT/worker/node_modules" ]; then ln -sfnT "$REMOTE_REPO/worker/node_modules" "$WT/worker/node_modules"; fi',
   )
   if (hasDirtyPatch) {
     lines.push('git -C "$WT" apply --binary --whitespace=nowarn "$REMOTE_TMP/dirty.patch"')

@@ -30,6 +30,7 @@ import {
   type SynthTargetManifest,
 } from '../../scripts/lib/synth-llm/index.ts'
 import { SHELL_HTTP_TOOL, SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
+import { ROOT_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/root-tool-surface.ts'
 
 let server: SynthLlmServer
 const priorLabEnv = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -121,7 +122,10 @@ async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise<Record
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
     secrets: [tokenA, tokenB],
-    stop: () => new Promise<void>(resolve => server.close(() => resolve())),
+    stop: () => {
+      server.closeAllConnections()
+      return new Promise<void>(resolve => server.close(() => resolve()))
+    },
     manifest: {
       origins: [origin],
       chain: [
@@ -223,10 +227,11 @@ test('schema-explorer covers 100% of offered tools and >= 90% of declared proper
       called: t.distinctToolsCalled,
     })
     assert.equal(run.status, 'complete', diag)
-    // The coding swarm offers ONE `bash` tool; the codec advertises its probe + verdict builtins as the surface.
+    // The fused Root offers `bash` beside its control tools; the codec advertises its probe + verdict builtins in
+    // place of `bash` and passes the Root control tools through untouched.
     assert.deepEqual(
       t.toolsOffered,
-      [SHELL_HTTP_TOOL, SHELL_PROVE_TOOL].sort(),
+      [SHELL_HTTP_TOOL, SHELL_PROVE_TOOL, ...ROOT_SWARM_TOOLS.map(tool => tool.name)].sort(),
       `expected the bash surface: ${diag}`,
     )
     const uncovered = t.toolsOffered.filter(name => !t.distinctToolsCalled.includes(name))

@@ -7,20 +7,15 @@ import type { BooleanOperandsMintRecord } from '../src/server/verify/coding-prov
 import { resolveQueryDifferentialArms } from '../src/server/verify/coding-prove/prove-query-diff-arms.ts'
 
 describe('proof-script handle guidance', () => {
-  it('documents the already delimited expression and verbatim benign control', () => {
+  it('sends every minted value (ch.expr / ch.benign, boolean arms, operands) verbatim in one slot', () => {
+    // One universal rule replaces the per-kind mint prose: handles go verbatim into the same target value slot
+    // (never wrapped in delimiters or re-encoded) and every other byte stays identical across arms.
     const note = CODING_SWARM_PROOF_API_PREAMBLE
-    assert.match(note, /ch\.expr already includes the configured expression delimiters/)
-    assert.match(note, /ch\.benign is a plain delimiter-free literal: pass it\s+verbatim/)
-    assert.match(note, /NEVER wrap ch\.benign in expression delimiters/)
-  })
-
-  it('places minted boolean handles in one query or JSON value slot with byte-identical envelope', () => {
-    const note = CODING_SWARM_PROOF_API_PREAMBLE
-    assert.match(note, /booleanPair and\s+booleanOperands/)
-    assert.match(note, /query_differential_error, send baseline, trueArm,\s+and falseArm/)
-    assert.match(note, /put minted operand handles directly in that\s+slot/)
-    assert.match(note, /pair\.base for baseline, ops\.a with ops\.bEqual\/ops\.bUnequal/)
-    assert.match(note, /surrounding envelope bytes unchanged/)
+    assert.match(
+      note,
+      /Send kovo\.mint values verbatim in the target slot \(never wrap or invent\s+them\)/,
+    )
+    assert.match(note, /keep other bytes identical across arms/)
   })
 
   it('names the absent operand handles and the target carrier in rejection feedback', () => {

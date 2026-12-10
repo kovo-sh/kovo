@@ -314,14 +314,9 @@ describe('BH28 sandbox ergonomics', () => {
     })
     const members = /script notes: members=([\w,]+)/.exec(out.hint ?? '')?.[1]?.split(',') ?? []
     assert.ok(members.indexOf('note') >= 0, `runtime members: ${members.join(',')}`)
-    // Down-only: pre-existing members (774fccc9) not yet in the preamble. Shrink, never grow.
-    const knownUndocumented = new Set(['ws'])
-    for (const m of members) {
-      if (knownUndocumented.has(m)) continue
-      assert.ok(
-        CODING_SWARM_PROOF_API_PREAMBLE.indexOf(`kovo.${m}`) >= 0,
-        `preamble documents kovo.${m}`,
-      )
-    }
+    // Every runtime member is named on the Script API member line (rendered from SDK_SURFACE_SPEC).
+    const documented =
+      /^- kovo members: (.+)$/m.exec(CODING_SWARM_PROOF_API_PREAMBLE)?.[1]?.split(' ') ?? []
+    for (const m of members) assert.ok(documented.includes(m), `preamble documents kovo.${m}`)
   })
 })

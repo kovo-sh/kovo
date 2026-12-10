@@ -97,7 +97,10 @@ before(async () => {
             ...(['vulnerable', 'delayed', 'prefetch'].includes(mode) ? { preview: fetched } : {}),
           }),
         )
-      })()
+      })().catch(err => {
+        if (!res.headersSent) res.statusCode = 500
+        res.end(String(err))
+      })
     })
   })
   await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
@@ -105,6 +108,7 @@ before(async () => {
 })
 
 after(async () => {
+  target.closeAllConnections()
   await new Promise<void>(resolve => target.close(() => resolve()))
   await broker.stopListener()
   broker.closeOob()

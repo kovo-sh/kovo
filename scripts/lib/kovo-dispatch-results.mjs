@@ -659,7 +659,8 @@ export async function runJobDone(argv, deps = {}) {
     isEmptyImplementBranch(job, ctx, deps)
   if (branchMissing) Object.assign(result, { exit: 1, detail: 'no-commits' })
 
-  // Pre-merge gates on a clean exit-0 implement branch: R3-05 kernel review (fail closed), then oxfmt.
+  // Pre-merge gates on a clean exit-0 implement branch: oxfmt + R3-05 kernel review (fail closed). On the
+  // R3-05 kernel lane oxfmt runs FIRST so the reviewed bytes are exactly the merged bytes.
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
     const gateDeps = {
       repoRoot: ctx.repoRoot,
@@ -668,6 +669,10 @@ export async function runJobDone(argv, deps = {}) {
       spawnSync: deps.spawnSync,
       exists: deps.exists,
     }
+    const git = deps.git ?? defaultGit
+    const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+    const formatFirst = Boolean(job.autoMerge && job.kernelLane)
+    if (formatFirst) preGate()
     const review = job.kernelReview
       ? (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
       : null
@@ -675,8 +680,7 @@ export async function runJobDone(argv, deps = {}) {
       result.exit = 1
       result.detail = review.detail
     } else if (job.autoMerge) {
-      const git = deps.git ?? defaultGit
-      ;(deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+      if (!formatFirst) preGate()
       // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
       const pre = preEnqueueCheckJob(job, { git, say, env })
       if (!pre.ok) {

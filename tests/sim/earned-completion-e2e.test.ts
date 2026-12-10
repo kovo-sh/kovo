@@ -77,6 +77,7 @@ before(async () => {
 })
 
 after(async () => {
+  server.closeAllConnections()
   await new Promise<void>(done => server.close(() => done()))
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
   for (const [k, v] of Object.entries(priorEnv)) {

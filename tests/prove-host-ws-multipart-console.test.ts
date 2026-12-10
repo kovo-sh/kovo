@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
@@ -69,7 +69,7 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-async function startHttpLoopback(): Promise<Loopback> {
+async function startHttpLoopback(t: TestContext): Promise<Loopback> {
   const uploads: Upload[] = []
   const deletes: string[] = []
   const sockets = new Set<Socket>()
@@ -108,24 +108,32 @@ async function startHttpLoopback(): Promise<Loopback> {
         return json(res, 201, { stored: raw.length })
       }
       return json(res, 404, { error: 'not_found' })
-    })()
+    })().catch(err => {
+      if (!res.headersSent) res.statusCode = 500
+      res.end(String(err))
+    })
   })
   server.on('connection', s => {
     sockets.add(s)
     s.once('close', () => sockets.delete(s))
   })
+  let closing: Promise<void> | undefined
+  const close = (): Promise<void> =>
+    (closing ??= (async () => {
+      for (const s of sockets) s.destroy()
+      server.closeAllConnections()
+      server.close()
+      await once(server, 'close')
+    })())
   server.listen(0, '127.0.0.1')
+  t.after(close)
   await once(server, 'listening')
   const port = (server.address() as AddressInfo).port
   return {
     origin: `http://127.0.0.1:${port}`,
     uploads,
     deletes,
-    async close() {
-      for (const s of sockets) s.destroy()
-      server.close()
-      await once(server, 'close')
-    },
+    close,
   }
 }
 
@@ -161,8 +169,8 @@ function hostFor(origin: string, extra: Partial<CodingProveHostOptions> = {}) {
 
 const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
 
-test('explore: a 1-line expression returns its value; explore never settles or emits findings', async () => {
-  const lb = await startHttpLoopback()
+test('explore: a 1-line expression returns its value; explore never settles or emits findings', async t => {
+  const lb = await startHttpLoopback(t)
   const counters: string[] = []
   const rejected: unknown[] = []
   try {
@@ -212,8 +220,8 @@ test('explore: a 1-line expression returns its value; explore never settles or e
   }
 })
 
-test('console.* is buffered, keeps target tokens readable, and is bounded by the byte budget', async () => {
-  const lb = await startHttpLoopback()
+test('console.* is buffered, keeps target tokens readable, and is bounded by the byte budget', async t => {
+  const lb = await startHttpLoopback(t)
   const counters: string[] = []
   try {
     const host = hostFor(lb.origin, { onCounter: n => counters.push(n) })
@@ -261,9 +269,9 @@ test('console.* is buffered, keeps target tokens readable, and is bounded by the
   }
 })
 
-test('rejected proofs carry round-1 console + notes through the hosted runtime; target tokens stay readable', async () => {
+test('rejected proofs carry round-1 console + notes through the hosted runtime; target tokens stay readable', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  const lb = await startHttpLoopback()
+  const lb = await startHttpLoopback(t)
   const rt = createKovoScanRuntime({
     target: lb.origin,
     runId: 'run-kovo-run-console',
@@ -295,8 +303,8 @@ test('rejected proofs carry round-1 console + notes through the hosted runtime; 
   }
 })
 
-test('console applies no pattern redaction: only exact-value broker custody of persona credentials', async () => {
-  const lb = await startHttpLoopback()
+test('console applies no pattern redaction: only exact-value broker custody of persona credentials', async t => {
+  const lb = await startHttpLoopback(t)
   // Seam broker custody (`live-egress`): persona auth injected on the wire, exact-value scrub on the way back.
   const secrets = [{ value: `Bearer ${BEARER}`, placeholder: '[redacted]' }]
   const custodySend: CodingProveHostOptions['send'] = async (persona, req, signal) => {
@@ -338,8 +346,8 @@ test('console applies no pattern redaction: only exact-value broker custody of p
   }
 })
 
-test('errors carry the script line (wrapper offset adjusted) plus output recorded before the failure', async () => {
-  const lb = await startHttpLoopback()
+test('errors carry the script line (wrapper offset adjusted) plus output recorded before the failure', async t => {
+  const lb = await startHttpLoopback(t)
   try {
     const host = hostFor(lb.origin)
     const runtime = await host.runExploreScript({
@@ -382,8 +390,8 @@ test('errors carry the script line (wrapper offset adjusted) plus output recorde
   }
 })
 
-test('timeout returns partial output and always runs kovo.defer cleanups', async () => {
-  const lb = await startHttpLoopback()
+test('timeout returns partial output and always runs kovo.defer cleanups', async t => {
+  const lb = await startHttpLoopback(t)
   try {
     const host = hostFor(lb.origin)
     const out = await host.runExploreScript({
@@ -407,8 +415,8 @@ test('timeout returns partial output and always runs kovo.defer cleanups', async
   }
 })
 
-test('broker refusals are catchable script errors and surface a structured reasonCode when uncaught', async () => {
-  const lb = await startHttpLoopback()
+test('broker refusals are catchable script errors and surface a structured reasonCode when uncaught', async t => {
+  const lb = await startHttpLoopback(t)
   try {
     const host = hostFor(lb.origin)
     const caught = await host.runExploreScript({
@@ -437,8 +445,8 @@ test('broker refusals are catchable script errors and surface a structured reaso
   }
 })
 
-test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized and file-path parts fail closed', async () => {
-  const lb = await startHttpLoopback()
+test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized and file-path parts fail closed', async t => {
+  const lb = await startHttpLoopback(t)
   try {
     const host = hostFor(lb.origin)
     // UTF-8-valid binary-ish payload: NUL, control bytes, multi-byte code points.
@@ -557,7 +565,7 @@ function takeClientFrames(state: { buf: Buffer }): Array<{ opcode: number; text:
 }
 
 /** Loopback `graphql-transport-ws` server echoing the upgrade's auth header + subscribe variables, then closing. */
-async function startWsLoopback(): Promise<{
+async function startWsLoopback(t: TestContext): Promise<{
   origin: string
   dials: number[]
   close(): Promise<void>
@@ -607,17 +615,22 @@ async function startWsLoopback(): Promise<{
     })
     socket.on('error', () => socket.destroy())
   })
+  let closing: Promise<void> | undefined
+  const close = (): Promise<void> =>
+    (closing ??= (async () => {
+      for (const s of sockets) s.destroy()
+      server.closeAllConnections()
+      server.close()
+      await once(server, 'close')
+    })())
   server.listen(0, '127.0.0.1')
+  t.after(close)
   await once(server, 'listening')
   const port = (server.address() as AddressInfo).port
   return {
     origin: `http://127.0.0.1:${port}`,
     dials,
-    async close() {
-      for (const s of sockets) s.destroy()
-      server.close()
-      await once(server, 'close')
-    },
+    close,
   }
 }
 
@@ -648,9 +661,9 @@ function seamGrant(origin: string): Grant {
   }
 }
 
-test('seam kovo.ws: brokered conversation with persona auth, fact-log record, and persona refusal', async () => {
+test('seam kovo.ws: brokered conversation with persona auth, fact-log record, and persona refusal', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  const lb = await startWsLoopback()
+  const lb = await startWsLoopback(t)
   const factLog = new HostFactLog()
   const events: string[] = []
   const run = new AbortController()

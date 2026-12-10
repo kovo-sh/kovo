@@ -65,6 +65,12 @@ after(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
 })
 
+/** Bounded run horizon: a stalled engine loop aborts in seconds instead of hanging the file-level timeout. */
+const RUN_DEADLINE_MS = 20_000
+const boundedRun = (signal?: AbortSignal) => {
+  const deadline = AbortSignal.timeout(RUN_DEADLINE_MS)
+  return { signal: signal ? AbortSignal.any([signal, deadline]) : deadline }
+}
 const AZURE_ENDPOINT = 'https://pool-azure.invalid/openai/v1'
 const OPENROUTER_ENDPOINT = 'https://pool-openrouter.invalid/api/v1'
 
@@ -451,7 +457,10 @@ async function loopbackLlm(handler: LoopbackHandler) {
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const { port } = server.address() as AddressInfo
-  after(() => server.close())
+  after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>(done => server.close(() => done()))
+  })
   return { endpoint: `http://127.0.0.1:${port}/openai/v1`, bodies }
 }
 
@@ -783,7 +792,7 @@ describe('coding-swarm Root isolates single sub-worker upstream LLM outages', ()
   /** Root + three operator-pinned sub-worker lanes (`max_children === 3`). */
   const run = (rt: MinimalSwarmRuntime) =>
     withEnv({ KOVO_WORKER_CONCURRENCY: String(AREAS.length + 1) }, () =>
-      codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1 }),
+      codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1, ...boundedRun() }),
     )
 
   test('one worker hitting a pool-exhausted 429 is retired alone; the run degrades, not fails', async () => {

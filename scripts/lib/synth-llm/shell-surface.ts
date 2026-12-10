@@ -71,12 +71,17 @@ const VIRTUAL_TOOLS: readonly AdvertisedToolSchema[] = [
   } as JsonSchemaNode),
 ]
 
-/** Structural detection: the request offers exactly one tool and it takes a required string `command`. */
-export function isShellSurface(view: SynthRequestView): boolean {
-  if (view.tools.length !== 1) return false
-  const t = view.tools[0]!
-  const command = asRecord(asRecord(t.parameters.properties)?.command)
-  return t.required.includes('command') && command?.type === 'string'
+/**
+ * Structural detection: the offered tool that takes a required string `command` (the coding swarm's `bash`), or
+ * `null` when the request offers none. A child session offers it alone; the fused Root offers it beside its control
+ * tools (`spawn_worker` / `finish_scan` / ...), which stay on the planning view untouched.
+ */
+export function shellSurfaceTool(view: SynthRequestView): string | null {
+  const shell = view.tools.find(t => {
+    const command = asRecord(asRecord(t.parameters.properties)?.command)
+    return t.required.includes('command') && command?.type === 'string'
+  })
+  return shell ? shell.name : null
 }
 
 const quote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
@@ -254,10 +259,12 @@ export function virtualizeShellView(view: SynthRequestView): SynthRequestView {
     const v = decoded.get(r.callId)
     return decodeResult(r, v ? v.name : r.toolName)
   })
+  const shell = shellSurfaceTool(view)
+  const tools = [...VIRTUAL_TOOLS, ...view.tools.filter(t => t.name !== shell)]
   return {
     ...view,
-    tools: VIRTUAL_TOOLS,
-    toolNames: VIRTUAL_TOOLS.map(t => t.name),
+    tools,
+    toolNames: tools.map(t => t.name),
     wireToolNames: view.toolNames,
     priorCalls,
     results,
