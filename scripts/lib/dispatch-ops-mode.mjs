@@ -6,7 +6,8 @@
  *  - Always placed on the LOCAL pool node (even under `--pool auto`): no git bundle, sub-second startup, and the
  *    worker reaches the cluster nodes + the local data dir directly.
  *  - Tools `Bash,Read,Grep,Glob` only (no Edit / Write / NotebookEdit), with `bypassPermissions` so headless
- *    Bash calls run without prompts.
+ *    Bash calls run without prompts. dispatch-worker sets `KOVO_WORKER_GUARD=1` on the Claude child, so the tracked
+ *    PreToolUse hook (scripts/lib/claude-hooks.mts) still blocks `git push` / `git stash` / `checkout main` here.
  *  - Same pinned-model watchdog, MemoryMax scope, exit-42 handoff (written OUTSIDE the repo, like research) and
  *    `--out` result relay as research.
  */

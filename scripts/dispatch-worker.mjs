@@ -111,6 +111,7 @@ import {
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
+import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
 import {
   HANDOFF_POSTCOMMIT_STATUS,
   postCommitStop,
@@ -457,7 +458,8 @@ export function buildClaudeInvocation({
   args.push('--output-format', 'stream-json', '--verbose')
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV }
   const workerEnv = resolveWorkerEnv(baseEnv)
-  const env = { ...baseEnv, ...workerEnv, ...gateEnv, ...envOverrides }
+  // Arms the tracked PreToolUse worker guard even outside a linked worktree (`--mode ops` Bash in the main checkout).
+  const env = { ...baseEnv, ...workerEnv, ...gateEnv, [WORKER_GUARD_ENV]: '1', ...envOverrides }
   return { command: claudeBin, args, env, envOverrides, workerEnv, gateEnv, cwd: worktree, stdin: prompt }
 }
 

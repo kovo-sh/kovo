@@ -6,8 +6,9 @@
  *   node scripts/lib/claude-hooks.mts PostToolUse  # matcher Edit|Write: warn when a src/ or scripts/ file crosses 800L
  *   node scripts/lib/claude-hooks.mts Stop         # agents/* branch with dirty tracked files: ask once to commit
  *
- * Worker rules enforced only inside a LINKED git worktree (dispatch workers); the main checkout (room host /
- * orchestrator, which owns pushes and merges) is never blocked. Fail-safe: malformed input, a missing git, or
+ * Worker rules are enforced inside a LINKED git worktree (dispatch workers) or whenever `KOVO_WORKER_GUARD=1`
+ * (set by scripts/dispatch-worker.mjs on every Claude worker, incl. `--mode ops`, which runs Bash in the main
+ * checkout). An unmarked main checkout (room host / orchestrator, which owns pushes and merges) is never blocked. Fail-safe: malformed input, a missing git, or
  * any internal error writes a one-line diagnostic to stderr and exits 0 — a hook never breaks a session.
  */
 import { spawnSync } from 'node:child_process'
@@ -17,7 +18,9 @@ import { pathToFileURL } from 'node:url'
 import { countSourceLines } from './dispatch-velocity-preamble.mts'
 
 /** Mirrors the AGENTS.md / opus-seam R8 per-file layer cap. */
-export const FILE_LINE_CAP = 800
+export const FILE_LINE_CAP = 800 // kovo-cap: physical:R8_LAYER_FILE_LINE_CAP
+/** Env marker scripts/dispatch-worker.mjs sets on every Claude worker; `'1'` enforces PreToolUse blocks anywhere. */
+export const WORKER_GUARD_ENV = 'KOVO_WORKER_GUARD'
 export const BLOCK_EXIT_CODE = 2
 const CODE_FILE_RE = /\.(?:[cm]?[jt]sx?|sh)$/
 const CODE_DIRS = ['src/', 'scripts/']
@@ -37,6 +40,16 @@ const PASSTHROUGH = new Set([
   'sandbox-dev',
 ])
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash'])
+/** Global `git` options whose value is the NEXT argv word when not written `--opt=value`. */
+const GIT_VALUE_OPTS = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+  '--super-prefix',
+])
 const MAIN_BRANCHES = new Set(['main', 'origin/main'])
 /** Read-only `git stash` subcommands. */
 const STASH_READ = new Set(['list', 'show'])
@@ -156,9 +169,78 @@ function stripPrefixes(argv: string[]): string[] {
 
 const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 
+/** `<<[-]WORD` heredoc operator; a quoted / escaped WORD makes the body literal (no substitutions). */
+const HEREDOC_RE = /^<<(-?)[ \t]*((?:[^\s;&|<>()'"\\]|'[^']*'|"[^"]*"|\\.)+)/
+
+interface Heredoc {
+  /** Rest of the operator's own line (still shell syntax). */
+  tail: string
+  body: string
+  quoted: boolean
+  end: number
+}
+
+function heredocAt(command: string, at: number): Heredoc | null {
+  const m = HEREDOC_RE.exec(command.slice(at))
+  const nl = m ? command.indexOf('\n', at + m[0].length) : -1
+  if (!m || nl < 0) return null
+  const delim = m[2].replace(/['"\\]/g, '')
+  const doc = { tail: command.slice(at + m[0].length, nl), quoted: delim !== m[2] }
+  for (let start = nl + 1; start <= command.length;) {
+    const lineEnd = command.indexOf('\n', start) < 0 ? command.length : command.indexOf('\n', start)
+    const line = command.slice(start, lineEnd)
+    if ((m[1] ? line.replace(/^\t+/, '') : line) === delim)
+      return { ...doc, body: command.slice(nl + 1, start), end: lineEnd }
+    start = lineEnd + 1
+  }
+  return { ...doc, body: command.slice(nl + 1), end: command.length }
+}
+
+/**
+ * Bodies of command substitutions (`` `cmd` `` and `$(cmd)`) the shell would execute: unquoted or inside double
+ * quotes, never inside single quotes or quoted-delimiter heredoc bodies (`<<'EOF'` is literal data). Unquoted
+ * heredoc bodies are scanned with quotes as literal characters. `$(..)` nesting is tracked by paren depth.
+ */
+function commandSubstitutions(command: string, quotesLiteral = false): string[] {
+  const out: string[] = []
+  let quote: string | null = null
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i]
+    if (quote === "'") {
+      if (c === "'") quote = null
+    } else if (c === '\\') i += 1
+    else if (!quotesLiteral && c === '"') quote = quote ? null : '"'
+    else if (!quotesLiteral && c === "'" && !quote) quote = "'"
+    else if (!quote && !quotesLiteral && command.startsWith('<<<', i)) i += 2
+    else if (!quote && !quotesLiteral && command.startsWith('<<', i)) {
+      const doc = heredocAt(command, i)
+      if (!doc) continue
+      out.push(...commandSubstitutions(doc.tail))
+      if (!doc.quoted) out.push(...commandSubstitutions(doc.body, true))
+      i = doc.end
+    } else if (c === '`') {
+      let j = i + 1
+      while (j < command.length && command[j] !== '`') j += command[j] === '\\' ? 2 : 1
+      out.push(command.slice(i + 1, j))
+      i = j
+    } else if (c === '$' && command[i + 1] === '(') {
+      let depth = 1
+      let j = i + 2
+      for (; j < command.length && depth > 0; j += 1) {
+        if (command[j] === '(') depth += 1
+        else if (command[j] === ')') depth -= 1
+      }
+      out.push(command.slice(i + 2, depth === 0 ? j - 1 : j))
+      i = j - 1
+    }
+  }
+  return out
+}
+
 /** Reason string when `argv` is a forbidden worker command, else null. `bash -c '<cmd>'` is analysed recursively. */
 export function forbiddenReason(argv: string[], git: () => GitContext): string | null {
   const [head, ...rest] = argv
+  if (head === 'eval') return classifyCommand(rest.join(' '), git)
   if (SHELLS.has(base(head))) {
     const c = rest.indexOf('-c')
     if (c >= 0) return rest[c + 1] ? classifyCommand(rest[c + 1], git) : null
@@ -186,8 +268,7 @@ export function forbiddenReason(argv: string[], git: () => GitContext): string |
 
 function gitForbiddenReason(rest: string[], git: () => GitContext): string | null {
   let i = 0
-  while (i < rest.length && rest[i].startsWith('-'))
-    i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+  while (i < rest.length && rest[i].startsWith('-')) i += GIT_VALUE_OPTS.has(rest[i]) ? 2 : 1
   const sub = rest[i]
   const args = rest.slice(i + 1)
   if (sub === 'push')
@@ -204,10 +285,14 @@ function gitForbiddenReason(rest: string[], git: () => GitContext): string | nul
   return null
 }
 
-/** First forbidden reason across every simple command in `command`, else null. */
+/** First forbidden reason across every simple command (and command substitution) in `command`, else null. */
 export function classifyCommand(command: string, git: () => GitContext): string | null {
   for (const argv of simpleCommands(command)) {
     const reason = forbiddenReason(argv, git)
+    if (reason) return reason
+  }
+  for (const inner of commandSubstitutions(command)) {
+    const reason = classifyCommand(inner, git)
     if (reason) return reason
   }
   return null
@@ -218,11 +303,17 @@ function lazyGit(cwd: string): () => GitContext {
   return () => (ctx ??= gitContext(cwd))
 }
 
-export function preToolUse(input: HookInput, cwd: string, git = lazyGit(cwd)): HookResult {
+export function preToolUse(
+  input: HookInput,
+  cwd: string,
+  git = lazyGit(cwd),
+  env: NodeJS.ProcessEnv = process.env,
+): HookResult {
   const command = input.tool_input?.command
   if (typeof command !== 'string' || !command.trim()) return { exitCode: 0 }
   const reason = classifyCommand(command, git)
-  if (!reason || !git().isLinkedWorktree()) return { exitCode: 0 }
+  if (!reason || (env[WORKER_GUARD_ENV] !== '1' && !git().isLinkedWorktree()))
+    return { exitCode: 0 }
   return { exitCode: BLOCK_EXIT_CODE, stderr: `[kovo-hooks] blocked: ${reason}\n` }
 }
 

@@ -36,16 +36,21 @@ before(() => {
 })
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
-function hook(event: string, input: Record<string, unknown>) {
+/** Hermetic: a dispatched worker running this suite inherits `KOVO_WORKER_GUARD=1`; only `guard` sets it here. */
+function hook(event: string, input: Record<string, unknown>, guard?: string) {
+  const env = { ...process.env }
+  delete env.KOVO_WORKER_GUARD
+  if (guard !== undefined) env.KOVO_WORKER_GUARD = guard
   const r = spawnSync(process.execPath, [HOOKS, event], {
     input: JSON.stringify(input),
     encoding: 'utf8',
     cwd: ROOT,
+    env,
   })
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
 }
-const bash = (command: string, cwd = worktree) =>
-  hook('PreToolUse', { cwd, tool_name: 'Bash', tool_input: { command } })
+const bash = (command: string, cwd = worktree, guard?: string) =>
+  hook('PreToolUse', { cwd, tool_name: 'Bash', tool_input: { command } }, guard)
 
 describe('claude-hooks PreToolUse (Bash) in a linked worker worktree', () => {
   it('blocks full worker-gate, bare npm test, git push, git stash, and checkout main with exit 2', () => {
@@ -58,6 +63,14 @@ describe('claude-hooks PreToolUse (Bash) in a linked worker worktree', () => {
       'git stash',
       'git checkout main',
       "bash -c 'npm run test'",
+      'git --git-dir .git push origin HEAD',
+      'git --work-tree . --namespace x stash',
+      'echo `git push`',
+      'echo "$(git stash)"',
+      'x=$(cd . && git checkout main)',
+      'eval "git push"',
+      'cat <<EOF\n$(git push)\nEOF',
+      'cat <<\'EOF\' && echo "$(git stash)"\nliteral\nEOF',
     ]) {
       const r = bash(command)
       assert.equal(r.code, 2, command)
@@ -78,20 +91,50 @@ describe('claude-hooks PreToolUse (Bash) in a linked worker worktree', () => {
       'git commit -m "feat: x" && git log -1',
       'git stash list',
       'git merge-base HEAD main',
+      "git commit -m 'fix `git push` guard'",
+      "echo '$(git stash)'",
+      'git --git-dir=.git log -1',
+      'echo "$(git rev-parse HEAD)"',
+      "python3 - <<'EOF'\nprint('echo \"$(git stash)\" `git push`')\nEOF",
+      'cat <<-"EOF" > f.txt\n\techo "$(git push)"\n\tEOF\ngit status',
+      'cat <<< "git push"',
     ]) {
       const r = bash(command)
       assert.equal(r.code, 0, `${command}: ${r.stderr}`)
     }
   })
 
-  it('never blocks the main checkout (orchestrator owns push/merge) and fails open on malformed stdin', () => {
+  it('never blocks the unmarked main checkout (orchestrator owns push/merge) and fails open on malformed stdin', () => {
     assert.equal(bash('git push origin main', mainRepo).code, 0)
+    assert.equal(
+      bash('git push origin main', mainRepo, '0').code,
+      0,
+      'only KOVO_WORKER_GUARD=1 arms it',
+    )
     const r = spawnSync(process.execPath, [HOOKS, 'PreToolUse'], {
       input: '{not json',
       encoding: 'utf8',
     })
     assert.equal(r.status, 0)
     assert.match(r.stderr, /not JSON; allowing/)
+  })
+})
+
+describe('claude-hooks PreToolUse under KOVO_WORKER_GUARD=1 (ops workers in the main checkout)', () => {
+  it('blocks git push / stash / checkout main in a non-linked checkout; allows reads and commits', () => {
+    for (const command of [
+      'git push origin main',
+      'git stash push -m wip',
+      'git checkout main',
+      'git switch origin/main',
+    ]) {
+      const r = bash(command, mainRepo, '1')
+      assert.equal(r.code, 2, command)
+      assert.match(r.stderr, /^\[kovo-hooks\] blocked: /, command)
+      assert.equal(bash(command, mainRepo).code, 0, `${command}: unmarked main checkout stays open`)
+    }
+    for (const command of ['git status', 'git log -1', 'git stash list', 'docker ps'])
+      assert.equal(bash(command, mainRepo, '1').code, 0, command)
   })
 })
 
