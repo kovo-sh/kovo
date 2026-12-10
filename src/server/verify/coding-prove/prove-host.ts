@@ -73,7 +73,11 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { isBrowserExecOracle, settleRound } from './prove-host-settlement.ts'
-import { lintProofScriptBeforeRun, proofContractChecklist } from './prove-preflight-linter.ts'
+import {
+  lintProofScriptBeforeRun,
+  proofContractChecklist,
+  tenantCountOf,
+} from './prove-preflight-linter.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
@@ -318,6 +322,7 @@ export class CodingProveHost {
     const lint = lintProofScriptBeforeRun(input, {
       routesOracle: name => this.routesOracle(name),
       listOracles: () => this.listOracles(),
+      tenantCount: tenantCountOf(this.core.personaMap.values()),
     })
     if (lint) {
       const { diagnostic: d } = lint

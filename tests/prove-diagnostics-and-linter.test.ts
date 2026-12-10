@@ -26,6 +26,7 @@ const ORACLES = ['cross_tenant_read', 'browser_exec', 'tenancy_canary']
 const stubOracles = {
   routesOracle: (o: string) => ORACLES.includes(o),
   listOracles: () => ORACLES,
+  tenantCount: 2,
 }
 const lint = (script: string, extra: Partial<ProofScriptInput> = {}) =>
   lintProofScriptBeforeRun({ oracle: 'tenancy_canary', script, ...extra }, stubOracles)
