@@ -1,7 +1,7 @@
 /**
  * Trace-proof compiler shared types: the public trace/result shapes (re-exported by the facade) and the
  * internal binding-plan records shared across the compiler sub-modules.
- * Split verbatim out of `src/server/trace-proof-compiler.ts` (the public facade).
+ * Split verbatim out of the former `src/server/trace-proof-compiler.ts` facade (deleted).
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { UniqueFreshRegistry } from '../script/trace-proof-unique-fresh.ts'

@@ -14,7 +14,6 @@ import {
   hasDuplicateJsonKey,
 } from '../src/server/core/ports/recorded-exchange.ts'
 import { DEFAULT_EFFECT_FIELD as PROJECTION_EFFECT_FIELD } from '../src/server/verify/inline/role-premise-projection.ts'
-import { hasDuplicateJsonKey as legacyHasDuplicateJsonKey } from '../src/server/trace-proof-compiler.ts'
 
 type CoreEffectKind = keyof typeof DEFAULT_EFFECT_FIELD
 // Compile-time key totality in both directions against the kernel union.
@@ -31,8 +30,7 @@ test('core effect-field table is key-total vs the kernel union and equals the ve
   assert.equal(new Set(fields).size, fields.length, 'inverse map field -> kind must be unambiguous')
 })
 
-test('legacy compiler barrel re-exports the core duplicate-key scanner', () => {
-  assert.equal(legacyHasDuplicateJsonKey, hasDuplicateJsonKey)
+test('core duplicate-key scanner detects repeated object keys', () => {
   assert.equal(hasDuplicateJsonKey('{"a":1,"a":2}'), true)
   assert.equal(hasDuplicateJsonKey('{"a":1,"b":2}'), false)
 })

@@ -18,7 +18,7 @@ import {
   decodeProtocolRequest,
   decodeProtocolResponse,
 } from '../src/server/protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   buildHostRolePremisesFromPolicy,
   evaluateLiveTenancyOrRbac,

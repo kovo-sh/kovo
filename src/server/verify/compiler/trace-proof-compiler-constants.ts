@@ -1,7 +1,7 @@
 /**
  * Trace-proof compiler constants and exchange primitives: header/key vocabularies with no ratchet pins,
  * protocol-operation decoding (read vs. mutation, canonical operation keys), and small JSON/path helpers.
- * Split verbatim out of `src/server/trace-proof-compiler.ts` (the public facade).
+ * Split verbatim out of the former `src/server/trace-proof-compiler.ts` facade (deleted).
  */
 import { type DecodedRequest, decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { type CanonicalOperationKey, mintOperationKey } from '../../protocol/operation-key.ts'

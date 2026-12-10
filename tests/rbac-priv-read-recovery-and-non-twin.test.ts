@@ -24,7 +24,7 @@ import {
   decodeTemplate,
   type CompileVariantResult,
 } from '../src/server/protocol/request-compiler.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { VerifyTelemetryCounterEvent } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import type { WitnessEntityFactoryPort } from '../src/server/verify/compiler/trace-witness-factory-seed.ts'
 import { createKindIdRegistry } from '../src/server/verify/compiler/trace-witness-kind-idmap.ts'

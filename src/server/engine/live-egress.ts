@@ -34,7 +34,6 @@ import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import { BudgetExceededError } from '../runtime/llm/provider.ts'
 import type { Run } from '../store.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import {
   liveExchangeWallClock,
   ownScopeOfRecorded,
@@ -64,7 +63,7 @@ import {
   type NonProbeArm,
   type RawResponseCapture,
 } from './engine-contracts.ts'
-import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
+import { hasDuplicateJsonKey, type RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   brokerBodyFields,
   brokerSessionHandle,
