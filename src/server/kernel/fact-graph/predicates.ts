@@ -10,6 +10,7 @@ import {
   decodeBase64Ascii,
   threeAlignmentBase64Cores,
 } from './text-codecs.ts'
+import type { ByteReading } from './text-codecs.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -270,20 +271,43 @@ export function hasReflectionInRequest(exchange: FactExchange, needle: string): 
     rawConcat.toLowerCase().includes(needleRawLow)
   )
     return true
-  const decodedParts: string[] = []
+  // Both byte readings of every percent run / Base64 payload are scanned in parallel part lists (adjacency kept for the
+  // concatenated scan): UTF-8 catches encoded non-ASCII needles, and the legacy Latin-1 reading stays a subset, so a
+  // server that decodes escapes byte-wise can never echo a needle that only the dropped reading would have matched.
+  const utf8Parts: string[] = [],
+    latin1Parts: string[] = []
   for (const part of parts) {
     const canon = canonicalizeReflectionText(part)
     if (canon.malformed) return true
-    decodedParts.push(canon.text)
+    utf8Parts.push(canon.text)
+    // Only percent decoding reads bytes: a part without `%` canonicalizes identically in both readings.
+    latin1Parts.push(
+      part.includes('%') ? canonicalizeReflectionText(part, 'latin1').text : canon.text,
+    )
     for (const m of part.match(B64_CHUNK_RE) ?? []) {
-      const dec = decodeBase64Ascii(m)
-      if (dec) decodedParts.push(canonicalizeReflectionText(dec).text)
+      const dec = decodeBase64Ascii(m),
+        decLatin1 = decodeBase64Ascii(m, 8, 'latin1')
+      if (dec === null || decLatin1 === null) continue
+      utf8Parts.push(canonicalizeReflectionText(dec).text)
+      latin1Parts.push(canonicalizeReflectionText(decLatin1, 'latin1').text)
     }
   }
+  const needleFor = (r: ByteReading): string =>
+    canonicalizeReflectionText(trimmed, r).text.toLowerCase()
+  return (
+    decodedCarriesNeedle(utf8Parts, b64Cores, needleFor('utf8')) ||
+    decodedCarriesNeedle(latin1Parts, b64Cores, needleFor('latin1'))
+  )
+}
+/** Does one byte reading of the decoded request carry the needle: whole, as a Base64 core, or as a sliding window? */
+function decodedCarriesNeedle(
+  decodedParts: readonly string[],
+  b64Cores: readonly string[],
+  needleLow: string,
+): boolean {
   const decodedSpace = decodedParts.join(' '),
     decodedConcat = decodedParts.join('')
   if (b64Cores.some(c => decodedSpace.includes(c) || decodedConcat.includes(c))) return true
-  const needleLow = canonicalizeReflectionText(trimmed).text.toLowerCase()
   const spaceLow = decodedSpace.toLowerCase(),
     concatLow = decodedConcat.toLowerCase()
   if (spaceLow.includes(needleLow) || concatLow.includes(needleLow)) return true

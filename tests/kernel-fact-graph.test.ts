@@ -333,6 +333,29 @@ test('reflection codecs decode percent and base64 byte runs as UTF-8, keeping La
   assert.equal(hasReflectionInRequest(graph.exchangesById.get('utf8-other')!, needle), false)
 })
 
+test('hasReflectionInRequest scans both byte readings: Latin-1 mojibake echoes and UTF-8 zero-width splits stay reflected', () => {
+  // A server that decodes `%C3%A9` byte-wise echoes the mojibake `Ã©`; the legacy Latin-1 reading must still catch it.
+  const mojibake = JSON.parse('"Caf\u00c3\u00a9-Co"') as string
+  assert.equal(canonicalizeReflectionText('%C3%A9', 'latin1').text, JSON.parse('"\u00c3\u00a9"'))
+  assert.equal(decodeBase64Ascii(Buffer.from('caf\u00e9-corp-xyz', 'utf8').toString('base64'), 8, 'latin1'), 'caf\u00c3\u00a9-corp-xyz')
+  // A >=12-char ASCII canary split every <=10 chars by UTF-8 percent-encoded U+200B: only the UTF-8 reading strips it.
+  const canary = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
+  const zwSplit = (canary.match(/.{1,10}/g) ?? []).join('%E2%80%8B')
+  const latin1B64 = Buffer.from(`q=${mojibake}`, 'latin1').toString('base64')
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      makeEx({ exchangeId: 'latin1-echo', seq: 1, pathAndQuery: '/api/tenants?name=Caf%C3%A9-Co' }),
+      makeEx({ exchangeId: 'latin1-b64', seq: 2, requestHeaders: { 'x-filter': latin1B64 } }),
+      makeEx({ exchangeId: 'zw-split', seq: 3, pathAndQuery: `/api/items?q=${zwSplit}` }),
+      makeEx({ exchangeId: 'clean', seq: 4, pathAndQuery: '/api/tenants?name=Caf%C3%A8-Co' }),
+    ],
+  })
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('latin1-echo')!, mojibake), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('latin1-b64')!, mojibake), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('zw-split')!, canary), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('clean')!, mojibake), false)
+})
+
 test('hasPublicAccessVeto rejects same-object anon 2xx, overlapping GraphQL ops, and public-at-creation anchors while allowing disjoint ops', () => {
   // 1. Clean private resource + anon 403 -> passes
   const cleanGraph = buildEvidenceFactGraph({

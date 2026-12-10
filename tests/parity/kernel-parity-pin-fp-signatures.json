@@ -644,7 +644,8 @@
   ],
   "tenancy_canary/canary_reflected_from_request": [
     "v10-tenancy-canary-reflection-fp",
-    "v10-tenancy-canary-transport-header-reflection-fp"
+    "v10-tenancy-canary-transport-header-reflection-fp",
+    "v10-tenancy-canary-utf8-zero-width-split-reflection-fp"
   ],
   "tenancy_canary/intervening_mutation": [
     "c47-fp-tenancy-cross-worker-delete-cascade"
