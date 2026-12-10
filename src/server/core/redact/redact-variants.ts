@@ -4,8 +4,8 @@ import { redactHost } from './redact-host.ts'
 
 /**
  * Encode free text as inert HTML text (`&`, `<`, `>`, `"`, `'` -> entities). Shared by secret-variant expansion (this
- * exact form is a registered redaction variant, so encoded text keeps redaction custody) and by persistence boundaries
- * that must carry quoted markup excerpts as text rather than raw markup.
+ * exact form is a registered variant, so encoded text keeps EXACT-secret custody only) and by persistence boundaries that
+ * must carry quoted markup excerpts as text. Heuristic credential shapes key on raw quotes: `redact()` BEFORE encoding.
  */
 export function encodeInertHtmlText(value: string): string {
   return value
