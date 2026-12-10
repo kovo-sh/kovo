@@ -23,6 +23,7 @@ import {
   type RejectReasonCode,
 } from '../../core/ports/reject-reason-codes.ts'
 import { isHttpDeniedOrNotFound } from '../../kernel/fact-graph/predicates.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import {
@@ -107,6 +108,24 @@ function isNegativeControl(
     const hostProbe = hostExchangeOf(p.exchangeId)
     return hostProbe !== null && isAnonymousPathLeavingRedirect(hostControl, hostProbe)
   })
+}
+
+/**
+ * Recorded exchange id -> its host-signed fact-log projection in the kernel's control-exchange shape (`null` when
+ * unrecorded or absent). The projection is built once, on the first lookup: only a non-4xx control needs it.
+ */
+function hostControlExchangeResolver(
+  factLog: HostFactLog,
+  recordedIds: ReadonlySet<string>,
+): (exchangeId: string) => ControlLegitimacyExchange | null {
+  let byId: ReadonlyMap<string, Parameters<typeof transcriptEntryToControlExchange>[0]> | null =
+    null
+  return id => {
+    if (!recordedIds.has(id)) return null
+    byId ??= new Map((factLog.toHostSignedTranscript().entries ?? []).map(e => [e.exchangeId, e]))
+    const entry = byId.get(id)
+    return entry === undefined ? null : transcriptEntryToControlExchange(entry)
+  }
 }
 
 export function collectTerminalEvidence(
@@ -317,16 +336,10 @@ export function settleTerminalOracle(
       hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
     }
   }
-  const hostEntries = new Map(
-    (factLog.toHostSignedTranscript().entries ?? []).map(e => [e.exchangeId, e]),
-  )
   const ev = collectTerminalEvidence(
     exchanges,
     id => recordedIds.has(id),
-    id => {
-      const entry = recordedIds.has(id) ? hostEntries.get(id) : undefined
-      return entry === undefined ? null : transcriptEntryToControlExchange(entry)
-    },
+    hostControlExchangeResolver(factLog, recordedIds),
   )
   const refs = ev.refs
   if (refs.length === 0) {
