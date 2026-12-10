@@ -1,6 +1,7 @@
 /**
- * Standing queued-only merge-train consumer for `merge-queue-daemon.mjs --daemon`, plus the abortable
- * process-group spawner shared with the daemon's legacy `--once` merge command runner.
+ * Standing queued-only merge-train consumer for `merge-queue-daemon.mjs --daemon`, the ONE consume-cycle runner
+ * (`runConsumeCycle`, also used by `runRollingTrain` for `--drain` / `--once`), and the abortable process-group
+ * spawner shared with the daemon's legacy `--once` merge command runner.
  *
  * The consumer never discovers or enqueues branches: tickets come only from `enqueueBranch` producers.
  * It wakes on a queue-file change (fs.watch on the queue directory, because writes land via tmp + rename),
@@ -16,31 +17,15 @@ import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 
-type Cycle = { code: number; error?: string; dequeued?: number; [k: string]: unknown }
-type DrainResult = { status: string; error?: string; cycles: unknown[] }
-interface DrainDeps {
-  file: string
-  lockPath: string
-  redLock: string
-  stopped: () => boolean
-  coalesce: () => Promise<unknown>
-  runCycle: (opts: ConsumerOpts) => Promise<Cycle>
-}
-interface QueueLib {
-  claimableCount(file: string): number
-  coalesceSingleTicket(o: {
-    file: string
-    windowMs: number
-    stopped: () => boolean
-  }): Promise<unknown>
-  coalesceWindowMs(): number
-  drainRollingTrain(opts: ConsumerOpts, deps: DrainDeps): Promise<DrainResult>
-  queuePath(): string
-  trainPush(opts: ConsumerOpts): boolean
-}
-// merge-train-queue.mjs ships only a partial .d.mts: load the consumer surface through a typed dynamic import.
-const QUEUE_LIB = new URL('./merge-train-queue.mjs', import.meta.url).href
-const queueLib = (await import(QUEUE_LIB)) as QueueLib
+import {
+  claimableCount,
+  coalesceSingleTicket,
+  coalesceWindowMs,
+  drainRollingTrain,
+  queuePath,
+  trainPush,
+  type ConsumeCycleResult,
+} from './merge-train-queue.mjs'
 
 export interface ConsumerOpts {
   repo: string
@@ -149,8 +134,11 @@ function watchQueueFile(file: string, onChange: () => void, log: (m: string) => 
   }
 }
 
-/** One merge-batch consume cycle in its own process group (a second daemon signal kills it). */
-async function runAbortableCycle(opts: ConsumerOpts): Promise<Cycle> {
+/** One merge-batch consume cycle (`merge-train-queue.mjs consume`) in a child process; with `abortSignal` it leads
+ *  its own process group, so a second daemon signal kills it. */
+export async function runConsumeCycle(
+  opts: Pick<ConsumerOpts, 'repo' | 'base' | 'remoteGate' | 'push' | 'abortSignal'>,
+): Promise<ConsumeCycleResult> {
   const args = [join(SELF_DIR, 'merge-train-queue.mjs'), 'consume', '--base', opts.base]
   args.push(
     '--remote-gate',
@@ -174,7 +162,7 @@ async function runAbortableCycle(opts: ConsumerOpts): Promise<Cycle> {
  */
 export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Promise<number> {
   const { log } = deps
-  const file = queueLib.queuePath()
+  const file = queuePath()
   let stopping = false
   let exitCode = 0
   const abort = new AbortController()
@@ -210,15 +198,15 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
   }
   const unwatch = watchQueueFile(file, onChange, log)
   const stopped = () => stopping
-  const trainOpts = { ...opts, push: queueLib.trainPush(opts), abortSignal: abort.signal }
-  const windowMs = opts.coalesceMs ?? queueLib.coalesceWindowMs()
-  const drainDeps: DrainDeps = {
+  const trainOpts = { ...opts, push: trainPush(opts), abortSignal: abort.signal }
+  const windowMs = opts.coalesceMs ?? coalesceWindowMs()
+  const drainDeps = {
     file,
     lockPath: deps.lockPath,
     redLock: deps.redLock,
     stopped,
-    coalesce: () => queueLib.coalesceSingleTicket({ file, windowMs, stopped }),
-    runCycle: runAbortableCycle,
+    coalesce: () => coalesceSingleTicket({ file, windowMs, stopped }),
+    runCycle: runConsumeCycle,
   }
   log(
     `daemon started (queued-only, base=${opts.base}, interval=${opts.interval}s, push=${trainOpts.push})`,
@@ -227,8 +215,8 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     while (!stopping) {
       try {
         if (existsSync(deps.redLock)) log(`idle — ${deps.redLock} present; no merges attempted`)
-        else if (queueLib.claimableCount(file) > 0) {
-          const r = await queueLib.drainRollingTrain(trainOpts, drainDeps)
+        else if (claimableCount(file) > 0) {
+          const r = await drainRollingTrain(trainOpts, drainDeps)
           const line = opts.json
             ? JSON.stringify(r)
             : `merge-train: ${r.status} cycles=${r.cycles.length}`
