@@ -1977,8 +1977,7 @@ function hydrateParserCache(h: HCtx): void {
   if (dk) out.differentialKind = dk
   if (df) out.differentialFeature = df
   if (ik) out.impactKind = ik
-  const ctrl = recOf(h, 'cleanControl'),
-    c = entryOf(h, 'cleanControl'),
+  const c = entryOf(h, 'cleanControl'),
     p = entryOf(h, 'differentialProbe')
   const wire = (e: HEntry): string | null =>
     dk === 'path_normalization'
@@ -2004,15 +2003,16 @@ function hydrateParserCache(h: HCtx): void {
     out.canonicalValue = ''
     out.variantValue = ''
   }
-  const rb = recOf(h, 'postMutationReadback')
-  if (ik === 'mutation' && rb) {
+  const rbE = entryOf(h, 'postMutationReadback')
+  if (ik === 'mutation' && recOf(h, 'postMutationReadback'))
     out.mutationPersisted = Boolean(
-      is2xx(rb.status) &&
-      !isHydratedStub(rb) &&
-      hasBody(rb) &&
-      (!ctrl?.artifactDigest || rb.artifactDigest !== ctrl.artifactDigest),
+      rbE &&
+      p &&
+      is2xx(rbE.step.status) &&
+      !isEntryStub(rbE) &&
+      isChronoBeforeEntry(p, rbE) &&
+      hasBracketingBaselineDelta(rbE, p, h.idx.entriesById),
     )
-  }
 }
 function hydrateEconomic(h: HCtx): void {
   const { out, raw, idx, fallbackSig, econCtx } = h
