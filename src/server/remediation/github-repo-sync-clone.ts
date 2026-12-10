@@ -17,7 +17,6 @@ import {
   DEFAULT_MAX_REPO_DISK_BYTES,
   DEFAULT_MAX_REPO_FILES,
   type GithubSyncOptions,
-  type PreCheckoutTreeSummary,
   RepoDiskQuotaExceededError,
   type SyncedGithubRepo,
 } from './github-repo-sync-types.ts'
@@ -25,7 +24,6 @@ import {
   buildHardenedGitCloneArgs,
   checkGithubPreflightRepoSize,
   defaultCloneTimeoutMs,
-  inspectGitAttributesBeforeCheckout,
   runGit,
   sanitizeGitMetadata,
   stripStagingRepoSymlinks,
@@ -44,6 +42,7 @@ import {
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
 import { walkClonedRepo } from './github-repo-sync-walk.ts'
 import {
+  type BoundedTreeSummary,
   inspectGitTreeBeforeCheckout,
   materializeGitTreeBounded,
 } from './github-repo-sync-snapshot.ts'
@@ -384,7 +383,7 @@ async function resolveClonedHead(
 
 /**
  * Steps 1-5: `--no-checkout` clone, HEAD resolution, `.git` sanitize, pre-checkout project / `.git`
- * quota, streamed tree + `.gitattributes` inspection, then ONE bounded working-tree materialization.
+ * quota, streamed tree inspection, then ONE bounded, attribute-neutral working-tree materialization.
  */
 async function stageRepoCheckout(
   ctx: CloneRunContext,
@@ -466,8 +465,8 @@ async function stageRepoCheckout(
   }
 
   // 4. Stream `git ls-tree -r -t -l -z HEAD` to enforce uncompressed blob bytes, file/inode cap,
-  //    and max directory depth, and inspect `.gitattributes` BEFORE writing any working-tree file to disk.
-  const treeSummary: PreCheckoutTreeSummary = hasHead
+  //    and max directory depth BEFORE writing any working-tree file to disk.
+  const treeSummary: BoundedTreeSummary = hasHead
     ? await inspectGitTreeBeforeCheckout({
         stagingDir,
         fullName,
@@ -482,19 +481,7 @@ async function stageRepoCheckout(
         signal,
         timeoutMs: cloneTimeoutMs,
       })
-    : { blobBytes: 0, fileCount: 0, inodeCount: 0, maxDepth: 0, blobs: [], gitattributesBlobs: [] }
-
-  if (hasHead && treeSummary.gitattributesBlobs.length > 0) {
-    await inspectGitAttributesBeforeCheckout({
-      stagingDir,
-      fullName,
-      gitEnv,
-      secrets,
-      gitattributesBlobs: treeSummary.gitattributesBlobs,
-      signal,
-      timeoutMs: cloneTimeoutMs,
-    })
-  }
+    : { blobBytes: 0, fileCount: 0, inodeCount: 0, maxDepth: 0, blobs: [] }
 
   ctx.options.onBeforeCheckout?.({
     stagingDir,
@@ -505,7 +492,7 @@ async function stageRepoCheckout(
   })
 
   // 5. Materialize working tree via ONE attribute-neutralized, streaming byte-accounted primitive
-  //    after pre-checkout tree quota, `.gitattributes`, file/inode, and depth checks pass.
+  //    (raw `cat-file --batch` bytes, so repo `.gitattributes` transforms never apply) after tree checks pass.
   if (hasHead) {
     await materializeGitTreeBounded({
       stagingDir,
