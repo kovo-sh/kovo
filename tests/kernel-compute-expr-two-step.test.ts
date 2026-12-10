@@ -187,6 +187,54 @@ describe('compute_expr stored formula-cell clean-twin pins (@kernel)', () => {
   })
 })
 
+const SLOT_EDGE_PATH = join(
+  ROOT,
+  'tests',
+  'parity',
+  'corpus',
+  'r3-05-compute-expr-stored-calc-slot-edge-fp.json',
+)
+const slotEdge = JSON.parse(readFileSync(SLOT_EDGE_PATH, 'utf8')) as StoredCase
+
+describe('compute_expr stored calculator-guard slot-edge R3-05 review pins (@kernel)', () => {
+  it('is a rejecting FP case covering sibling-field and decoy-plane padding', () => {
+    assert.equal(slotEdge.id, 'r3-05-compute-expr-stored-calc-slot-edge-fp')
+    assert.equal(slotEdge.side, 'fp')
+    assert.equal(slotEdge.expected.confirmed, false)
+    assert.ok(slotEdge.storedPins.length >= 6)
+    assert.ok(slotEdge.storedPins.every(p => p.side === 'fp'))
+  })
+
+  for (const p of slotEdge.storedPins) {
+    it(`fp ${p.id} -> ${p.expected.reasonCode}`, () => {
+      const v = evaluateComputeExprOracle(p.input)
+      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+      assert.equal(v.confirmed, false, p.id)
+    })
+  }
+
+  it('confirms the host-brokered shape: inert literal rendered inside the same template wrapper', () => {
+    const p = slotEdge.storedPins.find(x => x.id === 'ce2s-host-template-formula-prefix')
+    assert.ok(p)
+    const i = clone(p.input) as Mutable<ComputeExprStoredInput>
+    i.inertControl!.storeExchange.requestJson = { body: `\${${i.inertControl!.literal}}` }
+    for (const c of [i.challengeA, i.challengeB!])
+      c.storeExchange.requestJson = { body: `\${${c.expr}}` }
+    assert.equal(evaluateComputeExprOracle(i as ComputeExprStoredInput).reasonCode, 'confirmed')
+  })
+
+  it('still confirms when the template wrapper sits inside the edge field itself', () => {
+    const p = slotEdge.storedPins.find(x => x.id === 'ce2s-form-trailing-sibling-field')
+    assert.ok(p)
+    const i = clone(p.input) as Mutable<ComputeExprStoredInput>
+    for (const c of [i.challengeA, i.challengeB!]) {
+      c.expr = `{{${c.factors[0]}*${c.factors[1]}}}`
+      c.storeExchange.requestBody = `body=${encodeURIComponent(c.expr)}&note=x`
+    }
+    assert.equal(evaluateComputeExprOracle(i as ComputeExprStoredInput).reasonCode, 'confirmed')
+  })
+})
+
 describe('compute_expr two-step stored edge guards (@kernel)', () => {
   it('confirms the clean twin and returns a frozen verdict', () => {
     const v = evaluateComputeExprOracle(twin())
