@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
-const CLAIM_LIB = join(REPO_ROOT, 'scripts', 'lib', 'kovo-dispatch-repair-claim.mjs')
+const CLAIM_LIB = join(REPO_ROOT, 'scripts', 'lib', 'kovo-dispatch-repair-claim.mts')
 const claim = (await import(pathToFileURL(CLAIM_LIB).href)) as Record<string, any>
 
 const roots: string[] = []
@@ -38,6 +38,7 @@ async function holdClaim(stateDir: string, stream: string): Promise<ChildProcess
   const child = spawn(process.execPath, ['--input-type=module', '-e', src], {
     stdio: ['ignore', 'pipe', 'inherit'],
   })
+  child.unref() // killed in after(); never pins the test loop
   children.push(child)
   const first = await new Promise<string>(res =>
     child.stdout!.once('data', d => res(String(d).trim())),

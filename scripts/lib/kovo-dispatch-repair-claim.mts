@@ -13,31 +13,61 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { acquireQueueLock, queueStateDir } from './merge-train-queue.mjs'
-import { WAIT_EXIT_CODE } from '../pool-scheduler.mjs'
+
+type Env = Record<string, string | undefined>
+type Say = (line: string) => void
+interface QueueLock {
+  release(): void
+}
+type AcquireLock = (lockPath: string, waitSeconds: number) => QueueLock | null
+const sibling = (rel: string) => new URL(rel, import.meta.url).href
+const { acquireQueueLock, queueStateDir } = (await import(sibling('./merge-train-queue.mjs'))) as {
+  acquireQueueLock: AcquireLock
+  queueStateDir(env: Env): string
+}
+const { WAIT_EXIT_CODE } = (await import(sibling('../pool-scheduler.mjs'))) as {
+  WAIT_EXIT_CODE: number
+}
 
 export const REPAIR_OWNED_DETAIL = 'repair-owned'
 
-/** This process's live claims: stream -> { count, lock } (released at count 0; process exit drops all). */
-const held = new Map()
+export interface ClaimDeps {
+  readonly env?: Env
+  readonly say?: Say
+  readonly acquire?: AcquireLock
+}
+export interface RepairClaim {
+  readonly stream: string
+  release(): void
+}
+export interface RepairRow {
+  readonly stream: string
+  readonly mode: string
+  readonly detail: string | null
+  readonly [k: string]: unknown
+}
 
-export function repairClaimPath(stream, env = process.env) {
+/** This process's live claims: stream -> { count, lock } (released at count 0; process exit drops all). */
+const held = new Map<string, { count: number; lock: QueueLock }>()
+
+export function repairClaimPath(stream: string, env: Env = process.env): string {
   return join(queueStateDir(env), 'repair-claims', `${stream}.lock`)
 }
 
 /** Owner pid from the lock's `.owner` sidecar (written by acquireQueueLock); a missing sidecar is `unknown`. */
-export function repairClaimOwner(lockPath) {
+export function repairClaimOwner(lockPath: string): string {
   let text
   try {
     text = readFileSync(`${lockPath}.owner`, 'utf8')
   } catch (err) {
-    if (err.code === 'ENOENT') return 'unknown'
-    return `unknown(${err.code ?? err.message})`
+    const e = err as NodeJS.ErrnoException
+    if (e.code === 'ENOENT') return 'unknown'
+    return `unknown(${e.code ?? e.message})`
   }
   return /^pid=(\d+)$/m.exec(text)?.[1] ?? 'unknown'
 }
 
-function claimHandle(stream) {
+function claimHandle(stream: string): RepairClaim {
   let released = false
   return {
     stream,
@@ -58,10 +88,8 @@ function claimHandle(stream) {
  * Take the exclusive repair claim on `stream` -> `{ stream, release }`, or null (logged
  * REPAIR_SKIPPED_OWNED) when another live process holds it.
  */
-export function acquireRepairClaim(
-  stream,
-  { env = process.env, say = () => {}, acquire = acquireQueueLock } = {},
-) {
+export function acquireRepairClaim(stream: string, deps: ClaimDeps = {}): RepairClaim | null {
+  const { env = process.env, say = () => {}, acquire = acquireQueueLock } = deps
   const own = held.get(stream)
   if (own) {
     own.count += 1
@@ -78,7 +106,11 @@ export function acquireRepairClaim(
 }
 
 /** Run `fn` under the stream's claim -> `{ owned: true }` (skipped) or `{ owned: false, value }`. */
-export async function withRepairClaim(stream, fn, deps = {}) {
+export async function withRepairClaim<T>(
+  stream: string,
+  fn: () => Promise<T>,
+  deps: ClaimDeps = {},
+): Promise<{ owned: true } | { owned: false; value: T }> {
   const claim = acquireRepairClaim(stream, deps)
   if (!claim) return { owned: true }
   try {
@@ -89,7 +121,7 @@ export async function withRepairClaim(stream, fn, deps = {}) {
 }
 
 /** `--auto-repair` eligibility: an implement row whose own merge gate bounced, with budget left. */
-export function needsMergeRepair(row, attempts) {
+export function needsMergeRepair(row: RepairRow, attempts: number): boolean {
   return row.detail === 'merge-failed' && row.mode === 'implement' && attempts > 0
 }
 
@@ -97,15 +129,36 @@ export function needsMergeRepair(row, attempts) {
  * Settle every job row and repair each merge-failed one as soon as IT settles. `settle(job)` -> row;
  * `repairRow(row)` -> the repair result merged over the row. Rows keep `jobs` order.
  */
-export function settleAndRepairRows(jobs, { settle, attempts, repairRow, env, say, acquire }) {
+export function settleAndRepairRows<J, R extends RepairRow>(
+  jobs: readonly J[],
+  deps: ClaimDeps & {
+    readonly settle: (job: J) => Promise<R>
+    readonly attempts: number
+    readonly repairRow: (row: R) => Promise<Record<string, unknown>>
+  },
+): Promise<R[]> {
+  const { settle, attempts, repairRow } = deps
   return Promise.all(
     jobs.map(async job => {
       const row = await settle(job)
       if (!needsMergeRepair(row, attempts)) return row
-      const r = await withRepairClaim(row.stream, () => repairRow(row), { env, say, acquire })
+      const r = await withRepairClaim(row.stream, () => repairRow(row), deps)
       return r.owned ? { ...row, repairSkipped: REPAIR_OWNED_DETAIL } : { ...row, ...r.value }
     }),
   )
+}
+
+interface PlanJob {
+  readonly stream: string
+  readonly mode: string
+  readonly model: string
+  readonly branch: string | null
+}
+interface PlanLike {
+  readonly jobs: readonly PlanJob[]
+}
+interface OptsLike {
+  readonly jobs: readonly { readonly stream: string }[]
 }
 
 /**
@@ -113,19 +166,26 @@ export function settleAndRepairRows(jobs, { settle, attempts, repairRow, env, sa
  * dispatch. Jobs owned elsewhere become `repair-owned` rows (exit WAIT_EXIT_CODE, never spawned); the rest
  * are re-planned via `planFor` when anything was dropped. Call `release()` once the dispatch is done.
  */
-export function claimResumeJobs(plan, opts, { planFor, existingTip, env, say, acquire }) {
-  const claims = []
-  const refused = []
+export function claimResumeJobs<P extends PlanLike, O extends OptsLike>(
+  plan: P,
+  opts: O,
+  deps: ClaimDeps & {
+    readonly planFor: (o: O) => P
+    readonly existingTip: (branch: string) => string | null
+  },
+) {
+  const claims: RepairClaim[] = []
+  const refused: PlanJob[] = []
   for (const j of plan.jobs) {
-    if (j.mode !== 'implement' || !j.branch || !existingTip(j.branch)) continue
-    const claim = acquireRepairClaim(j.stream, { env, say, acquire })
+    if (j.mode !== 'implement' || !j.branch || !deps.existingTip(j.branch)) continue
+    const claim = acquireRepairClaim(j.stream, deps)
     if (claim) claims.push(claim)
     else refused.push(j)
   }
   const release = () => {
     for (const c of claims) c.release()
   }
-  if (refused.length === 0) return { plan, opts, rows: [], release }
+  if (refused.length === 0) return { plan: plan as P | null, opts, rows: [], release }
   const rows = refused.map(j => ({
     stream: j.stream,
     mode: j.mode,
@@ -140,9 +200,12 @@ export function claimResumeJobs(plan, opts, { planFor, existingTip, env, say, ac
     log: null,
     tail: '',
   }))
-  const keep = { ...opts, jobs: opts.jobs.filter(j => !refused.some(r => r.stream === j.stream)) }
+  const keep: O = {
+    ...opts,
+    jobs: opts.jobs.filter(j => !refused.some(r => r.stream === j.stream)),
+  }
   try {
-    return { plan: keep.jobs.length ? planFor(keep) : null, opts: keep, rows, release }
+    return { plan: keep.jobs.length ? deps.planFor(keep) : null, opts: keep, rows, release }
   } catch (err) {
     release()
     throw err
