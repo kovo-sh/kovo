@@ -108,6 +108,12 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
         'registration',
         'login',
         'healthz',
+        'password-reset',
+        'forget-password',
+        'magic-link',
+        'send-verification-email',
+        'account-recovery',
+        'email-otp',
       ]) {
         const route = `${parent}/${leaf}`
         const r = assess(

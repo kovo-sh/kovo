@@ -9,7 +9,7 @@
  *      `probe_denied` (the clean twin), never as a dead verifier;
  *   2. control = an authenticated 2xx actor, probe = a truly credential-free exchange (`isCredentiallessEntry`), on the
  *      same origin, same exact route and the same mutating method (POST/PUT/PATCH/DELETE; never a public GET);
- *   3. no credential-lifecycle shape: no credential-issuance or account enrollment / sign-in / health route segment,
+ *   3. no credential-lifecycle shape: no credential-issuance or account enrollment / sign-in / recovery / health segment,
  *      no credential-bearing probe body, and no session/token minted to the anonymous caller (login / signup / token
  *      grant are anonymous by design);
  *   4. persisted mutation evidence: the anonymous 2xx response carries a freshly minted resource identifier that is
@@ -74,11 +74,11 @@ const TRACE_CONTEXT_VALUE_RE: ReadonlyMap<string, RegExp> = new Map([
   ],
 ])
 /**
- * Account enrollment / sign-in (token prefix) and health (exact) route segments: anonymous writes there are the
- * endpoint's purpose (an email-only signup mints a fresh user id), so they never prove missing authentication.
+ * Account enrollment / sign-in / recovery (token prefix) and health (exact) segments: anonymous writes there are by
+ * design (an email-only signup or reset request mints a fresh id).
  */
 const ACCOUNT_ENTRY_TOKEN_RE =
-  /^(?:sign[-_]?(?:up|in|on)|log[-_]?(?:in|on)|regist|enrol|join|forgot|activat)/
+  /^(?:sign[-_]?(?:up|in|on)|log[-_]?(?:in|on)|regist|enrol|join|forg[eo]t|passw|recover|magic|verif|otp|activat)/
 const HEALTH_SEG_RE = /^(?:health(?:z|check)?|heartbeat|livez|readyz|ping)$/
 /** Raw segment (extension stripped), whole or split on `-_.` and camelCase (`user-signup`, `registerUser`). */
 const isAnonymousByDesignSegment = (raw: string): boolean => {
