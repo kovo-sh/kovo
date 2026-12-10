@@ -21,6 +21,13 @@ import { LlmBudgetExceededError } from '../core/ports/llm-errors.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
 import { seamFailureMessage } from '../engine/coding-swarm/seam-runtime-bridge.ts'
+import {
+  EMPTY_SWARM_ROLE_BREAKDOWN,
+  swarmRoleCostOf,
+  type SwarmRoleBreakdown,
+  type SwarmRoleCost,
+} from '../engine/coding-swarm/types.ts'
+import type { TranscriptDurability } from '../engine/live-transcript-writer.ts'
 import { assertNever, type RunLlmBinding } from '../engine/coding-swarm/seam-contracts.ts'
 import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../engine/index.ts'
 import { BudgetExceededError } from '../runtime/llm/provider-core-errors.ts'
@@ -87,7 +94,34 @@ export interface RunCellResult {
    * ledger); `null` when the engine never ran or the bound runtime carries no coverage ledger.
    */
   readonly coverageSummary: RuntimeCoverageSummary | null
+  /**
+   * The run's terminal engine report (measured per-role LLM cost, broker refusals, durable transcript), decoded from
+   * its ONE `v9.option7.completed` / `v9.option7.failed` event; `unavailable` (with the reason) never reads as zero.
+   */
+  readonly terminal: RunCellTerminalReport
 }
+
+/** Where the seam's durable transcript lives (`<directory>/agent-sessions/<sessionId>.sqlite`) and what committed. */
+export type RunCellTranscript =
+  | {
+      readonly kind: 'durable'
+      readonly directory: string
+      readonly sessionId: string
+      readonly durability: TranscriptDurability
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+export type RunCellTerminalReport =
+  | {
+      readonly kind: 'reported'
+      readonly outcome: 'completed' | 'failed'
+      /** Coordinator vs worker LLM cost measured by `runCodingSwarmOnSeam`'s role meter on the production port. */
+      readonly roleCost: SwarmRoleCost
+      /** Broker refusals by code (`BROKER_DENIED`, connection refusals, ...) the bridge counted for the run. */
+      readonly brokerRefusals: Readonly<Record<string, number>>
+      readonly transcript: RunCellTranscript
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** The seam's terminal run metrics: measured before the cell disposed them, or explicitly unavailable (never `0`). */
 export type RunCellTerminalMetrics =
@@ -146,12 +180,78 @@ function classifyStop(
   return err === undefined ? 'completed' : 'engine_error'
 }
 
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
 const numericRecord = (v: unknown): Record<string, number> =>
   v && typeof v === 'object'
     ? Object.fromEntries(
         Object.entries(v).filter((e): e is [string, number] => typeof e[1] === 'number'),
       )
     : {}
+
+/** A role breakdown with every canonical field a finite number (headline shares derive via `swarmRoleCostOf`). */
+function decodeRoleBreakdown(v: unknown): SwarmRoleBreakdown | null {
+  if (!v || typeof v !== 'object') return null
+  const rec = v as Record<string, unknown>
+  const out: Record<string, number> = {}
+  for (const key of Object.keys(EMPTY_SWARM_ROLE_BREAKDOWN)) {
+    const n = rec[key]
+    if (!isFiniteNumber(n)) return null
+    out[key] = n
+  }
+  return { ...EMPTY_SWARM_ROLE_BREAKDOWN, ...out }
+}
+
+function decodeDurability(v: unknown): TranscriptDurability | null {
+  if (!v || typeof v !== 'object') return null
+  const { recorded, committed, dropped, error } = v as Record<string, unknown>
+  if (!isFiniteNumber(recorded) || !isFiniteNumber(committed) || !isFiniteNumber(dropped))
+    return null
+  if (error !== null && typeof error !== 'string') return null
+  return { recorded, committed, dropped, error }
+}
+
+function cellTranscript(
+  port: V9Option7ExecutionSeam['transcript'],
+  durability: unknown,
+): RunCellTranscript {
+  if (!port) return { kind: 'unavailable', reason: 'seam_transcript_unbound' }
+  const decoded = decodeDurability(durability)
+  if (!decoded)
+    return {
+      kind: 'unavailable',
+      reason:
+        durability === null ? 'transcript_writer_never_opened' : 'transcript_durability_malformed',
+    }
+  return {
+    kind: 'durable',
+    directory: port.directory,
+    sessionId: port.sessionId,
+    durability: decoded,
+  }
+}
+
+/** Decode the terminal event's typed engine report; a malformed member fails closed to `unavailable`. */
+function terminalReport(
+  kind: string,
+  detail: Readonly<Record<string, unknown>> | undefined,
+  transcriptPort: V9Option7ExecutionSeam['transcript'],
+): RunCellTerminalReport {
+  const outcome = kind === 'v9.option7.completed' ? 'completed' : 'failed'
+  const roleCost = detail?.['roleCost']
+  const breakdown =
+    roleCost && typeof roleCost === 'object'
+      ? decodeRoleBreakdown((roleCost as Record<string, unknown>)['roleBreakdown'])
+      : null
+  if (!breakdown) return { kind: 'unavailable', reason: `${outcome}_role_cost_malformed` }
+  return {
+    kind: 'reported',
+    outcome,
+    roleCost: swarmRoleCostOf(breakdown),
+    brokerRefusals: numericRecord(detail?.['brokerRefusals']),
+    transcript: cellTranscript(transcriptPort, detail?.['transcriptDurability'] ?? null),
+  }
+}
 
 /** The runtime handed to the engine: the seam's own, or (cassette) the same runtime over the observed LLM port. */
 function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
@@ -175,6 +275,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   let failure: { err: unknown } | null = null
   let engineCounters: Record<string, number> = {}
   let coverageSummary: RuntimeCoverageSummary | null = null
+  let terminal: RunCellTerminalReport = {
+    kind: 'unavailable',
+    reason: 'terminal_event_not_emitted',
+  }
   const { engine } = opts
   // The engine's own result, observed without changing what `runCodingSwarmOnSeam` drives.
   const observed: KovoEngine = {
@@ -193,7 +297,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const base = cell.seam
   // Tap the terminal event for the bridge's measured counters; every other storage member delegates to the run store.
   const event: V9Option7StorageSeam['event'] = (runId, kind, message, detail) => {
-    if (TERMINAL_EVENTS.has(kind)) engineCounters = numericRecord(detail?.['engineCounters'])
+    if (TERMINAL_EVENTS.has(kind)) {
+      engineCounters = numericRecord(detail?.['engineCounters'])
+      terminal = terminalReport(kind, detail, base.transcript)
+    }
     return base.storage.event(runId, kind, message, detail)
   }
   const storage = Object.create(base.storage, { event: { value: event } }) as V9Option7StorageSeam
@@ -232,10 +339,12 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
       ...cell.counters(),
       'run_cell.executions': 1,
       [`cell.metrics_${terminalMetrics.kind}`]: 1,
+      [`run_cell.terminal_${terminal.kind}`]: 1,
       ...(opts.llm.kind === 'cassette' ? { [`run_cell.llm_cassette_${opts.llm.mode}`]: 1 } : {}),
     },
     engineCounters,
     tokenTelemetry,
     coverageSummary: coverageSummary as RuntimeCoverageSummary | null,
+    terminal,
   }
 }
