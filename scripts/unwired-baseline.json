@@ -47,13 +47,7 @@
     "src/server/compose-parse.ts::parseCompose",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-    "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
-    "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopActors",
-    "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopPrincipals",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-    "src/server/core/dedup/composite-chain-dedup.ts::matchRootViolationQuotientFindings",
-    "src/server/core/dedup/composite-chain-dedup.ts::resolveCompositeSupersessionMatch",
-    "src/server/core/dedup/composite-chain-dedup.ts::withSecondaryConfirmedCompositeReceipt",
     "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
@@ -186,43 +180,7 @@
       "expires": "2026-12-23"
     },
     {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopActors",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopPrincipals",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::matchRootViolationQuotientFindings",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::resolveCompositeSupersessionMatch",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::withSecondaryConfirmedCompositeReceipt",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"

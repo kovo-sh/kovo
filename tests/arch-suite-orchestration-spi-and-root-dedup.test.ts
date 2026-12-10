@@ -31,11 +31,9 @@ import { isOrphanedRunAbortError, RunActor } from '../src/server/run-actor.ts'
 import { RunContext } from '../src/server/run-context.ts'
 import type { Finding } from '../src/domain.ts'
 import {
-  compositeChainOriginsEquivalent,
   extractCompositeChainDedupSignature,
   matchesSameClassCompositeDuplicateRow,
   mergeChainFindingWithCompositeUpgrade,
-  resolveCompositeSupersessionMatch,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import {
   type DedupeCandidate,
@@ -667,7 +665,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.equal(originsEquivalent(a, b), false)
       assert.equal(originsEquivalentForAgentProofDedupe(a, b, '/v1/orders/:id'), false, 'non-root routes no longer widen equivalence')
       assert.equal(originsEquivalentForAgentProofDedupe(a, b), false)
-      assert.equal(compositeChainOriginsEquivalent(a, b), false)
       assert.deepEqual(dedupe({ origin: a }, { origin: b }), { duplicate: false, rejectedBy: 'origin' })
     }
     assert.strictEqual(defaultOriginPolicy, DEFAULT_ORIGIN_POLICY)
@@ -679,7 +676,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     for (const a of same) for (const b of same) {
       assert.equal(originsEquivalent(a, b), true, `${a} ~ ${b}`)
       assert.equal(originsEquivalentForAgentProofDedupe(a, b, '/'), true)
-      assert.equal(compositeChainOriginsEquivalent(a, b), true)
       assert.equal(dedupe({ origin: a }, { origin: b }).duplicate, true)
     }
     assert.equal(originsEquivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
@@ -700,7 +696,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.equal(policy.equivalent('http://localhost:4201', 'http://localhost:4202'), true)
       assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://[::1]:4202', policy), true)
       assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4202', '/', policy), true)
-      assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4202', policy), true)
       assert.equal(dedupe({ origin: 'http://127.0.0.1:4201' }, { origin: 'http://127.0.0.1:4202' }, { origin: policy }).duplicate, true)
       assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4203'), false, 'undeclared port stays distinct')
     }
@@ -972,28 +967,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     const otherRoot = chainFinding('other', { id: 'other', method: 'PUT', path: '/v1/projects/7/owner' }, { entityId: 'g-2' }, 'high')
     const plain = mergeChainFindingWithCompositeUpgrade(read, otherRoot) as Finding & { evidence?: Record<string, unknown> }
     assert.equal(plain.evidence?.blastRadius, undefined, 'distinct roots never gain a blast radius')
-  })
-  test('resolveCompositeSupersessionMatch: anchored shared-root quotient is the final fallback; unanchored roots never collapse', () => {
-    const exact = (a: { origin: string; method: string | null; normalizedEndpoint: string }, b: typeof a) =>
-      a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-    const base = { incomingOrigin: ORIGIN, earlierOrigin: ORIGIN, endpointsMatchExact: exact, incomingUpstreamNonGeneric: [], earlierEndpoints: [] }
-    const settings = chainReceipt({ entityId: 'g-1' }, { method: 'GET', path: '/v1/projects/7/settings' })
-    const secrets = chainReceipt({ entityId: 'g-1' }, { method: 'GET', path: '/v1/members/3/keys' })
-    const fwd = resolveCompositeSupersessionMatch({ ...base, incomingReceipt: secrets, incomingOracleFamily: 'secret_read', earlierCompReceipt: settings })
-    assert.deepEqual(fwd, {
-      direction: 'incoming_supersedes_earlier',
-      matched: [{ origin: ORIGIN, method: 'GET', normalizedEndpoint: '/v1/projects/:id/settings' }],
-      rootViolationQuotient: true,
-    })
-    const rev = resolveCompositeSupersessionMatch({ ...base, incomingReceipt: settings, earlierCompReceipt: secrets, earlierOracleFamily: 'secret_read' })
-    assert.equal(rev.direction, 'earlier_supersedes_incoming')
-    const unanchoredA = chainReceipt({}, { method: 'GET', path: '/v1/projects/7/settings' })
-    const unanchoredB = chainReceipt({}, { method: 'GET', path: '/v1/members/3/keys' })
-    assert.deepEqual(resolveCompositeSupersessionMatch({ ...base, incomingReceipt: unanchoredA, earlierCompReceipt: unanchoredB }), { direction: 'none', matched: [] })
-    const otherEntity = chainReceipt({ entityId: 'g-2' }, { method: 'GET', path: '/v1/members/3/keys' })
-    assert.deepEqual(resolveCompositeSupersessionMatch({ ...base, incomingReceipt: otherEntity, earlierCompReceipt: settings }), { direction: 'none', matched: [] })
-    const twinPort = resolveCompositeSupersessionMatch({ ...base, earlierOrigin: 'http://127.0.0.1:4401', incomingOrigin: 'http://127.0.0.1:4402', incomingReceipt: secrets, earlierCompReceipt: settings })
-    assert.equal(twinPort.direction, 'none')
   })
   test('matchesSameClassCompositeDuplicateRow honors a declared origin policy', () => {
     const r = chainReceipt({}, { method: 'POST', path: '/v1/checkout' })
