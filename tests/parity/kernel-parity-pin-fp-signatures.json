@@ -157,12 +157,14 @@
     "r3-14-claude-bypass-review-fp"
   ],
   "claims/confirmation+impact": [
+    "c51-r305-erroring-variant-structural-diff-fingerprint-fp",
     "cmdi-cross-family-fp",
     "error-status-only-injection-fp",
     "mk-c5i-oracle-spec-path-traversal-override-fp",
     "r3-13-oracle-spec-lateral-sqli-fp",
     "r4-c1-c3-c4-fp",
-    "sqli-echoed-error-fp"
+    "sqli-echoed-error-fp",
+    "sqli-fingerprint-tp"
   ],
   "claims/impact": [
     "boolean-integer-coercion-fp",

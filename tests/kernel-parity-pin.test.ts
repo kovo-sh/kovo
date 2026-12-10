@@ -48,7 +48,8 @@ interface Exchange {
   id: string; arm: 'control' | 'probe' | 'setup' | 'cleanup'; op?: string; method: string; pathAndQuery: string; persona: string | null
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
-  startedAtOffsetMs?: number; emittedCapabilities?: string[]; consumedCapabilities?: string[]; actorCapability?: string
+  startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
+  consumedCapabilities?: string[]; actorCapability?: string
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
 }
 interface Comp {
@@ -138,13 +139,14 @@ function buildStore(c: Case, vars: Readonly<Record<string, string>>): { store: T
     const rec = store.record({
       op: (ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')) as 'http',
       startedAt: ts,
-      durationMs: ex.durationMs ?? 12,
+      durationMs: ex.endedAtOffsetMs !== undefined ? base + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
       request: {
         origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: fill(ex.pathAndQuery, vars), headers,
         bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody),
         personaHandle: cap?.handle ?? persona?.handle ?? null, sessionRole: ex.arm,
         actorRoleLabel: cap ? cap.role : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
         ...(cap ? { actorTenant: cap.tenant } : {}),
+        ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
         nonce: 'parity-nonce',
       },
       response: {
@@ -170,8 +172,9 @@ function buildStore(c: Case, vars: Readonly<Record<string, string>>): { store: T
 }
 
 const ID_FIELDS = ['exchangeId', 'controlExchangeId', 'probeExchangeId', 'beforeExchangeId', 'afterExchangeId', 'enrolledExchangeId',
-  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId'] as const
-const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds'] as const
+  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId',
+  'baselineExchangeId', 'postExchangeId'] as const
+const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds', 'serialExchangeIds'] as const
 
 /** Remaps corpus exchange ids to host-assigned store ids on every claim id field. */
 function remapClaims(claims: readonly VerifyClaim[], idMap: ReadonlyMap<string, string>): VerifyClaim[] {

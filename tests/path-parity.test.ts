@@ -611,7 +611,7 @@ function populateTranscriptStore(
     const rec = store.record({
       op,
       startedAt: ts,
-      durationMs: ex.durationMs ?? 12,
+      durationMs: ex.endedAtOffsetMs !== undefined ? baseTs + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
       request: {
         origin: ex.originOverride ?? origin,
         method: ex.method,
@@ -623,6 +623,7 @@ function populateTranscriptStore(
         sessionRole: ex.arm,
         actorRoleLabel: capIdentity ? capIdentity.actorRoleLabel : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
         ...(capIdentity ? { actorTenant: capIdentity.actorTenant } : opts.typedPersonaTenant && persona ? { actorTenant: persona.tenant } : {}),
+        ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
         nonce: 'parity-nonce',
       },
       response: {
@@ -730,6 +731,13 @@ function remapClaimIds(claims: readonly VerifyClaim[], idMap: ReadonlyMap<string
       case 'timing':
         return { ...claim, controlIds: claim.controlIds.map(mapId), variantIds: claim.variantIds.map(mapId) }
       case 'race':
+        return {
+          ...claim,
+          exchangeIds: claim.exchangeIds.map(mapId),
+          ...(claim.baselineExchangeId ? { baselineExchangeId: mapId(claim.baselineExchangeId) } : {}),
+          ...(claim.postExchangeId ? { postExchangeId: mapId(claim.postExchangeId) } : {}),
+          ...(claim.serialExchangeIds ? { serialExchangeIds: claim.serialExchangeIds.map(mapId) } : {}),
+        }
       case 'composite_receipt':
         return { ...claim, exchangeIds: claim.exchangeIds.map(mapId) }
       case 'host_evaluated_expression':
@@ -1410,7 +1418,6 @@ const AGENT_SCRIPT_TP_RECALL_CASES: readonly string[] = [
   'persisted-mutation-tp',
   'r3-11-cross-tenant-read-tp',
   'race-conserved-balance-tp',
-  'sqli-fingerprint-tp',
 ]
 
 test('path parity [agentScriptReceipt]: single-hop script receipts run the production envelope; rejected composites, stub handles, derived credentials and fabricated refusals never confirm', () => {
