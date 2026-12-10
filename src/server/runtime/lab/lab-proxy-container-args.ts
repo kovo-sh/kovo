@@ -34,34 +34,23 @@ export function normalizeImageRepository(image: string | undefined): string | un
 }
 
 /**
- * Detect a database service from its image/command/env. Detection only decides where a writable
- * data dir is mounted; it never relaxes isolation (cap-drop ALL / no-new-privileges stay on).
+ * Detect a database service from its image repository, or an in-app SQLite store from the parsed
+ * `DATABASE_URL` protocol. Never pattern-matches command/env text: an app whose env merely names a
+ * remote DB (`DATABASE_URL=postgres://...`) is not a DB container and keeps its read-only rootfs.
  */
 export function detectLabDatabaseKind(input: {
   image?: string
-  command?: string | string[]
   env?: Record<string, string | undefined>
 }): LabDatabaseKind | null {
   const repo = normalizeImageRepository(input.image)
-  if (repo) {
-    if (repo === 'postgres' || repo === 'postgresql') return 'postgres'
-    if (repo === 'mysql') return 'mysql'
-    if (repo === 'mariadb') return 'mariadb'
-    if (repo === 'redis') return 'redis'
-    if (repo === 'mongo' || repo === 'mongodb') return 'mongo'
-    if (repo.includes('sqlite')) return 'sqlite'
+  if (repo === 'postgres' || repo === 'postgresql') return 'postgres'
+  if (repo === 'mysql' || repo === 'mariadb' || repo === 'redis') return repo
+  if (repo === 'mongo' || repo === 'mongodb') return 'mongo'
+  if (repo?.includes('sqlite')) return 'sqlite'
+  const databaseUrl = input.env?.DATABASE_URL?.trim()
+  if (databaseUrl && URL.canParse(databaseUrl) && new URL(databaseUrl).protocol === 'sqlite:') {
+    return 'sqlite'
   }
-  const commandText = Array.isArray(input.command) ? input.command.join(' ') : (input.command ?? '')
-  const envText = Object.entries(input.env ?? {})
-    .map(([key, value]) => `${key}=${value ?? ''}`)
-    .join(' ')
-  const haystack = `${commandText} ${envText}`.toLowerCase()
-  if (/\bpostgres(?:ql)?\b|\bpostmaster\b/.test(haystack)) return 'postgres'
-  if (/\bmariadbd?\b/.test(haystack)) return 'mariadb'
-  if (/\bmysqld\b/.test(haystack)) return 'mysql'
-  if (/\bredis-server\b/.test(haystack)) return 'redis'
-  if (/\bmongod\b/.test(haystack)) return 'mongo'
-  if (/\bsqlite3?\b|sqlite:|\.(?:db|sqlite|sqlite3)\b/.test(haystack)) return 'sqlite'
   return null
 }
 
