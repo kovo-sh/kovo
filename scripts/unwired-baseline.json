@@ -43,8 +43,6 @@
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
-    "src/server/compose-parse.ts::isValidOciImageReference",
-    "src/server/compose-parse.ts::parseCompose",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
