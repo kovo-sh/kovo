@@ -97,7 +97,6 @@
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
     "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
-    "src/server/runtime/sandbox/worker-backend.ts::cleanupLiveWorkerResources",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
     "src/server/storage/artifact-ttl.ts::DEFAULT_ZDR_TTL_POLICY",

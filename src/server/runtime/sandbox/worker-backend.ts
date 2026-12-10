@@ -105,11 +105,6 @@ function removeLiveContainers(budgetMs = 4_000) {
   }
   removeLiveStagedRepoDirs()
 }
-/** Explicit shutdown-coordinator hook to reap tracked worker containers & staged repo dirs. */
-export function cleanupLiveWorkerResources(budgetMs = 2_000): void {
-  removeLiveContainers(budgetMs)
-}
-
 /**
  * Install bounded container/tempdir cleanup hooks on `exit`, `SIGTERM`, and `SIGINT`.
  *

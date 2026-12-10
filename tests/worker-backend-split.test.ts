@@ -55,7 +55,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'astVerifyResultSchema',
   'buildWarmPoolPolicy',
   'classifyOwnerLiveness',
-  'cleanupLiveWorkerResources',
   'computeDockerVerifyHardwareCap',
   'currentPidNamespace',
   'dockerCliRunner',
