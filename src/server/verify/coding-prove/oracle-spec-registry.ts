@@ -38,7 +38,12 @@ export const SDK_MINT_SPECS = Object.freeze({
   victimCanary: sdkMint('handle', true, ['format'], 'Victim canary (cross-tenant reach).', FMT),
   mutationCanary: sdkMint('handle', true, [], 'Attacker value a readback must carry.'),
   mathChallenge: sdkMint('record', true, ['openDelim', 'closeDelim', 'mode'], '{ expr, benign }'),
-  booleanPair: sdkMint('record', true, ['baseValue', 'style', 'param'], '{ base, true/falseArm }'),
+  booleanPair: sdkMint(
+    'record',
+    true,
+    ['baseValue', 'style', 'param', 'sqlBreakout'],
+    '{ base, true/falseArm }',
+  ),
   booleanOperands: sdkMint('record', false, ['format'], '{ a, bEqual, bUnequal }', OPERAND_FMT),
   oobCanary: sdkMint('handle', true, ['carrier'], 'Out-of-band callback URL / inert token.'),
   fsSentinel: sdkMint('record', true, ['webRoot'], '{ path, dir, nonce } outside the served root.'),
