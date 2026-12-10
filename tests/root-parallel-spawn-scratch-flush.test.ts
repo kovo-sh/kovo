@@ -100,7 +100,7 @@ test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers split
 test('Root prompts fan out lease-first over the shared plane pointers, with no solo direct-probing line', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
-    targetMode: { kind: 'whitebox', liveBaseUrl: 'http://127.0.0.1:9' },
+    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
     floorSummary: 'floor ok',
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
