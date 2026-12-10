@@ -712,6 +712,7 @@ describe('LB-E6 node-role kovo-workers.slice caps', () => {
           'kovo-workers.slice',
           `MemoryMax=${mem}`,
           `CPUQuota=${cpu}`,
+          'CPUWeight=100',
         ],
       ])
     }
