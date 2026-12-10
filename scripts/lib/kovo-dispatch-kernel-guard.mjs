@@ -6,7 +6,8 @@
  * A non-empty intersection on a job without `allowKernel` (`--allow-kernel` / `"allowKernel": true`) or the
  * R3-05 lane (`--kernel-review` / `"kernelReview": true`) fails the job with `KERNEL_MANIFEST_VIOLATION`
  * listing every offending file. The branch and worktree are left untouched for inspection. An unreadable
- * manifest or an undiffable branch fails closed (`KERNEL_MANIFEST_GUARD_FAILED`).
+ * manifest or an undiffable branch fails closed (`KERNEL_MANIFEST_GUARD_FAILED`). An allowed kernel diff on a job
+ * that would land on main (`autoMerge`, the default) without the R3-05 lane fails `KERNEL_REVIEW_REQUIRED`.
  */
 
 import {
@@ -14,6 +15,7 @@ import {
   KERNEL_REVIEW_BASE,
   loadKernelManifest,
 } from './kovo-dispatch-kernel-review.mjs'
+import { kernelReviewRequiredDetail } from './kovo-dispatch-auto-merge.mts'
 
 const KERNEL_MANIFEST_VIOLATION = 'KERNEL_MANIFEST_VIOLATION'
 const KERNEL_MANIFEST_GUARD_FAILED = 'KERNEL_MANIFEST_GUARD_FAILED'
@@ -61,6 +63,14 @@ function checkKernelManifestGuard(job, deps) {
   const changed = branchChangedFiles(repoRoot, job.branch, { base, spawnSync: deps.spawnSync })
   if (!changed) return fail(`cannot diff ${base}...${job.branch}`)
   const kernelFiles = kernelGuardHits(changed, kernel)
+  const reviewRequired = kernelReviewRequiredDetail(job, kernelFiles)
+  if (reviewRequired && job.allowKernel) {
+    say(
+      `[kovo-dispatch] ${reviewRequired} job=${job.stream} branch=${job.branch} (preserved; not enqueued)` +
+        ' (re-dispatch with --kernel-review, or --hold to keep the branch unlanded)',
+    )
+    return { ok: false, detail: reviewRequired, reason: 'kernel-review-required', kernelFiles }
+  }
   if (kernelFiles.length === 0 || job.allowKernel || job.kernelLane) {
     if (kernelFiles.length) {
       const why = job.kernelLane ? 'kernelReview' : 'allowKernel'

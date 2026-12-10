@@ -314,6 +314,7 @@ describe('ci-auto-heal healing ladder', () => {
       '--pool',
       'auto',
       '--allow-kernel',
+      '--hold',
     ])
     assert.deepEqual(a1.json.plan.merge, [
       'bash',
@@ -377,6 +378,8 @@ describe('ci-auto-heal healing ladder', () => {
     )
     assert.equal(dispatches.length, 2)
     for (const d of dispatches) assert.ok(d.args.includes('--allow-kernel'), d.args.join(' '))
+    // ci-auto-heal lands kernel branches itself (R3-05 -> merge-stream): never the dispatcher's auto-merge default.
+    for (const d of dispatches) assert.ok(d.args.includes('--hold'), d.args.join(' '))
     assert.ok(
       dispatches[1].args.includes(
         join(sb.env.KOVO_CI_HEAL_PROMPT_DIR, 'ci-heal-900-attempt1-kernel-review.prompt.md'),

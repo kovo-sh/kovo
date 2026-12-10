@@ -1,8 +1,8 @@
 /**
  * kovo-dispatch dependency-DAG runner (`--dag <dag.json>`) + hot-resume merge repair (`--auto-repair <N>`).
  *
- * DAG: a JSON array of `--batch` jobs plus `id?` (default: stream), `dependsOn?: string[]`, `autoMerge?`
- * (per-job override of `--auto-merge`) and `cmd?` (a local post-dependency shell command instead of a
+ * DAG: a JSON array of `--batch` jobs plus `id?` (default: stream), `dependsOn?: string[]`, `hold?` /
+ * `autoMerge?` (per-job override of the auto-merge default; kovo-dispatch-auto-merge.mts) and `cmd?` (a local post-dependency shell command instead of a
  * worker). Validated up front (missing reference / cycle fail fast). `runDag()` launches every ready
  * node the moment its upstreams succeed (no wave barriers); a failure skips only its transitive
  * dependents (`skipped-upstream-failed`) while independent branches finish.
@@ -57,6 +57,7 @@ import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
 import { isCodexModel } from './dispatch-codex.mjs'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
+import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
 import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import {
@@ -83,7 +84,7 @@ const CMD_KILL_GRACE_MS = 3000
 export const DEFAULT_AUTO_REPAIR = 2
 export const MAX_AUTO_REPAIR = 10
 export { REPAIR_BASE_REF, buildRepairPrompt }
-const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'cmd', 'lease', 'allowLedgers'])
+const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'hold', 'cmd', 'lease', 'allowLedgers'])
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** Reasons a clean rebase alone resolves (re-merge without a worker). */
 const REBASE_ONLY = new Set(['conflict', 'base-moved'])
@@ -116,9 +117,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
   if (!Array.isArray(dependsOn) || dependsOn.some(d => typeof d !== 'string' || !d)) {
     throw new UsageError(`${where}: dependsOn must be an array of job ids`)
   }
-  if (raw.autoMerge !== undefined && typeof raw.autoMerge !== 'boolean') {
-    throw new UsageError(`${where}: autoMerge must be a boolean`)
-  }
+  const autoMerge = resolveDagNodeAutoMerge(raw, where, UsageError)
   if (raw.allowLedgers !== undefined && typeof raw.allowLedgers !== 'boolean') {
     throw new UsageError(`${where}: allowLedgers must be a boolean`)
   }
@@ -130,7 +129,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
     }
     if (
       Object.keys(jobFields).some(k => !LABEL_KEYS.includes(k)) ||
-      raw.autoMerge !== undefined ||
+      autoMerge !== undefined ||
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined
     ) {
@@ -156,7 +155,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
     id,
     kind: 'job',
     job,
-    autoMerge: raw.autoMerge,
+    autoMerge,
     dependsOn: deps,
     ...(lease ? { lease } : {}),
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),

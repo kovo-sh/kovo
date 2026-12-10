@@ -409,11 +409,12 @@ export function buildKernelReviewPrompt({ dossier, stream, kernelFiles, branch }
  * kovo-dispatch argv for a heal (or its R3-05 review) worker. `--allow-kernel` opts into the dispatch
  * kernel-manifest guard: a heal may legitimately touch the kernel, and this script gates such branches
  * itself (detectKernelFiles -> fresh Opus R3-05 review dispatch -> merge-stream check-kernel-review).
+ * `--hold`: this script lands the branch itself, so the dispatcher's auto-merge default must not.
  */
 function healDispatchArgv(stream, promptFile) {
   return [
     'scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile,
-    '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel',
+    '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel', '--hold',
   ]
 }
 
