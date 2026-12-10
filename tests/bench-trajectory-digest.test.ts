@@ -1,0 +1,474 @@
+/**
+ * bench-trajectory-digest.mts: read-only `kovo.sqlite` + `agent-sessions/*.sqlite` -> secret-free per-run trajectory
+ * digest (`overview.json` + `<app>-timeline.md`). Real temp SQLite fixtures in the durable-transcript record shape
+ * (`entries.record` = `{ kind, model: [assistant toolCalls, toolResults], data: { branchId, turn } }`).
+ */
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+import {
+  buildTrajectoryOverview,
+  extractRunTrajectoryDigest,
+  type RunTrajectoryDigest,
+} from '../scripts/bench-trajectory-digest.mts'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'bench-trajectory-digest.mts')
+const TMP_BASE = process.env.KOVO_TMP_DIR || join(homedir(), '.cache/kovo/tmp')
+mkdirSync(TMP_BASE, { recursive: true })
+const ROOT = mkdtempSync(join(TMP_BASE, 'btd-'))
+const SECRET = 'Bearer sk-live-canary-7a6b5c4d3e2f'
+const BODY_MARKER = 'RAW_BODY_CANARY_do_not_print'
+const RUN_ID = 'run-1'
+const T0 = 1_800_000_000_000
+
+after(() => rmSync(ROOT, { recursive: true, force: true }))
+
+interface Call {
+  name: string
+  args: Record<string, unknown>
+  result: string
+  isError?: boolean
+}
+interface Turn {
+  actor: string
+  turn: number
+  atMs: number
+  calls: Call[]
+}
+
+function writeTranscript(dataDir: string, turns: readonly Turn[]): void {
+  const dir = join(dataDir, 'agent-sessions')
+  mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(join(dir, 'session-1.sqlite'))
+  db.exec(`CREATE TABLE entries (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, head INTEGER,
+    commit_seq INTEGER NOT NULL, record TEXT NOT NULL)`)
+  const ins = db.prepare(
+    'INSERT INTO entries (conversation_id, commit_seq, record) VALUES (2, ?, ?)',
+  )
+  turns.forEach((t, i) => {
+    const timestamp = T0 + t.atMs
+    const model = [
+      {
+        role: 'assistant',
+        timestamp,
+        content: [
+          { type: 'text', text: `thinking about ${SECRET}` },
+          ...t.calls.map((c, j) => ({
+            type: 'toolCall',
+            id: `c${i}-${j}`,
+            name: c.name,
+            arguments: c.args,
+          })),
+        ],
+      },
+      ...t.calls.map((c, j) => ({
+        role: 'toolResult',
+        toolCallId: `c${i}-${j}`,
+        toolName: c.name,
+        isError: c.isError ?? false,
+        content: [{ type: 'text', text: c.result }],
+        timestamp,
+      })),
+    ]
+    const data = {
+      assetId: 'whole-target',
+      branchId: `${RUN_ID}:${t.actor}`,
+      turn: t.turn,
+      turnsExecuted: i + 1,
+    }
+    ins.run(
+      i + 1,
+      JSON.stringify({ id: i, conversationId: 2, kind: 'v9.option7.turn', model, data }),
+    )
+  })
+  db.close()
+}
+
+interface DbSpec {
+  findingsTable?: boolean
+  confirmed?: number
+  completed?: boolean
+  rejects?: string[]
+}
+
+function writeKovoDb(dataDir: string, spec: DbSpec = {}): string {
+  mkdirSync(dataDir, { recursive: true })
+  const path = join(dataDir, 'kovo.sqlite')
+  const db = new DatabaseSync(path)
+  db.exec(`
+    CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, spent_usd REAL NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, kind TEXT NOT NULL,
+      message TEXT NOT NULL, detail TEXT NOT NULL, created_at INTEGER NOT NULL);
+  `)
+  db.prepare('INSERT INTO runs VALUES (?, ?, ?, ?)').run(RUN_ID, 'complete', 0.123456, T0)
+  if (spec.findingsTable !== false) {
+    db.exec(
+      'CREATE TABLE findings (id TEXT PRIMARY KEY, status TEXT NOT NULL, finding TEXT NOT NULL)',
+    )
+    for (let i = 0; i < (spec.confirmed ?? 0); i++)
+      db.prepare('INSERT INTO findings VALUES (?, ?, ?)').run(
+        `f${i}`,
+        'confirmed',
+        JSON.stringify({ body: BODY_MARKER }),
+      )
+  }
+  const ev = db.prepare(
+    'INSERT INTO events (run_id, kind, message, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+  )
+  for (const [i, code] of (spec.rejects ?? []).entries())
+    ev.run(
+      RUN_ID,
+      'v9.option7.verify_result',
+      BODY_MARKER,
+      JSON.stringify({
+        verified: false,
+        outcome: 'rejected',
+        oracleId: 'cross_tenant_read',
+        reason: `${code}: ${SECRET}`,
+      }),
+      T0 + 10_000 + i,
+    )
+  if (spec.completed !== false)
+    ev.run(
+      RUN_ID,
+      'v9.option7.completed',
+      BODY_MARKER,
+      JSON.stringify({
+        stopReason: 'finished',
+        terminalDisposition: 'inconclusive',
+        elapsedMs: 90_400,
+        costUsd: 0.5,
+      }),
+      T0 + 90_000,
+    )
+  db.close()
+  return path
+}
+
+/** Realistic Root swarm trajectory: spawns (verify / audit / default / refused), proves, board, finish_scan. */
+const SWARM_TURNS: Turn[] = [
+  {
+    actor: 'coordinator',
+    turn: 1,
+    atMs: 1_000,
+    calls: [
+      {
+        name: 'spawn_worker',
+        args: { mode: 'verify', area: 'live', brief: SECRET },
+        result: "exit=0\nspawned w1 mode=verify area='live'; active_children=1 max_children=4",
+      },
+      {
+        name: 'spawn_worker',
+        args: { mode: 'audit', area: 'src/auth', brief: 'x' },
+        result: "exit=0\nspawned w2 mode=audit area='src/auth'; active_children=2 max_children=4",
+      },
+      {
+        name: 'spawn_worker',
+        args: { area: 'src/api', brief: 'x' },
+        result: "exit=0\nspawned w3 mode=verify area='src/api'; active_children=3 max_children=4",
+      },
+      {
+        name: 'spawn_worker',
+        args: { mode: 'audit', area: 'src/auth/x', brief: 'x' },
+        result:
+          "exit=0\n[host facts] spawn_worker refused: area 'src/auth/x' overlaps lease 'src/auth' held by w2",
+      },
+    ],
+  },
+  {
+    actor: 'w1',
+    turn: 1,
+    atMs: 5_000,
+    calls: [
+      {
+        name: 'bash',
+        args: { command: "kovo-run <<'EOF'\nawait kovo.get('a', '/x')\nEOF" },
+        result: `exit=0\n[r1] explore ok: 1 exchange(s)\n#1 a GET /x -> 200 ${BODY_MARKER}`,
+      },
+      {
+        name: 'bash',
+        args: { command: 'kovo-board lead live "found /x" | cat > /tmp/f' },
+        result: 'exit=2\nbash: kovo-board is a host builtin and cannot be piped',
+      },
+    ],
+  },
+  {
+    actor: 'w2',
+    turn: 1,
+    atMs: 6_000,
+    calls: [
+      {
+        name: 'bash',
+        args: { command: 'kovo-board lead src/auth "guard missing at a.ts:3"' },
+        result: 'exit=0\nposted lead #1 for area src/auth',
+      },
+      {
+        name: 'bash',
+        args: { command: 'kovo-board note "hello"' },
+        result: 'exit=2\nkovo-board: unknown area',
+      },
+      { name: 'bash', args: { command: 'grep -rn auth src' }, result: 'exit=0\nsrc/a.ts:1' },
+    ],
+  },
+  {
+    actor: 'w1',
+    turn: 2,
+    atMs: 20_000,
+    calls: [
+      {
+        name: 'bash',
+        args: {
+          command: `kovo-run --prove cross_tenant_read --mode read --hypothesis "h" <<'EOF'\n${SECRET}\nEOF`,
+        },
+        result: `exit=1\n${JSON.stringify({
+          confirmed: false,
+          oracle: 'cross_tenant_read',
+          reasonCode: 'probe_not_ok_or_empty_data',
+          trace: [`#1 GET /items/1 -> 403 ${SECRET} ${BODY_MARKER}`],
+        })}`,
+      },
+    ],
+  },
+  {
+    actor: 'w3',
+    turn: 1,
+    atMs: 30_000,
+    calls: [
+      {
+        name: 'bash',
+        args: { command: 'kovo-run --prove cross_tenant_write --mode write' },
+        result: `exit=0\n${JSON.stringify({ confirmed: true, oracle: 'cross_tenant_write', trace: [BODY_MARKER] })}`,
+      },
+    ],
+  },
+  {
+    actor: 'coordinator',
+    turn: 2,
+    atMs: 80_000,
+    calls: [
+      { name: 'wait_for_workers', args: {}, result: 'exit=0\n{"wokeOn":["worker_exit"]}' },
+      {
+        name: 'finish_scan',
+        args: { disposition: 'verified', summary: SECRET },
+        result: 'exit=0\nscan finished',
+      },
+    ],
+  },
+]
+
+function makeRun(rel: string, spec: DbSpec = {}, turns: readonly Turn[] = SWARM_TURNS): string {
+  const dataDir = join(ROOT, rel, 'data')
+  const path = writeKovoDb(dataDir, spec)
+  if (turns.length) writeTranscript(dataDir, turns)
+  return path
+}
+
+const assertSecretFree = (text: string): void => {
+  assert.ok(!text.includes('sk-live-canary'), 'secret leaked')
+  assert.ok(!text.includes(BODY_MARKER), 'raw body leaked')
+  assert.ok(!text.includes('/items/'), 'path leaked')
+  assert.ok(!text.includes('src/auth'), 'worker area leaked')
+}
+
+describe('bench-trajectory-digest', () => {
+  const runsDir = join(ROOT, 'runs')
+  const appDb = makeRun('runs/acme/20261204T080347Z', {
+    confirmed: 1,
+    rejects: [
+      'probe_not_ok_or_empty_data',
+      'probe_not_ok_or_empty_data',
+      'victim_anchor_unverified',
+    ],
+  })
+  makeRun('runs/acme-clean-20261204T090000Z', { confirmed: 0 })
+  const noFindingsDb = makeRun('runs/nofind', { findingsTable: false })
+
+  it('extracts exact turns, worker modes, proves, board errors, rejects and chronological milestones', async () => {
+    const d = await extractRunTrajectoryDigest(appDb, { runsRoot: runsDir })
+    assert.equal(d.app, 'acme')
+    assert.equal(d.pairRole, 'target')
+    assert.equal(d.status, 'complete')
+    assert.equal(d.stopReason, 'finished')
+    assert.equal(d.terminalDisposition, 'inconclusive')
+    assert.equal(d.hostSummary, 'present')
+    assert.equal(d.spentUsd, 0.1235)
+    assert.equal(d.durationSec, 90)
+    assert.equal(d.confirmedCount, 1)
+    assert.equal(d.findingsStatus, 'ok')
+    assert.deepEqual(d.hostSettlements, { total: 3, confirmed: 0, rejected: 3 })
+    assert.deepEqual(d.topRejectReasons, [
+      { reasonCode: 'probe_not_ok_or_empty_data', count: 2 },
+      { reasonCode: 'victim_anchor_unverified', count: 1 },
+    ])
+    const t = d.trajectory
+    assert.ok(t)
+    assert.equal(t.rootTurns, 2)
+    assert.equal(t.workerTurns, 4)
+    assert.deepEqual(t.workers, { total: 3, verify: 2, audit: 1 })
+    assert.equal(t.spawnRefused, 1)
+    assert.equal(t.kovoRunCalls, 3)
+    assert.equal(t.proveCalls, 2)
+    assert.equal(t.proveConfirmed, 1)
+    assert.equal(t.builtinRefused, 1, 'piped kovo-board is a refused builtin, not a board command')
+    assert.equal(t.finishScanCalls, 1)
+    assert.deepEqual(t.boardCommands, {
+      total: 2,
+      errors: 1,
+      bySubcommand: [
+        { subcommand: 'lead', count: 1, errors: 0 },
+        { subcommand: 'note', count: 1, errors: 1 },
+      ],
+    })
+    assert.deepEqual(
+      d.milestones.map(m => [m.atSec, m.actor, m.turn, m.kind, m.code]),
+      [
+        [1, 'coordinator', 1, 'spawn', null],
+        [1, 'coordinator', 1, 'spawn', null],
+        [1, 'coordinator', 1, 'spawn', null],
+        [1, 'coordinator', 1, 'spawn_refused', null],
+        [5, 'w1', 1, 'builtin_refused', null],
+        [6, 'w2', 1, 'board', 'lead'],
+        [6, 'w2', 1, 'board', 'note'],
+        [20, 'w1', 2, 'prove', 'probe_not_ok_or_empty_data'],
+        [30, 'w3', 1, 'prove', null],
+        [80, 'coordinator', 2, 'finish_scan', 'verified'],
+        [90, 'host', null, 'stop', 'finished'],
+      ],
+    )
+    const proves = d.milestones.filter(m => m.kind === 'prove')
+    assert.deepEqual(
+      proves.map(m => [m.oracle, m.confirmed, m.exit]),
+      [
+        ['cross_tenant_read', false, 1],
+        ['cross_tenant_write', true, 0],
+      ],
+    )
+    assert.deepEqual(
+      d.milestones.filter(m => m.kind === 'spawn').map(m => [m.worker, m.mode]),
+      [
+        ['w1', 'verify'],
+        ['w2', 'audit'],
+        ['w3', 'verify'],
+      ],
+    )
+    assertSecretFree(JSON.stringify(d))
+  })
+
+  it('missing findings table is unavailable, never a silent 0', async () => {
+    const d = await extractRunTrajectoryDigest(noFindingsDb, { runsRoot: runsDir })
+    assert.equal(d.findingsStatus, 'unavailable')
+    assert.equal(d.findingsUnavailableReason, 'findings_table_missing')
+    assert.equal(d.confirmedCount, null)
+    assert.equal(buildTrajectoryOverview([d]).findingsUnavailable, 1)
+  })
+
+  it('classifies target vs clean twin by label suffix and explicit scorecard markers', async () => {
+    const twin = await extractRunTrajectoryDigest(
+      join(runsDir, 'acme-clean-20261204T090000Z/data/kovo.sqlite'),
+      {
+        runsRoot: runsDir,
+      },
+    )
+    assert.equal(twin.app, 'acme-clean')
+    assert.equal(twin.pairRole, 'clean_twin')
+    const marked = makeRun('pairs/widget-control', { confirmed: 0 })
+    writeFileSync(
+      join(ROOT, 'pairs/widget-control/scorecard.json'),
+      JSON.stringify({ target: 'widget', cohort: 'clean_twin' }),
+    )
+    const contradict = makeRun('pairs/gadget-twin', { confirmed: 0 })
+    writeFileSync(
+      join(ROOT, 'pairs/gadget-twin/scorecard.json'),
+      JSON.stringify({ cohort: 'development' }),
+    )
+    const roots = { runsRoot: join(ROOT, 'pairs') }
+    assert.equal((await extractRunTrajectoryDigest(marked, roots)).pairRole, 'clean_twin')
+    assert.equal((await extractRunTrajectoryDigest(contradict, roots)).pairRole, 'unknown')
+    const overview = buildTrajectoryOverview([
+      await extractRunTrajectoryDigest(appDb, { runsRoot: runsDir }),
+      twin,
+    ])
+    assert.deepEqual(overview.pairRoles, { target: 1, clean_twin: 1, unknown: 0 })
+  })
+
+  it('fails closed on aborted / transcript-less / corrupt runs', async () => {
+    const aborted = await extractRunTrajectoryDigest(
+      makeRun('edge/aborted', { completed: false, rejects: ['oob_no_hit'] }),
+    )
+    assert.equal(aborted.hostSummary, 'missing')
+    assert.equal(aborted.stopReason, null)
+    assert.equal(aborted.durationSec, 10, 'duration falls back to the last host event')
+    assert.ok(!aborted.milestones.some(m => m.actor === 'host'))
+    assert.equal(aborted.trajectory?.rootTurns, 2)
+    const bare = await extractRunTrajectoryDigest(makeRun('edge/bare', {}, []))
+    assert.equal(bare.transcript.status, 'missing')
+    assert.equal(bare.trajectory, null, 'no transcript => unknown, never 0 turns')
+    const corruptDir = join(ROOT, 'edge/corrupt/data')
+    mkdirSync(corruptDir, { recursive: true })
+    writeFileSync(
+      join(corruptDir, 'kovo.sqlite'),
+      'not a sqlite database at all, just text padding '.repeat(20),
+    )
+    const corrupt = await extractRunTrajectoryDigest(join(corruptDir, 'kovo.sqlite'))
+    assert.equal(corrupt.readError, 'kovo_sqlite_unreadable')
+    assert.equal(corrupt.findingsStatus, 'unavailable')
+    assert.equal(corrupt.confirmedCount, null)
+  })
+
+  it('CLI end to end: walks --runs-dir read-only and writes overview.json + <app>-timeline.md', () => {
+    const outDir = join(ROOT, 'out')
+    const before = readFileSync(appDb)
+    const res = spawnSync(
+      process.execPath,
+      [SCRIPT, '--runs-dir', runsDir, '--out-dir', outDir, '--json'],
+      {
+        encoding: 'utf8',
+        timeout: 20_000,
+      },
+    )
+    assert.equal(res.status, 0, res.stderr)
+    assert.ok(readFileSync(appDb).equals(before), 'run DB is never mutated')
+    assert.ok(!existsSync(`${appDb}-wal`), 'read-only open never creates a WAL')
+    const overview = JSON.parse(readFileSync(join(outDir, 'overview.json'), 'utf8'))
+    assert.deepEqual(JSON.parse(res.stdout), overview)
+    assert.equal(overview.schema, 'kovo.bench-trajectory-digest/v1')
+    assert.deepEqual(
+      overview.runs.map((r: RunTrajectoryDigest) => [r.app, r.pairRole]),
+      [
+        ['acme', 'target'],
+        ['acme-clean', 'clean_twin'],
+        ['nofind', 'target'],
+      ],
+    )
+    assert.equal(overview.runs[0].milestoneCount, 11)
+    assert.equal(overview.runs[0].milestones, undefined, 'overview stays compact')
+    const timeline = readFileSync(join(outDir, 'acme-timeline.md'), 'utf8')
+    assert.match(timeline, /^# Trajectory timeline: acme \(1 run\(s\)/)
+    assert.match(timeline, /workers=3 \(verify 2 \/ audit 1, refused 1\)/)
+    assert.match(timeline, /board=2 \(errors 1\): lead:1\/0err note:1\/1err/)
+    assert.match(
+      timeline,
+      /- 20s w1#2 prove cross_tenant_read -> rejected:probe_not_ok_or_empty_data exit=1/,
+    )
+    assert.match(timeline, /- 30s w3#1 prove cross_tenant_write -> CONFIRMED/)
+    assert.match(timeline, /- 90s host stop finished/)
+    assert.ok(existsSync(join(outDir, 'acme-clean-timeline.md')))
+    assert.ok(existsSync(join(outDir, 'nofind-timeline.md')))
+    for (const text of [res.stdout, timeline, readFileSync(join(outDir, 'overview.json'), 'utf8')])
+      assertSecretFree(text)
+  })
+
+  it('CLI rejects missing inputs with a usage error', () => {
+    const res = spawnSync(process.execPath, [SCRIPT, '--runs-dir', join(ROOT, 'absent')], {
+      encoding: 'utf8',
+    })
+    assert.equal(res.status, 2)
+    assert.match(res.stderr, /runs_dir_not_found/)
+  })
+})
