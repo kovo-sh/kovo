@@ -535,6 +535,7 @@ export async function assembleProbeVisitResult(
   const linkPool = [...new Set(snapshot.links.map(l => egress.redactText(l, 'browser_result')))]
   // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
   const links = linkPool.slice(0, 120)
+  // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
   return egress.sanitizeBrowserResult({
     origin,
     finalUrl,
@@ -543,7 +544,6 @@ export async function assembleProbeVisitResult(
     domSnippet: egress.redactText(snapshot.domHtml, 'browser_result').slice(0, maxDomSnippetChars),
     links,
     forms: snapshot.forms,
-    // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
     xhrRequests: input.xhrRequests.slice(0, 100),
     allRequests: input.allRequests.slice(0, 150),
     blockedOrigins: [...blockedOrigins].slice(0, 100),
@@ -670,7 +670,6 @@ export async function assemblePooledVisitResult(
     domSnippet: egress.redactText(snapshot.domHtml, 'browser_result').slice(0, maxDomSnippetChars),
     links,
     forms: snapshot.forms,
-    // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
     xhrRequests: state.xhrRequests.slice(0, 100),
     allRequests: state.allRequests.slice(0, 200),
     blockedOrigins: [...state.blockedOrigins].slice(0, 100),
