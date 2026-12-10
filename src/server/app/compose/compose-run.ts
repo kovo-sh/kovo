@@ -3,7 +3,7 @@
  *
  * `composeRun(deps, run)` builds the ONE frozen, zero-optional `RunGraph` for a run: a single
  * `CredentialProvenanceStore`, a single `RunCanaryRegistry` bound to `run.id` (never detached), a single
- * `HostTimeoutBreaker` (origin budget breaker), a single `PersonaObjectLedger`, the durable asset `FrontierStore`
+ * `OriginBudgetBreaker` (the run's one per-origin breaker), a single `PersonaObjectLedger`, the durable asset `FrontierStore`
  * descriptor, the run's ONE `FindingSink` slot + `ExchangeRecorder`, the run's ONE Plane-1 `CapturedWireVault`
  * (owned by the run's `WireTemplateCatalog`), a child `RunScope` of the run's native scope, and a fresh `SeamTrace`. Both `agentic` and `--no-llm` sessions (`orchestration/run-session.ts`) run over it; every
  * default (`?? new X()`) is resolved HERE, once, never at a call site.
@@ -17,9 +17,10 @@ import { createRunScopePort, createSeamTrace } from '../../core/ports/run-graph.
 import { categoryToOwaspCoverageCategory } from '../../coverage-category.ts'
 import { getRunCanaryRegistry } from '../../engine/entity-factory.ts'
 import {
-  HostTimeoutBreaker,
-  type HostTimeoutBreakerOptions,
-} from '../../engine/host-timeout-breaker.ts'
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+  type HostTimeoutOptions,
+} from '../../boundary/transport/origin-budget-breaker.ts'
 import {
   effectiveV9DurationMs,
   type LiveRunGraph,
@@ -51,7 +52,7 @@ export interface RunComposeDeps {
   readonly signal: AbortSignal
   readonly maxDurationMs: number
   readonly permitted: (run: Run, origin: string) => boolean
-  readonly hostTimeouts?: HostTimeoutBreakerOptions
+  readonly hostTimeouts?: HostTimeoutOptions
   readonly turnTimeouts?: V9TurnTimeoutOverrides
   readonly claimLiveAssignment?: (assignment: Assignment) => (() => void) | null
   readonly priorQuarantine?: (run: Run) => readonly V9PriorQuarantine[]
@@ -149,7 +150,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     recordCoverage: deps.recordCoverage ?? createCoverageRecorder(storage, deps.permitted),
     canaryRegistry,
     credentialProvenance,
-    originBudgetBreaker: new HostTimeoutBreaker(deps.hostTimeouts),
+    originBudgetBreaker: new OriginBudgetBreaker(resolveHostTimeoutConfig(deps.hostTimeouts)),
     personaLedger: new PersonaObjectLedger(),
     frontierStore: { db: storage.client, runId },
     findingSink: createFindingSinkSlot(storage, run),

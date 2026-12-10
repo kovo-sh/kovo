@@ -17,7 +17,10 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostTimeoutBreaker } from '../src/server/engine/host-timeout-breaker.ts'
+import {
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { readRawCapture } from '../src/server/engine/engine-contracts.ts'
 
@@ -139,7 +142,7 @@ function harness() {
     exchangeMeta: new Map(),
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
-    breaker: new HostTimeoutBreaker(),
+    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
     factLog: { recordExchange: (f: { rawRequestBody: string | null }) => void facts.push(f) },
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(e)

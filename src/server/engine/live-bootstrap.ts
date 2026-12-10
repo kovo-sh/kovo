@@ -34,7 +34,7 @@ import type { AutorizeAnomalyDossier } from './autorize-dossier.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { AssetFrontierStoreOptions, CrownJewelAsset } from './engine-types.ts'
 import type { RunCanaryRegistry, RunEntityFactory } from './entity-factory.ts'
-import type { HostTimeoutBreaker } from './host-timeout-breaker.ts'
+import type { OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import {
   v9PersonaOriginScope,
   type V9CoverageLedger,
@@ -89,7 +89,7 @@ export type LiveRunGraph = RunGraph<{
   readonly coverageRecorder: V9CoverageRecorder
   readonly canaryRegistry: RunCanaryRegistry
   readonly credentialProvenance: CredentialProvenanceStore
-  readonly originBudgetBreaker: HostTimeoutBreaker
+  readonly originBudgetBreaker: OriginBudgetBreaker
   readonly personaLedger: PersonaObjectLedger
   readonly frontierStore: AssetFrontierStoreOptions
   readonly findingSink: RunFindingSinkSlot

@@ -25,7 +25,10 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts'
-import { HostTimeoutBreaker } from '../src/server/engine/host-timeout-breaker.ts'
+import {
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 
@@ -145,7 +148,7 @@ function seamRuntime(): RuntimeUnderTest {
     exchangeMeta: new Map(),
     principalTiers: new Map(),
     deadlineMs: Date.now() + 120_000,
-    breaker: new HostTimeoutBreaker(),
+    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
     factLog: { recordExchange: () => {} },
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(egress)

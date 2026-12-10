@@ -24,7 +24,10 @@ import type {
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { stripNamedSecrets } from '../src/server/engine/exchange-custody-helpers.ts'
-import { HostTimeoutBreaker } from '../src/server/engine/host-timeout-breaker.ts'
+import {
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import {
   createV9BrokerWebSocketTransport,
   type V9EgressCtx,
@@ -669,7 +672,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     exchangeMeta: new Map(),
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
-    breaker: new HostTimeoutBreaker({}),
+    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
     factLog,
   } as unknown as V9EgressCtx
   const sendWebsocket = createV9BrokerWebSocketTransport(egress)
