@@ -2,8 +2,9 @@
  * `SwarmBoard` (C43 W0): the regex-free, append-only shared facts board of the Coordinator + Dynamic Workers spine.
  *
  * Three raw event kinds, each frozen and sequence-numbered once appended (never rewritten, reordered or bucketed):
- *   - `note`      — free text a worker or the host posts (bounded at the registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`
- *                   ceiling; every cut is reported to the truncation sink and marked inline);
+ *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience` (bounded at the
+ *                   registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling; every cut is reported to the truncation
+ *                   sink and marked inline);
  *   - `lifecycle` — a worker was `spawned` on an area or `stopped` with its raw stop reason;
  *   - `confirmed` — a kernel-settled confirmation, deduplicated STRICTLY by its host-minted receipt id and, when the
  *                   caller has one, by `oracle` + kernel `operationKey`. No route families, path regexes or text
@@ -42,21 +43,26 @@ export function boundBoardEntryText(
   return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
 }
 
+/**
+ * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
+ *   - `board`       — an untargeted fact (`kovo-board fact`, floor summaries): full-board readers (the Root) only;
+ *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
+ *   - `lead`        — a `kovo-board lead` hand-off for `targetArea`: delivered to every other worker;
+ *   - `all_workers` — a host system alert (e.g. `[auth_degraded]`): delivered to every worker.
+ */
+export type SwarmNoteAudience =
+  | { readonly audience: 'board' }
+  | { readonly audience: 'worker'; readonly toWorkerId: string }
+  | { readonly audience: 'lead'; readonly targetArea: string }
+  | { readonly audience: 'all_workers' }
+
 export type SwarmBoardEvent =
-  | {
+  | ({
       readonly seq: number
       readonly kind: 'note'
       readonly workerId: string
       readonly text: string
-    }
-  | {
-      /** A note addressed to one worker (`postMessage`): scoped deltas deliver it only to `toWorkerId`. */
-      readonly seq: number
-      readonly kind: 'note'
-      readonly workerId: string
-      readonly toWorkerId: string
-      readonly text: string
-    }
+    } & SwarmNoteAudience)
   | {
       readonly seq: number
       readonly kind: 'lifecycle'
@@ -109,9 +115,18 @@ type EventInput = SwarmBoardEvent extends infer E
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   switch (e.kind) {
     case 'note':
-      return 'toWorkerId' in e
-        ? `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
-        : `#${e.seq} note (${e.workerId}) ${e.text}`
+      switch (e.audience) {
+        case 'board':
+          return `#${e.seq} note (${e.workerId}) ${e.text}`
+        case 'worker':
+          return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
+        case 'lead':
+          return `#${e.seq} note (${e.workerId}) lead -> ${e.targetArea}: ${e.text}`
+        case 'all_workers':
+          return `#${e.seq} alert (${e.workerId}) ${e.text}`
+        default:
+          return assertNever(e, 'SwarmNoteAudience')
+      }
     case 'lifecycle':
       return e.phase === 'spawned'
         ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
@@ -122,6 +137,25 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
     }
     default:
       return assertNever(e, 'SwarmBoardEvent')
+  }
+}
+
+/** Whether a note reaches `workerId`'s scoped view (exhaustive over {@link SwarmNoteAudience}). */
+function noteReaches(
+  e: SwarmNoteAudience & { readonly workerId: string },
+  workerId: string,
+): boolean {
+  switch (e.audience) {
+    case 'board':
+      return false
+    case 'worker':
+      return e.toWorkerId === workerId
+    case 'lead':
+      return e.workerId !== workerId
+    case 'all_workers':
+      return true
+    default:
+      return assertNever(e, 'SwarmNoteAudience')
   }
 }
 
@@ -194,26 +228,28 @@ export class SwarmBoard {
     return null
   }
 
-  /** Keep lead target and text explicit, without inspecting words or route shapes. */
+  /** A `lead` hand-off for `targetArea` (kept explicit, no word/route inspection): every other worker receives it. */
   postLead(workerId: string, targetArea: string, text: string): SwarmBoardEvent {
-    if (targetArea.trim().length === 0)
-      throw new Error('SwarmBoard.postLead: target area is required')
-    return this.postNote(workerId, `lead -> ${targetArea}: ${text}`)
+    const area = targetArea.trim()
+    if (area.length === 0) throw new Error('SwarmBoard.postLead: target area is required')
+    return this.appendNote('postLead', workerId, text, { audience: 'lead', targetArea: area })
   }
 
+  /** An untargeted fact: full-board readers (the Root) see it; scoped worker deltas do not. */
   postNote(workerId: string, text: string): SwarmBoardEvent {
-    const body = boundBoardEntryText(text, this.onTruncated)
-    if (body.length === 0) throw new Error('SwarmBoard.postNote: text must be non-empty')
-    return this.append({ kind: 'note', workerId, text: body })
+    return this.appendNote('postNote', workerId, text, { audience: 'board' })
+  }
+
+  /** A host system alert (e.g. `[auth_degraded]`): `readScopedDeltaFor` delivers it to every worker. */
+  postSystemAlert(workerId: string, text: string): SwarmBoardEvent {
+    return this.appendNote('postSystemAlert', workerId, text, { audience: 'all_workers' })
   }
 
   /** One note addressed to `toWorkerId`: `readScopedDeltaFor` delivers it to that worker only. */
   postMessage(workerId: string, toWorkerId: string, text: string): SwarmBoardEvent {
-    const body = boundBoardEntryText(text, this.onTruncated)
-    if (body.length === 0) throw new Error('SwarmBoard.postMessage: text must be non-empty')
     if (toWorkerId.trim().length === 0)
       throw new Error('SwarmBoard.postMessage: recipient worker id is required')
-    return this.append({ kind: 'note', workerId, toWorkerId, text: body })
+    return this.appendNote('postMessage', workerId, text, { audience: 'worker', toWorkerId })
   }
 
   recordWorkerLifecycle(workerId: string, event: SwarmWorkerLifecycle): SwarmBoardEvent {
@@ -254,8 +290,9 @@ export class SwarmBoard {
 
   /**
    * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
-   * `workerId`, and lifecycle events of other workers whose (canonical) lease overlaps the worker's own. Untargeted
-   * notes and the worker's own events are skipped; the returned cursor is the board head (deltas compose).
+   * `workerId`, every host system alert, every other worker's lead, and lifecycle events of other workers whose
+   * (canonical) lease overlaps the worker's own. Untargeted `board` facts and the worker's own events are skipped;
+   * the returned cursor is the board head (deltas compose).
    */
   readScopedDeltaFor(workerId: string, cursor: number): SwarmBoardDelta {
     const { cursor: head, events } = this.readDeltaSince(cursor)
@@ -265,7 +302,7 @@ export class SwarmBoard {
     const overlapsOwn = (area: string | undefined): boolean =>
       area !== undefined && own.some(a => leaseAreasOverlap(a, area))
     const relevant = (e: SwarmBoardEvent): boolean => {
-      if (e.kind === 'note') return 'toWorkerId' in e && e.toWorkerId === workerId
+      if (e.kind === 'note') return noteReaches(e, workerId)
       if (e.workerId === workerId) return false
       if (e.kind === 'confirmed') return true
       return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))
@@ -282,6 +319,17 @@ export class SwarmBoard {
     this.operations.clear()
     this.spawnAreas.clear()
     this.listener = null
+  }
+
+  private appendNote(
+    method: string,
+    workerId: string,
+    text: string,
+    audience: SwarmNoteAudience,
+  ): SwarmBoardEvent {
+    const body = boundBoardEntryText(text, this.onTruncated)
+    if (body.length === 0) throw new Error(`SwarmBoard.${method}: text must be non-empty`)
+    return this.append({ kind: 'note', workerId, text: body, ...audience })
   }
 
   private append(input: EventInput): SwarmBoardEvent {
