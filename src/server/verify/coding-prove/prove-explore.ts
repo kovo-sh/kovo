@@ -559,7 +559,8 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * `kovo.get/post/put/patch/delete(persona, url, options?)` over the round's `kovo.http`, plus
+ * `kovo.get/post/put/patch/delete` over the round's `kovo.http`, accepting the same three call forms as `kovo.http`
+ * (`(persona, url, options?)`, `(persona, { url, ... })`, `({ persona, url, ... })`), plus
  * `kovo.fetchPageBundles(persona, pagePath, { match?, maxBundles?, contextChars? })`: framework-agnostic live
  * page + same-origin script-asset inspection over the same brokered `kovo.get` (see `prove-page-bundles.ts`).
  */
@@ -574,12 +575,20 @@ export function kovoHttpVerbs(
 > {
   const verb =
     (method: string) =>
-    (...args: unknown[]): Promise<unknown> => {
+    (...raw: unknown[]): Promise<unknown> => {
+      // Trailing `undefined`s are absent arguments (same rule as the `kovo.http` normalizer).
+      let argc = raw.length
+      while (argc > 1 && raw[argc - 1] === undefined) argc--
       // A 4th argument (e.g. `{ role: 'probe' }` after the options) is never read: fail fast instead of dropping it.
-      if (args.length > 3) throw httpVerbArityError(method, args.length)
-      const [persona, url, o] = args
-      // Non-object options reach the strict normalizer unchanged (fail closed, never silently dropped).
-      return http(persona, url, o === undefined || isPlainRecord(o) ? { ...o, method } : o)
+      if (argc > 3) throw httpVerbArityError(method, argc)
+      const [first, second, third] = raw
+      // `({ persona, url, ... })` and `(persona, { url, ... })`: the verb's method rides the one request object.
+      if (argc === 1 && isPlainRecord(first)) return http(withVerbMethod(method, first))
+      if (argc === 2 && typeof second !== 'string' && isPlainRecord(second)) {
+        return http(first, withVerbMethod(method, second))
+      }
+      // `(persona, url, options?)`; non-object options reach the strict normalizer unchanged (fail closed).
+      return http(first, second, withVerbMethod(method, third))
     }
   return {
     get: verb('GET'),
@@ -591,11 +600,26 @@ export function kovoHttpVerbs(
   }
 }
 
+/** `o` with the verb's `method`; a conflicting caller `method` is a misuse (never silently overridden). */
+function withVerbMethod(method: string, o: unknown): unknown {
+  if (o === undefined) return { method }
+  if (!isPlainRecord(o)) return o
+  const given = o['method']
+  if (given !== undefined && (typeof given !== 'string' || given.toUpperCase() !== method)) {
+    const name = `kovo.${method.toLowerCase()}`
+    throw new ProveSandboxApiMisuseError(
+      `${name}: method given twice ("${String(given)}" in the options of a ${method} verb)`,
+      `await ${name}(persona, url, { json, headers, role }) or kovo.http(persona, url, { method })`,
+    )
+  }
+  return { ...o, method }
+}
+
 function httpVerbArityError(method: string, count: number): ProveSandboxApiMisuseError {
   const name = `kovo.${method.toLowerCase()}`
   return new ProveSandboxApiMisuseError(
     `${name}: called with ${count} arguments, but only 3 are read; put json / headers / role in the 3rd (options) argument`,
-    `await ${name}(persona, url, { json, headers, role })`,
+    `await ${name}(persona, url, { json, headers, role }) | ${name}(persona, { url, ... }) | ${name}({ persona, url, ... })`,
   )
 }
 

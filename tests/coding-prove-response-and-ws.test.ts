@@ -229,7 +229,8 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
   bad(() => normalizeProveWsCall({ url: '/ws', headers: ['x'] }))
   bad(() => normalizeProveWsCall(7))
   bad(() => normalizeProveWsCall('alice', { url: '/ws', send: 'x' }))
-  bad(() => normalizeProveWsCall('alice', '/ws', { role: 'probe' }))
+  // The 3-arg form is (persona, url, opts): a url given twice with another value is misuse.
+  bad(() => normalizeProveWsCall('alice', '/ws', { url: '/other' }))
   // untilFirstNext is a strict boolean option (never coerced).
   bad(() => normalizeProveWsCall({ url: '/ws', untilFirstNext: 'yes' }))
   bad(() => normalizeProveWsCall({ url: '/ws', timeoutMs: Number.POSITIVE_INFINITY }))
@@ -316,7 +317,7 @@ test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before an
       await attempt(() => kovo.ws('alice', { url: '/ws', send: 'frame' }))
       await attempt(() => kovo.ws({ persona: 'alice', url: '/ws', bogus: 1 }))
       await attempt(() => kovo.ws('alice', { url: '/ws', persona: 'bob' }))
-      await attempt(() => kovo.ws('alice', '/ws', { role: 'probe' }))
+      await attempt(() => kovo.ws('alice', '/ws', { url: '/other' }))
       await attempt(() => kovo.http('alice', '/api', { url: '/other' }))
       await attempt(() => kovo.http('alice', 'POST /api', { method: 'GET' }))
       await attempt(() => kovo.get('alice', '/api', 'POST'))
