@@ -3,10 +3,11 @@
  * `victim_seed` canaries. Rung-1 (<5s, zero LLM) through the real `evaluateTenancyCanary` entry point, seeded from
  * `tests/parity/corpus/c53-k1-tenancy-grants-fp.json` (principal_b = victim owner, principal_a = prober).
  *
- * `victimIssuedHandle` stays run-wide (no Round-1 exclusion) but now: reads request / response leaf values only (no JSON
- * keys, header names, cookie names / flags); subtracts only tokens a principal_a-own / anon response carried, unreflected,
- * strictly earlier in the host fact log than the issuer; counts `Set-Cookie` redemption only in the probe's cookie jar;
- * and orders hop vs issuer by `factLogSeq` when both carry it (legacy timeline rule otherwise).
+ * `victimIssuedHandle` stays run-wide (no Round-1 exclusion) and: reads issuer RESPONSE leaf values only (no JSON keys,
+ * header names, Set-Cookie names / flags) while the redeemer side keeps the WHOLE raw request (map keys, query / form keys,
+ * header and cookie names carry handles — R3-05 review pin `c53-k1-tenancy-grant-map-key-fp`); has no principal_a-own /
+ * anon first-sighting exemption (an own inbox can list a victim-granted handle); counts a denied hop's `Set-Cookie` only in
+ * the probe's cookie jar (a 2xx / 3xx hop's in any jar); and orders hop vs issuer by `factLogSeq` when both carry it.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -170,7 +171,7 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     assertConfirms({}, 'no redemption, by-id read')
   })
 
-  it('keys, header names, cookie names and flags are schema, not handles', () => {
+  it('issuer Set-Cookie names / flags are schema; redeemer keys, header names and cookie names still carry handles', () => {
     const schema = ownerRead(2, { columns: ['universalIdentifier', 'organizationId'] })
     const gql = {
       method: 'POST',
@@ -190,7 +191,11 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     })
     const run = (s: Shape) => evaluateTenancyCanary(anonGql(input(s)))
     const keyed = run({ probePath: '/graphql', probe: gql, transcript: [schema] })
-    assert.equal(keyed.confirmed, true, `JSON keys matched issued values: ${keyed.reason}`)
+    assert.equal(
+      keyed.rejectedBy,
+      'intervening_share_or_grant',
+      'a request key equal to an issued value rejects',
+    )
     const leaked = run({
       probePath: '/graphql',
       probe: {
@@ -243,52 +248,56 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
       },
       'header value carrier',
     )
+    const owner = fromCorpus('owner_read', 2)
+    const link = (o: Over) => accept(3, { path: '/api/session/links', ...o })
+    assertRejects(
+      { transcript: [owner, link({ requestBody: { codes: { [INVITE]: true } } })] },
+      'map-key carrier in an opaque redemption hop',
+    )
+    assertRejects(
+      { transcript: [owner, link({ path: `/api/session/links?${INVITE}=1`, requestBody: {} })] },
+      'query-key carrier',
+    )
+    assertRejects(
+      { probe: { requestHeaders: { cookie: `inv-${INVITE}=1` } }, transcript: [owner] },
+      'cookie-name carrier',
+    )
+    assertRejects(
+      { probe: { requestHeaders: { [`x-inv-${INVITE}`]: '1' } }, transcript: [owner] },
+      'header-name carrier',
+    )
   })
 
-  it('principal_a-own / anon baseline subtraction: strictly earlier, unreflected, fact-log stamped only', () => {
+  it('no principal_a-own / anon first-sighting exemption: an own inbox can list a victim-granted handle', () => {
     const TPL = 'tpl_8Kd3xQ2w'
-    const own = (seq: number, fl: number | undefined, o: Over = {}) =>
-      ex('own_list', seq, 'member_a', {
-        path: '/api/templates',
-        responseJson: { items: [{ id: TPL }] },
-        ...(fl === undefined ? {} : { factLogSeq: fl }),
-        ...o,
-      })
-    const issuer = (seq: number, fl: number | undefined) =>
-      ownerRead(seq, { templateId: TPL }, fl === undefined ? {} : { factLogSeq: fl })
-    const probePath = `${DOC_PATH}?templateId=${TPL}`
-    const probe = { factLogSeq: 9 }
-    assertConfirms(
-      { probePath, probe, transcript: [own(2, 1), issuer(3, 2)] },
-      'own baseline first',
-    )
+    const own = ex('own_list', 2, 'member_a', {
+      path: '/api/templates',
+      responseJson: { items: [{ id: TPL }] },
+      factLogSeq: 1,
+    })
     const anon = ex('anon_list', 2, null, {
       path: '/api/templates',
       responseJson: { items: [{ id: TPL }] },
       factLogSeq: 1,
     })
-    assertConfirms({ probePath, probe, transcript: [anon, issuer(3, 2)] }, 'anon baseline first')
+    const issuer = ownerRead(3, { templateId: TPL }, { factLogSeq: 2 })
+    const probePath = `${DOC_PATH}?templateId=${TPL}`
+    const probe = { factLogSeq: 9 }
+    assertRejects({ probePath, probe, transcript: [own, issuer] }, 'own sighting first')
+    assertRejects({ probePath, probe, transcript: [anon, issuer] }, 'anon sighting first')
+    const inbox = ex('own_inbox', 2, 'member_a', {
+      path: '/api/me/pending',
+      responseJson: { items: [{ code: INVITE, org: 'tenant-b' }] },
+      factLogSeq: 1,
+    })
+    const redeem = accept(4, {
+      path: '/api/session/links',
+      requestBody: { code: INVITE },
+      factLogSeq: 3,
+    })
     assertRejects(
-      { probePath, probe, transcript: [issuer(2, 2), own(3, 3)] },
-      'baseline after issuer',
-    )
-    assertRejects(
-      { probePath, probe, transcript: [own(2, 2), issuer(3, 2)] },
-      'baseline tied with issuer',
-    )
-    assertRejects(
-      { probePath, transcript: [own(2, undefined), issuer(3, undefined)] },
-      'unstamped (fail-closed)',
-    )
-    assertRejects(
-      { probePath, probe, transcript: [own(2, 1), issuer(3, undefined)] },
-      'unstamped issuer',
-    )
-    // A run-wide earlier issuer keeps the run-wide veto even when a later issuer is subtracted.
-    const early = { ...issuer(1, 0), exchangeId: 'explore_owner_read' }
-    assertRejects(
-      { probePath, probe, transcript: [own(2, 1), issuer(3, 2)], prior: [early] },
-      'run-wide issuer',
+      { probe, transcript: [inbox, fromCorpus('owner_read', 3, { factLogSeq: 2 }), redeem] },
+      'own inbox lists the victim-granted invite first',
     )
   })
 
@@ -374,6 +383,17 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     assertRejects(
       { probe: { sessionId: 'jar-1' }, transcript: [owner, granted] },
       'other-jar grant to object',
+    )
+    const serverSide = accept(3, {
+      path: '/api/session/links',
+      requestBody: { code: INVITE },
+      sessionId: 'jar-2',
+      responseJson: { linked: { code: INVITE } },
+      responseHeaders: { ...JSON_HDR, 'set-cookie': 'csrf=1' },
+    })
+    assertRejects(
+      { probe: { sessionId: 'jar-1' }, transcript: [owner, serverSide] },
+      'other-jar 2xx redemption: server-side grants are not jar-bound',
     )
   })
 

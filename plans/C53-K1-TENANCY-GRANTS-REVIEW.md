@@ -1,0 +1,28 @@
+# C53 K1 tenancy grants: R3-05 independent review (audit ID ledger)
+
+- Date: 2026-12-10
+- Branch: `agents/c53-w0-k1-tenancy-grants` (author commit `c538c6ac`, independent R3-05 review commit on top)
+- Scope: confirmation-kernel `victimIssuedHandle` and the formatted `victim_seed` admission in
+  `src/server/kernel/oracles/tenancy-canary.ts`, plus the `factLogSeq` / `sessionId` fields on `OracleExchangeLike`.
+- Framing: defensive verification-kernel QA. A probe that carries a handle the victim tenant issued must reject with
+  `intervening_share_or_grant` (`0` FP on clean twins).
+
+## Audit IDs
+
+| ID                        | Kernel surface                             | Defect (false positive)                                                                                                                                                                                                                                                  | Guard                                                                                                                                                                            |
+| ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C53-K1-REDEEMER-KEYS      | `victimIssuedHandle` redeemer plane        | Value-only request extraction dropped JSON keys, query / form keys, header names and cookie names. A victim-issued invite code carried as a request map key in an opaque 2xx hop (route without share vocabulary), or as a cookie / header name on the probe, confirmed. | Redeemer side reads the whole raw request again. Issuer side stays value-only. Pin: `c53-k1-tenancy-grant-map-key-fp` (corpus) and `tests/kernel-tenancy-issued-handle.test.ts`. |
+| C53-K1-OWN-FIRST-SIGHTING | `victimIssuedHandle` baseline subtraction  | A principal_a-own / anon response that carried a token earlier in the host fact log erased it from later victim issuers. principal_a's own inbox can list an invite the victim granted it, so the later redemption confirmed.                                            | Exemption deleted, the same class as the anon-visible exemption FP-08 removed. Pin: `tests/kernel-tenancy-issued-handle.test.ts`.                                                |
+| C53-K1-JAR-SCOPE          | `victimIssuedHandle` Set-Cookie redemption | Jar scoping dropped a 2xx redemption in another cookie jar that echoed the code and set a cookie. Server-side grants are not jar-bound.                                                                                                                                  | Only a denied hop's Set-Cookie is jar-scoped. A non-denied 2xx / 3xx hop's Set-Cookie counts in any jar. Pin: `tests/kernel-tenancy-issued-handle.test.ts`.                      |
+
+## Review
+
+Kept after review: issuer-side value-only response extraction (Set-Cookie names / flags), `factLogSeq` ordering of hop
+vs issuer (extends the accepted same-timeline rule to host-attested cross-timeline order), and the host-attested
+formatted `victim_seed` admission (strict shape, non-degenerate hex, owner-persona mutating mint exchange that carried it).
+
+Residuals:
+
+- No producer sets `factLogSeq` / `sessionId` yet, so ordering and jar scoping are inert until the host stamps them.
+- Handles that the victim issued before the window and that a victim read lists only after the redeeming hop are not
+  vetoed by ordering. This matches the existing same-timeline rule.

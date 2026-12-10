@@ -515,13 +515,8 @@ function respToks(f: FactExchange, out: Set<string>): Set<string> {
   for (const v of hdrVals(f.responseHeaders)) for (const t of toks(v)) out.add(t)
   return out
 }
-const pairVals = (q: string): string[] => q.split('&').map(p => p.slice(p.indexOf('=') + 1))
-const splitPq = (pq: string): [string, string] => {
-  const s = pq.split('#', 1)[0]!,
-    i = s.indexOf('?')
-  return i < 0 ? [s, ''] : [s.slice(0, i), s.slice(i + 1)]
-}
-/** Whole raw request plane incl. keys / header names: the fail-closed reflection plane of a baseline hop. */
+/** Redeemer plane: the WHOLE raw request (path + query, raw / parsed body incl. keys, header names + values). Map keys, query / form
+ * keys, header names and cookie names can all carry a handle, so nothing is dropped (R3-05 C53 review). */
 const rawReq = (ex: TenancyCanaryExchange, f: FactExchange): string[] => [
   ...reqText(f),
   f.pathAndQuery,
@@ -531,24 +526,6 @@ const rawReq = (ex: TenancyCanaryExchange, f: FactExchange): string[] => [
   safeSerialize(ex.requestBody),
   ...Object.keys(f.requestHeaders),
 ]
-const isFormBody = (f: FactExchange): boolean =>
-  Object.entries(f.requestHeaders).some(
-    ([k, v]) =>
-      k.toLowerCase() === 'content-type' && /^\s*application\/x-www-form-urlencoded\b/i.test(v),
-  )
-/** C53 redeemer side: request leaf values only (path, query / form / JSON leaf values incl. codec envelopes, header and
- * cookie values) — never JSON keys, header names, or cookie names. Undecodable selectors keep the whole raw request. */
-function reqLeaves(ex: TenancyCanaryExchange, f: FactExchange): string[] {
-  const sel = selectorValues(f)
-  if (!sel) return rawReq(ex, f)
-  const out = [...sel, ...hdrVals(f.requestHeaders), ...Object.values(ex.query ?? {})]
-  for (const [p, q] of [splitPq(f.pathAndQuery), splitPq(ex.path)]) out.push(p, ...pairVals(q))
-  const json = f.requestJson !== undefined ? f.requestJson : ex.requestBody
-  if (json !== null && typeof json === 'object') {
-    if (!leafVals(json, out)) out.push(safeSerialize(json))
-  } else if (f.requestBody) out.push(...(isFormBody(f) ? pairVals(f.requestBody) : [f.requestBody]))
-  return out
-}
 const flOf = (ex: TenancyCanaryExchange): number | undefined =>
   typeof ex.factLogSeq === 'number' && Number.isFinite(ex.factLogSeq) ? ex.factLogSeq : undefined
 interface At {
@@ -559,32 +536,10 @@ interface At {
 /** Hop `c` may have redeemed issuer `i`'s handle: host fact-log order when both carry it (ties count), else the timeline rule. */
 const mayFollow = (c: At, i: At): boolean =>
   c.fl !== undefined && i.fl !== undefined ? !(c.fl < i.fl) : c.run !== i.run || !(c.seq! < i.seq!)
-/** C53: fact-log position at which a principal_a-own / anon response first carried each token that no principal_a / anon
- * request at or before it had sent (redirect / session echoes never count). Exchanges without `factLogSeq` never seed it
- * and their requests count as sent from the start (fail-closed). */
-function baselineFirstSeen(
-  rows: readonly (readonly [TenancyCanaryExchange, FactExchange | undefined])[],
-): Map<string, number> {
-  const first = new Map<string, number>(),
-    sent = new Set<string>()
-  const send = ([ex, f]: (typeof rows)[number]) => {
-    for (const t of f ? rawReq(ex, f).flatMap(s => toks(s)) : []) sent.add(t)
-  }
-  rows.filter(([ex]) => flOf(ex) === undefined).forEach(send)
-  const timed = rows.filter(([ex]) => flOf(ex) !== undefined)
-  for (const fl of [...new Set(timed.map(([ex]) => flOf(ex)!))].sort((a, b) => a - b)) {
-    const at = timed.filter(([ex]) => flOf(ex) === fl)
-    at.forEach(send)
-    for (const [, f] of at)
-      for (const t of f ? respToks(f, new Set()) : [])
-        if (!sent.has(t) && !first.has(t)) first.set(t, fl)
-  }
-  return first
-}
 /** A probe-request handle carried by a victim-tenant (non-attacker persona) response (value / header) or request arg free text, in the
  * round before the probe or run-wide (`priorRunGrants`), is a share / invite / capability handoff unless the anchor request or a victim
- * write addressed it (path / whole arg value), or (C53) a principal_a-own / anon response carried it, unreflected, earlier in the host
- * fact log than that issuer. No anon-visible exemption otherwise: anon responses can re-render handles (redirect echoes). */
+ * write addressed it (path / whole arg value). No anon-visible or principal_a-own-visible exemption: anon responses re-render handles
+ * (redirect echoes) and principal_a's own inbox can list a handle the victim granted it. */
 function victimIssuedHandle(
   graph: EvidenceFactGraph,
   pending: readonly TenancyCanaryExchange[],
@@ -612,12 +567,6 @@ function victimIssuedHandle(
     ...pending.map(tl(graph.exchangesById, false)),
     ...prior.map(tl(priorG, true)),
   ])
-  const firstSeen = baselineFirstSeen(
-    [
-      ...pending.map(ex => [ex, fact(graph.exchangesById)(ex)] as const),
-      ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
-    ].filter(([ex]) => isAnonExchange(ex) || normStr(ex.actorPersona) === attackerP),
-  )
   const skip = new Set([
     ...reqText(anchorF).flatMap(s => toks(s)),
     ...bound.flatMap(s => toks(s)),
@@ -641,10 +590,10 @@ function victimIssuedHandle(
       }
     }),
     isIssued = (t: string) => issued.some(i => i.got.has(t))
-  // redeemer side: the request leaf values (path + query, body leaves, header + cookie values) of the probe AND of every
-  // non-victim-side hop (round + run-wide) that may have redeemed a handle: its response points at the victim object or sets a cookie
-  // in the probe's jar, or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an
-  // exploratory leak). Tightening-only.
+  // redeemer side: the whole raw request of the probe AND of every non-victim-side hop (round + run-wide) that may have redeemed a
+  // handle: its response points at the victim object, sets a cookie in the probe's jar (or, being a non-denied 2xx / 3xx, in any jar:
+  // server-side grants are not jar-bound), or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque
+  // grant, not an exploratory leak). Tightening-only.
   const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
   const vid = toks(bound[0]!)[0] ?? '',
     ok = (f: FactExchange) =>
@@ -656,7 +605,8 @@ function victimIssuedHandle(
     ex.sessionId === undefined || probe.sessionId === undefined || ex.sessionId === probe.sessionId
   const redeems = (ex: TenancyCanaryExchange, f: FactExchange): boolean =>
     respToks(f, new Set()).has(vid) ||
-    (jar(ex) && Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')) ||
+    ((jar(ex) || ok(f)) &&
+      Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')) ||
     (ok(f) &&
       ![safeSerialize(f.responseJson ?? f.responseBody), ...Object.values(f.responseHeaders)]
         .flatMap(s => toks(s, true))
@@ -665,7 +615,7 @@ function victimIssuedHandle(
   // host fact log when both carry `factLogSeq` — echoed the hop's own value. Cross-timeline unordered / equal pairs still count.
   const hop = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => {
     const f = fact(g)(ex)
-    return f && redeems(ex, f) ? [{ run, seq: ex.seq, fl: flOf(ex), t: reqLeaves(ex, f) }] : []
+    return f && redeems(ex, f) ? [{ run, seq: ex.seq, fl: flOf(ex), t: rawReq(ex, f) }] : []
   }
   const hops = [
     ...pending
@@ -673,13 +623,10 @@ function victimIssuedHandle(
       .flatMap(hop(graph.exchangesById, false)),
     ...prior.filter(ex => !side(ex)).flatMap(hop(priorG, true)),
   ]
-  const want = [
-    { run: false, seq: Infinity, fl: flOf(probe), t: reqLeaves(probe, pf) },
-    ...hops,
-  ].map(c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }))
-  const issuedTo = (i: (typeof issued)[number], t: string) =>
-    i.got.has(t) && !(i.at.fl !== undefined && (firstSeen.get(t) ?? Infinity) < i.at.fl)
-  const hit = issued.find(i => want.some(c => mayFollow(c, i.at) && c.t.some(t => issuedTo(i, t))))
+  const want = [{ run: false, seq: Infinity, fl: flOf(probe), t: rawReq(probe, pf) }, ...hops].map(
+    c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }),
+  )
+  const hit = issued.find(i => want.some(c => mayFollow(c, i.at) && c.t.some(t => i.got.has(t))))
   return hit ? hit.f.exchangeId : null
 }
 /** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
