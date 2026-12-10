@@ -17,10 +17,20 @@
  *
  * Diff + prompt stay on the caller (piped over ssh stdin). Only non-secret argv + the model kill-switch env cross
  * the wire; credentials are never read, copied, or forwarded (the local check is `existsSync` / env presence only).
- * The remote session runs read-only (`--tools Read,Grep,Glob`) in the node's own repo checkout (`layout.repo`).
+ *
+ * Reviewed tree: the read-only session (`--tools Read,Grep,Glob`) must read the exact reviewed head, never whatever
+ * the node's own checkout (`layout.repo`) holds. Before a remote route runs, `materialise()` probes the node for the
+ * head commit and, when absent, ships it as a secret-free git bundle (`^base` when the node has base) fetched into
+ * `layout.repo`'s object store (no ref written). The review script then adds a throwaway detached worktree at the
+ * head sha, runs claude inside it, and removes it on exit. A head that cannot be materialised fails the route over as
+ * a transport failure: a remote review never runs against the wrong tree.
  */
+import { spawn } from 'node:child_process'
+import { mkdtempSync, openSync, closeSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { claudeAuthWarning } from './dispatch-claude-auth.mts'
-import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir } from './kovo-paths.mts'
+import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir, remoteTmpExpr } from './kovo-paths.mts'
 import { loadPoolConfig } from './pool-registry.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 
@@ -54,6 +64,7 @@ interface Scheduler {
  * pool-scheduler.mjs ships no typings (tsconfig has no allowJs) and sits in an import cycle with this module's
  * importers: load it lazily (typed dynamic import) when a route plan is first needed, never at module load.
  */
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const loadScheduler = async () =>
   (await import(new URL('../pool-scheduler.mjs', import.meta.url).href)) as Scheduler
 
@@ -64,14 +75,28 @@ export const AUTH_MISSING_REASON = 'auth_missing'
 /** Pool job kind used to rank reviewer nodes: a read-only, I/O-bound Claude session. */
 const REMOTE_REVIEW_JOB_KIND = 'code-audit'
 const REMOTE_REVIEW_CONNECT_TIMEOUT_SEC = 10
-/** Remote exit when the node's repo checkout is missing (no output => fails over like a transport error). */
+/** Remote exit when the node's repo checkout / reviewed head worktree is missing (no output => transport failover). */
 const REMOTE_SETUP_EXIT_CODE = 66
+/** Head probe ssh round trip (connect + two `git cat-file`). */
+const REMOTE_HEAD_PROBE_TIMEOUT_MS = 30_000
+/** Head bundle upload + remote `git fetch` (a full bundle when the node lacks base). */
+const REMOTE_HEAD_SHIP_TIMEOUT_MS = 600_000
+const REVIEW_HEAD_MARKER = 'kovo-review-head'
+const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
+/** The commit range under review: `sha` is the tree every reviewer route must read, `repoDir` the caller checkout. */
+export interface ReviewedHead {
+  readonly repoDir: string
+  readonly base: string
+  readonly sha: string
+}
 export interface ReviewRoute {
   readonly id: string
   readonly cmd: string
   readonly args: readonly string[]
   readonly remote: boolean
+  /** Make the reviewed head readable on the route's host: null when ready, else the transport failure reason. */
+  readonly materialise: () => Promise<string | null>
 }
 export interface ReviewPlan {
   readonly routes: readonly ReviewRoute[]
@@ -81,6 +106,7 @@ export interface ReviewRouteOpts {
   readonly env: Env
   readonly claudeArgs: readonly string[]
   readonly killSwitchEnv: Readonly<Record<string, string>>
+  readonly reviewed: ReviewedHead
 }
 export interface ReviewRouteDeps {
   readonly loadPool?: (opts: { env: Env }) => readonly PoolNodeConfig[]
@@ -89,18 +115,176 @@ export interface ReviewRouteDeps {
   readonly authWarning?: (env: Env) => string | null
 }
 
-/** POSIX remote script: node PATH, cd into the node's read-only repo checkout, exec claude with the pinned argv. */
+/**
+ * POSIX remote script: node PATH, add a throwaway detached worktree of the node's repo at the reviewed head sha
+ * (shipped by `materialise()`), run claude with the pinned argv inside it, and remove the worktree on exit.
+ */
 function buildRemoteReviewScript(
   repoDir: string,
-  { claudeArgs, killSwitchEnv }: ReviewRouteOpts,
+  tmpExpr: string,
+  { claudeArgs, killSwitchEnv, reviewed }: ReviewRouteOpts,
   shellQuote: Scheduler['shellQuote'],
 ): string {
   const envArgs = Object.entries(killSwitchEnv).map(([k, v]) => `${k}=${shellQuote(v)}`)
   return [
     `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
-    `cd ${remoteDirExpr(repoDir)} || exit ${REMOTE_SETUP_EXIT_CODE}`,
-    `exec env ${envArgs.join(' ')} claude ${claudeArgs.map(shellQuote).join(' ')}`,
+    `R=${remoteDirExpr(repoDir)}`,
+    `SHA=${shellQuote(reviewed.sha)}`,
+    `KT=${tmpExpr}`,
+    `mkdir -p "$KT" && TD=$(mktemp -d "$KT/kovo-review-XXXXXX") || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    'WT="$TD/wt"',
+    `trap 'git -C "$R" worktree remove --force "$WT" >/dev/null 2>&1; rm -rf "$TD"' EXIT`,
+    "trap 'exit 143' HUP INT TERM",
+    `git -C "$R" worktree add --quiet --detach "$WT" "$SHA" </dev/null >/dev/null 2>&1 || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    `cd "$WT" || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    `env ${envArgs.join(' ')} claude ${claudeArgs.map(shellQuote).join(' ')}`,
   ].join('; ')
+}
+
+/** Remote probe: prints `<marker> <has head 0|1> <has base 0|1>`; a missing repo checkout exits setup. */
+function buildHeadProbeScript(
+  repoDir: string,
+  { sha, base }: ReviewedHead,
+  q: Scheduler['shellQuote'],
+) {
+  return [
+    `R=${remoteDirExpr(repoDir)}`,
+    `git -C "$R" rev-parse --git-dir >/dev/null 2>&1 || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    `h=0; git -C "$R" cat-file -e ${q(`${sha}^{commit}`)} 2>/dev/null && h=1`,
+    `b=0; git -C "$R" cat-file -e ${q(`${base}^{commit}`)} 2>/dev/null && b=1`,
+    `echo "${REVIEW_HEAD_MARKER} $h $b"`,
+  ].join('; ')
+}
+
+/** Remote fetch of the bundle on stdin into the repo's object store (no ref written, no FETCH_HEAD). */
+function buildHeadShipScript(
+  repoDir: string,
+  tmpExpr: string,
+  bundleRef: string,
+  sha: string,
+  q: Scheduler['shellQuote'],
+): string {
+  return [
+    `R=${remoteDirExpr(repoDir)}`,
+    `KT=${tmpExpr}`,
+    `mkdir -p "$KT" && B=$(mktemp "$KT/kovo-review-bundle-XXXXXX") || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    `trap 'rm -f "$B"' EXIT`,
+    `cat >"$B" || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    `git -C "$R" fetch --quiet --no-tags --no-write-fetch-head "$B" ${q(bundleRef)} </dev/null || exit ${REMOTE_SETUP_EXIT_CODE}`,
+    `git -C "$R" cat-file -e ${q(`${sha}^{commit}`)} || exit ${REMOTE_SETUP_EXIT_CODE}`,
+  ].join('; ')
+}
+
+interface CmdResult {
+  readonly code: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+/** Async child run (never blocks concurrent shards' watchdogs); a timeout kills the child and reports code null. */
+function runCmd(
+  cmd: string,
+  args: readonly string[],
+  {
+    cwd,
+    env,
+    stdinFd,
+    timeoutMs,
+  }: { cwd: string; env: Env; stdinFd: number | 'ignore'; timeoutMs: number },
+): Promise<CmdResult> {
+  return new Promise(done => {
+    const child = spawn(cmd, args, { cwd, env, stdio: [stdinFd, 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+    child.stdout?.on('data', (c: Buffer) => void (stdout += c.toString('utf8')))
+    child.stderr?.on('data', (c: Buffer) => void (stderr += c.toString('utf8')))
+    child.on('error', err => {
+      clearTimeout(timer)
+      done({ code: null, stdout, stderr: `${stderr}${errorText(err)}` })
+    })
+    child.on('close', code => {
+      clearTimeout(timer)
+      done({ code, stdout, stderr })
+    })
+  })
+}
+
+const cmdFailure = (step: string, r: CmdResult) =>
+  `head materialise failed: ${step} exit ${r.code ?? 'timeout'}${r.stderr.trim() ? ` (${r.stderr.trim().split('\n').at(-1)})` : ''}`
+
+interface MaterialiseTarget {
+  readonly host: string
+  readonly repoDir: string
+  readonly tmpExpr: string
+  readonly sshArgs: readonly string[]
+  readonly sshBin: string
+}
+
+/**
+ * Make `reviewed.sha` present in the node's repo: probe, and when absent ship a secret-free bundle of it
+ * (incremental `^base` when the node has base) through a temporary caller-side ref that is always deleted.
+ */
+async function materialiseHead(
+  target: MaterialiseTarget,
+  { env, reviewed }: ReviewRouteOpts,
+  q: Scheduler['shellQuote'],
+): Promise<string | null> {
+  const { host, repoDir, tmpExpr, sshArgs, sshBin } = target
+  const ssh = (script: string, stdinFd: number | 'ignore', timeoutMs: number) =>
+    runCmd(sshBin, [...sshArgs, '--', host, script], {
+      cwd: reviewed.repoDir,
+      env,
+      stdinFd,
+      timeoutMs,
+    })
+  const probe = await ssh(
+    buildHeadProbeScript(repoDir, reviewed, q),
+    'ignore',
+    REMOTE_HEAD_PROBE_TIMEOUT_MS,
+  )
+  const line = probe.stdout.split('\n').find(l => l.startsWith(`${REVIEW_HEAD_MARKER} `))
+  if (probe.code !== 0 || !line) return cmdFailure('probe', probe)
+  const [, hasHead, hasBase] = line.trim().split(' ')
+  if (hasHead === '1') return null
+  const local = mkdtempSync(join(tmpdir(), 'kovo-review-bundle-'))
+  const ref = `refs/kovo-review/${local.split('-').at(-1)}`
+  const git = (args: string[]) =>
+    runCmd('git', ['-C', reviewed.repoDir, ...args], {
+      cwd: reviewed.repoDir,
+      env,
+      stdinFd: 'ignore',
+      timeoutMs: REMOTE_HEAD_SHIP_TIMEOUT_MS,
+    })
+  let refCreated = false
+  try {
+    const upd = await git(['update-ref', ref, reviewed.sha])
+    if (upd.code !== 0) return cmdFailure('git update-ref', upd)
+    refCreated = true
+    const bundle = join(local, 'head.bundle')
+    const made = await git([
+      'bundle',
+      'create',
+      '-q',
+      bundle,
+      ...(hasBase === '1' ? [`^${reviewed.base}`] : []),
+      ref,
+    ])
+    if (made.code !== 0) return cmdFailure('git bundle', made)
+    const fd = openSync(bundle, 'r')
+    try {
+      const shipped = await ssh(
+        buildHeadShipScript(repoDir, tmpExpr, ref, reviewed.sha, q),
+        fd,
+        REMOTE_HEAD_SHIP_TIMEOUT_MS,
+      )
+      return shipped.code === 0 ? null : cmdFailure('ship', shipped)
+    } finally {
+      closeSync(fd)
+    }
+  } finally {
+    if (refCreated) await git(['update-ref', '-d', ref])
+    rmSync(local, { recursive: true, force: true })
+  }
 }
 
 /**
@@ -127,15 +311,20 @@ function skipNote(n: ProbedNode): string | null {
   return null
 }
 
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err))
-
 /** Ordered reviewer routes plus `notes` (why nodes were skipped). `deps` inject the pool + auth check (tests). */
 export async function planReviewRoutes(
   opts: ReviewRouteOpts,
   deps: ReviewRouteDeps = {},
 ): Promise<ReviewPlan> {
-  const { env, claudeArgs } = opts
-  const local: ReviewRoute = { id: 'local', cmd: 'claude', args: claudeArgs, remote: false }
+  const { env, claudeArgs, reviewed } = opts
+  // The local route runs with cwd = the reviewed checkout (the caller's --cwd): nothing to materialise.
+  const local: ReviewRoute = {
+    id: 'local',
+    cmd: 'claude',
+    args: claudeArgs,
+    remote: false,
+    materialise: async () => null,
+  }
   if (env[LOCAL_REVIEW_ENV] === '1') return { routes: [local], notes: [] }
   const scheduler = await loadScheduler()
   const {
@@ -147,10 +336,16 @@ export async function planReviewRoutes(
   const notes: string[] = []
   const routes: ReviewRoute[] = []
   let headless: PoolNodeConfig[] = []
-  try {
-    headless = loadPool({ env }).filter(n => !n.local && !n.interactive)
-  } catch (err) {
-    notes.push(`pool config unreadable (${errorText(err)})`)
+  if (!COMMIT_SHA_RE.test(reviewed.sha) || !COMMIT_SHA_RE.test(reviewed.base)) {
+    notes.push(
+      `remote: reviewed range ${reviewed.base}..${reviewed.sha} is not a full commit sha pair`,
+    )
+  } else {
+    try {
+      headless = loadPool({ env }).filter(n => !n.local && !n.interactive)
+    } catch (err) {
+      notes.push(`pool config unreadable (${errorText(err)})`)
+    }
   }
   if (headless.length) {
     const { nodes } = await probe({ nodes: headless })
@@ -160,11 +355,9 @@ export async function planReviewRoutes(
     }
     for (const n of rankReviewNodes(nodes, select)) {
       try {
-        const script = buildRemoteReviewScript(
-          remoteLayoutDir(n, 'repo'),
-          opts,
-          scheduler.shellQuote,
-        )
+        const repoDir = remoteLayoutDir(n, 'repo')
+        const tmpExpr = remoteTmpExpr(n.layout ?? {})
+        const script = buildRemoteReviewScript(repoDir, tmpExpr, opts, scheduler.shellQuote)
         const sshArgs = [
           '-o',
           'BatchMode=yes',
@@ -172,11 +365,20 @@ export async function planReviewRoutes(
           `ConnectTimeout=${REMOTE_REVIEW_CONNECT_TIMEOUT_SEC}`,
           ...scheduler.SSH_KEEPALIVE_OPTS,
         ]
+        const host = n.host ?? n.name
+        const sshBin = env.KOVO_SSH_BIN || 'ssh'
+        const target: MaterialiseTarget = { host, repoDir, tmpExpr, sshArgs, sshBin }
+        // Memoized: concurrent shards of one run share a single probe/ship per node.
+        let materialised: Promise<string | null> | null = null
         routes.push({
           id: `remote:${n.name}`,
-          cmd: env.KOVO_SSH_BIN || 'ssh',
-          args: [...sshArgs, '--', n.host ?? n.name, script],
+          cmd: sshBin,
+          args: [...sshArgs, '--', host, script],
           remote: true,
+          materialise: () =>
+            (materialised ??= materialiseHead(target, opts, scheduler.shellQuote).catch(
+              (err: unknown) => `head materialise failed: ${errorText(err)}`,
+            )),
         })
       } catch (err) {
         notes.push(`remote:${n.name} layout invalid (${errorText(err)})`)
