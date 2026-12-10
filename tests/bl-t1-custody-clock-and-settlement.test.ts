@@ -35,7 +35,13 @@ async function startLoopback(
     req.on('end', () => handler(req, body, res))
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
-  disposers.push(() => new Promise<void>(r => srv.close(() => r())))
+  disposers.push(
+    () =>
+      new Promise<void>(r => {
+        srv.closeAllConnections()
+        srv.close(() => r())
+      }),
+  )
   return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
 }
 
