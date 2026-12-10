@@ -50,6 +50,7 @@ import {
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
+  type CodingProveWsSend,
 } from '../../verify/coding-prove/index.ts'
 import type {
   CodingProveHostOptions,
@@ -68,6 +69,7 @@ import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-excha
 import type {
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
+  ProveWebsocketPort,
 } from '../../verify/coding-prove/prove-host-core.ts'
 import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
@@ -280,11 +282,41 @@ function reportSeamVerdict(
   )
 }
 
-/** A proof round's broker custody: the lease-forwarding prove send, the round-end jar disposal, the quiesce port. */
+/**
+ * A proof round's broker custody: the lease-forwarding prove send and `kovo.ws` port, the round-end jar disposal, the
+ * quiesce port.
+ */
 export interface SeamRoundCustody {
   readonly send: SeamProveSend
+  readonly sendWebsocket: ProveWebsocketPort
   readonly endSession: ProveSessionEnd
   readonly originQuiesce: ProveOriginQuiescePort
+}
+
+/**
+ * The seam's `kovo.ws` port: a proof hop's `round_lease` token rides the round broker's worker (the barrier refuses a
+ * token presented under another worker), exactly as the round `send` forwards an HTTP hop's lease; a hop lease passes.
+ */
+function seamWebsocketPort(st: SeamKernelState, workerId: string | null): ProveWebsocketPort {
+  const ws = st.seam.v9WebSocketTransport ?? null
+  if (!ws) return { kind: 'unavailable', reason: 'seam_websocket_transport_absent' }
+  const send: CodingProveWsSend = async (persona, req, quiesce) => {
+    switch (quiesce.kind) {
+      case 'hop_lease':
+        return ws(persona, req, quiesce)
+      case 'round_lease':
+        // An unbound round custody exposes an `unavailable` quiesce port, so no round lease can exist without a worker.
+        if (workerId === null)
+          throw new Error('kovo.ws: a round lease without the seam round broker')
+        return ws(persona, req, {
+          kind: 'round_lease',
+          hold: { workerId, leaseToken: quiesce.leaseToken },
+        })
+      default:
+        return assertNever(quiesce, 'ProveWsQuiesce')
+    }
+  }
+  return { kind: 'bound', send }
 }
 
 /**
@@ -302,6 +334,7 @@ export function createSeamRoundCustody(
     st.bump('kernel.round_custody_unbound')
     return {
       send: proveSend,
+      sendWebsocket: seamWebsocketPort(st, null),
       endSession: () => st.bump('kernel.round_session_unreleased'),
       originQuiesce: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
     }
@@ -346,6 +379,7 @@ export function createSeamRoundCustody(
       send,
       (proveSend as { byteBodies?: true }).byteBodies ? { byteBodies: true as const } : {},
     ),
+    sendWebsocket: seamWebsocketPort(st, workerId),
     endSession,
     originQuiesce,
   }
@@ -369,7 +403,6 @@ export function createSeamKernelPort(
   onOutcome?: CodingProveHostOptions['onOutcome'],
 ): SeamKernelPort {
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
-  const wsTransport = st.seam.v9WebSocketTransport ?? null
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
   // Proof rounds hold their exclusive quiesce lease on the run broker; round end releases it + the round's jar.
@@ -399,9 +432,8 @@ export function createSeamKernelPort(
     kernelSnapshots: seamKernelSnapshotPort(st),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
-    sendWebsocket: wsTransport
-      ? { kind: 'bound', send: wsTransport }
-      : { kind: 'unavailable', reason: 'seam_websocket_transport_absent' },
+    // `kovo.ws` hops of a proof round re-enter the round's quiesce lease on the run broker (as `send` above).
+    sendWebsocket: rounds.sendWebsocket,
     // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser` (absent => every call fails closed).
     browserPort: st.seam.browser
       ? { kind: 'bound', port: st.seam.browser }

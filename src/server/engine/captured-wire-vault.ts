@@ -6,7 +6,7 @@
  * protocol headers such as `next-action`, `rsc`, `next-router-state-tree`, `x-trpc-source`), the verbatim request body
  * with real JSON types (only `SECRET_FIELD_KEY_RE`-keyed fields and registered `NamedSecret` values scrubbed), the
  * response status / headers / body (including Next.js Flight `text/x-component`), the host exchange id, the protocol
- * transport + canonical `OperationKey`, and `M -> R` causal readback links.
+ * transport + canonical `OperationKey`.
  *
  * Credential custody: `cookie`, `authorization`, `proxy-authorization`, `x-api-key` and every
  * `SENSITIVE_HTTP_HEADER_RE` header are dropped; CSRF header VALUES are dropped while the header NAME is kept in
@@ -21,7 +21,6 @@ import {
   type CapturedWireTransport,
   type CapturedWireVaultCounters,
   type CapturedWireVaultPort,
-  type CausalReadbackLink,
 } from '../core/ports/run-graph.ts'
 import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
 import { defaultRuntimeEnv, type RuntimeEnv } from '../core/fx/index.ts'
@@ -45,8 +44,6 @@ const MAX_HEADER_VALUE_BYTES = 8 * 1024
 const MAX_SCRUB_INPUT_BYTES = 256 * 1024
 /** JSON scrub recursion guard; deeper subtrees are scrubbed wholesale (fail-closed). */
 const MAX_SCRUB_DEPTH = 128
-/** `M -> R` association window. */
-const CAUSAL_READBACK_WINDOW_MS = 10 * 60_000
 // kovo-cap: physical:CAPTURED_WIRE_VAULT_PINNED — Tier-0 (Phase-0 + canonical template) frames survive probe churn; they
 // are evicted only past this hard ceiling (4x the Tier-1 budget), and every Phase-0 eviction is counted.
 const PINNED_VAULT_MAX_BYTES = 4 * CAPTURED_WIRE_VAULT_MAX_BYTES
@@ -311,18 +308,6 @@ function transportOf(decoded: string, mediaType: string): CapturedWireTransport 
   return 'rest'
 }
 
-/** Route family: static path prefix before the first parameter; a dotted tRPC procedure folds to its namespace. */
-export function routeFamilyOf(pathTemplate: string): string {
-  const out: string[] = []
-  for (const seg of pathTemplate.split('/').filter(Boolean)) {
-    if (seg.startsWith(':') || seg.startsWith('{')) break
-    out.push(seg)
-  }
-  const last = out.at(-1)
-  if (last && last.includes('.')) out[out.length - 1] = last.split('.', 1)[0]!
-  return `/${out.join('/')}`
-}
-
 const frameBytes = (f: CapturedWireFrame): number =>
   f.pathAndQuery.length +
   (f.rawRequestBody?.length ?? 0) +
@@ -368,7 +353,6 @@ const richnessOf = (f: CapturedWireFrame): number =>
 
 export class CapturedWireVault implements CapturedWireVaultPort {
   private readonly frames = new Map<string, CapturedWireFrame>()
-  private readonly links = new Map<string, CausalReadbackLink[]>()
   private readonly listeners = new Set<(frame: CapturedWireFrame) => void>()
   /** O(1) host `broker_exchanges.id` -> `captureId` index (`getById` resolves both id spaces). */
   private readonly byHostExchangeId = new Map<string, string>()
@@ -380,15 +364,12 @@ export class CapturedWireVault implements CapturedWireVaultPort {
   private phase0Sealed = false
   private phase0Evictions = 0
   private hostIdsIndexed = 0
-  /** Recent successful mutations (oldest first), pruned by `CAUSAL_READBACK_WINDOW_MS` and eviction. */
-  private recentMutations: CapturedWireFrame[] = []
   private readonly runtime: RuntimeEnv
   private seq = 0
   private bytes = 0
   private captured = 0
   private evicted = 0
   private rejected = 0
-  private linkCount = 0
   private runId: string | null = null
   private closed = false
 
@@ -433,12 +414,10 @@ export class CapturedWireVault implements CapturedWireVaultPort {
     this.closed = true
     this.listeners.clear()
     this.frames.clear()
-    this.links.clear()
     this.byHostExchangeId.clear()
     this.phase0Pinned.clear()
     this.canonical.clear()
     this.canonicalIds.clear()
-    this.recentMutations = []
     this.bytes = 0
   }
 
@@ -524,7 +503,6 @@ export class CapturedWireVault implements CapturedWireVaultPort {
     this.bytes += frameBytes(frame)
     this.captured += 1
     this.indexTiers(frame, this.phase0Sealed ? 'live' : 'phase0')
-    this.linkCausal(frame)
     this.evictOverBudget()
     for (const fn of this.listeners) {
       try {
@@ -536,41 +514,6 @@ export class CapturedWireVault implements CapturedWireVaultPort {
       }
     }
     return frame
-  }
-
-  private linkCausal(frame: CapturedWireFrame): void {
-    const horizon = frame.capturedAtMs - CAUSAL_READBACK_WINDOW_MS
-    this.recentMutations = this.recentMutations.filter(
-      m => m.capturedAtMs >= horizon && this.frames.has(m.captureId),
-    )
-    if (frame.isMutation) {
-      if (frame.status >= 200 && frame.status < 400) this.recentMutations.push(frame)
-      return
-    }
-    if (!is2xx(frame.status)) return
-    const family = routeFamilyOf(frame.pathTemplate)
-    const readIds = new Set(frame.entityIds)
-    for (const m of this.recentMutations) {
-      if (m.origin !== frame.origin) continue
-      const shared = m.entityIds.filter(id => readIds.has(id))
-      const familyMatch =
-        frame.transport !== 'graphql' &&
-        frame.transport !== 'next-action' &&
-        m.transport === frame.transport &&
-        family !== '/' &&
-        routeFamilyOf(m.pathTemplate) === family
-      if (shared.length === 0 && !familyMatch) continue
-      const link: CausalReadbackLink = Object.freeze({
-        mutationId: m.captureId,
-        readbackId: frame.captureId,
-        via: shared.length > 0 ? 'entity_id' : 'route_family',
-        sharedEntityIds: Object.freeze(shared),
-      })
-      const list = this.links.get(m.captureId) ?? []
-      list.push(link)
-      this.links.set(m.captureId, list)
-      this.linkCount += 1
-    }
   }
 
   /** Host-id index + Tier-0 membership (Phase-0 pin, canonical richest frame per template key). */
@@ -595,7 +538,6 @@ export class CapturedWireVault implements CapturedWireVaultPort {
 
   private drop(id: string, frame: CapturedWireFrame): void {
     this.frames.delete(id)
-    this.links.delete(id)
     this.bytes -= frameBytes(frame)
     this.evicted += 1
     if (frame.hostExchangeId && this.byHostExchangeId.get(frame.hostExchangeId) === id)
@@ -647,11 +589,6 @@ export class CapturedWireVault implements CapturedWireVaultPort {
     return applyLimit([...byOp.values()], filter.limit)
   }
 
-  /** `M -> R` readbacks observed after mutation `captureId` (empty for unknown / non-mutation frames). */
-  causalReadbacks(captureId: string): CausalReadbackLink[] {
-    return (this.links.get(captureId) ?? []).filter(link => this.frames.has(link.readbackId))
-  }
-
   snapshotCounters(): CapturedWireVaultCounters & CapturedWireVaultTierCounters {
     return Object.freeze({
       'vault.phase0_evictions': this.phase0Evictions,
@@ -662,7 +599,6 @@ export class CapturedWireVault implements CapturedWireVaultPort {
       'autorize.vault.frames_retained': this.frames.size,
       'autorize.vault.frames_evicted': this.evicted,
       'autorize.vault.frames_rejected': this.rejected,
-      'autorize.vault.causal_links': this.linkCount,
       'autorize.vault.bytes_retained': this.bytes,
     })
   }

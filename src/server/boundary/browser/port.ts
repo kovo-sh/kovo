@@ -23,7 +23,7 @@ export interface BrowserScope {
 }
 
 /** The browser surface a provider may drive (no pool/lifecycle controls). */
-export type BrowserHandle = Pick<ScopedBrowser, 'visitPage' | 'visitPages'>
+export type BrowserHandle = Pick<ScopedBrowser, 'visitPage'>
 
 export interface BrowserLease {
   readonly browser: BrowserHandle

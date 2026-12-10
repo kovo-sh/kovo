@@ -73,7 +73,6 @@ describe('browser grant result shape', () => {
               actionResults: (req.actions ?? []).map(a => ({ type: a.type, ok: true })),
               ...result,
             }) as unknown as BrowserVisitResult,
-          visitPages: async () => [],
         },
         close: async () => undefined,
       }),

@@ -46,7 +46,6 @@ import {
   mintExecutionAttestationNonce,
   type PlaywrightBindingSource,
   type PlaywrightBrowserLike,
-  type PlaywrightCdpSession,
   ScopedBrowser,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import {
@@ -957,13 +956,9 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
   })
 })
 
-describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation (formerly r2-ws17-browser-iso)', () => {
+describe('WS-17 scoped-browser attestation and wire placeholder isolation (formerly r2-ws17-browser-iso)', () => {
   /**
-   * WS-17 regression suite for R2-H-20 / H-24, C-8, and H-8 in `src/server/scoped-browser.ts`:
-   *   - R2-H-20 / H-24: Per-run leased browser pool (concurrent runs never close each other's active
-   *     contexts, `releaseRun(runId)` closes only that run's contexts, LRU skips active entries,
-   *     concurrent first use dedupes context creation + serializes via per-runtime lease, and crawl
-   *     failures propagate cleanly instead of being swallowed).
+   * WS-17 regression suite for C-8 and H-8 in `src/server/scoped-browser.ts`:
    *   - C-8: Host-minted isolated-world callback attestation via `page.exposeBinding` (accepts valid
    *     host-minted nonces, rejects unattested title/console/global/DOM sentinels and cross-origin
    *     frames, and never maps unverified `executedSentinels` into `trace.sinks`).
@@ -977,12 +972,6 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
   // ---------------------------------------------------------------------------
 
   type BindingFn = (source: PlaywrightBindingSource, ...args: unknown[]) => unknown
-
-  class FakeCdp implements PlaywrightCdpSession {
-    async send(): Promise<unknown> { return undefined }
-    on(): void { /* no-op */ }
-    async detach(): Promise<void> { /* no-op */ }
-  }
 
   class FakeRoute {
     readonly reqUrl: string
@@ -1136,7 +1125,6 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
       this.pages.push(page)
       return page
     }
-    async newCDPSession(): Promise<FakeCdp> { return new FakeCdp() }
     async close(): Promise<void> { this.closed = true }
   }
 
@@ -1247,234 +1235,6 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
   function basicAuthHeader(username: string, password: string): string {
     return `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`
   }
-
-  // ---------------------------------------------------------------------------
-  // 1. R2-H-20 / H-24: Per-run leased browser pool
-  // ---------------------------------------------------------------------------
-
-  describe('WS-17 R2-H-20 / H-24: per-run leased browser pool', () => {
-    test('concurrent Run A and Run B visits never close each other, and releaseRun(runA) closes only Run A contexts', async (t: TestContext) => {
-      const originA = 'https://tenant-a.fixture.test'
-      const originB = 'https://tenant-b.fixture.test'
-
-      let runAActive!: () => void
-      const runAReady = new Promise<void>(resolve => { runAActive = resolve })
-      let releaseRunAVisit!: () => void
-      const runAGate = new Promise<void>(resolve => { releaseRunAVisit = resolve })
-
-      const fake = new FakeBrowser({
-        onGoto: async (_page, url) => {
-          if (url.includes('tenant-a.fixture.test/hold')) {
-            runAActive()
-            await runAGate
-          }
-        },
-      })
-
-      const browser = new ScopedBrowser(makeFakeBroker(), { launchBrowser: async () => fake.asPlaywright() })
-      t.after(() => browser.close())
-
-      const grantA = makeLabGrant(originA, { tier: 2, allowLocalLab: false })
-      const grantB = makeLabGrant(originB, { tier: 2, allowLocalLab: false })
-
-      // Start Run A and hold it active mid-visit.
-      const visitAPromise = browser.visitPages(
-        [{ origin: originA, pathAndQuery: '/hold', runId: 'run-a', persona: 'admin' }],
-        grantA,
-        AbortSignal.timeout(10_000),
-      )
-      await runAReady
-      assert.equal(browser.getRunActiveLeases('run-a'), 1, 'Run A must hold an active lease while in flight')
-
-      // While Run A is active, Run B runs and completes on its own context.
-      const [resB] = await browser.visitPages(
-        [{ origin: originB, pathAndQuery: '/dashboard', runId: 'run-b', persona: 'viewer' }],
-        grantB,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(resB?.status, 200)
-      assert.equal(fake.contexts.length, 2)
-      const ctxA = fake.contexts[0]!
-      const ctxB = fake.contexts[1]!
-      assert.equal(ctxA.closed, false, 'Run B visit MUST NEVER close Run A active context')
-      assert.equal(ctxA.pages[0]!.closed, false, 'Run B visit MUST NEVER close Run A active page')
-      assert.equal(browser.getRunActiveLeases('run-a'), 1)
-      assert.equal(browser.getRunActiveLeases('run-b'), 0)
-
-      // Calling releaseRun('run-a') while Run A is still active must NOT kill it mid-visit;
-      // it defers closure until Run A's active lease completes.
-      const immediateClosed = await browser.releaseRun('run-a')
-      assert.equal(immediateClosed, 0, 'releaseRun must not tear down an in-flight leased context mid-visit')
-      assert.equal(ctxA.closed, false, 'in-flight Run A context must stay open until its visit finishes')
-      assert.equal(ctxB.closed, false, 'Run B context must remain untouched')
-
-      // Now finish Run A's visit -> Run A completes cleanly AND closes automatically on release.
-      releaseRunAVisit()
-      const [resA] = await visitAPromise
-      assert.equal(resA?.status, 200, 'Run A visit must complete cleanly without being destroyed by Run B')
-      assert.equal(browser.getRunActiveLeases('run-a'), 0)
-      assert.equal(ctxA.closed, true, 'Run A context must close cleanly once its deferred release completes')
-      assert.equal(ctxB.closed, false, 'Run B context must still be open after Run A disposal')
-      assert.equal(browser.getPoolStats().activeContexts, 1)
-
-      // Now start another Run A visit (idle after completion) and verify direct releaseRun('run-a') closes ONLY Run A.
-      await browser.visitPages(
-        [{ origin: originA, pathAndQuery: '/done', runId: 'run-a', persona: 'admin' }],
-        grantA,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(browser.getPoolStats().activeContexts, 2)
-      const ctxA2 = fake.contexts[2]!
-      const closedA = await browser.releaseRun('run-a')
-      assert.equal(closedA, 1)
-      assert.equal(ctxA2.closed, true, 'releaseRun(run-a) must close idle Run A context')
-      assert.equal(ctxB.closed, false, 'releaseRun(run-a) must NOT close Run B context')
-      assert.equal(browser.getPoolStats().activeContexts, 1)
-    })
-
-    test('automatic LRU eviction strictly skips active entries (active > 0) and only evicts idle entries', async (t: TestContext) => {
-      const origins = [
-        'https://lru-1.fixture.test',
-        'https://lru-2.fixture.test',
-        'https://lru-3.fixture.test',
-        'https://lru-4.fixture.test',
-      ]
-      let ready1!: () => void
-      const pReady1 = new Promise<void>(r => { ready1 = r })
-      let release1!: () => void
-      const pGate1 = new Promise<void>(r => { release1 = r })
-
-      let ready2!: () => void
-      const pReady2 = new Promise<void>(r => { ready2 = r })
-      let release2!: () => void
-      const pGate2 = new Promise<void>(r => { release2 = r })
-
-      const fake = new FakeBrowser({
-        onGoto: async (_page, url) => {
-          if (url.includes('lru-1.fixture.test')) { ready1(); await pGate1 }
-          if (url.includes('lru-2.fixture.test')) { ready2(); await pGate2 }
-        },
-      })
-
-      const browser = new ScopedBrowser(makeFakeBroker(), {
-        launchBrowser: async () => fake.asPlaywright(),
-        maxPooledContexts: 2,
-      })
-      t.after(() => browser.close())
-
-      const v1 = browser.visitPages(
-        [{ origin: origins[0]!, pathAndQuery: '/', runId: 'run-1' }],
-        makeLabGrant(origins[0]!, { tier: 2, allowLocalLab: false }),
-        AbortSignal.timeout(10_000),
-      )
-      const v2 = browser.visitPages(
-        [{ origin: origins[1]!, pathAndQuery: '/', runId: 'run-2' }],
-        makeLabGrant(origins[1]!, { tier: 2, allowLocalLab: false }),
-        AbortSignal.timeout(10_000),
-      )
-      await Promise.all([pReady1, pReady2])
-
-      // Both pooled slots are active (size == maxPooledContexts == 2). Run 3 MUST NOT evict either active context.
-      await browser.visitPages(
-        [{ origin: origins[2]!, pathAndQuery: '/', runId: 'run-3' }],
-        makeLabGrant(origins[2]!, { tier: 2, allowLocalLab: false }),
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(fake.contexts[0]!.closed, false, 'active context 1 must NEVER be LRU-evicted')
-      assert.equal(fake.contexts[1]!.closed, false, 'active context 2 must NEVER be LRU-evicted')
-
-      // Release context 2 (now idle) while context 1 stays active; creating context 4 must evict idle entries only.
-      release2()
-      await v2
-      await browser.visitPages(
-        [{ origin: origins[3]!, pathAndQuery: '/', runId: 'run-4' }],
-        makeLabGrant(origins[3]!, { tier: 2, allowLocalLab: false }),
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(fake.contexts[0]!.closed, false, 'active context 1 must still be spared by LRU eviction')
-      assert.ok(
-        fake.contexts[1]!.closed || fake.contexts[2]!.closed,
-        'idle contexts must be reclaimed by LRU eviction once active === 0',
-      )
-
-      release1()
-      const [res1] = await v1
-      assert.equal(res1?.status, 200)
-    })
-
-    test('concurrent same-key first use creates 1 context, serializes visits via lease, and propagates crawl failures', async (t: TestContext) => {
-      const origin = 'https://serial.fixture.test'
-      let inFlight = 0
-      let maxConcurrent = 0
-      const order: string[] = []
-      const seenAssignments: Array<{ path: string; assignmentId?: string }> = []
-
-      const broker = makeFakeBroker(async req => {
-        seenAssignments.push({ path: req.pathAndQuery, assignmentId: req.assignmentId })
-        if (req.pathAndQuery === '/denied') {
-          throw new BrokerDenied('Explicit broker denial for /denied')
-        }
-        return fakeExchange(req)
-      })
-
-      const fake = new FakeBrowser({
-        onNewContext: async () => {
-          // Yield across microtasks/timers to expose any concurrent first-use race.
-          await new Promise(resolve => setTimeout(resolve, 20))
-        },
-        onGoto: async (_page, url) => {
-          inFlight += 1
-          maxConcurrent = Math.max(maxConcurrent, inFlight)
-          order.push(`start:${new URL(url).pathname}`)
-          await new Promise(resolve => setTimeout(resolve, 25))
-          order.push(`end:${new URL(url).pathname}`)
-          inFlight -= 1
-        },
-      })
-
-      const browser = new ScopedBrowser(broker, { launchBrowser: async () => fake.asPlaywright() })
-      t.after(() => browser.close())
-
-      const grant = makeLabGrant(origin, { tier: 2, allowLocalLab: false })
-      const [res1, res2] = await Promise.all([
-        browser.visitPages([{ origin, pathAndQuery: '/first', runId: 'run-serial', persona: 'admin', assignmentId: 'a-1' }], grant, AbortSignal.timeout(10_000)),
-        browser.visitPages([{ origin, pathAndQuery: '/second', runId: 'run-serial', persona: 'admin', assignmentId: 'a-2' }], grant, AbortSignal.timeout(10_000)),
-      ])
-
-      assert.equal(browser.getPoolStats().contextsCreated, 1, 'concurrent first use must create exactly 1 BrowserContext')
-      assert.equal(maxConcurrent, 1, 'per-runtime lease must serialize concurrent visits on the same context')
-      assert.equal(res1[0]?.status, 200)
-      assert.equal(res2[0]?.status, 200)
-      assert.deepEqual(
-        seenAssignments.sort((a, b) => a.path.localeCompare(b.path)),
-        [
-          { path: '/first', assignmentId: 'a-1' },
-          { path: '/second', assignmentId: 'a-2' },
-        ],
-      )
-      assert.equal(order[0]!.replace('start:', ''), order[1]!.replace('end:', ''), 'first leased visit must finish before second starts')
-      assert.equal(browser.getRunActiveLeases('run-serial'), 0)
-
-      // Crawl failure propagation: BrokerDenied on primary navigation must reject cleanly (never swallowed)
-      // and release the lease so subsequent visits succeed.
-      await assert.rejects(
-        () => browser.visitPages(
-          [{ origin, pathAndQuery: '/denied', runId: 'run-serial', persona: 'admin', assignmentId: 'a-fail' }],
-          grant,
-          AbortSignal.timeout(10_000),
-        ),
-        /Explicit broker denial for \/denied/,
-      )
-      assert.equal(browser.getRunActiveLeases('run-serial'), 0, 'failed visit must still release its runtime lease')
-
-      const [recovered] = await browser.visitPages(
-        [{ origin, pathAndQuery: '/after-error', runId: 'run-serial', persona: 'admin', assignmentId: 'a-ok' }],
-        grant,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(recovered?.status, 200)
-    })
-  })
 
   // ---------------------------------------------------------------------------
   // 2. C-8: Host-minted isolated-world callback attestation
@@ -1747,14 +1507,14 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
         },
       }
 
-      const visitPromise = browser.visitPages(
-        [{ origin: allowedOrigin, pathAndQuery: '/app', runId: 'run-h8', persona: 'admin', sessionBundle: bundle }],
+      const visitPromise = browser.visitPage(
+        { origin: allowedOrigin, pathAndQuery: '/app', runId: 'run-h8', persona: 'admin', sessionBundle: bundle },
         grant,
         AbortSignal.timeout(15_000),
       )
       await visitReady
 
-      assert.ok(captured.proxyConfig, 'pooled context must receive per-context loopback proxy config')
+      assert.ok(captured.proxyConfig, 'visit context must receive per-visit loopback proxy config')
       const proxyConfig = captured.proxyConfig!
       const sidInBrowser = hydratedCookies.find(c => c.name === 'session_id')
       const csrfInBrowser = hydratedCookies.find(c => c.name === 'sdk_csrf')
@@ -1823,8 +1583,8 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
       assert.ok(!String(offSrv.received[0]!.headers.cookie ?? '').includes(String(sidInBrowser!.value)))
 
       releaseVisit()
-      const [visitRes] = await visitPromise
-      assert.equal(visitRes?.status, 200)
+      const visitRes = await visitPromise
+      assert.equal(visitRes.status, 200)
     })
   })
 })

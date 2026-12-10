@@ -21,8 +21,10 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { BrowserLaunchUnavailableError } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import {
+  BrowserLaunchUnavailableError,
+  launchChromium,
+} from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import { hydrateContextSession } from '../src/server/boundary/browser/scoped-browser-context-capture.ts'
 import type { PlaywrightContext } from '../src/server/boundary/browser/scoped-browser-types.ts'
@@ -549,20 +551,17 @@ describe('persona header hydration', () => {
 
 // ---------------------------------------------------------------------------------------------
 
-describe('browser pool launch failures', () => {
-  test('the browser pool wraps launch failures in BrowserLaunchUnavailableError, preserving message, code, and cause', async () => {
+describe('browser launch failures', () => {
+  test('launchChromium wraps launch failures in BrowserLaunchUnavailableError, preserving message, code, and cause', async () => {
     const original = Object.assign(new Error('spawn headless_shell ENOENT'), { code: 'ENOENT' })
-    const pool = new ScopedBrowser({} as RequestBrokerType, {
-      launchBrowser: async () => {
+    const err = await launchChromium({
+      launch: async () => {
         throw original
       },
-    })
-    const err = await (pool as unknown as { ensurePoolBrowser(): Promise<unknown> })
-      .ensurePoolBrowser()
-      .then(
-        () => assert.fail('launch should reject'),
-        (e: unknown) => e,
-      )
+    }).then(
+      () => assert.fail('launch should reject'),
+      (e: unknown) => e,
+    )
     assert.ok(err instanceof BrowserLaunchUnavailableError)
     assert.equal(err.message, original.message)
     assert.equal(err.code, 'ENOENT')

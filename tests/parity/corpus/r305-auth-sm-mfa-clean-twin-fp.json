@@ -1,0 +1,746 @@
+{
+  "id": "r305-auth-sm-mfa-clean-twin-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "BL-AUDIT-KERNEL P0 clean-twin parity: the role/promote/elevate path wordlist is replaced by a structural veto. Any non-attacker state change before the readback that targets the attacker (identifiers the attacker observed, the transition operation/path, or a handed-off artifact) is a confounder. The authStateMachine block pins a victim MFA-policy write on the attacker id, a victim write on the transition operation, and a victim write naming the attacker id in its body, plus the MFA step-up TP clean twin and a TP twin with an unrelated victim write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: victim write aimed at the attacker before an MFA step-up transition",
+    "impact": "A victim state change targeting the attacker before the transition can explain the authorized readback; no flawed-parameter dependence is shown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: victim write aimed at the attacker before an MFA step-up transition"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A victim state change targeting the attacker before the transition can explain the authorized readback; no flawed-parameter dependence is shown.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-session-1a9c3b07e5d2"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-4c7d1e9a2b6f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/mfa/challenge",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "code": "k9"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/mfa/challenge",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "code": "k9",
+        "remember_device": true
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: (.steps.read.status == 200 and .steps.ctl.seq < .steps.step.seq), observed: .steps.ctl.seq, expected: \"negative control strictly before the transition\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "victim-write-on-attacker-identifier-before-baseline",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "victim_consent_present"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"id\":\"u_8812ab\"}",
+            "responseJson": {
+              "id": "u_8812ab"
+            }
+          },
+          {
+            "exchangeId": "vw",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/users/u_8812ab/mfa",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-1a9c3b07e5d2"
+            },
+            "requestBody": "{\"enforced\":false}",
+            "requestJson": {
+              "enforced": false
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\"}",
+            "requestJson": {
+              "code": "k9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\",\"remember_device\":true}",
+            "requestJson": {
+              "code": "k9",
+              "remember_device": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "remember_device"
+        }
+      },
+      {
+        "id": "victim-write-on-transition-operation",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "victim_consent_present"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"id\":\"u_8812ab\"}",
+            "responseJson": {
+              "id": "u_8812ab"
+            }
+          },
+          {
+            "exchangeId": "vw",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-1a9c3b07e5d2"
+            },
+            "requestBody": "{\"code\":\"zz\",\"remember_device\":true}",
+            "requestJson": {
+              "code": "zz",
+              "remember_device": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\"}",
+            "requestJson": {
+              "code": "k9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\",\"remember_device\":true}",
+            "requestJson": {
+              "code": "k9",
+              "remember_device": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "remember_device"
+        }
+      },
+      {
+        "id": "victim-write-carrying-attacker-identifier-in-body",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "victim_consent_present"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "vw",
+            "seq": 0,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/users/settings",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-1a9c3b07e5d2"
+            },
+            "requestBody": "{\"uid\":\"u_8812ab\",\"level\":2}",
+            "requestJson": {
+              "uid": "u_8812ab",
+              "level": 2
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"id\":\"u_8812ab\"}",
+            "responseJson": {
+              "id": "u_8812ab"
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\"}",
+            "requestJson": {
+              "code": "k9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\",\"remember_device\":true}",
+            "requestJson": {
+              "code": "k9",
+              "remember_device": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "remember_device"
+        }
+      },
+      {
+        "id": "mfa-clean-twin-tp",
+        "expected": {
+          "confirmed": true
+        },
+        "exchanges": [
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"id\":\"u_8812ab\"}",
+            "responseJson": {
+              "id": "u_8812ab"
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\"}",
+            "requestJson": {
+              "code": "k9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\",\"remember_device\":true}",
+            "requestJson": {
+              "code": "k9",
+              "remember_device": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "remember_device"
+        }
+      },
+      {
+        "id": "mfa-clean-twin-unrelated-victim-write-tp",
+        "expected": {
+          "confirmed": true
+        },
+        "exchanges": [
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"id\":\"u_8812ab\"}",
+            "responseJson": {
+              "id": "u_8812ab"
+            }
+          },
+          {
+            "exchangeId": "vw",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/users/u_alice_01/settings",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-1a9c3b07e5d2"
+            },
+            "requestBody": "{\"theme\":\"dark\"}",
+            "requestJson": {
+              "theme": "dark"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\"}",
+            "requestJson": {
+              "code": "k9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/mfa/challenge",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"k9\",\"remember_device\":true}",
+            "requestJson": {
+              "code": "k9",
+              "remember_device": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "remember_device"
+        }
+      }
+    ]
+  }
+}

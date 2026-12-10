@@ -10,7 +10,6 @@ import { describe, test } from 'node:test'
 import {
   BrokerDenied,
   RequestBroker,
-  type BrokerExchangeResult,
   type BrokerHttpRequest,
   type Grant,
 } from '../src/server/boundary/transport/broker.ts'
@@ -18,7 +17,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import { isLogoutPath } from '../src/server/boundary/transport/session-destructive-path.ts'
-import { ProbeRunner } from '../src/server/discovery/surface/surface-engine-runner.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const LOGOUT_PATHS = ['/logout', '/signout', '/auth/logout', '/api/v1/sign-out']
@@ -193,37 +191,6 @@ describe('RequestBroker persona logout guard (redirect hop)', () => {
         { path: '/logout', auth: undefined },
         { path: '/logout', auth: 'Bearer owner-token-0123456789' },
       ],
-    )
-  })
-})
-
-describe('passive discovery skips authenticated logout paths', () => {
-  test('surface ProbeRunner refuses persona logout probes without spending budget', async () => {
-    const sent: string[] = []
-    const broker = {
-      executeHttp: async (req: BrokerHttpRequest) => {
-        sent.push(req.pathAndQuery)
-        return { status: 200 } as BrokerExchangeResult
-      },
-    } as unknown as RequestBroker
-    const grant = { origin: APP_ORIGIN } as unknown as Grant
-    const runner = new ProbeRunner(broker, grant, AbortSignal.timeout(5_000), 10, 'org_a_owner')
-    for (const path of LOGOUT_PATHS) {
-      const res = await runner.send({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: path })
-      assert.equal(res.ok, false, path)
-      assert.equal(res.ok ? '' : res.kind, 'denied', path)
-    }
-    assert.equal(runner.sent, 0)
-    assert.equal(
-      (await runner.send({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/metric' })).ok,
-      true,
-    )
-    assert.deepEqual(sent, ['/metric'])
-
-    const anon = new ProbeRunner(broker, grant, AbortSignal.timeout(5_000), 10)
-    assert.equal(
-      (await anon.send({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/logout' })).ok,
-      true,
     )
   })
 })

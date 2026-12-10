@@ -20,7 +20,7 @@ import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/br
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec, verifyReplaySpecInline } from '../src/server/verify/replay/replay-verifier.ts'
+import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { assignments as assignmentsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -549,38 +549,6 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
       assert.ok(!JSON.stringify(ex).includes(origJwt), `Original JWT leaked in exchange for ${mut.kind}`)
       assert.ok(!JSON.stringify(ex).includes(wireJwt), `Mutated JWT leaked in exchange for ${mut.kind}`)
     }
-
-    // Inline verifier feedback scrubs both original and empty-signature mutated JWT
-    const inline = await verifyReplaySpecInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'auth_protocol_proof',
-        origin: fx.origin,
-        protocol: 'jwt',
-        title: 'JWT alg_none redaction',
-        category: 'broken-access-control',
-        cwe: 'CWE-347',
-        severity: 'high',
-        severityRationale: 'Test dynamic JWT redaction in InlineVerifyFeedback.',
-        impact: 'Token bypass',
-        remediation: 'Reject alg=none',
-        recheckInstructions: 'Replay',
-        steps: [
-          { id: 'c1', role: 'control', description: 'valid', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_p' } },
-          { id: 'p1', role: 'probe', description: 'alg_none', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_p', authMutation: { kind: 'alg_none' } } },
-        ],
-        assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.bodyPreview, expected: "redacted" }',
-      },
-      broker,
-      backend: createJqBackend(),
-      grant,
-      signal: sig,
-    })
-    assert.ok(!JSON.stringify(inline).includes(origJwt))
-    assert.ok(!JSON.stringify(inline).includes(mutatedTokens[0]))
   })
 })
 

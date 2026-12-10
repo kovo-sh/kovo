@@ -62,7 +62,7 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import * as tables from '../src/server/storage/schema.ts'
-import { cleanupRunFilesOnDisk, isDeadRunFkError } from '../src/server/storage/store-session.ts'
+import { cleanupRunFilesOnDisk } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -484,13 +484,6 @@ describe('run-id vault threading and batched flush', () => {
     assert.equal(store.getExchange(runB.id, exB3.id)?.pathAndQuery, '/runB/after-recovery')
     assert.equal(store.run(runB.id).spentRequests, 3)
 
-    // Verify helper classification: FK / Run not found are dead-run errors, generic I/O errors are NOT
-    assert.equal(isDeadRunFkError(new Error('FOREIGN KEY constraint failed')), true)
-    assert.equal(isDeadRunFkError(Object.assign(new Error('constraint'), { code: 'SQLITE_CONSTRAINT_FOREIGNKEY' })), true)
-    assert.equal(isDeadRunFkError(Object.assign(new Error('constraint'), { errcode: 787 })), true)
-    assert.equal(isDeadRunFkError(new Error('Run not found.')), true)
-    assert.equal(isDeadRunFkError(new Error('SQLITE_IOERR: disk I/O error')), false)
-    assert.equal(isDeadRunFkError(new Error('database or disk is full')), false)
   })
 
   test('M-16: flushNow still rethrows genuine non-FK storage errors instead of swallowing them', t => {

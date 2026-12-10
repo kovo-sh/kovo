@@ -4,9 +4,7 @@
  *     (both legs destroyed, `kill_switch_active` recorded, zero upstream bytes after the trip);
  *   - a flow that outlives `DEFAULT_MAX_TUNNEL_LIFETIME_MS` records `tunnel_lifetime_exceeded`
  *     before both legs are destroyed (never a silent close);
- *   - `LoopbackProxyContextBinding.severAll()` / `unregister()` close only that binding's sockets;
- *   - releasing a pooled browser lease severs the binding and navigates the page to `about:blank`
- *     before the grant is cleared.
+ *   - `LoopbackProxyContextBinding.severAll()` / `unregister()` close only that binding's sockets.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -17,9 +15,6 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import type { EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { PooledRuntime } from '../src/server/boundary/browser/scoped-browser-pool.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../src/server/run-safety-budgets.ts'
 
@@ -239,61 +234,5 @@ describe('loopback proxy per-binding socket isolation', () => {
     tunnelA2.socket.write('a2')
     assert.equal(await tunnelA2.next(), 'ECHO:a2')
     tunnelA2.socket.destroy()
-  })
-})
-
-describe('pooled browser lease release isolation', () => {
-  test('releaseRuntimeLease severs the binding and blanks the page before clearing the grant', async () => {
-    const calls: string[] = []
-    const scoped = new ScopedBrowser({} as RequestBroker)
-    const owner = Symbol('lease')
-    const runtime = {
-      key: 'k',
-      runId: undefined,
-      origin: 'https://app.example',
-      context: { close: async () => undefined },
-      page: {
-        goto: async (url: string) => {
-          calls.push(`goto:${url}:grant=${runtime.activeGrant ? 'set' : 'cleared'}`)
-          return null
-        },
-        close: async () => undefined,
-      },
-      proxyBinding: {
-        severAll: () => calls.push(`severAll:grant=${runtime.activeGrant ? 'set' : 'cleared'}`),
-        unregister: () => calls.push('unregister'),
-      },
-      wireVault: { clear: () => undefined },
-      sockets: new Map([['ws-1', {}]]),
-      cdp: null,
-      active: {},
-      activeGrant: {},
-      activeAllowLocalLab: false,
-      activeAttestor: null,
-      activeLeases: 1,
-      leaseOwner: owner,
-      leaseQueue: [],
-      closeOnRelease: false,
-      closed: false,
-      lastUsed: 0,
-    } as unknown as PooledRuntime
-    const release = (
-      scoped as unknown as {
-        releaseRuntimeLease(r: PooledRuntime, o: symbol): Promise<void>
-      }
-    ).releaseRuntimeLease.bind(scoped)
-
-    await release(runtime, Symbol('not-owner'))
-    assert.equal(calls.length, 0, 'non-owner release is a no-op')
-
-    await release(runtime, owner)
-    assert.deepEqual(calls.slice(0, 2), ['severAll:grant=set', 'goto:about:blank:grant=set'])
-    assert.ok(
-      calls.includes('severAll:grant=cleared'),
-      'tunnels opened during blanking are severed',
-    )
-    assert.equal(runtime.sockets.size, 0, 'WebSocket capture cleared')
-    assert.equal(runtime.activeGrant, null)
-    assert.equal(runtime.leaseOwner, null)
   })
 })

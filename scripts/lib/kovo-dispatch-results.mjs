@@ -28,6 +28,7 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
+import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
@@ -183,11 +184,19 @@ function mergeOutcome(r, prefix) {
 
 /**
  * Merge-failure `detail` of a job row: a red-main block is reported distinctly (`blocked-red-main`) so
- * `--dag` can wait for `main-red.lock` to clear and re-merge instead of skipping every dependent.
+ * `--dag` can wait for `main-red.lock` to clear and re-merge instead of skipping every dependent. A
+ * merge-train ticket still queued at the wait deadline (`still-queued`) is not landed (dependents skip) but
+ * is never `merge-failed`: auto-repair must not re-dispatch a branch the queue still owns.
  */
 export const MERGE_FAILED = 'merge-failed'
 export const BLOCKED_RED_MAIN = 'blocked-red-main'
+export const STILL_QUEUED = 'still-queued'
+/** Wire status token of a merge result line (`merge-stream: <STATUS> ...` / `merge-train: <STATUS> ...`). */
+const MERGE_LINE_STATUS = /^merge-(?:stream|train): ([A-Z_]+)\b/
 export function mergeFailureDetail(merge) {
+  // A merge-train outcome carries `status`; a merge-stream.sh result carries only its status line.
+  const status = merge?.status ?? MERGE_LINE_STATUS.exec(merge?.line ?? '')?.[1]
+  if (status === MERGE_STATUS.STILL_QUEUED) return STILL_QUEUED
   const text = `${merge?.line ?? ''}\n${merge?.summary ?? ''}`
   return classifyMergeFailure(text).reason === 'red-main' ? BLOCKED_RED_MAIN : MERGE_FAILED
 }
@@ -667,10 +676,9 @@ export async function runJobDone(argv, deps = {}) {
       result.detail = review.detail
     } else if (job.autoMerge) {
       if (!formatFirst) preGate()
-      // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
+      // Pre-enqueue check (merged with main): a conflict / tsc / impacted-test failure becomes a merge-failed row.
       const pre = preEnqueueCheckJob(job, {
         repoRoot: ctx.repoRoot,
-        remote: node !== 'local',
         git,
         say,
         env,

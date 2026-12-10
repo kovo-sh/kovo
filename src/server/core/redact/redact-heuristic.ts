@@ -244,14 +244,19 @@ export function scrubSensitiveSubtree(value: unknown): unknown {
   return value
 }
 
-/** Per-pass scrubbers for one structural JSON walk (secret-only redaction or the ZDR PII layer). */
-interface JsonLeafScrub {
+/** Per-key walk decision: recurse normally, omit the key, or keep a caller-scrubbed subtree verbatim. */
+export type JsonSubtreeAction = 'walk' | 'drop' | { readonly value: unknown }
+
+/** Per-pass scrubbers for one structural JSON walk (secret-only redaction, export policy, or the ZDR PII layer). */
+export interface JsonLeafScrub {
   /** Scrubs a decoded string leaf AND every object key. */
   readonly text: (value: string) => string
   /** Scrubs the literal text of a number / boolean leaf; a changed literal becomes its redacted string. */
   readonly literal: (literal: string) => string
   /** PII-named key class (ZDR) whose scalar becomes `[pii:redacted]`; `null` when the pass has none. */
   readonly piiKey: RegExp | null
+  /** Per-key override (e.g. verified SARIF fix code); credential-named keys always scrub. `null`: walk every key. */
+  readonly subtree: ((key: string, value: unknown) => JsonSubtreeAction) | null
 }
 
 /**
@@ -274,16 +279,20 @@ export function redactJsonTree<T>(value: T, scrub: JsonLeafScrub): T {
     const src = value as Record<string, unknown>
     const out = createSafeRedactedObject<Record<string, unknown>>(src)
     for (const [k, v] of Object.entries(src)) {
+      const action = scrub.subtree ? scrub.subtree(k, v) : 'walk'
+      if (action === 'drop') continue
       defineSafeOwnProperty(
         out,
         scrub.text(k),
         sensitiveCredentialKeyPattern.test(k) || SENSITIVE_HTTP_HEADER_RE.test(k)
           ? scrubSensitiveSubtree(v)
-          : scrub.piiKey?.test(k)
-            ? typeof v === 'string' || typeof v === 'number'
-              ? '[pii:redacted]'
-              : scrubSensitiveSubtree(v)
-            : redactJsonTree(v, scrub),
+          : action !== 'walk'
+            ? action.value
+            : scrub.piiKey?.test(k)
+              ? typeof v === 'string' || typeof v === 'number'
+                ? '[pii:redacted]'
+                : scrubSensitiveSubtree(v)
+              : redactJsonTree(v, scrub),
       )
     }
     return out as T
@@ -291,7 +300,11 @@ export function redactJsonTree<T>(value: T, scrub: JsonLeafScrub): T {
   return value
 }
 
-function secretJsonScrub(secrets: readonly NamedSecret[], forExport: boolean): JsonLeafScrub {
+/** Secret-only leaf scrubbers (`forExport` adds the signed-URL query-param scrub to every string). */
+export function secretJsonScrub(
+  secrets: readonly NamedSecret[],
+  forExport: boolean,
+): JsonLeafScrub {
   const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
   return {
     text: forExport
@@ -299,6 +312,7 @@ function secretJsonScrub(secrets: readonly NamedSecret[], forExport: boolean): J
       : text => redactWithMatcher(text, matcher),
     literal: literal => (matcher ? matcher.redact(literal) : literal),
     piiKey: null,
+    subtree: null,
   }
 }
 

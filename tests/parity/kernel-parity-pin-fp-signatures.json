@@ -4,6 +4,8 @@
     "account-alias-sibling-session-admin-tenant-terminal-fp",
     "account-alias-sibling-session-second-account-fp",
     "account-alias-two-nonadmin-sessions-fp",
+    "blk-p1-cred-prov-sentinel-envelope-status-fp",
+    "blk-p1-cred-prov-sentinel-same-schema-denial-fp",
     "c8-fp-graphql-unauthenticated-envelope-probe-id-echo",
     "dual-pivot-admin-session-bac-terminal-fp",
     "dual-pivot-own-slug-reflected-terminal-fp",
@@ -83,6 +85,8 @@
     "authz-untenanted-public-post-lone-probe-fp",
     "bfla-in-policy-fp",
     "boundary-same-persona-sibling-object-403-fp",
+    "c21-r305-opir-args-gql-array-past-item-cap-fp",
+    "c21-r305-opir-args-gql-inline-list-past-item-cap-fp",
     "c21-r305-tenancy-baseline-pre-anchor-fp",
     "c21-tenancy-baseline-anon-200-fp",
     "c21-tenancy-baseline-no-context-diff-fp",
@@ -160,6 +164,9 @@
     "missing-auth-unconditional-login-bounce-guard-fp",
     "r3-14-claude-bypass-review-fp"
   ],
+  "claims/confirmation+impact+terminal_impact_unproven": [
+    "r305-blk-p1-smuggling-label-5xx-exemption-fp"
+  ],
   "claims/confirmation+impact": [
     "c51-r305-erroring-variant-structural-diff-fingerprint-fp",
     "cmdi-cross-family-fp",
@@ -185,6 +192,7 @@
     "mk-c5j-host-fact-samesite-origin-binding-fp",
     "r3-12-claude-bypass-review-fp",
     "r305-bl3-k1-gql-fragment-spread-mutation-echo-fp",
+    "r305-blfa-reflection-truncated-control-noise-fp",
     "r305-c31-host-fact-log-multiplex-body-drop-fp",
     "r305-c31-review-graphql-batch-third-sibling-echo-fp",
     "single-hop-own-resource-transition-business-logic-fp",
@@ -241,6 +249,7 @@
     "v11-k2a-field-scope-typename-mismatch-fp"
   ],
   "intra_tenant_rbac_bfla/after_read_patch_not_benign": [
+    "v10-intra-tenant-rbac-r305-blk-p1-priv-alias-readback-patch-fp",
     "v10-kern-enum-role-header-value-patch-fp",
     "v10-kern-enum-role-nonbenign-patch-fp"
   ],
@@ -403,13 +412,18 @@
     "peer-isolation-relay-truncated-baseline-fp",
     "r3-05-auth-state-machine-fp",
     "r3-05-auth-state-machine-opus-echoed-session-fp",
-    "r3-05-da2-k1-auth-control-post-transition-fp",
     "r3-05-compute-expr-prg-store-fp",
     "r3-05-compute-expr-prg-validation-bounce-fp",
     "r3-05-compute-expr-stored-bare-operand-fp",
+    "r3-05-compute-expr-stored-calc-slot-edge-fp",
+    "r3-05-compute-expr-stored-formula-cell-fp",
     "r3-05-compute-expr-two-step-fp",
+    "r3-05-da2-k1-auth-control-post-transition-fp",
     "r3-05-file-boundary-opus-path-embedded-sentinel-fp",
     "r3-05-file-boundary-sentinel-fp",
+    "r305-auth-sm-encoded-param-fp",
+    "r305-auth-sm-get-action-link-fp",
+    "r305-auth-sm-mfa-clean-twin-fp",
     "r305-c32-causal-completion-order-fp",
     "r305-c32-causal-intervening-grant-fp",
     "r305-c32-causal-t3a-404-create-200-fp",
@@ -481,10 +495,12 @@
     "r3-05-mass-assign-writer-authority-mismatch-fp",
     "r3-05-rpc-disposable-twin-delete-fp",
     "r3-05-rpc-disposable-twin-opus-readback-principal-fp",
+    "r305-blk-p1-identity-binding-nested-attacker-ident-grant-fp",
     "r305-c32-causal-pre-window-owner-member-patch-fp",
     "r305-c32-causal-t3a-workspace-switch-fp",
     "r305-c32-causal-t3b-owner-only-edit-view-fp",
     "r305-c32-causal-t3b-team-readable-announcement-fp",
+    "r305-k3-lattice-deep-body-epoch-counter-drop-fp",
     "r305-k3-stepup-readback-reflection-fp",
     "r305-k3-stepup-rebind-not-fresh-fp",
     "r305-k3-stepup-rotation-echoed-fp",
@@ -492,10 +508,12 @@
     "r305-k3-stepup-sibling-dominance-fp",
     "r305-k4-binding-not-persisted-fp",
     "r305-rar-artifact-not-validated-fp",
+    "r305-rar-bogus-csrf-confound-fp",
     "r305-rar-concurrent-not-sequential-fp",
     "r305-rar-minted-credential-not-live-fp",
     "r305-rar-replay-not-fresh-mint-fp",
     "r305-rar-review-ambient-live-credential-fp",
+    "r305-rar-review-nonce-only-bogus-diff-fp",
     "r305-rar-review-throttled-bogus-control-fp",
     "r305-rar-rotation-not-declared-fp"
   ],
@@ -525,8 +543,10 @@
     "c23-fp-cors-bearer-only-no-ambient-credential",
     "c23-fp-cors-non-canary-origin-reflection",
     "c23-fp-cors-public-endpoint-anon-identical",
+    "c23-fp-cors-sniffed-xml-anon-control-entity-refused",
     "c23-fp-cors-samesite-lax-no-browser-witness",
     "c23-fp-cors-wildcard-acao-with-credentials",
+    "c23-fp-cors-xml-anon-control-tokenizer-refused",
     "c23-fp-redirect-internal-same-origin",
     "c23-fp-revocation-non-monotonic-sequence",
     "c23-fp-revocation-public-resource-anon-reads",
@@ -539,6 +559,7 @@
     "r305-c23-fp-conservation-burst-workload-not-serial-twin",
     "r305-c23-fp-conservation-replay-beyond-serial-multiplicity",
     "r305-c23-fp-cors-ambient-auth-preflighted-method",
+    "r305-c23-fp-cors-private-leaf-echo-and-escaped-public-copy",
     "r305-c23-fp-multipart-disposition-param-smuggling",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
@@ -554,6 +575,7 @@
     "r3-05-oob-custody-async-readback-window-fp",
     "r3-05-oob-custody-imds-attribution-fp",
     "r3-05-oob-custody-late-readback-receipt-fp",
+    "r3-05-oob-custody-misaligned-encoded-echo-fp",
     "r3-05-oob-custody-readback-imds-fp"
   ],
   "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only": [
@@ -794,6 +816,7 @@
     "r3-h4-junk-bearer-control-fp",
     "r305-34-refused-mutation-decoy-anchor-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
+    "r305-blkp1-mint-readback-caller-owner-leaf-fp",
     "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
     "r305-codec-jsonrpc-anon-dup-id-public-veto-fp",
     "r305-flight-text-chunk-forged-denial-control-fp",
@@ -857,6 +880,7 @@
     "v8-m2-claude-bypass-review-fp"
   ],
   "terminal_impact/v8_oracle_economic_conservation": [
+    "blk-p1-post-probe-denied-control-forged-credit-fp",
     "mk-c4b-unresolvable-econ-action-fp",
     "r9-kernel-econ-guard-opus-bypass-fp"
   ],

@@ -61,7 +61,8 @@ import {
   type ReceiptTranscriptEntry,
   type ReceiptVerification,
 } from '../src/server/proof-receipt.ts'
-import { retestPersistedAgentScript, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestPersistedAgentScript } from '../src/server/verify/script/agent-script-proof.ts'
 import type { RetestFailureReason, RetestHealthAssessment } from '../src/server/retest-health.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,

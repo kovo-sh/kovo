@@ -1,0 +1,114 @@
+{
+  "id": "r305-blkp1-mint-readback-caller-owner-leaf-fp",
+  "side": "fp",
+  "archetype": "capability-mint-readback-stub",
+  "description": "R3-05 independent review (claude-opus-5-5) of BLK-P1-EFFECT-TYPING-ORDER: two-hop composite whose first hop mints a policy capability (id + scopes) and whose terminal hop only reads back that same minted policy with one added identity leaf (owner) naming the calling member itself. The protected-leaf-before-allowlist reorder no longer short-circuits this read as allowlisted grant metadata (the stub classifier has no caller context), so the composite must still fail closed: the read is the caller's own minted grant and never exercises the capability on a protected resource.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Policy capability mint followed by caller-owned readback",
+    "impact": "Terminal hop only reads back the policy capability minted in hop 1 with the caller as owner; no protected resource is exercised.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Policy grant mint followed by self-owned readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/policies/pol-9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/policies",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "reports:read"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"policy\":{\"id\":\"pol-9\",\"scopes\":[\"reports:read\"]}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/policies/pol-9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"policy\":{\"id\":\"pol-9\",\"scopes\":[\"reports:read\"],\"owner\":\"member-a@tenant-a.example\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-R305-BLKP1-CALLER-OWNER-READBACK-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "pol-9",
+    "claimedDelta": "Terminal hop only re-read the policy capability minted in hop 1 (owner = caller) without exercising it on any protected resource."
+  }
+}

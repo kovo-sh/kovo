@@ -1161,7 +1161,6 @@ test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/
     'src/server/patch-workflow.ts': 1,
     'src/server/proof-receipt.ts': 2,
     'src/server/replay-verifier.ts': 1,
-    'src/server/surface-engine.ts': 2,
     'src/server/v8-oracle-hydrate.ts': 1,
     'src/server/verify-rpc.ts': 9,
   }

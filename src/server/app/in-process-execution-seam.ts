@@ -241,7 +241,10 @@ function mountCellRepo(
   }
 }
 
-/** Project (+ its repo mount) and an approved run; a failed approval removes the mount before the error propagates. */
+/**
+ * Project (+ its repo mount) and an approved run; a failed mount or approval deletes the project (cascading its
+ * personas / run rows) and removes the mount before the error propagates, so a cell that never bound leaves no rows.
+ */
 function createApprovedRun(
   opts: InProcessExecutionSeamOptions,
   credentials: readonly VaultCredential[],
@@ -259,11 +262,17 @@ function createApprovedRun(
       environment: opts.environment,
     }),
   )
-  const repoMount = mountCellRepo(storage, project.id, opts.repo)
+  let repoMount: string | null = null
   try {
+    repoMount = mountCellRepo(storage, project.id, opts.repo)
     return { run: approveRun(opts, credentials, project.id, rate), repoMount }
   } catch (err) {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
+    try {
+      storage.deleteProject(project.id)
+    } catch (cleanupErr) {
+      throw new AggregateError([err, cleanupErr], 'in-process cell setup failed', { cause: err })
+    }
     throw err
   }
 }

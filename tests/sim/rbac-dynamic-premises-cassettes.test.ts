@@ -1024,7 +1024,6 @@ describe('C32-E5 CAM guard anchor host verification & verify-finding-premises dy
         },
       ],
       hostRolePremises: resolved.premises,
-      attestedPremiseOnly: true,
     })
     assert.equal(
       verdict.confirmed,

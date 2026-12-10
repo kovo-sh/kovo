@@ -49,6 +49,7 @@ import {
 } from '../scripts/check-verdict-flip.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   constantTimeStringEqual,
@@ -1344,21 +1345,35 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
     git(dir, ['config', 'user.name', 'QA Bot'])
   }
 
-  /** Runs parallel-pulse.sh asynchronously so independent reads of one repo state overlap. */
+  /** Per-spawn ceiling: a hung pulse fails the test instead of outliving it as an orphan (pid-1) process group. */
+  const PULSE_SPAWN_TIMEOUT_MS = 60_000
+
+  /**
+   * Runs parallel-pulse.sh asynchronously so independent reads of one repo state overlap. The pulse runs as its
+   * own process group (`spawnDisposable`): the timeout and the test's teardown kill the whole group, so no
+   * `bash`/`git`/`node` grandchild outlives the test.
+   */
   function runPulseAsync(
+    t: Pick<test.TestContext, 'after'>,
     cwd: string,
     args: string[],
     envPatch: Record<string, string> = {},
   ): Promise<{ status: number; stdout: string; stderr: string }> {
+    const { child, killGroup } = spawnDisposable(t, 'bash', [PARALLEL_PULSE_SH, ...args], {
+      cwd,
+      env: { ...process.env, KOVO_PULSE_SKIP_CI_CHECK: '1', ...envPatch },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    child.stdout?.on('data', (b: Buffer) => out.push(b))
+    child.stderr?.on('data', (b: Buffer) => err.push(b))
+    const timer = setTimeout(() => void killGroup('SIGKILL'), PULSE_SPAWN_TIMEOUT_MS)
     return new Promise(resolvePulse => {
-      execFile('bash', [PARALLEL_PULSE_SH, ...args], {
-        cwd,
-        env: { ...process.env, KOVO_PULSE_SKIP_CI_CHECK: '1', ...envPatch },
-        encoding: 'utf8',
-        maxBuffer: 64 * 1024 * 1024,
-      }, (err, stdout, stderr) => {
-        const code = (err as { code?: unknown } | null)?.code
-        resolvePulse({ status: err ? (typeof code === 'number' ? code : 1) : 0, stdout: stdout ?? '', stderr: stderr ?? '' })
+      child.on('close', (code, signal) => {
+        clearTimeout(timer)
+        const stderr = Buffer.concat(err).toString('utf8') + (signal ? `\n[test] pulse killed by ${signal}` : '')
+        resolvePulse({ status: code ?? 1, stdout: Buffer.concat(out).toString('utf8'), stderr })
       })
     })
   }
@@ -1438,7 +1453,7 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-m', 'chore: formatting and test update'])
 
-    const [beforeText, beforeJson] = await Promise.all([runPulseAsync(repo, []), runPulseAsync(repo, ['--json'])])
+    const [beforeText, beforeJson] = await Promise.all([runPulseAsync(t, repo, []), runPulseAsync(t, repo, ['--json'])])
     assert.equal(beforeText.status, 0, beforeText.stderr)
     assert.equal(beforeText.stdout.includes('ESCALATE ARCHITECTURE MOVE'), false, `unexpected alert: ${beforeText.stdout}`)
     assert.match(beforeText.stdout, /repeat-patch tripwire \(last 30 commits\): ok \(0 escalations\)/)
@@ -1453,9 +1468,9 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
     git(repo, ['commit', '-m', 'fix(oracle): second point patch\n\nFixes: R3-11'])
 
     const [afterText, afterJson, crossRoundOnly] = await Promise.all([
-      runPulseAsync(repo, []),
-      runPulseAsync(repo, ['--json']),
-      runPulseAsync(repo, ['--json'], {
+      runPulseAsync(t, repo, []),
+      runPulseAsync(t, repo, ['--json']),
+      runPulseAsync(t, repo, ['--json'], {
         KOVO_PULSE_REPEAT_WINDOW: '1',
         KOVO_PULSE_HISTORY_LIMIT: '50',
       }),
@@ -1517,11 +1532,21 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
 
     // Fixed epoch: 2026-11-26T12:00:00Z -> DD-02 (2026-01-15) is overdue, DD-03 (2027-06-01) is open not overdue.
     const fixedNowEpoch = String(Math.floor(Date.parse('2026-11-26T12:00:00Z') / 1000))
+    // The real plans/STREAM-BACKLOG.md, pulsed from a hermetic temp repo: pulsing REPO_ROOT itself walks every
+    // real worktree (`git status` per worktree) and leaked orphaned pulses from gate checkouts.
+    const realRepo = makeTempDir(t, 'kovo-r3-10b-real-debt-')
+    initTempGitRepo(realRepo)
+    mkdirSync(join(realRepo, 'src', 'server'), { recursive: true })
+    mkdirSync(join(realRepo, 'plans'), { recursive: true })
+    writeFileSync(join(realRepo, 'plans', 'STREAM-BACKLOG.md'), readFileSync(join(REPO_ROOT, 'plans', 'STREAM-BACKLOG.md')))
+    writeFileSync(join(realRepo, 'src', 'server', 'sample.ts'), 'export const a = 1\n')
+    git(realRepo, ['add', '-A'])
+    git(realRepo, ['commit', '-m', 'feat: add sample server file'])
     const [textRes, jsonRes, repoPulse] = await Promise.all([
-      runPulseAsync(repo, [], { KOVO_PULSE_NOW_EPOCH: fixedNowEpoch }),
-      runPulseAsync(repo, ['--json'], { KOVO_PULSE_NOW_EPOCH: fixedNowEpoch }),
+      runPulseAsync(t, repo, [], { KOVO_PULSE_NOW_EPOCH: fixedNowEpoch }),
+      runPulseAsync(t, repo, ['--json'], { KOVO_PULSE_NOW_EPOCH: fixedNowEpoch }),
       // The real repository's plans/STREAM-BACKLOG.md Deletion Debt table (asserted below).
-      runPulseAsync(REPO_ROOT, ['--json']),
+      runPulseAsync(t, realRepo, ['--json']),
     ])
     assert.equal(textRes.status, 0, textRes.stderr)
     assert.match(textRes.stdout, /deletion debt \(plans\/STREAM-BACKLOG\.md\): 2 open, 1 overdue, 1 retired/)
@@ -1569,7 +1594,7 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
     const fixSha = git(repo, ['rev-parse', '--short=7', 'HEAD'])
 
     // Full history: every module legitimately escalates (2 cross-round IDs) and the payload exceeds 128 KiB.
-    const [full, fullText] = await Promise.all([runPulseAsync(repo, ['--json']), runPulseAsync(repo, [])])
+    const [full, fullText] = await Promise.all([runPulseAsync(t, repo, ['--json']), runPulseAsync(t, repo, [])])
     assert.equal(full.status, 0, full.stderr)
     assert.ok(full.stdout.length > 128 * 1024, `payload must exceed the argv cap, got ${full.stdout.length} bytes`)
     const fullParsed = JSON.parse(full.stdout) as PulseJsonOutput
@@ -1590,9 +1615,9 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
     // Depth 1: HEAD is the grafted boundary -> no patch history to attribute, nothing escalates.
     const depth1 = shallowClone(1)
     const [d1, d1Text, d2] = await Promise.all([
-      runPulseAsync(depth1, ['--json']),
-      runPulseAsync(depth1, []),
-      runPulseAsync(shallowClone(2), ['--json']),
+      runPulseAsync(t, depth1, ['--json']),
+      runPulseAsync(t, depth1, []),
+      runPulseAsync(t, shallowClone(2), ['--json']),
     ])
     assert.equal(d1.status, 0, d1.stderr)
     const d1Parsed = JSON.parse(d1.stdout) as PulseJsonOutput & {

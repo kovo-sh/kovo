@@ -39,6 +39,8 @@ export interface OrphanSweepReport {
   sessionBytesFreed: number
   symlinksSkipped: number
   skippedActiveRuns: number
+  /** True when any sweep root hit `ORPHAN_SWEEP_WALK_MAX_ENTRIES` (entries past the ceiling were kept). */
+  walkTruncated: boolean
 }
 
 export interface StorageMaintenanceReport {
@@ -53,11 +55,6 @@ export interface StorageMaintenanceReport {
   gcAborted: boolean
   /** Evidence pins written/released/expired by this cycle's liveness snapshot (zeros when aborted). */
   pins: { pinned: number; released: number; expired: number }
-  /**
-   * Durable canary outbox backlog (`observed` = awaiting promotion, `deadLetter` = needs an operator)
-   * plus promoted rows pruned by retention this cycle. `null` when the outbox stage faulted.
-   */
-  canaryOutbox: { observed: number; promoted: number; deadLetter: number; pruned: number } | null
   /** Aggregated per-stage verdict; `complete` only when every stage succeeded. */
   completeness: RunCompletenessReport
 }
@@ -75,5 +72,6 @@ export function emptyOrphanSweepReport(): OrphanSweepReport {
     sessionBytesFreed: 0,
     symlinksSkipped: 0,
     skippedActiveRuns: 0,
+    walkTruncated: false,
   }
 }
