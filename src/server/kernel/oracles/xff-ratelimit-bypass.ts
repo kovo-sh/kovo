@@ -5,11 +5,9 @@
  * Defensive QA framing: falsifies static headers, window rollovers, multi-replica counters, and asymmetry.
  */
 import {
-  evaluateAntiAbuseParity,
   getUniqueHeaderCI,
   parseNonNegInt,
   readUniqueIntHeaders,
-  type AntiAbuseParityInput,
   type RateLimitHeadersLike,
 } from './anti-abuse-parity.ts'
 import {
@@ -23,12 +21,6 @@ import {
   type ModernSaasOracleVerdict,
 } from './sca-corroborated-cve.ts'
 
-export { evaluateAntiAbuseParity } from './anti-abuse-parity.ts'
-export type {
-  AntiAbuseExchange,
-  AntiAbuseParityInput,
-  AntiAbuseParityVerdict,
-} from './anti-abuse-parity.ts'
 export {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
@@ -59,7 +51,6 @@ export interface XffRateLimitBypassInput {
   readonly spoofed: XffRateLimitExchange
   readonly spoofedFollowUp: XffRateLimitExchange
   readonly postSpoofControl: XffRateLimitExchange
-  readonly antiAbuseParity?: AntiAbuseParityInput
 }
 
 type HeadersLike = RateLimitHeadersLike
@@ -107,12 +98,6 @@ const STRUCTURED_RL_KNOWN_KEYS: ReadonlySet<string> = new Set([
 const IGNORED_COMPARISON_HEADERS: ReadonlySet<string> = new Set([
   'x-forwarded-for',
   'x-kovo-trace-id',
-])
-const ALT_IP_HEADERS: ReadonlySet<string> = new Set([
-  'x-real-ip',
-  'forwarded',
-  'true-client-ip',
-  'cf-connecting-ip',
 ])
 
 const NEED_REM = 'valid_numeric_ratelimit_remaining'
@@ -547,23 +532,6 @@ const matchesStepOrDepleted = (prev: number, curr: number, step: number, status:
 export function evaluateXffRateLimitBypass(
   input: XffRateLimitBypassInput,
 ): ModernSaasOracleVerdict {
-  if (
-    input &&
-    typeof input === 'object' &&
-    input.antiAbuseParity !== undefined &&
-    input.baseline === undefined &&
-    input.spoofed === undefined
-  ) {
-    const v = evaluateAntiAbuseParity(input.antiAbuseParity)
-    return Object.freeze({
-      confirmed: v.confirmed,
-      oracleId: 'xff_ratelimit_bypass' as const,
-      reason: v.reason,
-      rejectedBy: v.rejectedBy,
-      missingEvidence: v.missingEvidence,
-      evidence: Object.freeze({ ...v.evidence, delegatedOracleId: v.oracleId }),
-    })
-  }
   if (!input || typeof input !== 'object' || !Array.isArray(input.baseline) || !input.spoofed) {
     return rejectModernSaasVerdict(
       'xff_ratelimit_bypass',
@@ -736,12 +704,10 @@ export function evaluateXffRateLimitBypass(
       if (headersKey !== exp.headersKey) {
         const diffHdr =
           diffNonXffHeaderName(baseline[0]!.requestHeaders, ex.requestHeaders) ?? 'unknown'
-        return rej(
-          ALT_IP_HEADERS.has(diffHdr) ? 'alt_ip_header_asymmetry' : 'request_headers_asymmetric',
-          NEED_HDR,
-          `${role} differs on "${diffHdr}".`,
-          { role, header: diffHdr },
-        )
+        return rej('request_headers_asymmetric', NEED_HDR, `${role} differs on "${diffHdr}".`, {
+          role,
+          header: diffHdr,
+        })
       }
       if (limit !== exp.limit)
         return rej(

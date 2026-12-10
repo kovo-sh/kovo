@@ -11,7 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
-import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/index.ts'
 import { verifySignedOobCustodyToken, type OobCustodyBinding } from '../src/server/kernel/oracles/flow-canary.ts'
 import { evaluateXffRateLimitBypass, type XffRateLimitBypassInput } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 
@@ -80,9 +80,10 @@ describe('c10 corpus pins (@kernel)', () => {
           const v = evaluateAntiAbuseParity(input)
           assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
           assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-          // The XFF delegate route must agree (no seam drops the veto).
+          // No XFF delegate route: an anti-abuse-only input must never be relabeled as an XFF verdict.
           const viaXff = evaluateXffRateLimitBypass({ antiAbuseParity: input } as unknown as XffRateLimitBypassInput)
-          assert.equal(viaXff.confirmed, v.confirmed, `${p.id}: xff delegate parity`)
+          assert.equal(viaXff.confirmed, false, `${p.id}: xff must fail closed on antiAbuseParity-only input`)
+          assert.equal(viaXff.rejectedBy, 'xff_malformed_input', p.id)
         } else {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/flow-canary.ts'))
           const r = runOob(p)
