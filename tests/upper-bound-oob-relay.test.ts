@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
-import { createServer, request } from 'node:http'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -19,6 +19,7 @@ import {
   operatorPinnedCanary,
   resolveFarmOobRelay,
 } from '../scripts/lib/upper-bound-oob-relay.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
 const farmWithRelay = (service: string, url: string) => ({
   personaSeed: { ssrf_canary: { oob_relay: { service, ip: '198.18.0.10', url } } },
@@ -123,9 +124,10 @@ test('leaseCaseCanary: bridges the AF_UNIX socket to the case 127.0.0.1 canary p
     assert.ok(statSync(relay.socketPath).isSocket(), 'bridge socket bound in the relay dir')
     assert.equal(statSync(relay.socketPath).mode & 0o777, 0o666, 'relay container user can connect')
     // Stand-in canary listener on the case port; a request over the socket must reach it.
-    const canary = createServer((req, res) => res.end(`seen ${req.url}`))
-    await new Promise<void>(res => canary.listen(lease.listener?.port, '127.0.0.1', () => res()))
-    t.after(() => canary.close())
+    await listenDisposable(t, (req, res) => res.end(`seen ${req.url}`), {
+      host: '127.0.0.1',
+      port: lease.listener?.port,
+    })
     assert.equal(await viaSocket(relay.socketPath, '/cb/token-1'), 'seen /cb/token-1')
   } finally {
     await lease.release()
@@ -146,11 +148,8 @@ test('two concurrent relay leases keep independent listener endpoints and callba
     assert.equal(b.listener?.publicBaseUrl, 'http://198.18.0.20:9090')
     assert.notEqual(a.listener?.port, b.listener?.port, 'distinct per-case canary ports')
     assert.deepEqual(canaryEnv(), before, 'no process-global canary state')
-    const listen = async (label: string, port: number | undefined) => {
-      const srv = createServer((req, res) => res.end(`${label} ${req.url}`))
-      await new Promise<void>(res => srv.listen(port, '127.0.0.1', () => res()))
-      t.after(() => srv.close())
-    }
+    const listen = (label: string, port: number | undefined) =>
+      listenDisposable(t, (req, res) => res.end(`${label} ${req.url}`), { host: '127.0.0.1', port })
     await listen('A', a.listener?.port)
     await listen('B', b.listener?.port)
     const [hitA, hitB] = await Promise.all([

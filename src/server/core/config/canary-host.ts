@@ -65,20 +65,6 @@ export function resolveCanaryHost(input: CanaryHostInput): CanaryHostResolution 
 }
 
 /**
- * Export the resolution to the env the canary broker reads (`KOVO_CANARY_HOST` / `KOVO_CANARY_ADVERTISE_HOST`).
- * An explicit operator setting is never overwritten.
- */
-export function applyCanaryHostResolution(
-  env: Record<string, string | undefined>,
-  resolution: CanaryHostResolution,
-): void {
-  if (resolution.source === 'explicit' || resolution.source === 'loopback') return
-  env.KOVO_CANARY_HOST = resolution.bindHost
-  if (resolution.advertiseHost !== resolution.bindHost)
-    env.KOVO_CANARY_ADVERTISE_HOST = resolution.advertiseHost
-}
-
-/**
  * Listener hosts the canary broker reads at bind time: `KOVO_CANARY_HOST` (default strict loopback) and the optional
  * `KOVO_CANARY_ADVERTISE_HOST` minted into callback URLs when the bind is a wildcard address.
  */

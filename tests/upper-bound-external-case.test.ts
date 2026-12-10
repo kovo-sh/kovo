@@ -1,3 +1,4 @@
+// @isolated: spawns the real oracle-upper-bound runner (full Execution) against in-process loopback twins
 /**
  * External `kovo.proof-gt-case/v1` seam contract for `scripts/oracle-upper-bound.ts --external-case` (hermetic:
  * tmp files + 127.0.0.1 twins only).
@@ -7,11 +8,10 @@
  * (`oracle` / `familyOrRule`) plus `verifyConfirmations` / `verifyRejections` on every scorecard row.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { kovoRunChain } from '../scripts/lib/kovo-run-prove-script.ts'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import { LOOPBACK_CASES } from '../scripts/lib/upper-bound-cases.ts'
@@ -29,6 +29,7 @@ import {
   type ResolvedUpperBoundTarget,
   type UpperBoundScorecard,
 } from '../scripts/oracle-upper-bound.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const RUNNER = resolve(import.meta.dirname, '../scripts/oracle-upper-bound.ts')
 
@@ -163,13 +164,21 @@ function writePersonas(dir: string, name: string, twin: ResolvedUpperBoundTarget
   return file
 }
 
-function runCli(args: readonly string[]): Promise<{ code: number | null; stdout: string }> {
+/** Run the real runner CLI (process group torn down by `t.after`; no inherited node:test context). */
+function runCli(
+  t: TestContext,
+  args: readonly string[],
+): Promise<{ code: number | null; stdout: string }> {
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
+  const { child } = spawnDisposable(t, process.execPath, [RUNNER, ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env,
+  })
   return new Promise((done, fail) => {
-    const child = spawn(process.execPath, [RUNNER, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', c => (stdout += String(c)))
-    child.stderr.on('data', c => (stderr += String(c)))
+    child.stdout?.on('data', c => (stdout += String(c)))
+    child.stderr?.on('data', c => (stderr += String(c)))
     child.on('error', fail)
     child.on('close', code => {
       if (code !== 0 && code !== 1) process.stderr.write(stderr)
@@ -178,7 +187,7 @@ function runCli(args: readonly string[]): Promise<{ code: number | null; stdout:
   })
 }
 
-test('real process: --external-case drives the kernel on vuln + clean twins concurrently with receipt attribution', async () => {
+test('real process: --external-case drives the kernel on vuln + clean twins concurrently with receipt attribution', async t => {
   const dir = tmp('ub-ext-e2e-')
   const [vuln, clean] = await Promise.all([
     startLoopbackNotesTwin('vuln'),
@@ -205,7 +214,7 @@ test('real process: --external-case drives the kernel on vuln + clean twins conc
         endpoints: spec.endpoints,
       }),
     )
-    const { code, stdout } = await runCli(['--external-case', caseFile, '--concurrency', '2'])
+    const { code, stdout } = await runCli(t, ['--external-case', caseFile, '--concurrency', '2'])
     const card = JSON.parse(stdout) as UpperBoundScorecard
     assert.equal(card.targetMode, 'farm')
     assert.deepEqual(
