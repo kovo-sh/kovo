@@ -131,7 +131,7 @@ test('Execution.disposeRun releases the run\'s ScopedBrowser contexts inside the
   const order: string[] = []
   const browser = { releaseRun: async (id: string) => { order.push(`release:${id === runId}`); return 0 }, close: async () => { order.push('close') } }
   const stub = { openSession: async () => ({ close: async () => undefined }) } as unknown as WorkerBackend
-  const engine = new Execution(storage, { backend: stub, deterministicSweep: false, browser: browser as never })
+  const engine = new Execution(storage, { backend: stub, browser: browser as never })
   t.after(() => stopExecution(engine as never))
   ;(engine as unknown as { ensureRunActor(runId: string): unknown }).ensureRunActor(runId)
   getOrCreateRunScope(runId).defer(() => { order.push('pool') })

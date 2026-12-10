@@ -6,8 +6,8 @@
  * (with its `next-action` header) to `/auth/login`, which answers `400`, erasing the denial, so the untouched
  * `tenancy_canary` kernel rejected the real cross-tenant delete with `missing_same_object_anon_control`.
  *
- * These tests drive the production `verify_finding` transport adapter (`createVerifyFindingTransport`) over a REAL
- * `RequestBroker` against a loopback twin and prove:
+ * These tests drive the witness replayer through a no-follow choreography transport over a REAL `RequestBroker`
+ * against a loopback twin and prove:
  *   - every replay request carries `followRedirects: false`, and the anon control records `307` + the login `Location`;
  *   - the vulnerable twin confirms through the real kernel, and the clean twin stays at `0` FP;
  *   - the broker's redirect-following default (the failure class) erases the control and the kernel rejects.
@@ -19,7 +19,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
-import { createVerifyFindingTransport } from '../src/server/engine/verify-finding-transport.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { settleKernelVerdict } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { replayTraceWithHostCanaries } from '../src/server/verify/compiler/trace-witness-replayer.ts'
@@ -45,6 +44,34 @@ const ACTION_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   'next-action': ACTION_ID,
 })
 const json = (v: unknown): string => JSON.stringify(v)
+
+/** Choreography transport over a broker send that pins `followRedirects: false` (a `3xx` IS the control's outcome). */
+function noFollowTransport(
+  send: (req: V9EngineHttpRequest) => Promise<{
+    status: number
+    exchangeId: string
+    headers?: Record<string, string>
+    bodyText?: string
+  }>,
+): LiveChoreographTransport {
+  return async req => {
+    const res = await send({
+      origin: req.origin,
+      method: req.method,
+      path: req.path,
+      headers: req.headers,
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      ...(req.principalId !== undefined ? { principalId: req.principalId } : {}),
+      followRedirects: false,
+    })
+    return {
+      exchangeId: res.exchangeId,
+      status: res.status,
+      headers: res.headers ?? {},
+      bodyText: res.bodyText ?? '',
+    }
+  }
+}
 
 type Twin = 'vulnerable' | 'clean'
 
@@ -241,7 +268,7 @@ async function replayTwin(
 ) {
   const origin = await startTwin(t, twin)
   const seen: V9EngineHttpRequest[] = []
-  const transport = createVerifyFindingTransport(brokerSend(origin, honorFollowRedirects, seen))
+  const transport = noFollowTransport(brokerSend(origin, honorFollowRedirects, seen))
   const log = new HostFactLog()
   const personas = makePersonas(origin)
   const send = (p: string, m: string, path: string, body?: unknown, h?: Record<string, string>) =>
@@ -285,30 +312,6 @@ async function replayTwin(
   })
   return { replay, seen, verdict: settleKernelVerdict({ replay, personas }) }
 }
-
-test('verify_finding transport pins followRedirects:false on every request (never inherits the broker default)', async () => {
-  const seen: V9EngineHttpRequest[] = []
-  const transport = createVerifyFindingTransport(async req => {
-    seen.push(req)
-    return { status: 307, exchangeId: 'hx_1', headers: { location: '/auth/login' } }
-  })
-  const res = await transport({
-    origin: 'http://wire.local',
-    method: 'POST',
-    path: '/a',
-    headers: {},
-    body: '[]',
-  })
-  assert.equal(seen.length, 1)
-  assert.equal(seen[0]!.followRedirects, false)
-  assert.equal(seen[0]!.principalId, undefined, 'anon controls carry no principal')
-  assert.deepEqual(res, {
-    exchangeId: 'hx_1',
-    status: 307,
-    headers: { location: '/auth/login' },
-    bodyText: '',
-  })
-})
 
 test('vulnerable twin: anon Server Action 307 -> /auth/login is recorded verbatim and the kernel confirms', async t => {
   const { replay, seen, verdict } = await replayTwin(t, 'vulnerable')

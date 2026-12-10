@@ -7,13 +7,12 @@
  *                           (`BROKER_DENIED` / `BROKER_CIRCUIT_OPEN` / ...); the bridge owns no breaker of its own.
  *                           Unconfigured personas fail closed (`UNKNOWN_PERSONA`) before any wire write; only the
  *                           shared unauthenticated aliases (`persona-aliases.ts`) canonicalise to `anonymous`.
- *   - `kernel.prove`     -> `seam.swarmRuntime.verifyFinding` (live kernel settlement + run `FindingSink`); prove-route
- *                           names (`ORACLE_ROUTES` canonicals / aliases) resolve to their `verify_finding` oracle id.
+ *   - `kernel.prove`     -> the seam kernel port (`seam-kernel-port.ts`): single-hop kernel settlement over the run
+ *                           fact log, persisted ONCE through `swarmRuntime.persistHostConfirmedReceipt` (`FindingSink`).
  *   - `kernel.runProofScript` -> `CodingProveHost` whose HTTP rides the same broker transport SINGLE-HOP
  *                           (`followRedirects: false`, so a recorded exchange never pairs hop-1's request with a
  *                           followed hop's response) and whose exchanges land in the run fact log; a 2-round
- *                           confirmation only counts once `verifyFinding` re-settles its receipt exchanges into the
- *                           `FindingSink` (fail closed otherwise). Fallback receipt ids are canonical (sorted refs).
+ *                           confirmation persists as a host receipt (fail closed when the sink refuses it).
  *                           The kernel port (`seam-kernel-port.ts`) carries host custody stamps, live role-denial
  *                           premises and rejected-round leads. `kernel.runExploreScript` rides the same send; only an
  *                           explore hop may opt into `followRedirects` (default `false`), a proof hop never does.
@@ -48,12 +47,7 @@ import type {
   RuntimeWireTemplate,
   RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { resolveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
-import {
-  RUN_WORKER_CONCURRENCY_DEFAULTS,
-  RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
-  TURN_ERROR_REASON_MAX_CHARS,
-} from '../../run-safety-budgets.ts'
+import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
@@ -200,32 +194,10 @@ function resolveEngineConfig(
   }
 }
 
-/**
- * SE-01: the engine config's Root Agent topology, resolved once at bind through the shared `resolveMaxSubWorkers`
- * primitive (a malformed operator override fails the bind fast) and counted (`coding_swarm.concurrency_topology_*`).
- */
-function recordConcurrencyTopology(st: SeamBridgeState, config: KovoEngineConfig): void {
-  const remainingSec =
-    config.deadlineMs === undefined
-      ? undefined
-      : Math.max(0, (config.deadlineMs - Date.now()) / 1000)
-  const tables = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
-  const resolved = resolveMaxSubWorkers(
-    config.concurrencyTopology,
-    config.budgetUsd,
-    remainingSec,
-    tables,
-  )
-  st.bump('coding_swarm.concurrency_topology_resolved')
-  st.bump(`coding_swarm.concurrency_topology.${resolved.source}`)
-  if (resolved.clamped) st.bump('coding_swarm.concurrency_topology.clamped')
-}
-
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */
 function assertSeamCapabilities(seam: V9Option7ExecutionSeam, runId: string): void {
   const missing = [
     seam.v9Transport ? null : 'v9Transport',
-    seam.swarmRuntime?.verifyFinding ? null : 'swarmRuntime.verifyFinding',
     seam.swarmRuntime?.factLog ? null : 'swarmRuntime.factLog',
   ].filter((m): m is string => m !== null)
   if (missing.length > 0) {
@@ -306,7 +278,6 @@ export function buildCodingSwarmRuntimeFromSeam(
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
   for (const name of seamContractCounters(contract)) st.bump(name)
-  recordConcurrencyTopology(st, config)
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
   const coverage = bindSeamCoverage(st, contract, personas.summaries)

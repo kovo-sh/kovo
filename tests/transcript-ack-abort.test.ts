@@ -97,9 +97,6 @@ describe('durable transcript commit acknowledgments', () => {
       swarmRuntime: {
         factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
         personas: new Map(),
-        verifyFinding: async () => {
-          throw new Error('not used')
-        },
       },
       transcript: { directory, sessionId: 'seam-ack' },
       onTurn: (r: { turnsExecuted: number }) => void turns.push(r.turnsExecuted),

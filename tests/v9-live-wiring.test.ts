@@ -63,7 +63,6 @@ test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () =>
     })
     execution = new Execution(storage, {
       deterministicOnly: true,
-      deterministicSweep: false,
       backend: createStubWorkerBackend(),
       runtime,
     })
@@ -194,7 +193,6 @@ test('2: live paygrid drives the Coordinator + a kovo-run worker through real ad
 
     execution = new Execution(storage, {
       backend: createStubWorkerBackend(),
-      deterministicSweep: false,
       runtime,
     })
     execution.start()
@@ -322,7 +320,6 @@ test('3: live fortress-clean runs end-to-end and persists EXACTLY 0 confirmed fi
 
     execution = new Execution(storage, {
       backend: createStubWorkerBackend(),
-      deterministicSweep: false,
       runtime,
     })
     execution.start()

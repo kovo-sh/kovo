@@ -264,7 +264,6 @@ function bridgeSeam(pool: unknown, turns: number[]) {
     swarmRuntime: {
       factLog: { size: 0 },
       personas: new Map([['alice', {}]]),
-      verifyFinding: async () => ({ verified: false, failureCode: 'x', rejectedBy: 'k' }),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: pool,
     },

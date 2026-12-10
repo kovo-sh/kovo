@@ -341,31 +341,3 @@ export function persistV9ThreatModel(storage: Store, run: Run, assets: readonly 
   storage.saveThreatModel(storage.run(run.id), entries.map(({ top: _top, ...e }) => e), `Option 7 v9 asset triage ranked ${entries.length} origin(s) from ${assets.length} crown-jewel asset(s).`)
   return entries.length
 }
-
-const WAVE2_ROUND_MARKER_RE = /^Wave-2 deep-dive continuation \(round (\d+)\)/
-
-/** Wave-2 round named by the engine's host-authored continuation prompt (0 for Wave 1 turns). */
-export function v9Wave2RoundOf(messages: readonly { readonly role: string; readonly content: string }[]): number {
-  for (const m of messages) {
-    if (m.role !== 'user') continue
-    const hit = WAVE2_ROUND_MARKER_RE.exec(m.content)
-    if (hit) return Number(hit[1])
-  }
-  return 0
-}
-
-/** `run.roundNo` for a v9 run: Wave 1 is round 1, Wave-2 round N is round 1 + N (monotonic; one event per new round). */
-export function createV9RoundTracker(storage: Store, runId: string): { observe(wave2Round: number): void } {
-  let highest = -1
-  return {
-    observe: wave2Round => {
-      if (!Number.isInteger(wave2Round) || wave2Round < 0 || wave2Round <= highest) return
-      highest = wave2Round
-      try {
-        const roundNo = 1 + wave2Round, current = storage.run(runId)
-        if (current.roundNo < roundNo) storage.updateRun(runId, { roundNo })
-        if (wave2Round > 0) storage.event(runId, 'v9.option7.wave2_round', `Option 7 v9 Wave-2 deep-dive round ${wave2Round} started (run round ${roundNo}).`, { wave: 2, wave2Round, roundNo })
-      } catch { /* round telemetry is cosmetic; never break the engine */ }
-    },
-  }
-}

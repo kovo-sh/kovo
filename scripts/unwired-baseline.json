@@ -61,6 +61,7 @@
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
+    "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
@@ -72,6 +73,10 @@
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
+    "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
+    "src/server/engine/tools/verify-finding.ts::executeVerifyFinding",
+    "src/server/engine/verify-reject-leads.ts::factLogExchangeResolver",
+    "src/server/engine/verify-reject-leads.ts::settleVerifyFindingRejection",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
     "src/server/github-auth.ts::resolveGithubPatPath",
     "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
@@ -268,6 +273,12 @@
       "expires": "2026-12-17"
     },
     {
+      "key": "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
+      "owner": "bitter-lesson-purge",
+      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
       "owner": "bl-r5-stream-4",
       "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
@@ -302,6 +313,30 @@
       "owner": "coding-swarm",
       "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
       "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
+      "owner": "bitter-lesson-purge",
+      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/engine/tools/verify-finding.ts::executeVerifyFinding",
+      "owner": "bitter-lesson-purge",
+      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/engine/verify-reject-leads.ts::factLogExchangeResolver",
+      "owner": "bitter-lesson-purge",
+      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/engine/verify-reject-leads.ts::settleVerifyFindingRejection",
+      "owner": "bitter-lesson-purge",
+      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/graph-coordinator.ts::decideNext",

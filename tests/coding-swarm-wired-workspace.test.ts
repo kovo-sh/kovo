@@ -144,12 +144,6 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     swarmRuntime: {
       factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
       personas: new Map([['victim', {}]]),
-      verifyFinding: async () => ({
-        verified: false,
-        failureCode: 'x',
-        rejectedBy: 'k',
-        offendingKey: null,
-      }),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: pool,
     },

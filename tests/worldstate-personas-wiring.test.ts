@@ -6,7 +6,8 @@
  * The OSS dogfood target-plugin persona seeding checks live with those plugins in the external benchmark repo.
  */
 import type { RunComposeDeps } from '../src/server/app/compose/compose-run.ts'
-import { buildLiveTestSeam } from './helpers/live-run-graph.ts'
+import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
+import { openLiveTestSession } from './helpers/live-run-graph.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -84,13 +85,6 @@ test('monorepo walk indexes packages/app-server before a much larger packages/ap
   }
 })
 
-/** The external OSS dogfood scorecard's acceptance shape for verify rejection `failedStage` / `rejectedBy` codes. */
-function dogfoodEnumCode(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const t = v.trim().toLowerCase()
-  return t.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(t) && !/[0-9a-f]{16,}/.test(t) ? t : null
-}
-
 // ---- 2. pre-Phase-0 WorldState registration ---------------------------------------------------------------------
 
 test('openV9RunWorldState registers a fresh run catalog; release is instance-aware across superseded tasks and runs', async () => {
@@ -162,27 +156,14 @@ test('live v9 seam adopts the pre-Phase-0 catalog, backfills Phase-0 exchanges i
       signal: ac.signal, permitted: () => true,
       personaAuth: { cloneSession: () => null, sessions: { session: () => null }, stopRunRefreshers: () => undefined } as never,
     }
-    const seam = buildLiveTestSeam(host, storage.run(runId))
+    const session = openLiveTestSession(host, storage.run(runId))
+    const seam = buildV9LiveSeam(session)
     assert.equal(seam.wireCatalog, preCatalog, 'the seam adopts the catalog registered before Phase 0')
     assert.equal(getRunWireCatalog(runId), preCatalog)
     const exemplar = preCatalog.list().find(e => e.path.startsWith('/api/documents/'))
     assert.ok(exemplar, 'the Phase-0 exchange is backfilled into the run catalog')
     assert.ok(exemplar.extractedEntityIds.some(e => e.resourceId === entityId))
-    assert.ok((seam.personaLedger?.list() ?? []).some(e => e.resourceId === entityId), 'WorldState ledger is populated at engine start')
-    // C17: the only verdict path is the unified `verify_finding` tool (`seam.swarmRuntime.verifyFinding`). A rejected
-    // live verify_finding emits enum-safe failedStage / rejectedBy codes the dogfood scorecard tallies verbatim.
-    assert.equal('v9Verifier' in seam, false, 'C17 retired the factory verifier; verify rides on swarmRuntime')
-    const verifyFinding = seam.swarmRuntime?.verifyFinding
-    assert.ok(verifyFinding, 'the live seam wires verify_finding')
-    const verdict = await verifyFinding({ exchangeIds: ['ex-missing'] })
-    assert.equal(verdict.verified, false)
-    const rejected = storage.client.prepare("SELECT detail FROM events WHERE run_id = ? AND kind = 'v9.option7.verify_result'").all(runId) as Array<{ detail: string }>
-    assert.equal(rejected.length, 1)
-    const detail = JSON.parse(rejected[0]!.detail) as Record<string, unknown>
-    assert.equal(detail.verified, false)
-    assert.equal(dogfoodEnumCode(detail.failedStage), detail.failedStage, 'failedStage is a dogfood enum code')
-    assert.equal(dogfoodEnumCode(detail.rejectedBy), detail.rejectedBy, 'rejectedBy is a dogfood enum code')
-    assert.deepEqual([detail.failedStage, detail.rejectedBy], ['trace_not_found', 'verify_finding_args'])
+    assert.ok(session.personaLedger.list().some(e => e.resourceId === entityId), 'WorldState ledger is populated at engine start')
     seam.onComplete?.({ turnsExecuted: 0, confirmedFindings: [], notes: [], assets: [] } as unknown as Option7RunResult)
     await settle()
     assert.equal(getRunWireCatalog(runId), undefined, 'finalize releases the run catalog')
@@ -202,7 +183,7 @@ test('Execution opens the run WorldState before Phase 0 and releases it on every
   try {
     await saveModelProfile(inertProfile('EX'), storage, { skipConnectionCheck: true })
     const { runId } = await setupApprovedRun(storage, { environment: 'local-lab', seeds: ['http://127.0.0.1:9'], tier: 2, budgetRequests: 50 })
-    execution = new Execution(storage, { backend: createStubWorkerBackend(), deterministicSweep: false, runtime })
+    execution = new Execution(storage, { backend: createStubWorkerBackend(), runtime })
     const internals = execution as unknown as {
       reconPlanner: { prepareRunForV9: (run: { id: string }) => Promise<unknown> }
       startThreatModel: (run: unknown, profiles: unknown) => void

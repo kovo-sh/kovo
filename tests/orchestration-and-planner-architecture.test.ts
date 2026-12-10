@@ -445,7 +445,6 @@ describe('assignment budgets and frontier dispatch', () => {
     const exec = new Execution(storage, {
       broker: makeBroker(),
       backend: stubBackend(),
-      deterministicSweep: false,
     })
     t.after(() => exec.stop())
 

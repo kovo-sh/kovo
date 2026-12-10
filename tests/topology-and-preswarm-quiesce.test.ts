@@ -2,7 +2,7 @@
  * C47-MWPI W1-S5 (Rung-1, < 5s): live-seam topology + prove-round quiesce custody.
  *
  * - SE-01: the seam's `concurrencyTopology` (operator `workerConcurrencyOverride` -> `explicitOverride`) reaches the
- *   engine config and the bridge counts `coding_swarm.concurrency_topology_resolved`.
+ *   engine config (the Root orchestrator resolves it through `resolveMaxSubWorkers`).
  * - Prove rounds: the seam's prove-host quiesce port acquires an `EXCLUSIVE_PROVE` lease on the run broker; every hop
  *   carrying the round's `leaseToken` forwards `workerId` + token through `seam-runtime-assembly` -> `live-egress` ->
  *   `RequestBroker`, a foreign mutation waits out the hold, explore hops hold nothing, the port's `release` closes the
@@ -110,16 +110,13 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   const seam = cast<V9Option7ExecutionSeam>({
     storage: {
       event: () => {},
-      listEndpoints: () => [],
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
     },
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
     allowedOrigins: [ORIGIN],
-    hostRolePremises: [],
     browser: null,
     swarmRuntime: {
       factLog: new HostFactLog(),
-      verifyFinding: async () => ({ verified: false }),
     },
     transcript: { directory: dir, sessionId: 'session-1' },
     concurrencyTopology: fields.concurrencyTopology,
@@ -127,9 +124,6 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: RUN })
   try {
     assert.deepEqual(bridge.config.concurrencyTopology, { explicitOverride: 3 })
-    const counters = bridge.snapshot().counters
-    assert.ok((counters['coding_swarm.concurrency_topology_resolved'] ?? 0) > 0)
-    assert.equal(counters['coding_swarm.concurrency_topology.explicit_override'], 1)
   } finally {
     await bridge.close()
   }

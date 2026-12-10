@@ -31,7 +31,6 @@ import type { SwarmLlmPort, SwarmLlmRequest, SwarmLlmResponse } from '../src/ser
 import type { EngineHttpRequest, EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9DurableTranscriptWriter, type Option7TurnRecord } from '../src/server/engine/live-transcript-writer.ts'
-import type { VerifyFindingArgs, VerifyFindingOutcome } from '../src/server/engine/tools/verify-finding.ts'
 import { extractActionsFromContent } from '../src/server/engine/live-turn-driver.ts'
 import { attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
@@ -123,7 +122,6 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         run: (rt, cfg) => codingSwarmEngine.run({ ...rt, llm } as KovoScanRuntime, cfg),
       }
       const observed: Option7TurnRecord[] = []
-      const verifyCalls: VerifyFindingArgs[] = []
       let completed: { swarm: { turnsUsed: number; durableTranscriptTurns: number; transcriptInvariantOk: boolean } } | undefined
       let seq = 0
       const seam = {
@@ -137,13 +135,6 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
         swarmRuntime: {
           factLog: new HostFactLog(),
-          verifyFinding: async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
-            verifyCalls.push(args)
-            return {
-              verified: false, failureCode: 'probe_not_ok_or_empty_data', rejectedBy: 'kernel:tenancy_canary', offendingKey: null,
-              responsePreview: '', nextHint: 'control and variant identical', round: 1, mode: null,
-            } as VerifyFindingOutcome
-          },
         },
         transcript: { directory: storage.directory, sessionId: assignment.sessionId, secrets: [{ value: NAMED_SECRET, placeholder: '[redacted]' }] },
         onTurn: (record: Option7TurnRecord) => { observed.push(record) },
@@ -153,9 +144,6 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
       const failed = runEvents(storage, setup.runId).find(e => e.kind === 'v9.option7.failed')
       assert.equal(ok, true, `engine run should complete (${failed?.message ?? 'no failure event'})`)
       assert.ok(llm.calls() >= 3, `the scripted model must drive >= 3 turns, got ${llm.calls()}`)
-      // Any `kovo-run --prove` round the prove host settles is re-settled through the live `verifyFinding` sink with host
-      // exchange ids (never model-cited refs); this sink refuses, so the round downgrades and never becomes a finding.
-      for (const c of verifyCalls) assert.ok((c.exchangeIds ?? []).every(id => /^ex_\d+$/.test(id)), 'sink settles on host exchange ids')
 
       // onTurn fired live on every committed assistant turn with exact, strictly increasing turnsExecuted (1, 2, ...).
       assert.ok(observed.length >= 3, `expected >= 3 onTurn records, got ${observed.length}`)

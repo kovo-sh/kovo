@@ -190,7 +190,6 @@ function bridgeSeam(v9Llm: V9SeamLlm | null): V9Option7ExecutionSeam {
     allowedOrigins: [TARGET],
     swarmRuntime: {
       factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
-      verifyFinding: async () => ({ confirmed: false }),
     },
     transcript: { directory: dir, sessionId: 'session-1' },
   }

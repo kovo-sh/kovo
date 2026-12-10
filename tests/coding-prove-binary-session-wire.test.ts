@@ -223,10 +223,6 @@ function seamRuntime(): RuntimeUnderTest {
       ]),
       // The run FindingSink's direct host-receipt port (the 2-round kernel verdict itself is the prove host's).
       persistHostConfirmedReceipt: () => ({ findingId: 'finding-binary-session', created: true }),
-      // The kernel port never re-checks through verifyFinding; a confirmed round never reaches it.
-      verifyFinding: async () => {
-        throw new Error('verifyFinding must not settle a host-confirmed proof script')
-      },
       hostBreaker: { check: () => ({ quarantined: false }) },
       closeWorkerShellPool: async () => {},
     },

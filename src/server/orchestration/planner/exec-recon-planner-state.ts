@@ -35,7 +35,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
   plannerDoneRound: Map<string, number>
   dispatchFunnels: Map<string, DispatchFunnelCounts>
   detLeadConsumed: Set<string>
-  tierAStepIds: Set<string>
   approvedOriginsSet: (run: Run) => Set<string>
   authorize: (job: Active) => boolean
   currentCoordinator: (runId: string, task: CoordinatorTask) => boolean
@@ -67,11 +66,7 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     checks?: CheckCoverage[],
     secrets?: readonly NamedSecret[],
   ) => void
-  endpointGraphCatalog: (runId: string) => { endpointParams: unknown[]; apiDependencies: unknown[] }
-  noteDryStreak: (run: Run) => unknown
   reinvestigationGuardFor: (runId: string) => ReinvestigationGuard
-  highPriorityQueueEmpty: (run: Pick<Run, 'id' | 'goalRevision'>) => boolean
-  noteCappedReinvestigation: (run: Pick<Run, 'id'>, key: string, attempted: number) => void
   recordDispatchFunnel: (runId: string, funnel: DispatchFunnelCounts) => void
   noteStrandedReadySteps: (
     runId: string,

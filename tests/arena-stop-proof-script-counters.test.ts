@@ -104,7 +104,6 @@ test('signal stop counts final seam verdicts once, including a separate direct p
   const counters = new Map<string, number>()
   const factLog = seamFactLog()
   const persisted: ConfirmedOutcome[] = []
-  let verifyCalls = 0
   const kernel = createSeamKernelPort(
     {
       runId: 'run',
@@ -112,17 +111,10 @@ test('signal stop counts final seam verdicts once, including a separate direct p
         browser: null,
         storage: {
           event() {},
-          listEndpoints: () => [],
           run: id => ({ id, approvedPersonaIds: [] }),
         },
-        hostRolePremises: [],
         swarmRuntime: {
           factLog,
-          // The kernel port never re-checks through verifyFinding; confirmations persist directly.
-          verifyFinding: async () => {
-            verifyCalls += 1
-            throw new Error('confirmations never re-settle through verifyFinding')
-          },
           persistHostConfirmedReceipt: bindHostReceiptPersistence({
             sink: {
               confirm: outcome => {
@@ -183,7 +175,6 @@ test('signal stop counts final seam verdicts once, including a separate direct p
   assert.equal(counters.get('kernel.script_host_receipt_persisted'), 1)
   assert.equal(counters.get('kernel.prove_host_receipt_persisted'), 1)
   assert.equal(counters.get('kernel.prove_calls'), 3)
-  assert.equal(verifyCalls, 0)
   assert.deepEqual(
     persisted.map(c => c.vulnClass).sort(),
     ['auth_bypass', 'bola'],

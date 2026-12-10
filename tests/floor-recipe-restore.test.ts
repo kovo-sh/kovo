@@ -163,7 +163,7 @@ test('R2-08.5: runAllRunDisposers and Execution.disposeRun deterministically pur
   unregOk()
   customDisposed = []
 
-  const engine = new Execution(storage, { backend: stubBackend(), broker: new RequestBroker(), deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend(), broker: new RequestBroker() })
   t.after(() => stopExecution(engine as never))
 
   await engine.disposeRun(runB, { terminalState: 'completed', reason: 'r2-08 disposal test' })

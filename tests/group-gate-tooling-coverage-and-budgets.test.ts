@@ -1306,7 +1306,7 @@ describe('R2-19 single-source assignment budget and token telemetry (formerly r2
     })
     storage.updateRun(runId, { phase: 'investigation', status: 'running', workerConcurrency: 1, multiTrialEnabled: false })
 
-    const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+    const engine = new Execution(storage, { backend: stubBackend() })
     assert.equal(engine.getRunTokenTelemetry(runId), null, 'unknown run must not allocate telemetry')
 
     let liveTelemetry = engine.getRunTokenTelemetry(runId)

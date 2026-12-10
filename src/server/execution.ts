@@ -193,12 +193,6 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
    */
   deterministicOnly?: boolean
   /**
-   * @deprecated Inert since Kill-v8 Stage 2: the v6 agentic floor sibling lane it toggled was deleted with
-   * the v8 engine (pure v9 owns live runs; `--no-llm` always runs the deterministic engine). Accepted only
-   * so existing callers compile; scheduled for removal in Kill-v8 Stage 3.
-   */
-  deterministicSweep?: boolean | 'always'
-  /**
    * Wall-clock ceiling the harness will allow for the whole run. The concurrent lane derives its
    * own deadline as `min(240 s, 40% × maxDurationMs)`. Falls back to
    * `KOVO_MAX_DURATION_MS`, then 600 s (which keeps the 240 s lane cap).
@@ -315,8 +309,6 @@ export class Execution extends ExecutionWake {
   protected activeDetLeadRunId: string | null = null
   protected readonly detLeadConsumed = new Set<string>()
   protected readonly detLeadConsumedByRun = this.runState.mapView('detLeadConsumedIds')
-  /** Tier-A Program-Graph facts/steps: seeded first, exempt from the generic lead cap. */
-  private readonly tierAStepIds = new Set<string>()
   protected readonly onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
@@ -433,17 +425,12 @@ export class Execution extends ExecutionWake {
       active: this.active, coordinator: this.coordinator,
       plannerDoneRound: this.plannerDoneRound,
       dispatchFunnels: this.dispatchFunnels, detLeadConsumed: this.detLeadConsumed,
-      tierAStepIds: this.tierAStepIds,
       approvedOriginsSet, buildGrant, projectReposMount, completeWorker,
       authorize: job => this.authorize(job),
       currentCoordinator: (runId, task) => this.currentCoordinator(runId, task),
       baselineFinding: (r, a, rev) => this.baselineFinding(r, a, rev),
       saveBaselineFinding: (r, a, rev, st, reason, eIds, exId) => this.verifier.saveBaselineFinding(r, a, rev, st, reason, eIds, exId),
-      endpointGraphCatalog: runId => this.endpointGraphCatalog(runId),
-      noteDryStreak: run => this.noteDryStreak(run),
       reinvestigationGuardFor: runId => this.reinvestigationGuardFor(runId),
-      highPriorityQueueEmpty: run => this.highPriorityQueueEmpty(run),
-      noteCappedReinvestigation: (run, key, attempted) => this.noteCappedReinvestigation(run, key, attempted),
       recordDispatchFunnel: (runId, f) => this.recordDispatchFunnel(runId, f),
       noteStrandedReadySteps: (runId, d) => this.noteStrandedReadySteps(runId, d),
       shouldCoordinatorAnswer: content => this.shouldCoordinatorAnswer(content),
@@ -516,25 +503,12 @@ export class Execution extends ExecutionWake {
     this.disposeWorkerSessionClones(job.assignment.id)
     const personas = new Map(
       [...resolvedPersonas.entries()].map(([handle, persona]) => {
-        let usedUnscopedClone = false
+        // Run-scoped pool entries only: a clone never attaches to another run's (or an unscoped) session.
         const cloned = cloneWorkerPersona(
           persona,
           job.assignment.id,
-          (h, wid) => {
-            const scoped = this.personaAuth.cloneSession(h, wid, run.id)
-            if (scoped) return scoped
-            // Backwards-compatible fallback ONLY for legacy unscoped pool entries (`entry.runId === undefined`);
-            // never attach a clone belonging to a different run.
-            const fallback = this.personaAuth.cloneSession(h, wid)
-            if (fallback && !fallback.runId) {
-              usedUnscopedClone = true
-              return fallback
-            }
-            fallback?.dispose()
-            return null
-          },
-          h => this.personaAuth.sessions.session(h, run.id)
-            ?? (usedUnscopedClone ? this.personaAuth.sessions.session(h) : null),
+          (h, wid) => this.personaAuth.cloneSession(h, wid, run.id),
+          h => this.personaAuth.sessions.session(h, run.id),
           run.id,
         )
         if (!cloned) return [handle, persona] as const
@@ -602,31 +576,6 @@ export class Execution extends ExecutionWake {
       registerScopedBrowserForRun(run.id, this.browser)
     }
     return { grant, secrets, currentSecrets }
-  }
-
-  /** SQLite endpoint-parameter and API-dependency catalog, resolved to route/method display keys. */
-  private endpointGraphCatalog(runId: string) {
-    const byId = new Map(this.storage.listEndpoints(runId, { limit: 2000 }).map(ep => [ep.id, ep]))
-    const endpointParams = this.storage.listEndpointParams(runId).slice(0, 400).map(param => {
-      const ep = byId.get(param.endpointId)
-      return {
-        endpoint: ep ? `${ep.method} ${ep.pathTemplate}` : param.endpointId,
-        origin: ep?.origin ?? '', method: ep?.method ?? '', name: param.name, location: param.location,
-        inferredType: param.inferredType, isCsrf: param.isCsrf, isObjectId: param.isObjectId, source: param.source,
-      }
-    })
-    const apiDependencies = this.storage.listApiDependencies(runId).slice(0, 200).map(dep => {
-      const producer = byId.get(dep.producerEndpointId)
-      const consumer = byId.get(dep.consumerEndpointId)
-      return {
-        producer: producer ? `${producer.method} ${producer.pathTemplate}` : dep.producerEndpointId,
-        consumer: consumer ? `${consumer.method} ${consumer.pathTemplate}` : dep.consumerEndpointId,
-        ...(producer?.origin ? { producerOrigin: producer.origin } : {}),
-        ...(consumer?.origin ? { consumerOrigin: consumer.origin } : {}),
-        resourceKey: dep.resourceKey, personaHandle: dep.personaHandle, testedBola: dep.testedBola,
-      }
-    })
-    return { endpointParams, apiDependencies }
   }
 
 

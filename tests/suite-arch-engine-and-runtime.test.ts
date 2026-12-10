@@ -602,7 +602,7 @@ describe('B2 Execution decomposition and dead-code retirement', () => {
     const { runId, run: initialRun } = await setupApprovedRun(storage, { budgetRequests: 200 })
     const asset = initialRun.candidates[0]!
     storage.updateRun(runId, { phase: 'investigation', status: 'running' })
-    const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+    const engine = new Execution(storage, { backend: stubBackend() })
     t.after(() => stopExecution(engine as never))
 
     // LabRunner singleton getter & shared run-scoped DerivedCapabilityVault

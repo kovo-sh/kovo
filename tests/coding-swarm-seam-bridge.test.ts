@@ -2,8 +2,8 @@
  * Hermetic Layer-1 contract suite for the production `V9Option7ExecutionSeam -> KovoScanRuntime` bridge: every port
  * binding (broker safety gate + shared breaker, kernel -> direct FindingSink persistence, durable transcript + live
  * `onTurn`, worker-shell-pool `shell_exec` sandbox) and the `runCodingSwarmOnSeam` lifecycle run against a stubbed live
- * seam. Every kernel / prove-host confirmation persists ONCE through the run FindingSink (the kernel port never
- * reaches `verifyFinding`).
+ * seam. Every kernel / prove-host confirmation persists ONCE through the run FindingSink (the seam has no second
+ * settlement path).
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -38,15 +38,9 @@ import {
   swarmRoleCostOf,
   UNKNOWN_TERMINATION_REASON,
 } from '../src/server/engine/coding-swarm/types.ts'
-import {
-  executeVerifyFinding,
-  type VerifyFindingArgs,
-  type VerifyFindingOutcome,
-} from '../src/server/engine/tools/verify-finding.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import type { WorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
-import { createVerifyFindingTransport } from '../src/server/engine/verify-finding-transport.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
@@ -70,7 +64,6 @@ interface Harness {
   readonly seam: V9Option7ExecutionSeam
   readonly events: { kind: string; detail: Record<string, unknown> }[]
   readonly sent: EngineHttpRequest[]
-  readonly verifyCalls: VerifyFindingArgs[]
   /** Rows the run FindingSink persisted (direct host-receipt persistence). */
   readonly sunk: ConfirmedOutcome[]
   /** The run fact log the seam transport records every exchange into (custody stamps applied). */
@@ -84,7 +77,6 @@ interface Harness {
 
 interface HarnessOptions {
   readonly transport?: (req: EngineHttpRequest, n: number) => Promise<EngineHttpResponse>
-  readonly verify?: (args: VerifyFindingArgs) => VerifyFindingOutcome
   readonly quarantined?: ReadonlySet<string>
   readonly pool?: WorkerShellPool
   readonly preSwarm?: PreSwarmHandle
@@ -99,29 +91,6 @@ interface HarnessOptions {
   /** `false`: the run binds no host-receipt sink (confirmations fail closed `host_receipt_sink_unbound`). */
   readonly bindSink?: boolean
 }
-
-const confirmedVerdict = (args: VerifyFindingArgs): VerifyFindingOutcome => ({
-  verified: true,
-  oracleId: args.oracle ?? 'tenancy_canary',
-  vulnClass: 'tenancy',
-  reason: 'kernel_confirmed',
-  roundsConfirmed: 2,
-  exchangeIds: args.exchangeIds ?? [],
-  findingId: 'finding-1',
-  findingCreated: true,
-  mode: 'A',
-})
-
-const rejectedVerdict = (): VerifyFindingOutcome => ({
-  verified: false,
-  failureCode: 'probe_not_ok_or_empty_data',
-  rejectedBy: 'kernel:tenancy_canary',
-  offendingKey: null,
-  responsePreview: '',
-  nextHint: 'boundary held',
-  round: 1,
-  mode: 'A',
-})
 
 /** Two-tenant record store: any persona can read any record (the cross-tenant read the canary oracle must catch). */
 function recordStoreTransport(
@@ -157,7 +126,6 @@ function harness(opts: HarnessOptions = {}): Harness {
   const h: Harness = {
     events: [],
     sent: [],
-    verifyCalls: [],
     sunk: [],
     log: opts.factLog ?? new HostFactLog(),
     turns: [],
@@ -196,7 +164,6 @@ function harness(opts: HarnessOptions = {}): Harness {
         h.events.push({ kind, detail })
         h.order.push(`event:${kind}`)
       },
-      listEndpoints: () => [],
       run: (id: string) => ({
         id,
         approvedPersonaIds: ['victim', 'peer'],
@@ -213,7 +180,6 @@ function harness(opts: HarnessOptions = {}): Harness {
     ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
     ...(opts.browser ? { browser: opts.browser } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
-    hostRolePremises: [],
     principals: [
       // Production `live-bootstrap.ts` prepends this synthetic unauthenticated principal to every grid: it must stay
       // the `anonymous` persona, never a credentialed one (no `anon` persona, no `anon` prove actor).
@@ -248,10 +214,6 @@ function harness(opts: HarnessOptions = {}): Harness {
         ['victim', {}],
         ['peer', {}],
       ]),
-      verifyFinding: async (args: VerifyFindingArgs) => {
-        h.verifyCalls.push(args)
-        return (opts.verify ?? confirmedVerdict)(args)
-      },
       hostBreaker: { check: (o: string) => ({ quarantined: opts.quarantined?.has(o) ?? false }) },
       ...(opts.bindSink === false
         ? {}
@@ -524,7 +486,6 @@ describe('coding swarm seam bridge: kernel port', () => {
     assert.equal(ok.confirmed, true, ok.reasonCode)
     assert.equal(ok.oracle, 'auth_state_machine')
     assert.equal(ok.receiptId, 'finding-1')
-    assert.equal(h.verifyCalls.length, 0, 'kernel.prove never re-settles through verifyFinding')
     assert.equal(h.sunk.length, 1)
     assert.equal(h.sunk[0]!.vulnClass, 'auth_bypass')
     assert.deepEqual(h.sunk[0]!.finding.exchangeIds, ['sh-ctl', 'sh-prb'])
@@ -596,7 +557,6 @@ describe('coding swarm seam bridge: kernel port', () => {
       assert.equal(out.oracle, canonical, oracle)
       assert.equal(out.confirmed ? 'confirmed' : out.reasonCode, verdict, oracle)
     }
-    assert.equal(h.verifyCalls.length, 0)
     // Every advertised tenancy oracle name persists its 2-round confirmation once, under the canonical route.
     const script = `
       const canary = kovo.mint('victimCanary');
@@ -617,7 +577,6 @@ describe('coding swarm seam bridge: kernel port', () => {
       assert.equal(h.sunk.length, before + 1)
       assert.match(h.sunk.at(-1)!.artifact.title, /cross_tenant_read/)
     }
-    assert.equal(h.verifyCalls.length, 0)
     await bridge.close()
   })
 
@@ -668,7 +627,6 @@ describe('coding swarm seam bridge: kernel port', () => {
     })
     assert.equal(out.confirmed, false)
     assert.equal(h.sent.length, 0, 'an invented persona is never sent uncredentialed')
-    assert.equal(h.verifyCalls.length, 0)
     await bridge.close()
   })
 
@@ -690,7 +648,6 @@ describe('coding swarm seam bridge: kernel port', () => {
       h.sent.length > 0 && h.sent.every(r => r.origin === ORIGIN),
       'proof HTTP rides the seam broker',
     )
-    assert.equal(h.verifyCalls.length, 0, 'no verifyFinding re-settlement of a host confirmation')
     assert.equal(h.sunk.length, 1)
     const cited = h.sunk[0]!.finding.exchangeIds ?? []
     assert.ok(
@@ -715,7 +672,6 @@ describe('coding swarm seam bridge: kernel port', () => {
     const twinBridge = buildCodingSwarmRuntimeFromSeam(twin.seam, { id: 'run-2' })
     const clean = await twinBridge.runtime.kernel.runProofScript(input)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    assert.equal(twin.verifyCalls.length, 0)
     assert.equal(twin.sunk.length, 0)
     await twinBridge.close()
   })
@@ -1062,8 +1018,8 @@ function evaluatingApp(
 }
 
 /**
- * A seam over a REAL `HostFactLog` + REAL FindingSink persistence (`executeVerifyFinding` is wired but never reached by
- * the kernel port): the transport records each exchange the way `live-egress.ts` does (applying the request's host custody
+ * A seam over a REAL `HostFactLog` + REAL FindingSink persistence: the transport records each exchange the way
+ * `live-egress.ts` does (applying the request's host custody
  * stamper to the broker exchange id).
  */
 interface CustodyHarnessOptions {
@@ -1093,7 +1049,6 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
     ]),
   )
   const sunk: ConfirmedOutcome[] = []
-  const verifyCalls: VerifyFindingArgs[] = []
   const app = opts.app ?? evaluatingApp(echo)
   let n = 0
   const v9Transport = async (req: V9EngineHttpRequest): Promise<EngineHttpResponse> => {
@@ -1143,18 +1098,6 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
     },
     adoptPersisted() {},
   }
-  const verifyFinding = async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
-    verifyCalls.push(args)
-    const deps = {
-      factLog: log,
-      personas: grantPersonas,
-      runId,
-      transport: createVerifyFindingTransport(v9Transport),
-      sink,
-      ...(opts.ledger ? { liveRoleDenialLedger: opts.ledger } : {}),
-    }
-    return executeVerifyFinding(args, deps)
-  }
   const base = h.seam as unknown as Record<string, Record<string, unknown>>
   const principals = opts.principals?.map(p => ({
     ...p,
@@ -1169,7 +1112,6 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
     swarmRuntime: {
       ...base.swarmRuntime,
       factLog: log,
-      verifyFinding,
       persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog: log, secrets: [] }),
       ...(principals ? { personas: grantPersonas } : {}),
       ...(opts.ledger ? { liveRoleDenialLedger: opts.ledger } : {}),
@@ -1178,7 +1120,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
         : {}),
     },
   })
-  return { seam, log, sunk, verifyCalls }
+  return { seam, log, sunk }
 }
 
 const CALC_SCRIPT = `
@@ -1216,7 +1158,6 @@ describe('coding swarm seam bridge: host custody into the run FindingSink', () =
       assert.equal(ok.confirmed, true, JSON.stringify(ok))
       assert.equal(ok.receiptId, `run-${c.oracle}-finding-1`)
       assert.equal(live.sunk.length, 1, 'persisted through the run FindingSink')
-      assert.equal(live.verifyCalls.length, 0, 'persisted once: no verifyFinding re-settlement')
       // Exact host-settled class persists (never the route default), citing host-stamped exchanges.
       const settled = live.sunk[0]!
       assert.equal(settled.vulnClass, c.mode)
@@ -1255,7 +1196,6 @@ describe('coding swarm seam bridge: host custody into the run FindingSink', () =
     const out = await bridge.runtime.kernel.runProofScript(input)
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(live.sunk.length, 1)
-    assert.equal(live.verifyCalls.length, 0)
     assert.ok(
       live.log
         .orderedExchanges(live.sunk[0]!.finding.exchangeIds ?? [])
@@ -1481,7 +1421,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       jwt: TARGET_JWT,
       echoed: '[REDACTED]',
     })
-    assert.equal(h.verifyCalls.length, 0, 'explore never settles through the FindingSink')
     assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
     const sent = await bridge.runtime.broker.send('victim', {
       method: 'GET',
@@ -1799,7 +1738,6 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     const ok = await bridge.runtime.kernel.runProofScript(input)
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.equal(bridge.runtime.getCoverageSummary().byOutcome.confirmed, 1)
-    assert.equal(h.verifyCalls.length, 0)
     await bridge.close()
   })
 

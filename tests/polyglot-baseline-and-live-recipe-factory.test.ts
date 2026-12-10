@@ -1,8 +1,6 @@
 /**
  * Live entity-factory recipe bus + polyglot witness baseline pool, on synthetic wire fixtures:
- *   1. the live factory port learns create recipes from host-recorded facts (`learnFromExchanges`), Server Action
- *      recipes take their entity kind from the static export (`actionExports`), and the witness factory seed learns live
- *      recipes on a recipe miss (`verify.entity_factory.learned_live_recipes`);
+ *   1. the witness factory seed learns live recipes on a recipe miss (`verify.entity_factory.learned_live_recipes`);
  *   2. the sandbox REPL pool is sized to the resolved asset pool width (operator env pin still wins);
  *   3. tRPC / GraphQL / paginated REST / RSC Flight collection reads are Mode 2 / Mode 3 baseline anchors exactly when
  *      the verifier's clean-read harvest admits them (id-scoped reads and RSC detail routes never are: 0 FP);
@@ -16,11 +14,8 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { SANDBOX_REPL_POOL_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../src/server/run-safety-budgets.ts'
-import {
-  createLiveEntityFactory,
-  liveActionExportNames,
-  resolveLiveSandboxReplCapacity,
-} from '../src/server/engine/live-adapters.ts'
+import { resolveLiveSandboxReplCapacity } from '../src/server/engine/live-adapters.ts'
+import { createTestEntityFactory } from './helpers/live-entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
@@ -187,9 +182,9 @@ function echoTransport() {
   return { sent, transport }
 }
 let runSeq = 0
-const liveFactory = (actionExports?: ReadonlyMap<string, string>) => {
+const liveFactory = () => {
   const { sent, transport } = echoTransport()
-  const live = createLiveEntityFactory({
+  const live = createTestEntityFactory({
     runId: `polyglot-live-${(runSeq += 1)}`,
     personaLedger: new PersonaObjectLedger(),
     wireCatalog: null,
@@ -197,54 +192,11 @@ const liveFactory = (actionExports?: ReadonlyMap<string, string>) => {
     allowedOrigins: [ORIGIN],
     transport,
     mintCanary: () => `kovo_tc_${String((runSeq += 1)).padStart(32, '0')}`,
-    ...(actionExports ? { actionExports } : {}),
   })
   return { live, sent }
 }
 
 // ---- 1. Live recipe bus ----
-
-test('live port learns Server Action create recipes from facts; actionExports binds the export entity kind', () => {
-  const fact = {
-    exchangeId: 'f_action_create',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/dashboard',
-    status: 200,
-    requestHeaders: { 'next-action': ACTION, 'content-type': 'text/plain;charset=UTF-8' },
-    rawRequestBody: JSON.stringify([{ title: 'Quarterly planning notes' }]),
-    responseHeaders: { 'content-type': 'text/x-component' },
-    rawResponseBody: `0:{"a":"$@1","f":"","b":"b1"}\n1:{"id":"${VIC_WIDGET}","title":"Quarterly planning notes"}\n`,
-    actor: 'org_a_owner',
-  }
-  const exports = liveActionExportNames([
-    { actionId: ACTION.toUpperCase(), exportName: 'createWidgetAction' },
-    { actionId: ACTION, exportName: 'shadowedAction' },
-    { actionId: 'cd'.repeat(20) },
-  ])
-  assert.deepEqual(
-    [...exports],
-    [[ACTION, 'createWidgetAction']],
-    'lower-case ids, first export wins',
-  )
-  const bound = liveFactory(exports)
-  assert.equal(bound.live.port.learnFromExchanges([fact]), 1)
-  assert.equal(bound.live.factory.recipeFor('widget')?.entityKind, 'widget')
-  const unbound = liveFactory()
-  assert.equal(unbound.live.port.learnFromExchanges([fact]), 1)
-  assert.equal(
-    unbound.live.factory.recipeFor('widget'),
-    undefined,
-    'no export: the page name is the only kind',
-  )
-  // Out-of-scope facts never teach the factory.
-  assert.equal(
-    liveFactory(exports).live.port.learnFromExchanges([
-      { ...fact, origin: 'http://elsewhere.test' },
-    ]),
-    0,
-  )
-})
 
 function factorySeedRound(
   port: Parameters<typeof seedVictimViaFactory>[0]['input']['entityFactory'],
