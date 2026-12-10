@@ -436,6 +436,39 @@ test('FP rotated_artifact_replay: all 6 core invariants and adversarial R3-05 by
   expectRej(evaluateRotatedArtifactReplayOracle(null as never), 'input_malformed')
 })
 
+test('bogus control pairing keeps per-request nonce headers: stale CSRF/idempotency control rejects, nonce-pinned twin confirms', () => {
+  const withNonces = (h: Record<string, string>): Ex[] =>
+    baseExs().map(e =>
+      e.exchangeId === 'redeem1' || e.exchangeId === 'redeem2' || e.exchangeId === 'bogus'
+        ? { ...e, requestHeaders: { ...e.requestHeaders, ...h } }
+        : e,
+    )
+  const pinned = { 'x-csrf-token': 'csrf-live-4d5e6f7a8b9c', 'idempotency-key': 'idem-1a2b3c4d' }
+  const tp = run(withNonces(pinned))
+  assert.equal(tp.confirmed, true, tp.reason)
+  // Redeem1/redeem2 may rotate per-request nonces; the replay comparison still ignores them.
+  const r2Fresh = patch(withNonces(pinned), 'redeem2', {
+    h: {
+      authorization: ALICE_AUTH,
+      'x-csrf-token': 'csrf-live-0f1e2d3c4b5a',
+      'idempotency-key': 'idem-9z8y7x6w',
+    },
+  })
+  assert.equal(run(r2Fresh).confirmed, true)
+  for (const [k, stale] of [
+    ['x-csrf-token', 'csrf-stale-000000000000'],
+    ['x-xsrf-token', 'xsrf-stale-000000000000'],
+    ['idempotency-key', 'idem-stale-0000'],
+  ] as const) {
+    const exs = patch(withNonces(pinned), 'bogus', {
+      h: { authorization: ALICE_AUTH, ...pinned, [k]: stale },
+    })
+    expectRej(run(exs), 'bogus_control_not_paired')
+  }
+  const dropped = patch(withNonces(pinned), 'bogus', { h: { authorization: ALICE_AUTH } })
+  expectRej(run(dropped), 'bogus_control_not_paired')
+})
+
 interface CorpusDoc {
   id: string
   side: string
@@ -512,6 +545,7 @@ const REQUIRED_PINS: readonly (readonly [string, string])[] = [
   ['r305-rar-concurrent-not-sequential-fp', 'concurrent_not_sequential'],
   ['r305-rar-review-ambient-live-credential-fp', 'minted_credential_not_live'],
   ['r305-rar-review-throttled-bogus-control-fp', 'artifact_not_validated'],
+  ['r305-rar-bogus-csrf-confound-fp', 'bogus_control_not_paired'],
 ]
 
 test('parity corpus r305-rar-*.json: all rejecting FP bypass pins reject at their exact kernel stage', () => {
