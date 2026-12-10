@@ -403,7 +403,10 @@ describe('ctx.prove.booleanDiff mints fresh operands for every round (no same-re
   test('style-ladder discovery probes are never recycled as round-1 custody', async () => {
     const { out, facts } = await booleanDiff('vulnerable')
     const resolution = out.booleanPairResolution as { candidateMatrix?: { outcome: string }[] }
-    assert.ok(resolution.candidateMatrix?.some(c => c.outcome === 'resolved'), 'ladder resolved')
+    assert.ok(
+      resolution.candidateMatrix?.some(c => c.outcome === 'resolved'),
+      'ladder resolved',
+    )
     const probes = facts.filter(f => !f.hostBooleanPair)
     assert.ok(probes.length >= 3, `ladder probes were sent (got ${probes.length})`)
     const cited = citedIds(out)

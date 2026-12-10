@@ -320,7 +320,9 @@ function renderBooleanCandidate(
   session: string,
   baseVal: string,
   style: BooleanPairStyle,
-): { ok: true; candidate: RenderedBooleanCandidate } | { ok: false; response: Record<string, unknown> } {
+):
+  | { ok: true; candidate: RenderedBooleanCandidate }
+  | { ok: false; response: Record<string, unknown> } {
   const baseRejection = booleanPairBaseValueRejection(baseVal, style)
   if (baseRejection) {
     return {

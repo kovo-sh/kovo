@@ -236,13 +236,7 @@ export async function handleProveDifferential(
       ? finishTimingDifferential(arms, p.timingChallenge)
       : finishBooleanDifferential(arms, p.boolParity, roundPairs[0] ?? null)
   ) as Record<string, unknown>
-  return withDifferentialDiagnostics(
-    host,
-    verdict,
-    roundStop,
-    rounds,
-    p.armPersona,
-  )
+  return withDifferentialDiagnostics(host, verdict, roundStop, rounds, p.armPersona)
 }
 
 async function runImpactInjectionFallback(
