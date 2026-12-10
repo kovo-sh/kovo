@@ -41,9 +41,13 @@ describe('shared XML tokenizer: kernel leaves and record projection agree', () =
     it(`${label}: fails closed in both; clean twin decodes in both`, () => {
       assert.equal(parseXmlDocument(bad), null)
       const badSet = leafSet(bad)
-      assert.deepEqual([badSet.bodyFormat, badSet.leaves.length], ['opaque', 0])
+      // R3-05: a refused declared-XML body is unreadable (truncated), never a leaf-less control.
+      assert.deepEqual(
+        [badSet.bodyFormat, badSet.leaves.length, badSet.truncated],
+        ['opaque', 0, true],
+      )
       assert.notEqual(parseXmlDocument(clean), null)
-      assert.equal(leafSet(clean).bodyFormat, 'xml')
+      assert.deepEqual([leafSet(clean).bodyFormat, leafSet(clean).truncated], ['xml', false])
     })
   }
 

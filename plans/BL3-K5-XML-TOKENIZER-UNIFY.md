@@ -15,4 +15,9 @@
 
 ## Review
 
-Pending R3-05 independent fresh-session review (rejecting FP bypass case to be authored by the reviewer).
+R3-05 independent review (`claude-opus-5-5`): the stricter tokenizer turned refused declared-XML controls into
+non-truncated `opaque` (zero leaves), so `privateWireLeaves` lost its path-absence guard and confirmed a per-request
+value as victim-private (header_contract CORS; same shape in the temporal-revocation downgrade control). Fixed in
+`extractWireLeafSet`: declared XML that no decoder accepts reports `truncated`. Pinned by
+`tests/parity/corpus/c23-fp-cors-xml-anon-control-tokenizer-refused.json`. Open (pre-existing, not widened here):
+other declared formats (e.g. JSON) that fail their decoder are still non-truncated `opaque`.

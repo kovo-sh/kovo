@@ -589,6 +589,8 @@ export function extractWireLeafSet(input: WireLeafInput): WireLeafExtraction {
       bodyFormat = fmt
       break
     }
+    // Declared XML the strict tokenizer refuses is unreadable, not leaf-less: absence claims fail closed.
+    if (declared === 'xml' && bodyFormat === 'opaque') sink.truncated = true
   } else if (input.body !== undefined && input.body !== null && typeof input.body !== 'string') {
     sink.truncated = true
   }
