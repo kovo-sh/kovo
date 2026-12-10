@@ -133,8 +133,9 @@ export function buildP0Brief(f: P0Finding, { kernel }: { kernel: boolean }) {
     '2. Fix the failure class at its source (AGENTS.md "Systemic fixes over point patches"); stay on this finding.',
     '3. Add a fast (<5s) regression test that fails without the fix.',
     '4. Validate with the incremental typecheck, `bash scripts/worker-gate.sh --preflight` and the touched tests.',
-    `5. End the fix commit message with the trailer line \`${FIXES_TRAILER}: ${f.id}\`. The merge train closes the`,
-    '   ledger finding from that trailer when the branch lands; without it the P0 stays open.',
+    `5. End the fix commit message with the trailer line \`${FIXES_TRAILER}: ${f.id}\` in the final trailer block`,
+    '   together with `Co-Authored-By` (no blank line between them). The merge train closes the ledger finding',
+    '   from that trailer when the branch lands; without it the P0 stays open.',
     '6. If the evidence does not hold, commit a test that pins the correct behaviour, explain why in the commit',
     '   body, and keep the trailer.',
     ...(kernel
@@ -378,7 +379,26 @@ export async function dispatchOpenP0s(
   return out
 }
 
-/** Close every open finding named by a `Fixes-post-merge: <id>` trailer in the landed `base..head` range. */
+/**
+ * One `Fixes-post-merge: pmr-<12 hex>[, pmr-...]` line, anchored at line start (case-sensitive key). Matched per
+ * message line rather than via `%(trailers)`: git only parses the LAST paragraph, so a Fixes line followed by a
+ * separate `Co-Authored-By` paragraph would otherwise never close its finding.
+ */
+const FIXES_LINE_RE =
+  /^Fixes-post-merge:[ \t]*(pmr-[0-9a-f]{12}(?:[ \t,]+pmr-[0-9a-f]{12})*)[ \t,]*$/
+
+/** Deduped finding ids named by `Fixes-post-merge:` lines anywhere in one commit message. */
+function parseFixesPostMergeIds(message: string): string[] {
+  const ids = new Set<string>()
+  for (const raw of message.split('\n')) {
+    const m = FIXES_LINE_RE.exec(raw.trim())
+    if (!m) continue
+    for (const id of m[1]!.split(/[ \t,]+/)) ids.add(id)
+  }
+  return [...ids]
+}
+
+/** Close every open finding named by a `Fixes-post-merge: <id>` line in the landed `base..head` range. */
 export function closeLandedFixes(
   {
     repo,
@@ -388,8 +408,7 @@ export function closeLandedFixes(
   }: { repo: string; baseSha: string; headSha: string; stateDir: string },
   say: (m: string) => void,
 ): Array<{ id: string; by: string }> {
-  const fmt = `--format=%H%x1f%(trailers:key=${FIXES_TRAILER},valueonly,separator=%x2c)%x1e`
-  const r = spawnSync('git', ['log', fmt, `${baseSha}..${headSha}`], {
+  const r = spawnSync('git', ['log', '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`], {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 64 << 20,
@@ -399,12 +418,9 @@ export function closeLandedFixes(
   const ledger = ledgerPath(stateDir)
   const closed: Array<{ id: string; by: string }> = []
   for (const entry of r.stdout.split('\x1e')) {
-    const [sha, ids] = entry.trim().split('\x1f')
-    if (!sha || !ids) continue
-    for (const id of ids
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean)) {
+    const [sha, body] = entry.trim().split('\x1f')
+    if (!sha || !body) continue
+    for (const id of parseFixesPostMergeIds(body)) {
       const f = foldLedger(readLedger(ledger).records).findings.find(x => x.id === id)
       if (!f || f.status !== 'open') {
         say(`POST_MERGE_P0_CLOSE_SKIPPED id=${id} by=${sha} reason=${f ? f.status : 'unknown id'}`)
