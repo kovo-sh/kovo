@@ -5,7 +5,7 @@
  * because the cooling siblings were dropped from the call's candidate list and never revisited. The pool now walks
  * every routable profile in priority order and, when all of them fail transiently while a sibling cools down,
  * sleeps (abortable, bounded by `LLM_POOL_COOLDOWN_WAIT_BOUNDS`) until the soonest sibling recovers and re-routes.
- * Hard (auth / quota) rounds, aborted calls, and recoveries past the wait budget still fail fast.
+ * All-hard (auth / quota) pools, aborted calls, and recoveries past the wait budget still fail fast.
  *
  * Purely behavioral: every assertion observes which profile the pool actually hit via the injected `fetch` seam.
  */
@@ -200,12 +200,11 @@ describe('providerPool sibling-cooldown failover', () => {
     assert.deepEqual(hits, [p1.id, p2.id, p3.id, p4.id])
   })
 
-  test('auth / quota failures on every routable profile fail fast even while a sibling cools down', async () => {
-    const cooling = makeProfile('cooling', 400, coolingFor(5_000))
+  test('auth / quota failures on every pool profile fail fast (no non-hard sibling to wait for)', async () => {
     const a = makeProfile('auth-a', 350)
     const q = makeProfile('quota', 300)
     const b = makeProfile('auth-b', 200)
-    const { hits, turn } = harness([cooling, a, q, b], {
+    const { hits, turn } = harness([a, q, b], {
       [a.id]: [{ status: 401 }],
       [q.id]: [{ status: 402 }],
       [b.id]: [{ status: 401 }],
