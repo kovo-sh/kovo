@@ -26,7 +26,10 @@
  *   - pair role: `classifyPairMember` (`scripts/lib/arena-pair-eligibility.mts`) over the run label plus the explicit
  *     markers of a sibling `scorecard.json`.
  * A run without durable transcripts reports `transcript.status: 'missing'` and `null` trajectory counters (never `0`);
- * a run without the host `v9.option7.completed` summary (aborted / killed) reports `hostSummary: 'missing'`.
+ * `outcome` is the run's terminal host event: `completed`, `failed` (`v9.option7.failed`: concrete stop reason, error
+ * class, failure settlement; never `runs.status` `complete`) or `missing` (killed before either: `hostSummary:
+ * 'missing'`); `report` is the latest `report.complete` / `report.partial` kind. Verdict rows written before the
+ * `source` tag are attributed by their host settlement `mode` (`scripts/lib/bench-trajectory-classify.mts`).
  * Milestones are bounded by the run's own durable transcript rows (the run's turn budget); the directory walk is
  * bounded by `WALK_DEPTH` and a hit is reported as `truncated`.
  */
@@ -43,10 +46,20 @@ import {
 import {
   VERIFY_SETTLEMENT_SOURCES,
   type VerifySettlementSource,
-  verifySettlementSourceOf,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { classifyPairMember, PAIR_ROLES, type PairRole } from './lib/arena-pair-eligibility.mts'
+import {
+  classifyKovoRunCall,
+  type HostEventRef,
+  type OutcomeFields,
+  outcomeFields,
+  REPORT_EVENT_KINDS,
+  type ReportKind,
+  reportKindOf,
+  runOutcomeOf,
+  settlementSourceOf,
+} from './lib/bench-trajectory-classify.mts'
 
 export const SCHEMA = 'kovo.bench-trajectory-digest/v1'
 export const SQLITE_NAME = 'kovo.sqlite'
@@ -175,7 +188,7 @@ export interface HostSettlements extends SettlementTally {
   readonly bySource: Readonly<Record<SettlementSourceKey, SettlementTally>>
 }
 
-export interface RunTrajectoryDigest {
+export interface RunTrajectoryDigest extends OutcomeFields {
   readonly app: string
   readonly runDir: string
   readonly runId: string | null
@@ -183,9 +196,8 @@ export interface RunTrajectoryDigest {
   readonly pairRole: PairRole
   readonly readError: string | null
   readonly status: string | null
-  readonly stopReason: string | null
+  readonly report: ReportKind | null
   readonly terminalDisposition: string | null
-  readonly hostSummary: 'present' | 'missing'
   readonly spentUsd: number | null
   readonly durationSec: number | null
   readonly hostSettlements: HostSettlements | null
@@ -249,8 +261,9 @@ interface HostRun {
   readonly spentUsd: number | null
   readonly startedAt: number | null
   readonly lastEventAt: number | null
-  readonly completed: { readonly detail: Row; readonly at: number | null } | null
-  readonly failed: { readonly detail: Row; readonly at: number | null } | null
+  readonly completed: HostEventRef | null
+  readonly failed: HostEventRef | null
+  readonly report: ReportKind | null
   readonly settlements: HostSettlements | null
 }
 
@@ -268,14 +281,15 @@ function readHostRun(db: DatabaseSync): HostRun {
   const scoped = evCols?.has('run_id') && runId !== null
   const where = scoped ? 'AND run_id = ?' : ''
   const args = scoped ? [runId] : []
-  const lastOf = (kind: string): { detail: Row; at: number | null } | null => {
+  const lastOf = (...kinds: string[]): (HostEventRef & { kind: string }) | null => {
     if (!evCols?.has('kind') || !evCols.has('detail')) return null
-    const r = db
-      .prepare(
-        `SELECT detail, created_at FROM events WHERE kind = ? ${where} ORDER BY id DESC LIMIT 1`,
-      )
-      .get(kind, ...args) as Row | undefined
-    return r ? { detail: parseObject(r.detail) ?? {}, at: num(r.created_at) } : null
+    const sql = `SELECT id, kind, detail, created_at FROM events WHERE kind IN (${kinds.map(() => '?')}) ${where}`
+    const r = db.prepare(`${sql} ORDER BY id DESC LIMIT 1`).get(...kinds, ...args) as
+      | Row
+      | undefined
+    if (!r) return null
+    const detail = parseObject(r.detail) ?? {}
+    return { kind: String(r.kind), detail, at: num(r.created_at), id: Number(r.id) }
   }
   let settlements: HostRun['settlements'] = null
   let lastEventAt: number | null = null
@@ -289,7 +303,7 @@ function readHostRun(db: DatabaseSync): HostRun {
         d.verified === true || d.confirmed === true || d.outcome === 'confirmed'
           ? 'confirmed'
           : 'rejected'
-      for (const t of [all, bySource[verifySettlementSourceOf(d)]]) {
+      for (const t of [all, bySource[settlementSourceOf(d)]]) {
         t.total += 1
         t[verdict] += 1
       }
@@ -313,6 +327,7 @@ function readHostRun(db: DatabaseSync): HostRun {
     lastEventAt,
     completed: lastOf('v9.option7.completed'),
     failed: lastOf('v9.option7.failed'),
+    report: reportKindOf(lastOf(...REPORT_EVENT_KINDS)?.kind),
     settlements,
   }
 }
@@ -426,18 +441,6 @@ function readTranscripts(dataDir: string): TranscriptRead {
 
 const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some(m => m === v)
 
-/** Kernel verdict of a `kovo-run --prove` result: only `confirmed` / `oracle` / `reasonCode` (the trace is dropped). */
-function proveVerdict(body: string): { confirmed: boolean; oracle: unknown; reasonCode: unknown } {
-  const parsed = parseObject(body.trim())
-  if (!parsed) return { confirmed: false, oracle: null, reasonCode: 'prove_result_unparsed' }
-  return {
-    confirmed: parsed.confirmed === true,
-    oracle: parsed.oracle,
-    reasonCode:
-      parsed.confirmed === true ? null : (parsed.reasonCode ?? parsed.failedStage ?? 'uncoded'),
-  }
-}
-
 function foldTrajectory(
   rows: readonly TurnRow[],
   code: FunnelReader['sanitizeCode'],
@@ -498,21 +501,21 @@ function foldTrajectory(
           milestones.push({ ...base, kind: 'builtin_refused', code: null, exit })
         } else if (parsed.kind === 'builtin' && parsed.builtin === 'kovo-run') {
           c.kovoRunCalls += 1
-          const proveAt = parsed.argv.indexOf('--prove')
-          if (proveAt < 0) {
+          const v = classifyKovoRunCall(parsed.argv, parsed.pipeTail !== undefined, call.result)
+          if (v.kind !== 'prove') {
             if (failed) c.kovoRunErrors += 1
             continue
           }
           c.proveCalls += 1
-          const v = call.result ? proveVerdict(call.result.body) : null
-          if (v?.confirmed) c.proveConfirmed += 1
+          if (v.confirmed) c.proveConfirmed += 1
+          const argvOracle = parsed.argv[parsed.argv.indexOf('--prove') + 1]
           milestones.push({
             ...base,
             kind: 'prove',
-            code: v ? code(v.reasonCode) : 'prove_result_missing',
+            code: code(v.reasonCode),
             exit,
-            oracle: code(v?.oracle ?? parsed.argv[proveAt + 1] ?? null),
-            confirmed: v?.confirmed ?? false,
+            oracle: code(v.oracle ?? argvOracle ?? null),
+            confirmed: v.confirmed,
           })
         } else if (parsed.kind === 'builtin' && parsed.builtin === 'kovo-board') {
           const sub = code(parsed.argv[0] ?? 'none') ?? 'none'
@@ -601,13 +604,14 @@ export async function extractRunTrajectoryDigest(
   const read = await readHostAndFunnel(dbPath, reader)
   const host = read?.host ?? null
   const completed = host?.completed?.detail ?? null
+  const outcome = runOutcomeOf(host?.completed ?? null, host?.failed ?? null)
   const startedAt = host?.startedAt ?? null
   const fold = transcript.status === 'ok' ? foldTrajectory(transcript.rows, code, startedAt) : null
   const milestones = fold ? fold.milestones : []
   const t0 = startedAt ?? milestones.find(m => m.ts !== null)?.ts ?? null
   const hostEvents = [
     ['stop', host?.completed, completed?.stopReason ?? completed?.terminationReason],
-    ['failed', host?.failed, host?.failed?.detail.errorName],
+    ['failed', host?.failed, outcome.kind === 'failed' ? outcome.stopReason : null],
   ] as const
   for (const [kind, ev, c] of hostEvents)
     if (ev) {
@@ -622,7 +626,7 @@ export async function extractRunTrajectoryDigest(
         exit: null,
       })
     }
-  const elapsedMs = num(completed?.elapsedMs)
+  const elapsedMs = num(outcome.kind === 'missing' ? null : outcome.event.detail.elapsedMs)
   const findings: FindingsRead = read?.funnel.findings ?? {
     status: 'unavailable',
     reason: UNREADABLE,
@@ -639,9 +643,9 @@ export async function extractRunTrajectoryDigest(
     pairRole,
     readError: read ? null : UNREADABLE,
     status: code(host?.status),
-    stopReason: code(completed?.stopReason ?? completed?.terminationReason ?? null),
+    ...outcomeFields(outcome, code),
+    report: host?.report ?? null,
     terminalDisposition: code(completed?.terminalDisposition ?? null),
-    hostSummary: host?.completed ? 'present' : 'missing',
     spentUsd: usd(host?.spentUsd ?? num(completed?.costUsd)),
     durationSec:
       elapsedMs !== null
@@ -812,8 +816,12 @@ function runSection(d: RunTrajectoryDigest): string[] {
   const lines = [
     `## ${d.runDir} (${d.pairRole})`,
     '',
-    `- status=${fmt(d.status)} stop=${fmt(d.stopReason)} disposition=${fmt(d.terminalDisposition)} ` +
-      `hostSummary=${d.hostSummary} spent=$${fmt(d.spentUsd)} duration=${fmt(d.durationSec)}s`,
+    `- outcome=${d.outcome} status=${fmt(d.status)} stop=${fmt(d.stopReason)} ` +
+      `disposition=${fmt(d.terminalDisposition)} report=${fmt(d.report)} hostSummary=${d.hostSummary} ` +
+      `spent=$${fmt(d.spentUsd)} duration=${fmt(d.durationSec)}s` +
+      (d.failure
+        ? ` error=${fmt(d.failure.errorName)} settlement=${fmt(d.failure.settlement)}`
+        : ''),
     `- confirmed=${fmt(d.confirmedCount)} findings=${d.findingsStatus}` +
       `${d.findingsUnavailableReason ? `(${d.findingsUnavailableReason})` : ''} ` +
       `settlements=${settlementsLine(d.hostSettlements)}`,
@@ -860,10 +868,11 @@ export function renderOverviewMarkdown(o: TrajectoryOverview): string {
   for (const r of o.runs) {
     const t = r.trajectory
     const stop = `${fmt(r.stopReason)}${r.hostSummary === 'missing' ? ' (no host summary)' : ''}`
+    const status = r.outcome === 'failed' ? `failed (${fmt(r.status)})` : fmt(r.status)
     const workers = t ? `${t.workers.verify}/${t.workers.audit}` : '-'
     const top = r.topRejectReasons[0]
     lines.push(
-      `| ${r.app} | ${r.runDir} | ${r.pairRole} | ${fmt(r.status)} | ${stop} | ` +
+      `| ${r.app} | ${r.runDir} | ${r.pairRole} | ${status} | ${stop} | ` +
         `${fmt(r.confirmedCount)} | ${fmt(t?.rootTurns)} | ${workers} | ${fmt(t?.proveCalls)} | ` +
         `${fmt(t?.boardCommands.errors)} | ${top ? `${top.reasonCode}:${top.count}` : '-'} |`,
     )
