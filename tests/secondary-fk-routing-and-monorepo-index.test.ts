@@ -1,11 +1,9 @@
 /**
- * Conversion seams for secondary-FK witness routing, monorepo sink entry indexing and split-file tRPC role premises
- * (control vs. variant, every clean twin rejects at 0 FP):
+ * Conversion seams for secondary-FK witness routing and split-file tRPC role premises (control vs. variant, every
+ * clean twin rejects at 0 FP):
  *   1. a `tenancy_canary`-requested secondary-FK create plans `secondary_fk_write`, settles via `tenancy_secondary_fk`,
  *      and binds a VICTIM readback pair when the attacker's own re-read never shows the created child row;
- *   2. route-IR entry files in a nested monorepo package (mixed `./` / absolute path forms) resolve even when the
- *      bounded repo walk exhausts its file budget on sibling packages first;
- *   3. split-file tRPC router keys (`updateMember: updateTeamMemberRoute`) bind policy premises and sibling
+ *   2. split-file tRPC router keys (`updateMember: updateTeamMemberRoute`) bind policy premises and sibling
  *      attestation to the exact `POST /api/trpc/<router>.<key>` operation key.
  */
 import assert from 'node:assert/strict'
@@ -18,8 +16,6 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { attestSiblingRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import { compileSinkHypotheses } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
-import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { settleKernelVerdict } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
@@ -261,74 +257,6 @@ test('tenancy_canary on a secondary-FK create settles via tenancy_secondary_fk w
       assert.equal(persisted.length, 0)
     }
   }
-})
-
-const NEST_CONTROLLER = `import { Controller, Delete, Param } from '@nestjs/common'
-import { WidgetService } from './widget.service'
-@Controller('widgets')
-export class WidgetController {
-  constructor(private readonly widgetService: WidgetService) {}
-  @Delete(':id')
-  remove(@Param('id') id: string) { return this.widgetService.remove(id) }
-}
-`
-const NEST_SERVICE = `export class WidgetService {
-  constructor(private readonly globalOrmManager: any) {}
-  async remove(id: string) {
-    const repo = await this.globalOrmManager.getRepository('widget')
-    return repo.findOneBy({ id })
-  }
-}
-`
-
-test('monorepo sink index: nested-package route-IR entries with mixed path forms resolve past a walk budget', t => {
-  const files: Record<string, string> = {
-    'package.json': JSON.stringify({ name: 'mono', private: true, workspaces: ['packages/*'] }),
-    'packages/app-front/package.json': JSON.stringify({ name: 'front' }),
-    'packages/app-server/package.json': JSON.stringify({ name: 'server' }),
-    'packages/app-server/src/modules/widget/widget.controller.ts': NEST_CONTROLLER,
-    'packages/app-server/src/modules/widget/widget.service.ts': NEST_SERVICE,
-  }
-  for (let i = 0; i < 12; i += 1)
-    files[`packages/app-front/src/view-${i}.ts`] = `export const v${i} = ${i}\n`
-  const root = tempRepo(t, files)
-  const ctl = 'packages/app-server/src/modules/widget/widget.controller.ts'
-  const rec = (sourceFile: string, line: number): RouteGuardIRRecord => ({
-    opKey: 'http:DELETE /widgets/:id',
-    protocol: 'http',
-    framework: 'nestjs',
-    method: 'DELETE',
-    pathTemplate: '/widgets/:id',
-    sourceFile,
-    line,
-    mountChain: [],
-    guardChain: [],
-    paramSlots: [{ name: 'id', location: 'path' }],
-    provenance: 'proven',
-    confidence: 1,
-  })
-  const prev = process.env.KOVO_DAO_MAX_FILES
-  process.env.KOVO_DAO_MAX_FILES = '4'
-  t.after(() => {
-    if (prev === undefined) delete process.env.KOVO_DAO_MAX_FILES
-    else process.env.KOVO_DAO_MAX_FILES = prev
-  })
-  for (const sourceFile of [`./${ctl}`, join(root, ctl), ctl]) {
-    const report = compileSinkHypotheses({ repoDir: root, routeIr: [rec(sourceFile, 6)] })
-    assert.equal(report.unresolvedEntrypoints, 0, sourceFile)
-    assert.equal(report.entrypoints, 1, sourceFile)
-    const hit = report.hypotheses.find(h => h.kind === 'unscoped_orm_access')
-    assert.ok(hit, `${sourceFile}: ${JSON.stringify(report.byKind)}`)
-    assert.equal(hit.entrypointFile, ctl)
-  }
-  // Out-of-root entries stay skipped (never anchored past the allowed roots).
-  const scoped = compileSinkHypotheses({
-    repoDir: root,
-    allowedRelRoots: ['packages/app-front'],
-    routeIr: [rec(ctl, 6)],
-  })
-  assert.equal(scoped.entrypoints, 0)
-  assert.equal(scoped.unresolvedEntrypoints, 0)
 })
 
 function trpcRepo(t: test.TestContext, updateBase: string): string {

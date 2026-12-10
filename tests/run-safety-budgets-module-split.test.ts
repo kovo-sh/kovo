@@ -106,7 +106,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveBoundedBudgetCap',
   'resolveBrokerPerOriginConcurrencyCap',
   'resolveBrokerPerOriginRpsCap',
-  'resolveCodeAuditorSinkScanBudgets',
   'resolveDataAccessObligationScanBudgets',
   'resolveExternalApexBucketKey',
   'resolveExternalApexRpsCap',
@@ -114,9 +113,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveExternalIpRpsCap',
   'resolveLlmTurnTimeoutBudgets',
   'resolveMatrixSweepConfirmReserveMs',
-  // C21 sink-compiler / knowledge physical ceilings
-  'MAX_SINK_CALL_DEPTH',
-  'SINK_REACH_FANOUT_MAX',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
   'resolvePolicyModelScanBudget',

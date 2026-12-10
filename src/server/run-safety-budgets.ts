@@ -38,7 +38,7 @@ export type {
 export {
   DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
   POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS,
-  resolveCodeAuditorSinkScanBudgets, resolveDataAccessObligationScanBudgets, resolvePolicyModelScanBudget,
+  resolveDataAccessObligationScanBudgets, resolvePolicyModelScanBudget,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export type {
   DataAccessObligationScanBudgets,
@@ -279,10 +279,6 @@ export const DISCOVERY_PARSE_CEILINGS = {
   /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
   policyBuilderDefinitionLines: 64,
 } as const
-// C21 physical OOM ceilings: entrypoint->sink call levels (entry + 2 hops), reached functions per entrypoint (bounds
-// the per-entry AST walk), declared OpenAPI operations.
-export const MAX_SINK_CALL_DEPTH = 5
-export const SINK_REACH_FANOUT_MAX = 128
 /**
  * Matrix-sweep confirmation grace: sweep slots stop `reserve` ms BEFORE the run deadline so kernel confirmation of the
  * anomalies they already found starts on a live run (the run transport refuses sends past the deadline). The reserve is
