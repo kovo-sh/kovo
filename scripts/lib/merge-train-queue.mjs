@@ -27,7 +27,9 @@
  * CLI:
  *   node scripts/lib/merge-train-queue.mjs enqueue --branch <b> [--sha <s>] [--stream <id>] [--repo <dir>]
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
- *                                                  [--priority critical|normal]
+ *                                                  [--priority critical|normal] [--skip-check]
+ *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
+ *     current main) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for already-gated tickets.
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  */
@@ -54,6 +56,7 @@ import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
 import * as size from './merge-train-batch-size.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
+import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import {
   isMergeStatus,
   LANDED_STATUSES,
@@ -863,6 +866,7 @@ function cliArgs(argv) {
     if (a === '--preflight-verified') o.preflightVerified = true
     else if (a === '--skip-preflight-review') o.skipPreflightReview = true
     else if (a === '--push') o.push = true
+    else if (a === '--skip-check') o.skipCheck = true
     else if (a.startsWith('--')) o[a.slice(2)] = argv[++i]
     else o._.push(a)
   }
@@ -893,6 +897,8 @@ export async function cli(argv) {
     const sha =
       o.sha ||
       gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${o.branch}^{commit}`]).out
+    const check = { repoRoot: repo, branch: o.branch, sha, skip: o.skipCheck === true }
+    if (!preEnqueueCheckCli(check, log)) return 1
     const ticket = {
       branch: o.branch,
       sha,
@@ -909,7 +915,7 @@ export async function cli(argv) {
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
-      ' [--priority critical|normal]' +
+      ' [--priority critical|normal] [--skip-check]' +
       ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2

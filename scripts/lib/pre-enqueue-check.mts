@@ -1,25 +1,29 @@
 /**
- * Worker-side pre-enqueue fast check (zero LLM): before a green implement branch enters the shared merge
- * train, run an incremental `tsc --noEmit` and the directly touched `tests/*.test.ts` files inside the
- * worker's warm checkout, or run touched tests on the pulled-back remote tip. Job-done turns a failing
- * check into a `merge-failed` row in worker-gate FAILED_PHASES format, so `--auto-repair` can resume
- * the stream with the exact failure tail.
+ * Pre-enqueue check (zero LLM), the ONE check every enqueue path runs before a branch enters the shared merge
+ * train: kovo-dispatch job-done (`preEnqueueCheckJob`) and `merge-train-queue.mjs enqueue` (`preEnqueueCheckCli`).
  *
- * The merge train still runs the authoritative worker-gate. The warm local check reports when it skips
- * a dirty worktree or cold compiler. The remote check requires a test verdict within its deadline.
+ *   1. changed = files of `merge-base(main, tip)..tip` (renames split into delete + add);
+ *   2. merged  = `git merge-tree --write-tree main tip` committed as a detached merge (a conflict fails here);
+ *   3. in a scratch worktree of `merged` (borrowed node_modules + a COPY of the warm tsc buildinfo):
+ *      incremental `tsc --noEmit`, then the fail-closed reverse-import-graph selector (`test-impact.ts`, the
+ *      selector behind `worker-gate.sh --scope=graph`) over `changed` picks every fast test that can observe
+ *      the change, including untouched tests that import changed modules and tests main added since the fork;
+ *   4. the selection runs through the gate's runner (`scripts/run-fast-tests.sh`: affected-first ordering,
+ *      isolated contention-flake retry). FULL selector mode runs the whole fast inventory; nothing is sampled.
+ *      Build-artifact consumers are deferred to the merge gate (no vite prebuild here), as in gate preflight.
+ *
+ * Every result reports `selected=<n> elapsed_ms=<ms>` so the per-branch cost stays visible. A failure is
+ * rendered in worker-gate FAILED_PHASES format (`formatPreEnqueueFailure`) so `--auto-repair` resumes the
+ * stream with the exact tail; a merge conflict is rendered as a conflict bounce (rebase repair).
  */
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { computeImpactedTests, listFastTests } from './test-impact.ts'
 import { withScratchWorktree } from './with-scratch-worktree.mts'
 
-const CODE_FILE_RE = /\.(?:ts|tsx|mts|js|mjs)$/
-/** Limit for the warm local check (the rest are reported as `tests_truncated=<n>`). */
-export const PRE_ENQUEUE_TEST_FILE_LIMIT = 8
-export const PRE_ENQUEUE_TEST_TIMEOUT_MS = 30_000
-const REMOTE_CHECK_BUDGET_MS = 25_000
 /** A warm incremental tsc is ~5s; past this the merge-train gate is the faster verdict. */
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
 const TSC_HEAP_MB = 8192
@@ -27,16 +31,35 @@ const TAIL_LINES = 40
 const TSC_BIN = join('node_modules', 'typescript', 'bin', 'tsc')
 const TSC_BUILDINFO = join('.kovo', 'tsc.tsbuildinfo')
 const TSC_ERROR_RE = /error TS\d+:/
-export type PreEnqueueFailReason = 'tsc' | 'fast-test'
+const MAIN_REF = 'refs/heads/main'
+const RUNNER = join('scripts', 'run-fast-tests.sh')
+const SELECTION_FILE = join('.kovo', 'pre-enqueue-tests.txt')
+/** Same predicate as `test_needs_build` in worker-gate.sh: suites that read build/ or boot the built server. */
+const BUILD_PATH_RE = /^tests\/(?:ui\/|ux-|ui-|e2e-)/
+const BUILD_TEXT_RE = /build\/(?:server|client)|npm run build|['"]build['"]/
+
+export type PreEnqueueFailReason = 'tsc' | 'fast-test' | 'conflict'
+export interface PreEnqueueStats {
+  elapsedMs: number
+  /** Fast tests handed to the runner (0 when skipped). */
+  selected: number
+  /** Selected build-artifact consumers left to the merge gate. */
+  deferredBuild: number
+  /** Selector mode + reason, or the skip reason. */
+  selection: string
+}
 export type PreEnqueueResult =
-  | { ok: true; elapsedMs: number; skipped?: string; tests: number; truncatedTests: number }
-  | { ok: false; reason: PreEnqueueFailReason; detail: string; elapsedMs: number }
+  | ({ ok: true; skipped?: string; tsc: string } & PreEnqueueStats)
+  | ({ ok: false; reason: PreEnqueueFailReason; detail: string } & PreEnqueueStats)
 export interface PreEnqueueInput {
-  worktreeDir: string
-  baseRef: string | null | undefined
-  changedFiles: readonly string[]
+  /** Checkout owning the refs (the coordinator repo, or any worktree of it). */
+  repoRoot: string
+  branch: string
+  /** Branch head to check (default `refs/heads/<branch>`). */
+  sha?: string | null
   skip: boolean
-  testDeadline?: number
+  /** Warm `.kovo/tsc.tsbuildinfo` to copy into the scratch worktree (default `<repoRoot>/.kovo/...`). */
+  warmBuildInfo?: string | null
 }
 type Env = Record<string, string | undefined>
 type SpawnText = (
@@ -45,24 +68,44 @@ type SpawnText = (
   opts: Record<string, unknown>,
 ) => SpawnSyncReturns<string>
 type Git = (cwd: string, args: string[], timeout?: number) => { code: number; stdout: string }
+export interface PreEnqueueDeps {
+  git?: Git
+  spawnSync?: SpawnText
+  env?: Env
+  now?: () => number
+}
 export interface PreEnqueueJob {
   stream: string
   branch: string | null
-  baseSha?: string | null
   localWorktree?: string | null
   noPreEnqueueCheck?: boolean
 }
 
 /** worker-gate.sh phase labels (merge-gate-phases.mts maps them to the `tsc` / `fast-test` reasons). */
-const PHASE_LABEL: Record<PreEnqueueFailReason, string> = {
+const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, 'conflict'>, string> = {
   tsc: 'typecheck',
-  'fast-test': 'fast behavioral suites (pre-enqueue touched tests)',
+  'fast-test': 'fast behavioral suites (pre-enqueue impacted tests)',
 }
 
-/** Directly touched test files of a diff, in diff order. */
-export function touchedTestFiles(changedFiles: readonly string[]): string[] {
-  return changedFiles.filter(f => f.startsWith('tests/') && f.endsWith('.test.ts'))
+const defaultGit: Git = (cwd, args, timeout) => {
+  const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    timeout,
+    killSignal: 'SIGKILL',
+    maxBuffer: 32 << 20,
+  })
+  return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim() }
 }
+
+const skippedResult = (why: string, elapsedMs = 0): PreEnqueueResult => ({
+  ok: true,
+  skipped: why,
+  tsc: 'skipped',
+  elapsedMs,
+  selected: 0,
+  deferredBuild: 0,
+  selection: why,
+})
 
 const tailOf = (text: string, n = TAIL_LINES): string =>
   String(text ?? '')
@@ -76,217 +119,251 @@ const timedOut = (r: SpawnSyncReturns<string>): boolean =>
   (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
   (r.status === null && r.signal !== null)
 
-/**
- * -> `{ ok: true, elapsedMs, skipped?, tests, truncatedTests }` | `{ ok: false, reason: 'tsc' | 'fast-test',
- * detail, elapsedMs }`. `changedFiles` are repo-relative paths of the branch diff against `baseRef`; `skip`
- * (`--no-pre-enqueue-check`) passes immediately. A remote deadline selects the bounded touched-test check.
- */
-export function runPreEnqueueCheck(
-  { worktreeDir, baseRef, changedFiles, skip, testDeadline }: PreEnqueueInput,
-  deps: { spawnSync?: SpawnText; env?: Env; now?: () => number } = {},
-): PreEnqueueResult {
-  const { spawnSync = nodeSpawnSync as SpawnText, env = process.env, now = Date.now } = deps
-  const started = now()
-  const pass = (skipped: string | null, tests = 0, truncatedTests = 0): PreEnqueueResult => ({
-    ok: true,
-    elapsedMs: now() - started,
-    ...(skipped ? { skipped } : {}),
-    tests,
-    truncatedTests,
-  })
-  const fail = (reason: PreEnqueueFailReason, detail: string): PreEnqueueResult => ({
-    ok: false,
-    reason,
-    detail,
-    elapsedMs: now() - started,
-  })
-  if (skip) return pass('disabled')
-  if (!baseRef) return pass('no-base')
-  if (!changedFiles.some(f => CODE_FILE_RE.test(f))) return pass('no-code-changes')
-  // A parent `node --test` context would make the child report into it (exit 0) instead of failing.
-  const { NODE_TEST_CONTEXT: _parentTestContext, ...childEnv } = ensureKovoTmpEnv(env)
-  const run = (args: string[], timeout: number) =>
-    spawnSync(process.execPath, args, {
-      cwd: worktreeDir,
-      env: childEnv,
-      encoding: 'utf8',
-      timeout,
-      killSignal: 'SIGKILL',
-      maxBuffer: 32 << 20,
-    })
-
-  if (testDeadline === undefined) {
-    if (!existsSync(join(worktreeDir, 'tsconfig.json'))) return pass('no-tsconfig')
-    if (!existsSync(join(worktreeDir, TSC_BIN))) return pass('tsc-unavailable')
-    if (!existsSync(join(worktreeDir, TSC_BUILDINFO))) return pass('tsc-cold-cache')
-    const tsc = run(
-      [
-        `--max-old-space-size=${TSC_HEAP_MB}`,
-        TSC_BIN,
-        '--noEmit',
-        '--incremental',
-        '--tsBuildInfoFile',
-        TSC_BUILDINFO,
-        '--pretty',
-        'false',
-      ],
-      PRE_ENQUEUE_TSC_TIMEOUT_MS,
-    )
-    if (timedOut(tsc)) return pass('tsc-timeout')
-    if (tsc.status !== 0) {
-      const out = `${tsc.stdout ?? ''}\n${tsc.stderr ?? ''}`
-      const errors = out.split('\n').filter(l => TSC_ERROR_RE.test(l))
-      if (errors.length === 0) return pass('tsc-indeterminate')
-      return fail('tsc', tailOf(errors.join('\n')))
-    }
-  }
-
-  const touched = touchedTestFiles(changedFiles)
-  const tests =
-    testDeadline === undefined ? touched.filter(f => existsSync(join(worktreeDir, f))) : touched
-  const picked = testDeadline === undefined ? tests.slice(0, PRE_ENQUEUE_TEST_FILE_LIMIT) : tests
-  const truncated = tests.length - picked.length
-  if (picked.length === 0) return pass(null)
-  const remaining = testDeadline === undefined ? PRE_ENQUEUE_TEST_TIMEOUT_MS : testDeadline - now()
-  if (remaining <= 0) return fail('fast-test', 'Remote pre-enqueue check exceeded its time budget')
-  const t = run(['--test', '--test-reporter=tap', ...picked], remaining)
-  if (timedOut(t) && testDeadline === undefined)
-    return pass('fast-test-timeout', picked.length, truncated)
-  if (t.status !== 0) {
-    const reason = timedOut(t)
-      ? 'Remote pre-enqueue tests exceeded their time budget'
-      : t.error?.message
-    return fail('fast-test', tailOf([t.stdout, t.stderr, reason].filter(Boolean).join('\n')))
-  }
-  return pass(null, picked.length, truncated)
+function needsBuild(worktreeDir: string, rel: string): boolean {
+  if (BUILD_PATH_RE.test(rel)) return true
+  return BUILD_TEXT_RE.test(readFileSync(join(worktreeDir, rel), 'utf8'))
 }
 
-function checkRemoteTip(
-  job: PreEnqueueJob,
-  {
-    repoRoot,
-    git,
-    env,
-    spawnSync,
-  }: { repoRoot: string; git: Git; env: Env; spawnSync?: SpawnText },
+/**
+ * Fast tests of the merged tree that can observe `changedFiles`: the graph selector's scoped set, or the whole
+ * fast inventory when it fails closed to FULL; build-artifact consumers are split out as `deferred`.
+ */
+export function selectPreEnqueueTests(
+  worktreeDir: string,
+  changedFiles: readonly string[],
+  env: Env = {},
+): { tests: string[]; deferred: string[]; selection: string } {
+  const impact = computeImpactedTests(worktreeDir, changedFiles, { env })
+  const picked =
+    impact.mode === 'scoped' ? impact.selectedTests : listFastTests(worktreeDir).universe
+  const tests: string[] = []
+  const deferred: string[] = []
+  for (const t of picked) (needsBuild(worktreeDir, t) ? deferred : tests).push(t)
+  return { tests, deferred, selection: `${impact.mode}: ${impact.reason}` }
+}
+
+/** Detached merge commit of `tip` onto `main` (the tip itself when it already contains main). */
+function mergedCommit(
+  git: Git,
+  repoRoot: string,
+  main: string,
+  tip: string,
+): { sha: string } | { conflict: string[] } {
+  if (git(repoRoot, ['merge-base', '--is-ancestor', main, tip]).code === 0) return { sha: tip }
+  const merge = git(repoRoot, [
+    'merge-tree',
+    '--write-tree',
+    '--name-only',
+    '--no-messages',
+    main,
+    tip,
+  ])
+  const [tree, ...conflicts] = merge.stdout.split('\n').filter(Boolean)
+  if (merge.code === 1) return { conflict: [...new Set(conflicts)] }
+  if (merge.code !== 0 || !tree) throw new Error(`git merge-tree ${main} ${tip} failed`)
+  const ident = ['-c', 'user.name=kovo-pre-enqueue', '-c', 'user.email=pre-enqueue@localhost']
+  const commit = git(repoRoot, [
+    ...ident,
+    'commit-tree',
+    tree,
+    '-p',
+    main,
+    '-p',
+    tip,
+    '-m',
+    'pre-enqueue merge',
+  ])
+  if (commit.code !== 0 || !commit.stdout) throw new Error(`git commit-tree ${tree} failed`)
+  return { sha: commit.stdout }
+}
+
+/**
+ * Check `branch` merged with the CURRENT main. Throws when the refs cannot be resolved (callers fail closed).
+ */
+export function runPreEnqueueCheck(
+  { repoRoot, branch, sha, skip, warmBuildInfo }: PreEnqueueInput,
+  deps: PreEnqueueDeps = {},
 ): PreEnqueueResult {
-  const started = Date.now()
-  const testDeadline = started + REMOTE_CHECK_BUDGET_MS
-  const remaining = () => Math.max(1, testDeadline - Date.now())
-  const tip = git(
-    repoRoot,
-    ['rev-parse', '--verify', `refs/heads/${job.branch}^{commit}`],
-    remaining(),
-  )
-  if (!job.baseSha || tip.code !== 0)
-    throw new Error(
-      `Pre-enqueue check for ${job.stream} could not resolve the base or pulled-back tip`,
-    )
-  const diff = git(
-    repoRoot,
-    ['diff', '--name-only', '-z', '--diff-filter=ACMRT', `${job.baseSha}...${tip.stdout}`],
-    remaining(),
-  )
+  const { git = defaultGit, spawnSync = nodeSpawnSync as SpawnText, env = process.env } = deps
+  const now = deps.now ?? Date.now
+  const started = now()
+  const stats = (selected: number, deferredBuild: number, selection: string): PreEnqueueStats => ({
+    elapsedMs: now() - started,
+    selected,
+    deferredBuild,
+    selection,
+  })
+  const skipped = (why: string): PreEnqueueResult => skippedResult(why, now() - started)
+  if (skip) return skipped('disabled')
+  const rev = (ref: string) =>
+    git(repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+  const main = rev(MAIN_REF)
+  const tip = rev(sha || `refs/heads/${branch}`)
+  if (main.code !== 0 || tip.code !== 0)
+    throw new Error(`pre-enqueue: cannot resolve ${MAIN_REF} or ${sha || branch} in ${repoRoot}`)
+  const base = git(repoRoot, ['merge-base', main.stdout, tip.stdout])
+  if (base.code !== 0) throw new Error(`pre-enqueue: no merge-base of main and ${branch}`)
+  const diff = git(repoRoot, ['diff', '--name-only', '--no-renames', '-z', base.stdout, tip.stdout])
   if (diff.code !== 0)
-    throw new Error(`Pre-enqueue check for ${job.stream} could not diff the pulled-back tip`)
-  const changedFiles = touchedTestFiles(diff.stdout.split('\0'))
-  if (!changedFiles.length)
-    return {
-      ok: true,
-      elapsedMs: Date.now() - started,
-      skipped: 'no-touched-tests',
-      tests: 0,
-      truncatedTests: 0,
-    }
+    throw new Error(`pre-enqueue: cannot diff ${branch} against its main fork point`)
+  const changedFiles = diff.stdout.split('\0').filter(Boolean)
+  if (changedFiles.length === 0) return skipped('no-changes')
+  const merged = mergedCommit(git, repoRoot, main.stdout, tip.stdout)
+  if ('conflict' in merged) {
+    const files = merged.conflict.join(' ')
+    const detail = `merge conflict with main ${main.stdout.slice(0, 12)}: ${files}`
+    return { ok: false, reason: 'conflict', detail, ...stats(0, 0, 'merge-conflict') }
+  }
+
   const result = withScratchWorktree(
-    { repoRoot, sha: tip.stdout, env, git, prefix: 'kovo-pre-enqueue-', setupTimeout: remaining() },
-    (worktreeDir, runEnv) =>
-      runPreEnqueueCheck(
-        {
-          worktreeDir,
-          baseRef: job.baseSha,
-          changedFiles,
-          skip: false,
-          testDeadline,
-        },
-        { env: runEnv, spawnSync },
-      ),
+    { repoRoot, sha: merged.sha, env, git, prefix: 'kovo-pre-enqueue-' },
+    (wt, runEnv): PreEnqueueResult => {
+      // A parent `node --test` context would make children report into it (exit 0) instead of failing.
+      const { NODE_TEST_CONTEXT: _parentTestContext, ...childEnv } = ensureKovoTmpEnv(runEnv)
+      const run = (cmd: string, args: string[], extraEnv: Env, timeout?: number) =>
+        spawnSync(cmd, args, {
+          cwd: wt,
+          env: { ...childEnv, ...extraEnv },
+          encoding: 'utf8',
+          timeout,
+          killSignal: 'SIGKILL',
+          maxBuffer: 64 << 20,
+        })
+      mkdirSync(join(wt, '.kovo'), { recursive: true })
+      const tsc = typecheck(wt, warmBuildInfo ?? join(repoRoot, TSC_BUILDINFO), run)
+      if ('error' in tsc)
+        return { ok: false, reason: 'tsc', detail: tsc.error, ...stats(0, 0, 'typecheck') }
+      const { tests, deferred, selection } = selectPreEnqueueTests(wt, changedFiles, childEnv)
+      if (tests.length === 0)
+        return { ok: true, tsc: tsc.state, ...stats(0, deferred.length, selection) }
+      writeFileSync(join(wt, SELECTION_FILE), `${tests.join('\n')}\n`)
+      const t = run(
+        'bash',
+        [
+          RUNNER,
+          '--suites-only',
+          '--quarantine',
+          'tests/QUARANTINE.json',
+          '--files-from',
+          SELECTION_FILE,
+        ],
+        { KOVO_AFFECTED_BASE: main.stdout },
+      )
+      const done = stats(tests.length, deferred.length, selection)
+      if (t.status === 0) return { ok: true, tsc: tsc.state, ...done }
+      const detail = tailOf([t.stdout, t.stderr, t.error?.message].filter(Boolean).join('\n'))
+      return { ok: false, reason: 'fast-test', detail, ...done }
+    },
   )
   if ('failed' in result)
-    throw new Error(`Pre-enqueue check for ${job.stream} could not open the pulled-back tip`)
-  return { ...result, elapsedMs: Date.now() - started }
+    throw new Error(`pre-enqueue: cannot open a scratch worktree of ${merged.sha}`)
+  return { ...result, elapsedMs: now() - started }
+}
+
+/** Incremental tsc in the scratch tree seeded from a COPY of the warm buildinfo (a cold compile is skipped). */
+function typecheck(
+  wt: string,
+  warmBuildInfo: string,
+  run: (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>,
+): { state: string } | { error: string } {
+  if (!existsSync(join(wt, 'tsconfig.json'))) return { state: 'skipped:no-tsconfig' }
+  if (!existsSync(join(wt, TSC_BIN))) return { state: 'skipped:tsc-unavailable' }
+  if (!existsSync(warmBuildInfo)) return { state: 'skipped:tsc-cold-cache' }
+  copyFileSync(warmBuildInfo, join(wt, TSC_BUILDINFO))
+  const args = [`--max-old-space-size=${TSC_HEAP_MB}`, TSC_BIN, '--noEmit', '--incremental']
+  args.push('--tsBuildInfoFile', TSC_BUILDINFO, '--pretty', 'false')
+  const tsc = run(process.execPath, args, {}, PRE_ENQUEUE_TSC_TIMEOUT_MS)
+  if (timedOut(tsc)) return { state: 'skipped:tsc-timeout' }
+  if (tsc.status === 0) return { state: 'ok' }
+  const errors = `${tsc.stdout ?? ''}\n${tsc.stderr ?? ''}`
+    .split('\n')
+    .filter(l => TSC_ERROR_RE.test(l))
+  return errors.length === 0
+    ? { state: 'skipped:tsc-indeterminate' }
+    : { error: tailOf(errors.join('\n')) }
+}
+
+/** One summary line: `PRE_ENQUEUE_CHECK <who> ok=1 selected=<n> elapsed_ms=<ms> ...` or `PRE_ENQUEUE_FAIL ...`. */
+export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
+  const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}`
+  if (!r.ok) return `PRE_ENQUEUE_FAIL ${who} reason=${r.reason} ${counts}`
+  const extra = [
+    r.skipped ? ` skipped=${r.skipped}` : ` tsc=${r.tsc}`,
+    r.deferredBuild ? ` deferred_build=${r.deferredBuild}` : '',
+    r.skipped ? '' : ` selection="${r.selection}"`,
+  ].join('')
+  return `PRE_ENQUEUE_CHECK ${who} ok=1 ${counts}${extra}`
 }
 
 /**
  * Merge-gate-shaped failure text of a failed check: a `worker-gate: FAILED_PHASES=` line plus the phase
- * tail, so `classifyMergeFailure` / `formatGatePhaseTails` treat it exactly like a gate bounce.
+ * tail, so `classifyMergeFailure` / `formatGatePhaseTails` treat it exactly like a gate bounce. A conflict
+ * has no gate phase: its `merge conflict` line classifies as a rebase bounce.
  */
 export function formatPreEnqueueFailure(
   stream: string,
   result: Extract<PreEnqueueResult, { ok: false }>,
 ): string {
+  return [
+    `[kovo-dispatch] ${formatPreEnqueueLine(`job=${stream}`, result)}`,
+    failureBody(result),
+  ].join('\n')
+}
+
+function failureBody(result: Extract<PreEnqueueResult, { ok: false }>): string {
+  if (result.reason === 'conflict') return result.detail
   const label = PHASE_LABEL[result.reason]
   const tail = result.detail.split('\n')
   return [
-    `[kovo-dispatch] PRE_ENQUEUE_FAIL job=${stream} reason=${result.reason} elapsed_ms=${result.elapsedMs}`,
     `worker-gate: FAILED_PHASES=${label}`,
     `-- FAIL ${label} (last ${tail.length} log lines)`,
     ...tail.map(l => `   | ${l}`),
   ].join('\n')
 }
 
-/**
- * job-done entry point: check the clean local worktree or the pulled-back commit against `job.baseSha`.
- */
+/** job-done entry point: check the job's committed branch head merged with the current main. */
 export function preEnqueueCheckJob(
   job: PreEnqueueJob,
   deps: {
     repoRoot: string
-    remote: boolean
     git: Git
     say: (line: string) => void
     env: Env
     spawnSync?: SpawnText
   },
 ): PreEnqueueResult {
-  const { git, say, env, spawnSync } = deps
-  const wt = job.localWorktree
-  const check = () => {
-    const skip = job.noPreEnqueueCheck === true
-    const base = { worktreeDir: wt ?? '', baseRef: job.baseSha, changedFiles: [], skip }
-    if (skip) return runPreEnqueueCheck(base, { env, spawnSync })
-    const skipped = (why: string): PreEnqueueResult => ({
-      ok: true,
-      elapsedMs: 0,
-      skipped: why,
-      tests: 0,
-      truncatedTests: 0,
-    })
-    if (!wt || !existsSync(wt))
-      return deps.remote ? checkRemoteTip(job, deps) : skipped('no-worktree')
-    if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
-      return skipped('not-on-branch')
-    const status = git(wt, ['status', '--porcelain'])
-    if (status.code !== 0 || status.stdout) return skipped('dirty')
-    const diff = job.baseSha ? git(wt, ['diff', '--name-only', `${job.baseSha}...HEAD`]) : null
-    if (diff && diff.code !== 0) return skipped('diff-failed')
-    const changedFiles = String(diff?.stdout ?? '')
-      .split('\n')
-      .filter(Boolean)
-    return runPreEnqueueCheck({ ...base, changedFiles }, { env, spawnSync })
-  }
-  const r = check()
-  if (!r.ok) {
-    say(
-      `[kovo-dispatch] PRE_ENQUEUE_FAIL job=${job.stream} reason=${r.reason} elapsed_ms=${r.elapsedMs}`,
-    )
-    return r
-  }
-  const extra = [
-    r.skipped ? ` skipped=${r.skipped}` : '',
-    r.tests ? ` tests=${r.tests}` : '',
-    r.truncatedTests ? ` tests_truncated=${r.truncatedTests}` : '',
-  ].join('')
-  say(`[kovo-dispatch] PRE_ENQUEUE_CHECK job=${job.stream} ok=1 elapsed_ms=${r.elapsedMs}${extra}`)
+  const { repoRoot, git, say, env, spawnSync } = deps
+  const warm = job.localWorktree ? join(job.localWorktree, TSC_BUILDINFO) : null
+  const r = job.branch
+    ? runPreEnqueueCheck(
+        {
+          repoRoot,
+          branch: job.branch,
+          skip: job.noPreEnqueueCheck === true,
+          warmBuildInfo: warm && existsSync(warm) ? warm : null,
+        },
+        { git, env, spawnSync },
+      )
+    : skippedResult('no-branch')
+  say(`[kovo-dispatch] ${formatPreEnqueueLine(`job=${job.stream}`, r)}`)
   return r
+}
+
+/**
+ * `merge-train-queue.mjs enqueue` entry point: true when the ticket may be written. `skip` (`--skip-check`,
+ * already-gated tickets only) is logged; a failure prints the full failure text.
+ */
+export function preEnqueueCheckCli(
+  { repoRoot, branch, sha, skip }: { repoRoot: string; branch: string; sha: string; skip: boolean },
+  say: (line: string) => void,
+): boolean {
+  const who = `branch=${branch} sha=${String(sha).slice(0, 12)}`
+  if (skip) {
+    say(`PRE_ENQUEUE_CHECK ${who} skipped=--skip-check (already-gated ticket)`)
+    return true
+  }
+  const r = runPreEnqueueCheck({ repoRoot, branch, sha, skip: false })
+  say(formatPreEnqueueLine(who, r))
+  if (!r.ok) say(failureBody(r))
+  return r.ok
 }
