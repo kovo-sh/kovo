@@ -20,6 +20,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 
 > Coordinator-only rules (1-call budget, benchmark hygiene): [`coordinator/SKILL.md`](../coordinator/SKILL.md) · CLI/bridge/OOM/recovery recipes: [`recipes.md`](recipes.md).
 > Shift-left 05:00: [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md) · Hygiene 06:00: [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md) · Max throughput: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) · Harness doctrine: [`harness-design/SKILL.md`](../harness-design/SKILL.md).
+> Merge Ops room (`@merge-ops`) only: [`merge-train-ci/SKILL.md`](../merge-train-ci/SKILL.md) (merge train SLOs, operate/improve loops, standing single-writer lease).
 
 ## 1. Room identity & thin-orchestrator role
 
