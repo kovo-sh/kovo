@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  adjudicateFixture, buildAdjudicatorFixtureInput, loadFixtures, type GoldenFixture,
+  adjudicateFixture, buildAdjudicatorFixtureInput, buildFixtureFactLog, loadFixtures, type GoldenFixture,
 } from '../scripts/lib/golden-kernel-corpus.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
@@ -111,7 +111,10 @@ test('live HostFactLog input (no recordedExchanges) reaches the same v11 verdict
     for (const id of [tpId, fpId]) {
       const f = fx(id)
       const inp = buildAdjudicatorFixtureInput(f)
-      const factLog = buildFactLogFromRecordedExchanges(inp.recordedExchanges, inp.personas)
+      // Host login-capture custody binds at HostFactLog construction (anti_abuse_parity); the builder carries none.
+      const factLog = inp.authCustodyFacts
+        ? buildFixtureFactLog(inp.recordedExchanges, inp.personas, inp.authCustodyFacts)
+        : buildFactLogFromRecordedExchanges(inp.recordedExchanges, inp.personas)
       const out = adjudicateTranscript({
         factLog, personas: inp.personas, hostMintLedger: inp.hostMintLedger, hostRolePremises: inp.hostRolePremises,
         v11Claim: inp.v11Claim, kernel,

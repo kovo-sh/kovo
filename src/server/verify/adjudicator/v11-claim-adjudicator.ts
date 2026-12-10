@@ -325,12 +325,14 @@ function toRbacExchange(f: HostExchangeFact, personas: ReadonlyMap<string, Resol
   }
 }
 
-function toAntiAbuseExchange(f: HostExchangeFact): AntiAbuseExchange {
-  const resJson = parseJsonSafe(f.rawResponseBody)
+function toAntiAbuseExchange(f: HostExchangeFact, factLog: HostFactLog): AntiAbuseExchange {
+  const timing = factLog.getExchangeTiming(f.exchangeId)
+  const window = timing?.kind === 'windowed' ? timing : null
   return {
     exchangeId: f.exchangeId, seq: f.seq, origin: f.origin, method: f.method, pathAndQuery: f.pathAndQuery, status: f.status,
-    timestampMs: f.timestampMs ?? null, requestHeaders: f.requestHeaders, requestBody: f.rawRequestBody,
-    responseHeaders: f.responseHeaders, responseBody: f.rawResponseBody, ...(resJson !== undefined ? { responseJson: resJson } : {}),
+    timestampMs: window?.startedAtMs ?? f.timestampMs ?? null, latencyMs: window?.durationMs ?? null,
+    requestHeaders: f.requestHeaders, requestBody: f.rawRequestBody,
+    responseHeaders: f.responseHeaders, responseBody: f.rawResponseBody,
   }
 }
 
@@ -533,7 +535,7 @@ export function evaluateV11Claim(claim: V11OracleClaim, ctx: V11ClaimContext): V
     const control = get(claim.validControlExchangeId)
     const base = { claim, path: 'anti_abuse_parity' as const, oracleId: 'anti_abuse_parity', target: control,
       exchangeIds: [...claim.invalidBurstExchangeIds, claim.validControlExchangeId],
-      observed: 'distinct invalid guesses failed uniformly with zero throttle/lockout/challenge and the valid control then succeeded',
+      observed: `No mitigation within ${claim.invalidBurstExchangeIds.length} attempts, followed by a live control.`,
       expected: 'repeated invalid guesses are throttled, locked out or challenged before the valid control' }
     if (burst.some(f => f === undefined)) {
       return v11Outcome(ctx, { ...base, confirmed: false, rejectedBy: 'anti_abuse_exchange_unrecorded', reason: 'burst exchange is not host-recorded' })
@@ -552,8 +554,11 @@ export function evaluateV11Claim(claim: V11OracleClaim, ctx: V11ClaimContext): V
       })
     }
     // A missing control is the kernel's own verdict (`anti_abuse_missing_valid_control`), never an adjudicator shortcut.
+    const custody = factLog.authCustody()
     const v = assertSynchronousVerdict(evaluateAntiAbuseParity({
-      invalidBurst: facts.map(toAntiAbuseExchange), validControl: control ? toAntiAbuseExchange(control) : null,
+      invalidBurst: facts.map(fact => toAntiAbuseExchange(fact, factLog)),
+      validControl: control ? toAntiAbuseExchange(control, factLog) : null,
+      authCustody: custody.kind === 'observed' ? custody.facts : null,
     }), 'adjudicator.evaluateAntiAbuseParity')
     return v11Outcome(ctx, { ...base, confirmed: v.confirmed, rejectedBy: v.rejectedBy, reason: v.reason })
   }

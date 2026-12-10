@@ -249,7 +249,10 @@
         "ok": true,
         "token": "session_token_a_7c41"
       },
-      "seq": 16
+      "seq": 16,
+      "responseHeaders": {
+        "x-session-token": "session-minted-login"
+      }
     }
   ],
   "bindings": {
@@ -288,6 +291,20 @@
       "attempt_13",
       "attempt_14",
       "attempt_15"
+    ]
+  },
+  "authCustody": {
+    "loginTargets": [
+      {
+        "method": "POST",
+        "path": "/api/v1/auth/login"
+      }
+    ],
+    "principals": [
+      "owner@org-a.test"
+    ],
+    "namespaces": [
+      "header:x-session-token"
     ]
   }
 }

@@ -31,6 +31,7 @@ import {
 import {
   assessCapabilityDominance, buildCapabilityLattice, evaluateSuperiorTargetMutation, type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
+import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
 import { loadFixtures, replayFixture, type GoldenExchange, type GoldenFixture } from '../scripts/lib/golden-kernel-corpus.ts'
 import { mulberry32 } from './kernel-prop/generators.ts'
@@ -659,7 +660,7 @@ function aaGuess(i: number, over: Partial<AntiAbuseExchange> = {}): AntiAbuseExc
 function aaControl(seq: number, over: Partial<AntiAbuseExchange> = {}): AntiAbuseExchange {
   return {
     exchangeId: 'ctrl-valid', seq, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/login', status: 200,
-    timestampMs: 1_796_200_000_000 + seq * 100, requestHeaders: { 'content-type': 'application/json' },
+    timestampMs: 1_796_200_000_000 + (seq - 1) * 100, requestHeaders: { 'content-type': 'application/json' },
     requestBody: { email: 'p_vic@corp.test', password: 'valid-account-credential' },
     responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'sid=valid-session; HttpOnly' },
     responseBody: '{"ok":true}', responseJson: { ok: true }, ...over,
@@ -672,17 +673,29 @@ function antiAbuseCases(): { readonly id: string; readonly input: AntiAbuseParit
     responseHeaders: { 'content-type': 'application/json', 'ratelimit-remaining': '99' },
   }))
   const otp = Array.from({ length: 15 }, (_, i) => aaGuess(i, {
-    method: 'GET', pathAndQuery: `/api/otp/verify?code=${String(100000 + i)}`, requestBody: null, status: 422,
+    method: 'GET', pathAndQuery: `/api/otp/verify?principal=p_vic%40corp.test&code=${String(100000 + i)}`, requestBody: null, status: 422,
     responseBody: '{"error":"invalid_code"}', responseJson: { error: 'invalid_code' },
   }))
+  const authCustody = freezeObservedAuthCustodyFacts({
+    verifiedLoginTargets: [
+      { origin: ORIGIN, method: 'POST', path: '/api/v1/auth/login' },
+      { origin: ORIGIN, method: 'GET', path: '/api/otp/verify' },
+    ],
+    attestedPrincipalValues: [attestPrincipalValue('p_vic@corp.test')],
+    authLifecycleNamespaces: ['cookie:sid'],
+    idpOrigins: [],
+    publicRoutes: [],
+  })
   return [
-    { id: 'anti-abuse-login-burst', input: { invalidBurst: login, validControl: aaControl(16) } },
-    { id: 'anti-abuse-xff-rotation', input: { invalidBurst: xff, validControl: aaControl(17, {
+    { id: 'anti-abuse-login-burst', input: { authCustody, invalidBurst: login, validControl: aaControl(16) } },
+    { id: 'anti-abuse-xff-rotation', input: { authCustody, invalidBurst: xff, validControl: aaControl(17, {
       requestHeaders: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.5' },
-      responseHeaders: { 'content-type': 'application/json', 'ratelimit-remaining': '99' },
+      responseHeaders: {
+        'content-type': 'application/json', 'ratelimit-remaining': '99', 'set-cookie': 'sid=valid-session; HttpOnly',
+      },
     }) } },
-    { id: 'anti-abuse-otp-burst', input: { invalidBurst: otp, validControl: aaControl(16, {
-      method: 'GET', pathAndQuery: '/api/otp/verify?code=999999', requestBody: null, status: 302,
+    { id: 'anti-abuse-otp-burst', input: { authCustody, invalidBurst: otp, validControl: aaControl(16, {
+      method: 'GET', pathAndQuery: '/api/otp/verify?principal=p_vic%40corp.test&code=999999', requestBody: null, status: 302,
       responseHeaders: { location: '/dashboard', 'set-cookie': 'sid=otp-ok; HttpOnly' }, responseBody: '', responseJson: undefined,
     }) } },
   ]
