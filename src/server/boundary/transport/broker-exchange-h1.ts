@@ -530,6 +530,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         const hopRawPath = s.redirect === 0 ? s.prepared.rawPath : undefined
         const wireUrl = hopRawPath ? bindRawWirePath(new URL(s.url.href), hopRawPath) : s.url
         ctx.hop.method = s.activeMethod
+        if (s.redirect === 0) s.wireRequestBody = s.hopBody ?? null
         ctx.hop.wire = {
           protocol: 'h1',
           url: wireUrl,

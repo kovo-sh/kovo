@@ -42,8 +42,11 @@ import {
   BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
+  type BrokerRequestBodyProjection,
   collectExchangeSecretMatches,
   computeWireCredentialFingerprint,
+  defaultMaxBodyBytes,
+  hardMaxBodyBytes,
   normalizeHeaders,
   normalizeRunKey,
   type OriginQuiesceStamp,
@@ -67,6 +70,29 @@ import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
+
+/**
+ * Redacted request-body projection: scrub registered/persona secrets (and secret-shaped values) from the whole body
+ * first, then clip to the exchange's existing body ceiling so a secret straddling the cut can never leak a prefix.
+ * An absent or empty body projects to `null`.
+ */
+export function projectRequestBody(
+  body: string | Buffer | null,
+  secrets: readonly NamedSecret[],
+  maxBytes: number,
+): BrokerRequestBodyProjection | null {
+  if (body === null || body.length === 0) return null
+  const wireBytes = typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength
+  const scrubbed = Buffer.from(
+    redact(typeof body === 'string' ? body : body.toString('utf8'), secrets),
+  )
+  const truncated = scrubbed.byteLength > maxBytes
+  return {
+    text: (truncated ? scrubbed.subarray(0, maxBytes) : scrubbed).toString('utf8'),
+    wireBytes,
+    truncated,
+  }
+}
 
 /**
  * Mutable state of one brokered H1/H2 exchange, written stage by stage (`session-binding` binds
@@ -100,6 +126,8 @@ export interface ExchangeHopState {
   response: RawHttpResponse
   obs: PublicObservation
   rawBody: string
+  /** Originating request's wire body (set at the first hop's dispatch; `null` = bodyless request). */
+  wireRequestBody: string | Buffer | null
   /** C47 barrier stamp of the hops so far (`null` until the first hop enters the origin quiesce barrier). */
   quiesceStamp: OriginQuiesceStamp | null
   /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
@@ -660,6 +688,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       bodySha256,
       bodyBytes: response.bodyBytes ?? Buffer.byteLength(rawBody),
       bodyTruncated: Boolean(response.bodyTruncated),
+      reqBody: projectRequestBody(
+        s.wireRequestBody,
+        effectiveSecrets,
+        Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
+      ),
       durationMs: Date.now() - s.started,
       wireCredentialProvenance: s.wireCredentialProvenance,
       credentialFingerprint: computeWireCredentialFingerprint(
@@ -708,6 +741,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       quiesceStamp: null,
       evidenceInvalid: null,
       rawBody: '',
+      wireRequestBody: null,
       extraSecrets: [],
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,
     }
