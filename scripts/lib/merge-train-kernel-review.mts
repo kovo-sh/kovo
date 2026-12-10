@@ -27,6 +27,8 @@ const SELF = fileURLToPath(import.meta.url)
 type ReviewJson = {
   readonly ok: boolean
   readonly kernelFilesTouched: readonly string[]
+  /** Kernel files the checker proved format-only (AST + oxfmt) and stripped from `kernelFilesTouched`. */
+  readonly formatEquivalentFiles: readonly string[]
   readonly violations: readonly string[]
 }
 export type TrainKernelReview = { readonly ok: boolean; readonly note: string }
@@ -42,6 +44,7 @@ function parseReview(stdout: string): ReviewJson | null {
     return {
       ok: v.ok,
       kernelFilesTouched: list(v.kernelFilesTouched),
+      formatEquivalentFiles: list(v.formatEquivalentFiles),
       violations: list(v.violations),
     }
   } catch {
@@ -74,7 +77,10 @@ export function trainKernelReview(opts: {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
   const label = 'check-kernel-review'
   let res = runChild([script, '--root', opts.worktree, '--base', opts.baseRef, '--json'], label)
-  const uncovered = (r: ReviewJson) => opts.special.filter(p => !r.kernelFilesTouched.includes(p))
+  const uncovered = (r: ReviewJson) =>
+    opts.special.filter(
+      p => !r.kernelFilesTouched.includes(p) && !r.formatEquivalentFiles.includes(p),
+    )
   if (res.kind === 'review' && res.review.ok && uncovered(res.review).length) {
     const widen = [
       '--root',
