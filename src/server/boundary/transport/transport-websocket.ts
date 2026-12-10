@@ -38,6 +38,12 @@ export type WsEgress = {
 
 export type WsSessionOptions = {
   readonly egress: WsEgress
+  /**
+   * Received-but-unconsumed byte budget: queued frame payloads plus an in-progress fragmented message. The
+   * broker passes its clamped `maxBytes` (the same value bounding its `FrameLog`); a frame that would push the
+   * session past it fails the session with `WebSocketBudgetError` and stops reading.
+   */
+  readonly maxBufferedBytes: number
   headers?: Record<string, string>
   /** Convenience cookie attachment: appended as a `Cookie` header when no Cookie header is set. */
   cookie?: string
@@ -63,6 +69,21 @@ type ParsedWsFrame = { fin: boolean; opcode: number; payload: Buffer }
 /** Target-triggered frame-protocol violation (e.g. a declared length above the session cap). */
 class WebSocketFrameError extends Error {
   override readonly name = 'WebSocketFrameError'
+}
+
+/**
+ * Fail-closed byte-budget overflow: a target streamed more unconsumed bytes (queued frames + open fragments)
+ * than `maxBufferedBytes`. Reading stopped and the socket was destroyed; the buffered bytes were released.
+ */
+class WebSocketBudgetError extends Error {
+  override readonly name = 'WebSocketBudgetError'
+
+  constructor(bufferedBytes: number, maxBufferedBytes: number) {
+    super(
+      `WebSocket byte budget exhausted (${bufferedBytes} buffered byte(s) exceed the ${maxBufferedBytes}-byte ` +
+        'session budget; reading stopped).',
+    )
+  }
 }
 
 function encodeClientFrame(opcode: number, payload: Buffer, fin = true): Buffer {
@@ -153,6 +174,10 @@ export class WebSocketSession {
   private socketFailure: Error | undefined
   private readonly fragments: Buffer[] = []
   private fragmentsOpcode: number | undefined
+  /** Payload bytes held in `queue` / `fragments`; bounded by `maxBufferedBytes`. */
+  private queuedBytes = 0
+  private fragmentBytes = 0
+  private readonly maxBufferedBytes: number
   /** Server close frame (`0x8`) status code / UTF-8 reason; `null` until the server sends one. */
   private serverClose: { readonly code: number | null; readonly reason: string | null } | null =
     null
@@ -163,9 +188,14 @@ export class WebSocketSession {
     accepted: boolean
   }
 
-  private constructor(socket: NetSocket | TLSSocket, handshake: WebSocketSession['handshake']) {
+  private constructor(
+    socket: NetSocket | TLSSocket,
+    handshake: WebSocketSession['handshake'],
+    maxBufferedBytes: number,
+  ) {
     this.socket = socket
     this.handshake = handshake
+    this.maxBufferedBytes = maxBufferedBytes
     socket.on('data', (chunk: Buffer) => {
       if (this.failure) return
       this.buffer = Buffer.concat([this.buffer, chunk])
@@ -189,6 +219,9 @@ export class WebSocketSession {
     address: PublicAddress,
     options: WsSessionOptions,
   ): Promise<WebSocketSession> {
+    if (!Number.isSafeInteger(options.maxBufferedBytes) || options.maxBufferedBytes <= 0) {
+      throw new TransportConfigError('WebSocket maxBufferedBytes must be a positive integer')
+    }
     const subprotocols = options.subprotocols ?? []
     if (subprotocols.some(protocol => !isValidWebsocketSubprotocol(protocol))) {
       throw new TransportConfigError(
@@ -269,12 +302,16 @@ export class WebSocketSession {
     }
     const accepted = status === 101 && responseHeaders['sec-websocket-accept'] === expectedAccept
     const leftover = reader.takeBuffered()
-    const session = new WebSocketSession(socket, {
-      status,
-      headers: responseHeaders,
-      subprotocol: responseHeaders['sec-websocket-protocol'] ?? null,
-      accepted,
-    })
+    const session = new WebSocketSession(
+      socket,
+      {
+        status,
+        headers: responseHeaders,
+        subprotocol: responseHeaders['sec-websocket-protocol'] ?? null,
+        accepted,
+      },
+      options.maxBufferedBytes,
+    )
     if (leftover.length > 0) {
       session.buffer = leftover
       session.drain()
@@ -324,6 +361,14 @@ export class WebSocketSession {
     this.failure = err instanceof Error ? err : new WebSocketFrameError(String(err))
     this.closed = true
     this.buffer = Buffer.alloc(0)
+    if (err instanceof WebSocketBudgetError) {
+      // Release the over-budget bytes: they are reported in the error, never delivered partially.
+      this.queue.length = 0
+      this.fragments.length = 0
+      this.fragmentsOpcode = undefined
+      this.queuedBytes = 0
+      this.fragmentBytes = 0
+    }
     this.socket.destroy()
     this.wake()
   }
@@ -358,6 +403,7 @@ export class WebSocketSession {
         return
       }
       this.queue.push(frame)
+      this.queuedBytes += frame.payload.length
     }
   }
 
@@ -381,6 +427,12 @@ export class WebSocketSession {
         throw new WebSocketFrameError('WebSocket frame exceeds the session cap')
       length = Number(big)
       offset = 10
+    }
+    // Checked on the declared length, before the payload is buffered: data frames count against the bytes
+    // already held (queued frames + open fragments); control frames are answered/dropped, never queued.
+    const held = opcode < 0x8 ? this.queuedBytes + this.fragmentBytes : 0
+    if (held + length > this.maxBufferedBytes) {
+      throw new WebSocketBudgetError(held + length, this.maxBufferedBytes)
     }
     const maskOffset = masked ? 4 : 0
     if (this.buffer.length < offset + maskOffset + length) return undefined
@@ -430,7 +482,9 @@ export class WebSocketSession {
         if (!active) return null
         this.drain()
       }
-      return this.queue.shift() ?? null
+      const frame = this.queue.shift()
+      if (frame) this.queuedBytes -= frame.payload.length
+      return frame ?? null
     }
   }
 
@@ -451,10 +505,12 @@ export class WebSocketSession {
       }
       if (frame.opcode === 0x0) {
         this.fragments.push(frame.payload)
+        this.fragmentBytes += frame.payload.length
         if (!frame.fin) continue
         const data = Buffer.concat(this.fragments)
         const opcode = this.fragmentsOpcode === 0x2 ? 'binary' : 'text'
         this.fragments.length = 0
+        this.fragmentBytes = 0
         this.fragmentsOpcode = undefined
         return { opcode, data, text: data.toString('utf8'), frames: 0, timestamp: Date.now() }
       }
@@ -470,6 +526,7 @@ export class WebSocketSession {
       }
       this.fragmentsOpcode = frame.opcode
       this.fragments.push(frame.payload)
+      this.fragmentBytes += frame.payload.length
     }
   }
 

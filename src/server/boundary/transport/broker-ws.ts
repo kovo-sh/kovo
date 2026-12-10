@@ -205,6 +205,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
   try {
     session = await WebSocketSession.connect(url, address, {
       egress: options.egress,
+      maxBufferedBytes: options.maxBytes,
       headers: options.headers,
       subprotocols: options.subprotocols,
       rejectUnauthorized: options.rejectUnauthorized,
