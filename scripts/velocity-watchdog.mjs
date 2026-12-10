@@ -8,7 +8,8 @@
  * never echoed. Signals: `merge_lock_starvation` (MERGE_WAIT behind a dead / AUTO_REPAIR / idle lock holder),
  * `worker_thrash` (same-file edit loop, whole-repo `npm test` / full worker-gate, `git worktree add`, commit-less
  * implement turns), `benchmark_zero_progress` (`classifyCellTick` from run-babysitter.mjs on a live cell's latest
- * tick), `wrong_tier_delegation` (ops/diagnostic work outside `--mode ops` / Codex `sol`). No signal -> silent
+ * tick), `wrong_tier_delegation` (ops/diagnostic work outside `--mode ops` / Codex `sol`), `hung_test_process`
+ * (`node --test` alive >= hungTestSec per one `ps` snapshot, self/ancestors exempt). No signal -> silent
  * `ALL_HEALTHY`, exit 0, zero LLM calls.
  * Layer 2 (`--triage`): `selectTriageModel` picks `sol` (gpt-6.2-sol ultrafast) while the newest Codex rollout's
  * `rate_limits.primary.used_percent` < 95 and `codex` works, else `opus`; one read-only `kovo-dispatch.mjs --mode
@@ -25,6 +26,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MERGE_LOCK_NAME } from './lib/kovo-dispatch-results.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { defaultPsProbe, scanHungTestProcesses } from './lib/velocity-watchdog-hung.mts'
 import { CELL_TICK_THRESHOLDS, classifyCellTick, redactLine } from './run-babysitter.mjs'
 import { kovoStateDir, pidAlive, reconcileRegistry } from './sync-priorities.mjs'
 
@@ -45,6 +47,7 @@ export const WATCHDOG_THRESHOLDS = Object.freeze({
   lockIdleSec: 900,
   sameFileEdits: 12,
   noCommitTurns: 80,
+  hungTestSec: 600,
   ...CELL_TICK_THRESHOLDS,
 })
 const PATH_FLAGS = Object.freeze({
@@ -417,6 +420,11 @@ export function scanClusterVelocity(opts = {}) {
   const signals = lockDir ? collecting(errors, 'merge lock', () => scanMergeLock(lockCtx), []) : []
   const workers = scanWorkers({ registryPath, workerLogDir, thresholds, now, isAlive, errors })
   signals.push(...workers.signals, ...scanCellTicks({ logs, thresholds }))
+  const hungOpts = { hungTestSec: thresholds.hungTestSec, selfPid: process.pid }
+  const psProbe = opts.psProbe ?? defaultPsProbe
+  signals.push(
+    ...collecting(errors, 'ps', () => scanHungTestProcesses({ ...hungOpts, psProbe }), []),
+  )
   const verdict =
     signals.length > 0 ? 'SIGNALS_DETECTED' : errors.length > 0 ? 'SCAN_ERROR' : 'ALL_HEALTHY'
   const inputs = { lockDir, registryPath, workerLogDir, logsScanned: logs.length }
@@ -731,7 +739,8 @@ function report(result, { json, stdout, stderr }) {
   for (const e of result.scan.errors) stderr.write(`[velocity-watchdog] SCAN_ERROR ${e}\n`)
   for (const s of result.scan.signals) {
     const turns = s.turns ?? '-'
-    const line = `SIGNAL ${s.signal} job=${s.job} code=${s.code} elapsed=${s.elapsedSec ?? '-'}s turns=${turns}`
+    const cmd = s.detail?.command ? ` cmd=${JSON.stringify(s.detail.command)}` : ''
+    const line = `SIGNAL ${s.signal} job=${s.job} code=${s.code} elapsed=${s.elapsedSec ?? '-'}s turns=${turns}${cmd}`
     stdout.write(`[velocity-watchdog] ${line}\n`)
   }
   const t = result.triage
