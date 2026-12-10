@@ -241,6 +241,7 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
       unreadableSessions: 0,
       unreadableRows: 0,
       rejectsUncoded: 0,
+      /** @type {Array<Record<string, unknown> & { count: number }>} */
       rejects: [],
       /**
        * @type {Array<{ target: string, proveCalls: number, exit127: number, sessions: number,
@@ -256,6 +257,7 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
         sessions: 0,
         unreadableSessions: 0,
         rejectsUncoded: 0,
+        /** @type {Array<Record<string, unknown> & { count: number }>} */
         rejects: [],
       }
       const tally = new Map()

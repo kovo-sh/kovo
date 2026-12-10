@@ -68,7 +68,8 @@ const VERIFY_STAGE = REJECTION_STAGES.verify
 function verifyStageTop(tuples, n = TOP_N) {
   const byCode = new Map()
   for (const t of tuples)
-    if (t.stage === VERIFY_STAGE) byCode.set(t.reasonCode, (byCode.get(t.reasonCode) ?? 0) + t.count)
+    if (t.stage === VERIFY_STAGE)
+      byCode.set(t.reasonCode, (byCode.get(t.reasonCode) ?? 0) + t.count)
   return topEntries(byCode, 'reasonCode', n)
 }
 
@@ -328,7 +329,10 @@ export function renderMarkdown(report) {
       ? [
           `- ${t.target}: ${t.topRejectsByOracle
             .slice(0, TOP_N)
-            .map(g => `${g.oracle}[${g.rejects.map(r => `${r.reasonCode}@${r.stage}:${r.count}`).join(' ')}]`)
+            .map(
+              g =>
+                `${g.oracle}[${g.rejects.map(r => `${r.reasonCode}@${r.stage}:${r.count}`).join(' ')}]`,
+            )
             .join('; ')}`,
         ]
       : [],

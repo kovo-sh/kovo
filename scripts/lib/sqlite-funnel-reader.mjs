@@ -229,7 +229,12 @@ function readEvents(db, acc) {
         acc.harvestEvent = maxOf(acc.harvestEvent, num(d.count) ?? num(d.value) ?? num(d.n))
     } else if (kind === 'v9.option7.verify_result') {
       if (isRejectedVerdict(d))
-        bumpRejection(acc.rejections, REJECTION_STAGES.verify, d.oracleId ?? d.oracle, rejectCodeOf(d))
+        bumpRejection(
+          acc.rejections,
+          REJECTION_STAGES.verify,
+          d.oracleId ?? d.oracle,
+          rejectCodeOf(d),
+        )
     } else readLifecycle(kind, d, acc)
     const tool = d.tool ?? d.toolName
     if (typeof tool === 'string') bump(acc.tools, sanitizeCode(tool))
@@ -315,7 +320,13 @@ function readStageRejections(db, hist) {
       WHERE outcome <> 'confirmed' GROUP BY 1, 2`)
       .all()
     for (const r of rows)
-      bumpRejection(hist, REJECTION_STAGES.kernelInput, r.oracle, sanitizeCode(r.code ?? 'uncoded'), r.n)
+      bumpRejection(
+        hist,
+        REJECTION_STAGES.kernelInput,
+        r.oracle,
+        sanitizeCode(r.code ?? 'uncoded'),
+        r.n,
+      )
   }
   const leads = tableColumns(db, 'verification_leads')
   if (leads?.has('reject_code')) {

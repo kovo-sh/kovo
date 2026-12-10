@@ -243,12 +243,29 @@ const GREEN_PREFLIGHT_STDOUT: string = formatPreflightResult({
   failing: [],
   rows: [],
 })
-const LOCAL_SYNC = { guardianSha: null, remoteSync: { status: 'local' }, failures: [], warnings: [] }
+const LOCAL_SYNC = {
+  guardianSha: null,
+  remoteSync: { status: 'local' },
+  failures: [],
+  warnings: [],
+}
 const RACE = {
   violations: [],
   records: [
-    { engineId: ENGINE, target: VULN, role: 'vuln', failed: false, result: { confirmedCount: 1, spendUsd: 0.01 } },
-    { engineId: ENGINE, target: TWIN, role: 'twin', failed: false, result: { confirmedCount: 0, spendUsd: 0.01 } },
+    {
+      engineId: ENGINE,
+      target: VULN,
+      role: 'vuln',
+      failed: false,
+      result: { confirmedCount: 1, spendUsd: 0.01 },
+    },
+    {
+      engineId: ENGINE,
+      target: TWIN,
+      role: 'twin',
+      failed: false,
+      result: { confirmedCount: 0, spendUsd: 0.01 },
+    },
   ],
 }
 const planFor = () =>
@@ -302,7 +319,10 @@ describe('recall-canary collect: per-cell rejects, uncoded count, deterministic 
   })
 
   it('runCanary rows tag each reject with its scheduled role and keep rejectsUncoded', async () => {
-    const report = await rc.runCanary(planFor(), depsWith(async () => ({ [ENGINE]: t })))
+    const report = await rc.runCanary(
+      planFor(),
+      depsWith(async () => ({ [ENGINE]: t })),
+    )
     const [row] = report.rows
     assert.equal(row.rejectsUncoded, 1)
     assert.deepEqual(
@@ -334,7 +354,10 @@ describe('recall-canary: collect errorCode surfaces inside telemetry_unavailable
     plan.steps.collect = { local: false, argv: [process.execPath, '-e', 'console.log("noise")'] }
     const bad = await rc.runCanary(plan, depsWith(rc.defaultCanaryDeps().collect))
     assert.equal(bad.collectErrorCode, 'collect_output_unparseable')
-    const none = await rc.runCanary(planFor(), depsWith(async () => null))
+    const none = await rc.runCanary(
+      planFor(),
+      depsWith(async () => null),
+    )
     assert.deepEqual(
       (none.failures as Rec[]).map(x => [x.reason, x.errorCode]),
       [['telemetry_unavailable', 'collect_no_telemetry']],

@@ -1075,7 +1075,11 @@ describe('recall-canary-collect: every prove wire format', () => {
       const { proveCalls, exit127, rejects, sessions, unreadableSessions } = t[engine]
       const expected = { ...EXPECTED[engine], rejects: withTarget(EXPECTED[engine]!.rejects, '') }
       assert.deepEqual({ proveCalls, exit127, rejects }, expected, `${engine} telemetry`)
-      assert.deepEqual(t[engine].cells[0].rejects, EXPECTED[engine]!.rejects, `${engine} cell rejects`)
+      assert.deepEqual(
+        t[engine].cells[0].rejects,
+        EXPECTED[engine]!.rejects,
+        `${engine} cell rejects`,
+      )
       assert.deepEqual([sessions, unreadableSessions], [1, 0], engine)
     }
   })

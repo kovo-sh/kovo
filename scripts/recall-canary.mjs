@@ -512,7 +512,10 @@ export function formatCanaryTable(rows, failures = []) {
     const mine = failures.filter(f => f.engine === r.engine).map(f => f.reason)
     const rejects = (r.topRejects ?? [])
       .filter((_, i) => i < TABLE_REJECT_COLUMNS)
-      .map(x => `${x.role === 'twin' ? 'twin:' : ''}${x.reasonCode ?? '?'}@${x.failedStage ?? '?'}×${x.count}`)
+      .map(
+        x =>
+          `${x.role === 'twin' ? 'twin:' : ''}${x.reasonCode ?? '?'}@${x.failedStage ?? '?'}×${x.count}`,
+      )
       .join(', ')
     lines.push(
       `| ${r.engine} | ${show(r.confirmed)} | ${show(r.twinFp)} | ${show(r.proveCalls)} | ${show(r.exit127)} | ` +
