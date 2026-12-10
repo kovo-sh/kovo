@@ -56,7 +56,7 @@ function stopRuntime(metrics: LiveCellCounters['metrics']): ArenaStopRuntime {
   }
 }
 
-/** Stop a cell whose engine never settles with SIGTERM and return its stop-path result. */
+/** Stop a cell with SIGTERM (its engine unwinds on the stop) and return its stop-path result. */
 async function stopCell(t: test.TestContext, rt: ArenaStopRuntime): Promise<KovoEngineResult> {
   const proc = new EventEmitter()
   const race = createArenaRaceStop(proc)
@@ -64,7 +64,8 @@ async function stopCell(t: test.TestContext, rt: ArenaStopRuntime): Promise<Kovo
   const cell = race.cell(rt, step)
   t.after(() => cell.dispose())
   const engine = Promise.withResolvers<KovoEngineResult>()
-  t.after(() => engine.reject(new Error('fixture ended')))
+  // The engine unwinds on the cell stop (inside the registered flush grace), like the production engine.
+  cell.engineStop.signal.addEventListener('abort', () => engine.reject(new Error('aborted')))
   const stopped = cell.run(engine.promise)
   proc.emit('SIGTERM')
   return stopped

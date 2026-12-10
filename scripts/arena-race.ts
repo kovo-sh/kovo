@@ -52,6 +52,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
+import {
+  loadLabFsSentinelMap,
+  type LabFsSentinelMap,
+} from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -130,6 +134,8 @@ export interface ArenaOptions {
   runDir: string | null
   /** Profile pool loaded once from the startup data-dir snapshot (never argv; empty = no LLM port). */
   llmPool: arenaRunDir.ArenaRunDir['llmPool']
+  /** Multi-origin FS sentinel map loaded ONCE at startup (`KOVO_LAB_FS_SENTINEL_MAP`, consumed before any cell). */
+  fsSentinels: LabFsSentinelMap
   personasJson: string | null
   /** Warm-farm state root: every target (and clean twin) loads `<dir>/<target>/personas.json`. */
   personasDir: string | null
@@ -183,6 +189,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     repoDirs: {},
     runDir: null,
     llmPool: [],
+    fsSentinels: new Map(),
     personasJson: null,
     personasDir: null,
     transcriptDir: null,
@@ -423,6 +430,7 @@ export async function runExperimentStep(
     cassette: opts.cassette,
     llmPool: opts.llmPool,
     raceStop,
+    fsSentinels: opts.fsSentinels,
     oob,
   })
 }
@@ -523,6 +531,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   try {
     if (argv[0] === 'merge') return arenaStop.runArenaMerge(argv.slice(1))
     const opts = parseArenaArgs(raceStop.parseArgs(argv))
+    // Once, before any preflight / cell / worker: the map env is consumed so no sandbox or grandchild inherits it.
+    opts.fsSentinels = loadLabFsSentinelMap(process.env)
+    console.error(`[arena-race] fs-sentinel-origins=${opts.fsSentinels.size}`)
     await loadExperimentEngines()
     const topo = (await import(
       pathToFileURL(join(ROOT, 'scripts/lib/warm-farm-topology.mjs')).href
