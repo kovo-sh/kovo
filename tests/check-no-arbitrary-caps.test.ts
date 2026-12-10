@@ -1,5 +1,5 @@
 /**
- * `scripts/check-no-arbitrary-caps.ts`: the four zero-arbitrary-caps AST rules, `kovo-cap: physical:` /
+ * `scripts/check-no-arbitrary-caps.ts`: the zero-arbitrary-caps AST rules (incl. the aliased-name / core+protocol rules), `kovo-cap: physical:` /
  * `kovo-cap: render:` exemptions, scan exclusions, and the per-file down-only ratchet.
  */
 import assert from 'node:assert/strict'
@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
+  ARBITRARY_CAP_RULES,
   type ArbitraryCapBaseline,
   type ArbitraryCapRule,
   compareBaselineToBase,
@@ -106,6 +107,27 @@ test('rule (b) COUNT-CAP-CONST: MAX_/DEFAULT_/_CAP/topN count literals; physical
   assert.deepEqual(rules('function f() { const MAX_INNER = 9; return MAX_INNER }\n'), ['COUNT-CAP-CONST'], 'nested consts count too')
 })
 
+test("rule (b') ALIASED-CAP-CONST: camelCase max*/default* and *_MAX[_*] spellings; units and budget modules allowed", () => {
+  const src = [
+    'const maxJsonNodes = 4_000',
+    'export const defaultMaxMatches = 64',
+    'const NESTED_ARG_MAX = 64',
+    'const LEASE_BODY_SCAN_MAX_STEPS = 512',
+    'const maxJsonBodyScanBytes = 262_144, maxJsonDepth = 8, defaultTimeoutMs = 5_000',
+    'const RESPONSE_MAX_BYTES = 9, maximum = 3, maxed = 2',
+    "const maxLabel = 'x'",
+    'const MAX_LEADS = 50',
+  ].join('\n')
+  assert.deepEqual(scan(src).hits.map(h => [h.rule, h.line]), [
+    ['ALIASED-CAP-CONST', 1], ['ALIASED-CAP-CONST', 2], ['ALIASED-CAP-CONST', 3], ['ALIASED-CAP-CONST', 4], ['COUNT-CAP-CONST', 8],
+  ], 'one hit per const: the legacy spelling keeps its legacy rule')
+  assert.deepEqual(rules('const maxFoo = 3\n', 'core/budgets/run-safety-budgets-x.ts'), [], 'registered budget modules hold caps')
+  assert.deepEqual(rules('const MAX_FOO = 3\n', 'core/budgets/run-safety-budgets-x.ts'), [])
+  assert.deepEqual(rules('// kovo-cap: physical:JSON_NODES\nconst maxJsonNodes = 4_000\n'), [], 'physical annotations exempt')
+  const scripts = scanArbitraryCapsSource('const maxBody = 8 * 1024 * 1024\nconst QUEUE_MAX_ENTRIES = 500\n', { serverRel: 'serve.ts', scope: 'scripts' })
+  assert.deepEqual(scripts.hits.map(h => h.rule), ['ALIASED-CAP-CONST', 'ALIASED-CAP-CONST'])
+})
+
 test('rule (c) UNPAGED-STORE-READ: literal page limits and single-page store reads outside the route layer', () => {
   const src = [
     'export function f(storage: S, runId: string, filter: F, limit: number, offset: number) {',
@@ -135,6 +157,9 @@ test('rule (d) WORDLIST-REGEX: > 6 bare alternation words in engine/ and discove
   assert.deepEqual(rules(seven, 'engine/x.ts'), ['WORDLIST-REGEX'])
   assert.deepEqual(rules(seven, 'discovery/providers/x.ts'), ['WORDLIST-REGEX'])
   assert.deepEqual(rules(seven, 'verify/x.ts'), [], 'out of scope directory')
+  assert.deepEqual(rules(seven, 'core/http/x.ts'), ['CORE-WORDLIST-REGEX'], "rule (d') core/")
+  assert.deepEqual(rules(seven, 'protocol/codecs/x.ts'), ['CORE-WORDLIST-REGEX'], "rule (d') protocol/")
+  assert.deepEqual(rules(six, 'protocol/codecs/x.ts'), [])
   assert.deepEqual(rules(six, 'engine/x.ts'), [], 'six words is the ceiling')
   assert.deepEqual(rules("export const R = new RegExp('alpha|bravo|charlie|delta|echo|foxtrot|golf')\n", 'engine/x.ts'), ['WORDLIST-REGEX'])
   assert.deepEqual(rules('export const R = /"(get|post|put|patch|delete|head|options)"/i\n', 'engine/x.ts'), [], 'HTTP method grammar is not a word list')
@@ -282,6 +307,38 @@ test('scripts/ ratchet: new caps fail the CLI; the scope bootstraps once and is 
   assert.deepEqual(compareBaselineToBase(boot.baseline, unscoped), ['scope scripts dropped', 'scripts/new.mjs COUNT-CAP-CONST 0 -> 1'])
 })
 
+test('new rules bootstrap once per rule against a base that does not ratchet them; then down-only (real CLI)', t => {
+  const aliased = 'export const maxItems = 9\n'
+  const root = scratchRepo(t, { 'src/server/engine/a.ts': aliased })
+  // A pre-`rules` baseline ratchets the four legacy rules only.
+  writeAt(root, DEFAULT_BASELINE_REL, JSON.stringify({ version: 1, scopes: ['src/server', 'scripts'], files: {} }))
+  let r = cli(root)
+  assert.equal(r.code, 1, 'the committed baseline must still carry every current count')
+  assert.match(r.out, /src\/server\/engine\/a\.ts:1 \[MONOTONE-RATCHET\] new file has 1 ALIASED-CAP-CONST/)
+  assert.equal(cli(root, '--update-baseline').code, 0, 'an unratcheted rule bootstraps without --force-init')
+  const boot = loadBaseline(join(root, DEFAULT_BASELINE_REL))!
+  assert.deepEqual(boot.files, { 'src/server/engine/a.ts': { 'ALIASED-CAP-CONST': 1 } })
+  assert.deepEqual(boot.rules, ARBITRARY_CAP_RULES)
+  assert.equal(cli(root).code, 0)
+  writeAt(root, 'src/server/engine/a.ts', `${aliased}export const defaultRounds = 4\n`)
+  assert.equal(cli(root, '--update-baseline').code, 1, 'once listed, the rule is down-only')
+
+  const legacy: ArbitraryCapBaseline = { version: 1, scopes: ['src/server', 'scripts'], files: { 'src/server/x.ts': { 'COUNT-CAP-CONST': 1 } } }
+  const candidate: ArbitraryCapBaseline = {
+    ...legacy, rules: ARBITRARY_CAP_RULES,
+    files: { 'src/server/x.ts': { 'COUNT-CAP-CONST': 1, 'ALIASED-CAP-CONST': 2, 'CORE-WORDLIST-REGEX': 1 } },
+  }
+  assert.deepEqual(compareBaselineToBase(legacy, candidate), [], 'bootstrapping new rules is not a raise')
+  assert.deepEqual(compareBaselineToBase(legacy, { ...candidate, files: { 'src/server/x.ts': { 'COUNT-CAP-CONST': 2 } } }),
+    ['src/server/x.ts COUNT-CAP-CONST 1 -> 2'], 'legacy rules stay ratcheted')
+  const raised: ArbitraryCapBaseline = { ...candidate, files: { 'src/server/x.ts': { 'ALIASED-CAP-CONST': 3 } } }
+  assert.deepEqual(compareBaselineToBase(candidate, raised), ['src/server/x.ts ALIASED-CAP-CONST 2 -> 3'])
+  const { rules: _dropped, ...unruled } = raised
+  assert.deepEqual(compareBaselineToBase(candidate, unruled), [
+    'rule ALIASED-CAP-CONST dropped', 'rule CORE-WORDLIST-REGEX dropped', 'src/server/x.ts ALIASED-CAP-CONST 2 -> 3',
+  ])
+})
+
 test('malformed baselines fail closed; the committed baseline loads and never lists kernel or test files', t => {
   const root = scratchRepo(t, { 'src/server/a.ts': 'export const ok = 1\n' })
   writeAt(root, DEFAULT_BASELINE_REL, JSON.stringify({ version: 1, files: { 'src/server/a.ts': { 'NOT-A-RULE': 1 } } }))
@@ -290,10 +347,13 @@ test('malformed baselines fail closed; the committed baseline loads and never li
   assert.equal(cli(root).code, 2)
   writeAt(root, DEFAULT_BASELINE_REL, JSON.stringify({ version: 1, scopes: ['src/server', 'tests'], files: {} }))
   assert.equal(cli(root).code, 2, 'unknown scan scope')
+  writeAt(root, DEFAULT_BASELINE_REL, JSON.stringify({ version: 1, rules: ['NOT-A-RULE'], files: {} }))
+  assert.equal(cli(root).code, 2, 'unknown ratcheted rule')
 
   const committed = loadBaseline(join(REPO_ROOT, DEFAULT_BASELINE_REL))
   assert.ok(committed && Object.keys(committed.files).length > 0)
   assert.deepEqual(committed.scopes, ['src/server', 'scripts'])
+  assert.deepEqual(committed.rules, ARBITRARY_CAP_RULES)
   for (const file of Object.keys(committed.files)) {
     const scoped = file.startsWith('src/server/') ? !file.startsWith('src/server/kernel/') : file.startsWith('scripts/')
     assert.ok(scoped && file !== 'scripts/check-no-arbitrary-caps.ts' && !/\.(?:test|spec)\.[^./]+$/.test(file), file)

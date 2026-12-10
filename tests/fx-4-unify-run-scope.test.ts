@@ -5,7 +5,6 @@
  *    `core/fx` `RunScope` (`AsyncDisposableStack`); `scope.native` joins the same LIFO stack.
  *  - Live per-run pools join the run's fx scope: `ScopedBrowser` run contexts via `deferRunCleanup`, LIFO-disposed
  *    on completion, abort, or throw.
- *  - Broker admission returns a typed `Result<void, BrokerRejection>` (`evaluateRequestBudget`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -13,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { evaluateRequestBudget, isErr, isOk, RunScope as NativeRunScope, unwrapOrThrow } from '../src/server/core/fx/index.ts'
+import { RunScope as NativeRunScope } from '../src/server/core/fx/index.ts'
 import { Execution } from '../src/server/execution.ts'
 import { createRunScope, RunTombstonedError } from '../src/server/orchestration/scope/run-scope.ts'
 import { deferRunCleanup, disposeRunScope, getOrCreateRunScope, liveRunScope } from '../src/server/run-disposers.ts'
@@ -140,27 +139,4 @@ test('Execution.disposeRun releases the run\'s ScopedBrowser contexts inside the
   // `disposeRun`'s post-actor `cleanupRunState` re-runs the idempotent release (same as pre-fx-4).
   assert.deepEqual(order.slice(0, 2), ['pool', 'release:true'])
   assert.ok(order.slice(2).every(e => e === 'release:true'), 'only idempotent re-releases; shared pool never closed')
-})
-
-// ---------------------------------------------------------------------------
-// Result<T, BrokerRejection> at the broker admission seam
-// ---------------------------------------------------------------------------
-
-test('evaluateRequestBudget returns typed Ok / Err(budget_exhausted) instead of throwing', () => {
-  assert.ok(isOk(evaluateRequestBudget({ label: 'race_burst', count: 5, spentRequests: 10, budgetRequests: 0 })), 'unlimited budget')
-  assert.ok(isOk(evaluateRequestBudget({ label: 'race_burst', count: 5, spentRequests: 45, budgetRequests: 50 })), 'exactly at budget')
-  const over = evaluateRequestBudget({ label: 'race_burst', count: 6, spentRequests: 45, budgetRequests: 50 })
-  assert.ok(isErr(over))
-  assert.equal(over.error.kind, 'budget_exhausted')
-  assert.equal(over.error.message, 'race_burst of 6 request(s) would exceed the run request budget (45/50).')
-  assert.deepEqual(over.error.meta, { count: 6, spentRequests: 45, budgetRequests: 50 })
-})
-
-test('unwrapOrThrow preserves the throwing public signature at the seam', () => {
-  class Denied extends Error {}
-  assert.equal(unwrapOrThrow(evaluateRequestBudget({ label: 'x', count: 1, spentRequests: 0, budgetRequests: 1 }), () => new Denied('no')), undefined)
-  assert.throws(
-    () => unwrapOrThrow(evaluateRequestBudget({ label: 'race_burst', count: 2, spentRequests: 1, budgetRequests: 2 }), r => new Denied(r.message)),
-    (e: unknown) => e instanceof Denied && e.message === 'race_burst of 2 request(s) would exceed the run request budget (1/2).',
-  )
 })

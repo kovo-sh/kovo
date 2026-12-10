@@ -23,10 +23,10 @@ import {
 } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { KILL_SWITCH_POLL_BUDGETS } from './core/budgets/run-safety-budgets-kill-switch.ts'
 import {
-  type KillSwitchFilePayload,
+  decodeFileSnapshotPayload,
   mergeExternalSnapshots,
-  parseFileSnapshotPayload,
   readDbSnapshot,
 } from './core/kill-switch/kill-switch-snapshot.ts'
 import {
@@ -50,38 +50,6 @@ const STATE_UNREADABLE_REASON = 'state_unreadable'
 function errnoCode(err: unknown): string | undefined {
   if (!err || typeof err !== 'object' || !('code' in err)) return undefined
   return typeof err.code === 'string' ? err.code : undefined
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isOptionalString(value: unknown): boolean {
-  return value === undefined || value === null || typeof value === 'string'
-}
-
-function isOptionalNumber(value: unknown, allowNull: boolean): boolean {
-  if (value === undefined || (allowNull && value === null)) return true
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
-/** Structural check for one persisted scope entry (global top-level slot or a `tenants[...]` value). */
-function isWellFormedEntry(entry: Record<string, unknown>): boolean {
-  return typeof entry.active === 'boolean'
-    && isOptionalString(entry.reason)
-    && isOptionalString(entry.trippedBy)
-    && isOptionalString(entry.tenantId)
-    && isOptionalNumber(entry.trippedAt, true)
-    && isOptionalNumber(entry.generation, false)
-}
-
-/** Every payload `persistExternal` writes passes; anything else is corrupt and must fail closed. */
-function isWellFormedFilePayload(value: unknown): value is KillSwitchFilePayload {
-  if (!isPlainObject(value) || !isWellFormedEntry(value)) return false
-  if (!isOptionalNumber(value.globalGeneration, false)) return false
-  if (value.tenants === undefined) return true
-  if (!isPlainObject(value.tenants)) return false
-  return Object.values(value.tenants).every(entry => isPlainObject(entry) && isWellFormedEntry(entry))
 }
 
 /**
@@ -142,7 +110,7 @@ export class GlobalKillSwitch {
   private filePath: string | null = null
   /** Shared transaction owner (`DbContext`): immediate-lock outer tx, savepoint nesting, rollback on throw, busy budget. */
   private db: KillSwitchDbContext | null = null
-  private pollIntervalMs = 25
+  private pollIntervalMs: number = KILL_SWITCH_POLL_BUDGETS.pollIntervalMs
   private lastExternalCheckMs = 0
   private lastFileStatKey: string | null = null
   private nowFn: () => number = Date.now
@@ -397,8 +365,7 @@ export class GlobalKillSwitch {
       // Torn/truncated/corrupt JSON: fail closed rather than treating the switch as clear.
       return 'unreadable'
     }
-    if (!isWellFormedFilePayload(parsed)) return 'unreadable'
-    return parseFileSnapshotPayload(parsed, this.generation)
+    return decodeFileSnapshotPayload(parsed, this.generation)
   }
 
   /** Global fail-closed snapshot adopted when the backing file is unreadable (`state_unreadable`). */
