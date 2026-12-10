@@ -23,9 +23,7 @@ import {
   shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
-import {
-  handleAuthCaptureActionRequest, handleAuthCapturePersonaConfigRequest, handleAuthCaptureStartRequest,
-} from './lib/serve-auth-capture-routes.ts'
+import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
 import {
   consumeServeBootstrap, formatServePaths, prepareServeState, resolveServeStatePaths, writeServeBootstrapUrl,
@@ -45,7 +43,6 @@ const pairingLinkPath = '/_kovo/auth/pairing-link'
 const rotateSessionPath = '/_kovo/auth/rotate-session'
 const authStatusPath = '/_kovo/auth/status'
 const authCaptureStartPath = '/_kovo/auth-capture/start'
-const authCapturePersonaConfigPath = '/_kovo/auth-capture/persona-config'
 const authCaptureActionRegex = /^\/_kovo\/auth-capture\/([A-Za-z0-9_-]{6,128})\/(stream|input|complete|cancel)$/
 const qaAnomaliesPath = '/_kovo/qa/anomalies'
 const killSwitchPath = '/api/ops/kill-switch'
@@ -408,10 +405,6 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     // Option 4: Universal Interactive Browser Login Capture endpoints (gated by kovo_local session).
     if (path.pathname === authCaptureStartPath) {
       return handleAuthCaptureStartRequest(routeCtx)
-    }
-
-    if (path.pathname === authCapturePersonaConfigPath) {
-      return handleAuthCapturePersonaConfigRequest(routeCtx)
     }
 
     const captureMatch = authCaptureActionRegex.exec(path.pathname)

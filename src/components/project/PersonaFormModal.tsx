@@ -209,6 +209,13 @@ export function PersonaFormModal({
     setSecretError('')
   }, [authMode, staticKind, loginAdapter, secret])
   useEffect(() => {
+    // Editing the pasted JSON after "Validate JSON" un-stages it; only validated JSON may be submitted.
+    if (!importedStorageStateJson || importJsonText.trim() === importedStorageStateJson) return
+    setImportedStorageStateJson('')
+    setCapturedSummary(null)
+    setImportNote('')
+  }, [importJsonText])
+  useEffect(() => {
     if (!personaAction.error) return
     submitErrorRef.current?.scrollIntoView({ block: 'nearest' })
     submitErrorRef.current?.focus()
@@ -375,7 +382,8 @@ export function PersonaFormModal({
     }
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown>
-      const inner = parsed.kind === 'browser_session' && parsed.storageState && typeof parsed.storageState === 'object'
+      const isWrapped = parsed.kind === 'browser_session' && Boolean(parsed.storageState) && typeof parsed.storageState === 'object'
+      const inner = isWrapped
         ? (parsed.storageState as { cookies?: unknown[]; origins?: unknown[] })
         : (parsed as { cookies?: unknown[]; origins?: unknown[] })
       const cookies = Array.isArray(inner.cookies) ? inner.cookies : []
@@ -384,7 +392,7 @@ export function PersonaFormModal({
         setImportNote('JSON must contain a Playwright storageState with "cookies" and/or "origins".')
         return
       }
-      const allowlist = origins.split(/[\s,]+/).filter(Boolean)
+      const allowlist = parseOriginList(origins)
       const firstOrigin = allowlist[0] || project.seeds[0] || ''
       setCapturedToken('')
       setImportedStorageStateJson(trimmed)
@@ -393,8 +401,9 @@ export function PersonaFormModal({
         capturedAt: Date.now(),
         cookieCount: cookies.length,
         originCount: originList.length,
+        // Best-effort preview: the server only honours observedHeaders on the wrapped bundle shape.
         hasAuthorizationHeader: Boolean(
-          parsed.observedHeaders && typeof parsed.observedHeaders === 'object' &&
+          isWrapped && parsed.observedHeaders && typeof parsed.observedHeaders === 'object' &&
           'Authorization' in (parsed.observedHeaders as Record<string, unknown>),
         ),
       })
@@ -435,7 +444,7 @@ export function PersonaFormModal({
       cleanLabel,
       existingPersonas.map(p => p.handle),
     )
-    const allowlist = origins.split(/[\s,]+/).filter(Boolean)
+    const allowlist = parseOriginList(origins)
     if (allowlist.length === 0) {
       setAdvancedOpen(true)
     }
@@ -443,71 +452,52 @@ export function PersonaFormModal({
     // Mode 1: Universal Browser Session (server-side escrowed captureToken or explicit storageState.json import)
     if (isBrowserSessionMode) {
       const token = capturedToken.trim()
-      const storageState = token ? '' : (importedStorageStateJson.trim() || importJsonText.trim())
+      // Only the validated, staged storageState is submitted — never unvalidated textarea input.
+      const storageState = token ? '' : importedStorageStateJson.trim()
       if (!keepingSameAuthKind && !token && !storageState) {
-        setCaptureError('Sign in with the embedded browser or import a storageState.json file first.')
+        setCaptureError(importJsonText.trim()
+          ? 'Click "Validate JSON" to stage the pasted storageState.json first.'
+          : 'Sign in with the embedded browser or import a storageState.json file first.')
         return
       }
       const cleanVerifyOrigin = verifyOrigin.trim()
       const cleanVerifyPath = verifyPath.trim()
       const parsedIdpOrigins = parseOriginList(idpOriginsText)
-      const saveBrowserMeta = async (personaId: string) => {
-        if (!cleanVerifyOrigin && parsedIdpOrigins.length === 0 && !editingPersona) return
-        const res = await fetch('/_kovo/auth-capture/persona-config', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            projectId: project.id,
-            personaId,
-            verifyOrigin: cleanVerifyOrigin || null,
-            ...(cleanVerifyPath ? { verifyPath: cleanVerifyPath } : {}),
-            idpOrigins: parsedIdpOrigins,
-          }),
-        })
-        if (!res.ok) {
-          const errPayload = await res.json().catch(() => ({})) as { error?: string }
-          throw new Error(errPayload.error || `Could not save browser session verification settings (HTTP ${res.status}).`)
-        }
-      }
+      // verifyOrigin / idpOrigins ride in the same action request so the persona save is atomic.
       if (editingPersona) {
-        void personaAction.submit(async () => {
-          const updated = await updateBrowserSessionPersonaAction({ data: {
-            requestId: crypto.randomUUID(),
-            projectId: project.id,
-            personaId: editingPersona.id,
-            roleLabel: cleanLabel,
-            tenantRef: cleanTenantRef,
-            privilege: cleanPrivilege,
-            originAllowlist: allowlist,
-            ...(token ? { captureToken: token } : storageState ? { storageState } : {}),
-            ...(cleanVerifyPath ? { verifyPath: cleanVerifyPath } : {}),
-          } })
-          await saveBrowserMeta(updated.id)
-          return updated
-        }, updated => {
+        void personaAction.submit(() => updateBrowserSessionPersonaAction({ data: {
+          requestId: crypto.randomUUID(),
+          projectId: project.id,
+          personaId: editingPersona.id,
+          roleLabel: cleanLabel,
+          tenantRef: cleanTenantRef,
+          privilege: cleanPrivilege,
+          originAllowlist: allowlist,
+          ...(token ? { captureToken: token } : storageState ? { storageState } : {}),
+          verifyOrigin: cleanVerifyOrigin || null,
+          ...(cleanVerifyPath ? { verifyPath: cleanVerifyPath } : {}),
+          idpOrigins: parsedIdpOrigins,
+        } }), updated => {
           resetForm()
           onClose()
           onCreated(updated)
         })
         return
       }
-      void personaAction.submit(async () => {
-        const created = await registerBrowserSessionPersona({ data: {
-          requestId: crypto.randomUUID(),
-          projectId: project.id,
-          handle: generatedHandle,
-          roleLabel: cleanLabel,
-          tenantRef: cleanTenantRef,
-          privilege: cleanPrivilege,
-          originAllowlist: allowlist,
-          ...(token ? { captureToken: token } : { storageState }),
-          ...(cleanVerifyPath ? { verifyPath: cleanVerifyPath } : {}),
-          canaryMarkers: [],
-        } })
-        await saveBrowserMeta(created.id)
-        return created
-      }, created => {
+      void personaAction.submit(() => registerBrowserSessionPersona({ data: {
+        requestId: crypto.randomUUID(),
+        projectId: project.id,
+        handle: generatedHandle,
+        roleLabel: cleanLabel,
+        tenantRef: cleanTenantRef,
+        privilege: cleanPrivilege,
+        originAllowlist: allowlist,
+        ...(token ? { captureToken: token } : { storageState }),
+        ...(cleanVerifyOrigin ? { verifyOrigin: cleanVerifyOrigin } : {}),
+        ...(cleanVerifyPath ? { verifyPath: cleanVerifyPath } : {}),
+        ...(parsedIdpOrigins.length > 0 ? { idpOrigins: parsedIdpOrigins } : {}),
+        canaryMarkers: [],
+      } }), created => {
         resetForm()
         onClose()
         onCreated(created)
@@ -582,7 +572,7 @@ export function PersonaFormModal({
   const saveGate = personaSaveGate({
     mode: authMode,
     hasCapturedToken: Boolean(capturedToken.trim()),
-    hasStorageState: Boolean(importedStorageStateJson.trim() || importJsonText.trim()),
+    hasStorageState: Boolean(importedStorageStateJson.trim()),
     keepsExistingSession: keepingSameAuthKind,
   })
   const currentFields: PersonaFormBaseline = { roleLabel, origins, tenantRef, loginEmail, loginUrl, headerName }
