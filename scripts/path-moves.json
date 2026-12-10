@@ -405,14 +405,6 @@
       "astFingerprint": "2d759f654f122a164f10cccccc10b80fd107cad58fd99740f330281fcc922daa"
     },
     {
-      "from": "src/server/active-clock.ts",
-      "to": "src/server/orchestration/scope/active-clock.ts",
-      "wave": "W3",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "aa86e2e239d734376fff214a2000b2c895c46d2b6dfe1dfd362563ba53fd1777"
-    },
-    {
       "from": "src/server/exec-exchange.ts",
       "to": "src/server/orchestration/exec-exchange.ts",
       "wave": "W3",
