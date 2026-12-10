@@ -63,7 +63,7 @@ import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalize
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
-import { claimResumeJobs, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
+import { claimResumeJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -1488,7 +1488,8 @@ function planForCwd(cwd, env, deps) {
   return (o) => {
     const ctx = resolveRepoContext(cwd, { env, git: deps.git })
     const say = (l) => (deps.stderr ?? process.stderr).write(`${l}\n`)
-    checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git: deps.git ?? defaultGit, excludes: CHECKPOINT_EXCLUDES, say })
+    const claim = (stream) => probeRepairClaim(stream, { env })
+    checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git: deps.git ?? defaultGit, excludes: CHECKPOINT_EXCLUDES, claim, say })
     return buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
   }
 }
