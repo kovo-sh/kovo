@@ -311,7 +311,6 @@ describe('fail-fast preflight before an integration-branch fast-merge', () => {
       kernelReview: true,
       kernelLane: false,
       preflightReview: false,
-      enqueueMerge: false,
       targetPreflight: true,
       reviewBase: 'agents/x-int',
     })
