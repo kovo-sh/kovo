@@ -127,7 +127,6 @@
     "src/server/storage/oob-relay.ts::summarizeOobRelayStatus",
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
-    "src/server/storage/store-session.ts::uniqueArtifactRunDirs",
     "src/server/surface-engine.ts::defaultTemplateLimit",
     "src/server/surface-engine.ts::probeSurface",
     "src/server/surface-engine.ts::runSafeTemplates",
