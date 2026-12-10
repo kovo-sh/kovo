@@ -84,7 +84,8 @@ export function stageTscSeeds(
 export function remoteSeedExportLines(stagedNames: readonly string[]): string[] {
   return TSC_SEED_SLOTS.filter(s => stagedNames.includes(s.stagedName)).map(
     s =>
-      `if [ -s "$REMOTE_TMP/${s.stagedName}" ] && [ -s "$REMOTE_TMP/${s.stagedName}${ORIGIN_SUFFIX}" ]; then export ${s.gateEnv}="$REMOTE_TMP/${s.stagedName}"; fi`,
+      `if [ -s "$REMOTE_TMP/${s.stagedName}" ] && [ -s "$REMOTE_TMP/${s.stagedName}${ORIGIN_SUFFIX}" ]; ` +
+      `then export ${s.gateEnv}="$REMOTE_TMP/${s.stagedName}"; fi`,
   )
 }
 
