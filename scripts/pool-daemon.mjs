@@ -453,9 +453,8 @@ export async function ensurePoolDaemon({
   if (await checkDaemonHealth(baseUrl, { fetchImpl })) {
     return { ok: true, baseUrl, port: resolvedPort, started: false }
   }
-  const disabled = env?.KOVO_POOL_DAEMON === '0' || env?.KOVO_POOL_DAEMON === 'off'
-  if (!autoStart || disabled || resolvedPort === 0) {
-    return { ok: false, baseUrl, port: resolvedPort, started: false, reason: disabled ? 'disabled' : 'not_running' }
+  if (!autoStart || resolvedPort === 0) {
+    return { ok: false, baseUrl, port: resolvedPort, started: false, reason: 'not_running' }
   }
   try {
     const child = spawnImpl(
@@ -577,40 +576,24 @@ export async function getDaemonStatus({ host = DEFAULT_DAEMON_HOST, port, env = 
 // CLI
 // ---------------------------------------------------------------------------------------------
 
+const POOL_DAEMON_USAGE = 'Usage: node scripts/pool-daemon.mjs [serve] [--host 127.0.0.1] [--port 4199]\n'
+
 async function main() {
   const args = process.argv.slice(2)
-  const cmd = args[0] && !args[0].startsWith('-') ? args[0] : 'serve'
   let host = DEFAULT_DAEMON_HOST
   let port = resolveDaemonPort()
-  let fresh = false
-  for (let i = cmd === args[0] ? 1 : 0; i < args.length; i++) {
+  for (let i = args[0] === 'serve' ? 1 : 0; i < args.length; i++) {
     const a = args[i]
     if (a === '--host' && args[i + 1]) host = args[++i]
     else if (a === '--port' && args[i + 1]) port = Number(args[++i])
-    else if (a === '--fresh') fresh = true
     else if (a === '-h' || a === '--help') {
-      process.stdout.write(
-        'Usage: node scripts/pool-daemon.mjs [serve|status|ensure] [--host 127.0.0.1] [--port 4199] [--fresh]\n',
-      )
+      process.stdout.write(POOL_DAEMON_USAGE)
+      return
+    } else {
+      process.stderr.write(`[pool-daemon] unknown argument: ${a}\n${POOL_DAEMON_USAGE}`)
+      process.exitCode = 2
       return
     }
-  }
-  if (cmd === 'ensure') {
-    const res = await ensurePoolDaemon({ host, port })
-    process.stdout.write(`${JSON.stringify(res)}\n`)
-    if (!res.ok) process.exitCode = 1
-    return
-  }
-  if (cmd === 'status') {
-    await ensurePoolDaemon({ host, port })
-    const status = await getDaemonStatus({ host, port, fresh })
-    if (!status) {
-      process.stderr.write(`[pool-daemon] unavailable on ${host}:${port}\n`)
-      process.exitCode = 1
-      return
-    }
-    process.stdout.write(`${JSON.stringify(status, null, 2)}\n`)
-    return
   }
   const daemon = createPoolDaemonServer({ host, port })
   try {

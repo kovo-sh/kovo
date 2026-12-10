@@ -35,7 +35,6 @@ const GREEN_PREFLIGHT_STDOUT: string = formatPreflightResult({
   reason: null,
   failing: [],
   rows: [],
-  requireAll: false,
 })
 const tl = (await import(pathToFileURL(LOOP).href)) as Rec
 

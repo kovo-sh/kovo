@@ -37,7 +37,7 @@ export const TRIAGE_VERDICTS = Object.freeze([
   'LOCK_BUG',
 ])
 /**
- * Signal trip points (each overridable by its CLI flag). They only decide when the $0 scan escalates to triage;
+ * Signal trip points (overridable via scanClusterVelocity({ thresholds })). They only decide when the $0 scan escalates to triage;
  * nothing is truncated or dropped by them. Cell-tick points come from run-babysitter.mjs (one authoritative table).
  */
 export const WATCHDOG_THRESHOLDS = Object.freeze({
@@ -46,16 +46,6 @@ export const WATCHDOG_THRESHOLDS = Object.freeze({
   sameFileEdits: 12,
   noCommitTurns: 80,
   ...CELL_TICK_THRESHOLDS,
-})
-const THRESHOLD_FLAGS = Object.freeze({
-  '--recent-sec': 'recentSec',
-  '--lock-idle-sec': 'lockIdleSec',
-  '--thrash-edits': 'sameFileEdits',
-  '--no-commit-turns': 'noCommitTurns',
-  '--max-exit127': 'maxExit127',
-  '--stall-sec': 'stallSec',
-  '--stall-turns': 'stallTurns',
-  '--reject-cliff': 'rejectCliff',
 })
 const PATH_FLAGS = Object.freeze({
   '--state-dir': 'stateDir',
@@ -104,8 +94,7 @@ export class WatchdogUsageError extends Error {}
 const USAGE = `Usage:
   node scripts/velocity-watchdog.mjs [--scan-once] [--json] [--triage] [--state-dir <dir>] [--git-dir <.git>]
     [--incidents <path>] [--triage-cmd <shell-cmd>] [--log-dir <dir>]... [--worker-log-dir <dir>]
-    [--codex-session-dir <dir>] [--interval-sec <s>] [--recent-sec <s>] [--lock-idle-sec <s>] [--thrash-edits <n>]
-    [--no-commit-turns <n>] [--max-exit127 <n>] [--stall-sec <s>] [--stall-turns <n>] [--reject-cliff <n>]
+    [--codex-session-dir <dir>] [--interval-sec <s>]
 Exit: 0 healthy, 3 signals detected, 1 scan/triage error, 2 usage.`
 
 const isMissing = err => err?.code === 'ENOENT' || err?.code === 'ENOTDIR'
@@ -671,7 +660,7 @@ export function recordWalltimeIncident(path, incident, { now = Date.now() } = {}
 // ---------- CLI ----------
 
 export function parseArgs(argv) {
-  const opts = { scanOnce: false, json: false, triage: false, logDirs: [], thresholds: {} }
+  const opts = { scanOnce: false, json: false, triage: false, logDirs: [] }
   opts.intervalSec = 600
   const bools = {
     '--scan-once': 'scanOnce',
@@ -697,7 +686,6 @@ export function parseArgs(argv) {
     else if (flag === '--triage-cmd') opts.triageCmd = v
     else if (flag === '--interval-sec') opts.intervalSec = Math.max(1, int())
     else if (PATH_FLAGS[flag]) opts[PATH_FLAGS[flag]] = resolve(v)
-    else if (THRESHOLD_FLAGS[flag]) opts.thresholds[THRESHOLD_FLAGS[flag]] = int()
     else throw new WatchdogUsageError(`unknown argument: ${flag}`)
   }
   return opts

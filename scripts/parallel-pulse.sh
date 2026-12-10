@@ -32,14 +32,12 @@ if [[ -f "$pulse_stamp" ]]; then
   last_pulse_epoch="$(cat "$pulse_stamp" 2>/dev/null || echo 0)"
   case "$last_pulse_epoch" in ''|*[!0-9]*) last_pulse_epoch=0;; esac
 fi
-if [[ -n "${KOVO_PULSE_SINCE_EPOCH:-}" ]]; then
-  since_epoch="$KOVO_PULSE_SINCE_EPOCH"
-elif (( installed_epoch > 0 || last_pulse_epoch > 0 )); then
+if (( installed_epoch > 0 || last_pulse_epoch > 0 )); then
   since_epoch=$(( installed_epoch > last_pulse_epoch ? installed_epoch : last_pulse_epoch ))
 else
   since_epoch=$(( now_epoch - 86400 ))
 fi
-stop_sha="${KOVO_PULSE_SINCE_SHA:-$installed_main_sha}"
+stop_sha="$installed_main_sha"
 
 non_queue_rows=""
 non_queue_count=0
@@ -160,10 +158,10 @@ r310_json="$(node -e '
   const nowEpoch = Number(process.argv[2]) || Math.floor(Date.now() / 1000);
   const rowsRaw = process.argv[3] || "";
   const windowSize = Math.max(1, Number(process.env.KOVO_PULSE_REPEAT_WINDOW || 30) || 30);
-  const threshold = Math.max(2, Number(process.env.KOVO_PULSE_REPEAT_THRESHOLD || 2) || 2);
+  const threshold = 2;
   const historyLimit = Math.max(windowSize, Number(process.env.KOVO_PULSE_HISTORY_LIMIT || 200) || 200);
-  const netLocWindow = Math.max(1, Number(process.env.KOVO_PULSE_NET_LOC_WINDOW || 8) || 8);
-  const backlogRel = process.env.KOVO_PULSE_BACKLOG_PATH || "plans/STREAM-BACKLOG.md";
+  const netLocWindow = 8;
+  const backlogRel = "plans/STREAM-BACKLOG.md";
 
   const git = (args, cwd = root) => {
     try {
@@ -761,7 +759,7 @@ else
 fi
 
 printf 'stale benchmark processes (>25 min; a 600 s cell should never run this long):\n'
-stale="$(ps -eo pid,etimes,args 2>/dev/null | grep -E 'benchmark-(realistic|recall|reason)|floor-repeat' | grep -v grep | awk '$2>1500 {print "  pid " $1 " age " int($2/60) "m"}')"
+stale="$(ps -eo pid,etimes,args 2>/dev/null | grep -E 'benchmark-realistic' | grep -v grep | awk '$2>1500 {print "  pid " $1 " age " int($2/60) "m"}')"
 if [[ -n "$stale" ]]; then printf '%s\n' "$stale"; else printf '  none\n'; fi
 
 # Print R3-10 repeat-patch escalation tripwire, deletion debt, and net src/server LOC summary.

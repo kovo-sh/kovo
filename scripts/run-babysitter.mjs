@@ -5,7 +5,7 @@
  * on blindly after cell #1 already died or hit a clean-twin FP.
  *
  *   node scripts/run-babysitter.mjs [--tag <run-tag>] [--out <incident.json>] [--nodes <w1,w2,w3>] [--run-dir <dir>]
- *     [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus|fable] [--grace-ms <ms>]
+ *     [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus] [--grace-ms <ms>]
  *     -- <command> [args...]
  *
  * Layer 1 ($0 LLM): spawns <command> in its OWN process group (`detached: true`, so `-pid` is exactly the wrapped
@@ -15,9 +15,9 @@
  *   `status=fail|premature` or `fp=<n>=1+`, `SMOKE_PREFLIGHT_FAIL`, `FAIRNESS_VIOLATION`,
  *   `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `TWIN_CELL_FAILED`, and a non-zero child exit.
  *   Live `[cell-tick]` heartbeats (`scripts/lib/arena-cell-tick.ts`, every `KOVO_CELL_TICK_SEC`) catch a doomed
- *   cell mid-run: `fp>=1` (twin_fp), `exit127>=--max-exit127` (sandbox_exit127), `t>=--stall-sec` with
- *   `turns>=--stall-turns` and `prove=0` (zero_prove_stall), `rej>=--reject-cliff` with `conf=0`
- *   (dominant_reject_cliff). Each (cell, rule) is recorded once.
+ *   cell mid-run: `fp>=1` (twin_fp), `exit127>=maxExit127` (sandbox_exit127), `t>=stallSec` with
+ *   `turns>=stallTurns` and `prove=0` (zero_prove_stall), `rej>=rejectCliff` with `conf=0`
+ *   (dominant_reject_cliff), thresholds from the shared CELL_TICK_THRESHOLDS. Each (cell, rule) is recorded once.
  * A run that exits 0 with zero anomalies writes `{ verdict: "GREEN", babysitterInvocations: 0 }` and never
  * invokes an LLM.
  *
@@ -85,12 +85,6 @@ export {
 } from './lib/run-babysitter-classify.mts'
 export const BABYSIT_VERDICTS = Object.freeze(['CONTINUE', 'ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
 export const ABORT_VERDICTS = Object.freeze(['ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
-const TICK_THRESHOLD_FLAGS = Object.freeze({
-  '--max-exit127': 'maxExit127',
-  '--stall-sec': 'stallSec',
-  '--stall-turns': 'stallTurns',
-  '--reject-cliff': 'rejectCliff',
-})
 export const ABORT_EXIT_CODE = 3
 export const INFRA_ERROR_GATE_EXIT_CODE = 4
 export const USAGE_EXIT_CODE = 2
@@ -107,14 +101,13 @@ const KERNEL_DIR_PREFIX = 'src/server/kernel/'
 const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 
 export const USAGE = `Usage: node scripts/run-babysitter.mjs [--tag <run-tag>] [--out <incident.json>] [--nodes <w1,w2>]
-    [--run-dir <dir>] [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus|fable]
-    [--grace-ms <ms>] [--max-exit127 <n>] [--stall-sec <s>] [--stall-turns <n>] [--reject-cliff <n>]
-    [--fail-on-infra-errors] -- <command> [args...]`
+    [--run-dir <dir>] [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus]
+    [--grace-ms <ms>] [--fail-on-infra-errors] -- <command> [args...]`
 
 export class BabysitterUsageError extends Error {}
 
 /** Diagnostic-session models (kovo-dispatch aliases); `sol` is the default, `--model` overrides it. */
-export const DIAG_MODELS = Object.freeze(['sol', 'opus', 'fable'])
+export const DIAG_MODELS = Object.freeze(['sol', 'opus'])
 export const DEFAULT_DIAG_MODEL = 'sol'
 
 const PATH_CHAR_RE = /[A-Za-z0-9._-]/
@@ -189,11 +182,6 @@ export function parseArgs(argv) {
       opts.graceMs = Number(take())
       if (!Number.isInteger(opts.graceMs) || opts.graceMs < 0)
         throw new BabysitterUsageError('--grace-ms must be a non-negative integer')
-    } else if (Object.hasOwn(TICK_THRESHOLD_FLAGS, flag)) {
-      const n = Number(take())
-      if (!Number.isInteger(n) || n < 1)
-        throw new BabysitterUsageError(`${flag} must be a positive integer`)
-      opts.tickThresholds[TICK_THRESHOLD_FLAGS[flag]] = n
     } else throw new BabysitterUsageError(`unknown flag ${flag}`)
   }
   if (opts.tag) assertTag(opts.tag)

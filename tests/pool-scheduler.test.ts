@@ -292,9 +292,9 @@ describe('pool-scheduler: probes and config', () => {
 })
 
 describe('run-batch --pool wiring', () => {
-  it('defaults to --pool auto unless --max-parallel is given; validates kinds and remote jobs', () => {
+  it('defaults to --pool auto even with --max-parallel; validates kinds and remote jobs', () => {
     assert.equal(batch.parseArgs(['--job', 'a=x']).pool, 'auto')
-    assert.equal(batch.parseArgs(['--job', 'a=x', '--max-parallel', '3']).pool, 'off')
+    assert.equal(batch.parseArgs(['--job', 'a=x', '--max-parallel', '3']).pool, 'auto')
     const both = batch.parseArgs(['--job', 'a=x', '--max-parallel', '3', '--pool', 'auto', '--job-kind', 'merge-gate', '--pool-poll-sec', '2'])
     assert.deepEqual([both.pool, both.maxParallel, both.jobKind, both.poolPollSec], ['auto', 3, 'merge-gate', 2])
     const files: Record<string, string> = { '/j.json': JSON.stringify([{ name: 'r', cmd: 'echo l', remoteCmd: 'echo r', kind: 'bench-scan' }]) }
@@ -329,7 +329,7 @@ describe('run-batch --pool wiring', () => {
           { name: 'gate', cmd: 'echo ran-local', remoteCmd: 'echo "ran-remote $KOVO_POOL_HOST $KOVO_POOL_REMOTE $KOVO_POOL_JOB_KIND"', kind: 'merge-gate' },
           { name: 'plain', cmd: 'echo "plain $KOVO_POOL_NODE $KOVO_POOL_REMOTE"' },
         ],
-        maxParallel: Infinity, failFast: false, keepRunning: false, logDir: tmp(), pool: 'auto',
+        maxParallel: Infinity, logDir: tmp(), pool: 'auto',
       },
       {
         stdout: out, stderr: err, poolNodes: registry, poolPollMs: 20,
@@ -355,7 +355,7 @@ describe('run-batch --pool wiring', () => {
     const r = await batch.runBatch(
       {
         jobs: [{ name: 'a', cmd: 'sleep 0.25' }, { name: 'b', cmd: 'sleep 0.25' }],
-        maxParallel: Infinity, failFast: false, keepRunning: false, logDir: tmp(), pool: 'auto',
+        maxParallel: Infinity, logDir: tmp(), pool: 'auto',
       },
       { stdout: out, stderr: err, poolNodes: registry, poolPollMs: 20, probePool: async () => ({ probedAt: Date.now(), nodes: [node('local', { load1: 23 })] }) },
     )
@@ -371,7 +371,7 @@ describe('run-batch --pool wiring', () => {
   it('a job no node can run fails fast with the pool-unavailable exit code', async () => {
     const out = sink()
     const r = await batch.runBatch(
-      { jobs: [{ name: 'cw', cmd: 'true', kind: 'coding-worker' }], maxParallel: Infinity, failFast: false, keepRunning: false, logDir: tmp(), pool: 'local' },
+      { jobs: [{ name: 'cw', cmd: 'true', kind: 'coding-worker' }], maxParallel: Infinity, logDir: tmp(), pool: 'local' },
       { stdout: out, stderr: sink(), poolNodes: registry, probePool: async () => ({ probedAt: Date.now(), nodes: [node('local', { hasClaude: false })] }) },
     )
     assert.equal(r.exitCode, batch.POOL_UNAVAILABLE_EXIT_CODE)
@@ -382,7 +382,7 @@ describe('run-batch --pool wiring', () => {
     const r = await batch.runBatch(
       {
         jobs: [{ name: 'a', cmd: 'sleep 0.2' }, { name: 'b', cmd: 'sleep 0.2' }, { name: 'c', cmd: 'sleep 0.2' }],
-        maxParallel: 1, failFast: false, keepRunning: false, logDir: tmp(), pool: 'auto',
+        maxParallel: 1, logDir: tmp(), pool: 'auto',
       },
       { stdout: sink(), stderr: sink(), poolNodes: registry, probePool: async () => ({ probedAt: Date.now(), nodes: [node('local')] }) },
     )

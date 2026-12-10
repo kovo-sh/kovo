@@ -10,12 +10,12 @@
  * replays two completed tool calls, so the Responses wire must carry them interleaved `[fc1, out1, fc2, out2]`;
  * it also exercises `reasoning.effort`, auth/billing, and tool-schema acceptance.
  *
- * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json] [--require-all]
+ * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]
  *   --data-dir     Kovo data dir (default `$KOVO_DATA_DIR`, else `~/guardian-data`).
  *   --profile-filter  Test only profiles whose name, model, or endpoint contains <substr> (the scan runtime's
  *                  `selectProfilePool` filter; a filter matching nothing fails with `no_enabled_profiles`).
  *   --json         Print the structured report instead of the table.
- *   --require-all  Every profile must pass (default: only the top-priority profile must pass).
+ * Only the top-priority profile must pass; lower-priority rows are reported for diagnosis.
  *
  * Exit codes: 0 = PASS, 1 = canary failure (sanitized provider + status + error code printed), 2 = usage error.
  * Never prints keys, headers, request/response bodies, or free-text provider error messages.
@@ -38,7 +38,7 @@ export const REPORT_SCHEMA = PREFLIGHT_SCHEMA
 /** Wall-clock deadline per profile call (the canary as a whole must answer in under a minute). */
 export const CANARY_DEADLINE_MS = 55_000
 export const USAGE =
-  'Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json] [--require-all]'
+  'Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]'
 
 const CALL_IDS = Object.freeze(['call_canary_1', 'call_canary_2'])
 
@@ -230,9 +230,9 @@ export async function runProviderCanary({
   })
 }
 
-/** PASS when the top-priority profile (or, with `requireAll`, every profile) answered with a correct multi-tool wire. */
-export function canaryVerdict(rows, { requireAll = false } = {}) {
-  const required = requireAll ? rows : rows.slice(0, 1)
+/** PASS when the top-priority profile answered with a correct multi-tool wire. */
+export function canaryVerdict(rows) {
+  const required = rows.slice(0, 1)
   const failing = required.filter(r => !r.ok || !r.multiToolOk)
   const pass = rows.length > 0 && failing.length === 0
   return {
@@ -276,13 +276,11 @@ export function parseCanaryArgs(argv, env = process.env) {
     dataDir: env.KOVO_DATA_DIR || join(homedir(), 'guardian-data'),
     profileFilter: null,
     json: false,
-    requireAll: false,
     help: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
     if (a === '--json') opts.json = true
-    else if (a === '--require-all') opts.requireAll = true
     else if (a === '--help' || a === '-h') opts.help = true
     else if (a === '--data-dir') {
       const v = argv[++i]
@@ -315,9 +313,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     opts.profileFilter,
   )
   const rows = await runProviderCanary({ profiles, invoke: deps.invoke ?? productionInvoke() })
-  const verdict = canaryVerdict(rows, { requireAll: opts.requireAll })
+  const verdict = canaryVerdict(rows)
   if (opts.json) {
-    console.log(formatPreflightResult({ requireAll: opts.requireAll, ...verdict, rows }))
+    console.log(formatPreflightResult({ ...verdict, rows }))
   } else {
     console.log(
       rows.length > 0

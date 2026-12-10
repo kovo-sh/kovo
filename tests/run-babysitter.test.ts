@@ -194,7 +194,7 @@ describe('live [cell-tick] heartbeat contract (formatCellTick -> classifyLine)',
     }
   })
 
-  it('honors overridden thresholds (--max-exit127 / --stall-* / --reject-cliff)', () => {
+  it('honors overridden thresholds; the CLI keeps the shared CELL_TICK_THRESHOLDS', () => {
     const t = { maxExit127: 1, stallSec: 60, stallTurns: 5, rejectCliff: 50 }
     assert.equal(bs.classifyLine(tick({ exit127: 1 }), t).code, 'sandbox_exit127')
     assert.equal(
@@ -202,13 +202,10 @@ describe('live [cell-tick] heartbeat contract (formatCellTick -> classifyLine)',
       'zero_prove_stall',
     )
     assert.equal(bs.classifyLine(tick({ rejected: 15, confirmed: 0 }), t), null)
-    const opts = bs.parseArgs(['--max-exit127', '1', '--stall-sec', '60', '--', 'true'])
-    assert.deepEqual(opts.tickThresholds, {
-      ...bs.CELL_TICK_THRESHOLDS,
-      maxExit127: 1,
-      stallSec: 60,
-    })
-    assert.throws(() => bs.parseArgs(['--reject-cliff', '0', '--', 'true']), /positive integer/)
+    assert.deepEqual(bs.parseArgs(['--', 'true']).tickThresholds, { ...bs.CELL_TICK_THRESHOLDS })
+    for (const retired of ['--max-exit127', '--stall-sec', '--stall-turns', '--reject-cliff']) {
+      assert.throws(() => bs.parseArgs([retired, '1', '--', 'true']), /unknown flag/)
+    }
   })
 
   it('folds host counters into a snapshot (fp only on clean twins)', () => {
@@ -434,7 +431,9 @@ describe('run-babysitter pure helpers', () => {
       'opus',
       'explicit override kept',
     )
-    assert.throws(() => bs.parseArgs(['--model', 'haiku', '--', 'true']), bs.BabysitterUsageError)
+    for (const model of ['haiku', 'fable']) {
+      assert.throws(() => bs.parseArgs(['--model', model, '--', 'true']), bs.BabysitterUsageError)
+    }
     const argv = bs.babysitDispatchArgv({
       tag: 'babysit-abc-1',
       model: opts.model,

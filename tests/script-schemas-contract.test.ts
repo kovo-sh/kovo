@@ -128,7 +128,7 @@ describe('kovo.preflight-canary/v1: real preflight-provider-canary.mjs --json (p
 
 describe('parsePreflightResult: fail-closed parsing', () => {
   const report = (o: Rec) =>
-    sch.formatPreflightResult({ requireAll: false, reason: null, failing: [], ...o })
+    sch.formatPreflightResult({ reason: null, failing: [], ...o })
 
   it('round-trips formatPreflightResult and keeps the last report among log lines', () => {
     const fail = report({ pass: false, reason: 'required_profile_failed', rows: [{ ok: false }] })
