@@ -975,7 +975,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
     },
     {
