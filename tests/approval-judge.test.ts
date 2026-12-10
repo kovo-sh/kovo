@@ -137,46 +137,45 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
   assert.equal(benignStage2Res.stage, 'safety_judge')
 })
 
-test('auto_review Stage 1B fast-paths benign unauth POST, read-only GraphQL/search, and approved patterns', async () => {
+test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and approved patterns', async () => {
   let llmCalls = 0
   const llmCall = async () => {
     llmCalls += 1
-    return JSON.stringify({ decision: 'escalate_human', riskLevel: 'medium', reason: 'Should not run' })
+    return JSON.stringify({ decision: 'escalate_human', riskLevel: 'medium', reason: 'Judge escalates' })
   }
 
-  const unauthSignIn = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: 'https://clerk.example.com',
-    method: 'POST',
-    pathAndQuery: '/v1/client/sign_ins',
-    bodyPreview: '{"identifier":"probe@example.invalid"}',
-    llmCall,
-  })
-  assert.equal(unauthSignIn.decision, 'approve')
-  assert.equal(unauthSignIn.decidedBy, 'auto-review:rule')
-  assert.equal(unauthSignIn.stage, 'benign_fast_path')
+  // Retired keyword fast paths (C50): sign-in/inference paths, empty-body unauth POSTs, and search
+  // POSTs are mutating by method, so each one reaches the Safety Judge (whose escalation is honored).
+  const formerKeywordFastPaths = [
+    { origin: 'https://clerk.example.com', pathAndQuery: '/v1/client/sign_ins', bodyPreview: '{"identifier":"probe@example.invalid"}' },
+    { origin: 'https://engine.example.com', pathAndQuery: '/v1/chat/completions', bodyPreview: '{"model":"test","messages":[]}' },
+    { origin: 'https://api.example.com', pathAndQuery: '/api/projects', bodyPreview: '{}' },
+    {
+      origin: 'https://api.example.com',
+      pathAndQuery: '/api/v1/search',
+      bodyPreview: '{"q":"widgets","limit":5}',
+      personaHandle: 'user_a',
+    },
+  ]
+  for (const tc of formerKeywordFastPaths) {
+    const res = await evaluateTier3Approval({ policy: 'auto_review', method: 'POST', ...tc, llmCall })
+    assert.equal(res.decision, 'escalate_human', tc.pathAndQuery)
+    assert.equal(res.stage, 'safety_judge', tc.pathAndQuery)
+  }
+  assert.equal(llmCalls, formerKeywordFastPaths.length)
+  llmCalls = 0
 
-  const unauthChat = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: 'https://engine.example.com',
-    method: 'POST',
-    pathAndQuery: '/v1/chat/completions',
-    bodyPreview: '{"model":"test","messages":[]}',
-    llmCall,
-  })
-  assert.equal(unauthChat.decision, 'approve')
-  assert.equal(unauthChat.decidedBy, 'auto-review:rule')
-
-  const unauthEmpty = await evaluateTier3Approval({
+  const safeGet = await evaluateTier3Approval({
     policy: 'auto_review',
     origin: 'https://api.example.com',
-    method: 'POST',
+    method: 'GET',
     pathAndQuery: '/api/projects',
-    bodyPreview: '{}',
+    personaHandle: 'user_a',
     llmCall,
   })
-  assert.equal(unauthEmpty.decision, 'approve')
-  assert.equal(unauthEmpty.decidedBy, 'auto-review:rule')
+  assert.equal(safeGet.decision, 'approve')
+  assert.equal(safeGet.decidedBy, 'auto-review:rule')
+  assert.equal(safeGet.stage, 'benign_fast_path')
 
   const authGraphqlQuery = await evaluateTier3Approval({
     policy: 'auto_review',
@@ -189,18 +188,6 @@ test('auto_review Stage 1B fast-paths benign unauth POST, read-only GraphQL/sear
   })
   assert.equal(authGraphqlQuery.decision, 'approve')
   assert.equal(authGraphqlQuery.decidedBy, 'auto-review:rule')
-
-  const authSearch = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: 'https://api.example.com',
-    method: 'POST',
-    pathAndQuery: '/api/v1/search',
-    personaHandle: 'user_a',
-    bodyPreview: '{"q":"widgets","limit":5}',
-    llmCall,
-  })
-  assert.equal(authSearch.decision, 'approve')
-  assert.equal(authSearch.decidedBy, 'auto-review:rule')
 
   const patternMatch = await evaluateTier3Approval({
     policy: 'auto_review',
@@ -304,7 +291,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   assert.equal(missingRisk.originalJudgeDecision, 'escalate_human')
   assert.equal(missingRisk.originalRiskLevel, null)
 
-  // 2d. Stage 2 policy normalization on hostFloor='low' attributes 'auto-review:policy' and preserves Judge verdict
+  // 2d. Monotone: a low-floor `escalate_human` (medium) is honored, never rewritten to `approve`
   const policyNormalized = await evaluateTier3Approval({
     policy: 'auto_review',
     origin: 'https://api.example.com',
@@ -319,8 +306,8 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
       reason: 'Bounded reversible profile update.',
     }),
   })
-  assert.equal(policyNormalized.decision, 'approve')
-  assert.equal(policyNormalized.decidedBy, 'auto-review:policy')
+  assert.equal(policyNormalized.decision, 'escalate_human')
+  assert.equal(policyNormalized.decidedBy, 'operator')
   assert.equal(policyNormalized.riskLevel, 'medium')
   assert.equal(policyNormalized.hostFloor, 'low')
   assert.equal(policyNormalized.originalJudgeDecision, 'escalate_human')

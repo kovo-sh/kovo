@@ -10,12 +10,9 @@ import type { MethodOverrideDetection } from '../../core/scope/policy.ts'
 import type { Tier3ApprovalInput } from './approval-judge.ts'
 import type { ApprovalRequestFacts, Tier3ApprovalEvaluation } from './approval-judge-types.ts'
 import {
-  BENIGN_UNAUTH_ENDPOINT_PATTERN,
   detectNonOverridableEscalationReason,
   detectRouteStructuralEscalationReason,
-  isEmptyOrTrivialBody,
   isGraphqlReadOnlyQuery,
-  isReadOnlySearchPost,
 } from './approval-judge-request-shape.ts'
 import { filterPatternsForScopeRevision } from './approval-judge-state-change.ts'
 
@@ -382,66 +379,40 @@ export function evaluateRouteAndFastPathStage(
     }
   }
 
-  // Stage 1C — Deterministic Benign Fast-Path (zero LLM cost). Only reachable when the host-computed
-  // approval floor is `low`: a fast path must never downgrade an elevated `facts.hostFloor`; elevated
-  // requests fall through to Stage 2, which enforces `max(hostFloor, judgeRisk)`.
+  // Stage 1C — Monotone deterministic fast path (zero LLM cost). Only safe HTTP methods and
+  // host-verified read-only GraphQL queries auto-approve, and only when the host-computed floor is
+  // `low`; every mutating request (any path/body vocabulary) goes to the Stage 2 Safety Judge.
   const hostFloor = facts.hostFloor
-  if (method === 'POST' && !override.hasOverride && !input.isRaceBurst && hostFloor === 'low') {
-    if (
-      isGraphqlReadOnlyQuery(pathAndQuery, input.bodyPreview, input.headers, {
-        ...(input.confirmedGraphqlEndpoints !== undefined
-          ? { confirmedEndpoints: input.confirmedGraphqlEndpoints }
-          : {}),
-        origin: input.origin,
-        method,
-      })
-    ) {
-      return {
-        decision: 'approve',
-        decidedBy: 'auto-review:rule',
-        riskLevel: 'low',
-        hostFloor,
-        reason: 'Auto-approved read-only GraphQL query/introspection probe.',
-        usedLlm: false,
-        stage: 'benign_fast_path',
-      }
+  if (override.hasOverride || input.isRaceBurst || hostFloor !== 'low') return null
+  if (isReadOnlyHttpMethod(method, input.bodyPreview ?? null)) {
+    return {
+      decision: 'approve',
+      decidedBy: 'auto-review:rule',
+      riskLevel: 'low',
+      hostFloor,
+      reason: `Auto-approved safe ${method} request (no state change by HTTP method semantics).`,
+      usedLlm: false,
+      stage: 'benign_fast_path',
     }
-
-    if (isReadOnlySearchPost(pathAndQuery, input.bodyPreview)) {
-      return {
-        decision: 'approve',
-        decidedBy: 'auto-review:rule',
-        riskLevel: 'low',
-        hostFloor,
-        reason: 'Auto-approved idempotent read-only search/filter POST probe.',
-        usedLlm: false,
-        stage: 'benign_fast_path',
-      }
-    }
-
-    if (!input.personaHandle) {
-      if (isEmptyOrTrivialBody(input.bodyPreview)) {
-        return {
-          decision: 'approve',
-          decidedBy: 'auto-review:rule',
-          riskLevel: 'low',
-          hostFloor,
-          reason: 'Auto-approved unauthenticated empty-body POST auth-enforcement probe.',
-          usedLlm: false,
-          stage: 'benign_fast_path',
-        }
-      }
-      if (BENIGN_UNAUTH_ENDPOINT_PATTERN.test(pathAndQuery)) {
-        return {
-          decision: 'approve',
-          decidedBy: 'auto-review:rule',
-          riskLevel: 'low',
-          hostFloor,
-          reason: 'Auto-approved unauthenticated auth/inference boundary POST probe.',
-          usedLlm: false,
-          stage: 'benign_fast_path',
-        }
-      }
+  }
+  if (
+    method === 'POST' &&
+    isGraphqlReadOnlyQuery(pathAndQuery, input.bodyPreview, input.headers, {
+      ...(input.confirmedGraphqlEndpoints !== undefined
+        ? { confirmedEndpoints: input.confirmedGraphqlEndpoints }
+        : {}),
+      origin: input.origin,
+      method,
+    })
+  ) {
+    return {
+      decision: 'approve',
+      decidedBy: 'auto-review:rule',
+      riskLevel: 'low',
+      hostFloor,
+      reason: 'Auto-approved read-only GraphQL query/introspection probe.',
+      usedLlm: false,
+      stage: 'benign_fast_path',
     }
   }
   return null
