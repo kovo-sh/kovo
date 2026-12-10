@@ -213,12 +213,11 @@ static_checks_declare() {
   if [[ -f scripts/check-test-signal.ts && -f tests/scenarios/run-ledger.ts ]]; then
     static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts
   fi
-  # Confirmation-kernel structural ratchet (<1s, hermetic): >160-char line debt over scripts/kernel-manifest.json
-  # never exceeds scripts/kernel-guards-baseline.json; missing manifest files fail closed.
-  # Exports main() (in-process runner). Registered only when the tree ships the baseline (synthetic fixture
-  # mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-kernel-guards.ts && -f scripts/kernel-guards-baseline.json ]]; then
-    static_check "kernel structural guards ratchet (line length)" node scripts/check-kernel-guards.ts
+  # Confirmation-kernel structural guard (<1s, hermetic): every scripts/kernel-manifest.json file exists on disk
+  # (fail closed). Line length is the oxfmt gate's job (KERNEL-OXFMT PR-3). Exports main() (in-process runner).
+  # Registered only when the tree ships the script + manifest (synthetic fixture mini-repos copy worker-gate.sh only).
+  if [[ -f scripts/check-kernel-guards.ts && -f scripts/kernel-manifest.json ]]; then
+    static_check "kernel manifest files present" node scripts/check-kernel-guards.ts
   fi
   # C8-S1 raw HTTP status-literal ratchet over kernel-manifest files (<0.5s, TS-AST): per-file counts of raw
   # status heuristics (that should fold through TypedOutcome) never exceed scripts/status-literals-baseline.json;
@@ -254,7 +253,7 @@ static_checks_declare() {
     static_check "architecture anti-entropy ratchets (G2/G3/G4/G5/G7 monotone)" node scripts/check-architecture-ratchets.ts
   fi
   # OXFMT-SETUP step 1 changed-files formatter gate (<0.5s): new + already-canonical changed files must be
-  # oxfmt-canonical; legacy files only fail on NEW >140-char packed lines; kernel files are skipped. Exports
+  # oxfmt-canonical; legacy files only fail on NEW >140-char packed lines; kernel files are gated too. Exports
   # main(). Registered only when the tree ships the script, config and binary (synthetic fixture mini-repos
   # copy worker-gate.sh without them). No explicit base -> the script's main/origin/main/HEAD~1 fallback.
   if [[ -f scripts/check-oxfmt-changed.mjs && -f .oxfmtrc.json && -x node_modules/.bin/oxfmt ]]; then

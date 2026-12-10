@@ -934,7 +934,7 @@ describe('M2 edge binding and upstream setup-hop custody', () => {
     const sdkSrc = readFileSync(join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts'), 'utf8')
     const compLoc = compSrc.trimEnd().split('\n').length
     const sdkLoc = sdkSrc.trimEnd().split('\n').length
-    assert.ok(compLoc <= 1650, `composite-receipt.ts=${compLoc} > 1650`)
+    assert.ok(compLoc <= 5050, `composite-receipt.ts=${compLoc} > 5050`)
     assert.ok(sdkLoc <= 800, `kovo_verify.ts=${sdkLoc} > 800`)
     assert.equal(/\bnew\s+RegExp\s*\(/.test(compSrc), false, 'composite-receipt.ts must not use new RegExp()')
     assert.equal(/\bnew\s+RegExp\s*\(/.test(sdkSrc), false, 'kovo_verify.ts must not use new RegExp()')

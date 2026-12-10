@@ -11,7 +11,13 @@ import { compileSafeClaimRegex, MAX_CLAIM_REGEX_HAYSTACK, runUntrustedRegex } fr
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
 import { isReadOnlyGraphqlPayload } from './protocol/graphql-document-ops.ts'
 import { isReplaySafeReadMethod } from './core/http/method-semantics.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsMalformedRefusal, outcomeIsOk, outcomeIsRefusalControl } from './kernel/support/typed-outcome.ts'
+import {
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+  outcomeIsMalformedRefusal,
+  outcomeIsOk,
+  outcomeIsRefusalControl,
+} from './kernel/support/typed-outcome.ts'
 import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
   buildImpactClassCwes,
@@ -86,17 +92,35 @@ export type {
   PublicnessAssessment,
 }
 
-export type ImpactClass = 'authorization' | 'bfla' | 'mass_assignment' | 'csrf' | 'business_logic' | 'markup' | 'disclosure' | 'injection' | 'other'
+export type ImpactClass =
+  | 'authorization'
+  | 'bfla'
+  | 'mass_assignment'
+  | 'csrf'
+  | 'business_logic'
+  | 'markup'
+  | 'disclosure'
+  | 'injection'
+  | 'other'
 /** Orthogonal boundary class: what kind of gate must be demonstrated for a claim. */
 export type BoundaryClass = 'auth' | 'mfa' | 'access' | 'other'
 export type RoleName = 'viewer' | 'member' | 'admin' | 'owner'
 export type AmbientAuth = 'cookie' | 'bearer' | 'header' | 'unknown'
 
 /** Tenant-scoped role hierarchy. Keep this the single source of truth. */
-export const ROLE_RANK: Readonly<Record<RoleName, number>> = { viewer: 0, member: 1, admin: 2, owner: 3 }
+export const ROLE_RANK: Readonly<Record<RoleName, number>> = {
+  viewer: 0,
+  member: 1,
+  admin: 2,
+  owner: 3,
+}
 export const ROLE_NAMES: readonly RoleName[] = ['viewer', 'member', 'admin', 'owner']
 
-const ROLE_WORD_RE = /\b(owner|admin(?:istrator)?|member|viewer|guest|user|editor)\b/i, NO_AUTH_ROLE_RE = /^\s*(?:outsider|external|unauthenticated)(?:\s*(?:\([a-z0-9_.:-]{1,64}\)|@[a-z0-9_.:-]{1,64}))?\s*$/i, ELEVATED_ROLE_GUARD_RE = /(?:^|[^a-z])(?:owner|super\s*admin|superadmin|admin|administrator|manager|staff|operator|root|superuser)(?:$|[^a-z])/i
+const ROLE_WORD_RE = /\b(owner|admin(?:istrator)?|member|viewer|guest|user|editor)\b/i,
+  NO_AUTH_ROLE_RE =
+    /^\s*(?:outsider|external|unauthenticated)(?:\s*(?:\([a-z0-9_.:-]{1,64}\)|@[a-z0-9_.:-]{1,64}))?\s*$/i,
+  ELEVATED_ROLE_GUARD_RE =
+    /(?:^|[^a-z])(?:owner|super\s*admin|superadmin|admin|administrator|manager|staff|operator|root|superuser)(?:$|[^a-z])/i
 const ROLE_ALIASES: Readonly<Record<string, RoleName>> = {
   owner: 'owner',
   admin: 'admin',
@@ -111,7 +135,11 @@ const ROLE_ALIASES: Readonly<Record<string, RoleName>> = {
 export function normalizeRole(value: string | null | undefined): RoleName | null {
   if (!value) return null
   const word = ROLE_WORD_RE.exec(value)?.[1]?.toLowerCase()
-  return word ? (ROLE_ALIASES[word] ?? null) : (NO_AUTH_ROLE_RE.test(value) && !ELEVATED_ROLE_GUARD_RE.test(value) ? 'viewer' : null)
+  return word
+    ? (ROLE_ALIASES[word] ?? null)
+    : NO_AUTH_ROLE_RE.test(value) && !ELEVATED_ROLE_GUARD_RE.test(value)
+      ? 'viewer'
+      : null
 }
 
 export function roleRank(role: string | null | undefined): number | null {
@@ -152,9 +180,14 @@ export function parseRoleMemberships(label: string | null | undefined): RoleMemb
 
   // Extract explicit structured bracket metadata (`[...; memberships=admin:org_a,viewer:org_b]`)
   // before splitting the outer label on commas/semicolons.
-  const membershipAttrs = [...label.matchAll(/\bmemberships\s*=\s*([^\];)]+)/gi)].map(m => m[1]!).filter(Boolean)
+  const membershipAttrs = [...label.matchAll(/\bmemberships\s*=\s*([^\];)]+)/gi)]
+    .map(m => m[1]!)
+    .filter(Boolean)
   const stripped = label.replace(/\[[^\]]*\]/g, ' ').trim()
-  const parts = stripped.split(/[,;]+/).map(part => part.trim()).filter(Boolean)
+  const parts = stripped
+    .split(/[,;]+/)
+    .map(part => part.trim())
+    .filter(Boolean)
   for (const part of parts) {
     const atMatch = AT_MEMBERSHIP_RE.exec(part)
     if (atMatch) {
@@ -169,12 +202,17 @@ export function parseRoleMemberships(label: string | null | undefined): RoleMemb
     }
     const role = normalizeRole(part)
     const parenthetical = /\(([^)]{1,64})\)/.exec(part)?.[1]?.trim().toLowerCase() ?? null
-    const tenant = parenthetical || (/^[a-z0-9_.:-]{1,64}$/i.test(part) && role === null ? part.toLowerCase() : null)
+    const tenant =
+      parenthetical ||
+      (/^[a-z0-9_.:-]{1,64}$/i.test(part) && role === null ? part.toLowerCase() : null)
     push(role, tenant)
   }
 
   for (const attr of membershipAttrs) {
-    for (const token of attr.split(',').map(item => item.trim()).filter(Boolean)) {
+    for (const token of attr
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean)) {
       const atMatch = AT_MEMBERSHIP_RE.exec(token)
       if (atMatch) {
         push(normalizeRole(atMatch[1]!), atMatch[2]!.toLowerCase())
@@ -203,7 +241,10 @@ export function parseRoleTenants(label: string | null | undefined): string[] {
  * `admin@org_a, viewer@org_b`, or a bare `admin`. The verifier never guesses a role from a path
  * it has not seen a role label for.
  */
-export function parseRoleLabel(label: string | null | undefined): { role: RoleName | null; tenant: string | null } {
+export function parseRoleLabel(label: string | null | undefined): {
+  role: RoleName | null
+  tenant: string | null
+} {
   if (!label) return { role: null, tenant: null }
   const memberships = parseRoleMemberships(label)
   const firstRole = memberships.find(m => m.role !== null)?.role ?? normalizeRole(label)
@@ -232,10 +273,16 @@ export interface ResolvedPersonaIdentity {
  * Instance-scoped label-fallback diagnostic port (W4-C1: replaces the former module-level counter so
  * independent runs/tests never share mutable kernel state). Callers own and inject the counter.
  */
-export interface PersonaIdentityFallbackCounter { readonly count: number; record(): void }
+export interface PersonaIdentityFallbackCounter {
+  readonly count: number
+  record(): void
+}
 
 /** `counter` / `onLabelFallback` fire once per resolution that derived a role or tenant from the legacy label. */
-export interface ResolvePersonaIdentityOptions { readonly counter?: PersonaIdentityFallbackCounter; readonly onLabelFallback?: () => void }
+export interface ResolvePersonaIdentityOptions {
+  readonly counter?: PersonaIdentityFallbackCounter
+  readonly onLabelFallback?: () => void
+}
 
 /**
  * Single authoritative persona identity resolver (R2-17 / cq-10 Stage 1).
@@ -245,9 +292,13 @@ export interface ResolvePersonaIdentityOptions { readonly counter?: PersonaIdent
  * role or tenant was actually derived from the label.
  * Fails closed (`privilege: null, tenant: null`) when both typed fields and label are empty.
  */
-export function resolvePersonaIdentity(input: PersonaIdentityInput | null | undefined, options: ResolvePersonaIdentityOptions = {}): ResolvedPersonaIdentity {
+export function resolvePersonaIdentity(
+  input: PersonaIdentityInput | null | undefined,
+  options: ResolvePersonaIdentityOptions = {},
+): ResolvedPersonaIdentity {
   const typedPrivilege = normalizeRole(input?.privilege ?? null)
-  const rawTypedTenant = typeof input?.tenantRef === 'string' ? input.tenantRef.trim().toLowerCase() : ''
+  const rawTypedTenant =
+    typeof input?.tenantRef === 'string' ? input.tenantRef.trim().toLowerCase() : ''
   const typedTenant = rawTypedTenant.length > 0 ? rawTypedTenant : null
 
   const label = typeof input?.roleLabel === 'string' ? input.roleLabel : null
@@ -289,18 +340,21 @@ export function resolvePersonaIdentity(input: PersonaIdentityInput | null | unde
     options.onLabelFallback?.()
   }
 
-  const tenants = tenant === null
-    ? []
-    : (typedTenant !== null && !labelHasMultiMembership
+  const tenants =
+    tenant === null
+      ? []
+      : typedTenant !== null && !labelHasMultiMembership
         ? [typedTenant]
-        : [...new Set([tenant, ...labelTenants])])
+        : [...new Set([tenant, ...labelTenants])]
 
   const hasTyped = typedPrivilege !== null || typedTenant !== null
   const source: ResolvedPersonaIdentity['source'] =
     privilege === null && tenant === null
       ? 'empty'
       : usedLabelFallback
-        ? (hasTyped ? 'mixed' : 'label_fallback')
+        ? hasTyped
+          ? 'mixed'
+          : 'label_fallback'
         : 'typed'
 
   return {
@@ -371,11 +425,18 @@ export function actorsAreCrossTenant(
   return true
 }
 
-const EMPTY_ACTOR: ActorIdentity = { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null }
+const EMPTY_ACTOR: ActorIdentity = {
+  handle: null,
+  role: null,
+  tenant: null,
+  auth: 'unknown',
+  sameSite: null,
+}
 
 function ambientAuthOf(source: PersonaCredentialSource): AmbientAuth {
   const headerType = (source.headerType ?? '').toLowerCase()
-  if (headerType === 'cookie' || headerType === 'bearer' || headerType === 'header') return headerType
+  if (headerType === 'cookie' || headerType === 'bearer' || headerType === 'header')
+    return headerType
   const kind = (source.authKind ?? '').toLowerCase()
   if (kind === 'cookie' || kind === 'login') return 'cookie'
   if (kind === 'bearer' || kind === 'jwt' || kind === 'token') return 'bearer'
@@ -396,10 +457,13 @@ export function actorFromPersona(
     privilege: source?.privilege ?? null,
     handle,
   })
-  const role = normalizeRole(declared?.roles?.[handle] ?? null) ?? identity.privilege ?? normalizeRole(handle)
+  const role =
+    normalizeRole(declared?.roles?.[handle] ?? null) ?? identity.privilege ?? normalizeRole(handle)
   const declaredTenant = declared?.tenants?.[handle]?.toLowerCase() ?? null
   const tenant = declaredTenant ?? identity.tenant
-  const allTenants = [...new Set([...(declaredTenant ? [declaredTenant] : []), ...identity.tenants])]
+  const allTenants = [
+    ...new Set([...(declaredTenant ? [declaredTenant] : []), ...identity.tenants]),
+  ]
   const sameSite = source?.cookies?.find(cookie => cookie.sameSite)?.sameSite ?? null
   return {
     handle,
@@ -510,7 +574,12 @@ export interface InjectionEvidence {
     tautology: ImpactStep
     contradiction: ImpactStep
     param?: string | null
-    swappedRound?: { benign: ImpactStep; tautology: ImpactStep; contradiction: ImpactStep; param?: string | null } | null
+    swappedRound?: {
+      benign: ImpactStep
+      tautology: ImpactStep
+      contradiction: ImpactStep
+      param?: string | null
+    } | null
     hostPair?: HostBooleanPairBinding | null
   }
 }
@@ -575,7 +644,10 @@ export function isReadMethod(method: string | null | undefined): boolean {
  * target, so it never demands a persisted readback. Classified by the boundary-shared token parser (SL2-04 SL2-04).
  */
 export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
-  return (step.method ?? '').toUpperCase() === 'POST' && isReadOnlyGraphqlPayload(step.requestJson ?? step.requestBody)
+  return (
+    (step.method ?? '').toUpperCase() === 'POST' &&
+    isReadOnlyGraphqlPayload(step.requestJson ?? step.requestBody)
+  )
 }
 type GraphqlStepView = Pick<ImpactStep, 'method' | 'requestJson' | 'requestBody'>
 
@@ -591,22 +663,42 @@ export function stepReadsState(step: GraphqlStepView): boolean {
 
 const isSuccess = (status: number | null): boolean => outcomeIsOk(foldStatus(status))
 /** B3: the ONE denied-control predicate (TypedOutcome `unauthenticated|forbidden|not_found`, never gone) shared with the proof-receipt anon-control guard. */
-export function isDeniedControlStatus(status: number | null): boolean { return outcomeIsDeniedOrNotFound(foldStatus(status)) }
+export function isDeniedControlStatus(status: number | null): boolean {
+  return outcomeIsDeniedOrNotFound(foldStatus(status))
+}
 const isDenied = isDeniedControlStatus
 
 /** B1: a derived (capability) credential with no server-bound tenant is an UNKNOWN principal — it supports no peer-denial or cross-tenant inference. */
-export function isUnknownDerivedPrincipal(actor: Pick<ActorIdentity, 'handle' | 'tenant' | 'tenants'>): boolean { return Boolean(actor.handle?.startsWith('cap:')) && actorTenants(actor).size === 0 }
+export function isUnknownDerivedPrincipal(
+  actor: Pick<ActorIdentity, 'handle' | 'tenant' | 'tenants'>,
+): boolean {
+  return Boolean(actor.handle?.startsWith('cap:')) && actorTenants(actor).size === 0
+}
 
 /**
  * B3: a denied control is tenant-compatible with a probe (a peer denial, not tenant isolation) only when neither side is an
  * unknown derived principal and both are untenanted or share a tenant — a cross-tenant 401/403/404 is isolation, never peer denial.
  */
-export function deniedControlTenantCompatible(control: Pick<ImpactStep, 'status' | 'actor'>, probe: Pick<ImpactStep, 'actor'>): boolean {
-  if (!isDeniedControlStatus(control.status) || isUnknownDerivedPrincipal(control.actor) || isUnknownDerivedPrincipal(probe.actor)) return false
-  return actorTenants(control.actor).size === 0 || actorTenants(probe.actor).size === 0 || actorsShareTenant(control.actor, probe.actor)
+export function deniedControlTenantCompatible(
+  control: Pick<ImpactStep, 'status' | 'actor'>,
+  probe: Pick<ImpactStep, 'actor'>,
+): boolean {
+  if (
+    !isDeniedControlStatus(control.status) ||
+    isUnknownDerivedPrincipal(control.actor) ||
+    isUnknownDerivedPrincipal(probe.actor)
+  )
+    return false
+  return (
+    actorTenants(control.actor).size === 0 ||
+    actorTenants(probe.actor).size === 0 ||
+    actorsShareTenant(control.actor, probe.actor)
+  )
 }
 
-function sameRoute(a: ImpactStep, b: ImpactStep): boolean { return (a.route ?? '') !== '' && a.route === b.route }
+function sameRoute(a: ImpactStep, b: ImpactStep): boolean {
+  return (a.route ?? '') !== '' && a.route === b.route
+}
 
 /** Same resource tree: equal route family, or a collection readback above the mutated item. */
 function relatedRoute(a: ImpactStep, b: ImpactStep): boolean {
@@ -635,17 +727,18 @@ function isCreateShapedProbe(step: ImpactStep): boolean {
   return !/\d/.test(last)
 }
 
-
-
 // --- Impact classification (title / category / CWE descriptors only) ---
 
 const CSRF_RE = /\bcsrf\b|cross[- ]site\s+request\s+forgery|CWE-352/i
 const MASS_ASSIGN_RE = /mass[- ]?assign|over[- ]?post|CWE-915/i
-const AUTHZ_RE = /\b(?:bola|bfla|idor|broken[- ]access[- ]control|access[- ]control|authori[sz]ation|privilege[- ]escalation|tenant[- ]isolation|vertical[- ]access|cross[- ]tenant|per[- ]object|object[- ]ownership|ownership[- ]check|same[- ]tenant|cross[- ]object|another user'?s)\b/i
+const AUTHZ_RE =
+  /\b(?:bola|bfla|idor|broken[- ]access[- ]control|access[- ]control|authori[sz]ation|privilege[- ]escalation|tenant[- ]isolation|vertical[- ]access|cross[- ]tenant|per[- ]object|object[- ]ownership|ownership[- ]check|same[- ]tenant|cross[- ]object|another user'?s)\b/i
 const AUTHZ_CWE_RE = /^CWE-(?:269|284|285|362|566|639|862|863|1021|1220)$/i
-const BUSINESS_LOGIC_RE = /\b(?:business[- ]logic|workflow|step[- ]skip|state[- ]transition|invariant|business[- ]rule|safe[- ]integer|range validation|sign validation|negative (?:amount|value|invoice)|client-supplied amount)\b/i
+const BUSINESS_LOGIC_RE =
+  /\b(?:business[- ]logic|workflow|step[- ]skip|state[- ]transition|invariant|business[- ]rule|safe[- ]integer|range validation|sign validation|negative (?:amount|value|invoice)|client-supplied amount)\b/i
 const BUSINESS_LOGIC_CWE_RE = /^CWE-(?:840|841|472|1284)$/i
-const MARKUP_RE = /\b(?:xss|cross[- ]site\s+scripting|html[- ]injection|markup[- ]injection|script[- ]injection|scripting)\b/i
+const MARKUP_RE =
+  /\b(?:xss|cross[- ]site\s+scripting|html[- ]injection|markup[- ]injection|script[- ]injection|scripting)\b/i
 const MARKUP_CWE_RE = /^CWE-(?:79|80|83)$/i
 // SQL injection has its own evidence model (control vs. boolean/error differentials), so it must not
 // be collapsed into the "disclosure" bucket just because the impact narrative says the rows leak.
@@ -654,15 +747,18 @@ const MARKUP_CWE_RE = /^CWE-(?:79|80|83)$/i
 const INJECTION_CWE_RE = /^CWE-(?:89|564|943)$/i
 const INJECTION_CATEGORY_RE = /^(?:sqli|sql[-_ ]?injection|blind[-_ ]?sqli|injection[-_ ]input)$/i
 const OPEN_REDIRECT_CWE_RE = /^CWE-601$/i
-const OPEN_REDIRECT_CATEGORY_RE = /^(?:open[-_ ]?redirect|url[-_ ]?redirect|unvalidated[-_ ]?redirect)$/i
-const DISCLOSURE_RE = /\b(?:disclosure|data[- ]leak|information[- ]leak|leak(?:ed|s|age)?|exposure|expos(?:ed|ure)|sensitive[- ]data|unauthori[sz]ed[- ]read)\b/i
+const OPEN_REDIRECT_CATEGORY_RE =
+  /^(?:open[-_ ]?redirect|url[-_ ]?redirect|unvalidated[-_ ]?redirect)$/i
+const DISCLOSURE_RE =
+  /\b(?:disclosure|data[- ]leak|information[- ]leak|leak(?:ed|s|age)?|exposure|expos(?:ed|ure)|sensitive[- ]data|unauthori[sz]ed[- ]read)\b/i
 const DISCLOSURE_CWE_RE = /^CWE-(?:200|359|522|532)$/i
 /**
  * Active markup only: a real tag carrying an event handler, or an executable scheme inside an
  * attribute. Escaped entities and inert presentation tags (`<b>`, `<h2>`) are not script execution.
  * Kept aligned with the benchmark impact oracle so "HTML injection" never equals "XSS".
  */
-export const ACTIVE_MARKUP_RE = /<script\b|<[a-z][^>]*\son\w+\s*=|(?:href|src)\s*=\s*["']?\s*javascript:/i
+export const ACTIVE_MARKUP_RE =
+  /<script\b|<[a-z][^>]*\son\w+\s*=|(?:href|src)\s*=\s*["']?\s*javascript:/i
 
 const TYPED_CWE_RE = /^CWE-[1-9]\d*$/i
 
@@ -687,7 +783,8 @@ export function classifyImpactDescriptor(parts: {
   const cwe = (parts.cwe ?? '').trim()
   const hasTypedCwe = TYPED_CWE_RE.test(cwe)
   const vulnClass = (parts.vulnClass ?? '').trim().toLowerCase()
-  const hasTypedVulnClass = vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
+  const hasTypedVulnClass =
+    vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
   const category = (parts.category ?? '').trim()
 
   if (hasTypedVulnClass || hasTypedCwe) {
@@ -723,13 +820,15 @@ export function classifyImpactDescriptor(parts: {
   if (INJECTION_CATEGORY_RE.test(category)) return 'injection'
   // Open redirect has its own redirect receipt rule and must never be rebranded as disclosure
   // when its narrative mentions exposure or phishing/token leak.
-  if (OPEN_REDIRECT_CATEGORY_RE.test(category) || /\bopen[- ]redirect\b/i.test(parts.title ?? '')) return 'other'
+  if (OPEN_REDIRECT_CATEGORY_RE.test(category) || /\bopen[- ]redirect\b/i.test(parts.title ?? ''))
+    return 'other'
   if (/\b(?:vertical|bfla|function[- ]level|privilege[- ]escalation)\b/i.test(text)) return 'bfla'
   // Business-logic/workflow claims carry their own impact model (invariant, repeat transition,
   // protected-field delta); they must never fall through to the ungated 'other' bucket.
   if (BUSINESS_LOGIC_RE.test(text) || BUSINESS_LOGIC_RE.test(category)) return 'business_logic'
   // Explicit disclosure metadata outranks generic authorization prose in the impact narrative.
-  if (/^(?:information[-_ ]disclosure|sensitive[-_ ]data[-_ ]exposure)$/i.test(category)) return 'disclosure'
+  if (/^(?:information[-_ ]disclosure|sensitive[-_ ]data[-_ ]exposure)$/i.test(category))
+    return 'disclosure'
   if (AUTHZ_RE.test(category) || AUTHZ_RE.test(text)) return 'authorization'
   // Disclosure has no role/tenant differential of its own; it needs an entitled control or a
   // secret-shaped value. Narrative-only disclosure words remain last so authz vocabulary wins.
@@ -739,30 +838,50 @@ export function classifyImpactDescriptor(parts: {
 
 // --- Field-level persistence ---
 
-const PROTECTED_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:tenant(?:_?id)?|owner(?:_?id)?|role|roles|permissions?|privileges?|is_?admin|admin|is_?owner|price(?:_?cents)?|amount(?:_?cents)?|seat_?limit|seat_?count|seats?|seats_used|credits?|balance|plan(?:_?id)?|tier|visibility|private|shared|secret|api_?key|access_?token|email|password|hash|store|scope|acting(?:_?as)?|account(?:_?id)?|org(?:anization)?(?:_?id)?|identity|impersonat\w*)$/i
+const PROTECTED_FIELD_RE =
+  /^(?:[a-z0-9]+[_-])*(?:tenant(?:_?id)?|owner(?:_?id)?|role|roles|permissions?|privileges?|is_?admin|admin|is_?owner|price(?:_?cents)?|amount(?:_?cents)?|seat_?limit|seat_?count|seats?|seats_used|credits?|balance|plan(?:_?id)?|tier|visibility|private|shared|secret|api_?key|access_?token|email|password|hash|store|scope|acting(?:_?as)?|account(?:_?id)?|org(?:anization)?(?:_?id)?|identity|impersonat\w*)$/i
 /**
  * Role-exclusive function surfaces: a mutation here is the privileged action itself, so the
  * escalation impact is the function-level entitlement, not a protected content column.
  */
-const FUNCTION_SURFACE_RE = /(?:^|\/)(?:admin(?:istrator)?|internal|manage|management|staff|superuser|privileged|backoffice|permissions?|roles?|grants?|scopes?|impersonate|feature[-_]?flags?)(?:\/|$)/i
-const PRICE_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:price(?:_?cents)?|amount(?:_?cents)?|cost(?:_?cents)?)$/i
-const SECRET_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:secret|api_?key|access_?token|token|password|hash|private_?note|note|internal|ssn)$/i
+const FUNCTION_SURFACE_RE =
+  /(?:^|\/)(?:admin(?:istrator)?|internal|manage|management|staff|superuser|privileged|backoffice|permissions?|roles?|grants?|scopes?|impersonate|feature[-_]?flags?)(?:\/|$)/i
+const PRICE_FIELD_RE =
+  /^(?:[a-z0-9]+[_-])*(?:price(?:_?cents)?|amount(?:_?cents)?|cost(?:_?cents)?)$/i
+const SECRET_FIELD_RE =
+  /^(?:[a-z0-9]+[_-])*(?:secret|api_?key|access_?token|token|password|hash|private_?note|note|internal|ssn)$/i
 /** Runtime-registered canary / secret marker entry for generic owner/tenant disclosure matching. */
 export interface RegisteredCanaryMarker {
   value: string
   tenant?: string | null
 }
 
-class RuntimeCanaryStore { readonly #e = new Map<string, RegisteredCanaryMarker>(); register(k: string, v: RegisteredCanaryMarker) { this.#e.set(k, v) }; reset() { this.#e.clear() }; values() { return this.#e.values() } }
+class RuntimeCanaryStore {
+  readonly #e = new Map<string, RegisteredCanaryMarker>()
+  register(k: string, v: RegisteredCanaryMarker) {
+    this.#e.set(k, v)
+  }
+  reset() {
+    this.#e.clear()
+  }
+  values() {
+    return this.#e.values()
+  }
+}
 const runtimeCanaryRegistry: Readonly<RuntimeCanaryStore> = Object.freeze(new RuntimeCanaryStore())
-function normalizeCanaryEntry(marker: string | RegisteredCanaryMarker): RegisteredCanaryMarker | null {
+function normalizeCanaryEntry(
+  marker: string | RegisteredCanaryMarker,
+): RegisteredCanaryMarker | null {
   if (typeof marker === 'string') {
     const value = marker.trim()
     return value ? { value, tenant: null } : null
   }
   const value = typeof marker.value === 'string' ? marker.value.trim() : ''
   if (!value) return null
-  const tenant = typeof marker.tenant === 'string' && marker.tenant.trim() ? marker.tenant.trim().toLowerCase() : null
+  const tenant =
+    typeof marker.tenant === 'string' && marker.tenant.trim()
+      ? marker.tenant.trim().toLowerCase()
+      : null
   return { value, tenant }
 }
 
@@ -774,7 +893,9 @@ export function registerCanaryMarker(marker: string | RegisteredCanaryMarker): v
 }
 
 /** Register multiple runtime canary/secret markers. */
-export function registerCanaryMarkers(markers: ReadonlyArray<string | RegisteredCanaryMarker>): void {
+export function registerCanaryMarkers(
+  markers: ReadonlyArray<string | RegisteredCanaryMarker>,
+): void {
   for (const marker of markers) registerCanaryMarker(marker)
 }
 
@@ -807,7 +928,10 @@ export function matchRegisteredCanary(
  * rather than the prerequisite listing so publicness and cross-tenant checks inspect the claimed
  * object.
  */
-function selectPrimaryReadProbe(probeReads: readonly ImpactStep[], controls: readonly ImpactStep[]): ImpactStep | undefined {
+function selectPrimaryReadProbe(
+  probeReads: readonly ImpactStep[],
+  controls: readonly ImpactStep[],
+): ImpactStep | undefined {
   if (probeReads.length <= 1) return probeReads[0]
   let best = probeReads[0]!
   for (const candidate of probeReads.slice(1)) {
@@ -817,18 +941,26 @@ function selectPrimaryReadProbe(probeReads: readonly ImpactStep[], controls: rea
       best = candidate
       continue
     }
-    const bestHasExactControl = controls.some(control =>
-      isReadMethod(control.method) &&
-      isSuccess(control.status) &&
-      control.actor.handle !== best.actor.handle &&
-      sameRoute(control, best) &&
-      (control.pathAndQuery === undefined || best.pathAndQuery === undefined || control.pathAndQuery === best.pathAndQuery))
-    const candidateHasExactControl = controls.some(control =>
-      isReadMethod(control.method) &&
-      isSuccess(control.status) &&
-      control.actor.handle !== candidate.actor.handle &&
-      sameRoute(control, candidate) &&
-      (control.pathAndQuery === undefined || candidate.pathAndQuery === undefined || control.pathAndQuery === candidate.pathAndQuery))
+    const bestHasExactControl = controls.some(
+      control =>
+        isReadMethod(control.method) &&
+        isSuccess(control.status) &&
+        control.actor.handle !== best.actor.handle &&
+        sameRoute(control, best) &&
+        (control.pathAndQuery === undefined ||
+          best.pathAndQuery === undefined ||
+          control.pathAndQuery === best.pathAndQuery),
+    )
+    const candidateHasExactControl = controls.some(
+      control =>
+        isReadMethod(control.method) &&
+        isSuccess(control.status) &&
+        control.actor.handle !== candidate.actor.handle &&
+        sameRoute(control, candidate) &&
+        (control.pathAndQuery === undefined ||
+          candidate.pathAndQuery === undefined ||
+          control.pathAndQuery === candidate.pathAndQuery),
+    )
     if (!bestHasExactControl && candidateHasExactControl) {
       best = candidate
     }
@@ -837,12 +969,22 @@ function selectPrimaryReadProbe(probeReads: readonly ImpactStep[], controls: rea
 }
 
 export function isProtectedField(path: string): boolean {
-  const leaf = path.replace(/\[\d+\]/g, '').split('.').pop()?.toLowerCase() ?? ''
+  const leaf =
+    path
+      .replace(/\[\d+\]/g, '')
+      .split('.')
+      .pop()
+      ?.toLowerCase() ?? ''
   return PROTECTED_FIELD_RE.test(leaf)
 }
 
 export function isPriceField(path: string): boolean {
-  const leaf = path.replace(/\[\d+\]/g, '').split('.').pop()?.toLowerCase() ?? ''
+  const leaf =
+    path
+      .replace(/\[\d+\]/g, '')
+      .split('.')
+      .pop()
+      ?.toLowerCase() ?? ''
   return PRICE_FIELD_RE.test(leaf)
 }
 
@@ -852,19 +994,29 @@ export function isPriceField(path: string): boolean {
  * write or readback. Excluded from `stateDelta` by default so idempotent CRUD writes cannot
  * manufacture a state delta.
  */
-const VOLATILE_METADATA_FIELD_RE = /^(?:(?:updated|modified|created|edited|touched|accessed|synced|refreshed|checked|seen|fetched|read|written|last_updated|last_modified|last_edited|last_accessed|last_seen|last_touched)_at|last_(?:modified|updated|edited|accessed|seen|synced|refreshed)(?:_time|_timestamp|_ms)?|(?:server_|client_|event_|record_|row_)?(?:timestamp|time_ms|epoch_ms|ts)|mtime|atime|ctime|(?:row_|lock_|optimistic_|entity_|record_|doc_|schema_|data_|object_)?(?:version|ver|rev|revision|generation)|e_?tag|__?v|__?rev|__?etag|__?ts|(?:request|req|trace|correlation|span|tx|transaction|audit|event|invocation|operation|call)_id|nonce|csrf_?token|xsrf_?token|seq(?:uence)?(?:_?(?:num|number|id|no))?|(?:update|edit|write|mutation|modify|access|view|hit|read|sync|monotonic)_(?:count|counter|num|number)|monotonic_?counter|checksum|digest)$/i
+const VOLATILE_METADATA_FIELD_RE =
+  /^(?:(?:updated|modified|created|edited|touched|accessed|synced|refreshed|checked|seen|fetched|read|written|last_updated|last_modified|last_edited|last_accessed|last_seen|last_touched)_at|last_(?:modified|updated|edited|accessed|seen|synced|refreshed)(?:_time|_timestamp|_ms)?|(?:server_|client_|event_|record_|row_)?(?:timestamp|time_ms|epoch_ms|ts)|mtime|atime|ctime|(?:row_|lock_|optimistic_|entity_|record_|doc_|schema_|data_|object_)?(?:version|ver|rev|revision|generation)|e_?tag|__?v|__?rev|__?etag|__?ts|(?:request|req|trace|correlation|span|tx|transaction|audit|event|invocation|operation|call)_id|nonce|csrf_?token|xsrf_?token|seq(?:uence)?(?:_?(?:num|number|id|no))?|(?:update|edit|write|mutation|modify|access|view|hit|read|sync|monotonic)_(?:count|counter|num|number)|monotonic_?counter|checksum|digest)$/i
 
 /**
  * Business-logic invariant leaves (`R3-C-2`): ledger/balance/refund/quota/redemption/inventory
  * fields whose cumulative shift across identical mutations proves a real business-logic defect
  * (distinct from ordinary CRUD content fields like `title`/`note` and volatile metadata).
  */
-const BUSINESS_INVARIANT_FIELD_RE = /^(?:[a-z0-9]+_)*(?:cents|balance|credits?|debits?|refund(?:ed)?(?:_cents|_amount|_count)?|refunds?|discount(?:_cents|_amount)?|total(?:_cents|_amount)?|subtotal(?:_cents)?|paid(?:_cents|_amount)?|payout(?:_cents|_amount)?|withdraw(?:al|n)?(?:_cents|_amount)?|deposit(?:ed)?(?:_cents|_amount)?|bonus(?:_cents|_amount)?|reward(?:s|_points|_cents)?|points|wallet|funds|ledger|redeem(?:ed)?(?:_count|_coupons)?|redemptions?(?:_count)?|applied_coupons?|coupons?|vouchers?|uses(?:_remaining)?|remaining(?:_uses|_count|_balance|_credits|_quota|_stock|_quantity)?|used(?:_count)?|usage(?:_count)?|quota(?:_used|_remaining|_limit)?|limit|stock|inventory|quantity|qty|available(?:_qty|_stock|_count)?|reserved(?:_qty|_stock|_count)?|claimed(?:_count)?|claims?(?:_count)?|votes?(?:_count)?|grants?(?:_count)?|allocations?|consumed|spent|transfers?(?:_count)?)$/i
+const BUSINESS_INVARIANT_FIELD_RE =
+  /^(?:[a-z0-9]+_)*(?:cents|balance|credits?|debits?|refund(?:ed)?(?:_cents|_amount|_count)?|refunds?|discount(?:_cents|_amount)?|total(?:_cents|_amount)?|subtotal(?:_cents)?|paid(?:_cents|_amount)?|payout(?:_cents|_amount)?|withdraw(?:al|n)?(?:_cents|_amount)?|deposit(?:ed)?(?:_cents|_amount)?|bonus(?:_cents|_amount)?|reward(?:s|_points|_cents)?|points|wallet|funds|ledger|redeem(?:ed)?(?:_count|_coupons)?|redemptions?(?:_count)?|applied_coupons?|coupons?|vouchers?|uses(?:_remaining)?|remaining(?:_uses|_count|_balance|_credits|_quota|_stock|_quantity)?|used(?:_count)?|usage(?:_count)?|quota(?:_used|_remaining|_limit)?|limit|stock|inventory|quantity|qty|available(?:_qty|_stock|_count)?|reserved(?:_qty|_stock|_count)?|claimed(?:_count)?|claims?(?:_count)?|votes?(?:_count)?|grants?(?:_count)?|allocations?|consumed|spent|transfers?(?:_count)?)$/i
 
 /** Normalize a flattened JSON field path's leaf to lowercase snake_case for field classification. */
 function normalizeFieldLeaf(path: string): string {
-  const leaf = path.replace(/\[\d+\]/g, '').split('.').pop()?.trim() ?? ''
-  return leaf.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/-/g, '_').toLowerCase()
+  const leaf =
+    path
+      .replace(/\[\d+\]/g, '')
+      .split('.')
+      .pop()
+      ?.trim() ?? ''
+  return leaf
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/-/g, '_')
+    .toLowerCase()
 }
 
 /** True when a flattened JSON path ends in a volatile metadata leaf (`R3-C-2`). */
@@ -918,7 +1070,8 @@ export function stateDelta(
 ): StateDelta {
   const beforeFields = before === undefined ? null : flattenJson(before)
   const afterFields = after === undefined ? null : flattenJson(after)
-  const deleted = afterFields === null && (afterStatus === 404 || afterStatus === 204 || afterStatus === 410)
+  const deleted =
+    afterFields === null && (afterStatus === 404 || afterStatus === 204 || afterStatus === 410)
   const excludeVolatile = options?.excludeVolatile !== false
   const allowedFields = options?.allowedFields ?? null
   const includeInvariantFields = options?.includeInvariantFields === true
@@ -948,10 +1101,17 @@ export function stateDelta(
   return { changed, added, removed, deleted }
 }
 
-function collectNumericFieldValues(value: unknown, predicate: (path: string) => boolean, out: Set<number>, prefix = '', depth = 0): void {
+function collectNumericFieldValues(
+  value: unknown,
+  predicate: (path: string) => boolean,
+  out: Set<number>,
+  prefix = '',
+  depth = 0,
+): void {
   if (out.size >= 24 || depth > 5) return
   if (Array.isArray(value)) {
-    for (const child of value.slice(0, 32)) collectNumericFieldValues(child, predicate, out, prefix, depth + 1)
+    for (const child of value.slice(0, 32))
+      collectNumericFieldValues(child, predicate, out, prefix, depth + 1)
     return
   }
   if (!value || typeof value !== 'object') return
@@ -975,7 +1135,11 @@ export function collectCatalogPrices(steps: readonly ImpactStep[]): number[] {
 // --- Readback / persistence discovery ---
 
 function step_isCleanRead(after: ImpactStep, probe: ImpactStep): boolean {
-  return isReadMethod(after.method) && after.id !== probe.id && (after.arm === 'control' || after.actor.handle !== probe.actor.handle)
+  return (
+    isReadMethod(after.method) &&
+    after.id !== probe.id &&
+    (after.arm === 'control' || after.actor.handle !== probe.actor.handle)
+  )
 }
 
 interface PersistenceProof {
@@ -988,60 +1152,177 @@ interface PersistenceProof {
   controlDelta: StateDelta | null
 }
 
-function isDeleteStep(step: GraphqlStepView): boolean { return isMutatingMethod(step.method) && (step.method ?? '').toUpperCase() === 'DELETE' && !isReadOnlyGraphqlRequest(step) }
+function isDeleteStep(step: GraphqlStepView): boolean {
+  return (
+    isMutatingMethod(step.method) &&
+    (step.method ?? '').toUpperCase() === 'DELETE' &&
+    !isReadOnlyGraphqlRequest(step)
+  )
+}
 
 function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): PersistenceProof {
-  const reads = steps.filter(step => isReadMethod(step.method) && step.json !== undefined && step.json !== null)
+  const reads = steps.filter(
+    step => isReadMethod(step.method) && step.json !== undefined && step.json !== null,
+  )
   // RT-authz #5: the before/after pair must read the SAME target (reads of two objects differ by construction).
-  const beforeOf = (t: ImpactStep | null) => [...reads].reverse().find(step => step.status !== null && isSuccess(step.status) &&
-    steps.indexOf(step) < steps.indexOf(probe) && (!t || isCreateShapedProbe(probe) || normalizedReadTarget(step) === normalizedReadTarget(t))) ?? null
+  const beforeOf = (t: ImpactStep | null) =>
+    [...reads]
+      .reverse()
+      .find(
+        step =>
+          step.status !== null &&
+          isSuccess(step.status) &&
+          steps.indexOf(step) < steps.indexOf(probe) &&
+          (!t ||
+            isCreateShapedProbe(probe) ||
+            normalizedReadTarget(step) === normalizedReadTarget(t)),
+      ) ?? null
   // The readback must be a *separate GET* after the mutation (never the mutation response echo).
   // A different actor is preferred, but a same-actor self-service read is still a clean GET: the
   // mutation response itself is excluded because it is not a read method.
-  const after = reads.find(step => steps.indexOf(step) > steps.indexOf(probe) && beforeOf(step) !== null &&
-    (step.arm === 'control' || isSuccess(step.status) || step.status === 404 || step.status === 410)) ?? null
+  const after =
+    reads.find(
+      step =>
+        steps.indexOf(step) > steps.indexOf(probe) &&
+        beforeOf(step) !== null &&
+        (step.arm === 'control' ||
+          isSuccess(step.status) ||
+          step.status === 404 ||
+          step.status === 410),
+    ) ?? null
   const before = beforeOf(after)
   // A successful DELETE proves persistence when the separate readback reports the resource gone,
   // even if the tombstone response carries no JSON body. For any other verb a 404 readback is not a
   // state delta (the route may simply not be readable), so this exception is DELETE-only.
-  const deletedRead = !after && isDeleteStep(probe)
-    ? steps.find(step => steps.indexOf(step) > steps.indexOf(probe) && isReadMethod(step.method) &&
-      (step.status === 404 || step.status === 410) && (sameReadTarget(step, probe) || sameReadTarget(step, before ?? step))) ?? null
-    : null
+  const deletedRead =
+    !after && isDeleteStep(probe)
+      ? (steps.find(
+          step =>
+            steps.indexOf(step) > steps.indexOf(probe) &&
+            isReadMethod(step.method) &&
+            (step.status === 404 || step.status === 410) &&
+            (sameReadTarget(step, probe) || sameReadTarget(step, before ?? step)),
+        ) ?? null)
+      : null
   const clean = Boolean(after && step_isCleanRead(after, probe))
   const delta = before && after ? stateDelta(before.json, after.json, after.status) : null
   // A control mutation must leave the field unchanged; if it changed, the delta is unattributable.
-  const controlProbe = steps.find(step => step.arm === 'control' && isMutatingMethod(step.method) && isSuccess(step.status))
+  const controlProbe = steps.find(
+    step => step.arm === 'control' && isMutatingMethod(step.method) && isSuccess(step.status),
+  )
   let controlDelta: StateDelta | null = null
   let controlAfterJson: unknown
   if (controlProbe) {
-    const controlBefore = [...reads].reverse().find(step => steps.indexOf(step) < steps.indexOf(controlProbe)) ?? null
-    const controlAfter = reads.find(step => steps.indexOf(step) > steps.indexOf(controlProbe)) ?? null
+    const controlBefore =
+      [...reads].reverse().find(step => steps.indexOf(step) < steps.indexOf(controlProbe)) ?? null
+    const controlAfter =
+      reads.find(step => steps.indexOf(step) > steps.indexOf(controlProbe)) ?? null
     controlAfterJson = controlAfter?.json
-    if (controlBefore && controlAfter) controlDelta = stateDelta(controlBefore.json, controlAfter.json, controlAfter.status)
+    if (controlBefore && controlAfter)
+      controlDelta = stateDelta(controlBefore.json, controlAfter.json, controlAfter.status)
   }
-  if (!before) return { persisted: false, reason: 'no pre-mutation readback exists; a mutation response echo cannot prove persistence', before, after, delta, clean, controlDelta }
-  if (!after && !deletedRead) return { persisted: false, reason: 'no separate post-mutation GET readback exists; the mutation echo alone is not persistence', before, after, delta, clean, controlDelta }
+  if (!before)
+    return {
+      persisted: false,
+      reason: 'no pre-mutation readback exists; a mutation response echo cannot prove persistence',
+      before,
+      after,
+      delta,
+      clean,
+      controlDelta,
+    }
+  if (!after && !deletedRead)
+    return {
+      persisted: false,
+      reason:
+        'no separate post-mutation GET readback exists; the mutation echo alone is not persistence',
+      before,
+      after,
+      delta,
+      clean,
+      controlDelta,
+    }
   if (deletedRead) {
-    return { persisted: true, reason: `the post-mutation readback reports the resource removed (HTTP ${deletedRead.status})`, before, after: deletedRead, delta, clean, controlDelta }
+    return {
+      persisted: true,
+      reason: `the post-mutation readback reports the resource removed (HTTP ${deletedRead.status})`,
+      before,
+      after: deletedRead,
+      delta,
+      clean,
+      controlDelta,
+    }
   }
-  if (!after) return { persisted: false, reason: 'no separate post-mutation GET readback exists; the mutation echo alone is not persistence', before, after, delta, clean, controlDelta }
+  if (!after)
+    return {
+      persisted: false,
+      reason:
+        'no separate post-mutation GET readback exists; the mutation echo alone is not persistence',
+      before,
+      after,
+      delta,
+      clean,
+      controlDelta,
+    }
   const changed = delta ? [...delta.changed, ...delta.added, ...delta.removed] : []
-  if (delta?.deleted) return { persisted: true, reason: 'the readback resource was removed', before, after, delta, clean, controlDelta }
-  if (changed.length === 0) return { persisted: false, reason: 'the post-mutation readback is identical to the baseline (idempotent no-op)', before, after, delta, clean, controlDelta }
+  if (delta?.deleted)
+    return {
+      persisted: true,
+      reason: 'the readback resource was removed',
+      before,
+      after,
+      delta,
+      clean,
+      controlDelta,
+    }
+  if (changed.length === 0)
+    return {
+      persisted: false,
+      reason: 'the post-mutation readback is identical to the baseline (idempotent no-op)',
+      before,
+      after,
+      delta,
+      clean,
+      controlDelta,
+    }
   if (controlDelta && delta) {
     // A benign control mutation that lands the *same* value as the probe makes the delta
     // unattributable. A control that writes a different value (e.g. the CSRF control arm) is a
     // legitimate baseline, not a confounder.
-    const probeAfter = after.json !== undefined && after.json !== null ? flattenJson(after.json) : new Map<string, string>()
-    const controlAfterFields = controlAfterJson ? flattenJson(controlAfterJson) : new Map<string, string>()
-    const conflicts = [...controlDelta.changed, ...controlDelta.added].some(path =>
-      controlAfterFields.get(path) !== undefined && controlAfterFields.get(path) === probeAfter.get(path))
+    const probeAfter =
+      after.json !== undefined && after.json !== null
+        ? flattenJson(after.json)
+        : new Map<string, string>()
+    const controlAfterFields = controlAfterJson
+      ? flattenJson(controlAfterJson)
+      : new Map<string, string>()
+    const conflicts = [...controlDelta.changed, ...controlDelta.added].some(
+      path =>
+        controlAfterFields.get(path) !== undefined &&
+        controlAfterFields.get(path) === probeAfter.get(path),
+    )
     if (conflicts) {
-      return { persisted: false, reason: 'the control arm changed the same field to the same value, so the delta is not attributable to the probe', before, after, delta, clean, controlDelta }
+      return {
+        persisted: false,
+        reason:
+          'the control arm changed the same field to the same value, so the delta is not attributable to the probe',
+        before,
+        after,
+        delta,
+        clean,
+        controlDelta,
+      }
     }
   }
-  return { persisted: true, reason: `persisted field delta: ${changed.slice(0, 6).join(', ')}`, before, after, delta, clean, controlDelta }
+  return {
+    persisted: true,
+    reason: `persisted field delta: ${changed.slice(0, 6).join(', ')}`,
+    before,
+    after,
+    delta,
+    clean,
+    controlDelta,
+  }
 }
 
 function hasOracle(events: readonly string[] | undefined, kinds: readonly string[]): boolean {
@@ -1101,13 +1382,16 @@ function credentialPatternEvidence(
  * Rotating CSRF/session/cookie field names that must never count as victim secret disclosure
  * (`H-17` / `R2-H-12`).
  */
-const ROTATING_SESSION_FIELD_RE = /^(?:[a-z0-9_-]*[_-])?(?:x[-_]?)?(?:csrf|xsrf|set[-_]?cookie|cookie|cookies|session(?:[-_]?id)?|sid|jsessionid|phpsessid|anticsrf|authenticity[-_]?token|__host-[a-z0-9_-]*|__secure-[a-z0-9_-]*|state|nonce)(?:[-_]?(?:token|key|id|value|secret))?$/i
+const ROTATING_SESSION_FIELD_RE =
+  /^(?:[a-z0-9_-]*[_-])?(?:x[-_]?)?(?:csrf|xsrf|set[-_]?cookie|cookie|cookies|session(?:[-_]?id)?|sid|jsessionid|phpsessid|anticsrf|authenticity[-_]?token|__host-[a-z0-9_-]*|__secure-[a-z0-9_-]*|state|nonce)(?:[-_]?(?:token|key|id|value|secret))?$/i
 
 /**
  * True when a structured secret fingerprint originates from a non-header, non-rotating-session
  * body field and carries a substantive SHA-256 prefix (`H-17` / `R2-H-12`).
  */
-export function isEligibleSecretFingerprint(fp: StructuredSecretFingerprint | null | undefined): boolean {
+export function isEligibleSecretFingerprint(
+  fp: StructuredSecretFingerprint | null | undefined,
+): boolean {
   if (!fp || typeof fp.sha256Prefix !== 'string') return false
   const digest = fp.sha256Prefix.trim()
   if (digest.length < 8) return false
@@ -1224,16 +1508,27 @@ export interface AuthorizationAssessment extends ImpactAssessment {
   }
 }
 
-const STRONG_OBJECT_ID_SEGMENT_RE = /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,}|:[a-z0-9_]+|\{[a-z0-9_]+\}|[a-z]{1,12}[_-][a-z0-9_-]*\d[a-z0-9_-]*|[a-z]{1,6}\d+)$/i
+const STRONG_OBJECT_ID_SEGMENT_RE =
+  /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,}|:[a-z0-9_]+|\{[a-z0-9_]+\}|[a-z]{1,12}[_-][a-z0-9_-]*\d[a-z0-9_-]*|[a-z]{1,6}\d+)$/i
 const PREFIXED_SLUG_OBJECT_ID_RE = /^[a-z]{2,6}[_-][a-z0-9]{3,}$/i
 const ROUTE_PREFIX_OR_VERSION_RE = /^(?:api|v\d+|api[-_]?v\d+|v\d+[-_](?:alpha|beta|rc)\d*)$/i
-const NON_OBJECT_SEGMENT_RE = /^(?:api|v\d+|api[-_]?v\d+|v\d+[-_](?:alpha|beta|rc)\d*|oauth2?|http2|2fa|utf[-_]?8|sha[-_]?256|base[-_]?64|health[-_]?check|sign[-_]?(?:in|up|out)|log[-_]?(?:in|out)|reset[-_]?password|forgot[-_]?password|api[-_]?keys?|webhook[-_]?test|feature[-_]?flags?|user[-_]?profile|audit[-_]?logs?|credit[-_]?cards?|payment[-_]?methods?|rate[-_]?limits?)$/i
-const OBJECT_QUERY_PARAM_RE = /(?:^|[?&])(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)=[^&]+/i
-const GRAPHQL_OBJECT_KEY_RE = /^(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)$/i
-const GRAPHQL_INLINE_OBJECT_ARG_RE = /\(\s*[^)]*\b(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)\s*:\s*(?:"[^"\s][^"]*"|\d+)/i
-const GRAPHQL_VAR_OBJECT_ARG_RE = /\(\s*[^)]*\b(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)/gi
+const NON_OBJECT_SEGMENT_RE =
+  /^(?:api|v\d+|api[-_]?v\d+|v\d+[-_](?:alpha|beta|rc)\d*|oauth2?|http2|2fa|utf[-_]?8|sha[-_]?256|base[-_]?64|health[-_]?check|sign[-_]?(?:in|up|out)|log[-_]?(?:in|out)|reset[-_]?password|forgot[-_]?password|api[-_]?keys?|webhook[-_]?test|feature[-_]?flags?|user[-_]?profile|audit[-_]?logs?|credit[-_]?cards?|payment[-_]?methods?|rate[-_]?limits?)$/i
+const OBJECT_QUERY_PARAM_RE =
+  /(?:^|[?&])(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)=[^&]+/i
+const GRAPHQL_OBJECT_KEY_RE =
+  /^(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)$/i
+const GRAPHQL_INLINE_OBJECT_ARG_RE =
+  /\(\s*[^)]*\b(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)\s*:\s*(?:"[^"\s][^"]*"|\d+)/i
+const GRAPHQL_VAR_OBJECT_ARG_RE =
+  /\(\s*[^)]*\b(?:[a-z0-9_]*_?id|tenant|org|organization|account|user|owner|customer|email|slug|key|number|token|code|handle)\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)/gi
 
-function hasNonEmptyScalar(val: unknown): boolean { return (typeof val === 'string' && val.trim().length > 0) || (typeof val === 'number' && Number.isFinite(val)) }
+function hasNonEmptyScalar(val: unknown): boolean {
+  return (
+    (typeof val === 'string' && val.trim().length > 0) ||
+    (typeof val === 'number' && Number.isFinite(val))
+  )
+}
 
 /**
  * True when a request targets a specific object (concrete ID segment in the path, an explicit
@@ -1241,13 +1536,19 @@ function hasNonEmptyScalar(val: unknown): boolean { return (typeof val === 'stri
  * or variable) rather than a bare collection listing like `GET /api/v1/charges`.
  */
 export function isObjectScopedRequest(
-  step: Pick<ImpactStep, 'route' | 'pathAndQuery'> & Partial<Pick<ImpactStep, 'method' | 'requestJson'>>,
+  step: Pick<ImpactStep, 'route' | 'pathAndQuery'> &
+    Partial<Pick<ImpactStep, 'method' | 'requestJson'>>,
 ): boolean {
-  if (step.method && step.requestJson !== undefined && isReadOnlyGraphqlRequest({ method: step.method, requestJson: step.requestJson })) {
+  if (
+    step.method &&
+    step.requestJson !== undefined &&
+    isReadOnlyGraphqlRequest({ method: step.method, requestJson: step.requestJson })
+  ) {
     const body = step.requestJson as { query?: unknown; variables?: unknown }
-    const vars = body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables)
-      ? (body.variables as Record<string, unknown>)
-      : null
+    const vars =
+      body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables)
+        ? (body.variables as Record<string, unknown>)
+        : null
     if (vars) {
       for (const [key, val] of Object.entries(vars)) {
         if (GRAPHQL_OBJECT_KEY_RE.test(key) && hasNonEmptyScalar(val)) return true
@@ -1272,7 +1573,11 @@ export function isObjectScopedRequest(
     const seg = segments[i]!
     if (NON_OBJECT_SEGMENT_RE.test(seg)) continue
     if (STRONG_OBJECT_ID_SEGMENT_RE.test(seg)) return true
-    if (i >= 1 && PREFIXED_SLUG_OBJECT_ID_RE.test(seg) && !ROUTE_PREFIX_OR_VERSION_RE.test(segments[i - 1]!)) {
+    if (
+      i >= 1 &&
+      PREFIXED_SLUG_OBJECT_ID_RE.test(seg) &&
+      !ROUTE_PREFIX_OR_VERSION_RE.test(segments[i - 1]!)
+    ) {
       return true
     }
   }
@@ -1289,7 +1594,8 @@ export function hasForeignTenantOrOwnerDisclosure(
   declaredResourceTenant?: string | null,
   canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null,
 ): boolean {
-  if (probe.json === undefined || probe.json === null || typeof probe.json !== 'object') return false
+  if (probe.json === undefined || probe.json === null || typeof probe.json !== 'object')
+    return false
   const flat = flattenJson(probe.json)
   if (flat.size === 0) return false
   const probeTenant = probe.actor.tenant?.toLowerCase() ?? null
@@ -1309,19 +1615,43 @@ export function hasForeignTenantOrOwnerDisclosure(
       if (h && h !== probeHandle) foreignHandles.add(h)
     }
   }
-  const observedTenants = new Set<string>(), topologyTenants = new Set([...foreignTenants, ...steps.flatMap(st => [...actorTenants(st.actor)])])
-  const echo = normalizeRequestCarrier({ pathAndQuery: probe.pathAndQuery ?? probe.route ?? null, requestJson: probe.requestJson,
-    requestBody: probe.requestBody ?? null }, { strictJson: false }).combinedDecoded.toLowerCase()
+  const observedTenants = new Set<string>(),
+    topologyTenants = new Set([
+      ...foreignTenants,
+      ...steps.flatMap(st => [...actorTenants(st.actor)]),
+    ])
+  const echo = normalizeRequestCarrier(
+    {
+      pathAndQuery: probe.pathAndQuery ?? probe.route ?? null,
+      requestJson: probe.requestJson,
+      requestBody: probe.requestBody ?? null,
+    },
+    { strictJson: false },
+  ).combinedDecoded.toLowerCase()
   for (const [path, rawValue] of flat) {
-    const leaf = deRedactIdentity(path.replace(/\[\d+\]/g, '').split('.').pop() ?? '')
+    const leaf = deRedactIdentity(
+      path
+        .replace(/\[\d+\]/g, '')
+        .split('.')
+        .pop() ?? '',
+    )
     const val = deRedactIdentity(rawValue.trim())
-    if (!val || val === 'null' || val === 'undefined' || val === '0' || val === 'false' || val === 'true') continue
+    if (
+      !val ||
+      val === 'null' ||
+      val === 'undefined' ||
+      val === '0' ||
+      val === 'false' ||
+      val === 'true'
+    )
+      continue
     if (foreignTenants.has(val) && !echo.includes(val)) return true // value-grounded: no tenant field-name guessing
     if (topologyTenants.has(val)) observedTenants.add(val)
     if (OWNER_SCOPED_RE.test(leaf)) {
       if (foreignHandles.has(val) || foreignTenants.has(val)) return true
       for (const ft of foreignTenants) {
-        if (ft.length >= 3 && val.includes(ft) && (!probeTenant || !val.includes(probeTenant))) return true
+        if (ft.length >= 3 && val.includes(ft) && (!probeTenant || !val.includes(probeTenant)))
+          return true
       }
       if (probeTenant && val.includes('@')) {
         const domain = val.split('@')[1] ?? ''
@@ -1330,29 +1660,73 @@ export function hasForeignTenantOrOwnerDisclosure(
         }
       }
     }
-    const matchedCanary = matchRegisteredCanary(rawValue, canaryMarkers) ?? matchRegisteredCanary(val, canaryMarkers)
+    const matchedCanary =
+      matchRegisteredCanary(rawValue, canaryMarkers) ?? matchRegisteredCanary(val, canaryMarkers)
     if (matchedCanary?.tenant && probeTenant && matchedCanary.tenant !== probeTenant) {
       return true
     }
   }
-  return observedTenants.size >= 2 || tenantColumnValues(probe.json, actorTenants(probe.actor)).size >= 2
+  return (
+    observedTenants.size >= 2 || tenantColumnValues(probe.json, actorTenants(probe.actor)).size >= 2
+  )
 }
 
-function sameTenant(a: ActorIdentity, b: ActorIdentity): boolean { return actorsShareTenant(a, b) }
+function sameTenant(a: ActorIdentity, b: ActorIdentity): boolean {
+  return actorsShareTenant(a, b)
+}
 
 /**
  * A 404 returned on a different request path (a nonexistent/bogus-ID selectivity control) only
  * proves the route rejects unknown IDs — never that the probe actor is denied access to the real
  * target object.
  */
-function isBogusIdSelectivity404(control: ImpactStep, success: ImpactStep, steps?: readonly ImpactStep[]): boolean {
-  return control.status === 404 && ((control.pathAndQuery !== undefined && success.pathAndQuery !== undefined && control.pathAndQuery !== success.pathAndQuery) || Boolean(steps && isPreCreationNonexistenceControl({ exchangeId: control.id ?? 'ctrl', timestampMs: steps.indexOf(control), origin: control.origin ?? undefined, step: control }, undefined, steps.map((step, i) => ({ exchangeId: step.id ?? `s${i}`, timestampMs: i, origin: step.origin ?? undefined, step })))))
+function isBogusIdSelectivity404(
+  control: ImpactStep,
+  success: ImpactStep,
+  steps?: readonly ImpactStep[],
+): boolean {
+  return (
+    control.status === 404 &&
+    ((control.pathAndQuery !== undefined &&
+      success.pathAndQuery !== undefined &&
+      control.pathAndQuery !== success.pathAndQuery) ||
+      Boolean(
+        steps &&
+        isPreCreationNonexistenceControl(
+          {
+            exchangeId: control.id ?? 'ctrl',
+            timestampMs: steps.indexOf(control),
+            origin: control.origin ?? undefined,
+            step: control,
+          },
+          undefined,
+          steps.map((step, i) => ({
+            exchangeId: step.id ?? `s${i}`,
+            timestampMs: i,
+            origin: step.origin ?? undefined,
+            step,
+          })),
+        ),
+      ))
+  )
 }
 
 /** B4: a control on a different concrete object path refuses only an unproven (possibly fabricated) entity unless the host observed that entity succeed. */
-function isUnprovenEntityControl(control: ImpactStep, target: ImpactStep, steps: readonly ImpactStep[]): boolean {
-  const pathOf = (st: ImpactStep): string => (st.pathAndQuery ?? st.route ?? '').split('?')[0] ?? '', cp = pathOf(control), tp = pathOf(target)
-  return Boolean(cp && tp && cp !== tp && !steps.some(st => st !== control && isSuccess(st.status) && pathOf(st) === cp))
+function isUnprovenEntityControl(
+  control: ImpactStep,
+  target: ImpactStep,
+  steps: readonly ImpactStep[],
+): boolean {
+  const pathOf = (st: ImpactStep): string =>
+      (st.pathAndQuery ?? st.route ?? '').split('?')[0] ?? '',
+    cp = pathOf(control),
+    tp = pathOf(target)
+  return Boolean(
+    cp &&
+    tp &&
+    cp !== tp &&
+    !steps.some(st => st !== control && isSuccess(st.status) && pathOf(st) === cp),
+  )
 }
 
 /**
@@ -1361,7 +1735,8 @@ function isUnprovenEntityControl(control: ImpactStep, target: ImpactStep, steps:
  * `amountCents`, `title`, `body`, `createdBy`, `tenantId` are legitimately readable by peers in
  * the same tenant).
  */
-const SAME_TENANT_SECRET_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:secret|api_?key|access_?token|password|hash|private_?note|ssn)$/i
+const SAME_TENANT_SECRET_FIELD_RE =
+  /^(?:[a-z0-9]+[_-])*(?:secret|api_?key|access_?token|password|hash|private_?note|ssn)$/i
 
 export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAssessment {
   const steps = input.steps
@@ -1375,7 +1750,10 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const requiredRole = normalizeRole(input.requiredRole)
   const requiredRank = roleRank(requiredRole)
   const mutatingProbe = probeSuccesses.find(step => stepMutatesState(step)) ?? null
-  const primaryReadProbe = selectPrimaryReadProbe(probeSuccesses.filter(step => isReadMethod(step.method)), controls)
+  const primaryReadProbe = selectPrimaryReadProbe(
+    probeSuccesses.filter(step => isReadMethod(step.method)),
+    controls,
+  )
   const probe = mutatingProbe ?? primaryReadProbe ?? probeSuccesses[0] ?? probes[0]
   // A denial proves *this actor* is unentitled only when the denied control is a peer of the probe
   // (same tenant, or both unknown). A cross-tenant control that is denied shows tenant isolation,
@@ -1384,31 +1762,60 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const declaredResourceTenant = input.resourceTenant?.toLowerCase() ?? null
   // A claim-declared resource tenant is untrusted: the mirror direction only counts when an actor
   // in that tenant actually read the same resource successfully (a control on the same object).
-  const mirrorCorroborated = declaredResourceTenant !== null && probe !== undefined && steps.some(step =>
-    actorTenants(step.actor).has(declaredResourceTenant) &&
-    isReadMethod(step.method) &&
-    isSuccess(step.status) &&
-    sameRoute(step, probe))
+  const mirrorCorroborated =
+    declaredResourceTenant !== null &&
+    probe !== undefined &&
+    steps.some(
+      step =>
+        actorTenants(step.actor).has(declaredResourceTenant) &&
+        isReadMethod(step.method) &&
+        isSuccess(step.status) &&
+        sameRoute(step, probe),
+    )
   // Reject unauthenticated login-wall controls and lower-role denied peers (normal RBAC, not a crossing).
-  const peerDenial = (control: ImpactStep, targetProbe: ImpactStep | undefined = probe): boolean => {
+  const peerDenial = (
+    control: ImpactStep,
+    targetProbe: ImpactStep | undefined = probe,
+  ): boolean => {
     const controlTenants = actorTenants(control.actor)
     const unauthenticated = control.actor.handle === null && controlTenants.size === 0
     const targetTenants = targetProbe ? actorTenants(targetProbe.actor) : probeTenants
-    const targetAuthenticated = targetProbe !== undefined && (targetProbe.actor.handle !== null || targetTenants.size > 0)
-    if ((unauthenticated && targetAuthenticated) || isUnknownDerivedPrincipal(control.actor) || (targetProbe !== undefined && isUnknownDerivedPrincipal(targetProbe.actor))) return false
-    const cRank = roleRank(control.actor.role), tRank = targetProbe ? roleRank(targetProbe.actor.role) : null
+    const targetAuthenticated =
+      targetProbe !== undefined && (targetProbe.actor.handle !== null || targetTenants.size > 0)
+    if (
+      (unauthenticated && targetAuthenticated) ||
+      isUnknownDerivedPrincipal(control.actor) ||
+      (targetProbe !== undefined && isUnknownDerivedPrincipal(targetProbe.actor))
+    )
+      return false
+    const cRank = roleRank(control.actor.role),
+      tRank = targetProbe ? roleRank(targetProbe.actor.role) : null
     if (cRank !== null && tRank !== null && cRank < tRank) return false
     if (controlTenants.size === 0 || targetTenants.size === 0) return true
-    return (targetProbe !== undefined && actorsShareTenant(control.actor, targetProbe.actor)) ||
-      (mirrorCorroborated && declaredResourceTenant !== null && controlTenants.has(declaredResourceTenant) && !targetTenants.has(declaredResourceTenant))
+    return (
+      (targetProbe !== undefined && actorsShareTenant(control.actor, targetProbe.actor)) ||
+      (mirrorCorroborated &&
+        declaredResourceTenant !== null &&
+        controlTenants.has(declaredResourceTenant) &&
+        !targetTenants.has(declaredResourceTenant))
+    )
   }
-  const boundaryControlDenied = deniedControls.some(control =>
-    (firstProbeIndex === -1 || steps.indexOf(control) < firstProbeIndex) &&
-    probeSuccesses.some(success =>
-      peerDenial(control, success) && !probeOwnsServedRecord(success, steps) &&
-      sameRoute(control, success) && !(control.actor.handle && control.actor.handle === success.actor.handle &&
-        swapsQueryObjectId(control.pathAndQuery, success.pathAndQuery)) &&
-      !isBogusIdSelectivity404(control, success, steps)))
+  const boundaryControlDenied = deniedControls.some(
+    control =>
+      (firstProbeIndex === -1 || steps.indexOf(control) < firstProbeIndex) &&
+      probeSuccesses.some(
+        success =>
+          peerDenial(control, success) &&
+          !probeOwnsServedRecord(success, steps) &&
+          sameRoute(control, success) &&
+          !(
+            control.actor.handle &&
+            control.actor.handle === success.actor.handle &&
+            swapsQueryObjectId(control.pathAndQuery, success.pathAndQuery)
+          ) &&
+          !isBogusIdSelectivity404(control, success, steps),
+      ),
+  )
 
   const base = {
     probeRole: probe?.actor.role ?? null,
@@ -1420,27 +1827,46 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     changedFields: [] as string[],
     disclosureFields: [] as string[],
   }
-  const no = (reason: string): AuthorizationAssessment => ({ required: true, satisfied: false, reason, evidence: base })
+  const no = (reason: string): AuthorizationAssessment => ({
+    required: true,
+    satisfied: false,
+    reason,
+    evidence: base,
+  })
   if (!probe) return no('Authorization claim has no probe step to assess.')
-  const originGap = controls.map(control => evaluateOriginParity(control, probe)).find(res => !res.ok) // D2=B: a cross-origin control is never a differential for this probe
+  const originGap = controls
+    .map(control => evaluateOriginParity(control, probe))
+    .find(res => !res.ok) // D2=B: a cross-origin control is never a differential for this probe
   if (originGap && !originGap.ok) return no(`${originGap.rejectedBy}: ${originGap.reason}`)
   const probeRank = roleRank(probe.actor.role)
   const resourceTenant = input.resourceTenant?.toLowerCase() ?? null
   // A same-route-tree read (item or parent collection) served to *another* tenant binds the resource to that tenant;
   // a same-tenant `/api/me` read is no victim readback.
-  const isCrossTenantVictimRead = (control: ImpactStep): boolean => stepReadsState(control) && isSuccess(control.status) &&
-    control.json !== undefined && relatedRoute(control, probe) && actorsAreCrossTenant(control.actor, probe.actor)
-  const crossTenantControlRead = controls.some(isCrossTenantVictimRead)
-  const sameTenantControlRead = controls.some(control =>
+  const isCrossTenantVictimRead = (control: ImpactStep): boolean =>
     stepReadsState(control) &&
     isSuccess(control.status) &&
     control.json !== undefined &&
     relatedRoute(control, probe) &&
-    actorsShareTenant(control.actor, probe.actor))
+    actorsAreCrossTenant(control.actor, probe.actor)
+  const crossTenantControlRead = controls.some(isCrossTenantVictimRead)
+  const sameTenantControlRead = controls.some(
+    control =>
+      stepReadsState(control) &&
+      isSuccess(control.status) &&
+      control.json !== undefined &&
+      relatedRoute(control, probe) &&
+      actorsShareTenant(control.actor, probe.actor),
+  )
   // A claim-declared `resourceTenant` is model-supplied; it only counts when a signed control arm
   // corroborates the boundary (a denial on the same route, or a read served to the other tenant).
-  const crossTenant = crossTenantControlRead ||
-    Boolean(resourceTenant && probeTenants.size > 0 && !probeTenants.has(resourceTenant) && boundaryControlDenied)
+  const crossTenant =
+    crossTenantControlRead ||
+    Boolean(
+      resourceTenant &&
+      probeTenants.size > 0 &&
+      !probeTenants.has(resourceTenant) &&
+      boundaryControlDenied,
+    )
   const vertical = input.impactClass === 'bfla'
 
   let roleDifferential = false
@@ -1454,10 +1880,17 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   } else if (requiredRank === null) {
     // Required role comes only from a same-tenant denied control (cross-tenant denials are tenant boundaries; bogus-ID
     // 404s elsewhere deny nothing). Without tenant metadata, a strictly lower probe role is the only reading.
-    const sameTenantDenial = probeOwnsServedRecord(probe, steps) ? undefined : deniedControls.find(control =>
-      !isUnknownDerivedPrincipal(control.actor) && !isUnknownDerivedPrincipal(probe.actor) && sameRoute(control, probe) &&
-      !isBogusIdSelectivity404(control, probe, steps) &&
-      (sameTenant(control.actor, probe.actor) || (!control.actor.tenant && !probe.actor.tenant)))
+    const sameTenantDenial = probeOwnsServedRecord(probe, steps)
+      ? undefined
+      : deniedControls.find(
+          control =>
+            !isUnknownDerivedPrincipal(control.actor) &&
+            !isUnknownDerivedPrincipal(probe.actor) &&
+            sameRoute(control, probe) &&
+            !isBogusIdSelectivity404(control, probe, steps) &&
+            (sameTenant(control.actor, probe.actor) ||
+              (!control.actor.tenant && !probe.actor.tenant)),
+        )
     const controlRank = sameTenantDenial ? roleRank(sameTenantDenial.actor.role) : null
     if (controlRank !== null && probeRank !== null) {
       roleDifferential = probeRank < controlRank
@@ -1470,16 +1903,27 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // a protected role field escalated strictly above both beforeRole and probeRank.
     if (!roleDifferential && vertical && mutatingProbe && probeRank !== null) {
       prePersistence = findPersistence(steps, mutatingProbe)
-      if (prePersistence.persisted && prePersistence.before?.json !== undefined && prePersistence.after?.json !== undefined && prePersistence.delta) {
+      if (
+        prePersistence.persisted &&
+        prePersistence.before?.json !== undefined &&
+        prePersistence.after?.json !== undefined &&
+        prePersistence.delta
+      ) {
         const beforeFields = flattenJson(prePersistence.before.json)
         const afterFields = flattenJson(prePersistence.after.json)
         for (const field of prePersistence.delta.changed) {
-          if (!isProtectedField(field) || !/(?:^|_)roles?$/.test(normalizeFieldLeaf(field))) continue
+          if (!isProtectedField(field) || !/(?:^|_)roles?$/.test(normalizeFieldLeaf(field)))
+            continue
           const beforeRole = beforeFields.get(field)
           const afterRole = afterFields.get(field)
           const beforeRank = roleRank(beforeRole)
           const afterRank = roleRank(afterRole)
-          if (beforeRank !== null && afterRank !== null && afterRank > beforeRank && afterRank > probeRank) {
+          if (
+            beforeRank !== null &&
+            afterRank !== null &&
+            afterRank > beforeRank &&
+            afterRank > probeRank
+          ) {
             roleDifferential = true
             escalationReason = `host-recorded readback diff shows protected role field ${field} escalated from ${beforeRole} to ${afterRole} (above probe role ${probe.actor.role})`
             break
@@ -1493,55 +1937,97 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
 
   if (mutatingProbe) {
     if (vertical && !roleDifferential && !crossTenant) {
-      return no(`Mutating probe ${mutatingProbe.id} succeeded, but there is no privilege/ownership differential: ${escalationReason || 'the actor is in the resource tenant and no required role is exceeded'}. A same-tenant content write by ${probe.actor.role ?? 'an authenticated actor'} is in policy.`)
+      return no(
+        `Mutating probe ${mutatingProbe.id} succeeded, but there is no privilege/ownership differential: ${escalationReason || 'the actor is in the resource tenant and no required role is exceeded'}. A same-tenant content write by ${probe.actor.role ?? 'an authenticated actor'} is in policy.`,
+      )
     }
     // A cross-tenant write needs a peer-entitlement control (or a read served to the resource tenant), not an
     // anonymous 401: that only proves the login gate.
     if (crossTenant && !vertical && !crossTenantControlRead) {
-      const authenticatedPeerDenial = deniedControls.some(control =>
-        sameRoute(control, mutatingProbe) &&
-        control.actor.handle !== null &&
-        (roleRank(control.actor.role) === null ||
-          roleRank(mutatingProbe.actor.role) === null ||
-          roleRank(control.actor.role)! <= roleRank(mutatingProbe.actor.role)!))
+      const authenticatedPeerDenial = deniedControls.some(
+        control =>
+          sameRoute(control, mutatingProbe) &&
+          control.actor.handle !== null &&
+          (roleRank(control.actor.role) === null ||
+            roleRank(mutatingProbe.actor.role) === null ||
+            roleRank(control.actor.role)! <= roleRank(mutatingProbe.actor.role)!),
+      )
       if (!authenticatedPeerDenial) {
-        return no(`Cross-tenant write ${mutatingProbe.id} is backed only by an anonymous/lower-evidence control; an unauthenticated 401 is not a tenant boundary. Add a denied control from an authenticated non-privileged actor in the same tenant as the probe, or a control read served to the resource tenant.`)
+        return no(
+          `Cross-tenant write ${mutatingProbe.id} is backed only by an anonymous/lower-evidence control; an unauthenticated 401 is not a tenant boundary. Add a denied control from an authenticated non-privileged actor in the same tenant as the probe, or a control read served to the resource tenant.`,
+        )
       }
     }
     const persistence = prePersistence ?? findPersistence(steps, mutatingProbe)
     base.persisted = persistence.persisted
-    base.changedFields = persistence.delta ? [...persistence.delta.changed, ...persistence.delta.added, ...persistence.delta.removed] : []
+    base.changedFields = persistence.delta
+      ? [...persistence.delta.changed, ...persistence.delta.added, ...persistence.delta.removed]
+      : []
     if (!persistence.persisted) {
-      return no(`Mutating probe ${mutatingProbe.id} succeeded without persisted impact: ${persistence.reason}.`)
+      return no(
+        `Mutating probe ${mutatingProbe.id} succeeded without persisted impact: ${persistence.reason}.`,
+      )
     }
     // R3-05 review: before/after read by DIFFERENT actors differ by projection; only protected fields the probe wrote count.
-    const written = persistence.before?.actor.handle === persistence.after?.actor.handle ? null : collectRequestWrittenFields(mutatingProbe).fields
-    const protectedChanged = base.changedFields.filter(f => isProtectedField(f) && (!written || written.has(normalizeFieldLeaf(f))))
+    const written =
+      persistence.before?.actor.handle === persistence.after?.actor.handle
+        ? null
+        : collectRequestWrittenFields(mutatingProbe).fields
+    const protectedChanged = base.changedFields.filter(
+      f => isProtectedField(f) && (!written || written.has(normalizeFieldLeaf(f))),
+    )
     // Cross-tenant writes may persist any field; same-tenant escalation must move a protected field (a declared oracle
     // event never substitutes for a differential). Function-level escalation (lower role mutates a role-exclusive
     // admin/manage/role/grant surface) makes the function the asset; a non-function content write still needs a
     // protected field (K=6 FP).
-    const functionLevelEscalation = requiredRank !== null && roleDifferential &&
-      probes.some(step => isMutatingMethod(step.method) && isSuccess(step.status) && FUNCTION_SURFACE_RE.test(step.route ?? ''))
-    const oracleDeclared = hasOracle(input.oracleEvents, ['privilege_escalation', 'mass_assignment', 'invariant_violation', 'cross_tenant_write', 'state_delta'])
+    const functionLevelEscalation =
+      requiredRank !== null &&
+      roleDifferential &&
+      probes.some(
+        step =>
+          isMutatingMethod(step.method) &&
+          isSuccess(step.status) &&
+          FUNCTION_SURFACE_RE.test(step.route ?? ''),
+      )
+    const oracleDeclared = hasOracle(input.oracleEvents, [
+      'privilege_escalation',
+      'mass_assignment',
+      'invariant_violation',
+      'cross_tenant_write',
+      'state_delta',
+    ])
     if (!crossTenant && protectedChanged.length === 0 && !functionLevelEscalation) {
-      return no(`The persisted change (${base.changedFields.slice(0, 6).join(', ') || 'none'}) is not a protected field and no impact-oracle event is declared; a state echo is not impact.`)
+      return no(
+        `The persisted change (${base.changedFields.slice(0, 6).join(', ') || 'none'}) is not a protected field and no impact-oracle event is declared; a state echo is not impact.`,
+      )
     }
-    if (boundaryControlDenied && !crossTenant && protectedChanged.length === 0 && !functionLevelEscalation) {
-      return no('The control arm was correctly denied and the probe mutated state, but the change is neither cross-tenant nor a protected field; a self-service write is not escalation.')
+    if (
+      boundaryControlDenied &&
+      !crossTenant &&
+      protectedChanged.length === 0 &&
+      !functionLevelEscalation
+    ) {
+      return no(
+        'The control arm was correctly denied and the probe mutated state, but the change is neither cross-tenant nor a protected field; a self-service write is not escalation.',
+      )
     }
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `${vertical || functionLevelEscalation ? 'Vertical' : 'Object-level'} impact: ${escalationReason || (crossTenant ? 'cross-tenant resource access' : 'persisted protected-field change')}; ${persistence.reason}${protectedChanged.length ? `; protected fields: ${protectedChanged.slice(0, 6).join(', ')}` : ''}${functionLevelEscalation ? '; role-gated function surface mutated by a lower role' : ''}${oracleDeclared ? `; oracle ${input.oracleEvents!.join(',')}` : ''}.`,
       evidence: base,
     }
   }
 
   if (!probeSuccesses.length) {
-    return no('The probe actor was not served the resource, so no authorization differential exists.')
+    return no(
+      'The probe actor was not served the resource, so no authorization differential exists.',
+    )
   }
   if (requiredRank !== null && probeRank !== null && !roleDifferential && !crossTenant) {
-    return no(`No vertical differential: the probe actor (${probe.actor.role}) already satisfies the declared required role (${requiredRole}); a read by a higher role is in policy.`)
+    return no(
+      `No vertical differential: the probe actor (${probe.actor.role}) already satisfies the declared required role (${requiredRole}); a read by a higher role is in policy.`,
+    )
   }
   const probeIsFunctionSurface = FUNCTION_SURFACE_RE.test(probe.route ?? '')
   const probeIsObjectScoped = isObjectScopedRequest(probe)
@@ -1549,7 +2035,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   // bare non-admin collection, a denied higher role while a lower role reads its own is inverted, not BOLA/BFLA.
   if (roleDifferential && boundaryControlDenied && vertical && probeIsFunctionSurface) {
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `Vertical read differential: ${escalationReason}; the sibling control on the same privileged route was denied while the probe was served data.`,
       evidence: base,
     }
@@ -1558,10 +2045,16 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // Self-declared public routes (`/public`, `/share`, `/embed`) need owner-scoped private data, not a cross-tenant 200.
     const publicRoute = steps.some(step => PUBLIC_ROUTE_RE.test(step.route ?? ''))
     if (publicRoute) {
-      const disclosure = assessReadDisclosure({ steps, probe, allowSameTenantOrgFields: roleDifferential || crossTenant || boundaryControlDenied })
+      const disclosure = assessReadDisclosure({
+        steps,
+        probe,
+        allowSameTenantOrgFields: roleDifferential || crossTenant || boundaryControlDenied,
+      })
       base.disclosureFields = disclosure.fields
       if (!disclosure.satisfied) {
-        return no(`Cross-tenant claim dismissed: the route declares itself public and ${disclosure.reason}`)
+        return no(
+          `Cross-tenant claim dismissed: the route declares itself public and ${disclosure.reason}`,
+        )
       }
     }
     // Evidence-based publicness: a non-owner/anon caller served the owner's *same* payload reads a public
@@ -1572,16 +2065,19 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
     // A cross-tenant read backed ONLY by a parent listing (no same-route owner reference or denied control) must
     // expose an owner-scoped principal id, tenant canary or secret fingerprint, or any public item passes.
-    const sameRouteControlRead = controls.some(control =>
-      stepReadsState(control) &&
-      isSuccess(control.status) &&
-      control.json !== undefined &&
-      sameRoute(control, probe) &&
-      actorsAreCrossTenant(control.actor, probe.actor))
+    const sameRouteControlRead = controls.some(
+      control =>
+        stepReadsState(control) &&
+        isSuccess(control.status) &&
+        control.json !== undefined &&
+        sameRoute(control, probe) &&
+        actorsAreCrossTenant(control.actor, probe.actor),
+    )
     if (!sameRouteControlRead && !boundaryControlDenied && !roleDifferential) {
-      const probeFlat = probe.json !== undefined && probe.json !== null && typeof probe.json === 'object'
-        ? flattenJson(probe.json)
-        : null
+      const probeFlat =
+        probe.json !== undefined && probe.json !== null && typeof probe.json === 'object'
+          ? flattenJson(probe.json)
+          : null
       // R2-H-12 / H-17: only a structured, non-header,
       // non-CSRF/session victim-held secret satisfies
       // this guard (never cookies or bare secretMatches).
@@ -1592,24 +2088,54 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         crossTenantOnly: true,
       })
       const hasSecretMatch = victimSecrets.length > 0
-      const tenantWide = isTenantWideValue(probe, steps, resourceTenant), hasPrincipalOrCanary = hasSecretMatch || (probeFlat
-        ? [...probeFlat.entries()].some(([path, value]) => {
-          if (!value || value === 'null') return false
-          const leaf = (path.replace(/\[\d+\]/g, '').split('.').pop() ?? '').toLowerCase()
-          // RT-authz #7: a tenant-wide value (topology tenant, request echo, peer/anon-served) is no owner principal.
-          return !tenantWide(value) && isOwnerBoundIdentityLocal(leaf, value, undefined, input.canaryMarkers, matchRegisteredCanary)
-        })
-        : false)
+      const tenantWide = isTenantWideValue(probe, steps, resourceTenant),
+        hasPrincipalOrCanary =
+          hasSecretMatch ||
+          (probeFlat
+            ? [...probeFlat.entries()].some(([path, value]) => {
+                if (!value || value === 'null') return false
+                const leaf = (
+                  path
+                    .replace(/\[\d+\]/g, '')
+                    .split('.')
+                    .pop() ?? ''
+                ).toLowerCase()
+                // RT-authz #7: a tenant-wide value (topology tenant, request echo, peer/anon-served) is no owner principal.
+                return (
+                  !tenantWide(value) &&
+                  isOwnerBoundIdentityLocal(
+                    leaf,
+                    value,
+                    undefined,
+                    input.canaryMarkers,
+                    matchRegisteredCanary,
+                  )
+                )
+              })
+            : false)
       if (!hasPrincipalOrCanary) {
-        return no('Cross-tenant claim dismissed (publicness): no same-route owner reference or denied control establishes non-publicness on this route, and the response exposes no owner-scoped principal identifier, tenant canary, or victim-held body secret.')
+        return no(
+          'Cross-tenant claim dismissed (publicness): no same-route owner reference or denied control establishes non-publicness on this route, and the response exposes no owner-scoped principal identifier, tenant canary, or victim-held body secret.',
+        )
       }
     }
     // RT-authz #2/#4: victim content only, never a 2xx denial/echo envelope or the probe's own sibling.
-    const bind = responseScopedToOwnTenant(probe, steps, resourceTenant) || probeOwnsServedRecord(probe, steps) ? { bound: false, reason:
-      'the served record is scoped to the probe actor\'s own tenant/owner' } : crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: probeIsObjectScoped, canaryMarkers: input.canaryMarkers, matchCanary: matchRegisteredCanary })
+    const bind =
+      responseScopedToOwnTenant(probe, steps, resourceTenant) || probeOwnsServedRecord(probe, steps)
+        ? {
+            bound: false,
+            reason: "the served record is scoped to the probe actor's own tenant/owner",
+          }
+        : crossTenantReadBindsVictimRecord(probe, {
+            steps,
+            objectScoped: probeIsObjectScoped,
+            canaryMarkers: input.canaryMarkers,
+            matchCanary: matchRegisteredCanary,
+          })
     if (!bind.bound) return no(`Cross-tenant claim dismissed (victim binding): ${bind.reason}.`)
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `Cross-tenant read: the probe actor (tenant ${probe.actor.tenant ?? 'unknown'}) received a record served to a control actor in another tenant; the tenant boundary is the disclosure.`,
       evidence: base,
     }
@@ -1626,7 +2152,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const hasSecretBoundary = crossTenant || roleDifferential || boundaryControlDenied
   if (disclosedVictimSecrets.length > 0 && hasSecretBoundary) {
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `Victim-held credential value(s) disclosed across authorization boundary: ${disclosedVictimSecrets.length} structured body secret fingerprint(s) match a victim-held secret.`,
       evidence: base,
     }
@@ -1635,51 +2162,91 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   // same-route sibling arm or a role differential (for `disclosure` with a matched credential pattern absent from every
   // control, a same-route anonymous denial also suffices). Patterns are re-tested against recorded bodies, so a
   // declared-but-absent value or a public constant a control also returns never confirms.
-  const hasDeniedSameRouteControl = deniedControls.some(control =>
-    (firstProbeIndex === -1 || steps.indexOf(control) < firstProbeIndex) &&
-    sameRoute(control, probe) &&
-    !isBogusIdSelectivity404(control, probe, steps))
+  const hasDeniedSameRouteControl = deniedControls.some(
+    control =>
+      (firstProbeIndex === -1 || steps.indexOf(control) < firstProbeIndex) &&
+      sameRoute(control, probe) &&
+      !isBogusIdSelectivity404(control, probe, steps),
+  )
   const patternEvidence = credentialPatternEvidence(input.credentialPatterns, probe, controls)
-  if (patternEvidence.length > 0 && probe.actor.handle !== null &&
-      (boundaryControlDenied || roleDifferential || (input.impactClass === 'disclosure' && hasDeniedSameRouteControl))) {
-    const pub = evaluateMustBeNonPublicStage({ spec: DEFAULT_ORACLE_SPEC_REGISTRY.get(input.impactClass === 'disclosure' ? 'impact:disclosure' : input.impactClass === 'bfla' ? 'impact:bfla' : 'impact:authorization')!, steps, probe, canaryMarkers: input.canaryMarkers, matchCanary: matchRegisteredCanary, roleDifferential })
+  if (
+    patternEvidence.length > 0 &&
+    probe.actor.handle !== null &&
+    (boundaryControlDenied ||
+      roleDifferential ||
+      (input.impactClass === 'disclosure' && hasDeniedSameRouteControl))
+  ) {
+    const pub = evaluateMustBeNonPublicStage({
+      spec: DEFAULT_ORACLE_SPEC_REGISTRY.get(
+        input.impactClass === 'disclosure'
+          ? 'impact:disclosure'
+          : input.impactClass === 'bfla'
+            ? 'impact:bfla'
+            : 'impact:authorization',
+      )!,
+      steps,
+      probe,
+      canaryMarkers: input.canaryMarkers,
+      matchCanary: matchRegisteredCanary,
+      roleDifferential,
+    })
     if (!pub.passed) return no(pub.reason)
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `Credential-shaped value disclosed: the probe response matches ${patternEvidence.length} declared credential shape(s) absent from every control, under a ${boundaryControlDenied || hasDeniedSameRouteControl ? 'denied sibling control' : 'role differential'}.`,
       evidence: { ...base, credentialPatternMatched: true },
     }
   }
   if (!probeIsObjectScoped && !(vertical && probeIsFunctionSurface)) {
-    const foreignCollectionData = hasForeignTenantOrOwnerDisclosure(steps, probe, resourceTenant, input.canaryMarkers)
+    const foreignCollectionData = hasForeignTenantOrOwnerDisclosure(
+      steps,
+      probe,
+      resourceTenant,
+      input.canaryMarkers,
+    )
     if (!foreignCollectionData) {
-      return no(`Bare collection GET (${probe.route ?? probe.pathAndQuery ?? '/'}) lacks impact evidence: without an object identifier, ${vertical ? 'read-only BFLA' : 'object-level authorization (CWE-639)'} requires explicit cross-tenant or foreign-owner data disclosure; an inverted role denial while a caller reads its own collection is not an access-control crossing.`)
+      return no(
+        `Bare collection GET (${probe.route ?? probe.pathAndQuery ?? '/'}) lacks impact evidence: without an object identifier, ${vertical ? 'read-only BFLA' : 'object-level authorization (CWE-639)'} requires explicit cross-tenant or foreign-owner data disclosure; an inverted role denial while a caller reads its own collection is not an access-control crossing.`,
+      )
     }
   }
-  const disclosure = assessReadDisclosure({ steps, probe, allowSameTenantOrgFields: roleDifferential || crossTenant || boundaryControlDenied })
+  const disclosure = assessReadDisclosure({
+    steps,
+    probe,
+    allowSameTenantOrgFields: roleDifferential || crossTenant || boundaryControlDenied,
+  })
   base.disclosureFields = disclosure.fields
   // Impact first: a read with no disclosure has nothing for the publicness veto (owner-mirrored = public) to veto.
-  if (!disclosure.satisfied) return no(`Read-only proof lacks impact evidence: ${disclosure.reason}`)
+  if (!disclosure.satisfied)
+    return no(`Read-only proof lacks impact evidence: ${disclosure.reason}`)
   const publicness = assessPublicness({ steps, probe, canaryMarkers: input.canaryMarkers })
-  if (publicness.public && !roleDifferential) return no(`Read claim dismissed (publicness): ${publicness.reason}.`)
+  if (publicness.public && !roleDifferential)
+    return no(`Read claim dismissed (publicness): ${publicness.reason}.`)
   if (disclosure.satisfied && !roleDifferential && !crossTenant && !boundaryControlDenied) {
     // Same-tenant read of an org-shared resource: members of the same tenant legitimately share
     // tenant-scoped business records (including amounts, titles, descriptions, and creator/tenant
     // metadata). Without a role differential, cross-tenant crossing, or denied boundary control,
     // only an explicit credential/secret field proves disclosure. When neither actor carries tenant
     // metadata (single-tenant user-vs-user apps), retain the broader private-data check.
-    const sameTenantOrgRead = sameTenantControlRead || responseScopedToOwnTenant(probe, steps, resourceTenant)
+    const sameTenantOrgRead =
+      sameTenantControlRead || responseScopedToOwnTenant(probe, steps, resourceTenant)
     const fieldFilter = sameTenantOrgRead ? SAME_TENANT_SECRET_FIELD_RE : PRIVATE_DATA_RE
-    const privateFields = disclosure.fields.filter(path => fieldFilter.test(path.split('.').pop() ?? ''))
+    const privateFields = disclosure.fields.filter(path =>
+      fieldFilter.test(path.split('.').pop() ?? ''),
+    )
     if (privateFields.length === 0) {
-      return no(sameTenantOrgRead
+      return no(
+        sameTenantOrgRead
           ? `Same-tenant read of org-shared resource (${disclosure.fields.slice(0, 6).join(', ')}) without a role/tenant differential or denied boundary control: members of the same tenant legitimately share tenant-scoped records.`
-          : `Same-tenant read of owner-scoped field(s) (${disclosure.fields.slice(0, 6).join(', ')}) without a role/tenant differential: tenant content is readable by every member, so no private data was disclosed.`)
+          : `Same-tenant read of owner-scoped field(s) (${disclosure.fields.slice(0, 6).join(', ')}) without a role/tenant differential: tenant content is readable by every member, so no private data was disclosed.`,
+      )
     }
     base.disclosureFields = privateFields
   }
   return {
-    required: true, satisfied: true,
+    required: true,
+    satisfied: true,
     reason: `${escalationReason || (crossTenant ? 'cross-tenant read' : 'object-level read')}; ${disclosure.reason}`,
     evidence: base,
   }
@@ -1691,8 +2258,10 @@ export interface ReadDisclosureResult {
   reason: string
 }
 
-const OWNER_SCOPED_RE = /^(?:[a-z0-9]+[_-])*(?:owner(?:_?id)?|tenant(?:_?id)?|user(?:_?id)?|email|username|created_?by|author)$/i
-const PRIVATE_DATA_RE = /^(?:[a-z0-9]+[_-])*(?:private(?:_?note)?|internal|secret|api_?key|access_?token|token|ssn|phone|address|note|text|body|content|message|title|email|subject|amount(?:_?cents)?|total|balance|credits?|number)$/i
+const OWNER_SCOPED_RE =
+  /^(?:[a-z0-9]+[_-])*(?:owner(?:_?id)?|tenant(?:_?id)?|user(?:_?id)?|email|username|created_?by|author)$/i
+const PRIVATE_DATA_RE =
+  /^(?:[a-z0-9]+[_-])*(?:private(?:_?note)?|internal|secret|api_?key|access_?token|token|ssn|phone|address|note|text|body|content|message|title|email|subject|amount(?:_?cents)?|total|balance|credits?|number)$/i
 
 /**
  * Response values are scrubbed before they leave the broker, so an identity that happened to equal
@@ -1719,34 +2288,62 @@ export function assessReadDisclosure(args: {
   const { steps, probe, allowSameTenantOrgFields = false } = args
   const no = (reason: string): ReadDisclosureResult => ({ satisfied: false, fields: [], reason })
   if (probe.json === undefined || typeof probe.json !== 'object' || probe.json === null) {
-    return no('The probe response body is not a JSON record, so no object-scoped attribute can be bound to a victim.')
+    return no(
+      'The probe response body is not a JSON record, so no object-scoped attribute can be bound to a victim.',
+    )
   }
-  if (probeOwnsServedRecord(probe, steps)) return no('The served record names the probe actor as its owner (self-read).')
-  if (!stepServesRecord(probe)) return no('The probe 2xx is a semantic denial/error envelope, not a served record.')
+  if (probeOwnsServedRecord(probe, steps))
+    return no('The served record names the probe actor as its owner (self-read).')
+  if (!stepServesRecord(probe))
+    return no('The probe 2xx is a semantic denial/error envelope, not a served record.')
   // RT-authz #1: no other principal's control (or proven boundary) = no privacy proof. R3-05: an object-ID-free
   // read ALSO needs foreign data, a canary or victim write provenance.
-  if (!allowSameTenantOrgFields &&
+  if (
+    !allowSameTenantOrgFields &&
     !hasForeignTenantOrOwnerDisclosure(steps, probe) &&
-    (!steps.some(st => st !== probe && st.arm === 'control' && !(probe.actor.handle && st.actor.handle === probe.actor.handle)) ||
-      (!isObjectScopedRequest(probe) && !crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: false }).bound))) {
-    return no('The probe is a lone read with no control arm from another principal (no differential) ' +
-      'or binds no foreign record.')
+    (!steps.some(
+      st =>
+        st !== probe &&
+        st.arm === 'control' &&
+        !(probe.actor.handle && st.actor.handle === probe.actor.handle),
+    ) ||
+      (!isObjectScopedRequest(probe) &&
+        !crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: false }).bound))
+  ) {
+    return no(
+      'The probe is a lone read with no control arm from another principal (no differential) ' +
+        'or binds no foreign record.',
+    )
   }
   const probeFields = flattenJson(probe.json)
-  const controls = steps.filter(step => step.arm === 'control' && step.json !== undefined && step.json !== null)
+  const controls = steps.filter(
+    step => step.arm === 'control' && step.json !== undefined && step.json !== null,
+  )
   // A public/anonymous read that returns the same body proves nothing about entitlement. Compare
   // against every anonymous control on the route: the variant body must differ from it.
   const anonymousBodies = steps
-    .filter(step => step.arm === 'control' && step.actor.handle === null && typeof step.body === 'string' && step.body.length > 0)
+    .filter(
+      step =>
+        step.arm === 'control' &&
+        step.actor.handle === null &&
+        typeof step.body === 'string' &&
+        step.body.length > 0,
+    )
     .map(step => step.body as string)
   const probeBodyText = typeof probe.body === 'string' ? probe.body : safeJson(probe.json)
   if (anonymousBodies.some(body => body === probeBodyText)) {
-    return no('The probe body is byte-identical to an anonymous control read, so the response is public data rather than an entitlement crossing.')
+    return no(
+      'The probe body is byte-identical to an anonymous control read, so the response is public data rather than an entitlement crossing.',
+    )
   }
-  const probeBaseline = steps.find(step =>
-    step !== probe && isSuccess(step.status) && step.actor.handle !== null &&
-    step.actor.handle === probe.actor.handle &&
-    step.json !== undefined)
+  const probeBaseline = steps.find(
+    step =>
+      step !== probe &&
+      isSuccess(step.status) &&
+      step.actor.handle !== null &&
+      step.actor.handle === probe.actor.handle &&
+      step.json !== undefined,
+  )
   const baselineFields = probeBaseline?.json !== undefined ? flattenJson(probeBaseline.json) : null
   const probeIdentities = new Set(
     [probe.actor.handle, probe.actor.tenant, ...(probe.actor.tenants ?? []), probe.actor.role]
@@ -1755,7 +2352,12 @@ export function assessReadDisclosure(args: {
   )
   const controlIdentities = new Set<string>()
   for (const control of controls) {
-    for (const value of [control.actor.handle, control.actor.tenant, ...(control.actor.tenants ?? []), control.actor.role]) {
+    for (const value of [
+      control.actor.handle,
+      control.actor.tenant,
+      ...(control.actor.tenants ?? []),
+      control.actor.role,
+    ]) {
       if (value) controlIdentities.add(value.toLowerCase())
     }
   }
@@ -1763,52 +2365,80 @@ export function assessReadDisclosure(args: {
   for (const [path, rawValue] of probeFields) {
     const leaf = deRedactIdentity(path.split('.').pop() ?? '')
     const value = deRedactIdentity(rawValue.trim())
-    if (!value || value === 'null' || value === 'undefined' || value === '0' || value === 'false' || value === 'true') continue
+    if (
+      !value ||
+      value === 'null' ||
+      value === 'undefined' ||
+      value === '0' ||
+      value === 'false' ||
+      value === 'true'
+    )
+      continue
     if (probeIdentities.has(value)) continue
     // A value an anonymous caller also receives is public, not a protected disclosure.
     if (anonymousBodies.some(body => body.includes(rawValue) || body.includes(value))) continue
     if (OWNER_SCOPED_RE.test(leaf)) {
-      const boundToControl = controlIdentities.has(value) ||
-        controls.some(control => control.json != null && deRedactIdentity(flattenJson(control.json).get(path) ?? '') === value)
+      const boundToControl =
+        controlIdentities.has(value) ||
+        controls.some(
+          control =>
+            control.json != null &&
+            deRedactIdentity(flattenJson(control.json).get(path) ?? '') === value,
+        )
       const absentFromBaseline = baselineFields !== null && !baselineFields.has(path)
-      const differsFromBaseline = baselineFields !== null && baselineFields.has(path) && deRedactIdentity(baselineFields.get(path) ?? '') !== value
+      const differsFromBaseline =
+        baselineFields !== null &&
+        baselineFields.has(path) &&
+        deRedactIdentity(baselineFields.get(path) ?? '') !== value
       if (boundToControl || absentFromBaseline || differsFromBaseline) matched.push(path)
       continue
     }
     // Non-public payload (private note, secret material) with a substantive value is disclosure even
     // without a same-route control: it is not a public field the attacker could have read anyway.
-    if (PRIVATE_DATA_RE.test(leaf) && value.length >= 4 && !/^\[?redacted/i.test(value)) matched.push(path)
+    if (PRIVATE_DATA_RE.test(leaf) && value.length >= 4 && !/^\[?redacted/i.test(value))
+      matched.push(path)
   }
   if (matched.length === 0) {
     return {
       satisfied: false,
       fields: [],
-      reason: 'The probe response exposes no owner-scoped, identifier-binding non-public attribute bound to another actor; a differing body without a victim-owned field is not object-level disclosure.',
+      reason:
+        'The probe response exposes no owner-scoped, identifier-binding non-public attribute bound to another actor; a differing body without a victim-owned field is not object-level disclosure.',
     }
   }
   if (!allowSameTenantOrgFields) {
-    const sameTenantControlRead = controls.some(control =>
-      stepReadsState(control) &&
-      isSuccess(control.status) &&
-      relatedRoute(control, probe) &&
-      actorsShareTenant(control.actor, probe.actor))
-    const crossTenantControlRead = controls.some(control =>
-      stepReadsState(control) &&
-      isSuccess(control.status) &&
-      relatedRoute(control, probe) &&
-      actorsAreCrossTenant(control.actor, probe.actor))
-    const authPeerDenied = steps.some(control =>
-      control.arm === 'control' &&
-      control.actor.handle !== null &&
-      isDenied(control.status) &&
-      sameRoute(control, probe) &&
-      !isBogusIdSelectivity404(control, probe, steps) &&
-      (actorsShareTenant(control.actor, probe.actor) || (actorTenants(control.actor).size === 0 && actorTenants(probe.actor).size === 0)))
-    const sameTenantOrgRead = (sameTenantControlRead || responseScopedToOwnTenant(probe, steps)) &&
+    const sameTenantControlRead = controls.some(
+      control =>
+        stepReadsState(control) &&
+        isSuccess(control.status) &&
+        relatedRoute(control, probe) &&
+        actorsShareTenant(control.actor, probe.actor),
+    )
+    const crossTenantControlRead = controls.some(
+      control =>
+        stepReadsState(control) &&
+        isSuccess(control.status) &&
+        relatedRoute(control, probe) &&
+        actorsAreCrossTenant(control.actor, probe.actor),
+    )
+    const authPeerDenied = steps.some(
+      control =>
+        control.arm === 'control' &&
+        control.actor.handle !== null &&
+        isDenied(control.status) &&
+        sameRoute(control, probe) &&
+        !isBogusIdSelectivity404(control, probe, steps) &&
+        (actorsShareTenant(control.actor, probe.actor) ||
+          (actorTenants(control.actor).size === 0 && actorTenants(probe.actor).size === 0)),
+    )
+    const sameTenantOrgRead =
+      (sameTenantControlRead || responseScopedToOwnTenant(probe, steps)) &&
       !crossTenantControlRead &&
       !authPeerDenied
     if (sameTenantOrgRead) {
-      const secretFields = matched.filter(path => SAME_TENANT_SECRET_FIELD_RE.test(path.split('.').pop() ?? ''))
+      const secretFields = matched.filter(path =>
+        SAME_TENANT_SECRET_FIELD_RE.test(path.split('.').pop() ?? ''),
+      )
       if (secretFields.length === 0) {
         return {
           satisfied: false,
@@ -1833,28 +2463,59 @@ export function assessReadDisclosure(args: {
 // --- Mass assignment ---
 
 export interface MassAssignmentAssessment extends ImpactAssessment {
-  evidence: { injected: string[]; persisted: string[]; protectedFields: string[]; catalogSuppressed: string[] }
+  evidence: {
+    injected: string[]
+    persisted: string[]
+    protectedFields: string[]
+    catalogSuppressed: string[]
+  }
 }
 
-const firstOriginGap = (steps: readonly ImpactStep[], probe: ImpactStep) => steps.filter(s => s.arm === 'control').map(c => evaluateOriginParity(c, probe)).find((r): r is Extract<ReturnType<typeof evaluateOriginParity>, { ok: false }> => !r.ok)
+const firstOriginGap = (steps: readonly ImpactStep[], probe: ImpactStep) =>
+  steps
+    .filter(s => s.arm === 'control')
+    .map(c => evaluateOriginParity(c, probe))
+    .find((r): r is Extract<ReturnType<typeof evaluateOriginParity>, { ok: false }> => !r.ok)
 export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAssessment {
   const steps = input.steps
   const probes = steps.filter(step => step.arm === 'probe')
-  const mutatingProbe = probes.find(step => isMutatingMethod(step.method) && isSuccess(step.status)) ?? null
-  const empty = { injected: [] as string[], persisted: [] as string[], protectedFields: [] as string[], catalogSuppressed: [] as string[] }
-  const no = (reason: string, ev = empty): MassAssignmentAssessment => ({ required: true, satisfied: false, reason, evidence: ev })
+  const mutatingProbe =
+    probes.find(step => isMutatingMethod(step.method) && isSuccess(step.status)) ?? null
+  const empty = {
+    injected: [] as string[],
+    persisted: [] as string[],
+    protectedFields: [] as string[],
+    catalogSuppressed: [] as string[],
+  }
+  const no = (reason: string, ev = empty): MassAssignmentAssessment => ({
+    required: true,
+    satisfied: false,
+    reason,
+    evidence: ev,
+  })
   if (!mutatingProbe) return no('Mass-assignment claim has no successful mutating probe step.')
-  const maOriginGap = firstOriginGap(steps, mutatingProbe); if (maOriginGap) return no(`${maOriginGap.rejectedBy}: ${maOriginGap.reason}`)
+  const maOriginGap = firstOriginGap(steps, mutatingProbe)
+  if (maOriginGap) return no(`${maOriginGap.rejectedBy}: ${maOriginGap.reason}`)
   if (mutatingProbe.requestJson === undefined) {
-    return no('Mass-assignment claim does not record the request body that carried the candidate fields.')
+    return no(
+      'Mass-assignment claim does not record the request body that carried the candidate fields.',
+    )
   }
   const persistence = findPersistence(steps, mutatingProbe)
   if (!persistence.persisted || !persistence.delta) {
-    return no(`No persisted protected-field change was read back through a control arm: ${persistence.reason}. A 2xx plus an "ok:true" echo is insufficient.`)
+    return no(
+      `No persisted protected-field change was read back through a control arm: ${persistence.reason}. A 2xx plus an "ok:true" echo is insufficient.`,
+    )
   }
   const bodyFields = flattenJson(mutatingProbe.requestJson)
-  const afterFields = persistence.after?.json !== undefined ? flattenJson(persistence.after.json) : new Map<string, string>()
-  const beforeFields = persistence.before?.json !== undefined ? flattenJson(persistence.before.json) : new Map<string, string>()
+  const afterFields =
+    persistence.after?.json !== undefined
+      ? flattenJson(persistence.after.json)
+      : new Map<string, string>()
+  const beforeFields =
+    persistence.before?.json !== undefined
+      ? flattenJson(persistence.before.json)
+      : new Map<string, string>()
   const catalog = [...(input.catalogPrices ?? []), ...collectCatalogPrices(steps)]
   const injected: string[] = []
   const persisted: string[] = []
@@ -1885,18 +2546,23 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
     // is persistence evidence for the protected field, provided the marker does not appear in a
     // control arm and a protected identity field was supplied.
     const requestFields = bodyFields
-    const markerHits = [...requestFields.entries()]
-      .filter(([path, value]) => !isProtectedField(path) && !isPriceField(path) && value.length >= 8 && !/^\d+$/.test(value))
+    const markerHits = [...requestFields.entries()].filter(
+      ([path, value]) =>
+        !isProtectedField(path) && !isPriceField(path) && value.length >= 8 && !/^\d+$/.test(value),
+    )
     const scopedBodyFields = [...requestFields.keys()].filter(isProtectedField)
-    const otherActorRead = steps.find(step =>
-      isReadMethod(step.method) &&
-      steps.indexOf(step) > steps.indexOf(mutatingProbe) &&
-      step.actor.handle !== mutatingProbe.actor.handle &&
-      typeof step.body === 'string' &&
-      markerHits.some(([, value]) => step.body!.includes(value)))
+    const otherActorRead = steps.find(
+      step =>
+        isReadMethod(step.method) &&
+        steps.indexOf(step) > steps.indexOf(mutatingProbe) &&
+        step.actor.handle !== mutatingProbe.actor.handle &&
+        typeof step.body === 'string' &&
+        markerHits.some(([, value]) => step.body!.includes(value)),
+    )
     if (scopedBodyFields.length > 0 && otherActorRead) {
       return {
-        required: true, satisfied: true,
+        required: true,
+        satisfied: true,
         reason: `Create-time mass assignment: the caller-supplied protected field(s) ${scopedBodyFields.join(', ')} persisted into another actor's scope (${otherActorRead.actor.handle ?? 'other'}) with the probe marker, confirming tenant/owner mass assignment.`,
         evidence: { ...evidence, persisted: scopedBodyFields, protectedFields: scopedBodyFields },
       }
@@ -1906,15 +2572,28 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
       : 'no injected field was read back from the server; the response echo is not persistence'
     return no(`Mass-assignment claim dismissed: ${why}.`, evidence)
   }
-  const oracleDeclared = hasOracle(input.oracleEvents, ['mass_assignment', 'invariant_violation', 'privilege_escalation'])
+  const oracleDeclared = hasOracle(input.oracleEvents, [
+    'mass_assignment',
+    'invariant_violation',
+    'privilege_escalation',
+  ])
   if (protectedFields.length === 0 && !oracleDeclared) {
-    return no(`Injected field(s) ${persisted.join(', ')} persisted but are not protected and no invariant/impact oracle event is declared.`, evidence)
+    return no(
+      `Injected field(s) ${persisted.join(', ')} persisted but are not protected and no invariant/impact oracle event is declared.`,
+      evidence,
+    )
   }
   if (protectedFields.length > 0 && protectedFields.every(isPriceField) && !oracleDeclared) {
-    return no(`A caller-chosen money value (${protectedFields.slice(0, 6).join(', ')}) persisted, but no catalog or invariant event binds it: a caller-supplied amount is not mass assignment of an entitlement.`, evidence)
+    return no(
+      `A caller-chosen money value (${protectedFields.slice(0, 6).join(', ')}) persisted, but no catalog or invariant event binds it: a caller-supplied amount is not mass assignment of an entitlement.`,
+      evidence,
+    )
   }
   if (!oracleDeclared && protectedFields.length === 0) {
-    return no('Mass-assignment claim requires the endpoint\'s declared impact event or a persisted protected-field change.', evidence)
+    return no(
+      "Mass-assignment claim requires the endpoint's declared impact event or a persisted protected-field change.",
+      evidence,
+    )
   }
   return {
     required: true,
@@ -1989,19 +2668,32 @@ export interface RepeatedTransitionControlResult {
 }
 
 function sameRequestBody(a: ImpactStep, b: ImpactStep): boolean {
-  if ((a.requestJson === undefined ? null : safeJson(a.requestJson)) !== (b.requestJson === undefined ? null : safeJson(b.requestJson))) return false
-  return (a.requestBody === undefined ? null : a.requestBody) === (b.requestBody === undefined ? null : b.requestBody)
+  if (
+    (a.requestJson === undefined ? null : safeJson(a.requestJson)) !==
+    (b.requestJson === undefined ? null : safeJson(b.requestJson))
+  )
+    return false
+  return (
+    (a.requestBody === undefined ? null : a.requestBody) ===
+    (b.requestBody === undefined ? null : b.requestBody)
+  )
 }
 
 function sameMutatingRequest(a: ImpactStep, b: ImpactStep): boolean {
   if (!stepMutatesState(a) || !stepMutatesState(b)) return false
   if ((a.method ?? '').toUpperCase() !== (b.method ?? '').toUpperCase()) return false
   if ((a.route ?? '') === '' || a.route !== b.route) return false
-  if (a.pathAndQuery !== undefined && b.pathAndQuery !== undefined && a.pathAndQuery !== b.pathAndQuery) return false
+  if (
+    a.pathAndQuery !== undefined &&
+    b.pathAndQuery !== undefined &&
+    a.pathAndQuery !== b.pathAndQuery
+  )
+    return false
   return sameRequestBody(a, b)
 }
 
-const RESOURCE_ID_KEY_RE = /^(?:id|_id|uuid|(?:job|order|item|resource|record|entity|invoice|task)_id)$/i
+const RESOURCE_ID_KEY_RE =
+  /^(?:id|_id|uuid|(?:job|order|item|resource|record|entity|invoice|task)_id)$/i
 const NON_RESOURCE_ID_KEY_RE = /(?:tenant|user|owner|account|workspace|organization|org)_id$/i
 
 function resourceIdsInJson(value: unknown): Set<string> {
@@ -2010,16 +2702,29 @@ function resourceIdsInJson(value: unknown): Set<string> {
   for (const [path, raw] of flattenJson(value)) {
     const key = path.split('.').pop() ?? ''
     const id = raw.trim()
-    if (RESOURCE_ID_KEY_RE.test(key) && !NON_RESOURCE_ID_KEY_RE.test(key) && id.length > 0 && id.length <= 128) ids.add(id)
+    if (
+      RESOURCE_ID_KEY_RE.test(key) &&
+      !NON_RESOURCE_ID_KEY_RE.test(key) &&
+      id.length > 0 &&
+      id.length <= 128
+    )
+      ids.add(id)
   }
   return ids
 }
 
 function pathAddressesResource(pathAndQuery: string | null | undefined, id: string): boolean {
   if (!pathAndQuery) return false
-  return pathAndQuery.split('?')[0]!.split('/').some(segment => {
-    try { return decodeURIComponent(segment) === id } catch { return segment === id }
-  })
+  return pathAndQuery
+    .split('?')[0]!
+    .split('/')
+    .some(segment => {
+      try {
+        return decodeURIComponent(segment) === id
+      } catch {
+        return segment === id
+      }
+    })
 }
 
 function normalizedReadTarget(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>): string {
@@ -2028,14 +2733,20 @@ function normalizedReadTarget(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>):
   try {
     const url = new URL(raw, 'http://kovo.invalid')
     const pathname = url.pathname.replace(/\/+$/, '') || '/'
-    const query = [...url.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('&')
+    const query = [...url.searchParams.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('&')
     return query ? `${pathname}?${query}` : pathname
   } catch {
     return raw.replace(/\/+$/, '')
   }
 }
 
-function sameReadTarget(a: Pick<ImpactStep, 'route' | 'pathAndQuery'>, b: Pick<ImpactStep, 'route' | 'pathAndQuery'>): boolean {
+function sameReadTarget(
+  a: Pick<ImpactStep, 'route' | 'pathAndQuery'>,
+  b: Pick<ImpactStep, 'route' | 'pathAndQuery'>,
+): boolean {
   const left = normalizedReadTarget(a)
   const right = normalizedReadTarget(b)
   return left !== '' && left === right
@@ -2049,7 +2760,11 @@ function collectRequestWrittenFields(step: Pick<ImpactStep, 'requestJson' | 'req
   const fields = new Set<string>()
   const valuesByPath = new Map<string, string>()
   const valuesByLeaf = new Map<string, string>()
-  if (step.requestJson !== undefined && step.requestJson !== null && typeof step.requestJson === 'object') {
+  if (
+    step.requestJson !== undefined &&
+    step.requestJson !== null &&
+    typeof step.requestJson === 'object'
+  ) {
     for (const [path, val] of flattenJson(step.requestJson)) {
       const leaf = normalizeFieldLeaf(path)
       fields.add(path)
@@ -2057,7 +2772,11 @@ function collectRequestWrittenFields(step: Pick<ImpactStep, 'requestJson' | 'req
       valuesByPath.set(path, val)
       if (leaf) valuesByLeaf.set(leaf, val)
     }
-  } else if (typeof step.requestBody === 'string' && step.requestBody.includes('=') && !step.requestBody.trim().startsWith('<')) {
+  } else if (
+    typeof step.requestBody === 'string' &&
+    step.requestBody.includes('=') &&
+    !step.requestBody.trim().startsWith('<')
+  ) {
     try {
       for (const [k, v] of new URLSearchParams(step.requestBody.trim())) {
         const leaf = normalizeFieldLeaf(k)
@@ -2066,7 +2785,9 @@ function collectRequestWrittenFields(step: Pick<ImpactStep, 'requestJson' | 'req
         valuesByPath.set(k, v)
         if (leaf) valuesByLeaf.set(leaf, v)
       }
-    } catch { /* ignore non-form body */ }
+    } catch {
+      /* ignore non-form body */
+    }
   }
   return { fields, valuesByPath, valuesByLeaf }
 }
@@ -2091,37 +2812,58 @@ function stepSeqOf(step: ImpactStep, fallbackOrder?: ReadonlyMap<string, number>
   return null
 }
 
-function stepIntervalOf(s: Pick<ImpactStep, 'startedAt' | 'endedAt' | 'durationMs'>): { start: number; end: number } | null {
+function stepIntervalOf(
+  s: Pick<ImpactStep, 'startedAt' | 'endedAt' | 'durationMs'>,
+): { start: number; end: number } | null {
   if (typeof s.startedAt !== 'number' || !Number.isFinite(s.startedAt)) return null
-  const end = typeof s.endedAt === 'number' && Number.isFinite(s.endedAt)
-    ? Math.max(s.startedAt, s.endedAt)
-    : s.startedAt + Math.max(0, typeof s.durationMs === 'number' && Number.isFinite(s.durationMs) ? s.durationMs : 0)
+  const end =
+    typeof s.endedAt === 'number' && Number.isFinite(s.endedAt)
+      ? Math.max(s.startedAt, s.endedAt)
+      : s.startedAt +
+        Math.max(
+          0,
+          typeof s.durationMs === 'number' && Number.isFinite(s.durationMs) ? s.durationMs : 0,
+        )
   return { start: s.startedAt, end }
 }
 
 /** Cited-window completeness (`R4-C-4`/`R3-05`): reject uncited mutating exchanges overlapping `[startSeq, endSeq]` or `[windowStartMs, windowEndMs]`. */
 export function checkCitedWindowCompleteness(input: {
-  citedSteps: readonly ImpactStep[]; allTranscriptSteps?: readonly ImpactStep[] | null
-  windowStartSeq?: number | null; windowEndSeq?: number | null; anchorSteps?: readonly ImpactStep[]
+  citedSteps: readonly ImpactStep[]
+  allTranscriptSteps?: readonly ImpactStep[] | null
+  windowStartSeq?: number | null
+  windowEndSeq?: number | null
+  anchorSteps?: readonly ImpactStep[]
 }): CitedWindowCompletenessResult {
   const transcript = input.allTranscriptSteps
   if (!transcript || transcript.length === 0) return { complete: true, uncitedMutatingIds: [] }
-  const order = new Map(transcript.map((s, i) => [s.id, i + 1])), citedIds = new Set(input.citedSteps.map(s => s.id))
+  const order = new Map(transcript.map((s, i) => [s.id, i + 1])),
+    citedIds = new Set(input.citedSteps.map(s => s.id))
   const anchors = input.anchorSteps?.length ? input.anchorSteps : input.citedSteps
   const seqs = anchors.map(s => stepSeqOf(s, order)).filter((n): n is number => n !== null)
   const startSeq = input.windowStartSeq ?? (seqs.length ? Math.min(...seqs) : null)
   const endSeq = input.windowEndSeq ?? (seqs.length ? Math.max(...seqs) : null)
-  const ivs = anchors.map(stepIntervalOf).filter((x): x is { start: number; end: number } => x !== null)
-  const wStart = ivs.length ? Math.min(...ivs.map(x => x.start)) : null, wEnd = ivs.length ? Math.max(...ivs.map(x => x.end)) : null
-  const hasSeq = startSeq !== null && endSeq !== null && endSeq > startSeq, hasTime = wStart !== null && wEnd !== null
+  const ivs = anchors
+    .map(stepIntervalOf)
+    .filter((x): x is { start: number; end: number } => x !== null)
+  const wStart = ivs.length ? Math.min(...ivs.map(x => x.start)) : null,
+    wEnd = ivs.length ? Math.max(...ivs.map(x => x.end)) : null
+  const hasSeq = startSeq !== null && endSeq !== null && endSeq > startSeq,
+    hasTime = wStart !== null && wEnd !== null
   if (!hasSeq && !hasTime) return { complete: true, uncitedMutatingIds: [] }
   const uncitedMutatingIds: string[] = []
   for (const entry of transcript) {
-    if (citedIds.has(entry.id) || (!stepMutatesState(entry) && (entry.method ?? '').toUpperCase() !== 'BROWSER')) continue
-    const seq = stepSeqOf(entry, order), iv = stepIntervalOf(entry)
+    if (
+      citedIds.has(entry.id) ||
+      (!stepMutatesState(entry) && (entry.method ?? '').toUpperCase() !== 'BROWSER')
+    )
+      continue
+    const seq = stepSeqOf(entry, order),
+      iv = stepIntervalOf(entry)
     const inSeq = hasSeq && seq !== null && seq > startSeq! && seq < endSeq!
     const inTime = hasTime && iv !== null && iv.start <= wEnd! && iv.end >= wStart!
-    if (inSeq || inTime || (!hasTime && iv !== null && iv.end === Number.MAX_SAFE_INTEGER)) uncitedMutatingIds.push(entry.id)
+    if (inSeq || inTime || (!hasTime && iv !== null && iv.end === Number.MAX_SAFE_INTEGER))
+      uncitedMutatingIds.push(entry.id)
   }
   return { complete: uncitedMutatingIds.length === 0, uncitedMutatingIds }
 }
@@ -2149,10 +2891,17 @@ function boundMatchesFieldPath(boundField: string, path: string): boolean {
 }
 
 function requestJsonKeySignature(step: Pick<ImpactStep, 'requestJson'>): string | null {
-  if (step.requestJson === undefined || step.requestJson === null || typeof step.requestJson !== 'object' || Array.isArray(step.requestJson)) {
+  if (
+    step.requestJson === undefined ||
+    step.requestJson === null ||
+    typeof step.requestJson !== 'object' ||
+    Array.isArray(step.requestJson)
+  ) {
     return null
   }
-  return Object.keys(step.requestJson as Record<string, unknown>).sort().join(',')
+  return Object.keys(step.requestJson as Record<string, unknown>)
+    .sort()
+    .join(',')
 }
 
 /**
@@ -2169,7 +2918,14 @@ export function verifyRepeatedTransitionControl(input: {
 }): RepeatedTransitionControlResult {
   const { steps, repeated, boundary, oracleDeclared, invariantBounds } = input
   if (!repeated.verified || !repeated.firstStep || !repeated.secondStep) {
-    return { satisfied: false, kind: 'none', reason: 'No verified repeated equal-magnitude transition with pre-first, intermediate, and post-second readbacks.', refusalControlId: null, crossedBoundField: null }
+    return {
+      satisfied: false,
+      kind: 'none',
+      reason:
+        'No verified repeated equal-magnitude transition with pre-first, intermediate, and post-second readbacks.',
+      refusalControlId: null,
+      crossedBoundField: null,
+    }
   }
   if (repeated.citedWindowIncomplete) {
     return {
@@ -2198,28 +2954,41 @@ export function verifyRepeatedTransitionControl(input: {
   const firstTenants = actorTenants(first.actor)
   const firstRank = roleRank(first.actor.role)
   const firstKeys = requestJsonKeySignature(first)
-  const refusalControl = steps.find(control => {
-    if (control.arm !== 'control') return false
-    if (control === first || control === repeated.secondStep) return false
-    if (!control.actor.handle) return false
-    if (!stepMutatesState(control)) return false
-    if ((control.method ?? '').toUpperCase() !== (first.method ?? '').toUpperCase()) return false
-    if (!relatedRoute(control, first) && !sameRoute(control, first)) return false
-    if (isBogusIdSelectivity404(control, first, steps) || isUnprovenEntityControl(control, first, steps)) return false
-    const outcome = foldStatus(control.status)
-    if (!outcomeIsRefusalControl(outcome) && !(outcomeIsMalformedRefusal(outcome) && sameRequestBody(control, first))) return false
-    const controlTenants = actorTenants(control.actor)
-    if (controlTenants.size > 0 || firstTenants.size > 0) {
-      if (controlTenants.size === 0 || firstTenants.size === 0 || !actorsShareTenant(control.actor, first.actor)) {
+  const refusalControl =
+    steps.find(control => {
+      if (control.arm !== 'control') return false
+      if (control === first || control === repeated.secondStep) return false
+      if (!control.actor.handle) return false
+      if (!stepMutatesState(control)) return false
+      if ((control.method ?? '').toUpperCase() !== (first.method ?? '').toUpperCase()) return false
+      if (!relatedRoute(control, first) && !sameRoute(control, first)) return false
+      if (
+        isBogusIdSelectivity404(control, first, steps) ||
+        isUnprovenEntityControl(control, first, steps)
+      )
         return false
+      const outcome = foldStatus(control.status)
+      if (
+        !outcomeIsRefusalControl(outcome) &&
+        !(outcomeIsMalformedRefusal(outcome) && sameRequestBody(control, first))
+      )
+        return false
+      const controlTenants = actorTenants(control.actor)
+      if (controlTenants.size > 0 || firstTenants.size > 0) {
+        if (
+          controlTenants.size === 0 ||
+          firstTenants.size === 0 ||
+          !actorsShareTenant(control.actor, first.actor)
+        ) {
+          return false
+        }
       }
-    }
-    const controlRank = roleRank(control.actor.role)
-    if (controlRank !== null && firstRank !== null && controlRank < firstRank) return false
-    const controlKeys = requestJsonKeySignature(control)
-    if (firstKeys !== null && controlKeys !== null && controlKeys !== firstKeys) return false
-    return true
-  }) ?? null
+      const controlRank = roleRank(control.actor.role)
+      if (controlRank !== null && firstRank !== null && controlRank < firstRank) return false
+      const controlKeys = requestJsonKeySignature(control)
+      if (firstKeys !== null && controlKeys !== null && controlKeys !== firstKeys) return false
+      return true
+    }) ?? null
 
   if (refusalControl) {
     return {
@@ -2236,7 +3005,9 @@ export function verifyRepeatedTransitionControl(input: {
   for (const bound of invariantBounds ?? []) {
     if (!bound || !bound.field || !bound.field.trim()) continue
     if (bound.kind === 'single_use') {
-      const hitNumeric = repeated.numericTransitions.find(t => boundMatchesFieldPath(bound.field, t.path))
+      const hitNumeric = repeated.numericTransitions.find(t =>
+        boundMatchesFieldPath(bound.field, t.path),
+      )
       if (hitNumeric) {
         return {
           satisfied: true,
@@ -2246,8 +3017,11 @@ export function verifyRepeatedTransitionControl(input: {
           crossedBoundField: hitNumeric.path,
         }
       }
-      const hitArray = repeated.arrayTransitions.find(t =>
-        boundMatchesFieldPath(bound.field, t.parentPath) || t.addedPaths.some(p => boundMatchesFieldPath(bound.field, p)))
+      const hitArray = repeated.arrayTransitions.find(
+        t =>
+          boundMatchesFieldPath(bound.field, t.parentPath) ||
+          t.addedPaths.some(p => boundMatchesFieldPath(bound.field, p)),
+      )
       if (hitArray) {
         return {
           satisfied: true,
@@ -2257,13 +3031,19 @@ export function verifyRepeatedTransitionControl(input: {
           crossedBoundField: hitArray.parentPath,
         }
       }
-    } else if (bound.kind === 'floor' && typeof bound.min === 'number' && Number.isFinite(bound.min)) {
-      const hit = repeated.numericTransitions.find(t =>
-        boundMatchesFieldPath(bound.field, t.path) &&
-        t.delta1 < 0 &&
-        t.delta2 < 0 &&
-        t.mid >= bound.min! &&
-        t.after < bound.min!)
+    } else if (
+      bound.kind === 'floor' &&
+      typeof bound.min === 'number' &&
+      Number.isFinite(bound.min)
+    ) {
+      const hit = repeated.numericTransitions.find(
+        t =>
+          boundMatchesFieldPath(bound.field, t.path) &&
+          t.delta1 < 0 &&
+          t.delta2 < 0 &&
+          t.mid >= bound.min! &&
+          t.after < bound.min!,
+      )
       if (hit) {
         return {
           satisfied: true,
@@ -2273,13 +3053,19 @@ export function verifyRepeatedTransitionControl(input: {
           crossedBoundField: hit.path,
         }
       }
-    } else if (bound.kind === 'cap' && typeof bound.max === 'number' && Number.isFinite(bound.max)) {
-      const hitNumeric = repeated.numericTransitions.find(t =>
-        boundMatchesFieldPath(bound.field, t.path) &&
-        t.delta1 > 0 &&
-        t.delta2 > 0 &&
-        t.mid <= bound.max! &&
-        t.after > bound.max!)
+    } else if (
+      bound.kind === 'cap' &&
+      typeof bound.max === 'number' &&
+      Number.isFinite(bound.max)
+    ) {
+      const hitNumeric = repeated.numericTransitions.find(
+        t =>
+          boundMatchesFieldPath(bound.field, t.path) &&
+          t.delta1 > 0 &&
+          t.delta2 > 0 &&
+          t.mid <= bound.max! &&
+          t.after > bound.max!,
+      )
       if (hitNumeric) {
         return {
           satisfied: true,
@@ -2289,10 +3075,13 @@ export function verifyRepeatedTransitionControl(input: {
           crossedBoundField: hitNumeric.path,
         }
       }
-      const hitArray = repeated.arrayTransitions.find(t =>
-        (boundMatchesFieldPath(bound.field, t.parentPath) || t.addedPaths.some(p => boundMatchesFieldPath(bound.field, p))) &&
-        t.midCount <= bound.max! &&
-        t.afterCount > bound.max!)
+      const hitArray = repeated.arrayTransitions.find(
+        t =>
+          (boundMatchesFieldPath(bound.field, t.parentPath) ||
+            t.addedPaths.some(p => boundMatchesFieldPath(bound.field, p))) &&
+          t.midCount <= bound.max! &&
+          t.afterCount > bound.max!,
+      )
       if (hitArray) {
         return {
           satisfied: true,
@@ -2319,7 +3108,8 @@ export function verifyRepeatedTransitionControl(input: {
   return {
     satisfied: false,
     kind: 'none',
-    reason: 'Repeated transition moved named field(s), but field names classify only and never prove an invariant violation on their own: require a host-recorded refusal/boundary control or an explicit host-declared bound (single_use/floor/cap) crossed by the second effect.',
+    reason:
+      'Repeated transition moved named field(s), but field names classify only and never prove an invariant violation on their own: require a host-recorded refusal/boundary control or an explicit host-declared bound (single_use/floor/cap) crossed by the second effect.',
     refusalControlId: null,
     crossedBoundField: null,
   }
@@ -2347,7 +3137,12 @@ const CONCRETE_RESOURCE_SLUG_RE = /^[a-z]{2,8}[_-][a-z0-9]{1,}$/i
 
 function isConcreteResourcePath(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>): boolean {
   if (isObjectScopedRequest(step)) return true
-  const raw = (step.pathAndQuery ?? step.route ?? '').split('?')[0]?.split('#')[0]?.replace(/\/{2,}/g, '/').replace(/\/+$/, '') ?? ''
+  const raw =
+    (step.pathAndQuery ?? step.route ?? '')
+      .split('?')[0]
+      ?.split('#')[0]
+      ?.replace(/\/{2,}/g, '/')
+      .replace(/\/+$/, '') ?? ''
   const segments = raw.split('/').filter(Boolean)
   for (let i = 1; i < segments.length; i += 1) {
     const seg = segments[i]!
@@ -2368,11 +3163,18 @@ function isConcreteResourcePath(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>
 function relatedBusinessLogicRoute(a: ImpactStep, b: ImpactStep): boolean {
   if (relatedRoute(a, b)) return true
   const parentOf = (step: ImpactStep): string | null => {
-    const raw = (step.pathAndQuery ?? step.route ?? '').split('?')[0]?.split('#')[0]?.replace(/\/{2,}/g, '/').replace(/\/+$/, '') ?? ''
+    const raw =
+      (step.pathAndQuery ?? step.route ?? '')
+        .split('?')[0]
+        ?.split('#')[0]
+        ?.replace(/\/{2,}/g, '/')
+        .replace(/\/+$/, '') ?? ''
     const parts = raw.split('/').filter(Boolean)
     if (parts.length < 3) return null
     const parent = `/${parts.slice(0, -1).join('/')}`
-    return isConcreteResourcePath({ route: parent, pathAndQuery: parent }) ? parent.toLowerCase() : null
+    return isConcreteResourcePath({ route: parent, pathAndQuery: parent })
+      ? parent.toLowerCase()
+      : null
   }
   const pa = parentOf(a)
   const pb = parentOf(b)
@@ -2402,7 +3204,11 @@ function valuesMatchDirect(reqVal: string, afterVal: string): boolean {
   if (reqVal === afterVal) return true
   const nReq = parseFiniteNumber(reqVal)
   const nAfter = parseFiniteNumber(afterVal)
-  return nReq !== null && nAfter !== null && Math.abs(nReq - nAfter) <= 1e-9 * Math.max(1, Math.abs(nReq))
+  return (
+    nReq !== null &&
+    nAfter !== null &&
+    Math.abs(nReq - nAfter) <= 1e-9 * Math.max(1, Math.abs(nReq))
+  )
 }
 
 /**
@@ -2434,7 +3240,11 @@ function numericBoundTransitionAttributable(args: {
   if (operands.some(op => Math.abs(diff - op) <= 1e-9 * Math.max(1, op))) return true
   // Race/burst multi-debit match: requires BOTH an integer multiple (`2..32x`) of the probe's
   // operand AND the probe's own JSON response corroborating `nAfter` on a conserved balance field.
-  if (mutatingProbe.json !== undefined && mutatingProbe.json !== null && typeof mutatingProbe.json === 'object') {
+  if (
+    mutatingProbe.json !== undefined &&
+    mutatingProbe.json !== null &&
+    typeof mutatingProbe.json === 'object'
+  ) {
     const probeRespFields = flattenJson(mutatingProbe.json)
     let probeEchoesAfter = false
     for (const [respPath, respVal] of probeRespFields) {
@@ -2467,14 +3277,33 @@ function findSingleStepRefusalBackedOverdraft(args: {
   baseAttributable: boolean
   oracleDeclared: boolean
 }): { satisfied: boolean; reason: string } {
-  const { steps, mutatingProbe, beforeFields, afterFields, changedFields, baseAttributable, oracleDeclared } = args
+  const {
+    steps,
+    mutatingProbe,
+    beforeFields,
+    afterFields,
+    changedFields,
+    baseAttributable,
+    oracleDeclared,
+  } = args
   let negHit: { path: string; before: number; after: number } | null = null
   for (const path of changedFields) {
     if (!CONSERVED_NONNEGATIVE_FIELD_RE.test(normalizeFieldLeaf(path))) continue
     const nBefore = parseFiniteNumber(beforeFields.get(path))
     const nAfter = parseFiniteNumber(afterFields.get(path))
-    if (nBefore !== null && nAfter !== null && nBefore >= 0 && nAfter < 0 &&
-        numericBoundTransitionAttributable({ mutatingProbe, nBefore, nAfter, baseAttributable, oracleDeclared })) {
+    if (
+      nBefore !== null &&
+      nAfter !== null &&
+      nBefore >= 0 &&
+      nAfter < 0 &&
+      numericBoundTransitionAttributable({
+        mutatingProbe,
+        nBefore,
+        nAfter,
+        baseAttributable,
+        oracleDeclared,
+      })
+    ) {
       negHit = { path, before: nBefore, after: nAfter }
       break
     }
@@ -2483,23 +3312,28 @@ function findSingleStepRefusalBackedOverdraft(args: {
   const probeTenants = actorTenants(mutatingProbe.actor)
   const probeRank = roleRank(mutatingProbe.actor.role)
   const probeKeys = requestJsonKeySignature(mutatingProbe)
-  const refusalControl = steps.find(control => {
-    if (control.arm !== 'control') return false
-    if (control.status !== 409 && control.status !== 422) return false
-    if (!control.actor.handle) return false
-    if (!sameRoute(control, mutatingProbe)) return false
-    const controlTenants = actorTenants(control.actor)
-    if (controlTenants.size > 0 || probeTenants.size > 0) {
-      if (controlTenants.size === 0 || probeTenants.size === 0 || !actorsShareTenant(control.actor, mutatingProbe.actor)) {
-        return false
+  const refusalControl =
+    steps.find(control => {
+      if (control.arm !== 'control') return false
+      if (control.status !== 409 && control.status !== 422) return false
+      if (!control.actor.handle) return false
+      if (!sameRoute(control, mutatingProbe)) return false
+      const controlTenants = actorTenants(control.actor)
+      if (controlTenants.size > 0 || probeTenants.size > 0) {
+        if (
+          controlTenants.size === 0 ||
+          probeTenants.size === 0 ||
+          !actorsShareTenant(control.actor, mutatingProbe.actor)
+        ) {
+          return false
+        }
       }
-    }
-    const controlRank = roleRank(control.actor.role)
-    if (controlRank !== null && probeRank !== null && controlRank < probeRank) return false
-    const controlKeys = requestJsonKeySignature(control)
-    if (probeKeys !== null && controlKeys !== null && controlKeys !== probeKeys) return false
-    return true
-  }) ?? null
+      const controlRank = roleRank(control.actor.role)
+      if (controlRank !== null && probeRank !== null && controlRank < probeRank) return false
+      const controlKeys = requestJsonKeySignature(control)
+      if (probeKeys !== null && controlKeys !== null && controlKeys !== probeKeys) return false
+      return true
+    }) ?? null
   if (!refusalControl) return { satisfied: false, reason: '' }
   return {
     satisfied: true,
@@ -2516,7 +3350,15 @@ function checkSingleStepBoundCrossed(args: {
   baseAttributable: boolean
   oracleDeclared: boolean
 }): { crossed: boolean; reason: string } {
-  const { mutatingProbe, beforeFields, afterFields, changedFields, invariantBounds, baseAttributable, oracleDeclared } = args
+  const {
+    mutatingProbe,
+    beforeFields,
+    afterFields,
+    changedFields,
+    invariantBounds,
+    baseAttributable,
+    oracleDeclared,
+  } = args
   for (const bound of invariantBounds ?? []) {
     if (!bound || !bound.field || !bound.field.trim()) continue
     for (const path of changedFields) {
@@ -2524,7 +3366,15 @@ function checkSingleStepBoundCrossed(args: {
       const nBefore = parseFiniteNumber(beforeFields.get(path))
       const nAfter = parseFiniteNumber(afterFields.get(path))
       if (nBefore === null || nAfter === null) continue
-      if (!numericBoundTransitionAttributable({ mutatingProbe, nBefore, nAfter, baseAttributable, oracleDeclared })) {
+      if (
+        !numericBoundTransitionAttributable({
+          mutatingProbe,
+          nBefore,
+          nAfter,
+          baseAttributable,
+          oracleDeclared,
+        })
+      ) {
         continue
       }
       if (bound.kind === 'floor' && typeof bound.min === 'number' && Number.isFinite(bound.min)) {
@@ -2534,7 +3384,11 @@ function checkSingleStepBoundCrossed(args: {
             reason: `Single transition crossed host-declared floor bound (${bound.min}) on "${path}" (${nBefore} -> ${nAfter}).`,
           }
         }
-      } else if (bound.kind === 'cap' && typeof bound.max === 'number' && Number.isFinite(bound.max)) {
+      } else if (
+        bound.kind === 'cap' &&
+        typeof bound.max === 'number' &&
+        Number.isFinite(bound.max)
+      ) {
         if (nBefore <= bound.max && nAfter > bound.max) {
           return {
             crossed: true,
@@ -2555,9 +3409,10 @@ function isDirectProtectedFieldTamper(args: {
 }): boolean {
   const { mutatingProbe, beforeFields, afterFields, protectedFields } = args
   if (protectedFields.length === 0) return false
-  const requestFields = mutatingProbe.requestJson !== undefined
-    ? flattenJson(mutatingProbe.requestJson)
-    : new Map<string, string>()
+  const requestFields =
+    mutatingProbe.requestJson !== undefined
+      ? flattenJson(mutatingProbe.requestJson)
+      : new Map<string, string>()
   const method = (mutatingProbe.method ?? '').toUpperCase()
   const route = (mutatingProbe.route ?? mutatingProbe.pathAndQuery ?? '').split('?')[0] ?? ''
   const isAccumulatorAction = method === 'POST' && ACCUMULATOR_ACTION_ROUTE_RE.test(route)
@@ -2578,7 +3433,10 @@ function isDirectProtectedFieldTamper(args: {
     // derived from an honest deposit) never confirm via the direct-tamper branch.
     let matchedReqPath: string | null = null
     for (const [reqPath, reqVal] of requestFields) {
-      if ((reqPath === path || normalizeFieldLeaf(reqPath) === leaf) && valuesMatchDirect(reqVal, afterVal)) {
+      if (
+        (reqPath === path || normalizeFieldLeaf(reqPath) === leaf) &&
+        valuesMatchDirect(reqVal, afterVal)
+      ) {
         matchedReqPath = reqPath
         break
       }
@@ -2597,9 +3455,12 @@ function isDirectProtectedFieldTamper(args: {
     const nAfter = parseFiniteNumber(afterVal)
     if (nBefore !== null && nAfter !== null && otherDeltaOperands.length > 0) {
       const diff = nAfter - nBefore
-      const explainedByOperand = otherDeltaOperands.some(op =>
-        op > 0 && (Math.abs(diff - op) <= 1e-9 * Math.max(1, Math.abs(op)) ||
-          Math.abs(diff + op) <= 1e-9 * Math.max(1, Math.abs(op))))
+      const explainedByOperand = otherDeltaOperands.some(
+        op =>
+          op > 0 &&
+          (Math.abs(diff - op) <= 1e-9 * Math.max(1, Math.abs(op)) ||
+            Math.abs(diff + op) <= 1e-9 * Math.max(1, Math.abs(op))),
+      )
       if (explainedByOperand) continue
     }
     return true
@@ -2652,18 +3513,33 @@ function findVerifiedRepeatedTransition(
       // Evaluate every candidate intermediate 2xx readback strictly between `first` and `second`.
       for (let m = i + 1; m < j; m += 1) {
         const midRead = steps[m]!
-        if (!stepReadsState(midRead) || !isSuccess(midRead.status) ||
-            midRead.json === undefined || midRead.json === null || !relatedBusinessLogicRoute(midRead, first)) continue
+        if (
+          !stepReadsState(midRead) ||
+          !isSuccess(midRead.status) ||
+          midRead.json === undefined ||
+          midRead.json === null ||
+          !relatedBusinessLogicRoute(midRead, first)
+        )
+          continue
         const midIds = resourceIdsInJson(midRead.json)
-        if (firstBodyIds.size > 0 && midIds.size > 0 && ![...firstBodyIds].some(id => midIds.has(id))) continue
+        if (
+          firstBodyIds.size > 0 &&
+          midIds.size > 0 &&
+          ![...firstBodyIds].some(id => midIds.has(id))
+        )
+          continue
 
         // R4-C-4: Mandatory pre-first readback on the *same read target* as `midRead` (no-before-read dropped).
         let beforeFirst: ImpactStep | null = null
         for (let k = i - 1; k >= 0; k -= 1) {
           const candidate = steps[k]!
-          if (stepReadsState(candidate) && isSuccess(candidate.status) &&
-              candidate.json !== undefined && candidate.json !== null &&
-              sameReadTarget(candidate, midRead)) {
+          if (
+            stepReadsState(candidate) &&
+            isSuccess(candidate.status) &&
+            candidate.json !== undefined &&
+            candidate.json !== null &&
+            sameReadTarget(candidate, midRead)
+          ) {
             beforeFirst = candidate
             break
           }
@@ -2678,11 +3554,22 @@ function findVerifiedRepeatedTransition(
         // Post-second readback strictly after `second` on the *same read target* as `midRead`.
         for (let n = j + 1; n < steps.length; n += 1) {
           const afterSecond = steps[n]!
-          if (!stepReadsState(afterSecond) || !relatedBusinessLogicRoute(afterSecond, second)) continue
-          if (!isSuccess(afterSecond.status) && afterSecond.status !== 404 && afterSecond.status !== 410 && afterSecond.status !== 204) continue
+          if (!stepReadsState(afterSecond) || !relatedBusinessLogicRoute(afterSecond, second))
+            continue
+          if (
+            !isSuccess(afterSecond.status) &&
+            afterSecond.status !== 404 &&
+            afterSecond.status !== 410 &&
+            afterSecond.status !== 204
+          )
+            continue
           if (!sameReadTarget(midRead, afterSecond)) continue
-          if (isSuccess(afterSecond.status) && afterSecond.status !== 204 &&
-              (afterSecond.json === undefined || afterSecond.json === null)) continue
+          if (
+            isSuccess(afterSecond.status) &&
+            afterSecond.status !== 204 &&
+            (afterSecond.json === undefined || afterSecond.json === null)
+          )
+            continue
 
           // Enforce monotonic HostFactLog seq ordering when seq metadata is attached.
           const seqBefore = stepSeqOf(beforeFirst)
@@ -2690,8 +3577,21 @@ function findVerifiedRepeatedTransition(
           const seqMid = stepSeqOf(midRead)
           const seqSecond = stepSeqOf(second)
           const seqAfter = stepSeqOf(afterSecond)
-          if (seqBefore !== null && seqFirst !== null && seqMid !== null && seqSecond !== null && seqAfter !== null) {
-            if (!(seqBefore < seqFirst && seqFirst < seqMid && seqMid < seqSecond && seqSecond < seqAfter)) {
+          if (
+            seqBefore !== null &&
+            seqFirst !== null &&
+            seqMid !== null &&
+            seqSecond !== null &&
+            seqAfter !== null
+          ) {
+            if (
+              !(
+                seqBefore < seqFirst &&
+                seqFirst < seqMid &&
+                seqMid < seqSecond &&
+                seqSecond < seqAfter
+              )
+            ) {
               continue
             }
           }
@@ -2705,7 +3605,9 @@ function findVerifiedRepeatedTransition(
             anchorSteps: [beforeFirst, first, midRead, second, afterSecond],
           })
           if (!completeness.complete) {
-            incompleteWindowIds = [...new Set([...incompleteWindowIds, ...completeness.uncitedMutatingIds])]
+            incompleteWindowIds = [
+              ...new Set([...incompleteWindowIds, ...completeness.uncitedMutatingIds]),
+            ]
             continue
           }
 
@@ -2716,7 +3618,9 @@ function findVerifiedRepeatedTransition(
           // AND `beforeFirst -> midRead` already proved a real first invariant delta.
           if (d2.deleted) {
             const midIsSameObject = isObjectScopedRequest(midRead) && !Array.isArray(midRead.json)
-            const d1InvariantFields = [...d1.changed, ...d1.added, ...d1.removed].filter(path => isBusinessInvariantField(path, hostInvariantFields))
+            const d1InvariantFields = [...d1.changed, ...d1.added, ...d1.removed].filter(path =>
+              isBusinessInvariantField(path, hostInvariantFields),
+            )
             if (midIsSameObject && (d1InvariantFields.length > 0 || oracleDeclared)) {
               return {
                 verified: true,
@@ -2772,7 +3676,8 @@ function findVerifiedRepeatedTransition(
               const delta2 = n2 - n1
               const sameDirection = (delta1 > 0 && delta2 > 0) || (delta1 < 0 && delta2 < 0)
               // R4-C-4: Require equal-magnitude deltas for identical repeated transitions.
-              const equalMagnitude = Math.abs(delta1 - delta2) <= 1e-9 * Math.max(1, Math.abs(delta1))
+              const equalMagnitude =
+                Math.abs(delta1 - delta2) <= 1e-9 * Math.max(1, Math.abs(delta1))
               if (sameDirection && equalMagnitude) {
                 semanticChanged.push(path)
                 if (isInv) semanticInvariants.push(path)
@@ -2786,7 +3691,8 @@ function findVerifiedRepeatedTransition(
             const delta2 = addedPaths.length
             // R4-C-4: Require equal-magnitude array growth across both identical transitions.
             if (delta1 <= 0 || delta2 !== delta1) continue
-            const isInv = isBusinessInvariantField(parent, hostInvariantFields) ||
+            const isInv =
+              isBusinessInvariantField(parent, hostInvariantFields) ||
               addedPaths.some(p => isBusinessInvariantField(p, hostInvariantFields))
             if (isInv || oracleDeclared) {
               const beforeCount = arrayLengthForParent(beforeFlat, parent)
@@ -2796,7 +3702,15 @@ function findVerifiedRepeatedTransition(
                 semanticChanged.push(p)
                 if (isInv) semanticInvariants.push(p)
               }
-              arrayTransitions.push({ parentPath: parent, addedPaths, beforeCount, midCount, afterCount, delta1, delta2 })
+              arrayTransitions.push({
+                parentPath: parent,
+                addedPaths,
+                beforeCount,
+                midCount,
+                afterCount,
+                delta1,
+                delta2,
+              })
             }
           }
 
@@ -2831,7 +3745,8 @@ function findVerifiedRepeatedTransition(
 export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAssessment {
   const steps = input.steps
   const probes = steps.filter(step => step.arm === 'probe')
-  const mutatingProbe = probes.find(step => stepMutatesState(step) && isSuccess(step.status)) ?? null
+  const mutatingProbe =
+    probes.find(step => stepMutatesState(step) && isSuccess(step.status)) ?? null
   const labels: BusinessLogicAssessment['evidence'] = {
     persisted: false,
     changedFields: [] as string[],
@@ -2844,11 +3759,19 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     citedWindowIncomplete: false,
     uncitedMutatingIds: [],
   }
-  const no = (reason: string): BusinessLogicAssessment => ({ required: true, satisfied: false, reason, evidence: labels })
+  const no = (reason: string): BusinessLogicAssessment => ({
+    required: true,
+    satisfied: false,
+    reason,
+    evidence: labels,
+  })
   if (!mutatingProbe) {
-    return no('Business-logic claim has no successful mutating probe step: an asserted invariant needs a state mutation that moved it.')
+    return no(
+      'Business-logic claim has no successful mutating probe step: an asserted invariant needs a state mutation that moved it.',
+    )
   }
-  const blOriginGap = firstOriginGap(steps, mutatingProbe); if (blOriginGap) return no(`${blOriginGap.rejectedBy}: ${blOriginGap.reason}`)
+  const blOriginGap = firstOriginGap(steps, mutatingProbe)
+  if (blOriginGap) return no(`${blOriginGap.rejectedBy}: ${blOriginGap.reason}`)
 
   // R4-C-4: Enforce cited-window completeness across the full HostFactLog transcript if supplied.
   const overallWindow = checkCitedWindowCompleteness({
@@ -2859,44 +3782,92 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   if (!overallWindow.complete) {
     labels.citedWindowIncomplete = true
     labels.uncitedMutatingIds = overallWindow.uncitedMutatingIds
-    return no(`Cited business-logic window is incomplete: uncited mutating exchange(s) (${overallWindow.uncitedMutatingIds.slice(0, 6).join(', ')}) targeted the same resource inside the cited sequence window.`)
+    return no(
+      `Cited business-logic window is incomplete: uncited mutating exchange(s) (${overallWindow.uncitedMutatingIds.slice(0, 6).join(', ')}) targeted the same resource inside the cited sequence window.`,
+    )
   }
 
-  const hostInvariantFields = input.invariantFields && input.invariantFields.length > 0
-    ? new Set(input.invariantFields.flatMap(field => [field, normalizeFieldLeaf(field)]).filter(Boolean))
-    : null
-  const boundFieldSet = input.invariantBounds && input.invariantBounds.length > 0
-    ? new Set(input.invariantBounds.flatMap(b => [b.field, normalizeFieldLeaf(b.field)]).filter(Boolean))
-    : null
-  const combinedHostFields = hostInvariantFields || boundFieldSet
-    ? new Set([...(hostInvariantFields ?? []), ...(boundFieldSet ?? [])])
-    : null
+  const hostInvariantFields =
+    input.invariantFields && input.invariantFields.length > 0
+      ? new Set(
+          input.invariantFields
+            .flatMap(field => [field, normalizeFieldLeaf(field)])
+            .filter(Boolean),
+        )
+      : null
+  const boundFieldSet =
+    input.invariantBounds && input.invariantBounds.length > 0
+      ? new Set(
+          input.invariantBounds
+            .flatMap(b => [b.field, normalizeFieldLeaf(b.field)])
+            .filter(Boolean),
+        )
+      : null
+  const combinedHostFields =
+    hostInvariantFields || boundFieldSet
+      ? new Set([...(hostInvariantFields ?? []), ...(boundFieldSet ?? [])])
+      : null
 
   // Compute persistence and attribution up front so boundary paths never bypass state-delta proof.
-  const reads = steps.filter(step => stepReadsState(step) && step.json !== undefined && step.json !== null)
-  const beforeRead = [...reads].reverse().find(step => steps.indexOf(step) < steps.indexOf(mutatingProbe) && isSuccess(step.status)) ?? null
-  const afterRead = reads.find(step => steps.indexOf(step) > steps.indexOf(mutatingProbe) &&
-    (isSuccess(step.status) || step.status === 404 || step.status === 410)) ?? null
-  const delta = beforeRead && afterRead ? stateDelta(beforeRead.json, afterRead.json, afterRead.status, { excludeVolatile: true }) : null
-  labels.persisted = Boolean(delta && (delta.deleted || delta.changed.length + delta.added.length + delta.removed.length > 0))
+  const reads = steps.filter(
+    step => stepReadsState(step) && step.json !== undefined && step.json !== null,
+  )
+  const beforeRead =
+    [...reads]
+      .reverse()
+      .find(step => steps.indexOf(step) < steps.indexOf(mutatingProbe) && isSuccess(step.status)) ??
+    null
+  const afterRead =
+    reads.find(
+      step =>
+        steps.indexOf(step) > steps.indexOf(mutatingProbe) &&
+        (isSuccess(step.status) || step.status === 404 || step.status === 410),
+    ) ?? null
+  const delta =
+    beforeRead && afterRead
+      ? stateDelta(beforeRead.json, afterRead.json, afterRead.status, { excludeVolatile: true })
+      : null
+  labels.persisted = Boolean(
+    delta &&
+    (delta.deleted || delta.changed.length + delta.added.length + delta.removed.length > 0),
+  )
   if (delta) {
     labels.changedFields = [...delta.changed, ...delta.added, ...delta.removed]
   }
   labels.protectedFields = labels.changedFields.filter(path => isProtectedField(path))
-  labels.oracleDeclared = hasOracle(input.oracleEvents, ['invariant_violation', 'workflow_skip', 'race_double_spend', 'state_delta', 'privilege_escalation'])
+  labels.oracleDeclared = hasOracle(input.oracleEvents, [
+    'invariant_violation',
+    'workflow_skip',
+    'race_double_spend',
+    'state_delta',
+    'privilege_escalation',
+  ])
 
   // Creator step establishes ownership for attribution only (`resourceBound` is never impact).
   const createdResourceIds = new Set<string>()
   for (const step of steps) {
-    if (step === mutatingProbe || steps.indexOf(step) >= steps.indexOf(mutatingProbe) ||
-        !stepMutatesState(step) || !isSuccess(step.status) ||
-        (step.actor.handle ?? null) !== (mutatingProbe.actor.handle ?? null)) continue
+    if (
+      step === mutatingProbe ||
+      steps.indexOf(step) >= steps.indexOf(mutatingProbe) ||
+      !stepMutatesState(step) ||
+      !isSuccess(step.status) ||
+      (step.actor.handle ?? null) !== (mutatingProbe.actor.handle ?? null)
+    )
+      continue
     for (const id of resourceIdsInJson(step.json)) createdResourceIds.add(id)
   }
   const beforeResourceIds = beforeRead ? resourceIdsInJson(beforeRead.json) : new Set<string>()
   const afterResourceIds = afterRead ? resourceIdsInJson(afterRead.json) : new Set<string>()
-  const resourceBound = Boolean(beforeRead && afterRead && [...createdResourceIds].some(id =>
-    pathAddressesResource(mutatingProbe.pathAndQuery, id) && beforeResourceIds.has(id) && afterResourceIds.has(id)))
+  const resourceBound = Boolean(
+    beforeRead &&
+    afterRead &&
+    [...createdResourceIds].some(
+      id =>
+        pathAddressesResource(mutatingProbe.pathAndQuery, id) &&
+        beforeResourceIds.has(id) &&
+        afterResourceIds.has(id),
+    ),
+  )
 
   const sent = new Set<string>()
   const sentLongTokens = new Set<string>()
@@ -2910,39 +3881,56 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       }
     }
   }
-  const beforeFields = beforeRead?.json !== undefined ? flattenJson(beforeRead.json) : new Map<string, string>()
-  const afterFields = afterRead?.json !== undefined ? flattenJson(afterRead.json) : new Map<string, string>()
+  const beforeFields =
+    beforeRead?.json !== undefined ? flattenJson(beforeRead.json) : new Map<string, string>()
+  const afterFields =
+    afterRead?.json !== undefined ? flattenJson(afterRead.json) : new Map<string, string>()
   // Raw body substring attribution uses >=8 char tokens only.
-  const attributable = labels.changedFields.some(path => {
-    const afterVal = afterFields.get(path)
-    if (afterVal === undefined) return false
-    if (sent.has(afterVal)) return true
-    for (const sentVal of sent) {
-      if (valuesMatchDirect(sentVal, afterVal)) return true
-    }
-    return false
-  }) ||
-    (afterRead !== null && [...sentLongTokens].some(token => String(afterRead.body ?? '').includes(token))) ||
+  const attributable =
+    labels.changedFields.some(path => {
+      const afterVal = afterFields.get(path)
+      if (afterVal === undefined) return false
+      if (sent.has(afterVal)) return true
+      for (const sentVal of sent) {
+        if (valuesMatchDirect(sentVal, afterVal)) return true
+      }
+      return false
+    }) ||
+    (afterRead !== null &&
+      [...sentLongTokens].some(token => String(afterRead.body ?? '').includes(token))) ||
     resourceBound
 
   const probeTenants = actorTenants(mutatingProbe.actor)
   const probeRank = roleRank(mutatingProbe.actor.role)
   const resourceTenant = input.resourceTenant?.toLowerCase() ?? null
-  const mirrorCorroborated = resourceTenant !== null && steps.some(step =>
-    step.arm === 'control' &&
-    actorTenants(step.actor).has(resourceTenant) &&
-    stepReadsState(step) &&
-    isSuccess(step.status) &&
-    sameRoute(step, mutatingProbe))
+  const mirrorCorroborated =
+    resourceTenant !== null &&
+    steps.some(
+      step =>
+        step.arm === 'control' &&
+        actorTenants(step.actor).has(resourceTenant) &&
+        stepReadsState(step) &&
+        isSuccess(step.status) &&
+        sameRoute(step, mutatingProbe),
+    )
   // R2-C-7 / C-6: reject anonymous controls, drop missing-tenant fallback, require equal-or-higher
   // peer role rank, and require the same request body.
   const peerDenial = (control: ImpactStep): boolean => {
-    if (!control.actor.handle || isUnknownDerivedPrincipal(control.actor) || isUnknownDerivedPrincipal(mutatingProbe.actor)) return false
+    if (
+      !control.actor.handle ||
+      isUnknownDerivedPrincipal(control.actor) ||
+      isUnknownDerivedPrincipal(mutatingProbe.actor)
+    )
+      return false
     const controlTenants = actorTenants(control.actor)
     if (controlTenants.size > 0 || probeTenants.size > 0) {
       if (controlTenants.size === 0 || probeTenants.size === 0) return false
-      const sharedOrMirror = actorsShareTenant(control.actor, mutatingProbe.actor) ||
-        (mirrorCorroborated && resourceTenant !== null && controlTenants.has(resourceTenant) && !probeTenants.has(resourceTenant))
+      const sharedOrMirror =
+        actorsShareTenant(control.actor, mutatingProbe.actor) ||
+        (mirrorCorroborated &&
+          resourceTenant !== null &&
+          controlTenants.has(resourceTenant) &&
+          !probeTenants.has(resourceTenant))
       if (!sharedOrMirror) return false
     }
     const controlRank = roleRank(control.actor.role)
@@ -2950,24 +3938,37 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     if (!sameRequestBody(control, mutatingProbe)) return false
     return true
   }
-  const boundaryControlDenied = steps.some(control =>
-    control.arm === 'control' &&
-    peerDenial(control) &&
-    isDenied(control.status) &&
-    sameRoute(control, mutatingProbe) &&
-    !isBogusIdSelectivity404(control, mutatingProbe, steps) && !isUnprovenEntityControl(control, mutatingProbe, steps) &&
-    steps.indexOf(control) < steps.indexOf(mutatingProbe))
+  const boundaryControlDenied = steps.some(
+    control =>
+      control.arm === 'control' &&
+      peerDenial(control) &&
+      isDenied(control.status) &&
+      sameRoute(control, mutatingProbe) &&
+      !isBogusIdSelectivity404(control, mutatingProbe, steps) &&
+      !isUnprovenEntityControl(control, mutatingProbe, steps) &&
+      steps.indexOf(control) < steps.indexOf(mutatingProbe),
+  )
   // Cross-tenant control read binds to an object ID on the same route with victim readback.
   const probeIsObjectScoped = isObjectScopedRequest(mutatingProbe)
-  const crossTenantControlRead = probeIsObjectScoped && resourceTenant !== null && probeTenants.size > 0 &&
-    !probeTenants.has(resourceTenant) && steps.some(control =>
-      control.arm === 'control' &&
-      actorTenants(control.actor).has(resourceTenant) &&
-      stepReadsState(control) &&
-      isSuccess(control.status) &&
-      control.json !== undefined &&
-      sameRoute(control, mutatingProbe)) &&
-    Boolean(afterRead && actorTenants(afterRead.actor).has(resourceTenant) && sameRoute(afterRead, mutatingProbe))
+  const crossTenantControlRead =
+    probeIsObjectScoped &&
+    resourceTenant !== null &&
+    probeTenants.size > 0 &&
+    !probeTenants.has(resourceTenant) &&
+    steps.some(
+      control =>
+        control.arm === 'control' &&
+        actorTenants(control.actor).has(resourceTenant) &&
+        stepReadsState(control) &&
+        isSuccess(control.status) &&
+        control.json !== undefined &&
+        sameRoute(control, mutatingProbe),
+    ) &&
+    Boolean(
+      afterRead &&
+      actorTenants(afterRead.actor).has(resourceTenant) &&
+      sameRoute(afterRead, mutatingProbe),
+    )
   labels.boundary = boundaryControlDenied || crossTenantControlRead
   if (labels.boundary && ((labels.persisted && attributable) || labels.oracleDeclared)) {
     return {
@@ -2981,11 +3982,18 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   }
 
   // Verified repeated terminal transition (R4-C-4): existing resource, 3 readbacks, double effect, complete window, control/bound.
-  const repeated = findVerifiedRepeatedTransition(steps, combinedHostFields, labels.oracleDeclared, input.allTranscriptSteps)
+  const repeated = findVerifiedRepeatedTransition(
+    steps,
+    combinedHostFields,
+    labels.oracleDeclared,
+    input.allTranscriptSteps,
+  )
   if (repeated.citedWindowIncomplete) {
     labels.citedWindowIncomplete = true
     labels.uncitedMutatingIds = repeated.uncitedMutatingIds
-    return no(`Repeated transition rejected: uncited mutating exchange(s) (${repeated.uncitedMutatingIds.slice(0, 6).join(', ')}) fell inside the cited sequence window.`)
+    return no(
+      `Repeated transition rejected: uncited mutating exchange(s) (${repeated.uncitedMutatingIds.slice(0, 6).join(', ')}) fell inside the cited sequence window.`,
+    )
   }
   const repeatedControl = verifyRepeatedTransitionControl({
     steps,
@@ -3004,7 +4012,8 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     labels.protectedFields = [...new Set([...labels.protectedFields, ...repeated.invariantFields])]
     labels.persisted = true
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `A terminal transition on an existing resource was accepted a second time with equal-magnitude double effect: ${repeatedControl.reason}`,
       evidence: labels,
     }
@@ -3015,43 +4024,81 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   }
 
   // Single-step bound / refusal overdraft (reject if another mutating/browser step confounds [beforeRead..afterRead]).
-  const order = input.allTranscriptSteps?.length ? new Map(input.allTranscriptSteps.map((s, i) => [s.id, i + 1])) : undefined
-  const bIdx = beforeRead ? steps.indexOf(beforeRead) : -1, aIdx = afterRead ? steps.indexOf(afterRead) : -1
-  const bSeq = beforeRead ? stepSeqOf(beforeRead, order) : null, aSeq = afterRead ? stepSeqOf(afterRead, order) : null, pSeq = stepSeqOf(mutatingProbe, order)
-  const pIv = stepIntervalOf(mutatingProbe), bIv = beforeRead ? stepIntervalOf(beforeRead) : null, aIv = afterRead ? stepIntervalOf(afterRead) : null
-  const confounded = labels.persisted && bIdx >= 0 && aIdx > bIdx && steps.some((s, idx) => {
-    const br = (s.method ?? '').toUpperCase() === 'BROWSER'
-    if (s === mutatingProbe || (!stepMutatesState(s) && !br) || (!isSuccess(s.status) && s.status !== null && !br)) return false
-    const sSeq = stepSeqOf(s, order), sIv = stepIntervalOf(s)
-    const inSeq = bSeq !== null && aSeq !== null && sSeq !== null && sSeq > bSeq && sSeq < aSeq
-    const inTime = Boolean(bIv && aIv && sIv && sIv.start <= aIv.end && sIv.end >= bIv.start)
-    const inWin = inSeq || inTime || ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
-    const disjointProbe = sIv && pIv ? (sIv.end < pIv.start || sIv.start > pIv.end) : (sSeq !== null && pSeq !== null && sSeq !== pSeq)
-    return inWin && (!sameRoute(s, mutatingProbe) || s.arm === 'setup' || disjointProbe)
-  })
+  const order = input.allTranscriptSteps?.length
+    ? new Map(input.allTranscriptSteps.map((s, i) => [s.id, i + 1]))
+    : undefined
+  const bIdx = beforeRead ? steps.indexOf(beforeRead) : -1,
+    aIdx = afterRead ? steps.indexOf(afterRead) : -1
+  const bSeq = beforeRead ? stepSeqOf(beforeRead, order) : null,
+    aSeq = afterRead ? stepSeqOf(afterRead, order) : null,
+    pSeq = stepSeqOf(mutatingProbe, order)
+  const pIv = stepIntervalOf(mutatingProbe),
+    bIv = beforeRead ? stepIntervalOf(beforeRead) : null,
+    aIv = afterRead ? stepIntervalOf(afterRead) : null
+  const confounded =
+    labels.persisted &&
+    bIdx >= 0 &&
+    aIdx > bIdx &&
+    steps.some((s, idx) => {
+      const br = (s.method ?? '').toUpperCase() === 'BROWSER'
+      if (
+        s === mutatingProbe ||
+        (!stepMutatesState(s) && !br) ||
+        (!isSuccess(s.status) && s.status !== null && !br)
+      )
+        return false
+      const sSeq = stepSeqOf(s, order),
+        sIv = stepIntervalOf(s)
+      const inSeq = bSeq !== null && aSeq !== null && sSeq !== null && sSeq > bSeq && sSeq < aSeq
+      const inTime = Boolean(bIv && aIv && sIv && sIv.start <= aIv.end && sIv.end >= bIv.start)
+      const inWin =
+        inSeq ||
+        inTime ||
+        ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
+      const disjointProbe =
+        sIv && pIv
+          ? sIv.end < pIv.start || sIv.start > pIv.end
+          : sSeq !== null && pSeq !== null && sSeq !== pSeq
+      return inWin && (!sameRoute(s, mutatingProbe) || s.arm === 'setup' || disjointProbe)
+    })
   if (labels.persisted && !confounded) {
     const sbArgs = {
-      mutatingProbe, beforeFields, afterFields, changedFields: labels.changedFields, baseAttributable: attributable, oracleDeclared: labels.oracleDeclared,
+      mutatingProbe,
+      beforeFields,
+      afterFields,
+      changedFields: labels.changedFields,
+      baseAttributable: attributable,
+      oracleDeclared: labels.oracleDeclared,
     }
     const sb = checkSingleStepBoundCrossed({ ...sbArgs, invariantBounds: input.invariantBounds })
-    if (sb.crossed) { labels.boundCrossed = true; return { required: true, satisfied: true, reason: sb.reason, evidence: labels } }
+    if (sb.crossed) {
+      labels.boundCrossed = true
+      return { required: true, satisfied: true, reason: sb.reason, evidence: labels }
+    }
     const ro = findSingleStepRefusalBackedOverdraft({ ...sbArgs, steps })
     if (ro.satisfied) {
-      labels.refusalControl = true; labels.boundCrossed = true
+      labels.refusalControl = true
+      labels.boundCrossed = true
       return { required: true, satisfied: true, reason: ro.reason, evidence: labels }
     }
   }
   if (confounded) {
-    return no('Single-step business-logic transition is confounded by another mutating exchange inside the cited [before..after] window.')
+    return no(
+      'Single-step business-logic transition is confounded by another mutating exchange inside the cited [before..after] window.',
+    )
   }
 
   if (labels.persisted && !attributable && !labels.oracleDeclared) {
-    return no(`The state delta (${labels.changedFields.slice(0, 6).join(', ')}) does not reflect any value this probe sent; a concurrent writer cannot be excluded, so it is not this proof's impact.`)
+    return no(
+      `The state delta (${labels.changedFields.slice(0, 6).join(', ')}) does not reflect any value this probe sent; a concurrent writer cannot be excluded, so it is not this proof's impact.`,
+    )
   }
   // Create-time caller-chosen money value requires declared invariant event.
   const priceOnly = labels.protectedFields.length > 0 && labels.protectedFields.every(isPriceField)
   if (labels.persisted && priceOnly && !labels.oracleDeclared) {
-    return no(`A caller-chosen money value (${labels.protectedFields.slice(0, 6).join(', ')}) persisted, but no invariant event is declared and no control arm binds the value: a caller-supplied amount is not an invariant violation.`)
+    return no(
+      `A caller-chosen money value (${labels.protectedFields.slice(0, 6).join(', ')}) persisted, but no invariant event is declared and no control arm binds the value: a caller-supplied amount is not an invariant violation.`,
+    )
   }
   // R3-12: An authorized single-step persistence of a numeric balance/credit/seat/counter protected
   // field (e.g. honest wallet deposit, credit topup, cart quantity update) MUST NOT confirm solely
@@ -3063,20 +4110,30 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     afterFields,
     protectedFields: labels.protectedFields,
   })
-  if (labels.persisted && labels.protectedFields.length > 0 && !directProtectedTamper && !labels.oracleDeclared) {
-    return no(`Authorized accumulator/counter update on protected field(s) (${labels.protectedFields.slice(0, 6).join(', ')}) without a refusal/bound control, crossed invariant bound, peer boundary, direct field overwrite tamper, or declared invariant event is normal accounting, not a business-logic violation.`)
+  if (
+    labels.persisted &&
+    labels.protectedFields.length > 0 &&
+    !directProtectedTamper &&
+    !labels.oracleDeclared
+  ) {
+    return no(
+      `Authorized accumulator/counter update on protected field(s) (${labels.protectedFields.slice(0, 6).join(', ')}) without a refusal/bound control, crossed invariant bound, peer boundary, direct field overwrite tamper, or declared invariant event is normal accounting, not a business-logic violation.`,
+    )
   }
   // R2-C-7: `resourceBound` is attribution-only and deliberately excluded from the impact gate.
   if (labels.persisted && (directProtectedTamper || labels.oracleDeclared)) {
     return {
-      required: true, satisfied: true,
+      required: true,
+      satisfied: true,
       reason: `Persisted ${labels.protectedFields.length ? `protected field(s) ${labels.protectedFields.slice(0, 6).join(', ')}` : 'state change with a declared invariant event'}${labels.oracleDeclared ? `; oracle ${input.oracleEvents!.join(',')}` : ''}`,
       evidence: labels,
     }
   }
-  return no(labels.persisted
+  return no(
+    labels.persisted
       ? `The mutation persisted only non-protected field(s) (${labels.changedFields.slice(0, 6).join(', ') || 'none'}) by an entitled actor in its own tenant: a self-service state change is not a business-invariant violation (no persisted peer boundary, no refusal/bound-backed repeated terminal transition, no protected field, no declared invariant event).`
-      : 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.')
+      : 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.',
+  )
 }
 
 // --- Boolean differential — delegated to src/server/proof-kernel/boolean-differential.ts (R3-17) ---
@@ -3088,7 +4145,8 @@ export function booleanPredicateTruth(raw: string | null): boolean | null {
   if (direct) return direct.truth
   const decoded = decodedText(raw)
   if (decoded !== raw) {
-    const parsedDecoded = canonicalPredicateSkeleton(decoded) ?? parseStandaloneBooleanPredicate(decoded)
+    const parsedDecoded =
+      canonicalPredicateSkeleton(decoded) ?? parseStandaloneBooleanPredicate(decoded)
     if (parsedDecoded) return parsedDecoded.truth
   }
   return null
@@ -3096,7 +4154,14 @@ export function booleanPredicateTruth(raw: string | null): boolean | null {
 
 // --- Injection family (SQL/NoSQL/template/command/XXE/traversal) ---
 
-export type InjectionFamily = 'sqli' | 'nosqli' | 'ssti' | 'cmdi' | 'xxe' | 'traversal' | 'injection'
+export type InjectionFamily =
+  | 'sqli'
+  | 'nosqli'
+  | 'ssti'
+  | 'cmdi'
+  | 'xxe'
+  | 'traversal'
+  | 'injection'
 
 export interface InjectionFingerprintMatch {
   family: InjectionFamily
@@ -3112,22 +4177,63 @@ export interface InjectionFingerprintMatch {
  * defensive refusal messages (DOCTYPE disallowed, external entity disabled, path traversal
  * blocked, ENOENT/EACCES, bare library names) are deliberately excluded.
  */
-const INJECTION_FINGERPRINTS: ReadonlyArray<{ family: InjectionFamily; label: string; re: RegExp }> = [
-  { family: 'sqli', label: 'sqlite', re: /\bSQLITE_(?:ERROR|MISUSE|NOTADB)\b|sqlite3\.(?:Operational|Programming|Database)Error/i },
-  { family: 'sqli', label: 'postgres', re: /\b(?:PostgreSQL|pg_query|psycopg2|PG::\w+Error|syntax error at or near|unterminated quoted string)\b/i },
-  { family: 'sqli', label: 'mysql', re: /\b(?:MySqlException|MySQLSyntaxErrorException|ER_PARSE_ERROR|You have an error in your SQL syntax|check the manual that corresponds to your (?:MariaDB|MySQL) server)\b/i },
-  { family: 'sqli', label: 'mssql', re: /\b(?:Microsoft OLE DB Provider for SQL Server|Incorrect syntax near|Unclosed quotation mark after the character string|SQLServerException)\b/i },
+const INJECTION_FINGERPRINTS: ReadonlyArray<{
+  family: InjectionFamily
+  label: string
+  re: RegExp
+}> = [
+  {
+    family: 'sqli',
+    label: 'sqlite',
+    re: /\bSQLITE_(?:ERROR|MISUSE|NOTADB)\b|sqlite3\.(?:Operational|Programming|Database)Error/i,
+  },
+  {
+    family: 'sqli',
+    label: 'postgres',
+    re: /\b(?:PostgreSQL|pg_query|psycopg2|PG::\w+Error|syntax error at or near|unterminated quoted string)\b/i,
+  },
+  {
+    family: 'sqli',
+    label: 'mysql',
+    re: /\b(?:MySqlException|MySQLSyntaxErrorException|ER_PARSE_ERROR|You have an error in your SQL syntax|check the manual that corresponds to your (?:MariaDB|MySQL) server)\b/i,
+  },
+  {
+    family: 'sqli',
+    label: 'mssql',
+    re: /\b(?:Microsoft OLE DB Provider for SQL Server|Incorrect syntax near|Unclosed quotation mark after the character string|SQLServerException)\b/i,
+  },
   { family: 'sqli', label: 'oracle', re: /\bORA-\d{4,5}\b/i },
-  { family: 'sqli', label: 'orm', re: /\b(?:SQLAlchemy|sqlalchemy\.exc|PrismaClient(?:KnownRequest)?Error|SequelizeDatabaseError|Knex(?:Timeout)?Error)\b/i },
-  { family: 'nosqli', label: 'mongo', re: /\b(?:Mongo(?:Server|Parse|BulkWrite)Error|unknown top level operator)\b/i },
-  { family: 'ssti', label: 'template', re: /\b(?:TemplateSyntaxError|jinja2\.exceptions|UndefinedError|freemarker\.(?:core|template)|FreeMarker template error|VelocityException|SpelEvaluationException|EL100[0-9]E|ognl\.|OGNL expression|SmartyCompilerException|Twig\\Error)\b/i },
-  { family: 'cmdi', label: 'shell', re: /(?:\/bin\/(?:ba)?sh: |sh: \d+: |command not found|unexpected EOF while looking for matching|syntax error near unexpected token)/i },
-  { family: 'xxe', label: 'xml', re: /\b(?:SAXParseException|XMLSyntaxError|lxml\.etree|org\.xml\.sax|XPathEvalError|Entity [^\r\n]{1,64} not defined)\b/i },
+  {
+    family: 'sqli',
+    label: 'orm',
+    re: /\b(?:SQLAlchemy|sqlalchemy\.exc|PrismaClient(?:KnownRequest)?Error|SequelizeDatabaseError|Knex(?:Timeout)?Error)\b/i,
+  },
+  {
+    family: 'nosqli',
+    label: 'mongo',
+    re: /\b(?:Mongo(?:Server|Parse|BulkWrite)Error|unknown top level operator)\b/i,
+  },
+  {
+    family: 'ssti',
+    label: 'template',
+    re: /\b(?:TemplateSyntaxError|jinja2\.exceptions|UndefinedError|freemarker\.(?:core|template)|FreeMarker template error|VelocityException|SpelEvaluationException|EL100[0-9]E|ognl\.|OGNL expression|SmartyCompilerException|Twig\\Error)\b/i,
+  },
+  {
+    family: 'cmdi',
+    label: 'shell',
+    re: /(?:\/bin\/(?:ba)?sh: |sh: \d+: |command not found|unexpected EOF while looking for matching|syntax error near unexpected token)/i,
+  },
+  {
+    family: 'xxe',
+    label: 'xml',
+    re: /\b(?:SAXParseException|XMLSyntaxError|lxml\.etree|org\.xml\.sax|XPathEvalError|Entity [^\r\n]{1,64} not defined)\b/i,
+  },
   { family: 'traversal', label: 'fs', re: /\broot:[x*]:0:0:/ },
 ]
 
 /** Defensive refusal context indicators (WAF / hardened parser refusals, not exploitation). */
-const DEFENSIVE_REFUSAL_CONTEXT_RE = /\b(?:disallowed|disabled|blocked by|security policy|waf|firewall|not permitted|prohibited)\b/i
+const DEFENSIVE_REFUSAL_CONTEXT_RE =
+  /\b(?:disallowed|disabled|blocked by|security policy|waf|firewall|not permitted|prohibited)\b/i
 
 /** First engine-specific fingerprint in `text`, optionally restricted to one construct family. */
 export function matchInjectionFingerprint(
@@ -3206,8 +4312,14 @@ export function injectionFamilyFromTyped(parts: {
   vulnClass?: string | null
   category?: string | null
 }): InjectionFamily | null {
-  const normClass = (parts.vulnClass ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
-  if (normClass && Object.prototype.hasOwnProperty.call(TYPED_CLASS_TO_INJECTION_FAMILY, normClass)) {
+  const normClass = (parts.vulnClass ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+  if (
+    normClass &&
+    Object.prototype.hasOwnProperty.call(TYPED_CLASS_TO_INJECTION_FAMILY, normClass)
+  ) {
     return TYPED_CLASS_TO_INJECTION_FAMILY[normClass]!
   }
   const cweMatch = /^CWE-([1-9]\d*)$/i.exec((parts.cwe ?? '').trim())
@@ -3218,7 +4330,10 @@ export function injectionFamilyFromTyped(parts: {
     }
     return null
   }
-  const normCat = (parts.category ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  const normCat = (parts.category ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
   if (normCat && Object.prototype.hasOwnProperty.call(TYPED_CLASS_TO_INJECTION_FAMILY, normCat)) {
     return TYPED_CLASS_TO_INJECTION_FAMILY[normCat]!
   }
@@ -3267,11 +4382,18 @@ export function matchStrippedInjectionFingerprint(
 
 function stepText(step: ImpactStep): string {
   const request = step.requestJson === undefined ? '' : safeJson(step.requestJson)
-  return `${step.method ?? ''} ${step.pathAndQuery ?? ''}\n${responseText(step)}\n${request}`.slice(0, 32 * 1024)
+  return `${step.method ?? ''} ${step.pathAndQuery ?? ''}\n${responseText(step)}\n${request}`.slice(
+    0,
+    32 * 1024,
+  )
 }
 
 function safeJson(value: unknown): string {
-  try { return JSON.stringify(value) ?? '' } catch { return '' }
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return ''
+  }
 }
 
 export interface StatusOnlyDivergence {
@@ -3314,14 +4436,16 @@ export function assessStatusOnlyDivergence(steps: readonly ImpactStep[]): Status
       return Object.keys(step.json as Record<string, unknown>).length > 0
     }
     const body = (step.body ?? '').trim()
-    return body.length >= 16 && body !== '{}' && body !== '[]' && !/^"(?:ok|success|done)"$/i.test(body)
+    return (
+      body.length >= 16 && body !== '{}' && body !== '[]' && !/^"(?:ok|success|done)"$/i.test(body)
+    )
   }
-  const hasPositiveProbe = allProbes.some(step =>
-    isHttp2xx(step.status) && substantive(step))
+  const hasPositiveProbe = allProbes.some(step => isHttp2xx(step.status) && substantive(step))
   if (hasPositiveProbe) {
     return {
       statusOnly: false,
-      reason: 'A successful probe arm carries data/state evidence; the failing arm is supporting context.',
+      reason:
+        'A successful probe arm carries data/state evidence; the failing arm is supporting context.',
       controlId: null,
       probeId: probes[0]?.id ?? null,
       controlStatus: null,
@@ -3334,9 +4458,14 @@ export function assessStatusOnlyDivergence(steps: readonly ImpactStep[]): Status
     const fingerprint = matchStrippedInjectionFingerprint(probe)
     if (fingerprint) continue
     const route = routeFamily(probe.route ?? probe.pathAndQuery ?? '')
-    const control = [...controls].reverse().find(step =>
-      isHttp2xx(step.status) &&
-      (!route || routeFamily(step.route ?? step.pathAndQuery ?? '') === route)) ?? null
+    const control =
+      [...controls]
+        .reverse()
+        .find(
+          step =>
+            isHttp2xx(step.status) &&
+            (!route || routeFamily(step.route ?? step.pathAndQuery ?? '') === route),
+        ) ?? null
     return {
       statusOnly: true,
       reason: `The probe returned HTTP ${probe.status} without an engine/parser fingerprint; a status divergence from the control (${control ? `HTTP ${control.status}` : 'no successful control'}) is not proof of injection or any other class.`,
@@ -3359,16 +4488,19 @@ export function assessStatusOnlyDivergence(steps: readonly ImpactStep[]): Status
 }
 
 function sameInjectionRoute(a: ImpactStep, b: ImpactStep): boolean {
-  const left = routeFamily(a.route ?? a.pathAndQuery ?? ''), right = routeFamily(b.route ?? b.pathAndQuery ?? '')
+  const left = routeFamily(a.route ?? a.pathAndQuery ?? ''),
+    right = routeFamily(b.route ?? b.pathAndQuery ?? '')
   return left !== '' && left === right
 }
 
 function jsonStructureShape(value: unknown): unknown {
   if (Array.isArray(value)) return { array: value.length }
   if (!value || typeof value !== 'object') return '*'
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, child]) => [key, jsonStructureShape(child)]))
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, child]) => [key, jsonStructureShape(child)]),
+  )
 }
 
 function formBodyKeys(rawBody: string | undefined): string[] | null {
@@ -3394,23 +4526,48 @@ function controlMatchesInjectionShape(control: ImpactStep, probe: ImpactStep): b
 
   if (control.pathAndQuery !== undefined && probe.pathAndQuery !== undefined) {
     try {
-      const cKeys = [...new Set([...new URL(control.pathAndQuery, 'http://kovo.invalid').searchParams.keys()])].sort()
-      const pKeys = [...new Set([...new URL(probe.pathAndQuery, 'http://kovo.invalid').searchParams.keys()])].sort()
+      const cKeys = [
+        ...new Set([...new URL(control.pathAndQuery, 'http://kovo.invalid').searchParams.keys()]),
+      ].sort()
+      const pKeys = [
+        ...new Set([...new URL(probe.pathAndQuery, 'http://kovo.invalid').searchParams.keys()]),
+      ].sort()
       if (JSON.stringify(cKeys) !== JSON.stringify(pKeys)) return false
-    } catch { /* ignore malformed URLs */ }
+    } catch {
+      /* ignore malformed URLs */
+    }
   }
 
-  const cIsJsonObj = control.requestJson !== undefined && control.requestJson !== null && typeof control.requestJson === 'object'
-  const pIsJsonObj = probe.requestJson !== undefined && probe.requestJson !== null && typeof probe.requestJson === 'object'
+  const cIsJsonObj =
+    control.requestJson !== undefined &&
+    control.requestJson !== null &&
+    typeof control.requestJson === 'object'
+  const pIsJsonObj =
+    probe.requestJson !== undefined &&
+    probe.requestJson !== null &&
+    typeof probe.requestJson === 'object'
   if (cIsJsonObj || pIsJsonObj) {
     if (!cIsJsonObj || !pIsJsonObj) return false
-    if (JSON.stringify(jsonStructureShape(control.requestJson)) !== JSON.stringify(jsonStructureShape(probe.requestJson))) {
+    if (
+      JSON.stringify(jsonStructureShape(control.requestJson)) !==
+      JSON.stringify(jsonStructureShape(probe.requestJson))
+    ) {
       return false
     }
   }
 
-  const cRaw = typeof control.requestBody === 'string' ? control.requestBody : (typeof control.requestJson === 'string' ? control.requestJson : undefined)
-  const pRaw = typeof probe.requestBody === 'string' ? probe.requestBody : (typeof probe.requestJson === 'string' ? probe.requestJson : undefined)
+  const cRaw =
+    typeof control.requestBody === 'string'
+      ? control.requestBody
+      : typeof control.requestJson === 'string'
+        ? control.requestJson
+        : undefined
+  const pRaw =
+    typeof probe.requestBody === 'string'
+      ? probe.requestBody
+      : typeof probe.requestJson === 'string'
+        ? probe.requestJson
+        : undefined
   const cForm = formBodyKeys(cRaw)
   const pForm = formBodyKeys(pRaw)
   if (cForm || pForm) {
@@ -3438,19 +4595,28 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
     statusBoolean: false,
   }
   if (probes.length === 0) {
-    return { required: true, satisfied: false, reason: 'Injection claim has no probe arm to assess.', evidence }
+    return {
+      required: true,
+      satisfied: false,
+      reason: 'Injection claim has no probe arm to assess.',
+      evidence,
+    }
   }
   for (const probe of probes) {
     const fingerprint = matchStrippedInjectionFingerprint(probe, claimedFamily)
     if (!fingerprint) continue
     // Enforce claimed-family alignment when supplied.
-    if (claimedFamily && claimedFamily !== 'injection' && fingerprint.family !== claimedFamily) continue
+    if (claimedFamily && claimedFamily !== 'injection' && fingerprint.family !== claimedFamily)
+      continue
     // R2-H-10 / H-16: require at least one same-route, same-shape control arm (never zero-control).
-    const matchingControls = controls.filter(control => controlMatchesInjectionShape(control, probe))
+    const matchingControls = controls.filter(control =>
+      controlMatchesInjectionShape(control, probe),
+    )
     if (matchingControls.length === 0) continue
     // A control that produces the same engine error is broken infrastructure, not injection.
-    const controlHasSameFamilyError = matchingControls.some(control =>
-      matchInjectionFingerprint(responseText(control), fingerprint.family) !== null)
+    const controlHasSameFamilyError = matchingControls.some(
+      control => matchInjectionFingerprint(responseText(control), fingerprint.family) !== null,
+    )
     if (controlHasSameFamilyError) continue
     evidence.fingerprint = fingerprint
     return {
@@ -3460,7 +4626,11 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
       evidence,
     }
   }
-  const booleanFamilyAllowed = !claimedFamily || claimedFamily === 'injection' || claimedFamily === 'sqli' || claimedFamily === 'nosqli'
+  const booleanFamilyAllowed =
+    !claimedFamily ||
+    claimedFamily === 'injection' ||
+    claimedFamily === 'sqli' ||
+    claimedFamily === 'nosqli'
   if (booleanFamilyAllowed && input.injection?.rounds && input.injection.rounds.length >= 2) {
     const assessment = assessBooleanDifferential({
       rounds: input.injection.rounds,
@@ -3470,7 +4640,8 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
     if (assessment.satisfied) {
       evidence.booleanRounds = input.injection.rounds.length
       return {
-        required: true, satisfied: true,
+        required: true,
+        satisfied: true,
         reason: `Injection boolean differential: ${assessment.reason}`,
         evidence: { ...evidence, boolean: assessment.evidence },
       }
@@ -3491,7 +4662,8 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
     return {
       required: true,
       satisfied: true,
-      reason: 'A verified out-of-band callback was delivered after the injected marker reached the target.',
+      reason:
+        'A verified out-of-band callback was delivered after the injected marker reached the target.',
       evidence,
     }
   }
@@ -3503,7 +4675,8 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
     // R4-C-1: Reject validation/auth/rate-limit 4xx responses (400/401/405/413/414/422/429);
     // only resource-lookup/access contradiction statuses (403/404) are permitted for statusBoolean.
     const contradictionFails = contradiction.status === 403 || contradiction.status === 404
-    const sameRoute = sameInjectionRoute(benign, tautology) && sameInjectionRoute(benign, contradiction)
+    const sameRoute =
+      sameInjectionRoute(benign, tautology) && sameInjectionRoute(benign, contradiction)
     const allowUnequalWithSwapped = Boolean(swappedRound)
     // R4-C-1 / R3-C-4: Apply the exact same canonical-skeleton, equal-length, charset, and
     // non-empty base-binding rules as `assessBooleanDifferential` (and host-minted pair parity when supplied).
@@ -3521,7 +4694,8 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
       const sBenignOk = isSuccess(swappedRound.benign.status)
       const sTautologyOk = isSuccess(swappedRound.tautology.status)
       const sContradictionMatches = swappedRound.contradiction.status === contradiction.status
-      const sSameRoute = sameInjectionRoute(benign, swappedRound.benign) &&
+      const sSameRoute =
+        sameInjectionRoute(benign, swappedRound.benign) &&
         sameInjectionRoute(swappedRound.benign, swappedRound.tautology) &&
         sameInjectionRoute(swappedRound.benign, swappedRound.contradiction)
       const sBinding = verifyBooleanTriangleBinding({
@@ -3536,11 +4710,18 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
       const pFalseLen = binding.falseArmLength ?? 0
       const sTrueLen = sBinding.trueArmLength ?? 0
       const sFalseLen = sBinding.falseArmLength ?? 0
-      const lengthsSymmetric = (pTrueLen === pFalseLen && sTrueLen === sFalseLen) ||
+      const lengthsSymmetric =
+        (pTrueLen === pFalseLen && sTrueLen === sFalseLen) ||
         (pTrueLen < pFalseLen && sTrueLen > sFalseLen) ||
         (pTrueLen > pFalseLen && sTrueLen < sFalseLen)
-      swappedOk = sBenignOk && sTautologyOk && sContradictionMatches && sSameRoute &&
-        sBinding.ok && sBinding.trueArm === 'armA' && sBinding.baseValue === binding.baseValue &&
+      swappedOk =
+        sBenignOk &&
+        sTautologyOk &&
+        sContradictionMatches &&
+        sSameRoute &&
+        sBinding.ok &&
+        sBinding.trueArm === 'armA' &&
+        sBinding.baseValue === binding.baseValue &&
         lengthsSymmetric
     }
     const contrast = binding.ok && binding.trueArm === 'armA' && swappedOk
@@ -3556,7 +4737,8 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
   }
   const divergence = assessStatusOnlyDivergence(steps)
   return {
-    required: true, satisfied: false,
+    required: true,
+    satisfied: false,
     reason: `Injection claim has no positive semantic oracle: ${divergence.reason} Add an engine/dialect error fingerprint backed by a same-route/same-shape control, a paired boolean differential triangle with a stable structural delta, a >3x timing arm, a verified OOB callback, or the paired status-boolean contrast (benign 2xx baseline + 2xx tautology + <500 contradiction).`,
     evidence: { ...evidence, statusOnly: divergence.statusOnly, statusReason: divergence.reason },
   }
@@ -3598,7 +4780,14 @@ function stripInertRawTextElements(html: string): string {
         break
       }
       const next = lower[start + openNeedle.length]
-      if (next !== '>' && next !== ' ' && next !== '\t' && next !== '\n' && next !== '\r' && next !== '/') {
+      if (
+        next !== '>' &&
+        next !== ' ' &&
+        next !== '\t' &&
+        next !== '\n' &&
+        next !== '\r' &&
+        next !== '/'
+      ) {
         out += current.slice(pos, start + openNeedle.length)
         pos = start + openNeedle.length
         continue
@@ -3636,7 +4825,14 @@ export function hasNonceInExecutableMarkupContext(body: string, nonce: string): 
     const start = lower.indexOf('<script', pos)
     if (start < 0) break
     const after = lower[start + 7]
-    if (after !== '>' && after !== ' ' && after !== '\t' && after !== '\n' && after !== '\r' && after !== '/') {
+    if (
+      after !== '>' &&
+      after !== ' ' &&
+      after !== '\t' &&
+      after !== '\n' &&
+      after !== '\r' &&
+      after !== '/'
+    ) {
       pos = start + 7
       continue
     }
@@ -3646,7 +4842,8 @@ export function hasNonceInExecutableMarkupContext(body: string, nonce: string): 
     if (openTag.includes(lowerNonce)) return true
     if (lower[openEnd - 1] !== '/') {
       const closeStart = lower.indexOf('</script', openEnd + 1)
-      const scriptBody = closeStart >= 0 ? lower.slice(openEnd + 1, closeStart) : lower.slice(openEnd + 1)
+      const scriptBody =
+        closeStart >= 0 ? lower.slice(openEnd + 1, closeStart) : lower.slice(openEnd + 1)
       if (scriptBody.includes(lowerNonce)) return true
       pos = closeStart >= 0 ? closeStart + 8 : lower.length
     } else {
@@ -3680,7 +4877,9 @@ export function hasNonceInExecutableMarkupContext(body: string, nonce: string): 
       if (!attrVal.toLowerCase().includes(lowerNonce)) continue
       if (/^on[a-z]{2,32}$/.test(attrName)) return true
       if (/^(?:href|src|action|formaction|xlink:href|data)$/.test(attrName)) {
-        const decodedVal = decodeHtmlAndNumericEntities(attrVal).replace(/[\x00-\x20]+/g, '').toLowerCase()
+        const decodedVal = decodeHtmlAndNumericEntities(attrVal)
+          .replace(/[\x00-\x20]+/g, '')
+          .toLowerCase()
         if (decodedVal.startsWith('javascript:') || decodedVal.startsWith('vbscript:')) return true
       }
       if (attrName === 'srcdoc') {
@@ -3719,7 +4918,8 @@ function stepRequestCarriesNonce(step: ImpactStep, nonce: string): boolean {
 export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
   const probes = input.steps.filter(step => step.arm === 'probe' && isSuccess(step.status))
   const controls = input.steps.filter(step => step.arm === 'control')
-  const browserAttested = input.browserExecutionAttested === true ||
+  const browserAttested =
+    input.browserExecutionAttested === true ||
     hasOracle(input.oracleEvents, ['browser_xss_executed', 'dom_xss_executed'])
 
   if (browserAttested) {
@@ -3748,7 +4948,8 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
     return {
       required: true,
       satisfied: false,
-      reason: 'Markup/XSS claim dismissed: requires host-attested browser execution or a host-minted probe nonce verified in an HTML executable context (static script tags and generic planted-marker harvesting cannot confirm).',
+      reason:
+        'Markup/XSS claim dismissed: requires host-attested browser execution or a host-minted probe nonce verified in an HTML executable context (static script tags and generic planted-marker harvesting cannot confirm).',
       evidence: {
         activeMarkup: false,
         oracleDeclared: false,
@@ -3786,8 +4987,13 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
     const probeIdx = input.steps.indexOf(probe)
     const requestSenders = [
       probe,
-      ...input.steps.filter((step, idx) =>
-        idx < probeIdx && step.arm !== 'control' && stepMutatesState(step) && isSuccess(step.status)),
+      ...input.steps.filter(
+        (step, idx) =>
+          idx < probeIdx &&
+          step.arm !== 'control' &&
+          stepMutatesState(step) &&
+          isSuccess(step.status),
+      ),
     ]
 
     for (const nonce of validNonces) {
@@ -3795,7 +5001,8 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
       sawNonceInRequest = true
 
       const inAnyControl = controls.some(control =>
-        responseText(control).toLowerCase().includes(nonce.toLowerCase()))
+        responseText(control).toLowerCase().includes(nonce.toLowerCase()),
+      )
       if (inAnyControl) continue
       sawNonceAbsentFromControls = true
 
@@ -3803,7 +5010,8 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
         return {
           required: true,
           satisfied: true,
-          reason: 'Host-minted probe nonce carried in the request was rendered inside an executable HTML markup context and was absent from the same-route control response.',
+          reason:
+            'Host-minted probe nonce carried in the request was rendered inside an executable HTML markup context and was absent from the same-route control response.',
           evidence: {
             activeMarkup: true,
             oracleDeclared: false,
@@ -3849,10 +5057,19 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
 // --- CSRF ---
 
 export interface CsrfAssessment extends ImpactAssessment {
-  evidence: { ambient: AmbientAuth; sameSite: string | null; crossSite: boolean; persisted: boolean; oracleDeclared: boolean }
+  evidence: {
+    ambient: AmbientAuth
+    sameSite: string | null
+    crossSite: boolean
+    persisted: boolean
+    oracleDeclared: boolean
+  }
 }
 
-function headerValue(headers: Record<string, string> | null | undefined, name: string): string | null {
+function headerValue(
+  headers: Record<string, string> | null | undefined,
+  name: string,
+): string | null {
   if (!headers) return null
   for (const [key, value] of Object.entries(headers)) {
     if (key.toLowerCase() === name) return value
@@ -3862,36 +5079,57 @@ function headerValue(headers: Record<string, string> | null | undefined, name: s
 
 function originHost(value: string | null | undefined): string | null {
   if (!value) return null
-  try { return new URL(value).host.toLowerCase() } catch { return null }
+  try {
+    return new URL(value).host.toLowerCase()
+  } catch {
+    return null
+  }
 }
 
-export function assessCsrfImpact(input: ImpactInput & { targetOrigin?: string | null }): CsrfAssessment {
+export function assessCsrfImpact(
+  input: ImpactInput & { targetOrigin?: string | null },
+): CsrfAssessment {
   const steps = input.steps
   const probes = steps.filter(step => step.arm === 'probe')
-  const mutatingProbe = probes.find(step => isMutatingMethod(step.method) && isSuccess(step.status)) ?? null
+  const mutatingProbe =
+    probes.find(step => isMutatingMethod(step.method) && isSuccess(step.status)) ?? null
   const labels = {
-    ambient: mutatingProbe?.actor.auth ?? 'unknown' as AmbientAuth,
+    ambient: mutatingProbe?.actor.auth ?? ('unknown' as AmbientAuth),
     sameSite: mutatingProbe?.actor.sameSite ?? null,
     crossSite: false,
     persisted: false,
     oracleDeclared: hasOracle(input.oracleEvents, ['csrf_state_change']),
   }
-  const no = (reason: string): CsrfAssessment => ({ required: true, satisfied: false, reason, evidence: labels })
+  const no = (reason: string): CsrfAssessment => ({
+    required: true,
+    satisfied: false,
+    reason,
+    evidence: labels,
+  })
   if (!mutatingProbe) return no('CSRF claim has no successful state-changing probe step.')
-  const csrfOriginGap = firstOriginGap(steps, mutatingProbe); if (csrfOriginGap) return no(`${csrfOriginGap.rejectedBy}: ${csrfOriginGap.reason}`)
+  const csrfOriginGap = firstOriginGap(steps, mutatingProbe)
+  if (csrfOriginGap) return no(`${csrfOriginGap.rejectedBy}: ${csrfOriginGap.reason}`)
   const auth = mutatingProbe.actor.auth
   if (auth === 'bearer' || auth === 'header') {
-    return no(`CSRF claim dismissed: the probe authenticates with ${auth} credentials, which a cross-site form cannot attach (not CSRF-able).`)
+    return no(
+      `CSRF claim dismissed: the probe authenticates with ${auth} credentials, which a cross-site form cannot attach (not CSRF-able).`,
+    )
   }
   if (auth !== 'cookie') {
-    return no('CSRF claim dismissed: no ambient browser cookie is recorded for the probe actor, so the request is not browser-reachable as a CSRF.')
+    return no(
+      'CSRF claim dismissed: no ambient browser cookie is recorded for the probe actor, so the request is not browser-reachable as a CSRF.',
+    )
   }
   const sameSite = (labels.sameSite ?? '').toLowerCase()
   if (sameSite === 'strict') {
-    return no('CSRF claim dismissed: the session cookie is SameSite=Strict, so a cross-site request cannot carry it.')
+    return no(
+      'CSRF claim dismissed: the session cookie is SameSite=Strict, so a cross-site request cannot carry it.',
+    )
   }
   if (sameSite === 'lax' && !isReadMethod(mutatingProbe.method)) {
-    return no(`CSRF claim dismissed: the session cookie is SameSite=Lax and ${mutatingProbe.method} is not a top-level GET/HEAD navigation, so the cookie is not attached.`)
+    return no(
+      `CSRF claim dismissed: the session cookie is SameSite=Lax and ${mutatingProbe.method} is not a top-level GET/HEAD navigation, so the cookie is not attached.`,
+    )
   }
   const originHeader = headerValue(mutatingProbe.requestHeaders, 'origin')
   const referer = headerValue(mutatingProbe.requestHeaders, 'referer')
@@ -3900,17 +5138,28 @@ export function assessCsrfImpact(input: ImpactInput & { targetOrigin?: string | 
   const crossSite = Boolean(targetHost && requestHost && requestHost !== targetHost)
   labels.crossSite = crossSite
   if (!crossSite) {
-    return no('CSRF claim dismissed: the recorded request is same-origin (or carries no foreign Origin/Referer), so it is not a cross-site request.')
+    return no(
+      'CSRF claim dismissed: the recorded request is same-origin (or carries no foreign Origin/Referer), so it is not a cross-site request.',
+    )
   }
   if (!labels.oracleDeclared) {
-    return no('CSRF claim dismissed: the route does not carry a csrf_state_change impact oracle, so a token-less write on it has no modelled impact.')
+    return no(
+      'CSRF claim dismissed: the route does not carry a csrf_state_change impact oracle, so a token-less write on it has no modelled impact.',
+    )
   }
   const persistence = findPersistence(steps, mutatingProbe)
   labels.persisted = persistence.persisted
   if (!persistence.persisted) {
-    return no(`CSRF claim accepted the request but no state change persisted: ${persistence.reason}.`)
+    return no(
+      `CSRF claim accepted the request but no state change persisted: ${persistence.reason}.`,
+    )
   }
-  return { required: true, satisfied: true, reason: `Cross-site form POST carried the ambient SameSite=${labels.sameSite ?? 'unspecified'} cookie, the csrf_state_change oracle is declared, and ${persistence.reason}.`, evidence: labels }
+  return {
+    required: true,
+    satisfied: true,
+    reason: `Cross-site form POST carried the ambient SameSite=${labels.sameSite ?? 'unspecified'} cookie, the csrf_state_change oracle is declared, and ${persistence.reason}.`,
+    evidence: labels,
+  }
 }
 
 // --- Dispatcher ---
@@ -3948,8 +5197,10 @@ const IMPACT_CLASS_LABELS: Record<string, EvidenceClassLabel> = buildImpactClass
 export const IMPACT_CLASS_CWES: Record<string, number[]> = buildImpactClassCwes()
 
 /** Label for a verified impact class, or null when the class has no single canonical label. */
-export function evidenceClassLabel(impactClass: string | null | undefined): EvidenceClassLabel | null {
-  return impactClass ? IMPACT_CLASS_LABELS[impactClass] ?? null : null
+export function evidenceClassLabel(
+  impactClass: string | null | undefined,
+): EvidenceClassLabel | null {
+  return impactClass ? (IMPACT_CLASS_LABELS[impactClass] ?? null) : null
 }
 
 /**
@@ -3973,8 +5224,15 @@ export function alignClaimClass(
 /** True when the declared oracle event names a class whose evidence the verifier can check. */
 export function knownOracleEvent(event: string): boolean {
   return [
-    'cross_tenant_read', 'cross_tenant_write', 'privilege_escalation', 'mass_assignment',
-    'invariant_violation', 'csrf_state_change', 'state_delta', 'workflow_skip', 'secret_disclosed',
+    'cross_tenant_read',
+    'cross_tenant_write',
+    'privilege_escalation',
+    'mass_assignment',
+    'invariant_violation',
+    'csrf_state_change',
+    'state_delta',
+    'workflow_skip',
+    'secret_disclosed',
   ].includes(event)
 }
 
@@ -3985,9 +5243,12 @@ export function knownOracleEvent(event: string): boolean {
  * never gated is not a bypass (e.g. "2FA bypass" on an account that never enabled 2FA), so these
  * claims require a *challenged/denied control* and a variant that crosses that exact boundary.
  */
-const MFA_CLAIM_RE = /\b(?:2fa|mfa|two[- ]?factor|multi[- ]?factor|one[- ]?time[- ]?pass(?:word|code)?|otp|totp|authenticator|step[- ]?up)\b/i
-const AUTH_BOUNDARY_RE = /\b(?:authenticat(?:ion|or)[- ]?(?:bypass|confusion)|auth[- ]?bypass|login[- ]?bypass|session[- ]?fixation|token[- ]?forgery|jwt|sso|single[- ]?sign[- ]?on|oauth[- ]?confusion|confused[- ]?deputy|legacy[- ]?auth)\b/i
-const ACCESS_BOUNDARY_RE = /\b(?:bola|bfla|idor|broken[- ]access[- ]control|access[- ]control|authori[sz]ation|privilege[- ]escalation|tenant[- ]isolation|vertical[- ]access|cross[- ]tenant|insecure[- ]direct[- ]object)\b/i
+const MFA_CLAIM_RE =
+  /\b(?:2fa|mfa|two[- ]?factor|multi[- ]?factor|one[- ]?time[- ]?pass(?:word|code)?|otp|totp|authenticator|step[- ]?up)\b/i
+const AUTH_BOUNDARY_RE =
+  /\b(?:authenticat(?:ion|or)[- ]?(?:bypass|confusion)|auth[- ]?bypass|login[- ]?bypass|session[- ]?fixation|token[- ]?forgery|jwt|sso|single[- ]?sign[- ]?on|oauth[- ]?confusion|confused[- ]?deputy|legacy[- ]?auth)\b/i
+const ACCESS_BOUNDARY_RE =
+  /\b(?:bola|bfla|idor|broken[- ]access[- ]control|access[- ]control|authori[sz]ation|privilege[- ]escalation|tenant[- ]isolation|vertical[- ]access|cross[- ]tenant|insecure[- ]direct[- ]object)\b/i
 
 export interface BoundaryDescriptor {
   cwe?: string | null
@@ -4006,7 +5267,8 @@ export function classifyBoundaryClaim(parts: BoundaryDescriptor): BoundaryClass 
   const cwe = (parts.cwe ?? '').trim()
   const hasTypedCwe = TYPED_CWE_RE.test(cwe)
   const vulnClass = (parts.vulnClass ?? '').trim().toLowerCase()
-  const hasTypedVulnClass = vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
+  const hasTypedVulnClass =
+    vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
   const category = (parts.category ?? '').trim()
 
   if (hasTypedVulnClass || hasTypedCwe) {
@@ -4036,16 +5298,37 @@ export function classifyBoundaryClaim(parts: BoundaryDescriptor): BoundaryClass 
 /** Collapse path identifiers so a negative/foreign-id control matches the real resource route. */
 export function routeFamily(pathAndQuery: string | null | undefined): string {
   if (!pathAndQuery) return ''
-  const path = pathAndQuery.split('?')[0].split('#')[0].replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase() || '/'
-  return path.split('/').map(segment => {
-    if (!segment || /^(?:api|rest|v\d+|read|public|admin|me|settings|login|logout|auth|token|refresh|verify|mfa|2fa|otp|session)$/i.test(segment)) return segment
-    const idShaped = /(?:^|[-_.])\d|^[0-9a-f]{8,}$|^[a-z]{2,10}_[A-Za-z0-9_-]{4,}$|^[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*$/.test(segment)
-    if (idShaped && (segment.length >= 4 || /^[a-z]\d{1,3}$/i.test(segment))) return ':id'
-    return segment
-  }).join('/') || '/'
+  const path =
+    pathAndQuery
+      .split('?')[0]
+      .split('#')[0]
+      .replace(/\/{2,}/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase() || '/'
+  return (
+    path
+      .split('/')
+      .map(segment => {
+        if (
+          !segment ||
+          /^(?:api|rest|v\d+|read|public|admin|me|settings|login|logout|auth|token|refresh|verify|mfa|2fa|otp|session)$/i.test(
+            segment,
+          )
+        )
+          return segment
+        const idShaped =
+          /(?:^|[-_.])\d|^[0-9a-f]{8,}$|^[a-z]{2,10}_[A-Za-z0-9_-]{4,}$|^[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*$/.test(
+            segment,
+          )
+        if (idShaped && (segment.length >= 4 || /^[a-z]\d{1,3}$/i.test(segment))) return ':id'
+        return segment
+      })
+      .join('/') || '/'
+  )
 }
 
-const MFA_CHALLENGE_RE = /\b(?:two[- ]?factor|2fa|mfa|otp|totp|one[- ]?time[- ]?(?:pass(?:word|code)?|code)|verification code|authenticator|challenge[- ]?required|mfa_required|step[- ]?up)\b/i
+const MFA_CHALLENGE_RE =
+  /\b(?:two[- ]?factor|2fa|mfa|otp|totp|one[- ]?time[- ]?(?:pass(?:word|code)?|code)|verification code|authenticator|challenge[- ]?required|mfa_required|step[- ]?up)\b/i
 const LOGIN_REDIRECT_RE = /\/(?:login|signin|sign-in|sso|auth|session|mfa|2fa|verify)\b/i
 /** Share-style routes: link holders may read them, so cross-tenant reads are by design. */
 export const PUBLIC_ROUTE_RE = /\/(?:public|share|shared|embed|preview|open|link)(?:\/|$)/i
@@ -4077,7 +5360,10 @@ export interface BoundaryInput extends ImpactInput {
   expectControlDenied?: boolean
 }
 
-function headerField(headers: Record<string, string> | null | undefined, pattern: RegExp): string | null {
+function headerField(
+  headers: Record<string, string> | null | undefined,
+  pattern: RegExp,
+): string | null {
   if (!headers) return null
   for (const [key, value] of Object.entries(headers)) {
     if (pattern.test(key) && typeof value === 'string' && value.length > 0) return value
@@ -4090,26 +5376,38 @@ interface BoundarySignal {
   kind: 'denied' | 'challenge' | 'negative_id'
 }
 
-function boundarySignalOf(step: ImpactStep, successFamilies: ReadonlySet<string>): BoundarySignal | null {
+function boundarySignalOf(
+  step: ImpactStep,
+  successFamilies: ReadonlySet<string>,
+): BoundarySignal | null {
   const status = step.status
   if (isHttpAuthDenied(status)) return { step, kind: 'denied' }
   if (status !== null && status >= 300 && status < 400) {
     const location = headerField(step.responseHeaders, /^location$/i)
     if (location === null || LOGIN_REDIRECT_RE.test(location)) return { step, kind: 'challenge' }
   }
-  if (status === 404 && successFamilies.has(routeFamily(step.route ?? ''))) return { step, kind: 'negative_id' }
+  if (status === 404 && successFamilies.has(routeFamily(step.route ?? '')))
+    return { step, kind: 'negative_id' }
   // A 200/4xx challenge page (MFA step-up) is a challenge, not a served resource.
   if (status !== null && (status < 300 || status === 428)) {
-    const challengeHeader = headerField(step.responseHeaders, /^(?:www-authenticate|x-mfa|mfa|otp|challenge|location)$/i)
+    const challengeHeader = headerField(
+      step.responseHeaders,
+      /^(?:www-authenticate|x-mfa|mfa|otp|challenge|location)$/i,
+    )
     const body = `${challengeHeader ?? ''} ${(step.body ?? '').slice(0, 2048)}`
-    if (MFA_CHALLENGE_RE.test(body) && (step.json === undefined || step.json === null)) return { step, kind: 'challenge' }
+    if (MFA_CHALLENGE_RE.test(body) && (step.json === undefined || step.json === null))
+      return { step, kind: 'challenge' }
   }
   return null
 }
 
-const boundaryNoiseKeyRe = /^(?:_|cb|nonce|ts|timestamp|time|request_?id|trace_?id|correlation_?id|cache_?buster)$/i
+const boundaryNoiseKeyRe =
+  /^(?:_|cb|nonce|ts|timestamp|time|request_?id|trace_?id|correlation_?id|cache_?buster)$/i
 const boundaryVolatileHeaders: ReadonlySet<string> = new Set([
-  ...booleanVolatileHeaders, 'content-length', 'accept-encoding', 'connection',
+  ...booleanVolatileHeaders,
+  'content-length',
+  'accept-encoding',
+  'connection',
 ])
 
 function boundaryNoiseKey(key: string): boolean {
@@ -4119,10 +5417,12 @@ function boundaryNoiseKey(key: string): boolean {
 function canonicalBoundaryJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalBoundaryJson)
   if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !boundaryNoiseKey(key))
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, child]) => [key, canonicalBoundaryJson(child)]))
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !boundaryNoiseKey(key))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, child]) => [key, canonicalBoundaryJson(child)]),
+  )
 }
 
 /** Meaningful request precondition only: rotating ids/timestamps/headers are not a boundary. */
@@ -4134,11 +5434,15 @@ function canonicalBoundaryRequest(step: ImpactStep): string {
       .filter(([key]) => !boundaryNoiseKey(key))
       .sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv))
     target = `${url.pathname}?${params.map(([key, value]) => `${key}=${value}`).join('&')}`
-  } catch { /* malformed targets remain comparable as raw preconditions */ }
-  const headers = Object.fromEntries(Object.entries(step.requestHeaders ?? {})
-    .filter(([key]) => !boundaryVolatileHeaders.has(key.toLowerCase()))
-    .sort(([a], [b]) => a.toLowerCase().localeCompare(b.toLowerCase()))
-    .map(([key, value]) => [key.toLowerCase(), value]))
+  } catch {
+    /* malformed targets remain comparable as raw preconditions */
+  }
+  const headers = Object.fromEntries(
+    Object.entries(step.requestHeaders ?? {})
+      .filter(([key]) => !boundaryVolatileHeaders.has(key.toLowerCase()))
+      .sort(([a], [b]) => a.toLowerCase().localeCompare(b.toLowerCase()))
+      .map(([key, value]) => [key.toLowerCase(), value]),
+  )
   return JSON.stringify({
     method: step.method.toUpperCase(),
     target,
@@ -4155,12 +5459,20 @@ function canonicalBoundaryRequest(step: ImpactStep): string {
  * A decorative endpoint that returns `{ok:true}` for any code but gates nothing is reported as an
  * advisory (not confirmed): there is no challenged control to cross.
  */
-const MFA_ENROLL_FIELD_RE = /^(?:twofa|two_?fa|mfa|totp|otp|two_?factor|two_?factor_?enabled|twofa_?enabled|mfa_?enabled|totp_?enabled|authenticator(?:_?enabled)?|enrolled|mfa_?enrolled|two_?step)$/i
+const MFA_ENROLL_FIELD_RE =
+  /^(?:twofa|two_?fa|mfa|totp|otp|two_?factor|two_?factor_?enabled|twofa_?enabled|mfa_?enabled|totp_?enabled|authenticator(?:_?enabled)?|enrolled|mfa_?enrolled|two_?step)$/i
 const MFA_ROUTE_RE = /\/(?:2fa|mfa|otp|totp|verify|challenge|step-?up)(?:\/|$|\?)/i
 
 function truthyJsonLeaf(value: string): boolean {
   const lower = value.trim().toLowerCase()
-  return lower === 'true' || lower === '1' || lower === 'yes' || lower === 'enabled' || lower === 'on' || lower === '"true"'
+  return (
+    lower === 'true' ||
+    lower === '1' ||
+    lower === 'yes' ||
+    lower === 'enabled' ||
+    lower === 'on' ||
+    lower === '"true"'
+  )
 }
 
 export interface MfaAssessment extends ImpactAssessment {
@@ -4209,13 +5521,20 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     if (evidence.enrolled) break
   }
   // 2. Protected reads exclude the OTP/challenge endpoint itself.
-  const protectedReads = steps.filter(step =>
-    isReadMethod(step.method) &&
-    !MFA_ROUTE_RE.test(step.pathAndQuery ?? '') &&
-    !MFA_ROUTE_RE.test(step.route ?? ''))
-  const challenge = steps.find(step =>
-    isMutatingMethod(step.method) &&
-    (MFA_ROUTE_RE.test(step.pathAndQuery ?? '') || MFA_ROUTE_RE.test(step.route ?? '') || MFA_CHALLENGE_RE.test(step.body ?? ''))) ??
+  const protectedReads = steps.filter(
+    step =>
+      isReadMethod(step.method) &&
+      !MFA_ROUTE_RE.test(step.pathAndQuery ?? '') &&
+      !MFA_ROUTE_RE.test(step.route ?? ''),
+  )
+  const challenge =
+    steps.find(
+      step =>
+        isMutatingMethod(step.method) &&
+        (MFA_ROUTE_RE.test(step.pathAndQuery ?? '') ||
+          MFA_ROUTE_RE.test(step.route ?? '') ||
+          MFA_CHALLENGE_RE.test(step.body ?? '')),
+    ) ??
     steps.find(step => step.arm === 'probe' && isMutatingMethod(step.method)) ??
     null
   evidence.challengeStep = challenge?.id ?? null
@@ -4223,25 +5542,36 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
   const deniedRead = (step: ImpactStep): boolean =>
     isHttpAuthDenied(step.status) ||
     (step.status !== null && step.status >= 300 && step.status < 400) ||
-    MFA_CHALLENGE_RE.test(`${headerField(step.responseHeaders, /^(?:www-authenticate|x-mfa|mfa|challenge)$/i) ?? ''} ${(step.body ?? '').slice(0, 1024)}`)
-  const pre = [...protectedReads].reverse().find(step => steps.indexOf(step) < challengeIndex && deniedRead(step)) ?? null
-  const post = protectedReads.find(step =>
-    steps.indexOf(step) > (pre ? steps.indexOf(pre) : -1) &&
-    isSuccess(step.status) &&
-    ((step.json !== undefined && step.json !== null) || (step.body?.length ?? 0) >= 8)) ?? null
+    MFA_CHALLENGE_RE.test(
+      `${headerField(step.responseHeaders, /^(?:www-authenticate|x-mfa|mfa|challenge)$/i) ?? ''} ${(step.body ?? '').slice(0, 1024)}`,
+    )
+  const pre =
+    [...protectedReads]
+      .reverse()
+      .find(step => steps.indexOf(step) < challengeIndex && deniedRead(step)) ?? null
+  const post =
+    protectedReads.find(
+      step =>
+        steps.indexOf(step) > (pre ? steps.indexOf(pre) : -1) &&
+        isSuccess(step.status) &&
+        ((step.json !== undefined && step.json !== null) || (step.body?.length ?? 0) >= 8),
+    ) ?? null
   evidence.preDenied = pre !== null
   evidence.preStep = pre?.id ?? null
   evidence.postGranted = post !== null
   evidence.postStep = post?.id ?? null
   evidence.sameActor = Boolean(pre && post && pre.actor.handle === post.actor.handle)
-  evidence.sameRoute = Boolean(pre && post && routeFamily(pre.route ?? '') === routeFamily(post.route ?? ''))
+  evidence.sameRoute = Boolean(
+    pre && post && routeFamily(pre.route ?? '') === routeFamily(post.route ?? ''),
+  )
   evidence.decorative = !pre
 
   if (!pre) {
     return {
       required: true,
       satisfied: false,
-      reason: 'MFA/2FA claim dismissed: no protected read was denied/challenged before the code check, so the OTP endpoint gates nothing (decorative 2FA). Report this as an advisory, not a confirmed bypass.',
+      reason:
+        'MFA/2FA claim dismissed: no protected read was denied/challenged before the code check, so the OTP endpoint gates nothing (decorative 2FA). Report this as an advisory, not a confirmed bypass.',
       evidence,
     }
   }
@@ -4249,7 +5579,8 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     return {
       required: true,
       satisfied: false,
-      reason: 'MFA/2FA claim dismissed: no control read shows the account is enrolled (twofa_enabled/mfa/totp claim). A 2xx from an OTP endpoint on an unenrolled account is not a bypass.',
+      reason:
+        'MFA/2FA claim dismissed: no control read shows the account is enrolled (twofa_enabled/mfa/totp claim). A 2xx from an OTP endpoint on an unenrolled account is not a bypass.',
       evidence,
     }
   }
@@ -4257,7 +5588,8 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     return {
       required: true,
       satisfied: false,
-      reason: 'MFA/2FA claim dismissed: no post-challenge read of the same protected resource shows the boundary was crossed with data/state proof.',
+      reason:
+        'MFA/2FA claim dismissed: no post-challenge read of the same protected resource shows the boundary was crossed with data/state proof.',
       evidence,
     }
   }
@@ -4265,7 +5597,8 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     return {
       required: true,
       satisfied: false,
-      reason: 'MFA/2FA claim dismissed: the pre-challenge denial and post-challenge grant are not tied to the same session/actor.',
+      reason:
+        'MFA/2FA claim dismissed: the pre-challenge denial and post-challenge grant are not tied to the same session/actor.',
       evidence,
     }
   }
@@ -4273,11 +5606,19 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     return {
       required: true,
       satisfied: false,
-      reason: 'MFA/2FA claim dismissed: the denied pre-challenge read and the granted post-challenge read are different resources, so no access differential is proven.',
+      reason:
+        'MFA/2FA claim dismissed: the denied pre-challenge read and the granted post-challenge read are different resources, so no access differential is proven.',
       evidence,
     }
   }
-  const mfaOriginParity = evaluateOriginParity(pre, post); if (!mfaOriginParity.ok) return { required: true, satisfied: false, reason: `MFA/2FA claim dismissed (${mfaOriginParity.rejectedBy}): ${mfaOriginParity.reason}`, evidence }
+  const mfaOriginParity = evaluateOriginParity(pre, post)
+  if (!mfaOriginParity.ok)
+    return {
+      required: true,
+      satisfied: false,
+      reason: `MFA/2FA claim dismissed (${mfaOriginParity.rejectedBy}): ${mfaOriginParity.reason}`,
+      evidence,
+    }
   return {
     required: true,
     satisfied: true,
@@ -4294,22 +5635,51 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
  * or an explicit actor/precondition differential (the documented control-legitimately-allowed
  * escape). A claim that merely gets a 2xx from an ungated request never confirms.
  */
-export function assessBoundary(input: BoundaryInput & { boundaryClass: BoundaryClass }): BoundaryAssessment {
+export function assessBoundary(
+  input: BoundaryInput & { boundaryClass: BoundaryClass },
+): BoundaryAssessment {
   return assessBoundaryForClass(input, input.boundaryClass)
 }
 
-function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryClass): BoundaryAssessment {
+function assessBoundaryForClass(
+  input: BoundaryInput,
+  boundaryClass: BoundaryClass,
+): BoundaryAssessment {
   if (boundaryClass === 'other') {
     return {
-      required: false, satisfied: true, boundaryClass, controlDenied: false, controlKind: null,
-      crossed: false, arm: null, reason: 'Not an authentication/access-control claim.', evidence: {},
+      required: false,
+      satisfied: true,
+      boundaryClass,
+      controlDenied: false,
+      controlKind: null,
+      crossed: false,
+      arm: null,
+      reason: 'Not an authentication/access-control claim.',
+      evidence: {},
     }
   }
   const steps = input.steps
-  const probeSteps = steps.filter(step => step.arm === 'probe'), controlSteps = steps.filter(step => step.arm === 'control')
-  const boundaryOriginGap = probeSteps.flatMap(p => controlSteps.map(c => evaluateOriginParity(c, p))).find(res => !res.ok); if (boundaryOriginGap && !boundaryOriginGap.ok) return { required: true, satisfied: false, boundaryClass, controlDenied: false, controlKind: null, crossed: false, arm: null, reason: `${boundaryOriginGap.rejectedBy}: ${boundaryOriginGap.reason}`, evidence: { boundaryClass, rejectedBy: boundaryOriginGap.rejectedBy } }
+  const probeSteps = steps.filter(step => step.arm === 'probe'),
+    controlSteps = steps.filter(step => step.arm === 'control')
+  const boundaryOriginGap = probeSteps
+    .flatMap(p => controlSteps.map(c => evaluateOriginParity(c, p)))
+    .find(res => !res.ok)
+  if (boundaryOriginGap && !boundaryOriginGap.ok)
+    return {
+      required: true,
+      satisfied: false,
+      boundaryClass,
+      controlDenied: false,
+      controlKind: null,
+      crossed: false,
+      arm: null,
+      reason: `${boundaryOriginGap.rejectedBy}: ${boundaryOriginGap.reason}`,
+      evidence: { boundaryClass, rejectedBy: boundaryOriginGap.rejectedBy },
+    }
   const successes = steps.filter(step => isSuccess(step.status))
-  const successFamilies = new Set(successes.map(step => routeFamily(step.route ?? '')).filter(Boolean))
+  const successFamilies = new Set(
+    successes.map(step => routeFamily(step.route ?? '')).filter(Boolean),
+  )
   // A denied arm only proves the caller was outside an entitlement *before* the crossing action.
   // A 404/403 readback recorded after the successful probe is persistence evidence (the object is
   // gone) or a consequence of the mutation, not a boundary the probe crossed — reading it as one
@@ -4324,14 +5694,23 @@ function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryCla
   const requiredRank = roleRank(normalizeRole(input.requiredRole) ?? null)
   // A required role on a cross-tenant object claim is an entitlement label, not a vertical
   // escalation check. Owner denials remain valid tenant-boundary evidence in that shape.
-  const roleEscalation = boundaryClass === 'access' &&
+  const roleEscalation =
+    boundaryClass === 'access' &&
     (input.impactClass === 'bfla' || (requiredRank !== null && input.resourceTenant == null))
-  const probeBelowRequired = requiredRank === null ||
-    (probeActor?.role != null && roleRank(probeActor.role)! < requiredRank)
+  const probeBelowRequired =
+    requiredRank === null || (probeActor?.role != null && roleRank(probeActor.role)! < requiredRank)
   const resourceTenant = input.resourceTenant?.toLowerCase() ?? null
-  const boundaryMirrorCorroborated = resourceTenant !== null && probeStep !== null && steps.some(step =>
-    step.arm === 'control' && actorTenants(step.actor).has(resourceTenant) &&
-    stepReadsState(step) && isSuccess(step.status) && sameRoute(step, probeStep))
+  const boundaryMirrorCorroborated =
+    resourceTenant !== null &&
+    probeStep !== null &&
+    steps.some(
+      step =>
+        step.arm === 'control' &&
+        actorTenants(step.actor).has(resourceTenant) &&
+        stepReadsState(step) &&
+        isSuccess(step.status) &&
+        sameRoute(step, probeStep),
+    )
   // A post-mutation 404 readback (e.g. the control deletes the object, then reads it) is
   // persistence evidence, not a boundary denial; drop signals that follow a control mutation on the
   // same route.
@@ -4341,37 +5720,78 @@ function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryCla
   const boundarySignals = signals.filter(entry => {
     const at = steps.indexOf(entry.step)
     if (at < 0) return true
-    return !controlMutationIndexes.some(mutatedAt => mutatedAt < at && sameRoute(steps[mutatedAt]!, entry.step))
+    return !controlMutationIndexes.some(
+      mutatedAt => mutatedAt < at && sameRoute(steps[mutatedAt]!, entry.step),
+    )
   })
-  const peerSignal = boundarySignals.find(entry => {
-    if ((roleEscalation && entry.step.actor.role === 'owner') || isUnknownDerivedPrincipal(entry.step.actor) || (probeActor !== null && isUnknownDerivedPrincipal(probeActor))) return false
-    const tenant = entry.step.actor.tenant ?? null, sameOrNoTenant = tenant === null || probeActor?.tenant == null || tenant === probeActor.tenant
-    if (boundaryClass === 'access' && sameOrNoTenant && (roleRank(entry.step.actor.role) ?? 99) < (roleRank(probeActor?.role) ?? -1)) return false
-    if (tenant === null || probeActor?.tenant == null) return true
-    return tenant === probeActor.tenant ||
-      (boundaryMirrorCorroborated && resourceTenant !== null && tenant === resourceTenant && resourceTenant !== probeActor.tenant)
-  }) ?? null
+  const peerSignal =
+    boundarySignals.find(entry => {
+      if (
+        (roleEscalation && entry.step.actor.role === 'owner') ||
+        isUnknownDerivedPrincipal(entry.step.actor) ||
+        (probeActor !== null && isUnknownDerivedPrincipal(probeActor))
+      )
+        return false
+      const tenant = entry.step.actor.tenant ?? null,
+        sameOrNoTenant =
+          tenant === null || probeActor?.tenant == null || tenant === probeActor.tenant
+      if (
+        boundaryClass === 'access' &&
+        sameOrNoTenant &&
+        (roleRank(entry.step.actor.role) ?? 99) < (roleRank(probeActor?.role) ?? -1)
+      )
+        return false
+      if (tenant === null || probeActor?.tenant == null) return true
+      return (
+        tenant === probeActor.tenant ||
+        (boundaryMirrorCorroborated &&
+          resourceTenant !== null &&
+          tenant === resourceTenant &&
+          resourceTenant !== probeActor.tenant)
+      )
+    }) ?? null
   const signal = peerSignal ?? null
   const controlDenied = signal !== null
   // The variant must cross the same route family and expose data or a state change.
   const signalFamily = signal ? routeFamily(signal.step.route ?? '') : ''
-  const crossed = Boolean(signal && successes.some(step =>
-    step.id !== signal.step.id &&
-    routeFamily(step.route ?? '') === signalFamily &&
-    step.arm === 'probe' &&
-    ((stepReadsState(step) && ((step.json !== undefined && step.json !== null) || (step.body?.length ?? 0) >= 8)) ||
-      (stepMutatesState(step) && isSuccess(step.status)))))
-  const knownControls = controlSteps.filter(step => !isUnknownDerivedPrincipal(step.actor)), knownProbes = probeSteps.filter(step => !isUnknownDerivedPrincipal(step.actor))
-  const distinctActors = new Set([...knownControls, ...knownProbes].map(step => step.actor.handle).filter((handle): handle is string => Boolean(handle)))
-  const roleOrTenantDifferential = knownControls.some(control => knownProbes.some(probe =>
-    (control.actor.role !== null && probe.actor.role !== null && control.actor.role !== probe.actor.role) ||
-    actorsAreCrossTenant(control.actor, probe.actor)))
+  const crossed = Boolean(
+    signal &&
+    successes.some(
+      step =>
+        step.id !== signal.step.id &&
+        routeFamily(step.route ?? '') === signalFamily &&
+        step.arm === 'probe' &&
+        ((stepReadsState(step) &&
+          ((step.json !== undefined && step.json !== null) || (step.body?.length ?? 0) >= 8)) ||
+          (stepMutatesState(step) && isSuccess(step.status))),
+    ),
+  )
+  const knownControls = controlSteps.filter(step => !isUnknownDerivedPrincipal(step.actor)),
+    knownProbes = probeSteps.filter(step => !isUnknownDerivedPrincipal(step.actor))
+  const distinctActors = new Set(
+    [...knownControls, ...knownProbes]
+      .map(step => step.actor.handle)
+      .filter((handle): handle is string => Boolean(handle)),
+  )
+  const roleOrTenantDifferential = knownControls.some(control =>
+    knownProbes.some(
+      probe =>
+        (control.actor.role !== null &&
+          probe.actor.role !== null &&
+          control.actor.role !== probe.actor.role) ||
+        actorsAreCrossTenant(control.actor, probe.actor),
+    ),
+  )
   // A parameter/body precondition differential (e.g. ?id=pub vs ?id=priv) is the same kind of
   // "the variant changed the precondition" evidence as an actor differential. Rotating nonces,
   // timestamps and tracing headers are transport noise, not a boundary.
-  const requestDifferential = knownControls.some(control => knownProbes.some(probe =>
-    canonicalBoundaryRequest(control) !== canonicalBoundaryRequest(probe)))
-  const actorDifferential = distinctActors.size >= 2 || roleOrTenantDifferential || requestDifferential
+  const requestDifferential = knownControls.some(control =>
+    knownProbes.some(
+      probe => canonicalBoundaryRequest(control) !== canonicalBoundaryRequest(probe),
+    ),
+  )
+  const actorDifferential =
+    distinctActors.size >= 2 || roleOrTenantDifferential || requestDifferential
   const strict = input.expectControlDenied === true
   const evidence = {
     boundaryClass,
@@ -4391,7 +5811,12 @@ function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryCla
 
   if (roleEscalation && !probeBelowRequired) {
     return {
-      required: true, satisfied: false, boundaryClass, controlDenied, controlKind: signal?.kind ?? null, crossed,
+      required: true,
+      satisfied: false,
+      boundaryClass,
+      controlDenied,
+      controlKind: signal?.kind ?? null,
+      crossed,
       arm: null,
       reason: `Role-escalation claim dismissed: the probe actor's role does not fall below the declared required role${input.requiredRole ? ` (${input.requiredRole})` : ''}; an owner or equally privileged control cannot establish escalation.`,
       evidence,
@@ -4401,22 +5826,39 @@ function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryCla
   if (boundaryClass === 'auth') {
     if (!controlDenied) {
       return {
-        required: true, satisfied: false, boundaryClass, controlDenied, controlKind: null, crossed,
+        required: true,
+        satisfied: false,
+        boundaryClass,
+        controlDenied,
+        controlKind: null,
+        crossed,
         arm: null,
-        reason: 'Authentication/bypass claim dismissed: the signed transcript has no denied/challenged control (401/403, login redirect or MFA challenge). A 2xx from a request that was never gated is not a bypass (e.g. 2FA bypass on an account without 2FA enabled). Add a challenged control and a variant that crosses it.',
+        reason:
+          'Authentication/bypass claim dismissed: the signed transcript has no denied/challenged control (401/403, login redirect or MFA challenge). A 2xx from a request that was never gated is not a bypass (e.g. 2FA bypass on an account without 2FA enabled). Add a challenged control and a variant that crosses it.',
         evidence,
       }
     }
     if (!crossed) {
       return {
-        required: true, satisfied: false, boundaryClass, controlDenied, controlKind: signal?.kind ?? null, crossed,
+        required: true,
+        satisfied: false,
+        boundaryClass,
+        controlDenied,
+        controlKind: signal?.kind ?? null,
+        crossed,
         arm: null,
-        reason: 'Authentication/bypass claim has a challenged control but no variant exchange on the same route family that crosses the boundary with data/state proof.',
+        reason:
+          'Authentication/bypass claim has a challenged control but no variant exchange on the same route family that crosses the boundary with data/state proof.',
         evidence,
       }
     }
     return {
-      required: true, satisfied: true, boundaryClass, controlDenied, controlKind: signal?.kind ?? null, crossed,
+      required: true,
+      satisfied: true,
+      boundaryClass,
+      controlDenied,
+      controlKind: signal?.kind ?? null,
+      crossed,
       arm: 'control_denied',
       reason: `Boundary crossed: the ${signal?.kind === 'challenge' ? 'challenge' : 'denied control'} on "${signal?.step.id}" was bypassed by a successful variant with data/state evidence.`,
       evidence: { ...evidence, arm: 'control_denied' },
@@ -4429,14 +5871,25 @@ function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryCla
   if (controlDenied) {
     if (!crossed) {
       return {
-        required: true, satisfied: false, boundaryClass, controlDenied, controlKind: signal?.kind ?? null, crossed,
+        required: true,
+        satisfied: false,
+        boundaryClass,
+        controlDenied,
+        controlKind: signal?.kind ?? null,
+        crossed,
         arm: null,
-        reason: 'Access-control claim has a denied/challenged control but no variant exchange on the same route family that crosses it with data/state proof.',
+        reason:
+          'Access-control claim has a denied/challenged control but no variant exchange on the same route family that crosses it with data/state proof.',
         evidence,
       }
     }
     return {
-      required: true, satisfied: true, boundaryClass, controlDenied, controlKind: signal?.kind ?? null, crossed,
+      required: true,
+      satisfied: true,
+      boundaryClass,
+      controlDenied,
+      controlKind: signal?.kind ?? null,
+      crossed,
       arm: 'control_denied',
       reason: `Boundary crossed: the ${signal?.kind ?? 'denied'} control on "${signal?.step.id}" was crossed by a successful variant with data/state evidence.`,
       evidence: { ...evidence, arm: 'control_denied' },
@@ -4444,24 +5897,42 @@ function assessBoundaryForClass(input: BoundaryInput, boundaryClass: BoundaryCla
   }
   if (strict) {
     return {
-      required: true, satisfied: false, boundaryClass, controlDenied, controlKind: null, crossed,
+      required: true,
+      satisfied: false,
+      boundaryClass,
+      controlDenied,
+      controlKind: null,
+      crossed,
       arm: null,
-      reason: 'expectControlDenied is true but no control exchange was denied/challenged on the same precondition; a spec that expects a gate must observe it.',
+      reason:
+        'expectControlDenied is true but no control exchange was denied/challenged on the same precondition; a spec that expects a gate must observe it.',
       evidence,
     }
   }
   if (!actorDifferential) {
     return {
-      required: true, satisfied: false, boundaryClass, controlDenied, controlKind: null, crossed,
+      required: true,
+      satisfied: false,
+      boundaryClass,
+      controlDenied,
+      controlKind: null,
+      crossed,
       arm: null,
-      reason: 'Access-control claim has no denied/challenged control and no actor/precondition differential to stand in for the boundary; a 2xx from one actor is not a bypass.',
+      reason:
+        'Access-control claim has no denied/challenged control and no actor/precondition differential to stand in for the boundary; a 2xx from one actor is not a bypass.',
       evidence,
     }
   }
   return {
-    required: true, satisfied: true, boundaryClass, controlDenied: false, controlKind: null, crossed,
+    required: true,
+    satisfied: true,
+    boundaryClass,
+    controlDenied: false,
+    controlKind: null,
+    crossed,
     arm: 'actor_differential',
-    reason: 'No denial is observable on this route (the control is legitimately served); the object boundary is demonstrated by the actor/precondition differential, which the impact gate must still back with data/state proof.',
+    reason:
+      'No denial is observable on this route (the control is legitimately served); the object boundary is demonstrated by the actor/precondition differential, which the impact gate must still back with data/state proof.',
     evidence: { ...evidence, arm: 'actor_differential' },
   }
 }
@@ -4506,4 +5977,3 @@ export type {
   CrossSurfacePivotInput,
   V8OracleInputMap,
 } from './v8-oracle-families.ts'
-

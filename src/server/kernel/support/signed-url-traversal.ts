@@ -7,18 +7,46 @@
  * parent prefix; an optional in-prefix ablation arm must stay inside the control prefix.
  * Extracted unchanged from `assessSignedUrlMintDifferential` (`signed-url-mint.ts`).
  */
-import { carrierEchoesSignedUrlNeedles, hasTraversalOrSeparatorDifferential } from '../../proof-kernel/reflection.ts'
-import { extractSignedCloudUrls, hasPathInjectionIntoNestedDir, normalizedPersonaHandle } from './signed-url-exchange.ts'
-import type { ParsedSignedCloudUrl, SignedUrlMintAssessment, SignedUrlMintContext } from './signed-url-parse.ts'
+import {
+  carrierEchoesSignedUrlNeedles,
+  hasTraversalOrSeparatorDifferential,
+} from '../../proof-kernel/reflection.ts'
+import {
+  extractSignedCloudUrls,
+  hasPathInjectionIntoNestedDir,
+  normalizedPersonaHandle,
+} from './signed-url-exchange.ts'
+import type {
+  ParsedSignedCloudUrl,
+  SignedUrlMintAssessment,
+  SignedUrlMintContext,
+} from './signed-url-parse.ts'
 
 /** Variant A evaluator over an already gate-checked control/probe context. */
 export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlMintAssessment {
-  const { input, control, probe, ablation, fail, ctlCarrier, prbCarrier, ablCarrier, nonEchoedProbeUrls } = ctx
-  const ctlPersona = normalizedPersonaHandle(control.actorHandle ?? control.wireCredentialProvenance?.personaHandle)
-  const prbPersona = normalizedPersonaHandle(probe.actorHandle ?? probe.wireCredentialProvenance?.personaHandle)
-  const ctlSess = (input.controlSessionId ?? control.wireCredentialProvenance?.session ?? null) || null
+  const {
+    input,
+    control,
+    probe,
+    ablation,
+    fail,
+    ctlCarrier,
+    prbCarrier,
+    ablCarrier,
+    nonEchoedProbeUrls,
+  } = ctx
+  const ctlPersona = normalizedPersonaHandle(
+    control.actorHandle ?? control.wireCredentialProvenance?.personaHandle,
+  )
+  const prbPersona = normalizedPersonaHandle(
+    probe.actorHandle ?? probe.wireCredentialProvenance?.personaHandle,
+  )
+  const ctlSess =
+    (input.controlSessionId ?? control.wireCredentialProvenance?.session ?? null) || null
   const prbSess = (input.probeSessionId ?? probe.wireCredentialProvenance?.session ?? null) || null
-  const ctlAuthed = Boolean(ctlPersona || ctlSess || control.wireCredentialProvenance?.authenticated)
+  const ctlAuthed = Boolean(
+    ctlPersona || ctlSess || control.wireCredentialProvenance?.authenticated,
+  )
   const prbAuthed = Boolean(prbPersona || prbSess || probe.wireCredentialProvenance?.authenticated)
   if (ctlPersona !== prbPersona || ctlSess !== prbSess || ctlAuthed !== prbAuthed) {
     return fail(
@@ -36,7 +64,9 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
       'Control returned 2xx but did not contain a valid cloud-storage signed URL for baseline comparison.',
     )
   }
-  const nonEchoedControlUrls = ctlExtracted.urls.filter(u => !carrierEchoesSignedUrlNeedles(ctlCarrier, [u.signature, u.rawUrl]))
+  const nonEchoedControlUrls = ctlExtracted.urls.filter(
+    u => !carrierEchoesSignedUrlNeedles(ctlCarrier, [u.signature, u.rawUrl]),
+  )
   if (nonEchoedControlUrls.length === 0) {
     return fail(
       'signed_url_control_echoed',
@@ -52,14 +82,27 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
     )
   }
 
-  const hasBoundTraversalInput = hasTraversalOrSeparatorDifferential(ctlCarrier, prbCarrier, 'single_param')
+  const hasBoundTraversalInput = hasTraversalOrSeparatorDifferential(
+    ctlCarrier,
+    prbCarrier,
+    'single_param',
+  )
   const ablationUrls = (() => {
     if (!ablation || !ablCarrier) return null
     if (ablation.status === null || ablation.status < 200 || ablation.status >= 300) return []
-    return extractSignedCloudUrls(ablation).urls.filter(u => !carrierEchoesSignedUrlNeedles(ablCarrier, [u.signature, u.rawUrl]))
+    return extractSignedCloudUrls(ablation).urls.filter(
+      u => !carrierEchoesSignedUrlNeedles(ablCarrier, [u.signature, u.rawUrl]),
+    )
   })()
 
-  const { escape, sawSameSignature, sawNoEscape, sawHostOrBucketOnly, sawNoTraversalInput, sawAblationEscaped } = scanKeyTraversalEscapes(ctx, nonEchoedControlUrls, hasBoundTraversalInput, ablationUrls)
+  const {
+    escape,
+    sawSameSignature,
+    sawNoEscape,
+    sawHostOrBucketOnly,
+    sawNoTraversalInput,
+    sawAblationEscaped,
+  } = scanKeyTraversalEscapes(ctx, nonEchoedControlUrls, hasBoundTraversalInput, ablationUrls)
   if (escape) return escape
   if (sawAblationEscaped) {
     return fail(
@@ -136,7 +179,8 @@ function scanKeyTraversalEscapes(
         continue
       }
       const escapedParentPrefix = !prbUrl.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir)
-      const injectedNestedDir = !escapedParentPrefix && hasPathInjectionIntoNestedDir(ctlUrl, prbUrl, prbCarrier)
+      const injectedNestedDir =
+        !escapedParentPrefix && hasPathInjectionIntoNestedDir(ctlUrl, prbUrl, prbCarrier)
       if (escapedParentPrefix || injectedNestedDir) {
         if (!hasBoundTraversalInput) {
           sawNoTraversalInput = true
@@ -144,7 +188,10 @@ function scanKeyTraversalEscapes(
         }
         if (ablationUrls && ablationUrls.length > 0) {
           const ablationStaysInPrefix = ablationUrls.some(
-            au => au.host === ctlUrl.host && au.bucket === ctlUrl.bucket && au.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir),
+            au =>
+              au.host === ctlUrl.host &&
+              au.bucket === ctlUrl.bucket &&
+              au.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir),
           )
           if (!ablationStaysInPrefix) {
             sawAblationEscaped = true
@@ -176,13 +223,29 @@ function scanKeyTraversalEscapes(
             signatureParam: prbUrl.signatureParam,
             algorithm: prbUrl.algorithm,
             signatureDistinct: true,
-            ...(ablation ? { ablationVerifiedInPrefix: Boolean(ablationUrls && ablationUrls.length > 0) } : {}),
+            ...(ablation
+              ? { ablationVerifiedInPrefix: Boolean(ablationUrls && ablationUrls.length > 0) }
+              : {}),
           },
         }
-        return { escape, sawSameSignature, sawNoEscape, sawHostOrBucketOnly, sawNoTraversalInput, sawAblationEscaped }
+        return {
+          escape,
+          sawSameSignature,
+          sawNoEscape,
+          sawHostOrBucketOnly,
+          sawNoTraversalInput,
+          sawAblationEscaped,
+        }
       }
       sawNoEscape = true
     }
   }
-  return { escape: null, sawSameSignature, sawNoEscape, sawHostOrBucketOnly, sawNoTraversalInput, sawAblationEscaped }
+  return {
+    escape: null,
+    sawSameSignature,
+    sawNoEscape,
+    sawHostOrBucketOnly,
+    sawNoTraversalInput,
+    sawAblationEscaped,
+  }
 }

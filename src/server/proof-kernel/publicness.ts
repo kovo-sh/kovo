@@ -26,7 +26,13 @@ import {
 import type { ActorIdentity, ImpactStep, RegisteredCanaryMarker } from '../oracle-invariants.ts'
 import { isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
 import {
-  deRedactIdentityValue, isContentValue, leaves, normVal, objectFreeReadBindsVictim, TRIVIAL_VALUES, victimWrittenValues,
+  deRedactIdentityValue,
+  isContentValue,
+  leaves,
+  normVal,
+  objectFreeReadBindsVictim,
+  TRIVIAL_VALUES,
+  victimWrittenValues,
 } from './owner-binding.ts'
 
 export type PublicnessReplayEnvironmentMode = 'prod_readonly' | 'staging_isolated' | 'ephemeral_lab'
@@ -61,7 +67,10 @@ export interface PublicnessStageInput {
   readonly probe?: ImpactStep | null
   readonly canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null
   /** Global registered-canary matcher (injected by `oracle-invariants.ts`). */
-  readonly matchCanary?: (value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null) => unknown
+  readonly matchCanary?: (
+    value: string,
+    extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null,
+  ) => unknown
   /** Keeps the BFLA role-differential exemption. */
   readonly roleDifferential?: boolean
   /** Replay budget + environment mode for bounded GET/HEAD checks. */
@@ -88,7 +97,8 @@ export interface PublicnessStageResult {
 }
 
 /** Ownership ids bind a principal; `author`/`subject` are display attribution unless email-, canary- or reference-bound. */
-const PRINCIPAL_IDENTITY_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:owner(?:_?id)?|tenant(?:_?id)?|user(?:_?id)?|email|username|created_?by)$/i
+const PRINCIPAL_IDENTITY_FIELD_RE =
+  /^(?:[a-z0-9]+[_-])*(?:owner(?:_?id)?|tenant(?:_?id)?|user(?:_?id)?|email|username|created_?by)$/i
 const ATTRIBUTION_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:author|subject)$/i
 const EMAIL_VALUE_RE = /^[^\s@]{1,64}@[^\s@]{1,128}\.[a-z]{2,24}$/i
 
@@ -157,7 +167,12 @@ function sameRouteSteps(a: ImpactStep, b: ImpactStep): boolean {
 }
 
 /** Logical operation parity: multiplexed protocols scope owner-reference comparisons strictly to `operationKey`. */
-function sameOperationSteps(a: ImpactStep, b: ImpactStep, aReq?: DecodedRequest, bReq?: DecodedRequest): boolean {
+function sameOperationSteps(
+  a: ImpactStep,
+  b: ImpactStep,
+  aReq?: DecodedRequest,
+  bReq?: DecodedRequest,
+): boolean {
   const da = aReq ?? decodeStepRequest(a)
   const db = bReq ?? decodeStepRequest(b)
   if (da.transport !== 'rest' || db.transport !== 'rest') {
@@ -167,11 +182,21 @@ function sameOperationSteps(a: ImpactStep, b: ImpactStep, aReq?: DecodedRequest,
 }
 
 /** B4: anonymous public-route overlap (batches split, fragments resolved, root fields vs probe data fields). */
-function anonOverlapsProbeOperation(anonStep: ImpactStep, probe: ImpactStep, anonReq?: DecodedRequest, probeReq?: DecodedRequest): boolean {
+function anonOverlapsProbeOperation(
+  anonStep: ImpactStep,
+  probe: ImpactStep,
+  anonReq?: DecodedRequest,
+  probeReq?: DecodedRequest,
+): boolean {
   const da = anonReq ?? decodeStepRequest(anonStep)
   const db = probeReq ?? decodeStepRequest(probe)
   if (da.transport !== 'rest' || db.transport !== 'rest') {
-    return protocolOperationsOverlapForPublicVeto(toStepReqInput(anonStep), toStepResInput(anonStep), toStepReqInput(probe), toStepResInput(probe))
+    return protocolOperationsOverlapForPublicVeto(
+      toStepReqInput(anonStep),
+      toStepResInput(anonStep),
+      toStepReqInput(probe),
+      toStepResInput(probe),
+    )
   }
   return sameRouteSteps(anonStep, probe)
 }
@@ -183,7 +208,10 @@ function stepActorTenants(actor: Pick<ActorIdentity, 'tenant' | 'tenants'>): Set
   return out
 }
 
-function stepActorsShareTenant(a: Pick<ActorIdentity, 'tenant' | 'tenants'>, b: Pick<ActorIdentity, 'tenant' | 'tenants'>): boolean {
+function stepActorsShareTenant(
+  a: Pick<ActorIdentity, 'tenant' | 'tenants'>,
+  b: Pick<ActorIdentity, 'tenant' | 'tenants'>,
+): boolean {
   const left = stepActorTenants(a)
   if (left.size === 0) return false
   const right = stepActorTenants(b)
@@ -191,7 +219,10 @@ function stepActorsShareTenant(a: Pick<ActorIdentity, 'tenant' | 'tenants'>, b: 
   return false
 }
 
-function matchesLocalCanary(value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null): boolean {
+function matchesLocalCanary(
+  value: string,
+  extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null,
+): boolean {
   if (!value || !extra || extra.length === 0) return false
   for (const raw of extra) {
     const needle = typeof raw === 'string' ? raw.trim() : raw.value.trim()
@@ -205,9 +236,17 @@ export function isOwnerBoundIdentityLocal(
   value: string,
   reference: Pick<ImpactStep, 'actor'> | null | undefined,
   canaryMarkers: ReadonlyArray<string | RegisteredCanaryMarker> | null | undefined,
-  matchCanary?: (value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null) => unknown,
+  matchCanary?: (
+    value: string,
+    extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null,
+  ) => unknown,
 ): boolean {
-  if (matchCanary ? matchCanary(value, canaryMarkers) !== null : matchesLocalCanary(value, canaryMarkers)) return true
+  if (
+    matchCanary
+      ? matchCanary(value, canaryMarkers) !== null
+      : matchesLocalCanary(value, canaryMarkers)
+  )
+    return true
   if (reference && reference.actor.handle === null) return false
   if (PRINCIPAL_IDENTITY_FIELD_RE.test(leaf)) return true
   if (ATTRIBUTION_FIELD_RE.test(leaf)) {
@@ -216,7 +255,11 @@ export function isOwnerBoundIdentityLocal(
     if (reference) {
       const refHandle = reference.actor.handle?.toLowerCase() ?? null
       const refTenant = reference.actor.tenant?.toLowerCase() ?? null
-      if ((refHandle !== null && normalized === refHandle) || (refTenant !== null && normalized === refTenant)) return true
+      if (
+        (refHandle !== null && normalized === refHandle) ||
+        (refTenant !== null && normalized === refTenant)
+      )
+        return true
     }
   }
   return false
@@ -226,9 +269,13 @@ function payloadKey(step: ImpactStep): string | null {
   if (step.json !== undefined && step.json !== null && typeof step.json === 'object') {
     const flat = flattenJson(step.json)
     if (flat.size === 0) return null
-    return `json:${[...flat.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\u0000')}`
+    return `json:${[...flat.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\u0000')}`
   }
-  if (typeof step.body === 'string' && step.body.trim().length > 0) return `body:${step.body.trim()}`
+  if (typeof step.body === 'string' && step.body.trim().length > 0)
+    return `body:${step.body.trim()}`
   return null
 }
 
@@ -236,11 +283,17 @@ function listingLeaves(steps: readonly ImpactStep[]): Set<string> {
   const leaves = new Set<string>()
   for (const step of steps) {
     const dReq = decodeStepRequest(step)
-    if (!isStepReadOp(step, dReq) || !isStepSemanticSuccess(step, dReq) || step.json === undefined) continue
+    if (!isStepReadOp(step, dReq) || !isStepSemanticSuccess(step, dReq) || step.json === undefined)
+      continue
     const flat = flattenJson(step.json)
     if (![...flat.keys()].some(path => path.includes('['))) continue
     for (const path of flat.keys()) {
-      const leaf = (path.replace(/\[\d+\]/g, '').split('.').pop() ?? '').toLowerCase()
+      const leaf = (
+        path
+          .replace(/\[\d+\]/g, '')
+          .split('.')
+          .pop() ?? ''
+      ).toLowerCase()
       if (leaf) leaves.add(leaf)
     }
   }
@@ -252,59 +305,127 @@ function hasPayload(step: ImpactStep): boolean {
   return typeof step.body === 'string' && step.body.trim().length > 0
 }
 
-const leafOf = (path: string): string => path.replace(/\[\d*\]/g, '').split('.').pop() ?? ''
-const served = (st: ImpactStep): string[] => (isSuccessStatus(st.status) ? leaves(st.json).map(([, v]) => v) : [])
-const tenantsOf = (steps: readonly ImpactStep[]): string[] => steps.flatMap(st => [...stepActorTenants(st.actor)])
-const requestEcho = (st: ImpactStep): string => normalizeRequestCarrier({ pathAndQuery: st.pathAndQuery ?? st.route ?? null,
-  requestJson: st.requestJson, requestBody: st.requestBody ?? null }, { strictJson: false }).combinedDecoded.toLowerCase()
+const leafOf = (path: string): string =>
+  path
+    .replace(/\[\d*\]/g, '')
+    .split('.')
+    .pop() ?? ''
+const served = (st: ImpactStep): string[] =>
+  isSuccessStatus(st.status) ? leaves(st.json).map(([, v]) => v) : []
+const tenantsOf = (steps: readonly ImpactStep[]): string[] =>
+  steps.flatMap(st => [...stepActorTenants(st.actor)])
+const requestEcho = (st: ImpactStep): string =>
+  normalizeRequestCarrier(
+    {
+      pathAndQuery: st.pathAndQuery ?? st.route ?? null,
+      requestJson: st.requestJson,
+      requestBody: st.requestBody ?? null,
+    },
+    { strictJson: false },
+  ).combinedDecoded.toLowerCase()
 
 /**
  * Value-grounded victim set (no field names): victim handles + values served to a victim that no probe-principal or
  * anonymous control also got, minus own handle, topology tenants and echoes. `addressed`: the probe's path/body targets one.
  */
-function victimValues(probe: ImpactStep, steps: readonly ImpactStep[], isVictim: (a: ActorIdentity) => boolean) {
-  const own = new Set([normVal(probe.actor.handle), ...tenantsOf(steps)]), seen = new Set<string>(), out = new Set<string>()
+function victimValues(
+  probe: ImpactStep,
+  steps: readonly ImpactStep[],
+  isVictim: (a: ActorIdentity) => boolean,
+) {
+  const own = new Set([normVal(probe.actor.handle), ...tenantsOf(steps)]),
+    seen = new Set<string>(),
+    out = new Set<string>()
   for (const st of steps.filter(x => x !== probe)) {
     const text = st.json === undefined && isSuccessStatus(st.status) ? [normVal(st.body)] : []
-    if (isVictim(st.actor)) for (const v of [normVal(st.actor.handle), ...served(st), ...text]) out.add(v)
+    if (isVictim(st.actor))
+      for (const v of [normVal(st.actor.handle), ...served(st), ...text]) out.add(v)
     else if (st.arm === 'control') for (const v of served(st)) seen.add(v)
   }
-  const only = [...out].filter(v => isContentValue(v) && !own.has(v) && !seen.has(v)), echo = requestEcho(probe)
-  const tokens = new Set([...(probe.pathAndQuery ?? probe.route ?? '').split(/[/?&=#;]/), ...leaves(probe.requestJson).map(([, v]) => v)].map(normVal))
-  return { values: new Set(only.filter(v => !echo.includes(v))), addressed: only.some(v => tokens.has(v)) }
+  const only = [...out].filter(v => isContentValue(v) && !own.has(v) && !seen.has(v)),
+    echo = requestEcho(probe)
+  const tokens = new Set(
+    [
+      ...(probe.pathAndQuery ?? probe.route ?? '').split(/[/?&=#;]/),
+      ...leaves(probe.requestJson).map(([, v]) => v),
+    ].map(normVal),
+  )
+  return {
+    values: new Set(only.filter(v => !echo.includes(v))),
+    addressed: only.some(v => tokens.has(v)),
+  }
 }
 
 /** RT-authz #6 (self-read): the record carries the probe persona's own handle value and no value bound to another persona. */
 export function probeOwnsServedRecord(probe: ImpactStep, steps: readonly ImpactStep[]): boolean {
-  const me = isAnonymousActor(probe.actor) ? '' : normVal(probe.actor.handle), got = leaves(probe.json).map(([, v]) => v)
-  const victim = victimValues(probe, steps, a => !isAnonymousActor(a) && normVal(a.handle) !== me).values
+  const me = isAnonymousActor(probe.actor) ? '' : normVal(probe.actor.handle),
+    got = leaves(probe.json).map(([, v]) => v)
+  const victim = victimValues(
+    probe,
+    steps,
+    a => !isAnonymousActor(a) && normVal(a.handle) !== me,
+  ).values
   return me !== '' && got.includes(me) && !got.some(v => victim.has(v))
 }
 
 /** RT-authz #4: the record carries the probe's own tenant value and no other tenant (topology or own-tenant column) value. */
-export function responseScopedToOwnTenant(probe: ImpactStep, steps: readonly ImpactStep[], resourceTenant?: string | null): boolean {
-  const own = stepActorTenants(probe.actor), got = leaves(probe.json).map(([, v]) => v), all = new Set([normVal(resourceTenant), ...tenantsOf(steps)])
-  return got.some(v => own.has(v)) && !got.some(v => all.has(v) && !own.has(v)) && [...tenantColumnValues(probe.json, own)].every(v => own.has(v))
+export function responseScopedToOwnTenant(
+  probe: ImpactStep,
+  steps: readonly ImpactStep[],
+  resourceTenant?: string | null,
+): boolean {
+  const own = stepActorTenants(probe.actor),
+    got = leaves(probe.json).map(([, v]) => v),
+    all = new Set([normVal(resourceTenant), ...tenantsOf(steps)])
+  return (
+    got.some(v => own.has(v)) &&
+    !got.some(v => all.has(v) && !own.has(v)) &&
+    [...tenantColumnValues(probe.json, own)].every(v => own.has(v))
+  )
 }
 
 /** RT-authz #7: tenant-wide (non-principal) values: topology tenants, request echoes, values a peer/anonymous control got. */
-export function isTenantWideValue(probe: ImpactStep, steps: readonly ImpactStep[], resourceTenant?: string | null): (value: string) => boolean {
-  const echo = requestEcho(probe), wide = new Set([normVal(resourceTenant), ...tenantsOf(steps), ...steps.flatMap(st => st !== probe &&
-    st.arm === 'control' && (isAnonymousActor(st.actor) || stepActorsShareTenant(st.actor, probe.actor)) ? served(st) : [])])
+export function isTenantWideValue(
+  probe: ImpactStep,
+  steps: readonly ImpactStep[],
+  resourceTenant?: string | null,
+): (value: string) => boolean {
+  const echo = requestEcho(probe),
+    wide = new Set([
+      normVal(resourceTenant),
+      ...tenantsOf(steps),
+      ...steps.flatMap(st =>
+        st !== probe &&
+        st.arm === 'control' &&
+        (isAnonymousActor(st.actor) || stepActorsShareTenant(st.actor, probe.actor))
+          ? served(st)
+          : [],
+      ),
+    ])
   return value => wide.has(normVal(value)) || echo.includes(normVal(value))
 }
 
 /** Values at every index-free position holding one of `anchors` (a collection's tenant column, located by value). */
 export function tenantColumnValues(json: unknown, anchors: ReadonlySet<string>): Set<string> {
-  const flat = leaves(json), cols = new Set(flat.filter(([p, v]) => p.includes('[]') && anchors.has(v)).map(([p]) => p))
+  const flat = leaves(json),
+    cols = new Set(flat.filter(([p, v]) => p.includes('[]') && anchors.has(v)).map(([p]) => p))
   return new Set(flat.filter(([p, v]) => cols.has(p) && !TRIVIAL_VALUES.has(v)).map(([, v]) => v))
 }
 
 /** R3-05 review: a 2xx denial/error envelope (`ok:false`, `errors[]` without data) or null `data`/`result` serves no record. */
 export function stepServesRecord(step: ImpactStep): boolean {
-  const j = (step.json ?? {}) as { data?: unknown; result?: unknown }, out = decodeStepResponse(step).outcome
-  return isSuccessStatus(step.status) && j.data !== null && j.result !== null && (out === 'ok' || (out === 'error' &&
-    [j.data, j.result].some(v => !!v && typeof v === 'object' && Object.values(v).some(x => x !== null))))
+  const j = (step.json ?? {}) as { data?: unknown; result?: unknown },
+    out = decodeStepResponse(step).outcome
+  return (
+    isSuccessStatus(step.status) &&
+    j.data !== null &&
+    j.result !== null &&
+    (out === 'ok' ||
+      (out === 'error' &&
+        [j.data, j.result].some(
+          v => !!v && typeof v === 'object' && Object.values(v).some(x => x !== null),
+        )))
+  )
 }
 
 /**
@@ -314,37 +435,70 @@ export function stepServesRecord(step: ImpactStep): boolean {
  * R3-05: on an object-ID-free read (`objectScoped: false`, no victim-only value addressed) every principal reads its own
  * view, so only a victim-tenant canary or victim write provenance binds (`owner-binding.ts`), never shared values.
  */
-export function crossTenantReadBindsVictimRecord(probe: ImpactStep, ctx: {
-  steps: readonly ImpactStep[]
-  objectScoped: boolean
-  canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null
-  matchCanary?: (value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null) => RegisteredCanaryMarker | null
-}): { bound: boolean; reason: string } {
-  if (!stepServesRecord(probe)) return { bound: false, reason: 'the probe 2xx is a semantic denial/error envelope, not a served record' }
-  const own = stepActorTenants(probe.actor), echo = requestEcho(probe), wide = isTenantWideValue(probe, ctx.steps), body = normVal(probe.body)
+export function crossTenantReadBindsVictimRecord(
+  probe: ImpactStep,
+  ctx: {
+    steps: readonly ImpactStep[]
+    objectScoped: boolean
+    canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null
+    matchCanary?: (
+      value: string,
+      extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null,
+    ) => RegisteredCanaryMarker | null
+  },
+): { bound: boolean; reason: string } {
+  if (!stepServesRecord(probe))
+    return {
+      bound: false,
+      reason: 'the probe 2xx is a semantic denial/error envelope, not a served record',
+    }
+  const own = stepActorTenants(probe.actor),
+    echo = requestEcho(probe),
+    wide = isTenantWideValue(probe, ctx.steps),
+    body = normVal(probe.body)
   const isVictim = (a: ActorIdentity): boolean =>
-    !isAnonymousActor(a) && a.handle !== probe.actor.handle && !stepActorsShareTenant(a, probe.actor)
+    !isAnonymousActor(a) &&
+    a.handle !== probe.actor.handle &&
+    !stepActorsShareTenant(a, probe.actor)
   const { values, addressed } = victimValues(probe, ctx.steps, isVictim)
-  const canary = (v: string): boolean => { const t = normVal(ctx.matchCanary?.(v, ctx.canaryMarkers)?.tenant); return t !== '' && !own.has(t) }
-  const structural = (p: string): boolean => { const k = leafOf(p); return k.startsWith('__') || isSubstantiveMetaKey(k) }
+  const canary = (v: string): boolean => {
+    const t = normVal(ctx.matchCanary?.(v, ctx.canaryMarkers)?.tenant)
+    return t !== '' && !own.has(t)
+  }
+  const structural = (p: string): boolean => {
+    const k = leafOf(p)
+    return k.startsWith('__') || isSubstantiveMetaKey(k)
+  }
   if (!ctx.objectScoped && !addressed) {
     const isWrite = (st: ImpactStep): boolean => !isStepReadOp(st) && isStepSemanticSuccess(st)
     const written = victimWrittenValues({ probe, steps: ctx.steps, isVictim, isWrite })
     const excluded = (p: string, v: string): boolean => structural(p) || echo.includes(v)
-    return { bound: objectFreeReadBindsVictim({ probe, written, isVictimCanary: canary, excluded }),
-      reason: 'the object-ID-free (self-scoped) probe read carries no victim-tenant canary and no record of victim-written values; '
-        + 'values shared by two principals\' own views are not cross-tenant ownership evidence' }
+    return {
+      bound: objectFreeReadBindsVictim({ probe, written, isVictimCanary: canary, excluded }),
+      reason:
+        'the object-ID-free (self-scoped) probe read carries no victim-tenant canary and no record of victim-written values; ' +
+        "values shared by two principals' own views are not cross-tenant ownership evidence",
+    }
   }
-  const binds = (v: string): boolean => isContentValue(v) && !echo.includes(v) && (values.has(v) || canary(v) || (addressed && !wide(v)))
-  const bound = probe.json && typeof probe.json === 'object'
-    ? leaves(probe.json).some(([p, v]) => !structural(p) && binds(v))
-    : binds(body) || [...values].some(v => v.length >= 4 && body.includes(v))
-  return { bound, reason: 'the probe 2xx carries no record content bound to the victim (only metadata, own identity, denial tokens or echoes)' }
+  const binds = (v: string): boolean =>
+    isContentValue(v) &&
+    !echo.includes(v) &&
+    (values.has(v) || canary(v) || (addressed && !wide(v)))
+  const bound =
+    probe.json && typeof probe.json === 'object'
+      ? leaves(probe.json).some(([p, v]) => !structural(p) && binds(v))
+      : binds(body) || [...values].some(v => v.length >= 4 && body.includes(v))
+  return {
+    bound,
+    reason:
+      'the probe 2xx carries no record content bound to the victim (only metadata, own identity, denial tokens or echoes)',
+  }
 }
 
 export function isAnonymousActor(actor: ActorIdentity): boolean {
   const handle = (actor.handle ?? '').trim().toLowerCase()
-  const hasHandle = handle.length > 0 && !/^(?:anonymous|anon|unauthenticated|none|public)$/.test(handle)
+  const hasHandle =
+    handle.length > 0 && !/^(?:anonymous|anon|unauthenticated|none|public)$/.test(handle)
   return !hasHandle && (actor.tenant ?? null) === null
 }
 
@@ -361,21 +515,35 @@ export function assessPublicness(args: {
   steps: readonly ImpactStep[]
   probe: ImpactStep
   canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null | undefined
-  matchCanary?: ((value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null) => unknown) | undefined
+  matchCanary?:
+    | ((value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null) => unknown)
+    | undefined
 }): PublicnessAssessment {
   const { steps, probe, canaryMarkers, matchCanary } = args
   const probeReq = decodeStepRequest(probe)
-  if (!isStepReadOp(probe, probeReq) || !isStepSemanticSuccess(probe, probeReq)) return { public: false, reason: '' }
+  if (!isStepReadOp(probe, probeReq) || !isStepSemanticSuccess(probe, probeReq))
+    return { public: false, reason: '' }
   const sameRouteReads = steps.filter(step => {
     if (step === probe || step.json === undefined || step.json === null) return false
     const stepReq = decodeStepRequest(step)
-    return isStepReadOp(step, stepReq) && isStepSemanticSuccess(step, stepReq) && sameOperationSteps(step, probe, stepReq, probeReq)
+    return (
+      isStepReadOp(step, stepReq) &&
+      isStepSemanticSuccess(step, stepReq) &&
+      sameOperationSteps(step, probe, stepReq, probeReq)
+    )
   })
-  const anonymousRead = [probe, ...steps.filter(step => {
-    if (step === probe || step.json === undefined || step.json === null) return false
-    const stepReq = decodeStepRequest(step)
-    return isStepReadOp(step, stepReq) && isAnonPublicCandidateSuccess(step, stepReq) && anonOverlapsProbeOperation(step, probe, stepReq, probeReq)
-  })].find(step => isAnonymousActor(step.actor) && step.json !== undefined && step.json !== null)
+  const anonymousRead = [
+    probe,
+    ...steps.filter(step => {
+      if (step === probe || step.json === undefined || step.json === null) return false
+      const stepReq = decodeStepRequest(step)
+      return (
+        isStepReadOp(step, stepReq) &&
+        isAnonPublicCandidateSuccess(step, stepReq) &&
+        anonOverlapsProbeOperation(step, probe, stepReq, probeReq)
+      )
+    }),
+  ].find(step => isAnonymousActor(step.actor) && step.json !== undefined && step.json !== null)
   if (anonymousRead) {
     return {
       public: true,
@@ -385,41 +553,73 @@ export function assessPublicness(args: {
   }
   const probeKey = payloadKey(probe)
   if (!probeKey && probe.json === undefined) return { public: false, reason: '' }
-  const references = sameRouteReads.filter(step =>
-    step.arm === 'control' &&
-    step.actor.handle !== probe.actor.handle &&
-    (step.json !== undefined || typeof step.body === 'string') &&
-    (step.pathAndQuery === undefined || probe.pathAndQuery === undefined || step.pathAndQuery === probe.pathAndQuery))
+  const references = sameRouteReads.filter(
+    step =>
+      step.arm === 'control' &&
+      step.actor.handle !== probe.actor.handle &&
+      (step.json !== undefined || typeof step.body === 'string') &&
+      (step.pathAndQuery === undefined ||
+        probe.pathAndQuery === undefined ||
+        step.pathAndQuery === probe.pathAndQuery),
+  )
   if (references.length === 0) return { public: false, reason: '' }
   const controlFlats = sameRouteReads
-    .filter(step => step.arm === 'control' && step.json !== undefined && step.json !== null && typeof step.json === 'object')
+    .filter(
+      step =>
+        step.arm === 'control' &&
+        step.json !== undefined &&
+        step.json !== null &&
+        typeof step.json === 'object',
+    )
     .map(step => flattenJson(step.json))
   const listing = listingLeaves(steps)
-  const probeFlat = probe.json !== undefined && probe.json !== null && typeof probe.json === 'object' ? flattenJson(probe.json) : null
+  const probeFlat =
+    probe.json !== undefined && probe.json !== null && typeof probe.json === 'object'
+      ? flattenJson(probe.json)
+      : null
   for (const reference of references) {
     if (stepActorsShareTenant(probe.actor, reference.actor)) continue
     const same = payloadKey(reference) === probeKey
     let differingOnlyPublic = false
     if (!same) {
       if (!probeFlat) continue
-      const referenceFlat = reference.json !== undefined && reference.json !== null && typeof reference.json === 'object'
-        ? flattenJson(reference.json)
-        : null
+      const referenceFlat =
+        reference.json !== undefined &&
+        reference.json !== null &&
+        typeof reference.json === 'object'
+          ? flattenJson(reference.json)
+          : null
       if (!referenceFlat) continue
       const differing = new Set<string>()
-      for (const [path, value] of probeFlat) if (referenceFlat.get(path) !== value) differing.add(path)
+      for (const [path, value] of probeFlat)
+        if (referenceFlat.get(path) !== value) differing.add(path)
       for (const path of referenceFlat.keys()) if (!probeFlat.has(path)) differing.add(path)
-      const leaves = [...differing].map(path => (path.replace(/\[\d+\]/g, '').split('.').pop() ?? '').toLowerCase())
-      differingOnlyPublic = differing.size > 0 && leaves.every(leaf => listing.has(leaf)) && !leaves.some(leaf => PRINCIPAL_IDENTITY_FIELD_RE.test(leaf))
+      const leaves = [...differing].map(path =>
+        (
+          path
+            .replace(/\[\d+\]/g, '')
+            .split('.')
+            .pop() ?? ''
+        ).toLowerCase(),
+      )
+      differingOnlyPublic =
+        differing.size > 0 &&
+        leaves.every(leaf => listing.has(leaf)) &&
+        !leaves.some(leaf => PRINCIPAL_IDENTITY_FIELD_RE.test(leaf))
       if (!differingOnlyPublic) continue
     }
     const ownerBound = probeFlat
       ? [...probeFlat.entries()].some(([path, value]) => {
-        if (!value || value === 'null') return false
-        if (!controlFlats.some(flat => flat.get(path) === value)) return false
-        const leaf = (path.replace(/\[\d+\]/g, '').split('.').pop() ?? '').toLowerCase()
-        return isOwnerBoundIdentityLocal(leaf, value, reference, canaryMarkers, matchCanary)
-      })
+          if (!value || value === 'null') return false
+          if (!controlFlats.some(flat => flat.get(path) === value)) return false
+          const leaf = (
+            path
+              .replace(/\[\d+\]/g, '')
+              .split('.')
+              .pop() ?? ''
+          ).toLowerCase()
+          return isOwnerBoundIdentityLocal(leaf, value, reference, canaryMarkers, matchCanary)
+        })
       : false
     if (ownerBound) continue
     return {
@@ -447,9 +647,11 @@ function resolvePureBoundedCap(
   ceiling: number,
   env?: Readonly<Record<string, string | undefined>>,
 ): number {
-  const fromOverride = typeof override === 'number' && Number.isFinite(override) ? Math.floor(override) : undefined
+  const fromOverride =
+    typeof override === 'number' && Number.isFinite(override) ? Math.floor(override) : undefined
   const rawEnv = env?.[envKey]
-  const fromEnv = rawEnv !== undefined && /^\d+$/.test(rawEnv.trim()) ? Number(rawEnv.trim()) : undefined
+  const fromEnv =
+    rawEnv !== undefined && /^\d+$/.test(rawEnv.trim()) ? Number(rawEnv.trim()) : undefined
   const chosen = fromOverride ?? fromEnv ?? defaultVal
   return Math.max(0, Math.min(ceiling, chosen))
 }
@@ -462,11 +664,13 @@ export class PublicnessReplayBudgetLedger {
   private readonly maxPerRunOverride?: number | undefined
   private readonly maxPerRouteOverride?: number | undefined
 
-  constructor(options: {
-    maxPerRun?: number
-    maxPerRoute?: number
-    env?: Readonly<Record<string, string | undefined>>
-  } = {}) {
+  constructor(
+    options: {
+      maxPerRun?: number
+      maxPerRoute?: number
+      env?: Readonly<Record<string, string | undefined>>
+    } = {},
+  ) {
     this.maxPerRunOverride = options.maxPerRun
     this.maxPerRouteOverride = options.maxPerRoute
     this.env = options.env
@@ -498,7 +702,8 @@ export class PublicnessReplayBudgetLedger {
     route: string
     environmentMode?: PublicnessReplayEnvironmentMode
   }): PublicnessReplayTelemetry {
-    const environmentMode: PublicnessReplayEnvironmentMode = input.environmentMode ?? 'prod_readonly'
+    const environmentMode: PublicnessReplayEnvironmentMode =
+      input.environmentMode ?? 'prod_readonly'
     const { runCap, routeCap } = this.resolveCaps()
     const runKey = input.runId.trim()
     if (!runKey) {
@@ -520,7 +725,8 @@ export class PublicnessReplayBudgetLedger {
     if (!isBodilessReadMethod(input.method)) {
       return {
         allowed: false,
-        skippedReason: environmentMode === 'prod_readonly' ? 'prod_readonly_non_read_method' : 'non_read_method',
+        skippedReason:
+          environmentMode === 'prod_readonly' ? 'prod_readonly_non_read_method' : 'non_read_method',
         truncated: false,
         runCount,
         runCap,
@@ -587,7 +793,8 @@ export class PublicnessReplayBudgetLedger {
   }
 }
 
-const SIGNED_OR_BYPASS_QUERY_RE = /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
+const SIGNED_OR_BYPASS_QUERY_RE =
+  /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
 
 function stepCarriesAuthOrSignatureArtifact(step: ImpactStep): boolean {
   if (!isAnonymousActor(step.actor)) return true
@@ -614,18 +821,17 @@ function hasAnonymousSameRoutePublicAccess(
     spec.id === 'auth_bypass' ||
     spec.id === 'v8:cryptographic_scope_replay'
   const isV8OrSignedOrDisclosure =
-    spec.kind === 'v8_family' ||
-    isUnauthBypassSurface ||
-    spec.id === 'impact:disclosure'
+    spec.kind === 'v8_family' || isUnauthBypassSurface || spec.id === 'impact:disclosure'
   if (!isV8OrSignedOrDisclosure) return { public: false, reason: '' }
 
-  const probeCarrier = spec.id === 'impact:signed_url_mint'
-    ? normalizeRequestCarrier({
-        pathAndQuery: probe.pathAndQuery ?? probe.route ?? null,
-        requestJson: probe.requestJson,
-        requestHeaders: probe.requestHeaders ?? null,
-      })
-    : null
+  const probeCarrier =
+    spec.id === 'impact:signed_url_mint'
+      ? normalizeRequestCarrier({
+          pathAndQuery: probe.pathAndQuery ?? probe.route ?? null,
+          requestJson: probe.requestJson,
+          requestHeaders: probe.requestHeaders ?? null,
+        })
+      : null
 
   for (const step of steps) {
     if (step === probe || step.id === probe.id) continue
@@ -703,7 +909,8 @@ export function evaluateMustBeNonPublicStage(input: PublicnessStageInput): Publi
     }
   }
 
-  const probe = input.probe ?? input.steps.find(s => s.arm === 'probe' && isStepSemanticSuccess(s)) ?? null
+  const probe =
+    input.probe ?? input.steps.find(s => s.arm === 'probe' && isStepSemanticSuccess(s)) ?? null
   if (!probe) {
     return {
       required: true,

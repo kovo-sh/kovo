@@ -37,13 +37,14 @@ const REMEDIATION_CODE_BY_RECIPE: Readonly<Record<string, ReadonlySet<OracleFail
   disclosure: new Set<OracleFailureCode>(['remediation_access_denied']),
 }
 
-const POSITIVE_REMEDIATION_ORACLE_CODES: ReadonlySet<OracleFailureCode> = new Set<OracleFailureCode>([
-  'remediation_boolean_no_delta',
-  'remediation_timing_no_separation',
-  'remediation_mutation_idempotent',
-  'remediation_balance_conserved',
-  'remediation_access_denied',
-])
+const POSITIVE_REMEDIATION_ORACLE_CODES: ReadonlySet<OracleFailureCode> =
+  new Set<OracleFailureCode>([
+    'remediation_boolean_no_delta',
+    'remediation_timing_no_separation',
+    'remediation_mutation_idempotent',
+    'remediation_balance_conserved',
+    'remediation_access_denied',
+  ])
 
 /**
  * True ONLY when `code` is a host-emitted positive remediation observation code.
@@ -52,7 +53,9 @@ const POSITIVE_REMEDIATION_ORACLE_CODES: ReadonlySet<OracleFailureCode> = new Se
 export function isPositiveRemediationOracleCode(
   code: OracleFailureCode | string | null | undefined,
 ): code is OracleFailureCode {
-  return typeof code === 'string' && POSITIVE_REMEDIATION_ORACLE_CODES.has(code as OracleFailureCode)
+  return (
+    typeof code === 'string' && POSITIVE_REMEDIATION_ORACLE_CODES.has(code as OracleFailureCode)
+  )
 }
 
 /**
@@ -86,11 +89,13 @@ export function deriveBooleanRemediationCode(
 ): OracleFailureCode {
   if (!evidence) return 'oracle_disagreement'
   if (evidence.echoedOnly === true) return 'oracle_disagreement'
-  if (Array.isArray(evidence.echoPaths) && evidence.echoPaths.length > 0) return 'oracle_disagreement'
-  const stableTriangle = evidence.baselineStable === true
-    && evidence.controlStable === true
-    && evidence.probeStable === true
-    && evidence.trueMatchesBaseline === true
+  if (Array.isArray(evidence.echoPaths) && evidence.echoPaths.length > 0)
+    return 'oracle_disagreement'
+  const stableTriangle =
+    evidence.baselineStable === true &&
+    evidence.controlStable === true &&
+    evidence.probeStable === true &&
+    evidence.trueMatchesBaseline === true
   if (!stableTriangle) return 'oracle_disagreement'
   const noDelta = Array.isArray(evidence.changedPaths) && evidence.changedPaths.length === 0
   return noDelta ? 'remediation_boolean_no_delta' : 'oracle_disagreement'
@@ -101,12 +106,19 @@ const MUTATING_HTTP_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATC
 function isJobStubBody(json: unknown): boolean {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return false
   const rec = json as Record<string, unknown>
-  const hasJobKey = typeof rec.jobId === 'string' || typeof rec.job_id === 'string' || typeof rec.taskId === 'string' || typeof rec.task_id === 'string'
+  const hasJobKey =
+    typeof rec.jobId === 'string' ||
+    typeof rec.job_id === 'string' ||
+    typeof rec.taskId === 'string' ||
+    typeof rec.task_id === 'string'
   const statusStr = typeof rec.status === 'string' ? rec.status.toLowerCase() : ''
   return hasJobKey || statusStr === 'queued' || statusStr === 'pending' || statusStr === 'accepted'
 }
 
-function normalizedStepRoute(step: { route?: string | null; pathAndQuery?: string | null }): string {
+function normalizedStepRoute(step: {
+  route?: string | null
+  pathAndQuery?: string | null
+}): string {
   const raw = (step.route ?? step.pathAndQuery ?? '').trim()
   return raw.split(/[?#]/, 1)[0] ?? ''
 }
@@ -137,53 +149,85 @@ export function deriveImpactRemediationCode(
   evidence?: Record<string, unknown>,
 ): OracleFailureCode {
   if (
-    evidence
-    && (evidence.stub === true
-      || evidence.decoy === true
-      || evidence.echoed === true
-      || evidence.echoedOnly === true
-      || evidence.anonControlOnly === true)
+    evidence &&
+    (evidence.stub === true ||
+      evidence.decoy === true ||
+      evidence.echoed === true ||
+      evidence.echoedOnly === true ||
+      evidence.anonControlOnly === true)
   ) {
     return 'oracle_disagreement'
   }
   const controls = steps.filter(s => s.arm === 'control')
   const probes = steps.filter(s => s.arm === 'probe')
   if (controls.length === 0 || probes.length === 0) return 'oracle_disagreement'
-  const isStrictDenial = (s: { status: number | null; actor: { handle?: string | null } }): boolean =>
-    isHttpAuthDenied(s.status) && (s.status === 403 || !s.actor.handle)
+  const isStrictDenial = (s: {
+    status: number | null
+    actor: { handle?: string | null }
+  }): boolean => isHttpAuthDenied(s.status) && (s.status === 403 || !s.actor.handle)
   const anyAuthProbe = probes.some(p => Boolean(p.actor.handle && p.actor.handle.trim()))
-  const healthyControls = controls.filter(c => isHttp2xx(c.status) && (!anyAuthProbe || Boolean(c.actor.handle && c.actor.handle.trim())))
+  const healthyControls = controls.filter(
+    c => isHttp2xx(c.status) && (!anyAuthProbe || Boolean(c.actor.handle && c.actor.handle.trim())),
+  )
   const sharesControlRoute = (targetRoute: string): boolean =>
-    !targetRoute || healthyControls.some(c => {
+    !targetRoute ||
+    healthyControls.some(c => {
       const cr = normalizedStepRoute(c)
       return !cr || cr === targetRoute
     })
 
   if (impactClass === 'authorization' || impactClass === 'bfla' || impactClass === 'disclosure') {
     if (healthyControls.length === 0) return 'oracle_disagreement'
-    const allStrictlyDenied = probes.every(p => isStrictDenial(p) && sharesControlRoute(normalizedStepRoute(p)))
+    const allStrictlyDenied = probes.every(
+      p => isStrictDenial(p) && sharesControlRoute(normalizedStepRoute(p)),
+    )
     return allStrictlyDenied ? 'remediation_access_denied' : 'oracle_disagreement'
   }
-  if (impactClass === 'mass_assignment' || impactClass === 'business_logic' || impactClass === 'csrf') {
-    if (healthyControls.length > 0 && probes.every(p => isStrictDenial(p) && sharesControlRoute(normalizedStepRoute(p)))) {
+  if (
+    impactClass === 'mass_assignment' ||
+    impactClass === 'business_logic' ||
+    impactClass === 'csrf'
+  ) {
+    if (
+      healthyControls.length > 0 &&
+      probes.every(p => isStrictDenial(p) && sharesControlRoute(normalizedStepRoute(p)))
+    ) {
       return 'remediation_mutation_idempotent'
     }
     const isBlockedProbe = (p: { status: number | null; json?: unknown }): boolean =>
-      p.status === null || p.status === 202 || p.status === 404 || p.status >= 500 || p.status === 429 || p.status === 408 || isJobStubBody(p.json)
+      p.status === null ||
+      p.status === 202 ||
+      p.status === 404 ||
+      p.status >= 500 ||
+      p.status === 429 ||
+      p.status === 408 ||
+      isJobStubBody(p.json)
     if (probes.some(isBlockedProbe)) return 'oracle_disagreement'
-    const mutProbeIdx = steps.findIndex(s =>
-      s.arm === 'probe'
-      && MUTATING_HTTP_METHODS.has(s.method.toUpperCase())
-      && isHttp2xx(s.status)
-      && s.status !== 202
-      && !isJobStubBody(s.json),
+    const mutProbeIdx = steps.findIndex(
+      s =>
+        s.arm === 'probe' &&
+        MUTATING_HTTP_METHODS.has(s.method.toUpperCase()) &&
+        isHttp2xx(s.status) &&
+        s.status !== 202 &&
+        !isJobStubBody(s.json),
     )
     if (mutProbeIdx < 0) return 'oracle_disagreement'
     const readBefore = [...steps.slice(0, mutProbeIdx)]
       .reverse()
-      .find(s => (s.method.toUpperCase() === 'GET' || s.method.toUpperCase() === 'HEAD') && isHttp2xx(s.status) && s.json !== undefined)
-    const readAfter = steps.slice(mutProbeIdx + 1)
-      .find(s => (s.method.toUpperCase() === 'GET' || s.method.toUpperCase() === 'HEAD') && isHttp2xx(s.status) && s.json !== undefined)
+      .find(
+        s =>
+          (s.method.toUpperCase() === 'GET' || s.method.toUpperCase() === 'HEAD') &&
+          isHttp2xx(s.status) &&
+          s.json !== undefined,
+      )
+    const readAfter = steps
+      .slice(mutProbeIdx + 1)
+      .find(
+        s =>
+          (s.method.toUpperCase() === 'GET' || s.method.toUpperCase() === 'HEAD') &&
+          isHttp2xx(s.status) &&
+          s.json !== undefined,
+      )
     if (!readBefore || !readAfter) return 'oracle_disagreement'
     const beforeRoute = normalizedStepRoute(readBefore)
     const afterRoute = normalizedStepRoute(readAfter)

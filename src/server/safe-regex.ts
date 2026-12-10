@@ -130,11 +130,13 @@ function unionNullableSets(a: CharSet | null, b: CharSet | null): CharSet | null
 }
 
 function setsOverlap(a: CharSet, b: CharSet): boolean {
-  return ((a.w0 & b.w0) !== 0) ||
-    ((a.w1 & b.w1) !== 0) ||
-    ((a.w2 & b.w2) !== 0) ||
-    ((a.w3 & b.w3) !== 0) ||
+  return (
+    (a.w0 & b.w0) !== 0 ||
+    (a.w1 & b.w1) !== 0 ||
+    (a.w2 & b.w2) !== 0 ||
+    (a.w3 & b.w3) !== 0 ||
     (a.nonAscii && b.nonAscii)
+  )
 }
 
 function escapeCharSet(codeChar: string): CharSet {
@@ -206,14 +208,29 @@ function parseEscape(pattern: string, idx: number, inCharClass: boolean): Parsed
   } else if (next === 'b') {
     return { ok: true, kind: 'char', code: 8, set: singleCodeSet(8), end: idx + 2 }
   }
-  if (next === 'd' || next === 'D' || next === 'w' || next === 'W' || next === 's' || next === 'S') {
+  if (
+    next === 'd' ||
+    next === 'D' ||
+    next === 'w' ||
+    next === 'W' ||
+    next === 's' ||
+    next === 'S'
+  ) {
     return { ok: true, kind: 'shorthand', set: escapeCharSet(next), end: idx + 2 }
   }
-  if (next === 'x' && idx + 3 < pattern.length && /^[0-9a-fA-F]{2}$/.test(pattern.slice(idx + 2, idx + 4))) {
+  if (
+    next === 'x' &&
+    idx + 3 < pattern.length &&
+    /^[0-9a-fA-F]{2}$/.test(pattern.slice(idx + 2, idx + 4))
+  ) {
     const code = Number.parseInt(pattern.slice(idx + 2, idx + 4), 16)
     return { ok: true, kind: 'char', code, set: singleCodeSet(code), end: idx + 4 }
   }
-  if (next === 'u' && idx + 5 < pattern.length && /^[0-9a-fA-F]{4}$/.test(pattern.slice(idx + 2, idx + 6))) {
+  if (
+    next === 'u' &&
+    idx + 5 < pattern.length &&
+    /^[0-9a-fA-F]{4}$/.test(pattern.slice(idx + 2, idx + 6))
+  ) {
     const code = Number.parseInt(pattern.slice(idx + 2, idx + 6), 16)
     return { ok: true, kind: 'char', code, set: singleCodeSet(code), end: idx + 6 }
   }
@@ -309,7 +326,9 @@ function parseCharClassSet(
   return { ok: false, reason: 'Unbalanced character class in regex.' }
 }
 
-function validateFlags(flags: string | undefined): { ok: true; flags: string } | { ok: false; reason: string } {
+function validateFlags(
+  flags: string | undefined,
+): { ok: true; flags: string } | { ok: false; reason: string } {
   if (flags === undefined || flags === '') return { ok: true, flags: '' }
   if (typeof flags !== 'string') {
     return { ok: false, reason: 'Regex flags must be a string.' }
@@ -373,7 +392,8 @@ function readQuantifier(pattern: string, idx: number): QuantifierToken | null {
     const rawEnd = idx + m[0].length
     const end = pattern[rawEnd] === '?' ? rawEnd + 1 : rawEnd
     const invalidRange = Number.isFinite(max) && max < min
-    const tooLarge = min > MAX_CLAIM_REGEX_REPEAT || (Number.isFinite(max) && max > MAX_CLAIM_REGEX_REPEAT)
+    const tooLarge =
+      min > MAX_CLAIM_REGEX_REPEAT || (Number.isFinite(max) && max > MAX_CLAIM_REGEX_REPEAT)
     return {
       end,
       min,
@@ -457,7 +477,11 @@ function parseRegexAst(pattern: string): Result<AstNode> {
       } else if (ch === '(') {
         if (pattern[pos + 1] === '?') {
           const marker = pattern[pos + 2]
-          if (marker === '=' || marker === '!' || (marker === '<' && (pattern[pos + 3] === '=' || pattern[pos + 3] === '!'))) {
+          if (
+            marker === '=' ||
+            marker === '!' ||
+            (marker === '<' && (pattern[pos + 3] === '=' || pattern[pos + 3] === '!'))
+          ) {
             return { ok: false, reason: 'Regex lookarounds are not allowed.' }
           }
           if (marker === ':') {
@@ -473,7 +497,10 @@ function parseRegexAst(pattern: string): Result<AstNode> {
           pos += 1
         }
         if (depth >= MAX_CLAIM_REGEX_DEPTH) {
-          return { ok: false, reason: `Regex group nesting exceeds limit (${MAX_CLAIM_REGEX_DEPTH}).` }
+          return {
+            ok: false,
+            reason: `Regex group nesting exceeds limit (${MAX_CLAIM_REGEX_DEPTH}).`,
+          }
         }
         depth += 1
         const inner = parseAlternation()
@@ -504,7 +531,10 @@ function parseRegexAst(pattern: string): Result<AstNode> {
           return { ok: false, reason: 'Quantifiers on zero-width assertions are not allowed.' }
         }
         if (q.tooLarge) {
-          return { ok: false, reason: `Quantifier repetition exceeds limit (${MAX_CLAIM_REGEX_REPEAT}).` }
+          return {
+            ok: false,
+            reason: `Quantifier repetition exceeds limit (${MAX_CLAIM_REGEX_REPEAT}).`,
+          }
         }
         totalQuantifiers += 1
         if (totalQuantifiers > MAX_CLAIM_REGEX_QUANTIFIERS) {
@@ -513,18 +543,27 @@ function parseRegexAst(pattern: string): Result<AstNode> {
         if (q.min === 0 && q.max === 1) {
           totalOptionals += 1
           if (totalOptionals > MAX_CLAIM_REGEX_OPTIONALS) {
-            return { ok: false, reason: 'Excessive optional quantifiers risk exponential backtracking (ReDoS).' }
+            return {
+              ok: false,
+              reason: 'Excessive optional quantifiers risk exponential backtracking (ReDoS).',
+            }
           }
         }
         if (q.unbounded) {
           totalUnbounded += 1
           if (totalUnbounded > MAX_CLAIM_REGEX_UNBOUNDED) {
-            return { ok: false, reason: `Regex exceeds ${MAX_CLAIM_REGEX_UNBOUNDED} unbounded quantifiers.` }
+            return {
+              ok: false,
+              reason: `Regex exceeds ${MAX_CLAIM_REGEX_UNBOUNDED} unbounded quantifiers.`,
+            }
           }
         }
         pos = q.end
         if (pos < pattern.length && readQuantifier(pattern, pos)) {
-          return { ok: false, reason: 'Stacked quantifiers risk catastrophic backtracking (ReDoS).' }
+          return {
+            ok: false,
+            reason: 'Stacked quantifiers risk catastrophic backtracking (ReDoS).',
+          }
         }
         node = {
           kind: 'quant',
@@ -619,7 +658,14 @@ function analyzeAstSafety(root: AstNode): Result<void> {
           if (s.value.hasOverlappingAlt) hasOverlappingAlt = true
           unionInto(charUnion, s.value.charUnion)
         }
-        summary = { nullable, hasQuantifier, hasVariableQuantifier, hasOverlappingAlt, firstChars, charUnion }
+        summary = {
+          nullable,
+          hasQuantifier,
+          hasVariableQuantifier,
+          hasOverlappingAlt,
+          firstChars,
+          charUnion,
+        }
         break
       }
       case 'group': {
@@ -655,7 +701,14 @@ function analyzeAstSafety(root: AstNode): Result<void> {
             }
           }
         }
-        summary = { nullable, hasQuantifier, hasVariableQuantifier, hasOverlappingAlt, firstChars, charUnion }
+        summary = {
+          nullable,
+          hasQuantifier,
+          hasVariableQuantifier,
+          hasOverlappingAlt,
+          firstChars,
+          charUnion,
+        }
         break
       }
       case 'quant': {
@@ -666,7 +719,8 @@ function analyzeAstSafety(root: AstNode): Result<void> {
           if (b.hasQuantifier || b.hasVariableQuantifier) {
             return {
               ok: false,
-              reason: 'Nested or variable quantifiers inside a repeated group risk catastrophic backtracking (ReDoS).',
+              reason:
+                'Nested or variable quantifiers inside a repeated group risk catastrophic backtracking (ReDoS).',
             }
           }
           if (b.nullable) {
@@ -716,9 +770,10 @@ function analyzeAstSafety(root: AstNode): Result<void> {
         // A mandatory character that is NOT matched by the preceding active run breaks the
         // backtracking overlap chain (e.g. `[a-z0-9]+_[0-9a-f]{12}`). A character that IS
         // matched (e.g. `_` after `\w+`, or `a` after `.*`) preserves the overlap chain.
-        const nextActive = state.activeSet && setsOverlap(state.activeSet, node.set)
-          ? cloneSet(state.activeSet)
-          : null
+        const nextActive =
+          state.activeSet && setsOverlap(state.activeSet, node.set)
+            ? cloneSet(state.activeSet)
+            : null
         return { ok: true, value: { activeSet: nextActive, consecutiveOptionals: 0 } }
       }
 
@@ -740,7 +795,9 @@ function analyzeAstSafety(root: AstNode): Result<void> {
           const out = flow(branch, state)
           if (!out.ok) return out
           if (out.value.activeSet) {
-            mergedActive = mergedActive ? unionSets(mergedActive, out.value.activeSet) : cloneSet(out.value.activeSet)
+            mergedActive = mergedActive
+              ? unionSets(mergedActive, out.value.activeSet)
+              : cloneSet(out.value.activeSet)
           }
           if (out.value.consecutiveOptionals > maxConsec) {
             maxConsec = out.value.consecutiveOptionals
@@ -761,7 +818,10 @@ function analyzeAstSafety(root: AstNode): Result<void> {
           // non-overlapping optional atom between two overlapping runs never resets the chain.
           const nextConsec = state.consecutiveOptionals + 1
           if (nextConsec > MAX_CLAIM_REGEX_CONSECUTIVE_OPTIONALS) {
-            return { ok: false, reason: 'Excessive optional quantifiers risk exponential backtracking (ReDoS).' }
+            return {
+              ok: false,
+              reason: 'Excessive optional quantifiers risk exponential backtracking (ReDoS).',
+            }
           }
           const taken = flow(node.body, state)
           if (!taken.ok) return taken
@@ -782,13 +842,17 @@ function analyzeAstSafety(root: AstNode): Result<void> {
         // Variable repetition (`+`, `*`, `{m,}`, `{0,n}`, `{m,n}` with m < n and n > 1):
         const bodySummary = summaries.get(node.body)!
         if (state.activeSet && setsOverlap(state.activeSet, bodySummary.firstChars)) {
-          return { ok: false, reason: 'Overlapping quantified chain risks polynomial backtracking (ReDoS).' }
+          return {
+            ok: false,
+            reason: 'Overlapping quantified chain risks polynomial backtracking (ReDoS).',
+          }
         }
         // If `min === 0` (`*` or `{0,n}`), the 0-match path preserves `state.activeSet` transparently
         // while the >=1-match path activates `bodySummary.charUnion`.
-        const nextActive = node.min === 0
-          ? unionNullableSets(state.activeSet, bodySummary.charUnion)
-          : cloneSet(bodySummary.charUnion)
+        const nextActive =
+          node.min === 0
+            ? unionNullableSets(state.activeSet, bodySummary.charUnion)
+            : cloneSet(bodySummary.charUnion)
         return { ok: true, value: { activeSet: nextActive, consecutiveOptionals: 0 } }
       }
     }
@@ -815,7 +879,10 @@ export function compileSafeClaimRegex(
   if (typeof pattern !== 'string' || pattern.length === 0) {
     return { ok: false, reason: 'Regex pattern must be non-empty.' }
   }
-  const maxLen = Math.max(1, Math.min(opts?.maxLength ?? MAX_CLAIM_REGEX_LEN, MAX_CLAIM_REGEX_LEN_HARD_CAP))
+  const maxLen = Math.max(
+    1,
+    Math.min(opts?.maxLength ?? MAX_CLAIM_REGEX_LEN, MAX_CLAIM_REGEX_LEN_HARD_CAP),
+  )
   if (pattern.length > maxLen) {
     return { ok: false, reason: `Regex exceeds ${maxLen} character limit.` }
   }
@@ -855,7 +922,10 @@ export function runUntrustedRegex(
   if (!compiled.ok) {
     return { ok: false, matched: false, match: null, reason: compiled.reason }
   }
-  const cap = Math.max(0, Math.min(opts?.maxHaystackLen ?? MAX_CLAIM_REGEX_HAYSTACK, MAX_UNTRUSTED_REGEX_HAYSTACK_CAP))
+  const cap = Math.max(
+    0,
+    Math.min(opts?.maxHaystackLen ?? MAX_CLAIM_REGEX_HAYSTACK, MAX_UNTRUSTED_REGEX_HAYSTACK_CAP),
+  )
   const source = typeof text === 'string' ? text : ''
   const truncated = source.length > cap
   const haystack = truncated ? source.slice(0, cap) : source

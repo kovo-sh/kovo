@@ -10,19 +10,34 @@
  * Invariants: no I/O, no clocks/randomness, no module-level mutable state, no async. Value imports
  * come only from confirmation-kernel modules; everything else is `import type`.
  */
-import type { DeclarativeReplaySpec, ReplayAssertionOutcome, ReplayStep } from '../../../replay-spec.ts'
+import type {
+  DeclarativeReplaySpec,
+  ReplayAssertionOutcome,
+  ReplayStep,
+} from '../../../replay-spec.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
-import { assessImpactEvidence, classifyBoundaryClaim, classifyImpactDescriptor, normalizeRole } from '../../oracle-invariants.ts'
+import {
+  assessImpactEvidence,
+  classifyBoundaryClaim,
+  classifyImpactDescriptor,
+  normalizeRole,
+} from '../../oracle-invariants.ts'
 import type { ActorIdentity, AmbientAuth, ImpactStep } from '../../oracle-invariants.ts'
 import { isPureJobOrHandleStubChain } from '../../proof-receipt.ts'
-import type { ProofReceipt, ProofReceiptMode, ReceiptTranscript, ReceiptVerification } from '../../proof-receipt.ts'
+import type {
+  ProofReceipt,
+  ProofReceiptMode,
+  ReceiptTranscript,
+  ReceiptVerification,
+} from '../../proof-receipt.ts'
 import { defaultTerminalOracleRegistry } from '../../terminal-oracle-registry.ts'
 
 // --- Host-recorded step projection + function-level authorization impact gate ---
 
 /** Function-level authorization CWEs (exact, case-insensitive id match; shared-table form per R2-15). */
 const BFLA_CWE_IDS: ReadonlySet<string> = new Set(['CWE-269', 'CWE-285', 'CWE-862', 'CWE-863'])
-const BFLA_TEXT_RE = /\b(?:bfla|broken function[- ]level|function[- ]level|privilege escalation|vertical access)\b/i
+const BFLA_TEXT_RE =
+  /\b(?:bfla|broken function[- ]level|function[- ]level|privilege escalation|vertical access)\b/i
 
 export interface BflaImpactAssessment {
   required: boolean
@@ -33,21 +48,41 @@ export interface BflaImpactAssessment {
 
 function normalizedReplayPath(value: string | undefined): string {
   if (!value) return ''
-  return value.split('?')[0]!.split('#')[0]!.replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase() || '/'
+  return (
+    value
+      .split('?')[0]!
+      .split('#')[0]!
+      .replace(/\/{2,}/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase() || '/'
+  )
 }
 
 /** Parse the body the host actually sent, including form/XML carriers, for shared impact oracles. */
-function recordedRequestJson(entry: Record<string, unknown> | undefined, request: ReplayStep['request']): unknown {
+function recordedRequestJson(
+  entry: Record<string, unknown> | undefined,
+  request: ReplayStep['request'],
+): unknown {
   const raw = typeof entry?.requestBody === 'string' ? entry.requestBody : request.textBody
   if (raw === undefined) return request.jsonBody
-  const contentType = String(entry?.requestHeaders && typeof entry.requestHeaders === 'object'
-    ? Object.entries(entry.requestHeaders as Record<string, unknown>).find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? ''
-    : Object.entries(request.headers ?? {}).find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '')
+  const contentType = String(
+    entry?.requestHeaders && typeof entry.requestHeaders === 'object'
+      ? (Object.entries(entry.requestHeaders as Record<string, unknown>).find(
+          ([name]) => name.toLowerCase() === 'content-type',
+        )?.[1] ?? '')
+      : (Object.entries(request.headers ?? {}).find(
+          ([name]) => name.toLowerCase() === 'content-type',
+        )?.[1] ?? ''),
+  )
   if (/application\/x-www-form-urlencoded/i.test(contentType)) {
     return Object.fromEntries(new URLSearchParams(raw).entries())
   }
   if (/json/i.test(contentType) || /^(?:\{|\[)/.test(raw.trim())) {
-    try { return JSON.parse(raw) } catch { return raw }
+    try {
+      return JSON.parse(raw)
+    } catch {
+      return raw
+    }
   }
   return raw
 }
@@ -64,35 +99,55 @@ export function impactStepsFromStepsOut(
   if (spec.kind !== 'http_chain' && spec.kind !== 'auth_protocol_proof') return []
   return spec.steps.map(step => {
     const entry = stepsOut[step.id] as Record<string, unknown> | undefined
-    const handle = (typeof entry?.personaHandle === 'string' ? entry.personaHandle : null) ?? step.request.persona ?? null
-    const declaredRole = typeof entry?.actorRole === 'string' ? normalizeRole(entry.actorRole) : null
+    const handle =
+      (typeof entry?.personaHandle === 'string' ? entry.personaHandle : null) ??
+      step.request.persona ??
+      null
+    const declaredRole =
+      typeof entry?.actorRole === 'string' ? normalizeRole(entry.actorRole) : null
     let entryJson = entry?.json ?? null
     if (entryJson === null && typeof entry?.body === 'string') {
       // Unit-level callers may provide only the recorded body; parse it so the shared validators
       // see the same shape the wire recorder produces.
-      try { entryJson = JSON.parse(entry.body) } catch { entryJson = null }
+      try {
+        entryJson = JSON.parse(entry.body)
+      } catch {
+        entryJson = null
+      }
     }
     return {
       id: step.id,
       arm: step.role,
       method: step.request.method.toUpperCase(),
-      route: normalizedReplayPath(typeof entry?.pathAndQuery === 'string' ? entry.pathAndQuery : step.request.pathAndQuery),
-      pathAndQuery: typeof entry?.pathAndQuery === 'string' ? entry.pathAndQuery : step.request.pathAndQuery,
+      route: normalizedReplayPath(
+        typeof entry?.pathAndQuery === 'string' ? entry.pathAndQuery : step.request.pathAndQuery,
+      ),
+      pathAndQuery:
+        typeof entry?.pathAndQuery === 'string' ? entry.pathAndQuery : step.request.pathAndQuery,
       status: typeof entry?.status === 'number' ? entry.status : null,
       actor: {
         handle,
         role: declaredRole ?? normalizeRole(step.request.persona),
         tenant: typeof entry?.actorTenant === 'string' ? entry.actorTenant : null,
-        auth: (typeof entry?.ambientAuth === 'string' ? entry.ambientAuth : 'unknown') as AmbientAuth,
+        auth: (typeof entry?.ambientAuth === 'string'
+          ? entry.ambientAuth
+          : 'unknown') as AmbientAuth,
         sameSite: typeof entry?.sessionSameSite === 'string' ? entry.sessionSameSite : null,
       } satisfies ActorIdentity,
       json: entryJson,
       body: typeof entry?.body === 'string' ? entry.body : '',
       ...(Array.isArray(entry?.secretMatches)
-        ? { secretMatches: (entry.secretMatches as Array<Record<string, unknown>>).map(match => String(match.sha256Prefix ?? '')).filter(Boolean) }
+        ? {
+            secretMatches: (entry.secretMatches as Array<Record<string, unknown>>)
+              .map(match => String(match.sha256Prefix ?? ''))
+              .filter(Boolean),
+          }
         : {}),
       requestJson: recordedRequestJson(entry, step.request),
-      requestHeaders: (entry?.requestHeaders as Record<string, string> | undefined) ?? step.request.headers ?? null,
+      requestHeaders:
+        (entry?.requestHeaders as Record<string, string> | undefined) ??
+        step.request.headers ??
+        null,
       responseHeaders: (entry?.headers as Record<string, string> | undefined) ?? null,
     }
   })
@@ -118,14 +173,20 @@ export function assessBflaImpact(
     return { required: false, satisfied: true, reason: 'Not a function-level BFLA proof.' }
   }
   if (spec.steps.length < 2) {
-    return { required: true, satisfied: false, reason: 'Function-level BFLA proof requires at least control and probe steps.' }
+    return {
+      required: true,
+      satisfied: false,
+      reason: 'Function-level BFLA proof requires at least control and probe steps.',
+    }
   }
   const assessment = assessImpactEvidence({
     impactClass: 'bfla',
     steps: impactStepsFromStepsOut(spec, stepsOut),
     requiredRole: spec.requiredRole ?? null,
     resourceTenant: spec.resourceTenant ?? null,
-    ...(spec.expectControlDenied !== undefined ? { expectControlDenied: spec.expectControlDenied } : {}),
+    ...(spec.expectControlDenied !== undefined
+      ? { expectControlDenied: spec.expectControlDenied }
+      : {}),
     ...(spec.expectedImpactEvents !== undefined ? { oracleEvents: spec.expectedImpactEvents } : {}),
     targetOrigin: spec.origin,
   })
@@ -152,29 +213,66 @@ export const CWE_TO_RECEIPT_CLASS: Record<number, string> = {
   611: 'xxe',
   601: 'open_redirect',
   345: 'webhook_forgery',
-  287: 'auth_bypass', 288: 'auth_bypass', 290: 'auth_bypass', 306: 'auth_bypass', 307: 'auth_bypass', 347: 'auth_bypass', 384: 'auth_bypass', 613: 'auth_bypass', 798: 'auth_bypass',
+  287: 'auth_bypass',
+  288: 'auth_bypass',
+  290: 'auth_bypass',
+  306: 'auth_bypass',
+  307: 'auth_bypass',
+  347: 'auth_bypass',
+  384: 'auth_bypass',
+  613: 'auth_bypass',
+  798: 'auth_bypass',
   352: 'csrf',
   915: 'mass_assignment',
-  79: 'xss_stored', 80: 'xss_stored', 83: 'xss_stored',
-  89: 'injection', 564: 'injection', 943: 'injection',
-  269: 'bfla', 285: 'bfla', 862: 'bfla', 863: 'bfla',
-  284: 'bola', 362: 'bola', 566: 'bola', 639: 'bola', 1021: 'bola', 1220: 'bola',
-  840: 'business_logic', 841: 'business_logic', 472: 'business_logic', 1284: 'business_logic',
-  200: 'info_disclosure', 359: 'info_disclosure', 522: 'info_disclosure', 532: 'info_disclosure',
+  79: 'xss_stored',
+  80: 'xss_stored',
+  83: 'xss_stored',
+  89: 'injection',
+  564: 'injection',
+  943: 'injection',
+  269: 'bfla',
+  285: 'bfla',
+  862: 'bfla',
+  863: 'bfla',
+  284: 'bola',
+  362: 'bola',
+  566: 'bola',
+  639: 'bola',
+  1021: 'bola',
+  1220: 'bola',
+  840: 'business_logic',
+  841: 'business_logic',
+  472: 'business_logic',
+  1284: 'business_logic',
+  200: 'info_disclosure',
+  359: 'info_disclosure',
+  522: 'info_disclosure',
+  532: 'info_disclosure',
 }
 
-const DEDICATED_RECEIPT_CLASSES: ReadonlySet<string> = new Set(['ssrf', 'xxe', 'open_redirect', 'webhook_forgery'])
+const DEDICATED_RECEIPT_CLASSES: ReadonlySet<string> = new Set([
+  'ssrf',
+  'xxe',
+  'open_redirect',
+  'webhook_forgery',
+])
 
 const EXPLICIT_KEYWORD_CLASS_MATCHERS: ReadonlyArray<{ receiptClass: string; pattern: RegExp }> = [
   { receiptClass: 'ssrf', pattern: /\bssrf\b|server[- ]side request/i },
   { receiptClass: 'xxe', pattern: /\bxxe\b|external entit/i },
   { receiptClass: 'open_redirect', pattern: /\bopen[-_ ]?redirect\b|unvalidated[- ]redirect/i },
-  { receiptClass: 'webhook_forgery', pattern: /webhook[^.]{0,80}(?:signature|forger|tamper)|(?:signature|forger)[^.]{0,80}webhook/i },
+  {
+    receiptClass: 'webhook_forgery',
+    pattern: /webhook[^.]{0,80}(?:signature|forger|tamper)|(?:signature|forger)[^.]{0,80}webhook/i,
+  },
   { receiptClass: 'csrf', pattern: /\bcsrf\b|cross[- ]site\s+request\s+forgery/i },
   { receiptClass: 'xss_stored', pattern: /\b(?:xss|cross[- ]site\s+scripting)\b/i },
   { receiptClass: 'injection', pattern: /\b(?:sqli|sql[-_ ]?injection|nosql[-_ ]?injection)\b/i },
   { receiptClass: 'mass_assignment', pattern: /\bmass[- ]?assign|over[- ]?post/i },
-  { receiptClass: 'auth_bypass', pattern: /\b(?:auth(?:entication)?[- ]bypass|jwt[- ]forgery|oauth[- ]bypass|mfa[- ]bypass)\b/i },
+  {
+    receiptClass: 'auth_bypass',
+    pattern: /\b(?:auth(?:entication)?[- ]bypass|jwt[- ]forgery|oauth[- ]bypass|mfa[- ]bypass)\b/i,
+  },
 ]
 
 function explicitKeywordReceiptClasses(labelText: string): string[] {
@@ -207,7 +305,12 @@ export function receiptVulnClassFor(spec: DeclarativeReplaySpec): string | null 
     }
     if (mapped.size !== 1) return null
     const cweClass = [...mapped][0]!
-    if (!DEDICATED_RECEIPT_CLASSES.has(cweClass) && spec.kind !== 'http_chain' && spec.kind !== 'auth_protocol_proof') return null
+    if (
+      !DEDICATED_RECEIPT_CLASSES.has(cweClass) &&
+      spec.kind !== 'http_chain' &&
+      spec.kind !== 'auth_protocol_proof'
+    )
+      return null
     // Fail closed whenever model-authored label keywords name a different receipt class than the CWE.
     if (keywordClasses.some(cls => cls !== cweClass)) return null
     return cweClass
@@ -215,7 +318,8 @@ export function receiptVulnClassFor(spec: DeclarativeReplaySpec): string | null 
 
   // No CWE present: fall back to label keywords, failing closed on multi-class ambiguity.
   if (keywordClasses.length > 1) return null
-  if (keywordClasses.length === 1 && DEDICATED_RECEIPT_CLASSES.has(keywordClasses[0]!)) return keywordClasses[0]!
+  if (keywordClasses.length === 1 && DEDICATED_RECEIPT_CLASSES.has(keywordClasses[0]!))
+    return keywordClasses[0]!
   if (spec.kind !== 'http_chain' && spec.kind !== 'auth_protocol_proof') return null
   const claim = { cwe: spec.cwe, category: spec.category, title: spec.title, impact: spec.impact }
   if (classifyBoundaryClaim(claim) === 'auth') return 'auth_bypass'
@@ -227,14 +331,22 @@ export function vulnClassForImpactClass(impactClass: string | null | undefined):
     case 'authorization':
     case 'bola':
       return 'bola'
-    case 'bfla': return 'bfla'
-    case 'mass_assignment': return 'mass_assignment'
-    case 'csrf': return 'csrf'
-    case 'business_logic': return 'business_logic'
-    case 'markup': return 'xss_stored'
-    case 'disclosure': return 'info_disclosure'
-    case 'injection': return 'injection'
-    default: return null
+    case 'bfla':
+      return 'bfla'
+    case 'mass_assignment':
+      return 'mass_assignment'
+    case 'csrf':
+      return 'csrf'
+    case 'business_logic':
+      return 'business_logic'
+    case 'markup':
+      return 'xss_stored'
+    case 'disclosure':
+      return 'info_disclosure'
+    case 'injection':
+      return 'injection'
+    default:
+      return null
   }
 }
 
@@ -273,8 +385,16 @@ export function applyReceiptGate<V extends string>(input: {
   verification: ReceiptVerification
 }): ReceiptGateResult<V> {
   if (input.mode === 'off') return { verdict: input.verdict, outcome: input.outcome }
-  const check: ReceiptGateCheck = { receipt: input.receipt, verification: input.verification, mode: input.mode }
-  if (input.mode === 'strict' && input.verdict === 'confirmed' && (!input.verification.confirmed || !input.outcome.confirmed)) {
+  const check: ReceiptGateCheck = {
+    receipt: input.receipt,
+    verification: input.verification,
+    mode: input.mode,
+  }
+  if (
+    input.mode === 'strict' &&
+    input.verdict === 'confirmed' &&
+    (!input.verification.confirmed || !input.outcome.confirmed)
+  ) {
     const reason = input.verification.confirmed
       ? 'ProofReceipt rejected inconsistent verdict with outcome.confirmed=false.'
       : `ProofReceipt rejected the confirmation: ${input.verification.reason}`
@@ -323,20 +443,37 @@ export function receiptCheckForResult<I extends ReceiptCheckInput>(
   input: I,
   buildReceipt: (input: I) => BuiltReplayReceipt | null,
 ): ReceiptGateResult<I['verdict']> {
-  if (input.mode === 'off' || input.verdict !== 'confirmed') return { verdict: input.verdict, outcome: input.outcome }
+  if (input.mode === 'off' || input.verdict !== 'confirmed')
+    return { verdict: input.verdict, outcome: input.outcome }
   // Floor-path intermediate job/handle stub guard: even before receipt construction (or on exempt
   // host-persisted kinds), a pure job/handle/ack stub chain with no substantive post-probe readback
   // never confirms in strict mode.
-  if (input.mode === 'strict' && (input.spec.kind === 'http_chain' || input.spec.kind === 'auth_protocol_proof')) {
+  if (
+    input.mode === 'strict' &&
+    (input.spec.kind === 'http_chain' || input.spec.kind === 'auth_protocol_proof')
+  ) {
     const stepsOut = (input.evidencePayload.steps ?? {}) as Record<string, unknown>
     const floorSteps = impactStepsFromStepsOut(input.spec, stepsOut)
     const specClass = receiptVulnClassFor(input.spec)
-    const isStubGuardedClass = specClass === null ||
-      (specClass !== 'ssrf' && specClass !== 'xxe' && specClass !== 'injection' &&
-        specClass !== 'open_redirect' && specClass !== 'webhook_forgery' &&
-        !specClass.startsWith('xss') && !specClass.startsWith('dom_'))
+    const isStubGuardedClass =
+      specClass === null ||
+      (specClass !== 'ssrf' &&
+        specClass !== 'xxe' &&
+        specClass !== 'injection' &&
+        specClass !== 'open_redirect' &&
+        specClass !== 'webhook_forgery' &&
+        !specClass.startsWith('xss') &&
+        !specClass.startsWith('dom_'))
     if (isStubGuardedClass && isPureJobOrHandleStubChain(floorSteps)) {
-      return { verdict: 'inconclusive', outcome: { ...input.outcome, confirmed: false, reason: 'terminal_impact_unproven: floor probe returned only an intermediate job/handle/ack stub without substantive post-probe terminal impact.' } }
+      return {
+        verdict: 'inconclusive',
+        outcome: {
+          ...input.outcome,
+          confirmed: false,
+          reason:
+            'terminal_impact_unproven: floor probe returned only an intermediate job/handle/ack stub without substantive post-probe terminal impact.',
+        },
+      }
     }
   }
   const built = buildReceipt(input)
@@ -344,14 +481,29 @@ export function receiptCheckForResult<I extends ReceiptCheckInput>(
   // preserving only the explicit host-persisted allowlist (`RECEIPT_EXEMPT_HOST_SPEC_KINDS`).
   if (!built) {
     if (input.mode === 'strict' && !isReceiptExemptHostSpec(input.spec, input.envelopeTrust)) {
-      return { verdict: 'inconclusive', outcome: { ...input.outcome, confirmed: false, reason: 'ProofReceipt could not be built from host-recorded replay exchanges (fail-closed strict mode).' } }
+      return {
+        verdict: 'inconclusive',
+        outcome: {
+          ...input.outcome,
+          confirmed: false,
+          reason:
+            'ProofReceipt could not be built from host-recorded replay exchanges (fail-closed strict mode).',
+        },
+      }
     }
     return { verdict: input.verdict, outcome: input.outcome }
   }
   const strictHostDerivation = input.envelopeTrust !== 'host_persisted'
   if (!built.transcript) {
     return input.mode === 'strict'
-      ? { verdict: 'inconclusive', outcome: { ...input.outcome, confirmed: false, reason: 'ProofReceipt missing host transcript (fail-closed strict mode).' } }
+      ? {
+          verdict: 'inconclusive',
+          outcome: {
+            ...input.outcome,
+            confirmed: false,
+            reason: 'ProofReceipt missing host transcript (fail-closed strict mode).',
+          },
+        }
       : { verdict: input.verdict, outcome: input.outcome }
   }
   const oracleRes = defaultTerminalOracleRegistry.evaluate(
@@ -359,7 +511,12 @@ export function receiptCheckForResult<I extends ReceiptCheckInput>(
     { kind: 'single_hop', receipt: built.receipt },
     // H-6 / R2-H-9: Enforce strictHostDerivation on untrusted/inline specs and NEVER pass
     // spec-derived trustedOracleEvents under strict host derivation.
-    { strictHostDerivation, ...(!strictHostDerivation && built.trustedOracleEvents.length ? { trustedOracleEvents: built.trustedOracleEvents } : {}) },
+    {
+      strictHostDerivation,
+      ...(!strictHostDerivation && built.trustedOracleEvents.length
+        ? { trustedOracleEvents: built.trustedOracleEvents }
+        : {}),
+    },
   )
   const verification: ReceiptVerification = oracleRes.singleHop ?? {
     confirmed: oracleRes.confirmed,
@@ -369,7 +526,13 @@ export function receiptCheckForResult<I extends ReceiptCheckInput>(
     observed: built.receipt.claimedDelta,
     expected: 'host-custody verified floor receipt',
   }
-  return applyReceiptGate({ mode: input.mode, verdict: input.verdict, outcome: input.outcome, receipt: built.receipt, verification })
+  return applyReceiptGate({
+    mode: input.mode,
+    verdict: input.verdict,
+    outcome: input.outcome,
+    receipt: built.receipt,
+    verification,
+  })
 }
 
 // --- Typed-runner verdict builders (static AST / RCE / cache differential / auth protocol) ---
@@ -397,19 +560,48 @@ export function typedRunnerDecision(input: {
   forcedInconclusiveReason?: string | null
 }): TypedRunnerDecision {
   if (input.forcedInconclusiveReason) {
-    return { verdict: 'inconclusive', outcome: { confirmed: false, controlPassed: false, observed: input.rejectedObserved, expected: input.expected, reason: input.forcedInconclusiveReason } }
+    return {
+      verdict: 'inconclusive',
+      outcome: {
+        confirmed: false,
+        controlPassed: false,
+        observed: input.rejectedObserved,
+        expected: input.expected,
+        reason: input.forcedInconclusiveReason,
+      },
+    }
   }
-  const effectiveProof = input.proofPassed
-    && (input.primitive ? input.primitive.satisfied === true : true)
-    && (input.oobVerification ? input.oobVerification.confirmed === true : true)
-    && !(input.boundaryGate?.required === true && input.boundaryGate.satisfied !== true)
+  const effectiveProof =
+    input.proofPassed &&
+    (input.primitive ? input.primitive.satisfied === true : true) &&
+    (input.oobVerification ? input.oobVerification.confirmed === true : true) &&
+    !(input.boundaryGate?.required === true && input.boundaryGate.satisfied !== true)
   if (effectiveProof && input.controlPassed) {
-    return { verdict: 'confirmed', outcome: { confirmed: true, controlPassed: true, observed: input.confirmedObserved, expected: input.expected } }
+    return {
+      verdict: 'confirmed',
+      outcome: {
+        confirmed: true,
+        controlPassed: true,
+        observed: input.confirmedObserved,
+        expected: input.expected,
+      },
+    }
   }
-  const reason = input.rejectedReason || input.oobVerification?.reason || input.boundaryGate?.reason || input.primitive?.reason || 'Typed runner proof did not pass.'
+  const reason =
+    input.rejectedReason ||
+    input.oobVerification?.reason ||
+    input.boundaryGate?.reason ||
+    input.primitive?.reason ||
+    'Typed runner proof did not pass.'
   return {
     verdict: input.controlPassed ? 'dismissed' : 'inconclusive',
-    outcome: { confirmed: false, controlPassed: input.controlPassed, observed: input.rejectedObserved, expected: input.expected, reason },
+    outcome: {
+      confirmed: false,
+      controlPassed: input.controlPassed,
+      observed: input.rejectedObserved,
+      expected: input.expected,
+      reason,
+    },
   }
 }
 
@@ -431,20 +623,42 @@ export function staticAstProofDecision(input: {
   failureReason?: string | null
 }): StaticAstDecision {
   const expected = `Pattern ${input.ruleOrPattern} verified in cited source range.`
-  const validRange = Number.isInteger(input.matchCount) && input.matchCount > 0 &&
-    Number.isInteger(input.startLine) && input.startLine >= 1 &&
-    Number.isInteger(input.endLine) && input.endLine >= input.startLine &&
-    input.repo.trim().length > 0 && input.file.trim().length > 0 && input.ruleOrPattern.trim().length > 0
+  const validRange =
+    Number.isInteger(input.matchCount) &&
+    input.matchCount > 0 &&
+    Number.isInteger(input.startLine) &&
+    input.startLine >= 1 &&
+    Number.isInteger(input.endLine) &&
+    input.endLine >= input.startLine &&
+    input.repo.trim().length > 0 &&
+    input.file.trim().length > 0 &&
+    input.ruleOrPattern.trim().length > 0
   if (input.verified && validRange) {
     return {
       verdict: 'static_verified',
       verificationTier: 'static_verified',
-      outcome: { confirmed: true, controlPassed: true, observed: `Static AST matched ${input.matchCount} line(s) in ${input.repo}/${input.file}:${input.startLine}-${input.endLine}.`, expected },
+      outcome: {
+        confirmed: true,
+        controlPassed: true,
+        observed: `Static AST matched ${input.matchCount} line(s) in ${input.repo}/${input.file}:${input.startLine}-${input.endLine}.`,
+        expected,
+      },
     }
   }
-  const detail = !input.verified ? (input.failureReason ?? 'pattern not found in the cited range.') : 'invalid AST match count or source location bounds.'
+  const detail = !input.verified
+    ? (input.failureReason ?? 'pattern not found in the cited range.')
+    : 'invalid AST match count or source location bounds.'
   const reason = `Static AST re-verification failed: ${detail}`
-  return { verdict: 'dismissed', outcome: { confirmed: false, controlPassed: true, observed: reason.slice(0, 1200), expected, reason: reason.slice(0, 1200) } }
+  return {
+    verdict: 'dismissed',
+    outcome: {
+      confirmed: false,
+      controlPassed: true,
+      observed: reason.slice(0, 1200),
+      expected,
+      reason: reason.slice(0, 1200),
+    },
+  }
 }
 
 /** Fail-closed floor-recipe verdict projection: confirms only when settlement, receipt, failure, and Tier-1 primitive all agree. */
@@ -454,15 +668,29 @@ export function floorRecipeVerdictDecision(input: {
   failure?: { code: string; message: string } | undefined
   primitive?: { satisfied: boolean; reason?: string } | undefined
 }): TypedRunnerDecision & { verificationTier?: 'runtime_confirmed'; confirmed: boolean } {
-  const confirmed = input.confirmed === true && input.verification?.confirmed === true && input.failure === undefined && (input.primitive === undefined || input.primitive.satisfied === true)
+  const confirmed =
+    input.confirmed === true &&
+    input.verification?.confirmed === true &&
+    input.failure === undefined &&
+    (input.primitive === undefined || input.primitive.satisfied === true)
   const isRecipeError = !confirmed && input.failure?.code === 'recipe_error'
-  const reason = isRecipeError ? (input.failure?.message ?? input.verification.reason)
-    : !confirmed && input.failure?.code === 'precondition_unsatisfied' ? input.failure.message
-      : !confirmed && input.primitive && !input.primitive.satisfied ? (input.primitive.reason ?? input.verification.reason) : input.verification.reason
+  const reason = isRecipeError
+    ? (input.failure?.message ?? input.verification.reason)
+    : !confirmed && input.failure?.code === 'precondition_unsatisfied'
+      ? input.failure.message
+      : !confirmed && input.primitive && !input.primitive.satisfied
+        ? (input.primitive.reason ?? input.verification.reason)
+        : input.verification.reason
   return {
     confirmed,
     verdict: confirmed ? 'confirmed' : isRecipeError ? 'inconclusive' : 'dismissed',
     ...(confirmed ? { verificationTier: 'runtime_confirmed' as const } : {}),
-    outcome: { confirmed, controlPassed: confirmed, observed: input.verification.observed.slice(0, 1200), expected: input.verification.expected.slice(0, 1200), reason: reason.slice(0, 1200) },
+    outcome: {
+      confirmed,
+      controlPassed: confirmed,
+      observed: input.verification.observed.slice(0, 1200),
+      expected: input.verification.expected.slice(0, 1200),
+      reason: reason.slice(0, 1200),
+    },
   }
 }

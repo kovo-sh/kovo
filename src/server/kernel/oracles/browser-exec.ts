@@ -114,11 +114,13 @@ const WITNESS_STAGES: readonly BrowserExecReasonCode[] = Object.freeze([
 ])
 
 const WITNESS_REASONS: Readonly<Record<string, string>> = Object.freeze({
-  xss_not_isolated_binding: 'sink call did not come through the isolated binding (dialog/console/DOM text claims)',
+  xss_not_isolated_binding:
+    'sink call did not come through the isolated binding (dialog/console/DOM text claims)',
   xss_binding_not_invoked: 'witness records no binding invocation (reflection without execution)',
   xss_nonce_mismatch: 'sink call carried a nonce other than the per-run host-minted sink nonce',
   xss_origin_mismatch: 'sink call came from a frame outside the target origin',
-  xss_witness_out_of_navigation: 'sink call is not bound to the probe navigation or its time window',
+  xss_witness_out_of_navigation:
+    'sink call is not bound to the probe navigation or its time window',
 })
 
 function verdict(
@@ -137,7 +139,8 @@ function verdict(
   })
 }
 
-const okText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= MAX_FIELD_CHARS
+const okText = (v: unknown): v is string =>
+  typeof v === 'string' && v.length > 0 && v.length <= MAX_FIELD_CHARS
 const okMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 
 function nonceStrong(nonce: string): boolean {
@@ -148,18 +151,37 @@ function nonceStrong(nonce: string): boolean {
 
 function navShapeOk(n: BrowserNavigation | null | undefined): n is BrowserNavigation {
   if (!n || typeof n !== 'object') return false
-  if (!okText(n.navigationId) || !okText(n.browserContextId) || !okText(n.pathTemplate)) return false
-  if (normalizeHttpOrigin(n.origin) === null || !okMs(n.startedAtMs) || !okMs(n.endedAtMs) || n.endedAtMs < n.startedAtMs) return false
-  if (typeof n.bindingInstalled !== 'boolean' || typeof n.bindingInvoked !== 'boolean' || typeof n.carriesNonce !== 'boolean') return false
+  if (!okText(n.navigationId) || !okText(n.browserContextId) || !okText(n.pathTemplate))
+    return false
+  if (
+    normalizeHttpOrigin(n.origin) === null ||
+    !okMs(n.startedAtMs) ||
+    !okMs(n.endedAtMs) ||
+    n.endedAtMs < n.startedAtMs
+  )
+    return false
+  if (
+    typeof n.bindingInstalled !== 'boolean' ||
+    typeof n.bindingInvoked !== 'boolean' ||
+    typeof n.carriesNonce !== 'boolean'
+  )
+    return false
   return Array.isArray(n.witnesses) && n.witnesses.length <= MAX_WITNESSES
 }
 
-function witnessStage(w: BrowserSinkWitness, nav: BrowserNavigation, nonce: string, origin: string): BrowserExecReasonCode {
-  if (!w || typeof w !== 'object' || w.context !== 'isolated_binding') return 'xss_not_isolated_binding'
+function witnessStage(
+  w: BrowserSinkWitness,
+  nav: BrowserNavigation,
+  nonce: string,
+  origin: string,
+): BrowserExecReasonCode {
+  if (!w || typeof w !== 'object' || w.context !== 'isolated_binding')
+    return 'xss_not_isolated_binding'
   if (w.bindingInvoked !== true) return 'xss_binding_not_invoked'
   if (w.nonce !== nonce) return 'xss_nonce_mismatch'
   if (normalizeHttpOrigin(w.origin) !== origin) return 'xss_origin_mismatch'
-  const inWindow = okMs(w.observedAtMs) && w.observedAtMs >= nav.startedAtMs && w.observedAtMs <= nav.endedAtMs
+  const inWindow =
+    okMs(w.observedAtMs) && w.observedAtMs >= nav.startedAtMs && w.observedAtMs <= nav.endedAtMs
   if (w.navigationId !== nav.navigationId || !inWindow) return 'xss_witness_out_of_navigation'
   return 'confirmed'
 }
@@ -168,17 +190,35 @@ function witnessStage(w: BrowserSinkWitness, nav: BrowserNavigation, nonce: stri
 function storedSeparation(input: BrowserExecInput): BrowserExecVerdict | null {
   const { write, probe } = input
   const nav = probe.navigationId
-  if (!write || typeof write !== 'object' || !okText(write.exchangeId) || !okText(write.browserContextId) || !okMs(write.completedAtMs)) {
+  if (
+    !write ||
+    typeof write !== 'object' ||
+    !okText(write.exchangeId) ||
+    !okText(write.browserContextId) ||
+    !okMs(write.completedAtMs)
+  ) {
     return verdict('xss_stored_missing_write', 'stored XSS needs the planting write step', nav)
   }
   if (write.browserContextId === probe.browserContextId) {
-    return verdict('xss_stored_same_context', 'render reused the writer browser context; persistence is not shown', nav)
+    return verdict(
+      'xss_stored_same_context',
+      'render reused the writer browser context; persistence is not shown',
+      nav,
+    )
   }
   if (probe.startedAtMs < write.completedAtMs) {
-    return verdict('xss_stored_not_after_write', 'render navigation started before the write completed', nav)
+    return verdict(
+      'xss_stored_not_after_write',
+      'render navigation started before the write completed',
+      nav,
+    )
   }
   if (probe.carriesNonce) {
-    return verdict('xss_stored_render_carries_payload', 'render navigation itself carried the payload (reflection, not storage)', nav)
+    return verdict(
+      'xss_stored_render_carries_payload',
+      'render navigation itself carried the payload (reflection, not storage)',
+      nav,
+    )
   }
   return null
 }
@@ -186,34 +226,70 @@ function storedSeparation(input: BrowserExecInput): BrowserExecVerdict | null {
 /** Pure synchronous browser execution verdict over a probe navigation and its clean twin. */
 export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict {
   if (!input || typeof input !== 'object' || !SUPPORTED_CLASSES.has(String(input.vulnClass))) {
-    return verdict('xss_unsupported_class', 'browser-exec covers xss_stored, xss_reflected and xss_dom only')
+    return verdict(
+      'xss_unsupported_class',
+      'browser-exec covers xss_stored, xss_reflected and xss_dom only',
+    )
   }
   const origin = normalizeHttpOrigin(input.targetOrigin)
   const mint = input.sinkNonce
   const probe = input.probe
-  if (!okText(input.runId) || origin === null || !mint || typeof mint !== 'object' || typeof mint.nonce !== 'string') {
-    return verdict('xss_malformed_input', 'runId, targetOrigin or sinkNonce is missing or malformed')
+  if (
+    !okText(input.runId) ||
+    origin === null ||
+    !mint ||
+    typeof mint !== 'object' ||
+    typeof mint.nonce !== 'string'
+  ) {
+    return verdict(
+      'xss_malformed_input',
+      'runId, targetOrigin or sinkNonce is missing or malformed',
+    )
   }
-  if (mint.runId !== input.runId) return verdict('xss_nonce_run_mismatch', 'sink nonce was minted for a different run')
-  if (!nonceStrong(mint.nonce)) return verdict('xss_weak_nonce', 'sink nonce is too short, low-entropy or outside base64url')
+  if (mint.runId !== input.runId)
+    return verdict('xss_nonce_run_mismatch', 'sink nonce was minted for a different run')
+  if (!nonceStrong(mint.nonce))
+    return verdict('xss_weak_nonce', 'sink nonce is too short, low-entropy or outside base64url')
   if (!navShapeOk(probe) || normalizeHttpOrigin(probe.origin) !== origin) {
-    return verdict('xss_malformed_input', 'probe navigation is malformed or not on the target origin')
+    return verdict(
+      'xss_malformed_input',
+      'probe navigation is malformed or not on the target origin',
+    )
   }
   const nav = probe.navigationId
-  if (!probe.bindingInstalled) return verdict('xss_probe_binding_absent', 'sink binding was not installed on the probe navigation', nav)
+  if (!probe.bindingInstalled)
+    return verdict(
+      'xss_probe_binding_absent',
+      'sink binding was not installed on the probe navigation',
+      nav,
+    )
 
   if (probe.witnesses.length === 0 || !probe.bindingInvoked) {
     return input.reflectedInMarkup === true
-      ? verdict('xss_raw_reflection_only', 'payload reflected in markup but the sink binding never executed', nav)
-      : verdict('xss_no_sink_witness', 'no sink binding call was observed on the probe navigation', nav)
+      ? verdict(
+          'xss_raw_reflection_only',
+          'payload reflected in markup but the sink binding never executed',
+          nav,
+        )
+      : verdict(
+          'xss_no_sink_witness',
+          'no sink binding call was observed on the probe navigation',
+          nav,
+        )
   }
   let best = -1
-  for (const w of probe.witnesses) best = Math.max(best, WITNESS_STAGES.indexOf(witnessStage(w, probe, mint.nonce, origin)))
+  for (const w of probe.witnesses)
+    best = Math.max(best, WITNESS_STAGES.indexOf(witnessStage(w, probe, mint.nonce, origin)))
   const code = WITNESS_STAGES[best] ?? 'xss_not_isolated_binding'
-  if (code !== 'confirmed') return verdict(code, WITNESS_REASONS[code] ?? 'sink witness rejected', nav)
+  if (code !== 'confirmed')
+    return verdict(code, WITNESS_REASONS[code] ?? 'sink witness rejected', nav)
 
   if (input.vulnClass === 'xss_reflected' && !probe.carriesNonce) {
-    return verdict('xss_reflected_navigation_lacks_payload', 'reflected XSS navigation did not carry the payload', nav)
+    return verdict(
+      'xss_reflected_navigation_lacks_payload',
+      'reflected XSS navigation did not carry the payload',
+      nav,
+    )
   }
   if (input.vulnClass === 'xss_stored') {
     const rejected = storedSeparation(input)
@@ -222,19 +298,49 @@ export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict
 
   const twin = input.cleanTwin
   if (twin === null || twin === undefined) {
-    return verdict('xss_missing_clean_twin', 'no clean-twin navigation; page scripts calling the sink cannot be excluded', nav)
+    return verdict(
+      'xss_missing_clean_twin',
+      'no clean-twin navigation; page scripts calling the sink cannot be excluded',
+      nav,
+    )
   }
-  if (!navShapeOk(twin)) return verdict('xss_malformed_input', 'clean-twin navigation is malformed', nav)
+  if (!navShapeOk(twin))
+    return verdict('xss_malformed_input', 'clean-twin navigation is malformed', nav)
   const tid = twin.navigationId
-  if (normalizeHttpOrigin(twin.origin) !== origin || twin.pathTemplate !== probe.pathTemplate || tid === nav) {
-    return verdict('xss_clean_twin_not_same_page', 'clean twin is not an independent navigation of the same page', nav, tid)
+  if (
+    normalizeHttpOrigin(twin.origin) !== origin ||
+    twin.pathTemplate !== probe.pathTemplate ||
+    tid === nav
+  ) {
+    return verdict(
+      'xss_clean_twin_not_same_page',
+      'clean twin is not an independent navigation of the same page',
+      nav,
+      tid,
+    )
   }
   if (!twin.bindingInstalled) {
-    return verdict('xss_clean_twin_binding_absent', 'clean twin lacked the sink binding, so zero calls proves nothing', nav, tid)
+    return verdict(
+      'xss_clean_twin_binding_absent',
+      'clean twin lacked the sink binding, so zero calls proves nothing',
+      nav,
+      tid,
+    )
   }
-  if (twin.carriesNonce) return verdict('xss_clean_twin_injected', 'clean twin carried the payload', nav, tid)
+  if (twin.carriesNonce)
+    return verdict('xss_clean_twin_injected', 'clean twin carried the payload', nav, tid)
   if (twin.bindingInvoked || twin.witnesses.length !== 0) {
-    return verdict('xss_clean_twin_fired', 'clean twin also invoked the sink (page script, not the payload)', nav, tid)
+    return verdict(
+      'xss_clean_twin_fired',
+      'clean twin also invoked the sink (page script, not the payload)',
+      nav,
+      tid,
+    )
   }
-  return verdict('confirmed', 'isolated sink binding fired with the run nonce on the target origin; clean twin stayed silent', nav, tid)
+  return verdict(
+    'confirmed',
+    'isolated sink binding fired with the run nonce on the target origin; clean twin stayed silent',
+    nav,
+    tid,
+  )
 }

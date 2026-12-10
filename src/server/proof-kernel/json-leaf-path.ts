@@ -6,8 +6,10 @@ const MAX_JSON_LEAF_DEPTH = 6 // legacy walk bound: depth 0..6 => at most 7 path
 
 export type JsonPathSegment = string | number
 
-const PATH_RE = /^(?:[A-Za-z0-9_$-]+|\[(?:0|[1-9][0-9]*)\])(?:\.[A-Za-z0-9_$-]+|\[(?:0|[1-9][0-9]*)\])*$/
-const isObj = (n: unknown): n is Record<string, unknown> => !!n && typeof n === 'object' && !Array.isArray(n)
+const PATH_RE =
+  /^(?:[A-Za-z0-9_$-]+|\[(?:0|[1-9][0-9]*)\])(?:\.[A-Za-z0-9_$-]+|\[(?:0|[1-9][0-9]*)\])*$/
+const isObj = (n: unknown): n is Record<string, unknown> =>
+  !!n && typeof n === 'object' && !Array.isArray(n)
 const isPrim = (v: unknown): v is string | number | boolean =>
   typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 
@@ -20,22 +22,39 @@ export function parseIndexedJsonPath(path: string): readonly JsonPathSegment[] |
     else if (Number.isSafeInteger(Number(m[2]))) segs.push(Number(m[2]))
     else return null
   }
-  if (!segs.length || segs.length > MAX_JSON_LEAF_DEPTH + 1 || !segs.some(s => typeof s === 'number')) return null
+  if (
+    !segs.length ||
+    segs.length > MAX_JSON_LEAF_DEPTH + 1 ||
+    !segs.some(s => typeof s === 'number')
+  )
+    return null
   return segs
 }
 
 /** Exact lookup: `undefined` when absent, `null` when present but not a primitive leaf. */
-function resolveJsonLeaf(root: unknown, segs: readonly JsonPathSegment[]): string | null | undefined {
+function resolveJsonLeaf(
+  root: unknown,
+  segs: readonly JsonPathSegment[],
+): string | null | undefined {
   let cur: unknown = root
   for (const s of segs) {
-    if (typeof s === 'number' ? !Array.isArray(cur) || s >= cur.length : !isObj(cur) || !Object.hasOwn(cur, s)) return undefined
+    if (
+      typeof s === 'number'
+        ? !Array.isArray(cur) || s >= cur.length
+        : !isObj(cur) || !Object.hasOwn(cur, s)
+    )
+      return undefined
     cur = (cur as Record<string | number, unknown>)[s]
   }
   return isPrim(cur) ? String(cur) : null
 }
 
 /** Copies `root`, replacing ONLY the leaf at `segs` (array lengths and all other keys kept). */
-export function maskJsonLeaf(root: unknown, segs: readonly JsonPathSegment[], mask: string): unknown {
+export function maskJsonLeaf(
+  root: unknown,
+  segs: readonly JsonPathSegment[],
+  mask: string,
+): unknown {
   if (!segs.length) return mask
   const [s, ...rest] = segs
   if (typeof s === 'number') {
@@ -43,15 +62,19 @@ export function maskJsonLeaf(root: unknown, segs: readonly JsonPathSegment[], ma
     return root.map((c, i) => (i === s ? maskJsonLeaf(c, rest, mask) : c))
   }
   if (!isObj(root) || !Object.hasOwn(root, s!)) return root
-  return Object.fromEntries(Object.entries(root).map(([k, c]) => [k, k === s ? maskJsonLeaf(c, rest, mask) : c]))
+  return Object.fromEntries(
+    Object.entries(root).map(([k, c]) => [k, k === s ? maskJsonLeaf(c, rest, mask) : c]),
+  )
 }
 
 /** Legacy fallback key: bracket-bearing params (indexed or malformed) never fall back to their last dotted segment. */
-export const legacyLeafKey = (param: string): string => (param.includes('[') ? param : (param.split('.').pop() ?? param))
+export const legacyLeafKey = (param: string): string =>
+  param.includes('[') ? param : (param.split('.').pop() ?? param)
 
 /** Raw JSON text minus insignificant whitespace (string contents verbatim); input is already JSON.parse-valid. */
 function compactRawJson(t: string): string {
-  let out = '', str = false
+  let out = '',
+    str = false
   for (let i = 0; i < t.length; i++) {
     const ch = t[i]!
     if (str) {
@@ -71,25 +94,37 @@ function compactRawJson(t: string): string {
  * (compact text === JSON.stringify(parse)). Duplicate keys, >2^53 / overflowing / non-canonical numbers, escapes or key
  * reorders would otherwise be erased by the parse and hide request bytes the server still sees. `null` = fail closed.
  */
-export function maskRawJsonLeaf(raw: string, segs: readonly JsonPathSegment[], mask: string): string | null {
+export function maskRawJsonLeaf(
+  raw: string,
+  segs: readonly JsonPathSegment[],
+  mask: string,
+): string | null {
   let v: unknown
   try {
     v = JSON.parse(raw)
   } catch {
     return null
   }
-  return compactRawJson(raw) === JSON.stringify(v) ? JSON.stringify(maskJsonLeaf(v, segs, mask)) : null
+  return compactRawJson(raw) === JSON.stringify(v)
+    ? JSON.stringify(maskJsonLeaf(v, segs, mask))
+    : null
 }
 
 /** JSON hits for `param`: exact leaf when `segs`, else legacy key-name walk; `null` = fail closed. */
-export function jsonParamHits(root: unknown, param: string, segs: readonly JsonPathSegment[] | null): string[] | null {
+export function jsonParamHits(
+  root: unknown,
+  param: string,
+  segs: readonly JsonPathSegment[] | null,
+): string[] | null {
   if (segs) {
     const v = resolveJsonLeaf(root, segs)
     return v === null ? null : v === undefined ? [] : [v]
   }
   // A bracket-bearing param that is not a valid indexed path (`[01]`, unsafe index, over-deep) claims an array location
   // the key-name walk cannot honor: a literal decoy key match fails closed instead of binding.
-  const br = param.includes('['), leaf = legacyLeafKey(param), out: string[] = []
+  const br = param.includes('['),
+    leaf = legacyLeafKey(param),
+    out: string[] = []
   const walk = (n: unknown, d: number): boolean => {
     if (d > MAX_JSON_LEAF_DEPTH) return false
     if (out.length > 1 || !n || typeof n !== 'object') return true

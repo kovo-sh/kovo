@@ -8,8 +8,17 @@ import { AUTH_HDR_KEYS } from '../fact-graph/builder.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 
 const VOLATILE_REQ_HDRS: ReadonlySet<string> = new Set([
-  'x-request-id', 'x-correlation-id', 'x-trace-id', 'x-kovo-trace-id', 'traceparent', 'tracestate',
-  'date', 'content-length', 'connection', 'accept-encoding', 'user-agent',
+  'x-request-id',
+  'x-correlation-id',
+  'x-trace-id',
+  'x-kovo-trace-id',
+  'traceparent',
+  'tracestate',
+  'date',
+  'content-length',
+  'connection',
+  'accept-encoding',
+  'user-agent',
 ])
 
 /** Request-header parity modulo credentials and volatile transport headers. */
@@ -23,6 +32,7 @@ export function nonCredHeadersMatch(a: FactExchange, b: FactExchange): boolean {
     }
     return out
   }
-  const am = collect(a.requestHeaders), bm = collect(b.requestHeaders)
+  const am = collect(a.requestHeaders),
+    bm = collect(b.requestHeaders)
   return am.size === bm.size && [...am].every(([k, v]) => bm.get(k) === v)
 }

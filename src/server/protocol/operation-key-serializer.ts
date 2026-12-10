@@ -6,7 +6,12 @@ export type CanonicalOperationKey = string & { readonly [BRAND]: true }
 export const OVERSIZED_OP_ID = 'oversized_body'
 
 /** `[socketio:]METHOD path[#opId]`. */
-export function serializeOperationKey(method: string, path: string, opId: string, socketIo: boolean): CanonicalOperationKey {
+export function serializeOperationKey(
+  method: string,
+  path: string,
+  opId: string,
+  socketIo: boolean,
+): CanonicalOperationKey {
   return `${socketIo ? 'socketio:' : ''}${method} ${path}${opId ? `#${opId}` : ''}` as CanonicalOperationKey
 }
 

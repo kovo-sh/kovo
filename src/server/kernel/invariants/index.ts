@@ -12,18 +12,40 @@
  *
  * Strictly pure: no I/O, no clocks/randomness/env, no async, no module-level mutable state.
  */
-import type { StalePrivilegeEntry, StalePrivilegeGuardParams } from '../support/stale-privilege-guard.ts'
-import { evaluateBaselineDisclosureInvariant, type BaselineDisclosureInput, type BaselineDisclosureVerdict } from './baseline-disclosure.ts'
-import { evaluateCredentialProvenanceInvariant, type CredentialProvenanceVerdict } from './credential-provenance.ts'
-import { evaluateCryptoForgeryInvariant, type CryptoForgeryVerdict, type SignatureProvenanceGuardParams } from './crypto-forgery.ts'
-import { evaluateStateWitnessInvariant, type StateWitnessInput, type StateWitnessVerdict } from './state-witness.ts'
+import type {
+  StalePrivilegeEntry,
+  StalePrivilegeGuardParams,
+} from '../support/stale-privilege-guard.ts'
+import {
+  evaluateBaselineDisclosureInvariant,
+  type BaselineDisclosureInput,
+  type BaselineDisclosureVerdict,
+} from './baseline-disclosure.ts'
+import {
+  evaluateCredentialProvenanceInvariant,
+  type CredentialProvenanceVerdict,
+} from './credential-provenance.ts'
+import {
+  evaluateCryptoForgeryInvariant,
+  type CryptoForgeryVerdict,
+  type SignatureProvenanceGuardParams,
+} from './crypto-forgery.ts'
+import {
+  evaluateStateWitnessInvariant,
+  type StateWitnessInput,
+  type StateWitnessVerdict,
+} from './state-witness.ts'
 
 export * from './baseline-disclosure.ts'
 export * from './credential-provenance.ts'
 export * from './crypto-forgery.ts'
 export * from './state-witness.ts'
 
-export type KernelInvariantId = 'crypto_forgery' | 'credential_provenance' | 'state_witness' | 'baseline_disclosure'
+export type KernelInvariantId =
+  | 'crypto_forgery'
+  | 'credential_provenance'
+  | 'state_witness'
+  | 'baseline_disclosure'
 
 export interface KernelInvariantInputs<T extends StalePrivilegeEntry> {
   readonly cryptoForgery?: SignatureProvenanceGuardParams
@@ -50,11 +72,21 @@ export interface KernelInvariantsReport<T extends StalePrivilegeEntry> {
 }
 
 /** Unified V9-C1 kernel invariant entry point (pure, synchronous, deterministic). */
-export function evaluateKernelInvariants<T extends StalePrivilegeEntry>(inputs: KernelInvariantInputs<T>): KernelInvariantsReport<T> {
-  const cryptoForgery = inputs.cryptoForgery ? evaluateCryptoForgeryInvariant(inputs.cryptoForgery) : undefined
-  const credentialProvenance = inputs.credentialProvenance ? evaluateCredentialProvenanceInvariant(inputs.credentialProvenance) : undefined
-  const stateWitness = inputs.stateWitness ? evaluateStateWitnessInvariant(inputs.stateWitness) : undefined
-  const baselineDisclosure = inputs.baselineDisclosure ? evaluateBaselineDisclosureInvariant(inputs.baselineDisclosure) : undefined
+export function evaluateKernelInvariants<T extends StalePrivilegeEntry>(
+  inputs: KernelInvariantInputs<T>,
+): KernelInvariantsReport<T> {
+  const cryptoForgery = inputs.cryptoForgery
+    ? evaluateCryptoForgeryInvariant(inputs.cryptoForgery)
+    : undefined
+  const credentialProvenance = inputs.credentialProvenance
+    ? evaluateCredentialProvenanceInvariant(inputs.credentialProvenance)
+    : undefined
+  const stateWitness = inputs.stateWitness
+    ? evaluateStateWitnessInvariant(inputs.stateWitness)
+    : undefined
+  const baselineDisclosure = inputs.baselineDisclosure
+    ? evaluateBaselineDisclosureInvariant(inputs.baselineDisclosure)
+    : undefined
   const outcomes: KernelInvariantOutcome[] = []
   for (const v of [cryptoForgery, credentialProvenance, stateWitness, baselineDisclosure]) {
     if (v) outcomes.push({ invariant: v.invariant, holds: v.holds, reason: v.reason })

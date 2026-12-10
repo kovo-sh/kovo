@@ -8,9 +8,13 @@ export { booleanPairBaseValueRejection }
 export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
 
 /** Decoded arg enclosing a boolean base must be a scalar literal, not a DSL clause (`numeric`: the literal itself). */
-export function booleanCarrierRejection(carrier: string, style?: BooleanPairStyle): 'intentional_query_dsl_slot' | null {
+export function booleanCarrierRejection(
+  carrier: string,
+  style?: BooleanPairStyle,
+): 'intentional_query_dsl_slot' | null {
   const c = carrier.trim()
-  const clause = style === 'numeric' ? booleanPairBaseValueRejection(c, style) : booleanBaseClauseRejection(c)
+  const clause =
+    style === 'numeric' ? booleanPairBaseValueRejection(c, style) : booleanBaseClauseRejection(c)
   return clause ? 'intentional_query_dsl_slot' : null
 }
 
@@ -39,10 +43,14 @@ export function mintHostBooleanPair(
   options: { style?: BooleanPairStyle; param?: string | null; oracle: BooleanPairMintOracle },
 ): HostMintedBooleanPair {
   if (typeof baseValue !== 'string' || baseValue.trim().length === 0) {
-    throw new Error('mintHostBooleanPair requires a non-empty baseValue (empty-base standalone predicates are forbidden).')
+    throw new Error(
+      'mintHostBooleanPair requires a non-empty baseValue (empty-base standalone predicates are forbidden).',
+    )
   }
   if (!options?.oracle || typeof options.oracle.mintBooleanPair !== 'function') {
-    throw new Error('mintHostBooleanPair requires the kernel host-minted oracle (unregistered standalone boolean pairs are forbidden).')
+    throw new Error(
+      'mintHostBooleanPair requires the kernel host-minted oracle (unregistered standalone boolean pairs are forbidden).',
+    )
   }
   const style: BooleanPairStyle = options.style ?? 'numeric'
   const rejected = booleanPairBaseValueRejection(baseValue, style)
@@ -64,6 +72,13 @@ export function verifyBooleanArmBaseParity(input: {
   variantValue: string
   baselineValue?: string
   hostPair?: HostMintedBooleanPair
-}): { ok: true; sharedBase: string | null; controlTruth: boolean | null; variantTruth: boolean | null } | { ok: false; reason: string } {
+}):
+  | {
+      ok: true
+      sharedBase: string | null
+      controlTruth: boolean | null
+      variantTruth: boolean | null
+    }
+  | { ok: false; reason: string } {
   return verifyBooleanArmBaseParityCore(input)
 }

@@ -9,7 +9,6 @@
     "scripts/check-architecture-ratchets.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/check-clones.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/check-function-growth.ts": { "COUNT-CAP-CONST": 4 },
-    "scripts/check-kernel-guards.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/check-kernel-review.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/check-oxfmt-changed.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/ci-auto-heal.mjs": { "COUNT-CAP-CONST": 5 },

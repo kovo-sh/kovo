@@ -54,15 +54,19 @@ export interface SignedUrlMintAssessment {
   readonly evidence: Record<string, unknown>
 }
 
-const GCS_STORAGE_HOST_RE = /^(?:storage\.googleapis\.com|storage\.cloud\.google\.com|[a-z0-9][a-z0-9._-]{1,62}\.storage\.googleapis\.com)$/i
-const AWS_S3_HOST_RE = /^(?:[a-z0-9][a-z0-9.-]*\.)?s3(?:[.-](?:accelerate|dualstack|[a-z0-9-]+))?\.amazonaws\.com$/i
+const GCS_STORAGE_HOST_RE =
+  /^(?:storage\.googleapis\.com|storage\.cloud\.google\.com|[a-z0-9][a-z0-9._-]{1,62}\.storage\.googleapis\.com)$/i
+const AWS_S3_HOST_RE =
+  /^(?:[a-z0-9][a-z0-9.-]*\.)?s3(?:[.-](?:accelerate|dualstack|[a-z0-9-]+))?\.amazonaws\.com$/i
 const AZURE_BLOB_HOST_RE = /^[a-z0-9][a-z0-9-]{1,62}\.blob\.core\.windows\.net$/i
 const CLOUDFLARE_R2_HOST_RE = /^[a-z0-9][a-z0-9.-]*\.r2\.cloudflarestorage\.com$/i
 export const SIGNATURE_TOKEN_RE = /^[A-Za-z0-9+/_=-]{32,1024}$/
 export const HTTPS_URL_CANDIDATE_RE = /https:\/\/[^\s"'<>\\`]{16,4096}/gi
-export const DYNAMIC_PATH_SEG_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[0-9]{6,}|[A-Za-z0-9_-]{24,})$/i
+export const DYNAMIC_PATH_SEG_RE =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[0-9]{6,}|[A-Za-z0-9_-]{24,})$/i
 export const WRITE_URL_FIELD_RE = /(?:upload|put|write|signed|presigned).*url|url/i
-export const WRITE_ROUTE_HINT_RE = /(?:upload|presign|signed[-_]?url|put[-_]?url|create[-_]?upload|generate[-_]?upload)/i
+export const WRITE_ROUTE_HINT_RE =
+  /(?:upload|presign|signed[-_]?url|put[-_]?url|create[-_]?upload|generate[-_]?upload)/i
 export const REDACTED_PLACEHOLDER_RE = /\[redacted(?::[^\]]{0,160})?\]/i
 
 export function shannonEntropy(value: string): number {
@@ -83,7 +87,11 @@ export function shannonEntropy(value: string): number {
 export function isHighEntropySignature(raw: string | null | undefined): boolean {
   if (!raw) return false
   let decoded = raw.trim()
-  try { decoded = decodeURIComponent(decoded) } catch { /* keep trimmed */ }
+  try {
+    decoded = decodeURIComponent(decoded)
+  } catch {
+    /* keep trimmed */
+  }
   if (decoded.length < 32 || !SIGNATURE_TOKEN_RE.test(decoded)) return false
   const distinct = new Set(decoded).size
   if (distinct < 8) return false
@@ -116,7 +124,9 @@ export function canonicalizeStoragePathname(rawPathname: string): string {
       .replace(/%2f/gi, '/')
       .replace(/%5c/gi, '/')
       .replace(/\\/g, '/')
-  } catch { /* keep raw */ }
+  } catch {
+    /* keep raw */
+  }
   const segments: string[] = []
   for (const rawSeg of decoded.split('/')) {
     if (!rawSeg || rawSeg === '.') continue
@@ -147,7 +157,10 @@ export function extractBucketAndKey(
       keyParts = parts.slice(1)
     }
   } else if (provider === 'aws_s3') {
-    const virtualMatch = /^([a-z0-9][a-z0-9.-]*?)\.s3(?:[.-](?:accelerate|dualstack|[a-z0-9-]+))?\.amazonaws\.com$/i.exec(host)
+    const virtualMatch =
+      /^([a-z0-9][a-z0-9.-]*?)\.s3(?:[.-](?:accelerate|dualstack|[a-z0-9-]+))?\.amazonaws\.com$/i.exec(
+        host,
+      )
     if (virtualMatch) {
       bucket = virtualMatch[1]!.toLowerCase()
       keyParts = parts
@@ -185,7 +198,11 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
   const trimmed = rawUrl.trim().replace(/[),.;]+$/, '')
   if (!trimmed.toLowerCase().startsWith('https://')) return null
   let parsed: URL
-  try { parsed = new URL(trimmed) } catch { return null }
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
   if (parsed.protocol !== 'https:') return null
   if (parsed.username || parsed.password || parsed.port) return null
   const host = parsed.hostname.toLowerCase()
@@ -210,7 +227,12 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signature = v4Sig
       algorithm = v4Alg
       const signedHeaders = (queryParamCI(sp, 'X-Goog-SignedHeaders') ?? '').toLowerCase()
-      if (signedHeaders.includes('content-type') || signedHeaders.includes('x-goog-') || queryParamCI(sp, 'uploadType') || queryParamCI(sp, 'x-goog-resumable')) {
+      if (
+        signedHeaders.includes('content-type') ||
+        signedHeaders.includes('x-goog-') ||
+        queryParamCI(sp, 'uploadType') ||
+        queryParamCI(sp, 'x-goog-resumable')
+      ) {
         writeCapable = true
         writeReason = 'gcs_signed_write_headers'
       }
@@ -232,7 +254,13 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signature = v4Sig
       algorithm = v4Alg
       const signedHeaders = (queryParamCI(sp, 'X-Amz-SignedHeaders') ?? '').toLowerCase()
-      if (signedHeaders.includes('content-type') || signedHeaders.includes('x-amz-') || queryParamCI(sp, 'uploadId') || queryParamCI(sp, 'partNumber') || queryParamCI(sp, 'x-amz-acl')) {
+      if (
+        signedHeaders.includes('content-type') ||
+        signedHeaders.includes('x-amz-') ||
+        queryParamCI(sp, 'uploadId') ||
+        queryParamCI(sp, 'partNumber') ||
+        queryParamCI(sp, 'x-amz-acl')
+      ) {
         writeCapable = true
         writeReason = 's3_signed_write_headers'
       }
@@ -258,7 +286,11 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
 
   if (!isHighEntropySignature(signature)) return null
   const canonicalPathname = canonicalizeStoragePathname(parsed.pathname)
-  const { bucket, objectKey, parentDir, normalizedParentDir } = extractBucketAndKey(provider, host, canonicalPathname)
+  const { bucket, objectKey, parentDir, normalizedParentDir } = extractBucketAndKey(
+    provider,
+    host,
+    canonicalPathname,
+  )
   if (!bucket || !objectKey) return null
 
   return {
@@ -313,7 +345,10 @@ export interface SignedCloudUrlExtraction {
  * non-echoed server-generated signed URL) shared by the `assessSignedUrlMintDifferential` variants.
  */
 export interface SignedUrlMintContext {
-  readonly input: { readonly controlSessionId?: string | null; readonly probeSessionId?: string | null }
+  readonly input: {
+    readonly controlSessionId?: string | null
+    readonly probeSessionId?: string | null
+  }
   readonly control: SignedUrlMintExchange
   readonly probe: SignedUrlMintExchange
   readonly ablation: SignedUrlMintExchange | null | undefined

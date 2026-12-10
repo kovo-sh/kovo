@@ -16,7 +16,8 @@ const CUSTODY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@+=-]{0,255}$/
 /** Content-addressed artifact blob id (`blob-<sha256 hex>`), the only accepted `BlobRef` shape. */
 const BLOB_REF_RE = /^blob-[0-9a-f]{64}$/
 /** Opaque exchange custody key (never a filesystem segment): non-blank, unpadded, no control chars. */
-const EXCHANGE_ID_RE = /^[^\s\u0000-\u001f\u007f](?:[^\u0000-\u001f\u007f]*[^\s\u0000-\u001f\u007f])?$/u
+const EXCHANGE_ID_RE =
+  /^[^\s\u0000-\u001f\u007f](?:[^\u0000-\u001f\u007f]*[^\s\u0000-\u001f\u007f])?$/u
 
 /**
  * Validates one custody id token. Rejects non-strings, surrounding whitespace (never silently trimmed: a

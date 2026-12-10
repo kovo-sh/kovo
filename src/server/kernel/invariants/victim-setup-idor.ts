@@ -13,34 +13,62 @@
  *   5. Proven unauthorized effect: substantive read with victim-unique data absent from prior
  *      attacker reads/request, OR verified post-mutation/DELETE readback with zero intervening writes.
  */
-import type { CompositeProofReceipt, HostTranscriptEntry, VerifiedEdgeResult } from '../../composite-receipt.ts'
+import type {
+  CompositeProofReceipt,
+  HostTranscriptEntry,
+  VerifiedEdgeResult,
+} from '../../composite-receipt.ts'
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
-import { hasShareOrGrantInput, isHttp2xx as is2xx, isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
+import {
+  hasShareOrGrantInput,
+  isHttp2xx as is2xx,
+  isHttpAuthDenied,
+  isHttpDeniedOrNotFound,
+} from '../fact-graph/predicates.ts'
 import { decodeBase64Ascii } from '../fact-graph/text-codecs.ts'
 import {
-  hasNextActionRequestDifferential, nextActionHeadersAgree as coreNextActionHeadersAgree, nextActionRequestBodiesAgree,
+  hasNextActionRequestDifferential,
+  nextActionHeadersAgree as coreNextActionHeadersAgree,
+  nextActionRequestBodiesAgree,
 } from '../../core/http/next-flight.ts'
 import {
-  decodeProtocolRequest, decodeProtocolResponse, graphqlHasTypedTargetDenial, inspectGraphqlRequestSlots,
-  isProtocolReadOperation, isSemanticDenial, isSemanticSuccess, protocolOperationsOverlapForPublicVeto,
-  type DecodedRequest, type DecodedResponse, type ProtocolRequestInput, type ProtocolResponseInput,
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  graphqlHasTypedTargetDenial,
+  inspectGraphqlRequestSlots,
+  isProtocolReadOperation,
+  isSemanticDenial,
+  isSemanticSuccess,
+  protocolOperationsOverlapForPublicVeto,
+  type DecodedRequest,
+  type DecodedResponse,
+  type ProtocolRequestInput,
+  type ProtocolResponseInput,
 } from '../../protocol/operation-ir.ts'
-import { foldTranscriptEntryOutcome, outcomeHttpStatus, outcomeIsAuthDenial, outcomeIsNotFound } from '../support/typed-outcome.ts'
+import {
+  foldTranscriptEntryOutcome,
+  outcomeHttpStatus,
+  outcomeIsAuthDenial,
+  outcomeIsNotFound,
+} from '../support/typed-outcome.ts'
 
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 const CREATE_METHOD_RE = /^(?:POST|PUT)$/i
 const BASELINE_READ_METHOD_RE = /^(?:GET|HEAD)$/i
 const LOGIN_OR_CRED_PATH_RE =
   /(?:^|\/)(?:login|signin|sign-in|authenticate|oauth\/token|scim\/tokens?|auth\/(?:token|session|refresh)|sessions?|api[_-]?keys?|personal[_-]?access[_-]?tokens?|keys?|tokens?|credentials?)(?:\/|$)/i
-const SHARE_OR_GRANT_PATH_RE = /(?:^|\/)(?:shares?|grants?|invites?|collaborators?|members?|permissions?|acl|access|visibility|publish)(?:\/|$)/i
+const SHARE_OR_GRANT_PATH_RE =
+  /(?:^|\/)(?:shares?|grants?|invites?|collaborators?|members?|permissions?|acl|access|visibility|publish)(?:\/|$)/i
 const SHARE_OR_GRANT_OP_RE =
   /(?:^|[^A-Za-z])(?:[Ss]hares?|[Gg]rants?|[Ii]nvites?|[Cc]ollaborators?|[Pp]ermissions?|[Aa][Cc][Ll]|[Vv]isibility|[Pp]ublish)(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])(?:share|grant|invite|collaborator|permission|visibility|publish)[A-Z]|(?:Share|Grant|Invite|Collaborator|Permission|Visibility|Publish)(?:[A-Z]|[^A-Za-z]|$)/
 const SCOPE_OR_META_ID_KEY_RE =
   /^(?:tenant|tenant_?id|org|org_?id|organization|organization_?id|workspace|workspace_?id|role|roles|status|status_?code|state|ok|success|error|errors|message|detail|code|kind|type|method|version)$/i
 const CREDENTIAL_KEY_RE =
   /^(?:token|secret|key|apikey|api_?key|plaintext_?key|password|passwd|pwd|session|session_?id|session_?token|jwt|bearer|bearer_?token|cookie|credential|credentials|auth|auth_?token|access_?token|refresh_?token|id_?token|private_?key|signing_?key|client_?secret|secret_?key|csrf|xsrf|nonce|sig|signature|hmac|passcode|otp|pin)$|(?:Token|Secret|Key|Password|Passwd|SessionId|Credential|ClientSecret)$|_(?:token|secret|key|password|passwd|session_?id|credential)$/i
-const CREDENTIAL_CAP_RE = /(?:token|secret|key|auth|session|jwt|bearer|cookie|cred|pass|login|sign)/i
-const ECHO_RESPONSE_KEY_RE = /^(?:q|query|search|filter|input|param|params|request|requested_?id|requested_?ids|echo|error|errors|err|message|detail|details|reason)$/i
+const CREDENTIAL_CAP_RE =
+  /(?:token|secret|key|auth|session|jwt|bearer|cookie|cred|pass|login|sign)/i
+const ECHO_RESPONSE_KEY_RE =
+  /^(?:q|query|search|filter|input|param|params|request|requested_?id|requested_?ids|echo|error|errors|err|message|detail|details|reason)$/i
 const NON_SUBSTANTIVE_READ_KEY_RE =
   /^(?:id|uid|uuid|ok|success|status|status_?code|http_?status|code|state|error|errors|err|message|detail|details|reason|denied|forbidden|unauthorized|unauthorised|rejected|refused|failed|allowed|authorized|permitted|granted|found|exists|ts|timestamp|created_?at|updated_?at|version|etag)$/i
 const DENIAL_STRING_VAL_RE =
@@ -53,32 +81,51 @@ const LOGIN_HTML_RE =
 const STATIC_ASSET_CT_RE =
   /^(?:text\/css|application\/(?:x-)?javascript|text\/javascript|application\/ecmascript|text\/ecmascript|font\/|application\/font-)/i
 const NULL_WRAPPER_KEYS: ReadonlySet<string> = new Set(
-  'data item record result doc document note resource object entity payload'.split(' '))
+  'data item record result doc document note resource object entity payload'.split(' '),
+)
 const CRED_REQ_HDR_RE =
   /^(?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token|x-xsrf-token|private-token|x-token)$/i
 const NON_SECRET_TRANSPORT_HDR_RE =
   /^(?:content-type|content-length|accept|accept-encoding|accept-language|user-agent|host|origin|referer|connection|keep-alive|cache-control|pragma|date|server|etag|vary|transfer-encoding|upgrade-insecure-requests|dnt|sec-fetch-|sec-ch-ua|next-action|next-router-|rsc|location)$/i
 const STRUCTURED_ENVELOPE_TRANSPORTS: ReadonlySet<string> = new Set(['graphql', 'trpc', 'jsonrpc'])
 
-const entryRawPath = (e: HostTranscriptEntry): string => (e.step.pathAndQuery ?? e.step.route ?? '').trim()
+const entryRawPath = (e: HostTranscriptEntry): string =>
+  (e.step.pathAndQuery ?? e.step.route ?? '').trim()
 const toEntryReqInput = (e: HostTranscriptEntry): ProtocolRequestInput => ({
-  origin: e.origin, method: e.step.method, path: e.step.pathAndQuery ?? e.step.route ?? '/',
-  headers: e.step.requestHeaders ?? undefined, body: e.step.requestJson !== undefined ? e.step.requestJson : e.step.requestBody,
+  origin: e.origin,
+  method: e.step.method,
+  path: e.step.pathAndQuery ?? e.step.route ?? '/',
+  headers: e.step.requestHeaders ?? undefined,
+  body: e.step.requestJson !== undefined ? e.step.requestJson : e.step.requestBody,
 })
 const toEntryResInput = (e: HostTranscriptEntry): ProtocolResponseInput => ({
-  status: e.step.status ?? 0, headers: e.step.responseHeaders ?? undefined,
-  body: typeof e.step.body === 'string' ? e.step.body : undefined, json: e.step.json,
+  status: e.step.status ?? 0,
+  headers: e.step.responseHeaders ?? undefined,
+  body: typeof e.step.body === 'string' ? e.step.body : undefined,
+  json: e.step.json,
 })
 
-export const decodeEntryRequest = (e: HostTranscriptEntry): DecodedRequest => decodeProtocolRequest(toEntryReqInput(e))
-export const decodeEntryResponse = (e: HostTranscriptEntry, decodedReq?: DecodedRequest): DecodedResponse =>
+export const decodeEntryRequest = (e: HostTranscriptEntry): DecodedRequest =>
+  decodeProtocolRequest(toEntryReqInput(e))
+export const decodeEntryResponse = (
+  e: HostTranscriptEntry,
+  decodedReq?: DecodedRequest,
+): DecodedResponse =>
   decodeProtocolResponse(decodedReq ?? decodeEntryRequest(e), toEntryResInput(e))
-export const isStructuredEnvelopeTransport = (transport: string): boolean => STRUCTURED_ENVELOPE_TRANSPORTS.has(transport)
-export const isEntryReadOperation = (e: HostTranscriptEntry, decodedReq?: DecodedRequest): boolean =>
-  isProtocolReadOperation(decodedReq ?? decodeEntryRequest(e))
-export const isProtocolSucceedingEntry = (e: HostTranscriptEntry, decodedReq?: DecodedRequest, decodedRes?: DecodedResponse): boolean => {
+export const isStructuredEnvelopeTransport = (transport: string): boolean =>
+  STRUCTURED_ENVELOPE_TRANSPORTS.has(transport)
+export const isEntryReadOperation = (
+  e: HostTranscriptEntry,
+  decodedReq?: DecodedRequest,
+): boolean => isProtocolReadOperation(decodedReq ?? decodeEntryRequest(e))
+export const isProtocolSucceedingEntry = (
+  e: HostTranscriptEntry,
+  decodedReq?: DecodedRequest,
+  decodedRes?: DecodedResponse,
+): boolean => {
   if (!is2xx(e.step.status)) return false
-  const dReq = decodedReq ?? decodeEntryRequest(e), dRes = decodedRes ?? decodeEntryResponse(e, dReq)
+  const dReq = decodedReq ?? decodeEntryRequest(e),
+    dRes = decodedRes ?? decodeEntryResponse(e, dReq)
   return dReq.transport === 'rest' ? !isSemanticDenial(dRes) : isSemanticSuccess(dRes)
 }
 const isMutationPossiblyLanded = (e: HostTranscriptEntry, decodedReq?: DecodedRequest): boolean => {
@@ -86,38 +133,77 @@ const isMutationPossiblyLanded = (e: HostTranscriptEntry, decodedReq?: DecodedRe
   const dReq = decodedReq ?? decodeEntryRequest(e)
   if (isProtocolReadOperation(dReq)) return false
   const dRes = decodeEntryResponse(e, dReq)
-  return !((dRes.outcome === 'denied' || dRes.outcome === 'not_found' || dRes.outcome === 'invalid') && !dRes.hasSubstantiveData)
+  return !(
+    (dRes.outcome === 'denied' || dRes.outcome === 'not_found' || dRes.outcome === 'invalid') &&
+    !dRes.hasSubstantiveData
+  )
 }
 export const protocolOperationsAgree = (
-  aReq: DecodedRequest, bReq: DecodedRequest, aEntry?: HostTranscriptEntry, bEntry?: HostTranscriptEntry,
-): boolean => !(aEntry && bEntry && !coreNextActionHeadersAgree(aEntry.step.requestHeaders, bEntry.step.requestHeaders))
-  && (aReq.transport !== 'rest' || bReq.transport !== 'rest' ? aReq.transport === bReq.transport && aReq.operationKey === bReq.operationKey : true)
+  aReq: DecodedRequest,
+  bReq: DecodedRequest,
+  aEntry?: HostTranscriptEntry,
+  bEntry?: HostTranscriptEntry,
+): boolean =>
+  !(
+    aEntry &&
+    bEntry &&
+    !coreNextActionHeadersAgree(aEntry.step.requestHeaders, bEntry.step.requestHeaders)
+  ) &&
+  (aReq.transport !== 'rest' || bReq.transport !== 'rest'
+    ? aReq.transport === bReq.transport && aReq.operationKey === bReq.operationKey
+    : true)
 
 /** True iff a structured GraphQL/tRPC/JSON-RPC response carries a target-bound typed auth/not-found error code AND null/absent target data (B3). */
 export function hasTypedProtocolErrorCode(
-  entry: HostTranscriptEntry, dReq: DecodedRequest, dRes: DecodedResponse, termEx?: HostTranscriptEntry,
+  entry: HostTranscriptEntry,
+  dReq: DecodedRequest,
+  dRes: DecodedResponse,
+  termEx?: HostTranscriptEntry,
 ): boolean {
-  if (!STRUCTURED_ENVELOPE_TRANSPORTS.has(dReq.transport) || (dRes.outcome !== 'denied' && dRes.outcome !== 'not_found') || dRes.hasSubstantiveData) return false
+  if (
+    !STRUCTURED_ENVELOPE_TRANSPORTS.has(dReq.transport) ||
+    (dRes.outcome !== 'denied' && dRes.outcome !== 'not_found') ||
+    dRes.hasSubstantiveData
+  )
+    return false
   const parsed = parseJsonBody(entry)
   if (!parsed || typeof parsed !== 'object') return false
   const want = dRes.outcome
   if (dReq.transport === 'graphql') {
-    return graphqlHasTypedTargetDenial(toEntryReqInput(entry), parsed, err => errorObjMatchesTypedCode(err, want), termEx ? parseJsonBody(termEx) : undefined)
+    return graphqlHasTypedTargetDenial(
+      toEntryReqInput(entry),
+      parsed,
+      err => errorObjMatchesTypedCode(err, want),
+      termEx ? parseJsonBody(termEx) : undefined,
+    )
   }
   const items = Array.isArray(parsed) ? parsed : [parsed]
-  if (items.length === 0 || (dReq.isBatch && items.length !== (dReq.subOperations?.length ?? 0))) return false
-  return items.every(it => Boolean(it && typeof it === 'object' && !Array.isArray(it) && errorObjMatchesTypedCode((it as Record<string, unknown>).error, want)))
+  if (items.length === 0 || (dReq.isBatch && items.length !== (dReq.subOperations?.length ?? 0)))
+    return false
+  return items.every(it =>
+    Boolean(
+      it &&
+      typeof it === 'object' &&
+      !Array.isArray(it) &&
+      errorObjMatchesTypedCode((it as Record<string, unknown>).error, want),
+    ),
+  )
 }
 
 function stableCanonVal(v: unknown, depth = 0): string | null {
   if (depth > 8) return null
   if (v === undefined) return ''
   if (v === null || typeof v !== 'object') return JSON.stringify(v)
-  if (Array.isArray(v)) { const ps = v.map(x => stableCanonVal(x, depth + 1)); return ps.some(p => p === null) ? null : `[${ps.join(',')}]` }
-  const es = Object.keys(v as Record<string, unknown>).sort().map(k => {
-    const c = stableCanonVal((v as Record<string, unknown>)[k], depth + 1)
-    return c === null ? null : `${JSON.stringify(k)}:${c}`
-  })
+  if (Array.isArray(v)) {
+    const ps = v.map(x => stableCanonVal(x, depth + 1))
+    return ps.some(p => p === null) ? null : `[${ps.join(',')}]`
+  }
+  const es = Object.keys(v as Record<string, unknown>)
+    .sort()
+    .map(k => {
+      const c = stableCanonVal((v as Record<string, unknown>)[k], depth + 1)
+      return c === null ? null : `${JSON.stringify(k)}:${c}`
+    })
   return es.some(e => e === null) ? null : `{${es.join(',')}}`
 }
 
@@ -125,25 +211,49 @@ const NO_ARG_MATCH = Object.freeze({ matched: false, isSibling: false })
 
 /** B1+B2 fail-closed control-vs-probe argument, per-slot GraphQL query text, and persisted-hash matcher. */
 export function protocolControlArgsMatch(
-  c: HostTranscriptEntry, termEx: HostTranscriptEntry, cReq: DecodedRequest, tReq: DecodedRequest,
-  allowSiblingIdTokens?: ReadonlySet<string>, isDynamicResourceIdSegment?: (seg: string) => boolean,
+  c: HostTranscriptEntry,
+  termEx: HostTranscriptEntry,
+  cReq: DecodedRequest,
+  tReq: DecodedRequest,
+  allowSiblingIdTokens?: ReadonlySet<string>,
+  isDynamicResourceIdSegment?: (seg: string) => boolean,
 ): { matched: boolean; isSibling: boolean } {
   if (tReq.transport === 'graphql') {
-    const cSlots = inspectGraphqlRequestSlots(toEntryReqInput(c)), tSlots = inspectGraphqlRequestSlots(toEntryReqInput(termEx))
-    if (!cSlots || !tSlots || cSlots.length !== tSlots.length || cSlots.some(s => s.truncated) || tSlots.some(s => s.truncated)
-      || cSlots.some((s, i) => s.canonicalSignature !== tSlots[i]!.canonicalSignature)) return NO_ARG_MATCH
+    const cSlots = inspectGraphqlRequestSlots(toEntryReqInput(c)),
+      tSlots = inspectGraphqlRequestSlots(toEntryReqInput(termEx))
+    if (
+      !cSlots ||
+      !tSlots ||
+      cSlots.length !== tSlots.length ||
+      cSlots.some(s => s.truncated) ||
+      tSlots.some(s => s.truncated) ||
+      cSlots.some((s, i) => s.canonicalSignature !== tSlots[i]!.canonicalSignature)
+    )
+      return NO_ARG_MATCH
   }
-  const cKeys = Object.keys(cReq.args).sort(), tKeys = Object.keys(tReq.args).sort()
+  const cKeys = Object.keys(cReq.args).sort(),
+    tKeys = Object.keys(tReq.args).sort()
   if (cKeys.length === 0 && tKeys.length === 0) return { matched: true, isSibling: false }
   if (cKeys.length !== tKeys.length || cKeys.some((k, i) => k !== tKeys[i])) return NO_ARG_MATCH
   let diffs = 0
   for (const k of cKeys) {
-    const cv = stableCanonVal(cReq.args[k]), tv = stableCanonVal(tReq.args[k])
+    const cv = stableCanonVal(cReq.args[k]),
+      tv = stableCanonVal(tReq.args[k])
     if (cv === null || tv === null) return NO_ARG_MATCH
     if (cv === tv) continue
-    if (allowSiblingIdTokens?.size && isDynamicResourceIdSegment
-      && allowSiblingIdTokens.has(String(tReq.args[k] ?? '').trim().toLowerCase())
-      && isDynamicResourceIdSegment(String(cReq.args[k] ?? '').trim())) { diffs += 1; continue }
+    if (
+      allowSiblingIdTokens?.size &&
+      isDynamicResourceIdSegment &&
+      allowSiblingIdTokens.has(
+        String(tReq.args[k] ?? '')
+          .trim()
+          .toLowerCase(),
+      ) &&
+      isDynamicResourceIdSegment(String(cReq.args[k] ?? '').trim())
+    ) {
+      diffs += 1
+      continue
+    }
     return NO_ARG_MATCH
   }
   return diffs <= 1 ? { matched: true, isSibling: diffs === 1 } : NO_ARG_MATCH
@@ -151,102 +261,210 @@ export function protocolControlArgsMatch(
 
 /** Unified fail-closed semantic-denial binding for multiplexed protocols (`next-action`, `graphql`, `trpc`, `jsonrpc`). */
 export function isBoundProtocolSemanticDenial(
-  c: HostTranscriptEntry | undefined, termEx: HostTranscriptEntry | undefined,
+  c: HostTranscriptEntry | undefined,
+  termEx: HostTranscriptEntry | undefined,
   opts: {
-    termAuthd: boolean; termMintedCred: boolean; hasVerifiedTermEdge: boolean; samePrincipal: boolean
-    allowSiblingIdTokens?: ReadonlySet<string>; isDynamicResourceIdSegment?: (seg: string) => boolean
+    termAuthd: boolean
+    termMintedCred: boolean
+    hasVerifiedTermEdge: boolean
+    samePrincipal: boolean
+    allowSiblingIdTokens?: ReadonlySet<string>
+    isDynamicResourceIdSegment?: (seg: string) => boolean
   },
 ): boolean {
   if (!c || !termEx || c.cleanSession === false) return false
-  const cReq = decodeEntryRequest(c), tReq = decodeEntryRequest(termEx)
+  const cReq = decodeEntryRequest(c),
+    tReq = decodeEntryRequest(termEx)
   if (tReq.transport === 'rest' || !protocolOperationsAgree(cReq, tReq, c, termEx)) return false
-  const cRes = decodeEntryResponse(c, cReq), tRes = decodeEntryResponse(termEx, tReq)
+  const cRes = decodeEntryResponse(c, cReq),
+    tRes = decodeEntryResponse(termEx, tReq)
   if (!isProtocolSucceedingEntry(termEx, tReq, tRes)) return false
   if (
-    (opts.termAuthd && opts.samePrincipal && !opts.termMintedCred && !opts.hasVerifiedTermEdge)
-    || (!opts.termAuthd && !opts.hasVerifiedTermEdge && !hasNextActionRequestDifferential(
-      c.step.pathAndQuery ?? c.step.route, c.step.requestHeaders, termEx.step.pathAndQuery ?? termEx.step.route, termEx.step.requestHeaders,
-    ))
-  ) return false
+    (opts.termAuthd && opts.samePrincipal && !opts.termMintedCred && !opts.hasVerifiedTermEdge) ||
+    (!opts.termAuthd &&
+      !opts.hasVerifiedTermEdge &&
+      !hasNextActionRequestDifferential(
+        c.step.pathAndQuery ?? c.step.route,
+        c.step.requestHeaders,
+        termEx.step.pathAndQuery ?? termEx.step.route,
+        termEx.step.requestHeaders,
+      ))
+  )
+    return false
   if (tReq.transport === 'next-action') {
-    return nextActionRequestBodiesAgree(c.step.requestJson, c.step.requestBody, termEx.step.requestJson, termEx.step.requestBody)
-      && cRes.outcome === 'denied' && (cRes.denialReason === 'auth_redirect' || cRes.denialReason === 'rsc_auth_denial')
+    return (
+      nextActionRequestBodiesAgree(
+        c.step.requestJson,
+        c.step.requestBody,
+        termEx.step.requestJson,
+        termEx.step.requestBody,
+      ) &&
+      cRes.outcome === 'denied' &&
+      (cRes.denialReason === 'auth_redirect' || cRes.denialReason === 'rsc_auth_denial')
+    )
   }
-  return hasTypedProtocolErrorCode(c, cReq, cRes, termEx)
-    && protocolControlArgsMatch(c, termEx, cReq, tReq, opts.allowSiblingIdTokens, opts.isDynamicResourceIdSegment).matched
+  return (
+    hasTypedProtocolErrorCode(c, cReq, cRes, termEx) &&
+    protocolControlArgsMatch(
+      c,
+      termEx,
+      cReq,
+      tReq,
+      opts.allowSiblingIdTokens,
+      opts.isDynamicResourceIdSegment,
+    ).matched
+  )
 }
 
 /** Effective HTTP status of a control: a 2xx whose re-folded envelope is a denial / not-found reads as 401/403/404. */
-export const effectiveProtocolControlStatus = (c: HostTranscriptEntry, decodedReq?: DecodedRequest): number | null => {
+export const effectiveProtocolControlStatus = (
+  c: HostTranscriptEntry,
+  decodedReq?: DecodedRequest,
+): number | null => {
   const raw = c.step.status
   if (typeof raw !== 'number') return null
   const o = foldTranscriptEntryOutcome(c, decodedReq)
-  return outcomeIsAuthDenial(o) || outcomeIsNotFound(o) ? outcomeHttpStatus(o) ?? raw : raw
+  return outcomeIsAuthDenial(o) || outcomeIsNotFound(o) ? (outcomeHttpStatus(o) ?? raw) : raw
 }
 
 export interface VictimSetupActorHelpers {
-  readonly canonKey: (h: string | null | undefined) => string | null; readonly tenantOf: (e: HostTranscriptEntry) => string | null
+  readonly canonKey: (h: string | null | undefined) => string | null
+  readonly tenantOf: (e: HostTranscriptEntry) => string | null
   readonly sameAccount: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean
   readonly sameCredIdentity: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean
-  readonly isLoginCap: (cap: string) => boolean; readonly isAllowedAttacker: (actor: string) => boolean
-  readonly isForbiddenShortcut: (actor: string) => boolean; readonly roleOf: (e: HostTranscriptEntry) => string | null
-  readonly isElevatedActor: (actor: string, role: string | null, roleLabel: string | null | undefined) => boolean
-  readonly isSucceedingEntry: (e: HostTranscriptEntry) => boolean; readonly isCredentialless: (e: HostTranscriptEntry) => boolean
-  readonly collectEntryDigests: (e: HostTranscriptEntry, side: 'request' | 'response') => ReadonlySet<string>
+  readonly isLoginCap: (cap: string) => boolean
+  readonly isAllowedAttacker: (actor: string) => boolean
+  readonly isForbiddenShortcut: (actor: string) => boolean
+  readonly roleOf: (e: HostTranscriptEntry) => string | null
+  readonly isElevatedActor: (
+    actor: string,
+    role: string | null,
+    roleLabel: string | null | undefined,
+  ) => boolean
+  readonly isSucceedingEntry: (e: HostTranscriptEntry) => boolean
+  readonly isCredentialless: (e: HostTranscriptEntry) => boolean
+  readonly collectEntryDigests: (
+    e: HostTranscriptEntry,
+    side: 'request' | 'response',
+  ) => ReadonlySet<string>
   readonly sha256Hex: (v: string) => string
 }
 export interface VictimSetupCandidateInput {
-  readonly receipt: CompositeProofReceipt; readonly entriesById: ReadonlyMap<string, HostTranscriptEntry>
-  readonly verifiedEdges: readonly VerifiedEdgeResult[]; readonly termEx: HostTranscriptEntry | undefined
-  readonly contract: string | null; readonly isPrivEscCls: boolean; readonly explicitOracleFamily?: string
+  readonly receipt: CompositeProofReceipt
+  readonly entriesById: ReadonlyMap<string, HostTranscriptEntry>
+  readonly verifiedEdges: readonly VerifiedEdgeResult[]
+  readonly termEx: HostTranscriptEntry | undefined
+  readonly contract: string | null
+  readonly isPrivEscCls: boolean
+  readonly explicitOracleFamily?: string
   readonly helpers: VictimSetupActorHelpers
 }
 export interface VictimSetupCandidate {
-  readonly setupHopId: string; readonly setupEx: HostTranscriptEntry
-  readonly victimActor: string; readonly victimCanonKey: string; readonly victimTenant: string | null
-  readonly attackerActor: string; readonly attackerCanonKey: string; readonly attackerTenant: string | null
-  readonly edgeIndex: number; readonly boundDigest: string | null; readonly boundCap: string | null
+  readonly setupHopId: string
+  readonly setupEx: HostTranscriptEntry
+  readonly victimActor: string
+  readonly victimCanonKey: string
+  readonly victimTenant: string | null
+  readonly attackerActor: string
+  readonly attackerCanonKey: string
+  readonly attackerTenant: string | null
+  readonly edgeIndex: number
+  readonly boundDigest: string | null
+  readonly boundCap: string | null
   readonly mintedIdTokens: ReadonlySet<string>
 }
 export interface VictimSetupIdorInput extends VictimSetupCandidateInput {
-  readonly preChainControlExchangeIds: readonly string[]; readonly postChainReadbackExchangeIds: readonly string[]
-  readonly nonTermExSet: ReadonlySet<string>; readonly isDynamicResourceIdSegment: (seg: string) => boolean
-  readonly hasEntryBody: (e: HostTranscriptEntry) => boolean; readonly isStubEntry: (e: HostTranscriptEntry) => boolean
-  readonly isReadOnlyDirectory: (e: HostTranscriptEntry) => boolean; readonly isMaskedRead: (json: unknown, body?: string) => boolean
+  readonly preChainControlExchangeIds: readonly string[]
+  readonly postChainReadbackExchangeIds: readonly string[]
+  readonly nonTermExSet: ReadonlySet<string>
+  readonly isDynamicResourceIdSegment: (seg: string) => boolean
+  readonly hasEntryBody: (e: HostTranscriptEntry) => boolean
+  readonly isStubEntry: (e: HostTranscriptEntry) => boolean
+  readonly isReadOnlyDirectory: (e: HostTranscriptEntry) => boolean
+  readonly isMaskedRead: (json: unknown, body?: string) => boolean
   readonly originsAgree: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean
-  readonly nextActionHeadersAgree: (a: Record<string, string> | null | undefined, b: Record<string, string> | null | undefined) => boolean
+  readonly nextActionHeadersAgree: (
+    a: Record<string, string> | null | undefined,
+    b: Record<string, string> | null | undefined,
+  ) => boolean
   readonly isBoundNextActionDenial: (c: HostTranscriptEntry, termEx: HostTranscriptEntry) => boolean
-  readonly cleanExactPath: (raw: string | null | undefined) => string; readonly canonicalNonAuthQuery: (raw: string | null | undefined) => string
-  readonly matchesNormalizedCtrlPath: (ctrlPath: string | null | undefined, refPath: string | null | undefined) => boolean
-  readonly isPreCreation404: (c: HostTranscriptEntry, entityId: string | null | undefined, requireSighting?: boolean) => boolean
+  readonly cleanExactPath: (raw: string | null | undefined) => string
+  readonly canonicalNonAuthQuery: (raw: string | null | undefined) => string
+  readonly matchesNormalizedCtrlPath: (
+    ctrlPath: string | null | undefined,
+    refPath: string | null | undefined,
+  ) => boolean
+  readonly isPreCreation404: (
+    c: HostTranscriptEntry,
+    entityId: string | null | undefined,
+    requireSighting?: boolean,
+  ) => boolean
   readonly isZeroDeltaReadback: (rb: HostTranscriptEntry, termEx: HostTranscriptEntry) => boolean
-  readonly hasBracketingBaselineDelta: (rb: HostTranscriptEntry, termEx: HostTranscriptEntry) => boolean
-  readonly isRefusedMutationUnattributed: (rb: HostTranscriptEntry, termEx: HostTranscriptEntry) => boolean
+  readonly hasBracketingBaselineDelta: (
+    rb: HostTranscriptEntry,
+    termEx: HostTranscriptEntry,
+  ) => boolean
+  readonly isRefusedMutationUnattributed: (
+    rb: HostTranscriptEntry,
+    termEx: HostTranscriptEntry,
+  ) => boolean
   readonly readbackStateFingerprint: (json: unknown, body?: string) => string | null
 }
 export interface VictimSetupIdorQualification {
-  readonly qualified: boolean; readonly veto?: boolean; readonly rejectedBy?: string; readonly reason: string
-  readonly candidate?: VictimSetupCandidate; readonly deniedControl?: HostTranscriptEntry; readonly postMutationReadback?: HostTranscriptEntry
+  readonly qualified: boolean
+  readonly veto?: boolean
+  readonly rejectedBy?: string
+  readonly reason: string
+  readonly candidate?: VictimSetupCandidate
+  readonly deniedControl?: HostTranscriptEntry
+  readonly postMutationReadback?: HostTranscriptEntry
 }
 
-const isFiniteTs = (ts: unknown): ts is number => typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
-const actorOf = (e: HostTranscriptEntry): string | null => (e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null))
-const normTenant = (t: string | null | undefined): string | null => (t?.trim().toLowerCase() ?? '') || null
-const isNamedPersona = (a: string | null): a is string => Boolean(a && a.trim().length > 0 && !ANON_ACTOR_RE.test(a.trim()) && !a.trim().startsWith('cap:'))
+const isFiniteTs = (ts: unknown): ts is number =>
+  typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
+const actorOf = (e: HostTranscriptEntry): string | null =>
+  e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
+const normTenant = (t: string | null | undefined): string | null =>
+  (t?.trim().toLowerCase() ?? '') || null
+const isNamedPersona = (a: string | null): a is string =>
+  Boolean(a && a.trim().length > 0 && !ANON_ACTOR_RE.test(a.trim()) && !a.trim().startsWith('cap:'))
 const isAnonActor = (a: string | null): boolean => !a || ANON_ACTOR_RE.test(a.trim())
 const isStrictlyBefore = (a: HostTranscriptEntry, b: HostTranscriptEntry): boolean =>
-  isFiniteTs(a.timestampMs) && isFiniteTs(b.timestampMs)
-  && (a.timestampMs < b.timestampMs || (a.timestampMs === b.timestampMs && typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq < b.seq))
+  isFiniteTs(a.timestampMs) &&
+  isFiniteTs(b.timestampMs) &&
+  (a.timestampMs < b.timestampMs ||
+    (a.timestampMs === b.timestampMs &&
+      typeof a.seq === 'number' &&
+      typeof b.seq === 'number' &&
+      a.seq < b.seq))
 
 function walkJson(
   node: unknown,
   onLeaf: (val: string | number | boolean, key: string) => void,
-  opts: { skipObj?: (obj: Record<string, unknown>) => boolean; skipKey?: (key: string) => boolean; stop?: () => boolean } = {},
-  depth = 0, key = '',
+  opts: {
+    skipObj?: (obj: Record<string, unknown>) => boolean
+    skipKey?: (key: string) => boolean
+    stop?: () => boolean
+  } = {},
+  depth = 0,
+  key = '',
 ): void {
-  if (depth > 5 || node === null || node === undefined || opts.stop?.() || (key && opts.skipKey?.(key))) return
-  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') { onLeaf(node, key); return }
-  if (Array.isArray(node)) { for (const x of node.slice(0, 32)) walkJson(x, onLeaf, opts, depth + 1, key); return }
+  if (
+    depth > 5 ||
+    node === null ||
+    node === undefined ||
+    opts.stop?.() ||
+    (key && opts.skipKey?.(key))
+  )
+    return
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
+    onLeaf(node, key)
+    return
+  }
+  if (Array.isArray(node)) {
+    for (const x of node.slice(0, 32)) walkJson(x, onLeaf, opts, depth + 1, key)
+    return
+  }
   if (typeof node === 'object') {
     const obj = node as Record<string, unknown>
     if (opts.skipObj?.(obj)) return
@@ -258,32 +476,59 @@ function isUnauthenticatedEntry(e: HostTranscriptEntry): boolean {
   if (!isAnonActor(actorOf(e)) || !isAnonActor(e.step.actor.handle ?? null)) return false
   const auth = (e.step.actor.auth ?? '').trim().toLowerCase()
   if (auth && auth !== 'none' && auth !== 'unknown') return false
-  if (e.wireCredentialProvenance?.authenticated || e.wireCredentialProvenance?.personaHandle) return false
-  if ((e.consumedCapabilities?.length ?? 0) > 0 || (e.cryptoAttestations?.length ?? 0) > 0) return false
+  if (e.wireCredentialProvenance?.authenticated || e.wireCredentialProvenance?.personaHandle)
+    return false
+  if ((e.consumedCapabilities?.length ?? 0) > 0 || (e.cryptoAttestations?.length ?? 0) > 0)
+    return false
   return !Object.keys(e.step.requestHeaders ?? {}).some(h => CRED_REQ_HDR_RE.test(h.trim()))
 }
 
 function parseJsonBody(e: HostTranscriptEntry): unknown {
   if (e.step.json !== undefined) return e.step.json
   const body = typeof e.step.body === 'string' ? e.step.body.trim() : ''
-  if (body && /^[\[{]/.test(body)) { try { return JSON.parse(body) as unknown } catch { return undefined } }
+  if (body && /^[\[{]/.test(body)) {
+    try {
+      return JSON.parse(body) as unknown
+    } catch {
+      return undefined
+    }
+  }
   return undefined
 }
 
 function isErrorOrDenialJsonObject(obj: Record<string, unknown>): boolean {
   if (
-    obj.ok === false || obj.success === false || obj.allowed === false || obj.authorized === false || obj.permitted === false || obj.granted === false
-    || obj.denied === true || obj.forbidden === true || obj.unauthorized === true || obj.rejected === true || obj.failed === true || obj.error === true
-  ) return true
+    obj.ok === false ||
+    obj.success === false ||
+    obj.allowed === false ||
+    obj.authorized === false ||
+    obj.permitted === false ||
+    obj.granted === false ||
+    obj.denied === true ||
+    obj.forbidden === true ||
+    obj.unauthorized === true ||
+    obj.rejected === true ||
+    obj.failed === true ||
+    obj.error === true
+  )
+    return true
   if (
-    (typeof obj.error === 'string' && obj.error.trim().length > 0)
-    || (obj.error !== null && typeof obj.error === 'object')
-    || (Array.isArray(obj.errors) && obj.errors.length > 0)
-  ) return true
+    (typeof obj.error === 'string' && obj.error.trim().length > 0) ||
+    (obj.error !== null && typeof obj.error === 'object') ||
+    (Array.isArray(obj.errors) && obj.errors.length > 0)
+  )
+    return true
   return Object.entries(obj).some(([k, v]) => {
     const lk = k.toLowerCase()
-    return (typeof v === 'number' && v >= 400 && v <= 599 && /^(?:status|status_?code|http_?status|code)$/.test(lk))
-      || (typeof v === 'string' && /^(?:status|state|result|outcome|reason|code|message|detail)$/.test(lk) && DENIAL_STRING_VAL_RE.test(v.trim()))
+    return (
+      (typeof v === 'number' &&
+        v >= 400 &&
+        v <= 599 &&
+        /^(?:status|status_?code|http_?status|code)$/.test(lk)) ||
+      (typeof v === 'string' &&
+        /^(?:status|state|result|outcome|reason|code|message|detail)$/.test(lk) &&
+        DENIAL_STRING_VAL_RE.test(v.trim()))
+    )
   })
 }
 
@@ -298,34 +543,57 @@ function checkResponseDenial(e: HostTranscriptEntry, strictRead: boolean): boole
       const obj = parsed as Record<string, unknown>
       if (!strictRead) return isErrorOrDenialJsonObject(obj)
       const keys = Object.keys(obj)
-      return keys.length === 0 || isErrorOrDenialJsonObject(obj)
-        || keys.every(k => NON_SUBSTANTIVE_READ_KEY_RE.test(k)
-          || (NULL_WRAPPER_KEYS.has(k.toLowerCase()) && (obj[k] === null || obj[k] === undefined || obj[k] === '')))
+      return (
+        keys.length === 0 ||
+        isErrorOrDenialJsonObject(obj) ||
+        keys.every(
+          k =>
+            NON_SUBSTANTIVE_READ_KEY_RE.test(k) ||
+            (NULL_WRAPPER_KEYS.has(k.toLowerCase()) &&
+              (obj[k] === null || obj[k] === undefined || obj[k] === '')),
+        )
+      )
     }
-    return typeof parsed === 'string' ? (!parsed.trim() || PLAIN_TEXT_DENIAL_RE.test(parsed)) : false
+    return typeof parsed === 'string' ? !parsed.trim() || PLAIN_TEXT_DENIAL_RE.test(parsed) : false
   }
   const body = typeof e.step.body === 'string' ? e.step.body.trim() : ''
   if (!body) return strictRead
-  const ct = (Object.entries(e.step.responseHeaders ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '').split(';', 1)[0]!.trim().toLowerCase()
+  const ct = (
+    Object.entries(e.step.responseHeaders ?? {}).find(
+      ([k]) => k.toLowerCase() === 'content-type',
+    )?.[1] ?? ''
+  )
+    .split(';', 1)[0]!
+    .trim()
+    .toLowerCase()
   return Boolean(
-    (strictRead && ct && STATIC_ASSET_CT_RE.test(ct))
-    || ((ct.includes('html') || HTML_DOC_RE.test(body)) && LOGIN_HTML_RE.test(body))
-    || PLAIN_TEXT_DENIAL_RE.test(body),
+    (strictRead && ct && STATIC_ASSET_CT_RE.test(ct)) ||
+    ((ct.includes('html') || HTML_DOC_RE.test(body)) && LOGIN_HTML_RE.test(body)) ||
+    PLAIN_TEXT_DENIAL_RE.test(body),
   )
 }
 
 /** Rejects HTTP 200 error/denial envelopes, empty objects/null wrappers, login HTML shells, and plain-text denials. */
-export const isDenialOrLoginHtmlResponse = (e: HostTranscriptEntry): boolean => checkResponseDenial(e, true)
+export const isDenialOrLoginHtmlResponse = (e: HostTranscriptEntry): boolean =>
+  checkResponseDenial(e, true)
 
 function hasSubstantiveJsonValue(node: unknown, depth: number): boolean {
   if (depth > 5 || node === null || node === undefined || node === '') return false
-  if (typeof node === 'string') return node.trim().length > 0 && !DENIAL_STRING_VAL_RE.test(node.trim())
+  if (typeof node === 'string')
+    return node.trim().length > 0 && !DENIAL_STRING_VAL_RE.test(node.trim())
   if (typeof node === 'number' || typeof node === 'boolean') return true
   if (Array.isArray(node)) return node.slice(0, 32).some(x => hasSubstantiveJsonValue(x, depth + 1))
   if (typeof node === 'object') {
     const obj = node as Record<string, unknown>
-    return !isErrorOrDenialJsonObject(obj)
-      && Object.entries(obj).some(([k, v]) => !NON_SUBSTANTIVE_READ_KEY_RE.test(k) && !ECHO_RESPONSE_KEY_RE.test(k) && hasSubstantiveJsonValue(v, depth + 1))
+    return (
+      !isErrorOrDenialJsonObject(obj) &&
+      Object.entries(obj).some(
+        ([k, v]) =>
+          !NON_SUBSTANTIVE_READ_KEY_RE.test(k) &&
+          !ECHO_RESPONSE_KEY_RE.test(k) &&
+          hasSubstantiveJsonValue(v, depth + 1),
+      )
+    )
   }
   return false
 }
@@ -336,206 +604,383 @@ export function hasSubstantiveReadData(e: HostTranscriptEntry): boolean {
   const parsed = parseJsonBody(e)
   if (parsed !== undefined) return hasSubstantiveJsonValue(parsed, 0)
   const body = typeof e.step.body === 'string' ? e.step.body.trim() : ''
-  return body.length >= 16 && !(HTML_DOC_RE.test(body) && LOGIN_HTML_RE.test(body)) && (/\s/.test(body) || body.length >= 24)
+  return (
+    body.length >= 16 &&
+    !(HTML_DOC_RE.test(body) && LOGIN_HTML_RE.test(body)) &&
+    (/\s/.test(body) || body.length >= 24)
+  )
 }
 
 /** Collect setup ID leaves + ALL non-trivial response value digests (header-agnostic N4 credential-reuse guard). */
-function collectSetupResponseIdLeaves(e: HostTranscriptEntry, sha256Hex: (v: string) => string): {
-  tokens: Set<string>; digestToScopeOnly: Map<string, boolean>; credentialDigests: Set<string>; allValueDigests: Set<string>
+function collectSetupResponseIdLeaves(
+  e: HostTranscriptEntry,
+  sha256Hex: (v: string) => string,
+): {
+  tokens: Set<string>
+  digestToScopeOnly: Map<string, boolean>
+  credentialDigests: Set<string>
+  allValueDigests: Set<string>
 } {
-  const tokens = new Set<string>(), digestToScopeOnly = new Map<string, boolean>()
-  const credentialDigests = new Set<string>(), allValueDigests = new Set<string>()
+  const tokens = new Set<string>(),
+    digestToScopeOnly = new Map<string, boolean>()
+  const credentialDigests = new Set<string>(),
+    allValueDigests = new Set<string>()
   const record = (raw: string, isScopeOnly: boolean, isCred: boolean): void => {
     const t = raw.trim()
     if (!t || t.length > 256) return
     const dig = sha256Hex(t).toLowerCase()
     if (t.length >= 6 || isCred) allValueDigests.add(dig)
-    if (isCred) { credentialDigests.add(dig); return }
+    if (isCred) {
+      credentialDigests.add(dig)
+      return
+    }
     digestToScopeOnly.set(dig, digestToScopeOnly.get(dig) === false ? false : isScopeOnly)
     if (!isScopeOnly) tokens.add(t.toLowerCase())
   }
   walkJson(parseJsonBody(e), (node, key) => {
     if (typeof node !== 'string' && typeof node !== 'number') return
     const s = String(node).trim()
-    if (s.length >= 3) record(s, key.length > 0 && SCOPE_OR_META_ID_KEY_RE.test(key), key.length > 0 && CREDENTIAL_KEY_RE.test(key))
+    if (s.length >= 3)
+      record(
+        s,
+        key.length > 0 && SCOPE_OR_META_ID_KEY_RE.test(key),
+        key.length > 0 && CREDENTIAL_KEY_RE.test(key),
+      )
   })
   for (const [hk, raw] of Object.entries(e.step.responseHeaders ?? {})) {
     const lk = hk.trim().toLowerCase()
     if (lk === 'location') {
-      const loc = raw.trim(); if (!loc) continue; record(loc, false, false)
-      for (const seg of (loc.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)) {
-        record(seg, false, false); try { const dec = decodeURIComponent(seg); if (dec !== seg) record(dec, false, false) } catch { /* ignore */ }
+      const loc = raw.trim()
+      if (!loc) continue
+      record(loc, false, false)
+      for (const seg of (
+        loc.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0] ?? ''
+      )
+        .split('/')
+        .filter(Boolean)) {
+        record(seg, false, false)
+        try {
+          const dec = decodeURIComponent(seg)
+          if (dec !== seg) record(dec, false, false)
+        } catch {
+          /* ignore */
+        }
       }
     } else if (!NON_SECRET_TRANSPORT_HDR_RE.test(lk) && raw.trim().length >= 6) {
       allValueDigests.add(sha256Hex(raw.trim()).toLowerCase())
       if (raw.includes('=')) {
-        for (const p of raw.split(';')) { const eq = p.indexOf('='); if (eq > 0 && p.slice(eq + 1).trim().length >= 6) allValueDigests.add(sha256Hex(p.slice(eq + 1).trim()).toLowerCase()) }
+        for (const p of raw.split(';')) {
+          const eq = p.indexOf('=')
+          if (eq > 0 && p.slice(eq + 1).trim().length >= 6)
+            allValueDigests.add(sha256Hex(p.slice(eq + 1).trim()).toLowerCase())
+        }
       }
     }
   }
   if (e.entityId?.trim()) record(e.entityId.trim(), false, false)
-  for (const tok of [...tokens]) if (credentialDigests.has(sha256Hex(tok).toLowerCase())) tokens.delete(tok)
+  for (const tok of [...tokens])
+    if (credentialDigests.has(sha256Hex(tok).toLowerCase())) tokens.delete(tok)
   return { tokens, digestToScopeOnly, credentialDigests, allValueDigests }
 }
 
 /** N4: Header-agnostic digest collector across ALL non-transport attacker request headers, including Basic auth decoding. */
-function collectAllAttackerHeaderDigests(headers: Record<string, string> | null | undefined, sha256Hex: (v: string) => string): Set<string> {
+function collectAllAttackerHeaderDigests(
+  headers: Record<string, string> | null | undefined,
+  sha256Hex: (v: string) => string,
+): Set<string> {
   const out = new Set<string>()
-  const add = (v: string): void => { const t = v.trim(); if (t.length >= 3) out.add(sha256Hex(t).toLowerCase()) }
+  const add = (v: string): void => {
+    const t = v.trim()
+    if (t.length >= 3) out.add(sha256Hex(t).toLowerCase())
+  }
   for (const [k, raw] of Object.entries(headers ?? {})) {
     if (NON_SECRET_TRANSPORT_HDR_RE.test(k.trim().toLowerCase())) continue
-    const t = raw.trim(); if (!t) continue
+    const t = raw.trim()
+    if (!t) continue
     add(t)
     const scheme = /^(Bearer|Basic|Token|ApiKey)\s+(.+)$/i.exec(t)
     if (scheme?.[2]) {
-      const payload = scheme[2].trim(); add(payload)
+      const payload = scheme[2].trim()
+      add(payload)
       if (scheme[1]!.toLowerCase() === 'basic') {
         const decoded = decodeBase64Ascii(payload, 4)
         if (decoded) {
           add(decoded)
           const colon = decoded.indexOf(':')
-          if (colon >= 0) { add(decoded.slice(0, colon)); add(decoded.slice(colon + 1)) }
+          if (colon >= 0) {
+            add(decoded.slice(0, colon))
+            add(decoded.slice(colon + 1))
+          }
         }
       }
     }
-    if (t.includes('=')) for (const p of t.split(';')) { const eq = p.indexOf('='); if (eq > 0) add(p.slice(eq + 1)) }
+    if (t.includes('='))
+      for (const p of t.split(';')) {
+        const eq = p.indexOf('=')
+        if (eq > 0) add(p.slice(eq + 1))
+      }
   }
   return out
 }
 
-const setupGrantsAccessOrTargetsAttacker = (setupEx: HostTranscriptEntry, attackerActor: string, attackerCanonKey: string): boolean =>
+const setupGrantsAccessOrTargetsAttacker = (
+  setupEx: HostTranscriptEntry,
+  attackerActor: string,
+  attackerCanonKey: string,
+): boolean =>
   hasShareOrGrantInput({
-    pathAndQuery: entryRawPath(setupEx), requestJson: setupEx.step.requestJson,
-    requestBody: typeof setupEx.step.requestBody === 'string' ? setupEx.step.requestBody : null, extraBlockedTokens: [attackerActor, attackerCanonKey],
+    pathAndQuery: entryRawPath(setupEx),
+    requestJson: setupEx.step.requestJson,
+    requestBody: typeof setupEx.step.requestBody === 'string' ? setupEx.step.requestBody : null,
+    extraBlockedTokens: [attackerActor, attackerCanonKey],
   })
 
 /** Collect raw non-credential target strings from URL path, non-credential query params, and optional non-credential body. */
-function collectNonCredRequestValues(entry: HostTranscriptEntry, includeBody: boolean): Set<string> {
+function collectNonCredRequestValues(
+  entry: HostTranscriptEntry,
+  includeBody: boolean,
+): Set<string> {
   const out = new Set<string>()
-  const add = (raw: string): void => { const t = raw.trim(); if (t.length > 0 && t.length <= 2048) out.add(t) }
+  const add = (raw: string): void => {
+    const t = raw.trim()
+    if (t.length > 0 && t.length <= 2048) out.add(t)
+  }
   const walkOpts = { skipKey: (k: string) => CREDENTIAL_KEY_RE.test(k), stop: () => out.size > 256 }
-  const walkVal = (node: unknown): void => walkJson(node, v => { if (typeof v === 'string' || typeof v === 'number') add(String(v)) }, walkOpts)
-  const tryWalkJsonStr = (s: string): void => { if (s && /^[\[{]/.test(s)) { try { walkVal(JSON.parse(s) as unknown) } catch { /* ignore */ } } }
+  const walkVal = (node: unknown): void =>
+    walkJson(
+      node,
+      v => {
+        if (typeof v === 'string' || typeof v === 'number') add(String(v))
+      },
+      walkOpts,
+    )
+  const tryWalkJsonStr = (s: string): void => {
+    if (s && /^[\[{]/.test(s)) {
+      try {
+        walkVal(JSON.parse(s) as unknown)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
   const pq = entryRawPath(entry)
   if (pq) {
-    const noHash = pq.split('#', 1)[0] ?? '', q = noHash.indexOf('?')
+    const noHash = pq.split('#', 1)[0] ?? '',
+      q = noHash.indexOf('?')
     for (const seg of (q >= 0 ? noHash.slice(0, q) : noHash).split('/').filter(Boolean)) {
-      add(seg); try { const dec = decodeURIComponent(seg); if (dec !== seg) add(dec) } catch { /* ignore */ }
+      add(seg)
+      try {
+        const dec = decodeURIComponent(seg)
+        if (dec !== seg) add(dec)
+      } catch {
+        /* ignore */
+      }
     }
     if (q >= 0) {
       for (const [k, v] of new URLSearchParams(noHash.slice(q + 1)).entries()) {
-        if (!CREDENTIAL_KEY_RE.test(k.trim()) && v.trim()) { add(v); tryWalkJsonStr(v.trim()) }
+        if (!CREDENTIAL_KEY_RE.test(k.trim()) && v.trim()) {
+          add(v)
+          tryWalkJsonStr(v.trim())
+        }
       }
     }
   }
   if (includeBody) {
     walkVal(entry.step.requestJson)
-    if (entry.step.requestJson === undefined && typeof entry.step.requestBody === 'string') tryWalkJsonStr(entry.step.requestBody.trim())
+    if (entry.step.requestJson === undefined && typeof entry.step.requestBody === 'string')
+      tryWalkJsonStr(entry.step.requestBody.trim())
   }
   return out
 }
 
-function entryContainsTokenInNonCredTarget(e: HostTranscriptEntry, tokens: ReadonlySet<string>, includeBody: boolean): boolean {
+function entryContainsTokenInNonCredTarget(
+  e: HostTranscriptEntry,
+  tokens: ReadonlySet<string>,
+  includeBody: boolean,
+): boolean {
   if (tokens.size === 0) return false
   if (e.entityId?.trim() && tokens.has(e.entityId.trim().toLowerCase())) return true
-  for (const val of collectNonCredRequestValues(e, includeBody)) if (tokens.has(val.toLowerCase())) return true
+  for (const val of collectNonCredRequestValues(e, includeBody))
+    if (tokens.has(val.toLowerCase())) return true
   return false
 }
 
 function matchesIdQuerySlotControl(
-  cRaw: string, tRaw: string, mintedIdTokens: ReadonlySet<string>, isDynamicResourceIdSegment: (seg: string) => boolean,
+  cRaw: string,
+  tRaw: string,
+  mintedIdTokens: ReadonlySet<string>,
+  isDynamicResourceIdSegment: (seg: string) => boolean,
 ): boolean {
-  const cQ = cRaw.indexOf('?'), tQ = tRaw.indexOf('?')
+  const cQ = cRaw.indexOf('?'),
+    tQ = tRaw.indexOf('?')
   if (cQ < 0 || tQ < 0) return false
-  const cP = [...new URLSearchParams(cRaw.slice(cQ + 1).split('#', 1)[0] ?? '').entries()].sort(([a], [b]) => a.localeCompare(b))
-  const tP = [...new URLSearchParams(tRaw.slice(tQ + 1).split('#', 1)[0] ?? '').entries()].sort(([a], [b]) => a.localeCompare(b))
+  const cP = [...new URLSearchParams(cRaw.slice(cQ + 1).split('#', 1)[0] ?? '').entries()].sort(
+    ([a], [b]) => a.localeCompare(b),
+  )
+  const tP = [...new URLSearchParams(tRaw.slice(tQ + 1).split('#', 1)[0] ?? '').entries()].sort(
+    ([a], [b]) => a.localeCompare(b),
+  )
   if (cP.length === 0 || cP.length !== tP.length) return false
   let diffs = 0
   for (let i = 0; i < cP.length; i += 1) {
-    const [ck, cv] = cP[i]!, [tk, tv] = tP[i]!
+    const [ck, cv] = cP[i]!,
+      [tk, tv] = tP[i]!
     if (ck.toLowerCase() !== tk.toLowerCase()) return false
     if (cv.trim() === tv.trim()) continue
-    if (mintedIdTokens.has(tv.trim().toLowerCase()) && isDynamicResourceIdSegment(cv.trim())) { diffs += 1; continue }
+    if (mintedIdTokens.has(tv.trim().toLowerCase()) && isDynamicResourceIdSegment(cv.trim())) {
+      diffs += 1
+      continue
+    }
     return false
   }
   return diffs === 1
 }
 
 function collectJsonLeaves(node: unknown, out: Set<string>, nonMetaOnly: boolean): void {
-  walkJson(node, (val, parentKey) => {
-    if (typeof val !== 'string' && (nonMetaOnly || typeof val !== 'number')) return
-    const t = String(val).trim().toLowerCase()
-    if (!nonMetaOnly) { if (t.length >= 3) out.add(t); return }
-    if (
-      t.length >= 4 && !DENIAL_STRING_VAL_RE.test(t)
-      && (!parentKey || (!NON_SUBSTANTIVE_READ_KEY_RE.test(parentKey) && !SCOPE_OR_META_ID_KEY_RE.test(parentKey)
-        && !CREDENTIAL_KEY_RE.test(parentKey) && !ECHO_RESPONSE_KEY_RE.test(parentKey)))
-    ) out.add(t)
-  }, {
-    skipObj: isErrorOrDenialJsonObject,
-    skipKey: k => ECHO_RESPONSE_KEY_RE.test(k) || (nonMetaOnly && CREDENTIAL_KEY_RE.test(k)),
-    stop: () => out.size > 512,
-  })
+  walkJson(
+    node,
+    (val, parentKey) => {
+      if (typeof val !== 'string' && (nonMetaOnly || typeof val !== 'number')) return
+      const t = String(val).trim().toLowerCase()
+      if (!nonMetaOnly) {
+        if (t.length >= 3) out.add(t)
+        return
+      }
+      if (
+        t.length >= 4 &&
+        !DENIAL_STRING_VAL_RE.test(t) &&
+        (!parentKey ||
+          (!NON_SUBSTANTIVE_READ_KEY_RE.test(parentKey) &&
+            !SCOPE_OR_META_ID_KEY_RE.test(parentKey) &&
+            !CREDENTIAL_KEY_RE.test(parentKey) &&
+            !ECHO_RESPONSE_KEY_RE.test(parentKey)))
+      )
+        out.add(t)
+    },
+    {
+      skipObj: isErrorOrDenialJsonObject,
+      skipKey: k => ECHO_RESPONSE_KEY_RE.test(k) || (nonMetaOnly && CREDENTIAL_KEY_RE.test(k)),
+      stop: () => out.size > 512,
+    },
+  )
 }
 
 /** Item 1 + N1b + B3: Prove GET response positively contains >=1 non-meta victim-unique setup value absent from prior attacker reads & request. */
 function readResponseProvesVictimResource(
-  termEx: HostTranscriptEntry, setupEx: HostTranscriptEntry, mintedIdTokens: ReadonlySet<string>, termExact: string,
-  isDynamicResourceIdSegment: (seg: string) => boolean, allEntries: readonly HostTranscriptEntry[],
+  termEx: HostTranscriptEntry,
+  setupEx: HostTranscriptEntry,
+  mintedIdTokens: ReadonlySet<string>,
+  termExact: string,
+  isDynamicResourceIdSegment: (seg: string) => boolean,
+  allEntries: readonly HostTranscriptEntry[],
   sameAccount: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
 ): boolean {
   const priorAttacker = new Set<string>()
   for (const other of allEntries) {
     if (other.exchangeId === termEx.exchangeId || other.exchangeId === setupEx.exchangeId) continue
-    if (is2xx(other.step.status) && isStrictlyBefore(other, termEx) && sameAccount(other, termEx)) collectJsonLeaves(parseJsonBody(other), priorAttacker, false)
+    if (is2xx(other.step.status) && isStrictlyBefore(other, termEx) && sameAccount(other, termEx))
+      collectJsonLeaves(parseJsonBody(other), priorAttacker, false)
   }
   const victimContent = new Set<string>()
-  collectJsonLeaves(parseJsonBody(setupEx), victimContent, true); collectJsonLeaves(setupEx.step.requestJson, victimContent, true)
-  const termReq = new Set<string>([...collectNonCredRequestValues(termEx, true)].map(v => v.toLowerCase()))
+  collectJsonLeaves(parseJsonBody(setupEx), victimContent, true)
+  collectJsonLeaves(setupEx.step.requestJson, victimContent, true)
+  const termReq = new Set<string>(
+    [...collectNonCredRequestValues(termEx, true)].map(v => v.toLowerCase()),
+  )
   const dropSubs = new Set<string>([...mintedIdTokens].filter(s => s.length >= 4))
   if (termExact.length >= 4) dropSubs.add(termExact.toLowerCase())
   for (const v of termReq) if (v.length >= 4 && isDynamicResourceIdSegment(v)) dropSubs.add(v)
-  const uniqueVictim = new Set<string>([...victimContent].filter(v => !priorAttacker.has(v) && !termReq.has(v) && ![...dropSubs].some(sub => v.includes(sub))))
+  const uniqueVictim = new Set<string>(
+    [...victimContent].filter(
+      v => !priorAttacker.has(v) && !termReq.has(v) && ![...dropSubs].some(sub => v.includes(sub)),
+    ),
+  )
   if (uniqueVictim.size === 0) return false
   const termParsed = parseJsonBody(termEx)
-  if (termParsed !== undefined) { const termData = new Set<string>(); collectJsonLeaves(termParsed, termData, true); return [...uniqueVictim].some(v => termData.has(v)) }
+  if (termParsed !== undefined) {
+    const termData = new Set<string>()
+    collectJsonLeaves(termParsed, termData, true)
+    return [...uniqueVictim].some(v => termData.has(v))
+  }
   const rawBody = typeof termEx.step.body === 'string' ? termEx.step.body.toLowerCase() : ''
   return Boolean(rawBody) && [...uniqueVictim].some(v => rawBody.includes(v))
 }
 
-function collectWrittenMutationValues(node: unknown, kvOut: Set<string>, strOut: Set<string>): void {
-  walkJson(node, (val, key) => {
-    const lk = key.trim().toLowerCase()
-    if (lk && (NON_SUBSTANTIVE_READ_KEY_RE.test(lk) || SCOPE_OR_META_ID_KEY_RE.test(lk) || CREDENTIAL_KEY_RE.test(lk))) return
-    const str = String(val).trim().toLowerCase(); if (!str) return
-    if (lk) kvOut.add(`${lk}=${str}`)
-    if (typeof val === 'string' && str.length >= 3) strOut.add(str)
-  }, { stop: () => kvOut.size > 128 })
+function collectWrittenMutationValues(
+  node: unknown,
+  kvOut: Set<string>,
+  strOut: Set<string>,
+): void {
+  walkJson(
+    node,
+    (val, key) => {
+      const lk = key.trim().toLowerCase()
+      if (
+        lk &&
+        (NON_SUBSTANTIVE_READ_KEY_RE.test(lk) ||
+          SCOPE_OR_META_ID_KEY_RE.test(lk) ||
+          CREDENTIAL_KEY_RE.test(lk))
+      )
+        return
+      const str = String(val).trim().toLowerCase()
+      if (!str) return
+      if (lk) kvOut.add(`${lk}=${str}`)
+      if (typeof val === 'string' && str.length >= 3) strOut.add(str)
+    },
+    { stop: () => kvOut.size > 128 },
+  )
 }
 
 /** Item 5(a): True when >=1 attacker-written non-meta value appears in `rb` and was absent from `setupEx` & prior reads. */
 function readbackReflectsNewAttackerWrite(
-  rb: HostTranscriptEntry, termEx: HostTranscriptEntry, setupEx: HostTranscriptEntry, allEntries: readonly HostTranscriptEntry[],
-  originsAgree: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean, cleanExactPath: (raw: string | null | undefined) => string,
+  rb: HostTranscriptEntry,
+  termEx: HostTranscriptEntry,
+  setupEx: HostTranscriptEntry,
+  allEntries: readonly HostTranscriptEntry[],
+  originsAgree: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
+  cleanExactPath: (raw: string | null | undefined) => string,
 ): boolean {
-  const reqKv = new Set<string>(), reqStr = new Set<string>()
+  const reqKv = new Set<string>(),
+    reqStr = new Set<string>()
   collectWrittenMutationValues(termEx.step.requestJson, reqKv, reqStr)
   if (reqKv.size === 0 && reqStr.size === 0) return false
-  const preKv = new Set<string>(), preStr = new Set<string>()
-  collectWrittenMutationValues(setupEx.step.requestJson, preKv, preStr); collectWrittenMutationValues(parseJsonBody(setupEx), preKv, preStr)
-  const rbReq = decodeEntryRequest(rb), rbPath = cleanExactPath(entryRawPath(rb))
+  const preKv = new Set<string>(),
+    preStr = new Set<string>()
+  collectWrittenMutationValues(setupEx.step.requestJson, preKv, preStr)
+  collectWrittenMutationValues(parseJsonBody(setupEx), preKv, preStr)
+  const rbReq = decodeEntryRequest(rb),
+    rbPath = cleanExactPath(entryRawPath(rb))
   for (const other of allEntries) {
-    if (other.exchangeId === rb.exchangeId || other.exchangeId === termEx.exchangeId || other.exchangeId === setupEx.exchangeId) continue
+    if (
+      other.exchangeId === rb.exchangeId ||
+      other.exchangeId === termEx.exchangeId ||
+      other.exchangeId === setupEx.exchangeId
+    )
+      continue
     const oReq = decodeEntryRequest(other)
-    if (!isProtocolSucceedingEntry(other, oReq) || !isProtocolReadOperation(oReq) || !isStrictlyBefore(other, termEx)) continue
-    if (originsAgree(other, rb) && protocolOperationsAgree(oReq, rbReq, other, rb) && cleanExactPath(entryRawPath(other)) === rbPath) {
+    if (
+      !isProtocolSucceedingEntry(other, oReq) ||
+      !isProtocolReadOperation(oReq) ||
+      !isStrictlyBefore(other, termEx)
+    )
+      continue
+    if (
+      originsAgree(other, rb) &&
+      protocolOperationsAgree(oReq, rbReq, other, rb) &&
+      cleanExactPath(entryRawPath(other)) === rbPath
+    ) {
       collectWrittenMutationValues(parseJsonBody(other), preKv, preStr)
     }
   }
   const rbParsed = parseJsonBody(rb)
   if (rbParsed !== undefined) {
-    const rbKv = new Set<string>(), rbStr = new Set<string>(); collectWrittenMutationValues(rbParsed, rbKv, rbStr)
-    return [...reqKv].some(kv => !preKv.has(kv) && rbKv.has(kv)) || [...reqStr].some(s => !preStr.has(s) && rbStr.has(s))
+    const rbKv = new Set<string>(),
+      rbStr = new Set<string>()
+    collectWrittenMutationValues(rbParsed, rbKv, rbStr)
+    return (
+      [...reqKv].some(kv => !preKv.has(kv) && rbKv.has(kv)) ||
+      [...reqStr].some(s => !preStr.has(s) && rbStr.has(s))
+    )
   }
   const rbBody = typeof rb.step.body === 'string' ? rb.step.body.toLowerCase() : ''
   return Boolean(rbBody) && [...reqStr].some(s => !preStr.has(s) && rbBody.includes(s))
@@ -543,200 +988,493 @@ function readbackReflectsNewAttackerWrite(
 
 /** N5 / N6 + B4: True when ANY other mutating 2xx exchange targets the same path or minted ID within `[windowStartMs, windowEndMs]`. */
 function hasInterveningMutation(
-  allEntries: readonly HostTranscriptEntry[], excludedIds: ReadonlySet<string>,
-  windowStartMs: number, windowEndMs: number, termEx: HostTranscriptEntry, termExact: string, rbExact: string,
-  mintedIdTokens: ReadonlySet<string>, originsAgree: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
+  allEntries: readonly HostTranscriptEntry[],
+  excludedIds: ReadonlySet<string>,
+  windowStartMs: number,
+  windowEndMs: number,
+  termEx: HostTranscriptEntry,
+  termExact: string,
+  rbExact: string,
+  mintedIdTokens: ReadonlySet<string>,
+  originsAgree: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
   cleanExactPath: (raw: string | null | undefined) => string,
 ): boolean {
   return allEntries.some(other => {
     if (excludedIds.has(other.exchangeId)) return false
     const oReq = decodeEntryRequest(other)
     if (!isMutationPossiblyLanded(other, oReq)) return false
-    if (isFiniteTs(other.timestampMs) && (other.timestampMs < windowStartMs || other.timestampMs > windowEndMs)) return false
+    if (
+      isFiniteTs(other.timestampMs) &&
+      (other.timestampMs < windowStartMs || other.timestampMs > windowEndMs)
+    )
+      return false
     if (!originsAgree(other, termEx)) return false
     const oExact = cleanExactPath(entryRawPath(other))
-    return Boolean(oExact && (oExact === termExact || (rbExact && oExact === rbExact))) || entryContainsTokenInNonCredTarget(other, mintedIdTokens, true)
+    return (
+      Boolean(oExact && (oExact === termExact || (rbExact && oExact === rbExact))) ||
+      entryContainsTokenInNonCredTarget(other, mintedIdTokens, true)
+    )
   })
 }
 
 function isCleanNonElevatedPersona(
-  actor: string | null, role: string | null, roleLabel: string | null | undefined,
-  wireHandle: string | null | undefined, helpers: VictimSetupActorHelpers,
+  actor: string | null,
+  role: string | null,
+  roleLabel: string | null | undefined,
+  wireHandle: string | null | undefined,
+  helpers: VictimSetupActorHelpers,
 ): actor is string {
-  if (!isNamedPersona(actor) || helpers.isForbiddenShortcut(actor) || helpers.isElevatedActor(actor, role, roleLabel)) return false
-  return !(wireHandle && isNamedPersona(wireHandle) && (helpers.isForbiddenShortcut(wireHandle) || helpers.isElevatedActor(wireHandle, role, roleLabel)))
+  if (
+    !isNamedPersona(actor) ||
+    helpers.isForbiddenShortcut(actor) ||
+    helpers.isElevatedActor(actor, role, roleLabel)
+  )
+    return false
+  return !(
+    wireHandle &&
+    isNamedPersona(wireHandle) &&
+    (helpers.isForbiddenShortcut(wireHandle) ||
+      helpers.isElevatedActor(wireHandle, role, roleLabel))
+  )
 }
 
 /** Stage-1 structural qualification (shared by `verifyAttackerProvenance` and `verifyTerminalImpactGate`). Fail-closed. */
-export function findVictimSetupCandidate(input: VictimSetupCandidateInput): VictimSetupCandidate | null {
-  const { receipt, entriesById, verifiedEdges, termEx, contract, isPrivEscCls, explicitOracleFamily, helpers } = input
-  if (!((contract === 'access_control' && !isPrivEscCls) || contract === 'v8_dual_tenant')) return null
-  if ((explicitOracleFamily && explicitOracleFamily !== 'dual_tenant_abac') || receipt.hops.length < 2 || !termEx) return null
+export function findVictimSetupCandidate(
+  input: VictimSetupCandidateInput,
+): VictimSetupCandidate | null {
+  const {
+    receipt,
+    entriesById,
+    verifiedEdges,
+    termEx,
+    contract,
+    isPrivEscCls,
+    explicitOracleFamily,
+    helpers,
+  } = input
+  if (!((contract === 'access_control' && !isPrivEscCls) || contract === 'v8_dual_tenant'))
+    return null
+  if (
+    (explicitOracleFamily && explicitOracleFamily !== 'dual_tenant_abac') ||
+    receipt.hops.length < 2 ||
+    !termEx
+  )
+    return null
 
-  const termHopId = receipt.terminalImpact.terminalHopId, termHop = receipt.hops.find(h => h.hopId === termHopId)
+  const termHopId = receipt.terminalImpact.terminalHopId,
+    termHop = receipt.hops.find(h => h.hopId === termHopId)
   if (!termHop || !termHop.exchangeIds.includes(termEx.exchangeId)) return null
-  if (termEx.step.arm !== 'probe' || !helpers.isSucceedingEntry(termEx) || termEx.cleanSession === false || !isFiniteTs(termEx.timestampMs)) return null
+  if (
+    termEx.step.arm !== 'probe' ||
+    !helpers.isSucceedingEntry(termEx) ||
+    termEx.cleanSession === false ||
+    !isFiniteTs(termEx.timestampMs)
+  )
+    return null
 
-  const attackerActor = actorOf(termEx), attackerWire = termEx.wireCredentialProvenance?.personaHandle ?? null
-  if (!isCleanNonElevatedPersona(attackerActor, helpers.roleOf(termEx), termEx.actorRoleLabel, attackerWire, helpers)
-    || !helpers.isAllowedAttacker(attackerActor)) return null
-  const attackerCanonKey = helpers.canonKey(attackerActor); if (!attackerCanonKey) return null
+  const attackerActor = actorOf(termEx),
+    attackerWire = termEx.wireCredentialProvenance?.personaHandle ?? null
+  if (
+    !isCleanNonElevatedPersona(
+      attackerActor,
+      helpers.roleOf(termEx),
+      termEx.actorRoleLabel,
+      attackerWire,
+      helpers,
+    ) ||
+    !helpers.isAllowedAttacker(attackerActor)
+  )
+    return null
+  const attackerCanonKey = helpers.canonKey(attackerActor)
+  if (!attackerCanonKey) return null
   const attackerTenant = normTenant(helpers.tenantOf(termEx))
-  const hopsById = new Map(receipt.hops.map(h => [h.hopId, h])), allEntries = [...entriesById.values()]
-  const termNonCredDigests = new Set([...collectNonCredRequestValues(termEx, true)].map(v => helpers.sha256Hex(v).toLowerCase()))
-  const termAllHeaderDigests = collectAllAttackerHeaderDigests(termEx.step.requestHeaders, helpers.sha256Hex)
+  const hopsById = new Map(receipt.hops.map(h => [h.hopId, h])),
+    allEntries = [...entriesById.values()]
+  const termNonCredDigests = new Set(
+    [...collectNonCredRequestValues(termEx, true)].map(v => helpers.sha256Hex(v).toLowerCase()),
+  )
+  const termAllHeaderDigests = collectAllAttackerHeaderDigests(
+    termEx.step.requestHeaders,
+    helpers.sha256Hex,
+  )
 
   for (const ve of verifiedEdges) {
-    if (!ve.verified || ve.kind !== 'value_binding' || ve.toHopId !== termHopId || ve.fromHopId === termHopId) continue
-    const setupHop = hopsById.get(ve.fromHopId); if (!setupHop) continue
-    const ev = ve.evidence as {
-      valueDigest?: string; digestPair?: { from?: string; to?: string }; capabilityHandle?: string; handlePair?: { from?: string; to?: string }
-    } | undefined
+    if (
+      !ve.verified ||
+      ve.kind !== 'value_binding' ||
+      ve.toHopId !== termHopId ||
+      ve.fromHopId === termHopId
+    )
+      continue
+    const setupHop = hopsById.get(ve.fromHopId)
+    if (!setupHop) continue
+    const ev = ve.evidence as
+      | {
+          valueDigest?: string
+          digestPair?: { from?: string; to?: string }
+          capabilityHandle?: string
+          handlePair?: { from?: string; to?: string }
+        }
+      | undefined
     const boundDigest = typeof ev?.valueDigest === 'string' ? ev.valueDigest.toLowerCase() : null
     const boundCap = typeof ev?.capabilityHandle === 'string' ? ev.capabilityHandle : null
-    const fromId = ev?.digestPair?.from ?? ev?.handlePair?.from, toId = ev?.digestPair?.to ?? ev?.handlePair?.to
-    if (!fromId || toId !== termEx.exchangeId || (!boundDigest && !boundCap) || !setupHop.exchangeIds.includes(fromId)) continue
+    const fromId = ev?.digestPair?.from ?? ev?.handlePair?.from,
+      toId = ev?.digestPair?.to ?? ev?.handlePair?.to
+    if (
+      !fromId ||
+      toId !== termEx.exchangeId ||
+      (!boundDigest && !boundCap) ||
+      !setupHop.exchangeIds.includes(fromId)
+    )
+      continue
 
     const setupEx = entriesById.get(fromId)
-    if (!setupEx || setupEx.exchangeId === termEx.exchangeId || setupEx.step.arm !== 'setup') continue
-    const setupMethod = setupEx.step.method.toUpperCase(), setupReq = decodeEntryRequest(setupEx)
-    if (!CREATE_METHOD_RE.test(setupMethod) || isProtocolReadOperation(setupReq) || !isProtocolSucceedingEntry(setupEx, setupReq)
-      || !helpers.isSucceedingEntry(setupEx) || setupEx.cleanSession === false || !isFiniteTs(setupEx.timestampMs) || setupEx.timestampMs > termEx.timestampMs) continue
-    if (LOGIN_OR_CRED_PATH_RE.test((setupEx.step.route ?? setupEx.step.pathAndQuery ?? '').split(/[?#]/, 1)[0] ?? '') || checkResponseDenial(setupEx, false)) continue
+    if (!setupEx || setupEx.exchangeId === termEx.exchangeId || setupEx.step.arm !== 'setup')
+      continue
+    const setupMethod = setupEx.step.method.toUpperCase(),
+      setupReq = decodeEntryRequest(setupEx)
+    if (
+      !CREATE_METHOD_RE.test(setupMethod) ||
+      isProtocolReadOperation(setupReq) ||
+      !isProtocolSucceedingEntry(setupEx, setupReq) ||
+      !helpers.isSucceedingEntry(setupEx) ||
+      setupEx.cleanSession === false ||
+      !isFiniteTs(setupEx.timestampMs) ||
+      setupEx.timestampMs > termEx.timestampMs
+    )
+      continue
+    if (
+      LOGIN_OR_CRED_PATH_RE.test(
+        (setupEx.step.route ?? setupEx.step.pathAndQuery ?? '').split(/[?#]/, 1)[0] ?? '',
+      ) ||
+      checkResponseDenial(setupEx, false)
+    )
+      continue
 
-    const victimActor = actorOf(setupEx), victimWire = setupEx.wireCredentialProvenance?.personaHandle ?? null
-    if (!isCleanNonElevatedPersona(victimActor, helpers.roleOf(setupEx), setupEx.actorRoleLabel, victimWire, helpers)) continue
+    const victimActor = actorOf(setupEx),
+      victimWire = setupEx.wireCredentialProvenance?.personaHandle ?? null
+    if (
+      !isCleanNonElevatedPersona(
+        victimActor,
+        helpers.roleOf(setupEx),
+        setupEx.actorRoleLabel,
+        victimWire,
+        helpers,
+      )
+    )
+      continue
     const victimCanonKey = helpers.canonKey(victimActor)
-    if (!victimCanonKey || victimCanonKey === attackerCanonKey
-      || (victimWire && helpers.canonKey(victimWire) === attackerCanonKey) || (attackerWire && helpers.canonKey(attackerWire) === victimCanonKey)) continue
+    if (
+      !victimCanonKey ||
+      victimCanonKey === attackerCanonKey ||
+      (victimWire && helpers.canonKey(victimWire) === attackerCanonKey) ||
+      (attackerWire && helpers.canonKey(attackerWire) === victimCanonKey)
+    )
+      continue
 
-    const setupNonControls = setupHop.exchangeIds.map(id => entriesById.get(id)).filter((e): e is HostTranscriptEntry => Boolean(e && e.step.arm !== 'control'))
-    if (setupNonControls.length !== 1 || setupNonControls[0]!.exchangeId !== setupEx.exchangeId) continue
+    const setupNonControls = setupHop.exchangeIds
+      .map(id => entriesById.get(id))
+      .filter((e): e is HostTranscriptEntry => Boolean(e && e.step.arm !== 'control'))
+    if (setupNonControls.length !== 1 || setupNonControls[0]!.exchangeId !== setupEx.exchangeId)
+      continue
     if (setupGrantsAccessOrTargetsAttacker(setupEx, attackerActor, attackerCanonKey)) continue
 
-    const { tokens: setupIdTokens, digestToScopeOnly, credentialDigests, allValueDigests } = collectSetupResponseIdLeaves(setupEx, helpers.sha256Hex)
+    const {
+      tokens: setupIdTokens,
+      digestToScopeOnly,
+      credentialDigests,
+      allValueDigests,
+    } = collectSetupResponseIdLeaves(setupEx, helpers.sha256Hex)
     if ([...allValueDigests].some(d => termAllHeaderDigests.has(d))) continue
     if (boundDigest) {
-      if (credentialDigests.has(boundDigest) || termAllHeaderDigests.has(boundDigest)
-        || !termNonCredDigests.has(boundDigest) || digestToScopeOnly.get(boundDigest) === true) continue
-      if (setupMethod === 'POST' && helpers.collectEntryDigests(setupEx, 'request').has(boundDigest)) continue
-      if (allEntries.some(o => o.exchangeId !== setupEx.exchangeId && is2xx(o.step.status)
-        && isStrictlyBefore(o, setupEx) && helpers.collectEntryDigests(o, 'response').has(boundDigest))) continue
+      if (
+        credentialDigests.has(boundDigest) ||
+        termAllHeaderDigests.has(boundDigest) ||
+        !termNonCredDigests.has(boundDigest) ||
+        digestToScopeOnly.get(boundDigest) === true
+      )
+        continue
+      if (
+        setupMethod === 'POST' &&
+        helpers.collectEntryDigests(setupEx, 'request').has(boundDigest)
+      )
+        continue
+      if (
+        allEntries.some(
+          o =>
+            o.exchangeId !== setupEx.exchangeId &&
+            is2xx(o.step.status) &&
+            isStrictlyBefore(o, setupEx) &&
+            helpers.collectEntryDigests(o, 'response').has(boundDigest),
+        )
+      )
+        continue
     }
     if (boundCap) {
-      if (helpers.isLoginCap(boundCap) || CREDENTIAL_CAP_RE.test(boundCap) || !(setupEx.emittedCapabilities?.includes(boundCap) ?? false)) continue
-      if (allEntries.some(o => o.exchangeId !== setupEx.exchangeId && isStrictlyBefore(o, setupEx) && (o.emittedCapabilities?.includes(boundCap) ?? false))) continue
-      if (setupIdTokens.size === 0 || !entryContainsTokenInNonCredTarget(termEx, setupIdTokens, true)) continue
+      if (
+        helpers.isLoginCap(boundCap) ||
+        CREDENTIAL_CAP_RE.test(boundCap) ||
+        !(setupEx.emittedCapabilities?.includes(boundCap) ?? false)
+      )
+        continue
+      if (
+        allEntries.some(
+          o =>
+            o.exchangeId !== setupEx.exchangeId &&
+            isStrictlyBefore(o, setupEx) &&
+            (o.emittedCapabilities?.includes(boundCap) ?? false),
+        )
+      )
+        continue
+      if (
+        setupIdTokens.size === 0 ||
+        !entryContainsTokenInNonCredTarget(termEx, setupIdTokens, true)
+      )
+        continue
     }
 
     const mintedIdTokens = new Set<string>()
     for (const tok of setupIdTokens) {
-      if ((boundDigest && helpers.sha256Hex(tok).toLowerCase() === boundDigest) || entryContainsTokenInNonCredTarget(termEx, new Set([tok]), true)) mintedIdTokens.add(tok)
+      if (
+        (boundDigest && helpers.sha256Hex(tok).toLowerCase() === boundDigest) ||
+        entryContainsTokenInNonCredTarget(termEx, new Set([tok]), true)
+      )
+        mintedIdTokens.add(tok)
     }
     if (setupEx.entityId?.trim()) mintedIdTokens.add(setupEx.entityId.trim().toLowerCase())
-    if (termEx.entityId?.trim() && setupIdTokens.has(termEx.entityId.trim().toLowerCase())) mintedIdTokens.add(termEx.entityId.trim().toLowerCase())
+    if (termEx.entityId?.trim() && setupIdTokens.has(termEx.entityId.trim().toLowerCase()))
+      mintedIdTokens.add(termEx.entityId.trim().toLowerCase())
 
     const victimSharedLater = allEntries.some(o => {
       if (o.exchangeId === setupEx.exchangeId || o.exchangeId === termEx.exchangeId) return false
       const oReq = decodeEntryRequest(o)
-      return isMutationPossiblyLanded(o, oReq) && helpers.canonKey(actorOf(o)) === victimCanonKey
-        && (!isFiniteTs(o.timestampMs) || (o.timestampMs >= setupEx.timestampMs! && o.timestampMs <= termEx.timestampMs!))
-        && entryContainsTokenInNonCredTarget(o, mintedIdTokens, true)
-        && (SHARE_OR_GRANT_PATH_RE.test((o.step.route ?? o.step.pathAndQuery ?? '').split(/[?#]/, 1)[0] ?? '')
-          || (oReq.transport !== 'rest' && SHARE_OR_GRANT_OP_RE.test(oReq.opId)) || setupGrantsAccessOrTargetsAttacker(o, attackerActor, attackerCanonKey))
+      return (
+        isMutationPossiblyLanded(o, oReq) &&
+        helpers.canonKey(actorOf(o)) === victimCanonKey &&
+        (!isFiniteTs(o.timestampMs) ||
+          (o.timestampMs >= setupEx.timestampMs! && o.timestampMs <= termEx.timestampMs!)) &&
+        entryContainsTokenInNonCredTarget(o, mintedIdTokens, true) &&
+        (SHARE_OR_GRANT_PATH_RE.test(
+          (o.step.route ?? o.step.pathAndQuery ?? '').split(/[?#]/, 1)[0] ?? '',
+        ) ||
+          (oReq.transport !== 'rest' && SHARE_OR_GRANT_OP_RE.test(oReq.opId)) ||
+          setupGrantsAccessOrTargetsAttacker(o, attackerActor, attackerCanonKey))
+      )
     })
     if (victimSharedLater) continue
 
     return {
-      setupHopId: setupHop.hopId, setupEx, victimActor, victimCanonKey, victimTenant: normTenant(helpers.tenantOf(setupEx)),
-      attackerActor, attackerCanonKey, attackerTenant, edgeIndex: ve.edgeIndex, boundDigest, boundCap, mintedIdTokens,
+      setupHopId: setupHop.hopId,
+      setupEx,
+      victimActor,
+      victimCanonKey,
+      victimTenant: normTenant(helpers.tenantOf(setupEx)),
+      attackerActor,
+      attackerCanonKey,
+      attackerTenant,
+      edgeIndex: ve.edgeIndex,
+      boundDigest,
+      boundCap,
+      mintedIdTokens,
     }
   }
   return null
 }
 
 /** Full Stage-2 terminal qualification for 2-persona victim-setup IDOR. */
-export function evaluateVictimSetupIdorQualification(input: VictimSetupIdorInput): VictimSetupIdorQualification {
+export function evaluateVictimSetupIdorQualification(
+  input: VictimSetupIdorInput,
+): VictimSetupIdorQualification {
   const candidate = findVictimSetupCandidate(input)
   if (!candidate) return { qualified: false, reason: 'not_victim_setup_idor_candidate' }
 
   const {
-    receipt, entriesById, termEx, preChainControlExchangeIds, postChainReadbackExchangeIds, nonTermExSet,
-    helpers, hasEntryBody, isStubEntry, isReadOnlyDirectory, isMaskedRead, originsAgree, nextActionHeadersAgree,
-    isBoundNextActionDenial, cleanExactPath, canonicalNonAuthQuery, matchesNormalizedCtrlPath,
-    isPreCreation404, isZeroDeltaReadback, hasBracketingBaselineDelta, isRefusedMutationUnattributed,
-    readbackStateFingerprint, isDynamicResourceIdSegment,
+    receipt,
+    entriesById,
+    termEx,
+    preChainControlExchangeIds,
+    postChainReadbackExchangeIds,
+    nonTermExSet,
+    helpers,
+    hasEntryBody,
+    isStubEntry,
+    isReadOnlyDirectory,
+    isMaskedRead,
+    originsAgree,
+    nextActionHeadersAgree,
+    isBoundNextActionDenial,
+    cleanExactPath,
+    canonicalNonAuthQuery,
+    matchesNormalizedCtrlPath,
+    isPreCreation404,
+    isZeroDeltaReadback,
+    hasBracketingBaselineDelta,
+    isRefusedMutationUnattributed,
+    readbackStateFingerprint,
+    isDynamicResourceIdSegment,
   } = input
   if (!termEx) return { qualified: false, reason: 'missing_terminal_exchange' }
 
   const { setupEx, victimCanonKey, victimTenant, attackerTenant, mintedIdTokens } = candidate
-  const veto = (rejectedBy: string, reason: string, dc?: HostTranscriptEntry): VictimSetupIdorQualification =>
-    ({ qualified: false, veto: true, rejectedBy, reason, candidate, ...(dc ? { deniedControl: dc } : {}) })
-  const termRaw = entryRawPath(termEx), termExact = cleanExactPath(termRaw)
-  const termMethod = termEx.step.method.toUpperCase(), termQuery = canonicalNonAuthQuery(termRaw), allEntries = [...entriesById.values()]
-  const termReq = decodeEntryRequest(termEx), termRes = decodeEntryResponse(termEx, termReq)
-  const sameExplicitTenant = Boolean(victimTenant && attackerTenant && victimTenant === attackerTenant)
+  const veto = (
+    rejectedBy: string,
+    reason: string,
+    dc?: HostTranscriptEntry,
+  ): VictimSetupIdorQualification => ({
+    qualified: false,
+    veto: true,
+    rejectedBy,
+    reason,
+    candidate,
+    ...(dc ? { deniedControl: dc } : {}),
+  })
+  const termRaw = entryRawPath(termEx),
+    termExact = cleanExactPath(termRaw)
+  const termMethod = termEx.step.method.toUpperCase(),
+    termQuery = canonicalNonAuthQuery(termRaw),
+    allEntries = [...entriesById.values()]
+  const termReq = decodeEntryRequest(termEx),
+    termRes = decodeEntryResponse(termEx, termReq)
+  const sameExplicitTenant = Boolean(
+    victimTenant && attackerTenant && victimTenant === attackerTenant,
+  )
 
   // 1. Global public-route veto scoped to overlapping structured operations or normalized REST route templates.
   for (const e of allEntries) {
     if (e.exchangeId === termEx.exchangeId || e.exchangeId === setupEx.exchangeId) continue
-    const eReq = decodeEntryRequest(e), eRes = decodeEntryResponse(e, eReq), isStruct = STRUCTURED_ENVELOPE_TRANSPORTS.has(termReq.transport)
+    const eReq = decodeEntryRequest(e),
+      eRes = decodeEntryResponse(e, eReq),
+      isStruct = STRUCTURED_ENVELOPE_TRANSPORTS.has(termReq.transport)
     const anonSuccess = isStruct
-      ? (is2xx(e.step.status) && (isProtocolSucceedingEntry(e, eReq, eRes) || eRes.hasSubstantiveData))
-      : (helpers.isSucceedingEntry(e) && isProtocolSucceedingEntry(e, eReq, eRes))
-    if (!isUnauthenticatedEntry(e) || !anonSuccess || !originsAgree(e, termEx) || !nextActionHeadersAgree(e.step.requestHeaders, termEx.step.requestHeaders)) continue
+      ? is2xx(e.step.status) &&
+        (isProtocolSucceedingEntry(e, eReq, eRes) || eRes.hasSubstantiveData)
+      : helpers.isSucceedingEntry(e) && isProtocolSucceedingEntry(e, eReq, eRes)
+    if (
+      !isUnauthenticatedEntry(e) ||
+      !anonSuccess ||
+      !originsAgree(e, termEx) ||
+      !nextActionHeadersAgree(e.step.requestHeaders, termEx.step.requestHeaders)
+    )
+      continue
     if (isStruct) {
-      if (eReq.transport === termReq.transport && protocolOperationsOverlapForPublicVeto(toEntryReqInput(e), toEntryResInput(e), toEntryReqInput(termEx), toEntryResInput(termEx))) {
-        return veto('victim_setup_idor_public_route', `victim_setup_idor_public_route: unauthenticated "${e.exchangeId}" returned ${e.step.status} overlapping "${termReq.operationKey}".`)
+      if (
+        eReq.transport === termReq.transport &&
+        protocolOperationsOverlapForPublicVeto(
+          toEntryReqInput(e),
+          toEntryResInput(e),
+          toEntryReqInput(termEx),
+          toEntryResInput(termEx),
+        )
+      ) {
+        return veto(
+          'victim_setup_idor_public_route',
+          `victim_setup_idor_public_route: unauthenticated "${e.exchangeId}" returned ${e.step.status} overlapping "${termReq.operationKey}".`,
+        )
       }
       continue
     }
-    if (e.step.method.toUpperCase() !== termMethod || !protocolOperationsAgree(eReq, termReq, e, termEx)) continue
-    const eRaw = entryRawPath(e), eExact = cleanExactPath(eRaw)
-    const exactMatch = Boolean(eExact && termExact && eExact === termExact)
-      && (canonicalNonAuthQuery(eRaw) === termQuery || matchesIdQuerySlotControl(eRaw, termRaw, mintedIdTokens, isDynamicResourceIdSegment))
-    if (exactMatch || (matchesNormalizedCtrlPath(eRaw, termRaw) && canonicalNonAuthQuery(eRaw) === termQuery)) {
+    if (
+      e.step.method.toUpperCase() !== termMethod ||
+      !protocolOperationsAgree(eReq, termReq, e, termEx)
+    )
+      continue
+    const eRaw = entryRawPath(e),
+      eExact = cleanExactPath(eRaw)
+    const exactMatch =
+      Boolean(eExact && termExact && eExact === termExact) &&
+      (canonicalNonAuthQuery(eRaw) === termQuery ||
+        matchesIdQuerySlotControl(eRaw, termRaw, mintedIdTokens, isDynamicResourceIdSegment))
+    if (
+      exactMatch ||
+      (matchesNormalizedCtrlPath(eRaw, termRaw) && canonicalNonAuthQuery(eRaw) === termQuery)
+    ) {
       const opLabel = termReq.transport !== 'rest' ? termReq.operationKey : eExact
-      return veto('victim_setup_idor_public_route', `victim_setup_idor_public_route: unauthenticated "${e.exchangeId}" returned ${e.step.status} on "${opLabel}".`)
+      return veto(
+        'victim_setup_idor_public_route',
+        `victim_setup_idor_public_route: unauthenticated "${e.exchangeId}" returned ${e.step.status} on "${opLabel}".`,
+      )
     }
   }
 
   // 2. Clean bound denied control (requireSighting=true on 404/NOT_FOUND; same-tenant teammates require attacker ACL denial).
   const termHop = receipt.hops.find(h => h.hopId === receipt.terminalImpact.terminalHopId)!
-  const ctrlCandidates = [...new Set([...preChainControlExchangeIds, ...termHop.exchangeIds])].map(id => entriesById.get(id))
+  const ctrlCandidates = [...new Set([...preChainControlExchangeIds, ...termHop.exchangeIds])].map(
+    id => entriesById.get(id),
+  )
   const deniedControl = ctrlCandidates.find((c): c is HostTranscriptEntry => {
-    if (!c || c.exchangeId === termEx.exchangeId || c.exchangeId === setupEx.exchangeId || nonTermExSet.has(c.exchangeId) || c.cleanSession === false) return false
-    if ((c.step.arm !== 'control' && c.replayAttempt !== 'ablation_control')
-      || !originsAgree(c, termEx) || !nextActionHeadersAgree(c.step.requestHeaders, termEx.step.requestHeaders) || c.step.method.toUpperCase() !== termMethod) return false
+    if (
+      !c ||
+      c.exchangeId === termEx.exchangeId ||
+      c.exchangeId === setupEx.exchangeId ||
+      nonTermExSet.has(c.exchangeId) ||
+      c.cleanSession === false
+    )
+      return false
+    if (
+      (c.step.arm !== 'control' && c.replayAttempt !== 'ablation_control') ||
+      !originsAgree(c, termEx) ||
+      !nextActionHeadersAgree(c.step.requestHeaders, termEx.step.requestHeaders) ||
+      c.step.method.toUpperCase() !== termMethod
+    )
+      return false
     const cReq = decodeEntryRequest(c)
     if (!protocolOperationsAgree(cReq, termReq, c, termEx)) return false
-    const cRes = decodeEntryResponse(c, cReq), nextDenial = isBoundNextActionDenial(c, termEx)
+    const cRes = decodeEntryResponse(c, cReq),
+      nextDenial = isBoundNextActionDenial(c, termEx)
     const isStructuredEnv = STRUCTURED_ENVELOPE_TRANSPORTS.has(termReq.transport)
-    const argMatch = isStructuredEnv ? protocolControlArgsMatch(c, termEx, cReq, termReq, mintedIdTokens, isDynamicResourceIdSegment) : null
+    const argMatch = isStructuredEnv
+      ? protocolControlArgsMatch(
+          c,
+          termEx,
+          cReq,
+          termReq,
+          mintedIdTokens,
+          isDynamicResourceIdSegment,
+        )
+      : null
     if (isStructuredEnv && !argMatch!.matched) return false
     const rawSt = c.step.status
-    const structDenial = isStructuredEnv && is2xx(rawSt) && isProtocolSucceedingEntry(termEx, termReq, termRes) && hasTypedProtocolErrorCode(c, cReq, cRes, termEx)
-    const st = structDenial ? outcomeHttpStatus(foldTranscriptEntryOutcome(c, cReq)) ?? rawSt : rawSt
+    const structDenial =
+      isStructuredEnv &&
+      is2xx(rawSt) &&
+      isProtocolSucceedingEntry(termEx, termReq, termRes) &&
+      hasTypedProtocolErrorCode(c, cReq, cRes, termEx)
+    const st = structDenial
+      ? (outcomeHttpStatus(foldTranscriptEntryOutcome(c, cReq)) ?? rawSt)
+      : rawSt
     if (!nextDenial && !structDenial && !isHttpDeniedOrNotFound(rawSt)) return false
-    const cRaw = entryRawPath(c), cExact = cleanExactPath(cRaw), exactPath = Boolean(cExact && termExact && cExact === termExact)
-    const idQuerySlot = exactPath && matchesIdQuerySlotControl(cRaw, termRaw, mintedIdTokens, isDynamicResourceIdSegment)
+    const cRaw = entryRawPath(c),
+      cExact = cleanExactPath(cRaw),
+      exactPath = Boolean(cExact && termExact && cExact === termExact)
+    const idQuerySlot =
+      exactPath &&
+      matchesIdQuerySlotControl(cRaw, termRaw, mintedIdTokens, isDynamicResourceIdSegment)
     if (canonicalNonAuthQuery(cRaw) !== termQuery && !idQuerySlot) return false
     const siblingPath = !exactPath && matchesNormalizedCtrlPath(cRaw, termRaw)
     if (!exactPath && !siblingPath) return false
     const isSibling = siblingPath || idQuerySlot || Boolean(argMatch?.isSibling)
     const cFor404 = st === 404 && rawSt !== 404 ? { ...c, step: { ...c.step, status: 404 } } : c
-    if (st === 404 && ((!isSibling && !isStrictlyBefore(setupEx, c)) || isPreCreation404(cFor404, isSibling ? c.entityId : (termEx.entityId ?? c.entityId), true))) return false
+    if (
+      st === 404 &&
+      ((!isSibling && !isStrictlyBefore(setupEx, c)) ||
+        isPreCreation404(cFor404, isSibling ? c.entityId : (termEx.entityId ?? c.entityId), true))
+    )
+      return false
     const cRawActor = actorOf(c)
     if (cRawActor?.startsWith('cap:')) return false
     if (isAnonActor(cRawActor)) {
-      const okAnonStatus = isHttpAuthDenied(st) || nextDenial || (st === 404 && !isSibling && isStrictlyBefore(setupEx, c))
+      const okAnonStatus =
+        isHttpAuthDenied(st) ||
+        nextDenial ||
+        (st === 404 && !isSibling && isStrictlyBefore(setupEx, c))
       return !sameExplicitTenant && isUnauthenticatedEntry(c) && okAnonStatus
     }
     return helpers.sameCredIdentity(c, termEx) || helpers.sameAccount(c, termEx)
   })
   if (!deniedControl) {
     return {
-      qualified: false, candidate,
+      qualified: false,
+      candidate,
       reason: sameExplicitTenant
         ? 'victim_setup_idor_missing_denied_control: same-tenant victim and attacker require an attacker-actor 401/403 (or sighted 404 / typed denial) control.'
         : 'victim_setup_idor_missing_denied_control: requires a clean bound 401/403 (or sighted 404 / typed denial) control on the terminal operation.',
@@ -745,53 +1483,144 @@ export function evaluateVictimSetupIdorQualification(input: VictimSetupIdorInput
 
   // 3. Unauthorized effect: substantive read containing victim-unique data OR verified persisted mutation/DELETE readback.
   if (isProtocolReadOperation(termReq)) {
-    if (!hasEntryBody(termEx) || isStubEntry(termEx) || isReadOnlyDirectory(termEx)
-      || isDenialOrLoginHtmlResponse(termEx) || isMaskedRead(termEx.step.json, termEx.step.body) || !hasSubstantiveReadData(termEx)) {
-      return veto('terminal_impact_unproven', 'victim_setup_idor_unsubstantive_read: read IDOR response must be non-empty, non-stub, non-denial HTML, and substantive.', deniedControl)
+    if (
+      !hasEntryBody(termEx) ||
+      isStubEntry(termEx) ||
+      isReadOnlyDirectory(termEx) ||
+      isDenialOrLoginHtmlResponse(termEx) ||
+      isMaskedRead(termEx.step.json, termEx.step.body) ||
+      !hasSubstantiveReadData(termEx)
+    ) {
+      return veto(
+        'terminal_impact_unproven',
+        'victim_setup_idor_unsubstantive_read: read IDOR response must be non-empty, non-stub, non-denial HTML, and substantive.',
+        deniedControl,
+      )
     }
-    if (!readResponseProvesVictimResource(termEx, setupEx, mintedIdTokens, termExact, isDynamicResourceIdSegment, allEntries, helpers.sameAccount)) {
-      return veto('terminal_impact_unproven', 'victim_setup_idor_victim_data_unproven: read response lacks a non-meta victim-unique setup value absent from prior attacker reads/request.', deniedControl)
+    if (
+      !readResponseProvesVictimResource(
+        termEx,
+        setupEx,
+        mintedIdTokens,
+        termExact,
+        isDynamicResourceIdSegment,
+        allEntries,
+        helpers.sameAccount,
+      )
+    ) {
+      return veto(
+        'terminal_impact_unproven',
+        'victim_setup_idor_victim_data_unproven: read response lacks a non-meta victim-unique setup value absent from prior attacker reads/request.',
+        deniedControl,
+      )
     }
     return { qualified: true, reason: 'victim_setup_idor_read_verified', candidate, deniedControl }
   }
 
-  const isDelete = termMethod === 'DELETE', setupFp = readbackStateFingerprint(setupEx.step.json, setupEx.step.body)
-  const postMutationReadback = postChainReadbackExchangeIds.map(id => entriesById.get(id)).find((rb): rb is HostTranscriptEntry => {
-    if (!rb || rb.exchangeId === termEx.exchangeId || rb.exchangeId === setupEx.exchangeId || !isFiniteTs(rb.timestampMs) || rb.timestampMs < termEx.timestampMs!) return false
-    const rbReq = decodeEntryRequest(rb)
-    if (!originsAgree(rb, termEx) || !isProtocolReadOperation(rbReq)) return false
-    const rbRaw = entryRawPath(rb), rbExact = cleanExactPath(rbRaw), exactRb = Boolean(rbExact && termExact && rbExact === termExact)
-    const excluded = new Set([termEx.exchangeId, setupEx.exchangeId, rb.exchangeId])
-    const intervened = (winStart: number): boolean =>
-      hasInterveningMutation(allEntries, excluded, winStart, rb.timestampMs!, termEx, termExact, rbExact, mintedIdTokens, originsAgree, cleanExactPath)
-    if (isDelete) {
-      if (!exactRb || canonicalNonAuthQuery(rbRaw) !== termQuery) return false
-      if (rb.step.status === 404 || rb.step.status === 410) {
-        if (helpers.canonKey(actorOf(rb)) !== victimCanonKey) return false
-        const preBaseline = allEntries.find(pre =>
-          pre.exchangeId !== rb.exchangeId && pre.exchangeId !== setupEx.exchangeId
-          && helpers.canonKey(actorOf(pre)) === victimCanonKey && BASELINE_READ_METHOD_RE.test(pre.step.method.toUpperCase())
-          && isProtocolSucceedingEntry(pre) && !isDenialOrLoginHtmlResponse(pre)
-          && isFiniteTs(pre.timestampMs) && pre.timestampMs >= setupEx.timestampMs! && isStrictlyBefore(pre, termEx)
-          && originsAgree(pre, rb) && cleanExactPath(entryRawPath(pre)) === termExact && canonicalNonAuthQuery(entryRawPath(pre)) === termQuery)
-        if (!preBaseline || intervened(preBaseline.timestampMs!)) return false
-        return !allEntries.some(pre =>
-          pre.exchangeId !== rb.exchangeId && helpers.canonKey(actorOf(pre)) === victimCanonKey
-          && (pre.step.status === 404 || pre.step.status === 410) && isStrictlyBefore(pre, termEx)
-          && originsAgree(pre, rb) && cleanExactPath(entryRawPath(pre)) === termExact)
+  const isDelete = termMethod === 'DELETE',
+    setupFp = readbackStateFingerprint(setupEx.step.json, setupEx.step.body)
+  const postMutationReadback = postChainReadbackExchangeIds
+    .map(id => entriesById.get(id))
+    .find((rb): rb is HostTranscriptEntry => {
+      if (
+        !rb ||
+        rb.exchangeId === termEx.exchangeId ||
+        rb.exchangeId === setupEx.exchangeId ||
+        !isFiniteTs(rb.timestampMs) ||
+        rb.timestampMs < termEx.timestampMs!
+      )
+        return false
+      const rbReq = decodeEntryRequest(rb)
+      if (!originsAgree(rb, termEx) || !isProtocolReadOperation(rbReq)) return false
+      const rbRaw = entryRawPath(rb),
+        rbExact = cleanExactPath(rbRaw),
+        exactRb = Boolean(rbExact && termExact && rbExact === termExact)
+      const excluded = new Set([termEx.exchangeId, setupEx.exchangeId, rb.exchangeId])
+      const intervened = (winStart: number): boolean =>
+        hasInterveningMutation(
+          allEntries,
+          excluded,
+          winStart,
+          rb.timestampMs!,
+          termEx,
+          termExact,
+          rbExact,
+          mintedIdTokens,
+          originsAgree,
+          cleanExactPath,
+        )
+      if (isDelete) {
+        if (!exactRb || canonicalNonAuthQuery(rbRaw) !== termQuery) return false
+        if (rb.step.status === 404 || rb.step.status === 410) {
+          if (helpers.canonKey(actorOf(rb)) !== victimCanonKey) return false
+          const preBaseline = allEntries.find(
+            pre =>
+              pre.exchangeId !== rb.exchangeId &&
+              pre.exchangeId !== setupEx.exchangeId &&
+              helpers.canonKey(actorOf(pre)) === victimCanonKey &&
+              BASELINE_READ_METHOD_RE.test(pre.step.method.toUpperCase()) &&
+              isProtocolSucceedingEntry(pre) &&
+              !isDenialOrLoginHtmlResponse(pre) &&
+              isFiniteTs(pre.timestampMs) &&
+              pre.timestampMs >= setupEx.timestampMs! &&
+              isStrictlyBefore(pre, termEx) &&
+              originsAgree(pre, rb) &&
+              cleanExactPath(entryRawPath(pre)) === termExact &&
+              canonicalNonAuthQuery(entryRawPath(pre)) === termQuery,
+          )
+          if (!preBaseline || intervened(preBaseline.timestampMs!)) return false
+          return !allEntries.some(
+            pre =>
+              pre.exchangeId !== rb.exchangeId &&
+              helpers.canonKey(actorOf(pre)) === victimCanonKey &&
+              (pre.step.status === 404 || pre.step.status === 410) &&
+              isStrictlyBefore(pre, termEx) &&
+              originsAgree(pre, rb) &&
+              cleanExactPath(entryRawPath(pre)) === termExact,
+          )
+        }
+      } else if (
+        !(rbReq.transport !== 'rest'
+          ? entryContainsTokenInNonCredTarget(rb, mintedIdTokens, true)
+          : exactRb || entryContainsTokenInNonCredTarget(rb, mintedIdTokens, false))
+      ) {
+        return false
       }
-    } else if (!(rbReq.transport !== 'rest' ? entryContainsTokenInNonCredTarget(rb, mintedIdTokens, true) : (exactRb || entryContainsTokenInNonCredTarget(rb, mintedIdTokens, false)))) {
-      return false
-    }
-    if (!isProtocolSucceedingEntry(rb, rbReq) || !hasEntryBody(rb) || isStubEntry(rb)
-      || isDenialOrLoginHtmlResponse(rb) || isZeroDeltaReadback(rb, termEx) || isRefusedMutationUnattributed(rb, termEx)) return false
-    if (intervened(setupEx.timestampMs!)) return false
-    const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body)
-    if (setupFp && rbFp && rbFp === setupFp) return false
-    return readbackReflectsNewAttackerWrite(rb, termEx, setupEx, allEntries, originsAgree, cleanExactPath) || hasBracketingBaselineDelta(rb, termEx)
-  })
+      if (
+        !isProtocolSucceedingEntry(rb, rbReq) ||
+        !hasEntryBody(rb) ||
+        isStubEntry(rb) ||
+        isDenialOrLoginHtmlResponse(rb) ||
+        isZeroDeltaReadback(rb, termEx) ||
+        isRefusedMutationUnattributed(rb, termEx)
+      )
+        return false
+      if (intervened(setupEx.timestampMs!)) return false
+      const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body)
+      if (setupFp && rbFp && rbFp === setupFp) return false
+      return (
+        readbackReflectsNewAttackerWrite(
+          rb,
+          termEx,
+          setupEx,
+          allEntries,
+          originsAgree,
+          cleanExactPath,
+        ) || hasBracketingBaselineDelta(rb, termEx)
+      )
+    })
   if (!postMutationReadback) {
-    return veto('terminal_impact_unproven', 'victim_setup_idor_missing_readback: mutating 2-persona IDOR requires a verified postChainReadbackExchangeIds entry proving persisted change.', deniedControl)
+    return veto(
+      'terminal_impact_unproven',
+      'victim_setup_idor_missing_readback: mutating 2-persona IDOR requires a verified postChainReadbackExchangeIds entry proving persisted change.',
+      deniedControl,
+    )
   }
-  return { qualified: true, reason: 'victim_setup_idor_mutation_verified', candidate, deniedControl, postMutationReadback }
+  return {
+    qualified: true,
+    reason: 'victim_setup_idor_mutation_verified',
+    candidate,
+    deniedControl,
+    postMutationReadback,
+  }
 }

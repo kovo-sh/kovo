@@ -37,7 +37,8 @@ export function decodeBase64Ascii(raw: string, minLen = 8): string | null {
     const b = B64_STD.indexOf(pad[i + 1]!)
     const c = pad[i + 2] === '=' ? -1 : B64_STD.indexOf(pad[i + 2]!)
     const d = pad[i + 3] === '=' ? -1 : B64_STD.indexOf(pad[i + 3]!)
-    if (a < 0 || b < 0 || (pad[i + 2] !== '=' && c < 0) || (pad[i + 3] !== '=' && d < 0)) return null
+    if (a < 0 || b < 0 || (pad[i + 2] !== '=' && c < 0) || (pad[i + 3] !== '=' && d < 0))
+      return null
     bytes.push((a << 2) | (b >> 4))
     if (c >= 0) bytes.push(((b & 15) << 4) | (c >> 2))
     if (d >= 0) bytes.push(((c & 3) << 6) | d)
@@ -54,7 +55,10 @@ export function threeAlignmentBase64Cores(needle: string): string[] {
     const padded = pad === 0 ? bytes : pad === 1 ? [0, ...bytes] : [0, 0, ...bytes]
     const full = Math.floor(padded.length / 3) * 4
     const rem = padded.length % 3
-    const core = encodeBase64Bytes(padded).slice(pad === 0 ? 0 : pad + 1, rem === 0 ? full : full + rem)
+    const core = encodeBase64Bytes(padded).slice(
+      pad === 0 ? 0 : pad + 1,
+      rem === 0 ? full : full + rem,
+    )
     if (core.length < 4) continue
     cores.push(core)
     const urlCore = core.replace(/\+/g, '-').replace(/\//g, '_')
@@ -69,7 +73,10 @@ function decodePercentRecursive(raw: string): { text: string; malformed: boolean
     let next = ''
     let changed = false
     for (let i = 0; i < cur.length; i += 1) {
-      if (cur[i] !== '%') { next += cur[i]!; continue }
+      if (cur[i] !== '%') {
+        next += cur[i]!
+        continue
+      }
       if (i + 1 >= cur.length) return { text: cur, malformed: true }
       const hex = i + 2 < cur.length ? cur.slice(i + 1, i + 3) : ''
       if (hex.length === 2 && /^[0-9a-fA-F]{2}$/.test(hex)) {
@@ -93,7 +100,9 @@ export function canonicalizeReflectionText(raw: string): { text: string; malform
   const pct = decodePercentRecursive(raw)
   let cur = pct.text
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(Number.parseInt(h, 16)))
-    .replace(/\\(["\\/nrt])/g, (_, ch: string) => (ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch))
+    .replace(/\\(["\\/nrt])/g, (_, ch: string) =>
+      ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch,
+    )
   for (let i = 0; i < 2 && cur.includes('&'); i += 1) {
     const next = cur
       .replace(/&#0*(\d{1,7});/g, (f, n: string) => {

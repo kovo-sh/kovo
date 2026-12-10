@@ -12,9 +12,9 @@ const REPEATED_SLASH_RE = /\/{2,}/g
 
 function isDynamicIdSegment(segment: string): boolean {
   return (
-    UUID_SEGMENT_RE.test(segment)
-    || NUMERIC_SEGMENT_RE.test(segment)
-    || LONG_HEX_SEGMENT_RE.test(segment)
+    UUID_SEGMENT_RE.test(segment) ||
+    NUMERIC_SEGMENT_RE.test(segment) ||
+    LONG_HEX_SEGMENT_RE.test(segment)
   )
 }
 

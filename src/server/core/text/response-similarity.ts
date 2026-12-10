@@ -10,7 +10,8 @@
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
 
-const EPHEMERAL_KEY_SUFFIX_RE = /(?:(?:request|trace|correlation|span)[_-]?id|etag|server[_-]?time|request[_-]?time)$/i
+const EPHEMERAL_KEY_SUFFIX_RE =
+  /(?:(?:request|trace|correlation|span)[_-]?id|etag|server[_-]?time|request[_-]?time)$/i
 const EPHEMERAL_KEY_CONTAINS_RE = /csrf|xsrf|nonce/i
 
 function isWsCode(code: number): boolean {
@@ -18,12 +19,14 @@ function isWsCode(code: number): boolean {
 }
 
 function isKeyCharCode(code: number): boolean {
-  return (code >= 48 && code <= 57) // 0-9
-    || (code >= 65 && code <= 90) // A-Z
-    || (code >= 97 && code <= 122) // a-z
-    || code === 95 // _
-    || code === 36 // $
-    || code === 45 // -
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 || // _
+    code === 36 || // $
+    code === 45
+  ) // -
 }
 
 function isUnquotedValueEndCode(code: number): boolean {
@@ -51,7 +54,8 @@ function maskKeyedEphemeralValues(body: string): string {
 
   while (i < len) {
     const ch = body.charCodeAt(i)
-    if (ch !== 58 && ch !== 61) { // ':' or '='
+    if (ch !== 58 && ch !== 61) {
+      // ':' or '='
       i += 1
       continue
     }
@@ -83,11 +87,13 @@ function maskKeyedEphemeralValues(body: string): string {
 
     let valEnd = -1
     const vCode = body.charCodeAt(valStart)
-    if (vCode === 34) { // "..." with \" escapes
+    if (vCode === 34) {
+      // "..." with \" escapes
       let p = valStart + 1
       while (p < len) {
         const c = body.charCodeAt(p)
-        if (c === 92) { // '\'
+        if (c === 92) {
+          // '\'
           p += 2
           continue
         }
@@ -97,7 +103,8 @@ function maskKeyedEphemeralValues(body: string): string {
         }
         p += 1
       }
-    } else if (vCode === 39) { // '...'
+    } else if (vCode === 39) {
+      // '...'
       const close = body.indexOf("'", valStart + 1)
       if (close !== -1) valEnd = close + 1
     }
@@ -136,13 +143,14 @@ export function normalizeEphemeralNoise(body: string): string {
   if (!body) return body
   let out = maskKeyedEphemeralValues(body)
   // ISO-8601 timestamps anywhere (a per-request clock value, not a resource identity).
-  out = out.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})\b/g, '<ephemeral>')
+  out = out.replace(
+    /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})\b/g,
+    '<ephemeral>',
+  )
   // Epoch milliseconds (>= 2001) are runtime clocks; smaller numbers stay meaningful.
   out = out.replace(/\b1[5-9]\d{11}\b|\b2\d{12}\b/g, '<ephemeral>')
   return out
 }
-
-
 
 /** Token-set Jaccard similarity of two response bodies (1 = identical). */
 export function responseSimilarity(a: string, b: string): number {
@@ -155,9 +163,7 @@ export function responseSimilarity(a: string, b: string): number {
     for (let i = 0; i <= norm.length && count < 4000; i += 1) {
       const code = i < norm.length ? norm.charCodeAt(i) : 0
       const isAlnum =
-        (code >= 48 && code <= 57)
-        || (code >= 65 && code <= 90)
-        || (code >= 97 && code <= 122)
+        (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
       if (isAlnum) {
         if (start < 0) start = i
       } else if (start >= 0) {

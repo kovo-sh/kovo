@@ -216,7 +216,12 @@ export class NonceLedger {
   mintStamp(
     binding: NonceBinding,
     payload: unknown,
-    options: { stampId?: string; mintedAtMs?: number; persistPayload?: boolean; payloadDigestOverride?: string } = {},
+    options: {
+      stampId?: string
+      mintedAtMs?: number
+      persistPayload?: boolean
+      payloadDigestOverride?: string
+    } = {},
   ): HostMinted<NonceStamp> {
     const runId = normNullable(binding.runId)
     if (!runId) {
@@ -225,12 +230,16 @@ export class NonceLedger {
     const stampId = normNullable(options.stampId) ?? `nst_${binding.oracleId}_${randomUUID()}`
     const key = this.getOrCreateRunKey(runId)
     const mintedAtMs = options.mintedAtMs ?? this.#clock()
-    const payloadJson = options.persistPayload === false
-      ? null
-      : (typeof payload === 'string' ? payload : JSON.stringify(payload ?? null))
-    const payloadDigest = payloadJson === null && options.payloadDigestOverride
-      ? options.payloadDigestOverride
-      : hashNoncePayload(payloadJson ?? payload)
+    const payloadJson =
+      options.persistPayload === false
+        ? null
+        : typeof payload === 'string'
+          ? payload
+          : JSON.stringify(payload ?? null)
+    const payloadDigest =
+      payloadJson === null && options.payloadDigestOverride
+        ? options.payloadDigestOverride
+        : hashNoncePayload(payloadJson ?? payload)
     const body: Omit<NonceStamp, 'mac'> = {
       stampId,
       runId,
@@ -287,13 +296,21 @@ export class NonceLedger {
     const param = mergeDim(entry.stamp.param, binding.param, normNullable)
     const exchangeId = mergeDim(entry.stamp.exchangeId, binding.exchangeId, normNullable)
     if (
-      armRole === undefined || origin === undefined || method === undefined ||
-      route === undefined || param === undefined || exchangeId === undefined
+      armRole === undefined ||
+      origin === undefined ||
+      method === undefined ||
+      route === undefined ||
+      param === undefined ||
+      exchangeId === undefined
     ) {
       return null
     }
     const rootId = entry.stamp.stampId.split('@')[0]!
-    const cleanSuffix = normNullable(suffix) ?? normNullable(binding.exchangeId) ?? normArmRole(binding.armRole) ?? randomUUID().slice(0, 8)
+    const cleanSuffix =
+      normNullable(suffix) ??
+      normNullable(binding.exchangeId) ??
+      normArmRole(binding.armRole) ??
+      randomUUID().slice(0, 8)
     return this.mintStamp(
       {
         runId: entry.stamp.runId,
@@ -325,7 +342,12 @@ export class NonceLedger {
     baseStamp: NonceStamp,
     exchangeId: string,
     armRole?: string | null,
-    extra?: { origin?: string | null; method?: string | null; route?: string | null; param?: string | null },
+    extra?: {
+      origin?: string | null
+      method?: string | null
+      route?: string | null
+      param?: string | null
+    },
   ): HostMinted<NonceStamp> | null {
     const cleanExId = normNullable(exchangeId)
     if (!cleanExId) return null
@@ -341,7 +363,10 @@ export class NonceLedger {
    * through the persistence port so post-restart retest re-verification succeeds without DB
    * writes on hot probes. `citedAtMs` defaults to the injected clock.
    */
-  citeStamp(stampIdOrStamp: string | NonceStamp, options: { citedAtMs?: number; runId?: string } = {}): boolean {
+  citeStamp(
+    stampIdOrStamp: string | NonceStamp,
+    options: { citedAtMs?: number; runId?: string } = {},
+  ): boolean {
     const isObj = typeof stampIdOrStamp !== 'string'
     const stampId = isObj ? stampIdOrStamp.stampId : stampIdOrStamp
     const scopedRunId = isObj ? normNullable(stampIdOrStamp.runId) : normNullable(options.runId)
@@ -353,9 +378,9 @@ export class NonceLedger {
     if (isObj) {
       const recomputedMac = computeStampMac(key, entry.stamp)
       if (
-        !constantTimeHexEqual(entry.stamp.mac, recomputedMac)
-        || !constantTimeHexEqual(stampIdOrStamp.mac, recomputedMac)
-        || canonicalStampInput(stampIdOrStamp) !== canonicalStampInput(entry.stamp)
+        !constantTimeHexEqual(entry.stamp.mac, recomputedMac) ||
+        !constantTimeHexEqual(stampIdOrStamp.mac, recomputedMac) ||
+        canonicalStampInput(stampIdOrStamp) !== canonicalStampInput(entry.stamp)
       ) {
         return false
       }
@@ -424,7 +449,8 @@ export class NonceLedger {
     if (!constantTimeHexEqual(stored.mac, recomputedMac)) return null
     if (!constantTimeHexEqual(stamp.mac, recomputedMac)) return null
     if (canonicalStampInput(stamp) !== canonicalStampInput(stored)) return null
-    if (entry.payloadJson !== null && hashNoncePayload(entry.payloadJson) !== stored.payloadDigest) return null
+    if (entry.payloadJson !== null && hashNoncePayload(entry.payloadJson) !== stored.payloadDigest)
+      return null
 
     // 2. Strict binding tuple checks (B1: fail closed on ANY missing/null or mismatched dimension).
     if (NON_NONCE_ORACLE_BINDING_KINDS.has(stored.oracleId as unknown as OracleBindingKind)) {
@@ -458,13 +484,19 @@ export class NonceLedger {
     }
     if (expected.armRole !== undefined) {
       const expArmRole = normArmRole(expected.armRole)
-      if (expArmRole === null || stored.armRole === null || stored.armRole !== expArmRole) return null
+      if (expArmRole === null || stored.armRole === null || stored.armRole !== expArmRole)
+        return null
     } else if (stored.armRole !== null) {
       return null
     }
     if (expected.exchangeId !== undefined) {
       const expExchangeId = normNullable(expected.exchangeId)
-      if (expExchangeId === null || stored.exchangeId === null || stored.exchangeId !== expExchangeId) return null
+      if (
+        expExchangeId === null ||
+        stored.exchangeId === null ||
+        stored.exchangeId !== expExchangeId
+      )
+        return null
     } else if (stored.exchangeId !== null) {
       return null
     }
@@ -522,7 +554,10 @@ export class NonceLedger {
     if (!key) return null
     const expectedMac = computeStampMac(key, persisted.stamp)
     if (!constantTimeHexEqual(persisted.stamp.mac, expectedMac)) return null
-    if (persisted.payloadJson !== null && hashNoncePayload(persisted.payloadJson) !== persisted.stamp.payloadDigest) {
+    if (
+      persisted.payloadJson !== null &&
+      hashNoncePayload(persisted.payloadJson) !== persisted.stamp.payloadDigest
+    ) {
       return null
     }
     const hydrated: InMemoryStampEntry = {
@@ -534,7 +569,11 @@ export class NonceLedger {
     return hydrated
   }
 
-  private storeInMemory(stamp: HostMinted<NonceStamp>, payloadJson: string | null, cited = false): void {
+  private storeInMemory(
+    stamp: HostMinted<NonceStamp>,
+    payloadJson: string | null,
+    cited = false,
+  ): void {
     let runMap = this.#stampsByRun.get(stamp.runId)
     if (!runMap) {
       runMap = new Map<string, InMemoryStampEntry>()

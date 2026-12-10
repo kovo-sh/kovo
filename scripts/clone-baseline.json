@@ -4,6 +4,18 @@
   "minLines": 6,
   "groups": [
     {
+      "hash": "1b666cd4a0e467c1",
+      "lines": 7,
+      "files": [
+        "src/server/kernel/oracles/anti-abuse-parity.ts",
+        "src/server/verify/compiler/protocol-input-scope.ts"
+      ],
+      "sampleNames": [
+        "safeDecode",
+        "urlDecode"
+      ]
+    },
+    {
       "hash": "1eeeb2e21297fa4d",
       "lines": 7,
       "files": [
@@ -12,6 +24,31 @@
       ],
       "sampleNames": [
         "<anonymous>"
+      ]
+    },
+    {
+      "hash": "251958a0a1e9028e",
+      "lines": 7,
+      "files": [
+        "src/server/composite-terminal.ts",
+        "src/server/proof-receipt.ts"
+      ],
+      "sampleNames": [
+        "isJobStub",
+        "isStubEx"
+      ]
+    },
+    {
+      "hash": "45be3cd02f7c2629",
+      "lines": 7,
+      "files": [
+        "src/server/kernel/oracles/compute-expr.ts",
+        "src/server/oracle-invariants.ts",
+        "src/server/proof-kernel/reflection.ts"
+      ],
+      "sampleNames": [
+        "safeJson",
+        "safeJsonText"
       ]
     },
     {
@@ -85,6 +122,20 @@
       ]
     },
     {
+      "hash": "aa60631bee7b0da6",
+      "lines": 6,
+      "files": [
+        "src/server/composite-receipt.ts",
+        "src/server/kernel/invariants/credential-provenance.ts",
+        "src/server/v8-oracle-hydrate.ts"
+      ],
+      "sampleNames": [
+        "<anonymous>",
+        "emittedAndDerivedCaps",
+        "emittedCapsOf"
+      ]
+    },
+    {
       "hash": "ab49d438cd3146f1",
       "lines": 7,
       "files": [
@@ -112,11 +163,19 @@
       "lines": 7,
       "files": [
         "src/server/core/dedup/dedupe.ts",
-        "src/server/resource-harvest.ts"
+        "src/server/kernel/support/text-export-evidence.ts",
+        "src/server/kernel/wire-leaves.ts",
+        "src/server/proof-kernel/boolean-differential.ts",
+        "src/server/resource-harvest.ts",
+        "src/server/v8-oracle-hydrate.ts"
       ],
       "sampleNames": [
+        "<anonymous>",
         "decodePathSegment",
-        "decodeURIComponentSafe"
+        "decodeURIComponentSafe",
+        "decodedText",
+        "safeDecodeComponent",
+        "tryDec"
       ]
     },
     {
@@ -135,12 +194,28 @@
       "lines": 8,
       "files": [
         "src/server/boundary/transport/broker.ts",
+        "src/server/composite-terminal.ts",
         "src/server/core/dedup/finding-fingerprint.ts",
-        "src/server/core/url/route-template.ts"
+        "src/server/core/url/route-template.ts",
+        "src/server/v8-oracle-families.ts"
       ],
       "sampleNames": [
+        "decSeg",
         "decodeCsrfValue",
-        "decodeSegmentSafe"
+        "decodeSegmentSafe",
+        "tryDecodeSeg"
+      ]
+    },
+    {
+      "hash": "ec156371036d0c6b",
+      "lines": 6,
+      "files": [
+        "src/server/kernel/oracles/signed-url-upload-policy.ts",
+        "src/server/verify/inline/verify-prove-handlers-captured.ts"
+      ],
+      "sampleNames": [
+        "bad",
+        "miss"
       ]
     },
     {
@@ -153,6 +228,18 @@
       "sampleNames": [
         "sameNamedSecretList",
         "sameSecretEntries"
+      ]
+    },
+    {
+      "hash": "fd4cda58fdf34122",
+      "lines": 8,
+      "files": [
+        "src/server/core/redact/redact-heuristic.ts",
+        "src/server/protocol/codecs/rest.ts"
+      ],
+      "sampleNames": [
+        "defineSafeOwnProperty",
+        "setArg"
       ]
     }
   ],
