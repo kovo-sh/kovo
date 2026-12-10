@@ -678,6 +678,15 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     },
     seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
   },
+  // R3-05 BLK-P1: owner readback PATCH writes an observed privilege-alias field (structural parity alone accepted it).
+  'v10-intra-tenant-rbac-r305-blk-p1-priv-alias-readback-patch-fp': {
+    targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
+      effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
+    },
+    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+  },
   'v10-kern-enum-role-cross-persona-readback-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
     premise: {

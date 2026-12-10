@@ -4,17 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { BrokerDenied } from '../../src/server/boundary/transport/broker.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
-import {
-  assertSafeParamName,
-  hasForbiddenProtoSegment,
-  injectUniversalParam,
-  isForbiddenProtoSegment,
-  setJsonPath,
-  surfaceParamLocations,
-  toSafeJsonContainer,
-} from '../../src/server/probes/context.ts'
-import { probeSurface } from '../../src/server/surface-engine.ts'
+import { injectUniversalParam, surfaceParamLocations } from '../../src/server/probes/context.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const DUNDER_PROTO = `${'__'}proto${'__'}`
@@ -44,76 +34,46 @@ function assertCleanObjectPrototype() {
   assert.deepStrictEqual(Object.keys(Object.prototype), [])
 }
 
-function makeRecordingBroker(responder?: (req: BrokerHttpRequest) => Partial<BrokerExchangeResult>) {
-  const sent: BrokerHttpRequest[] = []
-  const broker = {
-    async executeHttp(req: BrokerHttpRequest): Promise<BrokerExchangeResult> {
-      sent.push(req)
-      const override = responder?.(req) ?? {}
-      return {
-        exchangeId: `ex-${sent.length}`,
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: '{"ok":true,"role":"user"}',
-        bodyBytes: 25,
-        bodySha256: `sha-${sent.length}`,
-        mediaType: 'application/json',
-        durationMs: 1,
-        method: req.method ?? 'GET',
-        url: `${req.origin}${req.pathAndQuery}`,
-        ...override,
-      } as BrokerExchangeResult
-    },
-  } as unknown as RequestBroker
-  const grant = {
-    tier: 2,
-    approvedOrigins: ['https://example.test'],
-    environment: 'public',
-    capabilityTier: 2,
-    canRead: (origin: string) => origin === 'https://example.test',
-    audit: () => undefined,
-  } as unknown as Grant
-  return { broker, grant, sent }
+function injectJson(param: string, jsonBody?: Record<string, unknown>) {
+  return injectUniversalParam({
+    pathAndQuery: '/api/profile',
+    param,
+    paramLocation: 'json',
+    value: 'v',
+    method: 'PATCH',
+    ...(jsonBody ? { jsonBody } : {}),
+  })
 }
 
-test('R2-C-2: segment helpers reject reserved object accessor keys and accept normal dotted paths', () => {
-  assert.strictEqual(isForbiddenProtoSegment(DUNDER_PROTO), true)
-  assert.strictEqual(isForbiddenProtoSegment(CTOR), true)
-  assert.strictEqual(isForbiddenProtoSegment(PROTO), true)
-  assert.strictEqual(isForbiddenProtoSegment('user'), false)
-
+test('R2-C-2: param-name guard rejects reserved object accessor segments and accepts normal paths', () => {
   for (const bad of DISALLOWED_PATHS) {
-    assert.strictEqual(hasForbiddenProtoSegment(bad), true, `expected rejection for ${bad}`)
-    assert.throws(() => assertSafeParamName(bad), BrokerDenied, `expected BrokerDenied for ${bad}`)
+    assert.throws(() => injectJson(bad), BrokerDenied, `expected BrokerDenied for ${bad}`)
+    assertCleanObjectPrototype()
   }
 
   for (const good of ['q', 'user.profile.name', 'items.0.title', 'filter[status]', 'x-request-mode']) {
-    assert.strictEqual(hasForbiddenProtoSegment(good), false, `expected acceptance for ${good}`)
-    assert.doesNotThrow(() => assertSafeParamName(good))
+    assert.doesNotThrow(() => injectJson(good), `expected acceptance for ${good}`)
   }
   assertCleanObjectPrototype()
 })
 
-test('R2-C-2: setJsonPath blocks reserved prototype keys at every depth and preserves safe dotted paths', () => {
-  for (const bad of DISALLOWED_PATHS) {
-    const target: Record<string, unknown> = {}
-    assert.throws(() => setJsonPath(target, bad, true), BrokerDenied, `setJsonPath should reject ${bad}`)
-    assertCleanObjectPrototype()
-  }
+test('R2-C-2: JSON path writer rejects empty/over-deep paths and builds safe dotted paths', () => {
+  // An omitted param name falls back to `q`; empty segments and excessive nesting depth are rejected.
+  assert.deepStrictEqual(JSON.parse(injectJson('').body ?? '{}'), { q: 'v' })
+  assert.throws(() => injectJson('a..b'), BrokerDenied)
+  assert.throws(() => injectJson('.a'), BrokerDenied)
+  assert.throws(() => injectJson(Array.from({ length: 40 }, (_, i) => `k${i}`).join('.')), BrokerDenied)
 
-  // Empty segments and excessive nesting depth are also rejected.
-  assert.throws(() => setJsonPath({}, '', 'v'), BrokerDenied)
-  assert.throws(() => setJsonPath({}, 'a..b', 'v'), BrokerDenied)
-  assert.throws(() => setJsonPath({}, '.a', 'v'), BrokerDenied)
-  assert.throws(() => setJsonPath({}, Array.from({ length: 40 }, (_, i) => `k${i}`).join('.'), 'v'), BrokerDenied)
-
-  // Normal dotted and indexed paths build null-prototype intermediate containers and serialize cleanly.
-  const target: Record<string, unknown> = Object.create(null) as Record<string, unknown>
-  setJsonPath(target, 'user.profile.name', 'alice')
-  setJsonPath(target, 'user.tags.0.label', 'staff')
-  assert.strictEqual(Object.getPrototypeOf(target.user), null)
-  assert.strictEqual(Object.getPrototypeOf((target.user as Record<string, unknown>).profile), null)
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(target)), {
+  // Normal dotted and indexed paths serialize cleanly.
+  const req = injectUniversalParam({
+    pathAndQuery: '/api/profile',
+    param: 'user.tags.0.label',
+    paramLocation: 'json',
+    value: 'staff',
+    method: 'PATCH',
+    jsonBody: { user: { profile: { name: 'alice' } } },
+  })
+  assert.deepStrictEqual(JSON.parse(req.body ?? '{}'), {
     user: {
       profile: { name: 'alice' },
       tags: [{ label: 'staff' }],
@@ -176,37 +136,6 @@ test('R2-C-2: injectUniversalParam rejects reserved prototype paths across all p
     input: { profile: { name: 'bob' } },
   })
 
-  // toSafeJsonContainer strips reserved keys recursively and returns null-prototype objects.
-  const safeClone = toSafeJsonContainer(untrustedJsonBody) as Record<string, unknown>
-  assert.strictEqual(Object.getPrototypeOf(safeClone), null)
-  assert.strictEqual(Object.hasOwn(safeClone, DUNDER_PROTO), false)
-  assert.strictEqual(safeClone.existing, 'ok')
-  assertCleanObjectPrototype()
-})
-
-test('R2-C-2: probeSurface params mode filters reserved prototype keys and uses null-prototype bodies', async () => {
-  const { broker, grant, sent } = makeRecordingBroker()
-  const ac = new AbortController()
-  const result = await probeSurface(
-    {
-      mode: 'params',
-      origin: 'https://example.test',
-      basePath: '/api/search',
-      paramLocation: 'json',
-      params: [DUNDER_PROTO, CTOR, PROTO, `${DUNDER_PROTO}.${MARKER}`, 'user.profile.name'],
-      maxRequests: 10,
-    },
-    broker,
-    grant,
-    ac.signal,
-  )
-  assert.strictEqual(result.candidates, 1)
-  for (const req of sent) {
-    if (!req.body) continue
-    assert.strictEqual(req.body.includes(DUNDER_PROTO), false)
-    assert.strictEqual(req.body.includes(CTOR), false)
-    assert.strictEqual(req.body.includes(PROTO), false)
-  }
   assertCleanObjectPrototype()
 })
 

@@ -3,7 +3,7 @@
  *   - `jsdocOpenApiDocs`: `@openapi` / `@swagger` JSDoc YAML blocks (swagger-jsdoc), parsed by the shared bounded
  *     `parseJsonOrYaml` (YAML 1.2 engine; malformed / over-ceiling bodies fail closed to `null`, never a partial prefix);
  *   - `readOpenApiSpecFiles`: standalone spec files under a repo root, bounded by the policy walk budget.
- * Role semantics live with the callers (`policy-schema-premises.ts`, `restricted-field-premises.ts`).
+ * Role semantics live with the caller (`policy-schema-premises.ts`).
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'

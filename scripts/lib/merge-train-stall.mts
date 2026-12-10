@@ -22,6 +22,7 @@ import { hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
 
 export const NO_LANDING_THRESHOLD_MS = 10 * 60_000
 export const LONG_LOCK_THRESHOLD_MS = 8 * 60_000
@@ -276,7 +277,11 @@ export interface FastLaneDeps {
   readonly redLocked: () => boolean
   /** Branch head sha when the branch is already on `origin/<base>`, else null. */
   readonly onBase: (branch: string) => string | null
+  /** Current `refs/heads/<branch>` sha (the head merge-batch is about to land), or null if unknown. */
+  readonly branchHead: (branch: string) => string | null
   readonly runMergeBatch: (branch: string) => MergeBatchOutcome
+  /** Queue ticket sha for `branch` (null = no open ticket); settles it as landed iff it equals `head`. */
+  readonly settleTicket: (branch: string, head: string, landedSha: string) => string | null
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<void>
   readonly log: (line: string) => void
@@ -304,6 +309,20 @@ async function waitForFlock(deps: FastLaneDeps): Promise<FastLaneLock | null> {
     deps.log(`FAST_LANE_WAIT holder=${deps.lockOwnerPid() ?? 'unknown'}`)
     await deps.sleep(FAST_LANE_POLL_MS)
   }
+}
+
+/** Settle the branch's merge-train ticket after a fast-lane landing; a ticket for another head is left queued. */
+function settleFastLaneTicket(
+  deps: FastLaneDeps,
+  branch: string,
+  head: string,
+  landedSha: string,
+): void {
+  const ticket = deps.settleTicket(branch, head, landedSha)
+  if (ticket === null) return
+  if (ticket === head)
+    deps.log(`FAST_LANE_TICKET_LANDED branch=${branch} ticket=${ticket} landed=${landedSha}`)
+  else deps.log(`FAST_LANE_TICKET_SKIPPED branch=${branch} ticket=${ticket} landed=${head}`)
 }
 
 /** Land `branches` in order under the consumer flock. Returns the exit code (0 all landed, 1 otherwise). */
@@ -339,11 +358,14 @@ export async function runFastLane(
       }
       const t0 = deps.now()
       const landed = deps.onBase(branch)
+      const head = landed ?? deps.branchHead(branch)
       const r =
         landed !== null ? { status: 'ALREADY_ON_BASE', sha: landed } : deps.runMergeBatch(branch)
       const secs = Math.round((deps.now() - t0) / 1000)
       deps.log(`FAST_LANE branch=${branch} status=${r.status} sha=${r.sha || '-'} secs=${secs}`)
       record.results.push({ branch, status: r.status, sha: r.sha, secs })
+      if ((r.status === 'MERGED' || r.status === 'ALREADY_ON_BASE') && head)
+        settleFastLaneTicket(deps, branch, head, r.sha || head)
     }
     record.ok =
       record.status === 'FAST_LANE_DONE' && record.results.every(r => LANDED_OK.includes(r.status))
@@ -381,6 +403,15 @@ export function defaultFastLaneDeps(
   },
 ): FastLaneDeps {
   const originRef = `refs/remotes/origin/${opts.base}`
+  const branchHead = (branch: string): string | null => {
+    const r = gitOk(opts.repo, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/heads/${branch}^{commit}`,
+    ])
+    return r.status === 0 ? r.stdout.trim() : null
+  }
   const fetch = gitOk(opts.repo, ['fetch', '--quiet', 'origin', opts.base])
   if (fetch.status !== 0)
     io.log(`notice — git fetch origin ${opts.base} failed; using the local ${originRef}`)
@@ -393,16 +424,22 @@ export function defaultFastLaneDeps(
       return Number(/^pid=(\d+)$/m.exec(owner)?.[1]) || null
     },
     redLocked: () => existsSync(io.redLock),
+    branchHead,
     onBase: branch => {
-      const head = gitOk(opts.repo, [
-        'rev-parse',
-        '--verify',
-        '--quiet',
-        `refs/heads/${branch}^{commit}`,
-      ])
-      if (head.status !== 0) return null // unknown branch: merge-batch reports it
-      const anc = gitOk(opts.repo, ['merge-base', '--is-ancestor', head.stdout.trim(), originRef])
-      return anc.status === 0 ? head.stdout.trim() : null
+      const head = branchHead(branch)
+      if (head === null) return null // unknown branch: merge-batch reports it
+      const anc = gitOk(opts.repo, ['merge-base', '--is-ancestor', head, originRef])
+      return anc.status === 0 ? head : null
+    },
+    settleTicket: (branch, head, landedSha) => {
+      const file = queuePath(process.env)
+      const ticket = readQueue(file).entries.find(
+        e => e.branch === branch && (e.state === 'queued' || e.state === 'in_flight'),
+      )
+      if (!ticket) return null
+      // markLanded re-checks the sha under the queue lock, so a concurrent re-enqueue stays queued.
+      if (ticket.sha === head) markLanded(branch, head, { file, landedSha })
+      return ticket.sha
     },
     runMergeBatch: branch => {
       const gate = opts.remoteGate === 'local' ? 'off' : 'auto'

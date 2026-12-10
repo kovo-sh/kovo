@@ -10,7 +10,7 @@ import type { z } from 'zod'
 import { personaHandle, type Finding, type HttpMethod } from '../../../domain.ts'
 import { httpChainReplaySpecSchema } from '../../../replay-spec.ts'
 import type { HostCanaryMintRecord, IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
-import { isBenignFieldOnlyPatch } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { fieldOnlyPatchWrites } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { calibratedConfirmedSeverity } from '../confirmed-finding-copy.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
@@ -90,8 +90,8 @@ export function walkJsonBfs(root: unknown, visit: (node: object, depth: number) 
 
 /** Structural tokens never naming an entity type (protocol scaffolding, CRUD verbs) — not a domain-noun list. */
 const NON_ENTITY_TOKENS: ReadonlySet<string> = new Set(['api', 'rest', 'v1', 'v2', 'v3', 'v4', 'trpc', 'graphql', 'rpc', 'input', 'json', 'get', 'find', 'list', 'all', 'by', 'byid', 'id', 'ids', 'query', 'search', 'read', 'fetch', 'show', 'view', 'create', 'update', 'delete', 'remove', 'me', 'self', 'new', 'index'])
-/** Entity-type tokens of a request path / operation (shared by witness fitness and focused dossiers): alphabetic segments, singularized. */
-export function entityTokensOfPath(rawPath: string): Set<string> {
+/** Entity-type tokens of a request path / operation: alphabetic segments, singularized. */
+function entityTokensOfPath(rawPath: string): Set<string> {
   const out = new Set<string>()
   for (const tok of (rawPath.split(/[?#]/)[0] ?? '').toLowerCase().split(/[^a-z0-9]+/)) {
     if (tok.length < 3 || /\d/.test(tok) || NON_ENTITY_TOKENS.has(tok)) continue
@@ -99,17 +99,12 @@ export function entityTokensOfPath(rawPath: string): Set<string> {
   }
   return out
 }
-/** Fitness of a candidate for a terminal: count of shared entity-type tokens (0 = unrelated surface). */
-export function entityFitness(terminalTokens: ReadonlySet<string>, candidatePath: string): number {
-  let shared = 0
-  for (const t of entityTokensOfPath(candidatePath)) if (terminalTokens.has(t)) shared += 1
-  return shared
-}
 
 /** Stable fitness ordering: higher entity-type overlap with `terminalPath` first, ties keep input order. */
 export function orderByEntityFitness<T>(items: readonly T[], terminalPath: string, pathOf: (item: T) => string): T[] {
   const termTokens = entityTokensOfPath(terminalPath)
-  return items.map((item, idx) => ({ item, idx, fit: entityFitness(termTokens, pathOf(item)) })).sort((a, b) => b.fit - a.fit || a.idx - b.idx).map(x => x.item)
+  const fitOf = (p: string): number => [...entityTokensOfPath(p)].filter(t => termTokens.has(t)).length
+  return items.map((item, idx) => ({ item, idx, fit: fitOf(pathOf(item)) })).sort((a, b) => b.fit - a.fit || a.idx - b.idx).map(x => x.item)
 }
 /**
  * Extract unique valid baseline object IDs (document order) from a JSON object or collection array. Self-identifier keys
@@ -386,10 +381,10 @@ export function findAttackerBaselineExchange(
   }
   return undefined
 }
-/** True iff an exchange is a benign field-only `PATCH` — the kernel's own predicate on its oracle fact (no second copy). */
+/** Field-only `PATCH` readback candidate: the kernel's own shape predicate (probe parity is re-checked by the kernel). */
 export function isBenignFieldOnlyPatchExchange(ex: IntraTenantRbacExchange): boolean {
   const fact = ex.method.toUpperCase() === 'PATCH' ? buildOracleFactGraph([ex]).exchanges[0] : undefined
-  return fact !== undefined && isBenignFieldOnlyPatch(ex, fact)
+  return fact !== undefined && fieldOnlyPatchWrites(ex, fact) !== null
 }
 const BAD_PCT_RE = /%(?![0-9a-fA-F]{2})/
 

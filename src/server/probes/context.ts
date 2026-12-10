@@ -1,7 +1,6 @@
 // Shared surface/differential request primitives: types, budgets, benign param-injection helpers.
 // Consumed by the discovery surface engine, the discovery SPI, and the floor candidate planner.
 
-import { createHash, randomBytes } from 'node:crypto'
 import { BrokerDenied } from '../boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest } from '../boundary/transport/broker.ts'
 import { universalParamLocations } from '../../replay-spec.ts'
@@ -22,58 +21,24 @@ export type SurfaceParamLocation = UniversalParamLocation
 
 // Shared limits & helpers
 
-export const defaultSurfaceMaxRequests = 150
-
-
-export const surfaceMaxRequestsCeiling = 300
-
-
 export type StopReason = 'circuit_open' | 'aborted' | 'budget' | 'approval_required' | 'denied'
 
 
 export { responseSimilarity } from '../core/text/response-similarity.ts'
 
 
-export function clampMaxRequests(requested?: number): number {
-  if (requested === undefined || !Number.isFinite(requested)) return defaultSurfaceMaxRequests
-  return Math.max(1, Math.min(Math.floor(requested), surfaceMaxRequestsCeiling))
-}
-
-
-export function sha8(s: string): string {
-  return createHash('sha256').update(s).digest('hex').slice(0, 8)
-}
-
-
-export function randToken(len = 8): string {
-  return randomBytes(len).toString('hex').slice(0, len)
-}
-
-
-export function isPrivateOrLoopbackHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '0.0.0.0') return true
-  if (h === 'metadata.google.internal' || h.startsWith('fe80:') || /^fd[0-9a-f]{2}:/.test(h)) return true
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
-  if (!m) return false
-  const a = Number(m[1])
-  const b = Number(m[2])
-  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-}
-
-
-export function setQueryParam(pathAndQuery: string, name: string, value: string): string {
+function setQueryParam(pathAndQuery: string, name: string, value: string): string {
   const url = new URL(pathAndQuery, 'http://kovo.invalid')
   url.searchParams.set(name, value)
   return url.pathname + url.search
 }
 
 
-export const FORBIDDEN_PROTO_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+const FORBIDDEN_PROTO_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
 const MAX_JSON_PATH_DEPTH = 32
 const MAX_PARAM_NAME_LENGTH = 256
 
-export function isForbiddenProtoSegment(segment: string): boolean {
+function isForbiddenProtoSegment(segment: string): boolean {
   return FORBIDDEN_PROTO_KEYS.has(segment) || FORBIDDEN_PROTO_KEYS.has(segment.trim())
 }
 
@@ -81,7 +46,7 @@ export function isForbiddenProtoSegment(segment: string): boolean {
  * Returns true if any dot-separated or bracket-delimited segment of a parameter path targets a
  * JavaScript prototype accessor (`__proto__`, `constructor`, `prototype`).
  */
-export function hasForbiddenProtoSegment(paramPath: string): boolean {
+function hasForbiddenProtoSegment(paramPath: string): boolean {
   if (!paramPath) return false
   for (const dotPart of paramPath.split('.')) {
     if (isForbiddenProtoSegment(dotPart)) return true
@@ -94,7 +59,7 @@ export function hasForbiddenProtoSegment(paramPath: string): boolean {
   return false
 }
 
-export function assertSafeParamName(paramPath: string, contextLabel = 'Parameter'): void {
+function assertSafeParamName(paramPath: string, contextLabel = 'Parameter'): void {
   if (typeof paramPath !== 'string' || paramPath.length === 0) {
     throw new BrokerDenied(`${contextLabel} name must be a non-empty string.`)
   }
@@ -110,7 +75,7 @@ export function assertSafeParamName(paramPath: string, contextLabel = 'Parameter
  * Deep-clone untrusted JSON values into null-prototype object containers while stripping any
  * prototype accessor keys (`__proto__`, `constructor`, `prototype`) at every depth.
  */
-export function toSafeJsonContainer(value: unknown, depth = 0): unknown {
+function toSafeJsonContainer(value: unknown, depth = 0): unknown {
   if (depth > MAX_JSON_PATH_DEPTH || value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) {
     return value.map(item => toSafeJsonContainer(item, depth + 1))
@@ -128,7 +93,7 @@ export function toSafeJsonContainer(value: unknown, depth = 0): unknown {
   return out
 }
 
-export function setJsonPath(target: Record<string, unknown>, dotPath: string, value: unknown): void {
+function setJsonPath(target: Record<string, unknown>, dotPath: string, value: unknown): void {
   assertSafeParamName(dotPath, 'JSON path')
   const parts = dotPath.split('.')
   if (parts.length > MAX_JSON_PATH_DEPTH) {
@@ -178,16 +143,16 @@ export function setJsonPath(target: Record<string, unknown>, dotPath: string, va
 }
 
 
-export const forbiddenParamHeaders = /^(?:authorization|proxy-authorization|cookie|host|content-length|transfer-encoding|x-kovo-trace-id)$/i
+const forbiddenParamHeaders = /^(?:authorization|proxy-authorization|cookie|host|content-length|transfer-encoding|x-kovo-trace-id)$/i
 
 
-export function escapeXmlText(value: string): string {
+function escapeXmlText(value: string): string {
   // Escape &, <, > while intentionally preserving ' and " so SQLi quotes reach XML parsers intact.
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 
-export function escapeXmlAttr(value: string): string {
+function escapeXmlAttr(value: string): string {
   return escapeXmlText(value).replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 }
 

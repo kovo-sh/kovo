@@ -19,11 +19,8 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution, probeCanaryClass } from '../src/server/execution.ts'
 import type { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
-import {
-  RETIRED_LEGACY_SPEC_REASON,
-  proofReceiptMode,
-  verifyReplaySpec,
-} from '../src/server/verify/replay/replay-verifier.ts'
+import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { proofReceiptMode } from '../src/server/proof-receipt.ts'
 import {
   HostMintedOracle,
   proofReceiptSchema,

@@ -4,7 +4,7 @@
  *  - Canary HTTP listener: `stop()` destroys open client connections instead of waiting for them.
  *  - H2 pool: a connect aborted before SETTINGS forgets the entry and destroys session + socket.
  *  - Loopback proxy: `close()` drops idle keep-alive HTTP connections.
- *  - ScopedBrowser: a pool proxy that finishes binding after `close()` is closed, never published.
+ *  - ScopedBrowser: `close()` waits for an in-flight visit whose proxy binds late; its listener is closed.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -17,7 +17,7 @@ import { createHttpTransport } from '../src/server/boundary/transport/transport.
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 
 const TEST_OPTS = { timeout: 5_000 }
 const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
@@ -139,13 +139,14 @@ function makeScopedBrowser(): ScopedBrowser {
   })
 }
 
-type PoolProxyHost = {
-  ensurePoolProxy(): Promise<EgressLoopbackProxy>
-  poolProxy: EgressLoopbackProxy | null
-}
+const visitGrant = {
+  tier: 1,
+  canRead: (origin: string) => origin === 'https://app.example',
+  audit: () => undefined,
+} as unknown as Grant
 
 test(
-  'ScopedBrowser pool proxy that lands after close() is closed, not published',
+  'ScopedBrowser close() settles an in-flight visit whose proxy binds late and closes that listener',
   TEST_OPTS,
   async t => {
     const realCreate = EgressGateway.createLoopbackProxy
@@ -160,14 +161,13 @@ test(
       async (policy: Parameters<typeof realCreate>[0]) => {
         const proxy = await realCreate(policy)
         created.push(proxy)
-        await gate // slow bind: close() runs while the proxy launch is still in flight
+        await gate // slow bind: close() runs while the visit proxy is still binding
         return proxy
       },
     )
     const scoped = makeScopedBrowser()
-    const host = scoped as unknown as PoolProxyHost
-    const launch = host.ensurePoolProxy()
-    const launchOutcome = launch.then(
+    const req = { origin: 'https://app.example', pathAndQuery: '/' }
+    const visitOutcome = scoped.visitPage(req, visitGrant, new AbortController().signal).then(
       () => 'resolved',
       (err: Error) => err.message,
     )
@@ -175,13 +175,15 @@ test(
     const closing = scoped.close()
     release()
     await closing
-    assert.match(await launchOutcome, /ScopedBrowser was closed/)
-    assert.equal(host.poolProxy, null, 'a disposed pool never publishes a proxy')
+    assert.notEqual(await visitOutcome, 'resolved')
     assert.equal(created.length, 1)
     const port = Number(new URL(created[0]!.proxyConfig.server).port)
     assert.equal(await portAcceptsConnections(port), false, 'late proxy listener must be closed')
-    // Entry guard: a call after close() never binds another listener.
-    await assert.rejects(host.ensurePoolProxy(), /ScopedBrowser was closed/)
+    // Entry guard: a visit after close() never binds another listener.
+    await assert.rejects(
+      scoped.visitPage(req, visitGrant, new AbortController().signal),
+      /ScopedBrowser was closed/,
+    )
     assert.equal(created.length, 1)
   },
 )

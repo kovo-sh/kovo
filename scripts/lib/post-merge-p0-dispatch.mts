@@ -176,6 +176,9 @@ export function p0DispatchArgv(
       '--auto-merge',
       '--auto-repair',
       '1',
+      // A P0 fix-forward repairs main: ride the merge train's critical lane ahead of feature branches.
+      '--merge-priority',
+      'critical',
     ],
     ...(kernel ? ['--allow-kernel', '--kernel-review'] : []),
     // Only the quoted reviewer evidence can trip the brief lint; the generated template must pass on its own.

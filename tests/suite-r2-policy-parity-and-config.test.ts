@@ -61,10 +61,7 @@ import {
   inspectCompositeHostOrigin,
 } from '../src/server/verify/inline/exec-verify.ts'
 import type { HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
-import {
-  retestPersistedAgentScript,
-  runAgentScriptProof,
-} from '../src/server/verify/replay/replay-verifier.ts'
+import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
 import {
   VERIFY_NONCE_ENV,
   VERIFY_NONCE_HEADER,

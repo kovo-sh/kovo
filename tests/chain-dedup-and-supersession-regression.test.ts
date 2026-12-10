@@ -30,15 +30,13 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
+import { callerDenialsOf, hopPrincipalsOf } from '../src/server/core/dedup/composite-chain-dedup-root-violation.ts'
 import {
-  chainFindingCallerDenials,
-  chainFindingHopPrincipals,
   chainFindingRootViolationKey,
   classifyRootViolationQuotientPair,
   DEFAULT_DEDUP_POLICY,
   extractRootViolationEdge,
   isAnchoredRootEdge,
-  resolveCompositeSupersessionMatch,
   rootViolationEdgeKey,
   rootViolationEdgesEquivalent,
   rootViolationQuotientMatches,
@@ -51,7 +49,6 @@ import type {
   HopPrincipalMap,
   RootMintSubject,
   RootViolationEdge,
-  UpstreamSupersessionEndpointLike,
 } from '../src/server/core/dedup/index.ts'
 import { resolveProofChainShape } from '../src/server/oracle-spec.ts'
 import { ExecBoardManager } from '../src/server/orchestration/frontier/exec-board.ts'
@@ -93,8 +90,6 @@ describe('capability handle and persona mint dedup', () => {
    *     and shares one `rootViolationEdgeKey`, while distinct target tenants (`principal:org_a:owner` vs
    *     `principal:org_b:owner`) and distinct `rootStepRouteTemplate` stay separate; authenticated mint
    *     roots anchor on the `value_binding` descendant's tenant, never the caller's own hop tenant.
-   *  4. Post-upsert supersession matching (`resolveCompositeSupersessionMatch`) threads `hopPrincipals` &
-   *     `callerDenials` identically to the store chokepoint.
    */
 
   const ORIGIN = 'http://127.0.0.1:4961'
@@ -459,82 +454,6 @@ describe('capability handle and persona mint dedup', () => {
     assert.deepEqual(blastOf(rowOf(ctx.storage, f1.id).finding).map(e => e.routeTemplate), ['/v1/org/secrets'])
   })
 
-  // ---------------------------------------------------------------------------------------------
-  // 4. Post-upsert supersession threads `hopPrincipals` & `callerDenials`
-  // ---------------------------------------------------------------------------------------------
-
-  test('4: resolveCompositeSupersessionMatch threads hopPrincipals & callerDenials identically to the store chokepoint', () => {
-    const exact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) =>
-      a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-
-    const unauthOpts: MintChainOpts = {
-      chainId: 'sup-unauth',
-      mintHopId: 'hop_2',
-      termHopId: 'hop_3',
-      producedCaps: ['cap:hop_2:finTok'],
-      terminalMethod: 'POST',
-      terminalPath: '/v1/payouts/5/approve',
-      terminalVulnClass: 'business_logic',
-      hopActors: { hop_2: UNAUTHENTICATED_HOP_ACTOR, hop_3: 'cap:hop_2:finTok' },
-      hopPrincipals: { hop_3: 'principal:org_a:finance' },
-      callerDenials: [{ principal: UNAUTHENTICATED_HOP_ACTOR, method: 'POST', route: '/v1/payouts/:id/approve' }],
-    }
-    const lowPrivOpts: MintChainOpts = {
-      chainId: 'sup-lowpriv',
-      mintHopId: 'h1',
-      termHopId: 'h2',
-      producedCaps: ['cap:h1:ownTok'],
-      terminalMethod: 'GET',
-      terminalPath: '/v1/invoices/9',
-      terminalVulnClass: 'bola',
-      hopActors: { h1: 'member_b', h2: 'cap:h1:ownTok' },
-      hopPrincipals: { h1: 'principal:org_b:member', h2: 'principal:org_a:owner' },
-      callerDenials: [{ principal: 'member_b', method: 'GET', route: '/v1/invoices/:id' }],
-    }
-
-    const base = {
-      incomingReceipt: mintReceipt(lowPrivOpts) as never,
-      incomingOrigin: ORIGIN,
-      incomingTerminalEndpoint: 'GET /v1/invoices/9',
-      incomingUpstreamNonGeneric: [] as UpstreamSupersessionEndpointLike[],
-      incomingVulnClass: 'bola',
-      incomingCwe: 'CWE-639',
-      incomingHopActors: lowPrivOpts.hopActors,
-      earlierCompReceipt: mintReceipt(unauthOpts) as never,
-      earlierOrigin: ORIGIN,
-      earlierTerminalEndpoint: 'POST /v1/payouts/5/approve',
-      earlierEndpoints: [] as UpstreamSupersessionEndpointLike[],
-      earlierVulnClass: 'business_logic',
-      earlierCwe: 'CWE-840',
-      earlierHopActors: unauthOpts.hopActors,
-      endpointsMatchExact: exact,
-    }
-
-    // Without hopPrincipals, the unauthenticated earlier edge is unanchored -> no supersession.
-    assert.equal(resolveCompositeSupersessionMatch(base).direction, 'none')
-
-    // With hopPrincipals & callerDenials threaded -> collapses, and POST mutation outranks GET read.
-    const matched = resolveCompositeSupersessionMatch({
-      ...base,
-      incomingCallerDenials: lowPrivOpts.callerDenials,
-      earlierCallerDenials: unauthOpts.callerDenials,
-      incomingHopPrincipals: lowPrivOpts.hopPrincipals,
-      earlierHopPrincipals: unauthOpts.hopPrincipals,
-    })
-    assert.equal(matched.direction, 'earlier_supersedes_incoming')
-    assert.equal(matched.rootViolationQuotient, true)
-
-    // Distinct target tenant (org_b vs org_a) -> rejected cleanly.
-    const distinct = resolveCompositeSupersessionMatch({
-      ...base,
-      incomingCallerDenials: lowPrivOpts.callerDenials,
-      earlierCallerDenials: unauthOpts.callerDenials,
-      incomingHopPrincipals: { h1: 'principal:org_c:member', h2: 'principal:org_b:owner' },
-      earlierHopPrincipals: unauthOpts.hopPrincipals,
-    })
-    assert.equal(distinct.direction, 'none')
-  })
-
   test('4: persisted chain rows expose hopPrincipals & callerDenials to the root-violation quotient', async t => {
     const ctx = await setup(t)
     const unauthPrimaryOpts: MintChainOpts = {
@@ -581,8 +500,9 @@ describe('capability handle and persona mint dedup', () => {
     ctx.storage.updateProposedFinding(ctx.run, lateral.id, { finding: { status: 'confirmed' } })
 
     // Verify the exported finding-level extractors read the persisted facts cleanly.
-    assert.deepEqual(chainFindingHopPrincipals(rowOf(ctx.storage, primary.id).finding), unauthPrimaryOpts.hopPrincipals)
-    assert.deepEqual(chainFindingCallerDenials(rowOf(ctx.storage, primary.id).finding), unauthPrimaryOpts.callerDenials)
+    const primaryEv = (rowOf(ctx.storage, primary.id).finding as { evidence?: Record<string, unknown> }).evidence
+    assert.deepEqual(hopPrincipalsOf(primaryEv), unauthPrimaryOpts.hopPrincipals)
+    assert.deepEqual(callerDenialsOf(primaryEv), unauthPrimaryOpts.callerDenials)
     assert.equal(classifyRootViolationQuotientPair(rowOf(ctx.storage, lateral.id).finding, rowOf(ctx.storage, primary.id).finding), 'lateral')
   })
 

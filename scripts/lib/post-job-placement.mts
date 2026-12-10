@@ -1,6 +1,7 @@
 /**
  * Post-job placement (POST-JOB-PLACEMENT: a). Everything kovo-dispatch runs AFTER a worker exits — the R3-05
- * reviewer session, the pre-merge self-repair session, the preflight gate — is placed on the compute pool
+ * reviewer session, the pre-merge self-repair session, the preflight gate, the pre-enqueue check
+ * (pre-enqueue-check.mts `runPlacedPreEnqueueCheck`, also run by `merge-train-queue.mjs enqueue`) — is placed on the compute pool
  * the way coding workers are, never by default on the dispatcher host (whose load starves the merge gates):
  *   - `withPostJobPlacement`: ONE `pool-scheduler.mjs pick --job <kind> --exclude-node local` lease transaction
  *     (the load-aware `selectNode`), a `POST_JOB_PLACEMENT` log line, then the lease release.
@@ -24,10 +25,11 @@ const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.u
   poolOffByEnv: (env: Env) => boolean
 }
 
-/** Pool job kinds (scripts/lib/pool-profiles.mjs): pinned-Opus sessions vs the preflight gate. */
+/** Pool job kinds (scripts/lib/pool-profiles.mjs): pinned-Opus sessions, the preflight gate, the pre-enqueue check. */
 export const POST_JOB_KIND = Object.freeze({
   session: 'kernel-review',
   gate: 'preflight-review',
+  preEnqueue: 'pre-enqueue-check',
 } as const)
 export type PostJobKind = (typeof POST_JOB_KIND)[keyof typeof POST_JOB_KIND]
 /**

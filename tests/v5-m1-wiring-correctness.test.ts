@@ -30,7 +30,7 @@ import {
 } from '../src/server/core/dedup/dedupe.ts'
 import { Execution } from '../src/server/execution.ts'
 import { assessBflaImpact } from '../src/server/kernel/floor/engine-verdicts.ts'
-import { buildInlineVerifyFeedback } from '../src/server/verify/replay/replay-verifier.ts'
+import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend, formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backend.ts'
