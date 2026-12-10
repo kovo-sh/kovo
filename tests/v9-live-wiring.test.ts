@@ -14,6 +14,7 @@
  * `tests/option7-live-seam-wiring.test.ts`, tests 17-26 in `tests/option7-live-capability-chains.test.ts`;
  * shared helpers live in `tests/helpers/option7-live-harness.ts`.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -31,7 +32,8 @@ import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { privateModelProfiles, resolveProfilePoolForRole, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { LOOPBACK_ORIGIN_MAX_RPS_CAP } from '../src/server/target-load-policy.ts'
-import { createV9TurnDriver, resolveV9TurnTimeouts, toV9PiMessages } from '../src/server/engine/live-turn-driver.ts'
+import { createV9TurnDriver, resolveV9TurnTimeouts } from '../src/server/engine/live-turn-driver.ts'
+import { toV9PiMessages } from '../src/server/engine/live-turn-call-ids.ts'
 import { createStubWorkerBackend } from './sim/flight-sim.ts'
 import { createMockResponsesServer, type MockReply, type MockRequestContext } from './sim/mock-provider.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
@@ -420,7 +422,7 @@ test('4: v9TurnDriver fails over cleanly on mid-stream SSE stall (bounded timeou
       { role: 'user', content: 'start' },
       { role: 'assistant', name: 'call_abc|fc_123', content: JSON.stringify({ tool: 'http_send', arguments: { method: 'GET', path: '/' } }) },
       { role: 'tool', name: 'call_abc|fc_123', content: '{"status":200}' },
-    ], { api: 'openai-completions', provider: 'kovo', id: 'morph-fast' })
+    ], { api: 'openai-completions', provider: 'kovo', id: 'morph-fast', baseUrl: 'http://127.0.0.1:1/v1' }, () => undefined)
     const toolCallMsg = piMessages[1] as { content: Array<{ id?: string }> }
     const toolResMsg = piMessages[2] as { toolCallId?: string }
     assert.equal(toolCallMsg.content[0]?.id, 'call_abc')
@@ -434,7 +436,7 @@ test('4: v9TurnDriver fails over cleanly on mid-stream SSE stall (bounded timeou
     const metrics = { costUsd: 0, tokens: 0, terminationReason: 'completed' as const }
     const driver = createV9TurnDriver({
       storage, signal: ac.signal, run, pool, secrets: [], metrics,
-      deadlineMs: Date.now() + 20_000,
+      horizon: testRunHorizon(Date.now() + 20_000),
       turnTimeouts: { firstEventTimeoutMs: 250, idleTimeoutMs: 250, totalTimeoutMs: 1_500 },
       checkRunLimit: () => null,
       assertRunLimit: () => undefined,

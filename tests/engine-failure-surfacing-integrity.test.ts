@@ -6,6 +6,7 @@
  *   3. a locked / corrupt worker session DB throws `WorkerSessionUnreadableError` instead of a truncated transcript;
  *   4. `coordinator.unavailable` carries the scrubbed, bounded failure cause instead of erasing it.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -222,7 +223,7 @@ describe('LLM spend ledger (live-turn-driver)', () => {
             pool: selectProfilePool(privateModelProfiles(store)),
             secrets: [],
             metrics,
-            deadlineMs: Date.now() + 30_000,
+            horizon: testRunHorizon(Date.now() + 30_000, 60_000),
             maxDurationMs: 60_000,
             turnTimeouts: {
               firstEventTimeoutMs: 2_000,
