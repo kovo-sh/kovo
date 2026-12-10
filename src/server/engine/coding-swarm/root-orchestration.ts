@@ -35,14 +35,15 @@ import {
 } from '../../run-safety-budgets.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import {
-  ROOT_FINISH_SCAN_PI_TOOL,
-  ROOT_SPAWN_WORKER_PI_TOOL,
-  ROOT_SWARM_TOOLS,
+  COORDINATOR_SWARM_TOOLS,
+  FINISH_SCAN_PI_TOOL,
+  MESSAGE_WORKER_PI_TOOL,
   ROOT_TERMINAL_DISPOSITIONS,
   ROOT_WORKER_MODES,
+  SPAWN_WORKER_PI_TOOL,
+  WAIT_FOR_WORKERS_PI_TOOL,
   type RootWorkerMode,
-} from './root-tool-surface.ts'
-import { MESSAGE_WORKER_PI_TOOL, WAIT_FOR_WORKERS_PI_TOOL } from './coordinator-tool-surface.ts'
+} from './coordinator-tool-surface.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 
@@ -246,17 +247,17 @@ export class RootOrchestrator {
     const args = rootToolArgs(call)
     if (typeof args === 'string') return output(args)
     switch (name) {
-      case ROOT_SPAWN_WORKER_PI_TOOL.name:
+      case SPAWN_WORKER_PI_TOOL.name:
         return output(this.spawn(args))
       case WAIT_FOR_WORKERS_PI_TOOL.name:
         return output(await this.wait(args))
       case MESSAGE_WORKER_PI_TOOL.name:
         return output(this.message(args))
-      case ROOT_FINISH_SCAN_PI_TOOL.name:
+      case FINISH_SCAN_PI_TOOL.name:
         return this.finishScan(args)
       default:
         return output(
-          `unknown tool '${name}' (root tools: ${ROOT_SWARM_TOOLS.map(t => t.name).join(', ')})`,
+          `unknown tool '${name}' (root tools: ${COORDINATOR_SWARM_TOOLS.map(t => t.name).join(', ')})`,
         )
     }
   }
@@ -291,10 +292,10 @@ export class RootOrchestrator {
         windowSec: coordinatorWindowSec(elapsedSec, o.cfg.deadlineMs ?? null, o.now()),
       },
       {
-        spawn: ROOT_SPAWN_WORKER_PI_TOOL.name,
+        spawn: SPAWN_WORKER_PI_TOOL.name,
         wait: WAIT_FOR_WORKERS_PI_TOOL.name,
         message: MESSAGE_WORKER_PI_TOOL.name,
-        finish: ROOT_FINISH_SCAN_PI_TOOL.name,
+        finish: FINISH_SCAN_PI_TOOL.name,
       },
     )
     return { kind: 'continue', notice }
