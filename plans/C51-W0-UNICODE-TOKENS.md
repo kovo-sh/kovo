@@ -82,10 +82,10 @@
 - **Header-carried predicates no longer confirm** (`same_request_repeats`): a polarity-consistent carrier header is
   indistinguishable from a repeated operand, and a per-round fresh header value is indistinguishable from a nonce
   (it is excluded from the request key, so the arms fall to `same_request_arms`). Recall loss accepted fail-closed.
-- **Coding-prove host follow-up (merge blocker).** `kovo-run --prove` settlement still replays pair 2 (and the
-  boolean style replays) byte-identically for `kovo.mint("booleanPair")` (`prove-host-settlement.ts`,
-  `prove-byte-parity.ts` / `resolveBooleanPairArms`); those differentials now reject `same_request_repeats` until the
-  host mints a fresh pair per replayed round (outside the kernel lease).
+- **Coding-prove host replays (resolved).** `kovo-run --prove` settlement used to replay pair 2 (and the boolean
+  style replays) byte-identically for `kovo.mint("booleanPair")`, which `same_request_repeats` rejected.
+  `prove-query-diff-replays.ts` now mints a fresh pair per replayed pair (style replays `tA fA fB tB`); pinned by
+  fresh-operand asserts in `tests/coding-prove-soundness.test.ts` and `tests/prove-topology-style-pivots.test.ts`.
 - **C-7 whole-round omission.** With one fresh pair per round, `uncitedBooleanPairRound` (grouped by `challengeId`)
   cannot see a wholly omitted round on the `exchangeIds` path (pinned as a `todo` in
   `tests/query-differential-boolean-custody.test.ts`); needs a host round-group binding.
