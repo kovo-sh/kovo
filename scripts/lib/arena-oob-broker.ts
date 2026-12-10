@@ -3,15 +3,20 @@
  * `services.canaryBroker` so `oob_custody` rounds reach the untouched kernel instead of settling
  * `verify_backend_unavailable`. Each cell's seam owns its own run id and unsubscribes it on `dispose()`.
  *
- *   - Bind: `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` when set, else `127.0.0.1` (`--local`) or `0.0.0.0`, port `0`.
- *   - `KOVO_CANARY_PUBLIC_URL` (checked BEFORE `--local`: a warm-farm AF_UNIX OOB relay) is the minted callback base;
- *     a `{port}` placeholder (e.g. `http://198.18.0.10:8080/c/{port}`) is replaced with the bound port. The broker
- *     keeps the path prefix (`<base>/c/<token>`) and matches the token anywhere in the callback path.
- *   - Otherwise non-local wildcard binds advertise the first container-reachable host IPv4 (`docker0`, then a `br-*`
- *     compose bridge, then the first non-internal IPv4 interface). No reachable address fails closed before any cell.
+ *   - `KOVO_CANARY_PUBLIC_URL` (a warm-farm AF_UNIX OOB relay) is the minted callback base; a `{port}` placeholder
+ *     (e.g. `http://198.18.0.10:8080/c/{port}`) is replaced with the bound port. The broker keeps the path prefix
+ *     (`<base>/c/<token>`) and matches the token anywhere in the callback path. The relay forwards to a `127.0.0.1`
+ *     (`--local`) or `0.0.0.0` bind unless `KOVO_CANARY_HOST` pins it.
+ *   - Otherwise bind/advertise come from `resolveCanaryHost` (dockerTargets): `--local` targets still run in sandboxed
+ *     containers whose `127.0.0.1` is their own loopback, so `--local` never implies a loopback listener. An explicit
+ *     `KOVO_CANARY_HOST` (+ `KOVO_CANARY_ADVERTISE_HOST`) wins — `KOVO_CANARY_HOST=127.0.0.1` is loopback mode — else the
+ *     `docker0` bridge IPv4. A wildcard bind with no advertised host advertises the first container-reachable IPv4
+ *     (`br-*` compose bridge, then any non-internal IPv4); none fails closed before any cell. `KOVO_CANARY_PORT` pins
+ *     the port (default ephemeral `0`).
  */
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
+import { resolveCanaryHost } from '../../src/server/core/config/canary-host.ts'
 import '../../src/server/storage/oob-relay.ts'
 
 export interface ArenaOobBroker {
@@ -21,7 +26,7 @@ export interface ArenaOobBroker {
 }
 
 export interface ArenaOobBrokerInput {
-  /** `--local`: loopback targets reach a `127.0.0.1` listener directly. */
+  /** `--local`: a `KOVO_CANARY_PUBLIC_URL` relay forwards to a `127.0.0.1` bind (else `0.0.0.0`). */
   readonly local: boolean
   readonly env?: Readonly<Record<string, string | undefined>>
   /** Injectable for tests; defaults to `os.networkInterfaces()`. */
@@ -87,25 +92,44 @@ function assertHttpBaseUrl(template: string): void {
     throw new Error(`arena-oob-broker: KOVO_CANARY_PUBLIC_URL must be http(s) (got ${protocol})`)
 }
 
+function isWildcardHost(host: string): boolean {
+  return host === WILDCARD_HOST || host === '::'
+}
+
+/**
+ * Bind + advertised host a containerized target can call back to, via the shared `resolveCanaryHost`. Its no-`docker0`
+ * wildcard fallback (unprobed `host.docker.internal`) and an explicit wildcard bind without
+ * `KOVO_CANARY_ADVERTISE_HOST` advertise a probed container-reachable IPv4 instead; none fails closed.
+ */
+function containerCanaryListener(
+  env: Readonly<Record<string, string | undefined>>,
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>,
+): { host: string; advertiseHost: string } {
+  const resolved = resolveCanaryHost({ env, dockerTargets: true, interfaces })
+  if (resolved.source !== 'docker-desktop' && !isWildcardHost(resolved.advertiseHost))
+    return { host: resolved.bindHost, advertiseHost: resolved.advertiseHost }
+  const reachable = containerReachableIpv4(interfaces)
+  if (reachable === null)
+    throw new Error(
+      'arena-oob-broker: no container-reachable host IPv4 for the OOB canary listener; set ' +
+        'KOVO_CANARY_PUBLIC_URL, KOVO_CANARY_ADVERTISE_HOST, or KOVO_CANARY_HOST=127.0.0.1 for loopback-only targets',
+    )
+  return { host: resolved.bindHost, advertiseHost: reachable }
+}
+
 export async function createArenaOobBroker(input: ArenaOobBrokerInput): Promise<ArenaOobBroker> {
   const env = input.env ?? process.env
-  // An operator / warm-farm relay URL wins over `--local`: a `--local` cell behind an AF_UNIX OOB relay must advertise
+  // An operator / warm-farm relay URL is the callback base: a `--local` cell behind an AF_UNIX OOB relay must advertise
   // the relay (container-reachable), never its own `127.0.0.1:<ephemeral>` bind.
   const publicTemplate = env.KOVO_CANARY_PUBLIC_URL?.trim() || undefined
   if (publicTemplate) assertHttpBaseUrl(publicTemplate)
-  const pinnedHost = env.KOVO_CANARY_HOST?.trim() || undefined
   const port = canaryPortOf(env.KOVO_CANARY_PORT)
-  const host = pinnedHost ?? (input.local ? LOOPBACK_HOST : WILDCARD_HOST)
-  let advertiseHost: string | undefined
-  if (!publicTemplate && !input.local && (host === WILDCARD_HOST || host === '::')) {
-    const reachable = containerReachableIpv4(input.interfaces ?? networkInterfaces())
-    if (reachable === null)
-      throw new Error(
-        'arena-oob-broker: no container-reachable host IPv4 for the OOB canary listener; ' +
-          'set KOVO_CANARY_PUBLIC_URL (or pass --local for loopback targets)',
-      )
-    advertiseHost = reachable
-  }
+  const { host, advertiseHost } = publicTemplate
+    ? {
+        host: env.KOVO_CANARY_HOST?.trim() || (input.local ? LOOPBACK_HOST : WILDCARD_HOST),
+        advertiseHost: '',
+      }
+    : containerCanaryListener(env, input.interfaces ?? networkInterfaces())
   const templated = publicTemplate?.includes(PORT_PLACEHOLDER) ?? false
   const broker = new CanaryBroker()
   try {

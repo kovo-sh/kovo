@@ -347,7 +347,7 @@ describe('arena adapters feeding runCell', () => {
   })
 
   it('exposes the listening CanaryBroker for services.canaryBroker', async () => {
-    const oob = await createArenaOobBroker({ local: true, env: {} })
+    const oob = await createArenaOobBroker({ local: true, env: { KOVO_CANARY_HOST: '127.0.0.1' } })
     try {
       assert.equal(oob.canaryBroker.listenerInfo().running, true)
       assert.match(

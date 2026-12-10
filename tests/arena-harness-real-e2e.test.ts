@@ -188,8 +188,13 @@ function launch(
     ...process.env,
     KOVO_CELL_TICK_SEC: '1',
     KOVO_TMPDIR: tempDir('kovo-arena-e2e-tmp-'),
+    // The fixture targets are host loopback processes (not containers): explicit loopback canary mode, since
+    // `--local` alone advertises a container-reachable bridge host.
+    KOVO_CANARY_HOST: '127.0.0.1',
   }
   delete env.NODE_TEST_CONTEXT
+  delete env.KOVO_CANARY_PUBLIC_URL
+  delete env.KOVO_CANARY_ADVERTISE_HOST
   const child = spawn(process.execPath, argv, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
   children.add(child)
   let stdout = ''
@@ -289,7 +294,7 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     assert.ok((counters['broker.exchanges'] ?? 0) >= 1, 'every request crossed the host broker')
     for (const tick of run.stderr.split('\n').filter(l => l.startsWith(TICK)))
       assert.match(tick, / exit127=0 /, 'no sandbox command was missing')
-    // `--local`: one real loopback canary listener backs the cell's oob_custody rounds.
+    // `KOVO_CANARY_HOST=127.0.0.1`: one real loopback canary listener backs the cell's oob_custody rounds.
     assert.match(run.stderr, /\[arena-race\] oob canary listener http:\/\/127\.0\.0\.1:\d+ /)
   })
 
