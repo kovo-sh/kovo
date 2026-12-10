@@ -863,6 +863,7 @@
     "v8-m2-claude-bypass-review-fp"
   ],
   "terminal_impact/v8_oracle_economic_conservation": [
+    "blk-p1-post-probe-denied-control-forged-credit-fp",
     "mk-c4b-unresolvable-econ-action-fp",
     "r9-kernel-econ-guard-opus-bypass-fp"
   ],
