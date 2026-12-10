@@ -85,6 +85,8 @@
     "authz-untenanted-public-post-lone-probe-fp",
     "bfla-in-policy-fp",
     "blk-p1-floor-verdicts-r305-bfla-echo-unpersisted-fp",
+    "blk-p1-r2-r305-bfla-status-only-no-readback-fp",
+    "blk-p1-r2-r305-bfla-unprotected-field-delta-fp",
     "bh33-socketio-ws-multiframe-connect-error-fp",
     "boundary-same-persona-sibling-object-403-fp",
     "c21-r305-opir-args-gql-array-past-item-cap-fp",
