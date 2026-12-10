@@ -5,7 +5,7 @@
  *   - the confirmed terminal's HTTP method (read vs. state-changing effect);
  *   - receipt privilege provenance (`requiredRole` / `resourceTenant` => an authenticated actor, `PR:L`);
  *   - receipt tenant provenance (`resourceTenant` => the effect crossed a tenant authority, `S:C` on tenancy classes);
- *   - the confirmed effect's data class (`carrier` / `sensitive` / `metadata`), taken from typed host provenance
+ *   - the confirmed effect's data class (`sensitive` / `metadata`), taken from typed host provenance
  *     (`effectDataClass`) when `FindingSink` derives it from a host-custody receipt, else from the registered
  *     taxonomy alias the kernel verified (`CLASS_DATA_DEFAULTS`, an exact-key table). No English word-list matching ever runs over the class label.
  * Worker-asserted provenance fields can only LOWER a score (PR:N -> PR:L), so they never inflate severity.
@@ -21,11 +21,8 @@ import {
 import { lookupVulnTaxonomy, vulnTaxonomyKey } from '../../vuln-taxonomy.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 
-/**
- * Data class of a confirmed terminal effect: a session / bearer carrier (account-takeover grade), sensitive data
- * (secrets, credentials, financial fields), or plain record metadata.
- */
-export type EffectDataClass = 'carrier' | 'sensitive' | 'metadata'
+/** Data class of a confirmed terminal effect: sensitive data (secrets, credentials) or plain record metadata. */
+export type EffectDataClass = 'sensitive' | 'metadata'
 
 export interface VerifiedCvssInput {
   /** Kernel-verified vulnerability class (receipt `verification.vulnClass`, else the outcome class). */
@@ -51,8 +48,6 @@ interface ProfileContext {
   readonly write: boolean
   /** The effect's data class is sensitive (secrets, credentials, financial fields). */
   readonly sensitive: boolean
-  /** The effect's data class is a session / bearer carrier (account-takeover grade). */
-  readonly carrier: boolean
   readonly authenticatedActor: boolean
   readonly crossTenant: boolean
 }
@@ -73,11 +68,10 @@ const BASE: CvssV31Components = {
 const providedPrivilege = (ctx: ProfileContext): CvssV31Components['PR'] =>
   ctx.authenticatedActor ? 'L' : 'N'
 const sensitiveOr = (ctx: ProfileContext, low: 'N' | 'L'): 'N' | 'L' | 'H' =>
-  ctx.sensitive || ctx.carrier ? 'H' : low
+  ctx.sensitive ? 'H' : low
 
-/** Object/tenant authorization: read discloses (C), write mutates (I); a carrier write is account takeover. */
+/** Object/tenant authorization: read discloses (C), write mutates (I). */
 const tenancyProfile: Profile = ctx => {
-  if (ctx.write && ctx.carrier) return { PR: 'L', C: 'H', I: 'H' }
   const scope = ctx.crossTenant ? 'C' : 'U'
   if (ctx.write) return { PR: 'L', S: scope, I: sensitiveOr(ctx, 'L') }
   return { PR: 'L', S: scope, C: sensitiveOr(ctx, 'L') }
@@ -126,7 +120,7 @@ const CLASS_PROFILES: Readonly<Record<string, Profile>> = {
   cross_tenant_data_access: tenancyProfile,
   bfla: ctx => (ctx.write ? { PR: 'L', C: 'H', I: 'H' } : { PR: 'L', C: sensitiveOr(ctx, 'L') }),
   mass_assignment: ctx =>
-    ctx.sensitive || ctx.carrier
+    ctx.sensitive
       ? { PR: 'L', C: 'H', I: 'H' }
       : { PR: 'L', S: ctx.crossTenant ? 'C' : 'U', I: 'L' },
   auth_bypass: accountTakeover,
@@ -176,11 +170,9 @@ export function deriveVerifiedCvss31(input: VerifiedCvssInput): VerifiedCvss31 |
   const entry = lookupVulnTaxonomy(input.vulnClass)
   const profile = entry ? CLASS_PROFILES[entry.id] : undefined
   if (!profile) return null
-  const dataClass = effectDataClassOf(input)
   const ctx: ProfileContext = {
     write: !isReplaySafeReadMethod(input.method),
-    sensitive: dataClass === 'sensitive',
-    carrier: dataClass === 'carrier',
+    sensitive: effectDataClassOf(input) === 'sensitive',
     authenticatedActor: input.authenticatedActor,
     crossTenant: input.crossTenant,
   }

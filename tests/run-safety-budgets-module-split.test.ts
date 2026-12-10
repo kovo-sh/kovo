@@ -1,9 +1,9 @@
 /**
  * `run-safety-budgets.ts` module split contract.
  *
- * The facade keeps every budget table (defaults, hard ceilings, env keys, count caps) and its full public surface; the
- * resolver logic in `src/server/core/budgets/run-safety-budgets-*.ts` reads only the tables it is handed and the live
- * process env (when the caller passes no `env`). These tests pin all three properties behaviorally.
+ * The facade keeps its full public surface; each `src/server/core/budgets/run-safety-budgets-*.ts` sub-module owns its
+ * tables and resolvers (no `*With(tables, ...)` injection layer) and reads the live process env when the caller passes
+ * no `env`. These tests pin the surface, the single-source re-exports, and the env default behaviorally.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -13,9 +13,10 @@ import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS as boundsTunnelLifetimeMs,
   resolveBoundedBudgetCap as resolveCapPrimitive,
 } from '../src/server/core/budgets/run-safety-budgets-bounds.ts'
-import { resolveBranchEconomyBudgetsWith } from '../src/server/core/budgets/run-safety-budgets-branch-economy.ts'
-import { resolveRunSafetyBudgetsWith } from '../src/server/core/budgets/run-safety-budgets-run-scale.ts'
-import { resolvePolicyModelScanBudgetWith } from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
+import * as runScaleBudgets from '../src/server/core/budgets/run-safety-budgets-run-scale.ts'
+import * as whiteBoxBudgets from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
+import * as workloadBudgets from '../src/server/core/budgets/run-safety-budgets-workload.ts'
+import { TARGET_LOAD_ENV_KEYS } from '../src/server/core/config/schema.ts'
 import * as policyGrammarBudgets from '../src/server/core/budgets/run-safety-budgets-policy-grammar.ts'
 import * as nonAuthzBudgets from '../src/server/core/budgets/run-safety-budgets-nonauthz.ts'
 import * as swarmBudgets from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
@@ -27,9 +28,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'OOB_PERSONA_HINT_BUDGETS',
   'ASSISTANT_TURN_TEXT_MAX_CHARS',
   'ASSISTANT_TURN_THINKING_MAX_CHARS',
-  'BRANCH_ECONOMY_DEFAULTS',
-  'BRANCH_ECONOMY_ENV_KEYS',
-  'BRANCH_ECONOMY_HARD_CEILINGS',
   'DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS',
   'DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS',
   'DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS',
@@ -53,12 +51,7 @@ const FACADE_RUNTIME_EXPORTS = [
   'MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS',
   'MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON',
   'LLM_TURN_TIMEOUT_BOUNDS',
-  'MAX_ECHO_LEAVES',
-  'MAX_FK_DEPTH',
-  'MAX_IDENTICAL_REJECTS_PER_BRANCH',
   'MAX_PLAN_EXCHANGES',
-  'MAX_PROOF_MINTS_PER_RUN',
-  'MAX_TOTAL_REJECTS_PER_BRANCH',
   'RESPONSE_DIFF_MAX_TOKENS',
   'ORIGIN_DOWN_HTTP_STATUSES',
   'PATCH_RETEST_SLOT_WALK_BUDGETS',
@@ -112,8 +105,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'parseBoundedBudgetEnv',
   'resolveAssignmentLeaseBudget',
   'resolveBoundedBudgetCap',
-  'resolveBranchEconomyBudgets',
-  'resolveBranchMaxTurns',
   'resolveBrokerPerOriginConcurrencyCap',
   'resolveBrokerPerOriginRpsCap',
   'resolveCodeAuditorSinkScanBudgets',
@@ -174,75 +165,67 @@ test('facade re-exports the egress tunnel lifetime ceiling as a finite DoS bound
   assert.ok(budgets.DEFAULT_MAX_TUNNEL_LIFETIME_MS > 0)
 })
 
-test('moved resolvers read only the tables they are handed', () => {
-  const env = {}
-  const runScale = resolveRunSafetyBudgetsWith(
-    {
-      RUN_SAFETY_BUDGET_DEFAULTS: budgets.RUN_SAFETY_BUDGET_DEFAULTS,
-      RUN_SAFETY_BUDGET_HARD_CEILINGS: budgets.RUN_SAFETY_BUDGET_HARD_CEILINGS,
-      RUN_SAFETY_BUDGET_ENV_KEYS: budgets.RUN_SAFETY_BUDGET_ENV_KEYS,
-      DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN: 7,
-      DEFAULT_MAX_SEALS_PER_RUN: budgets.DEFAULT_MAX_SEALS_PER_RUN,
-      DEFAULT_MAX_SEALS_PER_ENDPOINT: budgets.DEFAULT_MAX_SEALS_PER_ENDPOINT,
-      DEFAULT_MAX_VAULT_ENTRIES: budgets.DEFAULT_MAX_VAULT_ENTRIES,
-      DEFAULT_MAX_SEAL_ATTEMPTS: budgets.DEFAULT_MAX_SEAL_ATTEMPTS,
-      HARD_MAX_COMPOSITE_VERIFIES_PER_RUN: 5,
-      HARD_MAX_SEALS_PER_RUN: budgets.HARD_MAX_SEALS_PER_RUN,
-      HARD_MAX_SEALS_PER_ENDPOINT: budgets.HARD_MAX_SEALS_PER_ENDPOINT,
-      HARD_MAX_VAULT_ENTRIES: budgets.HARD_MAX_VAULT_ENTRIES,
-      HARD_MAX_SEAL_ATTEMPTS: budgets.HARD_MAX_SEAL_ATTEMPTS,
-    } as unknown as Parameters<typeof resolveRunSafetyBudgetsWith>[0],
-    { env },
-  )
+test('sub-modules own their tables and resolvers; the facade re-exports the same bindings (no DI layer)', () => {
+  const owners: ReadonlyArray<Record<string, unknown>> = [
+    runScaleBudgets,
+    whiteBoxBudgets,
+    workloadBudgets,
+  ]
+  const facade: Record<string, unknown> = budgets
+  for (const owner of owners)
+    for (const [name, value] of Object.entries(owner)) {
+      assert.doesNotMatch(name, /With$/, `${name}: no table-injected resolver variant survives`)
+      if (name in facade)
+        assert.equal(facade[name], value, `${name} is re-exported, not re-declared`)
+    }
+  for (const name of [
+    'resolveRunSafetyBudgets',
+    'resolvePolicyModelScanBudget',
+    'resolveRunWorkerConcurrency',
+    'withPrepassRequestCeiling',
+  ])
+    assert.ok(
+      owners.some(o => o[name] === facade[name]),
+      `${name} resolves from its owning sub-module`,
+    )
   assert.equal(
-    runScale.maxCompositeVerifiesPerRun,
-    5,
-    'injected default is clamped by the injected hard ceiling',
+    budgets.MAX_PLAN_EXCHANGES,
+    64,
+    'the one live C11 plan-exchange ceiling keeps its value',
   )
-  assert.equal(runScale.maxSealsPerRun, budgets.resolveRunSafetyBudgets({ env }).maxSealsPerRun)
-
-  const branch = resolveBranchEconomyBudgetsWith(
-    {
-      BRANCH_ECONOMY_DEFAULTS: budgets.BRANCH_ECONOMY_DEFAULTS,
-      BRANCH_ECONOMY_HARD_CEILINGS: budgets.BRANCH_ECONOMY_HARD_CEILINGS,
-      BRANCH_ECONOMY_ENV_KEYS: budgets.BRANCH_ECONOMY_ENV_KEYS,
-      MAX_IDENTICAL_REJECTS_PER_BRANCH: 3,
-      MAX_TOTAL_REJECTS_PER_BRANCH: budgets.MAX_TOTAL_REJECTS_PER_BRANCH,
-      MAX_PLAN_EXCHANGES: budgets.MAX_PLAN_EXCHANGES,
-      MAX_ECHO_LEAVES: budgets.MAX_ECHO_LEAVES,
-      MAX_FK_DEPTH: budgets.MAX_FK_DEPTH,
-      MAX_PROOF_MINTS_PER_RUN: budgets.MAX_PROOF_MINTS_PER_RUN,
-    } as unknown as Parameters<typeof resolveBranchEconomyBudgetsWith>[0],
-    { env },
-  )
-  assert.deepEqual(branch, {
-    ...budgets.resolveBranchEconomyBudgets({ env }),
-    maxIdenticalRejects: 3,
-  })
-
-  const whiteBoxTables = {
-    DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS: budgets.DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS,
-    DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS: budgets.DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
-    DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS: budgets.DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS,
-    POLICY_MODEL_SCAN_DEFAULTS: { ...budgets.POLICY_MODEL_SCAN_DEFAULTS, maxRules: 12 },
-    POLICY_MODEL_SCAN_HARD_CEILINGS: budgets.POLICY_MODEL_SCAN_HARD_CEILINGS,
-    POLICY_MODEL_SCAN_ENV_KEYS: budgets.POLICY_MODEL_SCAN_ENV_KEYS,
-  } as unknown as Parameters<typeof resolvePolicyModelScanBudgetWith>[0]
-  assert.equal(resolvePolicyModelScanBudgetWith(whiteBoxTables, { env }).maxRules, 12)
+  for (const retired of [
+    'resolveBranchEconomyBudgets',
+    'resolveBranchMaxTurns',
+    'BRANCH_ECONOMY_DEFAULTS',
+  ])
+    assert.ok(!(retired in budgets), `${retired}: dead branch-economy surface stays deleted`)
+  assert.equal(budgets.DEFAULT_MAX_SEALS_PER_RUN, budgets.RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun)
   assert.equal(
-    budgets.resolvePolicyModelScanBudget({ env }).maxRules,
-    budgets.POLICY_MODEL_SCAN_DEFAULTS.maxRules,
+    budgets.HARD_MAX_SEAL_ATTEMPTS,
+    budgets.RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAttempts,
+  )
+})
+
+test('KOVO_WORKER_CONCURRENCY has one env-name source shared by budgets and target-load parsing', () => {
+  assert.equal(
+    budgets.RUN_WORKER_CONCURRENCY_ENV_KEYS.workerConcurrency,
+    TARGET_LOAD_ENV_KEYS.workerConcurrency,
+  )
+  const env = { [TARGET_LOAD_ENV_KEYS.workerConcurrency]: '3' }
+  assert.deepEqual(
+    [
+      budgets.resolveRunWorkerConcurrency({ env }).concurrency,
+      budgets.resolveRunWorkerConcurrency({ env }).source,
+    ],
+    [3, 'env'],
   )
 })
 
 test('moved resolvers default to the live process env when no env is passed', () => {
   const sealsKey = budgets.RUN_SAFETY_BUDGET_ENV_KEYS.maxSealsPerRun
-  const turnsKey = budgets.BRANCH_ECONOMY_ENV_KEYS.maxTurns
-  withLiveEnv({ [sealsKey]: '77', [turnsKey]: '11' }, () => {
+  withLiveEnv({ [sealsKey]: '77' }, () => {
     assert.equal(budgets.resolveRunSafetyBudgets().maxSealsPerRun, 77)
     assert.equal(resolveCapPrimitive(undefined, sealsKey, 1, 1_000), 77)
-    assert.equal(budgets.resolveBranchMaxTurns(), 11)
-    assert.equal(budgets.resolveBranchEconomyBudgets().maxTurns, 11)
     assert.equal(
       budgets.resolveRunSafetyBudgets({ env: {} }).maxSealsPerRun,
       budgets.DEFAULT_MAX_SEALS_PER_RUN,

@@ -77,6 +77,8 @@ export interface RetestTranscript {
   allPolls: HostAsyncPollRecord[]
   extraPreCtrl: string[]
   extraPostRb: string[]
+  /** Fresh replays of the text-export owner-corroboration reads (dedicated kernel channel). */
+  extraCorrob: string[]
   hopResults: CompositeHopReplaySummary[]
   priorHops: Record<string, CompositeHopReplaySummary>
   hopArtifacts: Map<string, HopArt>
@@ -92,6 +94,7 @@ export function createRetestTranscript(): RetestTranscript {
     allPolls: [],
     extraPreCtrl: [],
     extraPostRb: [],
+    extraCorrob: [],
     hopResults: [],
     priorHops: {},
     hopArtifacts: new Map<string, HopArt>(),
@@ -553,6 +556,9 @@ export function buildReplayedCompositeReceipt(
       postChainReadbackExchangeIds: st.extraPostRb.length
         ? [...new Set(st.extraPostRb)]
         : ti.postChainReadbackExchangeIds.map(remapEx).filter(id => exById.has(id)),
+      textExportCorroborationExchangeIds: st.extraCorrob.length
+        ? [...new Set(st.extraCorrob)]
+        : (ti.textExportCorroborationExchangeIds ?? []).map(remapEx).filter(id => exById.has(id)),
       ...(ti.proofReceipt
         ? {
             proofReceipt: {

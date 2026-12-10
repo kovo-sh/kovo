@@ -25,9 +25,12 @@ import {
   RequestCarrierError,
 } from '../../protocol/request-body-encoder.ts'
 import { ProveHttpBodyError } from '../coding-prove/prove-http-body.ts'
+import { paramMapFromArmArgs } from '../coding-prove/prove-exchange-custody.ts'
 import { binaryCarrierBodyOf } from '../coding-prove/prove-wire-body.ts'
-import { armRequestDocumentOf } from './arm-request-document.ts'
 import type { OobPersonaMetadata } from './oob-persona-eligibility.ts'
+
+/** Moved to the production `coding-prove` custody module; re-exported for the inline prove callers. */
+export { paramMapFromArmArgs }
 
 /** Received argument key names (never values) for shape diagnostics. */
 export function describeArgKeys(rec: Record<string, unknown>): string {
@@ -557,61 +560,6 @@ export function renderTemplateStrings(
 export function hasAnyPlaceholder(value: unknown, placeholders: readonly string[]): boolean {
   const serialized = typeof value === 'string' ? value : JSON.stringify(value ?? '')
   return placeholders.some(p => serialized.includes(p))
-}
-
-/**
- * Physical JSON nesting bound for {@link paramMapFromArmArgs}: deep enough that nested filter arrays
- * (`body:query.filters[0].values[0]`, leaf depth 5) keep their leaves; deeper leaves are not parameters.
- */
-const MAX_ARM_PARAM_FLATTEN_DEPTH = 8
-
-/**
- * Flat param map of a normalized arm: raw URL query params (`k`) plus `body:<path>` leaves of its structured request
- * document (`armRequestDocumentOf`: JSON / form / multipart body, or the GET-carried tRPC `input` / GraphQL document,
- * whose raw query keys it replaces), so a captured slot resolves identically on every carrier.
- */
-export function paramMapFromArmArgs(armArgs: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {}
-  const pathStr = String(armArgs.path ?? '/')
-  const qIdx = pathStr.indexOf('?')
-  const doc = armRequestDocumentOf({ ...armArgs, path: pathStr })
-  if (qIdx >= 0) {
-    for (const [k, v] of new URLSearchParams(pathStr.slice(qIdx + 1)).entries()) {
-      if (!doc?.queryKeys.includes(k)) out[k] = v
-    }
-  }
-  if (!doc) return out
-  if (doc.carrier === 'text') {
-    out['body:$'] = String(doc.document)
-    return out
-  }
-  // JSON objects and arrays flatten alike (`body:[0].f`), matching the host request-param extractor.
-  const flatten = (val: unknown, prefix = '', depth = 0): void => {
-    if (depth > MAX_ARM_PARAM_FLATTEN_DEPTH || val === null || val === undefined) return
-    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-      out[`body:${prefix || '$'}`] = String(val)
-      return
-    }
-    if (Array.isArray(val)) {
-      val.slice(0, 16).forEach((item, idx) => flatten(item, `${prefix}[${idx}]`, depth + 1))
-      return
-    }
-    if (typeof val === 'object') {
-      for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
-        flatten(child, prefix ? `${prefix}.${k}` : k, depth + 1)
-      }
-    }
-  }
-  if (doc.carrier === 'json' || doc.carrier === 'query_input' || doc.carrier === 'query_envelope') {
-    flatten(doc.document)
-    return out
-  }
-  // Form / multipart fields: one leaf per field (a repeated field reads its last value).
-  for (const [k, v] of Object.entries(doc.document as Record<string, unknown>)) {
-    const last = Array.isArray(v) ? v.at(-1) : v
-    if (last !== undefined && last !== null) out[`body:${k}`] = String(last)
-  }
-  return out
 }
 
 export function checkArmIdentityParity(

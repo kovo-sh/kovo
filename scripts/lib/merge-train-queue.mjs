@@ -48,9 +48,11 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { waitForTicket } from './merge-train-dag-wait.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
+import * as size from './merge-train-batch-size.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
@@ -237,31 +239,31 @@ export function enqueueBranch(
 }
 
 /**
- * Atomically claim up to `max` queued tickets (oldest first) for ONE rolling cycle. In-flight claims held
- * by a dead consumer are reclaimed first. A ready critical ticket is claimed ALONE (merge-train-priority.mts
- * lane rules). Returns the claimed tickets (copies).
+ * Atomically claim up to min(`max`, adaptive N, pass-rate size) queued tickets (oldest first) for ONE rolling cycle
+ * (merge-train-batch-size.mts; logs BATCH_SIZE). Dead-claimant in-flight tickets are reclaimed first (RECLAIMED).
+ * A ready critical ticket is claimed ALONE (merge-train-priority.mts lane rules). Returns copies of the claims.
  */
 export function dequeueReadyBatch({
   file = queuePath(),
   max = Infinity,
   claimant = process.pid,
+  now = Date.now,
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
-    for (const e of q.entries) {
-      if (e.state === 'in_flight' && !pidAlive(e.claimedBy))
-        Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at })
-    }
+    for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
     const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
+    const bound = size.sizeReadyBatch(q.entries, size.queueAdaptiveSize(q), now())
     const { lane: picked, picked: ready } = lane.selectPriorityBatch(
       queued,
       lane.queueLastLane(q),
-      max,
+      Math.min(max, bound.n),
     )
     if (ready.length) {
       q.lastLane = picked
+      if (picked === 'normal') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
         `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
       )
@@ -432,6 +434,7 @@ function failureRecord(claim, patch, bucket, mainSha) {
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; conflict / base-moved / gate-unavailable -> re-queued (until MAX_ATTEMPTS);
  * red-main / MAIN_RED / dry-run -> re-queued without spending an attempt; everything else -> failed.
+ * Also folds a normal-lane batch's outcome into the adaptive batch size (`q.batchSize`, BATCH_ADAPT).
  */
 export function applyBatchResults(claimed, results, { file = queuePath(), mainSha }) {
   const byBranch = new Map((results || []).map(r => [r.branch, r]))
@@ -451,6 +454,8 @@ export function applyBatchResults(claimed, results, { file = queuePath(), mainSh
       if (settle(q, c.branch, c.sha, patch)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
+    const adapt = size.recordBatchOutcome(q, claimed, results || [])
+    if (adapt) log(adapt)
     return out
   })
 }
@@ -793,7 +798,11 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           output = err
         }
         if (output.stderr) say(output.stderr.trimEnd())
-        return JSON.parse(output.stdout)
+        try {
+          return JSON.parse(output.stdout)
+        } catch (err) {
+          return { status: 'CYCLE_FAILED', error: `unparseable sweep summary: ${err.message}` }
+        }
       })
       .finally(() => {
         tick = undefined
@@ -811,37 +820,23 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       ...(exit ? { summary: line } : {}),
     }
   }
-  async function wait(branch, sha) {
-    const deadline = Date.now() + lockTimeoutMs
-    let sweep
-    for (;;) {
-      const ticket = readQueue(file).entries.find(e => e.branch === branch)
-      if (ticket?.sha !== sha) return outcome(branch, 'UNRESOLVED', 1, 'queued head was replaced')
-      if (ticket.state === 'landed' || ticket.state === 'failed')
-        return outcome(
-          branch,
-          ticket.status,
-          Number(ticket.state === 'failed'),
-          ticket.reason,
-          ticket.logPath,
-        )
-      if (sweep?.status === 'BLOCKED_RED_LOCK')
-        return outcome(branch, 'BLOCKED_RED_MAIN', 1, sweep.redLock)
-      if (sweep?.status === 'CYCLE_FAILED' || sweep?.status === 'STOPPED')
-        return outcome(
-          branch,
-          'UNRESOLVED',
-          1,
-          sweep.error || 'merge train stopped before settlement',
-        )
-      if (sweep?.status === 'LOCK_BUSY' || sweep?.status === 'IDLE') {
-        if (Date.now() >= deadline)
-          return outcome(branch, 'LOCK_TIMEOUT', 1, 'merge train consumer lock stayed busy')
-        await delay(lockPollMs)
-      }
-      sweep = await kick()
-    }
-  }
+  // Same path merge-queue-daemon.mjs checks (its child inherits `env`); never kick a sweep while present.
+  const redLockFile = join(
+    env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
+    'main-red.lock',
+  )
+  const wait = (branch, sha) =>
+    waitForTicket(branch, sha, {
+      readTicket: b => readQueue(file).entries.find(e => e.branch === b),
+      redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
+      kick,
+      outcome,
+      say,
+      now: Date.now,
+      sleep: delay,
+      lockTimeoutMs,
+      lockPollMs,
+    })
   return {
     async enqueue(branch, { stream, preflightVerified }) {
       const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])

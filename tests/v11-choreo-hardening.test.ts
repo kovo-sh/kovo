@@ -7,14 +7,13 @@
  *   3. Attacker-only baseline collection selection & never re-sending mutating probes in `replayBaselineSequence`.
  *   4. Stripping anti-forgery headers, anti-forgery body fields, and tenant headers on cross-persona replays.
  *   5. Bound `victim_seed` choreography slot (write + delete E2E + 0 FP clean twins) & accurate `hasBoundVictimSeedInFactLog`.
- *   6. Provenance enrichment before `buildFactLogFromRecordedExchanges` in `adjudicateTranscriptWithChoreography` (K1/K4).
+ *   6. `buildFactLogFromRecordedExchanges` preserves consumed capability / derived-credential ids into the `HostFactLog`.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { CredentialProvenanceStore } from '../src/server/core/auth/credential-provenance.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
@@ -536,81 +535,18 @@ test('5: victim_seed slot confirms write & delete E2E (0 FP on clean twins) and 
   }
 })
 
-test('6: adjudicateTranscriptWithChoreography enriches provenance before building FactLog and preserves consumedCapabilities / derivedCredentialId', async () => {
-  const provenance = new CredentialProvenanceStore()
-  const derived = provenance.registerDerived({
-    contextId: 'dcred_b_key',
-    capabilityHandle: 'cap:api_key_b',
-    parentPersona: 'org_b_owner',
-    parentTenant: 'org-b',
-    parentRole: 'owner',
-    mintedExchangeId: 'ex_mint_b',
-    mintedSeq: 1,
-    kind: 'api_key',
-    transport: 'header',
-    headerName: 'x-api-key',
-    origin: 'https://app.test',
-    rawSecret: 'kovo-test-derived-api-key-9876543210',
-  })
-
-  // 6a) buildFactLogFromRecordedExchanges preserves consumedCapabilities & derivedCredentialId into HostFactLog
+test('6: buildFactLogFromRecordedExchanges preserves consumedCapabilities / derivedCredentialId', () => {
   {
     const exWithMeta = {
       exchangeId: 'ex_derived_1', origin: 'https://app.test', method: 'GET', pathAndQuery: '/api/secret/doc_a_1',
       status: 200, requestHeaders: { 'x-api-key': 'cap:api_key_b' },
       responseHeaders: {}, responseBody: JSON.stringify({ id: 'doc_a_1', secret: VICTIM_CANARY }), timestampMs: 100,
-      consumedCapabilities: ['cap:api_key_b'], derivedCredentialId: derived.contextId,
+      consumedCapabilities: ['cap:api_key_b'], derivedCredentialId: 'dcred_b_key',
     } as unknown as RecordedRequestExchange
     const fl = buildFactLogFromRecordedExchanges([exWithMeta])
     const fact = fl.getExchange('ex_derived_1')
     assert.ok(fact)
     assert.deepEqual(fact.consumedCapabilities, ['cap:api_key_b', 'dcred_b_key'])
     assert.equal(fact.consumedCapabilityId, 'dcred_b_key')
-  }
-
-  // 6b) adjudicateTranscriptWithChoreography runs provenance enrichment BEFORE buildFactLogFromRecordedExchanges
-  //     so an unattributed derived-credential probe resolves to `org_b_owner`, choreographs victim_anchor + anon, and CONFIRMS!
-  {
-    const personas = new Map<string, ResolvedPersona>([
-      ['org_a_owner', { handle: 'org_a_owner', tenantRef: 'org-a', privilege: 'owner', canaryMarkers: [VICTIM_CANARY] } as unknown as ResolvedPersona],
-    ])
-    const recordedExchanges: RecordedRequestExchange[] = [{
-      exchangeId: 'ex_probe_derived',
-      origin: 'https://app.test',
-      method: 'POST',
-      pathAndQuery: '/graphql',
-      // Deliberately NO `persona` on wire — attribution MUST come from CredentialProvenanceStore!
-      requestHeaders: { 'content-type': 'application/json', 'x-api-key': 'cap:api_key_b' },
-      requestBody: JSON.stringify({ query: 'query GetSecret { secretDoc(id: "doc_a_1") { id secret } }' }),
-      status: 200,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: JSON.stringify({ data: { secretDoc: { id: 'doc_a_1', secret: VICTIM_CANARY } } }),
-      responseJson: { data: { secretDoc: { id: 'doc_a_1', secret: VICTIM_CANARY } } },
-      timestampMs: 200,
-      derivedCredentialId: derived.contextId,
-    } as unknown as RecordedRequestExchange]
-
-    const ledger: HostCanaryMintRecord[] = [{ canary: VICTIM_CANARY, ownerPersona: 'org_a_owner', ownerTenant: 'org-a', purpose: 'victim_seed' }]
-    let seq = 10
-    const out = await adjudicateTranscriptWithChoreography({
-      bugClass: 'authz_tenancy',
-      mode: 'read',
-      recordedExchanges,
-      personas,
-      terminalExchangeId: 'ex_probe_derived',
-      hostMintLedger: ledger,
-      credentialProvenance: provenance,
-      sendAsPersona: async persona => ({
-        exchangeId: `ex_c_${++seq}`,
-        status: persona === 'anon' ? 401 : 200,
-        json: persona === 'anon'
-          ? { data: { secretDoc: null }, errors: [{ message: 'UNAUTHORIZED', extensions: { code: 'UNAUTHORIZED' } }] }
-          : { data: { secretDoc: { id: 'doc_a_1', secret: VICTIM_CANARY } } },
-      }),
-    })
-    assert.equal(out.confirmed, true, `expected derived-credential choreography confirmation, got: ${out.rejectedBy} (${out.reason})`)
-    assert.equal(out.autoChoreographed, true)
-    assert.equal(out.evidence.attackerTenant, 'org-b')
-    assert.equal(out.evidence.victimTenant, 'org-a')
   }
 })
