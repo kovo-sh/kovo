@@ -1,4 +1,3 @@
-import { SENSITIVE_HTTP_HEADER_RE } from '../../../secret-redaction.ts'
 import {
   type JsonLeafScrub,
   type JsonSubtreeAction,
@@ -8,7 +7,6 @@ import {
   redactSignedUrlQueryParams,
   secretJsonScrub,
 } from './redact-heuristic.ts'
-import { redactHost } from './redact-host.ts'
 import { redactPii, zdrJsonScrub } from './redact-pii.ts'
 import type { NamedSecret } from './redact-types.ts'
 
@@ -88,11 +86,6 @@ export function redactExportText(text: string, policy: RedactionPolicy): string 
   const chunks = splitForRedaction(text)
   if (chunks.length === 1) return redactExportChunk(text, policy)
   return chunks.map(chunk => redactExportChunk(chunk, policy)).join('')
-}
-
-/** True for object keys whose whole value subtree is credential material (shared host key grammar + HTTP headers). */
-export function isSensitiveExportKey(key: string): boolean {
-  return redactHost().sensitiveCredentialKeyPattern.test(key) || SENSITIVE_HTTP_HEADER_RE.test(key)
 }
 
 /**
