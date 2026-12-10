@@ -72,7 +72,8 @@ describe('BH27 phantom-persona identity laundering', () => {
       script: `await kovo.http('tenant-b-admin', { method: 'GET', url: '/api/x' });`,
     })
     assert.equal(unknown.confirmed, false)
-    assert.equal(unknown.reasonCode, 'sandbox_api_misuse')
+    assert.equal(unknown.failedStage, 'sandbox_api_misuse')
+    assert.equal(unknown.reasonCode, 'unknown_persona')
     assert.match(unknown.hint ?? '', /unknown_persona/)
     assert.deepEqual(sent, [], 'unknown persona must never reach the transport')
 
@@ -80,7 +81,8 @@ describe('BH27 phantom-persona identity laundering', () => {
       oracle: 'tenancy_canary',
       script: `const r = await kovo.http('anon', { method: 'GET', url: '/api/x' }); if (r.status !== 200) throw new Error('x')`,
     })
-    assert.notEqual(alias.reasonCode, 'sandbox_api_misuse')
+    assert.notEqual(alias.failedStage, 'sandbox_api_misuse')
+    assert.notEqual(alias.reasonCode, 'unknown_persona')
     assert.ok(sent.length > 0 && sent.every(p => p === 'anonymous'), 'alias canonicalised')
   })
 })
