@@ -225,9 +225,19 @@ const pickReason = (r: SpawnResult, d: Record<string, unknown> | null): string =
   typeof d?.reason === 'string' ? d.reason : `no decision exit=${r.status ?? 'signal'}`
 
 /**
+ * `localRatio` as a `pick --min-headroom` value: clamped to 0..1 and rounded DOWN to 4 decimals, so a remote whose
+ * measured headroom is >= local's never fails the floor on rounding.
+ */
+const pinnedFloorArg = (localRatio: number): string =>
+  String(Math.floor(Math.min(1, Math.max(0, localRatio)) * 1e4) / 1e4)
+
+/**
  * A `pool_saturated` remote-only pick: the least-loaded remote still beats a dispatcher host with less headroom.
- * Place on `bestNode` (lease-recording pinned pick) when its headroom >= local's; local when local's headroom is
- * unknown or higher. A declined pinned pick waits for remote headroom (`waitForRemote`) rather than loading local.
+ * Place on `bestNode` when its headroom >= local's: a lease-recording pinned pick whose admission floor is the
+ * dispatcher host's headroom (`--min-headroom`), since `bestNode` already failed the job's own tier floor and would
+ * be declined again by it. The transaction re-checks the node's headroom (and cores/RAM fit) against that bar.
+ * Local when local's headroom is unknown or higher. A declined pinned pick waits for remote headroom
+ * (`waitForRemote`) rather than loading local.
  */
 function placeSaturated(
   job: PostJobRef,
@@ -240,16 +250,8 @@ function placeSaturated(
   if (localRatio === null || best.ratio < localRatio)
     return local(`pick: pool_saturated; ${ratios}`)
   const leasePid = String(process.pid)
-  const pinned = [
-    'pick',
-    '--job',
-    kind,
-    '--node-name',
-    best.node,
-    '--lease-pid',
-    leasePid,
-    '--json',
-  ]
+  const pinned = ['pick', '--job', kind, '--node-name', best.node, '--lease-pid', leasePid]
+  pinned.push('--min-headroom', pinnedFloorArg(localRatio), '--json')
   const p = remoteOf(lastJsonLine(scheduler(c, pinned).stdout))
   if (p !== null) return remote(p, `saturated_least_loaded (${ratios})`)
   return waitForRemote(job, kind, c, localRatio, best.ratio)

@@ -44,6 +44,7 @@
  *   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
  *   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
  *        [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+ *        [--min-headroom <ratio>]   (admission floor override, 0..1; default: the job's admissionFloor tier)
  *   node scripts/pool-scheduler.mjs release --lease-id <id>
  *   node scripts/pool-scheduler.mjs renew --lease-id <id>   (exit 0 renewed, 3 lease gone)
  *     (exit 0 = placed, 3 = wait / no eligible node, 2 = usage error)
@@ -1157,6 +1158,7 @@ export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
       [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+      [--min-headroom <ratio>]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs gc [--node-name <name>] [--dry-run] [--json]
@@ -1207,6 +1209,7 @@ export function parseCliArgs(argv) {
     leaseTtlMs: undefined,
     leaseId: undefined,
     requiredCap: undefined,
+    minHeadroom: undefined,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -1243,6 +1246,11 @@ export function parseCliArgs(argv) {
     else if (flag === '--node-name') opts.nodeName = take()
     else if (flag === '--exclude-node') opts.excludeNode = take()
     else if (flag === '--require-cap') opts.requiredCap = assertNodeCapability(take(), PoolConfigError)
+    else if (flag === '--min-headroom') {
+      const v = take()
+      if (!/^(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)$/.test(v)) throw new PoolConfigError(`--min-headroom must be a ratio 0..1 (got "${v}")`)
+      opts.minHeadroom = Number(v)
+    }
     else if (flag === '--ssh-timeout-ms') {
       const v = take()
       if (!/^[1-9]\d{2,5}$/.test(v)) throw new PoolConfigError(`--ssh-timeout-ms must be 100..999999 (got "${v}")`)
@@ -1255,6 +1263,7 @@ export function parseCliArgs(argv) {
   for (const n of [opts.nodeName, opts.excludeNode]) {
     if (n !== undefined && !NODE_NAME_RE.test(n)) throw new PoolConfigError(`invalid node name ${JSON.stringify(n)}`)
   }
+  if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
   if (opts.cmd === 'pick') {
     if (!opts.job) throw new PoolConfigError('pick requires --job <kind>')
     resolveProfile(opts.job)
@@ -1335,18 +1344,21 @@ let memoryLeaseStore = null
  * `pick`: ONE pool-leases transaction (the same accounting run-batch and pool-daemon use): live leases folded with
  * the turbo model (`leaseInflight`), pending container reservations (`withContainerReservations`), select, record.
  * `--dry-run` / `--no-lease` select against leases without recording; `--node-name` pins the candidates to one node and
- * `--exclude-node` drops one (name or ssh host; bisect pins / sibling retries). A disabled file ledger falls back to a
+ * `--exclude-node` drops one (name or ssh host; bisect pins / sibling retries). `--min-headroom` replaces the job's
+ * admission floor inside the same transaction (a pinned pick that only has to beat a caller-measured bar, e.g. the
+ * post-job saturated fallback's dispatcher headroom). A disabled file ledger falls back to a
  * process-local memory store; a ledger error is a `lease_ledger_unavailable` wait, never a lease-less placement.
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const { job, dryRun = false, noLease = false, leasePid, leaseTtlMs: ttlOverride, nodeName, excludeNode, requiredCap } = opts
+  const floor = opts.minHeadroom === undefined ? {} : { minHeadroom: opts.minHeadroom }
   const prof = resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
   const nodes = (Array.isArray(state) ? state : state?.nodes ?? [])
     .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
   const select = ({ lastPlacedAt, leases }) =>
-    selectNode(withContainerReservations(nodes, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap })
+    selectNode(withContainerReservations(nodes, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, ...floor })
   const lease = dryRun || noLease
     ? null
     : () => ({

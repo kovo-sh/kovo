@@ -4,15 +4,28 @@
  * places on the remote through a lease-recording pinned pick when it has at least as much headroom; when that pinned
  * pick declines it waits (re-running the remote-only pick each INFLIGHT_RAMP_MS, up to the kind's lease TTL) instead
  * of loading the busier local host. Every other wait reason, and every pre-pick short-circuit, keeps the local
- * placement. Scripted scheduler via the injected spawnSync; fake clock (no real sleeping).
+ * placement. Scripted scheduler via the injected spawnSync; fake clock (no real sleeping). Plus the REAL
+ * pool-scheduler.mjs (pickWithLeases -> selectNode) over an ssh shim reporting a saturated node: the pinned pick must
+ * clear the dispatcher-headroom floor (`--min-headroom`), not the job tier floor `bestNode` failed.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { SpawnSyncOptions } from 'node:child_process'
+import { spawnSync as nodeSpawnSync, type SpawnSyncOptions } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const SCHEDULER = join(REPO_ROOT, 'scripts/pool-scheduler.mjs')
 const pjp = await import(pathToFileURL(join(REPO_ROOT, 'scripts/lib/post-job-placement.mts')).href)
 const { INFLIGHT_RAMP_MS } = await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/pool-headroom.mjs')).href
@@ -98,6 +111,7 @@ describe('post-job placement on a saturated pool', () => {
     assert.equal(pinned[pinned.indexOf('--node-name') + 1], NODE)
     assert.equal(pinned[pinned.indexOf('--job') + 1], KIND)
     assert.equal(pinned[pinned.indexOf('--lease-pid') + 1], String(process.pid))
+    assert.equal(pinned[pinned.indexOf('--min-headroom') + 1], '0.1', 'floor = local headroom')
     assert.ok(!pinned.includes('--dry-run') && !pinned.includes('--no-lease'))
     assert.deepEqual(s.calls[3], ['release', '--lease-id', 'lease-9', '--json'])
     assert.deepEqual(lines, [
@@ -207,5 +221,131 @@ describe('post-job placement on a saturated pool', () => {
     const inTest = place(undefined, testEnv)
     assert.deepEqual(inTest.p, { where: 'local', why: 'test-context' })
     assert.deepEqual(s.calls, [])
+  })
+})
+
+/** 64 cores, load 46: effectiveFreeRatio 0.154 (below the 0.22 tier floor; cores/RAM still fit) -> pool_saturated. */
+const SATURATED_PROBE = '46.00 46.00 64 268435456 268435456 1 1 1 0'
+const SATURATED_RATIO = 0.154
+
+/** A pool of `local` + NODE where NODE is reached through an ssh shim whose probe reports SATURATED_PROBE. */
+function saturatedPool(): { env: NodeJS.ProcessEnv; leases: string; dispose: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'pjp-saturated-'))
+  mkdirSync(join(dir, 'bin'))
+  const ssh = join(dir, 'bin', 'ssh')
+  const strip =
+    'while [[ $# -gt 0 ]]; do case "$1" in -o) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done'
+  const probe = `if [[ "$*" == *"KOVO_POOL_PROBE=1"* ]]; then echo '${SATURATED_PROBE}'; exit 0; fi`
+  writeFileSync(ssh, `#!/usr/bin/env bash\n${strip}\nshift\n${probe}\nexit 255\n`)
+  chmodSync(ssh, 0o755)
+  const leases = join(dir, 'pool-leases.json')
+  const env: NodeJS.ProcessEnv = {
+    ...ENV,
+    KOVO_SSH_BIN: ssh,
+    KOVO_COMPUTE_POOL: `local,${NODE}`,
+    KOVO_POOL_LEASES_PATH: leases,
+    KOVO_POOL_LEASES_OFF: '',
+  }
+  return { env, leases, dispose: () => rmSync(dir, { recursive: true, force: true }) }
+}
+const activeLeases = (path: string): unknown[] =>
+  existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).leases : []
+
+describe('saturated fallback against the real pool-scheduler', () => {
+  const pick = (env: NodeJS.ProcessEnv, extra: string[]) => {
+    const args = [SCHEDULER, 'pick', '--job', KIND, '--lease-pid', String(process.pid), ...extra]
+    const r = nodeSpawnSync(process.execPath, [...args, '--json'], {
+      cwd: REPO_ROOT,
+      env,
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
+    return { status: r.status, d: JSON.parse(r.stdout.trim().split('\n').pop() ?? 'null') }
+  }
+
+  test('pick --node-name keeps the tier floor; --min-headroom replaces it inside the lease transaction', t => {
+    const pool = saturatedPool()
+    t.after(pool.dispose)
+    const remoteOnly = pick(pool.env, ['--exclude-node', 'local'])
+    assert.equal(remoteOnly.status, 3)
+    assert.deepEqual(
+      [remoteOnly.d.reason, remoteOnly.d.bestNode, remoteOnly.d.bestHeadroom],
+      ['pool_saturated', NODE, SATURATED_RATIO],
+    )
+    const tierFloor = pick(pool.env, ['--node-name', NODE])
+    assert.equal(
+      tierFloor.d.reason,
+      'pool_saturated',
+      'the same node against the same floor waits again',
+    )
+    const aboveNode = pick(pool.env, ['--node-name', NODE, '--min-headroom', '0.2'])
+    assert.equal(aboveNode.d.action, 'wait', 'a floor above the node headroom is still enforced')
+    assert.equal(activeLeases(pool.leases).length, 0)
+    const belowNode = pick(pool.env, ['--node-name', NODE, '--min-headroom', '0.1'])
+    assert.equal(belowNode.status, 0)
+    assert.deepEqual([belowNode.d.action, belowNode.d.node], ['place', NODE])
+    assert.equal(typeof belowNode.d.leaseId, 'string')
+    assert.equal(activeLeases(pool.leases).length, 1, 'the pinned placement records its lease')
+  })
+
+  test('--min-headroom is validated and pick-only', () => {
+    for (const bad of [
+      ['pick', '--job', KIND, '--min-headroom', '1.5'],
+      ['pick', '--job', KIND, '--min-headroom', '-0.1'],
+      ['pick', '--job', KIND, '--min-headroom', '1e-3'],
+      ['status', '--min-headroom', '0.1'],
+    ]) {
+      const r = nodeSpawnSync(process.execPath, [SCHEDULER, ...bad], { encoding: 'utf8', env: ENV })
+      assert.equal(r.status, 2, bad.join(' '))
+      assert.match(r.stderr, /--min-headroom/)
+    }
+  })
+
+  /** Real scheduler for pick/release; `status --json` scripted to pin the dispatcher host's headroom. */
+  const realSchedulerWithLocal = (localRatio: number) => {
+    const subs: string[] = []
+    const spawn = (cmd: string, args: string[], opts: SpawnSyncOptions): Res => {
+      subs.push(String(args[1]))
+      if (args[1] === 'status') {
+        return { status: 0, stdout: `${JSON.stringify(statusWithLocal(localRatio))}\n` }
+      }
+      const r = nodeSpawnSync(cmd, args, { ...opts, encoding: 'utf8', timeout: 20_000 })
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr }
+    }
+    return { spawn, subs }
+  }
+
+  test('local headroom below the saturated remote: placed remote via the pinned pick, lease released', t => {
+    const pool = saturatedPool()
+    t.after(pool.dispose)
+    const s = realSchedulerWithLocal(0.1)
+    let leasesWhileRunning: unknown[] = []
+    const lines: string[] = []
+    const p = pjp.withPostJobPlacement(
+      JOB,
+      KIND,
+      { repoRoot: REPO_ROOT, env: pool.env, say: (l: string) => lines.push(l), spawnSync: s.spawn },
+      (placed: unknown) => {
+        leasesWhileRunning = activeLeases(pool.leases)
+        return placed
+      },
+    )
+    assert.deepEqual([p.where, p.node, p.host], ['remote', NODE, NODE], JSON.stringify(p))
+    assert.equal(typeof p.leaseId, 'string')
+    assert.deepEqual(s.subs, ['pick', 'status', 'pick', 'release'])
+    assert.equal(leasesWhileRunning.length, 1)
+    assert.equal(activeLeases(pool.leases).length, 0, 'lease released after the run')
+    assert.deepEqual(lines, [
+      logLine(`host=${NODE} reason=saturated_least_loaded (local=0.10 best=0.15)`),
+    ])
+  })
+
+  test('local headroom above the saturated remote: stays local, no pinned pick', t => {
+    const pool = saturatedPool()
+    t.after(pool.dispose)
+    const s = realSchedulerWithLocal(0.3)
+    const { p } = place(s.spawn, pool.env)
+    assert.deepEqual(p, { where: 'local', why: 'pick: pool_saturated; local=0.30 best=0.15' })
+    assert.deepEqual(s.subs, ['pick', 'status'])
   })
 })
