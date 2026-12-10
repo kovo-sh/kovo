@@ -415,6 +415,7 @@ describe('single settlement', () => {
             run: id => ({ id, approvedPersonaIds: [] }),
           },
           swarmRuntime: {
+            persistSwarmLead: () => {}, // no durable run board in this harness
             factLog: createHostFactLog(),
             persistHostConfirmedReceipt: r => (
               receipts.push(r),

@@ -45,6 +45,7 @@ function stopRuntime(metrics: LiveCellCounters['metrics']): ArenaStopRuntime {
     allowedOrigins: [target],
     broker: { send: offline, factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: offline,
       listOracles: () => [],
       runProofScript: offline,

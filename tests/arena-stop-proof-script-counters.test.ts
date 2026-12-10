@@ -87,6 +87,7 @@ test('signal stop counts final seam verdicts once, including a separate direct p
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog,
           persistHostConfirmedReceipt: bindHostReceiptPersistence({
             sink: {

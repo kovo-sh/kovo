@@ -213,6 +213,7 @@ function seamRuntime(): RuntimeUnderTest {
     hostRolePremises: [],
     principals: [principal('victim', 'tenant-a'), principal('peer', 'tenant-b')],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       // The run log the egress records into: sibling-free, so `priorRunGrants` stay empty and the window is quiesced.
       factLog,
       personas: new Map([

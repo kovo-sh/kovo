@@ -19,6 +19,9 @@
  *                         port (`guardAnchors`: `--guard-anchor`, `kovo.bind({ guardAnchor })` or the auto-resolved
  *                         route guard), both judged inside the host round by the untouched kernel.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ *   - Source leads     -> `postSourceLead` hands each worker `kovo-board lead` / child final reply to the run's
+ *                         durable board (`swarmRuntime.persistSwarmLead`) at emission time; a seam without a swarm
+ *                         runtime or a refused write is counted + evented (`coding_swarm.source_lead.*`), never silent.
  *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
  *                         capsule `verify_finding` writes): the lead tap's `premise_gap` admission replays it.
  *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event.
@@ -44,6 +47,7 @@ import type {
   RuntimeHttpResponse,
   RuntimeProveInput,
   RuntimeProveResult,
+  RuntimeSourceLead,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -247,6 +251,28 @@ function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
     exchangeIds: r.exchangeIds,
   })
   st.bump('kernel.script_rejection_tapped')
+}
+
+/** One worker source lead -> the run's durable board (auxiliary to every verdict: a refusal is counted + evented). */
+function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
+  const runtime = st.seam.swarmRuntime
+  const detail = { workerId: lead.workerId, mode: lead.mode, source: lead.source }
+  if (!runtime) {
+    st.bump('coding_swarm.source_lead.unbound')
+    st.seam.storage.event(st.runId, 'coding_swarm.source_lead.unbound', 'Source lead not persisted', detail)
+    return
+  }
+  try {
+    runtime.persistSwarmLead(lead)
+    st.bump('coding_swarm.source_lead.persisted')
+  } catch (err) {
+    st.bump('coding_swarm.source_lead.persist_failed')
+    const error = err instanceof Error ? err.message : String(err)
+    st.seam.storage.event(st.runId, 'coding_swarm.source_lead.persist_failed', 'Source lead not persisted', {
+      ...detail,
+      error,
+    })
+  }
 }
 
 /**
@@ -453,6 +479,7 @@ export function createSeamKernelPort(
     listOracles: () => proveHost.listOracles(),
     // Zero custody, never settled: the outcome is returned as-is (no `verifyFinding`, no `FindingSink`).
     runExploreScript: input => proveHost.runExploreScript(input),
+    postSourceLead: lead => persistSourceLead(st, lead),
     async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
       st.bump('kernel.prove_calls')
       const result = settleProve(input)

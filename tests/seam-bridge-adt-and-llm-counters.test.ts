@@ -190,6 +190,7 @@ function bridgeSeam(v9Llm: V9SeamLlm | null): V9Option7ExecutionSeam {
     browser: null,
     allowedOrigins: [TARGET],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
     },
     transcript: { directory: dir, sessionId: 'session-1' },
@@ -326,7 +327,7 @@ describe('seam ADTs fail closed', () => {
   const observeNothing = { observeSandbox: () => ({}) }
 
   it('RunWorkspacePort: no worker shell pool is a named unavailable variant that binds nothing', async () => {
-    const port = resolveRunWorkspacePort({})
+    const port = resolveRunWorkspacePort({ persistSwarmLead: () => {} })
     assert.deepEqual(port, { kind: 'unavailable', reason: 'no_worker_shell_pool' })
     const st = state()
     const binding = bindSeamWorkspace(st, port, () => undefined)
@@ -337,7 +338,7 @@ describe('seam ADTs fail closed', () => {
 
   it('RunWorkspacePort: a worker shell pool binds docker workspaces under the run scratch root', async () => {
     const pool = { acquire: async () => assert.fail('no lease before a command') }
-    const port = resolveRunWorkspacePort({ workerShellPool: pool as never, runScratchDir: null })
+    const port = resolveRunWorkspacePort({ persistSwarmLead: () => {}, workerShellPool: pool as never, runScratchDir: null })
     assert.equal(port.kind, 'docker_pool')
     assert.equal(runWorkspaceCounter(port), 'seam.workspace.docker_pool')
     const binding = bindSeamWorkspace(state(), port, () => undefined)

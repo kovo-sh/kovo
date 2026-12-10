@@ -209,6 +209,7 @@ function harness(opts: HarnessOptions = {}): Harness {
       },
     ],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog,
       personas: new Map([
         ['victim', {}],
@@ -1111,6 +1112,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
     v9Transport,
     ...(principals ? { principals } : {}),
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       ...base.swarmRuntime,
       factLog: log,
       persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog: log, secrets: [] }),

@@ -527,6 +527,22 @@ export interface RuntimeRepoSearchResult {
   readonly truncated: boolean
 }
 
+/**
+ * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
+ * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
+ */
+export interface RuntimeSourceLead {
+  readonly workerId: string
+  /** The emitting session's role mode (`audit` / `verify` child, or `root`). */
+  readonly mode: string
+  /** The emitting worker's leased area. */
+  readonly area: string
+  /** The `kovo-board lead` hand-off area; `null` for a final reply. */
+  readonly targetArea: string | null
+  readonly text: string
+  readonly source: 'board_lead' | 'final_reply'
+}
+
 export interface KovoScanRuntime {
   /** Host-owned earned-completion ledger (C39); every host tracks coverage obligations. */
   readonly coverage: RuntimeCoveragePort
@@ -546,6 +562,8 @@ export interface KovoScanRuntime {
     runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
     /** One zero-custody explore round (`kovo.round === 0`): never settles, never mints verifiable custody. */
     runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
+    /** Persist one worker source lead to the run's durable board (never a confirmation; never alters a verdict). */
+    postSourceLead(lead: RuntimeSourceLead): void
   }
   readonly vault: {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[]

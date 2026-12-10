@@ -154,6 +154,7 @@ function workerRuntime(llm: SwarmLlmPort) {
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => ['bola'],
       runExploreScript: async () => ({
@@ -268,6 +269,7 @@ function bridgeSeam(pool: unknown, turns: number[]) {
     principals: [],
     deadlineMs: 1_700_000_000_000,
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0 },
       personas: new Map([['alice', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },

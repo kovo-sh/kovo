@@ -5,6 +5,8 @@
  */
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
+import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
+import type { NamedSecret } from '../redact.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
@@ -256,6 +258,7 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
       personas: grant.personas ?? new Map(),
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
       leadTap, // rejected proof rounds -> review leads (same tap as verify_finding rejections)
+      persistSwarmLead: bindSwarmLeadPersistence(host.storage, run, secrets), // worker source leads -> board_messages
       oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0]), // real kovo.mint('oobCanary')
       persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
         host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
@@ -269,6 +272,27 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
     onComplete: result => finalizeRun(result, null),
     onError: err =>
       finalizeRun(null, { error: err instanceof Error ? err.message : String(err), settlement: swarmRunFailureSettlement(err) }),
+  }
+}
+
+/**
+ * Worker source leads (`kovo-board lead` posts, child final replies) -> the run's durable `board_messages` at emission
+ * time, under the storage's own redaction custody (`postBoardMessage(run, input, secrets)`): run secrets are scrubbed
+ * before the row is written. A system-authored `lead` post with no mentions (worker text never pings roster handles).
+ */
+export function bindSwarmLeadPersistence(
+  storage: Pick<Store, 'postBoardMessage'>,
+  run: Run,
+  secrets: readonly NamedSecret[],
+): (lead: RuntimeSourceLead) => void {
+  return lead => {
+    const target = lead.targetArea === null ? '' : ` -> ${lead.targetArea}`
+    const header = `[${lead.source} ${lead.workerId} (${lead.mode}) @ ${lead.area}${target}]`
+    storage.postBoardMessage(
+      run,
+      { authorHandle: 'system', authorRole: 'system', kind: 'lead', mentions: [], body: `${header}\n${lead.text}` },
+      secrets,
+    )
   }
 }
 

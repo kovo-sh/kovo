@@ -134,6 +134,7 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         routes: [{ routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [], isMutation: false, isAuthInfra: false, authoritative: true }],
         principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog: new HostFactLog(),
         },
         transcript: { directory: storage.directory, sessionId: assignment.sessionId, secrets: [{ value: NAMED_SECRET, placeholder: '[redacted]' }] },
