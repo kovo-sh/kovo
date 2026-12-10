@@ -50,9 +50,14 @@
  * each attempt) and the summary (`infraErrors=0` | `infraErrors=N(classes=...)`). `--fail-on-infra-errors` (smoke
  * gates) turns a clean exit into `INFRA_ERROR_GATE_FAIL` (exit 4) when `infraErrors.total > 0`.
  *
+ * Deterministic signals outrank the LLM (`scripts/lib/run-babysitter-exit.mts`): any `twin_fp` anomaly the
+ * diagnosis did not classify ABORT_* (CONTINUE, or no valid verdict) becomes `TWIN_FP_OVERRIDDEN` -> surgical abort +
+ * exit 3. Operator SIGINT/SIGTERM forwards to the run, never wakes a diagnosis or auto-fix, and exits `INTERRUPTED`
+ * with 128+signal (130 for Ctrl-C).
+ *
  * The incident report JSON goes to `--out` (default `<scratch>/run-babysitter-<tag>.json`); stdout gets a <=8-line
- * summary. Exit: 0 green (or CONTINUE + child exit 0), 3 aborted, 4 infra error gate, 2 usage, 1 babysitter error,
- * else child's code.
+ * summary. Exit: 0 green (or CONTINUE + child exit 0 + no twin FP), 3 aborted / twin FP, 4 infra error gate,
+ * 2 usage, 1 babysitter error, 128+signal interrupted, else child's code.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -69,11 +74,23 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { loadKernelManifest } from './lib/kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
-import { createInfraErrorTracker, formatInfraErrors } from './lib/infra-error-counters.mts'
+import { createInfraErrorTracker } from './lib/infra-error-counters.mts'
 import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
 import { loadPoolConfig, sshExec } from './pool-scheduler.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
+import {
+  ABORT_VERDICTS,
+  attemptVerdict,
+  BABYSIT_VERDICTS,
+  BABYSITTER_ERROR_EXIT_CODE,
+  infraErrorGate,
+  interruptedGate,
+  isAbortVerdict,
+  parseVerdictReport,
+  summarize,
+  USAGE_EXIT_CODE,
+} from './lib/run-babysitter-exit.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'
@@ -84,12 +101,19 @@ export {
   classifyLine,
   STRUCTURAL_CODES,
 } from './lib/run-babysitter-classify.mts'
-export const BABYSIT_VERDICTS = Object.freeze(['CONTINUE', 'ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
-export const ABORT_VERDICTS = Object.freeze(['ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
-export const ABORT_EXIT_CODE = 3
-export const INFRA_ERROR_GATE_EXIT_CODE = 4
-export const USAGE_EXIT_CODE = 2
-export const BABYSITTER_ERROR_EXIT_CODE = 1
+/** Verdict / exit-code authority (`scripts/lib/run-babysitter-exit.mts`). */
+export {
+  ABORT_EXIT_CODE,
+  ABORT_VERDICTS,
+  BABYSIT_VERDICTS,
+  BABYSITTER_ERROR_EXIT_CODE,
+  INFRA_ERROR_GATE_EXIT_CODE,
+  infraErrorGate,
+  parseVerdictReport,
+  summarize,
+  TWIN_FP_OVERRIDDEN,
+  USAGE_EXIT_CODE,
+} from './lib/run-babysitter-exit.mts'
 /** SIGTERM -> SIGKILL escalation window for the wrapped process group (physical wall-clock guard). */
 export const SIGKILL_GRACE_MS = 10_000
 /** Processes the sweep never signals: coding workers and their dispatchers. */
@@ -186,6 +210,8 @@ export function parseArgs(argv) {
     } else throw new BabysitterUsageError(`unknown flag ${flag}`)
   }
   if (opts.tag) assertTag(opts.tag)
+  // The post-fix relaunch derives its own tag: validate it up front, never after the fix merged.
+  if (opts.tag && opts.autoFix) assertTag(relaunchTag(opts.tag))
   return opts
 }
 
@@ -204,6 +230,7 @@ export const newRunTag = (now = Date.now(), pid = process.pid) =>
 const tagCore = tag => tag.replace(/^babysit-/, '')
 export const babysitStreamName = tag => `babysit-${tagCore(tag)}`
 export const fixStreamName = tag => `babysit-fix-${tagCore(tag)}`
+export const relaunchTag = tag => `${tag}-relaunch`
 
 /** Mask credential-shaped values before a line leaves the run log (brief / report). */
 export function redactLine(line) {
@@ -214,46 +241,6 @@ export function redactLine(line) {
       '$1=<redacted>',
     )
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '<redacted>')
-}
-
-/** Extract + validate the verdict JSON from a babysitter report (raw JSON, or the last fenced/inline block). */
-export function parseVerdictReport(text) {
-  const candidates = [text]
-  for (const m of text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) candidates.push(m[1])
-  for (const m of text.matchAll(/\{[^{}]*"verdict"[^{}]*(?:\[[^\]]*\][^{}]*)*\}/g))
-    candidates.push(m[0])
-  for (const raw of candidates.reverse()) {
-    let obj
-    try {
-      obj = JSON.parse(raw.trim())
-    } catch {
-      continue // not this candidate; the next one may parse
-    }
-    if (typeof obj?.result === 'string' && obj.verdict === undefined) {
-      const inner = parseVerdictReport(obj.result)
-      if (inner) return inner
-    }
-    const v = normalizeVerdict(obj)
-    if (v) return v
-  }
-  return null
-}
-
-function normalizeVerdict(obj) {
-  if (!obj || typeof obj !== 'object' || !BABYSIT_VERDICTS.includes(obj.verdict)) return null
-  const str = v => (typeof v === 'string' ? v : '')
-  const lease = Array.isArray(obj.recommendedFixLease)
-    ? obj.recommendedFixLease.filter(p => typeof p === 'string' && p.trim())
-    : []
-  return {
-    verdict: obj.verdict,
-    rootCause: str(obj.rootCause),
-    fileLine: str(obj.fileLine),
-    // Fail closed: anything but an explicit `false` is treated as a kernel file.
-    isKernelFile: obj.isKernelFile !== false,
-    recommendedFixLease: lease.map(p => p.trim().replace(/^\.\//, '')),
-    fixSummary: str(obj.fixSummary),
-  }
 }
 
 /** Lease paths that are confirmation-kernel files (manifest entries, the manifest itself, `src/server/kernel/**`). */
@@ -554,6 +541,14 @@ export async function superviseRun(ctx, runTag) {
   })
 
   let consultPromise = null
+  let abortPromise = null
+  const abortOnce = verdict => {
+    if (!abortPromise) {
+      process.stderr.write(`[run-babysitter] ${verdict}: surgical abort of ${runTag}\n`)
+      abortPromise = abortRun(ctx, attempt).then(r => (attempt.abort = r))
+    }
+    return abortPromise
+  }
   const seenTicks = new Set() // run-scoped: ticks repeat every period, record each (cell, rule) once
   const onAnomaly = event => {
     if (event.cell) {
@@ -568,15 +563,18 @@ export async function superviseRun(ctx, runTag) {
       ...(event.cell ? { cell: event.cell } : {}),
       atMs: Date.now() - started,
     })
-    if (consultPromise) return
+    if (ctx.interrupted) return // operator stop: never wake a diagnosis for the teardown it caused
+    if (consultPromise) {
+      // A twin FP after a CONTINUE verdict still dooms the run (deterministic; the LLM cannot downgrade it).
+      if (attempt.consult && isAbortVerdict(attemptVerdict(attempt)))
+        void abortOnce(attemptVerdict(attempt))
+      return
+    }
     consultPromise = consultBabysitter(ctx, attempt, event).then(async res => {
       attempt.consult = res
-      if (res.verdict && ABORT_VERDICTS.includes(res.verdict.verdict)) {
-        process.stderr.write(
-          `[run-babysitter] ${res.verdict.verdict}: surgical abort of ${runTag}\n`,
-        )
-        attempt.abort = await abortRun(ctx, attempt)
-      } else if (res.error)
+      const verdict = attemptVerdict(attempt)
+      if (isAbortVerdict(verdict)) await abortOnce(verdict)
+      else if (res.error)
         process.stderr.write(`[run-babysitter] BABYSITTER_ERROR: ${res.error} (run left running)\n`)
     })
   }
@@ -605,7 +603,7 @@ export async function superviseRun(ctx, runTag) {
   pump(child.stderr, process.stderr)
 
   const childExit = await attempt.exitPromise
-  if (childExit.code !== 0 && !attempt.abort && !consultPromise) {
+  if (childExit.code !== 0 && !attempt.abort && !consultPromise && !ctx.interrupted) {
     onAnomaly({
       kind: 'child_exit_nonzero',
       code: `exit=${childExit.code ?? childExit.signal}`,
@@ -613,10 +611,9 @@ export async function superviseRun(ctx, runTag) {
     })
   }
   if (consultPromise) await consultPromise
+  if (abortPromise) await abortPromise
   await new Promise(r => log.end(r))
-  const verdict = attempt.consult
-    ? (attempt.consult.verdict?.verdict ?? 'BABYSITTER_ERROR')
-    : 'GREEN'
+  const verdict = attemptVerdict(attempt)
   return {
     runTag,
     logPath,
@@ -629,24 +626,6 @@ export async function superviseRun(ctx, runTag) {
     infraErrors: attempt.infra.finish(ctx.runDir ? [ctx.runDir] : []),
     durationMs: Date.now() - started,
   }
-}
-
-/** `--fail-on-infra-errors`: infra failures turn an otherwise clean exit into INFRA_ERROR_GATE_FAIL (exit 4). */
-export function infraErrorGate(enabled, attempt) {
-  const exitCode = exitCodeFor(attempt)
-  const status = !enabled ? 'off' : attempt.infraErrors.total > 0 ? 'fail' : 'pass'
-  if (status !== 'fail') return { status, verdict: attempt.verdict, exitCode }
-  process.stderr.write(
-    `[run-babysitter] INFRA_ERROR_GATE_FAIL ${formatInfraErrors(attempt.infraErrors)}\n`,
-  )
-  if (exitCode !== 0) return { status, verdict: attempt.verdict, exitCode }
-  return { status, verdict: 'INFRA_ERROR_GATE_FAIL', exitCode: INFRA_ERROR_GATE_EXIT_CODE }
-}
-
-function exitCodeFor(attempt) {
-  if (ABORT_VERDICTS.includes(attempt.verdict)) return ABORT_EXIT_CODE
-  if (attempt.childExit.code !== 0) return attempt.childExit.code ?? BABYSITTER_ERROR_EXIT_CODE
-  return attempt.verdict === 'BABYSITTER_ERROR' ? BABYSITTER_ERROR_EXIT_CODE : 0
 }
 
 /** Opt-in auto-fix decision + dispatch. Returns null when not applicable. */
@@ -710,27 +689,6 @@ export async function runAutoFix(ctx, attempt, deps = {}) {
   }
 }
 
-export function summarize(report) {
-  const last = report.attempts[report.attempts.length - 1]
-  const first = report.attempts[0]
-  const lines = [
-    `[run-babysitter] ${report.verdict} exit=${report.exitCode} tag=${report.runTag} ` +
-      `invocations=${report.babysitterInvocations} ${formatInfraErrors(report.infraErrors)}`,
-    `  first anomaly: ${first.anomalies[0] ? `${first.anomalies[0].kind} (${first.anomalies[0].code})` : 'none'}`,
-  ]
-  const v = first.babysitter?.verdict
-  if (v) lines.push(`  root cause: ${v.rootCause || '(none)'} @ ${v.fileLine || '?'}`)
-  if (first.abort)
-    lines.push(
-      `  abort: scope=${first.abort.scope?.reason ?? 'n/a'} group=${first.abort.groupSignals.join('+') || 'already-exited'} swept=${first.abort.localSwept.length} nodes=${first.abort.nodes.length}`,
-    )
-  if (report.autoFix) lines.push(`  auto-fix: ${report.autoFix.autoFixStatus}`)
-  if (report.attempts.length > 1)
-    lines.push(`  relaunch: ${last.runTag} -> ${last.verdict} (exit ${last.childExit.code})`)
-  lines.push(`  log: ${last.logPath}`, `  report: ${report.out}`)
-  return lines.join('\n')
-}
-
 /** `--nodes` -> pool-config ssh targets (logical node names resolve to their `host`); unknown nodes fail closed. */
 function resolveNodes(names) {
   try {
@@ -754,25 +712,31 @@ export async function main(argv = process.argv.slice(2)) {
   const scratchDir = resolveKovoTmpDir(process.env)
   const out = opts.out || join(scratchDir, `run-babysitter-${runTag}.json`)
   // Run + aux (babysit / fix) groups: operator signals forward, then SIGKILL after --grace-ms (unref'd timer).
-  const ctx = { ...opts, sweepNodes, scratchDir, groups: new ProcessGroupSet(opts.graceMs) }
+  const ctx = {
+    ...opts,
+    sweepNodes,
+    scratchDir,
+    groups: new ProcessGroupSet(opts.graceMs),
+    interrupted: null,
+  }
   const forward = sig => () => {
+    ctx.interrupted ??= sig
     ctx.groups.signalAll(sig)
-    process.exitCode = 130
   }
   process.on('SIGINT', forward('SIGINT'))
   process.on('SIGTERM', forward('SIGTERM'))
 
   const attempts = [await superviseRun(ctx, runTag)]
-  const autoFix = await runAutoFix(ctx, attempts[0])
-  if (autoFix?.autoFixStatus === 'fixed') {
-    const relaunchTag = opts.tag ? `${opts.tag}-relaunch` : newRunTag()
+  const autoFix = ctx.interrupted ? null : await runAutoFix(ctx, attempts[0])
+  if (autoFix?.autoFixStatus === 'fixed' && !ctx.interrupted) {
+    const nextTag = opts.tag ? relaunchTag(opts.tag) : newRunTag()
     process.stderr.write(
-      `[run-babysitter] fix merged; post-fix verification relaunch under ${relaunchTag}\n`,
+      `[run-babysitter] fix merged; post-fix verification relaunch under ${nextTag}\n`,
     )
-    attempts.push(await superviseRun(ctx, relaunchTag))
+    attempts.push(await superviseRun(ctx, nextTag))
   }
   const last = attempts[attempts.length - 1]
-  const gate = infraErrorGate(opts.failOnInfraErrors, last)
+  const gate = interruptedGate(infraErrorGate(opts.failOnInfraErrors, last), ctx.interrupted)
   const report = {
     schema: REPORT_SCHEMA,
     verdict: gate.verdict,
