@@ -42,6 +42,23 @@ export function terminalDispositionOf(
   return hit.length === 1 ? hit[0]! : null
 }
 
+/** Run counter prefix of the engine's ONE measured stop reason (`coding_swarm.stop.<reason>` = 1, every exit path). */
+export const STOP_REASON_COUNTER_PREFIX = 'coding_swarm.stop.'
+
+/**
+ * Run counter prefix bumped ONCE when the engine's run stop gate first trips (`coding_swarm.stop_gate.<reason>`); the
+ * seam bridge checkpoints the run's counters on it (`seam-counters-checkpoint.ts`).
+ */
+export const STOP_GATE_TRIPPED_COUNTER_PREFIX = 'coding_swarm.stop_gate.'
+
+/** The run's measured stop reason from its counters; `null` when the engine reported none (or not exactly one). */
+export function stopReasonOf(counters: Readonly<Record<string, number>>): string | null {
+  const hit = Object.keys(counters).filter(
+    k => k.startsWith(STOP_REASON_COUNTER_PREFIX) && (counters[k] ?? 0) > 0,
+  )
+  return hit.length === 1 ? hit[0]!.slice(STOP_REASON_COUNTER_PREFIX.length) : null
+}
+
 /**
  * Termination reason reported when the host has no attested metric for why a run ended. It is never `completed`:
  * fairness gates treat it as a non-budget stop, so an unexplained early exit cannot pass as a finished run.
