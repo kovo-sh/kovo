@@ -4,8 +4,16 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -16,9 +24,9 @@ const CLAIM_LIB = join(REPO_ROOT, 'scripts', 'lib', 'kovo-dispatch-repair-claim.
 const claim = (await import(pathToFileURL(CLAIM_LIB).href)) as Record<string, any>
 
 const roots: string[] = []
-const children: ChildProcess[] = []
+const holders: number[] = []
 after(() => {
-  for (const c of children) c.kill('SIGKILL')
+  for (const pid of holders) if (alive(pid)) process.kill(pid, 'SIGKILL')
   for (const r of roots) rmSync(r, { recursive: true, force: true })
 })
 const tmp = () => {
@@ -28,25 +36,48 @@ const tmp = () => {
 }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
-/** A separate live process holding `stream`'s repair claim until killed. */
-async function holdClaim(stateDir: string, stream: string): Promise<ChildProcess> {
+/**
+ * A separate live process (detached via `sh -c '... &'`, so no async child handle here) holding `stream`'s
+ * repair claim until killed; resolves its pid once it reports the claim held.
+ */
+async function holdClaim(stateDir: string, stream: string): Promise<{ pid: number }> {
+  mkdirSync(stateDir, { recursive: true })
+  const ready = join(stateDir, `${stream}.holder-ready`)
   const src = `
     const m = await import(${JSON.stringify(pathToFileURL(CLAIM_LIB).href)})
+    const fs = await import('node:fs')
     const c = m.acquireRepairClaim(${JSON.stringify(stream)}, { env: { KOVO_STATE_DIR: ${JSON.stringify(stateDir)} } })
-    process.stdout.write(c ? 'held\\n' : 'busy\\n')
+    fs.writeFileSync(${JSON.stringify(ready)}, c ? 'held' : 'busy')
     setInterval(() => {}, 1000)`
-  const child = spawn(process.execPath, ['--input-type=module', '-e', src], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  child.unref() // killed in after(); never pins the test loop
-  children.push(child)
-  const first = await new Promise<string>(res =>
-    child.stdout!.once('data', d => res(String(d).trim())),
+  const sh = spawnSync(
+    'sh',
+    ['-c', '"$0" --input-type=module -e "$1" >/dev/null 2>&1 & echo $!', process.execPath, src],
+    {
+      encoding: 'utf8',
+    },
   )
-  assert.equal(first, 'held')
-  return child
+  const pid = Number(sh.stdout.trim())
+  assert.ok(pid > 0, sh.stderr)
+  holders.push(pid)
+  for (let i = 0; i < 300 && !existsSync(ready); i++) await sleep(10)
+  assert.equal(readFileSync(ready, 'utf8'), 'held')
+  rmSync(ready)
+  return { pid }
 }
-const killed = (c: ChildProcess) => new Promise(r => (c.kill('SIGTERM'), c.once('exit', r)))
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ESRCH') return false
+    throw err
+  }
+}
+async function killed(h: { pid: number }) {
+  process.kill(h.pid, 'SIGTERM')
+  for (let i = 0; i < 300 && alive(h.pid); i++) await sleep(10)
+  assert.equal(alive(h.pid), false, `holder ${h.pid} did not exit`)
+}
 
 describe('per-row repair pipelining', () => {
   it("a fast-bouncing row's repair starts before a slow sibling settles", async () => {
