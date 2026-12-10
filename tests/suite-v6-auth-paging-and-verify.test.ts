@@ -1168,8 +1168,8 @@ describe('v6-sdk-helpers', () => {
     try {
       const ctx = new VerifyContext()
       const booleanProof = await ctx.proveBooleanOrTimingDiff({
-        control: '/diff?view=user',
-        variant: '/diff?view=admin',
+        control: { path: '/diff?view=user' },
+        variant: { path: '/diff?view=admin' },
         mode: 'boolean',
         rounds: 3,
       })
@@ -1190,8 +1190,8 @@ describe('v6-sdk-helpers', () => {
 
       fixtureState.diffHardened = true
       const hardened = await ctx.proveBooleanOrTimingDiff({
-        control: '/diff?view=user',
-        variant: '/diff?view=admin',
+        control: { path: '/diff?view=user' },
+        variant: { path: '/diff?view=admin' },
         mode: 'boolean',
         rounds: 3,
       })
