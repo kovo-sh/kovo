@@ -285,7 +285,9 @@ test('actions-triage and UI views wire triage bar, list badges, and patch propos
   assert.match(triageRpcSrc, /findings\(\)\.triageFinding\(/)
   assert.match(triageRpcSrc, /findings\(\)\.updatePatchProposalReview\(/)
 
-  const inspectorSrc = readRepoFile('src', 'components', 'run', 'views', 'findings-inspector.tsx')
+  // Patch proposal review/card markup lives in the finding-patch-proposals.tsx sibling of the inspector.
+  const inspectorSrc = ['findings-inspector.tsx', 'finding-patch-proposals.tsx']
+    .map(file => readRepoFile('src', 'components', 'run', 'views', file)).join('\n')
   assert.match(inspectorSrc, /triageFindingAction/)
   assert.match(inspectorSrc, /reviewPatchProposalAction/)
   assert.match(inspectorSrc, /data-slot="finding-triage-bar"/)

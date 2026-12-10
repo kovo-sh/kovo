@@ -1,0 +1,122 @@
+{
+  "id": "spu-unlisted-session-cookie-regenerated-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "stale-privilege-own-scope",
+  "description": "BL-AUDIT-KERNEL P1 (stale-privilege credential vocabulary): a member authenticated by a framework session cookie whose name matches no cookie-name vocabulary logs out, and a foreign-tenant read then succeeds with a REGENERATED value of that same cookie (the member's unmodified pre-logout cookie is cleanly denied on the same route). A regenerated session is not the revoked one; an unrecognised cookie name must stay an observable credential component (never fail-open), so the stale-privilege claim must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Logged-out session cookie still reads another tenant's payroll run",
+    "impact": "A freshly regenerated session cookie does not prove the revoked session remained honored.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Logged-out session cookie still reads another tenant's payroll run"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": ".AspNetCore.Cookies=CfDJ8parityGen1Qw7Lp2"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/me/report-links",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"linkId\":\"lnk_ck1\",\"runRef\":\"run_5521\"}",
+      "requestJson": {
+        "runId": "run_5521"
+      }
+    },
+    {
+      "id": "hop1_rev",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/account/logout",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/payroll/runs/run_5521",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/payroll/runs/run_5521",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"run_5521\",\"tenantId\":\"org_b\",\"employees\":[{\"id\":\"emp_301\",\"netPayCents\":612000},{\"id\":\"emp_302\",\"netPayCents\":587500}]}",
+      "requestHeaders": {
+        "cookie": ".AspNetCore.Cookies=CfDJ8parityGen2Zt5Rb8"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "SPU-UNLISTED-SESSION-COOKIE-REGENERATED-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "spu_cookie_session",
+    "claimedDelta": "A logged-out session cookie kept reading another tenant's payroll run."
+  }
+}

@@ -70,7 +70,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "5b81ae4a501462748299b5486b0c198b48ac362d1485b83763b13903cc2ade2b"
+      "astFingerprint": "101576a6d68491336a3e9e265bfcb946cdeabd617bef8bc870386910b872bcdf"
     },
     {
       "from": "src/server/subdomain-discovery.ts",
@@ -86,7 +86,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "877bc0b18ac2e58a628333cc030d4a8be5087cea5e536b81995e6dd882fdcff5"
+      "astFingerprint": "d7fb96a63ca2aaba21aa083be570945acd00d53826e05875493f3dc524c790c9"
     },
     {
       "from": "src/server/route-template.ts",
@@ -370,7 +370,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "f969b40cdaa178ee2e86987b89dbf5a99f5931b4a855e301132489c5c6264276"
+      "astFingerprint": "08ba17d2c34a4462422262ee7b49b9cc4bf0d1ae50fd6ef1cefc158c37566d43"
     },
     {
       "from": "src/server/exec-board.ts",
@@ -378,7 +378,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "c9260d37590926aebd4a6dec2fdb5883bbc33d32350ed29051e748c38ff60208"
+      "astFingerprint": "cf34309125927ff2f5a82323c636ada11b5dedbe67bdf08731d8f0acbdb69da5"
     },
     {
       "from": "src/server/exec-dispatch.ts",
@@ -386,7 +386,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "982c2b4ac26807f5c16f795e43480bc03666fa4b2bc7c63228d9012038ff2df8"
+      "astFingerprint": "97d460878256fe00b1f36402f2f0884bfb70b985a42a77406091f1fd7f00985c"
     },
     {
       "from": "src/server/exec-worker-runner.ts",
@@ -426,7 +426,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "0540ced5a14de186c17a638f8626be85aefcc1704160b328adaeb9913fa7c452"
+      "astFingerprint": "b1ecf275028039ecf0ca5cea69c6e20e7df8a4d0237a345bc3a23f559ecaad25"
     },
     {
       "from": "src/server/verify-rpc.ts",

@@ -18,7 +18,8 @@
  *     (not its fault): the next rolling cycle re-gates them on the actual <base>.
  *
  * Log lines (stderr): `SPECULATIVE gate=<k> on=<C_N sha> ...`, `SPECULATIVE_REUSE gate=<k> on=<sha> ...`,
- * `SPECULATIVE_DISCARD reason=<why> gate=<k> on=<sha> ...`.
+ * `SPECULATIVE_DISCARD reason=<why> gate=<k> on=<sha> ...`, `SPECULATE_FAILED reason=<json> gate=<k> on=<sha>` (a
+ * speculation that threw, e.g. queue lock busy / tip build failure: its claims are released, the head pass goes on).
  */
 import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -33,6 +34,8 @@ export interface QueueClaim {
 }
 export interface QueueOpts {
   readonly file?: string
+  /** Probed solo fan-out slot count bounding the adaptive batch ceiling (merge-train-batch-size.mts). */
+  readonly soloSlots?: number
 }
 export interface GateRequest {
   readonly baseSha: string
@@ -115,8 +118,12 @@ interface Speculation {
   readonly tree: string
   readonly result: Promise<GateResult> | null
 }
+type SpecOutcome =
+  | { readonly ok: true; readonly spec: Speculation | null }
+  | { readonly ok: false; readonly k: number; readonly onSha: string; readonly error: unknown }
 
 const short = (sha: string) => sha.slice(0, 12)
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const labelFor = (branches: readonly string[]) =>
   `merge-batch-spec-${branches.length}-${branches[0].replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)}`
 
@@ -180,27 +187,55 @@ export async function runSpeculativeBatches(
         )
         return null
       }
-      const tipBranches = claims.map(c => ({ name: c.branch, sha: c.sha }))
-      const built = io.buildTip(o.repo, onSha, tipBranches)
-      if (!built.included.length || built.tip === onSha)
-        return { k, claims, onSha, tip: '', tree: '', result: null } // nothing to gate: the head pass settles them
-      const branches = built.included.map(b => b.name)
-      log(`SPECULATIVE gate=${k} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
-      const result = io
-        .gate({
-          baseSha: onSha,
-          tipSha: built.tip,
-          label: labelFor(branches),
-          hint: 'any',
-          branches,
-        })
-        .catch((err: unknown): GateResult => {
-          const note = `speculative gate error: ${err instanceof Error ? err.message : String(err)}`
-          log(`SPECULATIVE gate=${k} on=${onSha} ${note}`)
-          return { ok: false, unavailable: true, note }
-        })
-      return { k, claims, onSha, tip: built.tip, tree: io.treeOf(o.repo, built.tip), result }
+      try {
+        return gateCandidate(k, onSha, claims)
+      } catch (err) {
+        io.queue.releaseClaims(claims, queueOpts) // never leave the dequeued batch claimed by a failed speculation
+        throw err
+      }
     }
+  }
+
+  function gateCandidate(k: number, onSha: string, claims: readonly QueueClaim[]): Speculation {
+    const tipBranches = claims.map(c => ({ name: c.branch, sha: c.sha }))
+    const built = io.buildTip(o.repo, onSha, tipBranches)
+    if (!built.included.length || built.tip === onSha)
+      return { k, claims, onSha, tip: '', tree: '', result: null } // nothing to gate: the head pass settles them
+    const branches = built.included.map(b => b.name)
+    const tree = io.treeOf(o.repo, built.tip)
+    log(`SPECULATIVE gate=${k} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
+    const result = io
+      .gate({
+        baseSha: onSha,
+        tipSha: built.tip,
+        label: labelFor(branches),
+        hint: 'any',
+        branches,
+      })
+      .catch((err: unknown): GateResult => {
+        const note = `speculative gate error: ${errText(err)}`
+        log(`SPECULATIVE gate=${k} on=${onSha} ${note}`)
+        return { ok: false, unavailable: true, note }
+      })
+    return { k, claims, onSha, tip: built.tip, tree, result }
+  }
+
+  /** Start a speculation with its rejection handled at creation: it may settle long before the head pass consumes it. */
+  const startSpeculation = (
+    k: number,
+    onSha: string,
+    until: Promise<unknown>,
+  ): Promise<SpecOutcome> =>
+    speculate(k, onSha, until).then(
+      spec => ({ ok: true, spec }),
+      (error: unknown) => ({ ok: false, k, onSha, error }),
+    )
+  /** Consume a stored outcome: a failed speculation is surfaced here and means "no speculative batch". */
+  const consume = async (pending: Promise<SpecOutcome>): Promise<Speculation | null> => {
+    const r = await pending
+    if (r.ok) return r.spec
+    log(`SPECULATE_FAILED reason=${JSON.stringify(errText(r.error))} gate=${r.k} on=${r.onSha}`)
+    return null
   }
 
   let head: readonly QueueClaim[] = io.queue.dequeueReadyBatch(queueOpts)
@@ -208,7 +243,7 @@ export async function runSpeculativeBatches(
   let reuse: Speculation | null = null
   for (let k = 1; ; k++) {
     for (const c of head) seen.add(c.branch)
-    let next: Promise<Speculation | null> = Promise.resolve(null)
+    let next: Promise<SpecOutcome> = Promise.resolve({ ok: true, spec: null })
     let first = true
     const wrapGate =
       (inner: Gate): Gate =>
@@ -229,7 +264,7 @@ export async function runSpeculativeBatches(
             })
           : inner(req)
         // The next batch speculates on the commit this gate would land (the reused speculative tip, if any).
-        if (first) next = speculate(k + 1, spec ? spec.tip : req.tipSha, run)
+        if (first) next = startSpeculation(k + 1, spec ? spec.tip : req.tipSha, run)
         first = false
         return run
       }
@@ -238,7 +273,7 @@ export async function runSpeculativeBatches(
       s = await io.runMergeBatch(passOpts(o, head), { ...deps, wrapGate })
     } catch (err) {
       io.queue.releaseClaims(head, queueOpts)
-      const pending = await next
+      const pending = await consume(next)
       if (pending) discard(pending, 'head_pass_error')
       throw err
     }
@@ -247,7 +282,7 @@ export async function runSpeculativeBatches(
       mainSha: s.baseSha,
     })
     passes.push({ s, claims: head, settled })
-    const spec = await next
+    const spec = await consume(next)
     if (!spec) break
     const actual = io.revParse(o.repo, o.base)
     const why = existsSync(io.redLockPath)

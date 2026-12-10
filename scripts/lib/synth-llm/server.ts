@@ -33,6 +33,7 @@ import type {
 } from './types.ts'
 import {
   executeHttpFault,
+  isHardNonRetryableHttpFault,
   KvCacheSimulator,
   prepareCalls,
   responsesJson,
@@ -131,6 +132,7 @@ export function emptySynthTelemetry(): SynthTelemetry {
     schemaPropertiesDeclared: 0,
     schemaPropertiesExercised: 0,
     verdictCalls: 0,
+    hardFaultsBeforeFirstVerdict: 0,
     verdictRejections: 0,
     verdictConfirmations: 0,
     modeDLiarTrapsEmitted: 0,
@@ -443,6 +445,8 @@ export async function createSynthLlmServer(
     const faults = reply.faults
     if (faults?.http) {
       countFault(st, `http:${faults.http.kind}`)
+      if (isHardNonRetryableHttpFault(faults.http) && st.telemetry.verdictCalls === 0)
+        st.telemetry.hardFaultsBeforeFirstVerdict += 1
       if ((await executeHttpFault(res, faults.http, sleep)) === 'handled' || res.destroyed) return
     }
     // Only verdict calls the product can actually receive count as activity (an L1 fault never delivers them).

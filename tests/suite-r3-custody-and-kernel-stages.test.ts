@@ -53,11 +53,9 @@ import {
   specRequiresNonPublic,
 } from '../src/server/proof-kernel/publicness.ts'
 import {
-  buildRequestReflectionIndex,
   carrierEchoesSignedUrlNeedles,
   carrierReflectsExpressionOutput,
   extractSignedUrlNeedlesFromResponse,
-  isMatchEchoedFromRequest,
   MalformedCarrierError,
   normalizeRequestCarrier,
 } from '../src/server/proof-kernel/reflection.ts'
@@ -1212,13 +1210,11 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
       carrierEchoesSignedUrlNeedles(badUni, ['https://storage.example.test/bucket/file?X-Goog-Signature=0123456789abcdef0123456789abcdef']),
       true,
     )
-    const badIndex = buildRequestReflectionIndex({ pathAndQuery: '/api/q?x=%ZZ' })
-    assert.equal(isMatchEchoedFromRequest(badIndex, 'benign_marker_token'), true)
 
-    // Deletion-normalized reflection catches zero-width & HTML-tag split echoes
-    const cleanIdx = buildRequestReflectionIndex({ pathAndQuery: '/api/q?x=marker<b>\u200Btoken</b>' })
-    assert.equal(cleanIdx.malformedEscape, false)
-    assert.equal(isMatchEchoedFromRequest(cleanIdx, 'markertoken'), true)
+    // Deletion-normalized carrier catches zero-width & HTML-tag split echoes
+    const cleanCarrier = normalizeRequestCarrier({ pathAndQuery: '/api/q?x=marker<b>\u200Btoken</b>' })
+    assert.equal(cleanCarrier.malformedEscape, false)
+    assert.ok(cleanCarrier.alnumCore.includes('markertoken'))
   })
 
   function buildFactLogForSpec(spec: OracleSpec, opts: { sabotagedControl?: boolean; anonymousPublic?: boolean } = {}): {

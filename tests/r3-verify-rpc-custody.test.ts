@@ -28,7 +28,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, WireCredentialProvenance } from '../src/server/boundary/transport/broker.ts'
 import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import { HostFactLog, deriveAmbientAuthFromHeaders } from '../src/server/host-fact-log.ts'
-import { assessInjectionImpact, matchStrippedInjectionFingerprint } from '../src/server/oracle-invariants.ts'
+import { assessInjectionImpact } from '../src/server/oracle-invariants.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
@@ -221,7 +221,6 @@ test('R3-C-3: secret-named query and JSON body echoes stay intact on kernel plan
 
     const qCtrlStep = log.toImpactStep(qCtrlId, { arm: 'control' })!
     const qProbeStep = log.toImpactStep(qProbeId, { arm: 'probe' })!
-    assert.equal(matchStrippedInjectionFingerprint(qProbeStep, 'sqli'), null, 'query token= echo must be stripped before fingerprint matching')
     const qAssess = assessInjectionImpact({ impactClass: 'injection', steps: [qCtrlStep, qProbeStep], injection: { family: 'sqli' } })
     assert.equal(qAssess.satisfied, false, 'echoed secret-named query parameter must NOT confirm sqli')
 
@@ -231,7 +230,6 @@ test('R3-C-3: secret-named query and JSON body echoes stay intact on kernel plan
 
     const bCtrlStep = log.toImpactStep(bCtrlId, { arm: 'control' })!
     const bProbeStep = log.toImpactStep(bProbeId, { arm: 'probe' })!
-    assert.equal(matchStrippedInjectionFingerprint(bProbeStep, 'sqli'), null, 'JSON api_key echo must be stripped before fingerprint matching')
     const bAssess = assessInjectionImpact({ impactClass: 'injection', steps: [bCtrlStep, bProbeStep], injection: { family: 'sqli' } })
     assert.equal(bAssess.satisfied, false, 'echoed secret-named JSON body field must NOT confirm sqli')
 

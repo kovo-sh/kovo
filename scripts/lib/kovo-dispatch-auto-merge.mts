@@ -6,12 +6,34 @@
  *
  * Kernel lane (fail closed, never relying on merge-batch alone): a kernel-touching branch that would land
  * on main needs the R3-05 `--kernel-review` chain; `--allow-kernel` alone yields KERNEL_REVIEW_REQUIRED.
+ *
+ * Merge-train priority lane: `--merge-priority critical|normal` (DAG job field `"mergePriority"`) becomes the
+ * enqueued ticket's `priority` (scripts/lib/merge-train-priority.mts). Fix-forwards that repair main (post-merge
+ * P0 auto-dispatch, ci-auto-heal) pass `critical`. Unset enqueues with no priority, so the queue's default
+ * (`normal`) applies and a ticket an operator already raised keeps its lane.
  */
+
+import { TICKET_PRIORITIES, type TicketPriority } from './merge-train-priority.mts'
 
 export const HOLD_FLAG = '--hold'
 export const KERNEL_REVIEW_REQUIRED = 'KERNEL_REVIEW_REQUIRED'
 
+export const MERGE_PRIORITY_FLAG = '--merge-priority'
+
 type UsageErrorCtor = new (message: string) => Error
+
+/** Validate a `--merge-priority` / `"mergePriority"` value at parse time (unknown values are usage errors). */
+export function parseMergePriority(
+  raw: unknown,
+  where: string,
+  UsageError: UsageErrorCtor,
+): TicketPriority {
+  const legal: readonly unknown[] = TICKET_PRIORITIES
+  if (legal.includes(raw)) return raw as TicketPriority
+  throw new UsageError(
+    `${where} must be one of ${TICKET_PRIORITIES.join('|')} (got ${JSON.stringify(raw)})`,
+  )
+}
 
 /** CLI: effective auto-merge (default on). `--hold` + `--auto-merge` is a contradiction, not a precedence rule. */
 export function resolveCliAutoMerge(

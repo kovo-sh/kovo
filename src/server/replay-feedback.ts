@@ -2,32 +2,15 @@
  * Inline replay-verification feedback formatting.
  *
  * Turns a `ReplayVerificationResult` into the bounded, redacted, actionable
- * `InlineVerifyFeedback` an agent uses to repair a spec, plus the `verifyReplaySpecInline`
- * entrypoint that runs one attempt and formats it. Extracted from `replay-verifier.ts` (Cut 3f)
- * so the verifier module only owns the legacy declarative VM. Every public symbol is re-exported
- * from `replay-verifier.ts`, so caller imports are unchanged.
+ * `InlineVerifyFeedback` persisted on the replay spec row (`ExecVerifier.verifyReplaySpecJob`).
  */
 import { maxInlineVerifyRetries } from '../domain.ts'
 import type { InlineVerifyFeedback } from '../domain.ts'
 import type { DeclarativeReplaySpec } from '../replay-spec.ts'
 import type { BrokerExchangeResult } from './boundary/transport/broker.ts'
-import { personaSecrets } from './boundary/custody/vault.ts'
 import { redact, redactJsonValue } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
-import { inconclusiveResult, verifyReplaySpec } from './verify/replay/replay-verifier.ts'
-import type { ReplayVerificationResult, VerifyReplaySpecParams } from './verify/replay/replay-verifier.ts'
-
-export interface VerifyReplaySpecInlineParams extends VerifyReplaySpecParams {
-  findingId?: string
-  attemptCount?: number
-  maxRetries?: number
-  secrets?: readonly NamedSecret[]
-}
-
-export interface InlineReplayVerificationResult {
-  feedback: InlineVerifyFeedback
-  replay: ReplayVerificationResult
-}
+import type { ReplayVerificationResult } from './verify/replay/replay-verifier.ts'
 
 function toStepStatusItem(
   id: string,
@@ -85,15 +68,6 @@ export interface EnrichedInlineVerifyFeedback extends InlineVerifyFeedback {
   /** True when a vertical BFLA (function-level) proof lacked impact evidence. */
   bflaImpactRequired?: boolean
   impactEvidenceMissing?: boolean
-  /** False when a status-only / unbound authorization claim was rejected for lacking a differential. */
-  proofStrengthSatisfied?: boolean
-  proofStrengthReason?: string
-  /** True when the executed probe exchange did not match the spec's declared endpoint/method. */
-  endpointBindingFailed?: boolean
-  /** Method + origin + path of the endpoint the verifier actually observed. */
-  verifiedEndpoint?: string
-  /** True when a catch-all baseline matched and the spec must opt in to spaCatchallControl. */
-  spaCatchallRequired?: boolean
 }
 
 const inlinePreviewBytes = 512
@@ -193,28 +167,9 @@ export function buildInlineVerifyFeedback(
       const role = typeof entry.role === 'string' ? entry.role : 'probe'
       stepStatuses.push(toStepStatusItem(id, role, entry))
     }
-  } else if (kind === 'rce_proof') {
-    if (payload.control && typeof payload.control === 'object') {
-      stepStatuses.push(toStepStatusItem('control', 'control', payload.control as Record<string, unknown>))
-    }
-    if (payload.probe && typeof payload.probe === 'object') {
-      stepStatuses.push(toStepStatusItem('probe', 'probe', payload.probe as Record<string, unknown>))
-    }
-  } else if (kind === 'cache_differential') {
-    if (payload.control && typeof payload.control === 'object') {
-      stepStatuses.push(toStepStatusItem('control', 'control', payload.control as Record<string, unknown>))
-    }
-    if (payload.probe && typeof payload.probe === 'object') {
-      stepStatuses.push(toStepStatusItem('probe', 'probe', payload.probe as Record<string, unknown>))
-    }
-    if (payload.verify && typeof payload.verify === 'object') {
-      stepStatuses.push(toStepStatusItem('verify', 'probe', payload.verify as Record<string, unknown>))
-    }
   }
 
   const reason = replay.outcome.reason ?? ''
-  const requireControlNonErrorTriggered = /requireControlNonError/i.test(reason) ? true : undefined
-
   let failedStepId: string | undefined
   if (replay.verdict === 'dismissed' || replay.verdict === 'inconclusive') {
     const stepMatch = /step\s+"([^"]+)"/i.exec(reason)
@@ -231,41 +186,6 @@ export function buildInlineVerifyFeedback(
       }
     }
   }
-
-  let spaCatchallMatched: boolean | undefined
-  let spaSimilarityScore: number | undefined
-  if (payload.spaCatchall && typeof payload.spaCatchall === 'object') {
-    const spa = payload.spaCatchall as { allProbesMatchedCatchall?: unknown; comparisons?: Record<string, { tokenSimilarity?: unknown }> }
-    spaCatchallMatched = Boolean(spa.allProbesMatchedCatchall)
-    if (spa.comparisons && typeof spa.comparisons === 'object') {
-      const scores = Object.values(spa.comparisons)
-        .map(c => (c && typeof c.tokenSimilarity === 'number' && Number.isFinite(c.tokenSimilarity) ? c.tokenSimilarity : null))
-        .filter((v): v is number => v !== null)
-      if (scores.length) spaSimilarityScore = Math.max(...scores)
-    }
-  }
-
-  let spaCatchallRequired: boolean | undefined
-  if (payload.spaCatchallAuto && typeof payload.spaCatchallAuto === 'object') {
-    const auto = payload.spaCatchallAuto as { requiresControl?: unknown; matchedProbes?: unknown; probeCount?: unknown }
-    if (auto.requiresControl === true && typeof auto.matchedProbes === 'number' &&
-        typeof auto.probeCount === 'number' && auto.matchedProbes === auto.probeCount) {
-      spaCatchallRequired = true
-    }
-  }
-
-  let canaryTriggered: boolean | undefined
-  const proofObj = payload.proof as { canaryProbeTriggered?: unknown } | undefined
-  const probeObj = payload.probe as { canaryCheck?: { triggered?: unknown } } | undefined
-  if (typeof proofObj?.canaryProbeTriggered === 'boolean') {
-    canaryTriggered = proofObj.canaryProbeTriggered
-  } else if (typeof probeObj?.canaryCheck?.triggered === 'boolean') {
-    canaryTriggered = probeObj.canaryCheck.triggered
-  }
-
-  const jqError = /^(?:Replay jq assertion|Replay assertion output violated schema|Verification container failed)/i.test(reason)
-    ? redact(reason, secrets).slice(0, 400)
-    : undefined
 
   const assertionSummary: InlineVerifyFeedback['assertionSummary'] = {
     observed: redact(replay.outcome.observed, secrets).slice(0, 400),
@@ -311,37 +231,11 @@ export function buildInlineVerifyFeedback(
   const bflaImpact = payload.bflaImpact as { required?: unknown; satisfied?: unknown; reason?: unknown } | undefined
   const bflaImpactRequired = bflaImpact?.required === true ? true : undefined
   const impactEvidenceMissing = bflaImpact?.required === true && bflaImpact?.satisfied === false ? true : undefined
-  const proofStrengthPayload = payload.proofStrength as { claim?: unknown; satisfied?: unknown; reason?: unknown } | undefined
-  const proofStrengthSatisfied = proofStrengthPayload && typeof proofStrengthPayload.satisfied === 'boolean'
-    ? proofStrengthPayload.satisfied
-    : undefined
-  const proofStrengthReason = proofStrengthPayload && proofStrengthPayload.satisfied === false && typeof proofStrengthPayload.reason === 'string'
-    ? redact(proofStrengthPayload.reason, secrets).slice(0, 320)
-    : undefined
-  const endpointBindingPayload = payload.endpointBinding as {
-    bound?: unknown
-    reason?: unknown
-    verifiedEndpoint?: { origin?: unknown; method?: unknown; pathAndQuery?: unknown } | null
-  } | undefined
-  const endpointBindingFailed = endpointBindingPayload && endpointBindingPayload.bound === false ? true : undefined
-  const verifiedEndpoint = endpointBindingPayload?.verifiedEndpoint &&
-    typeof endpointBindingPayload.verifiedEndpoint.method === 'string' &&
-    typeof endpointBindingPayload.verifiedEndpoint.origin === 'string' &&
-    typeof endpointBindingPayload.verifiedEndpoint.pathAndQuery === 'string'
-    ? redact(`${endpointBindingPayload.verifiedEndpoint.method} ${endpointBindingPayload.verifiedEndpoint.origin}${endpointBindingPayload.verifiedEndpoint.pathAndQuery}`, secrets).slice(0, 320)
-    : undefined
-
   const rawFeedback: EnrichedInlineVerifyFeedback = {
     verdict: replay.verdict,
     ...(replay.verificationTier ? { verificationTier: replay.verificationTier } : {}),
     ...(failedStepId ? { failedStepId: redact(failedStepId, secrets) } : {}),
     controlPassed: replay.outcome.controlPassed,
-    ...(requireControlNonErrorTriggered ? { requireControlNonErrorTriggered } : {}),
-    ...(spaCatchallMatched !== undefined ? { spaCatchallMatched } : {}),
-    ...(spaCatchallRequired ? { spaCatchallRequired } : {}),
-    ...(spaSimilarityScore !== undefined ? { spaSimilarityScore } : {}),
-    ...(canaryTriggered !== undefined ? { canaryTriggered } : {}),
-    ...(jqError ? { jqError } : {}),
     assertionSummary,
     stepStatuses,
     retriesRemaining,
@@ -352,52 +246,9 @@ export function buildInlineVerifyFeedback(
     ...(kind ? { verificationKind: kind } : {}),
     ...(bflaImpactRequired ? { bflaImpactRequired } : {}),
     ...(impactEvidenceMissing ? { impactEvidenceMissing } : {}),
-    ...(proofStrengthSatisfied !== undefined ? { proofStrengthSatisfied } : {}),
-    ...(proofStrengthReason ? { proofStrengthReason } : {}),
-    ...(endpointBindingFailed ? { endpointBindingFailed } : {}),
-    ...(verifiedEndpoint ? { verifiedEndpoint } : {}),
   }
 
   // Enrichment is built from already-redacted exchanges; this final pass catches anything that
   // slipped through and guarantees the persisted feedback never carries live credentials.
   return redactJsonValue(rawFeedback, secrets)
 }
-
-export async function verifyReplaySpecInline(
-  params: VerifyReplaySpecInlineParams,
-): Promise<InlineReplayVerificationResult> {
-  const maxRetries = Math.max(0, params.maxRetries ?? maxInlineVerifyRetries)
-  const maxAttempts = 1 + maxRetries
-  const attemptCount = Math.max(1, params.attemptCount ?? 1)
-  const allSecrets: NamedSecret[] = [
-    ...(params.secrets ?? []),
-    ...(params.grant.secrets ?? []),
-    ...(params.grant.personas ? personaSecrets(params.grant.personas) : []),
-  ]
-
-  if (attemptCount > maxAttempts) {
-    const reason = `Inline verification retry limit reached (maxInlineVerifyRetries=${maxRetries}).`
-    const emptyReplay = inconclusiveResult(reason, [], [], { retryLimitExceeded: true })
-    const feedback = redactJsonValue({
-      verdict: 'inconclusive',
-      controlPassed: false,
-      assertionSummary: {
-        observed: 'retry_limit_exceeded',
-        expected: `<= ${maxAttempts} verification attempts`,
-        reason,
-      },
-      stepStatuses: [],
-      retriesRemaining: 0,
-    } satisfies InlineVerifyFeedback, allSecrets)
-    return { feedback, replay: emptyReplay }
-  }
-
-  const replay = await verifyReplaySpec(params)
-  const finalSecrets: NamedSecret[] = [
-    ...allSecrets,
-    ...(params.broker.getRegisteredSecrets?.() ?? []),
-  ]
-  const feedback = buildInlineVerifyFeedback(params.spec, replay, attemptCount, maxRetries, finalSecrets)
-  return { feedback, replay }
-}
-

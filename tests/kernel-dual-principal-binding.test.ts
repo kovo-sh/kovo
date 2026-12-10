@@ -355,6 +355,35 @@ test('FP invite_hijack: recipient binding, bogus control, window consent, persis
   for (const [code, exs, p, mints] of cases) expectRej(run(exs, invClaim(p), mints), code)
 })
 
+test('FP invite_hijack: cross-origin anon side channel and case-distinct path leaf fail closed; clean twins confirm', () => {
+  const base = invExs()
+  const sideChannel = (origin: string): Ex[] => [
+    ...base.slice(0, 4),
+    {
+      ...mk('xo', 5, null, 'POST', '/workspaces/ws-a/join', 201, {
+        q: { displayName: CANARY },
+        r: { ok: true },
+      }),
+      origin,
+    },
+    { ...base[4]!, seq: 6 },
+  ]
+  expectRej(
+    run(sideChannel('https://api.app.test'), invClaim(), invMints()),
+    'actor_side_channel_in_window',
+  )
+  // A host-unminted actor handle the grantor carried (case-exact) in an early path segment is not actor-attributed.
+  const HANDLE = 'Mallory-Handle-7Qx'
+  const handleExs = (): Ex[] =>
+    invExs().map(e => JSON.parse(JSON.stringify(e).split(CANARY).join(HANDLE)) as Ex)
+  const handleClaim = invClaim({ actorIdentityLeaf: HANDLE, actorIdentityLeaves: [HANDLE] })
+  const recipMint: MintedCanaryInput[] = [{ value: RECIP, persona: null, mintExchangeId: 'create' }]
+  const twin = run(handleExs(), handleClaim, recipMint)
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+  const early = mk('gl', 0, 'alice', 'GET', `/users/${HANDLE}`, 200, { r: { ok: true } })
+  expectRej(run([early, ...handleExs()], handleClaim, recipMint), 'actor_leaf_unattributed')
+})
+
 test('TP & FP oauth_state_swap: actor-only state provenance, anon denial, persistence, edge guards', () => {
   const base = oauthExs()
   const ok = run(base, oauthClaim(), oauthMints())

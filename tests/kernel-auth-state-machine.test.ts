@@ -322,7 +322,17 @@ type CorpusCase = {
 const corpusDir = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
 const OPUS_PIN = 'r3-05-auth-state-machine-opus-echoed-session-fp'
 const DA2_K1_PIN = 'r3-05-da2-k1-auth-control-post-transition-fp'
-for (const pin of ['r3-05-auth-state-machine-fp', OPUS_PIN, DA2_K1_PIN])
+const ENCODED_PIN = 'r305-auth-sm-encoded-param-fp'
+const MFA_TWIN_PIN = 'r305-auth-sm-mfa-clean-twin-fp'
+const GET_LINK_PIN = 'r305-auth-sm-get-action-link-fp'
+for (const pin of [
+  'r3-05-auth-state-machine-fp',
+  OPUS_PIN,
+  DA2_K1_PIN,
+  ENCODED_PIN,
+  MFA_TWIN_PIN,
+  GET_LINK_PIN,
+])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {
       id: string
@@ -446,4 +456,84 @@ test('R3-05 opus identity-binding: echoed session and victim device-approval GET
       .map(e => ({ ...e, seq: e.seq + 1 })),
   ]
   expectReject(ibRun(exs) as never, 'victim_consent_present')
+})
+
+// ---------------------------------------------------------------- BL-AUDIT-KERNEL P0 clean-twin parity
+const form = (body: string, extra: Partial<Ex> = {}): Partial<Ex> => ({
+  requestBody: body,
+  requestJson: undefined,
+  requestHeaders: { authorization: ATT, 'content-type': 'application/x-www-form-urlencoded' },
+  ...extra,
+})
+test('BL-AUDIT-KERNEL P0: control carrying the flawed parameter percent-encoded is not a negative control', () => {
+  const pair = (ctlPath: string, stepPath: string, param: string) =>
+    run(
+      [base(), { ...ctl(), pathAndQuery: ctlPath }, { ...step(), pathAndQuery: stepPath }, read()],
+      {
+        flawedParameter: param,
+      },
+    )
+  // 3-char parameter: below the shared 4-char reflection floor, so it is undeclarable.
+  expectReject(
+    pair('/invitations/accept?o%74p=1', '/invitations/accept?otp=1', 'otp'),
+    'flawed_parameter_missing',
+  )
+  expectReject(
+    pair('/invitations/accept', '/invitations/accept?otp=1', 'otp'),
+    'flawed_parameter_missing',
+  )
+  // 4+ chars: carriesParam derives from requestSig's URL-decoded strip, matching the control/transition parity check.
+  const ctlEnc = { ...ctl(), ...form('skip%5Fmfa=1&code=inv-code-1') }
+  const stepPlain = { ...step(), ...form('skip_mfa=1&code=inv-code-1') }
+  expectReject(
+    run([base(), ctlEnc, stepPlain, read()], { flawedParameter: 'skip_mfa' }),
+    'control_carries_flawed_parameter',
+  )
+  const ctlQ = {
+    ...ctl(),
+    pathAndQuery: '/invitations/accept?skip%5fmfa=1',
+    ...form('code=inv-code-1'),
+  }
+  const stepQ = {
+    ...step(),
+    pathAndQuery: '/invitations/accept?skip_mfa=1',
+    ...form('code=inv-code-1'),
+  }
+  expectReject(
+    run([base(), ctlQ, stepQ, read()], { flawedParameter: 'skip_mfa' }),
+    'control_carries_flawed_parameter',
+  )
+  // Clean twin: the transition carries the key only percent-encoded; the control is parameter-free.
+  const twin = run(
+    [
+      base(),
+      { ...ctl(), ...form('code=inv-code-1') },
+      { ...step(), ...form('skip%5Fmfa=1&code=inv-code-1') },
+      read(),
+    ],
+    {
+      flawedParameter: 'skip_mfa',
+    },
+  )
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
+test('BL-AUDIT-KERNEL P0: structural confounder veto replaces the elevation wordlist', () => {
+  const me = ex('me', 0, 'mallory', 'GET', '/me', 200, undefined, { id: 'u_8812ab' })
+  const shift = (e: Ex): Ex => ({ ...e, seq: e.seq + 10 })
+  const vw = (path: string, body: unknown) =>
+    ex('vw', 1, 'alice', 'PATCH', path, 200, body, { ok: true })
+  expectReject(
+    run([me, vw('/users/u_8812ab/mfa', { enforced: false }), ...tp().map(shift)]),
+    'victim_consent_present',
+  )
+  expectReject(
+    run([me, vw('/invitations/accept', { code: 'inv-other', role: 'admin' }), ...tp().map(shift)]),
+    'victim_consent_present',
+  )
+  const unrelated = run([
+    me,
+    vw('/users/u_alice_01/settings', { theme: 'dark' }),
+    ...tp().map(shift),
+  ])
+  assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy}: ${unrelated.reason}`)
 })

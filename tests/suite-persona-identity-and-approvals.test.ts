@@ -52,10 +52,10 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import type { EnginePersona } from '../src/server/discovery/detectors/deterministic-engine.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { actorFromPersona, assessImpactEvidence, resolvePersonaIdentity } from '../src/server/oracle-invariants.ts'
+import { assessImpactEvidence, resolvePersonaIdentity } from '../src/server/oracle-invariants.ts'
 import type {
+  ActorIdentity,
   ImpactStep,
-  PersonaCredentialSource,
   PersonaIdentityFallbackCounter,
   PersonaIdentityInput,
 } from '../src/server/oracle-invariants.ts'
@@ -67,6 +67,7 @@ import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -86,6 +87,14 @@ describe('R2-17 typed persona identity', () => {
   }
 
   /** Count label fallbacks the single authoritative resolver records for the given typed/label persona inputs. */
+  type PersonaCredentialSource = PersonaIdentityInput & { handle: string; authKind?: string | null }
+  /** Builds a bearer-auth actor from the persona's resolved identity (typed fields first, label fallback). */
+  const actorFromPersona = (handle: string, personas: readonly PersonaCredentialSource[]): ActorIdentity => {
+    const identity = resolvePersonaIdentity(personas.find(persona => persona.handle === handle) ?? { handle })
+    const multi = identity.tenants.length > 1 ? { tenants: identity.tenants } : {}
+    return { handle, role: identity.privilege, tenant: identity.tenant, ...multi, auth: 'bearer', sameSite: null }
+  }
+
   function countLabelFallbacks(inputs: readonly (PersonaIdentityInput | null | undefined)[]): number {
     const counter = makeFallbackCounter()
     for (const input of inputs) resolvePersonaIdentity(input, { counter })
@@ -444,7 +453,7 @@ describe('R2-17 typed persona identity', () => {
     assert.doesNotMatch(patchSrc, /return\s*\{\s*handle:\s*personaHandle,\s*role:\s*'member'/)
 
     // PersonaFormModal exposes typed privilege & tenantRef inputs without reintroducing handle/canaryMarkers.
-    const modalSrc = readRepo('src/components/project/PersonaFormModal.tsx')
+    const modalSrc = readPersonaFormModalSource()
     assert.match(modalSrc, /name="privilege"/)
     assert.match(modalSrc, /name="tenantRef"/)
     assert.doesNotMatch(modalSrc, /name=["']handle["']/)

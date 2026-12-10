@@ -8,10 +8,11 @@
  *   2. transcript-backed claims returned and passed by the host transcript oracle (stdout is never evidence),
  *   3. HMAC-signed transcript signatures verify,
  *   4. the proof document echoes its freshly minted attempt nonce,
- *   5. when `doubleReplay` is on, distinct nonces and matching normalized causal fingerprints & titles across both runs.
+ *   5. no attempt carries a validator rejection (`rejectedBy === null`) or the unhandled-5xx marker,
+ *   6. when `doubleReplay` is on, distinct nonces and matching normalized causal fingerprints & titles across both runs.
  *
  * Synchronous and side-effect free. Host secret redaction is injected (`ScriptReplayVerdictPorts`) so the
- * verdict core keeps zero non-kernel value imports.
+ * verdict core keeps zero non-kernel value imports (beyond the pure shared `vuln-taxonomy.ts` lookup).
  */
 import type {
   CausalFingerprint,
@@ -20,6 +21,21 @@ import type {
   VerifyScriptResult,
 } from '../../verify-claims.ts'
 import { normalizeDynamic } from '../../verify-claims.ts'
+import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
+
+/** Shared missing-evidence marker the verify runner records on any attempt that hit an unhandled 5xx. */
+export const SERVER_ERROR_MISSING_EVIDENCE = 'non_5xx_clean_response'
+/** Shared `rejectedBy` the verify runner records on any attempt that hit an unhandled 5xx. */
+export const SERVER_ERROR_REJECTED_BY = 'server_error'
+
+// kovo-cap: render:lane=checkpoint_hint — sealed handles previewed in the repair hint; overflow is reported as `+N more`.
+const CHECKPOINT_HINT_SEALED_HANDLES = 8
+// kovo-cap: render:lane=checkpoint_hint — distinct observed HTTP shapes echoed in the merged repair hint.
+const CHECKPOINT_HINT_HTTP_SHAPES = 6
+// kovo-cap: physical:PROOF_TITLE_CHARS — proof titles are normalized and compared on this prefix only.
+const PROOF_TITLE_COMPARE_CHARS = 1024
+// kovo-cap: render:lane=verdict_detail — redacted stderr excerpt inlined into the 1-line verdict detail.
+const DETAIL_STDERR_EXCERPT_CHARS = 200
 
 /**
  * Structured keys for host-observed `kovo_verify` tool-arg and script/SDK alias hits.
@@ -132,9 +148,10 @@ export function formatCheckpointNextStepHint(summary: CheckpointTranscriptSummar
   const shapeSuffix =
     summary.httpShapes.length > 0 ? ` Observed HTTP: ${summary.httpShapes.join('; ')}.` : ''
   if (summary.sealedHandles.length > 0) {
-    const preview = summary.sealedHandles.slice(0, 8).join(', ')
+    const shown = CHECKPOINT_HINT_SEALED_HANDLES
+    const preview = summary.sealedHandles.slice(0, shown).join(', ')
     const extra =
-      summary.sealedHandles.length > 8 ? ` (+${summary.sealedHandles.length - 8} more)` : ''
+      summary.sealedHandles.length > shown ? ` (+${summary.sealedHandles.length - shown} more)` : ''
     return `Incomplete script — no proof claim submitted (ephemeral sealed: ${preview}${extra}). ${modeAGuidance}${shapeSuffix}`
   }
   const parts: string[] = []
@@ -166,8 +183,9 @@ export function collectInjectionCitedExchangeIds(
     const isInjection =
       (c.kind === 'impact' && c.impactClass === 'injection') ||
       (c.kind === 'body_contains' &&
-        typeof c.vulnClass === 'string' &&
-        /sql|inject/i.test(c.vulnClass))
+        lookupVulnTaxonomy(c.vulnClass)?.owaspCategory === 'injection-input' &&
+        // Error-based families only: xxe/smuggling/deserialization/prototype-pollution 5xx are never exempt.
+        /sql|inject/i.test(c.vulnClass ?? ''))
     if (!isInjection) continue
     const rec = c as unknown as Record<string, unknown>
     for (const key of CITED_EXCHANGE_KEYS) {
@@ -199,6 +217,15 @@ export function findUnhandledServerError5xx(
           rec.response.status <= 599 &&
           !exempt.has(rec.exchangeId),
       ) ?? null
+  )
+}
+
+/** An attempt the shell rejected (any validator) or that hit an unhandled 5xx never confirms. */
+function isUnrejectedAttempt(attempt: VerifyAttemptReport): boolean {
+  return (
+    attempt.rejectedBy === null &&
+    Array.isArray(attempt.missingEvidence) &&
+    !attempt.missingEvidence.includes(SERVER_ERROR_MISSING_EVIDENCE)
   )
 }
 
@@ -244,7 +271,7 @@ function compareDoubleReplayAttempts(
     }
   }
   const normSecondTitle = second.report.title
-    ? normalizeDynamic(second.report.title.slice(0, 1024), second.report.nonce)
+    ? normalizeDynamic(second.report.title.slice(0, PROOF_TITLE_COMPARE_CHARS), second.report.nonce)
     : ''
   if (!normSecondTitle || normFirstTitle !== normSecondTitle) {
     return {
@@ -309,7 +336,11 @@ export function evaluateScriptReplayVerdict(
       rejectedBy: primaryRejectedBy,
       missingEvidence: [
         ...new Set(
-          source.flatMap(report => report.missingEvidence.map(item => ports.redact(item))),
+          source.flatMap(report =>
+            Array.isArray(report.missingEvidence)
+              ? report.missingEvidence.map(item => ports.redact(item))
+              : [],
+          ),
         ),
       ],
       transcriptSummary: source[0]?.transcriptSummary ?? [],
@@ -368,7 +399,10 @@ export function evaluateScriptReplayVerdict(
       sealedHandles: [...new Set(checkpointSummaries.flatMap(s => s.sealedHandles))],
       cryptoOpCount: checkpointSummaries.reduce((acc, s) => acc + s.cryptoOpCount, 0),
       asyncPollCount: checkpointSummaries.reduce((acc, s) => acc + s.asyncPollCount, 0),
-      httpShapes: [...new Set(checkpointSummaries.flatMap(s => s.httpShapes))].slice(0, 6),
+      httpShapes: [...new Set(checkpointSummaries.flatMap(s => s.httpShapes))].slice(
+        0,
+        CHECKPOINT_HINT_HTTP_SHAPES,
+      ),
     }
     const checkpointHint = formatCheckpointNextStepHint(merged)
     return {
@@ -391,7 +425,7 @@ export function evaluateScriptReplayVerdict(
   if (attempts.some(a => !Number.isFinite(a.claimCount) || a.claimCount <= 0)) {
     const diag = feedback(true)
     const suffix = diag.stderrPreview
-      ? ` (exitCode=${diag.exitCode ?? 0}: ${diag.stderrPreview.slice(0, 200)})`
+      ? ` (exitCode=${diag.exitCode ?? 0}: ${diag.stderrPreview.slice(0, DETAIL_STDERR_EXCERPT_CHARS)})`
       : typeof diag.exitCode === 'number' && diag.exitCode !== 0
         ? ` (exitCode=${diag.exitCode})`
         : ''
@@ -409,7 +443,9 @@ export function evaluateScriptReplayVerdict(
   }
   if (attempts.some(a => a.exitCode !== 0)) {
     const diag = feedback(true)
-    const suffix = diag.stderrPreview ? `: ${diag.stderrPreview.slice(0, 200)}` : ''
+    const suffix = diag.stderrPreview
+      ? `: ${diag.stderrPreview.slice(0, DETAIL_STDERR_EXCERPT_CHARS)}`
+      : ''
     return {
       ...withFeedback(
         {
@@ -448,6 +484,16 @@ export function evaluateScriptReplayVerdict(
       claimTitle: first.report.title,
     })
   }
+  if (!attempts.every(isUnrejectedAttempt)) {
+    return withFeedback({
+      confirmed: false,
+      reason: 'oracle_failed',
+      detail: `An attempt carried a validator rejection or an unhandled 5xx marker (${detailBase}).`,
+      attempts,
+      disagreements: [],
+      claimTitle: first.report.title,
+    })
+  }
   if (!attempts.every(hasValidSignedTranscript)) {
     return withFeedback({
       confirmed: false,
@@ -459,7 +505,7 @@ export function evaluateScriptReplayVerdict(
     })
   }
   const normFirstTitle = first.report.title
-    ? normalizeDynamic(first.report.title.slice(0, 1024), first.report.nonce)
+    ? normalizeDynamic(first.report.title.slice(0, PROOF_TITLE_COMPARE_CHARS), first.report.nonce)
     : ''
   if (!normFirstTitle) {
     return withFeedback({

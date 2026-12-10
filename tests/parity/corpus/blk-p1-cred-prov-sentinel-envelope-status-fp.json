@@ -1,0 +1,97 @@
+{
+  "id": "blk-p1-cred-prov-sentinel-envelope-status-fp",
+  "side": "fp",
+  "archetype": "blk-p1-cred-prov-sentinel-envelope-status",
+  "description": "Sentinel FP (R3-05 review of BLK-P1): anon control without Authorization gets 401; anon probe with ONLY the synthetic invalid sentinel bearer gets HTTP 200 whose JSON envelope carries an in-band statusCode 401 beside a non-metadata hint string. The 2xx re-announces the auth denial in-band; this is not a header-presence-only bypass.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via header-presence-only Authorization guard",
+    "impact": "Sentinel FP: 401 (no header) -> 200 {statusCode:401, hint} (sentinel); in-band denial status, no protected data disclosed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via header-presence-only Authorization guard"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blk-p1-envelope-status-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":\"E401\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer kovo-invalid-probe"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"statusCode\":401,\"hint\":\"bearer rejected\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BLK-P1-CRED-PROV-SENTINEL-ENVELOPE-STATUS-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "Sentinel FP: 401 -> 200 envelope carrying in-band statusCode 401; the server denied the sentinel inside a 200.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

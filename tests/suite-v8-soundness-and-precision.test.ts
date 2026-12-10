@@ -12,7 +12,7 @@ import test, { describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { type CompositeProofReceipt, type HostSignedTranscript, type HostTranscriptEntry, sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
-import { actorFromPersona, type ActorIdentity, actorsAreCrossTenant, actorsShareTenant, assessAuthorizationImpact, type ImpactStep, parseRoleLabel, parseRoleMemberships, parseRoleTenants } from '../src/server/oracle-invariants.ts'
+import { type ActorIdentity, actorsAreCrossTenant, actorsShareTenant, assessAuthorizationImpact, type ImpactStep, parseRoleLabel, parseRoleMemberships, parseRoleTenants, resolvePersonaIdentity } from '../src/server/oracle-invariants.ts'
 import { evaluateV8OracleFamily } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
@@ -650,17 +650,21 @@ describe('v8-same-tenant-precision', async () => {
       assert.deepEqual(parseRoleTenants('alice@example.com'), [])
     })
 
-    test('actorFromPersona preserves multi-tenant memberships for overlap and cross-tenant checks', () => {
+    test('resolved persona identities preserve multi-tenant memberships for overlap and cross-tenant checks', () => {
       const personas = [
         { handle: 'owner_a', roleLabel: 'owner@org_a', authKind: 'bearer' },
         { handle: 'member_a', roleLabel: 'member@org_a', authKind: 'bearer' },
         { handle: 'dual_member', roleLabel: 'admin@org_a, viewer@org_b', authKind: 'bearer' },
         { handle: 'member_b', roleLabel: 'member@org_b', authKind: 'bearer' },
       ]
-      const ownerA = actorFromPersona('owner_a', personas)
-      const memberA = actorFromPersona('member_a', personas)
-      const dual = actorFromPersona('dual_member', personas)
-      const memberB = actorFromPersona('member_b', personas)
+      const actorFromPersona = (handle: string): ActorIdentity => {
+        const identity = resolvePersonaIdentity(personas.find(persona => persona.handle === handle))
+        return makeActor(handle, identity.privilege, identity.tenant, identity.tenants.length > 1 ? identity.tenants : undefined)
+      }
+      const ownerA = actorFromPersona('owner_a')
+      const memberA = actorFromPersona('member_a')
+      const dual = actorFromPersona('dual_member')
+      const memberB = actorFromPersona('member_b')
 
       assert.equal(ownerA.tenant, 'org_a')
       assert.equal(ownerA.role, 'owner')

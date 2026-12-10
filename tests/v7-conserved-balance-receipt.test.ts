@@ -557,9 +557,10 @@ test('R3-05 impact window guard & race burstExchangeIds exact-set equality in ev
   runWindowVariant('/api/wallets/1001', ['/api/wallets/2002/transfer', '/api/wallets/2002/transfer'], false, 'json-word-alias', { reqBody: '{"to":"primary","amount":100}' })
   runWindowVariant('/api/wallets/1001', ['/api/wallets/2002/topup', '/api/wallets/2002/chargeback'], false, 'disjoint-path-no-lexical-exemption')
 
-  // 1e. Legitimate business_logic impact TP with a clean cited window (zero uncited mutating exchanges
-  //     strictly inside [before..after]) MUST pass — earlier setup mutations outside the window and
-  //     uncited read-only GETs inside the window do not invalidate the window.
+  // 1e. A clean cited window (zero uncited mutating exchanges strictly inside [before..after]) is not
+  //     flagged by the window guard — earlier setup mutations outside the window and uncited read-only
+  //     GETs inside the window do not invalidate it. C51-W1 retired the single-step refusal-backed
+  //     overdraft accept path, so the claim itself still rejects without independent evidence.
   const cleanBl = mkStore()
   const u1 = '11111111-1111-4111-8111-111111111111'
   recMut(cleanBl, { path: `/api/wallets/${u1}/deposit`, reqBody: '{"amount":100}', status: 200, body: '{"balance":100}', startedAt: 50, role: 'setup' })
@@ -573,8 +574,15 @@ test('R3-05 impact window guard & race burstExchangeIds exact-set equality in ev
     beforeExchangeId: clPre.exchangeId, probeExchangeId: clProbe.exchangeId,
     afterExchangeId: clPost.exchangeId, controlExchangeIds: [clRefusal.exchangeId],
   }]
-  assert.equal(evaluateClaims(cleanBl, cleanBlClaim, { claimedImpact: 'business_logic' }).passed, true)
-  assert.equal(evaluateClaims(cleanBl, cleanBlClaim, { claimedImpact: 'business_logic', factLog: HostFactLog.fromTranscriptStore(cleanBl) }).passed, true)
+  const cleanBlCtxs: VerifyClaimContext[] = [
+    { claimedImpact: 'business_logic' },
+    { claimedImpact: 'business_logic', factLog: HostFactLog.fromTranscriptStore(cleanBl) },
+  ]
+  for (const ctx of cleanBlCtxs) {
+    const res = evaluateClaims(cleanBl, cleanBlClaim, ctx)
+    assert.equal(res.passed, false)
+    assert.notEqual((res.checks[0]?.observed as { citedWindowIncomplete?: boolean } | undefined)?.citedWindowIncomplete, true)
+  }
 
   // 1f. Opus R7 concurrency/straddle & in-flight mutation guards (interval overlap + pending RPC fail-closed):
   //     (i) leading-straddle: uncited POST [95,105] finishes at seq=1 before cited GET before [90,110] at seq=2
@@ -630,7 +638,10 @@ test('R3-05 impact window guard & race burstExchangeIds exact-set equality in ev
     assert.deepEqual(obs?.uncitedMutatingIds, [inflightId])
   }
   pendingStore.endInFlight(inflightId)
-  assert.equal(evaluateClaims(pendingStore, pClaim, { claimedImpact: 'business_logic' }).passed, true)
+  // Once the in-flight RPC settles the window guard clears; the retired single-step overdraft path still rejects (C51-W1).
+  const settled = evaluateClaims(pendingStore, pClaim, { claimedImpact: 'business_logic' })
+  assert.equal(settled.passed, false)
+  assert.notEqual((settled.checks[0]?.observed as { citedWindowIncomplete?: boolean } | undefined)?.citedWindowIncomplete, true)
 
   // 2. Race claim exact-set equality on burstExchangeIds vs exchangeIds (zero split-brain citation).
   const raceStore = mkStore()

@@ -57,8 +57,9 @@ export function readRunTelemetrySnapshot({ client }: StoreSettingsClient, runId:
   const run = client.prepare('SELECT status, phase, created_at, project_id FROM runs WHERE id = ?').get(runId) as
     { status: string; phase: string; created_at: number; project_id: string } | undefined
   if (!run) return null
+  // `run.budget_paused` is the event `RunsArtifactsRepository.checkBudgetExceeded` writes when the spend/request budget stops a run.
   const budget = client.prepare(
-    "SELECT count(*) AS c FROM events WHERE run_id = ? AND kind IN ('run.wall_clock_exhausted', 'run.budget_exhausted')",
+    "SELECT count(*) AS c FROM events WHERE run_id = ? AND kind = 'run.budget_paused'",
   ).get(runId) as { c?: number } | undefined
   const total = client.prepare('SELECT count(*) AS c FROM runs').get() as { c?: number } | undefined
   const severities = client.prepare(

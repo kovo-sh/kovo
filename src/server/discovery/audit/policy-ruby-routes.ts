@@ -728,8 +728,6 @@ export interface RubyUnitShape {
   handlerLike: boolean
   routeHint?: string
   guards: RubyGuardShape[]
-  /** Set when a routed filter / policy check holds but proves no role: never a cleanly unguarded operation. */
-  unprovenGuard?: boolean
 }
 const controllerKey = (cls: string): string =>
   underscore(cls.replace(/::/g, '/')).replace(/_controller$/, '')
@@ -784,7 +782,6 @@ export function applyRailsRouteTable<U extends RubyUnitShape>(
       added = true
     }
     const marker = checks.find(c => c.checked)
-    if (checks.some(c => c.checked && !c.roles.length)) u.unprovenGuard = true
     if (!added && marker && !u.guards.some(g => g.roles.length || g.kind === 'policy_authorize'))
       u.guards.push({ kind: 'policy_authorize', roles: [], line: def.line, text: marker.text })
     for (const r of routes.slice(1)) {

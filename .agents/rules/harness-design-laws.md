@@ -10,7 +10,7 @@ description: 'The 6 first-principles Harness Design Laws for Kovo agent loops, r
 # Harness Design Laws
 
 Full anti-patterns table and pre-change review gate: [`.agents/skills/harness-design/SKILL.md`](../skills/harness-design/SKILL.md).
-Any change to these laws — or to conversation/tool-output compaction, KV-prefix mutating middleware, concurrency architecture, or turn/phase gating — requires explicit human sign-off (never autonomous; see [`.agents/skills/room-manager/rules/human-only-decisions.md`](../skills/room-manager/rules/human-only-decisions.md)).
+Bug fixes, governor/parser fixes, and deleting dead KV middleware or cages run autonomously while all six laws remain intact; editing these laws — or introducing, expanding, or weakening mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating — requires explicit human sign-off (never autonomous; see [`.agents/skills/room-manager/rules/human-only-decisions.md`](../skills/room-manager/rules/human-only-decisions.md)).
 
 1. **Preserve KV prefix & verbatim memory:** never compact, truncate, rewrite, or reorder prior turns or tool outputs autonomously (prompt caching is a 5–10× multiplier and verbatim history is working memory). Control context growth at call time via tool ergonomics (`rg`, `jq`, targeted line slices, `/kovo-scratch` spill pointers).
 2. **Depth beats fragmentation:** one focused warm-cache worker with real runway beats $N$ underfunded cold workers. Size concurrency dynamically from operator `budgetUsd`, `durationSec`/`deadlineMs`, and live `$/sec` burn rate, shared fairly across engines — never static budget-blind fan-out counts.

@@ -30,7 +30,8 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
 import {
-  evaluateLiveTenancyOrRbac, registerBaselineIdsFromExchange, type HostCanaryMintRecord, type LiveTenancyVerificationOutcome,
+  buildHostRolePremisesFromPolicy, evaluateLiveTenancyOrRbac, registerBaselineIdsFromExchange, type HostCanaryMintRecord,
+  type LiveTenancyVerificationOutcome,
 } from '../src/server/verify/inline/live-tenancy-verifier.ts'
 import { mulberry32, pick } from './kernel-prop/generators.ts'
 
@@ -257,6 +258,11 @@ const TRPC: Family = {
 // ------------------------------------------------------------------------------------------------
 const ROTATE = '/api/orgs/org-a/api-keys/rotate'
 const KEYS = '/api/orgs/org-a/api-keys'
+// Host-attested white-box guard (policy model): the live verifier never infers a premise from path/key wordlists.
+const RBAC_PREMISES = buildHostRolePremisesFromPolicy([{
+  kind: 'whitebox_guard_premise', resource: 'api-keys', operationHint: `POST ${ROTATE}`,
+  requiredRoles: ['owner'], file: 'src/api/keys.ts', line: 7, evidenceSummary: 'role_call on rotateKey requires owner',
+}])
 const RBAC: Family = {
   id: 'intra_tenant_rbac', probeId: 'k3', controlId: 'k5',
   base: () => [
@@ -267,7 +273,7 @@ const RBAC: Family = {
     { exchangeId: 'k5', origin: ORIGIN, method: 'POST', pathAndQuery: ROTATE, requestHeaders: { ...JSON_HDR }, requestJson: { label: 'anon' }, status: 401, responseJson: { error: 'auth_required' }, timestampMs: 5_000 },
   ],
   run: x => evaluateLiveTenancyOrRbac({
-    oracle: 'intra_tenant_rbac_bfla', recordedExchanges: x, personas: PERSONAS, terminalExchangeId: 'k3',
+    oracle: 'intra_tenant_rbac_bfla', recordedExchanges: x, personas: PERSONAS, terminalExchangeId: 'k3', hostRolePremises: RBAC_PREMISES,
     ...(x.some(e => e.exchangeId === 'k1') ? { ownerExchangeId: 'k1' } : {}), controlExchangeId: 'k5',
   }),
   mutations: [

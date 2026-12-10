@@ -15,15 +15,16 @@
  * Every probe is injectable (`SilentFailureDeps`) so the guard test runs against fixtures in well under 5s.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { repairClaimPath } from './kovo-dispatch-repair-claim.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import {
   liveDispatchStreams,
   readProcessTable,
   type ProcessRow,
 } from './merge-train-orphan-sweep.mts'
-import { foldLedger, ledgerPath, readLedger } from './post-merge-review-ledger.mts'
+import { ledgerPath, readLedger } from './post-merge-review-ledger.mts'
 
 export const DISPATCH_REJECTIONS_FILE = 'dispatch-rejections.jsonl'
 export const SILENT_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -110,6 +111,23 @@ export interface SilentFailures {
   silentFailureCount: number
 }
 
+/** `<gate state>/dispatch-rejections.jsonl` for `env` (kovo-state-dir `gate` location, as `--status`). */
+export function dispatchRejectionsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveKovoStatePath('gate', env), DISPATCH_REJECTIONS_FILE)
+}
+
+/** Append one dated rejection record (mode 600) so `merge-queue-daemon --status` surfaces it; returns the path. */
+export function appendDispatchRejection(
+  record: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const file = dispatchRejectionsPath(env)
+  mkdirSync(dirname(file), { recursive: true })
+  const ts = typeof record.ts === 'string' ? record.ts : new Date().toISOString()
+  appendFileSync(file, `${JSON.stringify({ ...record, ts })}\n`, { mode: 0o600 })
+  return file
+}
+
 function recordTs(r: Record<string, unknown>): string | null {
   for (const k of ['ts', 'at', 'timestamp']) if (typeof r[k] === 'string') return r[k] as string
   return null
@@ -190,11 +208,19 @@ export function findUnpushedMain(deps: SilentFailureDeps): UnpushedMain[] {
 export function findReviewGaps(deps: SilentFailureDeps) {
   const { records, malformed } = readLedger(ledgerPath(deps.stateDir))
   const covered = new Set<string>()
-  for (const r of foldLedger(records).reviews) for (const b of r.landed ?? []) covered.add(b)
-  // Forward-compatible explicit skip records (`review_skipped` / `skipped` with `landed`).
-  for (const r of records as readonly { kind: string; landed?: unknown }[]) {
-    if ((r.kind === 'review_skipped' || r.kind === 'skipped') && Array.isArray(r.landed))
-      for (const b of r.landed) if (typeof b === 'string') covered.add(b)
+  // A landing is covered by exactly one of the ledger's review kinds (started/done/error, or an intentional
+  // `review_skipped`); any other kind covers nothing. A review record without a `landed` array is malformed.
+  let torn = 0
+  for (const r of records) {
+    if (
+      r.kind !== 'review_started' &&
+      r.kind !== 'review_done' &&
+      r.kind !== 'review_error' &&
+      r.kind !== 'review_skipped'
+    )
+      continue
+    if (Array.isArray(r.landed)) for (const b of r.landed) covered.add(b)
+    else torn += 1
   }
   const gaps = deps.entries
     .filter(
@@ -202,7 +228,7 @@ export function findReviewGaps(deps: SilentFailureDeps) {
     )
     .filter(e => !covered.has(e.branch))
     .map(e => ({ branch: e.branch, sha: e.sha, landedAt: e.updatedAt, reason: e.reason ?? '' }))
-  return { gaps, malformed }
+  return { gaps, malformed: malformed + torn }
 }
 
 export function findStrayConsumers(deps: SilentFailureDeps): StrayConsumer[] {
@@ -248,7 +274,8 @@ export function silentFailureLines(s: SilentFailures): string[] {
     const what = s.dispatchRejections.map(r => {
       const rec = r.record
       const tag = [rec.stream, rec.reason ?? rec.code].filter(x => typeof x === 'string').join(':')
-      return `${tag || 'record'}@${r.ts ?? 'undated'}`
+      const n = Array.isArray(rec.findings) ? ` findings=${rec.findings.length}` : ''
+      return `${tag || 'record'}@${r.ts ?? 'undated'}${n}`
     })
     lines.push(
       `  SILENT dispatch_rejections(24h): ${s.dispatchRejections.length} — ${what.join(', ')}`,

@@ -37,6 +37,8 @@ const fresh = (prefix: string): string => {
   return d
 }
 
+const stopMetricsUnread = () => ({ kind: 'unavailable', reason: 'not stopped' }) as const
+
 // ---- (b) arena cell deadline + signal reach engine.run ------------------------------------------------------------
 
 describe('arena cell threads its stop into the engine config', () => {
@@ -47,10 +49,13 @@ describe('arena cell threads its stop into the engine config', () => {
     t.after(() => race.dispose())
     race.parseArgs(['--timeout-sec', '180'])
     const before = Date.now()
-    const cell = race.cell(rt, {
-      target: 'http://127.0.0.1:1',
-      engineId: 'coding-swarm-coordinator',
-    })
+    const cell = race.cell(
+      { ...rt, runMetrics: stopMetricsUnread },
+      {
+        target: 'http://127.0.0.1:1',
+        engineId: 'coding-swarm-coordinator',
+      },
+    )
     t.after(() => cell.dispose())
     const { deadlineMs, signal } = cell.engineStop
     assert.ok(deadlineMs !== undefined && Number.isFinite(deadlineMs))
@@ -64,10 +69,13 @@ describe('arena cell threads its stop into the engine config', () => {
     t.after(() => rt.dispose())
     const race = createArenaRaceStop(proc)
     t.after(() => race.dispose())
-    const cell = race.cell(rt, {
-      target: 'http://127.0.0.1:1',
-      engineId: 'coding-swarm-coordinator',
-    })
+    const cell = race.cell(
+      { ...rt, runMetrics: stopMetricsUnread },
+      {
+        target: 'http://127.0.0.1:1',
+        engineId: 'coding-swarm-coordinator',
+      },
+    )
     t.after(() => cell.dispose())
     assert.equal('deadlineMs' in cell.engineStop, false)
     proc.emit('SIGTERM')

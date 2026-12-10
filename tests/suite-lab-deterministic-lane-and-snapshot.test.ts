@@ -2,8 +2,7 @@
  * Local-lab deterministic lane, recon cache, run snapshot/resume, and credential-scope suite.
  *
  * Consolidates former per-ticket v5 files that share the module-scope `KOVO_ALLOW_LOCAL_LAB=1` env
- * profile (integrate-port slice 2 dry-streak telemetry, recon-cache reuse/invalidation, snapshot/resume
- * checkpoints, PSL-scoped credential and form-login guards). Each former file lives in its own `describe`
+ * profile (recon-cache reuse/invalidation, snapshot/resume checkpoints, PSL-scoped credential and form-login guards). Each former file lives in its own `describe`
  * block; the legacy `--no-llm` floor-lane cases were retired with `ExecFloorLane` (Tier-B PR-N3).
  */
 
@@ -47,11 +46,6 @@ import type {
 } from '../src/server/boundary/auth/persona-auth.ts'
 import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import {
-  countConsecutiveDrySteps,
-  diminishingReturnsDryThreshold,
-  Execution,
-} from '../src/server/execution.ts'
 import { isCredentialScopeHost, isPublicSuffixHost } from '../src/server/public-suffix.ts'
 import {
   applyRunSnapshot,
@@ -67,53 +61,8 @@ import {
 } from '../src/server/run-snapshot.ts'
 import { Store } from '../src/server/store.ts'
 import type { Run } from '../src/server/store.ts'
-import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-
-// Consolidated from tests/v5-integrate-port-slice2.test.ts.
-describe('dry-streak telemetry invariants', () => {
-  /**
-   * v5 integrate-port Slice 2: the retired K=6 diminishing-returns stop is telemetry only. (The legacy
-   * `--no-llm` floor-lane invariants were retired with `ExecFloorLane` in Tier-B PR-N3; the Recall v10
-   * matrix sweep is the sole `--no-llm` path.)
-   */
-
-  type EngineInternals = {
-    noteDryStreak: (run: Run) => void
-  }
-
-  function internals(execution: Execution): EngineInternals {
-    return execution as unknown as EngineInternals
-  }
-
-  test('v6: K=6 consecutive dry steps no longer halt while budget and work remain', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId, run, assetIds } = await setupApprovedRun(storage, { budgetRequests: 2000 })
-    for (let i = 0; i < diminishingReturnsDryThreshold; i += 1) {
-      const step = storage.addChainStep(run, {
-        title: `Dry step ${i}`, hypothesis: 'dry', category: 'misconfig-exposure', priority: 50, targetAssetIds: assetIds,
-      })
-      storage.updateChainStep(step.id, { status: 'complete' })
-    }
-    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
-    const current = storage.run(runId)
-    assert.equal(countConsecutiveDrySteps(storage, current), diminishingReturnsDryThreshold)
-
-    const execution = new Execution(storage)
-    // A dry streak is telemetry, never a kill.
-    internals(execution).noteDryStreak(current)
-    assert.equal(
-      storage.run(runId).phase,
-      'investigation',
-      `expected K=${diminishingReturnsDryThreshold} dry steps to keep the sweep alive`,
-    )
-    const kinds = storage.eventsAfter(runId, 0).map(e => e.kind)
-    assert.ok(kinds.includes('planner.dry_streak'), 'the dry streak is observed as telemetry')
-    assert.ok(!kinds.includes('planner.diminishing_returns'), 'the retired K=6 kill must not fire')
-  })
-
-})
 
 describe('recon cache reuse and invalidation', () => {
   // v5.1 recon-cache acceptance: hill-climb iterations may reuse Phase-0 discovery, but never

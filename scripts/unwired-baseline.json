@@ -2,8 +2,7 @@
   "version": 1,
   "allowedCycles": [
     "src/components/run/views/findings-inspector.tsx -> src/components/run/views/findings.tsx -> src/components/run/views/findings-inspector.tsx",
-    "src/server/oracle-invariants.ts -> src/server/v8-oracle-families.ts -> src/server/oracle-invariants.ts",
-    "src/server/replay-feedback.ts -> src/server/verify/replay/replay-verifier.ts -> src/server/replay-feedback.ts"
+    "src/server/oracle-invariants.ts -> src/server/v8-oracle-families.ts -> src/server/oracle-invariants.ts"
   ],
   "keepUnwired": [
     {
@@ -41,17 +40,11 @@
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
-    "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
-    "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
+    "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
+    "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-    "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
-    "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopActors",
-    "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopPrincipals",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-    "src/server/core/dedup/composite-chain-dedup.ts::matchRootViolationQuotientFindings",
-    "src/server/core/dedup/composite-chain-dedup.ts::resolveCompositeSupersessionMatch",
-    "src/server/core/dedup/composite-chain-dedup.ts::withSecondaryConfirmedCompositeReceipt",
     "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
@@ -59,8 +52,6 @@
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
-    "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
-    "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
@@ -113,7 +104,6 @@
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::summarizeCompositePatchClosure",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
-    "src/server/replay-feedback.ts::verifyReplaySpecInline",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
@@ -131,22 +121,45 @@
     "src/server/storage/oob-relay.ts::summarizeOobRelayStatus",
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
-    "src/server/storage/store-session.ts::uniqueArtifactRunDirs",
-    "src/server/surface-engine.ts::defaultTemplateLimit",
-    "src/server/surface-engine.ts::probeSurface",
-    "src/server/surface-engine.ts::runSafeTemplates",
-    "src/server/surface-engine.ts::templateLimitCeiling",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
     "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
     "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::AUTH_QUERY_KEYS",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::ECONOMIC_CONSERVATION_CLASSES",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::EMAIL_VAL_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::ENTITY_SEG_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::ID_KEY_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::INVALID_CONTROL_SIGNATURE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::JS_IDENT_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::NON_TERMINAL_ENTITY_STATUSES",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::REPEATED_CHAR_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::SHORT_SKIP_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::SIGNATURE_QUERY_KEYS",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::SIMPLE_ENTITY_ID_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::SKIP_TAINT_HDRS",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::TERMINAL_ENTITY_STATUSES",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::UNIQUE_FRESH_IDENT_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::UNIQUE_KEY_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::URL_KEY_RE",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::exchangeOperationKey",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::getHeaderCI",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::isRaceMutationExchange",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::normOrigin",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::slugifyChainId",
+    "src/server/verify/compiler/trace-proof-compiler-constants.ts::stepClaimedDelta",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
+    "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",
+    "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
     "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
     "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
     "src/server/verify/script/plain-reproducer-shim.ts::UNIVERSAL_PROVE_SDK_METHODS",
+    "src/server/verify/script/trace-proof-unique-fresh.ts::UNIQUE_FRESH_NONCE_VAR",
+    "src/server/verify/script/trace-proof-unique-fresh.ts::UniqueFreshRegistry",
+    "src/server/verify/script/trace-proof-unique-fresh.ts::isCreateShapedExchange",
     "src/server/verify/script/verify-support.ts::getRunAsyncPollBudgetUsage",
     "src/server/verify/script/verify-support.ts::openCanarySession",
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
@@ -159,10 +172,16 @@
       "expires": "2026-12-23"
     },
     {
-      "key": "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
+      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
@@ -177,43 +196,7 @@
       "expires": "2026-12-23"
     },
     {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopActors",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopPrincipals",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::matchRootViolationQuotientFindings",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::resolveCompositeSupersessionMatch",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::withSecondaryConfirmedCompositeReceipt",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
@@ -483,12 +466,6 @@
       "expires": "2026-12-31"
     },
     {
-      "key": "src/server/replay-feedback.ts::verifyReplaySpecInline",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
@@ -505,30 +482,6 @@
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/surface-engine.ts::defaultTemplateLimit",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/surface-engine.ts::probeSurface",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/surface-engine.ts::runSafeTemplates",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/surface-engine.ts::templateLimitCeiling",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
@@ -549,6 +502,156 @@
       "expires": "2026-12-31"
     },
     {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::AUTH_QUERY_KEYS",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::ECONOMIC_CONSERVATION_CLASSES",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::EMAIL_VAL_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::ENTITY_SEG_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::exchangeOperationKey",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::getHeaderCI",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::ID_KEY_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::INVALID_CONTROL_SIGNATURE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::isRaceMutationExchange",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::JS_IDENT_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::NON_TERMINAL_ENTITY_STATUSES",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::normOrigin",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::REPEATED_CHAR_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::SHORT_SKIP_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::SIGNATURE_QUERY_KEYS",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::SIMPLE_ENTITY_ID_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::SKIP_TAINT_HDRS",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::slugifyChainId",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::stepClaimedDelta",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::TERMINAL_ENTITY_STATUSES",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::UNIQUE_FRESH_IDENT_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::UNIQUE_KEY_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::URL_KEY_RE",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
       "owner": "c45-s07",
       "ticket": "C45-S08-DELETE-LEGACY-AGENT-SCRIPT-RETEST",
@@ -565,6 +668,24 @@
       "owner": "c38-cutover",
       "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
       "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/trace-proof-unique-fresh.ts::isCreateShapedExchange",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/script/trace-proof-unique-fresh.ts::UNIQUE_FRESH_NONCE_VAR",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/script/trace-proof-unique-fresh.ts::UniqueFreshRegistry",
+      "owner": "blfa-w0a-kill-trace-compiler-entry",
+      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/verify/script/verify-support.ts::openCanarySession",

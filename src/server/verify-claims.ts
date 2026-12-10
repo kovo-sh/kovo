@@ -26,7 +26,6 @@ import {
   injectionFamilyFromTyped,
   isMutatingMethod,
   isReadMethod,
-  matchStrippedInjectionFingerprint,
   resolvePersonaIdentity,
   routeFamily,
 } from './oracle-invariants.ts'
@@ -1831,14 +1830,8 @@ function evaluateStructuralDiffClaim(
     const vStubs = claim.variantIds.map(id =>
       detectIntermediateStub(store.get(id), store.body(id) ?? ''),
     )
-    const fam = inferInjectionFamily(ctx, [claim])
-    const noFp = claim.variantIds.every(id => {
-      const s = toTranscriptStep(store, id, 'probe', { factLog: ctx.factLog })
-      return !s || matchStrippedInjectionFingerprint(s, fam) === null
-    })
     if (
       vStubs.every(s => s.isStub) &&
-      noFp &&
       (vStubs.every(s => s.pureJobStub) ||
         claim.controlIds.every(id => (recordStatus(store.get(id)) ?? 0) >= 400))
     ) {
@@ -2435,7 +2428,6 @@ export function evaluateClaim(
 }
 
 const INJ_MISS_RULES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/fingerprint/i, 'engine_error_fingerprint'],
   [/boolean/i, 'boolean_round_differential'],
   [/timing|jitter/i, 'timing_separation'],
   [/out-of-band|callback/i, 'oob_callback_hit'],
@@ -2650,43 +2642,6 @@ export function inferInjectionFamily(
   return matched.length === 0 ? null : matched.length === 1 ? matched[0]! : 'ambiguous'
 }
 
-function claimHasStrippedFingerprint(
-  store: TranscriptStore,
-  check: VerifyClaimCheck,
-  factLog: HostFactLog | undefined,
-  family: InjectionFamilyScope | null,
-  steps: readonly ImpactStep[],
-): boolean {
-  const c = check.claim
-  const ids =
-    c.kind === 'structural_diff'
-      ? c.variantIds
-      : c.kind === 'host_evaluated_expression'
-        ? c.probeIds
-        : c.kind === 'impact' || c.kind === 'boundary'
-          ? [c.probeExchangeId]
-          : c.kind === 'race' || c.kind === 'composite_receipt'
-            ? c.exchangeIds
-            : c.kind === 'timing' || c.kind === 'mfa'
-              ? []
-              : [c.exchangeId]
-  const ctrls = steps.filter(s => s.arm === 'control')
-  return ids.some(id => {
-    if (store.get(id)?.request?.sessionRole === 'control') return false
-    const step = toTranscriptStep(store, id, 'probe', { factLog })
-    const fp =
-      step && !stepHasRedactedRequestPlane(step)
-        ? matchStrippedInjectionFingerprint(step, family)
-        : null
-    return Boolean(
-      fp &&
-      !ctrls.some(
-        k => k.route === step!.route && matchStrippedInjectionFingerprint(k, fp.family) !== null,
-      ),
-    )
-  })
-}
-
 const DERIVED_BOUNDARY_IMPACTS: ReadonlySet<string> = new Set([
   'authorization',
   'bfla',
@@ -2845,28 +2800,32 @@ export function evaluateClaims(
   const family = inferInjectionFamily(ctx, claims),
     statusSteps = transcriptStatusSteps(store, ctx.factLog)
   const statusOnly = assessStatusOnlyDivergence(statusSteps)
-  if (statusOnly.statusOnly) {
-    const pStep = statusOnly.probeId
-      ? statusSteps.find(s => s.id === statusOnly.probeId)
-      : undefined
-    const fpBacked = Boolean(pStep && matchStrippedInjectionFingerprint(pStep, family) !== null)
-    if (!fpBacked && !okChecks.some(isStatusIndependentCheck)) {
-      failures.push(
-        `confirmation: ${statusOnly.reason} A status-only divergence cannot confirm injection, XSS, SSRF, ` +
-          `traversal or any other class; cite an engine/parser fingerprint, a stable structural differential, ` +
-          `a timing separation, a persisted state delta or an OOB callback.`,
-      )
-    }
-  }
-  const hasFp = (c: VerifyClaimCheck) =>
-    claimHasStrippedFingerprint(store, c, ctx.factLog, family, statusSteps)
-  const injPassed = okChecks.some(
-    c =>
-      (c.claim.kind === 'impact' && c.claim.impactClass === 'injection') ||
-      (['host_evaluated_expression', 'structural_diff', 'timing', 'oob'].includes(c.claim.kind) &&
-        isStatusIndependentCheck(c)) ||
-      hasFp(c),
+  const rejectedInjectionImpact = checks.some(
+    check =>
+      !check.passed && check.claim.kind === 'impact' && check.claim.impactClass === 'injection',
   )
+  // A structural_diff over erroring arms is status-dependent under every label (R3-05 C51-W1).
+  const diffArmsOk = (c: VerifyClaimCheck): boolean =>
+    c.claim.kind !== 'structural_diff' ||
+    [...c.claim.controlIds, ...c.claim.variantIds].every(id => hasOkStatus(store.get(id)))
+  if (
+    statusOnly.statusOnly &&
+    (statusOnly.controlId !== null || !rejectedInjectionImpact) &&
+    !okChecks.some(c => isStatusIndependentCheck(c) && diffArmsOk(c))
+  ) {
+    failures.push(`confirmation: ${statusOnly.reason}`)
+  }
+  const injPassed = okChecks.some(check => {
+    const claim = check.claim
+    if (claim.kind === 'impact') return claim.impactClass === 'injection'
+    if (claim.kind === 'structural_diff') return diffArmsOk(check)
+    return (
+      (claim.kind === 'host_evaluated_expression' ||
+        claim.kind === 'timing' ||
+        claim.kind === 'oob') &&
+      isStatusIndependentCheck(check)
+    )
+  })
   const hasTerminal = okChecks.some(isTerminalCheck)
   let effClaimed: Exclude<ImpactClass, 'other'> | undefined =
     ctx.claimedImpact && ctx.claimedImpact !== 'other' ? ctx.claimedImpact : undefined
@@ -2909,25 +2868,23 @@ export function evaluateClaims(
         ),
       ) ||
         ctrls.some(c => isHttpAuthDenied(c.status)))
-    const hasFpNoise =
-      ctrls.length > 0 &&
-      prbs.some(p => {
-        const fp = matchStrippedInjectionFingerprint(p, null)
-        return Boolean(
-          fp &&
-          ctrls.some(
-            c => c.route === p.route && matchStrippedInjectionFingerprint(c, fp.family) !== null,
-          ),
-        )
-      })
     effClaimed =
-      family || hasSelfEcho || hasFpNoise
+      family || hasSelfEcho
         ? 'injection'
         : hasMarkup
           ? 'markup'
           : hasAuthz
             ? 'authorization'
             : undefined
+    // R3-05 C51-W1: probe text a same-route control also returns is shared noise, not a differential.
+    const ctrlNoise =
+      !effClaimed &&
+      okChecks.some(({ claim: c }) => {
+        if (c.kind !== 'body_contains' || c.absent) return false
+        const r = prbs.find(s => s.id === c.exchangeId)?.route
+        return r !== undefined && ctrls.some(k => k.route === r && !!k.body?.includes(c.text))
+      })
+    if (ctrlNoise) failures.push('confirmation: probe text recurs in a same-route control.')
   }
   const authState = okChecks.some(
     c => c.claim.kind === 'boundary' && c.observed?.arm === AUTH_STATE_ARM,
@@ -2975,7 +2932,7 @@ export function evaluateClaims(
     } else if (effClaimed === 'injection') {
       if (!injPassed) {
         failures.push(
-          'impact: injection claim requires a positive semantic oracle — an engine/dialect error fingerprint, ' +
+          'impact: injection claim requires a positive semantic oracle — a host-evaluated expression, ' +
             'a paired boolean differential with a stable structural delta, a >3x timing arm, a verified OOB ' +
             'callback, or the paired status-boolean contrast. A status-only 2xx -> 4xx/5xx divergence is not proof.',
         )
@@ -3016,8 +2973,7 @@ export function evaluateClaims(
       )
     }
   }
-  const hasEvalOrFp = okChecks.some(p => {
-    if (hasFp(p)) return true
+  const hasBoundBodyAssertion = okChecks.some(p => {
     const pc = p.claim
     return (
       pc.kind === 'body_contains' &&
@@ -3037,7 +2993,7 @@ export function evaluateClaims(
   if (
     !authState &&
     !okChecks.some(c => isTerminalCheck(c) && !claimProbeIsUnverifiedStub(store, c)) &&
-    !hasEvalOrFp
+    !hasBoundBodyAssertion
   ) {
     const ok2xx = citedHttpRecords(store, claims, ctx.allowedExchangeIds, true).filter(hasOkStatus)
     const p2xx = ok2xx.filter(r => r.request?.sessionRole === 'probe'),
@@ -3203,7 +3159,6 @@ function impactDeltaKind(
   if (Array.isArray(obs?.disclosureFields) && obs.disclosureFields.length > 0) return 'disclosure'
   if (obs?.activeMarkup === true) return 'active_markup'
   if (obs?.oobDelivered === true) return 'oob'
-  if (obs?.fingerprint != null) return 'error_fingerprint'
   if (obs?.boolean != null || obs?.statusBoolean === true) return 'boolean_differential'
   if (obs?.timing != null) return 'timing'
   if (hasPersisted) return 'persisted_delta'

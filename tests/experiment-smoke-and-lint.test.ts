@@ -409,9 +409,15 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     assert.deepEqual(seenAuth.get(new URL(twinBase()).origin), ['Bearer twin-only'])
   })
 
-  it('auto-discovers the twin personas.json by origin beside a warm-farm --personas-json', async () => {
+  it('auto-discovers the twin personas.json by origin beside a warm-farm --personas-json', async t => {
     const state = mkdtempSync(join(tmpdir(), 'kovo-smoke-state-'))
     tmpRoots.push(state)
+    // The env override outranks the beside-the-file fallback; the gate's suite sandbox sets it (GATE-HOST-ISOLATION).
+    const warmFarmEnv = process.env.KOVO_WARM_FARM_STATE_DIR
+    delete process.env.KOVO_WARM_FARM_STATE_DIR
+    t.after(() => {
+      if (warmFarmEnv !== undefined) process.env.KOVO_WARM_FARM_STATE_DIR = warmFarmEnv
+    })
     const write = (name: string, doc: unknown): string => {
       mkdirSync(join(state, name))
       writeFileSync(join(state, name, 'personas.json'), JSON.stringify(doc))

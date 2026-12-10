@@ -63,13 +63,14 @@ import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalize
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
-import { claimResumeJobs, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
+import { claimResumeJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
+import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
-import { HOLD_FLAG, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
+import { HOLD_FLAG, MERGE_PRIORITY_FLAG, parseMergePriority, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
@@ -138,7 +139,7 @@ const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
-JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort')
+JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority')
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>] [--service-tier <t>]
@@ -194,9 +195,11 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --hold                 opt out of the auto-merge default: green implement branches stay on agents/<stream>
                          unlanded (start line prints hold=1). Not with --auto-merge or --promote-main.
   --auto-merge           accepted no-op (auto-merge is the default for implement jobs).
+  --merge-priority <p>   critical|normal (default normal): merge-train ticket lane for landing implement jobs
+                         (DAG job field "mergePriority"). critical = fix-forwards of main (P0 / ci-auto-heal).
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
-                         PRE_ENQUEUE_CHECK (incremental tsc + touched tests in the warm worktree; a failure
+                         PRE_ENQUEUE_CHECK (tsc + graph-selected tests on the branch merged with main; a failure
                          goes straight to --auto-repair and never enters the merge train).
   --no-pre-enqueue-check Skip the PRE_ENQUEUE_CHECK (debugging / tests).
   --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
@@ -296,6 +299,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     const bad = effortChoiceError(`${where} (${stream}) effort`, raw.effort)
     if (bad) throw new KovoDispatchUsageError(bad)
   }
+  if (raw.mergePriority !== undefined) parseMergePriority(raw.mergePriority, `${where} (${stream}) mergePriority`, KovoDispatchUsageError)
   if (raw.jobKind !== undefined) choice(`${where} (${stream}) jobKind`, raw.jobKind, DISPATCH_JOB_KINDS)
   if (raw.lane !== undefined) choice(`${where} (${stream}) lane`, raw.lane, Object.keys(QUOTA_LANES))
   const mirrorAt = { baseDir, where, stream }
@@ -314,6 +318,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
+    ...(raw.mergePriority !== undefined ? { mergePriority: raw.mergePriority } : {}),
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
   }
 }
@@ -377,6 +382,7 @@ export function parseDispatchArgs(
     else if (BOOL_FLAGS[flag]) opts[BOOL_FLAGS[flag]] = true
     else if (flag === '--target-branch') opts.targetBranch = take()
     else if (flag === '--effort') opts.effort = take()
+    else if (flag === MERGE_PRIORITY_FLAG) opts.mergePriority = parseMergePriority(take(), flag, KovoDispatchUsageError)
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
     else if (flag === '--dag' || flag === '--batch') {
@@ -496,8 +502,14 @@ export function resolveRepoContext(cwd = process.cwd(), { git = defaultGit, env 
 
 /** Fail-closed dirtiness probe: uncommitted (staged, unstaged, or untracked) edits, or an unreadable status. */
 export function worktreeIsDirty(wt, git = defaultGit) {
+  const paths = worktreeDirtyPaths(wt, git)
+  return paths === null || paths.length > 0
+}
+
+/** Porcelain paths of uncommitted edits ([] when clean); null when `git status` is unreadable. */
+function worktreeDirtyPaths(wt, git) {
   const st = git(wt, ['status', '--porcelain'])
-  return st.code !== 0 || Boolean(st.stdout?.trim())
+  return st.code !== 0 ? null : (st.stdout ?? '').split('\n').filter((l) => l.trim()).map((l) => l.slice(3))
 }
 
 /**
@@ -513,13 +525,15 @@ export function reattachResumeWorktree({ worktree, branch, git = defaultGit, exi
   }
   if (worktreeIsDirty(worktree, git)) return { ok: false, reason: 'uncommitted edits in the detached worktree' }
   const co = git(worktree, ['checkout', '-q', branch])
-  return co.code === 0 ? { ok: true, action: 'reattached' } : { ok: false, reason: `git checkout ${branch} failed` }
+  return co.code === 0 ? { ok: true, action: 'reattached' } : { ok: false, reason: gitFailure(`git checkout ${branch}`, co) }
 }
 
-/** Detach a CLEAN resume worktree so the remote pull-back can update agents/<stream> (git refuses a checked-out ref). */
-export function detachResumeWorktree({ worktree, git = defaultGit }) {
-  if (worktreeIsDirty(worktree, git)) return { ok: false, reason: 'worktree became dirty before dispatch' }
-  return git(worktree, ['checkout', '-q', '--detach']).code === 0 ? { ok: true } : { ok: false, reason: 'git checkout --detach failed' }
+/**
+ * Detach a CLEAN resume worktree so the remote pull-back can update agents/<stream> (git refuses a checked-out ref):
+ * checkout, stale-index.lock retry, else REMOTE_PULL (lib/kovo-dispatch-resume-placement.mts).
+ */
+export function detachResumeWorktree({ worktree, branchTipSha = null, git = defaultGit, say = () => {} }) {
+  return detachForRemoteResume({ worktree, branchTipSha, git, say, isDirty: (wt) => worktreeIsDirty(wt, git) })
 }
 
 /** The dispatch-worker argv a node runs (the prompt file is materialized on that node). */
@@ -611,6 +625,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble, timeoutSec = null } = opts
   // Per-job "effort" wins over the CLI --effort default; codex jobs never take a Claude effort.
   const effort = job.effort ?? (isCodexModel(job.model) ? null : opts.effort ?? null)
+  const mergePriority = job.mergePriority ?? opts.mergePriority // undefined -> the merge train's default lane
   const { pathPreflight = [], fileSizeWarnings = [] } = opts
   const promptBytes = Buffer.byteLength(prompt, 'utf8')
   if (promptBytes === 0) throw new KovoDispatchUsageError(`${job.stream}: prompt file ${job.promptFile} is empty`)
@@ -693,6 +708,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     },
     ...codexJobPlanFields(job, { cwd: implement ? localWorktree : readOnlyDir }),
     autoMerge: implement && autoMerge ? { cmd: buildMergeCommand(branch), lock: ctx.mergeLockDir } : null,
+    ...(implement && autoMerge && mergePriority ? { mergePriority } : {}),
     kernelReview: implement && Boolean(job.kernelReview ?? kernelReview),
     allowKernel: implement && Boolean(job.allowKernel ?? allowKernel),
     ...(pathPreflight.length ? { pathPreflight } : {}),
@@ -766,6 +782,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     })
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
+    jobOpts.mergePriority = opts.mergePriority
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
     const jp = wideLease ? { ...built, wideLease } : built
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
@@ -1065,7 +1082,10 @@ function poolConfigOk(env, deps, stderr) {
  */
 export function prepareResume(job, { git = defaultGit, say = () => {} } = {}) {
   if (!job.resume?.detachDuringRemote) return job
-  const d = detachResumeWorktree({ worktree: job.resume.worktree, git })
+  const d = detachResumeWorktree({ worktree: job.resume.worktree, branchTipSha: job.resume.branchTipSha, git, say })
+  if (d.ok && d.via === 'remote_pull') {
+    say(`[kovo-dispatch] RESUME_REMOTE_PULL job=${job.stream} worktree=${job.resume.worktree} reason=${d.reason}`)
+  }
   if (d.ok) return job
   say(`[kovo-dispatch] RESUME_PINNED_LOCAL job=${job.stream} worktree=${job.resume.worktree} reason=${d.reason}`)
   job.resume = null
@@ -1140,6 +1160,7 @@ async function executePlan(plan, opts, deps) {
         autoMerge: Boolean(j.autoMerge), postJobPool: plan.pool, // post-job review / gate placement (--pool local pins)
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
+        mergePriority: j.mergePriority ?? null,
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
     ]),
@@ -1183,10 +1204,15 @@ async function executePlan(plan, opts, deps) {
       }
       const job = jobCtx[bj.name]
       if (exit !== 0 || !job?.deferMerge || detail === 'no-commits') return row
-      if (!hook?.mergePending || (existsSync(job.localWorktree) && worktreeIsDirty(job.localWorktree, git))) {
-        return { ...row, exit: 1, detail: hook?.mergePending ? 'dirty-worktree' : 'merge-not-deferred' }
+      if (!hook?.mergePending) return { ...row, exit: 1, detail: 'merge-not-deferred' }
+      const dirty = existsSync(job.localWorktree) ? worktreeDirtyPaths(job.localWorktree, git) : []
+      if (dirty === null || dirty.length > 0) { // refuse, never auto-clean; say why in the dispatch log
+        const paths = dirty === null ? '<git-status-failed>' : dirty.slice(0, 5).join(',') + (dirty.length > 5 ? ',...' : '')
+        stderr.write(`[kovo-dispatch] MERGE_REFUSED_DIRTY job=${row.stream} paths=${paths}\n`)
+        return { ...row, exit: 1, detail: 'dirty-worktree' }
       }
-      const merge = await deps.mergeTrain.enqueue(row.branch, { stream: row.stream, preflightVerified: job.preflightReview })
+      const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined }
+      const merge = await deps.mergeTrain.enqueue(row.branch, ticket)
       if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
       return { ...row, merge, exit: merge.exit, detail: merge.exit ? mergeFailureDetail(merge) : null }
     }
@@ -1200,7 +1226,8 @@ async function executePlan(plan, opts, deps) {
       },
     }
     // Per-row pipelining: a row's repair starts when ITS merge bounces, under the stream's single repair claim.
-    const repairRow = (r) => repairMergeFailedRow(r, repair)
+    // A branch that already landed on main (another ticket) is settled as landed, never repaired.
+    const repairRow = async (r) => landedRepairSkip(r, { repoRoot: plan.repoRoot, git, say }) ?? repairMergeFailedRow(r, repair)
     const rows = await settleAndRepairRows(jobs, { settle, attempts, repairRow, env, say })
     const order = [...rows].sort((a, b) => (jobs.find((j) => j.name === a.stream)?.endedAt ?? 0) - (jobs.find((j) => j.name === b.stream)?.endedAt ?? 0))
     return { exitCode: finalExitCode(order.map((r) => r.exit)), rows }
@@ -1488,7 +1515,8 @@ function planForCwd(cwd, env, deps) {
   return (o) => {
     const ctx = resolveRepoContext(cwd, { env, git: deps.git })
     const say = (l) => (deps.stderr ?? process.stderr).write(`${l}\n`)
-    checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git: deps.git ?? defaultGit, excludes: CHECKPOINT_EXCLUDES, say })
+    const claim = (stream) => probeRepairClaim(stream, { env })
+    checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git: deps.git ?? defaultGit, excludes: CHECKPOINT_EXCLUDES, claim, say })
     return buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
   }
 }

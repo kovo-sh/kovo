@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -9,12 +9,14 @@ import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import {
   autoCertifyAdvisoriesForRun,
+  exportAdvisoriesFromStore,
   parseAdvisoryCliArgs,
   runAdvisoryCli,
 } from '../src/server/app/cli/advisory-cli.ts'
 import {
   ADVISORY_BUNDLE_FILES,
   ADVISORY_REVIEW_STATUS,
+  buildReproducerScript,
   exportAdvisoryBundle,
   findDuplicateAdvisories,
   listExportedAdvisoryBundles,
@@ -167,7 +169,7 @@ async function fixture(t: { after: (fn: () => void) => void }) {
       reviewNotes: 'auto',
       dynamicRetestVerdict: 'fixed',
     })
-  return { dir, storage, runId, highId, mediumId, savePatch, close }
+  return { dir, storage, runId, worker, asset, highId, mediumId, savePatch, close }
 }
 
 function readBundle(bundleDir: string): Record<string, string> {
@@ -491,4 +493,129 @@ test('BH24-01 triaged findings never patch or bundle; a High re-band exports the
   assert.equal(ghsa.severity, 'critical')
   assert.equal(ghsa.cvss_vector_string, undefined, 'a contradicting raw vector is not emitted')
   assert.equal(JSON.parse(files['disclosure-target.json']!).finding.severity, 'critical')
+})
+
+test('advisory remediation.patch: ZDR blocks a diff the ZDR scrub would alter; default mode ships it verbatim', async t => {
+  const { dir, storage, runId, highId } = await fixture(t)
+  const diff = `--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-x\n+const owner = 'pii.owner@example.test'\n`
+  const patch = storage.savePatchProposal({
+    runId,
+    findingId: highId,
+    repo: 'app-repo',
+    status: 'draft',
+    callerCompatibility: 'attacker_only',
+    diff,
+    codeLocations: [],
+    reviewNotes: 'zdr',
+    dynamicRetestVerdict: 'fixed',
+  })
+  const prev = process.env.KOVO_ZDR_MODE
+  t.after(() => {
+    if (prev === undefined) delete process.env.KOVO_ZDR_MODE
+    else process.env.KOVO_ZDR_MODE = prev
+  })
+  const exportUnder = (mode: string, sub: string): string => {
+    process.env.KOVO_ZDR_MODE = mode
+    const res = exportAdvisoryBundle({
+      storage,
+      runId,
+      findingId: highId,
+      patch,
+      outDir: join(dir, sub),
+    })
+    assert.ok(res.status === 'exported')
+    return readFileSync(join(res.bundleDir, 'remediation.patch'), 'utf8')
+  }
+  assert.equal(exportUnder('0', 'plain'), diff)
+  assert.equal(exportUnder('1', 'zdr'), '', 'ZDR never ships patch code the ZDR scrub would alter')
+})
+
+test('advisory selection goes through projectRunFindings: an out-of-scope High finding never bundles', async t => {
+  const { dir, storage, runId, worker, asset, highId } = await fixture(t)
+  const offScope = randomUUID()
+  const s = storage.createReplaySpec(
+    storage.run(runId),
+    worker,
+    offScope,
+    spec('Off-scope read'),
+    [ORIGIN],
+    {
+      verifiedInline: true,
+      lastVerificationDiff: CONFIRMED_FEEDBACK,
+    },
+  )
+  storage.upsertChainFinding(
+    storage.run(runId),
+    asset.id,
+    finding(offScope, 'Off-scope read', 9.1, 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N'),
+    s.id,
+    // Provenance from an origin outside the approved scope: `projectRunFindings` excludes it.
+    [ORIGIN, 'http://127.0.0.1:9'],
+  )
+  assert.equal(
+    isGate6AdvisoryEligible(storage.runDetail(runId).findings.find(f => f.id === offScope)!),
+    true,
+  )
+  const summary = exportAdvisoriesFromStore({ storage, runId, outDir: join(dir, 'adv') })
+  assert.deepEqual(
+    summary.findings.map(f => f.findingId),
+    [highId],
+  )
+  assert.deepEqual(
+    exportAdvisoryBundle({
+      storage,
+      runId,
+      findingId: offScope,
+      patch: null,
+      outDir: join(dir, 'adv'),
+    }),
+    { status: 'skipped', reason: 'finding_not_found_or_excluded' },
+  )
+})
+
+test('advisory scan hook: a failing fallback bundle write is a per-finding outcome, never a throw', async t => {
+  const { dir, storage, runId, highId } = await fixture(t)
+  const engine = {
+    autoCertifyHighSeverityPatch: async () => {
+      throw new Error('No mounted source repository found for this project.')
+    },
+  }
+  const outDir = join(dir, 'not-a-dir')
+  writeFileSync(outDir, 'occupied')
+  const summary = await autoCertifyAdvisoriesForRun({ engine, storage, runId, outDir })
+  assert.equal(summary.exported, 0)
+  assert.equal(summary.findings[0]!.findingId, highId)
+  assert.equal(summary.findings[0]!.status, 'skipped')
+  assert.match(summary.findings[0]!.reason ?? '', /^gate6_unavailable: .*; export_failed: /)
+})
+
+test('reproducer.mjs --execute requires an explicit --origin and refuses steps that leave it', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-repro-pin-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const step = { id: 's1', role: 'probe', description: 'd', method: 'GET', headers: {} }
+  const write = (pathAndQuery: string): string => {
+    const file = join(dir, `${randomUUID()}.mjs`)
+    writeFileSync(
+      file,
+      buildReproducerScript('KOVO-ADV-PIN', {
+        specKind: 'http_chain',
+        origin: 'http://127.0.0.1:9',
+        steps: [{ ...step, pathAndQuery }],
+      }),
+    )
+    return file
+  }
+  const run = (file: string, args: string[]) =>
+    spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', timeout: 4000 })
+  const implicit = run(write('/x'), ['--execute'])
+  assert.notEqual(implicit.status, 0)
+  assert.match(
+    implicit.stderr,
+    /Pass --origin/,
+    'the recorded origin is never an implicit replay target',
+  )
+  const escape = run(write('http://127.0.0.2:9/x'), ['--execute', '--origin', 'http://127.0.0.1:9'])
+  assert.notEqual(escape.status, 0)
+  assert.match(escape.stderr, /leaves the pinned --origin/)
+  assert.equal(run(write('/x'), []).status, 0, 'dry run still needs no origin')
 })

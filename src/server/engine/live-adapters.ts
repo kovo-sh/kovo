@@ -72,6 +72,7 @@ import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { createSessionLeadTap } from './verify-reject-leads.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
+import { swarmRunFailureSettlement, type SwarmRunFailureSettlement } from './coding-swarm/run-failure-settlement.ts'
 
 export {
   bootstrapV9Routes,
@@ -113,6 +114,9 @@ export {
   type V9CoverageRecorder,
   type V9PriorQuarantine,
 } from './live-seam-helpers.ts'
+
+/** An engine failure as `finalizeRun` settles it: its message and typed settlement. */
+interface SeamRunFailure { readonly error: string; readonly settlement: SwarmRunFailureSettlement }
 
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
@@ -200,10 +204,12 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
 
   const reportGovernor = createLlmGovernorRunReporter(onEvent)
 
-  const finalizeRun = (result: Option7RunResult | null, failedError?: string): void => {
-    const turns = result?.turnsExecuted ?? 0, reason = metrics.terminationReason
+  const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
+    const failedError = failure?.error, turns = result?.turnsExecuted ?? 0, reason = metrics.terminationReason
     const hasProgress = metrics.probesSent > 0 || metrics.tokens > 0 || turns > 0
-    const markComplete = !failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress
+    // A provider outage before any verdict settles `failed`, whatever ran before it (`run-failure-settlement.ts`).
+    const outage = failure?.settlement.kind === 'provider_outage_no_progress'
+    const markComplete = !outage && (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
     const outcome = !failedError
@@ -254,8 +260,9 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
     getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
     onTurn: record => { try { host.storage.updateWorker(assignment.id, { turnsUsed: record.turnsExecuted }) } catch { /* ignore */ } },
-    onComplete: result => finalizeRun(result),
-    onError: err => finalizeRun(null, err instanceof Error ? err.message : String(err)),
+    onComplete: result => finalizeRun(result, null),
+    onError: err =>
+      finalizeRun(null, { error: err instanceof Error ? err.message : String(err), settlement: swarmRunFailureSettlement(err) }),
   }
 }
 

@@ -29,11 +29,8 @@ import {
   assessInjectionImpact,
   canonicalPredicateSkeleton,
   checkCitedWindowCompleteness,
-  deletionNormalizeComparable,
-  matchStrippedInjectionFingerprint,
   normalizeCarrierForAntiReflection,
   parseBooleanPredicate,
-  stripRequestEchoes,
   verifyBooleanTriangleBinding,
   verifyRepeatedTransitionControl,
   type ActorIdentity,
@@ -425,11 +422,6 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
           status: 400,
           body: `No results for: ${reflected}`,
         })
-        assert.equal(
-          matchStrippedInjectionFingerprint(probe, c.family),
-          null,
-          `matchStrippedInjectionFingerprint must reject ${c.family}/${kind}`,
-        )
         const assess = assessInjectionImpact({
           impactClass: 'injection',
           steps: [cleanControl, probe],
@@ -444,7 +436,7 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
     const norm = normalizeCarrierForAntiReflection('%53%51%4C%49%54%45%5F%45%52%52%4F%52%ZZ')
     assert.equal(norm.hadMalformedPercentEscape, true)
     assert.ok(norm.alnumCore.includes('sqliteerror'))
-    assert.equal(deletionNormalizeComparable('SQLI<b></b>TE\u200B_ERROR'), 'sqliteerror')
+    assert.equal(normalizeCarrierForAntiReflection('SQLI<b></b>TE\u200B_ERROR').alnumCore, 'sqliteerror')
 
     // Query with malformed escape in a sibling parameter (`&pad=%ZZ`) + percent-encoded fingerprint in `q`
     const malformedSibling = makeStep({
@@ -456,8 +448,9 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
       status: 400,
       body: 'No results for: SQLITE_ERROR',
     })
-    assert.equal(matchStrippedInjectionFingerprint(malformedSibling, 'sqli'), null)
-    assert.equal(stripRequestEchoes(malformedSibling).includes('sqlite_error'), false)
+    const siblingControl = makeStep({ id: 'sc', arm: 'control', method: 'GET', route: '/api/search', status: 200, body: 'ok' })
+    const siblingSteps = [siblingControl, malformedSibling]
+    assert.equal(assessInjectionImpact({ impactClass: 'injection', steps: siblingSteps, injection: { family: 'sqli' } }).satisfied, false)
 
     // Malformed percent escape inside form-urlencoded body fails closed too
     const formControl = makeStep({ id: 'fc', arm: 'control', method: 'POST', route: '/api/submit', status: 200, requestBody: 'note=ok&pad=1', body: 'ok' })
@@ -470,10 +463,9 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
       requestBody: 'note=%53%51%4C%49%54%45%5F%45%52%52%4F%52&pad=%ZZ',
       body: 'Invalid: SQLITE_ERROR',
     })
-    assert.equal(matchStrippedInjectionFingerprint(malformedForm, 'sqli'), null)
     assert.equal(assessInjectionImpact({ impactClass: 'injection', steps: [formControl, malformedForm], injection: { family: 'sqli' } }).satisfied, false)
 
-    // Genuine non-echoed server error still confirms cleanly
+    // A non-echoed server error also requires independent evidence
     const genuine = makeStep({
       id: 'gen',
       arm: 'probe',
@@ -483,9 +475,8 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
       status: 500,
       body: '<h1>Error</h1><p>SQLITE_ERROR: near "benign_search_term": syntax error</p>',
     })
-    const fp = matchStrippedInjectionFingerprint(genuine, 'sqli')
-    assert.ok(fp && fp.family === 'sqli' && fp.label === 'sqlite')
-    assert.equal(assessInjectionImpact({ impactClass: 'injection', steps: [cleanControl, genuine], injection: { family: 'sqli' } }).satisfied, true)
+    const verdict = assessInjectionImpact({ impactClass: 'injection', steps: [cleanControl, genuine], injection: { family: 'sqli' } })
+    assert.equal(verdict.satisfied, false)
   })
 })
 

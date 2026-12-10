@@ -82,9 +82,16 @@ const IMPACT_TIER_BY_CANONICAL_CWE: ReadonlyMap<string, number> = new Map([
   ['CWE-639', 2],
 ])
 
-/** True for shared auth/session/utility routes (`isSharedUtilityRoute`) that never make a shared root by themselves. */
+/**
+ * True for shared auth/session/utility routes that never make a shared root or a chain key by themselves. The
+ * route vocabulary is the single shared `isSharedUtilityRoute` (no second dedup-local copy). A template that
+ * addresses a concrete resource instance (an `:id` parameter after `normalizeEndpointTemplate`) is never generic,
+ * so distinct data routes under a shared tree (`/api/public/invoices/:id` vs `/api/public/users/:id`) stay distinct.
+ */
 export function isGenericSharedAuthOrUtilityEndpoint(normalizedEndpoint: string): boolean {
-  return normalizedEndpoint.trim() !== '' && isSharedUtilityRoute(normalizedEndpoint.trim())
+  const trimmed = normalizedEndpoint.trim()
+  if (!trimmed || normalizeEndpointTemplate(trimmed).split('/').includes(':id')) return false
+  return isSharedUtilityRoute(trimmed)
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)

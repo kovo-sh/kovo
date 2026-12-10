@@ -6,6 +6,7 @@
  */
 import {
   foldOutcome,
+  outcomeIsMalformedRefusal,
   outcomeIsOk,
   type OutcomeExchange,
   type TypedOutcome,
@@ -64,7 +65,8 @@ const REASONS = {
   volatile_only_divergence: 'true/false arms differ only in volatile fields',
   non_repeatable_pair: 'only one of two independent pairs diverges',
   false_arm_unstable: 'false arms disagree structurally across pairs',
-  false_arm_error: 'boolean-class false arm is a server error / throttle, not a predicate flip',
+  false_arm_error: 'boolean-class false arm fails without an observable predicate result',
+  error_only_evidence: 'error differential lacks independent semantic evidence',
   false_arm_not_error: 'error-class false arm does not surface an error outcome',
 } as const
 
@@ -456,8 +458,14 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
     return no('non_repeatable_pair', (diverges[0] ? p2 : p1).falseStep)
   if (cmp(p1.falseStep, p2.falseStep) !== 'equal') return no('false_arm_unstable', p2.falseStep)
   const falseKind = oc(p1.falseStep).kind
-  if (vc === 'sqli_error' && falseKind !== 'error') return no('false_arm_not_error', p1.falseStep)
-  if (vc !== 'sqli_error' && (falseKind === 'error' || falseKind === 'throttled'))
+  if (vc === 'sqli_error') {
+    return no(falseKind === 'error' ? 'error_only_evidence' : 'false_arm_not_error', p1.falseStep)
+  }
+  if (
+    falseKind === 'error' ||
+    falseKind === 'throttled' ||
+    outcomeIsMalformedRefusal(oc(p1.falseStep))
+  )
     return no('false_arm_error', p1.falseStep)
   // Confirmation precondition, checked last so every response-plane defect keeps its own reason code.
   if (operandsRepeat([t1, f1, t2, f2], hdrs.length)) return no('same_request_repeats', p2.trueStep)
