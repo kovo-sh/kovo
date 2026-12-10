@@ -617,6 +617,8 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
             runtimeSecrets: [...secrets, ...this.broker.getRegisteredSecrets()],
             state,
             sockets: runtime.sockets,
+            socketCredentialed: socketOrigin =>
+              bundle !== null && !runtime.wireVault.hasPlaceholdersFor(socketOrigin),
             initialOrigin,
             targetHref: targetUrl.href,
             navResponse,

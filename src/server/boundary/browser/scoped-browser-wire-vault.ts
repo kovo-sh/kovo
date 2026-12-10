@@ -339,6 +339,22 @@ export class BrowserWirePlaceholderVault {
     return this.authByToken.has(candidate)
   }
 
+  /**
+   * True when this context holds any `kovo_ph_*` credential placeholder scoped to `origin`. Only the loopback
+   * proxy's HTTP path swaps placeholders; a WebSocket upgrade tunnelled via CONNECT carries them verbatim, so
+   * a socket to such an origin is an anonymous (placeholder) handshake, never a persona-authenticated one.
+   */
+  hasPlaceholdersFor(origin: string): boolean {
+    const [normalized] = normalizeAllowedOrigins([origin])
+    if (!normalized) return false
+    const entries = [
+      ...this.cookiesByPlaceholder.values(),
+      ...this.authByToken.values(),
+      ...this.customByPlaceholder.values(),
+    ]
+    return entries.some(entry => entry.allowedOrigins.has(normalized))
+  }
+
   clear(): void {
     this.customByPlaceholder.clear()
     this.customPlaceholderIndex.clear()

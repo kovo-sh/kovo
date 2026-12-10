@@ -604,6 +604,8 @@ export interface PooledVisitResultInput {
   runtimeSecrets: NamedSecret[]
   state: PooledVisitState
   sockets: Map<string, BrowserWebSocketRecord>
+  /** Host custody verdict for a socket origin: persona-credentialed only when its handshake carries real values. */
+  socketCredentialed: (socketOrigin: string) => boolean
   initialOrigin: string
   targetHref: string
   navResponse: { status(): number } | null
@@ -636,6 +638,7 @@ export async function assemblePooledVisitResult(
   const initialRedactedUrl = egress.redactText(input.targetHref, 'browser_result')
   const webSockets = [...input.sockets.values()].map(socket => ({
     ...socket,
+    credentialed: input.socketCredentialed(socket.origin || finalOrigin),
     frames: socket.frames.map(frame => ({
       ...frame,
       preview: egress.redactText(frame.preview, 'browser_result'),
