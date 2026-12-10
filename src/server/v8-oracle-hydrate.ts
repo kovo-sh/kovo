@@ -1,5 +1,6 @@
 /** Host-transcript hydration for v8 extended oracle families and logical-key matching for `state_transition_binding`. */
-import { parseBodyFromCarrierText, type WireCredentialProvenance } from './host-fact-log.ts'
+import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
+import { decodeRequestFields as reqFields, parseBodyFromCarrierText } from './host-fact-log.ts'
 import {
   isHttp2xx as is2xx,
   isHttpAuthDenied,
@@ -2487,6 +2488,12 @@ export function isControlDeniedAction(
 const CREDIT_KEYS = keyVars(
   'credited deposited deposit_amount deposit credit amount amount_cents delta',
 )
+const creditOf = (s: Set<number>) => (v: unknown) => void s.add(typeof v === 'number' ? v : NaN)
+function requestCredit(req: unknown, seen = new Set<number>()): number | undefined {
+  if (req != null && typeof req !== 'object') return NaN
+  findBfsField(req, CREDIT_KEYS, creditOf(seen), true)
+  return seen.size === 1 ? [...seen][0] : seen.size > 0 ? NaN : undefined // BH35: unread / ambiguous: NaN
+}
 const NEG_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet(
   'amount amount_cents delta credit credited debit deposit deposited deposit_amount withdraw withdrawal ' +
     'withdraw_amount transfer_amount quantity qty price total',
@@ -2499,10 +2506,7 @@ function hasNegativeRequestAmount(node: unknown, depth = 0): boolean {
     return node.slice(0, 32).some(x => hasNegativeRequestAmount(x, depth + 1))
   return Object.entries(node as StrRec).some(
     ([k, v]) =>
-      (NEG_AMOUNT_KEYS.has(k.toLowerCase()) &&
-        typeof v === 'number' &&
-        Number.isFinite(v) &&
-        v < 0) ||
+      (NEG_AMOUNT_KEYS.has(k.toLowerCase()) && Number.isFinite(v) && (v as number) < 0) ||
       hasNegativeRequestAmount(v, depth + 1),
   )
 }
@@ -2562,20 +2566,14 @@ function authorizedCreditTotal(
   }
   const buckets = new Map<string, CreditItem[]>()
   for (const e of entries) {
-    if (
-      !isOkMutation(e) ||
-      isInternalTransferRequest(e.step.requestJson) ||
-      isControlDeniedAction(e, preCtrl, all)
-    )
-      continue
+    if (!isOkMutation(e) || isControlDeniedAction(e, preCtrl, all)) continue
+    if (isInternalTransferRequest(e.step.requestJson)) continue
     const echoedAmt = findNumericField(e.step.json, CREDIT_KEYS),
-      amt = echoedAmt ?? findNumericField(e.step.requestJson, CREDIT_KEYS)
+      amt = echoedAmt ?? requestCredit(reqFields(e.step))
     if (amt === undefined || amt <= 0) continue
-    const key = keyOf(e) ?? `ex:${e.exchangeId}`
-    buckets.set(key, [
-      ...(buckets.get(key) ?? []),
-      { entry: e, amt, echoed: echoedAmt !== undefined },
-    ])
+    const key = keyOf(e) ?? `ex:${e.exchangeId}`,
+      items = buckets.get(key) ?? []
+    buckets.set(key, [...items, { entry: e, amt, echoed: echoedAmt !== undefined }])
   }
   let total = 0
   for (const items of buckets.values()) {
@@ -2629,6 +2627,7 @@ export function deriveBalanceConservationOperands(params: {
   const probeMut = actions.filter(e => e.step.arm === 'probe' && isRealMut(e)),
     probeOk = probeMut.filter(e => is2xx(e.step.status)).sort(compareChronoAsc)
   const done = (reason: string, ok = true) => ({ ok, authorizedDeposits: authDep, reason })
+  if (Number.isNaN(authDep)) return done('unexplained_credit_amount', false) // BH35: unreadable credit (NaN)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
   const rg = new Map<string, { total: number; ok: number }>()
   for (const e of probeMut) {
@@ -2651,7 +2650,7 @@ export function deriveBalanceConservationOperands(params: {
     return done('duplicate_entity_credit_multiplicity')
   for (const e of probeOk) {
     if (isInternalTransferRequest(e.step.requestJson)) return done('internal_transfer_minting')
-    if (hasNegativeRequestAmount(e.step.requestJson)) return done('negative_amount_tampering')
+    if (hasNegativeRequestAmount(reqFields(e.step))) return done('negative_amount_tampering')
     if (isControlDeniedAction(e, preCtrl, all)) return done('control_denied_forged_credit')
     if ((e.cryptoAttestations?.length ?? 0) > 0) return done('derived_crypto_forged_credit')
   }
