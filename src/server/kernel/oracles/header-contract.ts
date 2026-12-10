@@ -30,8 +30,10 @@ import {
   wireLeafValuesAt,
   wireOriginsRelated,
   witnessedExchangesError,
+  wireHeaderValues,
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
+import { isKnownNonCredentialHeader } from '../support/request-credentials.ts'
 import {
   isHostVerifiedExchangeWitness,
   type HostVerifiedExchangeWitness,
@@ -66,8 +68,10 @@ export type HeaderContractVerdict = UniversalImpactVerdict & {
 }
 
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
-/** HTTP authentication schemes a browser re-sends ambiently on cross-origin credentialed requests (RFC 7617/7616/4559). */
-const AMBIENT_AUTH_SCHEMES: ReadonlySet<string> = new Set(['basic', 'digest', 'negotiate', 'ntlm'])
+/** One RFC 9110 credential a browser re-sends ambiently cross-origin (RFC 7617/7616/4559); a second scheme never matches. */
+const AMBIENT_TOKEN68_RE = /^(?:basic|negotiate|ntlm) +[\w.~+/-]+=*$/i
+const AMBIENT_DIGEST_RE =
+  /^digest +(?:[!#$%&'*+.^`|~\w-]+ *= *(?:[!#$%&'*+.^`|~\w-]+|"(?:[^"\\]|\\.)*") *(?:, *(?!$)|$))+$/i
 const DIGEST_HEX_RE = /^[0-9a-f]{64}$/
 /** Only a no-preflight GET/HEAD read can skip the browser witness: other methods need an (unwitnessed) CORS preflight. */
 
@@ -107,12 +111,15 @@ function canaryFor(raw: unknown, target: WitnessedWireExchange): string | null {
   return canary && targetOrigin && !wireOriginsRelated(canary, targetOrigin) ? canary : null
 }
 
+/** Exactly one ambient-scheme `Authorization` credential; every other non-empty header is shaping / volatile (never custody). */
 function ambientCredentialOnly(ex: WitnessedWireExchange): boolean {
-  if (requestHeaderValues(ex, 'cookie').length > 0 || !isBodilessReadMethod(ex.method)) return false
-  const auth = requestHeaderValues(ex, 'authorization')
-  return (
-    auth.length === 1 && AMBIENT_AUTH_SCHEMES.has((auth[0]!.split(' ', 1)[0] ?? '').toLowerCase())
-  )
+  const { values, malformed } = wireHeaderValues(ex.requestHeaders),
+    auth = requestHeaderValues(ex, 'authorization')
+  if (malformed || !isBodilessReadMethod(ex.method) || auth.length !== 1) return false
+  for (const [h, vs] of values)
+    if (h !== 'authorization' && !isKnownNonCredentialHeader(h) && vs.some(v => v.trim()))
+      return false
+  return AMBIENT_TOKEN68_RE.test(auth[0]!) || AMBIENT_DIGEST_RE.test(auth[0]!)
 }
 
 function browserWitnessError(
