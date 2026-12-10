@@ -17,3 +17,10 @@
 - The other `anti_abuse_*` runtime codes carry the oracle prefix, so the lattice never finds them and they fall to the
   unknown-code `refuted` default. For example, `anti_abuse_malformed_input` lands as `refuted` instead of `integrity`.
   A general prefix strip would also turn `throttled_429` into `glue`, so the fix needs a per-code decision.
+- Pre-existing (not introduced by this fix; R3-05 review): with custody bound, `checkFields` accepts any fixed leaf that
+  carries the attested principal. A burst can park the attested principal in a constant decoy field while the real
+  identifier field rotates through unattested accounts (one guess each). If the control then logs into an unattested
+  account, the oracle confirms, even though a per-account lockout would never trigger. The variants where a guess or the
+  control reuses the attested principal still reject (pinned in `c10-fp-abuse-oob-r305i-pmr-origin-decoy-principal`).
+  Closing it needs a structural way to bind the attested principal to the identifier the server used, with no
+  field-name heuristics.
