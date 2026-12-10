@@ -1,7 +1,7 @@
 /**
  * Council #53 Move 2 (SE-53-07) prove-host tenancy wiring guard (<5s, pure host selectors + 127.0.0.1 loopback twins):
  *   a) every run-wide prior-grant candidate and every settling-round exchange carries the host fact log's own `seq`
- *      (`factLogSeq`) and cookie-jar `sessionId`; a forged / disagreeing exchange id carries neither, and the
+ *      (`factLogSeq`); a forged / disagreeing exchange id carries none, and the
  *      candidate set stays run-wide (an earlier round of the same proof is never excluded);
  *   b) a formatted (`slug`) victimCanary is a `victim_seed` carrying its kernel `format` (no baseline-id rewrite):
  *      the vulnerable twin confirms, the clean twin rejects (0 FP);
@@ -55,14 +55,14 @@ function runLog(): ProveEvidenceBinding {
 }
 
 describe('a) host fact-log stamps ride run-wide prior grants and round exchanges', () => {
-  it('stamps factLogSeq + sessionId and keeps an earlier round of the same proof (run-wide)', () => {
+  it('stamps factLogSeq and keeps an earlier round of the same proof (run-wide)', () => {
     const evidence = runLog()
     const { priorRunGrants } = provePriorRunGrants(evidence, [{ exchangeId: 'r2-probe' }], dir)
     assert.deepEqual(
-      priorRunGrants.map(g => [g.exchangeId, g.factLogSeq, g.sessionId]),
+      priorRunGrants.map(g => [g.exchangeId, g.factLogSeq]),
       [
-        ['r1-share', 1, 'r1:1'],
-        ['sibling', 2, undefined],
+        ['r1-share', 1],
+        ['sibling', 2],
       ],
     )
   })
@@ -70,7 +70,7 @@ describe('a) host fact-log stamps ride run-wide prior grants and round exchanges
   it('a round exchange is stamped only when its fact agrees on method / origin / path', () => {
     const evidence = runLog()
     const probe = { exchangeId: 'r2-probe', method: 'post', origin: ORIGIN, path: '/api/notes/1' }
-    assert.deepEqual(roundExchangeStamps(evidence, probe), { factLogSeq: 3, sessionId: 'r2:1' })
+    assert.deepEqual(roundExchangeStamps(evidence, probe), { factLogSeq: 3 })
     assert.deepEqual(roundExchangeStamps(evidence, { ...probe, path: '/api/notes/2' }), {})
     assert.deepEqual(roundExchangeStamps(evidence, { ...probe, exchangeId: 'forged' }), {})
     assert.deepEqual(roundExchangeStamps({ kind: 'unbound', reason: 'unit' }, probe), {})

@@ -8,9 +8,10 @@
  * round 1 only confirmed because its own transcript held no effective owner grant, so it can never veto round 2.
  * Tenancy canary only: an intra-tenant RBAC proof's privileged role-mutation control IS an owner-tenant grant, so wiring
  * this into RBAC settlement would veto every multi-round RBAC proof (needs proof-scoped exclusion first).
- * C53 SE-53-07: every prior-run candidate and every round exchange carries the host fact log's own `seq` (`factLogSeq`)
- * and cookie-jar `sessionId`, read only off the host-recorded fact (never a target-supplied value); a round exchange
- * whose fact disagrees on method / origin / path (an id the target forged) carries neither (the kernel's stricter rule).
+ * C53 SE-53-07: every prior-run candidate and every round exchange carries the host fact log's own `seq` (`factLogSeq`),
+ * read only off the host-recorded fact (never a target-supplied value); a round exchange whose fact disagrees on method /
+ * origin / path (an id the target forged) carries none (the kernel's stricter rule). No cookie-jar stamp: the kernel
+ * counts a hop's `Set-Cookie` as a redemption in any jar (pmr-719520888774).
  * The same run log also bounds every tenancy / RBAC / secondary-FK proof window's origin quiescence (C47 W1-S3b).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -36,18 +37,11 @@ export interface ProvePriorRunGrantPersonas {
   readonly credentialFingerprintOf: (persona: string) => string | null
 }
 
-/** The kernel's C53 host stamps of one host-recorded fact: fact-log position and (when the transport set one) jar id. */
-export type HostFactStamps = Pick<TenancyCanaryExchange, 'factLogSeq' | 'sessionId'>
+/** The kernel's C53 host stamp of one host-recorded fact: its fact-log position. */
+export type HostFactStamps = Pick<TenancyCanaryExchange, 'factLogSeq'>
 
 const stampsOf = (fact: Readonly<HostExchangeFact> | undefined): HostFactStamps =>
-  fact
-    ? {
-        factLogSeq: fact.seq,
-        ...(typeof fact.sessionId === 'string' && fact.sessionId !== ''
-          ? { sessionId: fact.sessionId }
-          : {}),
-      }
-    : {}
+  fact ? { factLogSeq: fact.seq } : {}
 
 /** The run-log fact of a round exchange, `undefined` when absent or disagreeing on method / origin / path (forged id). */
 function matchedFact(
