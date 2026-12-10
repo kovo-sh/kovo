@@ -2,7 +2,7 @@
   "id": "c13-fp-compute-query-r305-sqli-error-validation-refusal",
   "side": "fp",
   "archetype": "c13-compute-query-sqli-error-validation-refusal-fp",
-  "description": "R3-05 rejecting FP (BH6-04 review): the live seam now keeps sqli_error error-class instead of mapping it to sqli_boolean. A clean twin with strict input validation answers the false-predicate arm with a generic 400 / 422 validation refusal (well-formed request rejection, not a server error); query_differential must reject with false_arm_not_error. The twin whose false arm surfaces a server error still confirms. Pin arms carry freshly minted query operands per round (C51: repeated operands reject same_request_repeats before the error-class check).",
+  "description": "R3-05 rejecting FP (BH6-04 review): the live seam now keeps sqli_error error-class instead of mapping it to sqli_boolean. A clean twin with strict input validation answers the false-predicate arm with a generic 400 / 422 validation refusal (well-formed request rejection, not a server error); query_differential must reject with false_arm_not_error. A server error alone also rejects without independent semantic evidence.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/query-differential.ts"
@@ -310,7 +310,7 @@
     },
     {
       "id": "r305-qd-sqli-error-server-error-twin",
-      "side": "tp",
+      "side": "fp",
       "oracle": "query_differential",
       "description": "Vulnerable twin: false arms surface a database server error.",
       "input": {
@@ -391,8 +391,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "reasonCode": "confirmed"
+        "confirmed": false,
+        "reasonCode": "error_only_evidence"
       }
     }
   ]

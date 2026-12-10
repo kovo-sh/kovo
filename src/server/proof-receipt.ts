@@ -2394,7 +2394,7 @@ export function verifyReceipt(
     return reject(
       receipt,
       rule,
-      `Bare status-only divergence (${statusOnly.controlStatus ?? 'no control'} -> ${statusOnly.probeStatus}): ${statusOnly.reason} A 4xx/5xx probe is only supporting evidence; confirmation needs a fingerprint, structural differential, timing arm, state delta or OOB callback.`,
+      `Bare status-only divergence (${statusOnly.controlStatus ?? 'no control'} -> ${statusOnly.probeStatus}): ${statusOnly.reason}`,
       deriveImpactRemediationCode(impactClass!, steps),
     )
   }

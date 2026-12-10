@@ -1,0 +1,176 @@
+// @kernel
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  assessBusinessLogicImpact,
+  assessInjectionImpact,
+  assessStatusOnlyDivergence,
+  type ImpactStep,
+} from '../src/server/oracle-invariants.ts'
+import {
+  evaluateQueryDifferentialOracle,
+  type QueryDiffExchange,
+} from '../src/server/kernel/oracles/query-differential.ts'
+
+const owner = {
+  handle: 'owner_a',
+  role: 'owner',
+  tenant: 'tenant-a',
+  auth: 'bearer',
+  sameSite: null,
+} as const
+
+function step(
+  fields: Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'> & Partial<ImpactStep>,
+): ImpactStep {
+  return { actor: owner, ...fields }
+}
+
+function setterSteps(
+  route: string,
+  field: string,
+  before: number,
+  requested: number,
+): ImpactStep[] {
+  const read = (id: string, value: number) =>
+    step({ id, arm: 'control', method: 'GET', route, status: 200, json: { id: 1, [field]: value } })
+  return [
+    read('before', before),
+    step({
+      id: 'probe',
+      arm: 'probe',
+      method: 'PUT',
+      route,
+      status: 200,
+      requestJson: { [field]: requested },
+      json: { id: 1, [field]: requested },
+    }),
+    read('after', requested),
+  ]
+}
+
+test('an owner setting a legitimate cart quantity does not establish a business invariant violation', () => {
+  const route = '/api/warenkorb/artikel/1'
+  const steps = setterSteps(route, 'menge', 2, 5)
+  const omitted = step({
+    id: 'omitted',
+    arm: 'control',
+    method: 'PUT',
+    route,
+    status: 422,
+    requestJson: {},
+  })
+  const verdict = assessBusinessLogicImpact({
+    impactClass: 'business_logic',
+    steps: [omitted, ...steps],
+  })
+  assert.equal(verdict.evidence.persisted, true)
+  assert.equal(verdict.satisfied, false, verdict.reason)
+})
+
+test('a negative lastDelta value does not establish an overdraft', () => {
+  const route = '/api/ledger/1'
+  const steps = setterSteps(route, 'lastDelta', 0, -50)
+  steps.unshift(
+    step({
+      id: 'refusal',
+      arm: 'control',
+      method: 'PUT',
+      route,
+      status: 422,
+      requestJson: { lastDelta: 50 },
+    }),
+  )
+  const verdict = assessBusinessLogicImpact({ impactClass: 'business_logic', steps })
+  assert.equal(verdict.evidence.persisted, true)
+  assert.equal(verdict.satisfied, false, verdict.reason)
+})
+
+test('a numeric readback represented in scientific notation still needs independent evidence', () => {
+  const verdict = assessBusinessLogicImpact({
+    impactClass: 'business_logic',
+    steps: setterSteps('/api/ledger/1', 'balance', 2e23, 5e23),
+  })
+  assert.equal(verdict.evidence.persisted, true)
+  assert.equal(verdict.satisfied, false, verdict.reason)
+})
+
+test('a declared invariant event still corroborates persisted state', () => {
+  const verdict = assessBusinessLogicImpact({
+    impactClass: 'business_logic',
+    steps: setterSteps('/api/ledger/1', 'amount', 2.125, 5.875),
+    oracleEvents: ['invariant_violation'],
+  })
+  assert.equal(verdict.satisfied, true, verdict.reason)
+})
+
+const quote = String.fromCharCode(39)
+
+for (const [status, body] of [
+  [400, 'Input rejected by the quote validator'],
+  [500, 'PrismaClientKnownRequestError: invalid cast'],
+  [500, 'SequelizeDatabaseError: invalid cast'],
+] as const) {
+  test(`quote validation with HTTP ${status} and ${body} cannot confirm injection`, () => {
+    const read = (
+      id: string,
+      arm: ImpactStep['arm'],
+      value: string,
+      status: number,
+      body: string,
+    ) =>
+      step({
+        id,
+        arm,
+        method: 'GET',
+        route: '/api/items',
+        pathAndQuery: `/api/items?name=${encodeURIComponent(value)}`,
+        status,
+        body,
+      })
+    const baseline = read('base', 'control', 'item', 200, '{"items":["item"]}')
+    const accepted = read('accepted', 'probe', quote.repeat(2), 200, '{"items":["item"]}')
+    const refused = read('refused', 'probe', quote, status, body)
+    const verdict = assessInjectionImpact({
+      impactClass: 'injection',
+      steps: [baseline, accepted, refused],
+      injection: { family: 'sqli' },
+    })
+    assert.equal(verdict.satisfied, false, verdict.reason)
+    assert.equal(assessStatusOnlyDivergence([baseline, refused]).statusOnly, true)
+  })
+}
+
+test('a repeatable server error without independent semantic evidence rejects', () => {
+  const exchange = (
+    exchangeId: string,
+    value: string,
+    seq: number,
+    status = 200,
+  ): QueryDiffExchange => ({
+    exchangeId,
+    seq,
+    method: 'GET',
+    pathAndQuery: `/api/items?name=${encodeURIComponent(value)}`,
+    status,
+    responseBody:
+      status === 200
+        ? '{"items":["item"]}'
+        : '{"error":"PrismaClientKnownRequestError: invalid cast"}',
+  })
+  const input = {
+    vulnClass: 'sqli_error',
+    baseline: exchange('base', 'item', 1),
+    pair1: {
+      trueStep: exchange('accepted1', `a${quote.repeat(2)}`, 2),
+      falseStep: exchange('refused1', `b${quote}`, 3, 500),
+    },
+    pair2: {
+      trueStep: exchange('accepted2', `d${quote.repeat(2)}`, 5),
+      falseStep: exchange('refused2', `c${quote}`, 4, 500),
+    },
+  } as const
+  const verdict = evaluateQueryDifferentialOracle(input)
+  assert.equal(verdict.confirmed, false)
+  assert.equal(verdict.reasonCode, 'error_only_evidence')
+})

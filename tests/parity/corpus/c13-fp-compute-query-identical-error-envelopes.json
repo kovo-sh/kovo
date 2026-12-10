@@ -2,7 +2,7 @@
   "id": "c13-fp-compute-query-identical-error-envelopes",
   "side": "fp",
   "archetype": "c13-query-differential-identical-error-envelopes-fp",
-  "description": "C13 rejecting FP: any non-numeric id breaks the handler, so both arms of each pair return the identical 500 error envelope (only request ids differ). query_differential must reject with identical_error_envelopes. c13Pins carry the oracle-level rejecting FP variant(s) plus a confirming vulnerable twin, run by tests/kernel-c13-compute-query.test.ts against the real evaluateQueryDifferentialOracle.",
+  "description": "C13 rejecting FP: any non-numeric id breaks the handler, so both arms of each pair return the identical 500 error envelope (only request ids differ). query_differential must reject with identical_error_envelopes. A stable error differential also rejects when it has no independent semantic evidence.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/query-differential.ts"
@@ -262,7 +262,7 @@
     },
     {
       "id": "c13-qd-error-twin-true-ok-false-error",
-      "side": "tp",
+      "side": "fp",
       "oracle": "query_differential",
       "description": "Clean vulnerable twin: baseline ≈ true ≠ false on record count across two independent pairs (volatile ids/clocks differ everywhere).",
       "input": {
@@ -328,8 +328,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "reasonCode": "confirmed"
+        "confirmed": false,
+        "reasonCode": "error_only_evidence"
       }
     }
   ]
