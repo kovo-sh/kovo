@@ -753,7 +753,15 @@ async function main() {
   process.once('SIGTERM', () => shutdown(0))
   process.once('SIGINT', () => shutdown(0))
 
+  // A bind failure (EADDRINUSE/EACCES) is an isolated uncaught exception to the host guard, so without this
+  // listener the process stays alive, unbound. Exit non-zero instead; detached once the socket is bound.
+  const onListenError = (err: NodeJS.ErrnoException) => {
+    console.error(`[kovo] Failed to listen on ${listenHost}:${port}: ${err.code ?? err.message}`)
+    shutdown(1)
+  }
+  local.server.once('error', onListenError)
   local.server.listen(port, listenHost, () => {
+    local.server.off('error', onListenError)
     writeServeBootstrapUrl(servePaths, local.bootstrapUrl(localOrigin))
     console.log(`Kovo listening on http://${listenHost}:${port}`)
     console.log(bannerRef!())
