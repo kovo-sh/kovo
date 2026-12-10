@@ -414,6 +414,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-pmr23-formatted-uuid-victim-seed-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: '7c3e9a1f-5b2d-4e4a-af0c-1b9d3e7a5c2f', seq: { setup: 1, prb: 2, anon: 3 },
   },
+  'v10-tenancy-canary-pmr23-bare-hex-slug-victim-seed-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: '4e8b1d7a9c2f6035b7e1a4d9c3f8062e', seq: { setup: 1, prb: 2, anon: 3 },
+  },
   'v10-tenancy-canary-opus-bypass-public-at-create-offobject-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'c10-fp-tenancy-review-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], seq: { setup: 1, attacker_list: 2, prb: 3, anon_same_object: 4 } },
   'v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp': {
