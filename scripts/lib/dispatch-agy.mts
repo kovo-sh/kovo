@@ -4,8 +4,11 @@
  *
  *  - `--model neon` (id `gemini-4-neon`, effort `high`), `--model neon-xhigh` (`gemini-4-neon`, effort `xhigh`),
  *    `--model carbon` (`gemini-4-carbon`, effort `high`); any other `gemini-<ver>-<name>` id passes through (`high`).
- *  - argv: `agy -p --model <id> --effort <e> --mode <plan|auto> [--dangerously-skip-permissions]
- *    --disable-slash-commands --output-format json --print-timeout <n>s`; the prompt is piped on stdin (never argv).
+ *  - argv: `agy --model <id> --effort <e> --mode <plan|auto> [--dangerously-skip-permissions]
+ *    --disable-slash-commands --output-format json --print-timeout <n>s --print=<prompt>`. agy's `-p`/`--print`
+ *    TAKES the prompt as its value (`agy -p --model x` exits 2: "-p took "--model" as its prompt"), so every flag
+ *    precedes it and the prompt is attached with `=` as the LAST element (a prompt starting with `-` stays a value).
+ *    An over-long prompt fails closed at spawn (`agy-spawn-error:E2BIG`); dry-run plans show `--print=<prompt>`.
  *    `--print-timeout` is the job's remaining deadline (`KOVO_DISPATCH_DEADLINE_EPOCH_SEC`), else the dispatcher's
  *    MAX_JOB_TIMEOUT_SEC ceiling, so agy never undercuts the host job timeout that actually governs the run.
  *  - `--mode research`: `--mode plan` (read-only); `--mode ops` / `--mode implement`: `--mode auto
@@ -18,11 +21,11 @@
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import type { ChildProcessWithoutNullStreams, SpawnOptions } from 'node:child_process'
+import type { ChildProcessByStdio, SpawnOptions } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { finished } from 'node:stream'
+import type { Readable } from 'node:stream'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { DEADLINE_ENV } from './dispatch-safeguards.mts'
 
@@ -32,7 +35,8 @@ type Git = (cwd: string, args: string[]) => GitResult
 type LogSink = { path: string | null; write(chunk: string): unknown; close(): void }
 type PlanJob = { backend?: string; [k: string]: unknown }
 type Plan = { pool: string; jobs: PlanJob[]; [k: string]: unknown }
-type SpawnImpl = (bin: string, argv: string[], opts: SpawnOptions) => ChildProcessWithoutNullStreams
+type AgyChild = ChildProcessByStdio<null, Readable, Readable>
+type SpawnImpl = (bin: string, argv: string[], opts: SpawnOptions) => AgyChild
 type CodexLib = {
   CODEX_BACKEND: string
   isCodexModel(model: unknown): boolean
@@ -69,6 +73,8 @@ export const AGY_BIN_ENV = 'KOVO_DISPATCH_AGY_BIN'
 export const AGY_MISE_SHIM_REL = '.local/share/mise/shims/agy'
 export const AGY_DEFAULT_EFFORT = 'high'
 export const GEMINI_IMPLEMENT_FLAG = '--allow-gemini-implement'
+/** Stand-in for the brief in plan / result argv (the real prompt only ever reaches the spawned process). */
+export const AGY_PROMPT_PLACEHOLDER = '<prompt>'
 
 type AgyEntry = Readonly<{ model: string; effort: string }>
 const entry = (model: string, effort: string): AgyEntry => Object.freeze({ model, effort })
@@ -185,19 +191,20 @@ export function agyPrintTimeoutSec(env: Env, nowMs = Date.now()): number {
   return Math.max(1, deadline - Math.floor(nowMs / 1000))
 }
 
-/** `agy -p` argv with explicit model + effort, per-mode permissions, JSON output; the prompt rides stdin. */
+/** agy print-mode argv: model + effort, per-mode permissions, JSON output, then `--print=<prompt>` LAST. */
 export function buildAgyArgv(o: {
   mode: string
   model: string
   effort: string
   printTimeoutSec: number
+  prompt: string
 }) {
   const modeError = agyModeError(o.mode)
   if (modeError) throw new Error(`agy backend: ${modeError}`)
   if (!o.model || !o.effort || !(o.printTimeoutSec > 0))
     throw new Error('agy backend: model, effort and printTimeoutSec are required')
+  if (!o.prompt) throw new Error('agy backend: an empty prompt cannot run in print mode')
   return [
-    '-p',
     '--model',
     o.model,
     '--effort',
@@ -210,6 +217,7 @@ export function buildAgyArgv(o: {
     'json',
     '--print-timeout',
     `${o.printTimeoutSec}s`,
+    `--print=${o.prompt}`,
   ]
 }
 
@@ -228,7 +236,13 @@ export function agyJobPlanFields(
 ) {
   const a = resolveAgyModel(job.model)
   if (!a) return {}
-  const agyArgv = buildAgyArgv({ mode: job.mode, ...a, printTimeoutSec: agyPrintTimeoutSec(env) })
+  const printTimeoutSec = agyPrintTimeoutSec(env)
+  const agyArgv = buildAgyArgv({
+    mode: job.mode,
+    ...a,
+    printTimeoutSec,
+    prompt: AGY_PROMPT_PLACEHOLDER,
+  })
   return {
     backend: AGY_BACKEND,
     claudeModel: null,
@@ -239,7 +253,7 @@ export function agyJobPlanFields(
       script: 'scripts/lib/dispatch-agy.mts runAgyWorker',
       bin: resolveAgyBin(env),
       argv: agyArgv,
-      prompt: 'stdin',
+      prompt: 'argv --print=<prompt>',
       agyMode: agyModeFor(job.mode),
       ...(job.mode === 'implement' ? { commit: 'host checkpoint commit after a clean exit' } : {}),
     },
@@ -280,7 +294,6 @@ export function parseAgyJsonOutput(stdout: string): AgyOutput {
 type SpawnResult = {
   code: number | null
   spawnError: string | null
-  stdinError: string | null
   aborted: boolean
   out: AgyOutput
 }
@@ -290,7 +303,6 @@ function spawnAgy(o: {
   argv: string[]
   cwd: string
   env: Env
-  input: string
   signal?: AbortSignal
   spawnImpl: SpawnImpl
   sink: LogSink
@@ -298,22 +310,21 @@ function spawnAgy(o: {
   return new Promise(settle => {
     let stdout = ''
     let done = false
-    let stdinError: string | null = null
-    let child: ChildProcessWithoutNullStreams | undefined
+    let child: AgyChild | undefined
     const onAbort = () => child?.kill('SIGTERM')
     const finish = (code: number | null, spawnError: string | null = null) => {
       if (done) return
       done = true
       o.signal?.removeEventListener('abort', onAbort)
       const aborted = Boolean(o.signal?.aborted)
-      settle({ code, spawnError, stdinError, aborted, out: parseAgyJsonOutput(stdout) })
+      settle({ code, spawnError, aborted, out: parseAgyJsonOutput(stdout) })
     }
     const errCode = (e: unknown, d: string) => String((e as { code?: string })?.code ?? d)
     try {
       child = o.spawnImpl(o.bin, o.argv, {
         cwd: o.cwd,
         env: o.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'pipe'],
       })
     } catch (err) {
       finish(null, errCode(err, 'spawn-throw'))
@@ -329,23 +340,13 @@ function spawnAgy(o: {
     })
     c.stderr.on('data', (chunk: Buffer) => o.sink.write(String(chunk)))
     c.on('error', err => finish(null, errCode(err, 'spawn-error')))
-    c.stdin.on('error', err => {
-      stdinError = errCode(err, 'stdin-error')
-    })
-    // 'close' does not wait on stdin: settle only once the prompt flushed or failed (EPIPE).
-    const stdinSettled = new Promise<void>(res =>
-      finished(c.stdin, { readable: false }, () => res()),
-    )
-    c.on('close', code => void stdinSettled.then(() => finish(code)))
-    c.stdin.end(o.input)
+    c.on('close', code => finish(code))
   })
 }
 
 function agyExit(r: SpawnResult): { exitCode: number; reason: string | null } {
   if (r.aborted) return { exitCode: results.ABORT_EXIT_CODE, reason: 'aborted' }
   if (r.spawnError) return { exitCode: 1, reason: `agy-spawn-error:${r.spawnError}` }
-  // Before the exit code: a truncated prompt (EPIPE) must never read as clean / commit.
-  if (r.stdinError) return { exitCode: r.code || 1, reason: `agy-stdin:${r.stdinError}` }
   if (r.code !== 0) return { exitCode: r.code || 1, reason: `agy-exit:${r.code}` }
   if (r.out.error)
     return { exitCode: 1, reason: r.out.error.startsWith('agy-') ? r.out.error : 'agy-turn-failed' }
@@ -376,7 +377,9 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   const git = o.git ?? results.defaultGit
   const a = resolveAgyModel(o.model)
   if (!a) throw new Error(`not an agy model: ${JSON.stringify(o.model)}`)
-  const argv = buildAgyArgv({ mode: o.mode, ...a, printTimeoutSec: agyPrintTimeoutSec(env) })
+  const printTimeoutSec = agyPrintTimeoutSec(env)
+  const argvFor = (prompt: string) => buildAgyArgv({ mode: o.mode, ...a, printTimeoutSec, prompt })
+  const argv = argvFor(AGY_PROMPT_PLACEHOLDER)
   const bin = resolveAgyBin(env)
   const logPath = worker.resolveWorkerLogPath({
     worktree: o.worktree,
@@ -389,10 +392,9 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   try {
     r = await spawnAgy({
       bin,
-      argv,
+      argv: argvFor(codex.codexPrompt(o.mode, o.prompt)),
       cwd: o.worktree,
       env,
-      input: codex.codexPrompt(o.mode, o.prompt),
       signal: o.signal,
       spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
       sink,
@@ -415,7 +417,6 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
     text,
     usage,
     error,
-    stdinError: r.stdinError,
     committed,
     logPath: sink.path,
     bin,
