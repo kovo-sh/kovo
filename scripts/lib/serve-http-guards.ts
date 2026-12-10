@@ -2,6 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { BrowserCaptureManager } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type { GlobalKillSwitch } from '../../src/server/kill-switch.ts'
+import { normalizeTenantId as normalizeKillSwitchTenantId } from '../../src/server/core/kill-switch/kill-switch-state.ts'
 import type { Store } from '../../src/server/store.ts'
 import { bootstrapParam } from './serve-local-session.ts'
 
@@ -196,6 +197,18 @@ export function parseOptionalTenantId(
     return { ok: false, error: 'Invalid tenantId format.' }
   }
   return { ok: true, value: trimmed }
+}
+
+/**
+ * Kill-switch scope parser: same validation as `parseOptionalTenantId`, but the implicit `"default"` tenant maps to
+ * the global scope (`null`) so HTTP trip/reset/status agree with `KillSwitch`. Kept separate so tenant-access checks
+ * (e.g. receipt export) never lose their `"default"` assertion.
+ */
+export function parseKillSwitchTenantId(
+  raw: unknown,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  const parsed = parseOptionalTenantId(raw)
+  return parsed.ok ? { ok: true, value: normalizeKillSwitchTenantId(parsed.value) } : parsed
 }
 
 export function shouldReturnJsonAuthError(pathname: string): boolean {
