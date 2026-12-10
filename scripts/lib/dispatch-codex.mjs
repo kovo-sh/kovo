@@ -33,7 +33,10 @@ import { withDefensiveQaBanner } from '../check-worker-brief.mjs'
 import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
-import { checkpointWorktree, WORKTREE_CHECKPOINT_EXCLUDES } from './kovo-dispatch-timeout-rescue.mjs'
+import {
+  checkpointWorktree,
+  WORKTREE_CHECKPOINT_EXCLUDES,
+} from './kovo-dispatch-timeout-rescue.mjs'
 import {
   CODEX_BIN_ENV,
   CODEX_CAPABILITY,
