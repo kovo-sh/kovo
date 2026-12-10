@@ -24,7 +24,6 @@ import { STALE_INDEX_LOCK_MIN_AGE_MS } from '../scripts/lib/kovo-dispatch-stale-
 import {
   formatGateLogPlacement,
   localGateReason,
-  pickScores,
 } from '../scripts/lib/merge-gate-log-placement.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -196,7 +195,7 @@ describe('prepareResume: a failed detach keeps the job remote and its reason vis
 })
 
 describe('merge-batch gate log GATE_PLACEMENT header', () => {
-  it('formats node, host, reason and pick scores (local-only scores = no remote admitted)', () => {
+  it('formats node, host, reason and pick scores (local-only scores = no remote admitted)', async () => {
     const stdout = `noise\n${JSON.stringify({
       action: 'place',
       local: true,
@@ -207,9 +206,15 @@ describe('merge-batch gate log GATE_PLACEMENT header', () => {
         { node: 'bad name', free: 1, reserve: 0 },
       ],
     })}\n`
-    const scores = pickScores(stdout)
+    // One parse of the pick output: parsePickDecision carries the scores (lib/merge-gate-placement.mjs).
+    const { parsePickDecision } = (await import(
+      pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-gate-placement.mjs')).href
+    )) as {
+      parsePickDecision(s: string): { scores: { node: string; free: number; reserve: number }[] }
+    }
+    const scores = parsePickDecision(stdout).scores
     assert.deepEqual(scores, [{ node: 'local', free: 5.5, reserve: 2.25 }])
-    assert.deepEqual(pickScores('not json'), [])
+    assert.deepEqual(parsePickDecision('not json').scores, [])
     assert.equal(
       formatGateLogPlacement({
         node: 'local',

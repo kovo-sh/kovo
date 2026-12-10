@@ -68,7 +68,7 @@ import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-revi
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 import { formatGatePlacementLine, planGatePlacement } from './lib/merge-gate-load-placement.mts'
-import { localGateReason, pickScores, writeGateLogPlacement } from './lib/merge-gate-log-placement.mts'
+import { localGateReason, writeGateLogPlacement } from './lib/merge-gate-log-placement.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
@@ -87,7 +87,7 @@ const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
 
 export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] [--base main]
          [--remote-gate auto|force|off] [--clear-red-lock] [--push] [--sync-warm-farm] [--dry-run]
-         [--no-opus-review] [--review-model opus] [--integration] [--json]
+         [--no-opus-review] [--integration] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
@@ -103,7 +103,6 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
                         KOVO_MERGE_AUTO_SYNC_FARM=1; offline host / sync failure only warns)
   --dry-run             gate + bisect, but never stamp notes or move <base>
   --no-opus-review      skip the detached post-merge 8-Rule Opus seam review (also KOVO_NO_OPUS_REVIEW=1)
-  --review-model opus   use pinned Claude Opus (also the default)
   --integration         integration promotion: an engine/budgets tip also runs the early Layer-1 flip gate
                         before landing (as for agents/c*-cutover refs; scripts/lib/merge-early-layer1.sh)
   --json                machine-readable result on stdout
@@ -140,9 +139,9 @@ export function buildTip(repo, baseSha, branches, idEnv = identityEnv(repo)) {
   return { tip: head, included, conflicts }
 }
 
-function defaultKernelReview({ worktree, base }) {
-  const script = join(SCRIPT_DIR, 'check-kernel-review.ts')
-  if (!existsSync(script)) return { ok: true, note: 'kernel review script absent' }
+/** R3-05 default (CLI path): fails closed when the checker is missing, as merge-stream.sh and trainKernelReview do. */
+export function defaultKernelReview({ worktree, base }, script = join(SCRIPT_DIR, 'check-kernel-review.ts')) {
+  if (!existsSync(script)) return { ok: false, note: `kernel review script missing: ${script}` }
   // Trusted copy from this checkout (never the candidate branch's own copy) over pre-merge..merge.
   const argv = [script, '--root', worktree, '--base', base]
   const r = spawnSync(process.execPath, argv, { env: ensureKovoTmpEnv(), encoding: 'utf8', maxBuffer: 16 << 20 })
@@ -172,7 +171,7 @@ export function pickPoolHost(repo, run = spawnSync, { node = '', excludeNode = '
   const argv = [sched, 'pick', '--job', 'merge-gate', '--json', ...pin]
   const r = run(process.execPath, argv, { cwd: repo, env: ensureKovoTmpEnv(), encoding: 'utf8', timeout: 20_000 })
   if (r?.stderr) process.stderr.write(r.stderr) // PLACE_SCORE / lease diagnostics stay in the merge log
-  return { ...parsePickDecision(r?.stdout), scores: pickScores(r?.stdout) } // scores -> the gate log GATE_PLACEMENT header
+  return parsePickDecision(r?.stdout) // its scores -> the gate log GATE_PLACEMENT header
 }
 
 /** Headless rescue floor: below the scheduler's 15% gate floor, any online headless node >= 10% still beats `local`. */
@@ -280,7 +279,7 @@ const soloHostPicker = (deps, remoteGate) => deps.pickSoloFanoutHosts
  * skips the run (scripts/lib/gate-tree-cache.mts); every fresh PASS is recorded there (never on --dry-run).
  * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and `local`
  * halves pick on their pinned node (`--node-name`; an unplaceable remote pin re-picks unpinned); leases are renewed every
- * 60s while a remote gate runs and always released (lib/merge-gate-placement.mjs).
+ * 60s while a remote or scheduler-held local gate runs and always released (lib/merge-gate-placement.mjs).
  * io (tests): { spawnSync, runLogged } replace the pool-scheduler pick/release and gate process runners; { sleep, now,
  * renewLease } replace the placement-wait clock / lease renewal. io.shardedGate (runBatch: lib/remote-sharded-gate.mts)
  * shards unpinned full-scope gates over 2..3 headless nodes (null => the single-node gate below).
@@ -392,9 +391,10 @@ export function makeDefaultGate(opts, io = {}) {
         if (host) say(`merge-batch: remote gate on ${failed} unreachable; retrying ${label} on sibling ${host}`)
         else if (mode === 'force') return { ok: false, unavailable: true, host: failed, rc: r.rc, logPath }
       }
-      // Local without a leased local pick: the one logged forced-lease path (lib/merge-gate-local-lease.mts).
+      // A held local pick is renewed like a remote one; else the one logged forced-lease path (lib/merge-gate-local-lease.mts).
       const held = pick?.action === 'place' && !pick.host && leases.has(pick.leaseId)
-      const unlease = held ? () => {} : await leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
+      const unlease = held ? startLeaseHeartbeat(pick.leaseId, { renew: io.renewLease, tag: 'merge-batch', log: say })
+        : await leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
       const retried = placedVia.startsWith('sibling_retry')
       mark('local', 'local', localGateReason({ remoteGateOff: mode === 'off', held, retried, pickReason: pick?.reason }), pick)
       try { return { ...(await local({ baseSha, tipSha, logPath })), logPath } } finally { unlease() }
@@ -759,15 +759,12 @@ export function parseArgs(argv) {
     else if (a === '--sync-warm-farm') o.syncWarmFarm = true
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--no-opus-review') o.opusReview = false
-    else if (a === '--review-model') o.reviewModel = val()
-    else if (a.startsWith('--review-model=')) o.reviewModel = a.slice(15)
     else if (a === '--json') o.json = true
     else if (a === '--integration') o.integration = true
     else if (a.startsWith('-')) throw new Error(`unknown flag: ${a}`)
     else o.branches.push(a)
   }
   if (!['auto', 'force', 'off'].includes(o.remoteGate)) throw new Error(`invalid --remote-gate '${o.remoteGate}' (expected auto|force|off)`)
-  if (o.reviewModel !== undefined && o.reviewModel !== 'opus') throw new Error('--review-model must be opus')
   if (!o.help && !o.branches.length) throw new Error('at least one branch is required')
   return o
 }

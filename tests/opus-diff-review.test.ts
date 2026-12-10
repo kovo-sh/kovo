@@ -679,8 +679,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
   }
 
   test('rush merge-batch CLI lands first, then the detached review invokes pinned Claude Opus once', async (t) => {
-    assert.equal(mb.parseArgs(['a', '--review-model=opus']).reviewModel, 'opus')
-    assert.throws(() => mb.parseArgs(['a', '--review-model', 'sol-fast']), /--review-model must be opus/)
+    assert.throws(() => mb.parseArgs(['a', '--review-model', 'opus']), /unknown flag: --review-model/)
     const env = setup(t)
     env.commit({ 'scripts/kernel-manifest.json': readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8') }, 'manifest')
     env.git('branch', 'review-base')
@@ -688,7 +687,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     env.git('branch', 'feature')
     const reviewer = installReviewerShims(env)
     const result = spawnSync(process.execPath,
-      [MERGE_SCRIPT, 'feature', '--base', 'review-base', '--remote-gate', 'off', '--review-model', 'opus', '--json'], {
+      [MERGE_SCRIPT, 'feature', '--base', 'review-base', '--remote-gate', 'off', '--json'], {
         cwd: env.repo, encoding: 'utf8', timeout: 5000,
         env: { ...GIT_ENV, ...reviewer.env, STUB_MODE: 'pass', KOVO_TMPDIR: env.aux, KOVO_GATE_STATE_DIR: env.aux,
           KOVO_MERGE_BATCH_GATE_CMD: 'test -f src/a.ts', KOVO_NO_OPUS_REVIEW: '0', KOVO_REVIEW_QUEUE_FILE: env.queueFile,
