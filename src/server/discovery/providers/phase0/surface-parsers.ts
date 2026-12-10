@@ -69,8 +69,17 @@ function parseYamlScalar(raw: string): unknown {
   return text
 }
 
+/**
+ * Per-document byte ceiling, identical to the route-IR walker's per-file ceiling (`DEFAULT_ROUTE_IR_BUDGET.maxFileBytes`)
+ * so a document the walker admits is never cut mid-parse. A larger document fails closed (`null`, never a truncated
+ * prefix): callers count it (`RouteIRDiagnostics.parseFailures`, phase-0 `unparsedSpecs`).
+ */
+// kovo-cap: physical:ROUTE_IR_WALK_OOM_GUARD
+export const MAX_YAML_DOCUMENT_BYTES = 512 * 1024
+
 /** Bounded YAML parser for mapping/sequence documents (OpenAPI, route maps). Not a full YAML engine. */
 export function parseYamlLikeDocument(text: string): unknown {
+  if (Buffer.byteLength(text, 'utf8') > MAX_YAML_DOCUMENT_BYTES) return null
   interface Line {
     indent: number
     text: string
@@ -78,7 +87,6 @@ export function parseYamlLikeDocument(text: string): unknown {
   }
   const lines: Line[] = []
   for (const rawLine of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (lines.length > 6000) break
     const stripped = stripYamlComment(rawLine)
     const body = stripped.trimEnd()
     const trimmed = body.trim()

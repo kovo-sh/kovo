@@ -17,7 +17,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
-import { selectWorkspaceFiles, workspaceFileTier, type WorkspaceFileEntry } from '../src/server/discovery/workspace-file-budget.ts'
+import { selectWorkspaceFiles, type WorkspaceFileEntry } from '../src/server/discovery/workspace-file-budget.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -325,33 +325,17 @@ describe('NestJS + GraphQL monorepo static discovery', () => {
 describe('workspace file budget prioritization', () => {
   const entry = (rel: string, lane: string): WorkspaceFileEntry => ({ rel, full: `/w/${rel}`, name: rel.slice(rel.lastIndexOf('/') + 1), size: 1, lane })
 
-  test('tiers rank route surface first and tests/stories/docs last, never by brand', () => {
-    assert.equal(workspaceFileTier('packages/server/src/users/users.resolver.ts'), 0)
-    assert.equal(workspaceFileTier('apps/api/src/orders/orders.controller.ts'), 0)
-    assert.equal(workspaceFileTier('src/main/java/com/acme/UserController.java'), 0)
-    assert.equal(workspaceFileTier('blog/urls.py'), 0)
-    assert.equal(workspaceFileTier('packages/server/package.json'), 0)
-    assert.equal(workspaceFileTier('requirements.txt'), 0)
-    assert.equal(workspaceFileTier('packages/server/src/users/users.service.ts'), 1)
-    assert.equal(workspaceFileTier('packages/server/src/users/users.resolver.spec.ts'), 2)
-    assert.equal(workspaceFileTier('packages/front/src/Button.stories.tsx'), 2)
-    assert.equal(workspaceFileTier('packages/front/src/__tests__/routes.ts'), 2)
-    assert.equal(workspaceFileTier('packages/docs/README.md'), 2)
-  })
-
   test('fair-share selection is deterministic and lets every package into the budget', () => {
     const entries: WorkspaceFileEntry[] = []
     for (let i = 0; i < 40; i += 1) entries.push(entry(`packages/a-front/src/c${String(i).padStart(2, '0')}.tsx`, 'packages/a-front'))
     for (let i = 0; i < 40; i += 1) entries.push(entry(`packages/b-server/src/s${String(i).padStart(2, '0')}.service.ts`, 'packages/b-server'))
-    entries.push(entry('packages/b-server/src/users.resolver.ts', 'packages/b-server'))
-    entries.push(entry('packages/a-front/src/c.test.tsx', 'packages/a-front'))
     const first = selectWorkspaceFiles(entries, 21)
     const second = selectWorkspaceFiles(entries, 21)
     assert.deepEqual(first.selected.map(e => e.rel), second.selected.map(e => e.rel))
-    assert.equal(first.selected[0]!.rel, 'packages/b-server/src/users.resolver.ts')
-    assert.equal(first.selected.filter(e => e.lane === 'packages/a-front').length, 10)
-    assert.equal(first.selected.filter(e => e.lane === 'packages/b-server').length, 11)
-    assert.ok(!first.selected.some(e => e.rel.endsWith('.test.tsx')))
+    assert.equal(first.selected[0]!.rel, 'packages/a-front/src/c00.tsx', 'lexicographic inside each lane')
+    assert.equal(first.selected[1]!.rel, 'packages/b-server/src/s00.service.ts', 'round-robin across lanes')
+    assert.equal(first.selected.filter(e => e.lane === 'packages/a-front').length, 11)
+    assert.equal(first.selected.filter(e => e.lane === 'packages/b-server').length, 10)
     assert.equal(first.observed, entries.length)
     assert.equal(first.deferred, entries.length - 21)
   })

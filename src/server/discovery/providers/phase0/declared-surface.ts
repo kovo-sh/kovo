@@ -19,6 +19,7 @@ import {
 } from '../../graph/world-graph-openapi.ts'
 import type { Phase0SurfaceClassifier } from '../index.ts'
 import { phase0MountedRepos } from './repo-files.ts'
+import { isDeclaredPathSlot } from './surface-classifier.ts'
 import { withRepoRelativeCodeLocations } from './static-route-merge.ts'
 import { extractStaticSdlRoutes } from './static-routes.ts'
 import type { DeclaredSurfaceSummary } from './types.ts'
@@ -92,7 +93,7 @@ function persistDeclaredDocument(
           name: slot.name,
           location: slot.location,
           isCsrf: classify.isCsrf(slot.name),
-          isObjectId: classify.isObjectId(slot.name),
+          isObjectId: isDeclaredPathSlot(slot.location),
           source: 'openapi',
         })
         params += 1

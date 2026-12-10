@@ -1,16 +1,14 @@
 /**
- * Structural Phase-0 surface classifier shared by declared-spec ingestion and the discovery SPI tail: endpoint
- * ordering priority and the `endpoint_params` wire-shape flags. Ordering only; it never gates coverage.
+ * Structural Phase-0 surface classifier shared by declared-spec ingestion and the discovery SPI tail. It stores no
+ * name-derived semantics: endpoint rank is the neutral schema default (ordering is the reasoning layer's job), a bare
+ * parameter name never implies an anti-forgery token or an object identifier, and only the wire-safety predicate
+ * (`isUseful`) filters. Structural facts (method, path-param slots, declared security) ride on the rows themselves.
  */
 import type { ParamLocation } from '../../../../domain.ts'
 import type { Phase0SurfaceClassifier } from '../index.ts'
 
-/** Framework anti-forgery token field names as the frameworks themselves declare them (wire contract, not semantics). */
-const CSRF_PARAM_RE =
-  /^(?:_csrf|csrf[_-]?token|xsrf[_-]?token|csrfmiddlewaretoken|__requestverificationtoken|authenticity_token|_token)$/i
-
-/** Identifier-shaped parameter names (`id`, `uuid`, `<entity>_id`). */
-const OBJECT_ID_PARAM_RE = /^(?:id|uuid|[a-z0-9_]*_?id)$/i
+/** Neutral rank for every Phase-0 row: the `endpoints.risk_score` column default (no magic structural weights). */
+export const NEUTRAL_ENDPOINT_RISK = 50
 
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.[-]{0,63}$/
 const PROTO_POLLUTION_SEGMENTS: ReadonlySet<string> = new Set([
@@ -30,27 +28,14 @@ function isUsefulParamForLocation(name: string, location: ParamLocation): boolea
   return !(location === 'query' && name.includes('.'))
 }
 
-/**
- * Structural endpoint priority (no path wordlists): state-mutating methods rank above reads, then path parameters,
- * code-attested sinks and declared unauthenticated access. Ordering only; never gates coverage.
- */
-export function scoreEndpointRisk(
-  method: string,
-  pathTemplate: string,
-  sinkKinds: readonly string[] = [],
-  authReq?: string | null,
-): number {
-  const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())
-  let score = mutating ? 60 : 45 // state-mutating methods +15 over the plain read baseline
-  if (/:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}/.test(pathTemplate)) score += 8
-  if (sinkKinds.length > 0) score += Math.min(20, sinkKinds.length * 7)
-  if (authReq === 'none') score += 5
-  return Math.max(10, Math.min(100, score))
+/** A declared path-template slot is the structural object-identifier fact; a bare name (`valid`, `paid`) never is. */
+export function isDeclaredPathSlot(location: ParamLocation): boolean {
+  return location === 'path'
 }
 
 export const PHASE0_SURFACE_CLASSIFIER: Phase0SurfaceClassifier = Object.freeze({
-  riskOf: (method: string, pathTemplate: string) => scoreEndpointRisk(method, pathTemplate),
-  isCsrf: (name: string) => CSRF_PARAM_RE.test(name),
-  isObjectId: (name: string) => OBJECT_ID_PARAM_RE.test(name),
+  riskOf: () => NEUTRAL_ENDPOINT_RISK,
+  isCsrf: () => false,
+  isObjectId: () => false,
   isUseful: (name: string, location: ParamLocation) => isUsefulParamForLocation(name, location),
 })

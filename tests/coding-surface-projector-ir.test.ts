@@ -71,6 +71,17 @@ function assertSecretFree(
 }
 
 describe('projectCodingSurface multi-layer discovery (route IR, source modules)', () => {
+  it('route-ir.json projects spec documents that failed to parse (never a silent drop)', async () => {
+    const repo = writeRepo({
+      'openapi.json': JSON.stringify({ openapi: '3.0.0', paths: { '/a': { get: { responses: {} } } } }),
+      'broken.yaml': 'openapi: 3.0.0\ninfo:\n  title: no paths here\n',
+    })
+    const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
+    await bind(repo).binding.project({ outDir, mode: 'accelerated' })
+    const ir = readDoc(outDir, 'route-ir.json') as { diagnostics: { parseFailures: number } }
+    assert.deepEqual(ir.diagnostics, { parseFailures: 1 })
+  })
+
   it('declared-spec repo emits route IR + sink-hypotheses document + source modules', async () => {
     const repo = writeRepo({
       'src/server/files.ts': [
@@ -105,7 +116,9 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
 
     const ir = readDoc(outDir, 'route-ir.json') as {
       records: { method: string; pathTemplate: string; sourceFile: string }[]
+      diagnostics: { parseFailures: number }
     }
+    assert.deepEqual(ir.diagnostics, { parseFailures: 0 })
     assert.ok(
       ir.records.some(
         r =>
