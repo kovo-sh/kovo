@@ -155,6 +155,9 @@ test(
     const isolatedKey = resolveIsolatedSessionKey(controlReq, { personaHandle: HANDLE })
     assert.equal(custody.getPrincipal(`iso:${isolatedKey}:${HANDLE}`)?.kind, 'isolated_clone')
     const scrubbed = new Set(custody.scrubDescriptors().map(d => d.value))
-    assert.ok(scrubbed.has(ISO_MINT2) && scrubbed.has(`Bearer ${ISO_MINT2}`), 'isolated re-mint is exact-scrubbed')
+    assert.ok(
+      scrubbed.has(ISO_MINT2) && scrubbed.has(`Bearer ${ISO_MINT2}`),
+      'isolated re-mint is exact-scrubbed',
+    )
   },
 )
