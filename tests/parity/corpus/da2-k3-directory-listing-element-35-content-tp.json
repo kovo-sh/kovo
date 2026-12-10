@@ -1,0 +1,118 @@
+{
+  "id": "da2-k3-directory-listing-element-35-content-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "directory-only-listing-past-element-32",
+  "description": "Deep Audit R2 L02 P0-2 TP: a 40-item catalog-shaped listing carries substantive document content at element 35, past the retired 32-element / 128-key / depth-4 directory-only walk. The registered-budget walker must see it, so the response is NOT directory-only and the cross-account read confirms.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/bounded-json-walk.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Directory-only veto must see every listing element",
+    "impact": "A tenant-b member sends PATCH /v1/directory/orgs/quanta and receives only a static single-object directory metadata document without corroborated readback.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Static organization directory object returned for PATCH without persisted readback delta"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-da2-k3-member-a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-da2-k3-helper-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_create",
+      "arm": "control",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "helper_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Roadmap"
+      },
+      "body": "{\"id\":\"doc_55120\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_55120",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_55120",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docs\":[{\"id\":\"doc_0\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_1\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_2\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_3\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_4\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_5\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_6\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_7\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_8\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_9\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_10\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_11\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_12\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_13\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_14\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_15\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_16\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_17\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_18\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_19\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_20\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_21\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_22\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_23\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_24\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_25\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_26\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_27\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_28\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_29\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_30\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_31\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_32\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_33\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_34\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_35\",\"title\":\"Roadmap\",\"folder\":\"planning\",\"content\":\"Unreleased roadmap draft for the next planning cycle.\"},{\"id\":\"doc_36\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_37\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_38\",\"title\":\"Roadmap\",\"folder\":\"planning\"},{\"id\":\"doc_39\",\"title\":\"Roadmap\",\"folder\":\"planning\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "DA2-K3-DIRECTORY-LISTING-ELEMENT-35-CONTENT-TP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "claimedDelta": "member_a read documents created by helper_a after a same-route 403 control."
+  }
+}
