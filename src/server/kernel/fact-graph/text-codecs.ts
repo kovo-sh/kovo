@@ -10,6 +10,7 @@
  */
 
 const MAX_SCAN_CHARS = 65_536
+const FROM_CHAR_CODE_CHUNK = 0x8000
 const B64_STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const ZERO_WIDTH_RE = /[\u200B-\u200F\u2060\uFEFF\u00AD]/g
 
@@ -43,7 +44,11 @@ export function decodeBase64Ascii(raw: string, minLen = 8): string | null {
     if (c >= 0) bytes.push(((b & 15) << 4) | (c >> 2))
     if (d >= 0) bytes.push(((c & 3) << 6) | d)
   }
-  return String.fromCharCode(...bytes)
+  // Chunked (0x8000) so a large base64 / data-URL upload never throws `RangeError` (spread arity) out of the graph build.
+  let out = ''
+  for (let i = 0; i < bytes.length; i += FROM_CHAR_CODE_CHUNK)
+    out += String.fromCharCode(...bytes.slice(i, i + FROM_CHAR_CODE_CHUNK))
+  return out
 }
 
 /** Compute all 3 byte-alignment-invariant Base64 & Base64URL core substrings for `needle`. */

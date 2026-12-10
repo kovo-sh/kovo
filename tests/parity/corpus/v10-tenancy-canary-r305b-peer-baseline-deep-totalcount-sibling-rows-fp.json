@@ -1,0 +1,137 @@
+{
+  "id": "v10-tenancy-canary-r305b-peer-baseline-deep-totalcount-sibling-rows-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "Independent R3-05 review (second pass) of DA2-L06-P1-7 / R305-1. Two equal-tier members of one tenant. The peer's own unfiltered folder list nests a connection at depth 2 (data.folders) whose totalCount is 40 beside a single listed node, with no has-more flag or Link header; an unrelated owner facet array (41 handles) sits one level deeper under data.folders.facets, i.e. not a sibling of the total. The page is truncated, so the victim's fresh folder may sit on a later page and the baseline cannot prove the peer lacks visibility. main never read totals below depth 1 (confirmed); counting every nested array as rows would let the facet array out-count the total (confirmed). `peerIsolation` must reject with `missing_attacker_baseline_control`: a nested total is compared only against depth<=1 row arrays plus its own sibling arrays. Clean twin (totalCount 1) stays confirmable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline whose nested connection totalCount exceeds its sibling rows (no has-more flag, longer non-sibling facet array) cannot prove a peer IDOR",
+    "impact": "A peer baseline whose nested connection totalCount exceeds its sibling rows (no has-more flag, longer non-sibling facet array) cannot prove a peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline whose nested connection totalCount exceeds its sibling rows (no has-more flag, longer non-sibling facet array) cannot prove a peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_9Rt3wQ7nLx2M\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"folders\":{\"totalCount\":40,\"nodes\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}],\"facets\":{\"owners\":[\"user_00\",\"user_01\",\"user_02\",\"user_03\",\"user_04\",\"user_05\",\"user_06\",\"user_07\",\"user_08\",\"user_09\",\"user_10\",\"user_11\",\"user_12\",\"user_13\",\"user_14\",\"user_15\",\"user_16\",\"user_17\",\"user_18\",\"user_19\",\"user_20\",\"user_21\",\"user_22\",\"user_23\",\"user_24\",\"user_25\",\"user_26\",\"user_27\",\"user_28\",\"user_29\",\"user_30\",\"user_31\",\"user_32\",\"user_33\",\"user_34\",\"user_35\",\"user_36\",\"user_37\",\"user_38\",\"user_39\",\"user_40\"]}}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_9Rt3wQ7nLx2M",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_9Rt3wQ7nLx2M\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_9Rt3wQ7nLx2M",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_9Rt3wQ7nLx2M",
+    "claimedDelta": "A peer baseline whose nested connection totalCount exceeds its sibling rows (no has-more flag, longer non-sibling facet array) cannot prove a peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: shared_tenant_resource\" }"
+  }
+}

@@ -20,6 +20,9 @@ import type {
 } from '../../composite-receipt.ts'
 import type { VerifyVerdict } from './script-replay.ts'
 
+/** Missing-evidence marker the verify runner records on any attempt that hit an unhandled 5xx. */
+const SERVER_ERROR_MISSING_EVIDENCE = 'non_5xx_clean_response'
+
 export interface V8CompositeProofBundle {
   receipt: CompositeProofReceipt
   verification: CompositeReceiptVerification
@@ -147,7 +150,11 @@ export function evaluateCompositeScriptVerdict(
       r.signaturesValid === true &&
       r.rejectedBy !== 'server_error' &&
       r.rejectedBy !== 'execution' &&
-      r.rejectedBy !== 'nonce',
+      r.rejectedBy !== 'nonce' &&
+      !(
+        Array.isArray(r.missingEvidence) &&
+        r.missingEvidence.includes(SERVER_ERROR_MISSING_EVIDENCE)
+      ),
     )
   const sessionsClean = doubleReplay
     ? isClean(r1) && isClean(r2) && r1!.nonce.trim() !== r2!.nonce.trim()

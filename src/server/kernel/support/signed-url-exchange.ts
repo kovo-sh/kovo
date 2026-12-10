@@ -5,6 +5,7 @@
  * Moved verbatim out of the demoted I/O shell `src/server/verify/script/verify-support.ts`.
  */
 import type { NormalizedRequestCarrier } from '../../proof-kernel/reflection.ts'
+import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
@@ -186,6 +187,37 @@ export function canonicalExchangeBody(exchange: SignedUrlMintExchange): string {
     }
   }
   return ''
+}
+
+function canonicalQueryPairs(pathAndQuery: string): string {
+  const qi = pathAndQuery.indexOf('?')
+  if (qi < 0) return ''
+  return [...new URLSearchParams(pathAndQuery.slice(qi + 1).split('#', 1)[0] ?? '').entries()]
+    .map(([k, v]) => JSON.stringify([k, v]))
+    .sort()
+    .join(',')
+}
+
+/**
+ * Request-plane parity for the `unauth_write_mint` negative control: the probe must not carry any query parameter or
+ * non-transport header (API key, token, tenant selector, ...) absent from — or valued differently in — the denied control,
+ * so a 401/403 -> 2xx flip can never be explained by a credential only the probe arm sent. Host-injected `x-kovo-*`
+ * trace headers are excluded. Returns the first differing carrier, or null when the arms are request-plane equivalent.
+ */
+export function requestPlaneParityGap(
+  control: SignedUrlMintExchange,
+  probe: SignedUrlMintExchange,
+): 'query' | 'header' | null {
+  if (canonicalQueryPairs(control.pathAndQuery) !== canonicalQueryPairs(probe.pathAndQuery))
+    return 'query'
+  // R3-05 review: probe pairs are iterated un-collapsed, so case-variant duplicate keys cannot hide a probe-only value.
+  const identityHeaders = (ex: SignedUrlMintExchange): [string, string][] =>
+    Object.entries(ex.requestHeaders ?? {})
+      .map(([k, v]): [string, string] => [k.trim().toLowerCase(), String(v).trim()])
+      .filter(([k]) => !isTransportHeaderKey(k) && !k.startsWith('x-kovo-'))
+  const ctlHeaders = new Map(identityHeaders(control))
+  for (const [k, v] of identityHeaders(probe)) if (ctlHeaders.get(k) !== v) return 'header'
+  return null
 }
 
 export function normalizedPersonaHandle(value: string | null | undefined): string | null {

@@ -472,6 +472,18 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'delete', peerIsolation: true, anchor: 'before', mintedIn: 'setup', after: 'after', attackerBaseline: 'attacker_list',
     anon: ['anon_same_object'],
   },
+  'v10-tenancy-canary-r305-peer-baseline-nested-aux-array-masks-total-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-r305b-peer-baseline-deep-totalcount-sibling-rows-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-r305c-peer-baseline-pagination-past-depth-ceiling-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-r305d-peer-baseline-jsonapi-meta-page-total-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-opus-bypass-r3-negated-private-visible-to-authenticated-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
   },
