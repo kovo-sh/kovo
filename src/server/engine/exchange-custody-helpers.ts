@@ -15,7 +15,7 @@ import type { WireCredentialProvenance } from '../boundary/transport/broker.ts'
 import { REDACTION_SENTINEL_RE } from '../boundary/custody/derived.ts'
 import type { SignedUrlPersonaPrivilege } from '../kernel/index.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 
 export interface HostExchangeCustodyMeta {
   readonly bodySha256?: string
