@@ -3,7 +3,8 @@
  *
  * Executes supplied JS verification scripts in two isolated `node:vm` rounds with:
  *   - opaque host-substituted mint handles (`__KOVO_MINT_<hex>__`) swapped on egress;
- *   - per-(origin, routeFamily) read/write proof lease serialization;
+ *   - an exclusive origin quiesce lease per proof round and origin (`OriginQuiesceBarrier`, C47-MWPI W1-S3a), so
+ *     concurrent rounds on one origin serialize and a timed-out round's in-flight writes retire as uncertain;
  *   - mandatory anonymous controls and untouched confirmation-kernel settlement.
  *
  * Round machinery lives in cohesive siblings: `prove-host-core.ts` (run config + personas),
@@ -19,7 +20,6 @@ import {
   type ProveDialectEntry,
   type ProveDialectsCatalog,
 } from './prove-dialects-catalog.ts'
-import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import {
   closeAndDrainScope,
   isProveTimeoutError,
@@ -59,6 +59,7 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import {
   buildProveHostCore,
   isRoutableOracle,
+  releaseRoundQuiesce,
   type CodingProveHostOptions,
   type CodingProvePersonaInfo,
   type ProveHostCore,
@@ -77,7 +78,6 @@ import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
-export { RouteFamilyRwLock, routeFamilyKeyOf }
 export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALECTS_SCHEMA }
 export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
 export type { CodingProveHostOptions, CodingProvePersonaInfo, ProveMintKind }
@@ -191,8 +191,10 @@ export class CodingProveHost {
     } finally {
       // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
       await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
-      // Nothing may still be on the wire when the caller releases the route-family write lease.
+      // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
+      // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+      releaseRoundQuiesce(this.core, state.session)
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
       roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
@@ -281,7 +283,7 @@ export class CodingProveHost {
 
   /**
    * Validate args, routability and the static script lint (`lintProofScriptBeforeRun`) BEFORE any round runs, the
-   * broker or a route-family lease is touched; apply the route's default `mode`.
+   * broker or a quiesce lease is touched; apply the route's default `mode`.
    */
   private preflightProofScript(
     input: ProofScriptInput,
@@ -344,7 +346,7 @@ export class CodingProveHost {
    * Explore mode: ONE zero-custody sandbox round (`kovo.round === 0`) with the proof rounds' capabilities
    * (`kovo.http` / `ws` / `mint` / `defer` / `note`, buffered `console`) and timeout; `kovo.defer` cleanups always
    * run. Its mints come from a private ephemeral oracle (`kovo_exp_*`), no exchange is custody-stamped, and each hop
-   * takes only its own route-family lease. It NEVER settles: no confirmation kernel, no finding.
+   * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding.
    */
   async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
     const args = input?.args ? { args: input.args } : {}
@@ -406,7 +408,7 @@ export class CodingProveHost {
 
   /**
    * Dry run: the same preflight a real call runs, then the `ORACLE_SPEC_REGISTRY` contract checklist of the
-   * (oracle, mode) call. No round, sandbox, mint, broker session, route-family lease or request; never a verdict
+   * (oracle, mode) call. No round, sandbox, mint, broker session, quiesce lease or request; never a verdict
    * (always `confirmed: false`, never tapped to `onOutcome`).
    */
   private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
@@ -448,64 +450,57 @@ export class CodingProveHost {
       this.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
       return preflight.rejected
     }
-    const { input, route } = preflight
+    const { input } = preflight
     const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
-    const isReadOnly = rawInput.mode === 'read' || route?.readOnly === true
-    const lockKey = routeFamilyKeyOf(this.core.targetOrigin, input.targetPath ?? '/')
-    const release = await this.core.rwLock.acquire(lockKey, isReadOnly ? 'read' : 'write')
     const usedPlaintexts = new Set<string>()
     const [out1, out2] = [pendingRoundOut(), pendingRoundOut()]
-    try {
-      const rejected = (
-        r: RoundExecutionResult,
-        notes: Map<string, ProveScriptNote>,
-        rounds: RejectedProofRounds,
-      ) => {
-        const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
-        this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
-        decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
-        this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
-        return rejectedProofOutcome({
-          ...rounds,
-          input,
-          result: r,
-          notes,
-          onCounter: this.onCounter,
-        })
-      }
-      const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1, ex1, out1)
-      const round1 = roundRecordOf(ex1, out1)
-      if (!r1.confirmed) return rejected(r1, notes1, { round: 1, round1 })
-
-      const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2, ex2, out2)
-      if (!r2.confirmed) {
-        return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
-      }
-
-      this.onCounter?.('coding_prove.confirmed')
-      decisive.probe = probeExchange(ex2)?.exchangeId ?? null
-      const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
-      const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {
-        const ids = r?.['exchangeIds']
-        return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+    const rejected = (
+      r: RoundExecutionResult,
+      notes: Map<string, ProveScriptNote>,
+      rounds: RejectedProofRounds,
+    ) => {
+      const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
+      this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
+      decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
+      this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
+      return rejectedProofOutcome({
+        ...rounds,
+        input,
+        result: r,
+        notes,
+        onCounter: this.onCounter,
       })
-      return {
-        confirmed: r1.confirmed && r2.confirmed,
-        oracle: input.oracle,
-        round: 2,
-        ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
-        reasonCode: r2.reasonCode,
-        // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
-        receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
-        receipt: {
-          round1: r1.receipt ?? null,
-          round2: r2.receipt ?? null,
-        },
-      }
-    } finally {
-      release()
+    }
+    const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
+    const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1, ex1, out1)
+    const round1 = roundRecordOf(ex1, out1)
+    if (!r1.confirmed) return rejected(r1, notes1, { round: 1, round1 })
+
+    const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
+    const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2, ex2, out2)
+    if (!r2.confirmed) {
+      return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
+    }
+
+    this.onCounter?.('coding_prove.confirmed')
+    decisive.probe = probeExchange(ex2)?.exchangeId ?? null
+    const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
+    const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {
+      const ids = r?.['exchangeIds']
+      return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+    })
+    return {
+      confirmed: r1.confirmed && r2.confirmed,
+      oracle: input.oracle,
+      round: 2,
+      ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
+      reasonCode: r2.reasonCode,
+      // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
+      receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
+      receipt: {
+        round1: r1.receipt ?? null,
+        round2: r2.receipt ?? null,
+      },
     }
   }
 }

@@ -8,7 +8,6 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
-import { routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -48,6 +47,7 @@ import {
   credentialFingerprintOf,
   dispatchPersonaOf,
   personaInfoOf,
+  roundQuiesceLeaseOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import {
@@ -117,22 +117,13 @@ export async function dispatchExchange(
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(rawBody, state.mints)
-  // Explore: a per-hop operation lease (read for safe verbs), keyed on the decoded request exactly like a `--prove`
-  // round's lease on the same operation, yields to active proof write leases without serializing concurrent explore
-  // reads; proof rounds already hold their script-wide lease.
-  const hopLease = state.explore
-    ? await core.rwLock.acquire(
-        routeFamilyKeyOf(resolvedUrl.origin, {
-          method,
-          path: `${resolvedUrl.pathname}${resolvedUrl.search}`,
-          headers: resolvedHeaders,
-          ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
-        }),
-        isReplaySafeReadMethod(method) ? 'read' : 'write',
-      )
-    : undefined
   let res: RuntimeHttpResponse
   try {
+    // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
+    // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
+    const leaseToken = state.explore
+      ? null
+      : await roundQuiesceLeaseOf(core, state.session, resolvedUrl.origin, signal)
     res = await core.sendFn(
       persona,
       {
@@ -144,6 +135,7 @@ export async function dispatchExchange(
         ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
         ...(followRedirects ? { followRedirects } : {}),
         session: state.session,
+        ...(leaseToken !== null ? { leaseToken } : {}),
       },
       signal,
       // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
@@ -158,8 +150,6 @@ export async function dispatchExchange(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     throw new ProveHttpTransportError(msg, transportReasonCodeOf(err))
-  } finally {
-    hopLease?.()
   }
 
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
