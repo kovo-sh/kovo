@@ -429,7 +429,9 @@ describe('A2 platform lifecycle and signal hooks', () => {
 
     const dataSrc = readFileSync(join(REPO_ROOT, 'src', 'components', 'run', 'data.tsx'), 'utf8')
     assert.equal(dataSrc.includes('?since=0'), false, 'EventSource must not hardcode ?since=0')
-    assert.equal(dataSrc.includes('?since=${startCursor}'), true, 'EventSource must start from initial cursor')
+    // Each (re)connect resumes from `lastId`, which is seeded from the initial cursor.
+    assert.equal(dataSrc.includes('let lastId = startCursor'), true, 'SSE cursor must be seeded from the initial cursor')
+    assert.equal(dataSrc.includes('?since=${lastId}'), true, 'EventSource (re)connects must resume from lastId')
     assert.equal(dataSrc.includes('clearTimeout(refreshTimer)'), true, 'Debounced refresh timer must be cleared on unmount')
   })
 

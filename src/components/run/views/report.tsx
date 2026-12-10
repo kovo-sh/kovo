@@ -585,7 +585,9 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
                   </button>
                 )}
                 {rtEvidenceIds.map(id => <button key={'rt' + id} type="button" className={GHOST_MAX} onClick={() => ev(id)}><Icon name="replay" />Retest evidence</button>)}
-                {canPatch && <button type="button" className={GHOST_MAX} disabled={patchInFlight.isPatching(f.id)} onClick={() => void patch(f)}><Icon name="edit" />{patchInFlight.isPatching(f.id) ? 'Generating patch…' : 'Generate verified patch'}</button>}
+                {canPatch && <button type="button" className={GHOST_MAX} disabled={patchInFlight.isPatching(f.id)} onClick={() => void patch(f)}>
+                  <Icon name="edit" />{patchInFlight.isPatching(f.id) ? 'Generating patch…' : 'Generate verified patch'}
+                </button>}
                 {live && <button type="button" className={GHOST_MAX} onClick={() => links.finding(f.id)}>Open in Findings<Icon name="arrowR" /></button>}
               </div>
             </td>
