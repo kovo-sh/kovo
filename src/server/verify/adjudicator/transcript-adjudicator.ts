@@ -34,9 +34,9 @@ import {
 import { experimentActorFacts, planForReplayPass, ReplayCreatedObjectBinder } from './experiment-replay-pass.ts'
 import { evaluateV11Claim, hostTenantMembershipsFromFactLog, liveKernelKisTaps, parseJsonSafe } from './v11-claim-adjudicator.ts'
 import type { V11KisSink } from './v11-claim-adjudicator.ts'
-import {
-  classifyMissingFactSlot, describeMissingFactRecovery, SECONDARY_FK_HINT_RE,
-} from './missing-fact-slot.ts'
+import { classifyMissingFactSlot, describeMissingFactRecovery } from './missing-fact-slot.ts'
+import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
+import { injectionExpressionIntent } from '../inline/differential-arg-shaping.ts'
 import type {
   AdjudicateTranscriptInput, AdjudicatorBugClass, ExperimentArm, ExperimentBrokerTransport, ExperimentPlan, MissingFactSlot,
   TranscriptAdjudicationOutcome,
@@ -50,7 +50,7 @@ export type {
   V11AntiAbuseParityClaim, V11FieldScopeRlsClaim, V11FlowCanaryClaim, V11IdentityBindingClaim, V11IntraTenantRbacClaim, V11OracleClaim,
 } from './v11-claim-adjudicator.ts'
 
-export { classifyMissingFactSlot, describeMissingFactRecovery, SECONDARY_FK_HINT_RE }
+export { classifyMissingFactSlot, describeMissingFactRecovery }
 export type {
   AdjudicateTranscriptInput, AdjudicatorBugClass, ExperimentArm, ExperimentArmRole, ExperimentBrokerTransport, ExperimentPlan,
   MissingFactSlot, TranscriptAdjudicationOutcome,
@@ -187,23 +187,26 @@ function factCarriesToken(fact: HostExchangeFact, token: string): boolean {
   return Object.values(fact.requestHeaders).some(v => typeof v === 'string' && v.includes(token))
 }
 
-/** Single shared vuln-class-hint -> adjudicator bug-class classifier (`null` when the hint names no class). */
+/** Canonical `VULN_TAXONOMY` entry id -> non-authz adjudicator bug class (exact registry ids, never hint substrings). */
+const BUG_CLASS_BY_TAXONOMY_ID: Readonly<Record<string, Exclude<AdjudicatorBugClass, 'auto'>>> = Object.freeze({
+  ssrf: 'ssrf_oast', xxe: 'ssrf_oast', xss: 'xss_dom', open_redirect: 'open_redirect', race_condition: 'race_state',
+  sqli: 'injection_file_read', nosqli: 'injection_file_read', ssti: 'injection_file_read', command_injection: 'injection_file_read',
+  injection: 'injection_file_read', path_traversal: 'injection_file_read', missing_authentication: 'authz_anon',
+})
+
+/**
+ * Single shared vuln-class-hint -> adjudicator bug-class classifier (`null` when the hint names no registered class, so the
+ * caller falls through to transcript inference). Authz spellings route through `resolveHypothesisClass` (curated rows
+ * only); everything else through the exact `VULN_TAXONOMY` id or the compute-expression intent registry.
+ */
 export function bugClassFromVulnClassHint(vulnClassHint: string | null | undefined): Exclude<AdjudicatorBugClass, 'auto'> | null {
   const hint = norm(vulnClassHint)
   if (!hint) return null
-  if (SECONDARY_FK_HINT_RE.test(hint)) return 'authz_tenancy' // ahead of the `injection` substring rule (`foreign_key_injection` is a tenancy write)
-  if (hint.includes('ssrf') || hint.includes('xxe') || hint.includes('oob') || hint.includes('oast')) return 'ssrf_oast'
-  if (hint.includes('xss') || hint.includes('dom') || hint.includes('markup')) return 'xss_dom'
-  if (hint.includes('redirect')) return 'open_redirect'
-  if (hint.includes('race') || hint.includes('economic') || hint.includes('double_spend') || hint.includes('conservation')) return 'race_state'
-  if (/sqli|ssti|cmdi|code_eval|template_expression|expression_eval|traversal|lfi|injection/.test(hint)) return 'injection_file_read'
-  if (hint.includes('missing_auth') || hint.includes('unauth')) return 'authz_anon'
-  // Authoritative authz alias table (taxonomy + Lead Market + oracle ids); no operation in hand here.
   const registered = resolveHypothesisClass(hint, { kind: 'familyOnly' })
-  if (registered && !registered.umbrella) return registered.bugClass
-  if (hint.includes('bfla') || hint.includes('rbac') || hint.includes('privilege')) return 'authz_rbac'
-  if (hint.includes('tenant') || hint.includes('bola') || hint.includes('idor')) return 'authz_tenancy'
-  return null
+  if (registered && !registered.umbrella && registered.bugClass) return registered.bugClass
+  const entryId = lookupVulnTaxonomy(hint)?.id
+  if (entryId && Object.hasOwn(BUG_CLASS_BY_TAXONOMY_ID, entryId)) return BUG_CLASS_BY_TAXONOMY_ID[entryId]!
+  return injectionExpressionIntent('', hint).computeIntent ? 'injection_file_read' : null
 }
 
 function inferClassFromTranscript(
@@ -246,6 +249,9 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
   const { exchanges, personas } = enrichRecordedExchangesWithProvenance(baseExchanges, input.credentialProvenance, input.personas)
   const factLog = hydratedFactLog ?? buildFactLogFromRecordedExchanges(exchanges, personas, input.policyContext?.signingKey)
   const ordered = factLog.orderedExchanges()
+  const personaRoster = [...new Set([...personas.keys(), ...ordered.map(f => f.actor ?? '').filter(a => !isAnonActor(a))])]
+  const recovery = (slot: MissingFactSlot, rejectedBy: string | null): string =>
+    describeMissingFactRecovery(slot, { rejectedBy, personaRoster })
   const v11Ctx = { kernel, factLog, personas, hostTenantMemberships: hostTenantMembershipsFromFactLog(factLog), kisSink: input.kisSink,
     hostMintLedger: input.hostMintLedger, ...(input.scopedMintLedger ? { scopedMintLedger: input.scopedMintLedger } : {}),
     hostRolePremises: input.hostRolePremises, vulnClassHint: input.vulnClassHint }
@@ -265,9 +271,9 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
   // 0) Recall v11 explicit oracle claims (K2a / K3 / K4 / AntiAbuseParity) over the full host-signed fact log.
   if (input.v11Claim) {
     const v = evaluateV11Claim(input.v11Claim, v11Ctx)
-    const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.oracleId, v.rejectedBy, v.reason)
+    const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.rejectedBy, v.reason)
     return { ...v, transport: v.transport ?? transport, operationKey: v.operationKey ?? operationKey, missingFact,
-      ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}) }
+      ...(missingFact ? { recoveryHint: recovery(missingFact, v.rejectedBy) } : {}) }
   }
 
   const bugClass = inferClassFromTranscript(factLog, exchanges, personas, { ...input, ...(terminalExchangeId ? { terminalExchangeId } : {}) })
@@ -277,8 +283,9 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
     const opaqueClaim = bugClass === 'authz_rbac' ? buildOpaqueRoleRbacClaim({ factLog, ordered, termFact, operationKey, personas, ownerExchangeId: input.ownerExchangeId, hostRolePremises: input.hostRolePremises }) : null
     if (opaqueClaim) {
       const v = evaluateV11Claim(opaqueClaim, v11Ctx)
-      const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.oracleId, v.rejectedBy, v.reason)
-      return { ...v, transport: v.transport ?? transport, operationKey: v.operationKey ?? operationKey, missingFact, ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}) }
+      const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.rejectedBy, v.reason)
+      return { ...v, transport: v.transport ?? transport, operationKey: v.operationKey ?? operationKey, missingFact,
+        ...(missingFact ? { recoveryHint: recovery(missingFact, v.rejectedBy) } : {}) }
     }
     const targetOracle: LiveTenancyOracleId = bugClass === 'authz_tenancy' ? 'tenancy_canary' : 'intra_tenant_rbac_bfla'
     const out = evaluateLiveTenancyOrRbac({ ...(input.kisSink ? liveKernelKisTaps(() => input.kisSink, personas) : {}),
@@ -294,12 +301,14 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
     })
     const tenancyMode = typeof out.evidence.mode === 'string' ? out.evidence.mode : (input.mode ?? null)
     const isWriteOrDelete = tenancyMode === 'write' || tenancyMode === 'delete' || (!tenancyMode && decodedTerm !== null && !decodedTerm.isReadOperation)
-    const slot = out.confirmed ? null : classifyMissingFactSlot(out.oracleId, out.rejectedBy, out.reason, { isWriteOrDelete, mode: tenancyMode }), isSecFk = tenancyMode === 'secondary_fk_write' || SECONDARY_FK_HINT_RE.test(norm(input.vulnClassHint))
+    const slot = out.confirmed ? null : classifyMissingFactSlot(out.rejectedBy, out.reason, { isWriteOrDelete, mode: tenancyMode })
+    const isSecFk = tenancyMode === 'secondary_fk_write'
+      || resolveHypothesisClass(input.vulnClassHint, { kind: 'familyOnly' })?.hypothesisClass === 'secondary_fk_write'
     const missingFact: MissingFactSlot | null = !out.confirmed && isSecFk && (slot === null || slot === 'victim_seed' || slot === 'victim_anchor') ? 'secondary_fk_premise' : slot // secondary-FK writes never carry a victim_seed: name the FK-ownership + attacker_mutation premise
     return {
       confirmed: out.confirmed, adjudicatorPath: out.oracleId, oracleId: out.oracleId, vulnClass: out.vulnClass, transport,
       operationKey: out.operationKey ?? operationKey, reason: out.reason, rejectedBy: out.rejectedBy, missingFact,
-      ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}),
+      ...(missingFact ? { recoveryHint: recovery(missingFact, out.rejectedBy) } : {}),
       exchangeIds: out.exchangeIds, oobEventIds: [], browserTraceIds: [], ...(out.receiptRow ? { receiptRow: out.receiptRow } : {}),
       evidence: { ...out.evidence, adjudicator: 'host_transcript_adjudicator' },
     }
@@ -312,7 +321,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       return {
         confirmed: false, adjudicatorPath: 'single_hop_kernel', oracleId: 'oob', vulnClass: input.vulnClassHint ?? 'ssrf',
         transport, operationKey, reason: 'No delivered host-signed OOB callback observed in HostFactLog.',
-        rejectedBy: 'oast_callback', missingFact: 'oast_callback', recoveryHint: describeMissingFactRecovery('oast_callback'),
+        rejectedBy: 'oast_callback', missingFact: 'oast_callback', recoveryHint: recovery('oast_callback', 'oast_callback'),
         exchangeIds: [], oobEventIds: [], browserTraceIds: [], evidence: { adjudicator: 'host_transcript_adjudicator' },
       }
     }
@@ -322,7 +331,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       return {
         confirmed: false, adjudicatorPath: 'single_hop_kernel', oracleId: 'oob', vulnClass: input.vulnClassHint ?? 'ssrf',
         transport, operationKey, reason: 'No request exchange carrying the delivered OOB token was recorded in HostFactLog.',
-        rejectedBy: 'oast_callback', missingFact: 'oast_callback', recoveryHint: describeMissingFactRecovery('oast_callback'),
+        rejectedBy: 'oast_callback', missingFact: 'oast_callback', recoveryHint: recovery('oast_callback', 'oast_callback'),
         exchangeIds: [], oobEventIds: [ev.id], browserTraceIds: [], evidence: { adjudicator: 'host_transcript_adjudicator' },
       }
     }
@@ -353,7 +362,8 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       return {
         confirmed: false, adjudicatorPath: 'single_hop_kernel', oracleId: 'browser', vulnClass: input.vulnClassHint ?? 'xss_stored',
         transport, operationKey, reason: 'No host-recorded browser trace with executed DOM sink/sentinel observed.',
-        rejectedBy: 'browser_execution_witness', missingFact: 'browser_execution_witness', recoveryHint: describeMissingFactRecovery('browser_execution_witness'),
+        rejectedBy: 'browser_execution_witness', missingFact: 'browser_execution_witness',
+        recoveryHint: recovery('browser_execution_witness', 'browser_execution_witness'),
         exchangeIds: termFact ? [termFact.exchangeId] : [], oobEventIds: [], browserTraceIds: [], evidence: { adjudicator: 'host_transcript_adjudicator' },
       }
     }
@@ -406,7 +416,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       confirmed: res.confirmed, adjudicatorPath: 'v8_family_kernel', oracleId: 'economic_conservation',
       vulnClass, transport, operationKey,
       reason: res.reason, rejectedBy: res.confirmed ? null : 'economic_conservation', missingFact,
-      ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}),
+      ...(missingFact ? { recoveryHint: recovery(missingFact, 'economic_conservation') } : {}),
       exchangeIds, oobEventIds: [], browserTraceIds: [],
       ...(row ? { receiptRow: row } : {}),
       evidence: { adjudicator: 'host_transcript_adjudicator', raceActionCount: actions.length },
@@ -431,7 +441,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
   if (inferredCtrl) armOverrides.set(inferredCtrl.exchangeId, 'control')
 
   const vulnClass = input.vulnClassHint?.trim()
-    || (bugClass === 'open_redirect' ? 'open_redirect' : bugClass === 'authz_anon' ? 'missing_authentication' : 'sqli')
+    || (bugClass === 'open_redirect' ? 'open_redirect' : bugClass === 'authz_anon' ? 'missing_authentication' : 'injection')
   const receipt: ProofReceipt = {
     vulnClass,
     target: { origin: originOf(termFact), method: termFact.method, pathAndQuery: termFact.pathAndQuery },
@@ -443,11 +453,12 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
   }
   const res = kernel.evaluateTerminalOracle(factLog, { kind: 'single_hop', receipt, armOverrides }, policy)
   const row = receiptRowFromSingleHop(receipt, res)
-  const missingFact = res.confirmed ? null : classifyMissingFactSlot(res.familyOrRule, res.singleHop?.failureCode ?? res.familyOrRule, res.reason)
+  const missingFact = res.confirmed ? null : classifyMissingFactSlot(res.singleHop?.failureCode ?? res.familyOrRule, res.reason)
   return {
     confirmed: res.confirmed, adjudicatorPath: 'single_hop_kernel', oracleId: res.familyOrRule, vulnClass,
     transport, operationKey, reason: res.reason, rejectedBy: res.confirmed ? null : (res.singleHop?.failureCode ?? res.familyOrRule),
-    missingFact, ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}),
+    missingFact,
+    ...(missingFact ? { recoveryHint: recovery(missingFact, res.singleHop?.failureCode ?? res.familyOrRule) } : {}),
     exchangeIds: citedIds, oobEventIds: [], browserTraceIds: [],
     ...(row ? { receiptRow: row } : {}),
     evidence: { adjudicator: 'host_transcript_adjudicator', status: termFact.status ?? 0 },

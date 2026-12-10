@@ -98,6 +98,7 @@ export {
   type InlineDeferredFindingCandidate,
 } from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
+import { boundReceiptExchangeIds } from '../receipt-exchange-ids.ts'
 export type { OobCarrierRecord, OobCustodyAttestation, OobPromotionRejectCode } from './exec-verify-oob.ts'
 export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
 
@@ -268,11 +269,12 @@ export function serializeCompositeProofReceiptRow(
         : {}),
     ...(terminalEndpoint ? { terminalEndpoint } : {}),
   }
-  const allExchangeIds = [...new Set([
+  // Terminal id always retained (+ truncation telemetry); oob/trace ids are already bounded by the composite schema.
+  const allExchangeIds = boundReceiptExchangeIds([
     ...comp.hops.flatMap(h => h.exchangeIds),
     ...comp.terminalImpact.preChainControlExchangeIds,
     ...comp.terminalImpact.postChainReadbackExchangeIds,
-  ])].slice(0, 64)
+  ], comp.terminalImpact.terminalExchangeId ?? terminalHop.exchangeIds.at(-1) ?? null, 'exec_verify_composite_row')
   const base: ReplayProofReceiptRow = singlePair
     ? serializeProofReceiptRow(singlePair)
     : {
@@ -285,8 +287,8 @@ export function serializeCompositeProofReceiptRow(
             ...(terminalHop.target.param ? { param: terminalHop.target.param } : {}),
           },
           exchangeIds: allExchangeIds,
-          oobEventIds: [...new Set(comp.hops.flatMap(h => h.oobEventIds))].slice(0, 16),
-          browserTraceIds: [...new Set(comp.hops.flatMap(h => h.browserTraceIds))].slice(0, 16),
+          oobEventIds: [...new Set(comp.hops.flatMap(h => h.oobEventIds))],
+          browserTraceIds: [...new Set(comp.hops.flatMap(h => h.browserTraceIds))],
           claimedDelta: comp.terminalImpact.claimedImpact,
         },
         verification: {

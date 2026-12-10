@@ -49,6 +49,7 @@ import { applySyntheticWireTarget, stripSyntheticOperationFragment, SyntheticWir
 import type { VerifyTranscriptRequest, VerifyTranscriptRecord } from '../../verify-claims.ts'
 import type { ProveHttpExchangeResult } from '../../verify-prove-handlers.ts'
 import { buildLocalAttemptFactory } from '../script/verify-runner.ts'
+import { boundReceiptExchangeIds } from '../receipt-exchange-ids.ts'
 import type { LocalAttemptFactoryBaseOptions } from '../script/verify-runner.ts'
 import { normalizeSessionGroupRole, SESSION_GROUP_ROLE_HINT } from './session-group-role.ts'
 import type { VerifyRpcSessionOptions, RpcPayload, AuthCapabilityActor } from './verify-rpc-types.ts'
@@ -722,11 +723,11 @@ export class VerifyRpcServer extends VerifyRpcCapabilityBase {
     const rawRoute = typeof termTarget?.pathAndQuery === 'string' && termTarget.pathAndQuery.trim() ? termTarget.pathAndQuery.trim() : null
     const route = rawRoute ?? verdict.terminalEndpoint ?? null
     const strIds = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
-    const exchangeIds = [...new Set([
-      ...hops.flatMap(h => strIds(asRecord(h)?.exchangeIds)), ...strIds(ti?.preChainControlExchangeIds), ...strIds(ti?.postChainReadbackExchangeIds),
-      ...(typeof ti?.terminalExchangeId === 'string' && ti.terminalExchangeId.trim() ? [ti.terminalExchangeId.trim()] : []),
-    ])].slice(0, 64)
     const termExIds = strIds(termHopObj?.exchangeIds)
+    const terminalId = typeof ti?.terminalExchangeId === 'string' && ti.terminalExchangeId.trim()
+      ? ti.terminalExchangeId.trim() : (termExIds.at(-1) ?? null)
+    const exchangeIds = boundReceiptExchangeIds([...hops.flatMap(h => strIds(asRecord(h)?.exchangeIds)),
+      ...strIds(ti?.preChainControlExchangeIds), ...strIds(ti?.postChainReadbackExchangeIds)], terminalId, 'verify_rpc_composite_verify')
     return this.relayCompositeVerification({ verdict, rawObj, ti, hops, route, exchangeIds, termExIds })
   }
 }
