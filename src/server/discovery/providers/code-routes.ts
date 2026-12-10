@@ -82,7 +82,7 @@ export function extractCodeRoutesDelta(source: CodeRoutesSource, origins: readon
   if (signal.aborted) throw signal.reason ?? new DOMException('discovery aborted', 'AbortError')
   const result = source.files
     ? extractDeclaredRouteIR({ source: { kind: 'files', files: source.files }, signal })
-    : extractDeclaredRouteIR({ source: { kind: 'root', root: source.root!, allowedRelRoots: null }, signal })
+    : extractDeclaredRouteIR({ source: { kind: 'root', root: source.root! }, signal })
   return routeIRDelta(origins, result)
 }
 

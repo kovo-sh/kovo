@@ -99,24 +99,17 @@ export interface RepoServerActionDeclaration extends ServerActionDeclaration {
 }
 
 /**
- * Every `'use server'` declaration of the deployed source set (the route-IR walker: gitignore-aware, budgeted,
+ * Every `'use server'` declaration of the repo's JS/TS sources (the route-IR walker: gitignore-aware, budgeted,
  * symlinks never followed). Walk ceilings are returned as structured truncation telemetry, never dropped silently.
  */
 export function extractRepoServerActionDeclarations(input: {
   readonly root: string
-  readonly allowedRelRoots: readonly string[] | null
   readonly signal: AbortSignal
 }): {
   readonly declarations: RepoServerActionDeclaration[]
   readonly truncated: readonly RouteIRTruncation[]
 } {
-  const walk = walkRouteIRFiles(
-    input.root,
-    'source',
-    DEFAULT_ROUTE_IR_BUDGET,
-    input.signal,
-    input.allowedRelRoots,
-  )
+  const walk = walkRouteIRFiles(input.root, 'source', DEFAULT_ROUTE_IR_BUDGET, input.signal)
   const declarations: RepoServerActionDeclaration[] = []
   for (const f of walk.files) {
     if (!f.content.includes('use server')) continue
