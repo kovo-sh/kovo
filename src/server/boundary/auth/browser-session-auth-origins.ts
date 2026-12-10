@@ -84,7 +84,9 @@ export function validateAndNormalizeOriginEntry(
   strict: boolean,
 ): string | null {
   try {
-    return normalizeScopeOrigin(admitBrowserHttpUrl(raw, allowLocalLab, `${label} entry "${raw}"`).origin)
+    return normalizeScopeOrigin(
+      admitBrowserHttpUrl(raw, allowLocalLab, `${label} entry "${raw}"`).origin,
+    )
   } catch (err) {
     if (strict) throw err
     return null

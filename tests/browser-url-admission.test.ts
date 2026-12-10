@@ -25,14 +25,24 @@ test('admitBrowserHttpUrl refuses every unsafe class with the caller label', () 
     assert.throws(() => admitBrowserHttpUrl(raw, lab, 'targetOrigin'), reason, raw)
     assert.throws(() => admitBrowserHttpUrl(raw, lab, 'targetOrigin'), /targetOrigin/, raw)
   }
-  assert.equal(admitBrowserHttpUrl(' https://app.example.com/a?b=1 ', false, 'x').href, 'https://app.example.com/a?b=1')
-  assert.equal(admitBrowserHttpUrl('http://127.0.0.1:3000', true, 'x').origin, 'http://127.0.0.1:3000')
+  assert.equal(
+    admitBrowserHttpUrl(' https://app.example.com/a?b=1 ', false, 'x').href,
+    'https://app.example.com/a?b=1',
+  )
+  assert.equal(
+    admitBrowserHttpUrl('http://127.0.0.1:3000', true, 'x').origin,
+    'http://127.0.0.1:3000',
+  )
 })
 
 test('origin-list entries reuse the same admission: strict throws the reason, lenient returns null', () => {
   for (const [raw, lab, reason] of REFUSED) {
     assert.throws(() => validateAndNormalizeOriginEntry(raw, lab, 'idpOrigins', true), reason, raw)
-    assert.throws(() => validateAndNormalizeOriginEntry(raw, lab, 'idpOrigins', true), /idpOrigins entry/, raw)
+    assert.throws(
+      () => validateAndNormalizeOriginEntry(raw, lab, 'idpOrigins', true),
+      /idpOrigins entry/,
+      raw,
+    )
     assert.equal(validateAndNormalizeOriginEntry(raw, lab, 'idpOrigins', false), null, raw)
   }
   assert.equal(

@@ -33,7 +33,10 @@ import {
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
-import { admitBrowserHttpUrl, withInteractiveOperatorGrant } from './browser-session-auth-origins.ts'
+import {
+  admitBrowserHttpUrl,
+  withInteractiveOperatorGrant,
+} from './browser-session-auth-origins.ts'
 import type {
   CaptureSessionState,
   CaptureStreamEvent,
