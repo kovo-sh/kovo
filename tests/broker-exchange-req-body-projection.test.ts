@@ -6,7 +6,12 @@
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createServer as createH2Server, type ServerHttp2Session, type ServerHttp2Stream } from 'node:http2'
+import {
+  createServer as createH2Server,
+  type Http2Server,
+  type ServerHttp2Session,
+  type ServerHttp2Stream,
+} from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import test, { after, before, describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -40,7 +45,8 @@ const h1Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
   })
 })
-const h2Server = createH2Server()
+// Http2Server has no closeAllConnections(); its real teardown is destroying the tracked sessions below.
+const h2Server: Http2Server & { closeAllConnections?: () => void } = createH2Server()
 const h2Sessions = new Set<ServerHttp2Session>()
 h2Server.on('session', s => {
   h2Sessions.add(s)
@@ -62,6 +68,8 @@ before(async () => {
 })
 after(async () => {
   for (const s of h2Sessions) s.destroy()
+  h1Server.closeAllConnections()
+  h2Server.closeAllConnections?.()
   await new Promise<void>(resolve => h1Server.close(() => resolve()))
   await new Promise<void>(resolve => h2Server.close(() => resolve()))
 })
@@ -121,10 +129,18 @@ describe('broker request-body projection', () => {
           sig,
         )
         assert.equal(res.status, 200)
-        assert.deepEqual(res.reqBody, { text: body, wireBytes: Buffer.byteLength(body), truncated: false }, method)
+        assert.deepEqual(
+          res.reqBody,
+          { text: body, wireBytes: Buffer.byteLength(body), truncated: false },
+          method,
+        )
       }
       for (const method of ['GET', 'DELETE', 'HEAD'] as const) {
-        const res = await broker.executeHttp({ origin: h1Origin, method, pathAndQuery: '/items' }, grant, sig)
+        const res = await broker.executeHttp(
+          { origin: h1Origin, method, pathAndQuery: '/items' },
+          grant,
+          sig,
+        )
         assert.equal(res.reqBody, null, `${method} without a body projects null`)
       }
     })
@@ -137,24 +153,43 @@ describe('broker request-body projection', () => {
       const body = '{"action":"update","value":2}'
       h1Seen.length = 0
       const seeOther = await broker.executeHttp(
-        { origin: h1Origin, method: 'POST', pathAndQuery: '/see-other', headers: jsonHeaders, body },
+        {
+          origin: h1Origin,
+          method: 'POST',
+          pathAndQuery: '/see-other',
+          headers: jsonHeaders,
+          body,
+        },
         grant,
         sig,
       )
-      assert.deepEqual(h1Seen.map(s => `${s.method} ${s.path}`), ['POST /see-other', 'GET /landing'])
+      assert.deepEqual(
+        h1Seen.map(s => `${s.method} ${s.path}`),
+        ['POST /see-other', 'GET /landing'],
+      )
       assert.equal(seeOther.finalPathAndQuery, '/landing')
-      assert.equal(seeOther.reqBody?.text, body, 'a 303 rewrite still records the write body the exchange sent')
+      assert.equal(
+        seeOther.reqBody?.text,
+        body,
+        'a 303 rewrite still records the write body the exchange sent',
+      )
 
       h1Seen.length = 0
       const temp = await broker.executeHttp(
-        { origin: h1Origin, method: 'PUT', pathAndQuery: '/temp-redirect', headers: jsonHeaders, body },
+        {
+          origin: h1Origin,
+          method: 'PUT',
+          pathAndQuery: '/temp-redirect',
+          headers: jsonHeaders,
+          body,
+        },
         grant,
         sig,
       )
-      assert.deepEqual(h1Seen.map(s => `${s.method} ${s.path} ${s.body}`), [
-        `PUT /temp-redirect ${body}`,
-        `PUT /moved-write ${body}`,
-      ])
+      assert.deepEqual(
+        h1Seen.map(s => `${s.method} ${s.path} ${s.body}`),
+        [`PUT /temp-redirect ${body}`, `PUT /moved-write ${body}`],
+      )
       assert.equal(temp.finalPathAndQuery, '/moved-write')
       assert.equal(temp.reqBody?.text, body)
     })
@@ -163,7 +198,11 @@ describe('broker request-body projection', () => {
   test('H1 scrubs persona and caller-named secrets from the projected body (never on the wire copy)', async () => {
     await withBroker(async broker => {
       const grant = grantFor(h1Origin)
-      const body = JSON.stringify({ echo: PERSONA_TOKEN, other: CALLER_SECRET, keep: 'visible-field' })
+      const body = JSON.stringify({
+        echo: PERSONA_TOKEN,
+        other: CALLER_SECRET,
+        keep: 'visible-field',
+      })
       h1Seen.length = 0
       const res = await broker.executeHttp(
         {
@@ -208,7 +247,11 @@ describe('broker request-body projection', () => {
       assert.ok(post.reqBody, 'H2 POST carries a projection')
       assert.ok(!post.reqBody.text.includes(CALLER_SECRET))
       assert.ok(post.reqBody.text.includes('"via":"h2"'))
-      const get = await broker.executeHttp2Exchange({ origin: h2Origin, method: 'GET', pathAndQuery: '/items' }, grant, sig)
+      const get = await broker.executeHttp2Exchange(
+        { origin: h2Origin, method: 'GET', pathAndQuery: '/items' },
+        grant,
+        sig,
+      )
       assert.equal(get.reqBody, null)
     })
   })
@@ -216,9 +259,17 @@ describe('broker request-body projection', () => {
   test('projection redacts before clipping at the exchange body ceiling and reports truncation', () => {
     const secret = { value: 'abcdefghijklmnop-secret', placeholder: '[s]' }
     const clipped = projectRequestBody(`xx${secret.value}yyyy`, [secret], 4)
-    assert.deepEqual(clipped, { text: 'xx[s', wireBytes: Buffer.byteLength(`xx${secret.value}yyyy`), truncated: true })
+    assert.deepEqual(clipped, {
+      text: 'xx[s',
+      wireBytes: Buffer.byteLength(`xx${secret.value}yyyy`),
+      truncated: true,
+    })
     assert.equal(projectRequestBody('', [], 10), null)
     assert.equal(projectRequestBody(null, [], 10), null)
-    assert.deepEqual(projectRequestBody(Buffer.from('bin-part'), [], 64), { text: 'bin-part', wireBytes: 8, truncated: false })
+    assert.deepEqual(projectRequestBody(Buffer.from('bin-part'), [], 64), {
+      text: 'bin-part',
+      wireBytes: 8,
+      truncated: false,
+    })
   })
 })

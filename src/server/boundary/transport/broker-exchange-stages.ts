@@ -83,7 +83,9 @@ export function projectRequestBody(
 ): BrokerRequestBodyProjection | null {
   if (body === null || body.length === 0) return null
   const wireBytes = typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength
-  const scrubbed = Buffer.from(redact(typeof body === 'string' ? body : body.toString('utf8'), secrets))
+  const scrubbed = Buffer.from(
+    redact(typeof body === 'string' ? body : body.toString('utf8'), secrets),
+  )
   const truncated = scrubbed.byteLength > maxBytes
   return {
     text: (truncated ? scrubbed.subarray(0, maxBytes) : scrubbed).toString('utf8'),
