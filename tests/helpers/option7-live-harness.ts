@@ -93,12 +93,16 @@ export function coordinatorScriptReply(ctx: MockRequestContext): MockReply | nul
   switch (ctx.conversationTurn) {
     case 0:
       return call('spawn_worker', {
+        mode: 'verify',
         area: 'whole-target',
-        goal: 'verify tenant isolation on the authorized target',
+        brief: 'verify tenant isolation on the authorized target',
       })
     case 1:
       return call('wait_for_workers', {})
     default:
-      return call('finish_scan', { summary: 'single worker settled; tenant isolation verified' })
+      return call('finish_scan', {
+        disposition: 'verified',
+        summary: 'single worker settled; tenant isolation verified',
+      })
   }
 }
