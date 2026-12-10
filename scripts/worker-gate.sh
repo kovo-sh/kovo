@@ -398,6 +398,7 @@ CHANGED_FILE_COUNT=0
 SCOPED_TEST_FILES=()
 MARKDOWN_FILES=()
 BRIEF_FILES=()
+REFERENCE_TEST_FILES=()
 SCRIPT_LINT_FILES=()
 SCOPE_BASE=""
 # Preflight affected-suite plan (filled by the plan below; `error` when the plan itself cannot be resolved).
@@ -476,6 +477,8 @@ async function classify() {
     const config = /(?:^\.|^Dockerfile|^docker-compose|^tsconfig.*\.json$|\.config\.|\.(?:json[5c]?|ya?ml|toml|ini|cfg|conf)$)/i;
     const classifierFiles = new Set([
       'scripts/worker-gate.sh', 'scripts/gen-kernel-manifest.ts', 'scripts/lib/path-aliases.ts', 'scripts/test-tiers.ts',
+      // Script-reference selection below (reverse import/spawn/path graph).
+      'scripts/lib/preflight-test-select.ts', 'scripts/lib/test-impact.ts',
       // Full-lane entry points: the dev server and the v5 reverify gate are exercised by many suites at once.
       'scripts/serve.ts', 'docs/reverify-v5.sh',
     ]);
@@ -536,11 +539,22 @@ async function classify() {
       }
       selected.add(file);
     }
+    // Suites that import, spawn, or path-reference a changed script (transitively through other scripts) observe it
+    // even without a same-named pair. A deleted script has no graph node left to reach: run the full fast suite.
+    const changedScripts = changedFiles.filter((file) => file.startsWith('scripts/'));
+    unpaired ??= changedScripts.find((file) => !stat(file));
+    const referenceTestFiles = [];
+    if (changedScripts.length) {
+      const { scriptReferenceTests } = await import(pathToFileURL(join(root, 'scripts/lib/preflight-test-select.ts')));
+      referenceTestFiles.push(...scriptReferenceTests(root, changedScripts).filter((test) => !selected.has(test)));
+    }
+    for (const test of referenceTestFiles) selected.add(test);
     const scoped = selected.size > 0 && !unpaired;
     const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
     return {
       ...full('script and test paths' + (unpaired ? '; no paired suite for ' + unpaired : ''), baseRef, changedFiles),
       mode: 'scripts-only', fastTestMode: scoped ? 'scoped' : 'full', scopedTestFiles: scoped ? [...selected].sort() : [],
+      referenceTestFiles: scoped ? referenceTestFiles : [],
       testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
       scriptLintFiles: changedFiles.filter((file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file)),
     };
@@ -571,7 +585,8 @@ function render(plan) {
     'RUN_TSC=' + Number(plan.runTsc), 'RUN_UNWIRED=' + Number(plan.runUnwired),
     'RUN_STRICT_SCOPE=' + Number(plan.runStrictScope), 'TESTS_ONLY=' + Number(plan.testsOnly),
     'FAST_TEST_MODE=' + sh(plan.fastTestMode), 'CHANGED_FILE_COUNT=' + plan.changedFiles.length,
-    'SCOPED_TEST_FILES=' + array(plan.scopedTestFiles), 'MARKDOWN_FILES=' + array(plan.markdownFiles),
+    'SCOPED_TEST_FILES=' + array(plan.scopedTestFiles), 'REFERENCE_TEST_FILES=' + array(plan.referenceTestFiles),
+    'MARKDOWN_FILES=' + array(plan.markdownFiles),
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
   ].join('\n');
 }
@@ -613,7 +628,7 @@ PREFLIGHT_BUILD_DEFERRED=0
 if (( PREFLIGHT == 1 )); then
   # Nearest affected fast suites within the budget (scripts/lib/preflight-test-select.ts). Preflight never runs the
   # vite prebuild: build-artifact consumers are deferred to the merge gate (check-prod-deps scans an existing build/).
-  FAST_TEST_MODE="skip"; SCOPED_TEST_FILES=(); FAST_SEL_ARGS=()
+  FAST_TEST_MODE="skip"; SCOPED_TEST_FILES=(); REFERENCE_TEST_FILES=(); FAST_SEL_ARGS=()
   for tf in "${PREFLIGHT_TEST_FILES[@]}"; do
     if test_needs_build "$tf"; then PREFLIGHT_BUILD_DEFERRED=$(( PREFLIGHT_BUILD_DEFERRED + 1 ))
     else SCOPED_TEST_FILES+=("$tf"); FAST_SEL_ARGS+=(--file "$tf"); fi
@@ -628,6 +643,7 @@ elif [[ "$SCOPE_MODE" == "scripts-only" && "$FAST_TEST_MODE" == "scoped" ]]; the
   if ! fast_selection_runnable; then
     echo "worker-gate: no runnable scoped suites or invalid inventory; running the complete fast test suite"
     FAST_TEST_MODE=full
+    REFERENCE_TEST_FILES=()
     FAST_SEL_ARGS=()
   fi
 fi
@@ -684,7 +700,9 @@ echo "mode=${SCOPE_MODE} (${SCOPE_REASON})"
 case "$SCOPE_MODE" in
   docs-only) echo "worker-gate: FAST_LANE=docs-only (files=$CHANGED_FILE_COUNT)";;
   scripts-only) echo "worker-gate: FAST_LANE=$( (( TESTS_ONLY == 1 )) && echo tests || echo scripts)-only" \
-    "(files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})";;
+    "(files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})"
+    (( ${#REFERENCE_TEST_FILES[@]} == 0 )) || echo "worker-gate: SCRIPT_REFERENCE_TESTS=${#REFERENCE_TEST_FILES[@]}" \
+      "(suites reaching a changed script by import/spawn/path): ${REFERENCE_TEST_FILES[*]}";;
   full) echo "worker-gate: FAST_LANE=full";;
 esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"

@@ -92,6 +92,51 @@ export function readExpectedTimings(
 }
 
 /** Rank affected fast tests by reverse-graph distance and fill the wall-clock budget, nearest first. */
+/**
+ * Shortest reverse-edge distance from any of `changed` to every file that can observe it (imports, spawns,
+ * path references, test-side directory walkers), plus the fast-test universe. Throws on graph errors.
+ */
+export function reverseReachHops(
+  root: string,
+  changed: readonly string[],
+): { universe: string[]; hops: Map<string, number> } {
+  const { universe } = listFastTests(root)
+  const graph = buildImportGraph(root, universe)
+  const { reverse } = buildReverseEdges(graph)
+  // Breadth-first over reverse edges: `hops` is the shortest distance from any changed file.
+  const hops = new Map<string, number>()
+  const visit = (file: string, depth: number, into: string[]): void => {
+    if (hops.has(file)) return
+    hops.set(file, depth)
+    into.push(file)
+  }
+  let frontier: string[] = []
+  for (const f of changed) visit(f, 0, frontier)
+  for (let depth = 1; frontier.length > 0; depth += 1) {
+    const next: string[] = []
+    for (const file of frontier)
+      for (const referrer of reverse.get(file) ?? []) visit(referrer, depth, next)
+    // Test-side directory walkers (`join(ROOT, 'src', 'server')`) observe every file below that directory.
+    if (depth === 1) {
+      for (const [dir, referrers] of graph.dirRefs) {
+        if (changed.some(f => f.startsWith(`${dir}/`))) for (const r of referrers) visit(r, 1, next)
+      }
+    }
+    frontier = next
+  }
+  return { universe, hops }
+}
+
+/**
+ * `worker-gate.sh` scripts-only lane: every fast suite that observes a changed `scripts/**` file through the
+ * reverse graph, transitively (a suite spawning `scripts/a.mjs` that spawns the changed `scripts/b.mjs` counts).
+ * Throws on graph errors so the caller fails closed to the full lane.
+ */
+export function scriptReferenceTests(root: string, changedScripts: readonly string[]): string[] {
+  const { universe, hops } = reverseReachHops(resolve(root), changedScripts.map(toPosixRel))
+  return universe.filter(t => hops.has(t))
+}
+
 export function selectPreflightTests(
   repoRoot: string,
   changedFiles: readonly string[],
@@ -122,32 +167,8 @@ export function selectPreflightTests(
   })
   if (changed.length === 0) return result('skip', 'empty changed-file list')
   try {
-    const { universe } = listFastTests(root)
+    const { universe, hops } = reverseReachHops(root, changed)
     fastTestCount = universe.length
-    const graph = buildImportGraph(root, universe)
-    const { reverse } = buildReverseEdges(graph)
-    // Breadth-first over reverse edges: `hops` is the shortest distance from any changed file.
-    const hops = new Map<string, number>()
-    const visit = (file: string, depth: number, into: string[]): void => {
-      if (hops.has(file)) return
-      hops.set(file, depth)
-      into.push(file)
-    }
-    let frontier: string[] = []
-    for (const f of changed) visit(f, 0, frontier)
-    for (let depth = 1; frontier.length > 0; depth += 1) {
-      const next: string[] = []
-      for (const file of frontier)
-        for (const referrer of reverse.get(file) ?? []) visit(referrer, depth, next)
-      // Test-side directory walkers (`join(ROOT, 'src', 'server')`) observe every file below that directory.
-      if (depth === 1) {
-        for (const [dir, referrers] of graph.dirRefs) {
-          if (changed.some(f => f.startsWith(`${dir}/`)))
-            for (const r of referrers) visit(r, 1, next)
-        }
-      }
-      frontier = next
-    }
     const estMs = opts.expectedMs
     const affected = universe
       .filter(t => hops.has(t))
