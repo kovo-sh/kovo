@@ -121,7 +121,10 @@ describe('pass-rate-sized merge-train batches', () => {
       n: 6,
     })
     const none = sizeReadyBatch([], 8, NOW)
-    assert.equal(formatBatchSizeLine(none, 8, 72), 'BATCH_SIZE n=8 adaptive=8 passRate=none queued=72')
+    assert.equal(
+      formatBatchSizeLine(none, 8, 72),
+      'BATCH_SIZE n=8 adaptive=8 passRate=none queued=72',
+    )
   })
 
   test('dequeueReadyBatch claims N = 6 of 18 at p = 0.9 and logs BATCH_SIZE', t => {
@@ -157,11 +160,7 @@ describe('pass-rate-sized merge-train batches', () => {
       queued(9, 'critical'),
     ])
     assert.deepEqual(dequeue(file).branches, [queued(9).branch])
-    assert.equal(
-      dequeue(file).branches.length,
-      5,
-      'the normal lane then claims its batch',
-    )
+    assert.equal(dequeue(file).branches.length, 5, 'the normal lane then claims its batch')
   })
 
   test('real process: a separate consumer process sizes its claim from the queue file history', t => {

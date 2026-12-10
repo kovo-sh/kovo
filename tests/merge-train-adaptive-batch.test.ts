@@ -110,7 +110,10 @@ describe('adaptive normal-lane merge-train batch size', () => {
   test('a first-try combined pass doubles N (next claim 16); a split halves it (next claim 4)', t => {
     const passFile = queueFile(t, backlog(72))
     const first = claim(passFile).value
-    assert.match(settlePass(passFile, first).stderr, /BATCH_ADAPT outcome=passed_first_try adaptive=8->16/)
+    assert.match(
+      settlePass(passFile, first).stderr,
+      /BATCH_ADAPT outcome=passed_first_try adaptive=8->16/,
+    )
     assert.equal(recorded(passFile), 16)
     assert.equal(claim(passFile).value.length, 16)
 
@@ -166,7 +169,10 @@ describe('adaptive normal-lane merge-train batch size', () => {
       value.map(c => c.branch),
       backlog(8).map(e => e.branch),
     )
-    const after = JSON.parse(readFileSync(file, 'utf8')).entries as { state: string; enqueuedAt: string }[]
+    const after = JSON.parse(readFileSync(file, 'utf8')).entries as {
+      state: string
+      enqueuedAt: string
+    }[]
     assert.equal(after.filter(e => e.state === 'queued').length, 64)
     assert.deepEqual(
       after.map(e => e.enqueuedAt).sort(),
@@ -225,7 +231,10 @@ describe('adaptive normal-lane merge-train batch size', () => {
     }
     assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env }).status, 0)
     const file = join(state, 'merge-train-queue.json')
-    writeFileSync(file, `${JSON.stringify({ schema: q.QUEUE_SCHEMA, updatedAt: null, entries: backlog(3) })}\n`)
+    writeFileSync(
+      file,
+      `${JSON.stringify({ schema: q.QUEUE_SCHEMA, updatedAt: null, entries: backlog(3) })}\n`,
+    )
     const held = q.acquireQueueLock(join(state, 'merge-queue.lock'), 0)
     assert.ok(held, 'this test holds the consumer flock')
     try {
