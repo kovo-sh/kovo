@@ -15,12 +15,7 @@ import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { accessPolicyReviews } from '../../access-policy-checks.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import {
-  runAgentScriptProof,
-  type AgentScriptProofParams,
-  type AgentScriptProofResult,
-  type V8CompositeProofBundle,
-} from '../script/agent-script-proof.ts'
+import { runAgentScriptProof, type V8CompositeProofBundle } from '../script/agent-script-proof.ts'
 import type {
   CompositeProofReceipt,
   CompositeReceiptVerification,
@@ -49,7 +44,8 @@ import {
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { proofReceiptMode, type ProofReceipt, type ReceiptVerification } from '../../proof-receipt.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
-import { buildInlineVerifyFeedback, verifyReplaySpec } from '../replay/replay-verifier.ts'
+import { buildInlineVerifyFeedback } from '../../replay-feedback.ts'
+import { verifyReplaySpec } from '../replay/replay-verifier.ts'
 import { responseReview } from '../../response-checks.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'
 import { findings, type ReplayProofReceiptRow } from '../../storage/schema.ts'
@@ -90,11 +86,9 @@ export {
   agentProofAttribution,
   bindConfirmedFindingIdentity,
   cweFamilyForReceiptClass,
-  extractSpecEndpointAndMethod,
   isLiveRuntimeVerificationRun,
   probeCanaryClass,
   replayUnclassifiedConfirmationNote,
-  type InlineDeferredFindingCandidate,
 } from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
 import { boundReceiptExchangeIds } from '../receipt-exchange-ids.ts'
@@ -202,8 +196,6 @@ export function buildReplayFindingPatch(
 // --- v8 Layer-1 Vault, CompositeProofReceipt & CapabilityLedger Wiring ------
 
 export type { V8CompositeProofBundle }
-export type V8AgentScriptProofParams = AgentScriptProofParams
-export type V8AgentScriptProofResult = AgentScriptProofResult
 /** Unified agent-script proof runner (re-exported for backwards compatibility). */
 export const runV8AgentScriptProof = runAgentScriptProof
 

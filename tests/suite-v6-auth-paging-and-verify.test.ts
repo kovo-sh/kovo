@@ -59,11 +59,8 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
-import {
-  awaitReplayCanary,
-  structuralSimilarity,
-  verifyReplaySpec,
-} from '../src/server/verify/replay/replay-verifier.ts'
+import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { awaitReplayCanary, structuralSimilarity } from '../src/server/verify/script/verify-support.ts'
 import { assessStructuralDifferential } from '../src/server/kernel/support/structural-diff.ts'
 import {
   createLocalAttemptFactory,

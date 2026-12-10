@@ -11,34 +11,8 @@ import type { ProofReceipt, ProofReceiptMode, ReceiptVerification } from '../../
 import { persistedAgentScriptOf } from '../script/agent-script-proof.ts'
 import { outcomeText, payloadSha256, retestPersistedProveArtifact } from './replay-prove-retest.ts'
 
-// Re-export stable verifier helpers so callers (`exec-verify.ts`, `replay-feedback.ts`, benchmarks) keep importing
-// them from the verifier.
-export { MAX_REPLAY_REGEX_HAYSTACK_LENGTH, MAX_REPLAY_REGEX_PATTERN_LENGTH, isSafeRegexPattern, proofReceiptMode, safeRegexTest } from '../../proof-receipt.ts'
-export type { ProofReceiptMode } from '../../proof-receipt.ts'
-
-// Inline verification feedback lives in its own module; re-exported here.
-export { buildInlineVerifyFeedback, verifyReplaySpecInline } from '../../replay-feedback.ts'
-export type {
-  EnrichedInlineVerifyFeedback,
-  InlineExchangeHeaderSummary,
-  InlineReplayVerificationResult,
-  InlineStepBodyPreview,
-  VerifyReplaySpecInlineParams,
-} from '../../replay-feedback.ts'
-
-// Agent-script proof execution lives in its own module; re-exported here.
-export { persistedAgentScriptOf, retestPersistedAgentScript, runAgentScriptProof } from '../script/agent-script-proof.ts'
-export type { AgentScriptProofParams, AgentScriptProofResult } from '../script/agent-script-proof.ts'
-
-// Re-exported for tests and callers that only import the verifier.
-export {
-  awaitReplayCanary,
-  defaultReplayCanaryImmediateMs,
-  normalizeStructuralTokens,
-  structuralDiff,
-  structuralSimilarity,
-} from '../script/verify-support.ts'
-export type { CanaryWaitOutcome, ReplayCanaryWaitOptions, StructuralDiff } from '../script/verify-support.ts'
+// `exec-verify-finding-store.ts` reads persisted agent-script envelopes through the verifier module.
+export { persistedAgentScriptOf }
 
 export type ReplayVerdict = 'confirmed' | 'static_verified' | 'dismissed' | 'inconclusive'
 export type RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
@@ -93,8 +67,7 @@ export interface RetestReplayResult {
 
 export const RETIRED_LEGACY_SPEC_REASON = 'retired_legacy_spec_kind: use kovo_verify'
 
-
-export function inconclusiveResult(
+function inconclusiveResult(
   reason: string,
   exchanges: BrokerExchangeResult[],
   exchangeIds: string[],
