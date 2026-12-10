@@ -23,7 +23,12 @@ import {
   type GuardPredicateReport,
 } from './guard-predicate-ast.ts'
 import * as ptl from './privilege-tier-lattice.ts'
-import { callerParamNames, isFn, recordReachedTaint } from './privilege-tier-lattice.ts'
+import {
+  callerParamNames,
+  isFn,
+  recordReachedTaint,
+  unwrapHandler,
+} from './privilege-tier-lattice.ts'
 export { consumesTaint } from './guard-predicate-ast.ts'
 export {
   denyGateShape,
@@ -36,53 +41,6 @@ export {
   type PrivilegeTier,
   type RoleLadder,
 } from './privilege-tier-lattice.ts'
-/** Every deny gate under `root` with the {@link lookupCallEvidence} of the presence-tested local (else none). */
-function denyGates(root: ts.Node): Array<{ gate: ts.IfStatement; evidence: ptl.GuardEvidence[] }> {
-  const inits = new Map<string, ts.Expression>()
-  const out: Array<{ gate: ts.IfStatement; evidence: ptl.GuardEvidence[] }> = []
-  const visit = (n: ts.Node): void => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer)
-      inits.set(n.name.text, ptl.stripTrivia(n.initializer))
-    if (ts.isIfStatement(n) && ptl.denies(n.thenStatement)) {
-      // Only presence of a LOOKED-UP ROW is interpretable; a decision call inside the condition is opaque policy.
-      const op = ptl.presenceOperand(n.expression)
-      const src = op && ts.isIdentifier(op) ? inits.get(op.text) : undefined
-      out.push({
-        gate: n,
-        evidence: src && ts.isCallExpression(src) ? ptl.lookupCallEvidence(src) : [],
-      })
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(root)
-  return out
-}
-
-/**
- * Residual handler text once every WEAK deny gate (`authenticated` / `tenant_member` tier: lookup evidence plus each
- * identifier / string literal ranked only on `ladder`) is excised; what survives stays a veto for the caller.
- */
-export function residualDenyText(body: string, ladder: ptl.RoleLadder): string {
-  const sf = ts.createSourceFile('deny.ts', body, ts.ScriptTarget.Latest, true)
-  let out = '',
-    at = 0
-  for (const g of denyGates(sf)) {
-    const roles: ptl.GuardEvidence[] = []
-    const visit = (n: ts.Node): void => {
-      if (ts.isIdentifier(n) || ts.isStringLiteralLike(n))
-        roles.push({ kind: 'role', token: n.text })
-      ts.forEachChild(n, visit)
-    }
-    visit(g.gate)
-    const tier = ptl.privilegeTierOf([...roles, ...g.evidence], ladder)
-    const start = g.gate.getStart(sf)
-    if (start < at || (tier !== 'authenticated' && tier !== 'tenant_member')) continue
-    out += body.slice(at, start)
-    at = g.gate.getEnd()
-  }
-  return out + body.slice(at)
-}
-
 /** Effective call-graph walk: the sink-scan widening, never below the central ceilings. */
 const REACH_DEPTH = Math.max(MAX_SINK_CALL_DEPTH, SINK_CALLGRAPH_REACH_BUDGETS.maxDepth)
 const REACH_FANOUT = Math.max(SINK_REACH_FANOUT_MAX, SINK_CALLGRAPH_REACH_BUDGETS.fanoutMax)
@@ -238,34 +196,6 @@ function dtoKeysOf(cls: ts.ClassDeclaration | undefined): string[] {
 function bindingNames(n: ts.BindingName): string[] {
   if (ts.isIdentifier(n)) return [n.text]
   return n.elements.flatMap(e => (ts.isOmittedExpression(e) ? [] : bindingNames(e.name)))
-}
-
-/** Last function argument of a call / builder chain (`client.schema(s).action(async () => ...)` -> the arrow). */
-export function unwrapHandler(e: ts.Node | undefined): ts.FunctionLikeDeclaration | undefined {
-  let cur: ts.Node | undefined = e
-  // Every step moves to a strict sub-node (expression / last argument / receiver), so AST depth bounds the walk.
-  while (cur) {
-    if (isFn(cur)) return cur
-    if (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isAwaitExpression(cur)) {
-      cur = cur.expression
-      continue
-    }
-    if (!ts.isCallExpression(cur)) return undefined
-    const fnArg = [...cur.arguments]
-      .reverse()
-      .find(
-        (a): a is ts.ArrowFunction | ts.FunctionExpression =>
-          ts.isArrowFunction(a) || ts.isFunctionExpression(a),
-      )
-    if (fnArg) return fnArg
-    const last = cur.arguments[cur.arguments.length - 1]
-    if (last && ts.isCallExpression(last)) {
-      cur = last
-      continue
-    }
-    cur = ts.isPropertyAccessExpression(cur.expression) ? cur.expression.expression : undefined
-  }
-  return undefined
 }
 
 /**

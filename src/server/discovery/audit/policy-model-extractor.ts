@@ -28,7 +28,7 @@ import { canonicalRoleOperationKey } from './policy-schema-premises.ts' // C25: 
 import { BOOLEAN_FLAG_READ_RE, booleanFlagGuardPart, extractSchemaRolePremises, readOpenApiSpecFiles, serverActionNameBinder, serverActionOperationHint, type NextServerActionBinding, type SchemaRoleTools } from './policy-schema-premises.ts'
 export { bindServerActionsToPolicyLeads, type NextServerActionBinding } from './policy-schema-premises.ts'
 import { builderGuardHits, collectBuilderGuardRoles } from './policy-builder-guards.ts' // `role_procedure`: structural `.use()` builders
-import { residualDenyText, type RoleLadder } from './sink-callgraph-binder.ts' // C21 privilege-tier lattice
+import { residualDenyText, type RoleLadder } from './privilege-tier-lattice.ts' // C21 privilege-tier lattice
 import { collectTrpcRouterKeys } from './trpc-router-keys.ts' // split-file tRPC router keys
 import { collectCallArgRoleGuards } from './policy-call-arg-guards.ts' // multi-line role-set call arguments (Next.js / tRPC)
 import { callArgAllowSet } from './policy-role-sets.ts' // role allow sets: every token privileged, else no role

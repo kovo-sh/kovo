@@ -14,7 +14,7 @@ import {
   denyGateShape,
   privilegeTierOf,
   residualDenyText,
-} from '../src/server/discovery/audit/sink-callgraph-binder.ts'
+} from '../src/server/discovery/audit/privilege-tier-lattice.ts'
 import { ROLE_LADDER, ROLE_RANK } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 import {
