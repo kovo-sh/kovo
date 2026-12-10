@@ -154,21 +154,21 @@ describe('file_boundary rejections carry the fsSentinel repair', () => {
     assert.match(out.hint ?? '', /s\.path/)
   })
 
-  test('a webRoot enclosing the planted sentinel is rejected by the kernel with an actionable webRoot hint', () => {
+  test('a webRoot enclosing the host sentinel dir fails AT MINT TIME with an actionable webRoot fix', () => {
     const state = roundState([])
     const mint = roundMintApi(core, state, new Set(), 'out_of_root_read')
-    mint('fsSentinel', { webRoot: '/' })
-    state.exchanges.push(
-      ...([exchange('baseline'), exchange('benignControl'), exchange('variant')] as never[]),
-    )
     try {
+      assert.throws(
+        () => mint('fsSentinel', { webRoot: '/' }),
+        (err: unknown) =>
+          err instanceof Error &&
+          (err as { reasonCode?: string }).reasonCode === 'sentinel_inside_web_root' &&
+          /pass the narrowest directory the target actually serves/.test(err.message),
+      )
+      // Nothing was planted: settlement sees no sentinel at all.
       const out = settleFileBoundary(core, state, { oracle: 'file_boundary', script: '' })
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'sentinel_inside_web_root')
-      assert.match(
-        out.hint ?? '',
-        /^webRoot must be the target's own absolute served \/ upload dir/,
-      )
+      assert.equal(out.reasonCode, 'missing_fs_sentinel')
     } finally {
       for (const cleanup of state.deferred) cleanup()
     }

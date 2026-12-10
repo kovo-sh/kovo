@@ -74,7 +74,9 @@ export class ProveWsRequestError extends Error {
 
 const KOVO_WS_FIELDS =
   'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, untilFirstNext?, timeoutMs?'
-export const KOVO_WS_USAGE = `kovo.ws(persona, url | { ${KOVO_WS_FIELDS} }) or kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
+export const KOVO_WS_USAGE =
+  `kovo.ws(persona, url, { ${KOVO_WS_FIELDS.slice('url, '.length)} }?) | kovo.ws(persona, { ${KOVO_WS_FIELDS} }) | ` +
+  `kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -100,16 +102,27 @@ function wsMisuse(problem: string): ProveSandboxApiMisuseError {
 }
 
 /**
- * Accept `kovo.ws(persona, urlOrReq)` and `kovo.ws({ persona?, url, ... })` (symmetric with `kovo.http`), returning
- * one validated request. Misuse fails closed with the exact usage signature before anything is planned or sent.
+ * Accept `kovo.ws(persona, url, opts?)`, `kovo.ws(persona, req)` and `kovo.ws({ persona?, url, ... })` (the same
+ * three forms as `kovo.http`), returning one validated request. Misuse fails closed with the exact usage signature
+ * before anything is planned or sent.
  */
 export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
-  // Trailing `undefined`s are absent arguments; anything past `(persona, req)` is never silently dropped.
+  // Trailing `undefined`s are absent arguments; anything past `(persona, url, opts)` is never silently dropped.
   while (args.length > 1 && args.at(-1) === undefined) args = args.slice(0, -1)
-  if (args.length > 2) throw wsMisuse(`expected at most 2 arguments, got ${args.length}`)
-  const [first, second] = args
+  if (args.length > 3) throw wsMisuse(`expected at most 3 arguments, got ${args.length}`)
+  const [first, second, third] = args
   let raw: Record<string, unknown>
-  if (typeof first === 'string') {
+  if (args.length === 3) {
+    if (typeof first !== 'string' || typeof second !== 'string' || !isPlainRecord(third)) {
+      throw wsMisuse('3 arguments must be (persona, url, options object)')
+    }
+    for (const key of ['persona', 'url'] as const) {
+      if (third[key] !== undefined && third[key] !== (key === 'url' ? second : first)) {
+        throw wsMisuse(`${key} given twice with different values`)
+      }
+    }
+    raw = { ...third, url: second, persona: first }
+  } else if (typeof first === 'string') {
     if (typeof second === 'string') raw = { url: second, persona: first }
     else if (isPlainRecord(second)) {
       if (second['persona'] !== undefined && second['persona'] !== first) {

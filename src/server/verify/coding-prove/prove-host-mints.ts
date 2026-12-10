@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   booleanPairBaseValueRejection,
@@ -30,6 +30,7 @@ import type {
   HostMintedBooleanPairChallenge,
 } from '../../proof-receipt.ts'
 import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
+import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
 import {
   kovoMintUsage,
@@ -51,10 +52,31 @@ import type {
   RoundState,
 } from './prove-round-state.ts'
 
-const PROVE_HOST_MINT_KINDS: ReadonlySet<string> = new Set([
-  ...ALLOWED_MINT_KINDS,
-  'booleanOperands',
-])
+/** `kovo.mint(kind)` admits exactly the kinds `SDK_MINT_SPECS` declares (the one mint table). */
+const isSdkMintKind = (kind: unknown): kind is ProveMintKind =>
+  typeof kind === 'string' && Object.hasOwn(SDK_MINT_SPECS, kind)
+
+/**
+ * Freeze a structured (record-returning) mint whose accidental string / number coercion (`${rec}`, `'x' + rec`)
+ * fails fast as `sandbox_api_misuse` naming the properties to send, instead of putting `"[object Object]"` on the wire.
+ * The guard is non-enumerable: `JSON.stringify` / `Object.keys` see only the record's data properties.
+ */
+function structuredMint<T extends object>(
+  kind: ProveMintKind,
+  record: T,
+  send: string,
+): Readonly<T> {
+  Object.defineProperty(record, Symbol.toPrimitive, {
+    value: (): never => {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.mint("${kind}") returned a record, not a string, and it was coerced to a primitive`,
+        `send one of its properties: ${send}`,
+      )
+    },
+    enumerable: false,
+  })
+  return Object.freeze(record)
+}
 
 /** Re-mint bound for an operand-disjoint math challenge (a shared operand has ~0.5% odds per mint). */
 const MATH_DISJOINT_MINT_ATTEMPTS = 16
@@ -138,8 +160,21 @@ function plantFsSentinel(state: RoundState, webRoot: unknown): FsSentinelRecord 
       FS_SENTINEL_USAGE,
     )
   }
+  // The kernel rejects a sentinel inside the served root (`sentinel_inside_web_root`): refuse it before planting.
+  const sentinelParent = realpathSync(tmpdir())
+  const servedRoot = resolve(webRoot)
+  if (isPathWithin(sentinelParent, servedRoot)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("fsSentinel"): webRoot "${servedRoot}" contains the host sentinel directory ` +
+        `"${sentinelParent}", so the sentinel would sit inside the served root and could never prove an out-of-root ` +
+        'access; pass the narrowest directory the target actually serves / stores uploads in (never "/" or a temp ' +
+        'ancestor)',
+      FS_SENTINEL_USAGE,
+      'sentinel_inside_web_root',
+    )
+  }
   const { ledger, roots } = nonAuthzSlotOf(state)
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-fs-')))
+  const root = realpathSync(mkdtempSync(join(sentinelParent, 'kovo-fs-')))
   roots.push(root)
   const secret = sentinelHex()
   const path = join(root, `secret-${randomBytes(6).toString('hex')}`)
@@ -155,15 +190,36 @@ function plantFsSentinel(state: RoundState, webRoot: unknown): FsSentinelRecord 
   return rec
 }
 
-/** Attest the latest sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. */
-function snapshotFsSentinel(state: RoundState): { readonly seq: number; readonly entries: number } {
-  const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
-  if (!rec) {
+/** `child` equals `parent` or lies beneath it (lexical, both absolute and normalized). */
+const isPathWithin = (child: string, parent: string): boolean =>
+  child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`)
+
+/** The relative `../` traversal from the absolute `baseDir` to the sentinel secret `path` (`s.traversalFrom`). */
+function sentinelTraversalFrom(rec: FsSentinelRecord, baseDir: unknown): string {
+  if (typeof baseDir !== 'string' || !isAbsolute(baseDir)) {
     throw new ProveSandboxApiMisuseError(
-      'kovo.mint("fsSnapshot"): mint kovo.mint("fsSentinel", { webRoot }) first',
+      's.traversalFrom(baseDir): baseDir must be the absolute directory the target resolves the attacker path against',
       FS_SENTINEL_USAGE,
     )
   }
+  return relative(resolve(baseDir), rec.path)
+}
+
+/** The latest sentinel (the `fsSnapshot` mint kind snapshots it; `s.snapshot()` snapshots its own sentinel). */
+function latestFsSentinel(state: RoundState): FsSentinelRecord {
+  const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
+  if (rec) return rec
+  throw new ProveSandboxApiMisuseError(
+    'kovo.mint("fsSnapshot"): mint kovo.mint("fsSentinel", { webRoot }) first',
+    FS_SENTINEL_USAGE,
+  )
+}
+
+/** Attest the sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. */
+function snapshotFsSentinel(
+  state: RoundState,
+  rec: FsSentinelRecord,
+): { readonly seq: number; readonly entries: number } {
   const entries = readdirSync(rec.dir)
     .sort()
     .map(name => {
@@ -179,8 +235,9 @@ function snapshotFsSentinel(state: RoundState): { readonly seq: number; readonly
 }
 
 const FS_SENTINEL_USAGE =
-  'const s = kovo.mint("fsSentinel", { webRoot: "/abs/served/root" }) // { path, dir, nonce }; ' +
-  'write modes: kovo.mint("fsSnapshot") before / after the benign control and after the variant'
+  'const s = kovo.mint("fsSentinel", { webRoot: "/abs/served/root" }) // { path, dir, nonce, snapshot(), ' +
+  'traversalFrom(baseDir) }; send s.path / s.traversalFrom(baseDir) / s.dir / s.nonce; write modes: s.snapshot() ' +
+  'before / after the benign control and after the variant'
 
 /** A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related. */
 function mintCanaryOrigin(state: RoundState, kind: 'corsCanaryOrigin' | 'redirectCanary'): string {
@@ -468,10 +525,10 @@ export function roundMintApi(
   inputMode: ProofScriptInput['mode'],
 ) {
   return (kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
-    if (!PROVE_HOST_MINT_KINDS.has(kind)) {
+    if (!isSdkMintKind(kind)) {
       throw new ProveSandboxApiMisuseError(
         `kovo.mint: unsupported mint kind "${String(kind)}"`,
-        kovoMintUsage(PROVE_HOST_MINT_KINDS),
+        kovoMintUsage(Object.keys(SDK_MINT_SPECS)),
       )
     }
     if (kind === 'booleanOperands') {
@@ -481,12 +538,16 @@ export function roundMintApi(
         usedPlaintexts,
         normalizeBooleanOperandsMintOpts(mintOpts).format,
       )
-      return Object.freeze({
-        challengeId: rec.challengeId,
-        a: rec.aHandle,
-        bEqual: rec.bEqualHandle,
-        bUnequal: rec.bUnequalHandle,
-      })
+      return structuredMint(
+        kind,
+        {
+          challengeId: rec.challengeId,
+          a: rec.aHandle,
+          bEqual: rec.bEqualHandle,
+          bUnequal: rec.bUnequalHandle,
+        },
+        '.a / .bEqual / .bUnequal',
+      )
     }
     if (kind === 'victimCanary' || kind === 'mutationCanary') {
       // Formatted mints are self-substituting (handle === plaintext) so strict fields take them verbatim.
@@ -500,9 +561,19 @@ export function roundMintApi(
     if (kind === 'fsSentinel') {
       // The read secret never leaves the host: the script aims at `path` / `dir` and writes `nonce` (write modes).
       const rec = plantFsSentinel(state, mintOpts?.webRoot)
-      return Object.freeze({ path: rec.path, dir: rec.dir, nonce: rec.nonce })
+      return structuredMint(
+        kind,
+        {
+          path: rec.path,
+          dir: rec.dir,
+          nonce: rec.nonce,
+          snapshot: () => snapshotFsSentinel(state, rec),
+          traversalFrom: (baseDir: unknown) => sentinelTraversalFrom(rec, baseDir),
+        },
+        '.path / .traversalFrom(baseDir) (read), .dir / .nonce (write)',
+      )
     }
-    if (kind === 'fsSnapshot') return snapshotFsSentinel(state)
+    if (kind === 'fsSnapshot') return snapshotFsSentinel(state, latestFsSentinel(state))
     if (kind === 'timingDose') return mintTimingDose(core, state, mintOpts, inputMode)
     if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary')
       return mintCanaryOrigin(state, kind)
@@ -525,11 +596,11 @@ export function roundMintApi(
         closeDelim,
         mode,
       })
-      return Object.freeze({
-        id: rec.id,
-        expr: rec.exprHandle,
-        benign: rec.benignHandle,
-      })
+      return structuredMint(
+        kind,
+        { id: rec.id, challengeId: rec.id, expr: rec.exprHandle, benign: rec.benignHandle },
+        '.expr (variant) / .benign (control)',
+      )
     }
     const baseValue = typeof mintOpts?.baseValue === 'string' ? mintOpts.baseValue : ''
     const style =
@@ -550,11 +621,15 @@ export function roundMintApi(
       style,
       param,
     })
-    return Object.freeze({
-      challengeId: rec.challengeId,
-      base: rec.baseHandle,
-      trueArm: rec.trueHandle,
-      falseArm: rec.falseHandle,
-    })
+    return structuredMint(
+      kind,
+      {
+        challengeId: rec.challengeId,
+        base: rec.baseHandle,
+        trueArm: rec.trueHandle,
+        falseArm: rec.falseHandle,
+      },
+      '.base / .trueArm / .falseArm',
+    )
   }
 }

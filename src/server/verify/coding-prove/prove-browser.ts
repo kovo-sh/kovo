@@ -8,7 +8,7 @@
  * rendered page presented it through the host binding from the approved origin.
  *
  *   await kovo.browser.visit(persona, url, { attest?, attestationNonce?, timeoutMs? })
- *   await kovo.browser.session(persona, url, [step, ...])   // see SESSION_USAGE for the step kinds
+ *   await kovo.browser.session(persona, url, [step, ...], { attest?, attestationNonce?, timeoutMs? })   // SESSION_USAGE
  *
  * Every same-origin XHR/fetch the page issued is reported to `onCapturedExchange` (wire-catalog seeding) and counted
  * in `wire_catalog.from_browser`; every visit counts `coding_prove.browser.visits`. With a bound scratch dir every
@@ -39,7 +39,8 @@ const VISIT_USAGE =
 const SESSION_USAGE =
   "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'selectOption', selector, value } | " +
   "{ kind: 'click', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
-  "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'domSnapshot' }])"
+  "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'domSnapshot' }], " +
+  '{ attest?: boolean, attestationNonce?: string, timeoutMs?: number }?)'
 
 export type ProveBrowserPort = ScopedBrowserRuntime
 
@@ -60,6 +61,7 @@ export interface ProveBrowserApi {
     persona: string,
     url: string,
     steps: readonly RuntimeBrowserStep[],
+    opts?: ProveBrowserVisitOptions,
   ): Promise<RuntimeBrowserVisitResult>
 }
 
@@ -153,6 +155,40 @@ function validateSteps(
   })
 }
 
+/**
+ * Validated C-8 / timeout options shared by `visit` and `session` (fail closed before any lease opens):
+ * `attestationNonce` (>= the host floor, untrimmed) implies `attest`; `timeoutMs` must be > 0.
+ */
+function visitOptionsOf(
+  opts: unknown,
+  usage: string,
+): { attest?: true; attestationNonce?: string; timeoutMs?: number } {
+  if (opts === undefined) return {}
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
+    misuse('options must be a plain object', usage)
+  const o = opts as Record<string, unknown>
+  const t = o.timeoutMs
+  if (t !== undefined && (typeof t !== 'number' || !(t > 0))) misuse('timeoutMs must be > 0', usage)
+  if (o.attest !== undefined && typeof o.attest !== 'boolean')
+    misuse('attest must be a boolean', usage)
+  const nonce = o.attestationNonce
+  if (
+    nonce !== undefined &&
+    (typeof nonce !== 'string' ||
+      nonce.trim() !== nonce ||
+      nonce.length < MIN_CALLER_ATTESTATION_NONCE_CHARS)
+  )
+    misuse(
+      `attestationNonce must be a string of >= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} chars`,
+      usage,
+    )
+  return {
+    ...(o.attest === true || nonce !== undefined ? { attest: true as const } : {}),
+    ...(typeof nonce === 'string' ? { attestationNonce: nonce } : {}),
+    ...(typeof t === 'number' ? { timeoutMs: t } : {}),
+  }
+}
+
 /** Deep-frozen plain copy of one exchange (its request template's header map and body template included). */
 function plainExchange(x: RuntimeBrowserExchange): RuntimeBrowserExchange {
   return Object.freeze({
@@ -244,35 +280,25 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   }
 
   return Object.freeze({
-    async visit(persona: string, url: string, opts: ProveBrowserVisitOptions = {}) {
+    async visit(persona: string, url: string, opts?: ProveBrowserVisitOptions) {
       const target = resolve(persona, url, VISIT_USAGE)
-      const t = opts?.timeoutMs
-      if (t !== undefined && (typeof t !== 'number' || !(t > 0)))
-        misuse('timeoutMs must be > 0', VISIT_USAGE)
-      const nonce: unknown = opts?.attestationNonce
-      if (
-        nonce !== undefined &&
-        (typeof nonce !== 'string' ||
-          nonce.trim() !== nonce ||
-          nonce.length < MIN_CALLER_ATTESTATION_NONCE_CHARS)
-      )
-        misuse(
-          `attestationNonce must be a string of >= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} chars`,
-          VISIT_USAGE,
-        )
       const result = await browserPort.visitPage(target.persona, target.href, {
-        ...(opts?.attest === true || nonce !== undefined ? { attest: true } : {}),
-        ...(typeof nonce === 'string' ? { attestationNonce: nonce } : {}),
-        ...(t !== undefined ? { timeoutMs: t } : {}),
+        ...visitOptionsOf(opts, VISIT_USAGE),
         ...(signal ? { signal } : {}),
         ...(scratch ? { scratch } : {}),
       })
       return record(target.persona, result)
     },
-    async session(persona: string, url: string, steps: readonly RuntimeBrowserStep[]) {
+    async session(
+      persona: string,
+      url: string,
+      steps: readonly RuntimeBrowserStep[],
+      opts?: ProveBrowserVisitOptions,
+    ) {
       const target = resolve(persona, url, SESSION_USAGE)
       const valid = validateSteps(steps, u => resolveUrl(u, SESSION_USAGE), scratch !== undefined)
       const result = await browserPort.runSession(target.persona, target.href, valid, {
+        ...visitOptionsOf(opts, SESSION_USAGE),
         ...(signal ? { signal } : {}),
         ...(scratch ? { scratch } : {}),
       })

@@ -676,6 +676,10 @@ function createRealmMembrane(tk: RealmToolkit) {
       for (const key of Object.keys(v)) {
         ;(copy as Record<string, unknown>)[key] = toRealm((v as Record<string, unknown>)[key])
       }
+      // A host record's coercion guard (structured mints) crosses as a wrapped realm arrow, still non-enumerable.
+      const coerce = Object.getOwnPropertyDescriptor(v, Symbol.toPrimitive)?.value as unknown
+      if (typeof coerce === 'function')
+        Object.defineProperty(copy, Symbol.toPrimitive, { value: toRealm(coerce) })
       out = Object.isFrozen(v) ? Object.freeze(copy) : copy
     }
     seen.set(v, out)
