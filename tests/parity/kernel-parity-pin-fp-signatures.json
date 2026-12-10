@@ -430,6 +430,7 @@
     "c13-fp-protocol-r305-csrf-bearer-header-credential",
     "c21-rbac-tenant-admin-no-sibling-guard-fp",
     "c21-rbac-tenant-admin-self-pref-fp",
+    "c53-k2-r305-admin-worded-delete-fp",
     "cwe306-fp-shared-same-tenant-read",
     "flow-canary-bypass-pins",
     "peer-isolation-relay-truncated-baseline-fp",

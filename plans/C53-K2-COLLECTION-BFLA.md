@@ -16,3 +16,10 @@
 
 No producer sets `verifiedRolePremise` yet. Premised BFLA through `verifyReceipt` / `evaluateClaims` needs a host
 role-premise hand-off (outside this lease); until then the gate stays closed.
+
+R3-05 review (claude-opus-5-5): every behavioral change only removes an accept path; `verifiedRolePremise` is set by no
+caller (`verifyReceipt` / `evaluateClaims` build `ImpactInput` literals), and `requiredRole` is now always `null` for mutating
+receipts, so the function-surface gates are closed in production. Pin: `c53-k2-r305-admin-worded-delete-fp` (lower-role
+DELETE on an admin-worded route confirmed on `main` via the derived required role + wordlist; rejects here). Residual for
+the premise producer stream: `functionLevelEscalation` matches the premise on _any_ successful mutating probe, not the
+assessed `mutatingProbe`; bind it to `mutatingProbe` before wiring a producer.
