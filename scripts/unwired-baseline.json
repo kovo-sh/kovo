@@ -68,8 +68,6 @@
     "src/server/core/text/response-diff.ts::diffResponse",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
-    "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlIntrospection",
-    "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
@@ -292,18 +290,6 @@
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlIntrospection",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",

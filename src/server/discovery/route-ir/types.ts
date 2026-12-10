@@ -14,19 +14,10 @@
 export type RouteIRProtocol = 'http' | 'server_action' | 'trpc' | 'graphql' | 'socketio'
 
 export type RouteIRFramework =
-  | 'next-app'
-  | 'next-pages'
-  | 'next-server-action'
-  | 'express'
-  | 'fastify'
-  | 'hono'
-  | 'nestjs'
-  | 'trpc'
-  | 'graphql'
-  | 'socketio'
   | 'openapi'
-  // polyglot backends (`polyglot/`): Python, Go, Java, Ruby, PHP, Rust
-  | 'fastapi' | 'django' | 'flask' | 'gin' | 'chi' | 'echo' | 'net-http' | 'spring' | 'jaxrs' | 'rails' | 'laravel' | 'axum' | 'actix'
+  | 'graphql'
+  // Still referenced by the polyglot sink-entry consumers and their fixtures (`audit/sink-entry-records.ts`, `audit/sink-auth-family.ts`).
+  | 'express' | 'nestjs' | 'gin' | 'net-http' | 'django' | 'rails' | 'laravel'
 
 export type RouteIRProvenance = 'proven' | 'inferred'
 

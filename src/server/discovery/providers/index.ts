@@ -1,196 +1,17 @@
 /**
- * `SurfaceDelta` merge + the Phase-0 SPI pass (W2-B).
- *
- * Phase-0 (`phase0-recon.ts`) builds one `DiscoveryEnv` per run through `createDiscoveryEnv`
- * (broker-backed `ScopedHttpClient`, leased run browser), runs every `code-routes` provider whose
- * requirements are met in stage order, and merges their deltas. The providers issue no
- * network traffic. `finalizePhase0DiscoverySurface` is the Phase-0 tail that runs BEFORE
- * `updateRunPhase0Completed`: it folds the run's `OperationLedger` (WireTap-observed / policy-denied
- * operations, keyed by true origin) and the merged SPI delta (`code-routes` RouteGuardIR records) into
- * `endpoints` / `endpoint_params`, so every downstream consumer (Option7, MatrixSweep) sees them.
+ * Phase-0 surface tail (W2-B). `finalizePhase0DiscoverySurface` runs BEFORE `updateRunPhase0Completed`: it folds the
+ * run's `OperationLedger` (WireTap-observed / policy-denied operations, keyed by true origin) and the repository's
+ * declared-spec RouteGuardIR (`extractCodeRoutesDelta` -> `persistSurfaceDelta`) into `endpoints` /
+ * `endpoint_params`, so every downstream consumer (Option7, MatrixSweep) sees them. Zero network.
  */
 import type { EndpointSource, ParamLocation } from '../../../domain.ts'
 import { operationLedgerForRun } from '../../boundary/ledger/operation-ledger.ts'
-import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
-import type { BrowserHandle } from '../../boundary/browser/port.ts'
+import type { Grant } from '../../boundary/transport/broker.ts'
 import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { Store } from '../../store.ts'
-import type {
-  ApiSchemaRef,
-  DiscoveredParamCandidate,
-  DiscoveryEnv,
-  DiscoveryProvider,
-  DiscoveryRequirement,
-  DiscoveryStage,
-  DiscoveryTarget,
-  EndpointObservation,
-  Phase0TruncationRecord,
-  SurfaceDelta,
-} from '../spi.ts'
-import { codeRoutesProviders, repoRelativeCodeLocation } from './code-routes.ts'
-import { canonicalHttpOrigin, createDiscoveryEnv } from './env.ts'
-
-const STAGE_ORDER: Readonly<Record<DiscoveryStage, number>> = { static: 0, passive: 1, active: 2, crawl: 3 }
-
-function cmp(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
-}
-
-/**
- * Merge provider deltas deterministically: endpoints dedupe on `(origin, METHOD, routeTemplate)`
- * (first observation wins, later ones only fill missing optional fields), params dedupe on
- * `(origin, METHOD, routeTemplate, location, name)` keeping the highest confidence, schemas and
- * origins are unioned, and truncation telemetry is concatenated.
- */
-export function mergeSurfaceDeltas(deltas: readonly SurfaceDelta[]): SurfaceDelta {
-  const endpoints = new Map<string, EndpointObservation>()
-  const params = new Map<string, DiscoveredParamCandidate>()
-  const schemas = new Map<string, ApiSchemaRef>()
-  const origins = new Set<string>()
-  const truncations: Phase0TruncationRecord[] = []
-  for (const delta of deltas) {
-    for (const ep of delta.endpoints) {
-      const key = `${ep.origin} ${ep.method.toUpperCase()} ${ep.routeTemplate}`
-      const prior = endpoints.get(key)
-      endpoints.set(key, prior
-        ? {
-            ...prior,
-            ...(prior.status === undefined && ep.status !== undefined ? { status: ep.status } : {}),
-            ...(prior.contentType === undefined && ep.contentType !== undefined ? { contentType: ep.contentType } : {}),
-            ...(prior.soft404 === undefined && ep.soft404 !== undefined ? { soft404: ep.soft404 } : {}),
-            ...(prior.code === undefined && ep.code !== undefined ? { code: ep.code } : {}),
-          }
-        : ep)
-    }
-    for (const p of delta.params) {
-      const key = `${p.origin} ${p.method.toUpperCase()} ${p.routeTemplate} ${p.location}:${p.name}`
-      const prior = params.get(key)
-      if (!prior || p.confidence > prior.confidence) params.set(key, p)
-    }
-    for (const s of delta.schemas) {
-      const key = `${s.kind} ${s.origin} ${s.path ?? ''} ${s.artifactId ?? ''}`
-      if (!schemas.has(key)) schemas.set(key, s)
-    }
-    for (const raw of delta.origins) {
-      const origin = canonicalHttpOrigin(raw)
-      if (origin) origins.add(origin)
-    }
-    truncations.push(...delta.truncations)
-  }
-  const sortedValues = <T>(map: ReadonlyMap<string, T>): T[] => [...map.entries()].sort((a, b) => cmp(a[0], b[0])).map(([, v]) => v)
-  return {
-    providerId: [...new Set(deltas.map(d => d.providerId))].join('+'),
-    endpoints: sortedValues(endpoints),
-    params: sortedValues(params),
-    schemas: sortedValues(schemas),
-    origins: [...origins].sort(cmp),
-    truncations,
-  }
-}
-
-function missingRequirements(provider: DiscoveryProvider, target: DiscoveryTarget, env: DiscoveryEnv): DiscoveryRequirement[] {
-  return provider.requires.filter(req => {
-    if (req === 'repo') return target.repoSnapshotId === undefined
-    if (req === 'browser') return env.browser === undefined
-    return (target.personaIds?.length ?? 0) === 0
-  })
-}
-
-export interface DiscoveryProviderRun {
-  readonly delta: SurfaceDelta
-  readonly ran: readonly string[]
-  readonly skipped: ReadonlyArray<{ readonly providerId: string; readonly missing: readonly DiscoveryRequirement[] }>
-  /** Providers that threw (non-abort); the error is reported, never swallowed. */
-  readonly failed: ReadonlyArray<{ readonly providerId: string; readonly error: string }>
-}
-
-/** Run every eligible provider in stage order (sequential, abort-aware) and merge their deltas. */
-export async function runDiscoveryProviders(
-  target: DiscoveryTarget,
-  env: DiscoveryEnv,
-  providers: readonly DiscoveryProvider[],
-): Promise<DiscoveryProviderRun> {
-  const ordered = [...providers].sort((a, b) => STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || cmp(a.id, b.id))
-  const deltas: SurfaceDelta[] = []
-  const ran: string[] = []
-  const skipped: Array<{ providerId: string; missing: DiscoveryRequirement[] }> = []
-  const failed: Array<{ providerId: string; error: string }> = []
-  for (const provider of ordered) {
-    if (env.signal.aborted) throw env.signal.reason ?? new DOMException('discovery aborted', 'AbortError')
-    const missing = missingRequirements(provider, target, env)
-    if (missing.length > 0) {
-      skipped.push({ providerId: provider.id, missing })
-      continue
-    }
-    try {
-      deltas.push(await provider.discover(target, env))
-      ran.push(provider.id)
-    } catch (err) {
-      if (env.signal.aborted) throw err
-      failed.push({ providerId: provider.id, error: err instanceof Error ? `${err.name}: ${err.message}`.slice(0, 240) : 'non-Error throw' })
-    }
-  }
-  return { delta: mergeSurfaceDeltas(deltas), ran, skipped, failed }
-}
-
-export interface Phase0DiscoverySpiInput {
-  readonly runId: string
-  readonly origins: readonly string[]
-  readonly broker: RequestBroker
-  readonly grant: Grant
-  readonly signal: AbortSignal
-  /** Remaining Phase-0 request budget handed to provider HTTP (finite, >= 0). */
-  readonly maxRequests: number
-  readonly browser?: BrowserHandle | null
-  readonly personas?: readonly string[]
-  readonly assignmentId?: string
-  readonly requestTimeoutMs?: number
-  /** Repository root + in-memory sources for the route IR (`code-routes`); either satisfies `repo`. */
-  readonly repoRoot?: string
-  readonly sourceFiles?: ReadonlyMap<string, string>
-}
-
-/** Bounded, value-free summary of the Phase-0 discovery SPI pass. */
-export interface Phase0DiscoverySpiSummary {
-  readonly providers: Omit<DiscoveryProviderRun, 'delta'>
-  readonly surface: { readonly endpoints: number; readonly params: number; readonly schemas: number; readonly origins: number }
-  readonly truncations: readonly Phase0TruncationRecord[]
-}
-
-/** Phase-0 entry: build the run's `DiscoveryEnv`, run the `code-routes` providers; returns the merged `delta` too. */
-export async function runPhase0DiscoverySpi(input: Phase0DiscoverySpiInput): Promise<Phase0DiscoverySpiSummary & { readonly delta: SurfaceDelta }> {
-  const origins = [...new Set(input.origins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
-  const env = createDiscoveryEnv({
-    broker: input.broker,
-    grant: input.grant,
-    origins,
-    maxRequests: Math.max(0, Math.floor(input.maxRequests)),
-    signal: input.signal,
-    runId: input.runId,
-    ...(input.browser ? { browser: input.browser } : {}),
-    ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
-    ...(input.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.requestTimeoutMs } : {}),
-  })
-  const target: DiscoveryTarget = {
-    runId: input.runId,
-    origins,
-    // An attached repository source (in-memory snapshot or repo root) satisfies `repo`.
-    ...((input.sourceFiles?.size ?? 0) > 0 || input.repoRoot ? { repoSnapshotId: `${input.runId}:static-workspace` } : {}),
-    ...(input.personas?.length ? { personaIds: input.personas } : {}),
-  }
-  const registered = codeRoutesProviders({
-    ...(input.repoRoot ? { root: input.repoRoot } : {}),
-    ...(input.sourceFiles ? { files: input.sourceFiles } : {}),
-  })
-  const { delta, ...providers } = await runDiscoveryProviders(target, env, registered)
-  return {
-    providers,
-    surface: { endpoints: delta.endpoints.length, params: delta.params.length, schemas: delta.schemas.length, origins: delta.origins.length },
-    truncations: delta.truncations,
-    delta,
-  }
-}
+import type { Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
+import { extractCodeRoutesDelta, repoRelativeCodeLocation } from './code-routes.ts'
 
 /** Phase-0 classifiers injected by the caller (risk score + CSRF / object-id / usefulness param predicates). */
 export interface Phase0SurfaceClassifier {
@@ -202,7 +23,15 @@ export interface Phase0SurfaceClassifier {
 
 type Phase0SurfaceStore = Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
 
-export interface Phase0SurfaceFinalizeInput extends Phase0DiscoverySpiInput {
+export interface Phase0SurfaceFinalizeInput {
+  readonly runId: string
+  /** Approved in-scope origins; declared routes are attributed only when exactly one is approved. */
+  readonly origins: readonly string[]
+  readonly grant: Grant
+  readonly signal: AbortSignal
+  /** Repository root + in-memory sources for the route IR (`code-routes`); either attaches a repository. */
+  readonly repoRoot?: string
+  readonly sourceFiles?: ReadonlyMap<string, string>
   readonly storage: Phase0SurfaceStore
   readonly scopeRevision?: number
   /** Mounted repos (`owner/repo`) used to make `codeLocation.file` repo-relative. */
@@ -266,11 +95,11 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
   return { rows: snapshot.rows.length, endpoints, params, truncated: snapshot.truncation !== null }
 }
 
-/** Upsert the merged SPI delta into `endpoints` / `endpoint_params`. */
+/** Upsert the declared-spec delta into `endpoints` / `endpoint_params`. */
 function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDelta): Phase0SurfacePersisted['spi'] {
   const endpointIds = new Map<string, string>()
   for (const ep of delta.endpoints) {
-    const id = upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, ep.code ? 'repo_ast' : 'surface_probe', ep.code)
+    const id = upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, 'repo_ast', ep.code)
     if (id) endpointIds.set(`${ep.origin} ${ep.method.toUpperCase()} ${normalizeRouteTemplate(ep.routeTemplate)}`, id)
   }
   let params = 0
@@ -281,14 +110,14 @@ function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDe
   return { endpoints: endpointIds.size, params }
 }
 
-/** Value-free `phase0.surface_fold` truncation telemetry: one row per (provider, budget, reason), so the row count is bounded by the registered providers' budgets (never an ad-hoc cap). */
+/** Value-free `phase0.surface_fold` truncation telemetry: one row per (provider, budget, reason), so the row count is bounded by the route-IR extraction budgets (never an ad-hoc cap). */
 export interface Phase0SurfaceTruncationSummary {
   /** Raw truncation records (RouteGuardIR origin-attribution drops, extraction ceilings). */
   readonly truncationCount: number
   readonly truncations: ReadonlyArray<Phase0TruncationRecord & { readonly records: number }>
 }
 
-export function summarizeSurfaceTruncations(truncations: readonly Phase0TruncationRecord[]): Phase0SurfaceTruncationSummary {
+function summarizeSurfaceTruncations(truncations: readonly Phase0TruncationRecord[]): Phase0SurfaceTruncationSummary {
   const groups = new Map<string, Phase0TruncationRecord & { readonly records: number }>()
   for (const t of truncations) {
     const key = JSON.stringify([t.providerId, t.budget, t.reason ?? null]), prev = groups.get(key)
@@ -300,13 +129,15 @@ export function summarizeSurfaceTruncations(truncations: readonly Phase0Truncati
 }
 
 /**
- * Phase-0 tail (call BEFORE `updateRunPhase0Completed`): fold the operation ledger, run the discovery SPI, and persist
- * its surface so RouteGuardIR / ledger operations are in `endpoints` when Phase-0 is marked complete.
+ * Phase-0 tail (call BEFORE `updateRunPhase0Completed`): fold the operation ledger and persist the declared-spec
+ * RouteGuardIR surface so ledger operations / declared routes are in `endpoints` when Phase-0 is marked complete.
  */
-export async function finalizePhase0DiscoverySurface(input: Phase0SurfaceFinalizeInput): Promise<Phase0DiscoverySpiSummary & { readonly persisted: Phase0SurfacePersisted }> {
+export function finalizePhase0DiscoverySurface(input: Phase0SurfaceFinalizeInput): void {
   const ledger = foldOperationLedgerIntoSurface(input)
-  const { delta, ...summary } = await runPhase0DiscoverySpi(input)
-  const persisted: Phase0SurfacePersisted = { ledger, spi: persistSurfaceDelta(input, delta) }
-  input.storage.event(input.runId, 'phase0.surface_fold', 'Phase-0 folded operation-ledger + discovery SPI surface into endpoints.', { ...persisted, ...summarizeSurfaceTruncations(summary.truncations) })
-  return { ...summary, persisted }
+  const source = { ...(input.repoRoot ? { root: input.repoRoot } : {}), ...(input.sourceFiles ? { files: input.sourceFiles } : {}) }
+  const delta = extractCodeRoutesDelta(source, input.origins, input.signal)
+  const persisted: Phase0SurfacePersisted = { ledger, spi: delta ? persistSurfaceDelta(input, delta) : { endpoints: 0, params: 0 } }
+  input.storage.event(input.runId, 'phase0.surface_fold', 'Phase-0 folded operation-ledger + declared RouteGuardIR surface into endpoints.', {
+    ...persisted, ...summarizeSurfaceTruncations(delta?.truncations ?? []),
+  })
 }

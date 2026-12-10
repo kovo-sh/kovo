@@ -6,7 +6,7 @@
  *      `declaredSpecDocumentOperations` reader + mounted-repo GraphQL SDL operation routes.
  *   2. Origin liveness (Tier >= 1): one raw anonymous `GET /` per origin (+ nonce calibration paths only when the root
  *      is not a self-served 2xx) -> dead-host and vendor-neutral edge-wall facts for the quarantine.
- *   3. Discovery SPI tail (`finalizePhase0DiscoverySurface`): operation ledger + RouteGuardIR folded into `endpoints`
+ *   3. Surface tail (`finalizePhase0DiscoverySurface`): operation ledger + declared RouteGuardIR folded into `endpoints`
  *      BEFORE `phase0CompletedAt` is set. An aborted run never marks Phase 0 complete, so a resume re-runs it.
  *
  * Navigation, ID resolution, parameter discovery and payload synthesis belong to the agent (`kovo.get`, `kovo.browser`,
@@ -34,7 +34,7 @@ function normalizeOrigins(raw: readonly string[]): string[] {
   return [...new Set(raw.filter(o => URL.canParse(o)).map(o => new URL(o).origin))]
 }
 
-/** One StaticWorkspaceSnapshot per run (SDL routes + SPI sources); an unreadable repo mount is reported, not fatal. */
+/** One StaticWorkspaceSnapshot per run (SDL routes + RouteGuardIR sources); an unreadable repo mount is reported, not fatal. */
 function resolveStaticSnapshot(params: Phase0ReconParams): StaticWorkspaceSnapshot | undefined {
   if (params.staticSnapshot) return params.staticSnapshot
   if (!params.reposDir || !existsSync(params.reposDir)) return undefined
@@ -118,13 +118,9 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     skippedDeadHosts, edgeProtectedOrigins, stops,
   })
   if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins }
-  const maxRequests = Number.isFinite(ledger.ceiling) ? Math.max(0, ledger.ceiling - ledger.requestsUsed) : Number.MAX_SAFE_INTEGER
-  await finalizePhase0DiscoverySurface({
+  finalizePhase0DiscoverySurface({
     storage, scopeRevision: params.scopeRevision, classify: PHASE0_SURFACE_CLASSIFIER,
-    mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, broker: params.broker,
-    grant: params.grant, signal, maxRequests,
-    browser: params.browser, personas: params.personas, assignmentId: params.assignmentId,
-    requestTimeoutMs: resolvePhase0RequestTimeoutMs(params.requestTimeoutMs),
+    mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
     ...(params.reposDir ? { repoRoot: params.reposDir } : {}),
     ...(staticSnapshot ? { sourceFiles: staticSnapshot.sourceByPath } : {}),
   })
