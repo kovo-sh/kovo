@@ -202,6 +202,10 @@ static_checks_declare() {
   if fixture_ships scripts/check-port-optionality.mts; then
     static_check "port/seam optionality shrink-only ratchet" node scripts/check-port-optionality.mts
   fi
+  # GATE-HOST-ISOLATION (<1s, parser-only): no NEW direct host state-root joins outside scripts/lib/kovo-state-dir.mts.
+  if fixture_ships scripts/check-state-dir-reads.mts; then
+    static_check "host state-dir direct-read ratchet" node scripts/check-state-dir-reads.mts
+  fi
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
   static_check "handle-teardown 0-growth AST ratchet" node scripts/check-handle-teardown.ts
   static_check "exhaustive union switch lint" node scripts/check-exhaustive.ts
@@ -772,6 +776,9 @@ if (( PREFLIGHT == 1 )); then
 fi
 
 GATE_LOG_DIR="$(mktemp -d "$KOVO_TMPDIR/kovo-worker-gate-XXXXXX")" || exit 2
+# GATE-HOST-ISOLATION: per-gate-run suite state root (removed with GATE_LOG_DIR). run-fast-tests.sh gives every suite
+# child a fresh dir under it for KOVO_STATE_DIR and each state override env; the gate's own bookkeeping keeps the host's.
+export KOVO_SUITE_STATE_ROOT="$GATE_LOG_DIR/suite-state"
 
 # Every background check runs in its OWN process group (`set -m` while forking) so fail-fast can
 # kill a whole subtree (run-fast-tests.sh -> node --test -> suites) with one `kill -- -<pgid>`.
