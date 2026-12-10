@@ -397,18 +397,26 @@ const PLANE_ESCAPE_RE =
   /%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,6});?|&#(\d{1,7});?/gi
 /** Shortest base64 run that can carry the 16 raw secret bytes; hex runs carry >= 16 bytes. */
 const BASE64_RUN_RE = /[A-Za-z0-9+/_-]{22,}/g
-const HEX_RUN_RE = /(?:[0-9a-f]{2}){16,}/gi
+const HEX_RUN_RE = /[0-9a-f]{32,}/gi
+/** Line breaks (raw or JSON-escaped) that wrap an encoded run (MIME / PEM style). */
+const RUN_BREAK_RE = /\\[nr]|\s+/g
 
-/** One decode layer: character escapes (URL / JSON / C / XML), then every base64 and hex run as latin1 bytes. */
+/**
+ * One decode layer: character escapes (URL / JSON / C / XML), then every unwrapped base64 / hex run as latin1 bytes at
+ * every alignment offset (a run absorbs adjacent `/`, `-`, or hex characters, e.g. a path prefix).
+ */
 function decodeLayer(s: string): string[] {
   const unescaped = s.replace(PLANE_ESCAPE_RE, (m, ...g: (string | undefined)[]) => {
     const hex = g.slice(0, 4).find(x => x !== undefined)
     const code = hex !== undefined ? parseInt(hex, 16) : Number(g[4])
     return code <= 0x10ffff ? String.fromCodePoint(code) : m
   })
-  const runs = (re: RegExp, enc: 'base64' | 'hex'): string[] =>
-    (s.match(re) ?? []).map(r => Buffer.from(r, enc).toString('latin1'))
-  return [unescaped, ...runs(BASE64_RUN_RE, 'base64'), ...runs(HEX_RUN_RE, 'hex')]
+  const unwrapped = s.replace(RUN_BREAK_RE, '')
+  const runs = (re: RegExp, enc: 'base64' | 'hex', align: number): string[] =>
+    (unwrapped.match(re) ?? []).flatMap(r =>
+      Array.from({ length: align }, (_, k) => Buffer.from(r.slice(k), enc).toString('latin1')),
+    )
+  return [unescaped, ...runs(BASE64_RUN_RE, 'base64', 4), ...runs(HEX_RUN_RE, 'hex', 2)]
 }
 
 /** The secret (text or raw bytes) in a plane or any decoded view of it; undecodable within the depth = echo. */

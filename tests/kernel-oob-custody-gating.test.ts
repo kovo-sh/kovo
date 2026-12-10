@@ -116,6 +116,33 @@ describe('oob_custody Tier B IMDS attribution review pins (@kernel)', () => {
   })
 })
 
+describe('oob_custody misaligned / wrapped encoded request echo review pins (@kernel)', () => {
+  const review = JSON.parse(
+    readFileSync(
+      join(ROOT, 'tests', 'parity', 'corpus', 'r3-05-oob-custody-misaligned-encoded-echo-fp.json'),
+      'utf8',
+    ),
+  ) as BoundaryCase
+
+  it('is a rejecting FP case on the oob oracle file with FP pins and one benign TP twin', () => {
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.deepEqual(review.covers.files, [OOB_FILE])
+    assert.ok(review.oobBoundaryPins.filter(p => p.side === 'fp').length >= 4)
+    assert.deepEqual(
+      review.oobBoundaryPins.filter(p => p.side === 'tp').map(p => p.id),
+      ['r305-enc-echo-tp-misaligned-benign-path'],
+    )
+  })
+
+  for (const p of review.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const v = evaluateOobCustody(p.input)
+      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, p.id)
+    })
+  }
+})
+
 describe('oob_custody boundary-tier edge guards (@kernel)', () => {
   it('labels the proven tier and nulls it on every rejection', () => {
     assert.equal(
