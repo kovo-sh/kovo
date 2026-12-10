@@ -125,7 +125,9 @@ process.exit(42)
   const codex = join(env.aux, 'codex-call')
   return {
     env: { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CALLS: claude, CODEX_CALL: codex, KOVO_RUSH_MODE: '1',
-      KOVO_OPUS_REVIEW_CMD: '', KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache') },
+      KOVO_OPUS_REVIEW_CMD: '', KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache'),
+      // Presence-only auth signal for the post-merge pre-spawn probe (claudeAuthWarning); the shim never reads it.
+      CLAUDE_CODE_OAUTH_TOKEN: 'shim-presence-only' },
     claudeCalls: (): string[][] => existsSync(claude) ? readFileSync(claude, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
     usedCodex: () => existsSync(codex),
   }
