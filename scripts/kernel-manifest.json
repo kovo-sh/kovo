@@ -161,6 +161,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -198,6 +199,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -232,7 +234,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity"
       ]
     },
     {
@@ -259,6 +261,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -296,6 +299,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -333,6 +337,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -371,6 +376,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -463,6 +469,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -556,6 +563,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
@@ -699,9 +707,12 @@
     {
       "file": "src/server/kernel/oracles/anti-abuse-parity.ts",
       "reasons": [
-        "call_graph_reachable"
+        "call_graph_reachable",
+        "confirmation_entrypoint"
       ],
-      "matchedExports": [],
+      "matchedExports": [
+        "evaluateAntiAbuseParity"
+      ],
       "reachableFrom": [
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -976,6 +987,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
@@ -1394,6 +1406,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1629,6 +1642,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1666,6 +1680,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1703,6 +1718,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1740,6 +1756,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1777,6 +1794,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1814,6 +1832,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1872,6 +1891,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1909,6 +1929,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
@@ -1946,6 +1967,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",

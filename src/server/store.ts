@@ -8,7 +8,6 @@ import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
 import { CapabilityLedger, type CapabilityLedgerOptions } from './capability-ledger.ts'
-import { SqliteNonceLedgerPersistence } from './storage/repos/nonces.ts'
 import { cancelOobDrainForRun } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
 import { recordStoreStartupReclaimedContainers } from './core/ports/lifecycle.ts'
@@ -235,7 +234,6 @@ export class Store {
   readonly projectsRepo: ProjectsRepository
   readonly findingsRepo: FindingsRepository
   readonly runsRepo: RunsRepository
-  readonly nonceLedgerPersistence: SqliteNonceLedgerPersistence
   /** Persona / canary / project-asset / run-write rows for the boundary layer (`BoundaryRowsPort`). */
   readonly boundaryRows: BoundaryRowsRepository
   readonly modelProfileRows: ModelProfilesRepository
@@ -329,7 +327,6 @@ export class Store {
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)
-      this.nonceLedgerPersistence = new SqliteNonceLedgerPersistence(this.client)
       this.boundaryRows = new BoundaryRowsRepository(this, this.workspace.id)
       this.modelProfileRows = new ModelProfilesRepository(this, this.workspace.id)
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)

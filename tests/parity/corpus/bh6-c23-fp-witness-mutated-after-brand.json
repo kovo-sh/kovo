@@ -478,7 +478,7 @@
           "revokedCredentialFingerprint": "fp-victim-tok",
           "baselineAuthRead": {
             "witness": "w-rev-base",
-            "seq": 2,
+            "seq": 20,
             "origin": "https://app.target.test",
             "method": "GET",
             "path": "/api/notes",
@@ -495,7 +495,7 @@
           },
           "revocationEvent": {
             "witness": "w-rev-event",
-            "seq": 3,
+            "seq": 30,
             "origin": "https://app.target.test",
             "method": "POST",
             "path": "/api/session/logout",
@@ -509,7 +509,7 @@
           },
           "postRevokeReplay": {
             "witness": "w-rev-replay",
-            "seq": 4,
+            "seq": 40,
             "origin": "https://app.target.test",
             "method": "GET",
             "path": "/api/notes",
@@ -526,7 +526,7 @@
           },
           "anonControl": {
             "witness": "w-rev-anon",
-            "seq": 1,
+            "seq": 10,
             "origin": "https://app.target.test",
             "method": "GET",
             "path": "/api/notes",
@@ -538,11 +538,41 @@
             },
             "responseBody": "{\"error\":\"unauthenticated\"}"
           },
-          "revocationWitness": {
-            "witness": "w-rev-attest",
-            "revocationEventId": "w-rev-event",
-            "revokedCredentialFingerprint": "fp-victim-tok",
-            "principal": "victim"
+          "revocationEffect": {
+            "before": {
+              "witness": "w-rev-effect-before",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/profile",
+              "status": 200,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim-tok",
+              "requestHeaders": {
+                "authorization": "Bearer parity-c23-victim-token"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"profile\":{\"name\":\"Victim\"}}"
+            },
+            "after": {
+              "witness": "w-rev-effect-after",
+              "seq": 35,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/profile",
+              "status": 401,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim-tok",
+              "requestHeaders": {
+                "authorization": "Bearer parity-c23-victim-token"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"session revoked\"}"
+            }
           }
         }
       },
@@ -573,7 +603,7 @@
           "revokedCredentialFingerprint": "fp-victim-tok",
           "baselineAuthRead": {
             "witness": "w-rev-base",
-            "seq": 2,
+            "seq": 20,
             "origin": "https://app.target.test",
             "method": "GET",
             "path": "/api/notes",
@@ -590,7 +620,7 @@
           },
           "revocationEvent": {
             "witness": "w-rev-event",
-            "seq": 3,
+            "seq": 30,
             "origin": "https://app.target.test",
             "method": "POST",
             "path": "/api/session/logout",
@@ -604,7 +634,7 @@
           },
           "postRevokeReplay": {
             "witness": "w-rev-replay",
-            "seq": 4,
+            "seq": 40,
             "origin": "https://app.target.test",
             "method": "GET",
             "path": "/api/notes",
@@ -621,7 +651,7 @@
           },
           "anonControl": {
             "witness": "w-rev-anon",
-            "seq": 1,
+            "seq": 10,
             "origin": "https://app.target.test",
             "method": "GET",
             "path": "/api/notes",
@@ -633,11 +663,41 @@
             },
             "responseBody": "{\"error\":\"unauthenticated\"}"
           },
-          "revocationWitness": {
-            "witness": "w-rev-attest",
-            "revocationEventId": "w-rev-event",
-            "revokedCredentialFingerprint": "fp-victim-tok",
-            "principal": "victim"
+          "revocationEffect": {
+            "before": {
+              "witness": "w-rev-effect-before",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/profile",
+              "status": 200,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim-tok",
+              "requestHeaders": {
+                "authorization": "Bearer parity-c23-victim-token"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"profile\":{\"name\":\"Victim\"}}"
+            },
+            "after": {
+              "witness": "w-rev-effect-after",
+              "seq": 35,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/profile",
+              "status": 401,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim-tok",
+              "requestHeaders": {
+                "authorization": "Bearer parity-c23-victim-token"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"session revoked\"}"
+            }
           }
         }
       },

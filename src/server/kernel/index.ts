@@ -98,6 +98,12 @@ export {
   type WitnessedWireExchange,
 } from './wire-leaves.ts'
 export * from './oracles/xff-ratelimit-bypass.ts'
+export {
+  evaluateAntiAbuseParity,
+  type AntiAbuseExchange,
+  type AntiAbuseParityInput,
+  type AntiAbuseParityVerdict,
+} from './oracles/anti-abuse-parity.ts'
 
 export interface CreateKernelOptions {
   /** Instance-scoped terminal oracle handlers (isolated to the returned kernel). */
