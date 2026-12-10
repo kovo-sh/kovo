@@ -13,7 +13,25 @@ import {
 import type { ApprovedEndpointPattern, LabConfig, newProject } from '../../domain.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
-import { ProjectsRepositoryCore } from './store-projects-core.ts'
+import { LAB_ENV_VALUE_MASK, ProjectsRepositoryCore } from './store-projects-core.ts'
+
+/** Replace masked env values (see `projectDetail`) with the stored value; unknown keys fail closed. */
+function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): LabConfig | null {
+  if (!next?.env) return next
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(next.env)) {
+    if (value !== LAB_ENV_VALUE_MASK) {
+      env[key] = value
+      continue
+    }
+    const kept = stored?.env?.[key]
+    if (kept === undefined) {
+      throw new Error(`Environment variable "${key}" has no stored value; enter a value.`)
+    }
+    env[key] = kept
+  }
+  return { ...next, env }
+}
 
 export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore {
   createProject(input: z.output<typeof newProject>) {
@@ -235,7 +253,10 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           )
         }
       }
-      const nextConfig = project.environment === 'local-lab' ? input.labConfig : null
+      const nextConfig =
+        project.environment === 'local-lab'
+          ? unmaskLabConfigEnv(input.labConfig, project.labConfig)
+          : null
       this.session.db
         .update(tables.projects)
         .set({ labConfig: nextConfig })
@@ -270,6 +291,7 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           method,
           pathPattern,
           ...(entry.scopeRevision !== undefined ? { scopeRevision: entry.scopeRevision } : {}),
+          ...(entry.source !== undefined ? { source: entry.source } : {}),
           createdAt: entry.createdAt ?? Date.now(),
         })
       }

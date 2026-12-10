@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import { shortText } from '../../domain.ts'
-import type { importProjectSpec } from '../../domain.ts'
+import type { importProjectSpec, LabConfig } from '../../domain.ts'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActivity } from '../run-status.ts'
@@ -60,6 +60,18 @@ function redactNonJsonSpecContent(content: string): string {
 }
 
 /** Structure-preserving spec redaction: JSON values / YAML path-key values, never keys or layout. */
+/**
+ * Lab env values are write-only: `projectDetail` returns keys with this mask, and
+ * `updateProjectLabConfig` treats a masked value as "keep the stored value" for that key.
+ */
+export const LAB_ENV_VALUE_MASK = '********'
+
+function maskLabConfigEnv(labConfig: LabConfig | null): LabConfig | null {
+  if (!labConfig?.env) return labConfig
+  const env = Object.fromEntries(Object.keys(labConfig.env).map(key => [key, LAB_ENV_VALUE_MASK]))
+  return { ...labConfig, env }
+}
+
 export function redactProjectSpecContent(content: string): string {
   const trimmed = content.trimStart()
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -331,7 +343,7 @@ export abstract class ProjectsRepositoryCore {
       ]),
     )
     return {
-      project,
+      project: { ...project, labConfig: maskLabConfigEnv(project.labConfig) },
       assets: this.session.db
         .select()
         .from(tables.projectAssets)
