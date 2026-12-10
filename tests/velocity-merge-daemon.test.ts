@@ -419,12 +419,12 @@ describe('VELOCITY c: merge-queue-daemon.mjs', () => {
     assert.equal(lastJson<PassResult>(third.stdout).status, 'IDLE', third.out)
   })
 
-  test('--daemon runs a pass immediately and shuts down gracefully on SIGTERM', async (t) => {
+  test('--daemon is a queued-only consumer: an empty queue never runs a train; SIGTERM exits gracefully', async (t) => {
     const { root, repo, stateDir } = createQueueRepo(t, ['idle'])
     const fm = writeFakeMerge(root)
     const d = spawn(process.execPath, [DAEMON, '--daemon', '--interval', '60', '--json', '--merge-cmd', fm.cmd], {
       cwd: repo,
-      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
+      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_STATE_DIR: stateDir },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     t.after(() => { d.kill('SIGKILL') })
@@ -433,13 +433,15 @@ describe('VELOCITY c: merge-queue-daemon.mjs', () => {
     d.stdout.on('data', (c: Buffer) => { out += c.toString() })
     d.stderr.on('data', (c: Buffer) => { err += c.toString() })
     const done = new Promise<number | null>((r) => d.on('close', (code) => r(code)))
-    for (let i = 0; i < 200 && !out.includes('"status"'); i++) await new Promise((r) => setTimeout(r, 25))
-    assert.equal(lastJson<PassResult>(out).status, 'IDLE', err)
+    for (let i = 0; i < 200 && !err.includes('daemon started'); i++) await new Promise((r) => setTimeout(r, 25))
+    assert.match(err, /daemon started \(queued-only/)
     const t0 = Date.now()
     d.kill('SIGTERM')
     assert.equal(await done, 0, err)
     assert.ok(Date.now() - t0 < 3000, 'SIGTERM interrupts the interval sleep')
     assert.match(err, /daemon stopped/)
+    assert.equal(out, '', 'no train output for an empty queue')
+    assert.equal(fm.calls().length, 0, 'branch discovery never feeds the daemon')
   })
 
   // Regression (red main @ 1debad498): the daemon passes an explicit `--remote-gate auto`, which skipped
