@@ -1,6 +1,7 @@
 import {
   JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE, SENSITIVE_HTTP_HEADER_RE,
 } from '../secret-redaction.ts'
+import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from './run-safety-budgets.ts'
 import { bindRedactHost } from './core/redact/redact-host.ts'
 import { compileSecretMatcher } from './core/redact/redact-matcher.ts'
 import { extractBearerValue, extractHeaderValue, extractKeyValue } from './core/redact/redact-scan.ts'
@@ -80,6 +81,8 @@ const MAX_VARIANT_CACHE_ENTRIES = 8_192
 const MAX_VARIANT_CACHE_VALUE_LENGTH = 1_024
 
 export const DEFAULT_MAX_EXACT_SECRETS = 5_000
+/** Registered OOM ceiling for one exact-secret matcher (the per-run redaction registry's hard ceiling). */
+const MAX_EXACT_SECRETS_CEILING = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxRedactedSecretsPerRun
 export const MAX_SECRET_VARIANT_INPUT_CHARS = 8_192
 export const MAX_EXACT_SECRET_CHARS = 16_384
 const MAX_MATCHER_LRU_ENTRIES = 32
@@ -139,6 +142,7 @@ bindRedactHost(Object.freeze({
   MAX_VARIANT_CACHE_ENTRIES,
   MAX_VARIANT_CACHE_VALUE_LENGTH,
   DEFAULT_MAX_EXACT_SECRETS,
+  MAX_EXACT_SECRETS_CEILING,
   MAX_SECRET_VARIANT_INPUT_CHARS,
   MAX_EXACT_SECRET_CHARS,
   MAX_MATCHER_LRU_ENTRIES,

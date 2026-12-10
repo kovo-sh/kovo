@@ -47,7 +47,7 @@ const INLINE_TOKEN_HEADER_RE = /\b((?:proxy-)?authorization|x-api-key|api-key|ap
 const SECRET_JSON_FIELD_RE = /("[A-Za-z0-9_-]{0,48}?(?:password|passwd|secret|token|api[_-]?key|apikey|session[_-]?id|credentials?|private[_-]?key|access[_-]?key|authorization|cookie)"[ \t]*:[ \t]*)"((?:[^"\\\n]|\\.){0,4096})"/gi
 
 /** Already-redacted placeholders (`[redacted]`, `[persona:user_a:secret]`) stay so commands remain runnable. */
-const PLACEHOLDER_RE = /^\[[^\]\n]{1,80}\]?$/
+const PLACEHOLDER_RE = /^\[[^\]\n]{1,80}\]$/
 /** The broker's fixed public anon header-presence probe sentinel is not a secret (mirrors `src/server/redact.ts`). */
 const SYNTHETIC_PROBE_SENTINEL = 'kovo-invalid-probe'
 

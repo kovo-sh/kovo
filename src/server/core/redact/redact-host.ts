@@ -18,6 +18,8 @@ export interface RedactHost {
   readonly MAX_VARIANT_CACHE_ENTRIES: number
   readonly MAX_VARIANT_CACHE_VALUE_LENGTH: number
   readonly DEFAULT_MAX_EXACT_SECRETS: number
+  /** Registered hard ceiling (`maxRedactedSecretsPerRun`) a matcher's secret count may scale up to. */
+  readonly MAX_EXACT_SECRETS_CEILING: number
   readonly MAX_SECRET_VARIANT_INPUT_CHARS: number
   readonly MAX_EXACT_SECRET_CHARS: number
   readonly MAX_MATCHER_LRU_ENTRIES: number
