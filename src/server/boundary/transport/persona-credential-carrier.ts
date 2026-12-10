@@ -9,6 +9,7 @@
  *   represent it, so it is never adopted from a string; recovery degrades with a typed reason instead.
  */
 import type { ResolvedPersona } from '../custody/vault-types.ts'
+import { decodeJwtPayloadObject } from '../auth/persona-auth-tokens.ts'
 import { extractCandidateEphemeralTokens } from './broker-ephemeral-tokens.ts'
 
 /** A carrier whose credential is one header value the custody can replace and write back. */
@@ -142,24 +143,26 @@ export function remintDegradedReason(carrier: PersonaCredentialCarrier | null): 
 }
 
 const JWT_SHAPE_RE = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/
-const CHAR_CLASSES = [/[a-z]/, /[A-Z]/, /\d/, /[-_]/, /[+/=]/, /[.~]/]
-/** Shannon entropy floor (bits per character) of a rotated high-entropy credential. */
-const MIN_CREDENTIAL_BITS_PER_CHAR = 3
 
-const charClassMask = (v: string): number =>
-  CHAR_CLASSES.reduce((m, re, i) => (re.test(v) ? m | (1 << i) : m), 0)
-function bitsPerChar(v: string): number {
-  const freq = new Map<string, number>()
-  for (const ch of v) freq.set(ch, (freq.get(ch) ?? 0) + 1)
-  let bits = 0
-  for (const n of freq.values()) bits -= (n / v.length) * Math.log2(n / v.length)
-  return bits
+/**
+ * Principal of a JWT credential from its decoded (unverified) claim set: the `sub` and, when present, `iss` claims.
+ * `null` when the token is not a JWT, is undecodable, or names no `sub` — no structural principal proof.
+ */
+function jwtPrincipal(token: string): { readonly sub: string; readonly iss: string | null } | null {
+  if (!JWT_SHAPE_RE.test(token)) return null
+  const claims = decodeJwtPayloadObject(token)
+  if (!claims || typeof claims.sub !== 'string' || claims.sub === '') return null
+  if (claims.iss !== undefined && typeof claims.iss !== 'string') return null
+  return { sub: claims.sub, iss: claims.iss ?? null }
 }
 
 /**
- * Rotated-credential candidates in a persona mutation response (the shared ephemeral-token extraction), kept only when
- * structurally shaped like the persona's live credential: JWT <-> JWT, else an alphabet within the live credential's
- * character classes and a length within 2x — plus a high-entropy floor. Never keyed on field names.
+ * Rotated-credential candidates in a persona mutation response (the shared ephemeral-token extraction) that are
+ * provably the SAME principal as the persona's live credential: both JWTs whose decoded claim sets carry an equal
+ * `sub` and an equal `iss` (absent on both, or the same value). A mutation response may carry ANOTHER principal's
+ * credential (an admin creating a user receives the new user's token) and a liveness probe is status-only, so an
+ * unbound candidate is never escrowed. An opaque (non-JWT) live credential has no structural principal proof:
+ * nothing is escrowed and recovery falls through to re-mint / degraded. Never keyed on field names.
  */
 function rotatedCredentialCandidates(
   headers: Record<string, string>,
@@ -167,23 +170,18 @@ function rotatedCredentialCandidates(
   mediaType: string,
   current: string,
 ): string[] {
-  const liveJwt = JWT_SHAPE_RE.test(current)
-  const liveMask = charClassMask(current)
-  return extractCandidateEphemeralTokens(headers, body, mediaType).filter(
-    token =>
-      token !== current &&
-      bitsPerChar(token) >= MIN_CREDENTIAL_BITS_PER_CHAR &&
-      (liveJwt
-        ? JWT_SHAPE_RE.test(token)
-        : !JWT_SHAPE_RE.test(token) &&
-          (charClassMask(token) & ~liveMask) === 0 &&
-          token.length * 2 >= current.length &&
-          token.length <= current.length * 2),
-  )
+  const live = jwtPrincipal(current)
+  if (!live) return []
+  return extractCandidateEphemeralTokens(headers, body, mediaType).filter(token => {
+    if (token === current) return false
+    const candidate = jwtPrincipal(token)
+    return candidate !== null && candidate.sub === live.sub && candidate.iss === live.iss
+  })
 }
 
 /**
- * Rotation-escrow candidates for a carrier: only a header carrier escrows in-band rotations. A cookie carrier's
+ * Rotation-escrow candidates for a carrier: only a header carrier escrows in-band rotations, and only principal-bound
+ * ones (see `rotatedCredentialCandidates`) — the single place escrow is filtered. A cookie carrier's
  * rotation travels as `Set-Cookie` into the broker session jar (the jar is its custody), and a bundle session is
  * never adopted from a single secret.
  */
