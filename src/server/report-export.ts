@@ -23,6 +23,7 @@ import type { Store } from './store.ts'
 import {
   appendCoverageAndEvidenceSections,
   appendRemediationSections,
+  restoreHashedEvidenceBlocks,
   restoreVerifiedPatchDiffs,
 } from './app/export/report-export-appendix.ts'
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
@@ -165,7 +166,7 @@ export function exportReportMarkdown(
   const { secrets, zdr } = policy
 
   const ctx = loadReportExportContext(storage, run, report, secrets)
-  const evidence = createReportEvidenceRegistry(ctx)
+  const evidence = createReportEvidenceRegistry(ctx, policy)
   const view = projectReportFindingsView(ctx)
   const { body, approved, runSpecs, runRetests } = ctx
   const { findings } = view
@@ -213,11 +214,15 @@ export function exportReportMarkdown(
 
   const tailInputs = { patchProposals, openProofGaps, operationalGaps }
   const verifiedDiffs = appendRemediationSections(lines, ctx, view, tailInputs)
-  appendCoverageAndEvidenceSections(lines, ctx, view, evidence, tailInputs)
+  const hashedBlocks = appendCoverageAndEvidenceSections(lines, ctx, view, evidence, tailInputs)
 
   const rawContent = lines.join('\n')
   // Line-aligned chunked redaction: a >4 MiB report is fully redacted, never truncated at the per-call ceiling.
+  // Hashed evidence JSON is already policy-redacted structurally and token-protected so its digest stays true.
   const proseRedacted = redactExportText(rawContent, policy)
-  const content = restoreVerifiedPatchDiffs(proseRedacted, verifiedDiffs, secrets, zdr)
+  const content = restoreHashedEvidenceBlocks(
+    restoreVerifiedPatchDiffs(proseRedacted, verifiedDiffs, secrets, zdr),
+    hashedBlocks,
+  )
   return { filename: `kovo-report-${run.id.slice(0, 8)}-v${report.version}.md`, content }
 }
