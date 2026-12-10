@@ -5,14 +5,13 @@
 // coverage by category, threat-model ranking, open proof gaps, patch
 // proposals, gaps and methodology. Evidence opens in the inspector.
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { downloadReportMarkdown, exportSarifAction, generatePatchAction } from '../../../actions.ts'
+import { downloadReportMarkdown, exportReportTextAction, exportSarifAction, generatePatchAction } from '../../../actions.ts'
 import type { CapabilityTier, Finding as ReportFinding } from '../../../domain.ts'
-import { redactCredentialText } from '../../../secret-redaction.ts'
 import { indexFindingFixStates, projectTriagedFindings, resolveSavedReportTriage, runTaintedFactIds } from '../../../findings-view.ts'
 import type { FindingsViewInputRow } from '../../../findings-view.ts'
 import {
-  capabilityTierLabel, checkLabels, findingVerificationTier,
-  owaspCategoryTitles, owaspStatusLabels, reportEvidenceSource, reportHighlights, reportPlanLabel,
+  capabilityTierLabel, findingVerificationTier,
+  reportEvidenceSource, reportHighlights, reportPlanLabel,
   retestVerdictLabels, verificationTierLabels,
 } from '../../../report-summary.ts'
 import { capabilityTierMeta } from '../../run-state.ts'
@@ -20,7 +19,7 @@ import { Dropdown } from '../controls.tsx'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
 import { usePatchInFlight } from '../patch-inflight.ts'
 import { Disclosure, EmptyState, Tag } from '../display.tsx'
-import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, short, syncRunUrlParam } from '../format.ts'
+import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, syncRunUrlParam } from '../format.ts'
 import { FixStatePill, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import { FSTAT_ORDER, normFStatus, PHASE_LABEL, prettyCat, SEV, SEV_COL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
@@ -100,14 +99,6 @@ export function normalizeReportBody(rawBody: Partial<Rep['body']> | null | undef
     coverage: arr<Rep['body']['coverage'][number]>(b.coverage).filter(c => Boolean(c && typeof c === 'object')),
     gaps: arr(b.gaps).map(g => safeReportText(g)).filter(Boolean),
   } as Rep['body']
-}
-
-/**
- * Client-side export filename, matching the server's Markdown / SARIF stem
- * (`kovo-report-<shortRunId>-v<version>.<ext>`), e.g. `kovo-report-1a2b3c4d-v3.txt`.
- */
-export function reportExportFilename(runId: string, version: number, ext: string): string {
-  return `kovo-report-${short(runId) || 'run'}-v${version}.${ext.replace(/^\./, '')}`
 }
 
 function download(content: string, filename: string, type: string) {
@@ -302,42 +293,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   }
   const exportMd = () => runExport(downloadReportMarkdown, 'text/markdown; charset=utf-8', 'Markdown', 'Kovo could not export this report. Try again.')
   const exportSarif = () => runExport(exportSarifAction, 'application/sarif+json; charset=utf-8', 'SARIF 2.1.0', 'Kovo could not export SARIF 2.1.0 for this report. Try again.')
-  const exportText = () => {
-    const t = safeReportText
-    const lines = [
-      `Kovo ${rep.partial ? 'partial' : 'complete'} report • Version ${rep.version}`, '',
-      verdict.hed, ...(covLine ? [covLine] : []), '', b.goal, '',
-      reportEvidenceSource(detail.run.sourceMode, b.selectedChecks, b.capabilityTier),
-      `Testing mode: ${modeName}`, `Scope revision ${b.scopeRevision} · Goal revision ${b.goalRevision}`,
-      ...(reportPlanLabel(b.selectedChecks) ? [reportPlanLabel(b.selectedChecks)!] : []),
-      ...b.scope.map(a => t(a.origin)),
-      ...(threat.length ? ['', 'Threat model', ...threat.map(e => `${t(e.origin)} · ${t(e.riskTier)} · [${(Array.isArray(e.surfaceTags) ? e.surfaceTags : []).join(', ')}] · ${t(e.rationale)}`)] : []),
-      ...(priority ? ['', 'Fix first', priority.label, ...(priority.finding ? [t(priority.finding.origin), t(priority.finding.remediation)] : [])] : []),
-      '', 'Findings',
-      ...projectedRows.flatMap(({ finding: f, effectiveSeverity: sev }) => {
-        const rt = retests.get(f.id)?.[0]
-        return [
-          `${f.title} · ${f.origin} · ${sev} · ${f.status}${f.findingKind === 'multi_step_chain' ? ' · multi-step chain' : ''}`,
-          ...(f.category ? [`Class: ${f.category}${f.cwe ? ` · ${t(f.cwe)}` : ''}`] : []),
-          ...(f.confidence ? [`Confidence: ${t(f.confidence)}`] : []),
-          ...(f.check ? [`Observed: ${t(f.check.observed, 'Unavailable')}`, `Expected: ${t(f.check.expected)}`] : []),
-          f.reason, ...(f.impact ? [`Impact: ${t(f.impact)}`] : []), ...(f.verification ? [`Verification: ${t(f.verification)}`] : []),
-          `Remediation: ${f.remediation}`, ...(f.recheck ? [`Check the fix: ${t(f.recheck)}`] : []),
-          ...(rt ? [`Latest Verify Fix retest: ${retestVerdictLabels[rt.verdict] ?? rt.verdict} — ${t(rt.summary)}`] : []),
-          `Evidence ${f.evidenceIds.join(', ')}`, '',
-        ]
-      }),
-      ...(owasp.length ? ['OWASP / API Top 10 coverage', ...owasp.map(x => `${t(x.origin)} · ${owaspCategoryTitles[x.category as keyof typeof owaspCategoryTitles] ?? x.category} · ${owaspStatusLabels[x.status as keyof typeof owaspStatusLabels] ?? x.status} · ${t(x.summary)}`), ''] : []),
-      'Coverage',
-      ...b.coverage.flatMap(c => [[t(c.origin), t(c.status), c.evidenceId && `Evidence ${c.evidenceId}`].filter(Boolean).join(' · '),
-        ...(Array.isArray(c.checks) ? c.checks : []).flatMap(ch => [`  ${t(ch.title)} · ${checkLabels[ch.status] ?? ch.status}`, ...(ch.status === 'untested' ? [] : [`    Observed: ${t(ch.observed, 'Unavailable')}`]), `    Expected: ${t(ch.expected)}`, `    ${t(ch.reason)}`])]),
-      '', 'Coverage gaps', ...b.gaps,
-    ]
-    const filename = reportExportFilename(detail.run.id, rep.version, 'txt')
-    // Titles, reasons, remediation and coverage gaps bypass `t`; scrub the whole export with the canonical redactor.
-    download(redactCredentialText(lines.join('\n')), filename, 'text/plain; charset=utf-8')
-    toast.show('Exported plain text', { icon: 'download', sub: filename })
-  }
+  const exportText = () => runExport(exportReportTextAction, 'text/plain; charset=utf-8', 'plain text',
+    'Kovo could not export this report as plain text. Try again.')
   const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
       await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
@@ -351,7 +308,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   usePaletteCommands([
     { id: 'rep.md', section: 'Actions', label: 'Export the report as Markdown', icon: 'download', run: () => void exportMd() },
     { id: 'rep.sarif', section: 'Actions', label: 'Export the report as SARIF 2.1.0', icon: 'download', run: () => void exportSarif() },
-    { id: 'rep.txt', section: 'Actions', label: 'Export the report as plain text', icon: 'download', run: exportText },
+    { id: 'rep.txt', section: 'Actions', label: 'Export the report as plain text', icon: 'download', run: () => void exportText() },
   ])
 
   const shownF = allF ? projectedRows : projectedRows.slice(0, 40)
@@ -373,7 +330,9 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
         {close => <>
           <button type="button" role="menuitem" className={DD_ITEM} disabled={exporting} onClick={() => { close(); void exportMd() }}><Icon name="report" className="text-fg-subtle" />Markdown with evidence</button>
           <button type="button" role="menuitem" className={DD_ITEM} disabled={exporting} onClick={() => { close(); void exportSarif() }}><Icon name="shield" className="text-fg-subtle" />SARIF 2.1.0</button>
-          <button type="button" role="menuitem" className={DD_ITEM} onClick={() => { close(); exportText() }}><Icon name="list" className="text-fg-subtle" />Plain text</button>
+          <button type="button" role="menuitem" className={DD_ITEM} disabled={exporting} onClick={() => { close(); void exportText() }}>
+            <Icon name="list" className="text-fg-subtle" />Plain text
+          </button>
         </>}
       </Dropdown>
     </div>

@@ -1,5 +1,13 @@
 import { and, eq } from 'drizzle-orm'
-import type { ReportBody } from '../domain.ts'
+import type { Finding, ReportBody } from '../domain.ts'
+import {
+  capabilityTierLabel,
+  checkLabels,
+  owaspCategoryTitles,
+  owaspStatusLabels,
+  reportEvidenceSource,
+  retestVerdictLabels,
+} from '../report-summary.ts'
 import { buildCoverageGapReport } from './discovery/audit/coverage-gaps.ts'
 import type { CoverageGapReport } from './discovery/audit/coverage-gaps.ts'
 import type { CompositeProofReceipt } from './composite-receipt.ts'
@@ -29,6 +37,7 @@ import {
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { renderCompositeChainMarkdown } from './app/export/report-export-composite.ts'
 import { loadReportExportContext, projectReportFindingsView } from './app/export/report-export-context.ts'
+import type { ReportExportContext, ReportFindingsView } from './app/export/report-export-context.ts'
 import { createReportEvidenceRegistry } from './app/export/report-export-evidence.ts'
 import { filterCoverageGapsAsOfReport } from './app/export/report-export-gaps.ts'
 import { appendReportFindingSections, buildReportHeaderLines } from './app/export/report-export-summary.ts'
@@ -144,18 +153,29 @@ export function snapshotReportCoverageGaps(
   return snapshot
 }
 
+/** Download stem shared by every report export surface: `kovo-report-<shortRunId>-v<version>.<ext>`. */
+function reportExportFilename(runId: string, version: number, ext: 'md' | 'txt'): string {
+  return `kovo-report-${runId.slice(0, 8)}-v${version}.${ext}`
+}
+
+/** Tenant-checked run + saved report version lookup shared by the Markdown and plain-text exports. */
+function loadExportedReport(storage: Store, runId: string, reportId: string, tenantId: string | undefined) {
+  const run = storage.run(runId)
+  if (tenantId !== undefined) {
+    storage.assertRunTenantAccess(run.id, tenantId)
+  }
+  const report = storage.db.select().from(reports).where(and(eq(reports.runId, run.id), eq(reports.id, reportId))).get()
+  if (!report) throw new Error('Report version not found.')
+  return { run, report }
+}
+
 export function exportReportMarkdown(
   storage: Store,
   runId: string,
   reportId: string,
   options: ExportReportMarkdownOptions = {},
 ) {
-  const run = storage.run(runId)
-  if (options.tenantId !== undefined) {
-    storage.assertRunTenantAccess(run.id, options.tenantId)
-  }
-  const report = storage.db.select().from(reports).where(and(eq(reports.runId, run.id), eq(reports.id, reportId))).get()
-  if (!report) throw new Error('Report version not found.')
+  const { run, report } = loadExportedReport(storage, runId, reportId, options.tenantId)
 
   // Fail closed: an unreadable persona credential throws `RedactionUnavailableError` (never `secrets = []`).
   const policy = loadExportRedactionPolicy(storage, run, {
@@ -224,5 +244,114 @@ export function exportReportMarkdown(
     restoreVerifiedPatchDiffs(proseRedacted, verifiedDiffs, secrets, zdr),
     hashedBlocks,
   )
-  return { filename: `kovo-report-${run.id.slice(0, 8)}-v${report.version}.md`, content }
+  return { filename: reportExportFilename(run.id, report.version, 'md'), content }
+}
+
+export interface ExportReportTextOptions {
+  /** Caller-chosen ZDR mode; `undefined` resolves from `KOVO_ZDR_MODE` (same as Markdown / SARIF). */
+  zdr?: boolean
+  tenantId?: string
+}
+
+const SEVERITY_RANK: Readonly<Record<Finding['severity'], number>> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  informational: 4,
+}
+
+/**
+ * Plain-text report export. Rendering is unescaped prose; the single `redactExportText` pass over the joined text
+ * under the fail-closed export policy (exact persona / model-key secrets + ZDR PII) is the redaction boundary,
+ * because stored report bodies are not redacted at insert.
+ */
+export function exportReportText(
+  storage: Store,
+  runId: string,
+  reportId: string,
+  options: ExportReportTextOptions = {},
+) {
+  const { run, report } = loadExportedReport(storage, runId, reportId, options.tenantId)
+  const policy = loadExportRedactionPolicy(storage, run, {
+    zdr: options.zdr,
+    extraSecrets: [],
+    context: 'plain-text report export',
+  })
+  const ctx = loadReportExportContext(storage, run, report, policy.secrets)
+  const content = redactExportText(renderReportPlainText(ctx, projectReportFindingsView(ctx)).join('\n'), policy)
+  return { filename: reportExportFilename(run.id, report.version, 'txt'), content }
+}
+
+function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsView): string[] {
+  const { run, report, body, approved, retestsByFinding } = ctx
+  const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
+  const reportable = [...view.confirmedFindings, ...view.staticVerifiedFindings]
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  const threat = (body.threatModel ?? []).filter(e => approved.has(e.origin))
+  const owasp = (body.owaspCoverage ?? []).filter(x => approved.has(x.origin))
+  const counts = [
+    `${confirmed} runtime/baseline confirmed ${confirmed === 1 ? 'finding' : 'findings'}`,
+    ...(chainConfirmed ? [`${chainConfirmed} multi-step ${chainConfirmed === 1 ? 'chain' : 'chains'}`] : []),
+    ...(staticVerified ? [`${staticVerified} static-verified ${staticVerified === 1 ? 'finding' : 'findings'}`] : []),
+  ]
+  return [
+    `Kovo ${report.partial ? 'partial' : 'complete'} report • Version ${report.version}`,
+    '',
+    counts.join(' · '),
+    ...(coverage ? [coverage] : []),
+    '',
+    body.goal,
+    '',
+    reportEvidenceSource(run.sourceMode, body.selectedChecks, body.capabilityTier),
+    `Testing mode: ${capabilityTierLabel(body.capabilityTier)}`,
+    `Scope revision ${body.scopeRevision} · Goal revision ${body.goalRevision}`,
+    ...(plan ? [plan] : []),
+    ...approved,
+    ...(threat.length
+      ? ['', 'Threat model', ...threat.map(e => `${e.origin} · ${e.riskTier} · [${e.surfaceTags.join(', ')}] · ${e.rationale}`)]
+      : []),
+    ...(priority
+      ? ['', 'Fix first', priority.label, ...(priority.finding ? [priority.finding.origin, priority.finding.remediation] : [])]
+      : []),
+    '',
+    'Findings',
+    ...reportable.flatMap(f => {
+      const rt = retestsByFinding.get(f.id)?.[0]
+      return [
+        `${f.title} · ${f.origin} · ${f.severity} · ${f.status}${f.findingKind === 'multi_step_chain' ? ' · multi-step chain' : ''}`,
+        ...(f.category ? [`Class: ${f.category}${f.cwe ? ` · ${f.cwe}` : ''}`] : []),
+        ...(f.confidence ? [`Confidence: ${f.confidence}`] : []),
+        ...(f.check ? [`Observed: ${f.check.observed ?? 'Unavailable'}`, `Expected: ${f.check.expected}`] : []),
+        f.reason,
+        ...(f.impact ? [`Impact: ${f.impact}`] : []),
+        ...(f.verification ? [`Verification: ${f.verification}`] : []),
+        `Remediation: ${f.remediation}`,
+        ...(f.recheck ? [`Check the fix: ${f.recheck}`] : []),
+        ...(rt ? [`Latest Verify Fix retest: ${retestVerdictLabels[rt.verdict]} — ${rt.summary}`] : []),
+        `Evidence ${f.evidenceIds.join(', ')}`,
+        '',
+      ]
+    }),
+    ...(owasp.length
+      ? [
+          'OWASP / API Top 10 coverage',
+          ...owasp.map(x => `${x.origin} · ${owaspCategoryTitles[x.category]} · ${owaspStatusLabels[x.status]} · ${x.summary}`),
+          '',
+        ]
+      : []),
+    'Coverage',
+    ...body.coverage.flatMap(c => [
+      [c.origin, c.status, c.evidenceId && `Evidence ${c.evidenceId}`].filter(Boolean).join(' · '),
+      ...(c.checks ?? []).flatMap(ch => [
+        `  ${ch.title} · ${checkLabels[ch.status]}`,
+        ...(ch.status === 'untested' ? [] : [`    Observed: ${ch.observed ?? 'Unavailable'}`]),
+        `    Expected: ${ch.expected}`,
+        `    ${ch.reason}`,
+      ]),
+    ]),
+    '',
+    'Coverage gaps',
+    ...body.gaps,
+  ]
 }
