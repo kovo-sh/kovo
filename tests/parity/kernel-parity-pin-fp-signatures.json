@@ -117,6 +117,7 @@
     "r3-17-auth-bypass-param-fp",
     "r3-17-claude-bypass-review-fp",
     "r3-17-publicness-and-control-fp",
+    "r305-bl3-k7-anon-probe-replayed-session-cookie-fp",
     "r305-c38-rest-2xx-not-found-envelope-echo-fp",
     "r305-codec-rest-2xx-denial-message-echo-fp",
     "r305-csp-flight-ct-json-denial-envelope-partial-data-fp",
