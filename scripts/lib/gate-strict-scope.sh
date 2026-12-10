@@ -18,7 +18,9 @@
 # ratchet over clean leaf `.mjs` + `.mts` harness contracts, `.kovo/tsc-scripts.tsbuildinfo`, ~0.5s) and
 # `check-no-new-mjs.mts` (no new untyped `.mjs` under scripts/; down-only `scripts/mjs-legacy-baseline.json`).
 #
-# Interface: strict_scope_enabled, strict_scope_launch [<tsc-pid>], strict_scope_report.
+# Fail closed: every input below is REQUIRED. A deleted baseline/tsconfig/checker is a FAIL line, never a silent skip.
+#
+# Interface: strict_scope_missing_inputs, strict_scope_launch [<tsc-pid>], strict_scope_report.
 
 STRICT_SCOPE_CACHE_FILE="${KOVO_STRICT_CACHE_FILE:-${TSC_CACHE_DIR:-${HOME}/.cache/kovo}/strict.tsbuildinfo}"
 STRICT_SCOPE_LOCAL="${ROOT}/.kovo/tsc-strict.tsbuildinfo"
@@ -28,8 +30,15 @@ STRICT_SCOPE_LAUNCHED=0
 STRICT_SCOPE_SERIAL=0
 STRICT_SCOPE_WHY="parallel with tsc"
 
-strict_scope_enabled() {
-  [[ -f scripts/check-strict-scope.ts && -f tsconfig.strict.json && -f scripts/strict-scope-baseline.json ]]
+STRICT_SCOPE_REQUIRED_INPUTS=(
+  scripts/check-strict-scope.ts tsconfig.strict.json scripts/strict-scope-baseline.json
+  tsconfig.scripts.json scripts/scripts-scope-baseline.json scripts/check-no-new-mjs.mts
+)
+
+# Prints each missing required input (one per line); empty output = all present.
+strict_scope_missing_inputs() {
+  local f
+  for f in "${STRICT_SCOPE_REQUIRED_INPUTS[@]}"; do [[ -f "$f" ]] || printf '%s\n' "$f"; done
 }
 
 # Sets STRICT_SCOPE_SERIAL / STRICT_SCOPE_WHY from the low-CPU guard and currently available RAM.
@@ -61,18 +70,21 @@ strict_scope_job() {
     while kill -0 "$tsc_pid" 2>/dev/null; do sleep 0.2; done
   fi
   echo "strict-scope: ${STRICT_SCOPE_WHY}"
+  local missing
+  missing="$(strict_scope_missing_inputs)"
+  if [[ -n "$missing" ]]; then
+    echo "strict-scope: FAIL required input(s) missing (restore them; the ratchet never skips silently): ${missing//$'\n'/ }" >&2
+    return 1
+  fi
   strict_scope_seed
   local rc=0
   node scripts/check-strict-scope.ts || rc=1
-  if [[ -f tsconfig.scripts.json ]]; then
-    node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json || rc=1
-  fi
-  if [[ -f scripts/check-no-new-mjs.mts ]]; then node scripts/check-no-new-mjs.mts || rc=1; fi
+  node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json || rc=1
+  node scripts/check-no-new-mjs.mts || rc=1
   return "$rc"
 }
 
 strict_scope_launch() {
-  strict_scope_enabled || return 0
   strict_scope_plan
   bg_launch "$GATE_LOG_DIR/strict-scope.log" "$GATE_LOG_DIR/strict-scope.rc" strict_scope_job "${1:-}"
   watch_check strict-scope "scoped strict typecheck ratchet" "$BG_LAST_PID" "$GATE_LOG_DIR/strict-scope.rc"
