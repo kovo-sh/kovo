@@ -57,20 +57,15 @@ export function sanitizeWorkflowNotebook(
   nb?: HopWorkflowNotebook,
 ): HopWorkflowNotebook | undefined {
   if (!nb) return undefined
-  const clean = (
-    items: readonly string[] | undefined,
-    maxItems: number,
-    maxLen: number,
-  ): string[] =>
-    [
-      ...new Set(
-        (items ?? []).map(v => scrubNotebookItem(String(v ?? ''), maxLen)).filter(Boolean),
-      ),
-    ].slice(0, maxItems)
-  const discoveredRoutes = clean(nb.discoveredRoutes, 10, 88),
-    verifiedHypotheses = clean(nb.verifiedHypotheses, 6, 110)
-  const triedRecipes = clean(nb.triedRecipes, 10, 110),
-    openHypotheses = clean(nb.openHypotheses, 6, 110)
+  // No per-list item limits: the brief's byte budget alone decides what survives (`BRIEF_TRIM_STAGES` trims the
+  // notebook in `NOTEBOOK_TRIM_ORDER` and marks the brief `truncated`), so no item is dropped before that check.
+  const clean = (items: readonly string[] | undefined, maxLen: number): string[] => [
+    ...new Set((items ?? []).map(v => scrubNotebookItem(String(v ?? ''), maxLen)).filter(Boolean)),
+  ]
+  const discoveredRoutes = clean(nb.discoveredRoutes, 88),
+    verifiedHypotheses = clean(nb.verifiedHypotheses, 110)
+  const triedRecipes = clean(nb.triedRecipes, 110),
+    openHypotheses = clean(nb.openHypotheses, 110)
   if (
     !discoveredRoutes.length &&
     !verifiedHypotheses.length &&

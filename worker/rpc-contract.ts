@@ -235,7 +235,10 @@ export function parseWorkerRpcAction(raw: unknown): WorkerRpcAction {
 }
 
 /** Object keys probed (in order) when a capability is passed as an object (sealed result, `{ handle }`, `{ derivedHandle }`, nested capability…). */
-export const CAPABILITY_HANDLE_KEYS = ['handle', 'derivedHandle', 'capability', 'capabilityHandle', 'sealedHandle', 'sealedCapability', 'cap', 'capId', 'capabilityId', 'sourceCapabilityId', 'derivedCapabilityId', 'tokenHandle', 'artifactHandle', 'secretHandle', 'keyHandle', 'inputHandle', 'token', 'id'] as const
+export const CAPABILITY_HANDLE_KEYS = [
+  'handle', 'derivedHandle', 'capability', 'capabilityHandle', 'sealedHandle', 'sealedCapability', 'cap', 'capId', 'capabilityId',
+  'sourceCapabilityId', 'derivedCapabilityId', 'tokenHandle', 'artifactHandle', 'secretHandle', 'keyHandle', 'inputHandle',
+] as const
 /** Unwrap a capability handle: trimmed string, or the first non-blank string under `CAPABILITY_HANDLE_KEYS` in (nested, ≤4 levels) objects / single-element arrays; otherwise the input unchanged. */
 export function unwrapCapabilityHandle(val: unknown, depth = 0): unknown {
   if (typeof val === 'string') return val.trim() || val
@@ -311,10 +314,6 @@ export function normalizeHashArgs(raw: unknown): NormalizedHashArgs {
   }
 }
 
-const EDGE_KIND_ALIASES: Readonly<Record<string, CompositeCausalEdgeKind>> = {
-  value_binding: 'value_binding', value: 'value_binding', capability_binding: 'value_binding', derived_crypto_binding: 'derived_crypto_binding', derived_crypto: 'derived_crypto_binding', crypto_binding: 'derived_crypto_binding',
-  state_transition_binding: 'state_transition_binding', state_transition: 'state_transition_binding', async_pivot_binding: 'async_pivot_binding', async_pivot: 'async_pivot_binding',
-}
 const stringList = (op: string, field: string, v: unknown, unwrap = false): string[] | undefined => {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) throw new WorkerRpcContractError(op, field, `must be an array of strings; got ${typeName(v)}.`)
@@ -322,12 +321,17 @@ const stringList = (op: string, field: string, v: unknown, unwrap = false): stri
   for (const x of v) { const s = unwrap ? resolveHandle(x) : optString(x) ?? ''; if (s && !out.includes(s)) out.push(s) }
   return out
 }
-/** Validate + canonicalize one `causalEdges[]` entry (kind aliases, handle unwrap, required per-kind fields; nothing is guessed). */
+/** Validate + canonicalize one `causalEdges[]` entry (exact canonical `kind` only — no synonyms, no `type` fallback; handle unwrap; required per-kind fields; nothing is guessed). */
 export function normalizeCompositeCausalEdge(raw: unknown, idx = 0): CompositeCausalEdge {
   const op = 'composite.verify', at = `causalEdges[${idx}]`
   if (!isRecord(raw)) throw new WorkerRpcContractError(op, at, `must be an object { kind, fromHopId, toHopId, ... }; got ${typeName(raw)}.`)
-  const kindRaw = raw.kind ?? raw.type, kind = typeof kindRaw === 'string' ? EDGE_KIND_ALIASES[kindRaw.trim().toLowerCase().replace(/[\s-]+/g, '_')] : undefined
-  if (!kind) throw new WorkerRpcContractError(op, `${at}.kind`, `must be one of ${COMPOSITE_CAUSAL_EDGE_KINDS.join(' | ')}; got ${typeof kindRaw === 'string' ? JSON.stringify(kindRaw.slice(0, 48)) : typeName(kindRaw)}.`)
+  const kindRaw = raw.kind, kindText = typeof kindRaw === 'string' ? kindRaw.trim() : ''
+  const kind = (COMPOSITE_CAUSAL_EDGE_KINDS as readonly string[]).includes(kindText) ? kindText as CompositeCausalEdgeKind : undefined
+  if (!kind) {
+    const got = typeof kindRaw === 'string' ? JSON.stringify(kindRaw.slice(0, 48)) : typeName(kindRaw)
+    const typeHint = kindRaw === undefined && raw.type !== undefined ? ' (the edge field is `kind`; `type` is not accepted)' : ''
+    throw new WorkerRpcContractError(op, `${at}.kind`, `must be one of ${COMPOSITE_CAUSAL_EDGE_KINDS.join(' | ')}; got ${got}${typeHint}.`)
+  }
   const fromHopId = optString(raw.fromHopId), toHopId = optString(raw.toHopId)
   if (!fromHopId || !toHopId) throw new WorkerRpcContractError(op, at, `${kind} requires non-empty fromHopId and toHopId.`)
   const need = (field: string, value: string | undefined, hint: string): string => { if (value) return value; throw new WorkerRpcContractError(op, `${at}.${field}`, `${kind} requires ${hint}.`) }

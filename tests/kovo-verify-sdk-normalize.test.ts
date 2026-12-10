@@ -233,22 +233,22 @@ test('normalizeCompositeReceipt normalizes value_binding capability aliases & ho
   }
 })
 
-test('normalizeCompositeReceipt auto-infers value_binding.capabilityHandle ONLY when unambiguous and never fabricates', () => {
+test('normalizeCompositeReceipt never infers value_binding.capabilityHandle from hops or capOrigins (explicit handle or valueDigest only)', () => {
   const sealedA = { handle: 'cap:hop_1:a', meta: {}, exchangeId: 'ex-1' }
   const sealedB = { handle: 'cap:hop_1:b', meta: {}, exchangeId: 'ex-1' }
 
-  const runNorm = (hops: unknown[], edges: unknown[], capOrigins?: Map<string, string>) => {
+  const runNorm = (hops: unknown[], edges: unknown[]) => {
     const res = normalizeCompositeReceipt({
       chainId: 'chain-infer',
       terminalVulnClass: 'cross_tenant_read',
       hops,
       causalEdges: edges,
       terminalImpact: { terminalHopId: 'hop_2', claimedImpact: 'Read export.' },
-    }, ORIGIN, capOrigins)
+    }, ORIGIN)
     return res.receipt as { causalEdges: Array<Record<string, unknown>> }
   }
 
-  // 1) Intersection of fromHop.produces (2 handles) and toHop.consumes (1 handle) -> unambiguous
+  // 1) Intersection of fromHop.produces and toHop.consumes is NOT turned into a handle
   const r1 = runNorm(
     [
       { hopId: 'hop_1', target: 'POST /mint', exchangeIds: ['ex-1'], claimedDelta: 'h1', produces: [sealedA, sealedB] },
@@ -256,9 +256,10 @@ test('normalizeCompositeReceipt auto-infers value_binding.capabilityHandle ONLY 
     ],
     [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2' }],
   )
-  assert.equal(r1.causalEdges[0]!.capabilityHandle, 'cap:hop_1:b')
+  assert.equal(r1.causalEdges[0]!.capabilityHandle, undefined)
+  assert.equal(compositeProofReceiptSchema.safeParse(r1).success, false)
 
-  // 2) Single fromHop.sealedCapability + toHop.target.pathAndQuery disambiguates 2 produced caps
+  // 2) A produced handle embedded in toHop.target.pathAndQuery is NOT inferred
   const r2 = runNorm(
     [
       { hopId: 'hop_1', target: 'POST /mint', exchangeIds: ['ex-1'], claimedDelta: 'h1', producedCapabilities: ['cap:hop_1:a', 'cap:hop_1:b'] },
@@ -266,9 +267,10 @@ test('normalizeCompositeReceipt auto-infers value_binding.capabilityHandle ONLY 
     ],
     [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2' }],
   )
-  assert.equal(r2.causalEdges[0]!.capabilityHandle, 'cap:hop_1:a')
+  assert.equal(r2.causalEdges[0]!.capabilityHandle, undefined)
+  assert.equal(compositeProofReceiptSchema.safeParse(r2).success, false)
 
-  // 3) Single fromHop.sealedCapability with no conflicting toHop consumes
+  // 3) A single fromHop.sealedCapability is NOT promoted to the edge handle
   const r3 = runNorm(
     [
       { hopId: 'hop_1', target: 'POST /mint', exchangeIds: ['ex-1'], claimedDelta: 'h1', sealedCapability: sealedA },
@@ -276,20 +278,20 @@ test('normalizeCompositeReceipt auto-infers value_binding.capabilityHandle ONLY 
     ],
     [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: '' }],
   )
-  assert.equal(r3.causalEdges[0]!.capabilityHandle, 'cap:hop_1:a')
+  assert.equal(r3.causalEdges[0]!.capabilityHandle, undefined)
+  assert.equal(compositeProofReceiptSchema.safeParse(r3).success, false)
 
-  // 4) Unambiguous from ctx._capOrigins when fromHop omitted producedCapabilities
+  // 4) Hops without capability lists stay unbound (no _capOrigins lookup)
   const r4 = runNorm(
     [
       { hopId: 'hop_1', target: 'POST /mint', exchangeIds: ['ex-1'], claimedDelta: 'h1' },
       { hopId: 'hop_2', target: 'GET /export', exchangeIds: ['ex-2'], claimedDelta: 'h2' },
     ],
     [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2' }],
-    new Map([['cap:hop_1:a', 'ex-1']]),
   )
-  assert.equal(r4.causalEdges[0]!.capabilityHandle, 'cap:hop_1:a')
+  assert.equal(r4.causalEdges[0]!.capabilityHandle, undefined)
 
-  // 5) Single toHop.consumedCapabilities when fromHop omitted producedCapabilities and no other hop produces it
+  // 5) A single toHop credentialHandle is NOT promoted to the edge handle
   const r5 = runNorm(
     [
       { hopId: 'hop_1', target: 'POST /mint', exchangeIds: ['ex-1'], claimedDelta: 'h1' },
@@ -297,7 +299,8 @@ test('normalizeCompositeReceipt auto-infers value_binding.capabilityHandle ONLY 
     ],
     [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2' }],
   )
-  assert.equal(r5.causalEdges[0]!.capabilityHandle, 'cap:hop_1:a')
+  assert.equal(r5.causalEdges[0]!.capabilityHandle, undefined)
+  assert.equal(compositeProofReceiptSchema.safeParse(r5).success, false)
 
   // 6) Non-capability persona string in credentialHandle is NEVER mistaken for a capability handle
   const rPersona = runNorm(
@@ -418,8 +421,8 @@ test('live VerifyRpcServer: http_send, hmac_sign, jwt_sign, ChainBuilder, and pr
   } as never)
   assert.equal(confirmedAlias.confirmed, true, `Expected aliased value_binding to confirm: ${JSON.stringify(confirmedAlias)}`)
 
-  // 4) prove_composite confirms live when value_binding omits capabilityHandle and hops unambiguously bridge via produces/consumes
-  const confirmedInferred = await ctx.prove_composite({
+  // 4) prove_composite rejects live when value_binding omits capabilityHandle even though hops bridge via produces/consumes
+  const rejectedInferred = await ctx.prove_composite({
     chainId: 'chain-live-cap-infer',
     terminalVulnClass: 'cross_tenant_read',
     hops: [
@@ -430,7 +433,7 @@ test('live VerifyRpcServer: http_send, hmac_sign, jwt_sign, ChainBuilder, and pr
     controlExchanges: [ctrl],
     terminalImpact: { terminalHopId: 'hop_2', claimedImpact: 'Foreign tenant read via inferred value_binding.', terminalExchangeId: exNestedSpec.exchangeId },
   } as never)
-  assert.equal(confirmedInferred.confirmed, true, `Expected inferred value_binding to confirm: ${JSON.stringify(confirmedInferred)}`)
+  assert.equal(rejectedInferred.confirmed, false, `value_binding without an explicit handle must not confirm: ${JSON.stringify(rejectedInferred)}`)
 
   // 5) prove_composite rejects cleanly when value_binding omits capabilityHandle and hops have NO bridging capability (never fabricates)
   const rejectedUnbound = await ctx.prove_composite({
@@ -621,7 +624,7 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
   assert.equal(sum.control.status, 403)
   assert.equal(sum.probe.status, 200)
 
-  // 2) hmac_sign records derived handle into _capOrigins so normalizeCompositeReceipt unambiguously infers value_binding.capabilityHandle
+  // 2) hmac_sign records the derived handle's origin exchange; normalizeCompositeReceipt still never infers the edge handle
   const payload = JSON.stringify({ action: 'sync' })
   const sig = await ctx.hmac_sign({ secretHandle: keyCap as never, payload })
   assert.match(sig.derivedHandle, /^cap:/)
@@ -638,10 +641,10 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
     ],
     causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_sign', toHopId: 'hop_use' }],
     terminalImpact: { terminalHopId: 'hop_use', claimedImpact: 'Accepted forged HMAC.' },
-  }, ORIGIN, new Map([[sig.derivedHandle, ctx._capOriginOf(sig.derivedHandle)!]]))
+  }, ORIGIN)
   const hmacRec = inferredHmac.receipt as { causalEdges: Array<Record<string, unknown>> }
-  assert.equal(hmacRec.causalEdges[0]!.capabilityHandle, sig.derivedHandle)
-  assert.equal(compositeProofReceiptSchema.safeParse(hmacRec).success, true)
+  assert.equal(hmacRec.causalEdges[0]!.capabilityHandle, undefined)
+  assert.equal(compositeProofReceiptSchema.safeParse(hmacRec).success, false)
 
   // 3) Control-arm normalization: role:'control', isControl:true, control:true set arm:'control' on host transcript & ChainBuilder
   const cRole = await ctx.http('/api/v1/export', { as: 'member_a', role: 'control' })

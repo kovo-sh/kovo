@@ -163,12 +163,71 @@ function resolveRepoFile(repoRoot: string, relFile: string): string {
 // Safe Subprocess Runner (no shell, hard timeout, bounded capture)
 // ============================================================================
 
-interface ToolExecResult {
+/** Per-stream capture accounting: a stream beyond its inline budget is never silently cut. */
+export interface ToolStreamCapture {
+  /** `true` when the stream produced more than the inline budget (`stdout`/`stderr` then hold only the head). */
+  truncated: boolean
+  /** Bytes the child wrote to the stream, including bytes beyond every in-memory/spill ceiling. */
+  totalBytes: number
+  /** Secret-masked full capture (up to `maxToolCaptureBytes`) when truncated and the caller supplied a `spillDir`. */
+  outputPath?: string
+}
+
+export interface ToolExecResult {
   exitCode: number
   stdout: string
   stderr: string
+  stdoutCapture: ToolStreamCapture
+  stderrCapture: ToolStreamCapture
   durationMs: number
   timedOut: boolean
+}
+
+/** Default spill dir for oversized runner output (session scratch, readable later via `shell_exec`). */
+function runnerSpillDir(): string {
+  return join(process.env.KOVO_SCRATCH?.trim() || '/tmp/kovo-scratch', 'outputs')
+}
+
+/** Bounded in-memory capture of one stream (hard ceiling `maxToolCaptureBytes`) that still counts every byte. */
+class ToolStream {
+  private readonly chunks: Buffer[] = []
+  private keptBytes = 0
+  totalBytes = 0
+
+  push(chunk: Buffer): void {
+    this.totalBytes += chunk.length
+    const room = maxToolCaptureBytes - this.keptBytes
+    if (room <= 0) return
+    const slice = chunk.length > room ? chunk.subarray(0, room) : chunk
+    this.chunks.push(slice)
+    this.keptBytes += slice.length
+  }
+
+  /** Inline head + capture accounting; the masked full capture is spilled to `spillDir` when over budget. */
+  settle(label: string, maxBytes: number, spillDir: string | undefined): { text: string; capture: ToolStreamCapture } {
+    const all = Buffer.concat(this.chunks)
+    if (this.totalBytes <= maxBytes) return { text: all.toString('utf8'), capture: { truncated: false, totalBytes: this.totalBytes } }
+    const text = all.subarray(0, maxBytes).toString('utf8')
+    if (spillDir === undefined) return { text, capture: { truncated: true, totalBytes: this.totalBytes } }
+    mkdirSync(spillDir, { recursive: true, mode: 0o700 })
+    const outputPath = join(spillDir, `tool-${randomUUID()}-${label}.txt`)
+    writeFileSync(outputPath, secretMask(all.toString('utf8')), { mode: 0o600 })
+    return { text, capture: { truncated: true, totalBytes: this.totalBytes, outputPath } }
+  }
+}
+
+/**
+ * Inline-bounded, secret-masked stream text for a runner result. Truncation is never silent: the kept head is followed by
+ * a `[kovo: ... truncated ...]` notice (shown/total bytes + spill path) and the whole string stays within `cap` chars.
+ */
+export function boundedStreamText(label: 'stdout' | 'stderr', text: string, capture: ToolStreamCapture, cap: number): string {
+  const masked = secretMask(text)
+  if (!capture.truncated && masked.length <= cap) return masked
+  const where = capture.outputPath ? `; full masked output: ${capture.outputPath}` : '; no spill file'
+  const notice = (shown: number) =>
+    `\n[kovo: ${label} truncated — showing ${shown} of ${capture.totalBytes} bytes${where}]\n`
+  const head = masked.slice(0, Math.max(0, cap - notice(capture.totalBytes).length))
+  return `${head}${notice(Buffer.byteLength(head))}`
 }
 
 function toolEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -205,19 +264,21 @@ function killToolProcessGroup(pid: number | undefined, signal: NodeJS.Signals): 
   }
 }
 
-function execTool(
+export function execTool(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs: number; maxBytes?: number; env?: Record<string, string>; signal?: AbortSignal },
+  opts: {
+    cwd?: string; timeoutMs: number; maxBytes?: number; env?: Record<string, string>; signal?: AbortSignal
+    /** Directory for the masked full capture of an over-budget stream (omit: truncation is still flagged). */
+    spillDir?: string
+  },
 ): Promise<ToolExecResult> {
   ensureRuntimeDirs()
   const startedAt = Date.now()
-  const maxBytes = opts.maxBytes ?? maxToolCaptureBytes
+  const maxBytes = Math.min(opts.maxBytes ?? maxToolCaptureBytes, maxToolCaptureBytes)
   return new Promise(resolve => {
-    let stdoutLen = 0
-    let stderrLen = 0
-    const outChunks: Buffer[] = []
-    const errChunks: Buffer[] = []
+    const out = new ToolStream()
+    const err = new ToolStream()
     let timedOut = false
     let settled = false
 
@@ -236,10 +297,14 @@ function execTool(
       opts.signal?.removeEventListener('abort', onAbort)
       clearTimeout(timer)
       if (killTimer) clearTimeout(killTimer)
+      const o = out.settle('stdout', maxBytes, opts.spillDir)
+      const e = err.settle('stderr', maxBytes, opts.spillDir)
       resolve({
         exitCode,
-        stdout: Buffer.concat(outChunks).toString('utf8'),
-        stderr: Buffer.concat(errChunks).toString('utf8'),
+        stdout: o.text,
+        stderr: e.text,
+        stdoutCapture: o.capture,
+        stderrCapture: e.capture,
         durationMs: Date.now() - startedAt,
         timedOut,
       })
@@ -256,22 +321,10 @@ function execTool(
     if (opts.signal?.aborted) onAbort()
     else opts.signal?.addEventListener('abort', onAbort, { once: true })
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (stdoutLen >= maxBytes) return
-      const remaining = maxBytes - stdoutLen
-      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
-      outChunks.push(slice)
-      stdoutLen += slice.length
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      if (stderrLen >= maxBytes) return
-      const remaining = maxBytes - stderrLen
-      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
-      errChunks.push(slice)
-      stderrLen += slice.length
-    })
-    child.once('error', err => {
-      errChunks.push(Buffer.from(err.message))
+    child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
+    child.stderr.on('data', (chunk: Buffer) => err.push(chunk))
+    child.once('error', error => {
+      err.push(Buffer.from(error.message))
       finish(127)
     })
     // A backgrounded descendant inheriting stdio keeps the pipes (and 'close') open after the tool exits: reap the group.
@@ -370,7 +423,9 @@ export function createAstGrepCommands(options: AstGrepCommandOptions = {}): Comm
     const rel = posixPath.relative(REPOS_ROOT, posixPath.normalize(ctx.cwd))
     const timeoutMs = Math.max(1_000, Math.min(AST_GREP_MAX_TIMEOUT_MS, ctx.limits?.maxExecutionTimeMs ?? AST_GREP_MAX_TIMEOUT_MS))
     const res = await run(name, [...args], { cwd: rel ? join(reposRoot, rel) : reposRoot, timeoutMs, ...(ctx.signal ? { signal: ctx.signal } : {}) })
-    const stderr = res.timedOut ? `${res.stderr}${name}: timed out after ${timeoutMs}ms\n` : res.stderr
+    const cut = res.stdoutCapture.truncated
+      ? `${name}: stdout truncated at ${Buffer.byteLength(res.stdout)} of ${res.stdoutCapture.totalBytes} bytes\n` : ''
+    const stderr = `${res.stderr}${cut}${res.timedOut ? `${name}: timed out after ${timeoutMs}ms\n` : ''}`
     return { stdout: res.stdout, stderr, exitCode: res.exitCode }
   }))
 }
@@ -404,6 +459,7 @@ async function runOfflineScript(req: OfflineScriptRequest, inputDirectory: strin
       cwd: existsSync(REPOS_ROOT) ? REPOS_ROOT : tmpdir(),
       timeoutMs,
       maxBytes: maxOutputBytes,
+      spillDir: runnerSpillDir(),
       env: {
         KOVO_REPOS: REPOS_ROOT,
         KOVO_EVIDENCE: inputDirectory,
@@ -412,8 +468,8 @@ async function runOfflineScript(req: OfflineScriptRequest, inputDirectory: strin
     return {
       runtime: req.runtime,
       exitCode: res.exitCode,
-      stdout: secretMask(res.stdout).slice(0, maxOutputBytes),
-      stderr: secretMask(res.stderr).slice(0, maxOutputBytes),
+      stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes),
+      stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes),
       durationMs: res.durationMs,
       timedOut: res.timedOut,
     }
@@ -497,6 +553,7 @@ export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyS
       cwd: dir,
       timeoutMs,
       maxBytes: maxOutputBytes,
+      spillDir: runnerSpillDir(),
       env: {
         TMPDIR: attemptTmp,
         HOME: attemptTmp,
@@ -511,8 +568,8 @@ export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyS
       runtime: 'ts',
       exitCode: res.exitCode,
       result: await readProofResultFile(resultPath),
-      stdout: secretMask(res.stdout).slice(0, maxOutputBytes),
-      stderr: secretMask(res.stderr).slice(0, maxOutputBytes),
+      stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes),
+      stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes),
       durationMs: res.durationMs,
       timedOut: res.timedOut,
     }
@@ -561,6 +618,7 @@ export async function runPtcScript(
       cwd: existsSync(REPOS_ROOT) ? REPOS_ROOT : dir,
       timeoutMs,
       maxBytes: outCap,
+      spillDir: runnerSpillDir(),
       env: {
         KOVO_PTC_SOCKET: envOverrides?.KOVO_PTC_SOCKET ?? process.env.KOVO_PTC_SOCKET ?? '/kovo-ptc/ptc.sock',
         KOVO_PTC_TOKEN_FILE: envOverrides?.KOVO_PTC_TOKEN_FILE ?? process.env.KOVO_PTC_TOKEN_FILE ?? '/kovo-ptc/token',
@@ -569,8 +627,8 @@ export async function runPtcScript(
         KOVO_EVIDENCE: inputDirectory,
       },
     })
-    const stdout = secretMask(res.stdout).slice(0, outCap)
-    const stderr = secretMask(res.stderr).slice(0, outCap)
+    const stdout = boundedStreamText('stdout', res.stdout, res.stdoutCapture, outCap)
+    const stderr = boundedStreamText('stderr', res.stderr, res.stderrCapture, outCap)
     let result: unknown = null
     let error: string | undefined
     if (res.timedOut) {
@@ -687,6 +745,7 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
         args = ['run', '--pattern', trimmedRule, ...(lang ? ['--lang', lang] : []), '--json=compact', targetFile]
       }
       const res = await execTool('ast-grep', args, { cwd: repoRoot, timeoutMs })
+      if (res.stdoutCapture.truncated) throw new Error(`ast-grep JSON output truncated (${res.stdoutCapture.totalBytes} bytes)`)
       if (res.stdout.trim()) {
         const parsed = JSON.parse(res.stdout.trim()) as Array<{ range?: { start?: { line?: number }; end?: { line?: number } } }>
         for (const m of Array.isArray(parsed) ? parsed : []) {
@@ -716,6 +775,7 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
         args = ['scan', '--pattern', trimmedRule, '--lang', lang, '--json', '--no-git-ignore', '--quiet', targetFile]
       }
       const res = await execTool('opengrep', args, { cwd: repoRoot, timeoutMs })
+      if (res.stdoutCapture.truncated) throw new Error(`opengrep JSON output truncated (${res.stdoutCapture.totalBytes} bytes)`)
       if (res.stdout.trim()) {
         const parsed = JSON.parse(res.stdout.trim()) as {
           results?: Array<{ start?: { line?: number }; end?: { line?: number } }>

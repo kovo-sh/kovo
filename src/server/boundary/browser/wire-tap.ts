@@ -88,6 +88,8 @@ export interface WireTapRecord {
   status: number | null
   mediaType?: string
   bodyPreview?: string
+  /** The preview was cut by the per-record cap or skipped because the per-visit preview budget was spent. */
+  bodyPreviewTruncated?: boolean
 }
 
 /** Operation-bearing wire frame with request body + non-credential headers + bounded response body (redacted). */
@@ -222,15 +224,19 @@ export function isXhrRecord(record: Pick<WireTapRecord, 'resourceType'>): boolea
  * Bounded, redacted JSON-ish response preview for XHR/fetch from the page origin or any other in-grant origin
  * (cross-origin API hosts such as `api.app.example` stay visible to discovery). Headers never enter the record.
  */
-function captureXhrJsonBody(exchange: BrokerExchangeResult, eligible: boolean, secrets: readonly NamedSecret[], budget: { chars: number }): { mediaType?: string; bodyPreview?: string } {
+function captureXhrJsonBody(
+  exchange: BrokerExchangeResult, eligible: boolean, secrets: readonly NamedSecret[], budget: { chars: number },
+): Pick<WireTapRecord, 'mediaType' | 'bodyPreview' | 'bodyPreviewTruncated'> {
   if (!eligible || exchange.status < 200 || exchange.status >= 400 || !exchange.body) return {}
   const looksStructured = /json/i.test(exchange.mediaType) || /^\s*[{[]/.test(exchange.body.substring(0, 64))
-  if (!looksStructured || budget.chars >= maxXhrBodyCharsPerVisit) return {}
+  if (!looksStructured) return {}
   const limit = Math.max(0, Math.min(maxXhrBodyCharsPerRecord, maxXhrBodyCharsPerVisit - budget.chars))
-  if (limit === 0) return {}
-  const bodyPreview = redact(exchange.body, secrets).substring(0, limit)
+  // Per-visit preview budget spent: the skipped preview is flagged, never silently absent.
+  if (limit === 0) return { mediaType: exchange.mediaType, bodyPreviewTruncated: true }
+  const redacted = redact(exchange.body, secrets)
+  const bodyPreview = redacted.substring(0, limit)
   budget.chars += bodyPreview.length
-  return { mediaType: exchange.mediaType, bodyPreview }
+  return { mediaType: exchange.mediaType, bodyPreview, ...(bodyPreview.length < redacted.length ? { bodyPreviewTruncated: true } : {}) }
 }
 
 /**

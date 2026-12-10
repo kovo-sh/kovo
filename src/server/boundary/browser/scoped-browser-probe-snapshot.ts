@@ -17,6 +17,8 @@ import type {
   BrowserDomSinkTrace,
   BrowserExecutionAttestation,
   BrowserFetchResult,
+  BrowserListTruncation,
+  BrowserListWindow,
   BrowserPostMessageHandlerPreview,
   BrowserRedirectSummary,
   BrowserSelectorResult,
@@ -26,6 +28,23 @@ import type {
 } from './scoped-browser-types.ts'
 
 const maxDomSnippetChars = 16_384
+
+/** `{ shown, total }` window of one capped visit-report list (`totalIsLowerBound`: the collector itself was full). */
+function listWindow(total: number, cap: number, totalIsLowerBound: boolean): BrowserListWindow {
+  return { shown: Math.min(total, cap), total, totalIsLowerBound }
+}
+
+/** Only lists that actually dropped (or may have dropped) items are reported, so a missing item is never silent. */
+export function visitListTruncation(windows: Required<BrowserListTruncation>): {
+  listTruncation?: BrowserListTruncation
+} {
+  const out: BrowserListTruncation = {}
+  for (const key of Object.keys(windows) as Array<keyof BrowserListTruncation>) {
+    const w = windows[key]
+    if (w.shown < w.total || w.totalIsLowerBound) out[key] = w
+  }
+  return Object.keys(out).length > 0 ? { listTruncation: out } : {}
+}
 
 /** Facade-owned C-8 verified-sink builder (`buildVerifiedTraceSinks` in `scoped-browser.ts`). */
 export type VerifiedTraceSinkBuilder = (input: {
@@ -212,14 +231,16 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
 
     const domHtml = document.documentElement?.outerHTML ?? ''
     // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
-    const links = [
+    const allLinks = [
       ...new Set(
         Array.from(document.querySelectorAll('a[href]'))
           .map(el => el.getAttribute('href') || '')
           .filter(Boolean),
       ),
     ] // dedupe BEFORE the physical cap so repeated nav links never crowd out distinct ones
-      .slice(0, 120)
+    // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
+    const links = allLinks.slice(0, 120)
+    const formTotal = document.querySelectorAll('form').length
 
     // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
     const forms = Array.from(document.querySelectorAll('form'))
@@ -266,7 +287,9 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
     return {
       domHtml,
       links,
+      linkTotal: allLinks.length,
       forms,
+      formTotal,
       cookieNames,
       localStorageKeys,
       sessionStorageKeys,
@@ -304,13 +327,16 @@ function pooledSnapshotEvaluate(page: PlaywrightPage) {
     ).__kovoBrowserProbe
     const domHtml = document.documentElement?.outerHTML ?? ''
     // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
-    const links = [
+    const allLinks = [
       ...new Set(
         Array.from(document.querySelectorAll('a[href]')) // dedupe BEFORE the physical cap
           .map(el => el.getAttribute('href') || '')
           .filter(Boolean),
       ),
-    ].slice(0, 160)
+    ]
+    // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
+    const links = allLinks.slice(0, 160)
+    const formTotal = document.querySelectorAll('form').length
     // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
     const forms = Array.from(document.querySelectorAll('form'))
       .slice(0, 40)
@@ -366,8 +392,10 @@ function pooledSnapshotEvaluate(page: PlaywrightPage) {
     return {
       domHtml,
       links,
+      linkTotal: allLinks.length,
       routerTrail,
       forms,
+      formTotal,
       cookieNames,
       localStorageKeys,
       sessionStorageKeys,
@@ -504,6 +532,9 @@ export async function assembleProbeVisitResult(
     ? 'Host-attested isolated binding callback verified.'
     : postMessageEffect.detail
 
+  const linkPool = [...new Set(snapshot.links.map(l => egress.redactText(l, 'browser_result')))]
+  // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
+  const links = linkPool.slice(0, 120)
   // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
   return egress.sanitizeBrowserResult({
     origin,
@@ -511,14 +542,23 @@ export async function assembleProbeVisitResult(
     title,
     status: input.status(),
     domSnippet: egress.redactText(snapshot.domHtml, 'browser_result').slice(0, maxDomSnippetChars),
-    links: [...new Set(snapshot.links.map(l => egress.redactText(l, 'browser_result')))].slice(
-      0,
-      120,
-    ),
+    links,
     forms: snapshot.forms,
     xhrRequests: input.xhrRequests.slice(0, 100),
     allRequests: input.allRequests.slice(0, 150),
     blockedOrigins: [...blockedOrigins].slice(0, 100),
+    ...visitListTruncation({
+      links: {
+        shown: links.length,
+        total: linkPool.length + snapshot.linkTotal - snapshot.links.length,
+        totalIsLowerBound: false,
+      },
+      forms: { shown: snapshot.forms.length, total: snapshot.formTotal, totalIsLowerBound: false },
+      xhrRequests: listWindow(input.xhrRequests.length, 100, false),
+      // The isolated-visit collector stops at the same 150-record window: a full window may hide more requests.
+      allRequests: listWindow(input.allRequests.length, 150, input.allRequests.length >= 150),
+      blockedOrigins: listWindow(blockedOrigins.size, 100, false),
+    }),
     consoleMessages: input.consoleMessages,
     postMessageListeners: {
       ...snapshot.postMessageListeners,
@@ -593,9 +633,13 @@ export async function assemblePooledVisitResult(
       preview: egress.redactText(frame.preview, 'browser_result'),
     })),
   }))
+  let droppedSockets = 0
   if (webSockets.length > 0) {
     for (const socket of webSockets) {
-      if (state.allRequests.length >= 200) break
+      if (state.allRequests.length >= 200) {
+        droppedSockets += 1
+        continue
+      }
       state.allRequests.push({
         method: 'GET',
         url: socket.url,
@@ -607,6 +651,16 @@ export async function assemblePooledVisitResult(
   }
   const attestation = input.attestation()
   const attestedSinks = input.verifyTraceSinks({ attestation })
+  // Router-trail states lead so the page's own link window never crowds out real client-side navigations.
+  const linkPool = [
+    ...new Set(
+      [...(snapshot.routerTrail ?? []), ...snapshot.links].map(link =>
+        egress.redactText(link, 'browser_result'),
+      ),
+    ),
+  ]
+  // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
+  const links = linkPool.slice(0, 160)
   // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
   return egress.sanitizeBrowserResult({
     origin: initialOrigin,
@@ -614,18 +668,27 @@ export async function assemblePooledVisitResult(
     title,
     status: navResponse ? navResponse.status() : (primaryExchange?.status ?? null),
     domSnippet: egress.redactText(snapshot.domHtml, 'browser_result').slice(0, maxDomSnippetChars),
-    // Router-trail states lead so the page's own link window never crowds out real client-side navigations.
-    links: [
-      ...new Set(
-        [...(snapshot.routerTrail ?? []), ...snapshot.links].map(link =>
-          egress.redactText(link, 'browser_result'),
-        ),
-      ),
-    ].slice(0, 160),
+    links,
     forms: snapshot.forms,
     xhrRequests: state.xhrRequests.slice(0, 100),
     allRequests: state.allRequests.slice(0, 200),
     blockedOrigins: [...state.blockedOrigins].slice(0, 100),
+    ...visitListTruncation({
+      links: {
+        shown: links.length,
+        total: linkPool.length + snapshot.linkTotal - snapshot.links.length,
+        totalIsLowerBound: false,
+      },
+      forms: { shown: snapshot.forms.length, total: snapshot.formTotal, totalIsLowerBound: false },
+      xhrRequests: listWindow(state.xhrRequests.length, 100, false),
+      // The pooled collector stops at the same 200-record window: a full window may hide more requests.
+      allRequests: listWindow(
+        state.allRequests.length + droppedSockets,
+        200,
+        state.allRequests.length >= 200,
+      ),
+      blockedOrigins: listWindow(state.blockedOrigins.size, 100, false),
+    }),
     consoleMessages: state.consoleMessages,
     postMessageListeners: {
       ...snapshot.postMessageListeners,
