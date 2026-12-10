@@ -976,6 +976,8 @@ test('loopback mode: real Execution + kernel reach a 100% verifier ceiling at 0 
       assert.equal(c.confirmed, c.expectedConfirmed, c.id)
       if (c.variant === 'clean')
         assert.ok(c.verifyRejections > 0, `${c.id} was judged by the kernel`)
+      assert.equal(c.oracle, 'tenancy_canary', `${c.id}: receipt oracle attributed`)
+      assert.equal(c.familyOrRule !== null, c.confirmed, `${c.id}: receipt rule iff confirmed`)
       assert.deepEqual(
         c.personas,
         [
@@ -1005,6 +1007,7 @@ test('farm mode without farm state reports structured skips, and usage errors ex
       assert.equal(c.outcome, 'skipped', c.id)
       assert.equal(c.skipReason, sandbox ? 'sandbox_backend_required' : 'farm_state_missing', c.id)
       assert.equal(c.whiteboxAttached, false, c.id)
+      assert.deepEqual([c.oracle, c.familyOrRule], [null, null], `${c.id}: skipped = no receipt`)
     }
     assert.ok(card.cases.some(c => c.skipReason === 'farm_state_missing'))
     assert.equal(card.aggregate.totalCases, 0)
@@ -1192,7 +1195,7 @@ test('a failing loopback case row carries secret-free detail + exchangeStatuses 
     const ctx = { server, timeoutMs: 20_000, verifier: 'stub' as const, seq: 0 }
     // Vuln spec against the clean twin: the kernel rejects, so the row fails and must carry diagnostics.
     const twin = await startLoopbackNotesTwin('clean')
-    const failing = await runUpperBoundCase(spec, twin, ctx).finally(() => twin.stop())
+    const failing = await runUpperBoundCase(spec, twin, ctx, null).finally(() => twin.stop())
     assert.equal(failing.passed, false)
     assert.ok(failing.rejectedBy && failing.failedStage, 'legacy fields stay populated')
     assert.ok(failing.detail && failing.detail.length <= UPPER_BOUND_DETAIL_MAX_CHARS)
@@ -1211,7 +1214,9 @@ test('a failing loopback case row carries secret-free detail + exchangeStatuses 
     for (const leak of ['ubtok_', 'Bearer', 'authorization', 'cookie'])
       assert.ok(!json.includes(leak), `failing row leaks ${leak}`)
     const cleanTwin = await startLoopbackNotesTwin('clean')
-    const ok = await runUpperBoundCase(passing, cleanTwin, ctx).finally(() => cleanTwin.stop())
+    const ok = await runUpperBoundCase(passing, cleanTwin, ctx, null).finally(() =>
+      cleanTwin.stop(),
+    )
     assert.equal(ok.passed, true)
     assert.ok(!('detail' in ok) && !('exchangeStatuses' in ok), 'passing rows keep the v1 shape')
   } finally {

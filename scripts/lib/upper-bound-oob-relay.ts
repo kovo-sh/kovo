@@ -11,11 +11,14 @@
  * the upper-bound verdict ceiling sees the exact OOB topology the live product scan uses.
  *
  * Only the listener topology changes: OOB custody (run-scoped random token, in-window callback) is untouched, and an
- * operator-pinned `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` always wins (no relay).
+ * operator-pinned `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` always wins (no relay). The
+ * bridge's listener options ride the case's own run (`runSynthExecution({ canaryListener })`), never `process.env`, so
+ * `--concurrency N` cases keep independent relay endpoints.
  */
 import { chmodSync, existsSync, statSync, unlinkSync } from 'node:fs'
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
+import type { CanaryHostResolution } from '../../src/server/core/config/canary-host.ts'
 
 /** The relay container's fixed socket name inside its bind-mounted `/run/oob` directory. */
 export const FARM_OOB_RELAY_SOCKET = 'canary.sock'
@@ -82,9 +85,34 @@ export function operatorPinnedCanary(env: Readonly<Record<string, string | undef
   return OOB_RELAY_ENV_KEYS.some(k => Boolean(env[k]?.trim()))
 }
 
+/**
+ * Explicit canary listener options for ONE case's run (`CanaryBroker.startListener`): threaded into that run's own
+ * broker, never leased onto process-global `process.env`, so concurrent cases cannot clobber each other's endpoint.
+ */
+export interface CaseCanaryListener {
+  readonly host: string
+  readonly advertiseHost?: string
+  readonly port?: number
+  readonly publicBaseUrl?: string
+}
+
+/**
+ * The docker-host canary resolution as per-case listener options; `null` for an operator-explicit or loopback
+ * resolution (the run's broker then binds from the operator env / strict loopback, exactly as before).
+ */
+export function canaryHostListener(resolution: CanaryHostResolution): CaseCanaryListener | null {
+  if (resolution.source === 'explicit' || resolution.source === 'loopback') return null
+  return {
+    host: resolution.bindHost,
+    ...(resolution.advertiseHost !== resolution.bindHost
+      ? { advertiseHost: resolution.advertiseHost }
+      : {}),
+  }
+}
+
 export interface OobRelayBridge {
-  /** Canary listener env for the case (`127.0.0.1:<port>` bind, relay URL advertised). */
-  readonly env: Readonly<Record<(typeof OOB_RELAY_ENV_KEYS)[number], string>>
+  /** Canary listener for the case (`127.0.0.1:<port>` bind, relay URL advertised). */
+  readonly listener: CaseCanaryListener & { readonly port: number; readonly publicBaseUrl: string }
   stop(): Promise<void>
 }
 
@@ -131,11 +159,7 @@ export async function startOobRelayBridge(relay: FarmOobRelay): Promise<OobRelay
   })
   chmodSync(relay.socketPath, 0o666)
   return {
-    env: {
-      KOVO_CANARY_HOST: '127.0.0.1',
-      KOVO_CANARY_PORT: String(port),
-      KOVO_CANARY_PUBLIC_URL: relay.publicUrl,
-    },
+    listener: { host: '127.0.0.1', port, publicBaseUrl: relay.publicUrl },
     stop: async () => {
       for (const s of clients) s.destroy()
       await new Promise<void>(res => server.close(() => res()))
@@ -151,38 +175,21 @@ export async function startOobRelayBridge(relay: FarmOobRelay): Promise<OobRelay
   }
 }
 
-/** Apply `overrides` to `env`, returning a restore function that puts back every prior value (or deletion). */
-export function leaseEnv(
-  env: Record<string, string | undefined>,
-  overrides: Readonly<Record<string, string>>,
-): () => void {
-  const prior = Object.keys(overrides).map(k => [k, env[k]] as const)
-  Object.assign(env, overrides)
-  return () => {
-    for (const [k, v] of prior) {
-      if (v === undefined) delete env[k]
-      else env[k] = v
-    }
-  }
-}
-
 export interface CaseCanaryLease {
   /** True when this case's canary listener rides the farm OOB relay bridge. */
   readonly relayed: boolean
-  /** Restore the prior canary env and stop the bridge (a no-op when not relayed). Call once. */
+  /** This case's listener options (`null`: the run binds from the operator env / strict loopback). */
+  readonly listener: CaseCanaryListener | null
+  /** Stop the bridge (a no-op when not relayed). Call once. */
   release(): Promise<void>
 }
 
-/** Bridge `relay` for one case and lease its canary env onto `process.env`; no relay => an inert lease. */
-export async function leaseCaseCanary(relay: FarmOobRelay | undefined): Promise<CaseCanaryLease> {
-  if (!relay) return { relayed: false, release: async () => undefined }
+/** Bridge `relay` for one case (its listener wins), else the case's docker-host `fallback`; zero env mutation. */
+export async function leaseCaseCanary(
+  relay: FarmOobRelay | undefined,
+  fallback: CaseCanaryListener | null,
+): Promise<CaseCanaryLease> {
+  if (!relay) return { relayed: false, listener: fallback, release: async () => undefined }
   const bridge = await startOobRelayBridge(relay)
-  const restore = leaseEnv(process.env, bridge.env)
-  return {
-    relayed: true,
-    release: async () => {
-      restore()
-      await bridge.stop()
-    },
-  }
+  return { relayed: true, listener: bridge.listener, release: () => bridge.stop() }
 }
