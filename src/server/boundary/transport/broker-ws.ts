@@ -3,9 +3,6 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { isIP, connect as netConnect, type Socket as NetSocket } from 'node:net'
-import { connect as tlsConnect, type TLSSocket } from 'node:tls'
 import { defaultMaxRpsPerOrigin, type HttpMethod } from '../../../domain.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
@@ -23,6 +20,7 @@ import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-help
 import { BrokerRaceBase } from './broker-race.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant } from './broker.ts'
+import { FrameLog, WebSocketSession, type WsEgress } from './transport-websocket.ts'
 import {
   type GraphqlWsConversationSummary,
   type GraphqlWsSubscriptionPlan,
@@ -46,23 +44,10 @@ export interface BrokerWebsocketRequest {
   timeoutMs?: number
   secrets?: readonly NamedSecret[]
   /**
-   * Opt-in turn-aware session script. Requires `BrokerOptions.wsSessionEnabled`; when unset the
-   * legacy single-shot probe path runs unchanged.
-   */
-  turns?: BrokerWebsocketTurn[]
-  /**
    * GraphQL-over-WS subscription conversation (`ws-broker.ts`). The dialect subprotocol replaces any
    * caller offer; the init + subscribe frames pass the same admission as `sendMessages`.
    */
   graphqlSubscription?: GraphqlWsSubscriptionPlan
-}
-
-export interface BrokerWebsocketTurn {
-  /** Text payload to send before awaiting server frames. */
-  send?: string
-  /** Number of complete server messages to await (continuations reassembled). Defaults to 1. */
-  awaitMessages?: number
-  timeoutMs?: number
 }
 
 export interface BrokerWebsocketFrame {
@@ -106,6 +91,8 @@ export type WebsocketTransport = (
     maxBytes: number
     timeoutMs: number
     rejectUnauthorized: boolean
+    /** Broker `TransportConfig` proxy + mTLS: every WebSocket dial rides the configured egress. */
+    egress: WsEgress
   },
 ) => Promise<{
   connected: boolean
@@ -129,38 +116,14 @@ const hardWsTimeoutMs = 20_000
 /** Server-silence window that settles a raw probe once every sent message has drawn a reply. */
 const wsReplyQuietMs = 800
 
-const wsGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+const wsAbortedMessage = 'WebSocket probe aborted.'
 
-function encodeWsClientFrame(opcode: number, payload: Buffer): Buffer {
-  const mask = randomBytes(4)
-  const len = payload.length
-  let header: Buffer
-  if (len < 126) {
-    header = Buffer.alloc(2)
-    header[0] = 0x80 | (opcode & 0x0f)
-    header[1] = 0x80 | len
-  } else if (len < 65_536) {
-    header = Buffer.alloc(4)
-    header[0] = 0x80 | (opcode & 0x0f)
-    header[1] = 0x80 | 126
-    header.writeUInt16BE(len, 2)
-  } else {
-    header = Buffer.alloc(10)
-    header[0] = 0x80 | (opcode & 0x0f)
-    header[1] = 0x80 | 127
-    header.writeBigUInt64BE(BigInt(len), 2)
-  }
-  const masked = Buffer.alloc(len)
-  for (let i = 0; i < len; i += 1) {
-    masked[i] = payload.readUInt8(i) ^ mask.readUInt8(i & 3)
-  }
-  return Buffer.concat([header, mask, masked])
-}
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /** GraphQL-over-WS message `type` of a JSON text frame (`connection_init` / `connection_ack` gating); else `null`. */
-function graphqlWsFrameType(data: Buffer): string | null {
+function graphqlWsFrameType(text: string): string | null {
   try {
-    const parsed: unknown = JSON.parse(data.toString('utf8'))
+    const parsed: unknown = JSON.parse(text)
     const type =
       parsed !== null && typeof parsed === 'object' ? (parsed as { type?: unknown }).type : null
     return typeof type === 'string' ? type : null
@@ -169,329 +132,122 @@ function graphqlWsFrameType(data: Buffer): string | null {
   }
 }
 
-export function defaultWsTransport(
-  url: URL,
-  address: PublicAddress,
+/** Fail-closed budget report: the dropped frames/bytes are surfaced, never silently truncated. */
+function budgetFailure(
+  log: FrameLog,
+  exhausted: 'frame_budget_exhausted' | 'byte_budget_exhausted',
+) {
+  const budget = exhausted === 'byte_budget_exhausted' ? 'byte' : 'frame'
+  return `WebSocket ${budget} budget exhausted (${log.truncatedFrames} frame(s) / ${log.truncatedBytes} byte(s) not recorded).`
+}
+
+/**
+ * Raw script over an accepted session: send `sendMessages` (a `connection_init` opener holds the rest until the
+ * server's `connection_ack`), then read up to `maxFrames` complete messages. The caller `timeoutMs` bounds the
+ * exchange; once every sent message has drawn a reply it settles after `wsReplyQuietMs` of server silence.
+ * Returns the error message, or `null` on a clean settle.
+ */
+async function runRawWsScript(
+  session: WebSocketSession,
+  options: Parameters<WebsocketTransport>[3],
+  log: FrameLog,
+  endsAt: number,
   signal: AbortSignal,
-  options: {
-    headers: Record<string, string>
-    subprotocols?: string[] | undefined
-    sendMessages: string[]
-    maxFrames: number
-    maxBytes: number
-    timeoutMs: number
-    rejectUnauthorized: boolean
-  },
-): Promise<{
-  connected: boolean
-  upgradeStatus: number | null
-  upgradeHeaders: Record<string, string>
-  subprotocol: string | null
-  frames: BrokerWebsocketFrame[]
-  closeCode: number | null
-  closeReason: string | null
-  error: string | null
-}> {
-  return new Promise(resolve => {
-    const isSecure = url.protocol === 'https:'
-    const port = url.port ? Number(url.port) : isSecure ? 443 : 80
-    const wsKey = randomBytes(16).toString('base64')
-    const expectedAccept = createHash('sha1')
-      .update(wsKey + wsGuid)
-      .digest('base64')
-
-    const reqLines = [
-      `GET ${url.pathname + url.search} HTTP/1.1`,
-      `Host: ${url.host}`,
-      'Upgrade: websocket',
-      'Connection: Upgrade',
-      `Sec-WebSocket-Key: ${wsKey}`,
-      'Sec-WebSocket-Version: 13',
-      'User-Agent: Kovo/3 defensive websocket probe',
-    ]
-    if (options.subprotocols && options.subprotocols.length > 0) {
-      reqLines.push(`Sec-WebSocket-Protocol: ${options.subprotocols.join(', ')}`)
+): Promise<string | null> {
+  let sent = 0
+  let received = 0
+  const sendAll = async (messages: readonly string[]): Promise<string | null> => {
+    for (const text of messages) {
+      const exhausted = log.record('sent', { opcode: 'text', data: Buffer.from(text) }, Date.now())
+      if (exhausted) return budgetFailure(log, exhausted)
+      await session.sendText(text)
+      sent += 1
     }
-    for (const [k, v] of Object.entries(options.headers)) {
-      if (
-        /^(?:host|upgrade|connection|sec-websocket-key|sec-websocket-version|sec-websocket-protocol)$/i.test(
-          k,
-        )
-      )
-        continue
-      reqLines.push(`${k}: ${v}`)
+    return null
+  }
+  const script = options.sendMessages.slice(0, options.maxFrames)
+  const [first, ...rest] = script
+  let held = first !== undefined && graphqlWsFrameType(first) === 'connection_init' ? rest : []
+  const openFailure = await sendAll(held.length > 0 && first !== undefined ? [first] : script)
+  if (openFailure) return openFailure
+  while (received < options.maxFrames) {
+    const remaining = endsAt - Date.now()
+    if (remaining <= 0 || signal.aborted) return null
+    const settling = held.length === 0 && received >= sent
+    const message = await session.nextMessage(
+      settling ? Math.min(remaining, wsReplyQuietMs) : remaining,
+    )
+    if (!message) return session.socketError?.message ?? null
+    const exhausted = log.record('received', message, message.timestamp)
+    if (exhausted) return budgetFailure(log, exhausted)
+    received += 1
+    if (
+      held.length > 0 &&
+      message.opcode === 'text' &&
+      graphqlWsFrameType(message.text) === 'connection_ack'
+    ) {
+      const queued = held
+      held = []
+      const sendFailure = await sendAll(queued)
+      if (sendFailure) return sendFailure
     }
-    reqLines.push('', '')
+  }
+  return null
+}
 
-    const frames: BrokerWebsocketFrame[] = []
-    let upgradeDone = false
-    let connected = false
-    let upgradeStatus: number | null = null
-    let upgradeHeaders: Record<string, string> = {}
-    let subprotocol: string | null = null
-    let closeCode: number | null = null
-    let closeReason: string | null = null
-    let errorMsg: string | null = null
-    let receivedCount = 0
-    let totalBytes = 0
-    let buf: Buffer<ArrayBufferLike> = Buffer.alloc(0)
-    let settled = false
-
-    const socket: NetSocket | TLSSocket = isSecure
-      ? tlsConnect({
-          host: address.address,
-          port,
-          // SNI must be a DNS name: Node rejects IP-literal servernames (RFC 6066 §3).
-          ...(isIP(url.hostname.replace(/^\[|\]$/g, '')) ? {} : { servername: url.hostname }),
-          rejectUnauthorized: options.rejectUnauthorized,
-        })
-      : netConnect({
-          host: address.address,
-          port,
-        })
-
-    // The caller's `timeoutMs` bounds the whole exchange; it settles early once every sent message has drawn
-    // at least one complete server message (a silent server is awaited up to the caller budget, never clamped).
-    const idleTimer = setTimeout(() => {
-      finish()
-    }, options.timeoutMs)
-    // Text/binary continuation reassembly (RFC 6455 §5.4): `fragOpcode` is the opener's opcode while FIN is unset.
-    let fragOpcode: number | null = null
-    let fragParts: Buffer[] = []
-    // GraphQL-over-WS: frames queued after a `connection_init` are held until the server's `connection_ack`.
-    let heldMessages: string[] = []
-    let quietTimer: ReturnType<typeof setTimeout> | undefined
-    let sentCount = 0
-
-    const finish = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(idleTimer)
-      clearTimeout(quietTimer)
-      signal.removeEventListener('abort', onAbort)
-      try {
-        if (connected && !socket.destroyed) {
-          socket.write(encodeWsClientFrame(0x8, Buffer.alloc(0)))
-        }
-      } catch {
-        /* ignore */
-      }
-      socket.destroy()
-      resolve({
-        connected,
-        upgradeStatus,
-        upgradeHeaders,
-        subprotocol,
-        frames,
-        closeCode,
-        closeReason,
-        error: errorMsg,
-      })
-    }
-
-    const onAbort = () => {
-      errorMsg = errorMsg ?? 'WebSocket probe aborted.'
-      finish()
-    }
-    if (signal.aborted) {
-      onAbort()
-      return
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-
-    const sendHandshake = () => {
-      socket.write(reqLines.join('\r\n'))
-    }
-
-    if (isSecure) {
-      socket.once('secureConnect', sendHandshake)
-    } else {
-      socket.once('connect', sendHandshake)
-    }
-
-    const processFrames = () => {
-      while (buf.length >= 2) {
-        const b0 = buf.readUInt8(0)
-        const b1 = buf.readUInt8(1)
-        const opcode = b0 & 0x0f
-        const masked = (b1 & 0x80) !== 0
-        let payloadLen = b1 & 0x7f
-        let offset = 2
-        if (payloadLen === 126) {
-          if (buf.length < 4) return
-          payloadLen = buf.readUInt16BE(2)
-          offset = 4
-        } else if (payloadLen === 127) {
-          if (buf.length < 10) return
-          const bigLen = buf.readBigUInt64BE(2)
-          if (bigLen > BigInt(options.maxBytes)) {
-            errorMsg = 'WebSocket frame exceeded byte limit.'
-            finish()
-            return
-          }
-          payloadLen = Number(bigLen)
-          offset = 10
-        }
-        const maskBytes = masked ? 4 : 0
-        if (buf.length < offset + maskBytes + payloadLen) return
-        let payload = buf.subarray(offset + maskBytes, offset + maskBytes + payloadLen)
-        if (masked) {
-          const maskKey = buf.subarray(offset, offset + 4)
-          const unmasked = Buffer.alloc(payloadLen)
-          for (let i = 0; i < payloadLen; i += 1) {
-            unmasked[i] = payload.readUInt8(i) ^ maskKey.readUInt8(i & 3)
-          }
-          payload = unmasked
-        }
-        buf = buf.subarray(offset + maskBytes + payloadLen)
-
-        if (opcode === 0x8) {
-          // Close frame
-          if (payload.length >= 2) {
-            closeCode = payload.readUInt16BE(0)
-            closeReason = payload.subarray(2).toString('utf8').slice(0, 256)
-          }
-          finish()
-          return
-        }
-        if (opcode === 0x9) {
-          // Ping -> Pong
-          try {
-            socket.write(encodeWsClientFrame(0xa, payload.subarray(0, 125)))
-          } catch {
-            /* ignore */
-          }
-          continue
-        }
-        if (opcode === 0xa) continue // Pong
-        if (opcode !== 0x1 && opcode !== 0x2 && opcode !== 0x0) continue
-        if ((opcode === 0x0) === (fragOpcode === null)) {
-          errorMsg = 'WebSocket continuation frame out of sequence.'
-          finish()
-          return
-        }
-        const remaining = options.maxBytes - totalBytes
-        const slice =
-          payload.length > remaining ? payload.subarray(0, Math.max(0, remaining)) : payload
-        totalBytes += slice.length
-        if (opcode !== 0x0) fragOpcode = opcode
-        fragParts.push(Buffer.from(slice))
-        const fin = (b0 & 0x80) !== 0
-        if (fin) {
-          const data = Buffer.concat(fragParts)
-          const binary = fragOpcode === 0x2
-          fragOpcode = null
-          fragParts = []
-          receivedCount += 1
-          frames.push({
-            direction: 'received',
-            opcode: binary ? 'binary' : 'text',
-            data: binary ? data.toString('base64') : data.toString('utf8'),
-            bytes: data.length,
-            timestamp: Date.now(),
-          })
-          if (!binary && heldMessages.length > 0 && graphqlWsFrameType(data) === 'connection_ack') {
-            const held = heldMessages
-            heldMessages = []
-            sendAll(held)
-          }
-        }
-        if (receivedCount >= options.maxFrames || totalBytes >= options.maxBytes) {
-          finish()
-          return
-        }
-        if (fin) armQuietSettle()
-      }
-    }
-
-    // Once every sent message has drawn a reply, settle after `wsReplyQuietMs` of server silence (re-armed per
-    // message): streams keep flowing up to the caller `timeoutMs`, and a slow first reply is awaited, never clipped.
-    const armQuietSettle = () => {
-      if (settled || heldMessages.length > 0 || receivedCount < sentCount) return
-      clearTimeout(quietTimer)
-      quietTimer = setTimeout(() => finish(), wsReplyQuietMs)
-    }
-    const sendAll = (messages: readonly string[]) => {
-      for (const msg of messages) {
-        if (sentCount >= options.maxFrames) break
-        const payload = Buffer.from(msg, 'utf8')
-        if (totalBytes + payload.length > options.maxBytes) break
-        totalBytes += payload.length
-        sentCount += 1
-        socket.write(encodeWsClientFrame(0x1, payload))
-        frames.push({
-          direction: 'sent',
-          opcode: 'text',
-          data: msg,
-          bytes: payload.length,
-          timestamp: Date.now(),
-        })
-      }
-    }
-
-    socket.on('data', (chunk: Buffer) => {
-      if (settled) return
-      buf = Buffer.concat([buf, chunk])
-      if (!upgradeDone) {
-        const headerEnd = buf.indexOf('\r\n\r\n')
-        if (headerEnd === -1) {
-          if (buf.length > 32 * 1024) {
-            errorMsg = 'WebSocket upgrade response headers exceeded 32 KiB.'
-            finish()
-          }
-          return
-        }
-        upgradeDone = true
-        const headerText = buf.subarray(0, headerEnd).toString('latin1')
-        buf = buf.subarray(headerEnd + 4)
-        const lines = headerText.split('\r\n')
-        const statusLine = lines[0] ?? ''
-        const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})/i.exec(statusLine)
-        upgradeStatus = statusMatch ? Number(statusMatch[1]) : null
-        const parsedHeaders: Record<string, string> = {}
-        for (const line of lines.slice(1)) {
-          const colon = line.indexOf(':')
-          if (colon <= 0) continue
-          const k = line.slice(0, colon).trim().toLowerCase()
-          const v = line.slice(colon + 1).trim()
-          parsedHeaders[k] = parsedHeaders[k] ? `${parsedHeaders[k]}, ${v}` : v
-        }
-        upgradeHeaders = parsedHeaders
-        subprotocol = parsedHeaders['sec-websocket-protocol'] ?? null
-
-        if (upgradeStatus !== 101 || parsedHeaders['sec-websocket-accept'] !== expectedAccept) {
-          connected = false
-          if (upgradeStatus === 101) {
-            errorMsg = 'Invalid Sec-WebSocket-Accept header during handshake.'
-          }
-          finish()
-          return
-        }
-
-        connected = true
-        // Send bounded client messages (up to maxFrames and maxBytes); a `connection_init` opener holds the
-        // rest of the script until the server's `connection_ack` (GraphQL-over-WS handshake ordering).
-        const [first, ...rest] = options.sendMessages
-        const gated =
-          first !== undefined && graphqlWsFrameType(Buffer.from(first)) === 'connection_init'
-        heldMessages = gated ? rest : []
-        sendAll(gated ? [first] : options.sendMessages)
-        armQuietSettle()
-      }
-
-      if (connected) {
-        processFrames()
-      }
+/**
+ * Default one-shot WebSocket wire: the shared `WebSocketSession` (pinned address, configured egress proxy +
+ * mTLS) and `FrameLog`. Never rejects: dial, protocol, and budget failures settle as `error`.
+ */
+export const defaultWsTransport: WebsocketTransport = async (url, address, signal, options) => {
+  const endsAt = Date.now() + options.timeoutMs
+  let session: WebSocketSession
+  try {
+    session = await WebSocketSession.connect(url, address, {
+      egress: options.egress,
+      headers: options.headers,
+      subprotocols: options.subprotocols,
+      rejectUnauthorized: options.rejectUnauthorized,
+      timeoutMs: options.timeoutMs,
+      signal,
     })
-
-    socket.once('error', err => {
-      errorMsg = err.message
-      finish()
-    })
-    socket.once('close', () => {
-      finish()
-    })
-  })
+  } catch (err) {
+    return {
+      connected: false,
+      upgradeStatus: null,
+      upgradeHeaders: {},
+      subprotocol: null,
+      frames: [],
+      closeCode: null,
+      closeReason: null,
+      error: signal.aborted ? wsAbortedMessage : errorMessage(err),
+    }
+  }
+  const handshake = session.handshake
+  const log = new FrameLog(options.maxFrames * 2, options.maxBytes)
+  const onAbort = (): void => session.close()
+  signal.addEventListener('abort', onAbort, { once: true })
+  let error: string | null = null
+  try {
+    if (handshake.accepted) error = await runRawWsScript(session, options, log, endsAt, signal)
+    else if (handshake.status === 101)
+      error = 'Invalid Sec-WebSocket-Accept header during handshake.'
+  } catch (err) {
+    error = errorMessage(err)
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    session.close()
+  }
+  return {
+    connected: handshake.accepted,
+    upgradeStatus: handshake.status || null,
+    upgradeHeaders: handshake.headers,
+    subprotocol: handshake.subprotocol,
+    frames: log.frames,
+    closeCode: session.closeInfo.code,
+    closeReason: session.closeInfo.reason?.slice(0, 256) ?? null,
+    error: signal.aborted ? (error ?? wsAbortedMessage) : error,
+  }
 }
 
 /**
@@ -545,10 +301,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
       (isGraphqlWsDialect(gqlPlan.dialect) &&
         typeof gqlPlan.query === 'string' &&
         gqlPlan.query.trim().length > 0)
-    const turnMessages = [
-      ...(req.turns ?? []).flatMap(turn => (turn.send === undefined ? [] : [turn.send])),
-      ...(gqlPlan && gqlPlanValid ? graphqlWsAdmissionFrames(gqlPlan) : []),
-    ]
+    const gqlFrames = gqlPlan && gqlPlanValid ? graphqlWsAdmissionFrames(gqlPlan) : []
     const subprotocols =
       gqlPlan && gqlPlanValid ? [graphqlWsSubprotocol(gqlPlan.dialect)] : (req.subprotocols ?? [])
     let decision!: ReturnType<RequestAdmissionEngine['admit']>,
@@ -597,20 +350,22 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
           )
           throw new BrokerDenied('Invalid WebSocket subprotocol offer.')
         }
-        if (turnMessages.some(message => hasDestructiveContent(message))) {
+        if (gqlFrames.some(message => hasDestructiveContent(message))) {
           this.auditDenied(
             grant,
             req.origin,
             {
               reasonCode: 'broker_denied',
-              reason: 'WebSocket turn payload blocked by the destructive denylist.',
+              reason: 'WebSocket subscription payload blocked by the destructive denylist.',
               method: 'WS',
               path: req.pathAndQuery,
               ...(personaHandle ? { persona: personaHandle } : {}),
             },
             req.secrets,
           )
-          throw new BrokerDenied('WebSocket turn payload blocked by the destructive denylist.')
+          throw new BrokerDenied(
+            'WebSocket subscription payload blocked by the destructive denylist.',
+          )
         }
         decision = this.admissionEngine.admit(
           {
@@ -620,7 +375,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
             pathAndQuery: req.pathAndQuery,
             headers: req.headers,
             personaHandle: personaHandle ?? null,
-            wsSendMessages: [...sendMessages, ...turnMessages],
+            wsSendMessages: [...sendMessages, ...gqlFrames],
             wsOriginHeader: req.originHeader,
             wsSubprotocols: subprotocols,
           },
@@ -758,7 +513,6 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
         })
         ctx.hop.release = () => (releaseSlot(), quiesce.release())
         deadline = AbortSignal.any([boundSignal(ctx), AbortSignal.timeout(timeoutMs + 2_000)]) // wire clock starts after admission
-        const sessionMode = Boolean(req.turns?.length) && this.options.wsSessionEnabled === true
         ctx.hop.method = 'WS'
         ctx.hop.wire = {
           protocol: 'ws',
@@ -774,8 +528,11 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
             maxBytes,
             timeoutMs,
             rejectUnauthorized: this.options.rejectUnauthorized ?? true,
+            egress: {
+              proxy: this.transportConfig.proxy ?? null,
+              mtls: this.transportConfig.mtls ?? null,
+            },
           },
-          session: sessionMode ? { turns: req.turns ?? [] } : null,
           graphqlWs: gqlPlan,
         }
       },
