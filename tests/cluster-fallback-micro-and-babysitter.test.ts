@@ -14,7 +14,8 @@
  *     premise: `vuln` confirms, `clean` stays `0` FP.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import {
   chmodSync,
   existsSync,
@@ -49,9 +50,53 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const script = (rel: string): string => join(REPO_ROOT, 'scripts', rel)
 
 const roots: string[] = []
-after(() => {
+after(async () => {
+  await Promise.all([...liveChildren].map(teardownGroup))
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
+
+/** Real-process spawns run in their own process group (`detached`) so teardown reaps grandchildren too. */
+const liveChildren = new Set<ChildProcess>()
+const SPAWN_BOUND_MS = 30_000
+const KILL_GRACE_MS = 2_000
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return
+  try {
+    process.kill(-child.pid, signal)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
+  }
+}
+
+/** SIGTERM the child's process group, then SIGKILL whatever survives the grace window. */
+async function teardownGroup(child: ChildProcess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) {
+    signalGroup(child, 'SIGTERM')
+    let grace: NodeJS.Timeout | undefined
+    await Promise.race([
+      once(child, 'exit'),
+      new Promise(r => {
+        grace = setTimeout(r, KILL_GRACE_MS)
+      }),
+    ])
+    clearTimeout(grace)
+  }
+  signalGroup(child, 'SIGKILL')
+}
+
+/** Track a child until it closes and bound it: past `SPAWN_BOUND_MS` its whole process group is torn down. */
+function boundChild(child: ChildProcess, onTimeout: () => void): void {
+  liveChildren.add(child)
+  const bound = setTimeout(() => {
+    onTimeout()
+    void teardownGroup(child)
+  }, SPAWN_BOUND_MS)
+  child.on('close', () => {
+    clearTimeout(bound)
+    liveChildren.delete(child)
+  })
+}
 const tmp = (prefix = 'kovo-cluster-fallback-'): string => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   roots.push(d)
@@ -376,8 +421,10 @@ require('node:fs').writeFileSync(process.env.KOVO_BABYSIT_OUT, '\`\`\`json\\n' +
             ]),
           }),
           stdio: ['ignore', 'ignore', 'pipe'],
+          detached: true,
         })
         let stderr = ''
+        boundChild(child, () => (stderr += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`))
         child.stderr.on('data', c => (stderr += c))
         child.on('close', code => res({ code, stderr, out, sshLog }))
       },
