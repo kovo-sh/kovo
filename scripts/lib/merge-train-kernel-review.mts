@@ -39,6 +39,10 @@ type ReviewJson = {
   readonly kernelFilesTouched: readonly string[]
   /** Kernel paths the checker's fail-closed oxfmt-equivalence predicate adjudicated (review skipped). */
   readonly formatEquivalentFiles: readonly string[]
+  /** Kernel paths the checker adjudicated emit-equivalent (type-only: emitted JS token-identical; review skipped). */
+  readonly typeOnlyEquivalentFiles: readonly string[]
+  /** Kernel paths whose only change the checker adjudicated as dead-export deletion (review skipped). */
+  readonly deadExportDeletions: readonly string[]
   readonly violations: readonly string[]
 }
 export type TrainKernelReview = { readonly ok: boolean; readonly note: string }
@@ -55,6 +59,8 @@ function parseReview(stdout: string): ReviewJson | null {
       ok: v.ok,
       kernelFilesTouched: list(v.kernelFilesTouched),
       formatEquivalentFiles: list(v.formatEquivalentFiles),
+      typeOnlyEquivalentFiles: list(v.typeOnlyEquivalentFiles),
+      deadExportDeletions: list(v.deadExportDeletions),
       violations: list(v.violations),
     }
   } catch {
@@ -106,10 +112,17 @@ export function trainKernelReview(opts: {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
   const label = 'check-kernel-review'
   let res = runChild([script, '--root', opts.worktree, '--base', opts.baseRef, '--json'], label)
-  // Covered = reviewed by R3-05 or adjudicated format-equivalent by the checker's fail-closed predicate;
-  // the train must agree with check-kernel-review.ts, never be stricter or more permissive than it.
+  // Covered = reviewed by R3-05 or adjudicated by one of the checker's fail-closed equivalence predicates
+  // (oxfmt format-equivalent, type-only emit-equivalent, dead-export deletion) -- exactly the files
+  // check-kernel-review.ts removes from `kernelFilesTouched`. The train must agree with the checker,
+  // never be stricter or more permissive than it.
   const uncovered = (r: ReviewJson) => {
-    const covered = new Set([...r.kernelFilesTouched, ...r.formatEquivalentFiles])
+    const covered = new Set([
+      ...r.kernelFilesTouched,
+      ...r.formatEquivalentFiles,
+      ...r.typeOnlyEquivalentFiles,
+      ...r.deadExportDeletions,
+    ])
     return opts.special.filter(p => !covered.has(p))
   }
   if (res.kind === 'review' && res.review.ok && uncovered(res.review).length) {
