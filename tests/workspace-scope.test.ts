@@ -1,7 +1,7 @@
 /**
  * Workspace scope: the host never guesses which monorepo app a live origin deploys, so single-app repos, monorepos and
  * repos-dir layouts all fail open with full route parity (routes come from each app's declared OpenAPI document); the
- * route-IR walker still prunes explicit `allowedRelRoots` before out-of-scope trees consume the `maxFiles` budget.
+ * route-IR `source` walk reads JS/TS only, so polyglot trees never consume its byte / file budget.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,11 +10,7 @@ import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import {
-  DEFAULT_ROUTE_IR_BUDGET,
-  isPathInRelRoots,
-  walkRouteIRFiles,
-} from '../src/server/discovery/route-ir/walker.ts'
+import { DEFAULT_ROUTE_IR_BUDGET, walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import type { SurfaceDelta } from '../src/server/discovery/spi.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -110,7 +106,7 @@ describe('code-routes workspace scope', () => {
       'openapi.json': oas({ '/a': ['get'], '/b/{id}': ['put'], '/c/{id}': ['delete'] }),
     })
     const unscoped = extractDeclaredRouteIR({
-      source: { kind: 'root', root, allowedRelRoots: null },
+      source: { kind: 'root', root },
       signal: null,
     }).records.filter(r => r.protocol === 'http')
     const delta = codeRoutes(root, [ORIGIN])
@@ -120,39 +116,16 @@ describe('code-routes workspace scope', () => {
   })
 })
 
-describe('route-IR walker allowedRelRoots', () => {
-  test('excluded sibling app trees never consume the maxFiles budget', () => {
-    const files: Record<string, string> = {
-      'tsconfig.json': '{}',
-      'apps/web/a.ts': 'export const a = 1\n',
-      'apps/web/b.ts': 'export const b = 1\n',
-    }
-    for (let i = 0; i < 40; i++) files[`apps/aaa-sibling/f${i}.ts`] = 'export const x = 1\n'
+describe('route-IR source walk', () => {
+  test('reads JS/TS only: polyglot sources and tsconfig never consume the maxFiles budget', () => {
+    const files: Record<string, string> = { 'tsconfig.json': '{}', 'z/a.ts': 'export const a = 1\n', 'z/b.mjs': 'export {}\n' }
+    for (const ext of ['py', 'go', 'java', 'rb', 'php', 'rs']) files[`a/f.${ext}`] = '"use server"\n'
     const root = fixture(files)
-    const budget = { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 }
-    const unscoped = walkRouteIRFiles(root, 'source', budget)
-    assert.ok(unscoped.truncated.some(t => t.budget === 'maxFiles'))
-    assert.ok(!unscoped.files.some(f => f.path.startsWith('apps/web/')))
-    const scoped = walkRouteIRFiles(root, 'source', budget, undefined, ['apps/web'])
+    const walk = walkRouteIRFiles(root, 'source', { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 })
     assert.deepEqual(
-      scoped.files.map(f => f.path),
-      ['apps/web/a.ts', 'apps/web/b.ts'],
+      walk.files.map(f => f.path),
+      ['z/a.ts', 'z/b.mjs'],
     )
-    assert.deepEqual(scoped.truncated, [])
-    assert.deepEqual(
-      scoped.configs.map(c => c.path),
-      ['tsconfig.json'],
-    )
-  })
-
-  test('isPathInRelRoots admits scoped trees + ancestor-level config, rejects sibling apps', () => {
-    const r = ['apps/web', 'packages/lib']
-    assert.equal(isPathInRelRoots('apps/web/src/x.ts', r, false), true)
-    assert.equal(isPathInRelRoots('apps', r, true), true)
-    assert.equal(isPathInRelRoots('tsconfig.json', r, false), true)
-    assert.equal(isPathInRelRoots('apps/webhooks', r, true), false)
-    assert.equal(isPathInRelRoots('apps/docs/page.tsx', r, false), false)
-    assert.equal(isPathInRelRoots('scripts', r, true), false)
-    assert.equal(isPathInRelRoots('anything/at/all.ts', null, false), true)
+    assert.deepEqual(walk.truncated, [])
   })
 })

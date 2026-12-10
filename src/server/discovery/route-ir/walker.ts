@@ -7,9 +7,8 @@
  * structured truncation telemetry; nothing is dropped silently. In-memory inputs (a `StaticWorkspaceSnapshot`
  * source map) go through the same eligibility + budget filter via `selectRouteIRFiles`.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import ts from 'typescript'
 import type { RouteIRBudget, RouteIRSourceFile, RouteIRTruncation } from './types.ts'
 
 // kovo-cap: physical:ROUTE_IR_WALK_OOM_GUARD
@@ -28,8 +27,8 @@ export const DEFAULT_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
   maxRecords: MAX_ROUTE_IR_RECORDS,
 })
 
-const SOURCE_EXTS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.java', '.rb', '.php', '.rs']
-const CONFIG_NAMES: ReadonlySet<string> = new Set(['tsconfig.json', 'jsconfig.json'])
+/** JS/TS only: the sole `source` consumer (`'use server'` declarations) is a JS/TS-only directive. */
+const SOURCE_EXTS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 export const PRUNED_DIRS: ReadonlySet<string> = new Set([
   'node_modules', '.git', '.next', '.turbo', '.nuxt', '.svelte-kit', '.vercel', 'dist', 'build', 'out', 'coverage',
   '.cache', 'vendor', '__pycache__', '.venv', 'venv', 'site-packages',
@@ -39,30 +38,13 @@ export const NOISE_DIRS: ReadonlySet<string> = new Set([
   '__fixtures__', '__mocks__', '__snapshots__', '.docusaurus', 'storybook-static', '.storybook',
 ])
 
-/**
- * Workspace-scope predicate: with `roots === null` every path is in scope. Otherwise a path is in scope when it lies
- * under an allowed root, or (directories, and files directly inside them) is an ancestor of one, so the walk can reach
- * the deployed app and still read workspace-level config (root `tsconfig.json`) without entering sibling app trees.
- */
-export function isPathInRelRoots(path: string, roots: readonly string[] | null | undefined, isDir: boolean): boolean {
-  if (!roots) return true
-  const ancestorOfRoot = (dir: string): boolean => roots.some(r => dir === '' || r.startsWith(`${dir}/`))
-  if (roots.some(r => r === '' || path === r || path.startsWith(`${r}/`))) return true
-  if (isDir) return ancestorOfRoot(path)
-  const slash = path.lastIndexOf('/')
-  return ancestorOfRoot(slash < 0 ? '' : path.slice(0, slash))
-}
-
 export interface RouteIRWalkResult {
   readonly files: RouteIRSourceFile[]
-  /** `tsconfig.json` / `jsconfig.json` files (path-alias inputs; never parsed as source). */
-  readonly configs: RouteIRSourceFile[]
   readonly truncated: RouteIRTruncation[]
 }
 
 /**
- * Which files a walk admits: `source` = parseable JS/TS or polyglot (py/go/java/rb/php/rs) sources (declarations,
- * minified bundles excluded); `declared_spec` = JSON / YAML documents that may declare an API (OpenAPI / Swagger).
+ * Which files a walk admits: `source` = parseable JS/TS sources (declarations, minified bundles excluded); `declared_spec` = JSON / YAML documents that may declare an API (OpenAPI / Swagger).
  */
 export type RouteIRFileKind = 'source' | 'declared_spec'
 
@@ -86,8 +68,6 @@ export const isDeclaredSpecPath = (path: string): boolean => DECLARED_SPEC_EXTS.
 function assertNever(x: never): never {
   throw new Error(`route-ir walker: unknown file kind ${String(x)}`)
 }
-
-const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
 type GlobToken =
   | { readonly t: 'lit'; readonly c: string }
@@ -193,23 +173,16 @@ const fsErrorCode = (error: unknown): string => (error as NodeJS.ErrnoException 
 
 class WalkBudget {
   readonly files: RouteIRSourceFile[] = []
-  readonly configs: RouteIRSourceFile[] = []
   readonly dropped = { maxFiles: 0, maxFileBytes: 0, maxTotalBytes: 0, maxDepth: 0 }
   totalBytes = 0
   readonly budget: RouteIRBudget
   constructor(budget: RouteIRBudget) { this.budget = budget }
 
-  /** Unreadable / malformed entries by cause (fs error code or `malformed_config`); bounded by distinct causes. */
+  /** Unreadable entries by fs error code; bounded by distinct causes. */
   readonly unreadable = new Map<string, number>()
   noteUnreadable(cause: string): void { this.unreadable.set(cause, (this.unreadable.get(cause) ?? 0) + 1) }
   /** Return an admitted file's bytes when its read fails after `admit()` charged them. */
   refund(size: number): void { this.totalBytes -= size }
-  /** tsconfig/jsconfig (JSONC): a syntactically broken config is recorded and withheld, never fed to alias resolution. */
-  admitConfig(path: string, content: string): void {
-    if (ts.parseConfigFileTextToJson(path, content).error) this.noteUnreadable('malformed_config')
-    else this.configs.push({ path, content })
-  }
-
   /** Admit one eligible source file of `size` bytes; returns false (and counts the drop) when over budget. */
   admit(size: number): boolean {
     if (size > this.budget.maxFileBytes) { this.dropped.maxFileBytes++; return false }
@@ -230,16 +203,12 @@ class WalkBudget {
   }
 }
 
-/**
- * Walk `root` (gitignore-aware, symlinks never followed) and read eligible sources within `budget`. `allowedRelRoots`
- * (root-relative, see {@link isPathInRelRoots}) prunes non-deployed workspace app trees before they count against `maxFiles`.
- */
+/** Walk `root` (gitignore-aware, symlinks never followed) and read eligible sources within `budget`. */
 export function walkRouteIRFiles(
   root: string,
   kind: RouteIRFileKind,
   budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
   signal?: AbortSignal,
-  allowedRelRoots?: readonly string[] | null,
 ): RouteIRWalkResult {
   const acc = new WalkBudget(budget)
   const visit = (relDir: string, depth: number, scopes: readonly IgnoreScope[]): void => {
@@ -259,22 +228,15 @@ export function walkRouteIRFiles(
       if (entry.isSymbolicLink()) continue
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
-        if (PRUNED_DIRS.has(entry.name) || NOISE_DIRS.has(entry.name) || !isPathInRelRoots(rel, allowedRelRoots, true)) continue
+        if (PRUNED_DIRS.has(entry.name) || NOISE_DIRS.has(entry.name)) continue
         if (isIgnored(local, rel, true)) continue
         if (depth + 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
         visit(rel, depth + 1, local)
         continue
       }
-      if (!entry.isFile() || !isPathInRelRoots(rel, allowedRelRoots, false) || isIgnored(local, rel, false)) continue
-      const isConfig = CONFIG_NAMES.has(entry.name)
-      if (!isConfig && !isRouteIRPath(rel, kind)) continue
+      if (!entry.isFile() || isIgnored(local, rel, false) || !isRouteIRPath(rel, kind)) continue
       let size: number
       try { size = statSync(join(abs, entry.name)).size } catch (error) { acc.noteUnreadable(fsErrorCode(error)); continue }
-      if (isConfig) {
-        if (size > budget.maxFileBytes) { acc.dropped.maxFileBytes++; continue }
-        try { acc.admitConfig(rel, readFileSync(join(abs, entry.name), 'utf8')) } catch (error) { acc.noteUnreadable(fsErrorCode(error)) }
-        continue
-      }
       if (!acc.admit(size)) continue
       try { acc.files.push({ path: rel, content: readFileSync(join(abs, entry.name), 'utf8') }) } catch (error) {
         acc.refund(size)
@@ -283,7 +245,7 @@ export function walkRouteIRFiles(
     }
   }
   visit('', 0, [])
-  return { files: acc.files, configs: acc.configs, truncated: acc.truncations() }
+  return { files: acc.files, truncated: acc.truncations() }
 }
 
 /** Apply the walker's eligibility + budget rules to in-memory sources (deterministic path order). */
@@ -299,12 +261,11 @@ export function selectRouteIRFiles(
   const acc = new WalkBudget(budget)
   for (const file of all) {
     const path = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
-    if (CONFIG_NAMES.has(baseName(path))) { acc.admitConfig(path, file.content); continue }
     if (!isRouteIRPath(path, kind)) continue
     if (path.split('/').length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })
   }
-  return { files: acc.files, configs: acc.configs, truncated: acc.truncations() }
+  return { files: acc.files, truncated: acc.truncations() }
 }
 
 /** Repo-relative POSIX form of a route-IR `sourceFile` (`./a/b.ts`, `<repoDir>/a/b.ts`, `a\\b.ts` -> `a/b.ts`). */
@@ -316,133 +277,4 @@ export function repoRelSourcePath(repoDir: string, path: string): string {
     .split('/')
     .filter(seg => seg && seg !== '.')
     .join('/')
-}
-
-const PACKAGE_MANIFESTS: readonly string[] = [
-  'package.json',
-  'pyproject.toml',
-  'go.mod',
-  'pom.xml',
-  'Cargo.toml',
-  'composer.json',
-]
-
-/** Nearest ancestor directory (repo-relative) of `rel` holding a package manifest; `''` when only the repo root does. */
-function packageRootOf(repoDir: string, rel: string, memo: Map<string, string>): string {
-  const segs = rel.split('/').slice(0, -1)
-  const seen: string[] = []
-  let found = ''
-  for (let n = segs.length; n > 0; n--) {
-    const dir = segs.slice(0, n).join('/')
-    const hit = memo.get(dir)
-    if (hit !== undefined) {
-      found = hit
-      break
-    }
-    seen.push(dir)
-    if (
-      PACKAGE_MANIFESTS.some(m => {
-        try {
-          return statSync(join(repoDir, dir, m)).isFile()
-        } catch {
-          return false
-        }
-      })
-    ) {
-      found = dir
-      break
-    }
-  }
-  for (const dir of seen)
-    memo.set(dir, found.length > 0 && (dir === found || dir.startsWith(`${found}/`)) ? found : '')
-  return found
-}
-
-/** Repo-walk budget the anchored entry pass may still spend (physical OOM ceilings, never a route-count cap). */
-export interface AnchoredEntryBudget {
-  readonly maxFiles: number
-  readonly maxTotalBytes: number
-  readonly maxFileBytes: number
-}
-
-/**
- * Anchored route-IR entry index: a bounded repo walk (alphabetical DFS) can exhaust its file / byte budget on sibling
- * monorepo packages before it reaches the server package every route-IR record points at, so each discovered entry
- * was dropped as `unresolvedEntrypoints`. Walk the package roots of the missing entry files first (their callees live
- * beside them), then read any still-missing entry file directly; only the physical per-file / total ceilings apply.
- */
-export function anchorRouteIrEntryFiles<F extends { readonly rel: string }>(
-  repoDir: string,
-  index: { readonly files: readonly F[]; readonly bytesRead: number },
-  entryFiles: readonly string[],
-  budget: AnchoredEntryBudget,
-  walk: (
-    absDir: string,
-    left: AnchoredEntryBudget,
-  ) => { readonly files: readonly F[]; readonly bytesRead: number },
-  fileOf: (rel: string, text: string) => F | null,
-): { readonly files: F[]; readonly anchoredFiles: number } {
-  const out = new Map(index.files.map(f => [f.rel, f] as const))
-  const isMissing = (rel: string): boolean =>
-    !out.has(rel) && rel.length > 0 && !rel.split('/').includes('..')
-  const missing = [...new Set(entryFiles)].filter(isMissing)
-  if (missing.length === 0) return { files: [...out.values()], anchoredFiles: 0 }
-  let bytes = index.bytesRead,
-    added = 0
-  const memo = new Map<string, string>(),
-    weight = new Map<string, number>()
-  for (const rel of missing) {
-    const root = packageRootOf(repoDir, rel, memo)
-    if (root) weight.set(root, (weight.get(root) ?? 0) + 1)
-  }
-  const roots = [...weight.keys()].sort(
-    (a, b) => weight.get(b)! - weight.get(a)! || (a < b ? -1 : 1),
-  )
-  for (const root of roots) {
-    if (!missing.some(isMissing)) break
-    const left = {
-      ...budget,
-      maxFiles: budget.maxFiles - out.size,
-      maxTotalBytes: budget.maxTotalBytes - bytes,
-    }
-    if (left.maxFiles <= 0 || left.maxTotalBytes <= 0) break
-    const sub = walk(join(repoDir, root), left)
-    bytes += sub.bytesRead
-    for (const f of sub.files) {
-      const rel = `${root}/${f.rel}`
-      if (!out.has(rel)) {
-        out.set(rel, { ...f, rel })
-        added++
-      }
-    }
-  }
-  let realRoot: string
-  try {
-    realRoot = realpathSync(repoDir)
-  } catch {
-    return { files: [...out.values()], anchoredFiles: added }
-  }
-  for (const rel of missing.filter(isMissing)) {
-    let size: number
-    try {
-      const st = lstatSync(join(repoDir, rel))
-      if (!st.isFile() || !realpathSync(join(repoDir, rel)).startsWith(`${realRoot}/`)) continue
-      size = st.size
-    } catch {
-      continue
-    }
-    if (size > budget.maxFileBytes || bytes + size > budget.maxTotalBytes) continue
-    let text: string
-    try {
-      text = readFileSync(join(repoDir, rel), 'utf8')
-    } catch {
-      continue
-    }
-    const file = text.includes('\u0000') ? null : fileOf(rel, text)
-    if (!file) continue
-    bytes += text.length
-    out.set(rel, file)
-    added++
-  }
-  return { files: [...out.values()], anchoredFiles: added }
 }

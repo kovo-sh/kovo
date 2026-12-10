@@ -22,13 +22,9 @@ const PROVEN_CONFIDENCE = 0.9
 /** Version marker of an OpenAPI 3.x / Swagger 2.0 document (JSON or YAML key followed by a version literal). */
 const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*["']?\d/m
 
-/** Where the declared documents come from: a repo root walk (deployed-root scoped) or an in-memory source set. */
+/** Where the declared documents come from: a repo root walk or an in-memory source set. */
 export type DeclaredSpecSource =
-  | {
-      readonly kind: 'root'
-      readonly root: string
-      readonly allowedRelRoots: readonly string[] | null
-    }
+  | { readonly kind: 'root'; readonly root: string }
   | {
       readonly kind: 'files'
       readonly files: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string>
@@ -72,13 +68,7 @@ function slotsOf(
 function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
   switch (source.kind) {
     case 'root':
-      return walkRouteIRFiles(
-        source.root,
-        'declared_spec',
-        DEFAULT_ROUTE_IR_BUDGET,
-        signal ?? undefined,
-        source.allowedRelRoots,
-      )
+      return walkRouteIRFiles(source.root, 'declared_spec', DEFAULT_ROUTE_IR_BUDGET, signal ?? undefined)
     case 'files':
       return selectRouteIRFiles(source.files, 'declared_spec', DEFAULT_ROUTE_IR_BUDGET)
     default: {

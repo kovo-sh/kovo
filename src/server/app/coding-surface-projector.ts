@@ -302,7 +302,7 @@ function projectStaticLayers(
     throw new Error(`coding surface: repository root is not readable (${code})`, { cause: err })
   }
   const ir = extractDeclaredRouteIR({
-    source: { kind: 'root', root: repoDir, allowedRelRoots: null },
+    source: { kind: 'root', root: repoDir },
     signal: null,
   })
   const routeFiles = new Set(ir.records.map(r => r.sourceFile)).size
