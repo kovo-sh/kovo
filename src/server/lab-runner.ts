@@ -166,10 +166,10 @@ export const MAX_LAB_CPUS = 4.0
 export const DEFAULT_LAB_PIDS_LIMIT = 128
 export const MAX_LAB_PIDS_LIMIT = 512
 /** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
-export const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
-export const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
+const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
+const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
 /** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts, seed command. */
-export const LAB_BOOT_OVERHEAD_MS = 120_000
+const LAB_BOOT_OVERHEAD_MS = 120_000
 
 /**
  * Whole-boot deadline for `startLabTarget`, derived from the operator's lab budgets so the outer boot signal never
