@@ -1,12 +1,12 @@
 /**
  * Live persona auth liveness gate (`PERSONA_AUTH_DEAD`): a loopback `127.0.0.1` target proves that a credentialed
  * persona whose session the target refuses (401, or redirected exactly like an anonymous caller) fails the cell
- * before any engine / LLM call, while a live session (200) passes, a public URL never reads as dead, and one
- * `--persona-refresh-hook` run revives a dead persona. The real `scripts/arena-race.ts` binary is spawned end to end
+ * before any engine / LLM call, while a live session (200) passes and a public URL never reads as dead (no in-race
+ * refresh: a dead persona fails fast). The real `scripts/arena-race.ts` binary is spawned end to end
  * for the dead-session case; reports carry persona handles + HTTP status only, never the credential.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -80,13 +80,12 @@ async function gate(o: {
   readonly baseUrl: string
   readonly checkPath: string | null
   readonly personas: () => Readonly<Record<string, RuntimePersonaWire>>
-  readonly refreshHook?: string
 }) {
   const notes: string[] = []
   const cell = await gatePersonaAuthCell({
     step: STEP,
     baseUrl: o.baseUrl,
-    config: { checkPath: o.checkPath, refreshHook: o.refreshHook ?? null },
+    config: { checkPath: o.checkPath },
     loadPersonas: o.personas,
     startedMs: Date.now(),
     note: n => notes.push(n),
@@ -218,33 +217,6 @@ describe('arena persona auth liveness gate', () => {
     assert.equal(t.hits(), before, 'anonymous-only persona maps send no probe')
   })
 
-  it('runs the persona refresh hook once with the dead handles, then re-probes reloaded personas', async () => {
-    const t = await listenTarget()
-    const dir = tempDir()
-    const file = join(dir, 'personas.json')
-    writeFileSync(file, JSON.stringify({ owner: bearer(DEAD) }))
-    const fresh = JSON.stringify({ owner: bearer(LIVE) })
-    const hook =
-      `test "$KOVO_ARENA_DEAD_PERSONAS" = owner && test "$KOVO_ARENA_TARGET" = app && ` +
-      `printf '%s' '${fresh}' > '${file}'`
-    const load = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, RuntimePersonaWire>
-    const revived = await gate({
-      baseUrl: t.url,
-      checkPath: '/api/me',
-      personas: load,
-      refreshHook: hook,
-    })
-    assert.equal(revived.cell, null)
-    writeFileSync(file, JSON.stringify({ owner: bearer(DEAD) }))
-    const failed = await gate({
-      baseUrl: t.url,
-      checkPath: '/api/me',
-      personas: load,
-      refreshHook: 'exit 3',
-    })
-    assert.equal(failed.cell?.stopReason, 'persona_auth_dead')
-  })
-
   it('real arena-race process: a dead persona fails the cell before the engine binds, secret-free', async () => {
     const t = await listenTarget()
     const { code, stderr, stdout, out } = await runArena(t.url, ['--auth-check-path', '/api/me'])
@@ -312,3 +284,16 @@ async function runArena(url: string, extra: readonly string[]) {
   const [code] = (await once(child, 'close')) as [number | null]
   return { code, stderr, stdout, out }
 }
+
+describe('arena-race retired operator hooks (real process)', () => {
+  it('rejects --persona-refresh-hook / --restart-hook / --health-path / --cell-timeout-sec with usage exit 2', () => {
+    for (const flag of ['--persona-refresh-hook', '--restart-hook', '--health-path', '--cell-timeout-sec']) {
+      const r = spawnSync(process.execPath, [ARENA, '--engines', 'coordinator', '--apps', 'a', flag, '5'], {
+        encoding: 'utf8',
+        timeout: 15_000,
+      })
+      assert.equal(r.status, 2, `${flag}: ${r.stderr}`)
+      assert.match(r.stderr, new RegExp(`unknown argument ${flag}`))
+    }
+  })
+})

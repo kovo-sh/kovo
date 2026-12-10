@@ -5,7 +5,7 @@
  *
  *   - `settleOrStrand` / `runCellTeardown`: an await whose promise can no longer settle fails with
  *     `ArenaCellStrandedError` on `beforeExit` instead of Node's `exit=13`; teardown runs every step regardless.
- *   - `--timeout-sec <n>` (alias `--cell-timeout-sec`): a per-cell wall-clock deadline. When it fires the cell stops
+ *   - `--timeout-sec <n>`: a per-cell wall-clock deadline. When it fires the cell stops
  *     with `stopReason: 'wall_clock'` (a clock stop, never `PREMATURE_NON_BUDGET_STOP`).
  *   - `SIGTERM` / `SIGINT` (`process.once`; a second signal keeps Node's default kill): the running cell stops with
  *     `stopReason: 'signal'` and no further cell starts.
@@ -213,7 +213,7 @@ export async function runCellTeardown(
 export type ArenaStopReason = 'wall_clock' | 'signal'
 
 const STOP_SIGNALS = ['SIGTERM', 'SIGINT'] as const
-const TIMEOUT_FLAGS: ReadonlySet<string> = new Set(['--timeout-sec', '--cell-timeout-sec'])
+const TIMEOUT_FLAG = '--timeout-sec'
 const REJECTED_PREFIX = 'kernel.rejected.'
 
 /** Host runtime surface a stopped cell is read from (the in-process `createKovoScanRuntime` result). */
@@ -368,7 +368,7 @@ export interface ArenaCellStop {
 
 /** Race-level stop owner: one per `main()` run; `dispose()` removes the signal handlers. */
 export interface ArenaRaceStop {
-  /** Strip `--timeout-sec <n>` / `--cell-timeout-sec <n>` (arms the per-cell deadline); returns the rest of argv. */
+  /** Strip `--timeout-sec <n>` (arms the per-cell deadline); returns the rest of argv. */
   parseArgs(argv: readonly string[]): string[]
   /** `true` once SIGTERM / SIGINT reached the race: no further cell starts. */
   interrupted(): boolean
@@ -402,7 +402,7 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       const rest: string[] = []
       for (let i = 0; i < argv.length; i++) {
         const a = argv[i]!
-        if (!TIMEOUT_FLAGS.has(a)) {
+        if (a !== TIMEOUT_FLAG) {
           rest.push(a)
           continue
         }

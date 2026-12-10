@@ -111,8 +111,6 @@ export interface MatrixArgs {
   nonCertifyingReason?: string | null
   /** Optional ledger JSONL path to promote validated per-run rows into (`--ledger [path]`). */
   ledgerPath?: string | null
-  /** Optional target ledger path to promote validated per-run rows into (`--promote-ledger`). */
-  promoteLedgerPath?: string | null
   /** Escape hatch for ad-hoc scratch/dry-runs: disable default per-run ledger emission. */
   noLedger?: boolean
   help: boolean
@@ -306,9 +304,9 @@ export function parseMatrixArgs(
   const known = new Set([
     'apps', 'seeds', 'modes', 'budget-usd', 'max-duration-ms', 'concurrency',
     'out-dir', 'data-dir', 'no-llm', 'verifier', 'keep-data-dirs', 'smoke',
-    'timeout-ms', 'min-free-gb', 'max-workers', 'no-warm-workers', 'warm-workers',
-    'no-model-gate', 'model-gate', 'max-inflight-streams',
-    'held-out', 'certify', 'allow-burned-dev', 'ledger', 'promote-ledger', 'no-ledger', 'help',
+    'timeout-ms', 'min-free-gb', 'max-workers', 'no-warm-workers',
+    'no-model-gate', 'max-inflight-streams',
+    'held-out', 'certify', 'allow-burned-dev', 'ledger', 'no-ledger', 'help',
   ])
   for (const key of Object.keys(flags)) if (!known.has(key)) fail(`unknown flag --${key}`)
 
@@ -318,15 +316,12 @@ export function parseMatrixArgs(
   const certifyFlag = flags.certify === true
   const allowBurnedDev = flags['allow-burned-dev'] === true
   const noLedger = flags['no-ledger'] === true
-  if (noLedger && (flags.ledger !== undefined || flags['promote-ledger'] !== undefined)) {
-    fail('--no-ledger cannot be combined with --ledger or --promote-ledger')
+  if (noLedger && flags.ledger !== undefined) {
+    fail('--no-ledger cannot be combined with --ledger')
   }
   const ledgerPath = flags.ledger === true
     ? DEFAULT_LEDGER_PATH
     : (typeof flags.ledger === 'string' ? flags.ledger : null)
-  const promoteLedgerPath = flags['promote-ledger'] === true
-    ? DEFAULT_LEDGER_PATH
-    : (typeof flags['promote-ledger'] === 'string' ? flags['promote-ledger'] : null)
 
   const stringFlag = (key: string): string | undefined => (typeof flags[key] === 'string' ? flags[key] as string : undefined)
   const boolFlag = (key: string): boolean => flags[key] === true
@@ -394,8 +389,8 @@ export function parseMatrixArgs(
   const maxActiveWorkers = stringFlag('max-workers') === undefined
     ? (Number(env.KOVO_MATRIX_MAX_WORKERS) >= 1 ? Math.floor(Number(env.KOVO_MATRIX_MAX_WORKERS)) : DEFAULT_MAX_ACTIVE_WORKERS)
     : parsePositiveInt(stringFlag('max-workers')!, '--max-workers', 256)
-  const warmWorkers = boolFlag('warm-workers') || (!boolFlag('no-warm-workers') && !envFlagDisabled(env, 'KOVO_WARM_WORKERS'))
-  const modelGate = boolFlag('model-gate') || (!boolFlag('no-model-gate') && !envFlagDisabled(env, 'KOVO_MODEL_GATE'))
+  const warmWorkers = !boolFlag('no-warm-workers') && !envFlagDisabled(env, 'KOVO_WARM_WORKERS')
+  const modelGate = !boolFlag('no-model-gate') && !envFlagDisabled(env, 'KOVO_MODEL_GATE')
   const maxInFlightStreams = stringFlag('max-inflight-streams') === undefined
     ? defaultMaxInFlightStreams(env)
     : parsePositiveInt(stringFlag('max-inflight-streams')!, '--max-inflight-streams', 256)
@@ -456,7 +451,6 @@ export function parseMatrixArgs(
     certifying,
     nonCertifyingReason,
     ledgerPath,
-    promoteLedgerPath,
     ...(noLedger ? { noLedger: true } : {}),
     help,
   }
@@ -612,6 +606,8 @@ export function cellChildArgs(cell: MatrixCell, args: MatrixArgs): string[] {
     '--max-duration-ms', String(args.maxDurationMs),
     '--out-dir', dir,
     '--verifier', args.verifier,
+    // The matrix writes the authoritative per-run ledger rows from collected cells; a child row is a double write.
+    '--no-ledger',
   ]
   if (cell.seedSet === 'held-out') childArgs.push('--held-out')
   if (args.noLlm) {
@@ -951,7 +947,6 @@ Flags:
   --certify               require >= ${CERTIFYING_MIN_HELDOUT_SEEDS} fresh unburned held-out seeds (refuses --smoke/--allow-burned-dev)
   --allow-burned-dev      dev-2 debugging only: allow seeds in BURNED_SEEDS (stamps certifying=false)
   --ledger [path]         promote validated per-run rows to committed ledger (default: ${DEFAULT_LEDGER_PATH})
-  --promote-ledger [path] alias for --ledger [path]
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
   --modes m,...           ${MATRIX_KNOWN_MODES.join(' | ')} (default: grey-box)
   --budget-usd <n>        per-cell USD budget (default: ${DEFAULT_MATRIX_BUDGET_USD})
@@ -1027,7 +1022,6 @@ export function writeAgenticMatrixLedgerRows(input: {
   runId?: string
   runsDir?: string
   ledgerPath?: string | null
-  promoteLedgerPath?: string | null
   noLedger?: boolean
   repoRoot?: string
 }): { perRunPath: string; rows: LedgerRow[] } {
@@ -1105,7 +1099,7 @@ export function writeAgenticMatrixLedgerRows(input: {
     perRunPath = appended.path
     rows.push(appended.row)
   }
-  const promoteTarget = input.promoteLedgerPath ?? input.ledgerPath
+  const promoteTarget = input.ledgerPath
   if (promoteTarget && perRunPath) {
     promoteLedgerRows(perRunPath, {
       targetLedgerPath: promoteTarget,
@@ -1224,7 +1218,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     const outPath = resolve(args.outDir, 'matrix.json')
     writeFileSync(outPath, `${JSON.stringify(matrix, null, 2)}\n`, { mode: 0o600 })
     // Default per-run ledger writing (gitignored benchmarks/results/runs/<run-id>.jsonl);
-    // explicit promotion to committed ledger via --promote-ledger (or legacy --ledger).
+    // explicit promotion to committed ledger via --ledger [path].
     writeAgenticMatrixLedgerRows({
       results,
       recordedAt: matrix.generatedAt,
@@ -1235,7 +1229,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       effectiveConfig,
       certifying: Boolean(args.certifying),
       ledgerPath: args.ledgerPath,
-      promoteLedgerPath: args.promoteLedgerPath,
       noLedger: args.noLedger,
     })
     process.stdout.write(`[matrix] ${results.length} cell(s) -> ${outPath}\n`)
