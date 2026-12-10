@@ -19,6 +19,8 @@
  *     (lower the baseline with `--update-baseline`).
  *   - `TOMBSTONE` — retired identifiers (`tombstones` in the ratchet JSON) may never reappear as an identifier,
  *     property name, or string literal anywhere in the scanned tree. Absolute, never ratcheted.
+ *   - Base-relative ratchet — with `KOVO_GATE_BASE_REF` set, the committed ratchet may not raise any allowance (ledger
+ *     conserved mass) or drop any tombstone relative to the base ref's ratchet (`scripts/lib/ratchet-base-compare.ts`).
  *
  * Exemption: a regex / word list tagged `// @syntactic-regex: <rfc|wire-grammar|canary|redaction|lexer>` (same
  * line or the contiguous comment block directly above) is exempt ONLY inside `SYNTACTIC_ALLOWLIST` (codec,
@@ -33,9 +35,12 @@
  * Exit codes: 0 = PASS, 1 = violations / refused update, 2 = usage/IO error.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { loadRepoMoveLedger } from './lib/path-aliases.ts'
+import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
 
 export type SemanticRuleId = 'NO-SEMANTIC-REGEX' | 'NO-SEMANTIC-WORDLIST-MATCHER'
 export type SemanticInvariantId = SemanticRuleId | 'MONOTONIC-RATCHET' | 'TOMBSTONE'
@@ -326,13 +331,35 @@ function collectTsFiles(dirPath: string, relPrefix: string, out: string[]): void
 export const DEFAULT_BASELINE_REL = 'scripts/semantic-regex-ratchet.json'
 export const EMPTY_RATCHET: SemanticRatchet = Object.freeze({ version: 1, tombstones: [], files: {} })
 
-export function loadRatchet(path: string): SemanticRatchet | null {
-  if (!existsSync(path)) return null
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<SemanticRatchet>
+function parseRatchet(text: string, label: string): SemanticRatchet {
+  const parsed = JSON.parse(text) as Partial<SemanticRatchet>
   if (parsed.version !== 1 || typeof parsed.files !== 'object' || parsed.files === null) {
-    throw new Error(`malformed semantic regex ratchet: ${path}`)
+    throw new Error(`malformed semantic regex ratchet: ${label}`)
   }
   return { version: 1, description: parsed.description, tombstones: Array.isArray(parsed.tombstones) ? parsed.tombstones : [], files: parsed.files }
+}
+
+export function loadRatchet(path: string): SemanticRatchet | null {
+  return existsSync(path) ? parseRatchet(readFileSync(path, 'utf8'), path) : null
+}
+
+/** Per-rule count tables keyed by repo-relative path (ledger-resolvable) for the base-relative comparison. */
+function ratchetCountTable(ratchet: SemanticRatchet): Record<string, Record<string, number>> {
+  return Object.fromEntries(RULES.map(rule => [
+    rule,
+    Object.fromEntries(
+      Object.entries(ratchet.files).flatMap(([rel, perRule]) => (perRule[rule] ? [[`src/server/${rel}`, perRule[rule]]] : [])),
+    ),
+  ]))
+}
+
+/** Allowances raised (and absolute tombstones dropped) by the branch's ratchet relative to the base ref's ratchet. */
+function raisedAboveBase(base: SemanticRatchet, candidate: SemanticRatchet, ledger: PathMoveLedger): string[] {
+  const kept = new Set(candidate.tombstones.map(t => t.identifier))
+  return [
+    ...base.tombstones.filter(t => !kept.has(t.identifier)).map(t => `tombstone '${t.identifier}' removed (tombstones are absolute)`),
+    ...raisedCountTables(ratchetCountTable(base), ratchetCountTable(candidate), ledger),
+  ]
 }
 
 const RULES: readonly SemanticRuleId[] = ['NO-SEMANTIC-REGEX', 'NO-SEMANTIC-WORDLIST-MATCHER']
@@ -455,6 +482,24 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   } catch (err) {
     console.error(`check-no-semantic-regex: ${err instanceof Error ? err.message : String(err)}`)
     return 2
+  }
+  if (!update) {
+    let ledger: PathMoveLedger
+    try {
+      ledger = loadRepoMoveLedger(root)
+    } catch (err) {
+      console.error(`check-no-semantic-regex: ${err instanceof Error ? err.message : String(err)}`)
+      return 2
+    }
+    const gate = enforceBaseRatchet({
+      root,
+      baselineRel: relative(root, baselinePath),
+      candidate: ratchet,
+      parse: parseRatchet,
+      compare: (base, candidate) => raisedAboveBase(base, candidate, ledger),
+    })
+    for (const m of gate.messages) console.error(`check-no-semantic-regex: ${m}`)
+    if (gate.exitCode !== 0) return gate.exitCode
   }
   if (ratchet === null && !(update && forceInit)) {
     console.error(`check-no-semantic-regex: ratchet ${baselinePath} missing (bootstrap with --update-baseline --force-init)`)

@@ -27,14 +27,19 @@
  * Text metrics skip whole-line comments (`//`, `/*`, ` *`); telemetry counts raw physical lines. Counts below baseline
  * are reported as lowerable (PASS); `--update-baseline` rewrites the baseline to the current counts and refuses
  * (exit 1) while any count exceeds its allowance. A missing baseline is only bootstrapped by `--update-baseline`.
+ * With `KOVO_GATE_BASE_REF` set, the committed baseline may not raise any allowance relative to the base ref's baseline
+ * (ledger conserved mass; `scripts/lib/ratchet-base-compare.ts`), so new hits cannot be baselined in the same diff.
  *
  *   node scripts/check-architecture-ratchets.ts [--json] [--root <repo>] [--baseline <file>] [--update-baseline]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { scanLegacyBans, type LegacyBanHit } from './lib/architecture-legacy-bans.ts'
+import { loadRepoMoveLedger } from './lib/path-aliases.ts'
+import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const TAG = 'check-architecture-ratchets'
@@ -252,7 +257,11 @@ export function checkArchitectureRatchets(root: string, baseline: RatchetCounts)
 }
 
 export function readBaseline(path: string): RatchetCounts {
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<RatchetBaseline>
+  return parseBaseline(readFileSync(path, 'utf8'), path)
+}
+
+function parseBaseline(text: string, path: string): RatchetCounts {
+  const raw = JSON.parse(text) as Partial<RatchetBaseline>
   if (raw.version !== 1) throw new Error(`${path}: expected version 1`)
   const out = emptyCounts()
   for (const metric of METRICS) {
@@ -326,6 +335,24 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return 1
   }
   const bootstrap = !existsSync(baselinePath)
+  if (!update) {
+    let ledger: PathMoveLedger
+    try {
+      ledger = loadRepoMoveLedger(root)
+    } catch (err) {
+      console.error(`${TAG}: ${(err as Error).message}`)
+      return 2
+    }
+    const gate = enforceBaseRatchet({
+      root,
+      baselineRel: relative(root, baselinePath),
+      candidate: baseline,
+      parse: parseBaseline,
+      compare: (base, candidate) => raisedCountTables(base, candidate, ledger),
+    })
+    for (const m of gate.messages) console.error(`${TAG}: ${m}`)
+    if (gate.exitCode !== 0) return gate.exitCode
+  }
   const report = checkArchitectureRatchets(root, bootstrap ? scanArchitecture(root).counts : baseline)
   if (update) {
     if (!report.ok) {
