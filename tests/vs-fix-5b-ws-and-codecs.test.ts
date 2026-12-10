@@ -126,6 +126,7 @@ const wireOptions = (over: Partial<Parameters<typeof defaultWsTransport>[3]> = {
   maxBytes: 64 * 1024,
   timeoutMs: 3_000,
   rejectUnauthorized: true,
+  egress: { proxy: null, mtls: null },
   ...over,
 })
 

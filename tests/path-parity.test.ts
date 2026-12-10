@@ -246,6 +246,8 @@ interface ParityCase {
     hop2TargetOverride?: { origin?: string; method?: string; pathAndQuery?: string }
     preChainControlIds?: string[]
     postChainReadbackIds?: string[]
+    /** Dedicated foreign-owner readbacks (`terminalImpact.textExportCorroborationExchangeIds`); never hop members. */
+    textExportCorroborationIds?: string[]
     modeAFailureExchangeId?: string
     replayMode?: 'fresh_clean_replay' | 'one_shot_transcript'
     terminalExchangeId?: string
@@ -806,13 +808,17 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
   }
 
   let receipt: CompositeProofReceipt
+  const corrob = comp.textExportCorroborationIds ?? []
+  const corrobImpact = corrob.length > 0 ? { textExportCorroborationExchangeIds: corrob } : {}
   if (comp.singleHop) {
     const termExId = comp.terminalExchangeId ?? c.exchanges[c.exchanges.length - 1]!.id
     const termEx = c.exchanges.find(e => e.id === termExId) ?? c.exchanges[c.exchanges.length - 1]!
     const preCtrls = comp.preChainControlIds ?? c.exchanges.filter(e => e.arm === 'control').map(e => e.id)
     const postRbIds = comp.postChainReadbackIds ?? []
     const modeAFailId = comp.modeAFailureExchangeId
-    const hopExIds = c.exchanges.filter(e => !preCtrls.includes(e.id) && !postRbIds.includes(e.id) && e.id !== modeAFailId).map(e => e.id)
+    const hopExIds = c.exchanges
+      .filter(e => !preCtrls.includes(e.id) && !postRbIds.includes(e.id) && e.id !== modeAFailId && !corrob.includes(e.id))
+      .map(e => e.id)
     receipt = {
       chainId: comp.chainId,
       terminalVulnClass: comp.terminalVulnClass,
@@ -842,6 +848,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
         ...(comp.v8OracleInput ? { oracleFamily: comp.v8OracleInput.family, oracleInput: comp.v8OracleInput.rawInput } : {}),
         preChainControlExchangeIds: preCtrls,
         postChainReadbackExchangeIds: postRbIds,
+        ...corrobImpact,
         ...(modeAFailId ? { modeAFailureExchangeId: modeAFailId } : {}),
       },
       replayMode: comp.replayMode ?? 'fresh_clean_replay',
@@ -863,7 +870,10 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
             method: comp.hop1TargetOverride?.method ?? hop1.method,
             pathAndQuery: comp.hop1TargetOverride?.pathAndQuery ?? hop1.pathAndQuery,
           },
-          exchangeIds: [hop1.id, ...c.exchanges.filter(e => e.id.startsWith('hop1_') && e.id !== 'hop1_ex').map(e => e.id)],
+          exchangeIds: [
+            hop1.id,
+            ...c.exchanges.filter(e => e.id.startsWith('hop1_') && e.id !== 'hop1_ex' && !corrob.includes(e.id)).map(e => e.id),
+          ],
           oobEventIds: [],
           browserTraceIds: [],
           claimedDelta: 'Minted cross-tenant capability handle.',
@@ -906,6 +916,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
         ...(comp.v8OracleInput ? { oracleFamily: comp.v8OracleInput.family, oracleInput: comp.v8OracleInput.rawInput } : {}),
         preChainControlExchangeIds: comp.preChainControlIds ?? (hop2Ctl ? [hop2Ctl.id] : []),
         postChainReadbackExchangeIds: comp.postChainReadbackIds ?? [],
+        ...corrobImpact,
         ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
       },
       replayMode: comp.replayMode ?? 'fresh_clean_replay',

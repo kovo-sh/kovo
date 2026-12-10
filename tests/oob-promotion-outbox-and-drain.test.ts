@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 
 import type { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
@@ -189,7 +190,7 @@ describe('DA2-L08 P0-1 claim-once OOB promotion outbox', () => {
   test('a deleted run drops the batch (nothing to persist to) and run deletion clears the outbox', () => {
     const gone = harness({
       runLookup: () => {
-        throw new Error('Run not found: run-da2-outbox')
+        throw new RunNotFoundError()
       },
     })
     assert.equal(gone.verifier.convertOobPromotions(RUN_ID, latePromotion()), 0)

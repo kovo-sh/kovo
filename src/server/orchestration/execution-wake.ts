@@ -67,26 +67,6 @@ export abstract class ExecutionWake extends ExecutionScheduling {
       if (!this.currentCoordinator(runId, task)) task.controller.abort()
     }
 
-    // Slice 3: stop the concurrent deterministic lane as soon as its run leaves investigation or
-    // is no longer authorized. Tracked via maintenanceTasks; Phase-3 gates on the settle promise.
-    for (const [runId, lane] of this.agenticLaneJobs) {
-      try {
-        const current = this.storage.run(runId)
-        const active =
-          current.status === 'running' &&
-          (current.phase === 'investigation' ||
-            (Boolean(lane.allowThreatModelPhase) && current.phase === 'threat_model'))
-        if (!active) this.trackMaintenance(this.abortAgenticLane(current, 'run left investigation'))
-      } catch {
-        try {
-          lane.controller.abort(new Error('run unavailable'))
-        } catch {
-          /* already aborted */
-        }
-        this.agenticLaneJobs.delete(runId)
-      }
-    }
-
     // Stop background login-persona session refreshers for any run that paused, stopped, failed, or completed
     for (const runId of [...this.runAuthStarted.keys()]) {
       try {

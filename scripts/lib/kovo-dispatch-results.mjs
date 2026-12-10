@@ -285,7 +285,7 @@ export function parseMergeBatchResult(
 }
 
 /**
- * Land the green branches of a deferred --batch --auto-merge run: >= 2 -> ONE merge-batch.mjs under the
+ * Land the green branches of a deferred --batch auto-merge run: >= 2 -> ONE merge-batch.mjs under the
  * repo-wide merge lock (one gate + O(log N) bisect); 1 -> merge-stream.sh WITHOUT the outer lock (it
  * pre-gates speculatively and locks only to land). When the repo has no
  * merge-batch.mjs yet, falls back to serial merge-stream.sh calls with an explicit MERGE_BATCH_UNAVAILABLE.

@@ -28,6 +28,7 @@ import {
   resolveCompositeTerminalExchange,
   summarizeCtrlRejectReasons,
 } from './composite-terminal.ts'
+import { textExportCorroborationCitationError as corrobErr } from './kernel/support/text-export-evidence.ts'
 import {
   enforceAutoDagEdgesOnly,
   evaluateCompositeChainCompletenessGuard,
@@ -287,6 +288,7 @@ export const terminalImpactSchema = z
     oracleInput: z.record(z.string(), z.unknown()).optional(),
     preChainControlExchangeIds: idList(16),
     postChainReadbackExchangeIds: idList(16),
+    textExportCorroborationExchangeIds: z.array(receiptIdSchema).max(16).optional(),
     modeAFailureExchangeId: optId,
   })
   .transform(ti => {
@@ -987,7 +989,8 @@ function verifyCitations(
   idx: IndexedTranscript,
   signingKey?: string,
 ): StrOpt {
-  const { entriesById, oobById, tracesById, pollsById } = idx
+  const { entriesById, oobById, tracesById, pollsById } = idx,
+    cited = new Set<string>()
   const chk = <T extends HostSignableRecord>(
     ids: StrArr,
     map: Map<string, T>,
@@ -995,6 +998,7 @@ function verifyCitations(
   ): StrOpt => {
     for (const id of ids) {
       const rec = map.get(id)
+      cited.add(id)
       if (!rec) return `Receipt cites ${label} "${id}" absent from host transcript.`
       if (signingKey && !verifyHostRecordSignature(rec, signingKey))
         return `Host signature verification failed for ${label} "${id}".`
@@ -1025,7 +1029,8 @@ function verifyCitations(
           : null
     if (err) return err
   }
-  const ti = receipt.terminalImpact
+  const ti = receipt.terminalImpact,
+    tc = ti.textExportCorroborationExchangeIds ?? []
   return (
     chk(ti.preChainControlExchangeIds, entriesById, 'pre-chain control') ??
     chk(ti.postChainReadbackExchangeIds, entriesById, 'post-chain readback') ??
@@ -1035,7 +1040,9 @@ function verifyCitations(
     (ti.modeAFailureExchangeId
       ? chk([ti.modeAFailureExchangeId], entriesById, 'Mode-A failure')
       : null) ??
-    chkProof(ti.proofReceipt, 'terminal proofReceipt')
+    chkProof(ti.proofReceipt, 'terminal proofReceipt') ??
+    corrobErr(tc, cited, entriesById) ??
+    chk(tc, entriesById, 'text-export corroboration')
   )
 }
 export function deriveSignedTerminalOrigin(
@@ -1687,6 +1694,7 @@ function buildReceiptCtx(
     nonTermExs,
     nonTermSet: new Set(nonTermExs.map(e => e.exchangeId).filter(id => !termHopSet.has(id))),
     upExs: nonTermExs.filter(e => isExecArm(e) && is2xx(e.step.status)),
+    corrobExs: (ti.textExportCorroborationExchangeIds ?? []).map(id => exOf(id)!).filter(Boolean),
     rawIn,
     mintedIds,
     exOf,
@@ -3274,6 +3282,7 @@ function verifyTerminalImpactGate(
       hasVerifiedMultiHopTermEdge: c.r.hops.length >= 2 && hasExpEdge,
       tenantAliases: c.alias.tenantAliases,
       hasCleanDeniedTerminalControl: cleanDeniedCtrl,
+      textExportCorroborationEntries: c.corrobExs,
     })
   let {
     ownTenantOnly,
@@ -3282,6 +3291,14 @@ function verifyTerminalImpactGate(
     crossTenantSatisfied,
     readOnlyMetadataImpact,
   } = disclose(isStub)
+  const redisclose = (stub: boolean, cleanDeniedCtrl = false): void => {
+    ;({
+      ownTenantOnly,
+      hasForeignTenantData: foreignData,
+      reflectedTenantOnly,
+      crossTenantSatisfied,
+    } = disclose(stub, cleanDeniedCtrl))
+  }
   const termStEdges = c.ves.filter(
     ve => ve.verified && ve.kind === 'state_transition_binding' && ve.toHopId === termHop.hopId,
   )
@@ -3320,14 +3337,7 @@ function verifyTerminalImpactGate(
     tgtTenant,
     ctrlCtx,
     isBoundSemDenial,
-    {
-      termRawActor,
-      termAuthd,
-      termMintedCred,
-      termAblationIds,
-      hasExpEdge,
-      foreignData,
-    },
+    { termRawActor, termAuthd, termMintedCred, termAblationIds, hasExpEdge, foreignData },
   )
   const withExMap =
     <T>(fn: (rb: Ex, t: T, m: ReadonlyMap<string, Ex>) => boolean) =>
@@ -3388,21 +3398,10 @@ function verifyTerminalImpactGate(
     !isMintReadback(termEx)
   ) {
     isStub = false
-    ;({
-      ownTenantOnly,
-      hasForeignTenantData: foreignData,
-      reflectedTenantOnly,
-      crossTenantSatisfied,
-    } = disclose(false))
+    redisclose(false)
   }
-  if (termEx && !foreignData && isCleanDeniedExactTextTerminalControl(effCtrlView, termEx)) {
-    ;({
-      ownTenantOnly,
-      hasForeignTenantData: foreignData,
-      reflectedTenantOnly,
-      crossTenantSatisfied,
-    } = disclose(isStub, true))
-  }
+  if (termEx && !foreignData && isCleanDeniedExactTextTerminalControl(effCtrlView, termEx))
+    redisclose(isStub, true)
   const v8Default = customOk
     ? null
     : dispatchDefaultV8Oracle(c, effTCtl, effPostMutRb, {

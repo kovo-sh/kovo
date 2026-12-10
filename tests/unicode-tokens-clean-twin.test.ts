@@ -9,7 +9,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { diffResponse } from '../src/server/core/text/response-diff.ts'
 import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   alignTokenSequences,
@@ -100,10 +99,9 @@ describe('unicode tokenizer', () => {
 })
 
 describe('(a) swapped token order is a real difference', () => {
-  it('core similarity and the control-vs-variant summary do not score "blue red" vs "red blue" as identical', () => {
+  it('core similarity does not score "blue red" vs "red blue" (bare or HTML-wrapped) as identical', () => {
     assert.ok(responseSimilarity('blue red', 'red blue') < 1)
-    const html = (body: string) => ({ status: 200, body, mediaType: 'text/html' })
-    assert.ok(diffResponse(html('blue red'), html('red blue')).tokenSimilarity < 1)
+    assert.ok(responseSimilarity('<p>blue red</p>', '<p>red blue</p>') < 1)
   })
 
   it('structural differential: the swap confirms (twin), a same-order arm pair does not (FP pin)', () => {
@@ -159,23 +157,15 @@ describe('(b) equal-length CJK / Arabic bodies never score 1.0', () => {
     assert.equal(responseSimilarity('!!!', '!!!'), 1)
   })
 
-  it('response-diff never flags distinct equal-length CJK / Arabic HTML 200s as an SPA catch-all', () => {
-    const html = (body: string) => ({ status: 200, body, mediaType: 'text/html' })
+  it('core similarity never scores distinct equal-length CJK / Arabic HTML bodies as identical', () => {
     for (const [a, b] of [
       ['<p>東京</p>', '<p>大阪</p>'],
       ['<p>قبول</p>', '<p>رفضا</p>'],
     ] as const) {
-      const d = diffResponse(html(a), html(b))
-      assert.ok(d.tokenSimilarity < 1, `${d.tokenSimilarity}`)
-      assert.equal(d.likelySpaCatchall, false)
+      const similarity = responseSimilarity(a, b)
+      assert.ok(similarity < 1, `${similarity}`)
     }
-    assert.equal(diffResponse(html('東京'), html('大阪')).tokenSimilarity, 0)
-    assert.equal(diffResponse(html('قبول'), html('رفضا')).likelySpaCatchall, false)
-    assert.equal(
-      diffResponse(html('<p>東京</p>'), html('<p>東京</p>')).likelySpaCatchall,
-      true,
-      'twin',
-    )
+    assert.equal(responseSimilarity('<p>東京</p>', '<p>東京</p>'), 1, 'twin')
   })
 
   it('kernel comparisons see CJK / Arabic deltas (twins confirm, a lone CJK swap of baseline is rejected)', () => {

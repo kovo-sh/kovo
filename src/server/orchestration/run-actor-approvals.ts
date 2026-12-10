@@ -1,7 +1,7 @@
 /**
  * C15 split of `src/server/run-actor.ts` — pure Tier 3 approval helpers shared by the approval coordinator
- * (`run-actor-handlers.ts`): per-target rationale / preview / grant shaping for approval-gated broker groups,
- * judge-evaluation card fields, the duplicate-card suppression key, and the parked-worker decision wait.
+ * (`run-actor-handlers.ts`): judge fact fields / run bindings, judge-evaluation card fields,
+ * the duplicate-card suppression key, and the parked-worker decision wait.
  */
 import type {
   Tier3ApprovalEvaluation,
@@ -9,82 +9,10 @@ import type {
 } from '../boundary/transport/approval-judge.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import type { Run } from '../store.ts'
-import type { Tier3ApprovalPlanTarget, registerStateChangeGrant } from '../tier3-approval.ts'
 import type { buildWorkerApprovalRequestFacts } from './run-actor-helpers.ts'
 import type { Tier3ApprovalCoordinatorHost } from './run-actor-types.ts'
 
-export type Tier3GroupGrant = Parameters<typeof registerStateChangeGrant>[3]
 export type Tier3ApprovalDecision = 'approved' | 'denied' | 'canceled' | 'expired'
-
-/** Rationale for one distinct target of an approval-gated broker group (annotated only when multi-target). */
-export function tier3TargetRationale(
-  rationale: string,
-  idx: number,
-  total: number,
-  target: Tier3ApprovalPlanTarget,
-): string {
-  return total > 1
-    ? `${rationale} (target ${idx + 1}/${total}: ${target.method.toUpperCase()} ${target.pathAndQuery})`
-    : rationale
-}
-
-/** The single-use grant an approved broker-group target registers before the broker retry, scoped to one worker. */
-export function toTier3GroupGrant(
-  target: Tier3ApprovalPlanTarget,
-  isRaceBurst: boolean,
-  assignmentId: string,
-  approvalId?: string,
-): Tier3GroupGrant {
-  return {
-    origin: target.origin,
-    method: target.method,
-    pathAndQuery: target.pathAndQuery,
-    personaHandle: target.personaHandle,
-    bodyHash: target.bodyHash,
-    bodyPreview: target.bodyPreview,
-    ...(target.headers !== undefined ? { headers: target.headers } : {}),
-    headersDigest: target.headersDigest,
-    hasMultipart: target.hasMultipart,
-    multipartKind: target.multipartKind,
-    hasCompressedBody: target.hasCompressedBody,
-    hasMethodOverride: target.hasMethodOverride,
-    isRaceBurst,
-    assignmentId,
-    instances: target.instances,
-    ...(approvalId ? { approvalId } : {}),
-  }
-}
-
-/** Broker-denial message for a human (or judge-escalated) Tier 3 card that was not approved. */
-export function tier3HumanDenialMessage(denyLabel: string, deniedReason?: string): string {
-  return deniedReason
-    ? `Tier 3 Safety Judge denied ${denyLabel} probe: ${deniedReason}`
-    : `Tier 3 ${denyLabel} request was denied or expired.`
-}
-
-/** Per-target approval-card preview for one item of a multi-target broker group. */
-export function tier3BatchTargetPreview(
-  target: Tier3ApprovalPlanTarget,
-  idx: number,
-  total: number,
-  totalRequests: number,
-): string {
-  return JSON.stringify(
-    {
-      batchItem: `${idx + 1}/${total}`,
-      totalRequests,
-      instances: target.instances,
-      method: target.method,
-      origin: target.origin,
-      pathAndQuery: target.pathAndQuery,
-      persona: target.personaHandle,
-      bodyPreview: target.bodyPreview?.slice(0, 300) ?? null,
-      hasMultipart: target.hasMultipart,
-    },
-    null,
-    2,
-  )
-}
 
 type Tier3JudgeInput = Parameters<typeof evaluateTier3Approval>[0]
 

@@ -170,6 +170,24 @@ describe('restricted-field premises: OpenAPI', () => {
     )
   })
 
+  it('YAML specs parse through the shared YAML 1.2 engine: typed booleans only, malformed fails closed', () => {
+    const yaml = (rel: string, text: string): Spec[] => [{ rel, ext: '.yaml', text }]
+    // A quoted `'true'` is a string, not the `readOnly` keyword value: clean twin yields nothing (0 FP).
+    const quoted = OPENAPI_READ_ONLY.replace('readOnly: true', "readOnly: 'true'")
+    assert.equal(premisesOf([], yaml('openapi.yaml', quoted)).length, 0)
+    // Flow mappings / block scalars the hand-rolled subset never parsed now bind like their block forms.
+    const flow = OPENAPI_READ_ONLY.replace(
+      'createdBy:\n          type: string\n          readOnly: true',
+      'createdBy: { type: string, readOnly: true }\n        notes:\n          description: >-\n            folded',
+    )
+    assert.deepEqual(fields(premisesOf([], yaml('openapi.yaml', flow))), ['createdBy'])
+    // Malformed YAML: no partially parsed prefix, no premises, never a throw.
+    assert.equal(
+      premisesOf([], yaml('openapi.yaml', `${OPENAPI_READ_ONLY}  bad: [unclosed\n`)).length,
+      0,
+    )
+  })
+
   it('malformed JSON specs yield nothing and never throw', () => {
     assert.equal(
       premisesOf([], [{ rel: 'openapi.json', ext: '.json', text: '{"openapi": ' }]).length,

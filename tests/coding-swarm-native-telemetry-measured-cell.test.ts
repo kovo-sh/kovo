@@ -10,6 +10,7 @@
  *       `tool_batch.*`;
  *   (c) terminal metrics are `measured` (with the seam's numbers) or explicitly `unavailable`, never a silent `0`.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -153,6 +154,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       },
     }
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       runId: 'run-c46-s4a',
       allowedOrigins: [ORIGIN],
       llm,

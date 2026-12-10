@@ -18,6 +18,7 @@
  *   - C49 Move 6B (supersedes `SAAS-EARLY-STOP-REFLECTION (a)`): the first `finish_scan` gets ONE raw-fact
  *     reflection whenever budget and time remain (no class / share threshold); a 2nd call is always honored.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
@@ -93,6 +94,7 @@ function runtime(llm: SwarmLlmPort) {
   const exploreScripts: string[] = []
   let receipts = 0
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c47-w1-s4',
     allowedOrigins: [ORIGIN],
     llm,
@@ -308,6 +310,18 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const w1 = seen.filter(s => s.id === 'w1')
     assert.match(appended(w1, 1), /kovo-run: this audit-mode worker has no target egress/)
     assert.deepEqual(toolNames(w1[0]!.req), ['bash'], 'a child is offered exactly [bash]')
+    const [w1System, w1Opening] = w1[0]!.req.messages.map(m => m.content ?? '')
+    assert.ok(
+      w1System!.startsWith('You are a source audit worker'),
+      'audit child: child_audit head',
+    )
+    assert.doesNotMatch(
+      w1Opening!,
+      /probe live with kovo-run|kovo-run --prove|resolve the live surface with kovo-run/,
+      'audit opening never instructs kovo-run',
+    )
+    const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
+    assert.match(w2Opening, /probe live with kovo-run/, 'verify child keeps the live opening tail')
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),
       'w2 read the Root message in the same session',

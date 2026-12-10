@@ -1,12 +1,4 @@
-import { SENSITIVE_HTTP_HEADER_RE } from '../../../secret-redaction.ts'
-import {
-  createSafeRedactedObject,
-  defineSafeOwnProperty,
-  MAX_REDACT_INPUT_BYTES,
-  redactWithMatcher,
-  scrubSensitiveSubtree,
-} from './redact-heuristic.ts'
-import { redactHost } from './redact-host.ts'
+import { MAX_REDACT_INPUT_BYTES, redactJsonTree, redactWithMatcher } from './redact-heuristic.ts'
 import { compileSecretMatcher, type SecretMatcher } from './redact-matcher.ts'
 import type { NamedSecret } from './redact-types.ts'
 
@@ -107,14 +99,16 @@ function redactPiiWithMatcher(
   return out
 }
 
+function compilePiiMatcher(options: PiiRedactionOptions): SecretMatcher | undefined {
+  const secrets = options.secrets ?? []
+  return options.credentials !== false && secrets.length > 0
+    ? compileSecretMatcher(secrets, { minLength: 4 })
+    : undefined
+}
+
 export function redactPii(text: string, options: PiiRedactionOptions = {}): string {
   if (!text) return text
-  const secrets = options.secrets ?? []
-  const matcher =
-    options.credentials !== false && secrets.length > 0
-      ? compileSecretMatcher(secrets, { minLength: 4 })
-      : undefined
-  return redactPiiWithMatcher(text, options, matcher)
+  return redactPiiWithMatcher(text, options, compilePiiMatcher(options))
 }
 
 /** Full ZDR text scrubber (all credentials + emails/SSNs/cards/phones). */
@@ -122,41 +116,12 @@ export function redactZdr(text: string, secrets: readonly NamedSecret[] = []): s
   return redactPii(text, { secrets })
 }
 
-function redactZdrJsonNode<T>(value: T, options: PiiRedactionOptions, matcher?: SecretMatcher): T {
-  const { sensitiveCredentialKeyPattern } = redactHost()
-  if (typeof value === 'string')
-    return redactPiiWithMatcher(value, options, matcher) as unknown as T
-  if (Array.isArray(value))
-    return value.map(item => redactZdrJsonNode(item, options, matcher)) as unknown as T
-  if (value && typeof value === 'object') {
-    const src = value as Record<string, unknown>
-    const out = createSafeRedactedObject<Record<string, unknown>>(src)
-    for (const [k, v] of Object.entries(src)) {
-      if (sensitiveCredentialKeyPattern.test(k) || SENSITIVE_HTTP_HEADER_RE.test(k)) {
-        defineSafeOwnProperty(out, k, scrubSensitiveSubtree(v))
-      } else if (sensitivePiiKeyPattern.test(k)) {
-        defineSafeOwnProperty(
-          out,
-          k,
-          typeof v === 'string' || typeof v === 'number'
-            ? '[pii:redacted]'
-            : scrubSensitiveSubtree(v),
-        )
-      } else {
-        defineSafeOwnProperty(out, k, redactZdrJsonNode(v, options, matcher))
-      }
-    }
-    return out as T
-  }
-  return value
-}
-
-/** Recursively scrubs secrets AND PII across JSON payloads (including PII-named keys). */
+/**
+ * Recursively scrubs secrets AND PII across JSON payloads: string leaves, object keys (an email or token used as a key
+ * never survives), numeric literals (a card / SSN / registered secret stored as a JSON number), and PII-named keys.
+ */
 export function redactZdrJsonValue<T>(value: T, options: PiiRedactionOptions = {}): T {
-  const secrets = options.secrets ?? []
-  const matcher =
-    options.credentials !== false && secrets.length > 0
-      ? compileSecretMatcher(secrets, { minLength: 4 })
-      : undefined
-  return redactZdrJsonNode(value, options, matcher)
+  const matcher = compilePiiMatcher(options)
+  const text = (raw: string): string => redactPiiWithMatcher(raw, options, matcher)
+  return redactJsonTree(value, { text, literal: text, piiKey: sensitivePiiKeyPattern })
 }

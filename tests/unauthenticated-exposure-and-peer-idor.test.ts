@@ -638,7 +638,7 @@ function leadCandidate(over: Partial<LeadCandidate> = {}): LeadCandidate {
   }
 }
 const admitOf = (c: LeadCandidate) =>
-  evaluateLeadAdmission({ candidate: c, confirmedOperationKeys: new Set() })
+  evaluateLeadAdmission({ candidate: c, confirmedOperations: [] })
 
 test('lead admission: anonymous private-custody read behind an anon-denied sibling read admits a W4 CWE-306 lead', () => {
   const d = admitOf(leadCandidate())

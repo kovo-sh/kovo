@@ -12,10 +12,9 @@
  * or byte budget fails closed (`frame_budget_exhausted` / `byte_budget_exhausted`) and counts the dropped
  * frames / bytes in the conversation summary instead of silently truncating.
  */
-import type { BrokerWebsocketFrame } from './broker-ws.ts'
 import type { PublicAddress } from './broker-types.ts'
 import type { WebsocketWireOptions, WebsocketWireResult } from './spi.ts'
-import { WebSocketSession } from './transport-websocket.ts'
+import { FrameLog, WebSocketSession } from './transport-websocket.ts'
 
 /**
  * GraphQL-over-WebSocket dialects: `graphql-ws` (subprotocol `graphql-transport-ws`) and the legacy
@@ -204,41 +203,6 @@ function subscribePayload(plan: GraphqlWsSubscriptionPlan): Record<string, unkno
 
 type BudgetExhausted = 'frame_budget_exhausted' | 'byte_budget_exhausted'
 
-/** Bounded raw frame log (pre-redaction; the broker `redaction-projection` stage scrubs it). */
-class FrameLog {
-  readonly frames: BrokerWebsocketFrame[] = []
-  private bytes = 0
-  truncatedFrames = 0
-  truncatedBytes = 0
-
-  private readonly maxFrames: number
-  private readonly maxBytes: number
-
-  constructor(maxFrames: number, maxBytes: number) {
-    this.maxFrames = maxFrames
-    this.maxBytes = maxBytes
-  }
-
-  /** Returns the exhausted budget (caller fails closed) or `null` when the frame was recorded. */
-  record(direction: 'sent' | 'received', text: string, timestamp: number): BudgetExhausted | null {
-    const bytes = Buffer.byteLength(text)
-    const exhausted: BudgetExhausted | null =
-      this.frames.length >= this.maxFrames
-        ? 'frame_budget_exhausted'
-        : this.bytes + bytes > this.maxBytes
-          ? 'byte_budget_exhausted'
-          : null
-    if (exhausted) {
-      this.truncatedFrames += 1
-      this.truncatedBytes += bytes
-      return exhausted
-    }
-    this.bytes += bytes
-    this.frames.push({ direction, opcode: 'text', data: text, bytes, timestamp })
-    return null
-  }
-}
-
 interface ConversationState {
   outcome: GraphqlWsConversationOutcome
   acked: boolean
@@ -262,7 +226,7 @@ async function converse(
   const send = async (frame: GraphqlWsClientFrame): Promise<BudgetExhausted | null> => {
     const text = encodeGraphqlWsFrame(dialect, frame)
     if (text === null || !session.isOpen) return null
-    const exhausted = log.record('sent', text, Date.now())
+    const exhausted = log.record('sent', { opcode: 'text', data: Buffer.from(text) }, Date.now())
     if (exhausted) return exhausted
     await session.sendText(text)
     return null
@@ -276,7 +240,7 @@ async function converse(
       if (remaining <= 0) return 'timeout'
       const message = await session.nextMessage(remaining)
       if (!message) return stopped()
-      const exhausted = log.record('received', message.text, message.timestamp)
+      const exhausted = log.record('received', message, message.timestamp)
       if (exhausted) return exhausted
       const frame = decodeGraphqlWsFrame(dialect, message.text)
       if (frame.kind === 'ping') {
@@ -353,6 +317,7 @@ export async function runGraphqlWsExchange(
 ): Promise<WebsocketWireResult> {
   const subprotocol = graphqlWsSubprotocol(plan.dialect)
   const session = await WebSocketSession.connect(url, address, {
+    egress: options.egress,
     headers: options.headers,
     subprotocols: [subprotocol],
     rejectUnauthorized: options.rejectUnauthorized,
