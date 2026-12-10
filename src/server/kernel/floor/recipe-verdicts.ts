@@ -13,7 +13,7 @@ import {
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
-import { actorFromPersona, assessStatusOnlyDivergence } from '../../oracle-invariants.ts'
+import { assessStatusOnlyDivergence } from '../../oracle-invariants.ts'
 import { verifyReceipt } from '../../proof-receipt.ts'
 import type { ProofReceipt, ReceiptTranscript, ReceiptVerification } from '../../proof-receipt.ts'
 
@@ -488,23 +488,14 @@ export function assessHttpChainProofStrength(
       snapshots.map(snapshot => ({
         id: snapshot.id,
         arm:
-          snapshot.role === 'probe'
-            ? ('probe' as const)
-            : snapshot.role === 'control'
-              ? ('control' as const)
-              : snapshot.role === 'cleanup'
-                ? ('cleanup' as const)
-                : ('setup' as const),
-        method: snapshot.method,
+          snapshot.role === 'probe' || snapshot.role === 'control' || snapshot.role === 'cleanup'
+            ? snapshot.role
+            : 'setup',
         route: snapshot.route,
         pathAndQuery: snapshot.pathAndQuery,
         status: snapshot.status,
-        actor: actorFromPersona(snapshot.actor, []),
         json: snapshot.json,
         body: snapshot.body,
-        ...(snapshot.requestJson !== undefined ? { requestJson: snapshot.requestJson } : {}),
-        ...(snapshot.requestBody !== undefined ? { requestBody: snapshot.requestBody } : {}),
-        ...(snapshot.requestHeaders ? { requestHeaders: snapshot.requestHeaders } : {}),
       })),
     )
     if (statusOnly.statusOnly) {

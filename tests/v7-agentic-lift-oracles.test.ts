@@ -820,7 +820,7 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
     await rpcReflect.close()
   }
 
-  // 3d. Positive: SQL error fingerprint path (no expectedOutput) -> CWE-89 confirmed
+  // 3d. Error-only NEGATIVE (C51-W1): a SQL error fingerprint without independent semantic evidence fails closed
   const rpcSqlErr = new VerifyRpcServer({
     broker: new RequestBroker({ rejectUnauthorized: false }),
     grant,
@@ -839,18 +839,15 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
       vulnClass: 'sqli',
     })
     const oracle = evaluateClaims(rpcSqlErr.transcript, ctx.claims as never, { claimedImpact: 'injection' })
-    assert.equal(oracle.passed, true, oracle.failures.join('; '))
+    assert.equal(oracle.passed, false, 'an engine error string alone is not a semantic oracle')
     const built = buildAgentScriptReceipt({
       origin,
       title: 'SQL injection syntax error fingerprint (CWE-89)',
       ...hostScriptEvidence(rpcSqlErr),
       claims: ctx.claims as unknown as Record<string, unknown>[],
     })
-    assert.ok(built)
-    assert.equal(built.receipt.vulnClass, 'sqli_error')
-    assert.equal(agentProofAttribution(built.receipt.vulnClass).cwe, 'CWE-89')
-    const verification = verifyReceipt(built.receipt, built.transcript)
-    assert.equal(verification.confirmed, true, verification.reason)
+    // The receipt builder may refuse the error-only claim set outright; if it builds, the kernel must reject it.
+    if (built) assert.equal(verifyReceipt(built.receipt, built.transcript).confirmed, false)
   } finally {
     restoreSqlErr()
     await rpcSqlErr.close()

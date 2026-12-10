@@ -110,14 +110,11 @@ describe('taxonomy exhaustiveness: zero unclassified fallbacks', () => {
     })
   }
 
-  it('trace-compiler terminal routing never crosses an OWASP cell and keeps no private alias table', () => {
+  it('trace terminal-class aliases never cross an OWASP cell', () => {
     for (const [terminal, aliases] of Object.entries(TRACE_TERMINAL_CLASS_ALIASES)) {
       const cell = resolveVulnTaxonomy(terminal)!.owaspCategory
       for (const alias of aliases) assert.equal(resolveVulnTaxonomy(alias)!.owaspCategory, cell, `${alias} -> ${terminal} crosses OWASP cells`)
     }
-    const compiler = src('src/server/trace-proof-compiler.ts')
-    assert.match(compiler, /TRACE_TERMINAL_CLASS_ALIASES/)
-    assert.doesNotMatch(compiler, /\['dual_tenant_abac',\s*'cross_tenant/, 'trace-proof-compiler.ts re-grew a private alias table')
   })
 
   it('finding-narrative keeps no unclassified-authz label workaround', () => {

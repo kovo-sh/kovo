@@ -23,6 +23,7 @@ import { spawnSync as nodeSpawnSync, type SpawnSyncOptions } from 'node:child_pr
 import { fileURLToPath } from 'node:url'
 import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
 import { underTestRunner } from './pool-leases.mjs'
+import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
 const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
   poolOffByEnv: (env: Env) => boolean
@@ -35,8 +36,11 @@ export const POST_JOB_KIND = Object.freeze({
   preEnqueue: 'pre-enqueue-check',
 } as const)
 export type PostJobKind = (typeof POST_JOB_KIND)[keyof typeof POST_JOB_KIND]
-/** Sourced by remote Claude sessions on a pool node (kovo-dispatch buildJobCommand shares it). */
-export const ANTHROPIC_ENV_FILE = '$HOME/.config/kovo/anthropic-env.sh'
+/**
+ * Sourced by remote Claude sessions on a pool node (kovo-dispatch buildJobCommand shares it). A shell word expanded on
+ * the executing node, so it is the canonical state layout with `~` as `$HOME` (never this host's resolved state dir).
+ */
+export const ANTHROPIC_ENV_FILE = `${CANONICAL_LAYOUT.state.replace(/^~(?=\/)/, '$HOME')}/anthropic-env.sh`
 /** The dispatcher checkout's scheduler (like the merge train), never the branch's possibly-edited copy. */
 const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 const SHA_RE = /^[0-9a-f]{40}$/

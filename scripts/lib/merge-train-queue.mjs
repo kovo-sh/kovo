@@ -45,13 +45,13 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
+import { resolveKovoStateDir, resolveKovoStatePath } from './kovo-state-dir.mts'
 import { waitForTicket } from './merge-train-dag-wait.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
@@ -91,7 +91,10 @@ function log(msg) {
 }
 
 export function queueStateDir(env = process.env) {
-  return env.KOVO_STATE_DIR || env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo')
+  return resolveKovoStateDir({
+    ...env,
+    KOVO_STATE_DIR: env.KOVO_STATE_DIR?.trim() || env.KOVO_GATE_STATE_DIR,
+  })
 }
 
 export function queuePath(env = process.env) {
@@ -831,10 +834,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
     }
   }
   // Same path merge-queue-daemon.mjs checks (its child inherits `env`); never kick a sweep while present.
-  const redLockFile = join(
-    env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
-    'main-red.lock',
-  )
+  const redLockFile = join(resolveKovoStatePath('gate', env), 'main-red.lock')
   const wait = (branch, sha) =>
     waitForTicket(branch, sha, {
       readTicket: b => readQueue(file).entries.find(e => e.branch === b),
