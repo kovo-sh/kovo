@@ -8,7 +8,15 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs'
 import { rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -74,8 +82,10 @@ const fakeNode = (name: string) => ({
   hasKvm: true,
 })
 
-async function startDaemon() {
-  const nodes = [fakeNode('local'), fakeNode('kovo-worker-1')]
+async function startDaemon(busyLocal = false) {
+  // busyLocal: a saturated local host so `--node auto` places the job on kovo-worker-1.
+  const busy = { load1: 64, load5: 64, memAvailKb: 1 * GB }
+  const nodes = [{ ...fakeNode('local'), ...(busyLocal ? busy : {}) }, fakeNode('kovo-worker-1')]
   const daemon = daemonMod.createPoolDaemonServer({
     port: 0,
     probeCacheMs: 0,
@@ -161,6 +171,84 @@ describe('pool-exec: SIGTERM cancels the remote command cleanly (remote rescue)'
     )
     const status = (await (await fetch(`${info.baseUrl}/status`)).json()) as { leases: unknown[] }
     assert.deepEqual(status.leases, [], 'the placement lease is released after the rescue')
+  })
+
+  it('real CLI: a group SIGTERM during the pre-stream scp fails closed (143), never re-runs the job locally', async t => {
+    const root = tmp('kovo-pe-prestream-')
+    const local = join(root, 'local')
+    mkdirSync(local)
+    git(local, 'init', '-q', '-b', 'main')
+    git(local, 'config', 'core.hooksPath', '/dev/null')
+    writeFileSync(join(local, 'README.md'), 'x\n')
+    git(local, 'add', '-A')
+    git(local, 'commit', '-q', '-m', 'init')
+    const remoteHome = join(root, 'remote-home')
+    const remoteRepo = join(remoteHome, 'guardian-lab', 'repo')
+    mkdirSync(dirname(remoteRepo), { recursive: true })
+    execFileSync('git', ['clone', '-q', local, remoteRepo])
+    writeFileSync(join(local, 'README.md'), 'dirty\n') // forces the dirty-patch scp before the stream
+    const info = await startDaemon(true)
+    const { ssh } = fakeSshScp(remoteHome)
+    // The scp shim blocks in pool-exec's process group until the caller's group-wide SIGTERM kills it.
+    const scpStarted = join(root, 'scp-started')
+    const scp = join(root, 'scp-blocking')
+    writeFileSync(scp, `#!/usr/bin/env bash\ntouch ${JSON.stringify(scpStarted)}\nexec sleep 30\n`)
+    chmodSync(scp, 0o755)
+    const ranLocally = join(root, 'ran-locally')
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: '',
+      KOVO_POOL_DAEMON_PORT: String(info.port),
+    }
+    Object.assign(env, {
+      KOVO_SSH_BIN: ssh,
+      KOVO_SCP_BIN: scp,
+      KOVO_TMPDIR: join(remoteHome, 'tmp'),
+    })
+    Object.assign(env, { KOVO_POOL_LEASES_OFF: '1' })
+    const args = [
+      '--node',
+      'auto',
+      '--remote-repo',
+      '~/guardian-lab/repo',
+      '--',
+      `touch ${ranLocally}`,
+    ]
+    const { child } = spawnDisposable(
+      t,
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/pool-exec.mjs'), ...args],
+      {
+        cwd: local,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    let err = ''
+    child.stderr?.on('data', c => (err += String(c)))
+    const poll = setInterval(() => {
+      if (!existsSync(scpStarted) || child.exitCode !== null) return
+      clearInterval(poll)
+      process.kill(-child.pid!, 'SIGTERM') // group-wide: pool-exec AND its scp child (Ctrl-C / group timeout kill)
+    }, 20)
+    const killer = setTimeout(() => child.kill('SIGKILL'), 20_000)
+    const [code, sig] = await new Promise<[number | null, string | null]>(r =>
+      child.on('close', (c, s) => r([c, s])),
+    )
+    clearTimeout(killer)
+    clearInterval(poll)
+
+    assert.ok(existsSync(scpStarted), `the job was placed remotely and reached the scp: ${err}`)
+    assert.equal(sig, null, `pool-exec handled SIGTERM instead of dying: ${err}`)
+    assert.equal(code, 143, err)
+    assert.equal(
+      existsSync(ranLocally),
+      false,
+      'a cancelled job never falls back to a local re-run',
+    )
+    assert.doesNotMatch(err, /falling back to local/)
+    const status = (await (await fetch(`${info.baseUrl}/status`)).json()) as { leases: unknown[] }
+    assert.deepEqual(status.leases, [], 'the placement lease is released after the cancel')
   })
 
   it('remote exec + job scripts share the process-group runner, teardown and node_modules fragments', () => {
