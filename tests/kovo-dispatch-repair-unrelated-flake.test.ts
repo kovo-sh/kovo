@@ -110,6 +110,23 @@ describe('unrelated_gate_flake classification', () => {
     assert.equal(reason(flakeSummary(FLAKY)), 'fast-test')
   })
 
+  it('a passing pre-enqueue summary (tsc=ok) is never read as a tsc failure', () => {
+    const passOk =
+      'merge-train-queue: PRE_ENQUEUE_CHECK branch=agents/x sha=abc ok=1 selected=1472 tsc=ok deferred_build=59'
+    const v = results.classifyMergeResult(
+      { exit: 1, line: 'merge: no result', summary: passOk },
+      { touchesKernel: false },
+      known([]),
+    )
+    assert.notEqual(v.reason, 'tsc')
+    const real = results.classifyMergeResult(
+      { exit: 1, line: 'merge-stream: GATE_FAILED', summary: 'src/a.ts(1,1): error TS2322: bad' },
+      { touchesKernel: false },
+      known([]),
+    )
+    assert.equal(real.reason, 'tsc')
+  })
+
   it('a flake plus a ratchet phase failure keeps the gate verdict', () => {
     const mixed = [
       `worker-gate: FAILED_PHASES=${FAST_PHASE};static: architecture anti-entropy ratchets`,
