@@ -538,3 +538,52 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
     assert.deepEqual(leaked, [], `no kovo-attempt-* temp dirs may leak: ${leaked.join(', ')}`)
   })
 })
+
+describe('per-attempt RPC dir permissions follow the worker shared GID', () => {
+  const uid = process.getuid?.() ?? -1
+  const primary = process.getgid?.() ?? -1
+  const groups = typeof process.getgroups === 'function' ? process.getgroups() : []
+  const altGid = groups.find(g => g > 0 && g !== primary)
+  const foreignGid = [65534, 4242, 31337].find(g => !groups.includes(g))
+  const skip = uid === 0 || uid === 10001 || altGid === undefined || foreignGid === undefined
+
+  const title = 'applies a KOVO_WORKER_SHARED_GID override to the attempt dir, token, and socket; fails closed without leaking'
+  test(title, { skip }, async t => {
+    const { spawner, kill } = makeFakeAttachedSpawner()
+    const docker = makeStubDocker(kill)
+    const backend = new LinuxWorkerBackend({
+      workspace: { id: 'ws-verify-gid', directory: makeTempDir(t) },
+      dockerRunner: docker.runner,
+      verifyBridgeSpawner: spawner,
+    })
+    t.after(() => backend.closeWarmPool())
+    const runId = `run-gid-${randomUUID().slice(0, 8)}`
+    const rpc = await createFakeVerifyRpcDir(t, { runId, nonce: randomBytes(16).toString('hex'), token: 'tok-gid', withSocket: true })
+
+    const env = withEnv({ KOVO_WORKER_SHARED_GID: String(altGid) })
+    t.after(() => env[Symbol.dispose]())
+    const s1 = await backend.openSession('asgn-gid-1', AbortSignal.timeout(5_000), { rpcMountDir: rpc.dir })
+    const verifyRootHost = extractMountHostDir(docker.creates[0]!.args, `${VERIFY_ROOT_CONTAINER_DIR}/rpc,readonly`)!
+    const [attemptId] = readdirSync(verifyRootHost)
+    const attemptDir = join(verifyRootHost, attemptId!)
+    for (const [path, mode] of [
+      [attemptDir, 0o750],
+      [join(attemptDir, VERIFY_RPC_TOKEN_NAME), 0o640],
+      [join(attemptDir, VERIFY_RPC_CONTEXT_NAME), 0o640],
+      [join(attemptDir, VERIFY_RPC_SOCKET_NAME), 0o660],
+    ] as const) {
+      assert.equal(statSync(path).gid, altGid, `${path} must be re-grouped to the shared worker GID`)
+      assert.equal(statSync(path).mode & 0o777, mode)
+    }
+    await s1.close()
+
+    // A GID the host cannot chgrp to fails the attempt closed and removes the half-built attempt dir.
+    process.env.KOVO_WORKER_SHARED_GID = String(foreignGid)
+    await assert.rejects(
+      () => backend.openSession('asgn-gid-2', AbortSignal.timeout(5_000), { rpcMountDir: rpc.dir }),
+      /EPERM|operation not permitted/i,
+    )
+    assert.deepEqual(readdirSync(verifyRootHost), [], 'no attempt dir (copied token) may survive a failed normalize')
+    assert.equal(docker.creates.length, 1, 'the warm per-run verify container is kept for the next attempt')
+  })
+})
