@@ -119,7 +119,7 @@ test('R3-H-1(a): derived staging_isolated + auto_review routes stagingProbeTag-b
       requestCarriesTenantTag(
         { origin: APP_ORIGIN, method, pathAndQuery: '/api/users/42', headers, body },
         TENANT_TAG,
-        { ignoreHostInjectedHeaders: true },
+        { ignoreHostInjected: true },
       ),
       false,
       `${method}: host-tagged name field must not satisfy requestCarriesTenantTag`,

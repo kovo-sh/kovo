@@ -78,7 +78,6 @@ export type {
 } from './policy-graphql.ts'
 export {
   HOST_INJECTED_TENANT_HEADERS,
-  HOST_INJECTED_STAGING_BODY_FIELD_RE,
   evaluateReadOnlyPrivilegedGuard,
   isAuthTokenExchangeRequest,
   isRouteDenylisted,
@@ -286,9 +285,7 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
     return allow('target', `Explicit ${request.hook} hook context.`)
   }
   const ignoreHostInjected = Boolean(request.derivedEnvironmentMode ?? policy.derivedEnvironmentMode)
-  if (canonical !== null && requestCarriesTenantTag({ ...request, pathAndQuery: canonical }, policy.tenantTag, {
-    ignoreHostInjectedHeaders: ignoreHostInjected, ignoreHostInjectedBodyFields: ignoreHostInjected,
-  })) {
+  if (canonical !== null && requestCarriesTenantTag({ ...request, pathAndQuery: canonical }, policy.tenantTag, { ignoreHostInjected })) {
     return allow('target', 'Mutation targets a run-tagged synthetic test tenant.')
   }
   return deny('staging_untagged_mutation', 'target', `staging_isolated mutations must target the run-tagged tenant "${policy.tenantTag ?? tenantTagForRun(policy.runId ?? '')}" or an explicit setup/cleanup hook.`)
