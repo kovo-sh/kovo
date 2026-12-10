@@ -444,7 +444,8 @@ export async function teardownRunStaging(input: {
   try {
     if ((input.stagingTaggedMutations.get(runId) ?? 0) > 0) {
       const removed = await cleanupStagedEntities({
-        endpoints: input.storage.listEndpoints(runId),
+        // Teardown is never inferred from discovered routes; no run config declares a hook yet.
+        teardownHooks: [],
         runId,
         broker: input.broker,
         grant,

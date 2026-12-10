@@ -16,9 +16,17 @@ export const BROWSER_PLACEHOLDER_MARKER = 'kovo_ph_'
 /** Header names the browser owns or the broker injects; never hydrated from a persona bundle. */
 const NON_HYDRATABLE_HEADER_RE =
   /^(?:authorization|proxy-authorization|cookie|host|content-length|content-type|transfer-encoding|connection|upgrade|te|trailer|keep-alive|accept-encoding|origin|referer|sec-.*)$/i
-/** Credential-bearing custom header names: hydrated only as origin-scoped opaque placeholders. */
-const CREDENTIAL_HEADER_NAME_RE =
-  /api[-_]?key|token|secret|signature|password|passwd|credential|auth/i
+/**
+ * Fail-closed custody: the ONLY persona headers hydrated in plaintext are RFC 9110 content-negotiation / client
+ * identity headers that by definition carry no credential. Every other persona header (whatever its name:
+ * `x-api-key`, `Ocp-Apim-Subscription-Key`, `x-functions-key`, tenant selectors, ...) rides as an origin-scoped
+ * opaque placeholder, so page JS never observes an unlisted secret.
+ */
+const NON_SECRET_CONTEXT_HEADERS: ReadonlySet<string> = new Set([
+  'accept',
+  'accept-language',
+  'user-agent',
+])
 const HEADER_NAME_RE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/
 
 const AUTH_SCHEME_RE = /^([A-Za-z][A-Za-z0-9_-]{0,31})\s+(.+)$/
@@ -140,6 +148,7 @@ export class BrowserWirePlaceholderVault {
    * - HttpOnly cookies -> opaque placeholders scoped strictly to domain-matching allowlisted origins.
    * - Non-HttpOnly SDK cookies -> preserved as-is for SPA JS (`document.cookie` / XSRF / token rotation).
    * - `Authorization` header -> registered as an opaque placeholder scoped strictly to allowlisted origins.
+   * - Every other persona header -> opaque placeholder unless it is a declared non-secret context header.
    * - `localStorage`/`sessionStorage`/`initScript` -> preserved untouched by caller.
    */
   prepareSeedBundle(
@@ -172,11 +181,11 @@ export class BrowserWirePlaceholderVault {
       if (lower === 'authorization') {
         placeholderHeaders.authorization = this.registerAuthorizationHeader(v, allowlistArray)
       } else if (HEADER_NAME_RE.test(k) && !NON_HYDRATABLE_HEADER_RE.test(k)) {
-        // Tenant / persona context headers (`x-team-id`, `x-org-id`, ...) ride in plain; credential-bearing
-        // custom headers (`x-api-key`, ...) only as opaque placeholders swapped on allowlisted origins.
-        placeholderHeaders[lower] = CREDENTIAL_HEADER_NAME_RE.test(lower)
-          ? this.registerCustomHeader(lower, value, allowlistArray)
-          : value
+        // Default-placeholder: only declared non-secret context headers ride in plain; everything else is an
+        // opaque placeholder swapped on allowlisted origins (the broker injects the persona's real values itself).
+        placeholderHeaders[lower] = NON_SECRET_CONTEXT_HEADERS.has(lower)
+          ? value
+          : this.registerCustomHeader(lower, value, allowlistArray)
       }
     }
     return { cookies, placeholderHeaders }

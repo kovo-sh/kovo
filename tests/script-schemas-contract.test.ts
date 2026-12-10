@@ -1,9 +1,9 @@
 /**
  * script-schemas contract: the shared typed preflight wire (`scripts/lib/script-schemas.mts`) round-trips through
  * the REAL producer and its ONLY consumer, not paraphrases.
- *   a) the real `preflight-provider-canary.mjs --json` process dials through the production scan LLM port: without
- *      the operator loopback-model opt-in (`KOVO_ALLOW_LOCAL_MODEL` / `KOVO_OFFLINE`, the one gate shared with
- *      `runtime/llm/provider.ts`) a loopback profile is refused by the same egress gateway real scan cells use, so
+ *   a) the real `preflight-provider-canary.mjs --json` process dials through the production `runtime/llm/provider.ts`
+ *      provider: without the operator loopback-model opt-in (`KOVO_ALLOW_LOCAL_MODEL` / `KOVO_OFFLINE`) a loopback
+ *      profile is refused by the same egress gateway real scan workers use, so
  *      the canary reports a typed FAIL that `recall-canary-collect.parsePreflightReport`
  *      (backed by `parsePreflightResult`) carries, with zero requests reaching the provider;
  *   b) `parsePreflightResult` is fail-closed (stable error codes, never `verdict: null` without a `parseError`), and
@@ -55,7 +55,7 @@ function runNode(args: string[], env: Rec, cwd = REPO_ROOT) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// a) preflight: real canary process -> production scan port -> typed report -> the only consumer
+// a) preflight: real canary process -> production provider -> typed report -> the only consumer
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('kovo.preflight-canary/v1: real preflight-provider-canary.mjs --json (production-port parity)', () => {
@@ -100,8 +100,8 @@ describe('kovo.preflight-canary/v1: real preflight-provider-canary.mjs --json (p
   })
   after(() => new Promise<void>(r => server.close(() => r())))
 
-  it('a loopback profile FAILs exactly like a real scan cell (egress refuses it), as a typed report', async () => {
-    // No operator loopback opt-in (also scrub any inherited one): the scan port's egress must refuse the profile.
+  it('a loopback profile FAILs exactly like a real scan worker (egress refuses it), as a typed report', async () => {
+    // No operator loopback opt-in (also scrub any inherited one): the provider's egress must refuse the profile.
     const run = await runNode([CANARY, '--json', '--data-dir', dataDir], {
       KOVO_DATA_DIR: dataDir,
       KOVO_ALLOW_LOCAL_MODEL: '',
@@ -109,7 +109,7 @@ describe('kovo.preflight-canary/v1: real preflight-provider-canary.mjs --json (p
     })
     assert.equal(run.code, 1, run.stderr.slice(0, 400))
     assert.ok(run.ms < 5_000, `canary took ${run.ms}ms`)
-    assert.equal(requests, 0, 'the production scan port never dials a loopback model endpoint')
+    assert.equal(requests, 0, 'the production provider never dials a loopback model endpoint')
     // Consumers capture stdout with surrounding log noise; the typed parser must tolerate it.
     const parsed = sch.parsePreflightResult(`[recall-canary] preflight\n${run.stdout}\ndone\n`)
     assert.ok(parsed.ok, JSON.stringify(parsed))
@@ -122,6 +122,10 @@ describe('kovo.preflight-canary/v1: real preflight-provider-canary.mjs --json (p
     assert.equal(report.providers.length, 1)
     assert.equal(report.providers[0].ok, false)
     assert.equal(report.providers[0].provider, '127.0.0.1')
+    assert.deepEqual(
+      [report.providers[0].status, report.providers[0].errorCode],
+      [0, 'scheme_blocked'],
+    )
     assert.ok(!run.stdout.includes(SECRET) && !run.stderr.includes(SECRET))
   })
 })

@@ -25,7 +25,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { evaluateScopeRequest, tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
-import { cleanupStagedEntities, stagingCleanupTarget } from '../src/server/discovery/detectors/deterministic-engine.ts'
+import { cleanupStagedEntities } from '../src/server/discovery/detectors/deterministic-engine.ts'
 
 import { Execution } from '../src/server/execution.ts'
 
@@ -63,10 +63,6 @@ describe('staging_isolated tagging contract', () => {
     }
   }
 
-  function endpoint(method: string, pathTemplate: string) {
-    return { id: `${method}:${pathTemplate}`, origin, method, pathTemplate, params: [], riskScore: 80, source: 'openapi' as const }
-  }
-
   test('v6 prod_readonly still refuses staging writes and ephemeral remains open', () => {
     const readonly = evaluateScopeRequest(
       stagingPolicy({ mode: 'prod_readonly', tenantTag: null }),
@@ -83,7 +79,7 @@ describe('staging_isolated tagging contract', () => {
     assert.equal(ephemeral.code, 'allowed')
   })
 
-  test('v6 staging-tag: cleanup falls back to the next in-scope origin when the label is mis-mapped', async () => {
+  test('v6 staging-tag: cleanup falls back to the next operator-declared origin when the first refuses', async () => {
     const h2Origin = 'https://h2.staging.example.com'
     const entities = new Set([`${tenantTag}cart-9`])
     const hits: string[] = []
@@ -108,9 +104,9 @@ describe('staging_isolated tagging contract', () => {
       audit: () => {},
     }
     const cleaned = await cleanupStagedEntities({
-      endpoints: [
-        { origin: h2Origin, method: 'POST', pathTemplate: '/__staging__/cleanup' },
-        { origin, method: 'GET', pathTemplate: '/v1/health' },
+      teardownHooks: [
+        { origin: h2Origin, path: '/__staging__/cleanup' },
+        { origin, path: '/__staging__/cleanup' },
       ],
       runId,
       broker,
@@ -122,7 +118,7 @@ describe('staging_isolated tagging contract', () => {
     assert.equal(entities.size, 0)
   })
 
-  test('v6 staging-tag: run-scoped cleanup hook removes tagged entities only', async () => {
+  test('v6 staging-tag: declared run-scoped teardown hook removes tagged entities only', async () => {
     const cleanupPath = '/__staging__/cleanup'
     const entities = new Set([
       'inv-alpha-1',
@@ -156,14 +152,8 @@ describe('staging_isolated tagging contract', () => {
       audit: () => {},
     }
 
-    assert.deepEqual(stagingCleanupTarget([endpoint('POST', cleanupPath)], runId), {
-      origin,
-      pathAndQuery: `${cleanupPath}?runId=${runId}`,
-    })
-    assert.equal(stagingCleanupTarget([endpoint('GET', cleanupPath)], runId), null, 'cleanup hook must be POST')
-
     const cleaned = await cleanupStagedEntities({
-      endpoints: [{ origin, method: 'POST', pathTemplate: cleanupPath }],
+      teardownHooks: [{ origin, path: cleanupPath }],
       runId,
       broker,
       grant,
