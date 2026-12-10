@@ -423,6 +423,7 @@ export const stripOptOutGuards = (inner: string): string => inner.replace(OPT_OU
 
 /** Fixed permission-flag arguments (`Flag.X`, `'scope:verb'`): a factory over them binds a role only by `staticFlagsExclusive`. */
 const STATIC_PERM_ARGS_RE = /^\s*\[?\s*(?:[A-Z]\w*(?:\.\w+)+|[A-Z][A-Z0-9_]*|'[\w:. -]+'|"[\w:. -]+")(?:\s*,\s*(?:[A-Z]\w*(?:\.\w+)+|[A-Z][A-Z0-9_]*|'[\w:. -]+'|"[\w:. -]+"))*\s*,?\s*\]?\s*$/
+/** Role-shaped guard-class names: a defang selector only (`dropVacuousGuards` / `namesNonVacuousGuard`), never a restriction. */
 const ROLE_NAMED_GUARD_RE = /^\w*(?:SuperAdmin|Admin|Owner|Staff|Role)\w*Guard$/
 /** `*PermissionGuard` / `*PermissionsGuard` class names (one shared matcher; the name only routes to body resolution, it never certifies). */
 const PERMISSION_GUARD_SUFFIX_RE = /Permissions?Guard$/
@@ -441,15 +442,15 @@ export interface NestGuardShape { readonly restricts: boolean; readonly adminDef
 
 /**
  * Role-restriction shape of a `@UseGuards(...)` argument list (opt-outs already stripped) or a single `*PermissionGuard(...)`
- * factory. Only role-named guards (`AdminGuard`, `RolesGuard`), proven bare guard classes, and a permission factory over STATIC
+ * factory. Only proven bare guard classes and a permission factory over STATIC
  * flags (`XPermissionGuard(Flag.X)`) whose `canActivate` body is proven AND one of whose flags no non-privileged repo
  * preset grants (`staticFlagsExclusive`; flag names never decide) may default to `admin`. A dynamic factory
  * (`PermissionGuard(req => req.params.scope)`) never does, and a bare `*PermissionGuard` class is returned in `refs` so the
  * extractor resolves its `canActivate` body instead (a grant-only admin fast-path there is not a restriction). Guard classes in
  * `vacuous` (`collectVacuousGuardNames`: the body grants with no identity / role check) never restrict, whatever their name.
  * C6-P1: when `vacuous` carries body verdicts (`GuardVerdictIndex`), ONLY a `proven_enforced` role / privilege body restricts
- * (even under an opaque name); unresolved / unknown / vacuous guards never do. Without verdicts the name shape is provisional:
- * `dropVacuousGuards` body-resolves it before any premise or lead suppression.
+ * (even under an opaque name); unresolved / unknown / vacuous guards never do. A guard-class or flag-enum NAME never restricts
+ * nor defaults to `admin` (with or without verdicts): only a `*PermissionGuard` shape routes to body resolution (`refs`).
  */
 export function nestGuardShape(list: string, vacuous?: FlagGrantIndex): NestGuardShape {
   const items: string[] = []
@@ -468,13 +469,12 @@ export function nestGuardShape(list: string, vacuous?: FlagGrantIndex): NestGuar
     const name = m?.[1]?.split('.').pop() ?? ''
     if (!m || !name) continue
     if (vacuous?.has(name)) continue // body-inspected guard that grants unconditionally: a name is not a restriction
-    if (/\bWorkspacePermission\./.test(item)) { restricts = adminDefault = true; continue }
     const ev = vacuous?.verdicts?.get(name), proven = ev?.verdict === 'proven_enforced' && ev.admin
     if (isOptOutGuard(name) || (vacuous?.verdicts && !proven)) continue // C6-P1: with body evidence, an unproven body never restricts
     const permNamed = isPermissionNamedGuard(name)
     // A proven body certifies a bare guard class; a generic policy FACTORY (`XPolicyGuard(policy)`) restricts only as its
     // policy argument does (`extractNestPermissionFlagHits`), never by its proven body or a CONST_CASE argument alone.
-    if (ROLE_NAMED_GUARD_RE.test(name) || (proven && !permNamed && m[2] === undefined)) { restricts = adminDefault = true; continue }
+    if (proven && !permNamed && m[2] === undefined) { restricts = adminDefault = true; continue }
     if (!permNamed) continue
     restricts = true
     if (m[2] === undefined) refs.push(name)

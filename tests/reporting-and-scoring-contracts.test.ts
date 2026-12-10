@@ -362,13 +362,13 @@ describe('boolean-branch false-positive triage', () => {
     ]))
     assert.equal(echoOnly.satisfied, false, echoOnly.reason)
 
-    // A persisted protected financial field that the probe itself sent is still impact.
+    // Persistence of a caller-supplied financial field needs independent evidence.
     const persisted = assessBusinessLogicImpact(input([
       step({ id: 'before', method: 'GET', route: '/api/v1/giftcards/:id', json: { balance: 100 } }),
       step({ id: 'probe', method: 'PATCH', route: '/api/v1/giftcards/:id', requestJson: { balance: 999 }, json: { ok: true } }),
       step({ id: 'after', method: 'GET', route: '/api/v1/giftcards/:id', json: { balance: 999 } }),
     ]))
-    assert.equal(persisted.satisfied, true)
+    assert.equal(persisted.satisfied, false)
     assert.ok(persisted.evidence.protectedFields.includes('balance'))
   })
 
@@ -394,7 +394,7 @@ describe('status-diff confirmation guard', () => {
   //
   // The held-out artifact shape (agent-only `injection-input`, POST /api/journals/filter, control 200
   // with items, probe 500) is the regression fixture. Confirmation must instead carry a positive
-  // semantic oracle (engine/dialect fingerprint, paired structural boolean differential, timing arm,
+  // semantic oracle (paired structural boolean differential, host-evaluated expression, timing arm,
   // verified OOB callback, or the narrow paired status-boolean contrast).
 
   const origin = 'https://app.example.invalid'
@@ -471,7 +471,7 @@ describe('status-diff confirmation guard', () => {
     assert.equal(receiptRuleFor('injection-input').rule, 'impact')
     const verdict = verifyReceipt(receipt, transcript)
     assert.equal(verdict.confirmed, false, verdict.reason)
-    assert.match(verdict.reason, /status-only|semantic oracle|fingerprint/i)
+    assert.match(verdict.reason, /status-only|semantic oracle/i)
   })
 
   test('status-diff guard: a bare 200 -> 500 cannot confirm XSS, SSRF or traversal either', () => {
@@ -493,7 +493,7 @@ describe('status-diff confirmation guard', () => {
     }
   })
 
-  test('status-diff guard: an engine fingerprint makes the same 500 a confirmation', () => {
+  test('status-diff guard: an engine error alone is insufficient', () => {
     const steps = [
       step({
         id: 'control', arm: 'control', method: 'POST', status: 200,
@@ -505,10 +505,10 @@ describe('status-diff confirmation guard', () => {
         body: JSON.stringify({ error: 'SQLITE_ERROR: near "filter": syntax error' }),
       }),
     ]
-    assert.equal(assessStatusOnlyDivergence(steps).statusOnly, false)
+    assert.equal(assessStatusOnlyDivergence(steps).statusOnly, true)
     const injection = assessInjectionImpact({ impactClass: 'injection', steps })
-    assert.equal(injection.satisfied, true, injection.reason)
-    assert.match(injection.reason, /sqlite/i)
+    assert.equal(injection.satisfied, false, injection.reason)
+    assert.match(injection.reason, /positive semantic oracle/i)
 
     const transcript: ReceiptTranscript = {
       entries: [entry('ex-control', steps[0]!), entry('ex-probe', steps[1]!)],
@@ -521,11 +521,11 @@ describe('status-diff confirmation guard', () => {
       browserTraceIds: [],
       claimedDelta: 'SQLite syntax error only on the injected filter shape',
     }, transcript)
-    assert.equal(verdict.confirmed, true, verdict.reason)
-    assert.match(verdict.reason, /fingerprint/i)
+    assert.equal(verdict.confirmed, false, verdict.reason)
+    assert.match(verdict.reason, /status-only/i)
   })
 
-  test('status-diff guard: verify-rpc rejects a status-only claim set and accepts a fingerprint claim', () => {
+  test('status-diff guard: verify-rpc rejects status-only claims even with an engine error', () => {
     const store = new TranscriptStore(Buffer.alloc(32, 7))
     const record = (path: string, method: string, status: number, role: string, body: string) => {
       const res = store.record({
@@ -579,12 +579,12 @@ describe('status-diff confirmation guard', () => {
       response: { status: 500, headers: {}, bodyBytes: 58, bodySha256: '', mediaType: 'application/json' },
       body: JSON.stringify({ error: 'SQLITE_ERROR: near "x": syntax error' }),
     }).exchangeId
-    const accepted = evaluateClaims(fingerprintStore, [
+    const errorOnly = evaluateClaims(fingerprintStore, [
       { kind: 'status', exchangeId: fpControl, expected: 200 },
       { kind: 'status', exchangeId: fpProbe, expected: 500 },
       { kind: 'body_contains', exchangeId: fpProbe, text: 'SQLITE_ERROR' },
     ], { claimedImpact: 'other' })
-    assert.equal(accepted.passed, true, accepted.failures.join('; '))
+    assert.equal(errorOnly.passed, false, errorOnly.failures.join('; '))
 
     // A declared injection class requires the semantic oracle, not a status/body echo.
     const injectionRejected = evaluateClaims(store, statusOnlyClaims, { claimedImpact: 'injection' })

@@ -168,15 +168,20 @@
     "r305-blk-p1-smuggling-label-5xx-exemption-fp"
   ],
   "claims/confirmation+impact": [
+    "c51-r305-erroring-variant-structural-diff-fingerprint-fp",
     "cmdi-cross-family-fp",
     "error-status-only-injection-fp",
     "mk-c5i-oracle-spec-path-traversal-override-fp",
     "r3-13-oracle-spec-lateral-sqli-fp",
+    "r305-blfa-reflection-truncated-control-noise-fp",
     "r4-c1-c3-c4-fp",
-    "sqli-echoed-error-fp"
+    "sqli-echoed-error-fp",
+    "sqli-fingerprint-tp"
   ],
   "claims/impact": [
     "boolean-integer-coercion-fp",
+    "c51-r305-post-checkout-plan-self-upgrade-direct-tamper-fp",
+    "c51-r305b-ok-status-engine-noise-body-contains-fp",
     "c8-fp-repeated-transition-400-divergent-body-not-refusal",
     "c8-fp-repeated-transition-412-precondition-not-refusal",
     "d2-retired-legacy-jq-fail-closed-opus-fp",
@@ -189,7 +194,6 @@
     "mk-c5j-host-fact-samesite-origin-binding-fp",
     "r3-12-claude-bypass-review-fp",
     "r305-bl3-k1-gql-fragment-spread-mutation-echo-fp",
-    "r305-blfa-reflection-truncated-control-noise-fp",
     "r305-c31-host-fact-log-multiplex-body-drop-fp",
     "r305-c31-review-graphql-batch-third-sibling-echo-fp",
     "single-hop-own-resource-transition-business-logic-fp",
@@ -836,9 +840,12 @@
     "s2-unclassified-terminal-gate-neon-fp",
     "single-hop-handle-with-sibling-readback-fp",
     "spu-own-tenant-revoke-regenerated-session-fp",
+    "spu-logout-other-session-split-fp",
     "spu-own-tenant-signed-export-forged-sig-fp",
+    "spu-revoked-key-other-session-split-fp",
     "spu-self-minted-own-tenant-token-elevation-fp",
     "spu-session-fixation-relabel-own-scope-fp",
+    "spu-unlisted-session-cookie-regenerated-fp",
     "tier2-judge-cannot-override-terminal-unproven-fp",
     "v10-graphql-envelope-mismatched-op-ctrl-fp",
     "v10-graphql-envelope-opus-bypass-batch-slot-swap-fp",

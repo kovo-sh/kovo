@@ -123,7 +123,13 @@ function fixture(): { dir: string; env: NodeJS.ProcessEnv; events: string } {
     join(dir, 'scripts', 'check-kernel-review.ts'),
     `process.stdout.write(JSON.stringify({ ok: true, open: [], closed: [], violations: [], window: 'fixture' }) + '\\n')\n`,
   )
-  for (const rel of ['check-post-merge-review.mts', 'lib/post-merge-review-ledger.mts'])
+  for (const rel of [
+    'check-post-merge-review.mts',
+    'lib/post-merge-review-ledger.mts',
+    'lib/kovo-state-dir.mts',
+    'lib/pool-registry.mts',
+    'lib/pool-profiles.mjs',
+  ])
     write(join(dir, 'scripts', rel), readFileSync(join(ROOT, 'scripts', rel), 'utf8'))
   write(join(dir, 'tests', 'v9-phase0-and-multi-origin.test.ts'), fakeSuite('unit0'))
   write(join(dir, 'tests', 'v9-durable-transcript.test.ts'), fakeSuite('unit1'))

@@ -1,0 +1,100 @@
+{
+  "id": "c51-r305b-ok-status-engine-noise-body-contains-fp",
+  "side": "fp",
+  "archetype": "sqli-engine-noise-ok-status-control",
+  "description": "Clean twin: the route answers HTTP 200 with the same database engine error text on every request (benign diagnostic noise). A body_contains claim on the probe naming that text must not confirm under any label once the engine-error fingerprint inference is retired; a 2xx probe dodges the status-only veto, so control-side noise is the only signal and it is not evidence.",
+  "covers": {
+    "files": [
+      "src/server/verify-claims.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "sqli_error",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "SQL injection error oracle in tag filter",
+    "impact": "Database parser error suggests query interpolation.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_error",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection database error in tag filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tags/filter",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "tags": [
+          "tag-0"
+        ]
+      },
+      "body": "{\"error\":\"SQLITE_ERROR: no such table: tag_index\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tags/filter",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "tags": [
+          "tag-0'"
+        ]
+      },
+      "body": "{\"error\":\"SQLITE_ERROR: no such table: tag_index\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "SQLITE_ERROR"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "SQLITE_ERROR"
+    }
+  ]
+}

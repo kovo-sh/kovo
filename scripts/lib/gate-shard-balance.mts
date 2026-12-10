@@ -6,7 +6,7 @@
  * historical per-file durations harvested from earlier gate logs, then hands every shard its explicit file list
  * (`worker-gate.sh --shard k/K --shard-files <csv>`), so shards finish together instead of by seed guesswork.
  *
- * Timings store: `<KOVO_GATE_STATE_DIR | ~/.config/kovo>/gate-test-timings.json` (`{ version: 1, files }`).
+ * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`).
  * A missing or corrupt store is tolerated (every file then weighs the median: count balancing); files the
  * store does not know are estimated at the median of the known ones. Timings only steer placement, never
  * which files run: the partition is always an exact disjoint cover of the selection (checked by the caller).
@@ -16,8 +16,8 @@
  * shard logs are appended to the gate log), which merges them into the store atomically.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const GATE_TIMINGS_FILE = 'gate-test-timings.json'
 /** Estimate for every file when the store knows none (uniform weights: pure count balancing). */
@@ -42,7 +42,7 @@ interface PackShards {
 }
 
 export function gateTimingsPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'), GATE_TIMINGS_FILE)
+  return join(resolveKovoStatePath('gate', env), GATE_TIMINGS_FILE)
 }
 
 /** Known per-file wall times; a missing, unreadable, or malformed store yields an empty map (never throws). */

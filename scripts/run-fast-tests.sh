@@ -350,6 +350,14 @@ import { pathToFileURL } from 'node:url'
 const repoRoot = resolve('.')
 const tiersMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/test-tiers.ts')).href)
 const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime-profile.ts')).href)
+// GATE-HOST-ISOLATION: every suite child gets a fresh dir under this per-run root for the state root and every state
+// override env (table on the layout leaf scripts/lib/pool-registry.mts, resolved by scripts/lib/kovo-state-dir.mts);
+// the runner's own bookkeeping (flake ledger) keeps the real state dir.
+const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
+const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
+mkdirSync(suiteStateRoot, { recursive: true, mode: 0o700 })
+if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => rmSync(suiteStateRoot, { recursive: true, force: true }))
+const freshSuiteState = () => mkdtempSync(join(suiteStateRoot, 's-'))
 
 const {
   DEFAULT_STREAM_BACKLOG_REL,
@@ -1717,7 +1725,8 @@ function runOneRaw(file) {
   const sandboxDir = createRunSandboxDir(preferredTmpRoot, 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
-  const extraEnv = {}
+  const stateDir = freshSuiteState()
+  const extraEnv = suiteStateEnv(stateDir)
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!uiFile && !allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // A runner nested inside a backend suite inherits the sentinel; UI suites must still find Chromium.
@@ -1738,6 +1747,7 @@ function runOneRaw(file) {
         const ms = Date.now() - t0
         const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
         rmSync(sandboxDir, { recursive: true, force: true })
+        rmSync(stateDir, { recursive: true, force: true })
         const parsed = parseTapOutput(tapText, repoRoot)
         enrichTapFailureErrors(parsed, tapText)
         const timedOut = Boolean(err && err.killed)
@@ -1771,7 +1781,8 @@ function runBatchRaw(files, expectedTotalMs, envProfile = '') {
   const eventsPath = join(sandboxDir, 'r.jsonl')
   // Batch env flags (e.g. KOVO_ALLOW_LOCAL_LAB=1) are pinned for the whole child so scoped
   // set/restore writes in any member file are no-ops for its siblings.
-  const extraEnv = { ...batchMod.batchEnvForProfile(envProfile) }
+  const stateDir = freshSuiteState()
+  const extraEnv = { ...suiteStateEnv(stateDir), ...batchMod.batchEnvForProfile(envProfile) }
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   const env = buildHermeticTestEnv(sandboxDir, { extraEnv })
@@ -1794,6 +1805,7 @@ function runBatchRaw(files, expectedTotalMs, envProfile = '') {
       const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
       const eventsText = existsSync(eventsPath) ? readFileSync(eventsPath, 'utf8') : ''
       rmSync(sandboxDir, { recursive: true, force: true })
+      rmSync(stateDir, { recursive: true, force: true })
       res({ err, ms, timedOut: Boolean(err && err.killed), tapText, eventsText, absFiles })
     })
   })
