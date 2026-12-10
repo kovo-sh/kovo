@@ -319,7 +319,6 @@ describe('post-merge P0 auto-dispatch', () => {
         queueFile: join(env.stateDir, 'q.json'),
       },
       {
-        authProbe: () => null,
         spawnChild: ((_c: string, args: string[]) => {
           spawned.push(args)
           return Object.assign(new EventEmitter(), { pid: 1, unref() {} })

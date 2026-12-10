@@ -1,7 +1,8 @@
 /**
  * Post-merge review must never go silently blind on a missing Claude login:
- *   - a reviewer error carrying the CLI login prompt is `review_error { errorClass: 'auth_missing' }`, others
- *     `review_failed`; the pre-spawn auth probe ledgers auth_missing without spawning the review child;
+ *   - the review child always spawns, even with no local Claude credential (opus-diff-review.mjs routes to
+ *     authenticated pool nodes); a reviewer outcome with `authMissing` or the CLI login prompt is
+ *     `review_error { errorClass: 'auth_missing' }`, any other failure `review_failed`;
  *   - `merge-queue-daemon --status` (collectSilentFailures) reports POST_MERGE_REVIEW_BLIND for >= 3 consecutive
  *     errors or an auth_missing error newer than the latest review_done, and clears after a later review_done;
  *   - `check-post-merge-review.mts --replay-errors` (real process) re-runs only ranges whose latest outcome is an
@@ -9,7 +10,8 @@
  * Hermetic: temp git repo + state dir, KOVO_OPUS_REVIEW_CMD stub reviewer (never real `claude`), KOVO_POOL_OFF=1.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, type spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -120,22 +122,56 @@ describe('post-merge review: typed auth_missing errors', () => {
     ])
   })
 
-  test('pre-spawn probe: no auth source ledgers started + auth_missing and never spawns', t => {
+  test('reviewer outcome authMissing (no authenticated reviewer anywhere) ledgers auth_missing', async t => {
     const env = setup(t)
-    const out = pmr.startPostMergeReview(env.range, {
-      authProbe: () => 'WARN no credentials',
-      spawnChild: () => assert.fail('review child must not spawn without Claude auth'),
+    await pmr.runPostMergeReview(env.range, {
+      review: async () => ({
+        verdict: 'DEGRADED_ASYNC',
+        reason: 'auth_missing: no authenticated reviewer (local: none; pool: 0 nodes)',
+        authMissing: true,
+      }),
+      say: () => {},
     })
-    assert.deepEqual([out.started, out.error], [false, 'auth-missing: WARN no credentials'])
-    const recs = records(env.stateDir)
-    assert.deepEqual(
-      recs.map(r => [r.kind, r.kind === 'review_error' ? r.errorClass : null]),
-      [
-        ['review_started', null],
-        ['review_error', 'auth_missing'],
-      ],
+    await pmr.runPostMergeReview(env.range, {
+      review: async () => ({ verdict: 'DEGRADED_ASYNC', reason: 'reviewer timed out', authMissing: false }),
+      say: () => {},
+    })
+    const errs = records(env.stateDir).flatMap(r =>
+      r.kind === 'review_error' ? [[r.errorClass, r.reason]] : [],
     )
-    assert.equal(pmr.reviewerAuthWarning({ KOVO_OPUS_REVIEW_CMD: 'true' }), null)
+    assert.deepEqual(errs, [
+      ['auth_missing', 'auth-missing: auth_missing: no authenticated reviewer (local: none; pool: 0 nodes)'],
+      ['review_failed', 'reviewer timed out'],
+    ])
+  })
+
+  test('no local Claude credential: the review child still spawns (reviewer routes to pool nodes)', t => {
+    const env = setup(t)
+    const home = mkdtempSync(join(tmpdir(), 'kovo-pmr-nocred-home-'))
+    const saved = { ...process.env }
+    t.after(() => {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]
+      Object.assign(process.env, saved)
+      rmSync(home, { recursive: true, force: true })
+    })
+    for (const k of Object.keys(process.env))
+      if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|KOVO_OPUS_REVIEW_CMD$)/.test(k))
+        delete process.env[k]
+    Object.assign(process.env, { HOME: home, KOVO_POOL_OFF: '1' })
+    assert.notEqual(pmr.reviewerAuthWarning(process.env), null, 'fixture env has no local credential')
+    const spawned: string[][] = []
+    const out = pmr.startPostMergeReview(env.range, {
+      spawnChild: ((_c: string, args: string[]) => {
+        spawned.push(args)
+        return Object.assign(new EventEmitter(), { pid: 1, unref() {} })
+      }) as unknown as typeof spawn,
+    })
+    assert.deepEqual([out.started, out.error], [true, undefined])
+    assert.equal(spawned.length, 1)
+    assert.deepEqual(
+      records(env.stateDir).map(r => r.kind),
+      ['review_started'],
+    )
   })
 
   test('a legacy review_error without errorClass reads back as review_failed', t => {

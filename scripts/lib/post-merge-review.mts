@@ -15,11 +15,10 @@
  * same line to `<state>/merge-logs/post-merge-p0.log` for the merge-ops monitor. P1 findings keep flowing to
  * review-queue.json through opus-diff-review.mjs `--queue-file`.
  *
- * AUTH_MISSING: the daemon env can lack any Claude login, and an unauthenticated `claude -p` exits within ~1 s. So
- * `startPostMergeReview` probes `claudeAuthWarning` (scripts/lib/dispatch-claude-auth.mts) before spawning: with no
- * auth source it ledgers `review_error { errorClass: 'auth_missing' }` at once (no spawn, merge never blocked) and
- * prints `POST_MERGE_REVIEW_AUTH_MISSING range=<base>..<head>`; a reviewer error carrying the CLI login prompt is
- * classified the same way. `merge-queue-daemon --status` raises POST_MERGE_REVIEW_BLIND and
+ * AUTH_MISSING: the review child is always spawned; scripts/opus-diff-review.mjs routes the reviewer onto an
+ * authenticated remote pool node or local claude, and fails closed (`DEGRADED_ASYNC` + `authMissing`, exit 77) only
+ * when no reviewer is authenticated anywhere. That outcome (or a reason carrying the CLI login prompt) is ledgered
+ * `review_error { errorClass: 'auth_missing' }`. `merge-queue-daemon --status` raises POST_MERGE_REVIEW_BLIND and
  * `check-post-merge-review.mts --replay-errors` re-runs the errored ranges once a login exists.
  *
  * P0-AUTO-OWN (scripts/lib/post-merge-p0-dispatch.mts): each new open P0 gets one claimed fix-forward worker
@@ -38,7 +37,11 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { claudeAuthWarning, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
+import {
+  AUTH_MISSING_EXIT_CODE,
+  claudeAuthWarning,
+  isClaudeLoginPrompt,
+} from './dispatch-claude-auth.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
 import {
@@ -91,6 +94,8 @@ export interface ReviewOutcome {
   reason?: string
   skipped?: boolean
   findings?: Array<Record<string, unknown>>
+  /** opus-diff-review.mjs: no authenticated reviewer reachable (local or remote pool). */
+  authMissing?: boolean
 }
 export type ReviewFn = (r: {
   repo: string
@@ -102,18 +107,22 @@ export type ReviewFn = (r: {
 const message = (err: unknown): string => String((err as Error)?.message ?? err)
 const nowIso = (): string => new Date().toISOString()
 
-/** Typed `review_error` fields: the CLI login prompt is `auth_missing` (`auth-missing: <first line>`). */
+/**
+ * Typed `review_error` fields from the reviewer's own outcome: `authMissing` (opus-diff-review.mjs found no
+ * authenticated reviewer) or the CLI login prompt in the reason is `auth_missing` (`auth-missing: <first line>`).
+ */
 export function classifyReviewError(
   reason: string,
+  authMissing: boolean,
 ): Pick<ReviewErrorRecord, 'reason' | 'errorClass'> {
-  if (!isClaudeLoginPrompt(reason)) return { reason, errorClass: 'review_failed' }
+  if (!authMissing && !isClaudeLoginPrompt(reason)) return { reason, errorClass: 'review_failed' }
   const first = reason.split('\n').find(l => l.trim()) ?? reason
   return { reason: `auth-missing: ${first.trim()}`, errorClass: 'auth_missing' }
 }
 
 /**
- * Pre-spawn auth probe for the reviewer env: null when a Claude auth source is visible, or when the hermetic
- * KOVO_OPUS_REVIEW_CMD stub (not `claude`) is the reviewer (scripts/opus-diff-review.mjs runReviewer).
+ * Local Claude auth check for `check-post-merge-review.mts --replay-errors`: null when a Claude auth source is
+ * visible, or when the hermetic KOVO_OPUS_REVIEW_CMD stub (not `claude`) is the reviewer.
  */
 export function reviewerAuthWarning(env: NodeJS.ProcessEnv = process.env): string | null {
   return env.KOVO_OPUS_REVIEW_CMD ? null : claudeAuthWarning(env)
@@ -143,10 +152,11 @@ export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFil
     ]
     const backstopMs = (opus.DEFAULT_TIMEOUT_SEC + DRIVER_BACKSTOP_GRACE_SEC) * 1000
     const r = await opus.runReviewDriver(args, { cwd: wt, env: ensureKovoTmpEnv(), backstopMs })
+    const exitAuthMissing = r.code === AUTH_MISSING_EXIT_CODE
     try {
       const parsed = JSON.parse(r.out.trim().split('\n').pop() || '') as ReviewOutcome
       if (parsed && ['PASS', 'BLOCK', 'DEGRADED_ASYNC'].includes(String(parsed.verdict)))
-        return parsed
+        return exitAuthMissing ? { ...parsed, authMissing: true } : parsed
     } catch (err) {
       r.reason ||= `unparsable review output (exit ${r.code}): ${message(err)}`
     }
@@ -154,7 +164,7 @@ export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFil
     opus.appendQueue(queueFile, [
       { type: 'DEGRADED_ASYNC', base: baseSha, head: headSha, reason, ts: nowIso() },
     ])
-    return { verdict: 'DEGRADED_ASYNC', reason }
+    return { verdict: 'DEGRADED_ASYNC', reason, ...(exitAuthMissing ? { authMissing: true } : {}) }
   } finally {
     git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
     rmSync(wt, { recursive: true, force: true })
@@ -205,12 +215,12 @@ export async function runPostMergeReview(
   const ledger = ledgerPath(range.stateDir)
   const landed = range.branches.map(b => b.name)
   const ctx = { reviewId, base: range.baseSha, head: range.headSha, landed }
-  const fail = (reason: string) => {
+  const fail = (reason: string, authMissing: boolean) => {
     const rec: ReviewErrorRecord = {
       kind: 'review_error',
       ...ctx,
       ts: nowIso(),
-      ...classifyReviewError(reason),
+      ...classifyReviewError(reason, authMissing),
     }
     appendLedger(ledger, [rec])
     say(`POST_MERGE_REVIEW_ERROR id=${reviewId} class=${rec.errorClass} reason=${rec.reason}`)
@@ -226,7 +236,7 @@ export async function runPostMergeReview(
       queueFile: range.queueFile,
     })
     if (!rv || !['PASS', 'BLOCK'].includes(String(rv.verdict)))
-      return fail(rv?.reason || `review verdict ${rv?.verdict ?? 'missing'}`)
+      return fail(rv?.reason || `review verdict ${rv?.verdict ?? 'missing'}`, rv?.authMissing === true)
     const raw = (rv.findings ?? []).filter(f => SEVERITIES.includes(String(f.severity)))
     const owners = attribute(range, raw as Finding[])
     const ts = nowIso()
@@ -252,7 +262,7 @@ export async function runPostMergeReview(
       }
     })
   } catch (err) {
-    return fail(`review crashed: ${message(err)}`)
+    return fail(`review crashed: ${message(err)}`, false)
   }
   const findings = records as FindingRecord[]
   const p0 = findings.filter(f => f.severity === 'P0' && f.status === 'open')
@@ -308,7 +318,7 @@ export interface StartResult {
   logPath?: string
   pid?: number
   skipped?: string
-  /** Spawn failure, or `auth-missing: <probe warning>` (pre-spawn probe: ledgered auth_missing, no child). */
+  /** Spawn failure (ledgered `review_error`). */
   error?: string
   /** Findings closed by `Fixes-post-merge:` trailers in the landed range (`closeError` when that scan failed). */
   closed: Array<{ id: string; by: string }>
@@ -317,12 +327,12 @@ export interface StartResult {
 
 /**
  * Fire-and-forget: ledger `review_started`, then spawn the detached review child and return immediately.
- * A test/doc-only range is skipped in-process; a spawn failure is a `review_error` record (never silent), and so is
- * a missing Claude auth source (`authProbe`, default reviewerAuthWarning): ledgered `auth_missing`, never spawned.
+ * A test/doc-only range is skipped in-process; a spawn failure is a `review_error` record (never silent). Reviewer
+ * auth is never probed here: the child always spawns and the reviewer's own outcome classifies `auth_missing`.
  */
 export function startPostMergeReview(
   range: ReviewRange,
-  deps: { spawnChild?: typeof spawn; authProbe?: (env: NodeJS.ProcessEnv) => string | null } = {},
+  deps: { spawnChild?: typeof spawn } = {},
 ): StartResult {
   const reviewId = reviewIdFor(range.baseSha, range.headSha)
   const landed = range.branches.map(b => b.name)
@@ -347,13 +357,6 @@ export function startPostMergeReview(
   const recordError = (reason: string, errorClass: ReviewErrorRecord['errorClass']) =>
     appendLedger(ledger, [{ kind: 'review_error', ...ctx, ts: nowIso(), reason, errorClass }])
   const childEnv = ensureKovoTmpEnv()
-  const authWarning = (deps.authProbe ?? reviewerAuthWarning)(childEnv)
-  if (authWarning) {
-    const reason = `auth-missing: ${authWarning}`
-    recordError(reason, 'auth_missing')
-    say(`POST_MERGE_REVIEW_AUTH_MISSING range=${range.baseSha}..${range.headSha}`)
-    return { started: false, ...out, error: reason }
-  }
   try {
     mkdirSync(dirname(logPath), { recursive: true })
     const fd = openSync(logPath, 'a')

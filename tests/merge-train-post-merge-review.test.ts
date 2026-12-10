@@ -246,7 +246,6 @@ describe('post-merge review: failures are review_error records', () => {
   test('a spawn failure records review_started + review_error; a test-only range is skipped', async t => {
     const env = setup(t, { 'agents/x': { 'src/x.ts': 'export {}\n' } })
     const out = pmr.startPostMergeReview(range(env), {
-      authProbe: () => null,
       spawnChild: () => {
         throw new Error('EAGAIN')
       },
