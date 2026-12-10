@@ -40,8 +40,6 @@ const FACADE_OWNED = [
   'DEFAULT_PRUNE_STRIKE_THRESHOLD',
   'finalizeHopCheckpointBrief',
   'initCapabilityLedgerSchema',
-  'isDerivedCapabilityHandle',
-  'parseHopCheckpointBriefJson',
   'sanitizeProofDraft',
 ] as const
 
@@ -70,11 +68,22 @@ test('CapabilityLedger chain: read layer base, one definition per method', () =>
     'addCapability',
     'addCausalEdge',
     'recordNegativeEdge',
-    'buildHopCheckpointBrief',
   ])
     assert.ok(facadeMethods.includes(m), m)
-  for (const m of ['getCapability', 'traceProvenanceToAttacker', 'isBranchPruned', 'getStats'])
+  for (const m of ['getCapability', 'getCausalEdge', 'listCausalEdges', 'getNegativeEdge', 'listNegativeEdges'])
     assert.ok(readMethods.includes(m), m)
+  // Zero-production-caller read/provenance/brief surface stays deleted (BL-Final-C W1).
+  for (const m of [
+    'listCapabilities',
+    'assertPromotable',
+    'getIncomingEdges',
+    'getOutgoingEdges',
+    'traceProvenanceToAttacker',
+    'isBranchPruned',
+    'getStats',
+    'buildHopCheckpointBrief',
+  ])
+    assert.ok(!facadeMethods.includes(m) && !readMethods.includes(m), m)
 })
 
 test('in-memory ledger dispatches through facade writes and read-layer queries', () => {
@@ -114,11 +123,7 @@ test('in-memory ledger dispatches through facade writes and read-layer queries',
       sourceTimestampMs: 1,
       targetTimestampMs: 2,
     })
-    const trace = ledger.traceProvenanceToAttacker(child, ['attacker'])
-    assert.equal(trace.valid, true)
-    assert.equal(trace.hopDepth, 1)
-    assert.deepEqual(trace.pathCapIds, [root, child])
-    assert.equal(ledger.getIncomingEdges(child).length, 1)
+    assert.deepEqual(ledger.listCausalEdges().map(e => e.postconditionCapId), [child])
     ledger.recordNegativeEdge({
       preconditionCapIds: [child],
       targetSurfaceKey: 'api|http|/x',
@@ -127,15 +132,8 @@ test('in-memory ledger dispatches through facade writes and read-layer queries',
       reason: 'control_blocked_cleanly',
       forcePrune: true,
     })
-    assert.equal(ledger.isBranchPruned([child], 'api|http|/x', 'bola'), true)
-    const stats = ledger.getStats()
-    assert.equal(stats.totalNodes, 2)
-    assert.equal(stats.positiveEdges, 1)
-    assert.equal(stats.prunedBranches, 1)
-    const hopBrief = ledger.buildHopCheckpointBrief(child)
-    assert.equal(hopBrief.schema, 'v8.hop_checkpoint.v1')
-    assert.equal(hopBrief.verifiedHops.length, 2)
-    assert.deepEqual(facade.parseHopCheckpointBriefJson(JSON.stringify(hopBrief)), hopBrief)
+    assert.equal(ledger.getNegativeEdge([child], 'api|http|/x', 'bola')?.pruned, true)
+    assert.equal(ledger.listNegativeEdges({ prunedOnly: true }).length, 1)
   } finally {
     ledger.close()
   }
