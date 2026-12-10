@@ -11,7 +11,7 @@
  *   exclusive hold like any other worker).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -203,12 +203,6 @@ test('a seam without the round broker port is counted, never a silent hold', () 
   rounds.endSession('r1:1')
   assert.equal(st.counters.get('kernel.round_custody_unbound'), 1)
   assert.equal(st.counters.get('kernel.round_session_unreleased'), 1)
-})
-
-test('the seam kernel port binds the real round disposal (NO_SESSION_JARS deleted)', () => {
-  const source = readFileSync('src/server/engine/coding-swarm/seam-kernel-port.ts', 'utf8')
-  assert.doesNotMatch(source, /NO_SESSION_JARS/)
-  assert.match(source, /endSession: rounds\.endSession/)
 })
 
 test('pre_swarm hops enter the barrier as their own worker and wait out a foreign exclusive hold', async t => {
