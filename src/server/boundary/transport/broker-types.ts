@@ -103,6 +103,11 @@ export interface BrokerHttpRequest {
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string
+  /**
+   * C47: the caller's `RequestBroker.acquireQuiesceLease` token. Hops on the lease's origin re-enter its exclusive hold
+   * (never self-deadlock); omitted = a short per-hop `PASSIVE_READ` / `EXPLORE_MUTATION` lease.
+   */
+  leaseToken?: string
   runId?: string
   assignmentId?: string
   scopeRevision?: number
@@ -118,15 +123,14 @@ export interface BrokerHttpRequest {
   onRawResponse?: (raw: { body: string; headers: Record<string, string> }) => void
 }
 
-/** Caller bounds for one persona re-auth: the abort signal and the pool credential generation it observed. */
+/** Caller bounds for one persona re-auth (stale-generation dedup is the persona auth custody's generation check). */
 export interface BrokerReauthOptions {
   signal?: AbortSignal
-  observedGeneration?: number
 }
 
 /**
  * Rate-limited persona re-authentication invoked by the broker on a persona-bound session expiry. `options` bounds it
- * by the caller's abort signal and dedups by observed generation. Returning true retries the request once.
+ * by the caller's abort signal. Returning true retries the request once.
  */
 export type BrokerReauthHandler = (
   personaHandle: string,
@@ -216,6 +220,21 @@ export interface BrokerExchangeResult {
   secretMatches?: SecretMatch[]
   tls?: TlsMetadata
   observation: PublicObservation
+  /**
+   * C47: origin quiesce barrier stamp of the exchange's hops (epoch of the final hop, summed barrier wait); absent on
+   * exchanges no barrier admitted (WebSocket, replayed / synthesized exchanges).
+   */
+  originQuiesce?: OriginQuiesceStamp
+  /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
+  evidenceInvalid?: 'stale_generation'
+}
+
+/** Attested quiesce attribution of one exchange (persisted as `broker_exchanges` attribution columns). */
+export interface OriginQuiesceStamp {
+  /** `exclusive` when the hop re-entered the caller lease's exclusive hold, else `shared`. */
+  readonly leaseMode: 'shared' | 'exclusive'
+  readonly originMutationEpoch: number
+  readonly lockWaitMs: number
 }
 
 const SAFE_SECRET_KEY_RE = /^[a-zA-Z0-9_.\-$]{1,64}$/
@@ -374,6 +393,8 @@ export type BrokerLoadEventKind =
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
   | 'broker.aggregate_cap_wait'
+  | 'broker.quiesce.race_exclusive_grants'
+  | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
 
 export interface BrokerLoadEvent {
@@ -728,11 +749,24 @@ export type OriginHealth = {
   tokens: number
   lastRefill: number
   inFlight: number
-  /** R2-H-19: Owner-scoped batch/race lock with TTL so a stalled burst can never leak permanently. */
-  batchLock?: { owner: string; expiresAt: number } | undefined
   /** Adaptive rate cap after 429 pressure; recovers toward the configured cap on healthy responses. */
   adaptiveRps?: number | undefined
   retryAfterUntil?: number | undefined
+}
+
+/**
+ * Route-scoped `429` cooldown keyed by `routeCircuitKey`: a single throttled route waits out its own Retry-After /
+ * backoff while sibling routes keep flowing; only >= 2 distinct throttled templates escalate origin-wide.
+ */
+export type RouteThrottleHealth = {
+  readonly origin: string
+  readonly template: string
+  /** Admission deadline for THIS route only (Retry-After, else the doubling circuit backoff). */
+  retryAfterUntil: number
+  /** Last ambient (non-self-induced) 429 on this route; the escalation window reads it. */
+  lastAmbient429At: number
+  /** Consecutive throttles on this route (drives the backoff when no Retry-After is sent). */
+  consecutive: number
 }
 
 export type RouteHealth = {

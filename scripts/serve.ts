@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { chmodSync, createReadStream, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { join, resolve } from 'node:path'
@@ -14,7 +14,7 @@ import { isQaAnomaliesEnabled, recordQaAnomaly } from '../src/server/qa-anomalie
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
-  bootstrapParam, constantTimeEquals, consumeBootstrapSecret, formatBootstrapBanner, isBootstrapAuthorized, isSessionAuthorized,
+  bootstrapParam, constantTimeEquals, formatBootstrapBanner, isBootstrapAuthorized, isSessionAuthorized,
   readOrCreateBootstrapSecret, readOrCreateSessionToken, readPinnedOrigin, rotateSessionToken, sessionCookie, writePinnedOrigin,
 } from './lib/serve-local-session.ts'
 import {
@@ -27,6 +27,9 @@ import {
   handleAuthCaptureActionRequest, handleAuthCapturePersonaConfigRequest, handleAuthCaptureStartRequest,
 } from './lib/serve-auth-capture-routes.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
+import {
+  consumeServeBootstrap, formatServePaths, prepareServeState, resolveServeStatePaths, writeServeBootstrapUrl,
+} from './lib/serve-paths.ts'
 
 export {
   consumeBootstrapSecret, formatBootstrapBanner, isBootstrapAuthorized, isSessionAuthorized, readOrCreateBootstrapSecret,
@@ -96,6 +99,7 @@ export interface KovoLocalServer {
  */
 export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalServer {
   const { app, directory, port } = options
+  const servePaths = resolveServeStatePaths(process.env, directory)
   const origins = allowedOrigins(port, options.publicOrigin, options.hostPort)
   const explicitPublicOrigin = Boolean(options.publicOrigin)
   if (!explicitPublicOrigin) {
@@ -217,7 +221,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         origins.set(httpsCandidate.host, httpsCandidate.origin)
         origin = httpsCandidate.origin
         bootstrapConsumed = true
-        consumeBootstrapSecret(directory)
+        consumeServeBootstrap(servePaths)
         candidateUrl.searchParams.delete(bootstrapParam)
         res.setHeader('set-cookie', sessionCookie(token, origin))
         res.writeHead(303, { location: candidateUrl.pathname + (candidateUrl.search || '') })
@@ -294,7 +298,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       let authorized = false
       if (!bootstrapConsumed && isBootstrapAuthorized(bootstrapCandidate, secret)) {
         bootstrapConsumed = true
-        consumeBootstrapSecret(directory)
+        consumeServeBootstrap(servePaths)
         authorized = true
       } else if (consumePairingToken(bootstrapCandidate, currentMs)) {
         authorized = true
@@ -392,7 +396,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       token = rotateSessionToken(directory)
       pairingTokens.clear()
       bootstrapConsumed = true
-      consumeBootstrapSecret(directory)
+      consumeServeBootstrap(servePaths)
       res.setHeader('set-cookie', sessionCookie(token, origin))
       return sendJson(res, 200, { rotated: true })
     }
@@ -678,11 +682,15 @@ export function installHostUncaughtExceptionGuard(options: HostUncaughtGuardOpti
 
 async function main() {
   hardenHostProcess()
-  const directory = resolve(process.env.KOVO_DATA_DIR ?? '.kovo')
+  const servePaths = resolveServeStatePaths(process.env)
+  if (process.argv.includes('--print-paths')) return void console.log(formatServePaths(servePaths))
+  if (servePaths.paths.legacyDataDirNotice) console.warn(`[kovo] ${servePaths.paths.legacyDataDirNotice}`)
+  prepareServeState(servePaths)
+  const directory = servePaths.dataDir
   const port = Number(process.env.PORT ?? 8000)
   const hostPort = parseOptionalPort(process.env.KOVO_PORT)
   const listenHost = resolveListenHost(process.env.KOVO_LISTEN_HOST)
-  const killSwitchFilePath = join(directory, 'kill-switch.json')
+  const killSwitchFilePath = servePaths.killSwitchFile
   const runtime = getAppRuntime({
     dataDir: directory,
     killSwitchFilePath,
@@ -746,9 +754,7 @@ async function main() {
   process.once('SIGINT', () => shutdown(0))
 
   local.server.listen(port, listenHost, () => {
-    const bootstrapFile = join(directory, 'bootstrap-url')
-    writeFileSync(bootstrapFile, `${local.bootstrapUrl(localOrigin)}\n`, { mode: 0o600 })
-    chmodSync(bootstrapFile, 0o600)
+    writeServeBootstrapUrl(servePaths, local.bootstrapUrl(localOrigin))
     console.log(`Kovo listening on http://${listenHost}:${port}`)
     console.log(bannerRef!())
   })

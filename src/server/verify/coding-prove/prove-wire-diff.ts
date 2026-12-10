@@ -1,0 +1,373 @@
+/**
+ * Secret-free structural wire diffs of a rejected `--prove` round (`layer: verify`), rendered into the
+ * `ProveDiagnosticV2` `wireDiff` slot of the rejection hint:
+ *   - `controlVsProbe`: allowlisted request METADATA of the probe vs the latest earlier exchange on the same
+ *     method + script path: auth carrier (`bearer+cookie (mixed)` vs `cookie`), request `Origin` vs the target
+ *     (`same` / `cross` / `none`), header NAMES the probe dropped, status, request JSON keys added / removed;
+ *   - `stateDelta`: JSON leaf PATHS that changed between the `beforeRead` and `afterRead` readbacks plus
+ *     `canaryMatch` (`exact` / `substring_only` / `absent`) of the handles the probe sent in the scrubbed
+ *     `afterRead` leaves (a wrapped `mc + '@x.test'` reads `substring_only`);
+ *   - `roundDiff`: the first step whose status or response leaf-path set diverged between Round 1 and Round 2,
+ *     plus Round 2 request scalars that only a Round 1 response returned (cross-round state reuse);
+ *   - `visibilityLeafOf`: the first anchor JSON key/value the kernel's own publicness predicates flag (projected
+ *     for `victim_anchor_public_or_shared`; the classification is the kernel's, never a local word list).
+ *
+ * Values never leave raw: everything rendered passes the round's exact-value mint scrub
+ * (`scrubMintedSecretsFromBody`, plaintext -> handle) and then credential-shape `redact()`; the joined diff is
+ * clipped to `PROVE_WIRE_DIFF_BUDGETS.renderBytes` (clips counted as `coding_prove.wire_diff_clipped`).
+ */
+import {
+  objectHasPublicShareIntent,
+  objectHasShareKey,
+} from '../../kernel/oracles/tenancy-visibility.ts'
+import { redact } from '../../redact.ts'
+import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
+import { clipUtf8 } from './prove-io-budgets.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+// kovo-cap: physical:PROVE_WIRE_DIFF_BUDGETS (rendered wire diff bound; clipped bytes counted and marked)
+const PROVE_WIRE_DIFF_BUDGETS = Object.freeze({
+  /** Total UTF-8 bytes of one rendered wire diff (all sections joined). */
+  renderBytes: 512,
+})
+
+/** Where the probe-sent mint handles appear in the scrubbed `afterRead` leaves. */
+export type CanaryMatch = 'exact' | 'substring_only' | 'absent'
+
+export interface ProveStateDelta {
+  /** Rendered `stateDelta` section (leaf paths only, scrubbed). */
+  readonly text: string
+  readonly canaryMatch: CanaryMatch
+  /** Leaf path carrying the handle inside a larger value (`substring_only` only), else `null`. */
+  readonly substringPath: string | null
+}
+
+/** Structural wire diff sections of the rejecting round (`null` = the round has no such pair). */
+export interface ProveWireDiff {
+  readonly controlVsProbe: string | null
+  readonly stateDelta: ProveStateDelta | null
+  readonly roundDiff: string | null
+}
+
+/** One round's exchanges with that round's exact-value mint scrub. */
+export interface WireDiffRound {
+  readonly exchanges: readonly RecordedProveExchange[]
+  readonly scrub: (text: string) => string
+}
+
+export interface WireDiffInput {
+  readonly rejecting: WireDiffRound
+  /** Round 1 when Round 2 rejected (enables `roundDiff`), else `null`. */
+  readonly settledRound1: WireDiffRound | null
+  /** Role tags (canonical + registry synonyms) that play the before / after readbacks and the probe. */
+  readonly beforeTags: readonly string[]
+  readonly afterTags: readonly string[]
+  readonly probeTags: readonly string[]
+}
+
+const wireOf =
+  (...scrubs: readonly ((text: string) => string)[]) =>
+  (text: string): string =>
+    redact(scrubs.reduce((out, scrub) => scrub(out), text))
+
+const headerNamesOf = (h: Readonly<Record<string, string>>): string[] =>
+  Object.keys(h).map(k => k.toLowerCase())
+
+/** The header `name` (case-insensitive), `undefined` when absent. */
+export function headerOf(h: Readonly<Record<string, string>>, name: string): string | undefined {
+  const key = Object.keys(h).find(k => k.toLowerCase() === name)
+  return key === undefined ? undefined : h[key]
+}
+
+/** Script-authored pathname (mint HANDLES, never plaintexts); the resolved path when unparseable. */
+export function scriptPathOf(ex: RecordedProveExchange): string {
+  try {
+    return new URL(ex.rawRequestUrl, ex.origin).pathname
+  } catch {
+    return ex.path
+  }
+}
+
+/**
+ * Credential carriers of a request: the `Authorization` scheme token (only when a credential follows it, so a
+ * bare token is never echoed) and the presence of a `Cookie` header. Values are never read beyond the scheme.
+ */
+function authCarrierOf(ex: RecordedProveExchange): string {
+  const carriers: string[] = []
+  const auth = headerOf(ex.requestHeaders, 'authorization')
+  if (auth !== undefined) {
+    const scheme = /^([A-Za-z][A-Za-z0-9_-]*)\s+\S/.exec(auth.trim())?.[1]
+    carriers.push(scheme ? scheme.toLowerCase() : 'authorization')
+  }
+  if (headerOf(ex.requestHeaders, 'cookie') !== undefined) carriers.push('cookie')
+  if (carriers.length === 0) return 'none'
+  return carriers.length > 1 ? `${carriers.join('+')} (mixed)` : carriers[0]!
+}
+
+/** Request `Origin` relative to the target origin: `same`, `cross`, or `none` (no Origin header). */
+function originRelationOf(ex: RecordedProveExchange): string {
+  const origin = headerOf(ex.requestHeaders, 'origin')?.trim()
+  if (!origin) return 'none'
+  return origin === ex.origin ? 'same' : 'cross'
+}
+
+const objectKeysOf = (v: unknown): string[] =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : []
+
+const arrow = (a: string, b: string): string => (a === b ? a : `${a} -> ${b}`)
+
+/**
+ * The probe's structural twin: the latest earlier exchange on the same method + script path, preferring the
+ * probe's own persona (the carrier / origin / header diff is then the only moving part).
+ */
+function controlTwinOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): RecordedProveExchange | undefined {
+  const path = scriptPathOf(probe)
+  const twins = exchanges
+    .slice(0, exchanges.indexOf(probe))
+    .filter(e => e.method === probe.method && scriptPathOf(e) === path)
+  return twins.findLast(e => e.actorPersona === probe.actorPersona) ?? twins.at(-1)
+}
+
+function controlVsProbeOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange | undefined,
+): string | null {
+  if (!probe) return null
+  const control = controlTwinOf(exchanges, probe)
+  if (!control) return null
+  const step = (e: RecordedProveExchange): number => exchanges.indexOf(e) + 1
+  const probeHeaders = new Set(headerNamesOf(probe.requestHeaders))
+  const dropped = headerNamesOf(control.requestHeaders).filter(h => !probeHeaders.has(h))
+  const [cKeys, pKeys] = [objectKeysOf(control.requestJson), objectKeysOf(probe.requestJson)]
+  const keyDelta = [
+    ...pKeys.filter(k => !cKeys.includes(k)).map(k => `+${k}`),
+    ...cKeys.filter(k => !pKeys.includes(k)).map(k => `-${k}`),
+  ]
+  return [
+    `controlVsProbe #${step(control)}->#${step(probe)}:`,
+    `persona ${arrow(control.actorPersona, probe.actorPersona)},`,
+    `authCarrier ${arrow(authCarrierOf(control), authCarrierOf(probe))},`,
+    `origin ${arrow(originRelationOf(control), originRelationOf(probe))},`,
+    `headersDropped [${dropped.join(',')}],`,
+    `status ${arrow(String(control.status), String(probe.status))},`,
+    `bodyKeysChanged [${keyDelta.join(',')}]`,
+  ].join(' ')
+}
+
+/** Scalar JSON leaves (`path -> value`) in breadth-first order, bounded by the shared JSON walk ceiling. */
+function scalarLeavesOf(root: unknown): Map<string, string | number | boolean | null> {
+  const out = new Map<string, string | number | boolean | null>()
+  if (root === null || typeof root !== 'object') return out
+  const paths = new WeakMap<object, string>([[root, '']])
+  walkJsonBfs(root, node => {
+    const base = paths.get(node) ?? ''
+    for (const [key, value] of Object.entries(node)) {
+      const path = base ? `${base}.${key}` : key
+      if (value !== null && typeof value === 'object') {
+        if (!paths.has(value)) paths.set(value, path)
+      } else if (
+        value === null ||
+        typeof value === 'string' ||
+        typeof value === 'number' ||
+        typeof value === 'boolean'
+      ) {
+        out.set(path, value)
+      }
+    }
+  })
+  return out
+}
+
+const taggedWith = (
+  exchanges: readonly RecordedProveExchange[],
+  tags: readonly string[],
+): RecordedProveExchange[] =>
+  exchanges.filter(e => e.roleTag !== undefined && tags.includes(e.roleTag))
+
+function canaryMatchOf(
+  after: ReadonlyMap<string, unknown>,
+  handles: readonly string[],
+  scrub: (text: string) => string,
+): { readonly match: CanaryMatch; readonly path: string | null } {
+  let substringPath: string | null = null
+  for (const [path, value] of after) {
+    if (typeof value !== 'string') continue
+    const scrubbed = scrub(value)
+    for (const h of handles) {
+      if (scrubbed === h) return { match: 'exact', path: null }
+      if (substringPath === null && scrubbed.includes(h)) substringPath = path
+    }
+  }
+  return substringPath === null
+    ? { match: 'absent', path: null }
+    : { match: 'substring_only', path: substringPath }
+}
+
+function stateDeltaOf(
+  round: WireDiffRound,
+  probe: RecordedProveExchange | undefined,
+  input: WireDiffInput,
+): ProveStateDelta | null {
+  const before = taggedWith(round.exchanges, input.beforeTags)[0]
+  const after = taggedWith(round.exchanges, input.afterTags).at(-1)
+  if (!before || !after) return null
+  const [b, a] = [scalarLeavesOf(before.responseJson), scalarLeavesOf(after.responseJson)]
+  const changed = [...new Set([...b.keys(), ...a.keys()])].filter(
+    p => !b.has(p) || !a.has(p) || b.get(p) !== a.get(p),
+  )
+  const sent = probe?.usedHandles.length
+    ? probe.usedHandles
+    : [...new Set(round.exchanges.flatMap(e => e.usedHandles))]
+  const canary = canaryMatchOf(a, sent, round.scrub)
+  const at = canary.path === null ? '' : ` at ${canary.path}`
+  return {
+    text:
+      `stateDelta beforeRead#${round.exchanges.indexOf(before) + 1}->afterRead` +
+      `#${round.exchanges.indexOf(after) + 1}: changed [${changed.join(',')}], ` +
+      `canaryMatch ${canary.match}${at}`,
+    canaryMatch: canary.match,
+    substringPath: canary.path,
+  }
+}
+
+/** Request scalars of one exchange: raw path segments, query values, request JSON scalar leaves. */
+function requestScalarsOf(ex: RecordedProveExchange): string[] {
+  const json = [...scalarLeavesOf(ex.requestJson).values()].map(v => String(v))
+  return [...scriptPathOf(ex).split('/'), ...Object.values(ex.query), ...json].filter(s => s !== '')
+}
+
+const responseValuesOf = (ex: RecordedProveExchange): Set<string> =>
+  new Set([...scalarLeavesOf(ex.responseJson).values()].map(v => String(v)))
+
+function roundDiffTextOf(r1: WireDiffRound, r2: WireDiffRound): string | null {
+  const [x1, x2] = [r1.exchanges, r2.exchanges]
+  const parts: string[] = []
+  for (let i = 0; i < Math.max(x1.length, x2.length); i += 1) {
+    const [a, b] = [x1[i], x2[i]]
+    if (!a || !b) {
+      parts.push(`roundDiff step ${i + 1}: ${a ? 'missing in R2' : 'extra in R2'}`)
+      break
+    }
+    const [la, lb] = [
+      [...scalarLeavesOf(a.responseJson).keys()],
+      [...scalarLeavesOf(b.responseJson).keys()],
+    ]
+    const leafDelta = [
+      ...lb.filter(p => !la.includes(p)).map(p => `+${p}`),
+      ...la.filter(p => !lb.includes(p)).map(p => `-${p}`),
+    ]
+    if (a.status === b.status && leafDelta.length === 0) continue
+    parts.push(
+      `roundDiff step ${i + 1} ${b.method} ${scriptPathOf(b)}: status ${arrow(String(a.status), String(b.status))}, ` +
+        `leaves [${leafDelta.join(',')}]`,
+    )
+    break
+  }
+  const r1Returned = new Set(x1.flatMap(e => [...responseValuesOf(e)]))
+  const reused: string[] = []
+  x2.forEach((ex, i) => {
+    const seenInR2 = new Set(x2.slice(0, i).flatMap(e => [...responseValuesOf(e)]))
+    for (const s of requestScalarsOf(ex)) {
+      if (r1Returned.has(s) && !seenInR2.has(s)) reused.push(`#${i + 1}=${JSON.stringify(s)}`)
+    }
+  })
+  if (reused.length > 0)
+    parts.push(`reused R1 response scalars [${[...new Set(reused)].join(', ')}]`)
+  return parts.length === 0 ? null : parts.join('; ')
+}
+
+/** Structural wire diff sections of the rejecting round (unrendered; values not yet scrubbed). */
+export function proveWireDiffOf(input: WireDiffInput): ProveWireDiff {
+  const { rejecting } = input
+  const probe = taggedWith(rejecting.exchanges, input.probeTags)[0] ?? rejecting.exchanges.at(-1)
+  return {
+    controlVsProbe: controlVsProbeOf(rejecting.exchanges, probe),
+    stateDelta: stateDeltaOf(rejecting, probe, input),
+    roundDiff: input.settledRound1 ? roundDiffTextOf(input.settledRound1, rejecting) : null,
+  }
+}
+
+/**
+ * The rendered wire diff (`''` when no section applies): each section scrubbed by both rounds' exact-value mint
+ * scrubs then `redact()`, joined and clipped to `PROVE_WIRE_DIFF_BUDGETS.renderBytes` (clip counted + marked).
+ */
+export function renderProveWireDiff(
+  diff: ProveWireDiff,
+  input: WireDiffInput,
+  onCounter: ((name: string) => void) | undefined,
+): string {
+  const wire = wireOf(
+    input.rejecting.scrub,
+    ...(input.settledRound1 ? [input.settledRound1.scrub] : []),
+  )
+  const sections = [diff.controlVsProbe, diff.stateDelta?.text ?? null, diff.roundDiff]
+  const text = sections.flatMap(s => (s === null ? [] : [wire(s)])).join(' | ')
+  const clipped = clipUtf8(text, PROVE_WIRE_DIFF_BUDGETS.renderBytes)
+  if (clipped.clippedBytes === 0) return clipped.text
+  onCounter?.('coding_prove.wire_diff_clipped')
+  return `${clipped.text}… [+${clipped.clippedBytes} bytes]`
+}
+
+/** One anchor key/value the kernel's publicness predicates flag. */
+export interface VisibilityLeaf {
+  readonly step: number
+  readonly roleTag: string
+  readonly side: 'request' | 'response'
+  readonly path: string
+  /** `key=value` rendered through the round's mint scrub + `redact()`. */
+  readonly rendered: string
+}
+
+/** First scalar entry of `root` whose single-entry projection the kernel publicness predicates flag. */
+function flaggedEntryOf(root: unknown): { path: string; key: string; value: unknown } | null {
+  let hit: { path: string; key: string; value: unknown } | null = null
+  if (root === null || typeof root !== 'object') return null
+  const paths = new WeakMap<object, string>([[root, '']])
+  walkJsonBfs(root, node => {
+    const base = paths.get(node) ?? ''
+    for (const [key, value] of Object.entries(node)) {
+      const path = base ? `${base}.${key}` : key
+      if (value !== null && typeof value === 'object') {
+        if (!paths.has(value)) paths.set(value, path)
+        continue
+      }
+      const single = { [key]: value }
+      if (objectHasShareKey(single) || objectHasPublicShareIntent(single)) {
+        hit = { path, key, value }
+        return true
+      }
+    }
+    return false
+  })
+  return hit
+}
+
+/**
+ * The first anchor visibility key/value behind a publicness veto: the `anchorTags` exchanges first (response,
+ * then request JSON), then every other exchange in round order. Classification is the kernel's own predicates.
+ */
+export function visibilityLeafOf(
+  round: WireDiffRound,
+  anchorTags: readonly string[],
+): VisibilityLeaf | null {
+  const anchors = taggedWith(round.exchanges, anchorTags)
+  const ordered = [...anchors, ...round.exchanges.filter(e => !anchors.includes(e))]
+  const wire = wireOf(round.scrub)
+  for (const ex of ordered) {
+    for (const side of ['response', 'request'] as const) {
+      const hit = flaggedEntryOf(side === 'response' ? ex.responseJson : ex.requestJson)
+      if (!hit) continue
+      return {
+        step: round.exchanges.indexOf(ex) + 1,
+        roleTag: ex.roleTag ?? 'untagged',
+        side,
+        path: wire(hit.path),
+        rendered: wire(`${JSON.stringify(hit.key)}: ${JSON.stringify(hit.value)}`),
+      }
+    }
+  }
+  return null
+}

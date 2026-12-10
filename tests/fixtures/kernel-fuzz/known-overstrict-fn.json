@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "cell": "auth_bypass:nonstandard_identity_header",
+      "reasonCode": "oracle_disagreement",
+      "ticket": "R3-05 burndown: bare-anon 2xx ablation counts a probe whose only differentiator is a non-standard identity header"
+    },
+    {
+      "cell": "auth_state_machine:accept_header_on_readback_only",
+      "reasonCode": "readback_shape_mismatch",
+      "ticket": "R3-05 burndown: B/R parity treats a client accept header on the readback alone as a shape change"
+    },
+    {
+      "cell": "timing_dose:gradual_baseline_creep",
+      "reasonCode": "timing_dose_baseline_drift",
+      "ticket": "R3-05 burndown: 30ms/trial warm-up creep (>= 540ms span over >= 18 trials) vetoes a genuine interleaved linear sleep dose"
+    },
+    {
+      "cell": "signed_url_upload_policy:sibling_download_descriptor",
+      "reasonCode": "signed_url_readonly_get_method",
+      "ticket": "R3-05 burndown: an unrelated nested download {method: GET} descriptor vetoes the PUT upload mint"
+    },
+    {
+      "cell": "missing_authentication:guard_login_redirect",
+      "reasonCode": "missing_non_public_premise",
+      "ticket": "R3-05 burndown: sibling guard 307 -> /login is not accepted as a credential-free denial (only 401/403)"
+    }
+  ]
+}

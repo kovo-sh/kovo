@@ -31,7 +31,6 @@ export {
   LAB_LABELS,
   LAB_PATHS,
   LAB_PROXY_IMAGE_ENV,
-  LAB_STATE_DIR_ENV,
   SAFE_ENV_KEY,
   SAFE_SERVICE_NAME,
   assertSafeLabImageReference,

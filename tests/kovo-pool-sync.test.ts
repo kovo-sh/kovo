@@ -37,8 +37,11 @@ const fresh = (name: string) => {
   return d
 }
 
+// Hermetic: the runner's KOVO_STATE_DIR (runtime-profile.ts) or a shell KOVO_COMPUTE_POOL would outrank the
+// fixtures' pool sources once merged into remoteEnv (which the CLI cases spread over fx.env).
+const { KOVO_COMPUTE_POOL: _pool, KOVO_STATE_DIR: _state, ...AMBIENT_ENV } = process.env
 const GIT_ENV = {
-  ...process.env,
+  ...AMBIENT_ENV,
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@example.invalid',
   GIT_COMMITTER_NAME: 't',
@@ -117,7 +120,7 @@ function fixture({
     JSON.stringify({ nodes: ['local', { name: 'w1', repoDir: join(remote, 'repo') }] }),
   )
   const env = {
-    ...process.env,
+    ...AMBIENT_ENV,
     HOME: home,
     KOVO_STATE_DIR: join(dir, 'state'),
     KOVO_POOL_CONFIG: poolFile,

@@ -3,7 +3,6 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { randomBytes } from 'node:crypto'
 import { resolve4, resolve6, resolveCname, resolveNs, resolveTxt } from 'node:dns/promises'
 import { connect as tlsConnect } from 'node:tls'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
@@ -11,6 +10,8 @@ import ipaddr from 'ipaddr.js'
 import { EgressGateway, isMetadataOrLinkLocalAddress } from '../egress/gateway.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { classifyTargetClass } from '../../target-load-policy.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { extractTlsMetadata, RaceBarrier } from './transport.ts'
 import { withAbort } from './wire-helpers.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
@@ -313,7 +314,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
     this.getKillSwitch().assertAllowed(grant.tenantId ?? null)
     signal.throwIfAborted()
 
-    // Check circuit breakers & concurrent batch locks before consuming per-target approvals.
+    // Check circuit breakers before consuming per-target approvals.
     const uniqueOrigins = new Set<string>()
     for (const req of reqs) {
       let origin: string
@@ -326,8 +327,6 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
       if (this.isCircuitOpen(origin)) {
         throw new BrokerCircuitOpen(origin, state.openReason ?? 'Origin circuit is open.')
       }
-      if (this.isBatchLockActive(state))
-        throw new BrokerDenied(`Another synchronized batch is already running for ${origin}.`)
       uniqueOrigins.add(origin)
     }
 
@@ -363,32 +362,34 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
       prepared: this.prepareHttpRequest(req, grant, { preAdmitted: batchDecision.decisions[idx] }),
     }))
 
-    const lockOwner = `batch:${randomBytes(8).toString('hex')}`
-    const maxTimeout = Math.max(0, ...preparedList.map(p => p.prepared.timeoutMs))
-    const lockTtlMs = this.options.batchLockTtlMs ?? Math.max(60_000, maxTimeout + 15_000)
-    const lockedOrigins: string[] = []
-    try {
-      for (const origin of uniqueOrigins) {
-        const defaultRps = resolveGrantMaxRps(grant, defaultMaxRpsPerOrigin)
-        this.acquireBatchLock(origin, defaultRps, lockOwner, lockTtlMs)
-        lockedOrigins.push(origin)
-        const state = this.health(origin, defaultRps)
-        // Ensure the bucket has enough tokens for a synchronized burst of up to reqs.length
-        state.tokens = Math.max(state.tokens, reqs.length)
-      }
-      const settled = await Promise.allSettled(
-        preparedList.map(({ req, prepared }) =>
-          this.executePreparedHttp(prepared, req, grant, signal, { bypassConcurrency: true }),
-        ),
-      )
-      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (failed) throw failed.reason
-      return settled.map(r => (r as PromiseFulfilledResult<BrokerExchangeResult>).value)
-    } finally {
-      for (const origin of lockedOrigins) {
-        this.releaseBatchLock(origin, lockOwner)
-      }
-    }
+    return this.withExclusiveBurstQuiesce(
+      'batch',
+      reqs,
+      [...uniqueOrigins],
+      grant,
+      signal,
+      async hopLease => {
+        for (const origin of uniqueOrigins) {
+          const state = this.health(origin, resolveGrantMaxRps(grant, defaultMaxRpsPerOrigin))
+          // Ensure the bucket has enough tokens for a synchronized burst of up to reqs.length
+          state.tokens = Math.max(state.tokens, reqs.length)
+        }
+        const settled = await Promise.allSettled(
+          preparedList.map(({ req, prepared }) =>
+            this.executePreparedHttp(
+              prepared,
+              { ...req, leaseToken: hopLease(prepared.initialOrigin) },
+              grant,
+              signal,
+              { bypassConcurrency: false },
+            ),
+          ),
+        )
+        const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+        if (failed) throw failed.reason
+        return settled.map(r => (r as PromiseFulfilledResult<BrokerExchangeResult>).value)
+      },
+    )
   }
 
   async executeRaceBurst(
@@ -452,8 +453,6 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
         resolveGrantMaxRps(grant, tier === 3 ? 3 : defaultMaxRpsPerOrigin),
       )
       if (state.openReason) throw new BrokerCircuitOpen(origin, state.openReason)
-      if (this.isBatchLockActive(state))
-        throw new BrokerDenied(`Another synchronized burst is already running for ${origin}.`)
       countsByOrigin.set(origin, (countsByOrigin.get(origin) ?? 0) + 1)
       if (!hostsToResolve.has(prepared.url.hostname)) {
         hostsToResolve.set(prepared.url.hostname, {
@@ -488,49 +487,47 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
     )
     signal.throwIfAborted()
 
-    // 3. Re-check all origins atomically before mutating state, then reserve burst tokens and owner-TTL lock.
+    // 3. Hold every origin exclusively (siblings wait FIFO at the quiesce barrier), re-check the circuits, then
+    //    reserve burst tokens.
     const defaultRps = resolveGrantMaxRps(grant, tier === 3 ? 3 : defaultMaxRpsPerOrigin)
-    for (const origin of countsByOrigin.keys()) {
-      const state = this.health(origin, defaultRps)
-      if (state.openReason) throw new BrokerCircuitOpen(origin, state.openReason)
-      if (this.isBatchLockActive(state))
-        throw new BrokerDenied(`Another synchronized burst is already running for ${origin}.`)
-    }
-
-    const lockOwner = `race:${randomBytes(8).toString('hex')}`
-    const maxTimeout = Math.max(0, ...preparedList.map(p => p.prepared.timeoutMs))
-    const lockTtlMs = this.options.batchLockTtlMs ?? Math.max(60_000, maxTimeout + 15_000)
-    const markedOrigins: string[] = []
-    let results: BrokerExchangeResult[]
-    try {
-      for (const [origin, count] of countsByOrigin) {
-        this.acquireBatchLock(origin, defaultRps, lockOwner, lockTtlMs)
-        markedOrigins.push(origin)
-        const state = this.health(origin, defaultRps)
-        state.tokens = Math.max(state.tokens, count)
-      }
-      // HTTP/2 bursts share one pooled connection and release every stream header at the same
-      // barrier turn (single-packet / last-byte style). The HTTP/1.1 path ignores the barrier.
-      const usesNativeHttp2 = this.transportConfig.http2 && this.options.transport === undefined
-      const raceBarrier = usesNativeHttp2 ? new RaceBarrier(preparedList.length) : undefined
-      const settled = await Promise.allSettled(
-        preparedList.map(({ req, prepared }) =>
-          this.executePreparedHttp(prepared, req, grant, signal, {
-            bypassConcurrency: true,
-            preResolvedAddresses: resolvedByHost.get(prepared.url.hostname),
-            raceBurst: true,
-            ...(raceBarrier ? { raceBarrier } : {}),
-          }),
-        ),
-      )
-      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (failed) throw failed.reason
-      results = settled.map(r => (r as PromiseFulfilledResult<BrokerExchangeResult>).value)
-    } finally {
-      for (const origin of markedOrigins) {
-        this.releaseBatchLock(origin, lockOwner)
-      }
-    }
+    const origins = [...countsByOrigin.keys()]
+    const results = await this.withExclusiveBurstQuiesce(
+      'race',
+      requests,
+      origins,
+      grant,
+      signal,
+      async hopLease => {
+        for (const [origin, count] of countsByOrigin) {
+          const state = this.health(origin, defaultRps)
+          if (state.openReason) throw new BrokerCircuitOpen(origin, state.openReason)
+          state.tokens = Math.max(state.tokens, count)
+        }
+        // HTTP/2 bursts share one pooled connection and release every stream header at the same
+        // barrier turn (single-packet / last-byte style). The HTTP/1.1 path ignores the barrier.
+        const usesNativeHttp2 = this.transportConfig.http2 && this.options.transport === undefined
+        const raceBarrier = usesNativeHttp2 ? new RaceBarrier(preparedList.length) : undefined
+        const settled = await Promise.allSettled(
+          preparedList.map(({ req, prepared }) =>
+            this.executePreparedHttp(
+              prepared,
+              { ...req, leaseToken: hopLease(prepared.initialOrigin) },
+              grant,
+              signal,
+              {
+                bypassConcurrency: false,
+                preResolvedAddresses: resolvedByHost.get(prepared.url.hostname),
+                raceBurst: true,
+                ...(raceBarrier ? { raceBarrier } : {}),
+              },
+            ),
+          ),
+        )
+        const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+        if (failed) throw failed.reason
+        return settled.map(r => (r as PromiseFulfilledResult<BrokerExchangeResult>).value)
+      },
+    )
 
     const statuses = results.map(r => r.status)
     const statusCounts: Record<string, number> = {}
@@ -555,6 +552,65 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
         maxDurationMs,
         spreadMs,
       },
+    }
+  }
+
+  /**
+   * C47-MWPI SE-07: run a synchronized burst inside an `EXCLUSIVE_PROVE` origin quiesce window on every origin it
+   * touches (replaces the per-origin batch lock): sibling hops wait FIFO until the burst releases instead of
+   * failing, and every burst hop carries its origin's lease as `leaseToken` so the per-hop gate
+   * (`enterOriginQuiesceHop`) re-enters rather than self-deadlocking. One explicit caller `leaseToken` (shared by the
+   * burst's requests) is honored; a burst spanning runs, workers, or leases fails closed.
+   */
+  private async withExclusiveBurstQuiesce<T>(
+    burst: 'race' | 'batch',
+    requests: readonly BrokerHttpRequest[],
+    origins: readonly string[],
+    grant: Grant,
+    signal: AbortSignal,
+    run: (hopLease: (origin: string) => string) => Promise<T>,
+  ): Promise<T> {
+    const [runKey, ...otherRuns] = new Set(requests.map(req => this.resolveScopeRunKey(req, grant)))
+    const [workerId, ...otherWorkers] = new Set(requests.map(req => quiesceWorkerId(req)))
+    const callerLeases = new Set(requests.flatMap(req => (req.leaseToken ? [req.leaseToken] : [])))
+    if (
+      runKey === undefined ||
+      workerId === undefined ||
+      otherRuns.length > 0 ||
+      otherWorkers.length > 0
+    ) {
+      throw new BrokerDenied(`A synchronized ${burst} does not bind exactly one run and worker.`)
+    }
+    if (callerLeases.size > 1) {
+      throw new BrokerDenied(`A synchronized ${burst} carries conflicting quiesce leases.`)
+    }
+    const targetClassOverride = this.resolveTargetClassOverride(grant)
+    const targetClassOptions = targetClassOverride !== undefined ? { targetClassOverride } : {}
+    const hold = await this.enterOriginQuiesce({
+      runKey,
+      origins,
+      mode: 'EXCLUSIVE_PROVE',
+      mutating: requests.some(req => !isSafeMethod(req.method)),
+      leaseToken: [...callerLeases][0] ?? null,
+      workerId,
+      signal,
+      event: {
+        kind: 'broker.quiesce.race_exclusive_grants',
+        targetClass: origin => classifyTargetClass(origin, targetClassOptions),
+        reason: `${burst} burst holds the origin exclusively`,
+        storage: grant.storage,
+      },
+    })
+    const leases = new Map(hold.entered.map(entry => [entry.origin, entry.leaseToken]))
+    try {
+      return await run(origin => {
+        const leaseToken = leases.get(origin)
+        if (leaseToken === undefined)
+          throw new BrokerDenied(`No quiesce hold for burst origin ${origin}.`)
+        return leaseToken
+      })
+    } finally {
+      hold.release()
     }
   }
 

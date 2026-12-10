@@ -299,7 +299,7 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
     assert.equal(existsSync(join(fx.state, 'sync-remote-fakehost.lock')), false)
   })
 
-  it('bundle scratch: local copy under KOVO_TMPDIR, remote copy inside the remote $GIT_DIR (never /tmp), both removed', async () => {
+  it('bundle scratch: local copy under KOVO_TMPDIR, remote copy under the node KOVO_TMPDIR (never $GIT_DIR or /tmp), both removed', async () => {
     const fx = fixture()
     const kovoTmp = fresh('kovo-tmp')
     const env = { ...fx.env, KOVO_TMPDIR: kovoTmp }
@@ -317,8 +317,9 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
     assert.deepEqual(readdirSync(kovoTmp), [], 'local scratch removed')
     const scp = fx.calls().find((c) => c.startsWith('scp '))
     const gitDir = git(fx.remote, 'rev-parse', '--absolute-git-dir')
-    assert.match(scp ?? '', new RegExp(`^scp ${gitDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/kovo-sync-fakehost-\\d+-\\d+\\.bundle$`))
-    assert.deepEqual(readdirSync(gitDir).filter((n) => n.endsWith('.bundle')), [], 'remote bundle removed by the apply trap')
+    // The fake ssh runs the remote side with this env, so the node's scratch root is the same KOVO_TMPDIR.
+    assert.match(scp ?? '', new RegExp(`^scp ${kovoTmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/kovo-sync-fakehost-\\d+-\\d+\\.bundle$`))
+    assert.deepEqual(readdirSync(gitDir).filter((n) => n.endsWith('.bundle')), [], 'nothing staged in the remote $GIT_DIR')
   })
 
   it('unsafe remote $GIT_DIR fails closed before any bundle is shipped', async () => {

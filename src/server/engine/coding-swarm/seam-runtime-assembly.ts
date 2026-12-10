@@ -26,9 +26,9 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
-import { HostQuarantinedError } from '../host-timeout-breaker.ts'
+import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
-import type { V9EngineHttpRequest } from '../live-egress.ts'
+import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'
 import {
   createV9DurableTranscriptWriter,
@@ -204,6 +204,7 @@ export function createSeamSend(
     proveHop: boolean,
     signal?: AbortSignal,
     custody?: ProveExchangeStamper,
+    hold?: V9QuiesceHold,
   ): Promise<RuntimeHttpResponse> => {
     const url = new URL(req.url)
     if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
@@ -233,6 +234,8 @@ export function createSeamSend(
       ...(anonymous ? {} : { principalId: persona }),
       ...(proveHop ? { followRedirects: follow } : {}),
       ...(custody ? { hostCustody: custody } : {}),
+      // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
+      ...(hold ? { quiesce: hold } : {}),
     }
     let res: EngineHttpResponse
     try {
@@ -256,7 +259,8 @@ export function createSeamSend(
         req: RuntimeHttpRequest,
         signal: AbortSignal,
         custody?: ProveExchangeStamper,
-      ) => dispatch(persona, req, true, signal, custody),
+        hold?: V9QuiesceHold,
+      ) => dispatch(persona, req, true, signal, custody, hold),
       { byteBodies: true as const },
     ),
   }

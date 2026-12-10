@@ -34,6 +34,7 @@ import {
   capUtf8Bytes, dataDirectory, ftsModes, openSqliteDatabase, runSqliteMigrations, safeFileSize, sqliteMigrationContext,
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
+import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
 
 export {
   RunDeleteBusyError,
@@ -259,7 +260,7 @@ export class Store {
     this.emitter.setMaxListeners(256)
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     mkdirSync(join(directory, 'artifacts'), { recursive: true, mode: 0o700 })
-    mkdirSync(join(directory, 'credentials'), { recursive: true, mode: 0o700 })
+    mkdirSync(kovoCredentialsDir(directory), { recursive: true, mode: 0o700 })
     this.processLock = new DatabaseSync(join(directory, 'process-lock.sqlite'))
     try {
       this.processLock.exec('BEGIN EXCLUSIVE')

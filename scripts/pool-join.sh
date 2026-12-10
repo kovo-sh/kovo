@@ -4,7 +4,7 @@
 # Usage:
 #   bash scripts/pool-join.sh <ssh-target> [--name <node-name>] [--pool-config <path>] [--foundry-dir <path>]
 #                             [--targets <csv>] [--ref <guardian-ref>] [--foundry-ref <foundry-ref>]
-#                             [--repo-dir <guardian-checkout>] [--with-creds] [--register-only] [--dry-run]
+#                             [--repo-dir <guardian-checkout>] [--with-creds] [--allow-ahead] [--register-only] [--dry-run]
 #
 #   <ssh-target>   passwordless SSH alias of the box (Tailscale MagicDNS name / ~/.ssh/config Host). It is also
 #                  the pool entry's `host`, so it must satisfy the scheduler's node-name charset (no user@).
@@ -18,6 +18,8 @@
 #   --repo-dir     local guardian checkout to sync from (default: the checkout holding this script).
 #   --with-creds   step 5: `node scripts/kovo-pool-sync.mjs --nodes <ssh-target> --with-creds --with-image` (model
 #                  profiles + owner-only credential files, keys on ssh stdin only); needs --ref == --foundry-ref branch.
+#   --allow-ahead  step 2 leaves a node checkout that is AHEAD of the local ref untouched (WARN) instead of failing
+#                  fast with NOT_READY before the minutes-long deps step.
 #   --register-only  only step 4 (pool registration); no SSH at all.
 #   --dry-run      print the ordered step plan + the generated pool entry; no SSH, no local writes.
 #
@@ -29,15 +31,16 @@
 #                 and ~/.config/uv/uv.toml (exclude-newer). Root-only gaps (packages, docker/kvm groups, linger, kvm
 #                 module) also print ONE copy-paste `ssh -t <node> 'sudo ...'` REMEDIATE line. Reflink CoW of the
 #                 remote $HOME is advisory (WARN). Codex is local-only (CODEX-LOCAL-ONLY): no remote codex probe.
-#   2. bootstrap  mkdir + chmod 700 ~/guardian-lab/{repo,foundry} and ~/guardian-data/credentials (left empty unless
+#   2. bootstrap  mkdir + chmod 700 the node's repo + foundry dirs (and their lab root) and <data>/credentials (left empty unless
 #                 --with-creds), `git init -b <branch>` where absent (an existing checkout on another unborn/renamable
 #                 branch is realigned), then a secret-free git-bundle sync of the guardian and foundry refs through
 #                 scripts/sync-warm-farm.sh (committed history only, fast-forward only; no git config, no remotes,
-#                 no tokens).
+#                 no tokens). A REMOTE_AHEAD checkout -> NOT_READY (exit 1) unless --allow-ahead.
 #   3. deps       `npm ci` only when node_modules is missing or the package-lock.json sha256 stamp changed; build
 #                 kovo-worker:v4 only when it is missing or its kovo.worker.source_hash label != the worker/ hash.
-#   4. node-check `sync-warm-farm.sh --host <ssh-target> --browser-parity --preflight` (Playwright headless-shell
-#                 parity + scripts/preflight-node-capabilities.ts in the remote checkout); any failure -> NOT_READY.
+#   4. node-check `sync-warm-farm.sh --host <ssh-target> --checks-only --browser-parity --preflight` (no second sync:
+#                 Playwright headless-shell parity + scripts/preflight-node-capabilities.ts in the remote checkout as
+#                 step 2 left it, incl. an --allow-ahead newer checkout); any failure -> NOT_READY.
 #   5. creds      optional (--with-creds): kovo-pool-sync.mjs --nodes <ssh-target> --with-creds --with-image.
 #   6. register   atomic upsert (temp file + fsync + rename, via node) of the node entry; other nodes and unknown
 #                 keys are preserved, the result is validated with the scheduler's own parser before the rename.
@@ -45,6 +48,8 @@
 #   8. verify     ONE SSH readback (incl. `git symbolic-ref HEAD` == refs/heads/<branch> for both checkouts), then a
 #                 `NODE | CPUS | RAM | DOCKER | GUARDIAN | FOUNDRY | REGISTERED` summary.
 #
+# Remote dirs: the node's layout (scripts/lib/kovo-paths.sh `kovo_path`, read from --pool-config): a re-join keeps a
+#   custom `layout` / `repoDir`; a fresh node gets ~/guardian-lab/{repo,foundry} and ~/guardian-data.
 # Local scratch: none (sync-warm-farm.sh keeps its bundle under ${KOVO_TMPDIR:-~/.cache/kovo/tmp}).
 # Env:   KOVO_SSH_BIN (ssh binary; tests inject a shim), KOVO_SSH_CONNECT_TIMEOUT (default 5), KOVO_STATE_DIR.
 # Output: `pool-join: <STEP|STATUS> key=value...` lines on stdout; remote build/install chatter goes to stderr.
@@ -56,12 +61,12 @@ SSH_BIN="${KOVO_SSH_BIN:-ssh}"
 CONNECT_TIMEOUT="${KOVO_SSH_CONNECT_TIMEOUT:-5}"
 [[ "$CONNECT_TIMEOUT" =~ ^[0-9]+$ ]] || CONNECT_TIMEOUT=5
 UNREACHABLE_EXIT=75
-REMOTE_REPO='~/guardian-lab/repo'
-REMOTE_FOUNDRY='~/guardian-lab/foundry'
+# shellcheck source=scripts/lib/kovo-paths.sh
+source "$SCRIPT_DIR/lib/kovo-paths.sh"
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'
 
 TARGET="" NAME="" POOL_CONFIG="" FOUNDRY_DIR="" TARGETS="" REF="main" FOUNDRY_REF="main" REPO_DIR=""
-DRY_RUN=0 REGISTER_ONLY=0 WITH_CREDS=0
+DRY_RUN=0 REGISTER_ONLY=0 WITH_CREDS=0 ALLOW_AHEAD=0
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die_usage() {
@@ -86,6 +91,7 @@ while [[ $# -gt 0 ]]; do
     --foundry-ref) need_value "$@"; FOUNDRY_REF="$2"; shift 2 ;;
     --repo-dir) need_value "$@"; REPO_DIR="$2"; shift 2 ;;
     --with-creds) WITH_CREDS=1; shift ;;
+    --allow-ahead) ALLOW_AHEAD=1; shift ;;
     --register-only) REGISTER_ONLY=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -116,8 +122,16 @@ if [[ -z "$REPO_DIR" ]]; then
   REPO_DIR="$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel 2>/dev/null || (cd "$SCRIPT_DIR/.." && pwd))"
 fi
 if [[ -z "$FOUNDRY_DIR" ]]; then
-  if [[ -d "$REPO_DIR/foundry/scripts" ]]; then FOUNDRY_DIR="$REPO_DIR/foundry"; else FOUNDRY_DIR="$HOME/guardian-lab/foundry"; fi
+  if [[ -d "$REPO_DIR/foundry/scripts" ]]; then FOUNDRY_DIR="$REPO_DIR/foundry"; else FOUNDRY_DIR="$(kovo_path foundry)" || exit 2; fi
 fi
+# The node's remote layout (`~/...` or absolute): its registry entry when re-joining, else the canonical layout.
+node_dir() { # $1 = layout key; an unreadable registry fails the run before any SSH (the register step would refuse it too)
+  kovo_path "$1" --node "$NAME" --pool-config "$POOL_CONFIG" \
+    || { printf 'pool-join: FAILED step=register reason=registry-layout-unresolved key=%s\n' "$1" >&2; return 1; }
+}
+REMOTE_REPO="$(node_dir repo)" || exit 1
+REMOTE_FOUNDRY="$(node_dir foundry)" || exit 1
+REMOTE_DATA="$(node_dir data)" || exit 1
 
 # ---------------------------------------------------------------------------------------------------------------
 # Step 4 helper: pool registry upsert (plan = read-only, write = atomic temp file + fsync + rename).
@@ -153,7 +167,9 @@ const prev = idx < 0 ? undefined : list[idx]
 const base = prev === undefined ? { name } : typeof prev === "string" ? { name } : { ...prev }
 const reenabled = base.disabled === true
 delete base.disabled
-const entry = { ...base, host, interactive: typeof base.interactive === "boolean" ? base.interactive : false, repoDir }
+// A re-join keeps the node layout: the legacy repoDir is only written when no layout.repo names the checkout.
+const layoutRepo = base.layout && typeof base.layout === "object" && typeof base.layout.repo === "string"
+const entry = { ...base, host, interactive: typeof base.interactive === "boolean" ? base.interactive : false, ...(layoutRepo ? {} : { repoDir }) }
 let status = "added"
 if (idx >= 0) {
   status = JSON.stringify(prev) === JSON.stringify(entry) ? "unchanged" : "updated"
@@ -254,13 +270,14 @@ print_plan() {
   emit "  1. preflight  ssh -o BatchMode=yes ${TARGET} (PATH+=${PATH_PREFIX}): cpus>=${CPU_FLOOR}, ram>=${RAM_FLOOR_GB}G," \
     "docker info, node>=${NODE_MIN}, git, rsync, claude, linger, /dev/kvm rw, qemu-system-x86_64, ~/.npmrc, uv.toml;" \
     "btrfs/reflink CoW (advisory)"
-  emit "  2. bootstrap  mkdir+chmod 700 ~/guardian-lab/{repo,foundry} ~/guardian-data/credentials;" \
+  emit "  2. bootstrap  mkdir+chmod 700 ${REMOTE_REPO} ${REMOTE_FOUNDRY} ${REMOTE_DATA}/credentials;" \
     "git init -b ${GUARDIAN_BRANCH:-<default>}/${FOUNDRY_BRANCH:-<default>} where absent;" \
     "git-bundle sync guardian ${REF}@${GUARDIAN_SHA:0:12} -> ${REMOTE_REPO}, foundry ${FOUNDRY_REF}@${FOUNDRY_SHA:0:12} -> ${REMOTE_FOUNDRY}" \
     "(scripts/sync-warm-farm.sh, committed history only)"
   emit "  3. deps       npm ci iff node_modules missing or package-lock.json sha256 changed;" \
     "build kovo-worker:v4 iff missing or kovo.worker.source_hash != worker/ hash"
-  emit "  4. node-check scripts/sync-warm-farm.sh --host ${TARGET} --browser-parity --preflight (PREFLIGHT_FAILED -> NOT_READY)"
+  emit "  4. node-check scripts/sync-warm-farm.sh --host ${TARGET} --checks-only --browser-parity --preflight" \
+    "(PREFLIGHT_FAILED -> NOT_READY)"
   emit "  5. creds      ${CREDS_STEP}"
   emit "  6. register   atomic temp-file+rename upsert of node ${NAME} into ${POOL_CONFIG}"
   emit "  7. warm-farm  ${WARM_STEP}"
@@ -286,6 +303,9 @@ print_plan
 # Remote execution: each step is ONE BatchMode SSH call running `bash -c '<script>'` (independent of the login shell).
 # ---------------------------------------------------------------------------------------------------------------
 squote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+remote_dir_sh() { if [[ "$1" == "~/"* ]]; then printf '"$HOME"/%s' "$(squote "${1#\~/}")"; else squote "$1"; fi; }
+# Remote layout assignments, line 2 of every step that touches the node's dirs.
+DIRS_SH="repo_dir=$(remote_dir_sh "$REMOTE_REPO") foundry_dir=$(remote_dir_sh "$REMOTE_FOUNDRY") data_dir=$(remote_dir_sh "$REMOTE_DATA")"
 REMOTE_OUT=""
 remote_step() { # $1 = step label, $2 = bash script (`: pool-join:<step>` marker line first); stdout -> REMOTE_OUT
   local rc=0 script="${2%%$'\n'*}"$'\n'"export PATH=\"${PATH_PREFIX}:\$PATH\""$'\n'"${2#*$'\n'}"
@@ -380,13 +400,15 @@ fi
 # a plain `git init` would leave the node on init.defaultBranch (master) instead of main.
 # shellcheck disable=SC2016 # $vars expand on the REMOTE host
 BOOTSTRAP_SH=": pool-join:bootstrap
+${DIRS_SH}
 repo_branch=$(squote "$GUARDIAN_BRANCH") foundry_branch=$(squote "$FOUNDRY_BRANCH")"'
 set -e; umask 077
-for d in "$HOME/guardian-lab" "$HOME/guardian-lab/repo" "$HOME/guardian-lab/foundry" "$HOME/guardian-data" "$HOME/guardian-data/credentials"; do
+for d in "$(dirname "$repo_dir")" "$repo_dir" "$(dirname "$foundry_dir")" "$foundry_dir" "$data_dir" "$data_dir/credentials"; do
+  [ "$d" = "$HOME" ] && continue
   mkdir -p "$d"; chmod 700 "$d"
 done
-init_checkout() { # $1 = repo|foundry, $2 = branch the sync lands on ("" = git default)
-  d="$HOME/guardian-lab/$1"
+init_checkout() { # $1 = repo|foundry, $2 = branch the sync lands on ("" = git default), $3 = checkout dir
+  d="$3"
   if ! git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
     if [ -n "$2" ]; then git -C "$d" init -q -b "$2"; else git -C "$d" init -q; fi
     echo "$1=initialized"; return 0
@@ -399,8 +421,8 @@ init_checkout() { # $1 = repo|foundry, $2 = branch the sync lands on ("" = git d
   fi
   echo "$1=existing"
 }
-init_checkout repo "$repo_branch"
-init_checkout foundry "$foundry_branch"'
+init_checkout repo "$repo_branch" "$repo_dir"
+init_checkout foundry "$foundry_branch" "$foundry_dir"'
 remote_step bootstrap "$BOOTSTRAP_SH"
 emit "BOOTSTRAP node=${NAME} repo=$(kv repo) foundry=$(kv foundry) dirs=700"
 
@@ -413,7 +435,11 @@ sync_repo() { # $1 = label, $2 = local checkout, $3 = remote dir, $4 = ref
   case "$status" in
     SYNCED | ALREADY_SYNCED) return 0 ;;
     REMOTE_AHEAD)
-      emit "WARN node=${NAME} ${1} checkout is ahead of local ${4}; left untouched"
+      if ((ALLOW_AHEAD == 0)); then # fail fast: never after minutes of deps installs (step 4 used to reject it)
+        emit "NOT_READY node=${NAME} step=sync-${1} missing=sync-${1}(REMOTE_AHEAD of local ${4}; pass --allow-ahead)"
+        exit 1
+      fi
+      emit "WARN node=${NAME} ${1} checkout is ahead of local ${4}; left untouched (--allow-ahead)"
       return 0
       ;;
     UNREACHABLE)
@@ -430,8 +456,9 @@ sync_repo guardian "$REPO_DIR" "$REMOTE_REPO" "$REF"
 sync_repo foundry "$FOUNDRY_DIR" "$REMOTE_FOUNDRY" "$FOUNDRY_REF"
 
 # 3. deps: npm ci on lockfile change, worker image on worker/ source-hash change.
-DEPS_SH=': pool-join:deps
-set -e; cd "$HOME/guardian-lab/repo"
+DEPS_SH=": pool-join:deps
+${DIRS_SH}"'
+set -e; cd "$repo_dir"
 h="$(sha256sum package-lock.json | cut -d" " -f1)"
 stamp=node_modules/.kovo-pool-join-lock.sha256
 if [ -d node_modules ] && [ "$(cat "$stamp" 2>/dev/null)" = "$h" ]; then echo npm=skip
@@ -448,11 +475,11 @@ remote_step deps "$DEPS_SH"
 WORKER_HASH="$(kv worker_hash)"
 emit "DEPS node=${NAME} npm=$(kv npm) image=$(kv image) worker_hash=${WORKER_HASH:0:12}"
 
-# 4. node-check: the checkout is synced, so sync-warm-farm.sh only runs its post-sync checks here.
+# 4. node-check: step 2 settled the checkout (synced, or --allow-ahead left it newer), so only the checks run here.
 nc_out="" nc_rc=0
 nc_out="$(cd "$REPO_DIR" && KOVO_SSH_BIN="$SSH_BIN" KOVO_SSH_CONNECT_TIMEOUT="$CONNECT_TIMEOUT" KOVO_WARM_FARM_HOST="" \
-  bash "$SCRIPT_DIR/sync-warm-farm.sh" --host "$TARGET" --remote-repo "$REMOTE_REPO" --ref "$REF" --browser-parity --preflight \
-  </dev/null)" || nc_rc=$?
+  bash "$SCRIPT_DIR/sync-warm-farm.sh" --host "$TARGET" --remote-repo "$REMOTE_REPO" --ref "$REF" --checks-only \
+  --browser-parity --preflight </dev/null)" || nc_rc=$?
 nc_last="$(sed -n 's/^sync-warm-farm: \([A-Z_]*\)\(.*\)/\1\2/p' <<<"$nc_out" | tail -n1)"
 nc_status="${nc_last%% *}"
 emit "NODE_CHECK node=${NAME} status=${nc_status:-none} rc=${nc_rc}"
@@ -481,19 +508,21 @@ shadow_warning
 # 7. warm-farm (optional)
 if [[ -n "$TARGETS" ]]; then
   remote_step warm-farm ": pool-join:warm-farm
-set -e; cd \"\$HOME/guardian-lab/foundry\"; bash scripts/warm-oss-farm.sh up --targets ${TARGETS} >&2; echo warm=up"
+${DIRS_SH}
+set -e; cd \"\$foundry_dir\"; bash scripts/warm-oss-farm.sh up --targets ${TARGETS} >&2; echo warm=up"
   emit "WARM_FARM node=${NAME} targets=${TARGETS} status=$(kv warm)"
 fi
 
 # 8. verify
-VERIFY_SH=': pool-join:verify
-printf "guardian=%s\n" "$(git -C "$HOME/guardian-lab/repo" rev-parse --verify --quiet "HEAD^{commit}" || echo none)"
-printf "foundry=%s\n" "$(git -C "$HOME/guardian-lab/foundry" rev-parse --verify --quiet "HEAD^{commit}" || echo none)"
-printf "guardian_head=%s\n" "$(git -C "$HOME/guardian-lab/repo" symbolic-ref -q HEAD || echo detached)"
-printf "foundry_head=%s\n" "$(git -C "$HOME/guardian-lab/foundry" symbolic-ref -q HEAD || echo detached)"
+VERIFY_SH=": pool-join:verify
+${DIRS_SH}"'
+printf "guardian=%s\n" "$(git -C "$repo_dir" rev-parse --verify --quiet "HEAD^{commit}" || echo none)"
+printf "foundry=%s\n" "$(git -C "$foundry_dir" rev-parse --verify --quiet "HEAD^{commit}" || echo none)"
+printf "guardian_head=%s\n" "$(git -C "$repo_dir" symbolic-ref -q HEAD || echo detached)"
+printf "foundry_head=%s\n" "$(git -C "$foundry_dir" symbolic-ref -q HEAD || echo detached)"
 if docker info >/dev/null 2>&1; then echo docker=ok; else echo docker=down; fi
 printf "image=%s\n" "$(docker image inspect -f "{{ index .Config.Labels \"kovo.worker.source_hash\" }}" kovo-worker:v4 2>/dev/null || echo none)"
-printf "creds_mode=%s\n" "$(stat -c %a "$HOME/guardian-data/credentials" 2>/dev/null || echo none)"'
+printf "creds_mode=%s\n" "$(stat -c %a "$data_dir/credentials" 2>/dev/null || echo none)"'
 remote_step verify "$VERIFY_SH"
 V_GUARDIAN="$(kv guardian)" V_FOUNDRY="$(kv foundry)" V_DOCKER="$(kv docker)" V_IMAGE="$(kv image)" V_CREDS="$(kv creds_mode)"
 V_GUARDIAN_HEAD="$(kv guardian_head)" V_FOUNDRY_HEAD="$(kv foundry_head)"

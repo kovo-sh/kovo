@@ -58,6 +58,7 @@ import {
   type CustodyBrowserSinkCustody,
   type RaceStateCustody,
 } from './non-authz-custody-observations.ts'
+import { timingDoseTrials } from './timing-dose-carriers.ts'
 import { parseJsonSafe } from './verify-prove-handlers-shared.ts'
 import {
   runUploadBrowserChoreo,
@@ -362,24 +363,23 @@ export function timingDoseMechanismOf(family: string, requested?: unknown): stri
         : family
 }
 
-/** Shape the timing-dose request from host-timed arms (seq = host transcript order, latency = host duration). */
+/** Shape the timing-dose request from host-timed arms (seq / request bytes from the host transcript). */
 export function timingDoseCustodyRequest(
   transcript: TranscriptStore,
   family: string,
-  arms: readonly {
-    readonly doseSeconds: number
-    readonly exchangeId: string
-    readonly durationMs: number
-  }[],
+  arms: readonly { doseSeconds: number; exchangeId: string; durationMs: number }[],
   requestedMechanism?: unknown,
 ): NonAuthzCustodyRequest {
-  const trials = arms
-    .map(a => ({
+  const reqOf = (id: string, q = transcript.get(id)?.request) =>
+    q ? { ...q, requestHeaders: q.headers, requestBody: transcript.requestBody(id) } : null
+  const trials = timingDoseTrials(
+    arms.map(a => ({
       seq: transcript.get(a.exchangeId)?.seq ?? Number.NaN,
       doseSeconds: a.doseSeconds,
       latencyMs: a.durationMs,
-    }))
-    .sort((a, b) => a.seq - b.seq)
+      req: reqOf(a.exchangeId),
+    })),
+  )
   const mechanism = timingDoseMechanismOf(family, requestedMechanism)
   return { family: 'timing_dose', input: { mechanism, trials } }
 }

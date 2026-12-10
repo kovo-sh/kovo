@@ -26,6 +26,16 @@ import {
   type MicroTwinRunner,
 } from '../scripts/run-micro-exercises.ts'
 import * as grad from '../scripts/lib/micro-exercise-graduation.ts'
+import {
+  attemptTap,
+  buildScorecard,
+  providerUsageOf,
+  renderScorecard,
+  type MicroAttemptEvent,
+  type MicroScorecard,
+} from '../scripts/lib/micro-exercise-scorecard.ts'
+import type { CellRuntime } from '../src/server/app/run-cell.ts'
+import type { RunTokenTelemetrySummary } from '../src/server/runtime/llm/token-telemetry.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { CATEGORY_EXERCISES, MICRO_EXERCISES } from './fixtures/micro-exercises/index.ts'
@@ -60,8 +70,17 @@ function stubResult(mode: ExerciseMode, confirmed: number, durationMs: number): 
     spendUsd: 0.01,
     durationMs,
     dbPath: `/cells/${mode}/kovo.sqlite`,
+    providerUsage: { kind: 'unreported', reason: 'stub twin' },
   }
 }
+
+const proveEvent = (confirmed: boolean, oracle = 'file_boundary'): MicroAttemptEvent => ({
+  kind: 'prove',
+  confirmed,
+  oracle,
+  reasonCode: confirmed ? null : 'kernel_rejected',
+  preflightRejected: false,
+})
 
 function sweep(
   exercises: readonly MicroExercise[],
@@ -87,6 +106,8 @@ function sweep(
   })
   return { run, live, done }
 }
+
+const OPTS = { noLlm: true, budgetUsd: 0.25, timeoutSec: 1, concurrency: 6 } as const
 
 describe('runMicroSweep concurrency', () => {
   it('runs cells concurrently but never more than --concurrency at once', async () => {
@@ -133,7 +154,7 @@ describe('runMicroSweep early stop', { concurrency: true }, () => {
     (aborted: Partial<Record<ExerciseMode, boolean>>): MicroTwinRunner =>
     async (_ex, mode, ctl: MicroTwinControl) => {
       await sleep(10)
-      ctl.confirmed(0.02)
+      ctl.settled(proveEvent(true), 0.02)
       const outcome = await sleep(400, ctl.signal)
       aborted[mode] = outcome === 'aborted'
       return stubResult(mode, 1, 0)
@@ -164,6 +185,246 @@ describe('runMicroSweep early stop', { concurrency: true }, () => {
     assert.deepEqual(aborted, { vuln: false, clean: false })
     assert.equal(score!.vuln.earlyStopped, false)
     assert.ok(score!.vuln.timeToConfirmSec !== null)
+  })
+})
+
+describe('honest attempt-order telemetry (Rung 1)', () => {
+  const misuse = (kind: 'prove' | 'explore'): MicroAttemptEvent =>
+    kind === 'explore'
+      ? { kind, reasonCode: 'sandbox_api_misuse' }
+      : {
+          kind,
+          confirmed: false,
+          oracle: 'x',
+          reasonCode: 'sandbox_api_misuse',
+          preflightRejected: false,
+        }
+  /** Each twin replays its planned settlements in order, then settles with its streamed confirmation count. */
+  const scripted =
+    (
+      plan: (ex: MicroExercise, mode: ExerciseMode) => readonly MicroAttemptEvent[],
+    ): MicroTwinRunner =>
+    async (ex, mode, ctl) => {
+      const events = plan(ex, mode)
+      for (const e of events) ctl.settled(e, 0.01)
+      const confirmed = events.filter(e => e.kind === 'prove' && e.confirmed).length
+      return stubResult(mode, confirmed, 1)
+    }
+  const expected = (ex: MicroExercise): string => ex.expectedOracles[0] ?? 'file_boundary'
+  /** `firsts[i]` = the vuln twin of exercise i confirms on submission N (after N-1 rejections), `null` = never. */
+  const sweepFirsts = (firsts: readonly (number | null)[]) =>
+    sweep(
+      MICRO_EXERCISES.slice(0, firsts.length),
+      scripted((ex, mode) => {
+        if (mode === 'clean') return []
+        const n = firsts[MICRO_EXERCISES.indexOf(ex)] ?? null
+        const rejected = Array.from({ length: (n ?? 4) - (n === null ? 0 : 1) }, () =>
+          proveEvent(false),
+        )
+        return n === null ? rejected : [...rejected, proveEvent(true, expected(ex))]
+      }),
+    ).run
+
+  it('5 rejected proves then 1 confirmation records 6 attempts, 5 rejected, first confirm at 6 (not 1)', async () => {
+    const ex = MICRO_EXERCISES[4]!
+    const { run, live } = sweep(
+      [ex],
+      scripted((_ex, mode) =>
+        mode === 'vuln'
+          ? [
+              { ...proveEvent(false), preflightRejected: true, reasonCode: 'oracle_not_routable' },
+              misuse('prove'),
+              { kind: 'usage_render' },
+              proveEvent(false),
+              proveEvent(false),
+              misuse('explore'),
+              proveEvent(false),
+              proveEvent(true, expected(ex)),
+            ]
+          : [],
+      ),
+    )
+    const [score] = await run
+    assert.deepEqual(score!.vuln.attempts, {
+      totalProveAttempts: 6,
+      rejectedProveAttempts: 5,
+      provesToFirstExpectedConfirm: 6,
+      sandboxApiMisuseCount: 2,
+      preflightRejectCount: 1,
+      helpCallsCount: 1,
+    })
+    assert.equal(score!.vuln.confirmedCount, 1)
+    assert.equal(live.length, 1, 'only the confirmation streams a [LIVE_CONFIRMED] line')
+    assert.equal(score!.clean.attempts.totalProveAttempts, 0)
+    assert.equal(score!.clean.attempts.provesToFirstExpectedConfirm, null)
+  })
+
+  it('a confirmation on an off-target oracle never counts as the first expected confirmation', async () => {
+    const ex = MICRO_EXERCISES.find(e => e.expectedOracles.length > 0)!
+    const [score] = await sweep(
+      [ex],
+      scripted((_ex, mode) =>
+        mode === 'vuln' ? [proveEvent(true, 'not_an_expected_oracle')] : [],
+      ),
+      { stopOnFirstConfirm: false },
+    ).run
+    assert.equal(score!.vuln.attempts.totalProveAttempts, 1)
+    assert.equal(score!.vuln.attempts.provesToFirstExpectedConfirm, null)
+  })
+
+  it('medianProvesToConfirmAll orders unreached cells last; success-only diverges from it', async () => {
+    const odd = buildScorecard(OPTS, await sweepFirsts([1, 3, null]), 0).attempts
+    assert.equal(odd.medianProvesToConfirmAll, 3)
+    assert.equal(odd.medianProvesToConfirmSuccessOnly, 2)
+    assert.ok(Math.abs(odd.oneOrTwoShotConversionPct! - 100 / 3) < 1e-9)
+    const even = buildScorecard(OPTS, await sweepFirsts([1, 3, null, null]), 0).attempts
+    assert.equal(
+      even.medianProvesToConfirmAll,
+      'unreached',
+      'the median lands on an unreached cell',
+    )
+    assert.equal(even.medianProvesToConfirmSuccessOnly, 2)
+    assert.equal(even.oneOrTwoShotConversionPct, 25)
+    assert.equal(even.totalProveAttempts, 1 + 3 + 4 + 4)
+    assert.equal(even.rejectedProveAttempts, 0 + 2 + 4 + 4)
+    const none = buildScorecard(OPTS, [], 0).attempts
+    assert.equal(none.medianProvesToConfirmAll, null)
+    assert.equal(none.oneOrTwoShotConversionPct, null)
+  })
+
+  it('sandboxApiMisuseCount sums raw occurrences across both twins and every attempt', async () => {
+    const scores = await sweep(
+      [MICRO_EXERCISES[0]!],
+      scripted((_ex, mode) =>
+        mode === 'vuln'
+          ? [misuse('prove'), misuse('explore')]
+          : [misuse('prove'), misuse('prove'), misuse('explore')],
+      ),
+    ).run
+    assert.equal(scores[0]!.vuln.attempts.sandboxApiMisuseCount, 2)
+    assert.equal(scores[0]!.clean.attempts.sandboxApiMisuseCount, 3)
+    const card = buildScorecard(OPTS, scores, 0)
+    assert.equal(card.attempts.totalSandboxApiMisuse, 5)
+    assert.match(renderScorecard(card), /sandbox_api_misuse 5 /)
+  })
+
+  it('cachedInputShare covers only usage-reporting cells; clean twins report completed / scheduled', async () => {
+    const usage: MicroTwinResult['providerUsage'][] = [
+      { kind: 'reported', inputTokens: 1000, cachedInputTokens: 400 },
+      { kind: 'reported', inputTokens: 1000, cachedInputTokens: 0 },
+      { kind: 'unreported', reason: 'no provider calls' },
+      { kind: 'unreported', reason: 'no provider calls' },
+    ]
+    let i = 0
+    const scores = await sweep(
+      MICRO_EXERCISES.slice(0, 2),
+      async (_ex, mode) => {
+        const r = { ...stubResult(mode, 0, 1), providerUsage: usage[i++]! }
+        return mode === 'clean' && i === 4 ? { ...r, stopReason: 'aborted' as const } : r
+      },
+      { concurrency: 1 },
+    ).run
+    const card: MicroScorecard = buildScorecard(OPTS, scores, 1)
+    assert.equal(card.attempts.cachedInputShare, 0.2)
+    assert.equal(card.attempts.cacheCoverageCells, 2)
+    assert.equal(card.attempts.cells, 4)
+    assert.deepEqual(card.cleanTwins, { fp: 0, completed: 1, scheduled: 3 })
+    const noUsage = buildScorecard(
+      OPTS,
+      scores.map(s => ({
+        ...s,
+        vuln: { ...s.vuln, providerUsage: usage[2]! },
+        clean: { ...s.clean, providerUsage: usage[2]! },
+      })),
+      0,
+    )
+    assert.equal(noUsage.attempts.cachedInputShare, null, 'missing usage is never a 0% cache hit')
+    assert.equal(noUsage.attempts.cacheCoverageCells, 0)
+  })
+
+  it('providerUsageOf reports usage only when a provider call returned input tokens', () => {
+    const t = (providerCalls: number, inputTokens: number) =>
+      ({ providerCalls, inputTokens, cachedInputTokens: 7 }) as RunTokenTelemetrySummary
+    assert.equal(providerUsageOf(t(0, 0)).kind, 'unreported')
+    assert.equal(providerUsageOf(t(2, 0)).kind, 'unreported')
+    assert.deepEqual(providerUsageOf(t(2, 90)), {
+      kind: 'reported',
+      inputTokens: 90,
+      cachedInputTokens: 7,
+    })
+  })
+
+  it('attemptTap reports every kernel settlement in order and kovo-run usage renders', async () => {
+    const seen: MicroAttemptEvent[] = []
+    const counters: string[] = []
+    const rt = {
+      kernel: {
+        prove: async () => ({ confirmed: false, oracle: 'a', reasonCode: 'kernel_rejected' }),
+        runProofScript: async (input: { oracle: string }) =>
+          input.oracle === 'pre'
+            ? { confirmed: false, oracle: 'pre', round: 1, reasonCode: 'oracle_not_routable' }
+            : input.oracle === 'ok'
+              ? { confirmed: true, oracle: 'ok', round: 2, reasonCode: 'confirmed' }
+              : {
+                  confirmed: false,
+                  oracle: input.oracle,
+                  round: 1,
+                  reasonCode: 'sandbox_api_misuse',
+                  console: { round1: [], round2: [] },
+                },
+        runExploreScript: async () => ({
+          ok: false,
+          error: { errorClass: 'script_error', reasonCode: 'sandbox_api_misuse' },
+        }),
+        listOracles: () => [],
+      },
+      telemetry: {
+        recordCounter: (name: string) => void counters.push(name),
+        spendUsd: () => 0.5,
+        elapsedSec: () => 1,
+      },
+    } as unknown as CellRuntime
+    const tapped = attemptTap({
+      signal: new AbortController().signal,
+      settled: e => void seen.push(e),
+    })(rt)
+    await tapped.kernel.prove({ oracle: 'a', hypothesis: 'h', evidenceRefs: [] })
+    await tapped.kernel.runProofScript({ oracle: 'pre', script: 's' } as never)
+    await tapped.kernel.runProofScript({ oracle: 'b', script: 's' } as never)
+    await tapped.kernel.runExploreScript({ script: 's' } as never)
+    tapped.telemetry.recordCounter('coding_swarm_minimal.tool.invalid_args')
+    tapped.telemetry.recordCounter('coding_swarm_minimal.turn')
+    await tapped.kernel.runProofScript({ oracle: 'ok', script: 's' } as never)
+    assert.deepEqual(seen, [
+      {
+        kind: 'prove',
+        confirmed: false,
+        oracle: 'a',
+        reasonCode: 'kernel_rejected',
+        preflightRejected: false,
+      },
+      {
+        kind: 'prove',
+        confirmed: false,
+        oracle: 'pre',
+        reasonCode: 'oracle_not_routable',
+        preflightRejected: true,
+      },
+      {
+        kind: 'prove',
+        confirmed: false,
+        oracle: 'b',
+        reasonCode: 'sandbox_api_misuse',
+        preflightRejected: false,
+      },
+      { kind: 'explore', reasonCode: 'sandbox_api_misuse' },
+      { kind: 'usage_render' },
+      { kind: 'prove', confirmed: true, oracle: 'ok', reasonCode: null, preflightRejected: false },
+    ])
+    assert.deepEqual(counters, [
+      'coding_swarm_minimal.tool.invalid_args',
+      'coding_swarm_minimal.turn',
+    ])
   })
 })
 
@@ -218,10 +479,14 @@ describe('streamed per-exercise results', () => {
       all.map(l => (JSON.parse(l) as { exercise: string }).exercise),
       [fast.id, slow.id],
     )
+    // The stub persists a vuln confirmation it never streamed: the divergence is flagged, never silently dropped.
+    const [doneLine, mismatch] = lines[0]!.split(' confirm_count_mismatch=')
+    assert.equal(mismatch, 'vuln', lines[0])
     assert.match(
-      lines[0]!,
+      doneLine!,
       /^\[MICRO_DONE\] ex=ex2-\S+ vuln=TP clean=TN spend=\$0\.0200 time=\d+\.\ds ttc=- vulnDb=\/cells\/vuln\/kovo\.sqlite cleanDb=\S+$/,
     )
+    assert.deepEqual(rec.confirmCountMismatch, ['vuln'])
   })
 })
 
@@ -379,11 +644,27 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
       [
         ...['--local', '--only', 'ex5', '--no-llm', '--timeout-sec', '2', '--concurrency', '2'],
         ...['--stream-jsonl', jsonl, '--cells-dir', cells, '--data-dir', dataDir],
-        ...['--graduation-ledger', ledger],
+        ...['--graduation-ledger', ledger, '--out', join(dataDir, 'card.json')],
       ],
       { KOVO_DATA_DIR: dataDir },
     )
     assert.equal(r.code, 0, r.err)
+    const card = JSON.parse(readFileSync(join(dataDir, 'card.json'), 'utf8')) as MicroScorecard
+    assert.deepEqual(card.cleanTwins, { fp: 0, completed: 1, scheduled: 1 })
+    assert.equal(card.attempts.cells, 2)
+    assert.equal(card.attempts.cacheCoverageCells, 0, '--no-llm cells report no provider usage')
+    assert.equal(card.attempts.cachedInputShare, null, 'never disguised as a 0% cache hit')
+    const { attempts } = card.exercises[0]!.vuln
+    assert.ok(
+      attempts.totalProveAttempts >= attempts.rejectedProveAttempts,
+      JSON.stringify(attempts),
+    )
+    assert.equal(
+      attempts.totalProveAttempts - attempts.rejectedProveAttempts > 0,
+      card.exercises[0]!.vuln.confirmedCount > 0,
+      'confirmations come out of the same ordered prove ledger',
+    )
+    assert.match(r.out, /^proves \d+ \(rejected \d+\) .* sandbox_api_misuse \d+ /m)
     assert.match(
       r.out,
       /^\[MICRO_DONE\] ex=ex5-unauth-upload-and-rbac-twin vuln=(TP|FN) clean=TN /m,

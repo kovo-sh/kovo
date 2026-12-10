@@ -29,8 +29,8 @@ import {
   renameSync,
   statSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { resolveLocalPath } from './kovo-paths.mts'
 
 export const POOL_EVENTS_VERSION = 1
 export const POOL_EVENT_TYPES = Object.freeze(['place', 'wait', 'release', 'probe'])
@@ -43,10 +43,7 @@ const CONTAINER_KEYS = ['standing', 'active']
 
 export function poolEventsPath(env = process.env) {
   if (env.KOVO_POOL_EVENTS_PATH) return env.KOVO_POOL_EVENTS_PATH
-  return join(
-    env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'),
-    'pool-events.jsonl',
-  )
+  return join(resolveLocalPath('state', { node: null, env }), 'pool-events.jsonl')
 }
 
 export function poolEventsDisabled(env = process.env) {

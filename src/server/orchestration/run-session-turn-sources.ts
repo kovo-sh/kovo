@@ -15,6 +15,7 @@ import {
   type MatrixSweepResult,
 } from '../engine/engine-contracts.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
+import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import { buildProtocolSurface } from '../engine/app-knowledge-index.ts'
 import {
   armedRunCodeAuditorBackend,
@@ -136,6 +137,43 @@ function codeAuditorSeamSession(session: RunSession): RunSession {
   return Object.create(session, { graph: { value: graph } }) as RunSession
 }
 
+/** Barrier worker identity of the concurrent pre-swarm stage's broker hops (its own quiesce telemetry bucket). */
+export const PRE_SWARM_QUIESCE_WORKER = 'pre_swarm'
+
+/**
+ * The run-level seam fields both live seam roots (`driveLiveEngine`, the in-process cell) bind over the session: the
+ * Root Agent topology (`workerConcurrencyOverride` -> `explicitOverride`; absent => budget/window-scaled) and the
+ * prove-round custody on the run broker (exclusive quiesce leases + round session-jar disposal) under the session
+ * assignment the seam transport sends as.
+ */
+export function sessionSeamRunFields(
+  session: Pick<RunSession, 'graph' | 'assignment'>,
+  concurrency: ScaleRunWorkerConcurrencyInput | undefined,
+): Pick<V9Option7ExecutionSeam, 'concurrencyTopology' | 'v9ProveRoundBroker'> {
+  const explicitOverride = concurrency?.explicitOverride
+  return {
+    concurrencyTopology: explicitOverride !== undefined ? { explicitOverride } : {},
+    v9ProveRoundBroker: { workerId: session.assignment.id, broker: session.graph.broker },
+  }
+}
+
+/**
+ * The pre-swarm stage's session view: every broker hop it sends enters the run's `OriginQuiesceBarrier` as worker
+ * `pre_swarm` (the broker's barrier identity is the request assignment), so a seam prove round's exclusive hold
+ * quiesces the concurrent stage's mutations as a foreign worker. Prototype delegation keeps the live session bound.
+ */
+export function preSwarmQuiesceSession(session: RunSession): RunSession {
+  const broker = session.graph.broker
+  const executeHttp: typeof broker.executeHttp = (req, grant, signal) =>
+    broker.executeHttp({ ...req, assignmentId: PRE_SWARM_QUIESCE_WORKER }, grant, signal)
+  const view = new Proxy(broker, {
+    get: (target, key, receiver) =>
+      key === 'executeHttp' ? executeHttp : Reflect.get(target, key, receiver),
+  })
+  const graph = Object.create(session.graph, { broker: { value: view } }) as RunSession['graph']
+  return Object.create(session, { graph: { value: graph } }) as RunSession
+}
+
 /** Live coding-swarm turns; a seam the bridge cannot back fails the run (`v9.option7.failed`), never a silent fallback. */
 export function createLlmTurnSource(
   concurrency?: ScaleRunWorkerConcurrencyInput,
@@ -198,11 +236,18 @@ async function driveLiveEngine(
     assetConcurrency: asset.concurrency,
   })
   const withFloor = armedRunSeedSurface(session.run.id)?.only !== true
-  const preSwarm = withFloor ? startAsyncPreSwarmStream(session, executed) : null
+  const preSwarm = withFloor
+    ? startAsyncPreSwarmStream(preSwarmQuiesceSession(session), executed)
+    : null
   // Settles the concurrent stage before closing the seam's resources; the outcome is reported through the seam's
   // `v9.option7.completed` / `v9.option7.failed` events + `onComplete` / `onError` (the `RunSession` close path).
   await runCodingSwarmOnSeam(
-    { ...seam, assetConcurrency: asset.concurrency, ...(preSwarm ? { preSwarm } : {}) },
+    {
+      ...seam,
+      ...sessionSeamRunFields(session, concurrency),
+      assetConcurrency: asset.concurrency,
+      ...(preSwarm ? { preSwarm } : {}),
+    },
     session.run,
   )
 }

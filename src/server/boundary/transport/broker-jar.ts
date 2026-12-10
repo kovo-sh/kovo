@@ -403,6 +403,22 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     this.sessionJars.delete(jarKey)
   }
 
+  /**
+   * C47-MWPI W1-S5: round-end disposal of ONE round-isolated session jar label (`req.session`) across every persona /
+   * assignment of the run (its cookies, CSRF tokens and secret slots); run-scoped baseline jars never match a round
+   * label. Returns the number of jars released (0 when the round never minted one).
+   */
+  releaseRoundSessionJar(runId: string, session: string): number {
+    const runKey = normalizeRunKey(runId)
+    let released = 0
+    for (const [key, jar] of [...this.sessionJars.entries()]) {
+      if (jar.runId !== runKey || jar.session !== session || jar.csrfWorkers !== null) continue
+      this.deleteSessionJar(key)
+      released += 1
+    }
+    return released
+  }
+
   resolveJarKey(req: JarKeyScope, grant?: Pick<Grant, 'scopePolicy'>): ResolvedJarKey {
     return resolveJarKey(req, grant)
   }

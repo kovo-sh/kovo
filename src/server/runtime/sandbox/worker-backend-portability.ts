@@ -125,21 +125,37 @@ export function workerDockerCliEnv(
   }
 }
 
-let daemonCpus: number | undefined
-/** Daemon NCPU, probed once per process; host CPUs when the daemon/endpoint is unavailable. */
-export function cachedDaemonCpuCount(env: NodeJS.ProcessEnv): number {
-  if (daemonCpus === undefined) {
+let daemonInfo: { raw: string | null } | undefined
+/**
+ * The ONE cached `docker info --format '{{json .}}'` probe (5 s spawn timeout, once per process): raw JSON, or null when
+ * the daemon / endpoint is unavailable (the create itself then fails closed with the real endpoint error).
+ */
+export function cachedDaemonInfoJson(env: NodeJS.ProcessEnv): string | null {
+  if (daemonInfo === undefined) {
     let cliEnv: NodeJS.ProcessEnv | null
     try {
       cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
     } catch {
       cliEnv = null // invalid endpoint: the create itself fails closed with the real endpoint error
     }
-    daemonCpus = cliEnv
-      ? probeDaemonCpuCount(spawnDockerProbe(cliEnv), availableParallelism())
-      : Math.max(1, availableParallelism())
+    const result = cliEnv ? spawnDockerProbe(cliEnv)(['info', '--format', '{{json .}}']) : null
+    daemonInfo = { raw: result?.status === 0 ? result.stdout : null }
   }
-  return daemonCpus
+  return daemonInfo.raw
+}
+
+/** `docker info` as an object (first JSON document), or null when unavailable / unparseable. */
+export function parseDaemonInfo(raw: string | null): Record<string, unknown> | null {
+  return raw === null ? null : parseDockerJsonObject(raw)
+}
+
+/** Daemon NCPU from the cached `docker info`; host CPUs when the daemon/endpoint is unavailable. */
+export function cachedDaemonCpuCount(env: NodeJS.ProcessEnv): number {
+  const raw = cachedDaemonInfoJson(env)
+  return probeDaemonCpuCount(
+    () => ({ status: raw === null ? null : 0, stdout: raw ?? '' }),
+    availableParallelism(),
+  )
 }
 
 /** Delay before re-issuing `rm --force` when the first removal failed (the daemon may finish an aborted create). */

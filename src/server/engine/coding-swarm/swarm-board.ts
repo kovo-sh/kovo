@@ -13,12 +13,17 @@
  * delta to its own history and every earlier turn (its KV-cache prefix) stays byte-identical. A cursor outside
  * `[0, head]` is a caller bug and throws (never a silent full replay). `dispose()` drops all run-scoped state.
  *
+ * C47-MWPI W0-S5: `readScopedDeltaFor(workerId, cursor)` is the O(N) per-worker view (confirmations, notes addressed
+ * to that worker via `postMessage`, and lifecycle events of workers whose lease overlaps its own), and
+ * `leaseConflict` applies the canonical whole-segment path-prefix lease rule the Root's `spawn_worker` enforces.
+ *
  * C44 cutover: this is the ONE swarm board of the production engine. Workers, the Coordinator, the deterministic
  * floor and the worker pool all post to it; it owns the exclusive area leases (one folded `Map`), and `listen()`
  * binds the single append listener (the worker pool's wake signal). `renderSwarmBoardEvent` is the one line format
  * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import { leaseAreasOverlap } from './root-orchestration.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /**
@@ -42,6 +47,14 @@ export type SwarmBoardEvent =
       readonly seq: number
       readonly kind: 'note'
       readonly workerId: string
+      readonly text: string
+    }
+  | {
+      /** A note addressed to one worker (`postMessage`): scoped deltas deliver it only to `toWorkerId`. */
+      readonly seq: number
+      readonly kind: 'note'
+      readonly workerId: string
+      readonly toWorkerId: string
       readonly text: string
     }
   | {
@@ -96,7 +109,9 @@ type EventInput = SwarmBoardEvent extends infer E
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   switch (e.kind) {
     case 'note':
-      return `#${e.seq} note (${e.workerId}) ${e.text}`
+      return 'toWorkerId' in e
+        ? `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
+        : `#${e.seq} note (${e.workerId}) ${e.text}`
     case 'lifecycle':
       return e.phase === 'spawned'
         ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
@@ -118,6 +133,8 @@ export class SwarmBoard {
   private readonly leases = new Map<string, string>()
   private readonly receipts = new Set<string>()
   private readonly operations = new Set<string>()
+  /** Area each worker was spawned on (scoped deltas resolve a `stopped` event's lease through it). */
+  private readonly spawnAreas = new Map<string, string>()
   private readonly onTruncated: (omittedBytes: number) => void
   private listener: SwarmBoardListener | null = null
   private disposed = false
@@ -163,6 +180,20 @@ export class SwarmBoard {
     return this.leases.get(area)
   }
 
+  /**
+   * The lease another worker holds that overlaps `area` under the canonical whole-segment path-prefix rule
+   * (`src/api` vs `src/api/users`), or `null` when `workerId` may lease it.
+   */
+  leaseConflict(
+    workerId: string,
+    area: string,
+  ): { readonly area: string; readonly owner: string } | null {
+    this.assertLive()
+    for (const [held, owner] of this.leases)
+      if (owner !== workerId && leaseAreasOverlap(held, area)) return { area: held, owner }
+    return null
+  }
+
   /** Keep lead target and text explicit, without inspecting words or route shapes. */
   postLead(workerId: string, targetArea: string, text: string): SwarmBoardEvent {
     if (targetArea.trim().length === 0)
@@ -176,7 +207,20 @@ export class SwarmBoard {
     return this.append({ kind: 'note', workerId, text: body })
   }
 
+  /** One note addressed to `toWorkerId`: `readScopedDeltaFor` delivers it to that worker only. */
+  postMessage(workerId: string, toWorkerId: string, text: string): SwarmBoardEvent {
+    const body = boundBoardEntryText(text, this.onTruncated)
+    if (body.length === 0) throw new Error('SwarmBoard.postMessage: text must be non-empty')
+    if (toWorkerId.trim().length === 0)
+      throw new Error('SwarmBoard.postMessage: recipient worker id is required')
+    return this.append({ kind: 'note', workerId, toWorkerId, text: body })
+  }
+
   recordWorkerLifecycle(workerId: string, event: SwarmWorkerLifecycle): SwarmBoardEvent {
+    if (event.phase === 'spawned') {
+      this.assertLive()
+      this.spawnAreas.set(workerId, event.area)
+    }
     return this.append({ kind: 'lifecycle', workerId, ...event })
   }
 
@@ -208,6 +252,27 @@ export class SwarmBoard {
     return { cursor: this.log.length, events: this.log.slice(cursor) }
   }
 
+  /**
+   * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
+   * `workerId`, and lifecycle events of other workers whose (canonical) lease overlaps the worker's own. Untargeted
+   * notes and the worker's own events are skipped; the returned cursor is the board head (deltas compose).
+   */
+  readScopedDeltaFor(workerId: string, cursor: number): SwarmBoardDelta {
+    const { cursor: head, events } = this.readDeltaSince(cursor)
+    const own = [...this.leases].filter(([, owner]) => owner === workerId).map(([area]) => area)
+    const spawned = this.spawnAreas.get(workerId)
+    if (spawned !== undefined) own.push(spawned)
+    const overlapsOwn = (area: string | undefined): boolean =>
+      area !== undefined && own.some(a => leaseAreasOverlap(a, area))
+    const relevant = (e: SwarmBoardEvent): boolean => {
+      if (e.kind === 'note') return 'toWorkerId' in e && e.toWorkerId === workerId
+      if (e.workerId === workerId) return false
+      if (e.kind === 'confirmed') return true
+      return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))
+    }
+    return { cursor: head, events: events.filter(relevant) }
+  }
+
   /** Drop all run-scoped state; the board refuses further use afterwards. */
   dispose(): void {
     this.disposed = true
@@ -215,6 +280,7 @@ export class SwarmBoard {
     this.leases.clear()
     this.receipts.clear()
     this.operations.clear()
+    this.spawnAreas.clear()
     this.listener = null
   }
 

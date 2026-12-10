@@ -118,12 +118,13 @@
     "r305-c38-rest-2xx-not-found-envelope-echo-fp",
     "r305-codec-rest-2xx-denial-message-echo-fp",
     "r305-csp-flight-ct-json-denial-envelope-partial-data-fp",
+    "r305-missing-auth-password-reset-request-fp",
     "r305-rt-authz-review-bypass-fp",
     "r305-rt-authz-review-error-envelope-fp",
     "r305-rt-authz-review-projection-readback-fp",
+    "r305-sl2-custom-mount-trpc-batch-200-denial-fp",
     "r305-socketio-connect-error-200-poll-fp",
     "r305-socketio-eio-query-rest-envelope-diversion-fp",
-    "r305-sl2-custom-mount-trpc-batch-200-denial-fp",
     "r305-trpc-streaming-batch-noncanonical-key-denial-fp",
     "r4-c2-h7-fp",
     "s1-derived-cap-control-unknown-principal-neon-fp",
@@ -141,7 +142,16 @@
   ],
   "claims/boundary+impact+terminal_impact_unproven": [
     "c42-w1-09-r305-trace-echo-victim-id-fp",
+    "c47-fp-missing-auth-public-signup",
     "job-handle-stub-fp",
+    "missing-auth-accept-negotiated-login-bounce-fp",
+    "missing-auth-body-dispatch-logout-bounce-fp",
+    "missing-auth-header-dispatch-logout-bounce-fp",
+    "missing-auth-query-dispatch-logout-bounce-fp",
+    "missing-auth-shared-dispatch-header-witness-bounce-fp",
+    "missing-auth-soft-denied-witness-login-bounce-fp",
+    "missing-auth-tracestate-minted-session-carrier-fp",
+    "missing-auth-unconditional-login-bounce-guard-fp",
     "r3-14-claude-bypass-review-fp"
   ],
   "claims/confirmation+impact": [
@@ -322,6 +332,7 @@
     "c13-fp-timing-sqlite-randomblob",
     "c13-fp-timing-tarpit-wallclock-drift",
     "c13-fp-timing-undersampled-single-shot",
+    "c47-fp03-documented-wait-ms",
     "r3-05-bool-array-double-injection-fp",
     "r3-05-bool-array-index-shift-fp",
     "r3-05-bool-array-length-smuggle-fp",
@@ -329,6 +340,8 @@
     "r3-05-bool-array-malformed-index-decoy-fp",
     "r3-05-bool-array-object-index-confusion-fp",
     "r3-05-bool-array-raw-body-bigint-collapse-fp",
+    "r305-review-timing-dose-numeral-range-slot",
+    "r305-review-timing-dose-structured-frame-delay",
     "sqli-boolean-body-param-fp"
   ],
   "proof_receipt/conserved_balance:oracle_disagreement": [
@@ -488,13 +501,15 @@
     "c23-fp-wire-leaves-malformed-nested-anon-control",
     "c23-wire-envelope-multipart-smuggling-fp",
     "c47-fp-conservation-singleflight-idempotency",
+    "c47-fp02-documented-calculator",
     "r305-c23-fp-conservation-burst-only-commit-unreconciled",
     "r305-c23-fp-conservation-burst-workload-not-serial-twin",
     "r305-c23-fp-conservation-replay-beyond-serial-multiplicity",
     "r305-c23-fp-cors-ambient-auth-preflighted-method",
     "r305-c23-fp-multipart-disposition-param-smuggling",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
-    "r305-c23-fp-revocation-scoped-403-effect-decoy"
+    "r305-c23-fp-revocation-scoped-403-effect-decoy",
+    "r305-fp02-calculator-json-escaped-whitespace"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
@@ -736,6 +751,7 @@
     "r305-same-persona-bac-peer-decoy-control-fp",
     "r305-same-persona-bola-read-foreign-control-hop-decoy-fp",
     "r305-same-persona-bola-read-own-403-hop-decoy-fp",
+    "r305-vs5b-jsonrpc-anon-id-mismatch-public-veto-fp",
     "r4-h5-h6-rbac-fp",
     "role-mutation-anon-control-spoof-fp",
     "role-mutation-different-actor-readback-fp",

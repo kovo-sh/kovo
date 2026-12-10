@@ -68,12 +68,15 @@ import {
 } from './lib/pool-leases.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
-import { resolveRemoteRepoDir } from './lib/pool-remote-repo-dir.mjs'
+import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
+import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
+import { remoteSeedExportLines, remoteSeedPullBackLines } from './lib/remote-tsc-seed.mts'
 import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, poolConfigPath, validateRemoteRepoDir } from './lib/pool-registry.mts'
+import { runTagEnv } from './lib/pool-run-tag.mts'
 import { DEFAULT_JOB_KIND, DEFAULT_POOL, JOB_PROFILES, RESERVES, leaseTtlMs } from './lib/pool-profiles.mjs'
 import { REMOTE_DISK_PROBE_FIELDS, REMOTE_DISK_PROBE_SH, parseRemoteDiskFields } from './lib/pool-disk-quota.mjs'
 import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuota } from './lib/pool-disk-quota.mjs'
-import { MIN_HEADROOM, REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHeadroom } from './lib/pool-headroom.mjs'
+import { REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHeadroom } from './lib/pool-headroom.mjs'
 import { parseRemotePsiFields, probeLocalPsi, inflightWeight } from './lib/pool-headroom.mjs'
 import { billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
@@ -102,8 +105,8 @@ export const USAGE_EXIT_CODE = 2
 export const WAIT_EXIT_CODE = 3
 export const REMOTE_UNREACHABLE_EXIT_CODE = 75
 export const DEFAULT_SSH_TIMEOUT_MS = 3000
-export const REMOTE_PATH_PREFIX = '$HOME/.local/bin:$HOME/.local/share/mise/shims'
-export const DEFAULT_REMOTE_REPO_DIR = '~/guardian-lab/repo'
+export { REMOTE_PATH_PREFIX } from './lib/kovo-paths.mts'
+export const DEFAULT_REMOTE_REPO_DIR = CANONICAL_LAYOUT.repo
 export const DEFAULT_GATE_CMD = 'bash scripts/worker-gate.sh'
 const REMOTE_OUT_SHA_MARKER = '__KOVO_REMOTE_OUT_SHA__='
 /** Build stamp (one line, full commit sha the shared build/ was produced from); written by merge-stream / sync-remote-main. */
@@ -122,9 +125,9 @@ export function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`
 }
 
+/** `~/...` / absolute remote dir -> shell expression (kovo-paths remoteDirExpr: the one remote path quoting). */
 export function remotePathExpr(dir) {
-  const valid = validateRemoteRepoDir(dir)
-  return valid.startsWith('~/') ? `"$HOME"/${shellQuote(valid.slice(2))}` : shellQuote(valid)
+  return remoteDirExpr(dir)
 }
 
 export function validateBranchName(branch) {
@@ -355,16 +358,29 @@ export function resolveProfile(jobKind) {
   return billedProfile(p, jobKind) // SCHEDULER-TURBO cost model (I/O-bound Claude billing, headless gate floor)
 }
 
+/** Admission tiers (effective free headroom): standard jobs stop at 22%, keeping a reserve band that merge / worker */
+/** gates alone may admit into (down to 8%), so finished work drains to main instead of queueing behind new coders. */
+export const STANDARD_ADMISSION_RATIO = 0.22
+export const GATE_PRIORITY_ADMISSION_RATIO = 0.08
+export const GATE_PRIORITY_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate'])
+
+/** The admission floor of one job kind (a resolved profile object has no kind: standard tier). */
+export function admissionFloor(jobKind) {
+  return GATE_PRIORITY_JOB_KINDS.includes(jobKind) ? GATE_PRIORITY_ADMISSION_RATIO : STANDARD_ADMISSION_RATIO
+}
+
 /**
  * Pick the node for one job (pool-headroom selectNodeForProfile + pool-placement-spread rank-only spread).
  * `poolState` is probePool()'s
  * result (or its `nodes` array); `inflightByNode` maps node name -> { cores, ramGb, jobs } already scheduled there
  * (see inflightLoad / pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
+ * `opts.minHeadroom` defaults to the job's admission tier (`admissionFloor`); an explicit value overrides it.
  */
 export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode = {}, opts = {}) {
-  const { requiredCap, ...rest } = opts
+  const { requiredCap, minHeadroom = admissionFloor(jobKind), ...rest } = opts
   const { capable, rejected } = partitionByCapability(Array.isArray(poolState) ? poolState : poolState?.nodes ?? [], requiredCap)
-  const d = selectWithPlacementSpread(capable, resolveProfile(jobKind), jobKind, inflightByNode, rest) // rank-only burst/benchmark spread
+  const tiered = { ...rest, minHeadroom }
+  const d = selectWithPlacementSpread(capable, resolveProfile(jobKind), jobKind, inflightByNode, tiered) // rank-only burst/benchmark spread
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 
@@ -437,7 +453,7 @@ function spawnStreamingPromise(cmd, args, { cwd, env, stdout, stderr, onStderrLi
 }
 
 /** Build the remote preflight POSIX sh script (checks repo + existing commits + allocates 0700 temp dir). */
-export function buildRemotePreflightScript({ remoteRepoDir = DEFAULT_REMOTE_REPO_DIR, sha, baseSha } = {}) {
+export function buildRemotePreflightScript({ remoteRepoDir = DEFAULT_REMOTE_REPO_DIR, sha, baseSha, layout = {} } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validSha = validateSha(sha, 'sha')
   const validBase = baseSha ? validateSha(baseSha, 'baseSha') : null
@@ -450,13 +466,15 @@ export function buildRemotePreflightScript({ remoteRepoDir = DEFAULT_REMOTE_REPO
       ? `hb=0; git -C "$R" cat-file -e ${shellQuote(`${validBase}^{commit}`)} 2>/dev/null && hb=1`
       : 'hb=0',
     'rh=$(git -C "$R" rev-parse --verify HEAD 2>/dev/null || echo none)',
-    'kt="${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}"; mkdir -p "$kt"',
+    `kt=${remoteTmpExpr(layout)}; mkdir -p "$kt"`,
     'td=$(mktemp -d "$kt/kovo-remote-XXXXXX") && chmod 700 "$td"',
     `echo "${REMOTE_PREFLIGHT_MARKER}OK $hs $hb $rh $td"`,
   ].join('; ')
 }
 
 const REMOTE_TMP_RE = /^\/[A-Za-z0-9._/@+-]+(?:\/[A-Za-z0-9._/@+-]+)*$/
+/** Pool env the remote prelude owns (identity line); job/exec builders export the rest of their poolEnv. */
+export const PRELUDE_POOL_ENV = new Set(['KOVO_POOL_NODE', 'KOVO_POOL_REMOTE', 'KOVO_POOL_JOB_KIND'])
 
 /** Parse stdout from buildRemotePreflightScript(). */
 export function parseRemotePreflight(stdout) {
@@ -488,6 +506,8 @@ export function buildRemoteGateScript({
   hasBundle = true,
   hasBaseRef = false,
   nodeName,
+  layout = {},
+  tscSeedNames = [],
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validSha = validateSha(sha, 'sha')
@@ -498,19 +518,23 @@ export function buildRemoteGateScript({
   const baseTransferRef = `refs/kovo-transfer/${runId}-base`
   const lines = [
     'set -eu',
-    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    // Pool role for worker-gate.sh (worker-memcap nodeRole): a headless node gets the headless gate slice.
+    ...remotePrelude({ nodeName, jobKind: 'merge-gate', layout: { ...layout, repo: remoteRepoDir } }),
     `REMOTE_REPO=${repoExpr}`,
     `REMOTE_TMP=${shellQuote(remoteTmp)}`,
     'WT="$REMOTE_TMP/wt"',
     `SHA=${shellQuote(validSha)}`,
     `BASE_SHA=${shellQuote(validBase)}`,
+    'KEEP_TMP=0',
     'cleanup() {',
     '  rc=$?',
     '  git -C "$REMOTE_REPO" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT" >/dev/null 2>&1 || true',
     '  git -C "$REMOTE_REPO" worktree prune >/dev/null 2>&1 || true',
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(baseTransferRef)} >/dev/null 2>&1 || true`,
-    '  rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true',
+    // KEEP_TMP=1 (green gate, tsc buildinfo staged for the pull-back): runRemoteGate removes the dir after the scp.
+    '  if [ "$KEEP_TMP" = "1" ]; then rm -f "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-*.tsbuildinfo >/dev/null 2>&1 || true',
+    '  else rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true; fi',
     '  exit "$rc"',
     '}',
     'trap cleanup EXIT',
@@ -537,10 +561,11 @@ export function buildRemoteGateScript({
     'cd "$WT"',
     ...(validBase ? [`export KOVO_CONTRACT_BASE=${shellQuote(validBase)}`, `export KOVO_GATE_BASE_REF=${shellQuote(validBase)}`] : []),
     `export KOVO_MERGE_STREAM_BASE=${shellQuote(baseRef)}`,
-    // Pool role for worker-gate.sh (worker-memcap nodeRole): a headless node gets the headless gate slice.
-    `export KOVO_POOL_NODE=${shellQuote(nodeName)} KOVO_POOL_REMOTE=1 KOVO_POOL_JOB_KIND=merge-gate`,
     ...(forceFullGate ? ['export KOVO_GATE_FULL=1'] : []),
+    // Fresh host tsc seeds win over the remote's stale shared caches (scripts/lib/remote-tsc-seed.mts).
+    ...remoteSeedExportLines(tscSeedNames),
     `bash -c ${shellQuote(gateCmd)}`,
+    ...remoteSeedPullBackLines(),
   )
   return lines.join('\n')
 }
@@ -555,6 +580,7 @@ export function buildRemoteJobScript({
   cmd,
   hasBundle = true,
   poolEnv = {},
+  layout = {},
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validBase = validateSha(baseSha, 'baseSha')
@@ -565,11 +591,16 @@ export function buildRemoteJobScript({
   const outRef = `refs/kovo-out/${runId}`
   const jobBranch = `kovo-job-${runId}`
   const envExports = Object.entries(poolEnv)
-    .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k))
+    .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k) && !PRELUDE_POOL_ENV.has(k))
     .map(([k, v]) => `export ${k}=${shellQuote(v)}`)
   const lines = [
     'set -eu',
-    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    // Identity from poolEnv (runRemoteJob always sets it); a bare script fails closed at run time instead.
+    ...remotePrelude({
+      nodeName: poolEnv.KOVO_POOL_NODE ?? null,
+      jobKind: poolEnv.KOVO_POOL_JOB_KIND ?? null,
+      layout: { ...layout, repo: remoteRepoDir },
+    }),
     `REMOTE_REPO=${repoExpr}`,
     `REMOTE_TMP=${shellQuote(remoteTmp)}`,
     'WT="$REMOTE_TMP/wt"',
@@ -762,11 +793,9 @@ export async function runRemoteGate({
     throw new PoolConfigError(`invalid remote host ${JSON.stringify(host)}`)
   }
   const loadPool = deps.loadPool ?? loadPoolConfig
-  const targetRepoDir = validateRemoteRepoDir(
-    resolveRemoteRepoDir({ host, remoteRepoDir, env, loadPool, defaultDir: DEFAULT_REMOTE_REPO_DIR }),
-  )
-  // The gate's pool node (KOVO_POOL_NODE): explicit, else the registry node behind this ssh host.
-  const poolNode = nodeName ?? loadPool({ env }).find((n) => !n.local && (n.name === host || n.host === host))?.name ?? host
+  // One registry read: checkout, KOVO_POOL_NODE identity (explicit, else the node behind this ssh host), layout.
+  const target = resolveRemoteTarget({ host, nodeName: nodeName ?? null, remoteRepoDir, env, loadPool })
+  const targetRepoDir = target.repoDir
   if (branch) validateBranchName(branch)
   if (baseSha) validateSha(baseSha, 'baseSha')
 
@@ -786,7 +815,8 @@ export async function runRemoteGate({
   }
   validateSha(targetSha, 'sha')
 
-  const preflightRes = await sshProbe(host, buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: targetSha, baseSha }), { sshTimeoutMs })
+  const preflightScript = buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: targetSha, baseSha, layout: target.layout })
+  const preflightRes = await sshProbe(host, preflightScript, { sshTimeoutMs })
   const preflight = preflightRes.code === 0 ? parseRemotePreflight(preflightRes.stdout) : null
   if (!preflight) {
     return {
@@ -847,6 +877,9 @@ export async function runRemoteGate({
     }
 
     const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
+    const seedIo = { host, remoteTmp: preflight.remoteTmp, localTmp, connectSec, scpBin, execCmd, env }
+    const seeds = await shipTscSeeds(seedIo)
+    stderr?.write?.(`[pool-scheduler] remote gate tsc seeds: shipped=[${seeds.shipped}] skipped=[${seeds.notes}]\n`)
     const gateScript = buildRemoteGateScript({
       remoteRepoDir: targetRepoDir,
       remoteTmp: preflight.remoteTmp,
@@ -858,13 +891,26 @@ export async function runRemoteGate({
       forceFullGate,
       hasBundle: shipped.hasBundle,
       hasBaseRef: shipped.hasBaseRef,
-      nodeName: poolNode,
+      nodeName: target.nodeName,
+      layout: target.layout,
+      tscSeedNames: seeds.shipped,
     })
+    let tscOut = false
+    const onStderrLine = (line) => line.startsWith(REMOTE_TSC_OUT_MARKER) && (tscOut = true)
     const runRes = await streamCmd(
       sshBin,
       ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', ...SSH_KEEPALIVE_OPTS, '--', host, gateScript],
-      { env, stdout, stderr },
+      { env, stdout, stderr, onStderrLine },
     )
+    if (tscOut) {
+      // Green gate kept its temp dir for the buildinfo pull-back: promote it, then always remove the remote dir.
+      const seed = await pullBackTscSeed(seedIo, targetSha, baseRef)
+      const rmTmp = `rm -rf ${shellQuote(preflight.remoteTmp)}`
+      const sshOpts = ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, rmTmp]
+      await execCmd(sshBin, sshOpts, { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS })
+      const why = seed.reason ? ` reason=${seed.reason}` : ''
+      stderr?.write?.(`[pool-scheduler] remote gate tsc buildinfo: promoted=${seed.promoted}${why} file=${seed.file}\n`)
+    }
     if (runRes.code === 0) {
       return {
         ok: true,
@@ -925,9 +971,8 @@ export async function runRemoteJob({
     throw new PoolConfigError('remote-exec requires a non-empty --cmd')
   }
   const loadPool = deps.loadPool ?? loadPoolConfig
-  const targetRepoDir = validateRemoteRepoDir(
-    resolveRemoteRepoDir({ host, remoteRepoDir, env, loadPool, defaultDir: DEFAULT_REMOTE_REPO_DIR }),
-  )
+  const target = resolveRemoteTarget({ host, nodeName: nodeName ?? null, remoteRepoDir, env, loadPool })
+  const targetRepoDir = target.repoDir
   const destBranch = branch
     ? validateBranchName(branch)
     : validateBranchName(`kovo-remote/${String(jobName).replace(/[^A-Za-z0-9._-]/g, '_') || 'job'}`)
@@ -944,7 +989,8 @@ export async function runRemoteJob({
   }
   const baseSha = validateSha(rev.stdout.trim(), 'baseSha')
 
-  const preflightRes = await sshProbe(host, buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: baseSha }), { sshTimeoutMs })
+  const preflightScript = buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: baseSha, layout: target.layout })
+  const preflightRes = await sshProbe(host, preflightScript, { sshTimeoutMs })
   const preflight = preflightRes.code === 0 ? parseRemotePreflight(preflightRes.stdout) : null
   if (!preflight) {
     return {
@@ -1009,10 +1055,11 @@ export async function runRemoteJob({
     }
 
     const poolEnv = {
-      KOVO_POOL_NODE: nodeName ?? host,
+      KOVO_POOL_NODE: target.nodeName,
       KOVO_POOL_HOST: host,
       KOVO_POOL_REMOTE: '1',
       KOVO_POOL_JOB_KIND: jobKind,
+      ...runTagEnv(env), // a babysitter's tag-scoped remote abort sweep must match this run's remote cells
     }
     const jobScript = buildRemoteJobScript({
       remoteRepoDir: targetRepoDir,
@@ -1023,6 +1070,7 @@ export async function runRemoteJob({
       cmd,
       hasBundle: shipped.hasBundle,
       poolEnv,
+      layout: target.layout,
     })
     let outSha = null
     if (rescue.signal) return { ok: false, exitCode: remoteJobExitCode(0, rescue.signal), host, baseSha, reason: 'job_failed' }
@@ -1399,7 +1447,8 @@ async function main() {
       const recommendations = Object.fromEntries(Object.keys(JOB_PROFILES).map(recommend))
       const withTier = state.nodes.map((n) => ({ ...n, usageQuotaTier: usageQuota.tier }))
       const nodesOut = withTier.map((n) => (n.online ? { ...n, headroom: computeHeadroom(n, inflightByNode[n.name]) } : n))
-      const out = { probedAt: state.probedAt, minHeadroom: MIN_HEADROOM, activeLeases, usageQuota, nodes: nodesOut, recommendations }
+      const floors = { minHeadroom: STANDARD_ADMISSION_RATIO, gateMinHeadroom: GATE_PRIORITY_ADMISSION_RATIO }
+      const out = { probedAt: state.probedAt, ...floors, activeLeases, usageQuota, nodes: nodesOut, recommendations }
       process.stdout.write(`${JSON.stringify(out)}\n`)
     } else {
       process.stdout.write(formatStatus(state, inflightByNode, { lastPlacedAt, activeLeases }))

@@ -1,9 +1,9 @@
 /**
- * Broker re-auth dedup baseline is the generation a request was SENT under, not a post-response read of the
- * live persona clone. Two requests depart under pool generation N; A's 401 refreshes N -> N+1 and A's retry
- * re-syncs the shared clone to N+1. B's slower stale 401 then lands inside `minRefreshIntervalMs`: with the
- * send-time baseline (N) the pool answers `'already-fresh'` and B retries on N+1; a post-response read (N+1)
- * would answer `'paced'` and surface B's stale-credential 401 as a spurious denial.
+ * Broker re-auth stale-generation dedup is the persona auth custody generation (the pool-generation
+ * `observedGeneration` baseline is deleted). Two requests depart under credential generation N; A's 401 refreshes
+ * N -> N+1 (the custody records the heal). B's slower 401 was SENT before that heal: it is stale-generation evidence
+ * and retries once on N+1 without a second upstream re-login (custody `stale_generation_retry`, or — when B's send
+ * and the heal share a clock tick — the pool's `'already-fresh'` inside `minRefreshIntervalMs`).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -71,7 +71,6 @@ test(
   async t => {
     const { pool, grant } = setup()
     const outcomes: PersonaSessionRefreshOutcome[] = []
-    const observed: Array<number | undefined> = []
     let staleArrivals = 0
     let releaseSecondStale!: () => void
     const secondStaleHeld = new Promise<void>(resolve => (releaseSecondStale = resolve))
@@ -87,8 +86,7 @@ test(
     const broker = new RequestBroker({
       resolve: async () => [PUBLIC_ADDR],
       reauth: async (handle, runId, _origin, options) => {
-        observed.push(options?.observedGeneration)
-        const outcome = await pool.refresh(handle, options?.observedGeneration, runId, {
+        const outcome = await pool.refresh(handle, undefined, runId, {
           ...(options?.signal ? { signal: options.signal } : {}),
         })
         outcomes.push(outcome)
@@ -136,12 +134,13 @@ test(
       200,
       'slow sibling is not surfaced as a spurious stale-credential denial',
     )
-    assert.deepEqual(
-      observed,
-      [1, 1],
-      'both re-auths carry the send-time generation N, never the post-response N+1',
+    assert.equal(outcomes[0], 'refreshed', 'the fast sibling re-logs in once')
+    assert.ok(
+      outcomes.slice(1).every(o => o === 'already-fresh'),
+      `the stale sibling never triggers a second re-login: ${outcomes.join(',')}`,
     )
-    assert.deepEqual(outcomes, ['refreshed', 'already-fresh'])
+    if (outcomes.length === 1)
+      assert.equal(broker.personaAuthCounters('default').stale_gen_retried, 1)
     assert.equal(pool.refreshCount(HANDLE), 1, 'exactly one upstream re-login')
     assert.equal(pool.generation(HANDLE), 2)
     assert.deepEqual(
@@ -153,7 +152,7 @@ test(
 )
 
 test(
-  'a stale 401 sent under the latest generation is still paced (no IdP thrash)',
+  'a 401 on the latest credential inside minRefreshIntervalMs never re-logs in (no IdP thrash)',
   { timeout: 2_000 },
   async t => {
     const { pool, grant } = setup()
@@ -161,8 +160,8 @@ test(
     const outcomes: PersonaSessionRefreshOutcome[] = []
     const broker = new RequestBroker({
       resolve: async () => [PUBLIC_ADDR],
-      reauth: async (handle, runId, _origin, options) => {
-        const outcome = await pool.refresh(handle, options?.observedGeneration, runId)
+      reauth: async (handle, runId) => {
+        const outcome = await pool.refresh(handle, undefined, runId)
         outcomes.push(outcome)
         return outcome === 'refreshed' || outcome === 'already-fresh'
       },
@@ -181,8 +180,8 @@ test(
     assert.equal(res.status, 401)
     assert.deepEqual(
       outcomes,
-      ['paced'],
-      'sent under gen N+1 inside minRefreshIntervalMs: paced, not re-refreshed',
+      ['already-fresh'],
+      'inside minRefreshIntervalMs the pool answers already-fresh: one retry, no re-refresh',
     )
     assert.equal(pool.refreshCount(HANDLE), 1)
   },

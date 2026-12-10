@@ -111,8 +111,26 @@ describe('kovo.ws untilFirstNext', () => {
       ...base,
       protocol: 'graphql-transport-ws',
       subscribeMessage: subscribe('subscribe'),
-      initMessage: { type: 'connection_init', payload: { token: 'x' } },
+      initMessage: { type: 'start' },
     })
+    invalid({
+      ...base,
+      protocol: 'graphql-transport-ws',
+      subscribeMessage: subscribe('subscribe'),
+      messages: ['x'],
+    })
+    // A script `connection_init` rides the conversation as its init payload (VS-FIX-5B).
+    const carried = planProveWebsocket(
+      {
+        ...base,
+        protocol: 'graphql-transport-ws',
+        subscribeMessage: subscribe('subscribe'),
+        initMessage: { type: 'connection_init', payload: { token: 'x' } },
+      },
+      scope,
+      t => t,
+    )
+    assert.deepEqual(carried.graphqlSubscription?.initPayload, { token: 'x' })
   })
 })
 
@@ -265,8 +283,18 @@ describe('timing_dose custody adapter', () => {
   const order = [0, 1, 2, 2, 0, 1, 1, 2, 0, 0, 2, 1, 2, 1, 0, 1, 0, 2]
   const jitter = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3]
   const t = new TranscriptStore(undefined, { runId: RUN_ID })
+  // Host-recorded request bytes: only the dose numeral inside the injected construct varies across arms.
   const arms = order.map((dose, i) => {
-    const rec = t.record({ op: 'http', startedAt: 1000 + i * 3000, durationMs: 0 })
+    const request = {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: `/items?id=${encodeURIComponent(`1 AND sleep(${dose})`)}&page=1`,
+      headers: {},
+      bodyBytes: 0,
+      bodySha256: '0'.repeat(64),
+      nonce: `n${i}`,
+    }
+    const rec = t.record({ op: 'http', startedAt: 1000 + i * 3000, durationMs: 0, request })
     return {
       doseSeconds: dose,
       exchangeId: rec.exchangeId,

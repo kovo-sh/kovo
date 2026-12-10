@@ -4,7 +4,7 @@
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { connect as netConnect, type Socket as NetSocket } from 'node:net'
+import { isIP, connect as netConnect, type Socket as NetSocket } from 'node:net'
 import { connect as tlsConnect, type TLSSocket } from 'node:tls'
 import { defaultMaxRpsPerOrigin, type HttpMethod } from '../../../domain.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -126,6 +126,9 @@ const defaultWsMaxBytes = 64 * 1024
 const defaultWsTimeoutMs = 10_000
 const hardWsTimeoutMs = 20_000
 
+/** Server-silence window that settles a raw probe once every sent message has drawn a reply. */
+const wsReplyQuietMs = 800
+
 const wsGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 function encodeWsClientFrame(opcode: number, payload: Buffer): Buffer {
@@ -152,6 +155,18 @@ function encodeWsClientFrame(opcode: number, payload: Buffer): Buffer {
     masked[i] = payload.readUInt8(i) ^ mask.readUInt8(i & 3)
   }
   return Buffer.concat([header, mask, masked])
+}
+
+/** GraphQL-over-WS message `type` of a JSON text frame (`connection_init` / `connection_ack` gating); else `null`. */
+function graphqlWsFrameType(data: Buffer): string | null {
+  try {
+    const parsed: unknown = JSON.parse(data.toString('utf8'))
+    const type =
+      parsed !== null && typeof parsed === 'object' ? (parsed as { type?: unknown }).type : null
+    return typeof type === 'string' ? type : null
+  } catch {
+    return null
+  }
 }
 
 export function defaultWsTransport(
@@ -226,7 +241,8 @@ export function defaultWsTransport(
       ? tlsConnect({
           host: address.address,
           port,
-          servername: url.hostname,
+          // SNI must be a DNS name: Node rejects IP-literal servernames (RFC 6066 §3).
+          ...(isIP(url.hostname.replace(/^\[|\]$/g, '')) ? {} : { servername: url.hostname }),
           rejectUnauthorized: options.rejectUnauthorized,
         })
       : netConnect({
@@ -234,17 +250,24 @@ export function defaultWsTransport(
           port,
         })
 
+    // The caller's `timeoutMs` bounds the whole exchange; it settles early once every sent message has drawn
+    // at least one complete server message (a silent server is awaited up to the caller budget, never clamped).
     const idleTimer = setTimeout(() => {
       finish()
     }, options.timeoutMs)
-
-    let settleWaitTimer: ReturnType<typeof setTimeout> | undefined
+    // Text/binary continuation reassembly (RFC 6455 §5.4): `fragOpcode` is the opener's opcode while FIN is unset.
+    let fragOpcode: number | null = null
+    let fragParts: Buffer[] = []
+    // GraphQL-over-WS: frames queued after a `connection_init` are held until the server's `connection_ack`.
+    let heldMessages: string[] = []
+    let quietTimer: ReturnType<typeof setTimeout> | undefined
+    let sentCount = 0
 
     const finish = () => {
       if (settled) return
       settled = true
       clearTimeout(idleTimer)
-      if (settleWaitTimer) clearTimeout(settleWaitTimer)
+      clearTimeout(quietTimer)
       signal.removeEventListener('abort', onAbort)
       try {
         if (connected && !socket.destroyed) {
@@ -341,25 +364,68 @@ export function defaultWsTransport(
           continue
         }
         if (opcode === 0xa) continue // Pong
-
-        if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
-          const remaining = options.maxBytes - totalBytes
-          const slice =
-            payload.length > remaining ? payload.subarray(0, Math.max(0, remaining)) : payload
-          totalBytes += slice.length
+        if (opcode !== 0x1 && opcode !== 0x2 && opcode !== 0x0) continue
+        if ((opcode === 0x0) === (fragOpcode === null)) {
+          errorMsg = 'WebSocket continuation frame out of sequence.'
+          finish()
+          return
+        }
+        const remaining = options.maxBytes - totalBytes
+        const slice =
+          payload.length > remaining ? payload.subarray(0, Math.max(0, remaining)) : payload
+        totalBytes += slice.length
+        if (opcode !== 0x0) fragOpcode = opcode
+        fragParts.push(Buffer.from(slice))
+        const fin = (b0 & 0x80) !== 0
+        if (fin) {
+          const data = Buffer.concat(fragParts)
+          const binary = fragOpcode === 0x2
+          fragOpcode = null
+          fragParts = []
           receivedCount += 1
           frames.push({
             direction: 'received',
-            opcode: opcode === 0x2 ? 'binary' : 'text',
-            data: opcode === 0x2 ? slice.toString('base64') : slice.toString('utf8'),
-            bytes: slice.length,
+            opcode: binary ? 'binary' : 'text',
+            data: binary ? data.toString('base64') : data.toString('utf8'),
+            bytes: data.length,
             timestamp: Date.now(),
           })
-          if (receivedCount >= options.maxFrames || totalBytes >= options.maxBytes) {
-            finish()
-            return
+          if (!binary && heldMessages.length > 0 && graphqlWsFrameType(data) === 'connection_ack') {
+            const held = heldMessages
+            heldMessages = []
+            sendAll(held)
           }
         }
+        if (receivedCount >= options.maxFrames || totalBytes >= options.maxBytes) {
+          finish()
+          return
+        }
+        if (fin) armQuietSettle()
+      }
+    }
+
+    // Once every sent message has drawn a reply, settle after `wsReplyQuietMs` of server silence (re-armed per
+    // message): streams keep flowing up to the caller `timeoutMs`, and a slow first reply is awaited, never clipped.
+    const armQuietSettle = () => {
+      if (settled || heldMessages.length > 0 || receivedCount < sentCount) return
+      clearTimeout(quietTimer)
+      quietTimer = setTimeout(() => finish(), wsReplyQuietMs)
+    }
+    const sendAll = (messages: readonly string[]) => {
+      for (const msg of messages) {
+        if (sentCount >= options.maxFrames) break
+        const payload = Buffer.from(msg, 'utf8')
+        if (totalBytes + payload.length > options.maxBytes) break
+        totalBytes += payload.length
+        sentCount += 1
+        socket.write(encodeWsClientFrame(0x1, payload))
+        frames.push({
+          direction: 'sent',
+          opcode: 'text',
+          data: msg,
+          bytes: payload.length,
+          timestamp: Date.now(),
+        })
       }
     }
 
@@ -403,24 +469,14 @@ export function defaultWsTransport(
         }
 
         connected = true
-        // Send bounded client messages (up to maxFrames and maxBytes)
-        for (const msg of options.sendMessages.slice(0, options.maxFrames)) {
-          const payload = Buffer.from(msg, 'utf8')
-          if (totalBytes + payload.length > options.maxBytes) break
-          totalBytes += payload.length
-          socket.write(encodeWsClientFrame(0x1, payload))
-          frames.push({
-            direction: 'sent',
-            opcode: 'text',
-            data: msg,
-            bytes: payload.length,
-            timestamp: Date.now(),
-          })
-        }
-
-        // Wait briefly for server replies even if server keeps socket open
-        const waitMs = Math.min(options.timeoutMs, options.sendMessages.length > 0 ? 1200 : 800)
-        settleWaitTimer = setTimeout(() => finish(), waitMs)
+        // Send bounded client messages (up to maxFrames and maxBytes); a `connection_init` opener holds the
+        // rest of the script until the server's `connection_ack` (GraphQL-over-WS handshake ordering).
+        const [first, ...rest] = options.sendMessages
+        const gated =
+          first !== undefined && graphqlWsFrameType(Buffer.from(first)) === 'connection_init'
+        heldMessages = gated ? rest : []
+        sendAll(gated ? [first] : options.sendMessages)
+        armQuietSettle()
       }
 
       if (connected) {
@@ -655,7 +711,24 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
         wsHeaders = { ...cleanHeaders, ...(resolvedPersonaHeaders ?? {}) }
       },
       'rate-limit-lease': async ctx => {
-        ctx.hop.release = await this.admitWithinBudget(
+        // C47-MWPI: a WS session can mutate through frames, so it waits out a foreign exclusive prove/race hold
+        // and counts as an in-flight origin mutation until its hop releases.
+        const quiesce = await this.enterOriginQuiesce({
+          runKey: wsScopeRunKey,
+          origins: [initialOrigin],
+          mode: 'EXPLORE_MUTATION',
+          mutating: true,
+          leaseToken: null,
+          workerId: 'broker:ws',
+          signal: deadline,
+          event: {
+            kind: 'broker.quiesce.ws_gated',
+            targetClass: () => wsTargetClass,
+            reason: 'WebSocket upgrade admitted at the origin quiesce barrier',
+            storage: grant.storage,
+          },
+        })
+        const releaseSlot = await this.admitWithinBudget(
           initialOrigin,
           boundSignal(ctx),
           deadline,
@@ -675,7 +748,11 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
                 admissionBudgetMs: timeoutMs,
               },
             ),
-        )
+        ).catch((err: unknown) => {
+          quiesce.release()
+          throw err
+        })
+        ctx.hop.release = () => (releaseSlot(), quiesce.release())
         deadline = AbortSignal.any([boundSignal(ctx), AbortSignal.timeout(timeoutMs + 2_000)]) // wire clock starts after admission
         const sessionMode = Boolean(req.turns?.length) && this.options.wsSessionEnabled === true
         ctx.hop.method = 'WS'

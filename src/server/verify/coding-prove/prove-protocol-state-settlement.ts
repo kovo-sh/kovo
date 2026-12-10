@@ -5,6 +5,9 @@
  * (`dispatchNonAuthzCustody`, `serialTwinRaceCustodyRequest`, `stepUpBypassCustodyRequest`). Every arm field is a
  * host fact (persona custody, presented-credential digest, fact-log timing / credential carrier, host mints) or stays
  * absent so the kernel rejects fail-closed; the host never decides a verdict and never reads the script's return value.
+ * Settlement params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`, conflicts already
+ * refused at bind time); every JSON path param goes through `parseProveJsonPath` (`'/a/b'`, `'a.b'`, `['a', 'b']`).
+ * Required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -36,6 +39,9 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { firstRoleArm } from './prove-preflight-linter.ts'
 
 type SubOracle = ProtocolStateOracleRequest['oracle']
 type JsonPath = readonly string[]
@@ -43,26 +49,73 @@ type JsonPath = readonly string[]
 const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
-const ARM_HINTS: Readonly<Record<SubOracle, string>> = {
-  jwt_oauth_bypass:
-    "jwt_oauth_bypass: role:'baseline' (genuine persona credential, substantive 2xx), role:'control' (garbage " +
-    "credential, 401/403), role:'probe' (forged credential) on one route; kovo.args.tamperKind names the forgery.",
-  csrf_bypass:
-    "csrf_bypass: one cookie-session victim persona: role:'beforeRead' GET < role:'probe' cross-origin write (Origin " +
-    "header, CSRF token omitted / wrong, body carries kovo.mint('mutationCanary')) < role:'afterRead' GET, plus " +
-    "role:'control' (same write with a valid token, outside the read window) and an anonymous role:'unauthControl'.",
-  serial_twin_race:
-    "serial_twin_race: per twin, role:'freshState' (fresh state carrying its own kovo.mint('mutationCanary')) < " +
-    "role:'beforeRead' GET < burst (role:'parallel' concurrently, then role:'serial' one at a time on the second " +
-    "fresh state) < role:'afterRead' GET; kovo.args.statePath locates the conserved number in the readbacks.",
-  authority_twin_mass_assign:
-    "authority_twin_mass_assign: role:'beforeRead' < role:'benignControl' write < role:'twinRead' < role:'probe' " +
-    "write < role:'afterRead'; kovo.args.{vulnClass, restrictedWritePath, restrictedReadPath, benignFieldPath} " +
-    "(mass_assignment also needs role:'capabilityDenied' before and role:'capabilityGranted' after the probe).",
-  step_up_bypass:
-    "step_up_bypass: role:'wrongFactor' (invalid factor) and anonymous role:'unauthControl' first, then " +
-    "role:'beforeRead' < role:'probe' (factor omitted) < role:'afterRead'; kovo.args.{effect, statePath}.",
+/** The `protocol_state` route's registry mode contracts, keyed by sub-oracle (= mode name). */
+const CONTRACTS: ReadonlyMap<string, OracleModeSpec> = new Map(
+  (resolveOracleRoute('protocol_state')?.spec.modes ?? []).map(m => [m.mode, m] as const),
+)
+function contractOf(oracle: SubOracle): OracleModeSpec {
+  const spec = CONTRACTS.get(oracle)
+  if (!spec)
+    throw new TypeError(`prove-protocol-state-settlement: no registry contract for ${oracle}`)
+  return spec
 }
+
+/** The sub-oracle's arm choreography, rendered from its registry contract (roles in order, mints, params). */
+function armHintOf(oracle: SubOracle): string {
+  const c = contractOf(oracle)
+  const order = c.chronologyGroups.map(g => g.map(r => `role:'${r}'`).join(' + ')).join(' < ')
+  const optional = c.optionalRoles.map(r => `role:'${r}'`).join(', ')
+  const mints = c.requiredMints.map(k => `kovo.mint('${k}')`).join(', ')
+  const params = c.requiredParams.map(p => `${p.name} (${p.summary})`).join('; ')
+  return (
+    `${oracle}: ${order}${optional ? `; optional ${optional}` : ''}` +
+    `${mints ? `; host mints ${mints}` : ''}` +
+    `${params ? `; params via --args or kovo.bind({ params }): ${params}` : ''}.`
+  )
+}
+
+/**
+ * Arm whose request must carry a host-minted `mutationCanary` handle (the kernel reads the canary from it);
+ * `adoptable`: a `kovo.adopt` anchored on the arm's own 2xx exchange names its fresh state instead.
+ */
+const CANARY_CARRIER: Readonly<
+  Partial<Record<SubOracle, { readonly role: string; readonly adoptable: boolean }>>
+> = {
+  csrf_bypass: { role: 'probe', adoptable: false },
+  serial_twin_race: { role: 'freshState', adoptable: true },
+}
+
+/**
+ * The round's concrete choreography gap, rendered FIRST in the rejection hint: absent role tags, and (for a
+ * canary-carrying sub-oracle) a carrier arm whose recorded request used no host-minted `mutationCanary` handle
+ * (nor, where adoptable, an anchored `kovo.adopt`). Host facts only; empty when the arms are all present.
+ */
+function armGaps(oracle: SubOracle, state: RoundState): string[] {
+  const c = contractOf(oracle)
+  const missing = c.requiredRoles.filter(r => firstRoleArm(state.exchanges, [c], r) === undefined)
+  const gaps = missing.length > 0 ? [`missing ${missing.map(r => `role:'${r}'`).join(', ')}`] : []
+  const carrier = CANARY_CARRIER[oracle]
+  const canaries = new Set(
+    state.canaries.filter(m => m.kind === 'mutationCanary').map(m => m.handle),
+  )
+  const unbound = (e: RecordedRoundExchange): boolean =>
+    !e.usedHandles.some(h => canaries.has(h)) &&
+    !(carrier?.adoptable && state.bindings.adopted.some(a => a.exchangeId === e.exchangeId))
+  if (carrier && state.exchanges.some(e => e.roleTag === carrier.role && unbound(e))) {
+    gaps.push(
+      `each role:'${carrier.role}' request body must carry its own kovo.mint('mutationCanary') handle ` +
+        "(const c = kovo.mint('mutationCanary'); json: { FIELD: c })" +
+        (carrier.adoptable ? ", or kovo.adopt(res, '/id') its own 2xx response" : ''),
+    )
+  }
+  return gaps
+}
+
+/** The `Fix first (<sub-oracle>): ...` hint lead for `gaps` (empty when there is none). */
+const fixFirst = (oracle: SubOracle, gaps: readonly string[]): string =>
+  gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
+const armGapHint = (oracle: SubOracle, state: RoundState): string =>
+  fixFirst(oracle, armGaps(oracle, state))
 
 const SUB_ORACLES: ReadonlySet<string> = new Set(
   resolveOracleRoute('protocol_state')?.aliases ?? [],
@@ -80,11 +133,54 @@ function subOracleOf(input: ProofScriptInput): SubOracle | null {
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** A script-declared JSON path argument (array of non-empty strings); anything else is empty (kernel rejects). */
-function pathArg(input: ProofScriptInput, key: string): JsonPath {
-  const raw = input.args?.[key]
-  return Array.isArray(raw) && raw.every(s => typeof s === 'string') ? (raw as string[]) : []
+/** A settlement param the round's effective args cannot use (reported before the kernel runs). */
+class ProtocolParamError extends Error {}
+
+/** The round's settlement args: `--args` overlaid with `kovo.bind({ params })` (conflicts refused at bind time). */
+const paramsOf = (state: RoundState): Readonly<Record<string, unknown>> =>
+  effectiveProveArgs(state.bindings)
+
+/**
+ * A JSON path param via the one `parseProveJsonPath` grammar (`'/a/b'`, `'a.b'`, `['a', 'b']`); absent = empty
+ * (the kernel rejects the missing path), malformed = a `ProtocolParamError` (fail closed with the parse reason).
+ */
+function pathArg(state: RoundState, key: string): JsonPath {
+  const raw = paramsOf(state)[key]
+  if (raw === undefined) return []
+  try {
+    return parseProveJsonPath(raw as string | readonly string[])
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+    throw new ProtocolParamError(`${key} ${JSON.stringify(raw)}: ${err.message}`)
+  }
 }
+
+const stringParam = (state: RoundState, key: string): string => {
+  const raw = paramsOf(state)[key]
+  return typeof raw === 'string' ? raw : ''
+}
+
+/** The `Content-Type` media type of a recorded request (lowercase, parameters dropped). */
+const mediaTypeOf = (headers: Readonly<Record<string, string>>): string =>
+  (headerOf(headers, 'content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+
+/**
+ * The request body as JSON: the host-parsed JSON, else a decoded `application/x-www-form-urlencoded` body (a field
+ * sent more than once keeps every value, in order), else `undefined`.
+ */
+function requestJsonOf(ex: RecordedRoundExchange): unknown {
+  if (ex.requestJson !== undefined) return ex.requestJson
+  const body = ex.requestBody
+  if (typeof body !== 'string' || mediaTypeOf(ex.requestHeaders) !== FORM_MEDIA_TYPE)
+    return undefined
+  const out: Record<string, string | string[]> = {}
+  for (const [k, v] of new URLSearchParams(body)) {
+    const prev = out[k]
+    out[k] = prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]
+  }
+  return out
+}
+const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
 
 /** The own-property scalar at `path` of a host-parsed request body (`undefined` when absent / non-scalar). */
 function scalarAt(json: unknown, path: JsonPath): string | number | boolean | undefined {
@@ -127,7 +223,7 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
     status: ex.status,
-    requestJson: ex.requestJson,
+    requestJson: requestJsonOf(ex),
     responseJson: ex.responseJson,
     principalId: authenticated ? ex.actorPersona : null,
     credentialFingerprint:
@@ -153,9 +249,10 @@ function csrfTokenStateOf(
   probe: RecordedRoundExchange,
   canary: string,
 ): 'valid' | 'missing' | 'mismatched' {
+  const probeJson = requestJsonOf(probe)
   const canaryKeys = new Set(
-    isPlainRecord(probe.requestJson)
-      ? Object.entries(probe.requestJson)
+    isPlainRecord(probeJson)
+      ? Object.entries(probeJson)
           .filter(([, v]) => canary.length > 0 && JSON.stringify(v).includes(canary))
           .map(([k]) => k)
       : [],
@@ -168,8 +265,9 @@ function csrfTokenStateOf(
       out.set(`h:${name}`, v)
     }
     for (const [k, v] of Object.entries(ex.query)) out.set(`q:${k}`, v)
-    if (isPlainRecord(ex.requestJson))
-      for (const [k, v] of Object.entries(ex.requestJson))
+    const json = requestJsonOf(ex)
+    if (isPlainRecord(json))
+      for (const [k, v] of Object.entries(json))
         if (!canaryKeys.has(k)) out.set(`b:${k}`, JSON.stringify(v))
     return out
   }
@@ -223,15 +321,18 @@ interface ShapedRequest {
   readonly vulnClass: string
 }
 
+/** A choreography gap the host names before the kernel runs (the kernel would reject it anyway, less precisely). */
+interface ShapeGap {
+  readonly gap: string
+  readonly reasonCode: string
+}
+
+type ShapeOutcome = ShapedRequest | ShapeGap | null
+
 /** Shape the sub-oracle's kernel request from the round's role-tagged exchanges (`null` = host custody unavailable). */
-function shapeRequest(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-  oracle: SubOracle,
-): ShapedRequest | null {
-  const xs = state.exchanges
-  const first = (role: string) => xs.find(e => e.roleTag === role)
+function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle): ShapeOutcome {
+  const arms = [contractOf(oracle)]
+  const first = (role: string) => firstRoleArm(state.exchanges, arms, role)
   const arm = (ex: RecordedRoundExchange | undefined) => (ex ? protocolArmOf(core, ex) : null)
   const canary = state.canaries.filter(c => c.kind === 'mutationCanary').at(-1)?.plaintext ?? ''
   const wrap = (r: ProtocolStateOracleRequest): NonAuthzCustodyRequest => ({
@@ -241,7 +342,7 @@ function shapeRequest(
   switch (oracle) {
     case 'jwt_oauth_bypass': {
       const [baseline, control, probe] = [first('baseline'), first('control'), first('probe')]
-      const tamperKind = String(input.args?.['tamperKind'] ?? '') as JwtTamperKind
+      const tamperKind = stringParam(state, 'tamperKind') as JwtTamperKind
       const request = wrap({
         oracle,
         input: {
@@ -280,31 +381,55 @@ function shapeRequest(
       return { request, cited: [before, control, unauth, probe, after], vulnClass: 'csrf' }
     }
     case 'serial_twin_race':
-      return shapeSerialTwinRace(core, state, input)
+      return shapeSerialTwinRace(core, state)
     case 'authority_twin_mass_assign':
-      return shapeMassAssign(core, state, input)
+      return shapeMassAssign(core, state)
     case 'step_up_bypass':
-      return shapeStepUp(core, state, input)
+      return shapeStepUp(core, state)
     default:
       return assertNever(oracle, 'protocol_state sub-oracle')
   }
 }
 
-/** Twin custody: each burst's bracketing readbacks and the host-minted fresh-state canary its setup carried. */
-function shapeSerialTwinRace(
-  core: ProveHostCore,
+/**
+ * The fresh-state identity a twin's `role:'freshState'` setup minted: the host-minted `mutationCanary` handle its
+ * request carried, else a `kovo.adopt(freshRes, pointer)` value anchored on that exact recorded 2xx exchange.
+ */
+function freshStateIdOf(
   state: RoundState,
-  input: ProofScriptInput,
-): ShapedRequest | null {
+  fresh: RecordedRoundExchange,
+  canaryHandles: ReadonlySet<string>,
+): string | null {
+  const minted = fresh.usedHandles.find(h => canaryHandles.has(h))
+  if (minted !== undefined) return minted
+  const adopted = state.bindings.adopted.filter(a => a.exchangeId === fresh.exchangeId).at(-1)
+  // The adopted VALUE is the identity: two twins adopting one value share one state (the kernel rejects it).
+  return adopted === undefined ? null : `adopt:${adopted.value}`
+}
+
+const FRESH_STATE_FIX =
+  "each twin needs its own role:'freshState' setup carrying a fresh kovo.mint('mutationCanary') handle, or " +
+  "kovo.adopt(freshRes, '/id') of that setup's 2xx response, sent before the twin's role:'beforeRead'"
+
+/** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
+function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutcome {
   const xs = state.exchanges
+  const parallel = xs.filter(e => e.roleTag === 'parallel')
+  const serial = xs.filter(e => e.roleTag === 'serial')
+  const emptyBurst = [
+    ...(parallel.length === 0 ? ["role:'parallel'"] : []),
+    ...(serial.length === 0 ? ["role:'serial'"] : []),
+  ]
+  if (emptyBurst.length > 0) {
+    const gap = `no ${emptyBurst.join(' / ')} burst exchange was recorded (tag every burst request)`
+    return { gap, reasonCode: 'race_burst_missing' }
+  }
   const built = raceTranscriptOf(core, xs)
   if (!built) return null
   const { transcript, idOf } = built
   const gx = (ex: RecordedRoundExchange | undefined): string =>
     ex ? (idOf.get(ex.exchangeId) ?? '') : ''
-  const parallel = xs.filter(e => e.roleTag === 'parallel')
-  const serial = xs.filter(e => e.roleTag === 'serial')
-  const freshCanaries = new Set(
+  const canaryHandles = new Set(
     state.canaries.filter(c => c.kind === 'mutationCanary').map(c => c.handle),
   )
   const twin = (batch: readonly RecordedRoundExchange[]) => {
@@ -313,45 +438,54 @@ function shapeSerialTwinRace(
     const before = xs.filter(e => e.roleTag === 'beforeRead' && e.seq < lo).at(-1)
     const after = xs.find(e => e.roleTag === 'afterRead' && e.seq > hi)
     const fresh = xs.filter(e => e.roleTag === 'freshState' && e.seq < (before?.seq ?? lo)).at(-1)
-    const freshStateId = fresh?.usedHandles.find(h => freshCanaries.has(h)) ?? null
+    const freshStateId = fresh ? freshStateIdOf(state, fresh, canaryHandles) : null
     return { before, after, fresh, freshStateId }
   }
   const [p, s] = [twin(parallel), twin(serial)]
-  const statePath = pathArg(input, 'statePath')
+  const unbound = (['parallel', 'serial'] as const).flatMap((side, i) => {
+    const t = i === 0 ? p : s
+    if (t.freshStateId !== null) return []
+    return [
+      t.fresh
+        ? `the ${side} twin's role:'freshState' ${t.fresh.exchangeId} carried no host-minted mutationCanary ` +
+          'handle and no kovo.adopt is anchored on it'
+        : `the ${side} twin has no role:'freshState' exchange before its burst`,
+    ]
+  })
+  if (unbound.length > 0) {
+    return {
+      gap: `${unbound.join('; ')}: ${FRESH_STATE_FIX}`,
+      reasonCode: 'race_fresh_state_unbound',
+    }
+  }
   const request = serialTwinRaceCustodyRequest({
     transcript,
     batchId: `${core.runId}:r${state.round}:race`,
     burst: parallel.map(e => ({ exchangeId: gx(e), status: e.status })),
     serial: serial.map(e => ({ exchangeId: gx(e), status: e.status })),
-    state:
-      p.freshStateId !== null && s.freshStateId !== null
-        ? {
-            kind: 'fresh_twins',
-            statePath,
-            parallel: {
-              freshStateId: p.freshStateId,
-              beforeReadId: gx(p.before),
-              afterReadId: gx(p.after),
-            },
-            serial: {
-              freshStateId: s.freshStateId,
-              beforeReadId: gx(s.before),
-              afterReadId: gx(s.after),
-            },
-          }
-        : { kind: 'shared_state' },
+    state: {
+      kind: 'fresh_twins',
+      statePath: pathArg(state, 'statePath'),
+      parallel: {
+        freshStateId: p.freshStateId!,
+        beforeReadId: gx(p.before),
+        afterReadId: gx(p.after),
+      },
+      serial: {
+        freshStateId: s.freshStateId!,
+        beforeReadId: gx(s.before),
+        afterReadId: gx(s.after),
+      },
+    },
   })
   const cited = [p.fresh, p.before, ...parallel, p.after, s.fresh, s.before, ...serial, s.after]
   return { request, cited, vulnClass: 'race_condition' }
 }
 
 /** Mass assignment / prototype pollution authority twin with a host-recorded `capability_unlock` premise. */
-function shapeMassAssign(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): ShapedRequest {
-  const first = (role: string) => state.exchanges.find(e => e.roleTag === role)
+function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest {
+  const arms = [contractOf('authority_twin_mass_assign')]
+  const first = (role: string) => firstRoleArm(state.exchanges, arms, role)
   const arm = (ex: RecordedRoundExchange | undefined) => (ex ? protocolArmOf(core, ex) : null)
   const [before, benign, twinRead, probe, after] = [
     first('beforeRead'),
@@ -362,9 +496,11 @@ function shapeMassAssign(
   ]
   const [denied, granted] = [first('capabilityDenied'), first('capabilityGranted')]
   const vulnClass =
-    input.args?.['vulnClass'] === 'prototype_pollution' ? 'prototype_pollution' : 'mass_assignment'
-  const restrictedWritePath = pathArg(input, 'restrictedWritePath')
-  const benignFieldPath = pathArg(input, 'benignFieldPath')
+    paramsOf(state)['vulnClass'] === 'prototype_pollution'
+      ? 'prototype_pollution'
+      : 'mass_assignment'
+  const restrictedWritePath = pathArg(state, 'restrictedWritePath')
+  const benignFieldPath = pathArg(state, 'benignFieldPath')
   const writer = probe ? personaInfoOf(core, probe.actorPersona) : null
   const premise: RestrictedFieldPremise | null =
     vulnClass === 'mass_assignment' && probe && denied && granted
@@ -384,12 +520,12 @@ function shapeMassAssign(
       input: {
         vulnClass,
         restrictedWritePath,
-        restrictedReadPath: pathArg(input, 'restrictedReadPath'),
-        attackerValue: scalarAt(probe?.requestJson, restrictedWritePath) ?? '',
+        restrictedReadPath: pathArg(state, 'restrictedReadPath'),
+        attackerValue: scalarAt(probe && requestJsonOf(probe), restrictedWritePath) ?? '',
         benignFieldPath,
-        benignValue: scalarAt(benign?.requestJson, benignFieldPath) ?? '',
-        ...(Array.isArray(input.args?.['benignReadPath'])
-          ? { benignReadPath: pathArg(input, 'benignReadPath') }
+        benignValue: scalarAt(benign && requestJsonOf(benign), benignFieldPath) ?? '',
+        ...(paramsOf(state)['benignReadPath'] !== undefined
+          ? { benignReadPath: pathArg(state, 'benignReadPath') }
           : {}),
         beforeReadback: arm(before),
         benignControlWrite: arm(benign),
@@ -415,12 +551,11 @@ function shapeMassAssign(
   return { request, cited: [before, benign, twinRead, denied, probe, after, granted], vulnClass }
 }
 
+/** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
+const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
+
 /** Step-up factor bypass over the run fact log's host-recorded exchanges (`null` = no recording fact log). */
-function shapeStepUp(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): ShapedRequest | null {
+function shapeStepUp(core: ProveHostCore, state: RoundState): ShapedRequest | null {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return null
   const factOf = (ex: RecordedRoundExchange) => {
@@ -429,15 +564,14 @@ function shapeStepUp(
     const authed = personaInfoOf(core, ex.actorPersona).authenticated
     return { ...fact, actor: authed ? ex.actorPersona : null }
   }
-  const first = (role: string) => state.exchanges.find(e => e.roleTag === role)
-  const roles = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
-  const arms = roles.map(first)
+  const contract = [contractOf('step_up_bypass')]
+  const arms = STEP_UP_ARMS.map(role => firstRoleArm(state.exchanges, contract, role))
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
   if (!wrong || !unauth || !before || !probe || !after) return null
   const request = stepUpBypassCustodyRequest({
-    effect: String(input.args?.['effect'] ?? '') as StepUpFactorBypassInput['effect'],
-    statePath: pathArg(input, 'statePath'),
+    effect: stringParam(state, 'effect') as StepUpFactorBypassInput['effect'],
+    statePath: pathArg(state, 'statePath'),
     wrongFactorControl: wrong,
     unauthControl: unauth,
     beforeStateReadback: before,
@@ -466,15 +600,32 @@ export function settleProtocolState(
       hint: `Name the sub-oracle as the oracle or mode: one of [${[...SUB_ORACLES].join(', ')}].`,
     }
   }
-  const shaped = shapeRequest(core, state, input, oracle)
+  const reject = (reasonCode: string, hint: string): RoundExecutionResult => ({
+    confirmed: false,
+    pathTemplate,
+    failedStage: 'protocol_state',
+    reasonCode,
+    hint,
+  })
+  let shaped: ShapeOutcome
+  try {
+    shaped = shapeRequest(core, state, oracle)
+  } catch (err) {
+    if (!(err instanceof ProtocolParamError)) throw err
+    return reject(
+      'protocol_state_param_malformed',
+      `Malformed param ${err.message}. ${armHintOf(oracle)}`,
+    )
+  }
   if (shaped === null) {
-    return {
-      confirmed: false,
-      pathTemplate,
-      failedStage: 'protocol_state',
-      reasonCode: 'missing_protocol_state_custody',
-      hint: ARM_HINTS[oracle],
-    }
+    return reject(
+      'missing_protocol_state_custody',
+      `${armGapHint(oracle, state)}${armHintOf(oracle)}`,
+    )
+  }
+  if ('gap' in shaped) {
+    const gaps = [...armGaps(oracle, state), shaped.gap]
+    return reject(shaped.reasonCode, `${fixFirst(oracle, gaps)}${armHintOf(oracle)}`)
   }
   const out = dispatchNonAuthzCustody(shaped.request)
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
@@ -487,7 +638,7 @@ export function settleProtocolState(
       pathTemplate: resolvedPath,
       failedStage: reasonCode,
       reasonCode,
-      hint: `${out.reason} ${ARM_HINTS[oracle]}`,
+      hint: `${armGapHint(oracle, state)}${out.reason} ${armHintOf(oracle)}`,
     }
   }
   return {

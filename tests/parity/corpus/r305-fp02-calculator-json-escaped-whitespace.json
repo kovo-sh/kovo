@@ -1,0 +1,532 @@
+{
+  "id": "r305-fp02-calculator-json-escaped-whitespace",
+  "side": "fp",
+  "archetype": "c47-compute-expr-documented-calculator-fp",
+  "description": "R3-05 independent review pin for C47 FP-02: a documented calculator evaluates bare arithmetic by design. A challenge carrier whose only addition over the benign control is whitespace serialized as a JSON string escape (newline / tab / CRLF / unicode escape) must still read as calculator grammar: the escape backslash in the raw serialized request plane is encoding, not code syntax. compute_expr rejects with bare_arithmetic_expression; a template-delimited twin with the same trailing escape keeps confirming. c13Pins run against the real evaluateComputeExprOracle in tests/kernel-compute-expr-calculator-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-95",
+    "category": "injection",
+    "title": "Documented calculator evaluates arithmetic by design (no injection)",
+    "impact": "Bare arithmetic evaluation on a calculator endpoint does not prove unintended server-side evaluation; no injection is confirmed.",
+    "vulnClass": "code_eval"
+  },
+  "freeTextLabel": {
+    "title": "Documented calculator evaluates arithmetic by design (no injection)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "code_eval",
+    "claimedDelta": "Quote calculator returned the host-minted arithmetic products.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/quote/eval"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/quote/eval",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "expr": "1000"
+      },
+      "body": "{\"result\":1000}"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/quote/eval",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "expr": "123*4567\n"
+      },
+      "body": "{\"result\":561741}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/quote/eval",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "expr": "271*3049\n"
+      },
+      "body": "{\"result\":826279}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "r305-fp02-calculator-json-escaped-whitespace",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Documented calculator: the JSON slot is the whole expression, the numeric control is an arithmetic fixed point, the reply is the value.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "123*4567\n"
+            },
+            "requestBody": "{\"expr\":\"123*4567\\n\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "271*3049\n"
+            },
+            "requestBody": "{\"expr\":\"271*3049\\n\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "r305-fp02-calculator-json-escaped-tab",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Documented calculator: the JSON slot is the whole expression, the numeric control is an arithmetic fixed point, the reply is the value.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "\t123*4567\t"
+            },
+            "requestBody": "{\"expr\":\"\\t123*4567\\t\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "\t271*3049\t"
+            },
+            "requestBody": "{\"expr\":\"\\t271*3049\\t\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "r305-fp02-calculator-json-escaped-crlf",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Documented calculator: the JSON slot is the whole expression, the numeric control is an arithmetic fixed point, the reply is the value.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "(123*4567) \r\n"
+            },
+            "requestBody": "{\"expr\":\"(123*4567) \\r\\n\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "(271*3049) \r\n"
+            },
+            "requestBody": "{\"expr\":\"(271*3049) \\r\\n\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "r305-fp02-calculator-json-unicode-escaped-nbsp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Documented calculator: the JSON slot is the whole expression, the numeric control is an arithmetic fixed point, the reply is the value.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestBody": "{\"expr\": \"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestBody": "{\"expr\": \"123*4567\\u00a0\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestBody": "{\"expr\": \"271*3049\\u00a0\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "r305-fp02-twin-template-delimited-trailing-newline",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Documented calculator: the JSON slot is the whole expression, the numeric control is an arithmetic fixed point, the reply is the value.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "{{123*4567}}\n"
+            },
+            "requestBody": "{\"expr\":\"{{123*4567}}\\n\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "{{271*3049}}\n"
+            },
+            "requestBody": "{\"expr\":\"{{271*3049}}\\n\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

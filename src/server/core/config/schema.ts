@@ -11,6 +11,8 @@
  * only path. Registering a key with any other kind fails to compile (`satisfies` below).
  */
 
+import { KOVO_PATH_ENV_KEYS, resolveKovoDataDir } from './kovo-paths.ts'
+
 /** The only legal config key kinds. Adding `'pipeline'` here is forbidden by AGENTS.md. */
 export type ConfigKeyKind = 'operational' | 'safety'
 
@@ -92,9 +94,36 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     summary: 'Comma-separated operator-approved non-default ports.',
   },
   dataDir: {
-    env: 'KOVO_DATA_DIR',
+    env: KOVO_PATH_ENV_KEYS.dataDir,
     kind: 'safety',
-    summary: 'Kovo data directory (credentials, sqlite); defaults to ".kovo".',
+    summary:
+      'Kovo data directory (credentials, sqlite); default resolved by core/config/kovo-paths.ts.',
+  },
+  pathProfile: {
+    env: KOVO_PATH_ENV_KEYS.pathProfile,
+    kind: 'operational',
+    summary:
+      'Directory-layout profile: "product" (XDG, default) or "operator" (~/guardian-data, ~/.config/kovo).',
+  },
+  stateDir: {
+    env: KOVO_PATH_ENV_KEYS.stateDir,
+    kind: 'operational',
+    summary: 'Absolute durable host-state dir (kill switch, bootstrap URL, ledgers).',
+  },
+  cacheDir: {
+    env: KOVO_PATH_ENV_KEYS.cacheDir,
+    kind: 'operational',
+    summary: 'Absolute disposable cache dir (repo-exec cache, scratch parent).',
+  },
+  tmpDir: {
+    env: KOVO_PATH_ENV_KEYS.tmpDir,
+    kind: 'operational',
+    summary: 'Absolute disk-backed scratch dir; defaults to <cacheDir>/tmp.',
+  },
+  labStateDir: {
+    env: KOVO_PATH_ENV_KEYS.labStateDir,
+    kind: 'safety',
+    summary: 'Absolute lab crash-recovery record dir; defaults to <stateDir>/lab-state.',
   },
   dockerHost: {
     env: 'DOCKER_HOST',
@@ -130,6 +159,7 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
 export interface SafetyConfig {
   readonly allowLocalLab: boolean
   readonly allowedPorts: readonly number[]
+  /** Absolute data dir (`KOVO_DATA_DIR`, else the `kovo-paths.ts` profile default). */
   readonly dataDir: string
   /** Trimmed `DOCKER_HOST`, `null` when unset/blank (egress denylist input). */
   readonly dockerHost: string | null
@@ -230,7 +260,7 @@ export function buildSafetyConfig(env: ConfigEnv): Readonly<SafetyConfig> {
   return Object.freeze({
     allowLocalLab: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLocalLab.env]),
     allowedPorts: Object.freeze(parsePortList(env[KOVO_CONFIG_KEYS.allowedPorts.env])),
-    dataDir: env[KOVO_CONFIG_KEYS.dataDir.env] ?? '.kovo',
+    dataDir: resolveKovoDataDir(env),
     dockerHost: env[KOVO_CONFIG_KEYS.dockerHost.env]?.trim() || null,
   })
 }

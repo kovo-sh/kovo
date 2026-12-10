@@ -72,10 +72,10 @@
     "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
+    "src/server/engine/coding-swarm/root-orchestration.ts::RootOrchestrator",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
-    "src/server/github-auth.ts::DEFAULT_GITHUB_PAT_PATH",
     "src/server/github-auth.ts::resolveGithubPatPath",
     "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
     "src/server/graph-coordinator.ts::decideNext",
@@ -123,6 +123,7 @@
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
     "src/server/run-safety-budgets.ts::resolveBranchEconomyBudgets",
     "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
+    "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
@@ -133,7 +134,6 @@
     "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
     "src/server/runtime/sandbox/worker-backend.ts::cleanupLiveWorkerResources",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
-    "src/server/runtime/sandbox/worker-backend.ts::prepareVerifySdkMount",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
     "src/server/storage/artifact-ttl.ts::DEFAULT_ZDR_TTL_POLICY",
     "src/server/storage/oob-relay.ts::summarizeOobRelayStatus",
@@ -150,6 +150,8 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
+    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
+    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
     "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
@@ -160,12 +162,6 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
-      "owner": "bl-r5-stream-4",
-      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
-      "expires": "2026-12-23"
-    },
     {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",
@@ -275,6 +271,12 @@
       "expires": "2026-12-17"
     },
     {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
+      "owner": "bl-r5-stream-4",
+      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
+      "expires": "2026-12-23"
+    },
+    {
       "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
@@ -287,22 +289,40 @@
       "expires": "2026-12-31"
     },
     {
-      "key": "src/server/probes/context.ts::injectUniversalParam",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
       "key": "src/server/cve-broker.ts::parsePomDependencies",
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
     },
     {
+      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlIntrospection",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/engine/coding-swarm/root-orchestration.ts::RootOrchestrator",
+      "owner": "c47-w0-s5",
+      "ticket": "C47-MWPI-W1-S4",
+      "expires": "2026-12-23"
+    },
+    {
       "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
       "owner": "agents/c21-w1b-swarm-cutover",
       "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
       "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
+      "owner": "coding-swarm",
+      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
+      "expires": "2027-01-15"
     },
     {
       "key": "src/server/graph-coordinator.ts::decideNext",
@@ -467,6 +487,12 @@
       "expires": "2026-12-17"
     },
     {
+      "key": "src/server/probes/context.ts::injectUniversalParam",
+      "owner": "c42-w1-06-replay-floor-purge",
+      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
+      "expires": "2026-12-31"
+    },
+    {
       "key": "src/server/proof-receipt.ts::safeRegexTest",
       "owner": "d2-delete-jq-vm",
       "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
@@ -503,58 +529,16 @@
       "expires": "2026-12-19"
     },
     {
+      "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
+      "owner": "c47-mwpi-w0-s1",
+      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
       "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
-      "owner": "c25-w1a-verify-finding-factory",
-      "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
-      "owner": "c38-cutover",
-      "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/verify/script/plain-reproducer-shim.ts::UNIVERSAL_PROVE_SDK_METHODS",
-      "owner": "c38-cutover",
-      "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/verify/script/verify-support.ts::openCanarySession",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-      "owner": "coding-swarm",
-      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
-      "owner": "c45-s07",
-      "ticket": "C45-S08-DELETE-LEGACY-AGENT-SCRIPT-RETEST",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlIntrospection",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/surface-engine.ts::defaultTemplateLimit",
@@ -579,6 +563,48 @@
       "owner": "bl5-h2-collapse-phase0-recon",
       "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
       "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
+      "owner": "c25-w1a-verify-finding-factory",
+      "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
+      "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
+      "owner": "c48-w0-browser-exec",
+      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
+      "owner": "c48-w0-browser-exec",
+      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
+      "owner": "c45-s07",
+      "ticket": "C45-S08-DELETE-LEGACY-AGENT-SCRIPT-RETEST",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
+      "owner": "c38-cutover",
+      "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/plain-reproducer-shim.ts::UNIVERSAL_PROVE_SDK_METHODS",
+      "owner": "c38-cutover",
+      "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/verify-support.ts::openCanarySession",
+      "owner": "c42-w1-06-replay-floor-purge",
+      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
+      "expires": "2026-12-31"
     }
   ]
 }

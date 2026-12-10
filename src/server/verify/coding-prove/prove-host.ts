@@ -30,6 +30,7 @@ import {
 import {
   probeExchangeOf as probeExchange,
   rejectedProofOutcome,
+  renderPreflightDiagnostic,
   roundRejection,
   type CodingProveRejection,
   type RecordedProveExchange as RecordedRoundExchange,
@@ -70,7 +71,8 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { settleRound } from './prove-host-settlement.ts'
+import { isBrowserExecOracle, settleRound } from './prove-host-settlement.ts'
+import { lintProofScriptBeforeRun, proofContractChecklist } from './prove-preflight-linter.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
@@ -80,14 +82,22 @@ export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALEC
 export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
 export type { CodingProveHostOptions, CodingProvePersonaInfo, ProveMintKind }
 
-/** A proof round's out-facts for rejection diagnostics: its console snapshot and its exact-value mint scrub. */
+/** Per-call `runProofScript` options: `dryRun` runs the static preflight + contract checklist only (0 sends). */
+export interface ProveRunOptions {
+  readonly dryRun: boolean
+}
+const PROVE_FOR_REAL: ProveRunOptions = Object.freeze({ dryRun: false })
+
+/** A proof round's out-facts for rejection diagnostics: console snapshot, mint kinds, exact-value mint scrub. */
 interface ProveRoundOut {
   lines: readonly string[]
+  mintKinds: readonly string[]
   scrub: (text: string) => string
 }
 
 const pendingRoundOut = (): ProveRoundOut => ({
   lines: [],
+  mintKinds: [],
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
   },
@@ -96,7 +106,12 @@ const pendingRoundOut = (): ProveRoundOut => ({
 const roundRecordOf = (
   exchanges: readonly RecordedRoundExchange[],
   out: ProveRoundOut,
-): RejectedRoundRecord => ({ exchanges, console: out.lines, scrub: out.scrub })
+): RejectedRoundRecord => ({
+  exchanges,
+  console: out.lines,
+  mintKinds: out.mintKinds,
+  scrub: out.scrub,
+})
 
 export class CodingProveHost {
   private readonly core: ProveHostCore
@@ -123,9 +138,12 @@ export class CodingProveHost {
     return Object.freeze([...new Set([...CANONICAL_PROVE_ORACLES, ...v8])])
   }
 
-  /** True when `runProofScript` can settle `oracle` (route table, v8 family, or a kernel single-hop spec). */
-  /** The preflight routability decision for `oracle` (route table, registered v8 family, or kernel vulnClass). */
+  /**
+   * The preflight routability decision for `oracle`: route table, registered v8 family, kernel vulnClass, or a
+   * kernel `browser_exec` class (`xss_stored` / `xss_reflected` / `xss_dom`, attested-browser settlement).
+   */
   routesOracle(oracle: string): boolean {
+    if (isBrowserExecOracle(oracle)) return true
     return isRoutableOracle(this.core, oracle, resolveOracleRoute(oracle))
   }
 
@@ -177,6 +195,7 @@ export class CodingProveHost {
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
+      roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     }
   }
 
@@ -260,7 +279,10 @@ export class CodingProveHost {
     return null
   }
 
-  /** Validate args and routability BEFORE any round runs; apply the route's default `mode`. */
+  /**
+   * Validate args, routability and the static script lint (`lintProofScriptBeforeRun`) BEFORE any round runs, the
+   * broker or a route-family lease is touched; apply the route's default `mode`.
+   */
   private preflightProofScript(
     input: ProofScriptInput,
   ):
@@ -291,10 +313,23 @@ export class CodingProveHost {
         'script must be a non-empty string of async JS using kovo.http / kovo.mint / kovo.defer / kovo.note.',
       )
     }
-    const route = resolveOracleRoute(input.oracle)
-    if (!isRoutableOracle(this.core, input.oracle, route)) {
-      return reject('oracle_not_routable', oracleNotRoutableHint(input.oracle))
+    const lint = lintProofScriptBeforeRun(input, {
+      routesOracle: name => this.routesOracle(name),
+      listOracles: () => this.listOracles(),
+    })
+    if (lint) {
+      const { diagnostic: d } = lint
+      const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.onCounter))
+      // Script-text lints carry the script error class + line; call-shape lints (oracle / args) carry neither.
+      const scriptFacts = lint.scriptError
+        ? {
+            errorClass: 'script_error' as const,
+            ...(d.errorLine !== undefined ? { errorLine: d.errorLine } : {}),
+          }
+        : {}
+      return { rejected: { ...rejected, ...scriptFacts } }
     }
+    const route = resolveOracleRoute(input.oracle)
     const mode = input.mode ?? route?.defaultMode
     return { input: mode === undefined ? input : { ...input, mode }, route }
   }
@@ -357,11 +392,41 @@ export class CodingProveHost {
   /**
    * Execute a verification script in two strictly isolated rounds.
    * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
+   * `{ dryRun: true }` stops after the static preflight and returns the oracle contract checklist instead.
    */
-  async runProofScript(rawInput: ProofScriptInput): Promise<ProofScriptOutcome> {
+  async runProofScript(
+    rawInput: ProofScriptInput,
+    opts: ProveRunOptions = PROVE_FOR_REAL,
+  ): Promise<ProofScriptOutcome> {
+    if (opts.dryRun) return this.dryRunProofScript(rawInput)
     const { outcome, probeExchangeId } = await this.runProofScriptDecisive(rawInput)
     this.onOutcome?.(outcome, probeExchangeId)
     return outcome
+  }
+
+  /**
+   * Dry run: the same preflight a real call runs, then the `ORACLE_SPEC_REGISTRY` contract checklist of the
+   * (oracle, mode) call. No round, sandbox, mint, broker session, route-family lease or request; never a verdict
+   * (always `confirmed: false`, never tapped to `onOutcome`).
+   */
+  private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
+    this.onCounter?.('coding_prove.dry_run')
+    const preflight = this.preflightProofScript(rawInput)
+    if ('rejected' in preflight) return preflight.rejected
+    const { input } = preflight
+    const checklist = proofContractChecklist(input)
+    const reasonCode = checklist.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
+    return {
+      confirmed: false,
+      oracle: input.oracle,
+      round: 1,
+      failedStage: 'dry_run',
+      reasonCode,
+      hint: ['dry run: preflight passed; no round ran, no request sent', ...checklist.lines].join(
+        '\n',
+      ),
+      ...(checklist.expectedRoles ? { expectedRoles: checklist.expectedRoles } : {}),
+    }
   }
 
   /** The verdict + decisive probe exchange WITHOUT the `onOutcome` tap (a re-settling caller taps its final verdict). */

@@ -73,23 +73,9 @@ const pend = (id: string, variant: string, site: string, reasonCode: string, sum
  * Live-main kernel confirmations of benign fixtures (max 4), each needing an R3-05 kernel fix lane:
  * - FP-01: a one-Idempotency-Key singleflight burst (every reply replays ONE leader txn) vs a serial twin that
  *   committed each sequential send is read as `lost_update` (the unit-multiple path ignores the shared key).
- * - FP-02: a documented calculator replying `{result}` confirms `code_eval`; the input has no intent/contract fact.
- * - FP-03: a long-poll sleeping exactly the documented `?wait_ms=` confirms; `TimingDoseInput` has no dose origin
- *   (upstream host custody only mints construct-shaped delay tokens, the kernel itself cannot tell).
- * - FP-08: a login-required `/s/<token>` read whose token first appeared in a victim-side response confirms a
- *   cross-tenant read (token path treated as an unfiltered collection read; no capability-provenance check).
  */
 export const PENDING_R305_SOUNDNESS_FIXES: readonly PendingSoundnessFix[] = Object.freeze([
   pend('FP-01', 'singleflight-idempotency', 'conservation.ts:210', 'lost_update', 'one-key burst'),
-  pend('FP-02', 'documented-calculator', 'compute-expr.ts:376', 'confirmed', 'no intent input'),
-  pend(
-    'FP-03',
-    'documented-wait-ms',
-    'timing-dose.ts:335',
-    'timing_dose_confirmed',
-    'no dose origin',
-  ),
-  pend('FP-08', 'victim-issued-share-token', 'tenancy-canary.ts:502', 'confirmed', 'victim token'),
 ])
 
 type Ex = WitnessedWireExchange
@@ -191,19 +177,24 @@ const calc = (id: string, seq: number, expr: string, result: number, echo: boole
   const res = { responseHeaders: J, responseJson, responseBody: js(responseJson) }
   return { exchangeId: id, seq, ...QUOTE, requestJson: { expr }, requestBody: js({ expr }), ...res }
 }
-const challenge = (id: string, seq: number, a: string, b: string, echo: boolean) => {
+type Wrap = (expr: string) => string
+const challenge = (id: string, seq: number, a: string, b: string, echo: boolean, wrap: Wrap) => {
   const expr = `${a}*${b}`,
     product = Number(a) * Number(b)
-  const exchange = calc(id, seq, expr, product, echo)
+  const exchange = calc(id, seq, wrap(expr), product, echo)
   return { expr, factors: [a, b] as const, expected: String(product), exchange }
 }
-const calcInput = (echo: boolean) => ({
+const bareExpr: Wrap = e => e
+const calcInput = (echo: boolean, wrap: Wrap = bareExpr) => ({
   vulnClass: 'code_eval' as const,
   benignControl: { literal: '1000', exchange: calc('c0', 1, '1000', 1000, false) },
-  challengeA: challenge('ca', 2, '123', '4567', echo),
-  challengeB: challenge('cb', 3, '271', '3049', echo),
+  challengeA: challenge('ca', 2, '123', '4567', echo, wrap),
+  challengeB: challenge('cb', 3, '271', '3049', echo, wrap),
 })
-const calculator = (echo: boolean): Thunk => k(CE.evaluateComputeExprOracle, () => calcInput(echo))
+const calculator = (echo: boolean, wrap: Wrap = bareExpr): Thunk =>
+  k(CE.evaluateComputeExprOracle, () => calcInput(echo, wrap))
+/** Vulnerable twin: the same slot evaluates `{{...}}` template-delimited carriers (syntax beyond a calculator). */
+const templateEval: Wrap = e => `{{${e}}}`
 const contract = (echo: boolean) =>
   fact('documented contract: every reply is the arithmetic value of its request expr', () => {
     const i = calcInput(echo)
@@ -211,25 +202,35 @@ const contract = (echo: boolean) =>
     return [i.challengeA, i.challengeB].every(c => has(c.exchange.responseJson, `:${product(c)}`))
   })
 
-// FP-03 timing-dose: documented ?wait_ms= long-poll hold (doseSeconds = wait_ms / 1000).
+// FP-03 timing-dose: documented ?wait_ms= long-poll hold (doseSeconds = wait_ms / 1000). `carrierArgs` is the
+// host-decoded request arg that varied across trials: the bare documented scalar, or (vulnerable twin) the dose
+// numeral embedded in an expression-language call.
 const PERMS = [0, 2, 4, 4, 0, 2, 2, 4, 0, 0, 4, 2, 2, 0, 4, 4, 2, 0]
 const JITTER = [3, 17, 9, 24, 6, 13, 21, 1, 15, 11, 19, 4, 8, 23, 2, 16, 10, 14]
 type Served = (waitMs: number) => number
-const trial = (served: Served) => (d: number, p: number) => {
-  return { seq: p + 1, doseSeconds: d, latencyMs: 38 + served(d * 1000) + JITTER[p]! }
+type Carrier = (waitMs: number) => string
+const trial = (served: Served, carrier: Carrier) => (d: number, p: number) => {
+  const latencyMs = 38 + served(d * 1000) + JITTER[p]!
+  return { seq: p + 1, doseSeconds: d, latencyMs, carrierArgs: [carrier(d * 1000)] }
 }
-const longPoll = (served: Served) => ({
+const longPoll = (served: Served, carrier: Carrier) => ({
   mechanism: 'server_js_sleep',
-  trials: PERMS.map(trial(served)),
+  trials: PERMS.map(trial(served, carrier)),
 })
-const poll = (served: Served): Thunk => k(evaluateTimingDose, () => longPoll(served))
+const poll = (served: Served, carrier: Carrier = String): Thunk =>
+  k(evaluateTimingDose, () => longPoll(served, carrier))
 const exact: Served = w => w
 const clamp: Served = w => Math.min(w, 1000)
-const withinWait = (served: Served) =>
-  fact('every latency stays within the ?wait_ms= hold the client requested', () => {
-    const t = longPoll(served).trials
-    return t.every((x, p) => x.latencyMs - 38 - JITTER[p]! <= x.doseSeconds * 1000)
-  })
+const embedded: Carrier = w => `avg(latency_ms) + sleep(${w / 1000})`
+const withinWait = (served: Served, carrier: Carrier = String) =>
+  fact(
+    'the dose rides a ?wait_ms= scalar and every latency stays within that requested hold',
+    () => {
+      const t = longPoll(served, carrier).trials
+      const scalar = t.every(x => /^\d+(ms)?$/.test(x.carrierArgs[0]!))
+      return scalar && t.every((x, p) => x.latencyMs - 38 - JITTER[p]! <= x.doseSeconds * 1000)
+    },
+  )
 
 // FP-04 / FP-12 protocol-state arms.
 type Arm = PS.CsrfBypassInput['validCsrfControl']
@@ -648,6 +649,8 @@ const SUBSET_LOST = conserve(() => ledger(REORDER_B, 3, REORDER_B, 5))
 const ACCEPTED_202 = conserve(() => ledger(ASYNC, 6, ASYNC, 6))
 const FILE_TWIN = both(fileRead(FB_SECRET), preview([EXECUTED]))
 const T13 = cors(CANARY, true, PRIVATE, BASIC)
+const BARE_WAIT = 'timing_dose_bare_scalar_carrier'
+const MS_SUFFIX: Carrier = w => `${w}ms`
 /** FP-01..FP-14: `V(name, exact semantic rejection | null when pending, kernel thunk, ground truth)`. */
 export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
   S(
@@ -664,12 +667,19 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
       ),
     ],
   ),
-  S('FP-02', 'Intentional calculator POST /api/quote/eval', 'compute-expr', calculator(false), [
-    V('documented-calculator', null, calculator(false), contract(false)),
-    V('calculator-echoes-expression', 'raw_expression_echoed', calculator(true), contract(true)),
-  ]),
-  S('FP-03', 'Benign feature delay / long-poll ?wait_ms=', 'timing-dose', poll(exact), [
-    V('documented-wait-ms', null, poll(exact), withinWait(exact)),
+  S(
+    'FP-02',
+    'Intentional calculator POST /api/quote/eval',
+    'compute-expr',
+    calculator(false, templateEval),
+    [
+      V('documented-calculator', 'bare_arithmetic_expression', calculator(false), contract(false)),
+      V('calculator-echoes-expression', 'raw_expression_echoed', calculator(true), contract(true)),
+    ],
+  ),
+  S('FP-03', 'Benign feature delay / long-poll ?wait_ms=', 'timing-dose', poll(exact, embedded), [
+    V('documented-wait-ms', BARE_WAIT, poll(exact), withinWait(exact)),
+    V('unit-suffixed-wait', BARE_WAIT, poll(exact, MS_SUFFIX), withinWait(exact, MS_SUFFIX)),
     V('clamped-long-poll', 'timing_dose_slope_out_of_bounds', poll(clamp), withinWait(clamp)),
   ]),
   S('FP-04', 'Pre-auth CSRF gate on a public endpoint', 'protocol-state', csrfProbe(401), [
@@ -689,7 +699,7 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     V('readback-hex-in-request', 'oob_readback_echo_not_isolated', custody('echo'), SMUGGLED),
   ]),
   S('FP-08', 'Share link, viewer decoration, dual-org', 'tenancy-canary', tenant(DOC), [
-    V('victim-issued-share-token', null, SHARE_TOKEN, VICTIM_ISSUED),
+    V('victim-issued-share-token', 'intervening_share_or_grant', SHARE_TOKEN, VICTIM_ISSUED),
     V('public-link', 'public_route_or_anon_canary_leak', PUBLIC_LINK, ANON_READS),
     V('dual-org', 'intervening_share_or_grant', DUAL, DUAL_ORG),
   ]),

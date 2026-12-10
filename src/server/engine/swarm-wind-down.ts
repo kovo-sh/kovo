@@ -5,7 +5,7 @@ import type {
   TurnTerminationReason,
 } from './swarm-worker.ts'
 
-/** Structural view of `HostTimeoutBreaker` (the run's breaker is injected, never constructed here). */
+/** Structural view of the run's `OriginBudgetBreaker` (the run's breaker is injected, never constructed here). */
 export interface SwarmQuarantineView {
   check(origin: string): { readonly quarantined: boolean }
 }

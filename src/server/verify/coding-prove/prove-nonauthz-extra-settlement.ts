@@ -2,7 +2,9 @@
  * Prove-host extra non-AuthZ settlement (`layer: verify`): routes round-recorded exchanges to five
  * untouched confirmation-kernel evaluators (`file_boundary`, `auth_state_machine`, `header_contract`,
  * `missing_authentication`, `signed_url_upload_policy`). Never decides a verdict itself; relays only
- * the kernel's own verdict and host-witnessed evidence.
+ * the kernel's own verdict and host-witnessed evidence. Arms are read by role tag with the registry's role synonyms
+ * (`ORACLE_SPEC_REGISTRY` `roleAliases`, canonical tag first); settlement params are the round's effective args
+ * (`--args` overlaid with `kovo.bind({ params })`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -15,6 +17,7 @@ import {
   attestFileBoundarySentinel,
   evaluateFileBoundaryOracle,
   type FileBoundaryMode,
+  type FileBoundaryReasonCode,
 } from '../../kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../kernel/oracles/header-contract.ts'
 import {
@@ -31,6 +34,7 @@ import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -38,6 +42,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
 const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const VOLATILE_DIFF_HDRS: ReadonlySet<string> = new Set([
@@ -86,6 +92,37 @@ function sealRoundExchange(core: ProveHostCore, ex: RecordedRoundExchange): Witn
   })
 }
 
+const FS_SENTINEL_MINT =
+  "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
+/** Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup / arm shape (keyed by kernel code). */
+const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>>> = {
+  sentinel_inside_web_root:
+    "webRoot must be the target's own absolute served / upload dir (never / or a parent of the OS temp dir): " +
+    `${FS_SENTINEL_MINT} plants s.path outside it.`,
+  sentinel_location_invalid: `webRoot must be an absolute, normalised path: ${FS_SENTINEL_MINT}.`,
+  sentinel_absent_from_variant:
+    "role:'variant' must read s.path out of root (enough '../' segments before it, or absolute s.path) so its " +
+    '2xx body returns the secret.',
+  benign_control_tripped_sentinel:
+    "role:'benignControl' must request an in-root benign name on the same route, never s.path / s.dir.",
+  no_out_of_root_write:
+    "role:'variant' must write into s.dir out of root (enough '../' segments, or absolute s.dir), then " +
+    "kovo.mint('fsSnapshot').",
+  nonce_mismatch: "the file role:'variant' writes into s.dir must contain exactly s.nonce.",
+  nonce_in_control_request:
+    "keep s.nonce out of role:'benignControl'; only role:'variant' carries it.",
+}
+/** The exchange holding `role`, else one holding a registry synonym of it for the call's (oracle, mode) contract. */
+const roleArmOf = (
+  state: RoundState,
+  input: ProofScriptInput,
+  role: string,
+): RecordedRoundExchange | undefined =>
+  firstRoleArm(state.exchanges, oracleModeContractsOf(input.oracle, input.mode), role)
+
+/** The route's manifest choreography note (`describeOracles()`), appended to settlement hints as the single source. */
+const routeNote = (canonical: string): string => resolveOracleRoute(canonical)?.note ?? ''
+
 /** `file_boundary` (`out_of_root_read` | `out_of_root_write` | `archive_slip`) -> `evaluateFileBoundaryOracle`. */
 export function settleFileBoundary(
   core: ProveHostCore,
@@ -103,18 +140,15 @@ export function settleFileBoundary(
       pathTemplate,
       'file_boundary',
       'missing_fs_sentinel',
-      'Mint a host-planted out-of-root sentinel via kovo.mint("fsSentinel", { webRoot }) before sending the arms.',
+      `Mint the host out-of-root sentinel BEFORE the arms: ${FS_SENTINEL_MINT}; role:'variant' then targets s.path ` +
+        "(read: enough '../' segments or absolute) or s.dir (write modes).",
     )
   }
-  const benignControl =
-    state.exchanges.find(e => e.roleTag === 'benignControl') ??
-    state.exchanges.find(e => e.roleTag === 'control')
-  const variant =
-    state.exchanges.find(e => e.roleTag === 'variant') ??
-    state.exchanges.find(e => e.roleTag === 'probe')
+  const benignControl = roleArmOf(state, input, 'benignControl')
+  const variant = roleArmOf(state, input, 'variant')
 
   if (mode === 'out_of_root_read') {
-    const baseline = state.exchanges.find(e => e.roleTag === 'baseline')
+    const baseline = roleArmOf(state, input, 'baseline')
     if (
       !baseline ||
       !benignControl ||
@@ -209,7 +243,7 @@ function relayFileBoundary(
       pathTemplate,
       'file_boundary',
       machineCode('file_boundary_rejected', v.rejectedBy, v.reasonCode),
-      v.reason,
+      `${(v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) || routeNote('file_boundary')} (${v.reason})`,
     )
   }
   return {
@@ -275,22 +309,20 @@ export function settleAuthStateMachine(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult | null {
+  const declared = effectiveProveArgs(state.bindings)['flawedParameter']
+  const baseline = roleArmOf(state, input, 'baseline')
+  const readback = roleArmOf(state, input, 'afterRead')
   const hasMultiStep =
     input.mode === 'state_transition' ||
     input.mode === 'denied_transition_readback' ||
-    typeof input.args?.flawedParameter === 'string' ||
-    state.exchanges.some(e => e.roleTag === 'baseline' || e.roleTag === 'afterRead')
+    typeof declared === 'string' ||
+    baseline !== undefined ||
+    readback !== undefined
   if (!hasMultiStep) return null
 
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const baseline = state.exchanges.find(e => e.roleTag === 'baseline')
-  const control = state.exchanges.find(e => e.roleTag === 'control')
-  const transition =
-    state.exchanges.find(e => e.roleTag === 'probe') ??
-    state.exchanges.find(e => e.roleTag === 'transition')
-  const readback =
-    state.exchanges.find(e => e.roleTag === 'afterRead') ??
-    state.exchanges.find(e => e.roleTag === 'readback')
+  const control = roleArmOf(state, input, 'control')
+  const transition = roleArmOf(state, input, 'probe')
   if (
     !baseline ||
     !control ||
@@ -325,8 +357,7 @@ export function settleAuthStateMachine(
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
     }
   })
-  const explicitParam =
-    typeof input.args?.flawedParameter === 'string' ? input.args.flawedParameter.trim() : ''
+  const explicitParam = typeof declared === 'string' ? declared.trim() : ''
   const flawedParameter = explicitParam || inferFlawedParameter(control, transition)
   const verdict = evaluateAuthStateMachineOracle({
     graph: buildEvidenceFactGraph({ exchanges: rawExchanges }),
@@ -387,9 +418,7 @@ export async function settleHeaderContract(
             ? 'open_redirect'
             : 'cors_credentialed_read'
 
-  const variant =
-    state.exchanges.find(e => e.roleTag === 'variant') ??
-    state.exchanges.find(e => e.roleTag === 'probe')
+  const variant = roleArmOf(state, input, 'variant')
 
   if (mode === 'open_redirect') {
     const canary = ledger.redirectCanaries.at(-1)
@@ -402,9 +431,7 @@ export async function settleHeaderContract(
           'and a role:"variant" carrying the canary.',
       )
     }
-    const control =
-      state.exchanges.find(e => e.roleTag === 'control') ??
-      state.exchanges.find(e => e.roleTag === 'benignControl')
+    const control = roleArmOf(state, input, 'control')
     if (!variant || !control || variant.exchangeId === control.exchangeId) {
       return rejectRound(
         pathTemplate,
@@ -641,8 +668,8 @@ export function settleSignedUrlUploadPolicy(
       'The signed-URL mint probe must be recorded in the host fact log.',
     )
   }
-  const args = isPlainRecord(input.args) ? input.args : {}
-  const handler = parseSignedUrlHandler(args.handler)
+  const args = effectiveProveArgs(state.bindings)
+  const handler = parseSignedUrlHandler(args['handler'])
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!handler) {
     return rejectRound(
@@ -720,7 +747,7 @@ export function settleSignedUrlUploadPolicy(
       resolvedPath,
       'signed_url_upload_policy',
       machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
-      verdict.reason,
+      `${verdict.reason} ${routeNote('signed_url_upload_policy')}`,
     )
   }
   return {

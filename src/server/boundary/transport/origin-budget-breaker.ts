@@ -1,23 +1,26 @@
 /**
- * Broker-owned pre-dial `OriginWireBudget` + per-origin tarpit quarantine (Council 14 S2), and the
- * alias-invariant, secret-free principal credential fingerprint (Council 10 S1 prep).
+ * The run's ONE per-origin circuit breaker (C47-MWPI W1-S6: the engine's former `HostTimeoutBreaker` is folded in).
+ * One state machine per origin serves two seams:
  *
- * `OriginBudgetBreaker` is run-scoped (one per run id, drained by `registerRunDisposer`). Every wire dial the
- * `RequestBroker` makes (each redirect hop, batch member, race-burst stream, WebSocket upgrade) passes through
- * `RequestBroker.acquireSlot`, which calls `acquireOriginWirePermit` immediately before it commits the lease:
+ *   - Broker wire seam (Council 14 S2): every wire dial the `RequestBroker` makes (each redirect hop, batch member,
+ *     race-burst stream, WebSocket upgrade) passes through `acquireOriginWirePermit` pre-dial. A per-origin token
+ *     bucket (`wireBurstRequests` capacity, `wireRefillRps` refill; 0 = fixed budget) plus an optional run-wide
+ *     ceiling fails closed pre-dial (`budget_exhausted`), so a runaway SPA XHR burst never dials past its cap.
+ *   - Engine/orchestration send seam: `sendThroughHostBreaker` bounds each live probe with `requestTimeoutMs`, fails
+ *     fast (zero network, `HostQuarantinedError`) on a quarantined origin, and keeps per-origin coverage stats.
  *
- *   - Budget: a per-origin token bucket (`wireBurstRequests` capacity, `wireRefillRps` refill; 0 = fixed budget)
- *     plus an optional run-wide ceiling. An exhausted bucket fails closed pre-dial (`budget_exhausted`), so a
- *     runaway SPA XHR burst never dials past its cap.
- *   - Tarpit: `k` consecutive wire timeouts quarantine THAT origin (`remaining = 0`, `origin_quarantined`) for a
- *     bounded cooldown that doubles per re-trip (half-open like `HostTimeoutBreaker`): after it, ONE probe dial is
- *     admitted — a completion closes the quarantine, a timeout re-trips it. Other origins are unaffected. A dial
- *     that completes (however slowly) is proof of life: latency feeds the EWMA telemetry, never a quarantine.
+ * Tarpit: `k` consecutive timeouts quarantine THAT origin for a bounded cooldown that doubles per re-trip (15 min cap).
+ * After it ONE half-open probe is admitted and owns a probe token: a completion closes the quarantine, the owner's
+ * timeout re-trips it, and a stale (non-owner) verdict never releases or escalates it. A dial that completes (however
+ * slowly) is proof of life: latency feeds the EWMA telemetry, never a quarantine; completions slower than the tarpit
+ * threshold (the long intentional delay / `timing_dose` class) are tallied as tarpit-exempt. Rate-limit deferrals
+ * (`BrokerThrottled`: route-scoped 429 Retry-After / admission waits) are never timeouts and never quarantine.
  *
- * Both denials surface once per origin as structured `OriginBudgetEvent` telemetry (no URLs beyond the origin,
- * no request material). The breaker is opt-in: it only exists for a run when the broker/run configures it.
+ * Denials surface once per origin as structured `OriginBudgetEvent` telemetry (no URLs beyond the origin, no request
+ * material). Broker breakers are run-scoped (one per run id, drained by `registerRunDisposer`).
  */
 import { createHash } from 'node:crypto'
+import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
@@ -28,7 +31,13 @@ export type OriginWirePermit =
   | { readonly ok: false; readonly reason: OriginBudgetDenialReason; readonly firstDenial: boolean }
 export type OriginBudgetEventKind = 'broker.wire_budget_exhausted' | 'broker.origin_quarantined'
 export interface OriginBudgetEvent { readonly kind: OriginBudgetEventKind; readonly origin: string; readonly reason: string }
-export interface TarpitTransition { readonly newlyQuarantined: boolean; readonly consecutiveTimeouts: number; readonly reason?: string }
+/**
+ * One timeout/completion verdict. `newlyQuarantined` is true for every (re-)trip; `halfOpenRetrip` marks the re-trip of a
+ * failed half-open probe (the engine emits `host.quarantined` once per closed->open trip, not per re-trip).
+ */
+export interface TarpitTransition {
+  readonly newlyQuarantined: boolean; readonly halfOpenRetrip: boolean; readonly consecutiveTimeouts: number; readonly reason?: string
+}
 
 export interface OriginBudgetBreakerConfig {
   /** Per-origin token-bucket capacity (wire dials). */
@@ -37,8 +46,12 @@ export interface OriginBudgetBreakerConfig {
   readonly wireRefillRps?: number
   /** Optional run-wide ceiling across every origin (unset = per-origin buckets only). */
   readonly runWireRequests?: number
-  /** Consecutive wire timeouts on one origin that quarantine it. */
+  /** Consecutive timeouts on one origin that quarantine it. */
   readonly tarpitConsecutiveTimeouts?: number
+  /** First half-open cooldown; doubles per re-trip up to 15 min. */
+  readonly tarpitCooldownMs?: number
+  /** Per-request deadline engine/orchestration sends pass to the broker (`[1s, 60s]`, the broker's own clamp). */
+  readonly requestTimeoutMs?: number
   /** Latency EWMA (ms) above which the snapshot flags an origin as `slow` (telemetry only; never a quarantine). */
   readonly tarpitThresholdMs?: number
   /** EWMA smoothing factor in (0, 1]. */
@@ -51,6 +64,29 @@ export interface OriginBudgetSnapshot {
   readonly origin: string; readonly remaining: number; readonly granted: number; readonly denied: number
   readonly consecutiveTimeouts: number; readonly latencyEwmaMs: number | null; readonly slow: boolean
   readonly quarantined: boolean; readonly quarantinedUntil: number | null; readonly quarantineTrips: number
+  readonly tarpitExempt: number
+}
+
+/** Pure admission lookup result (`halfOpenProbe`: the cooldown expired and the next caller may probe). */
+export interface HostCheckResult { readonly quarantined: boolean; readonly reason?: string; readonly halfOpenProbe?: boolean }
+/** Admission with explicit half-open probe ownership: `probeToken` is non-null ONLY for the caller that claimed the slot. */
+export interface HostAdmission extends HostCheckResult { readonly probeToken: number | null }
+/**
+ * Probe ownership passed to verdict methods: the admission's token (`null` = this request owns no probe). Omitted only by
+ * trusted direct callers (wire seam, quarantine inheritance, single-threaded tests), which act on the current probe.
+ */
+export type HostProbeOwner = number | null | undefined
+/** Per-origin engine coverage stats (only origins that were actually probed). */
+export interface HostBreakerOriginStats {
+  readonly origin: string; readonly responses: number; readonly timeouts: number
+  readonly consecutiveTimeouts: number; readonly quarantined: boolean; readonly reason?: string
+  readonly throttled: number; readonly recoveries: number; readonly tarpitExempt: number
+}
+/** SE-11 run counters (`broker.*` names) the session close projects onto the run's seam trace. */
+export interface OriginBreakerCounters {
+  readonly 'broker.timing_dose_tarpit_exempt': number
+  readonly 'broker.route_429_throttled': number
+  readonly 'broker.origin_recoveries': number
 }
 
 export const DEFAULT_ORIGIN_WIRE_BURST_REQUESTS = 5_000
@@ -58,44 +94,113 @@ export const DEFAULT_ORIGIN_WIRE_REFILL_RPS = 0
 export const DEFAULT_TARPIT_THRESHOLD_MS = 15_000
 // kovo-cap: physical:TARPIT_TIMEOUT_STREAK — k wire timeouts in a row (each already bounded by the request deadline).
 const TARPIT_CONSECUTIVE_TIMEOUTS = 3
+// kovo-cap: physical:HOST_TIMEOUT_STREAK — engine sends trip after 2 consecutive deadline timeouts (`KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS`).
+const HOST_CONSECUTIVE_TIMEOUTS = 2
+// kovo-cap: physical:HOST_TIMEOUT_STREAK_CEILING — operator-configured streak clamp.
+const HOST_CONSECUTIVE_TIMEOUTS_CEILING = 50
+/** Engine per-request deadline (`KOVO_V9_HTTP_TIMEOUT_MS`), clamped like the broker's own `[1s, 60s]` request timeout. */
+const HOST_REQUEST_TIMEOUT_MS = 12_000
+const MIN_REQUEST_TIMEOUT_MS = 1_000
+const MAX_REQUEST_TIMEOUT_MS = 60_000
 const LATENCY_EWMA_ALPHA = 0.3
-/** First tarpit cooldown before the half-open probe; doubles per consecutive re-trip (mirrors `HostTimeoutBreaker`). */
+/** First tarpit cooldown before the half-open probe; doubles per consecutive re-trip. */
 const TARPIT_COOLDOWN_BASE_MS = 30_000
 const TARPIT_COOLDOWN_MAX_MS = 15 * 60_000
 // kovo-cap: physical:ORIGIN_BUDGET_OOM_GUARD — distinct origins tracked per run (beyond it, new origins fail closed).
 const ORIGIN_STATES_PER_RUN = 4_096
+const UNTRACKED_ORIGIN_REASON = 'per-run origin tracking ceiling reached'
 
 interface OriginState {
   tokens: number; lastRefill: number; granted: number; denied: number
   consecutiveTimeouts: number; lastTimeoutAt: number; ewmaMs: number | null
-  quarantineReason: string | null; quarantinedUntil: number; quarantineTrips: number; halfOpenProbe: boolean
+  quarantineReason: string | null; quarantinedUntil: number; quarantineTrips: number
+  /** Active half-open probe token (`0` = none in flight). */
+  probeToken: number
   exhaustionReported: boolean
+  responses: number; timeouts: number; throttled: number; recoveries: number; tarpitExempt: number
 }
 
 function positiveOr(raw: number | undefined, fallback: number, allowZero = false): number {
   return typeof raw === 'number' && Number.isFinite(raw) && (raw > 0 || (allowZero && raw === 0)) ? raw : fallback
 }
 
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : typeof raw === 'number' ? raw : Number.NaN
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.trunc(n))) : fallback
+}
+
+/** Engine/orchestration send-seam overrides (composition root input). */
+export interface HostTimeoutOptions {
+  readonly maxConsecutiveTimeouts?: number
+  readonly requestTimeoutMs?: number
+  /** First half-open cooldown (`KOVO_V9_HOST_QUARANTINE_COOLDOWN_MS`). */
+  readonly quarantineCooldownMs?: number
+  /** Injectable clock (tests). */
+  readonly now?: () => number
+}
+
+/**
+ * Resolve the engine send-seam breaker config: explicit option > `KOVO_V9_HTTP_TIMEOUT_MS` /
+ * `KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS` / `KOVO_V9_HOST_QUARANTINE_COOLDOWN_MS` > defaults (all clamped).
+ */
+export function resolveHostTimeoutConfig(opts: HostTimeoutOptions = {}, env: ConfigEnv = runtimeConfigEnv()): OriginBudgetBreakerConfig {
+  return {
+    requestTimeoutMs: clampInt(opts.requestTimeoutMs ?? env.KOVO_V9_HTTP_TIMEOUT_MS, HOST_REQUEST_TIMEOUT_MS,
+      MIN_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS),
+    tarpitConsecutiveTimeouts: clampInt(opts.maxConsecutiveTimeouts ?? env.KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS, HOST_CONSECUTIVE_TIMEOUTS,
+      1, HOST_CONSECUTIVE_TIMEOUTS_CEILING),
+    tarpitCooldownMs: clampInt(opts.quarantineCooldownMs ?? env.KOVO_V9_HOST_QUARANTINE_COOLDOWN_MS, TARPIT_COOLDOWN_BASE_MS,
+      MIN_REQUEST_TIMEOUT_MS, TARPIT_COOLDOWN_MAX_MS),
+    ...(opts.now ? { now: opts.now } : {}),
+  }
+}
+
+/** Structured fail-fast error for a quarantined origin (named like the broker's circuit error for engine mapping). */
+export class HostQuarantinedError extends Error {
+  readonly code = 'HOST_QUARANTINED'
+  readonly origin: string
+  readonly reason: string
+  constructor(origin: string, reason: string) {
+    super(`Host quarantined after consecutive timeouts: ${origin}`)
+    this.name = 'BrokerCircuitOpen'
+    this.origin = origin
+    this.reason = reason
+  }
+}
+
 export class OriginBudgetBreaker {
+  /** Per-request deadline engine/orchestration sends pass to the broker. */
+  readonly requestTimeoutMs: number
+  /** Consecutive timeouts that quarantine an origin. */
+  readonly maxConsecutiveTimeouts: number
+  /** First half-open cooldown (doubles per re-trip). */
+  readonly quarantineCooldownMs: number
   private readonly burst: number
   private readonly refillRps: number
   private readonly runCap: number
-  private readonly streakLimit: number
   private readonly tarpitMs: number
   private readonly alpha: number
   private readonly clock: () => number
   private readonly origins = new Map<string, OriginState>()
   private runGranted = 0
+  private nextProbeToken = 1
   private untrackedOriginReported = false
 
   constructor(config: OriginBudgetBreakerConfig = {}) {
     this.burst = Math.floor(positiveOr(config.wireBurstRequests, DEFAULT_ORIGIN_WIRE_BURST_REQUESTS))
     this.refillRps = positiveOr(config.wireRefillRps, DEFAULT_ORIGIN_WIRE_REFILL_RPS, true)
     this.runCap = Math.floor(positiveOr(config.runWireRequests, Number.POSITIVE_INFINITY))
-    this.streakLimit = Math.max(1, Math.floor(positiveOr(config.tarpitConsecutiveTimeouts, TARPIT_CONSECUTIVE_TIMEOUTS)))
+    this.maxConsecutiveTimeouts = Math.max(1, Math.floor(positiveOr(config.tarpitConsecutiveTimeouts, TARPIT_CONSECUTIVE_TIMEOUTS)))
+    this.quarantineCooldownMs = Math.min(TARPIT_COOLDOWN_MAX_MS, positiveOr(config.tarpitCooldownMs, TARPIT_COOLDOWN_BASE_MS))
+    this.requestTimeoutMs = clampInt(config.requestTimeoutMs, HOST_REQUEST_TIMEOUT_MS, MIN_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS)
     this.tarpitMs = positiveOr(config.tarpitThresholdMs, DEFAULT_TARPIT_THRESHOLD_MS)
     this.alpha = Math.min(1, positiveOr(config.latencyEwmaAlpha, LATENCY_EWMA_ALPHA))
     this.clock = config.now ?? Date.now
+  }
+
+  /** The breaker's clock (send seams time completions with it so injected test clocks stay authoritative). */
+  now(): number {
+    return this.clock()
   }
 
   private state(origin: string): OriginState | null {
@@ -105,7 +210,8 @@ export class OriginBudgetBreaker {
     if (this.origins.size >= ORIGIN_STATES_PER_RUN) return null
     const created: OriginState = {
       tokens: this.burst, lastRefill: this.clock(), granted: 0, denied: 0, consecutiveTimeouts: 0, lastTimeoutAt: -Infinity,
-      ewmaMs: null, quarantineReason: null, quarantinedUntil: 0, quarantineTrips: 0, halfOpenProbe: false, exhaustionReported: false,
+      ewmaMs: null, quarantineReason: null, quarantinedUntil: 0, quarantineTrips: 0, probeToken: 0, exhaustionReported: false,
+      responses: 0, timeouts: 0, throttled: 0, recoveries: 0, tarpitExempt: 0,
     }
     this.origins.set(key, created)
     return created
@@ -115,6 +221,21 @@ export class OriginBudgetBreaker {
     const now = this.clock()
     if (this.refillRps > 0 && now > s.lastRefill) s.tokens = Math.min(this.burst, s.tokens + ((now - s.lastRefill) / 1000) * this.refillRps)
     s.lastRefill = now
+  }
+
+  /**
+   * Claim the single half-open probe: re-arm the window so concurrent callers keep failing fast (and a probe that never
+   * settles cannot wedge the origin shut — the next window admits another probe). Returns the owner token.
+   */
+  private claimProbe(s: OriginState): number {
+    s.probeToken = this.nextProbeToken++
+    s.quarantinedUntil = this.clock() + this.cooldownMs(s.quarantineTrips)
+    return s.probeToken
+  }
+
+  /** True when `owner` holds the active half-open probe (an omitted owner is a trusted direct caller). */
+  private ownsProbe(s: OriginState, owner: HostProbeOwner): boolean {
+    return s.probeToken !== 0 && (owner === undefined || owner === s.probeToken)
   }
 
   /** Atomic pre-dial permit: either `cost` tokens are debited (origin + run) or nothing is. */
@@ -140,12 +261,7 @@ export class OriginBudgetBreaker {
     s.tokens -= units
     s.granted += units
     this.runGranted += units
-    // Cooldown expired: this dial is the single half-open probe. Re-arm the window so concurrent dials keep failing
-    // fast (and a probe that never settles cannot wedge the origin shut — the next window admits another probe).
-    if (s.quarantineReason !== null) {
-      s.halfOpenProbe = true
-      s.quarantinedUntil = this.clock() + this.cooldownMs(s.quarantineTrips)
-    }
+    if (s.quarantineReason !== null) this.claimProbe(s)
     return { ok: true, remaining: this.remainingFor(s) }
   }
 
@@ -163,56 +279,150 @@ export class OriginBudgetBreaker {
 
   /** True while the origin's tarpit cooldown is running (an expired cooldown awaiting its half-open probe is not). */
   isQuarantined(origin: string): boolean {
+    return this.check(origin).quarantined
+  }
+
+  /** Pure in-memory lookup (never touches the network). Read-only: never claims the half-open probe slot. */
+  check(origin: string): HostCheckResult {
     const s = this.origins.get(normalizeOrigin(origin))
-    return s !== undefined && s.quarantineReason !== null && this.clock() < s.quarantinedUntil
+    if (!s || s.quarantineReason === null) return { quarantined: false }
+    if (this.clock() >= s.quarantinedUntil) return { quarantined: false, halfOpenProbe: true }
+    return { quarantined: true, reason: s.quarantineReason }
+  }
+
+  /** Admission: like `check`, but an expired cooldown claims the single half-open probe slot (concurrent callers fail fast). */
+  admit(origin: string): HostCheckResult {
+    const { probeToken: _probeToken, ...res } = this.admitOwned(origin)
+    return res
+  }
+
+  /** `admit` + the half-open probe token: only that token may later release the slot or escalate the cooldown. */
+  admitOwned(origin: string): HostAdmission {
+    const key = normalizeOrigin(origin)
+    const res = this.check(key)
+    if (res.quarantined) return { ...res, probeToken: null }
+    const s = this.state(key)
+    if (!s) return { quarantined: true, reason: UNTRACKED_ORIGIN_REASON, probeToken: null }
+    return res.halfOpenProbe ? { ...res, probeToken: this.claimProbe(s) } : { ...res, probeToken: null }
   }
 
   private cooldownMs(trips: number): number {
-    return Math.min(TARPIT_COOLDOWN_MAX_MS, TARPIT_COOLDOWN_BASE_MS * 2 ** Math.min(16, Math.max(0, trips - 1)))
+    return Math.min(TARPIT_COOLDOWN_MAX_MS, this.quarantineCooldownMs * 2 ** Math.min(16, Math.max(0, trips - 1)))
   }
 
   /** (Re-)trip: each consecutive trip doubles the cooldown; tokens are kept so recovery never refills the budget. */
-  private quarantine(s: OriginState, reason: string): TarpitTransition {
-    const newlyQuarantined = s.quarantineReason === null || s.halfOpenProbe
-    s.quarantineReason = reason
+  private quarantine(s: OriginState, detail: string | undefined, halfOpenRetrip: boolean): TarpitTransition {
     s.quarantineTrips += 1
-    s.quarantinedUntil = this.clock() + this.cooldownMs(s.quarantineTrips)
-    s.halfOpenProbe = false
-    return { newlyQuarantined, consecutiveTimeouts: s.consecutiveTimeouts, reason }
+    const cooldown = this.cooldownMs(s.quarantineTrips)
+    s.quarantinedUntil = this.clock() + cooldown
+    s.probeToken = 0
+    const suffix = detail ? `: ${detail.replace(/[\r\n\0]+/g, ' ').slice(0, 160)}` : ''
+    s.quarantineReason =
+      `${s.consecutiveTimeouts} consecutive timeouts (>${this.requestTimeoutMs}ms); half-open retry in ${Math.round(cooldown / 1000)}s${suffix}`
+    return { newlyQuarantined: true, halfOpenRetrip, consecutiveTimeouts: s.consecutiveTimeouts, reason: s.quarantineReason }
   }
 
-  /** A wire dial to `origin` timed out (never a throttle/policy denial). A half-open probe timeout re-trips at once. */
-  recordTimeout(origin: string): TarpitTransition {
+  /** Proof of life: reset the streak and close any quarantine (any outstanding probe claim is moot). */
+  private markAlive(s: OriginState): void {
+    s.consecutiveTimeouts = 0
+    if (s.quarantineReason !== null) {
+      s.quarantineReason = null
+      s.quarantinedUntil = 0
+      s.quarantineTrips = 0
+      s.recoveries += 1
+    }
+    s.probeToken = 0
+  }
+
+  /** Latency EWMA (telemetry only); a completion slower than the tarpit threshold is tallied as tarpit-exempt. */
+  private observeLatency(s: OriginState, ms: number): void {
+    s.ewmaMs = s.ewmaMs === null ? ms : this.alpha * ms + (1 - this.alpha) * s.ewmaMs
+    if (ms > this.tarpitMs) s.tarpitExempt += 1
+  }
+
+  /**
+   * A timeout on `origin` (never a throttle/policy denial). The probe owner's timeout re-trips at once (doubling the
+   * cooldown); a stale (non-owner) timeout during a half-open probe counts but never clears the claim or escalates.
+   */
+  recordTimeout(origin: string, detail?: string, owner?: HostProbeOwner): TarpitTransition {
     const s = this.state(origin)
-    if (!s) return { newlyQuarantined: false, consecutiveTimeouts: 0 }
+    if (!s) return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: 0 }
+    s.timeouts += 1
     s.consecutiveTimeouts += 1
     s.lastTimeoutAt = this.clock()
-    if (s.halfOpenProbe || (s.quarantineReason === null && s.consecutiveTimeouts >= this.streakLimit)) {
-      return this.quarantine(s, `${s.consecutiveTimeouts} consecutive wire timeouts`)
+    const halfOpenFailure = this.ownsProbe(s, owner)
+    if (s.quarantineReason !== null && !halfOpenFailure) {
+      return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: s.consecutiveTimeouts, reason: s.quarantineReason }
     }
-    return { newlyQuarantined: false, consecutiveTimeouts: s.consecutiveTimeouts }
+    if (!halfOpenFailure && s.consecutiveTimeouts < this.maxConsecutiveTimeouts) {
+      return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: s.consecutiveTimeouts }
+    }
+    return this.quarantine(s, detail, halfOpenFailure)
   }
 
   /**
    * A wire dial to `origin` finished after `ms` (success or failure). Feeds the latency EWMA (telemetry only). When no
    * timeout was recorded for this origin during this dial's flight, the completion is proof of life: it resets the
-   * timeout streak and closes a half-open quarantine. A dial's own timeout (recorded just before its lease is
-   * released) therefore never cancels itself.
+   * timeout streak and closes the quarantine. A dial's own timeout (recorded just before its lease is released)
+   * therefore never cancels itself.
    */
   recordLatency(origin: string, ms: number): TarpitTransition {
     const s = this.state(origin)
-    if (!s || !Number.isFinite(ms) || ms < 0) return { newlyQuarantined: false, consecutiveTimeouts: s?.consecutiveTimeouts ?? 0 }
-    s.ewmaMs = s.ewmaMs === null ? ms : this.alpha * ms + (1 - this.alpha) * s.ewmaMs
-    if (s.lastTimeoutAt < this.clock() - ms) {
-      s.consecutiveTimeouts = 0
-      if (s.halfOpenProbe) {
-        s.quarantineReason = null
-        s.quarantinedUntil = 0
-        s.quarantineTrips = 0
-        s.halfOpenProbe = false
-      }
+    if (!s || !Number.isFinite(ms) || ms < 0) {
+      return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: s?.consecutiveTimeouts ?? 0 }
     }
-    return { newlyQuarantined: false, consecutiveTimeouts: s.consecutiveTimeouts }
+    this.observeLatency(s, ms)
+    if (s.lastTimeoutAt < this.clock() - ms) this.markAlive(s)
+    return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: s.consecutiveTimeouts }
+  }
+
+  /** Any HTTP response (any status) proves the origin is live: count it, feed its latency, and close any quarantine. */
+  recordSuccess(origin: string, latencyMs?: number): void {
+    const s = this.state(origin)
+    if (!s) return
+    s.responses += 1
+    if (latencyMs !== undefined && Number.isFinite(latencyMs) && latencyMs >= 0) this.observeLatency(s, latencyMs)
+    this.markAlive(s)
+  }
+
+  /** A rate-limit deferral (route-scoped 429 / Retry-After) is neither a hang nor proof of life: it only releases the probe. */
+  recordThrottled(origin: string, owner?: HostProbeOwner): void {
+    const s = this.state(origin)
+    if (!s) return
+    s.throttled += 1
+    this.releaseProbe(origin, owner)
+  }
+
+  /** Non-timeout, non-response failure (denied, aborted…): release an owned half-open probe without a verdict. */
+  releaseProbe(origin: string, owner?: HostProbeOwner): void {
+    const s = this.origins.get(normalizeOrigin(origin))
+    if (!s || !this.ownsProbe(s, owner)) return
+    s.probeToken = 0
+    s.quarantinedUntil = Math.min(s.quarantinedUntil, this.clock())
+  }
+
+  quarantinedOrigins(): string[] {
+    return [...this.origins].filter(([, s]) => s.quarantineReason !== null).map(([origin]) => origin)
+  }
+
+  /** Per-origin engine coverage stats for report facts (only origins that were actually probed). */
+  originStats(): HostBreakerOriginStats[] {
+    return [...this.origins].map(([origin, s]) => ({
+      origin, responses: s.responses, timeouts: s.timeouts, consecutiveTimeouts: s.consecutiveTimeouts,
+      quarantined: s.quarantineReason !== null, throttled: s.throttled, recoveries: s.recoveries, tarpitExempt: s.tarpitExempt,
+      ...(s.quarantineReason !== null ? { reason: s.quarantineReason } : {}),
+    }))
+  }
+
+  /** SE-11 run counters: tarpit-exempt slow completions, route-scoped throttle deferrals, half-open recoveries. */
+  counters(): OriginBreakerCounters {
+    let exempt = 0, throttled = 0, recoveries = 0
+    for (const s of this.origins.values()) {
+      exempt += s.tarpitExempt
+      throttled += s.throttled
+      recoveries += s.recoveries
+    }
+    return { 'broker.timing_dose_tarpit_exempt': exempt, 'broker.route_429_throttled': throttled, 'broker.origin_recoveries': recoveries }
   }
 
   snapshot(): OriginBudgetSnapshot[] {
@@ -220,6 +430,7 @@ export class OriginBudgetBreaker {
       origin, remaining: this.remainingFor(s), granted: s.granted, denied: s.denied, consecutiveTimeouts: s.consecutiveTimeouts,
       latencyEwmaMs: s.ewmaMs, slow: s.ewmaMs !== null && s.ewmaMs > this.tarpitMs, quarantined: s.quarantineReason !== null,
       quarantinedUntil: s.quarantineReason !== null ? s.quarantinedUntil : null, quarantineTrips: s.quarantineTrips,
+      tarpitExempt: s.tarpitExempt,
     }))
   }
 
@@ -304,6 +515,97 @@ export function recordOriginWireFailure(runId: string | null | undefined, origin
   const breaker = resolveRunOriginBudgetBreaker(runId)
   if (breaker) emitQuarantine(breaker.recordTimeout(origin), origin, emit)
 }
+
+// Engine send-seam classifiers: broader than `isWireTimeout` —
+// they also count aborts / timeout-worded messages, because the engine's per-probe deadline surfaces as an abort.
+const HOST_TIMEOUT_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'AbortError', 'TimeoutError', 'ConnectTimeoutError', 'HeadersTimeoutError', 'BodyTimeoutError',
+])
+const HOST_TIMEOUT_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ABORT_ERR',
+])
+/** Policy/budget errors are never transport hangs, even when their message mentions a timeout. */
+const NON_TRANSPORT_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'BrokerDenied', 'BrokerCircuitOpen', 'BrokerThrottled', 'BudgetExceededError', 'HostQuarantinedError',
+])
+/** Rate-limit deferrals: the host answered (politely) — never a hang, never quarantine evidence. */
+const THROTTLE_ERROR_CODES: ReadonlySet<string> = new Set(['BROKER_THROTTLED'])
+const TIMEOUT_MESSAGE_RE = /\btimed?\s*out\b|\btimeout\b/i
+
+/** Canonical breaker key: `new URL(url).origin.toLowerCase()`; unparsable input is trimmed + lowercased. */
+export function normalizeBreakerOrigin(urlOrOrigin: string): string {
+  try { return new URL(urlOrOrigin).origin.toLowerCase() } catch { return urlOrOrigin.trim().toLowerCase() }
+}
+
+function errorField(err: unknown, key: 'name' | 'code' | 'message'): string {
+  const v = (err as Record<string, unknown> | null | undefined)?.[key]
+  return typeof v === 'string' ? v : ''
+}
+
+/** True for broker rate-limit deferrals (Retry-After / admission queue over budget), walking `cause` like `isTimeoutError`. */
+export function isThrottleError(err: unknown): boolean {
+  let cur: unknown = err
+  for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
+    if (THROTTLE_ERROR_CODES.has(errorField(cur, 'code')) || errorField(cur, 'name') === 'BrokerThrottled') return true
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return false
+}
+
+/** True for transport hang / timeout errors (walks up to 4 `cause` levels, e.g. undici `fetch failed`). */
+export function isTimeoutError(err: unknown): boolean {
+  let cur: unknown = err
+  for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
+    const name = errorField(cur, 'name')
+    if (NON_TRANSPORT_ERROR_NAMES.has(name)) return false
+    if (HOST_TIMEOUT_ERROR_NAMES.has(name) || HOST_TIMEOUT_ERROR_CODES.has(errorField(cur, 'code'))) return true
+    if (TIMEOUT_MESSAGE_RE.test(errorField(cur, 'message'))) return true
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return false
+}
+
+/** Engine send-seam hooks: run-level abort probe + the once-per-trip `host.quarantined` emitter. */
+export interface HostBreakerHooks {
+  readonly aborted: () => boolean
+  readonly emitQuarantined: (message: string, detail: Record<string, string | number>) => void
+}
+
+/**
+ * Breaker-guarded send: fail fast (zero network) on a quarantined origin, count any response as success (feeding its
+ * latency, so a slow completion is tarpit-exempt proof of life), count throttles as deferrals, and count only transport
+ * hangs (never run-level aborts) as timeouts; `emitQuarantined` fires ONCE per closed->open trip (`host.quarantined`).
+ */
+export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, origin: string, hooks: HostBreakerHooks,
+  send: () => Promise<T>): Promise<T> {
+  const key = normalizeBreakerOrigin(origin), q = breaker.admitOwned(key)
+  if (q.quarantined) throw new HostQuarantinedError(key, q.reason ?? 'consecutive request timeouts')
+  const owner = q.probeToken, startedAt = breaker.now()
+  let out: T
+  try { out = await send() } catch (err) {
+    const throttled = isThrottleError(err)
+    if (throttled) breaker.recordThrottled(key, owner)
+    const detail = err instanceof Error ? err.message : String(err)
+    const rec = !throttled && !hooks.aborted() && isTimeoutError(err) ? breaker.recordTimeout(key, detail, owner) : null
+    if (!rec && !throttled) breaker.releaseProbe(key, owner)
+    if (rec?.newlyQuarantined && !rec.halfOpenRetrip) {
+      hooks.emitQuarantined(`Quarantined ${key} after ${rec.consecutiveTimeouts} consecutive request timeouts; further probes fail fast.`, {
+        origin: key, consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts',
+        requestTimeoutMs: breaker.requestTimeoutMs,
+      })
+    }
+    throw err
+  }
+  breaker.recordSuccess(key, Math.max(0, breaker.now() - startedAt))
+  return out
+}
+
+/** Honest report outcome for one probed/quarantined origin. */
+export const hostCoverageOutcome = (st: HostBreakerOriginStats): string => [st.quarantined
+  ? `Quarantined (timed out): ${st.timeouts} request timeout(s), ${st.responses} response(s) before quarantine.`
+  : `Probed (${st.responses} request${st.responses === 1 ? '' : 's'}) by the Option 7 v9 sweep.`,
+st.throttled > 0 ? `Rate-limited (deferred by Retry-After) ${st.throttled} time(s).` : '',
+st.recoveries > 0 ? `Recovered from quarantine ${st.recoveries} time(s) via half-open probe.` : ''].filter(Boolean).join(' ')
 
 const AUTH_HEADER_NAMES = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-access-token', 'x-session-token', 'x-session-id'])
 const CUSTOM_AUTH_HEADER_RE = /^x-[a-z0-9-]*(?:auth|token|api-?key|session|secret|credential)[a-z0-9-]*$/

@@ -36,6 +36,7 @@ import {
   buildSessionFromBrowserBundle, extractBrowserBundleSecrets, normalizeBrowserStorageBundle,
   readBrowserSessionCredentialFile, writePersonaSessionFile,
 } from './vault-browser-session.ts'
+import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 export type {
   LoginCredentialFilePayload, PlaywrightStorageCookie, PlaywrightStorageOrigin,
   PlaywrightStorageState, BrowserStorageBundle, BrowserSessionLoginConfig, ResolvedPersona,
@@ -87,7 +88,7 @@ export function listProjectPersonas(storage: Store, projectId: string): PublicPe
 export function createProjectPersona(storage: Store, input: z.output<typeof createPersona>, extraHeaders?: Record<string, string>): { id: string; handle: string } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
-    const dir = join(storage.directory, 'credentials')
+    const dir = kovoCredentialsDir(storage.directory)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
     const credentialId = 'persona-' + randomUUID()
@@ -219,7 +220,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     const existing = findProjectPersonaRow(storage, input.projectId, input.personaId)
     if (!existing) throw new Error('Persona not found.')
 
-    const dir = join(storage.directory, 'credentials')
+    const dir = kovoCredentialsDir(storage.directory)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
 
@@ -536,7 +537,7 @@ export function deleteProjectPersona(storage: Store, input: z.output<typeof dele
     const existing = findProjectPersonaRow(storage, input.projectId, input.personaId)
     if (!existing) throw new Error('Persona not found.')
     storage.boundaryRows.deletePersona(existing.id)
-    const basePath = join(storage.directory, 'credentials', existing.credentialId)
+    const basePath = join(kovoCredentialsDir(storage.directory), existing.credentialId)
     for (const p of [basePath, basePath + '.session', basePath + '.headers']) { try { unlinkSync(p) } catch { /* ignore */ } }
     storage.event(null, 'persona.deleted', `Removed persona ${existing.handle}.`, { projectId: input.projectId, personaId: existing.id })
     return { id: existing.id }
@@ -552,7 +553,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
     .sort((a, b) => approvedPersonaIds.indexOf(a.id) - approvedPersonaIds.indexOf(b.id))
   for (const row of rows) {
     if (!allowed.has(row.id)) continue
-    const path = join(storage.directory, 'credentials', row.credentialId)
+    const path = join(kovoCredentialsDir(storage.directory), row.credentialId)
 
     if (row.authKind === 'login') {
       const sessionPath = path + '.session'

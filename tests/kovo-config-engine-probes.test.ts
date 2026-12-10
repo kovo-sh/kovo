@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 
 import { readEngineRunConfig, runtimeConfigEnv } from '../src/server/core/config/index.ts'
 import { CASSETTE_PLAYBACK_ENV, CASSETTE_RECORD_ENV } from '../src/server/core/config/schema.ts'
-import { resolveHostTimeoutBreakerOptions } from '../src/server/engine/host-timeout-breaker.ts'
+import { resolveHostTimeoutConfig } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 
 const ENV_TOKEN_RE = /\bprocess\.env\b/
 const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/
@@ -68,7 +68,7 @@ describe('KovoConfig engine/probes sweep (C15 G5)', () => {
       process.env.KOVO_WB_PLAN_CONCURRENCY = '3'
       assert.equal(runtimeConfigEnv().KOVO_WB_PLAN_CONCURRENCY, '3')
       process.env.KOVO_V9_HTTP_TIMEOUT_MS = '5000'
-      assert.equal(resolveHostTimeoutBreakerOptions().requestTimeoutMs, 5000)
+      assert.equal(resolveHostTimeoutConfig().requestTimeoutMs, 5000)
     } finally {
       if (prev === undefined) delete process.env.KOVO_WB_PLAN_CONCURRENCY
       else process.env.KOVO_WB_PLAN_CONCURRENCY = prev

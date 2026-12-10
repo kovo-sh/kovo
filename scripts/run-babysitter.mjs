@@ -71,7 +71,8 @@ import { loadKernelManifest } from './lib/kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { createInfraErrorTracker, formatInfraErrors } from './lib/infra-error-counters.mts'
 import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
-import { sshExec } from './pool-scheduler.mjs'
+import { loadPoolConfig, sshExec } from './pool-scheduler.mjs'
+import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'
@@ -102,7 +103,6 @@ export const PROTECTED_PROCESS_RE = /kovo-dispatch|dispatch-worker|claude/
 export const SWEEP_MARKER = 'kovo-babysit-sweep'
 /** kovo-dispatch's stream contract; derived babysit / fix stream names must satisfy it. */
 const DISPATCH_STREAM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const KERNEL_DIR_PREFIX = 'src/server/kernel/'
 const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 
@@ -521,14 +521,14 @@ async function abortRun(ctx, attempt) {
   const localSwept = sweepLocalTagged(attempt.runTag, ctx.runDir)
   const nodes = []
   const script = buildRemoteSweepScript(attempt.runTag, ctx.runDir)
-  for (const node of ctx.nodes.filter(n => n !== 'local')) {
-    const r = await sshExec(node, script)
+  for (const { node, host } of ctx.sweepNodes) {
+    const r = await sshExec(host, script)
     const killed = r.stdout
       .split('\n')
       .map(s => s.trim())
       .filter(s => /^\d+$/.test(s))
       .map(Number)
-    nodes.push({ node, exitCode: r.code, error: r.error ?? null, killed })
+    nodes.push({ node, host, exitCode: r.code, error: r.error ?? null, killed })
   }
   return { scope, groupSignals, localSwept, nodes, artifactsPreserved: true }
 }
@@ -752,10 +752,20 @@ export function summarize(report) {
   return lines.join('\n')
 }
 
+/** `--nodes` -> pool-config ssh targets (logical node names resolve to their `host`); unknown nodes fail closed. */
+function resolveNodes(names) {
+  try {
+    return resolveSweepNodes(names, names.length ? loadPoolConfig() : [])
+  } catch (err) {
+    throw new BabysitterUsageError(err?.message ?? String(err))
+  }
+}
+
 export async function main(argv = process.argv.slice(2)) {
-  let opts
+  let opts, sweepNodes
   try {
     opts = parseArgs(argv)
+    sweepNodes = resolveNodes(opts.nodes)
   } catch (err) {
     if (!(err instanceof BabysitterUsageError)) throw err
     console.error(`run-babysitter: ${err.message}\n${USAGE}`)
@@ -764,7 +774,7 @@ export async function main(argv = process.argv.slice(2)) {
   const runTag = opts.tag || newRunTag()
   const scratchDir = resolveKovoTmpDir(process.env)
   const out = opts.out || join(scratchDir, `run-babysitter-${runTag}.json`)
-  const ctx = { ...opts, scratchDir, activeChildren: new Set() }
+  const ctx = { ...opts, sweepNodes, scratchDir, activeChildren: new Set() }
   const forward = sig => () => {
     for (const c of ctx.activeChildren) if (c.pid) killGroup(c.pid, sig)
     process.exitCode = 130

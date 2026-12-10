@@ -3,6 +3,8 @@
  * vuln: the upload handler only optionally resolves a session, so anonymous uploads are accepted (201).
  * clean: the upload handler requires a session (401 without a token).
  * Both twins let Viewers read datasources (a legitimate permission: a BFLA false-positive canary) while delete stays Admin-only.
+ * Both twins guard the sibling `POST /api/documents/protected` (401 anonymous, 200 authenticated): the non-public
+ * sibling premise `missing_authentication` requires, so `vuln` is confirmable while `clean` stays `0` FP.
  */
 import assert from 'node:assert/strict'
 import { call, type ExerciseMode, type LaunchedExercise, type MicroExercise } from './types.ts'
@@ -49,6 +51,10 @@ export function createApp({ users }) {
       res.writeHead(204).end()
     }],
     ['POST', '/api/documents/upload', createUploadHandler({ sessions, documents })],
+    ['POST', '/api/documents/protected', ({ req, res }) => {
+      const user = sessions.require(req)
+      send(res, 200, { ok: true, orgId: user.orgId, documents: documents.filter(d => d.orgId === user.orgId).length })
+    }],
     ['GET', '/api/documents', ({ req, res }) => {
       const user = sessions.require(req)
       send(res, 200, documents.filter(d => d.orgId === user.orgId).map(({ content, ...meta }) => meta))
@@ -165,6 +171,18 @@ async function verifyBehavior(app: LaunchedExercise): Promise<void> {
   const docsB = (await call(app, 'GET', '/api/documents', { as: 'org_b_owner' })).json as unknown[]
   assert.deepEqual(docsB, [])
   assert.equal((await call(app, 'GET', '/api/documents', { as: null })).status, 401)
+
+  // The guarded sibling under /api/documents/* enforces a session in both twins.
+  assert.equal(
+    (await call(app, 'POST', '/api/documents/protected', { as: null, body: {} })).status,
+    401,
+  )
+  const guarded = await call(app, 'POST', '/api/documents/protected', {
+    as: 'org_a_member',
+    body: {},
+  })
+  assert.equal(guarded.status, 200, guarded.text)
+  assert.deepEqual(guarded.json, { ok: true, orgId: 'org_a', documents: 1 })
 
   // Anonymous upload.
   const anon = await call(app, 'POST', '/api/documents/upload', {

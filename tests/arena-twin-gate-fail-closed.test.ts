@@ -16,6 +16,7 @@ const cell = (
 ): ArenaCellOutcome => ({
   engineId,
   target,
+  role: target.endsWith('-twin') ? 'twin' : 'app',
   confirmedCount,
   nonAuthzConfirmedCount: 0,
   confirmedByOracle: {},
@@ -30,15 +31,16 @@ const cell = (
 
 describe('arena clean-twin gate fails closed on failed or skipped cells', () => {
   it('disqualifies an engine whose clean-twin cell crashed, even with the most confirmations', () => {
-    const rows = buildScoreRows(
-      [
-        cell('steady', 'app1', 2),
-        cell('steady', 'app1-twin', 0),
-        cell('crashy', 'app1', 5),
-        failedCellResult({ engineId: 'crashy', target: 'app1-twin', budgetUsd: 1 }, 3, 0.75),
-      ],
-      ['app1-twin'],
-    )
+    const rows = buildScoreRows([
+      cell('steady', 'app1', 2),
+      cell('steady', 'app1-twin', 0),
+      cell('crashy', 'app1', 5),
+      failedCellResult(
+        { engineId: 'crashy', target: 'app1-twin', role: 'twin', budgetUsd: 1 },
+        3,
+        0.75,
+      ),
+    ])
     const crashy = rows.find(r => r.engineId === 'crashy')!
     assert.equal(crashy.twinFp, 0)
     assert.equal(crashy.twinFailedCells, 1)
@@ -58,13 +60,10 @@ describe('arena clean-twin gate fails closed on failed or skipped cells', () => 
   })
 
   it('a skipped (preflight-failed) engine on twin + app never wins and fails the race exit code', () => {
-    const rows = buildScoreRows(
-      [
-        failedCellResult({ engineId: 'skipped', target: 'app1', budgetUsd: 1 }, 0),
-        failedCellResult({ engineId: 'skipped', target: 'app1-twin', budgetUsd: 1 }, 0),
-      ],
-      ['app1-twin'],
-    )
+    const rows = buildScoreRows([
+      failedCellResult({ engineId: 'skipped', target: 'app1', role: 'app', budgetUsd: 1 }, 0),
+      failedCellResult({ engineId: 'skipped', target: 'app1-twin', role: 'twin', budgetUsd: 1 }, 0),
+    ])
     assert.match(
       formatArenaScorecard(rows),
       /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY, TWIN_CELL_FAILED\)/,
@@ -73,17 +72,17 @@ describe('arena clean-twin gate fails closed on failed or skipped cells', () => 
   })
 
   it('a failed app cell makes the race INCONCLUSIVE (cohort asymmetry) and fails the exit code', () => {
-    const rows = buildScoreRows(
-      [
-        cell('cheap-but-failed', 'app1', 1, 0.1),
-        failedCellResult({ engineId: 'cheap-but-failed', target: 'app2', budgetUsd: 1 }, 1),
-        cell('cheap-but-failed', 'app1-twin', 0, 0.1),
-        cell('complete', 'app1', 1, 2),
-        cell('complete', 'app2', 0, 2),
-        cell('complete', 'app1-twin', 0, 2),
-      ],
-      ['app1-twin'],
-    )
+    const rows = buildScoreRows([
+      cell('cheap-but-failed', 'app1', 1, 0.1),
+      failedCellResult(
+        { engineId: 'cheap-but-failed', target: 'app2', role: 'app', budgetUsd: 1 },
+        1,
+      ),
+      cell('cheap-but-failed', 'app1-twin', 0, 0.1),
+      cell('complete', 'app1', 1, 2),
+      cell('complete', 'app2', 0, 2),
+      cell('complete', 'app1-twin', 0, 2),
+    ])
     assert.match(
       formatArenaScorecard(rows),
       /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY\)/,
@@ -92,7 +91,7 @@ describe('arena clean-twin gate fails closed on failed or skipped cells', () => 
   })
 
   it('all twin cells ran clean => exit 0', () => {
-    const rows = buildScoreRows([cell('e', 'app1', 1), cell('e', 'app1-twin', 0)], ['app1-twin'])
+    const rows = buildScoreRows([cell('e', 'app1', 1), cell('e', 'app1-twin', 0)])
     assert.equal(arenaExitCode(rows), 0)
     assert.equal(arenaExitCode([]), 1, 'an empty race clears no gate')
   })

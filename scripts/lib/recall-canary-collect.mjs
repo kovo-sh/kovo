@@ -10,19 +10,11 @@
  * Results are linked to their call through `toolCallId` (or `toolName`); only prove-call results yield rejects.
  * Only counts and code-shaped strings (`CODE_RE`) ever leave SQLite — never bodies, scripts, or free text.
  */
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-} from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { safeJsonParse } from '../../src/server/core/ports/store-primitives.ts'
+import { snapshotDataDir } from './data-dir-snapshot.mts'
 import { jsonObjectsIn, parsePreflightResult } from './script-schemas.mts'
 
 export { jsonObjectsIn }
@@ -263,48 +255,12 @@ export function parsePreflightReport({ code, stdout, error } = {}) {
   }
 }
 
-/** Top-level data-dir files the snapshot carries besides `kovo.sqlite` (profile breaker metadata). */
-const SNAPSHOT_EXTRA_FILES = Object.freeze(['.model-profile-failures.json'])
-
 /**
- * Ephemeral, owner-only preflight data dir under `scratchRoot`: `kovo.sqlite` copied through a read-only
- * `VACUUM INTO` (consistent even mid-write under WAL) plus the regular files of `credentials/` at mode 600.
- * Nothing else is copied, so `process-lock*` is never read or touched. `cleanup()` removes the whole dir.
+ * Ephemeral, owner-only preflight data dir under `scratchRoot` (the shared lock-free `snapshotDataDir`): never the
+ * live dir or its `process-lock*`. `cleanup()` removes the whole dir.
  */
 export function snapshotPreflightDataDir(sourceDir, scratchRoot) {
-  mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
-  const dir = mkdtempSync(join(scratchRoot, 'recall-canary-preflight-'))
-  chmodSync(dir, 0o700)
-  const cleanup = () => rmSync(dir, { recursive: true, force: true })
-  try {
-    const db = join(sourceDir, 'kovo.sqlite')
-    if (existsSync(db)) {
-      const dest = join(dir, 'kovo.sqlite')
-      const src = new DatabaseSync(db, { readOnly: true })
-      try {
-        src.exec(`VACUUM INTO '${dest.replaceAll("'", "''")}'`)
-      } finally {
-        src.close()
-      }
-      chmodSync(dest, 0o600)
-    }
-    const copy = (from, to) => {
-      copyFileSync(from, to)
-      chmodSync(to, 0o600)
-    }
-    for (const f of SNAPSHOT_EXTRA_FILES)
-      if (existsSync(join(sourceDir, f))) copy(join(sourceDir, f), join(dir, f))
-    const creds = join(sourceDir, 'credentials')
-    if (existsSync(creds)) {
-      mkdirSync(join(dir, 'credentials'), { mode: 0o700 })
-      for (const e of readdirSync(creds, { withFileTypes: true }))
-        if (e.isFile()) copy(join(creds, e.name), join(dir, 'credentials', e.name))
-    }
-  } catch (err) {
-    cleanup()
-    throw err
-  }
-  return { dir, cleanup }
+  return snapshotDataDir(sourceDir, scratchRoot, 'recall-canary-preflight-')
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -33,6 +33,7 @@ import { persistWorkspaceProfileFailureMeta, readWorkspaceProfileFailureMap } fr
 import type { Store } from '../../store.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
+import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 
 export { computeCredentialEndpointPin, normalizeModelEndpoint } from './model-settings-credentials.ts'
 
@@ -94,7 +95,7 @@ export function resolveCredentialsDir(
     accessSync(resolved, constants.R_OK | constants.X_OK)
     return { dir: resolved, isOverride: true }
   }
-  const dir = join(directory, 'credentials')
+  const dir = kovoCredentialsDir(directory)
   const st = assertNotSymlinkIfExists(dir, 'credentials directory')
   if (st && !st.isDirectory()) {
     throw new Error('The workspace credentials path is not a directory.')
@@ -172,7 +173,7 @@ export function inspectModelProfileLoad(storage: Store = defaultStore()): ModelP
       errors: [err instanceof Error ? err.message : String(err)],
     }
   }
-  const localCredDir = resolve(join(storage.directory, 'credentials'))
+  const localCredDir = resolve(kovoCredentialsDir(storage.directory))
   const useLocalFallbackLedger = credTarget.isOverride && localCredDir !== credTarget.dir
   let localLedger: Map<string, string> | null = null
   if (useLocalFallbackLedger) {
@@ -498,7 +499,7 @@ function resolveEffectiveKey(
   if (ledgerPin !== undefined && !pinsEqual(ledgerPin, requestedPin)) {
     throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
   }
-  const localCredDir = resolve(join(storage.directory, 'credentials'))
+  const localCredDir = resolve(kovoCredentialsDir(storage.directory))
   if (credTarget.isOverride && localCredDir !== credTarget.dir) {
     const localLedger = readPinLedgerFromDir(localCredDir)
     const localPin = localLedger.get(assertSafeCredentialId(existing.credentialId))
@@ -689,7 +690,7 @@ export function deleteModelProfile(profileId: string, storage: Store = defaultSt
   if (!row) throw new Error('Model profile not found.')
   storage.modelProfileRows.delete(row.id)
   transientFailures.delete(row.id)
-  try { unlinkSync(join(storage.directory, 'credentials', row.credentialId)) } catch { /* ignore */ }
+  try { unlinkSync(join(kovoCredentialsDir(storage.directory), row.credentialId)) } catch { /* ignore */ }
   try { unlinkSync(credentialPinPath(storage.directory, row.credentialId)) } catch { /* ignore */ }
   try {
     updatePinLedger(storage.directory, pins => { pins.delete(row.credentialId) })

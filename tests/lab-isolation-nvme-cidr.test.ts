@@ -15,6 +15,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
+import { resolveKovoPaths } from '../src/server/core/config/kovo-paths.ts'
 import {
   LabRunner,
   labStateDir,
@@ -114,8 +115,13 @@ test('kovo scratch root is disk-backed under ~/.cache/kovo/tmp, owner-only, and 
     assert.equal(isRamTmp(real), false, 'scratch root never lands on /tmp tmpfs')
   assert.equal(
     labStateDir({}),
-    join(real, 'kovo-lab-state'),
-    'crash-recovery records left os.tmpdir()',
+    resolveKovoPaths({}).labStateDir,
+    'crash-recovery records resolve via kovo-paths',
+  )
+  assert.equal(
+    labStateDir({}).startsWith(real + sep),
+    false,
+    'crash-recovery records left scratch / tmp',
   )
   assert.equal(labStateDir({ KOVO_LAB_STATE_DIR: '/srv/kovo-state' }), '/srv/kovo-state')
 })

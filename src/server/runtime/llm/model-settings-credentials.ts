@@ -13,6 +13,7 @@ import {
 import type { Stats } from 'node:fs'
 import { join } from 'node:path'
 import type { ProviderSettings } from '../../../domain.ts'
+import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 
 // M-15 credential endpoint pins + HMAC-authenticated pin ledger (filesystem-only; no storage imports).
 
@@ -76,7 +77,7 @@ export function assertNotSymlinkIfExists(path: string, label: string): Stats | n
 }
 
 export function ensureCredentialsDir(directory: string): string {
-  const dir = join(directory, 'credentials')
+  const dir = kovoCredentialsDir(directory)
   const existing = assertNotSymlinkIfExists(dir, 'credentials directory')
   if (existing && !existing.isDirectory()) {
     throw new Error('The workspace credentials path is not a directory.')
@@ -105,7 +106,7 @@ function readPinHmacKeyFromDir(credDir: string): Buffer | null {
 }
 
 function loadOrCreatePinHmacKey(directory: string, createIfMissing: boolean): Buffer | null {
-  const dir = join(directory, 'credentials')
+  const dir = kovoCredentialsDir(directory)
   const existing = readPinHmacKeyFromDir(dir)
   if (existing) return existing
   if (!createIfMissing) return null
@@ -226,7 +227,7 @@ export function updatePinLedger(
 
 export function credentialPinPath(directory: string, credentialId: string): string {
   const safeId = assertSafeCredentialId(credentialId)
-  return join(directory, 'credentials', `${safeId}.pin`)
+  return join(kovoCredentialsDir(directory), `${safeId}.pin`)
 }
 
 export function readCredentialPinFromDir(

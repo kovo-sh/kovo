@@ -1,0 +1,171 @@
+/**
+ * Rung-1 guard for `ORACLE_SPEC_REGISTRY` (C48 W0): the registry is the one oracle manifest. Routes, catalog
+ * dialects and mint kinds are derived from it 1:1, `parseProveJsonPath` is the one JSON path grammar, the
+ * signed_url_upload_policy / protocol_state sub-oracles are routable and documented, and browser_exec stays pinned.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  ORACLE_SPEC_REGISTRY,
+  parseProveJsonPath,
+  ROUTE_ORACLE_SPECS,
+  SDK_MINT_SPECS,
+} from '../src/server/verify/coding-prove/index.ts'
+import {
+  ALLOWED_MINT_KINDS,
+  DEFAULT_PROVE_DIALECTS_CATALOG,
+  parseProveDialectsCatalog,
+  PROVE_DIALECTS_SCHEMA,
+} from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
+import {
+  CANONICAL_PROVE_ORACLES,
+  describeOracles,
+  oracleNotRoutableHint,
+  resolveOracleRoute,
+} from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { REGISTERED_V8_FAMILIES } from '../src/server/oracle-spec.ts'
+
+describe('ORACLE_SPEC_REGISTRY bijection', () => {
+  it('route specs map 1:1 onto ORACLE_ROUTES / describeOracles() in table order', () => {
+    const routeNames = ORACLE_SPEC_REGISTRY.filter(s => s.kind === 'route').map(
+      s => s.canonicalName,
+    )
+    assert.deepEqual(routeNames, [...CANONICAL_PROVE_ORACLES])
+    assert.deepEqual(
+      describeOracles().map(d => d.canonical),
+      routeNames,
+    )
+    for (const d of describeOracles()) {
+      const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === d.canonical)!
+      assert.equal(d.spec, spec)
+      assert.deepEqual(d.aliases, spec.aliases)
+      assert.equal(d.settlement, spec.settlement)
+      assert.deepEqual(
+        d.dialects.map(x => x.id),
+        spec.modes.map(m => m.dialectId),
+        `${d.canonical} dialects are exactly its registry modes`,
+      )
+      for (const n of [d.canonical, ...d.aliases]) assert.equal(resolveOracleRoute(n), d, n)
+    }
+  })
+
+  it('catalog dialects are the registry modes; mint kinds are the dialect-premise SDK mints', () => {
+    const modes = ROUTE_ORACLE_SPECS.flatMap(s => s.modes.map(m => m.dialectId))
+    assert.deepEqual(
+      DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(d => d.id),
+      modes,
+    )
+    const premise = Object.entries(SDK_MINT_SPECS)
+      .filter(([, v]) => v.dialectPremise)
+      .map(([k]) => k)
+    assert.deepEqual([...ALLOWED_MINT_KINDS].sort(), premise.sort())
+    assert.equal(SDK_MINT_SPECS.booleanOperands.returns, 'record')
+    assert.ok(!ALLOWED_MINT_KINDS.has('booleanOperands'))
+  })
+
+  it('cross_tenant_write carries the tenancy write / delete dialects (no empty tenancy parent)', () => {
+    const write = resolveOracleRoute('cross_tenant_write')!
+    assert.deepEqual(
+      write.dialects.map(d => d.mode),
+      ['write', 'delete'],
+    )
+    assert.deepEqual(
+      resolveOracleRoute('tenancy_canary')!.dialects.map(d => d.mode),
+      ['read'],
+    )
+    assert.equal(resolveOracleRoute('singleton_subresource_write'), write)
+  })
+
+  it('lists every registered v8 family beside the routes', () => {
+    const v8 = ORACLE_SPEC_REGISTRY.filter(s => s.kind === 'v8_family').map(s => s.canonicalName)
+    assert.deepEqual(v8, [...REGISTERED_V8_FAMILIES])
+    assert.ok(v8.includes('economic_conservation'))
+  })
+})
+
+describe('required oracles are routable and documented', () => {
+  const documented = (name: string): void => {
+    const route = resolveOracleRoute(name)
+    assert.ok(route, `${name} routable`)
+    assert.ok(route.spec.summary.length > 0, `${name} summary`)
+    const m = route.spec.modes.find(x => x.mode === name) ?? route.spec.modes[0]
+    assert.ok(m, `${name} has a mode contract`)
+    assert.ok(m.requiredRoles.length > 0, `${name} roles`)
+    assert.ok(m.exampleScript.includes('kovo.'), `${name} example`)
+    for (const [, path] of m.exampleScript.matchAll(/'(\/[^']*)'/g))
+      assert.match(path!, /^\/(?:srv\/)?fixture-[a-d]\b/, `${name} neutral route ${path}`)
+  }
+
+  it('browser_exec / xss_* stay an unrouted pinned gap (no host sink-nonce mint yet)', () => {
+    const names = new Set(
+      ORACLE_SPEC_REGISTRY.flatMap(o => [
+        o.canonicalName,
+        ...(o.kind === 'route' ? o.aliases : []),
+      ]),
+    )
+    for (const name of ['browser_exec', 'xss_stored', 'xss_reflected', 'xss_dom']) {
+      assert.equal(resolveOracleRoute(name), null, name)
+      assert.ok(!names.has(name), name)
+    }
+    assert.ok(!Object.hasOwn(SDK_MINT_SPECS, 'browserExecNonce'))
+  })
+
+  it('signed_url_upload_policy and the five protocol_state sub-oracles', () => {
+    const signed = resolveOracleRoute('signed_url_upload_policy')!
+    assert.equal(signed.settlement, 'signed_url_upload_policy')
+    assert.ok(signed.spec.summary.length > 0 && (signed.note ?? '').includes('kovo.args.mintedUrl'))
+    const ps = resolveOracleRoute('protocol_state')!
+    for (const sub of [
+      'jwt_oauth_bypass',
+      'csrf_bypass',
+      'serial_twin_race',
+      'authority_twin_mass_assign',
+      'step_up_bypass',
+    ]) {
+      assert.equal(resolveOracleRoute(sub), ps, sub)
+      assert.ok(
+        ps.dialects.some(d => d.mode === sub),
+        sub,
+      )
+      documented(sub)
+    }
+  })
+
+  it('a mint-free dialect still needs an anonymous denied control', () => {
+    const row = {
+      id: 'x',
+      oracle: 'auth_bypass',
+      mode: 'm',
+      mintKinds: [],
+      requiresAnonControl: false,
+    }
+    assert.throws(
+      () => parseProveDialectsCatalog({ schema: PROVE_DIALECTS_SCHEMA, dialects: [row] }),
+      /anonymous denied control/,
+    )
+  })
+
+  it('not-routable hint names the closest route with its registry contract', () => {
+    const hint = oracleNotRoutableHint('cross_tenant_raed')
+    assert.match(hint, /Closest match for "cross_tenant_raed": cross_tenant_read \(/)
+    assert.match(hint, /read roles: victimSetup, probe\)/)
+  })
+})
+
+describe('parseProveJsonPath', () => {
+  it('accepts RFC 6901, dotted and array forms identically', () => {
+    for (const raw of ['/a/0/b', 'a.0.b', ['a', '0', 'b']] as const)
+      assert.deepEqual(parseProveJsonPath(raw), ['a', '0', 'b'])
+  })
+
+  it('unescapes RFC 6901 ~1 / ~0 and keeps dots inside pointer segments', () => {
+    assert.deepEqual(parseProveJsonPath('/a~1b/c~0d/e.f'), ['a/b', 'c~d', 'e.f'])
+  })
+
+  it('fails closed on empty, whitespace, bad escape and non-string input', () => {
+    for (const bad of ['', '/', 'a..b', '/a//b', 'a. b', '/a~2', []])
+      assert.throws(() => parseProveJsonPath(bad), TypeError, JSON.stringify(bad))
+    assert.throws(() => parseProveJsonPath([1] as unknown as string[]), TypeError)
+  })
+})

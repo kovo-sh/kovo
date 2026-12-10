@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   copyFileSync,
   mkdirSync,
@@ -8,6 +9,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -34,12 +36,21 @@ function gateFixture(t: TestContext) {
     'fixture',
   )
   git('update-ref', 'HEAD', head)
-  mkdirSync(join(repo, 'scripts'))
+  mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
   mkdirSync(join(repo, 'bin'))
   mkdirSync(join(repo, 'node_modules/.bin'), { recursive: true })
+  // tsc-seed.mts only installs a seed whose TS version matches this checkout's node_modules/typescript.
+  symlinkSync(
+    fileURLToPath(new URL('../node_modules/typescript', import.meta.url)),
+    join(repo, 'node_modules/typescript'),
+  )
   copyFileSync(
     new URL('../scripts/worker-gate.sh', import.meta.url),
     join(repo, 'scripts/worker-gate.sh'),
+  )
+  copyFileSync(
+    new URL('../scripts/lib/tsc-seed.mts', import.meta.url),
+    join(repo, 'scripts/lib/tsc-seed.mts'),
   )
   writeFileSync(
     join(repo, 'scripts/run-static-checks.ts'),
@@ -96,6 +107,7 @@ exec "$GATE_TEST_NODE" "$GATE_TEST_TSC" "$@"
     { mode: 0o755 },
   )
   const home = join(repo, 'home')
+  const scratchTmp = join(repo, 'scratch')
   const cacheDir = join(repo, 'cache', 'nested')
   const cache = join(cacheDir, 'gate-tsc.tsbuildinfo')
   const local = join(repo, '.kovo/tsc.tsbuildinfo')
@@ -108,7 +120,7 @@ exec "$GATE_TEST_NODE" "$GATE_TEST_TSC" "$@"
         ...process.env,
         HOME: home,
         PATH: [join(repo, 'bin'), process.env.PATH].join(delimiter),
-        KOVO_TMPDIR: join(repo, 'scratch'),
+        KOVO_TMPDIR: scratchTmp,
         KOVO_GATE_FULL: '1',
         KOVO_GATE_SHARD_NODES: '0',
         KOVO_GATE_TSC_CACHE: cache,
@@ -123,7 +135,7 @@ exec "$GATE_TEST_NODE" "$GATE_TEST_TSC" "$@"
     })
     assert.ifError(result.error)
     assert.deepEqual(
-      readdirSync(join(home, '.cache', 'kovo', 'tmp')),
+      readdirSync(scratchTmp).filter(entry => entry.startsWith('kovo-worker-gate-')),
       [],
       'per-run logs are cleaned up',
     )
@@ -165,8 +177,18 @@ test('preflight seeds from the shared cache, retries cold, and only publishes a 
   assert.equal(good, readFileSync(local, 'utf8'))
   assert.equal(attempts(), 'cold\n')
 
+  // A seed whose origin sidecar is intact (sha256 re-stamped) but that the compiler itself rejects.
+  const writeCorruptSeed = () => {
+    const raw = JSON.stringify({ ...JSON.parse(good), gateFixtureCorrupt: true })
+    const origin = JSON.parse(readFileSync(`${cache}.origin.json`, 'utf8'))
+    writeFileSync(cache, raw)
+    writeFileSync(
+      `${cache}.origin.json`,
+      JSON.stringify({ ...origin, sha256: createHash('sha256').update(raw).digest('hex') }),
+    )
+  }
   rmSync(local)
-  writeFileSync(cache, JSON.stringify({ ...JSON.parse(good), gateFixtureCorrupt: true }))
+  writeCorruptSeed()
   const corruptInode = statSync(cache).ino
   const recovered = run()
   assert.equal(recovered.status, 0, recovered.output)
@@ -177,10 +199,13 @@ test('preflight seeds from the shared cache, retries cold, and only publishes a 
   assert.equal(attempts(), 'cold\nwarm\ncold\n')
   assert.notEqual(statSync(cache).ino, corruptInode, 'refresh replaces the cache by rename')
   assert.equal(readFileSync(cache, 'utf8'), good)
-  assert.deepEqual(readdirSync(cacheDir), ['gate-tsc.tsbuildinfo'])
+  assert.deepEqual(readdirSync(cacheDir).sort(), [
+    'gate-tsc.tsbuildinfo',
+    'gate-tsc.tsbuildinfo.origin.json',
+  ])
 
   assert.equal(readFileSync(`${local}.sha`, 'utf8').trim(), head)
-  writeFileSync(cache, JSON.stringify({ ...JSON.parse(good), gateFixtureCorrupt: true }))
+  writeCorruptSeed()
   const localWarm = run()
   assert.equal(localWarm.status, 0, localWarm.output)
   assert.doesNotMatch(localWarm.output, /rejected the seeded buildinfo|retrying once/)

@@ -38,9 +38,9 @@
 
 import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolveLocalPath } from './lib/kovo-paths.mts'
 import { timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import {
   CAPACITY_WAIT_REASONS,
@@ -55,6 +55,7 @@ import {
   validateRemoteRepoDir,
 } from './pool-scheduler.mjs'
 import { createInflightLedger } from './lib/run-batch-leases.mjs'
+import { rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
 import { admitPending, createWaitReporter } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger }
@@ -349,7 +350,7 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
 export function resolveLogDir(opts, env = process.env) {
   if (opts.logDir) return resolve(opts.logDir)
   if (env.KOVO_DISPATCH_LOG_DIR?.trim()) return resolve(env.KOVO_DISPATCH_LOG_DIR.trim())
-  return join(env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'), 'worker-logs')
+  return join(resolveLocalPath('state', { node: null, env }), 'worker-logs')
 }
 
 /** Batch exit code: first failing code; else 42 if any handoff; else 0. */
@@ -768,8 +769,8 @@ export function runBatch(opts, deps = {}) {
         if (!job.timedOut && job.remoteBundleDispatch && poolMode === 'auto' && code === REMOTE_UNREACHABLE_EXIT_CODE && !job.fellBackLocal && pool) {
           job.fellBackLocal = true
           stderr.write(`[run-batch] REMOTE_FALLBACK_LOCAL job=${job.name} host=${node?.host ?? node?.name ?? 'remote'} (ssh unreachable)\n`)
-          ledger.remove(job)
-          ledger.place(job, { force: pool.localNode }) // re-lease on local before relaunching there
+          // Shared with pool-exec's --node auto fallback: release the dead node's lease, then force one on local.
+          rehomeLeaseToLocal({ release: () => ledger.remove(job), placeLocal: () => ledger.place(job, { force: pool.localNode }) })
           start(job, { node: pool.localNode })
           return
         }

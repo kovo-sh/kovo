@@ -35,8 +35,8 @@ import {
   DEFAULT_REMOTE_REPO_DIR,
   DEFAULT_SSH_TIMEOUT_MS,
   MIN_HEADROOM,
+  PRELUDE_POOL_ENV,
   PoolConfigError,
-  REMOTE_PATH_PREFIX,
   REMOTE_UNREACHABLE_EXIT_CODE,
   SSH_KILL_GRACE_MS,
   USAGE_EXIT_CODE,
@@ -53,6 +53,7 @@ import {
   validateRemoteRepoDir,
   validateSha,
 } from './pool-scheduler.mjs'
+import { remotePrelude, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import {
   DEFAULT_LEASE_TTL_SEC,
   acquireLease,
@@ -60,6 +61,8 @@ import {
   heartbeatLease,
   releaseLease,
 } from './pool-daemon.mjs'
+import { forceLocalLease, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
+import { runTagEnv } from './lib/pool-run-tag.mts'
 import { artifactExit, buildArtifactStageScript, parsePullArtifact, pullLocalArtifacts, pullRemoteArtifacts } from './lib/pool-artifact-pull.mjs'
 import { MIRROR_ENV, buildMirrorHydrateScript, ensureMirror, mirrorDirExpr, parseMirrorSpec } from './lib/oss-mirror-cache.mjs'
 
@@ -261,6 +264,7 @@ export function buildRemoteExecScript({
   poolEnv = {},
   artifacts = [],
   mirror = null,
+  layout = {},
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validSha = validateSha(sha, 'sha')
@@ -270,11 +274,16 @@ export function buildRemoteExecScript({
   }
   const transferRef = `refs/kovo-transfer/${runId}`
   const envExports = Object.entries(poolEnv)
-    .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k))
+    .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k) && !PRELUDE_POOL_ENV.has(k))
     .map(([k, v]) => `export ${k}=${shellQuote(v)}`)
   const lines = [
     'set -eu',
-    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    // Identity from poolEnv (runRemoteCommand always sets it); a bare script fails closed at run time instead.
+    ...remotePrelude({
+      nodeName: poolEnv.KOVO_POOL_NODE ?? null,
+      jobKind: poolEnv.KOVO_POOL_JOB_KIND ?? null,
+      layout: { ...layout, repo: remoteRepoDir },
+    }),
     `REMOTE_REPO=${repoExpr}`,
     `REMOTE_TMP=${shellQuote(remoteTmp)}`,
     'WT="$REMOTE_TMP/wt"',
@@ -421,7 +430,9 @@ async function runRemoteCommand({
   stderr,
   deps = {},
 }) {
-  const targetRepoDir = validateRemoteRepoDir(remoteRepoDir ?? env.KOVO_REMOTE_REPO_DIR ?? DEFAULT_REMOTE_REPO_DIR)
+  // After placement: --remote-repo > the placed node's layout.repo > KOVO_REMOTE_REPO_DIR > canonical (one registry read).
+  const target = resolveRemoteTarget({ host, nodeName: nodeName ?? null, remoteRepoDir, env, loadPool: deps.loadPool ?? loadPoolConfig })
+  const targetRepoDir = target.repoDir
   const execCmd = deps.execFile ?? execFilePromise
   const streamCmd = deps.spawnStreaming ?? spawnStreaming
   const sshBin = deps.sshBin ?? env.KOVO_SSH_BIN ?? 'ssh'
@@ -434,7 +445,8 @@ async function runRemoteCommand({
   }
   const headSha = validateSha(rev.stdout.trim(), 'sha')
 
-  const preflightRes = await sshProbe(host, buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: headSha }), { sshTimeoutMs })
+  const preflightScript = buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: headSha, layout: target.layout })
+  const preflightRes = await sshProbe(host, preflightScript, { sshTimeoutMs })
   const preflight = preflightRes.code === 0 ? parseRemotePreflight(preflightRes.stdout) : null
   if (!preflight) {
     return { ok: false, exitCode: REMOTE_UNREACHABLE_EXIT_CODE, fallbackLocal: true, reason: 'ssh_unreachable', error: preflightRes.error }
@@ -514,7 +526,8 @@ async function runRemoteCommand({
     const commandShell = formatCommandForShell(commandArgs)
     const poolEnv = {
       ...extraEnv,
-      KOVO_POOL_NODE: nodeName ?? host,
+      ...runTagEnv(env), // the babysitter's tag-scoped remote abort sweep matches this env
+      KOVO_POOL_NODE: target.nodeName,
       KOVO_POOL_HOST: host,
       KOVO_POOL_REMOTE: '1',
       KOVO_POOL_JOB_KIND: jobKind,
@@ -530,6 +543,7 @@ async function runRemoteCommand({
       poolEnv,
       artifacts,
       mirror,
+      layout: target.layout,
     })
     const runRes = await streamCmd(
       sshBin,
@@ -561,6 +575,10 @@ async function runRemoteCommand({
   }
 }
 
+// The lease's owner PID (this process) exits next, so the ledger prunes an unreleased lease anyway.
+const warnRelease = (stderr, err) =>
+  stderr?.write?.(`[pool-exec] warn: lease release failed (${err?.code ?? err?.message ?? err})\n`)
+
 /**
  * Execute a command transparently on the compute pool with cross-room leasing, heartbeats,
  * optional dirty-patch shipping, clean remote teardown, and exact exit-code propagation.
@@ -587,7 +605,7 @@ export async function runPoolExec({
   stderr = process.stderr,
   deps = {},
 } = {}, commandArgs = []) {
-  resolveProfile(job)
+  const profile = resolveProfile(job)
   if (!Array.isArray(commandArgs) || commandArgs.length === 0) {
     throw new PoolConfigError('runPoolExec requires a non-empty command array')
   }
@@ -686,6 +704,13 @@ export async function runPoolExec({
 
     if (!remoteRes.ok && remoteRes.fallbackLocal && node === 'auto') {
       stderr?.write?.(`[pool-exec] remote ${lease.node} unreachable (${remoteRes.reason}); falling back to local\n`)
+      const remoteLeaseId = lease.leaseId
+      lease = await rehomeLeaseToLocal({ // run-batch REMOTE_FALLBACK_LOCAL parity: never run local on the dead node's lease
+        release: () => Promise.resolve(releaseFn(remoteLeaseId, leaseRef)).catch(err => warnRelease(stderr, err)),
+        placeLocal: () => forceLocalLease({ env, jobKind: job, caller, ttlSec, profile }),
+      })
+      Object.assign(leaseRef, { via: lease.via, ledger: lease.ledger })
+      if (!lease.ok) return { ok: false, exitCode: 1, node: 'local', remote: false, fallbackLocal: true, reason: lease.reason }
       const res = await runLocalJob(commandArgs, localJob)
       return {
         ...res,
@@ -701,10 +726,7 @@ export async function runPoolExec({
   } finally {
     if (hbTimer) clearInterval(hbTimer)
     if (lease?.leaseId) {
-      await Promise.resolve(releaseFn(lease.leaseId, leaseRef)).catch((err) => {
-        // The lease's owner PID (this process) exits next, so the ledger prunes it anyway.
-        stderr?.write?.(`[pool-exec] warn: lease release failed (${err?.code ?? err?.message ?? err})\n`)
-      })
+      await Promise.resolve(releaseFn(lease.leaseId, leaseRef)).catch(err => warnRelease(stderr, err))
     }
   }
 }
@@ -815,7 +837,7 @@ export async function selectFastTestsPoolTarget({
   if (env?.CI === 'true' || env?.CI === '1') {
     return { usePool: false, reason: 'ci_disabled' }
   }
-  const targetRepoDir = validateRemoteRepoDir(remoteRepoDir ?? env?.KOVO_REMOTE_REPO_DIR ?? DEFAULT_REMOTE_REPO_DIR)
+  if (remoteRepoDir) validateRemoteRepoDir(remoteRepoDir)
 
   let nodesWithHeadroom = null
   if (deps.getDaemonStatus !== null) {
@@ -858,6 +880,14 @@ export async function selectFastTestsPoolTarget({
     }
   }
 
+  // Resolved after placement: --remote-repo > the chosen node's layout.repo > KOVO_REMOTE_REPO_DIR > canonical.
+  const targetRepoDir = resolveRemoteTarget({
+    host: remoteNode.host ?? remoteNode.name,
+    nodeName: remoteNode.name,
+    remoteRepoDir,
+    env: env ?? {},
+    loadPool: () => [remoteNode],
+  }).repoDir
   const nm = await probeRemoteNodeModules(remoteNode.host ?? remoteNode.name, {
     remoteRepoDir: targetRepoDir,
     sshTimeoutMs,

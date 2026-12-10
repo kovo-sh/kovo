@@ -10,6 +10,7 @@ import {
   parseBoundedBudgetEnv,
 } from './run-safety-budgets-bounds.ts'
 import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
+import type { KovoConcurrencyTopology } from '../ports/kovo-scan-runtime.ts'
 
 /** Workload budget tables owned by `run-safety-budgets.ts`. */
 export type WorkloadBudgetTables = Pick<
@@ -358,6 +359,64 @@ export function createAdaptiveWorkerConcurrencyWith(
     },
     noteActive,
   }
+}
+
+/** Worker-concurrency rows of `run-safety-budgets.ts` the Root Agent sub-worker topology is sized from. */
+export type SubWorkerTopologyTables = Pick<
+  WorkloadBudgetTables,
+  'RUN_WORKER_CONCURRENCY_DEFAULTS' | 'RUN_WORKER_CONCURRENCY_HARD_CEILINGS'
+>
+
+export interface ResolvedMaxSubWorkers {
+  /** Total agents including the Root Agent (>= 1). */
+  readonly maxAgents: number
+  /** Concurrent sub-workers the Root may spawn: `maxAgents - 1` (`0` = solo Root, `spawn_worker` refuses). */
+  readonly maxChildren: number
+  readonly source: 'explicit_override' | 'max_agents' | 'scaled'
+  /** True when an operator value exceeded the hard agent ceiling (`maxWorkerConcurrency + 1`) and was clamped. */
+  readonly clamped: boolean
+}
+
+/** A configured topology count: a finite integer >= 1 (malformed operator input fails fast, never ignored). */
+function topologyCount(field: string, value: number | undefined): number | undefined {
+  if (value === undefined) return undefined
+  if (!Number.isInteger(value) || value < 1)
+    throw new RangeError(`concurrencyTopology.${field} must be an integer >= 1 (got ${value})`)
+  return value
+}
+
+/**
+ * Root Agent sub-worker ceiling: `explicitOverride` (total agents) > `min(scaled, maxAgents)`, where the scaled
+ * child count is the lanes BOTH the USD budget (`usdPerInitialLane`) and the run window (`secPerInitialLane`) afford
+ * (zero when either cannot afford one lane; unbounded inputs only stop at `maxScaled`). Always clamped to the
+ * `maxWorkerConcurrency` hard ceiling; `max_children = max_agents - 1`. Pure.
+ */
+export function resolveMaxSubWorkers(
+  concurrencyTopology: KovoConcurrencyTopology | undefined,
+  budgetUsd: number | undefined,
+  durationSec: number | undefined,
+  tables: SubWorkerTopologyTables,
+): ResolvedMaxSubWorkers {
+  const d = tables.RUN_WORKER_CONCURRENCY_DEFAULTS
+  const hardMaxAgents = tables.RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1
+  const explicit = topologyCount('explicitOverride', concurrencyTopology?.explicitOverride)
+  const cap = topologyCount('maxAgents', concurrencyTopology?.maxAgents)
+  const lanes = (amount: number, perLane: number): number =>
+    amount > 0 ? Math.floor(amount / perLane + 1e-9) : Number.POSITIVE_INFINITY
+  const scaledChildren = Math.min(
+    d.maxScaled,
+    lanes(finiteNonNegative(budgetUsd), d.usdPerInitialLane),
+    lanes(finiteNonNegative(durationSec), d.secPerInitialLane),
+  )
+  const requested = explicit ?? Math.min(1 + scaledChildren, cap ?? Number.POSITIVE_INFINITY)
+  const maxAgents = Math.min(requested, hardMaxAgents)
+  const source =
+    explicit !== undefined
+      ? 'explicit_override'
+      : cap !== undefined && cap <= 1 + scaledChildren
+        ? 'max_agents'
+        : 'scaled'
+  return { maxAgents, maxChildren: maxAgents - 1, source, clamped: maxAgents < requested }
 }
 
 export interface ResolvedV9GlobalTurnBudget {

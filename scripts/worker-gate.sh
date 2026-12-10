@@ -9,6 +9,8 @@
 # Path-scoped fast lanes (fail-closed):
 #   docs-only: documentation and skill paths run hygiene, format, and review checks.
 #   scripts-only: script and test paths run static checks, incremental tsc, and selected suites.
+#   tests-only: a scripts-only diff confined to tests/**; additionally skips the strict-scope typecheck job
+#     unless a changed file falls under a tsconfig.strict.json / tsconfig.scripts.json include.
 #   full: all other diffs, unknown or empty diffs, explicit full requests, and gate shards.
 #   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
@@ -320,8 +322,10 @@ gate_parallelism_plan() {
     GATE_FAST_JOBS="$KOVO_FAST_TEST_JOBS"
     GATE_FAST_JOBS_SOURCE="env"
   elif (( GATE_LOW_CPU == 1 )) || [[ "${KOVO_POOL_REMOTE:-0}" == "1" && "${KOVO_POOL_JOB_KIND:-}" == *-gate ]]; then
-    # Gate leased on a headless pool node (pool-exec env): min(24, cpus - 4), still <= 1 job / 1.5 GiB.
-    reserve=$(( cpus / 4 )); (( GATE_LOW_CPU == 1 )) || reserve=4
+    # Headless pool-node gate (pool-exec env): min(24, cpus - (max(4, cpus/4) + 2)) keeps cores free for the
+    # single-threaded tsc + strict-scope typecheckers; still <= 1 job / 1.5 GiB.
+    reserve=$(( cpus / 4 ))
+    if (( GATE_LOW_CPU == 0 )); then (( reserve >= 4 )) || reserve=4; reserve=$(( reserve + 2 )); fi
     (( reserve >= 1 )) || reserve=1
     GATE_FAST_JOBS=$(( cpus - reserve ))
     (( GATE_FAST_JOBS >= 2 )) || GATE_FAST_JOBS=2
@@ -394,6 +398,8 @@ SCOPE_MODE=full
 SCOPE_REASON="could not resolve gate scope"
 RUN_TSC=1
 RUN_UNWIRED=1
+RUN_STRICT_SCOPE=1
+TESTS_ONLY=0
 FAST_TEST_MODE=full
 CHANGED_FILE_COUNT=0
 SCOPED_TEST_FILES=()
@@ -420,9 +426,24 @@ const git = (...args) => execFileSync('git', ['--literal-pathspecs', ...args], {
 const decode = (raw) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
 const gitText = (...args) => decode(git(...args)).trim();
 const full = (reason, baseRef = null, changedFiles = []) => ({
-  mode: 'full', reason, baseRef, changedFiles, runTsc: true, runUnwired: true,
+  mode: 'full', reason, baseRef, changedFiles, runTsc: true, runUnwired: true, runStrictScope: true, testsOnly: false,
   fastTestMode: 'full', scopedTestFiles: [],
 });
+// Pure tests/** diffs leave the strict-scope programs' inputs unchanged unless a changed file falls under one of their
+// include globs (literal prefix before the first wildcard). Unreadable configs or inherited includes fail closed (run).
+function strictScopeInputTouched(files) {
+  return ['tsconfig.strict.json', 'tsconfig.scripts.json'].some((config) => {
+    let include;
+    try {
+      ({ include } = JSON.parse(readFileSync(join(root, config), 'utf8')));
+    } catch (err) {
+      return err?.code !== 'ENOENT';
+    }
+    if (!Array.isArray(include)) return true;
+    const prefixes = include.map((glob) => String(glob).split(/[*?{[]/)[0]);
+    return files.some((file) => prefixes.some((prefix) => file.startsWith(prefix)));
+  });
+}
 
 function paths(raw) {
   if (raw.length === 0) return [];
@@ -491,7 +512,7 @@ async function classify() {
       );
       return {
         ...full('documentation and skill paths', baseRef, changedFiles),
-        mode: 'docs-only', runTsc: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
+        mode: 'docs-only', runTsc: false, runStrictScope: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
         fastTestMode: 'skip', markdownFiles, briefFiles,
       };
     }
@@ -523,9 +544,11 @@ async function classify() {
       selected.add(file);
     }
     const scoped = selected.size > 0 && !unpaired;
+    const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
     return {
       ...full('script and test paths' + (unpaired ? '; no paired suite for ' + unpaired : ''), baseRef, changedFiles),
       mode: 'scripts-only', fastTestMode: scoped ? 'scoped' : 'full', scopedTestFiles: scoped ? [...selected].sort() : [],
+      testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
       scriptLintFiles: changedFiles.filter((file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file)),
     };
   } catch {
@@ -553,6 +576,7 @@ function render(plan) {
       'PREFLIGHT_TEST_FILES=' + array(pf.selectedTests), 'PREFLIGHT_DEFERRED_COUNT=' + pf.deferredTests.length] : []),
     'SCOPE_MODE=' + sh(plan.mode), 'SCOPE_REASON=' + sh(plan.reason), 'SCOPE_BASE=' + sh(plan.baseRef ?? ''),
     'RUN_TSC=' + Number(plan.runTsc), 'RUN_UNWIRED=' + Number(plan.runUnwired),
+    'RUN_STRICT_SCOPE=' + Number(plan.runStrictScope), 'TESTS_ONLY=' + Number(plan.testsOnly),
     'FAST_TEST_MODE=' + sh(plan.fastTestMode), 'CHANGED_FILE_COUNT=' + plan.changedFiles.length,
     'SCOPED_TEST_FILES=' + array(plan.scopedTestFiles), 'MARKDOWN_FILES=' + array(plan.markdownFiles),
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
@@ -567,14 +591,15 @@ EOF
   fi
   eval "$SCOPE_PLAN"
 elif (( PRINT_PLAN == 1 )); then
-  printf '%s\n' '{"mode":"full","runTsc":true,"runUnwired":true,"fastTestMode":"full","scopedTestFiles":[]}'
+  printf '%s%s\n' '{"mode":"full","runTsc":true,"runUnwired":true,"runStrictScope":true,"testsOnly":false,' \
+    '"fastTestMode":"full","scopedTestFiles":[]}'
   exit 0
 fi
 
-# Build-artifact consumers: suites that read build/server|build/client (or lazily `npm run build`
-# themselves). Only these, plus check-prod-deps (scans build/server/**), need the SSR/client bundle.
+# Build-artifact consumers (+ check-prod-deps): suites reading build/server|client or running `npm run build`, and
+# every tests/ui/** suite (boots the built server, so a tests/**-only diff still prebuilds on a clean worktree).
 test_needs_build() {
-  case "$1" in tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
+  case "$1" in tests/ui/*|tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
   grep -Eq "build/(server|client)|npm run build|['\"]build['\"]" "$1" 2>/dev/null
 }
 FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
@@ -665,7 +690,8 @@ step "gate scope"
 echo "mode=${SCOPE_MODE} (${SCOPE_REASON})"
 case "$SCOPE_MODE" in
   docs-only) echo "worker-gate: FAST_LANE=docs-only (files=$CHANGED_FILE_COUNT)";;
-  scripts-only) echo "worker-gate: FAST_LANE=scripts-only (files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})";;
+  scripts-only) echo "worker-gate: FAST_LANE=$( (( TESTS_ONLY == 1 )) && echo tests || echo scripts)-only" \
+    "(files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})";;
   full) echo "worker-gate: FAST_LANE=full";;
 esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
@@ -677,8 +703,7 @@ if (( PREFLIGHT == 1 )); then
     "build-consumer ${PREFLIGHT_BUILD_DEFERRED}) — ${PREFLIGHT_TEST_REASON}"
 fi
 
-GATE_LOG_ROOT="$HOME/.cache/kovo/tmp"
-mkdir -p "$GATE_LOG_ROOT" && GATE_LOG_DIR="$(mktemp -d "$GATE_LOG_ROOT/kovo-worker-gate-XXXXXX")" || exit 2
+GATE_LOG_DIR="$(mktemp -d "$KOVO_TMPDIR/kovo-worker-gate-XXXXXX")" || exit 2
 
 # Every background check runs in its OWN process group (`set -m` while forking) so fail-fast can
 # kill a whole subtree (run-fast-tests.sh -> node --test -> suites) with one `kill -- -<pgid>`.
@@ -812,6 +837,7 @@ TSC_CACHE_DIR="${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}"
 TSC_CACHE_FILE="${KOVO_TSC_CACHE_FILE:-${TSC_CACHE_DIR}/main.tsbuildinfo}"
 TSC_GATE_CACHE_FILE="${KOVO_GATE_TSC_CACHE:-${TSC_CACHE_DIR}/gate-tsc.tsbuildinfo}"
 TSC_LOCAL_BUILDINFO="${ROOT}/.kovo/tsc.tsbuildinfo"
+TSC_SEED_MTS="$(dirname -- "$GATE_SELF")/lib/tsc-seed.mts"
 TSC_INCREMENTAL="${KOVO_TSC_INCREMENTAL:-1}"
 TSC_SEEDED=0
 TSC_PREPARE_RC=0
@@ -843,42 +869,9 @@ tsc_should_seed() {
   [[ -f "$TSC_CACHE_FILE" ]] && [[ ! -f "$TSC_LOCAL_BUILDINFO" || "$TSC_CACHE_FILE" -nt "$TSC_LOCAL_BUILDINFO" ]] \
     && ! tsc_local_warm "$TSC_CACHE_FILE"
 }
-# Rebase dependency paths when worktrees share node_modules at different relative depths.
+# Install a host seed re-anchored onto this worktree's realpaths (exact `.origin.json` mapping, TS version check).
 tsc_seed_buildinfo() {
-  node - "$ROOT" "$1" "$TSC_LOCAL_BUILDINFO" <<'EOF' 2>/dev/null
-const fs = require('node:fs');
-const path = require('node:path');
-const [rootDir, seedFile, localFile] = process.argv.slice(2);
-const raw = fs.readFileSync(seedFile, 'utf8');
-const data = JSON.parse(raw);
-if (!data || typeof data !== 'object' || !Array.isArray(data.fileNames) || data.fileNames.length === 0
-    || typeof data.version !== 'string' || data.version.length === 0) {
-  process.exit(1);
-}
-const localDir = path.dirname(localFile);
-const toPosix = (p) => p.split(path.sep).join('/');
-const nmPath = path.join(rootDir, 'node_modules');
-const wnmPath = path.join(rootDir, 'worker', 'node_modules');
-const nmRel = fs.existsSync(nmPath) ? toPosix(path.relative(localDir, fs.realpathSync(nmPath))) : null;
-const wnmRel = fs.existsSync(wnmPath) ? toPosix(path.relative(localDir, fs.realpathSync(wnmPath))) : null;
-if (nmRel || wnmRel) {
-  data.fileNames = data.fileNames.map((entry) => {
-    if (typeof entry !== 'string') return entry;
-    if (wnmRel) {
-      const wm = entry.match(/^(?:\.\.\/)+.*?(?:^|\/)worker\/node_modules(\/.*)$/);
-      if (wm) return `${wnmRel}${wm[1]}`;
-    }
-    if (nmRel) {
-      const nm = entry.match(/^(?:\.\.\/)+.*?(?:^|\/)node_modules(\/.*)$/);
-      if (nm) return `${nmRel}${nm[1]}`;
-    }
-    return entry;
-  });
-}
-const tmpFile = `${localFile}.tmp.${process.pid}`;
-fs.writeFileSync(tmpFile, JSON.stringify(data));
-fs.renameSync(tmpFile, localFile);
-EOF
+  node "$TSC_SEED_MTS" install --root "$ROOT" --local "$TSC_LOCAL_BUILDINFO" "$1" >/dev/null
 }
 
 tsc_clear_buildinfo() {
@@ -935,11 +928,9 @@ run_typecheck_incremental() {
   tsc_clear_buildinfo && "${tsc[@]}"
 }
 
+# Publish the local buildinfo (+ `.origin.json` sidecar, + `.sha` stamp when given) via scripts/lib/tsc-seed.mts.
 tsc_publish_buildinfo() {
-  local cache="$1" tmp="$1.tmp.$$"
-  mkdir -p -- "$(dirname -- "$cache")" && cp -- "$TSC_LOCAL_BUILDINFO" "$tmp" && mv -fT -- "$tmp" "$cache" && return 0
-  rm -f -- "$tmp"
-  return 1
+  node "$TSC_SEED_MTS" publish --root "$ROOT" --from "$TSC_LOCAL_BUILDINFO" --to "$1" ${2:+--sha "$2"}
 }
 
 tsc_pid=""
@@ -1072,8 +1063,10 @@ prebuild_harvest() {
 # Static checks start after the fast suites so the longest (LPT-first) suites claim CPUs at t=0.
 (( SHARD_K > 1 )) || static_checks_launch
 # C31 W2 scoped strict typecheck: own background job beside tsc (scripts/lib/gate-strict-scope.sh).
-if (( SHARD_K == 1 )) && [[ "$SCOPE_MODE" != "docs-only" && -f scripts/lib/gate-strict-scope.sh ]]; then
+if (( SHARD_K == 1 && RUN_STRICT_SCOPE == 1 )) && [[ "$SCOPE_MODE" != "docs-only" && -f scripts/lib/gate-strict-scope.sh ]]; then
   strict_scope_launch "$tsc_pid"
+elif (( SHARD_K == 1 && RUN_STRICT_SCOPE == 0 )) && [[ "$SCOPE_MODE" != "docs-only" ]]; then
+  phase_record SKIPPED "strict-scope typecheck ratchet (tests/**-only diff outside tsconfig.strict/scripts includes)"
 fi
 
 # Fail-fast supervisor: poll rc files; on the first static/tsc/unwired failure kill the fast-suite
@@ -1207,10 +1200,10 @@ else
       if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO"; then
         tsc_publish_buildinfo "$TSC_GATE_CACHE_FILE" || echo "typecheck: could not update gate cache" >&2
         git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
-        if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" \
-          && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]] \
-          && tsc_publish_buildinfo "$TSC_CACHE_FILE" 2>/dev/null; then
-          cp "${TSC_LOCAL_BUILDINFO}.sha" "${TSC_CACHE_FILE}.sha" 2>/dev/null || rm -f "${TSC_CACHE_FILE}.sha"
+        if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" && -s "${TSC_LOCAL_BUILDINFO}.sha" \
+          && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]]; then
+          tsc_publish_buildinfo "$TSC_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha")" \
+            || echo "typecheck: could not update the main seed" >&2
         fi
       fi
     else

@@ -3,11 +3,13 @@
  * `kovo.mint('timingDose', { unitSeconds })` dose handle (dose 0); the host replays that request verbatim over the
  * mint's randomized interleaved dose schedule, swapping in a fresh dose literal per trial and timing every trial
  * itself, then relays the untouched kernel `evaluateTimingDose` verdict. The mechanism is the mint's catalog mode,
- * never a default. The script's return value and any script-measured timing are never consulted.
+ * never a default; each trial's dose wire provenance is the decoded request arg that varied across the replays.
+ * The script's return value and any script-measured timing are never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
+import { timingDoseTrials } from '../inline/timing-dose-carriers.ts'
 import { mintTimingDoseHandle, nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -49,19 +51,29 @@ export async function settleTimingDose(
 
   // Sequential host-timed trials: each replay is awaited before the next is sent, in schedule order.
   const trials: { seq: number; doseSeconds: number; latencyMs: number; exchangeId: string }[] = []
+  const sent: RecordedRoundExchange[] = []
   for (const doseSeconds of mint.schedule) {
     const dose = mintTimingDoseHandle(state, mint.mechanism, doseSeconds)
     const startedAt = performance.now()
     const ex = await replay(carrier, [[mint.handle, dose]])
     const latencyMs = performance.now() - startedAt
     trials.push({ seq: ex.seq, doseSeconds, latencyMs, exchangeId: ex.exchangeId })
+    sent.push(ex)
   }
 
+  // Host-sent wire bytes (dose literal substituted): the only arg varying across replays is the dose carrier.
   const out = dispatchNonAuthzCustody({
     family: 'timing_dose',
     input: {
       mechanism: mint.mechanism,
-      trials: trials.map(({ seq, doseSeconds, latencyMs }) => ({ seq, doseSeconds, latencyMs })),
+      trials: timingDoseTrials(
+        trials.map(({ seq, doseSeconds, latencyMs }, i) => ({
+          seq,
+          doseSeconds,
+          latencyMs,
+          req: sent[i]!,
+        })),
+      ),
     },
   })
   if (!out.confirmed) {

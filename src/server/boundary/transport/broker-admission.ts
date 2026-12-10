@@ -12,9 +12,10 @@ import type { NamedSecret } from '../../redact.ts'
 import {
   classifyTargetClass,
   classifyTargetLoadStatus,
-  PROBE_INDUCED_EXEMPT_HTTP_STATUSES,
+  resolveThrottleScope,
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
+  type ThrottleScope,
 } from '../../target-load-policy.ts'
 import { isApplicationErrorStatus } from './breaker-status-exemptions.ts'
 import {
@@ -34,11 +35,15 @@ import {
   type BrokerHttpRequest,
   BrokerThrottled,
   type GrantScopeCheck,
+  type OriginHealth,
   parseRetryAfterSeconds,
   type PublicAddress,
   routeCircuitKey,
   type RouteScope,
+  routeScopeLabel,
+  routeScopeTemplate,
   routeTemplateForPath,
+  type RouteThrottleHealth,
   toBrokerDenied,
 } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -47,6 +52,9 @@ const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
 
 /** Admission, load-shaping, and circuit-breaker layer of `RequestBroker`. */
 export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
+  /** Route-scoped 429 cooldowns (`routeCircuitKey` -> state); self-pruned once cooled down and out of the window. */
+  protected readonly routeThrottles = new Map<string, RouteThrottleHealth>()
+
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
     ...args: Parameters<RequestBroker['isEphemeralTokenAuthorized']>
@@ -118,12 +126,24 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
 
     if (statusClass === 'throttled') {
       const retryAfter = parseRetryAfterSeconds(meta?.headers, now)
-      if (retryAfter !== undefined && retryAfter > 0) {
-        state.retryAfterUntil = now + retryAfter * 1000
-      }
       const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
-      state.adaptiveRps = Math.max(1, Math.floor((state.adaptiveRps ?? configured) / 2))
-      state.errors429.push(now)
+      const routeTemplate = meta?.routeTemplate
+      const scope = this.recordRouteThrottle(origin, routeTemplate, retryAfter, now, windowMs)
+      if (scope === 'origin') {
+        if (retryAfter !== undefined && retryAfter > 0)
+          state.retryAfterUntil = now + retryAfter * 1000
+        state.adaptiveRps = Math.max(1, Math.floor((state.adaptiveRps ?? configured) / 2))
+      }
+      // Self-induced (exclusive burst holder) 429s never feed the shared origin 429 window.
+      if (scope !== 'self_induced') state.errors429.push(now)
+      const where =
+        scope === 'origin' || routeTemplate === undefined
+          ? `Target ${origin}`
+          : `Route ${routeScopeLabel(routeTemplate)} on ${origin}${scope === 'self_induced' ? ' (exclusive burst holder)' : ''}`
+      const rpsNote =
+        scope === 'origin'
+          ? `adaptiveRps=${state.adaptiveRps}/${configured}`
+          : `${scope}-scoped; origin adaptiveRps untouched`
       this.emitLoadEvent(
         {
           kind: 'broker.target_throttled',
@@ -133,16 +153,19 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           status,
           statusClass,
           ...(retryAfter !== undefined ? { retryAfterSec: retryAfter } : {}),
-          adaptiveRps: state.adaptiveRps,
+          ...(state.adaptiveRps !== undefined ? { adaptiveRps: state.adaptiveRps } : {}),
           configuredRps: configured,
+          ...(scope !== 'origin' && routeTemplate !== undefined
+            ? { routeTemplate: routeScopeTemplate(routeTemplate) }
+            : {}),
           reason:
             retryAfter !== undefined && retryAfter > 0
-              ? `Target ${origin} returned HTTP ${status} (Retry-After=${retryAfter}s; adaptiveRps=${state.adaptiveRps}/${configured}).`
-              : `Target ${origin} returned HTTP ${status} (adaptiveRps=${state.adaptiveRps}/${configured}).`,
+              ? `${where} returned HTTP ${status} (Retry-After=${retryAfter}s; ${rpsNote}).`
+              : `${where} returned HTTP ${status} (${rpsNote}).`,
         },
         meta?.storage,
       )
-      if (state.errors429.length >= threshold429) {
+      if (scope === 'origin' && state.errors429.length >= threshold429) {
         this.openOriginCircuit(
           origin,
           state,
@@ -226,7 +249,90 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         route.consecutiveOpens = 0
         route.openUntil = undefined
       }
+      const throttle = this.routeThrottles.get(routeCircuitKey(origin, meta.routeTemplate))
+      if (throttle && now >= throttle.retryAfterUntil) throttle.consecutive = 0
     }
+  }
+
+  /**
+   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (Retry-After, else the doubling circuit backoff; an
+   * exclusive burst holder honors Retry-After only) and decide the blast radius via `resolveThrottleScope`.
+   */
+  private recordRouteThrottle(
+    origin: string,
+    route: RouteScope | undefined,
+    retryAfterSec: number | undefined,
+    now: number,
+    windowMs: number,
+  ): ThrottleScope {
+    this.pruneRouteThrottles(now, windowMs)
+    const exclusiveHolder = this.isOriginExclusivelyHeld(origin)
+    if (route === undefined) {
+      return resolveThrottleScope({
+        exclusiveHolder,
+        routeKnown: false,
+        distinctThrottledTemplates: 0,
+      })
+    }
+    const key = routeCircuitKey(origin, route)
+    const entry: RouteThrottleHealth = this.routeThrottles.get(key) ?? {
+      origin,
+      template: routeScopeTemplate(route),
+      retryAfterUntil: 0,
+      lastAmbient429At: Number.NEGATIVE_INFINITY,
+      consecutive: 0,
+    }
+    entry.consecutive += 1
+    if (!exclusiveHolder) entry.lastAmbient429At = now
+    const cooldownMs =
+      retryAfterSec !== undefined
+        ? retryAfterSec * 1000
+        : exclusiveHolder
+          ? 0
+          : this.cooldownMs(entry.consecutive)
+    entry.retryAfterUntil = Math.max(entry.retryAfterUntil, now + cooldownMs)
+    this.routeThrottles.set(key, entry)
+    const templates = new Set<string>()
+    for (const t of this.routeThrottles.values()) {
+      if (t.origin === origin && now - t.lastAmbient429At < windowMs) templates.add(t.template)
+    }
+    return resolveThrottleScope({
+      exclusiveHolder,
+      routeKnown: true,
+      distinctThrottledTemplates: templates.size,
+    })
+  }
+
+  /** Drop route throttles whose cooldown elapsed and whose last ambient 429 left the window (bounds the map). */
+  private pruneRouteThrottles(now: number, windowMs: number): void {
+    for (const [key, t] of this.routeThrottles) {
+      if (now >= t.retryAfterUntil && now - t.lastAmbient429At >= windowMs)
+        this.routeThrottles.delete(key)
+    }
+  }
+
+  /** Retry-After admission wait (ms) for one dial: the origin-wide deadline or THIS route's own 429 cooldown. */
+  protected retryAfterWaitMs(
+    origin: string,
+    state: OriginHealth,
+    route: RouteScope | undefined,
+    now: number,
+  ): number {
+    const routeUntil =
+      route !== undefined
+        ? (this.routeThrottles.get(routeCircuitKey(origin, route))?.retryAfterUntil ?? 0)
+        : 0
+    return Math.max(0, Math.max(state.retryAfterUntil ?? 0, routeUntil) - now)
+  }
+
+  override resetCircuit(origin?: string): void {
+    super.resetCircuit(origin)
+    if (origin === undefined) {
+      this.routeThrottles.clear()
+      return
+    }
+    for (const [key, t] of this.routeThrottles)
+      if (t.origin === origin) this.routeThrottles.delete(key)
   }
 
   protected toAdmissionRequest(
