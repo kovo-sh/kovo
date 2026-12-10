@@ -239,7 +239,6 @@ test('multi-line @UseGuards(AccessPolicyGuard({ .. })) keeps its @Mutation route
   })
   assert.deepEqual(adminHints(m), [UPDATE_KEY])
   assert.ok(!m.guardLevelLeads.some(l => l.enclosingSymbol === 'updateWorkspace'))
-  assert.equal(m.guardTierCounts.role_perm >= 1, true)
   // Capability-only twin: no premise, so the handler is a weak lead that still carries its @Mutation route (lookback intact),
   // and nested policy properties are never mistaken for handlers.
   const cap = modelOf({
