@@ -132,7 +132,7 @@ RUN chmod 0755 /opt/kovo-worker/bin \
   && for mode in http prove; do ln -sf /usr/local/bin/kovo-cli "/usr/local/bin/kovo-${mode}"; done \
   && chmod 0755 /opt/kovo-examples \
   && chmod 0444 /opt/kovo-examples/*.json \
-  && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq 2 \
+  && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq "$(ls /opt/kovo-examples/*.json | wc -l)" \
   && rg --version >/dev/null && jq --version >/dev/null && python3 --version >/dev/null \
   && sg --version >/dev/null && opengrep --version >/dev/null \
   && test "$(printf '{"a":1}' | jq -r .a)" = 1 \

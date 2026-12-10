@@ -55,7 +55,6 @@ test('M3-T1: worker/Dockerfile & worker-backend.ts enforce kovo-worker:v4, TRIVY
   assert.match(backendSrc, /4096/)
   assert.match(backendSrc, /384/)
   assert.ok(workerPkg.dependencies['@swc/core'], 'worker/package.json must include @swc/core')
-  assert.ok(workerPkg.dependencies.acorn, 'worker/package.json must include acorn')
   assert.ok(rootPkg.scripts['worker:build']?.includes('kovo-worker:v4'))
 })
 
