@@ -19,6 +19,7 @@
  * `liveRunScope` / `deferRunCleanup`, so they are LIFO-disposed when the run completes, aborts, or throws.
  */
 import { RunScope } from './core/fx/run-scope.ts'
+import { isDeletedRunRaceError, RunNotFoundError } from './core/ports/oob-drain.ts'
 
 export type RunDisposerFn = (runId: string) => void
 
@@ -209,7 +210,8 @@ export interface SettlementResult<T = void> {
   readonly error?: string
 }
 
-const RUN_NOT_FOUND_RE = /\brun\s+not\s+found\b|foreign\s+key\s+constraint\s+failed|\bno\s+such\s+run\b/i
+/** Canonical Kovo-minted message; matches a `RunNotFoundError` that lost its class across a boundary. */
+const RUN_NOT_FOUND_MESSAGE = new RunNotFoundError().message
 const ASSIGNMENT_NOT_FOUND_RE = /\b(?:assignment|worker)\s+not\s+found\b/i
 const STORE_CLOSED_RE = /database(?:\s+connection)?\s+is\s+not\s+open|sqlite_misuse|store(?:\s+is)?\s+closed|connection\s+closed/i
 const ALREADY_TERMINAL_RE = /already\s+(?:terminal|complete|completed|canceled|cancelled|failed|stopped|settled)|cannot\s+(?:park|resume|settle)\s+an?\s+assignment\s+in\s+state\s+(?:complete|failed|canceled)/i
@@ -229,7 +231,7 @@ export function classifyKnownSettlementRace(error: unknown): KnownSettlementRace
   if (error instanceof Error && error.name === 'AbortError') return 'aborted'
   const msg = formatSettlementError(error)
   if (STORE_CLOSED_RE.test(msg)) return 'store_closed'
-  if (RUN_NOT_FOUND_RE.test(msg)) return 'run_not_found'
+  if (isDeletedRunRaceError(error) || msg === RUN_NOT_FOUND_MESSAGE) return 'run_not_found'
   if (ASSIGNMENT_NOT_FOUND_RE.test(msg)) return 'assignment_not_found'
   if (ALREADY_TERMINAL_RE.test(msg)) return 'already_terminal'
   if (ABORTED_RE.test(msg)) return 'aborted'
