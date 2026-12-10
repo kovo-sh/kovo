@@ -56,7 +56,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
-import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
+import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
+import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
 import { startPostMergeReview } from './lib/post-merge-review.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
@@ -404,6 +405,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
+ *   wrapGate(gate) => gate (speculative train: reuse an exact base+tree speculative verdict, observe the head tip)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
@@ -415,6 +417,8 @@ export async function runMergeBatch(rawOpts, deps = {}) {
   return held.acquired ? held.value : lockUnavailableSummary(repo, rawOpts, held.reason)
 }
 
+const stateDirOf = (o) => o.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo')
+
 async function runBatch(rawOpts, deps, buildCache) {
   const envHooks = consumeMergeHookEnv()
   const repo = rawOpts.repo
@@ -423,14 +427,14 @@ async function runBatch(rawOpts, deps, buildCache) {
     push: (!!rawOpts.push || envHooks.push) && process.env.KOVO_MERGE_NO_PUSH !== '1',
     syncWarmFarm: !!rawOpts.syncWarmFarm || envHooks.syncWarmFarm,
     dryRun: !!rawOpts.dryRun,
-    stateDir: rawOpts.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
+    stateDir: stateDirOf(rawOpts),
     opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1', integration: !!rawOpts.integration,
     buildCache,
   }
   opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
   const now = deps.now || Date.now
   const t0 = now()
-  const gate = deps.gate || makeDefaultGate(opts, { shardedGate: runShardedRemoteGate })
+  const gate = (deps.wrapGate || ((g) => g))(deps.gate || makeDefaultGate(opts, { shardedGate: runShardedRemoteGate }))
   const remotePlacement = !process.env.KOVO_MERGE_BATCH_GATE_CMD && opts.remoteGate !== 'off'
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())
@@ -529,7 +533,8 @@ async function runBatch(rawOpts, deps, buildCache) {
       baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}),
       branches: built.included.map((b) => b.name),
     })
-    return { group: built.included, baseSha, tip: built.tip, pass: !!g.ok,
+    // gatedTip: a reused speculative verdict lands its exact gated commit (same base + tree, checked by the wrapper).
+    return { group: built.included, baseSha, tip: g.gatedTip || built.tip, pass: !!g.ok,
       unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
   }
   const opusNote = (b) => {
@@ -718,25 +723,22 @@ export function parseArgs(argv) {
 }
 
 /**
- * Rolling-train consumer: atomically claim every ready queue ticket, run ONE batch pinned to the claimed
- * SHAs, then settle each claim from its verdict. A crash before verdicts returns the claims to the queue.
+ * Rolling-train consumer: atomically claim every ready queue ticket, run ONE batch pinned to the claimed SHAs,
+ * settle each claim from its verdict, and speculatively gate the next claimable batch on this batch's tip while
+ * it gates (scripts/lib/merge-train-speculative.mts). A crash before verdicts returns the claims to the queue.
  */
 export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
-  const claimed = dequeueReadyBatch(queueOpts)
-  if (!claimed.length) {
-    return { base: o.base || 'main', dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
-      opusFindings: [], queue: { dequeued: 0, settled: null } }
-  }
-  const pins = Object.fromEntries(claimed.map((c) => [c.branch, c.sha]))
-  const opusReviewShas = Object.fromEntries(claimed.filter((c) => c.opusReviewSha).map((c) => [c.branch, c.opusReviewSha]))
-  let s
-  try {
-    s = await runMergeBatch({ ...o, branches: claimed.map((c) => c.branch), pins, opusReviewShas }, deps)
-  } catch (err) {
-    releaseClaims(claimed, queueOpts)
-    throw err
-  }
-  return { ...s, queue: { dequeued: claimed.length, settled: applyBatchResults(claimed, s.results, { ...queueOpts, mainSha: s.baseSha }) } }
+  const repo = resolve(o.repo || git(process.cwd(), ['rev-parse', '--show-toplevel']).out)
+  const base = o.base || 'main'
+  const stateDir = stateDirOf(o)
+  const gate = deps.gate || makeDefaultGate({ repo, base, remoteGate: o.remoteGate || 'auto', stateDir, dryRun: !!o.dryRun },
+    { shardedGate: runShardedRemoteGate })
+  const treeOf = (r, sha) => git(r, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true }).out
+  const queue = { applyBatchResults, claimableCount, dequeueReadyBatch, releaseClaims }
+  const io = { runMergeBatch, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'), ...deps.speculative }
+  const s = await runSpeculativeBatches({ ...o, repo, base }, deps, queueOpts, io)
+  return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
+    opusFindings: [], queue: { dequeued: 0, settled: null } }
 }
 
 async function main(argv) {
