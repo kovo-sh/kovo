@@ -598,8 +598,10 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
     control: { target: '/api/v1/export?view=a', options: { as: 'member_a', capability: tokCap as never } },
     variant: { target: '/api/v1/export?view=b', options: { as: 'member_a', capability: { handle: tokCap.handle } } },
   })
-  assert.equal(diff.exchanges.control[0]?.status, 200)
-  assert.equal(diff.exchanges.variant[0]?.status, 200)
+  // `{ target, options }` arms are not the canonical request-object shape: the host rejects before sending.
+  assert.equal(diff.ok, false)
+  assert.equal((diff as unknown as { code?: string }).code, 'invalid_prove_args')
+  assert.equal(diff.exchanges, undefined)
 
   const race = await ctx.prove_race_burst({
     requests: [
@@ -614,8 +616,8 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
     control: { target: '/api/v1/export', options: { as: 'member_a' } },
     probe: { target: '/api/v1/export', options: { as: 'member_a', capability: { handle: tokCap.handle } } },
   })
-  assert.equal(inj.control.status, 403)
-  assert.equal(inj.probe.status, 200)
+  assert.equal(inj.ok, false)
+  assert.equal((inj as unknown as { code?: string }).code, 'invalid_prove_args')
 
   const sum = await ctx.prove_signed_url_mint({
     control: { target: '/api/v1/export', options: { as: 'member_a' } },

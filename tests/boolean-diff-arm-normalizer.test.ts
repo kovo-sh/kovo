@@ -331,19 +331,6 @@ describe('boolean-diff-arm-normalizer unit behavior', () => {
     assert.equal(jsonNorm.ok && jsonNorm.kind === 'host_pair' && jsonNorm.baseValue, 'slug-42')
   })
 
-  test('derives booleanBase from request-shaped booleanBase object', () => {
-    const norm = normOf({
-      booleanBase: jPost('real-99'),
-      baseline: jPost('{{boolBase}}'),
-      control: jPost('{{boolTrue}}'),
-      variant: jPost('{{boolFalse}}'),
-    })
-    assert.equal(norm.ok, true)
-    if (!norm.ok || norm.kind !== 'host_pair') return
-    assert.equal(norm.baseValue, 'real-99')
-    assert.deepEqual(armRefs(norm.args), WHOLE_LEAF)
-  })
-
   test('synthesizes missing baseline arm when booleanBase and true/false arms are present', () => {
     const norm = normOf({
       booleanBase: 'item_77',
@@ -565,8 +552,8 @@ describe('fail-closed unstamped boolean confirmation guard', () => {
       {
         mode: 'boolean',
         vulnClass: 'sqli_boolean',
-        control: `${QUERY_ROUTE}?ref=plain`,
-        variant: `${QUERY_ROUTE}?ref=alt`,
+        control: { path: `${QUERY_ROUTE}?ref=plain` },
+        variant: { path: `${QUERY_ROUTE}?ref=alt` },
       },
       'n',
     )) as Record<string, unknown>
@@ -604,9 +591,9 @@ describe('Mode D prove.differential preflight rejections', () => {
       const c1 = await runCase('mismatch', {
         persona: 'peer_member',
         booleanBase: 'item_77',
-        baseline: `${QUERY_ROUTE}?ref=other_99`,
-        control: `${QUERY_ROUTE}?ref={{boolTrue}}`,
-        variant: `${QUERY_ROUTE}?ref={{boolFalse}}`,
+        baseline: { path: `${QUERY_ROUTE}?ref=other_99` },
+        control: { path: `${QUERY_ROUTE}?ref={{boolTrue}}` },
+        variant: { path: `${QUERY_ROUTE}?ref={{boolFalse}}` },
       })
       assert.equal(c1.diff?.result?.rejectedBy, 'boolean_base_mismatch')
       assert.equal(c1.diff?.result?.parityDefect, 'baseline_base_value_mismatch')
@@ -616,9 +603,9 @@ describe('Mode D prove.differential preflight rejections', () => {
       const c2 = await runCase('priv', {
         persona: 'org_a_owner',
         booleanBase: 'item_77',
-        baseline: `${QUERY_ROUTE}?ref={{boolBase}}`,
-        control: `${QUERY_ROUTE}?ref={{boolTrue}}`,
-        variant: `${QUERY_ROUTE}?ref={{boolFalse}}`,
+        baseline: { path: `${QUERY_ROUTE}?ref={{boolBase}}` },
+        control: { path: `${QUERY_ROUTE}?ref={{boolTrue}}` },
+        variant: { path: `${QUERY_ROUTE}?ref={{boolFalse}}` },
       })
       assert.equal(c2.diff?.result?.rejectedBy, 'boolean_privileged_persona_forbidden')
       assert.notEqual(c2.diff?.result?.confirmed, true)
@@ -733,18 +720,18 @@ describe('generic loopback vulnerable vs clean twin (0 FP)', () => {
   test('real base derived from baseline arm (no booleanBase arg): confirms vulnerable twin, rejects clean twin', async () => {
     await assertTwinPair('item_77', {
       persona: 'peer_member',
-      baseline: `${QUERY_ROUTE}?ref=item_77`,
-      control: `${QUERY_ROUTE}?ref={{boolTrue}}`,
-      variant: `${QUERY_ROUTE}?ref={{boolFalse}}`,
+      baseline: { path: `${QUERY_ROUTE}?ref=item_77` },
+      control: { path: `${QUERY_ROUTE}?ref={{boolTrue}}` },
+      variant: { path: `${QUERY_ROUTE}?ref={{boolFalse}}` },
     })
   })
 
   test('embedded prefix around placeholders (ns:{{boolTrue}}/ns:{{boolFalse}}): confirms vulnerable twin, rejects clean twin', async () => {
     await assertTwinPair('ns:item_77', {
       persona: 'peer_member',
-      baseline: `${QUERY_ROUTE}?ref=ns:item_77`,
-      control: `${QUERY_ROUTE}?ref=ns:{{boolTrue}}`,
-      variant: `${QUERY_ROUTE}?ref=ns:{{boolFalse}}`,
+      baseline: { path: `${QUERY_ROUTE}?ref=ns:item_77` },
+      control: { path: `${QUERY_ROUTE}?ref=ns:{{boolTrue}}` },
+      variant: { path: `${QUERY_ROUTE}?ref=ns:{{boolFalse}}` },
     })
   })
 
@@ -768,8 +755,8 @@ describe('generic loopback vulnerable vs clean twin (0 FP)', () => {
       'item_77',
       {
         persona: 'peer_member',
-        control: `${QUERY_ROUTE}?ref=item_77%27%20AND%20%271%27%3D%271%27--`,
-        variant: `${QUERY_ROUTE}?ref=item_77%27%20AND%20%271%27%3D%272%27--`,
+        control: { path: `${QUERY_ROUTE}?ref=item_77%27%20AND%20%2712%27%3D%2712%27--` },
+        variant: { path: `${QUERY_ROUTE}?ref=item_77%27%20AND%20%2712%27%3D%2721%27--` },
       },
       { requireSingleQuote: true },
     )

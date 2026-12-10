@@ -1,10 +1,19 @@
 /**
  * Rung-1 suite for the strict canonical `prove.injection` / `prove.booleanDiff` argument schemas: canonical calls pass,
  * obsolete aliases and ambiguous shapes fail with one-line `invalid_prove_args` messages naming the canonical fields,
- * and arm identity / boolean base parity rejections hold.
+ * and arm identity / boolean base parity rejections hold. The host executors (`handleProveInjection` /
+ * `handleProveDifferential`) reach the schema through `prove-arg-intake.ts` and send zero requests on rejection, and
+ * the retired tolerant shapers stay deleted.
  */
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
+import {
+  handleProveDifferential,
+  handleProveInjection,
+  type ProveHandlerHost,
+} from '../src/server/verify-prove-handlers.ts'
 import {
   canonicalArmRequest,
   encodeQueryHashInPath,
@@ -436,5 +445,107 @@ describe('prove.booleanDiff canonical schema', () => {
       ),
       /exactly one form/,
     )
+  })
+})
+
+/** A host whose transport fails the test: intake rejections must never reach `runHttpExchange`. */
+function noTrafficHost(): { host: ProveHandlerHost; sent: () => number } {
+  let sent = 0
+  const fail = async (): Promise<never> => {
+    sent += 1
+    throw new Error('intake rejection must not send traffic')
+  }
+  const host: ProveHandlerHost = {
+    runId: 'run-prove-arg-intake',
+    transcript: new TranscriptStore(),
+    defaultOrigin: ORIGIN,
+    canaryBroker: undefined,
+    runHttpExchange: fail,
+    runOob: fail,
+    runRace: fail,
+    scrubRecord: <T>(v: T): T => v,
+  }
+  return { host, sent: () => sent }
+}
+
+describe('host executors validate worker args through the strict schema', () => {
+  for (const [label, run] of [
+    [
+      'prove.injection arm alias',
+      (h: ProveHandlerHost) =>
+        handleProveInjection(
+          h,
+          {
+            path: '/render',
+            controlArm: { query: { name: 'kovo' } },
+            probe: { query: { name: '{{expr}}' } },
+          },
+          'n',
+        ),
+    ],
+    [
+      'prove.injection snake_case worker marker',
+      (h: ProveHandlerHost) =>
+        handleProveInjection(h, { ...canonicalInjection, expected_output: 'marker' }, 'n'),
+    ],
+    [
+      'prove.booleanDiff bare-string arms',
+      (h: ProveHandlerHost) =>
+        handleProveDifferential(
+          h,
+          {
+            booleanBase: '7',
+            control: '/items?id={{boolTrue}}',
+            variant: '/items?id={{boolFalse}}',
+          },
+          'n',
+        ),
+    ],
+    [
+      'prove.booleanDiff single-template {{bool}} form',
+      (h: ProveHandlerHost) =>
+        handleProveDifferential(
+          h,
+          { method: 'GET', path: '/items', booleanBase: '7', query: { id: '{{bool}}' } },
+          'n',
+        ),
+    ],
+  ] as const) {
+    test(`${label} returns a typed invalid_prove_args record and sends no request`, async () => {
+      const { host, sent } = noTrafficHost()
+      const out = (await run(host)) as Record<string, unknown>
+      assert.equal(out.ok, false)
+      assert.equal(out.confirmed, false)
+      assert.equal(out.code, 'invalid_prove_args')
+      assert.equal(out.rejectedBy, 'invalid_prove_args')
+      assert.deepEqual(out.missingEvidence, ['canonical_prove_args'])
+      assert.deepEqual(out.claims, [])
+      assert.ok(typeof out.reason === 'string' && !/[\r\n]/.test(out.reason), String(out.reason))
+      assert.equal(sent(), 0)
+    })
+  }
+
+  test('a rejected call surfaces the route it named', async () => {
+    const { host } = noTrafficHost()
+    const out = (await handleProveInjection(
+      host,
+      {
+        path: '/render',
+        as: 'member',
+        control: { query: { q: 'a' } },
+        probe: { query: { q: '{{expr}}' } },
+      },
+      'n',
+    )) as Record<string, unknown>
+    assert.equal(out.endpoint, '/render')
+  })
+})
+
+describe('retired tolerant prove-arg shapers stay deleted', () => {
+  test('injection / boolean placeholder shaping modules do not exist', () => {
+    for (const retired of ['injection-arg-shaping.ts', 'boolean-diff-placeholder-shaping.ts']) {
+      const path = new URL(`../src/server/verify/inline/${retired}`, import.meta.url)
+      assert.equal(existsSync(path), false, `${retired} must stay deleted`)
+    }
   })
 })
