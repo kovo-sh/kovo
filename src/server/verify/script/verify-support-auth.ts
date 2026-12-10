@@ -10,6 +10,7 @@ import {
 } from '../../boundary/custody/derived.ts'
 import type { HostCredentialPlacement } from '../../host-fact-log.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import { fingerprintCookieJar } from '../../boundary/identity/cookie-ablation.ts'
 
 // ---------------------------------------------------------------------------
 // R3-H-5: Explicit host-derived wire auth placement stamp
@@ -28,19 +29,28 @@ export interface HostAuthPlacement extends HostCredentialPlacement {
 }
 
 const NON_AUTH_WIRE_HEADERS = new Set(['cookie', 'x-csrf-token', 'x-xsrf-token'])
-const AUTH_COOKIE_PICK_RE =
-  /(?:^|[._-])(?:sid|sess|session|sessionid|auth|token|jwt|access|identity|connect\.sid|jsessionid|phpsessid|asp\.net_sessionid)(?:$|[._-])/i
-const COSMETIC_COOKIE_PICK_RE =
-  /^(?:theme|locale|lang|tz|timezone|prefs?|ab_?test|ga|_ga|_gid|csrftoken|csrf[_-]?token|xsrf[_-]?token|_csrf)$/i
-
-function pickHostVaultCookieName(names: readonly string[]): string | null {
-  if (names.length === 0) return null
-  return (
-    names.find(n => AUTH_COOKIE_PICK_RE.test(n)) ??
-    names.find(n => !COSMETIC_COOKIE_PICK_RE.test(n)) ??
-    names[0] ??
-    null
-  )
+/** `CookieStrength` 2 (`opaque`, >= 48 entropy bits) or 3 (`jwt`): value carries a server-side identity. */
+const IDENTITY_COOKIE_STRENGTH = 2
+/**
+ * Authenticating cookie by custody + value, never by name: a lone host-bound (vault/jar) cookie is the
+ * carrier; among several, only the unique identity-strength wire value (`cookie-ablation.ts`) binds.
+ * Redacted / missing values or ties fail closed to `null`.
+ */
+function pickHostVaultCookieName(
+  names: readonly string[],
+  requestHeaders: Readonly<Record<string, string>> | null | undefined,
+): string | null {
+  if (names.length <= 1) return names[0] ?? null
+  const header = Object.entries(requestHeaders ?? {}).find(
+    ([k]) => k.toLowerCase() === 'cookie',
+  )?.[1]
+  if (!header) return null
+  const jar = fingerprintCookieJar(header)
+  const bound = names.filter(n => (jar.get(n)?.strength ?? 0) >= IDENTITY_COOKIE_STRENGTH)
+  if (bound.length === 0) return null
+  const top = Math.max(...bound.map(n => jar.get(n)!.strength))
+  const best = bound.filter(n => jar.get(n)!.strength === top)
+  return best.length === 1 ? best[0]! : null
 }
 
 /**
@@ -132,7 +142,7 @@ export function buildHostAuthPlacement(input: {
         ? 'cookie'
         : 'none'
   const authenticatingCookieName =
-    hasCookie && !mixed ? pickHostVaultCookieName(hostBoundCookies) : null
+    hasCookie && !mixed ? pickHostVaultCookieName(hostBoundCookies, input.requestHeaders) : null
 
   return Object.freeze({
     personaAuthKind,
