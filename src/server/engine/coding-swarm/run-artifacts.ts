@@ -11,6 +11,8 @@
  *     browser wire index (`wire-index.jsonl`, appended by every worker's WireTap) and archived page bundles
  *     (`bundles/<sha12>.{js,html}`, written by `kovo.fetchPageBundles`), so any worker can `rg` every live client
  *     bundle the run fetched. Without a workspace it is host-only `<scratch>/shared` (host paths, like all scratch).
+ *   - Generated SDK (`kovo.d.ts` + oracle `recipes.md`, `KOVO_SDK_DOCS`): read-only at `/kovo-sdk` in every workspace;
+ *     without one the read-only fallback serves the same `/kovo-sdk/<file>` paths from the same table (mode parity).
  *   - Builtin pipes (`kovo-run ... | jq ...`): the builtin output lands in `last-run.out` and the filter reads it in the
  *     sandbox (`cat /kovo-scratch/last-run.out | <filter>`); without a mount it travels inline, bounded by the
  *     registered `MAX_SHELL_COMMAND_BYTES`.
@@ -27,6 +29,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { ensureWorkerReadablePath } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
+import { KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { renderSandboxResult, usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
 
 /** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
@@ -159,7 +162,25 @@ export class WorkerScratch {
     return isAbsolute(p) && within(this.root, resolve(p))
   }
 
+  /** Unmounted only: `/kovo-sdk` (no container mounts it), served from the same `KOVO_SDK_DOCS` table. */
+  private isUnmountedSdkPath(p: string): boolean {
+    return !this.mounted && isAbsolute(p) && within(KOVO_SDK_DIR, resolve(p))
+  }
+
+  /** Paths only the host can serve (the read-only fallback): unmounted host scratch and the unmounted `/kovo-sdk`. */
+  servesHostSide(p: string): boolean {
+    return this.isHostPath(p) || this.isUnmountedSdkPath(p)
+  }
+
   private async readLines(p: string, start: number, end: number, repo: ReadOnlyRepo | null) {
+    if (this.isUnmountedSdkPath(p)) {
+      const name = relative(KOVO_SDK_DIR, resolve(p))
+      if (!Object.hasOwn(KOVO_SDK_DOCS, name)) throw new Error(`no such SDK doc: ${p}`)
+      return KOVO_SDK_DOCS[name]!()
+        .split('\n')
+        .slice(start - 1, end)
+        .join('\n')
+    }
     if (this.isHostPath(p)) {
       const lines = (await readFile(resolve(p), 'utf8')).split('\n')
       return lines.slice(start - 1, end).join('\n')
@@ -205,6 +226,13 @@ export class WorkerScratch {
     }
     const listings: string[] = []
     for (const path of paths.length > 0 ? paths : ['.']) {
+      if (this.isUnmountedSdkPath(path)) {
+        const name = relative(KOVO_SDK_DIR, resolve(path))
+        if (name === '') listings.push(Object.keys(KOVO_SDK_DOCS).sort().join('\n'))
+        else if (Object.hasOwn(KOVO_SDK_DOCS, name)) listings.push(path)
+        else return { exitCode: 1, text: `ls: no such SDK doc: ${path}` }
+        continue
+      }
       const scratch = this.isHostPath(path)
       const base = scratch ? this.root : repo?.rootDir
       if (!base) return { exitCode: 1, text: 'ls: no source listing on this run' }

@@ -425,6 +425,7 @@ export function observeWorkerRuntime(
       return outcome
     },
     runProofScript: async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
+      if (input.dryRun === true) return prove.call(rt.kernel, input) // static preflight, not an attempt
       activity.noteProveAttempt(input)
       const outcome = await prove.call(rt.kernel, input)
       activity.noteProveOutcome(outcome)

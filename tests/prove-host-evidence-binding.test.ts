@@ -175,6 +175,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
+      originQuiesce: proveHostTestPorts().originQuiesce,
     })
     await host.runProofScript({
       oracle: 'auth_state_machine',

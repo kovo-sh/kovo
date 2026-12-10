@@ -3,10 +3,10 @@
  *
  * - SE-01: the seam's `concurrencyTopology` (operator `workerConcurrencyOverride` -> `explicitOverride`) reaches the
  *   engine config and the bridge counts `coding_swarm.concurrency_topology_resolved`.
- * - Prove rounds: a custody-stamped hop holds an `EXCLUSIVE_PROVE` lease on the run broker; every hop of that round
- *   session carries `workerId` + `leaseToken` through `seam-runtime-assembly` -> `live-egress` -> `RequestBroker`, a
- *   foreign mutation waits out the hold, explore hops hold nothing, and the real `endSession` releases the lease AND
- *   the round's broker session jar.
+ * - Prove rounds: the seam's prove-host quiesce port acquires an `EXCLUSIVE_PROVE` lease on the run broker; every hop
+ *   carrying the round's `leaseToken` forwards `workerId` + token through `seam-runtime-assembly` -> `live-egress` ->
+ *   `RequestBroker`, a foreign mutation waits out the hold, explore hops hold nothing, the port's `release` closes the
+ *   window and the real `endSession` releases the round's broker session jar.
  * - `pre_swarm`: the pre-swarm session view's broker hops enter the barrier as worker `pre_swarm` (gated by a foreign
  *   exclusive hold like any other worker).
  */
@@ -135,7 +135,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   }
 })
 
-test('prove rounds hold + re-enter an exclusive lease; endSession releases the lease and the round jar', async t => {
+test('prove rounds hold + re-enter an exclusive lease; release closes it, endSession the round jar', async t => {
   const wire: string[] = []
   const broker = wireBroker(wire)
   t.after(() => (broker.disposeRun(RUN), broker.closeTransport()))
@@ -158,22 +158,25 @@ test('prove rounds hold + re-enter an exclusive lease; endSession releases the l
   })
   const { proveSend } = createSeamSend(st, new Set(), () => {})
   const rounds = createSeamRoundCustody(st, proveSend)
+  const quiesce = rounds.originQuiesce
+  assert.equal(quiesce.kind, 'bound')
+  if (quiesce.kind !== 'bound') return
   const signal = AbortSignal.timeout(4_000)
   const custody = cast<ProveExchangeStamper>(() => undefined)
+  const leaseToken = await quiesce.acquire(ORIGIN, signal)
   const post = { method: 'POST', url: `${ORIGIN}/api/items`, body: '{}', session: 'r1:1' }
 
-  await rounds.send('anonymous', post, signal, custody)
-  // A non-custody hop of the same round session (settlement / `kovo.defer`) re-enters the SAME hold.
+  await rounds.send('anonymous', { ...post, leaseToken }, signal, custody)
+  // A non-custody hop of the same round (settlement / `kovo.defer`) re-enters the SAME hold.
   await rounds.send(
     'anonymous',
-    { method: 'DELETE', url: `${ORIGIN}/api/items/1`, session: 'r1:1' },
+    { method: 'DELETE', url: `${ORIGIN}/api/items/1`, session: 'r1:1', leaseToken },
     signal,
   )
   const [first, second] = sentReqs
-  assert.ok(first?.leaseToken, 'the proof hop carries its explicit lease token')
-  assert.equal(second?.leaseToken, first.leaseToken)
+  assert.equal(first?.leaseToken, leaseToken, 'the proof hop carries its explicit lease token')
+  assert.equal(second?.leaseToken, leaseToken)
   assert.equal(first.assignmentId, ASSIGNMENT)
-  assert.equal(st.counters.get('kernel.round_lease_requested'), 1)
   assert.ok(broker.getRunStateCounts(RUN).sessionJars >= 1, 'the round minted its session jar')
 
   // A foreign worker's mutation waits out the round's exclusive hold.
@@ -182,17 +185,18 @@ test('prove rounds hold + re-enter an exclusive lease; endSession releases the l
   await tick()
   assert.equal(wire.filter(w => w.startsWith('PATCH')).length, 0, 'foreign mutation held')
 
+  const window = quiesce.release(leaseToken)
+  assert.equal(window.ownMutatingExchanges, 2)
+  assert.equal(window.uncertainEpoch, false, 'a drained round retires nothing')
   rounds.endSession('r1:1')
   await foreign
   assert.equal(wire.filter(w => w.startsWith('PATCH')).length, 1)
-  assert.equal(st.counters.get('kernel.round_lease_released'), 1)
   assert.equal(st.counters.get('kernel.round_session_jars_released'), 1)
   assert.equal(broker.getRunStateCounts(RUN).sessionJars, 0, 'round jar disposed at round end')
 
   // Explore hops carry no custody: no hold, no lease token.
   await rounds.send('anonymous', { ...post, session: 'explore:2' }, signal)
   assert.equal(sentReqs.at(-1)?.leaseToken, undefined)
-  assert.equal(st.counters.get('kernel.round_lease_requested'), 1)
   rounds.endSession('explore:2')
   assert.equal(broker.getRunStateCounts(RUN).sessionJars, 0)
 })
@@ -201,6 +205,7 @@ test('a seam without the round broker port is counted, never a silent hold', () 
   const st = stateOf({ storage: { event: () => {} } })
   const rounds = createSeamRoundCustody(st, async () => ({ status: 200, headers: {}, body: '' }))
   rounds.endSession('r1:1')
+  assert.equal(rounds.originQuiesce.kind, 'unavailable')
   assert.equal(st.counters.get('kernel.round_custody_unbound'), 1)
   assert.equal(st.counters.get('kernel.round_session_unreleased'), 1)
 })

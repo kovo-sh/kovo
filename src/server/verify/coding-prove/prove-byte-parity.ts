@@ -31,10 +31,16 @@ export interface ByteParityRequest {
   readonly body?: string | undefined
 }
 
+/** One minted operand handle plus the symbolic record slot it came from (`ops.bEqual`, `pair.trueArm`). */
+export interface ByteParityHandleSlot {
+  readonly slot: string
+  readonly handle: string
+}
+
 export interface ByteParityHandleSpans {
-  readonly trueHandles: readonly string[]
-  readonly falseHandles: readonly string[]
-  readonly baselineHandles?: readonly string[] | undefined
+  readonly trueHandles: readonly ByteParityHandleSlot[]
+  readonly falseHandles: readonly ByteParityHandleSlot[]
+  readonly baselineHandles?: readonly ByteParityHandleSlot[] | undefined
 }
 
 export interface VerifyByteEnvelopeArmParityInput {
@@ -152,20 +158,28 @@ function maskArm(req: ByteParityRequest, url: URL, handles: readonly string[]): 
   }
 }
 
+const handlesOf = (slots: readonly ByteParityHandleSlot[]): string[] => slots.map(s => s.handle)
+const slotsLine = (slots: readonly ByteParityHandleSlot[]): string =>
+  slots.length === 1 ? slots[0]!.slot : `BOTH ${slots.map(s => s.slot).join(' and ')}`
+
+/**
+ * First required slot the arm never carried, named by its symbolic record slot (never the opaque handle token)
+ * plus the paired per-arm invariant, so the script author knows exactly which handle to add.
+ */
 function checkRequiredHandles(
   armLabel: string,
-  handles: readonly string[],
+  slots: readonly ByteParityHandleSlot[],
   seen: ReadonlySet<string>,
+  spans: ByteParityHandleSpans,
 ): ByteEnvelopeParityResult | null {
-  for (const h of handles) {
-    if (!seen.has(h)) {
-      return fail(
-        'missing_minted_operand_handle',
-        `${armLabel} is missing required minted operand handle ${h}.`,
-      )
-    }
-  }
-  return null
+  const absent = slots.find(s => !seen.has(s.handle))
+  if (!absent) return null
+  return fail(
+    'missing_minted_operand_handle',
+    `${armLabel} is missing required minted operand ${absent.slot}. Each arm must carry every handle of ` +
+      `its slot set: true arm requires ${slotsLine(spans.trueHandles)}; false arm requires ` +
+      `${slotsLine(spans.falseHandles)}.`,
+  )
 }
 
 function compareMaskedArms(
@@ -398,8 +412,8 @@ export function verifyByteEnvelopeArmParity(
   if (
     trueHandles.length === 0 ||
     trueHandles.length !== falseHandles.length ||
-    trueHandles.some(h => h.length === 0) ||
-    falseHandles.some(h => h.length === 0)
+    trueHandles.some(h => h.handle.length === 0) ||
+    falseHandles.some(h => h.handle.length === 0)
   ) {
     return fail(
       'missing_minted_operand_handle',
@@ -430,12 +444,12 @@ export function verifyByteEnvelopeArmParity(
   }
 
   const [trueArm, falseArm] = [
-    maskArm(trueReq, trueUrl, trueHandles),
-    maskArm(falseReq, falseUrl, falseHandles),
+    maskArm(trueReq, trueUrl, handlesOf(trueHandles)),
+    maskArm(falseReq, falseUrl, handlesOf(falseHandles)),
   ]
   const missing =
-    checkRequiredHandles('True arm', trueHandles, trueArm.seen) ??
-    checkRequiredHandles('False arm', falseHandles, falseArm.seen)
+    checkRequiredHandles('True arm', trueHandles, trueArm.seen, handleSpans) ??
+    checkRequiredHandles('False arm', falseHandles, falseArm.seen, handleSpans)
   if (missing) return missing
 
   const armDiff = compareMaskedArms(trueArm, falseArm, 'True/false arm envelope mismatch')
@@ -448,13 +462,15 @@ export function verifyByteEnvelopeArmParity(
         'Baseline handle count does not match arm handle count.',
       )
     }
-    const baseArm = maskArm(baselineReq, baseUrl, baselineHandles)
+    const baseArm = maskArm(baselineReq, baseUrl, handlesOf(baselineHandles))
     return (
-      checkRequiredHandles('Baseline arm', baselineHandles, baseArm.seen) ??
+      checkRequiredHandles('Baseline arm', baselineHandles, baseArm.seen, handleSpans) ??
       compareMaskedArms(baseArm, trueArm, 'Baseline/true arm envelope mismatch') ?? { ok: true }
     )
   }
-  return compareLiteralBaseline(baselineReq, baseUrl, trueArm, trueHandles) ?? { ok: true }
+  return (
+    compareLiteralBaseline(baselineReq, baseUrl, trueArm, handlesOf(trueHandles)) ?? { ok: true }
+  )
 }
 
 /** Project one recorded round exchange to its raw pre-substitution parity view (with its attested actor). */
@@ -658,9 +674,11 @@ export function resolveBooleanPairArms(
     trueReq: byteParityRequestOf(first.trueEx),
     falseReq: byteParityRequestOf(first.falseEx),
     handleSpans: {
-      ...(first.baseEx ? { baselineHandles: [first.bp.baseHandle] } : {}),
-      trueHandles: [first.bp.trueHandle],
-      falseHandles: [first.bp.falseHandle],
+      ...(first.baseEx
+        ? { baselineHandles: [{ slot: 'pair.base', handle: first.bp.baseHandle }] }
+        : {}),
+      trueHandles: [{ slot: 'pair.trueArm', handle: first.bp.trueHandle }],
+      falseHandles: [{ slot: 'pair.falseArm', handle: first.bp.falseHandle }],
     },
     targetOrigin,
     onCounter,

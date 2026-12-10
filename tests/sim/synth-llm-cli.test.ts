@@ -208,12 +208,12 @@ test('serve: seeds a loopback responses profile, streams a turn, shuts down clea
   assert.equal(res.status, 200)
   assert.ok((await res.text()).includes('response.completed'))
   const db = new DatabaseSync(join(serveDataDir, 'kovo.sqlite'), { readOnly: true })
-  const rows = db.prepare('SELECT endpoint, protocol, enabled FROM model_profiles').all() as Array<{
-    endpoint: string
-    protocol: string
-    enabled: number
-  }>
-  db.close()
+  let rows: Array<{ endpoint: string; protocol: string; enabled: number }>
+  try {
+    rows = db.prepare('SELECT endpoint, protocol, enabled FROM model_profiles').all() as typeof rows
+  } finally {
+    db.close()
+  }
   assert.deepEqual(
     rows.map(r => ({ ...r })),
     [{ endpoint, protocol: 'responses', enabled: 1 }],

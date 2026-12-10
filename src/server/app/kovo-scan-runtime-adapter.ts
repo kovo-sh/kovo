@@ -65,7 +65,7 @@ import {
 import { HostFactLog } from '../host-fact-log.ts'
 import { createKernel } from '../kernel/index.ts'
 import { LlmBudgetExceededError } from '../core/ports/kovo-scan-runtime.ts'
-import { createCodingProveHost } from '../verify/coding-prove/index.ts'
+import { barrierQuiescePort, createCodingProveHost } from '../verify/coding-prove/index.ts'
 import { camGuardAnchorPortOf } from '../discovery/audit/cam-guard-anchor-verifier.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 import {
@@ -332,17 +332,36 @@ const PASSIVE_HOP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 /**
  * C47-MWPI W1-S2b: admit one hosted wire hop at the run's shared origin quiesce barrier under an explicit lease token
  * (reads are shared; mutations bump the origin mutation epoch and wait out a foreign exclusive prove hold). Refusals
- * (`wait_timeout` / `aborted` / `barrier_disposed`) fail the hop closed before any byte leaves.
+ * (`wait_timeout` / `aborted` / `barrier_disposed`) fail the hop closed before any byte leaves. A proof hop carrying
+ * its round's `leaseToken` (W1-S3a) re-enters that `EXCLUSIVE_PROVE` hold; the round, not the hop, releases the lease.
  */
 async function admitHostedHop(
   barrier: OriginQuiesceBarrier,
-  hop: { origin: string; method: string; lane: HostedHopLane; signal: AbortSignal | undefined },
+  hop: {
+    origin: string
+    method: string
+    lane: HostedHopLane
+    signal: AbortSignal | undefined
+    leaseToken: string | undefined
+  },
   bump: (name: string) => void,
 ): Promise<{ release(): void }> {
   const workerId = hop.lane
-  const leaseToken = barrier.openLease({ origin: hop.origin, workerId })
-  const mode = PASSIVE_HOP_METHODS.has(hop.method) ? 'PASSIVE_READ' : 'EXPLORE_MUTATION'
+  const mutating = !PASSIVE_HOP_METHODS.has(hop.method)
   const signal = hop.signal ?? null
+  if (hop.leaseToken !== undefined) {
+    const base = { origin: hop.origin, leaseToken: hop.leaseToken, workerId, signal }
+    const entered = await barrier
+      .enterHop({ ...base, mode: 'EXCLUSIVE_PROVE', mutating })
+      .catch((err: unknown) => {
+        bump('broker.quiesce.hosted_refused')
+        throw err
+      })
+    bump('broker.quiesce.hosted_round_reentered')
+    return { release: () => entered.release() }
+  }
+  const leaseToken = barrier.openLease({ origin: hop.origin, workerId })
+  const mode = mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ'
   try {
     const entered = await barrier.enterHop({
       origin: hop.origin,
@@ -482,7 +501,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       const hopOrigin = currentUrl.origin
       const gate = await admitHostedHop(
         quiesce,
-        { origin: hopOrigin, method: currentMethod, lane, signal },
+        { origin: hopOrigin, method: currentMethod, lane, signal, leaseToken: req.leaseToken },
         bump,
       )
       let res: Awaited<ReturnType<typeof executeSingleHop>>
@@ -596,6 +615,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       { byteBodies: true as const },
     ),
     endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
+    // Proof rounds hold an exclusive lease on the run's ONE barrier; their hops re-enter it on the `hosted:prove` lane.
+    originQuiesce: barrierQuiescePort(quiesce, 'hosted:prove' satisfies HostedHopLane),
     // No bound canary broker: OOB-rule rounds settle glue `verify_backend_unavailable` (fail closed).
     oobCustody: opts.oobBroker
       ? bindBrokerOobCustody(opts.oobBroker, runId, origin)

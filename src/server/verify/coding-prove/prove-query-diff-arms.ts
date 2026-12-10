@@ -171,8 +171,14 @@ function resolveBooleanOperandArms(
       trueReq: byteParityRequestOf(row.trueEx),
       falseReq: byteParityRequestOf(row.falseEx),
       handleSpans: {
-        trueHandles: [row.rec.aHandle, row.rec.bEqualHandle],
-        falseHandles: [row.rec.aHandle, row.rec.bUnequalHandle],
+        trueHandles: [
+          { slot: 'ops.a', handle: row.rec.aHandle },
+          { slot: 'ops.bEqual', handle: row.rec.bEqualHandle },
+        ],
+        falseHandles: [
+          { slot: 'ops.a', handle: row.rec.aHandle },
+          { slot: 'ops.bUnequal', handle: row.rec.bUnequalHandle },
+        ],
       },
       targetOrigin,
       onCounter,

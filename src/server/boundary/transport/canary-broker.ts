@@ -362,6 +362,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       ?? (Number.isInteger(envTcpPort) && envTcpPort >= 0 && envTcpPort <= 65_535 ? envTcpPort : 0)
     if (options.dnsProvider) this.dnsProvider = options.dnsProvider
     const server = createTcpServer(socket => {
+      this.trackDnsTcpClient(socket)
       let buffered = Buffer.alloc(0)
       socket.on('data', (chunk: Buffer) => {
         buffered = Buffer.concat([buffered, chunk])

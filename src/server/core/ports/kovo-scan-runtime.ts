@@ -39,6 +39,12 @@ export interface RuntimeHttpRequest {
    * never set it (a proof exchange pairs one request with its own response; `--prove` refuses it as misuse).
    */
   readonly followRedirects?: boolean
+  /**
+   * C47-MWPI W1-S3a: the proof round's held `EXCLUSIVE_PROVE` origin quiesce lease (the prove host's quiesce port
+   * minted it on this hop's origin); the transport re-enters that hold instead of opening a per-hop lease. Absent =>
+   * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).
+   */
+  readonly leaseToken?: string
 }
 
 export interface RuntimeHttpResponse {
@@ -134,6 +140,11 @@ export interface ProofScriptInput {
   readonly timeoutMs?: number
   /** Optional read-only arguments injected into `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
+  /**
+   * `kovo-run --prove --dry-run`: the host's static preflight + `ORACLE_SPEC_REGISTRY` contract checklist only (no
+   * round, mint, lease or request; never a verdict, never a coverage / verdict tap). Absent = a real 2-round proof.
+   */
+  readonly dryRun?: boolean
   /**
    * Host-supplied (never script-supplied) frozen snapshot of the worker's explore `kovo.state`, read once before
    * Round 1: each round reads it, and its `set` / `del` stay round-local (absent => an empty snapshot).

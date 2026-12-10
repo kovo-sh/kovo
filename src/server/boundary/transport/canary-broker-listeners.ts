@@ -7,7 +7,7 @@ import type { Socket as DgramSocket } from 'node:dgram'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Server as HttpsServer } from 'node:https'
-import { isIP, type Server as NetServer } from 'node:net'
+import { isIP, type Server as NetServer, type Socket as NetSocket } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { writeStaticCanaryResponse } from './canary-broker-http-response.ts'
@@ -66,6 +66,8 @@ type CallbackListenerRole = 'external' | 'imds'
 
 const IMDS_ROLE_NAME = 'kovo-lab-role'
 const IMDS_CREDENTIALS_PATH = '/latest/meta-data/iam/security-credentials'
+/** DNS-TCP resolvers send one query per connection; an idle peer past this is dropped (RFC 7766 §6.2.3). */
+const DNS_TCP_CLIENT_IDLE_MS = 10_000
 const TEXT = 'text/plain; charset=utf-8'
 const JSON_MEDIA_TYPE = 'application/json'
 const JSON_CONTENT_TYPE = `${JSON_MEDIA_TYPE}; charset=utf-8`
@@ -201,6 +203,8 @@ export abstract class CanaryBrokerListenerBase {
   protected httpsServer: HttpsServer | undefined
   protected dnsSocket: DgramSocket | undefined
   protected dnsTcpServer: NetServer | undefined
+  /** Accepted DNS-TCP clients; destroyed on stop so `server.close()` never waits on an idle peer. */
+  protected readonly dnsTcpClients = new Set<NetSocket>()
   protected smtpStarted = false
   protected publicProfileActive = false
   protected boundHost: string | null = null
@@ -554,10 +558,19 @@ export abstract class CanaryBrokerListenerBase {
     }
   }
 
+  /** Track an accepted DNS-TCP client: idle peers are destroyed, and stop() destroys the rest. */
+  protected trackDnsTcpClient(socket: NetSocket): void {
+    this.dnsTcpClients.add(socket)
+    socket.once('close', () => this.dnsTcpClients.delete(socket))
+    socket.setTimeout(DNS_TCP_CLIENT_IDLE_MS, () => socket.destroy())
+  }
+
   async stopDnsTcpListener(): Promise<void> {
     const server = this.dnsTcpServer
     this.dnsTcpServer = undefined
     this.dnsTcpBoundPort = null
+    for (const client of this.dnsTcpClients) client.destroy()
+    this.dnsTcpClients.clear()
     if (!server) return
     await new Promise<void>(resolve => server.close(() => resolve()))
   }

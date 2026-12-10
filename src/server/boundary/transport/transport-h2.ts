@@ -305,14 +305,33 @@ export function isH2ProtocolFailure(err: unknown): boolean {
   )
 }
 
-/** Close every pooled session (errors ignored) and empty the pool. */
+/** Grace a pooled session gets to drain in-flight streams on close() before it is destroyed. */
+const H2_CLOSE_GRACE_MS = 1_000
+
+/**
+ * Close every pooled session and empty the pool. A session still connecting is destroyed at
+ * once; a connected one gets `close()` plus an unref'd grace timer that escalates to `destroy()`
+ * so a peer that never acks GOAWAY cannot pin the socket open.
+ */
 export function closeAllSessions(sessions: Map<string, Http2PoolEntry>): void {
   for (const entry of sessions.values()) {
-    try {
-      entry.session.close()
-    } catch {
-      /* ignore */
+    const { session, socket } = entry
+    if (session.destroyed) continue
+    if (session.connecting) {
+      session.destroy()
+      socket.destroy()
+      continue
     }
+    session.close()
+    // Only a live emitter can report `close` to cancel the escalation; a handle without `once`
+    // (already torn down, or a test double) has nothing left to drain.
+    if (session.destroyed || typeof session.once !== 'function') continue
+    const escalate = setTimeout(() => {
+      if (!session.destroyed) session.destroy()
+      socket.destroy()
+    }, H2_CLOSE_GRACE_MS)
+    escalate.unref()
+    session.once('close', () => clearTimeout(escalate))
   }
   sessions.clear()
 }

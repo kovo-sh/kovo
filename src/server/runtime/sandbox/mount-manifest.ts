@@ -44,6 +44,8 @@ export const MOUNTS = {
   ipc: { target: WORKER_IPC_CONTAINER_DIR, readonly: false },
   scratch: { target: '/kovo-scratch', readonly: false },
   shared: { target: '/kovo-shared', readonly: true },
+  /** Generated proof-script SDK (`kovo.d.ts` + oracle recipes): the shared plane's `kovo-sdk/`, read-only. */
+  sdk: { target: '/kovo-sdk', readonly: true },
   /** Nonce read/write probe dir (`daemon-profile.ts`): the only mount of the throwaway probe container. */
   mountProbe: { target: '/kovo-mount-probe', readonly: false },
 } as const satisfies Record<string, MountSpec>

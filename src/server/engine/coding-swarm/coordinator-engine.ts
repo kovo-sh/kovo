@@ -282,7 +282,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: input => {
-        provesRun += 1
+        if (input.dryRun !== true) provesRun += 1 // a static dry run proves nothing
         return srt.kernel.runProofScript(input)
       },
     }
