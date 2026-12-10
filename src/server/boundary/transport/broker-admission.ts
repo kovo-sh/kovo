@@ -13,6 +13,7 @@ import {
   classifyTargetClass,
   classifyTargetLoadStatus,
   resolveThrottleScope,
+  resolveThrottleTripAdmission,
   stepThrottlePacing,
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
@@ -55,6 +56,11 @@ const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
 export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   /** Route-scoped 429 cooldowns (`routeCircuitKey` -> state); self-pruned once cooled down and out of the window. */
   protected readonly routeThrottles = new Map<string, RouteThrottleHealth>()
+  /**
+   * Origins whose live origin circuit was opened by 429 exhaustion (origin -> that open's reason). Dropped on a
+   * healthy close, a reset, or once the origin's open no longer matches, so it holds at most one entry per origin.
+   */
+  private readonly throttleTrips = new Map<string, string>()
 
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
@@ -75,6 +81,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     try {
       return await lease()
     } catch (err) {
+      const deferral =
+        err instanceof BrokerCircuitOpen ? this.throttleTripDeferral(origin, err) : null
+      if (deferral && !run.aborted) throw deferral
       if (
         run.aborted ||
         !admission.aborted ||
@@ -139,6 +148,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       state.throttleEchoCredit = step.echoCredit
       const paced = scope !== 'self_induced' && step.pacing === 'pace'
       if (paced) state.throttlePacedAt = now
+      // The decreased rate takes effect for the very next dispatch: drop the burst allowance banked at the old rate,
+      // so requests queued behind this burst refill at `adaptiveRps` instead of each landing as a fresh pace step.
+      if (paced && scope === 'origin') state.tokens = 0
       if (scope === 'origin') {
         if (retryAfter !== undefined && retryAfter > 0)
           state.retryAfterUntil = now + retryAfter * 1000
@@ -179,19 +191,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         meta?.storage,
       )
       if (paced && scope === 'origin' && state.errors429.length >= threshold429) {
-        this.openOriginCircuit(
-          origin,
-          state,
-          `Observed ${state.errors429.length} HTTP 429 rate-limit responses within ${Math.round(windowMs / 1000)}s.`,
-          audit,
-          {
-            runId: meta?.runId ?? null,
-            targetClass,
-            storage: meta?.storage,
-            status,
-            ...(retryAfter !== undefined ? { retryAfterSec: retryAfter } : {}),
-          },
-        )
+        const tripReason = `Observed ${state.errors429.length} HTTP 429 rate-limit responses within ${Math.round(windowMs / 1000)}s.`
+        this.throttleTrips.set(origin, tripReason)
+        this.openOriginCircuit(origin, state, tripReason, audit, {
+          runId: meta?.runId ?? null,
+          targetClass,
+          storage: meta?.storage,
+          status,
+          ...(retryAfter !== undefined ? { retryAfterSec: retryAfter } : {}),
+        })
       }
       return
     }
@@ -245,6 +253,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       if (state.openUntil === undefined || now >= state.openUntil) {
         state.openReason = undefined
         state.openUntil = undefined
+        this.throttleTrips.delete(origin)
       }
       const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
       if (state.adaptiveRps !== undefined) {
@@ -318,6 +327,38 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     })
   }
 
+  /**
+   * Typed deferral for an admission refused by an origin circuit that 429 exhaustion opened, when
+   * `resolveThrottleTripAdmission` grades the trip soft; `null` keeps the hard `BrokerCircuitOpen` (any other open,
+   * route scope, pre-dial budget refusals, or an origin still saturated after a full backoff).
+   */
+  private throttleTripDeferral(origin: string, refusal: BrokerCircuitOpen): BrokerThrottled | null {
+    const tripReason = this.throttleTrips.get(origin)
+    if (tripReason === undefined || refusal instanceof BrokerThrottled) return null
+    const state = this.origins.get(origin)
+    const now = this.now()
+    if (
+      state?.openReason !== tripReason ||
+      state.openUntil === undefined ||
+      now >= state.openUntil
+    ) {
+      if (state?.openReason !== tripReason) this.throttleTrips.delete(origin)
+      return null
+    }
+    if (refusal.scope !== 'origin' || refusal.reason !== tripReason) return null
+    if (
+      resolveThrottleTripAdmission({ consecutiveOpens: state.consecutiveOpens }) === 'circuit_open'
+    )
+      return null
+    const deferral = new BrokerThrottled(
+      origin,
+      state.openUntil - now,
+      `origin 429 circuit cooldown after target rate limiting: ${tripReason}`,
+    )
+    deferral.cause = refusal
+    return deferral
+  }
+
   /** Echo credits of the last 429 pace step; they expire with the circuit window, so origin state stays bounded. */
   private liveThrottleEchoCredit(state: OriginHealth, now: number, windowMs: number): number {
     if (state.throttlePacedAt !== undefined && now - state.throttlePacedAt < windowMs)
@@ -353,8 +394,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     super.resetCircuit(origin)
     if (origin === undefined) {
       this.routeThrottles.clear()
+      this.throttleTrips.clear()
       return
     }
+    this.throttleTrips.delete(origin)
     const h = this.origins.get(origin)
     if (h) h.throttlePacedAt = h.throttleEchoCredit = undefined
     for (const [key, t] of this.routeThrottles)

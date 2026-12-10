@@ -174,6 +174,21 @@ export function stepThrottlePacing(input: ThrottlePacingInput): {
   return { pacing: 'pace', echoCredit: Math.max(0, input.othersInFlight) }
 }
 
+/**
+ * Admission answer while the origin circuit is open on 429 exhaustion (zero wire bytes leave either way). A first trip —
+ * or a re-trip after a healthy response reset the backoff — is rate limiting the target is actively signalling, so
+ * admissions defer as typed `BROKER_THROTTLED` (wait `retryAfterMs`, then re-admit). A re-trip after a full half-open
+ * backoff with NO recovery in between means the origin stays saturated after pacing: the hard `BROKER_CIRCUIT_OPEN`.
+ */
+export type ThrottleTripAdmission = 'throttled' | 'circuit_open'
+
+export function resolveThrottleTripAdmission(input: {
+  /** Consecutive origin breaker opens without an intervening healthy response (this trip included). */
+  readonly consecutiveOpens: number
+}): ThrottleTripAdmission {
+  return input.consecutiveOpens <= 1 ? 'throttled' : 'circuit_open'
+}
+
 export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT =TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight
 export const LOOPBACK_ORIGIN_MAX_IN_FLIGHT = TARGET_LOAD_POLICY_DEFAULTS.loopbackOriginMaxInFlight
 export const EXTERNAL_ORIGIN_MAX_RPS_CAP = TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxRps
