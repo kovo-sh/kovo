@@ -63,7 +63,9 @@ export function buildRepairPrompt({
     '```',
     '',
     'Fix ONLY what this failure needs (formatting, wiring, ratchets, types, the failing test); keep the',
-    "original stream's intent and file lease. Re-run the targeted check locally (e.g.",
+    "original stream's intent and file lease. Edit only files this branch already changes (including",
+    "conflict/failure files it changes); never edit other tests' timeouts, quarantine entries or assertions.",
+    'Re-run the targeted check locally (e.g.',
     '`node scripts/check-oxfmt-changed.mjs --write --base main`, `npx tsc --noEmit`, the failing test),',
     `then commit on ${branch}. Do not push or merge.`,
   ].join('\n')

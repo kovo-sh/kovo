@@ -32,6 +32,7 @@ import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
+import { UNKNOWN_BRANCH_FILES, unrelatedGateFlakeVerdict } from './kovo-dispatch-unrelated-flake.mts'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130
@@ -184,11 +185,15 @@ export function classifyMergeFailure(text, scope = KERNEL_SCOPE_UNKNOWN) {
 
 /**
  * Verdict of a merge-failed row's `merge` result: a pre-enqueue bounce from its structured
- * `preEnqueueReason`, any other bounce from its gate / merge text (`classifyMergeFailure`).
+ * `preEnqueueReason`, any other bounce from its gate / merge text (`classifyMergeFailure`), narrowed to
+ * `unrelated_gate_flake` when only flaky test files the branch never touched failed (`branchFiles` thunk;
+ * unknown files keep the gate verdict).
  */
-export function classifyMergeResult(merge, scope) {
+export function classifyMergeResult(merge, scope, branchFiles = () => UNKNOWN_BRANCH_FILES) {
   if (merge?.preEnqueueReason !== undefined) return preEnqueueVerdict(merge.preEnqueueReason)
-  return classifyMergeFailure(merge?.summary || merge?.line || '', scope)
+  const text = merge?.summary || merge?.line || ''
+  const verdict = classifyMergeFailure(text, scope)
+  return unrelatedGateFlakeVerdict(text, verdict, branchFiles) ?? verdict
 }
 
 function mergeOutcome(r, prefix) {
