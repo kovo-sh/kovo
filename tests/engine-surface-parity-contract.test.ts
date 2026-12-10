@@ -312,11 +312,7 @@ describe('engine surface parity: the Coordinator and experiment engines never du
 
   test('every Coordinator source file is discovered', () => {
     const files = coordinatorSources().map(f => f.file.split('/').at(-1))
-    for (const f of [
-      'coordinator-engine.ts',
-      'coordinator-prompts.ts',
-      ...COORDINATOR_EXTRA,
-    ])
+    for (const f of ['coordinator-engine.ts', 'coordinator-prompts.ts', ...COORDINATOR_EXTRA])
       assert.ok(files.includes(f), f)
   })
 

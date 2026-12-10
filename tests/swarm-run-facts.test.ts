@@ -228,7 +228,11 @@ describe('production coding swarm emits the passive host summary', () => {
     const tool = (name: string, args: unknown) => ({
       text: '',
       toolCalls: [
-        { id: name, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } },
+        {
+          id: name,
+          type: 'function' as const,
+          function: { name, arguments: JSON.stringify(args) },
+        },
       ],
       finishReason: 'tool_calls' as const,
       usage,
@@ -243,8 +247,15 @@ describe('production coding swarm emits the passive host summary', () => {
       complete: async req => {
         const { id, turn } = req.conversation!
         if (id !== 'coordinator')
-          return { text: 'area exhausted', toolCalls: [], finishReason: 'stop', usage, model: 'mock' }
-        if (turn === 0) return tool('spawn_worker', { mode: 'audit', area: 'svc/api', brief: 'read' })
+          return {
+            text: 'area exhausted',
+            toolCalls: [],
+            finishReason: 'stop',
+            usage,
+            model: 'mock',
+          }
+        if (turn === 0)
+          return tool('spawn_worker', { mode: 'audit', area: 'svc/api', brief: 'read' })
         return tool('finish_scan', { disposition: 'inconclusive', summary: 'done' })
       },
     }

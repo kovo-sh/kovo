@@ -44,8 +44,10 @@ import type {
   KovoEngineConfig,
   KovoEngineResult,
   KovoScanRuntime,
+  RuntimeCoverageSummary,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
@@ -210,25 +212,36 @@ async function renderRootBriefFor(i: RootBriefInput): Promise<string> {
 
 /**
  * The Root's per-turn coverage facts from the host's earned-completion ledger (`getCoverageSummary`): tier-0
- * obligations still owed an attempt and inspected / seeded source modules. A runtime that tracks no ledger reports
- * `0` and `0/0` (counted once as `root.coverage_facts_untracked`, never silently).
+ * obligations still owed an attempt and inspected / seeded source modules. A runtime that tracks no ledger (or whose
+ * summary carries no source-module progress) reports `0` and `0/0`, counted once as `root.coverage_facts_untracked`.
  */
 function rootCoverageFacts(
   srt: MinimalSwarmRuntime,
   counter: Counter,
 ): Pick<RootOrchestrationHost, 'tier0OpenCount' | 'sourceModulesProgress'> {
   const read = srt.getCoverageSummary?.bind(srt)
-  if (read === undefined) {
+  if (read === undefined || !hasSourceModuleProgress(read())) {
     counter('root.coverage_facts_untracked')
     return { tier0OpenCount: () => 0, sourceModulesProgress: () => ({ inspected: 0, total: 0 }) }
   }
+  const full = (): CoverageSummary => {
+    const summary = read()
+    if (!hasSourceModuleProgress(summary))
+      throw new Error('coverage summary lost sourceModules mid-run')
+    return summary
+  }
   return {
-    tier0OpenCount: () => read().frontier.pending.filter(o => o.tier === 0).length,
+    tier0OpenCount: () => full().frontier.pending.filter(o => o.tier === 0).length,
     sourceModulesProgress: () => {
-      const { inspected, total } = read().sourceModules
+      const { inspected, total } = full().sourceModules
       return { inspected, total }
     },
   }
+}
+
+/** The host ledger's full `CoverageSummary` (both production runtimes) extends the port summary with module progress. */
+function hasSourceModuleProgress(s: RuntimeCoverageSummary): s is CoverageSummary {
+  return 'sourceModules' in s
 }
 
 /** The engine's ONE terminal disposition: the Root's accepted `finish_scan`, else the measured stop reason. */
