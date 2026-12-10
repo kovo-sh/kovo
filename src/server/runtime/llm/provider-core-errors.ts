@@ -441,15 +441,15 @@ const KOVO_STATUS_MESSAGE: ReadonlyMap<string, number> = new Map(
 const PI_AI_STATUS_ENVELOPE = /^(?:[^\n()]{1,120} \(([45]\d\d)\)|([45]\d\d)): /
 const KOVO_HTTP_STATUS_TEMPLATE = /^The model provider returned HTTP ([45]\d\d)(?:\.|: )/
 
-function numericField(record: Record<string, unknown>, key: string): number | undefined {
-  const value = record[key]
+function numericField(record: object, key: string): number | undefined {
+  const value: unknown = Reflect.get(record, key)
   return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599
     ? value
     : undefined
 }
 
-function stringField(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key]
+function stringField(record: object, key: string): string | undefined {
+  const value: unknown = Reflect.get(record, key)
   return typeof value === 'string' && value ? value : undefined
 }
 
@@ -458,13 +458,13 @@ function transportKind(error: Error): ProviderFailureKind | undefined {
   let node: unknown = error
   while (node instanceof Error && !seen.has(node)) {
     seen.add(node)
-    const code = stringField(node as unknown as Record<string, unknown>, 'code')
+    const code = stringField(node, 'code')
     const undici = code ? UNDICI_CODE_KIND.get(code) : undefined
     if (undici) return undici
     node = node.cause
   }
   if (!(error instanceof TypeError) || !(error.cause instanceof Error)) return undefined
-  const causeCode = stringField(error.cause as unknown as Record<string, unknown>, 'code')
+  const causeCode = stringField(error.cause, 'code')
   return (causeCode && FETCH_CAUSE_ERRNO_KIND.get(causeCode)) || 'server'
 }
 
@@ -494,18 +494,17 @@ export function classifyUntypedProviderError(
   ctx: FailureContext,
 ): ProviderFailureError | null {
   if (error instanceof Error) {
-    const record = error as unknown as Record<string, unknown>
-    const status = numericField(record, 'status') ?? numericField(record, 'statusCode')
+    const record: Record<string, unknown> = {
+      code: Reflect.get(error, 'code'),
+      type: Reflect.get(error, 'type'),
+      error: Reflect.get(error, 'error'),
+    }
+    const status = numericField(error, 'status') ?? numericField(error, 'statusCode')
     const body = asRecord(record.error) ? JSON.stringify({ error: record.error }) : undefined
     if (status !== undefined) return failureFromHttpStatus(status, body, msg, ctx)
     const wireStatus = wireStatusOf(structuredRecordTokens(record))
     if (wireStatus !== undefined)
-      return failureFromHttpStatus(
-        wireStatus,
-        JSON.stringify({ code: record.code, type: record.type }),
-        msg,
-        ctx,
-      )
+      return failureFromHttpStatus(wireStatus, JSON.stringify(record), msg, ctx)
     if (error.name === 'TimeoutError') return failureFromKind('stall', msg, ctx)
     if (error.name === 'AbortError') return null
     const kind = transportKind(error)
