@@ -410,7 +410,55 @@ describe('C52 (2): cross-file TS role guards resolve through host module resolut
       },
     ],
   ]
-  for (const [name, files] of verifiedCases) {
+  // Shared-binder parity (pmr-c4ccbee6f232): the anchor verifier binds through `import-graph.ts` (the same table the
+  // policy model's callee guards read), so default, CommonJS and namespace-member bindings resolve here too.
+  const routeVia = (importLine: string, gate: string): readonly string[] => [
+    `import { Router } from 'express'`,
+    importLine,
+    `export const router = Router()`,
+    `router.post('/api/admin/settings', ${gate}, (req, res) => res.json({ ok: true }))`, // 4
+  ]
+  const sharedBinderCases: readonly [string, Readonly<Record<string, readonly string[]>>][] = [
+    [
+      'default import of an `export default function` guard',
+      {
+        'src/routes/admin.ts': routeVia(`import adminGate from './guards'`, 'adminGate'),
+        'src/routes/guards.ts': DENYING_GUARD.map(l => l.replace(/^export /, 'export default ')),
+      },
+    ],
+    [
+      'default import of `export default <local>` behind a barrel',
+      {
+        'src/routes/admin.ts': routeVia(`import { gate } from '../auth'`, 'gate'),
+        'src/auth/index.ts': [`export { default as gate } from './role'`],
+        'src/auth/role.ts': [
+          ...DENYING_GUARD.map(l => l.replace(/^export /, '')),
+          `export default requireAdmin`,
+        ],
+      },
+    ],
+    [
+      'CommonJS `require` destructured binding',
+      {
+        'src/routes/admin.ts': routeVia(
+          `const { requireAdmin } = require('./guards')`,
+          'requireAdmin',
+        ),
+        'src/routes/guards.ts': DENYING_GUARD,
+      },
+    ],
+    [
+      'namespace-import member middleware',
+      {
+        'src/routes/admin.ts': routeVia(
+          `import * as guards from './guards'`,
+          'guards.requireAdmin',
+        ),
+        'src/routes/guards.ts': DENYING_GUARD,
+      },
+    ],
+  ]
+  for (const [name, files] of [...verifiedCases, ...sharedBinderCases]) {
     it(`verifies: ${name}`, t => {
       const { verify, counters } = verifierOf(repo(t, files))
       const res = verify('src/routes/admin.ts:4')
@@ -470,6 +518,19 @@ describe('C52 (2): cross-file TS role guards resolve through host module resolut
       'vacuous_guard',
     ],
     ['missing module', { 'src/routes/admin.ts': routeFile('./nowhere') }, 'no_role_guard_ast'],
+    [
+      'namespace member the module does not export',
+      {
+        'src/routes/admin.ts': [
+          `import { Router } from 'express'`,
+          `import * as guards from './guards'`,
+          `export const router = Router()`,
+          `router.post('/api/admin/settings', guards.adminOnly, (req, res) => res.json({ ok: true }))`, // 4
+        ],
+        'src/routes/guards.ts': DENYING_GUARD,
+      },
+      'no_role_guard_ast',
+    ],
   ]
   for (const [name, files, reason] of rejectedCases) {
     it(`binds nothing: ${name}`, t => {

@@ -6,6 +6,7 @@
  * gate, and a dead (`if (false)`) or non-dominating branch never counts.
  */
 import ts from 'typescript'
+import { moduleShape, type ModuleShape } from '../route-ir/import-graph.ts'
 
 /** An opaque role value exactly as source compares it (case-folded token), never mapped onto a vocabulary. */
 export const opaqueRole = (raw: string): string | undefined => {
@@ -126,24 +127,27 @@ export interface LocalGuard {
 }
 
 /**
- * Cross-file guard lookup (host-owned module resolution): the guard `exportedName` the module `specifier` exports, as
- * imported from repo file `fromFile`; `undefined` when the module is not an in-repo source file, the name is no guard
- * definition, or the lookup re-enters an import cycle.
+ * Cross-file guard lookup (host-owned module resolution over the shared `import-graph.ts` binder): the guard definition
+ * local identifier `local` of repo file `fromFile` binds to in ANOTHER file (`member`: the `ns.member` export of a
+ * namespace binding, else `null`); `undefined` when the module is not an in-repo source file, the binding is no guard
+ * definition, or the barrel walk cycles / exceeds its depth bound.
  */
 export interface GuardImportResolver {
   readonly importedGuard: (
     fromFile: string,
-    specifier: string,
-    exportedName: string,
+    local: string,
+    member: string | null,
   ) => LocalGuard | undefined
 }
 
 /** Structural role-operand analysis of one TS source file (see {@link roleAnalyzer}). */
 export interface RoleAnalyzer {
-  /** Guard a plain identifier callee names: a same-file definition, else a named import resolved across files. */
+  /** Guard a callee names: a same-file definition, else an import / namespace member resolved across files. */
   readonly resolve: (callee: ts.Expression) => LocalGuard | undefined
-  /** Guard definition this file exports as `name` (own declarations, `export { a as b }`, re-exports). */
-  readonly exportedGuard: (name: string) => LocalGuard | undefined
+  /** Guard definition this file DECLARES as `name` (imports excluded: those resolve through the shared binder). */
+  readonly localGuard: (name: string) => LocalGuard | undefined
+  /** This file's shared import / export link table (`import-graph.ts` {@link ModuleShape}). */
+  readonly shape: ModuleShape
   readonly scopeOf: (
     guard: LocalGuard,
     args: readonly ts.Expression[],
@@ -171,7 +175,9 @@ function localGuards(sf: ts.SourceFile, home: RoleAnalyzer): ReadonlyMap<string,
       out.set(st.name.text, { params: paramsOf(st), node: st.body, home })
     else if (ts.isVariableStatement(st))
       for (const d of st.declarationList.declarations) {
-        if (!ts.isIdentifier(d.name) || !d.initializer) continue
+        // A CommonJS `require` binding is an import (shared binder), never a same-file builder chain.
+        if (!ts.isIdentifier(d.name) || !d.initializer || home.shape.imports.has(d.name.text))
+          continue
         const init = d.initializer
         if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
           out.set(d.name.text, { params: paramsOf(init), node: init.body, home })
@@ -179,47 +185,6 @@ function localGuards(sf: ts.SourceFile, home: RoleAnalyzer): ReadonlyMap<string,
       }
   }
   return out
-}
-
-/** Module specifier text of an import / export declaration, else null (a computed specifier never resolves). */
-const specifierOf = (st: ts.ImportDeclaration | ts.ExportDeclaration): string | null =>
-  st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier) ? st.moduleSpecifier.text : null
-
-/** A file's module links: named imports (`local -> module export`), its export table, re-exports and star exports. */
-function moduleLinksOf(sf: ts.SourceFile) {
-  const imports = new Map<string, { readonly spec: string; readonly name: string }>()
-  const exported = new Map<string, string>(),
-    reExports = new Map<string, { readonly spec: string; readonly name: string }>(),
-    stars: string[] = []
-  const hasExport = (n: ts.Node): boolean =>
-    (ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined)?.some(
-      m => m.kind === ts.SyntaxKind.ExportKeyword,
-    ) ?? false
-  for (const st of sf.statements) {
-    if (ts.isImportDeclaration(st)) {
-      const spec = specifierOf(st),
-        nb = st.importClause?.namedBindings
-      if (spec && !st.importClause?.isTypeOnly && nb && ts.isNamedImports(nb))
-        for (const el of nb.elements)
-          if (!el.isTypeOnly)
-            imports.set(el.name.text, { spec, name: (el.propertyName ?? el.name).text })
-    } else if (ts.isExportDeclaration(st) && !st.isTypeOnly) {
-      const spec = specifierOf(st)
-      if (!st.exportClause) {
-        if (spec) stars.push(spec)
-      } else if (ts.isNamedExports(st.exportClause))
-        for (const el of st.exportClause.elements) {
-          const from = (el.propertyName ?? el.name).text
-          if (spec) reExports.set(el.name.text, { spec, name: from })
-          else exported.set(el.name.text, from)
-        }
-    } else if (ts.isFunctionDeclaration(st) && st.name && hasExport(st))
-      exported.set(st.name.text, st.name.text)
-    else if (ts.isVariableStatement(st) && hasExport(st))
-      for (const d of st.declarationList.declarations)
-        if (ts.isIdentifier(d.name)) exported.set(d.name.text, d.name.text)
-  }
-  return { imports, exported, reExports, stars }
 }
 
 /** Variable initializers declared inside `node` by bound name (`const { user } = x` binds `user` to `x`). */
@@ -305,24 +270,20 @@ export function roleAnalyzer(
   importer: GuardImportResolver,
 ): RoleAnalyzer {
   // Residual Heuristic (Debt): sunset after 2 consecutive warm-farm waves of 100% wire-witness RBAC settlement
-  const links = moduleLinksOf(sf)
+  const shape = moduleShape(sf)
   const self: RoleAnalyzer = {
     resolve: callee => resolve(callee),
-    exportedGuard: name => exportedGuard(name),
+    localGuard: name => local.get(name),
+    shape,
     scopeOf: (guard, args, caller) => scopeOf(guard, args, caller),
     rootScope: node => rootScope(node),
     branchRequirement: (n, sc) => branchRequirement(n, sc),
     admits: (cond, sc) => admits(cond, sc),
   }
   const local = localGuards(sf, self)
-  const moduleNames = new Set<string>(),
+  const moduleNames = new Set<string>(shape.imports.keys()),
     moduleInits = new Map<string, ts.Expression>()
   for (const st of sf.statements) {
-    const clause = ts.isImportDeclaration(st) ? st.importClause : undefined
-    if (clause?.name) moduleNames.add(clause.name.text)
-    const nb = clause?.namedBindings
-    if (nb && ts.isNamespaceImport(nb)) moduleNames.add(nb.name.text)
-    else if (nb) for (const el of nb.elements) moduleNames.add(el.name.text)
     if ((ts.isEnumDeclaration(st) || ts.isClassDeclaration(st)) && st.name)
       moduleNames.add(st.name.text)
     if (ts.isVariableStatement(st))
@@ -483,32 +444,16 @@ export function roleAnalyzer(
     return named ? { ...NO_REQUIREMENT, deniesRole: true } : NO_REQUIREMENT
   }
   /**
-   * Guard a plain identifier names: its same-file definition, else the definition a named import resolves to across
-   * files (a member callee `auth.x(...)` never resolves; an unresolvable import confers nothing).
+   * Guard a callee names: a plain identifier's same-file definition, else the definition its import binding (named,
+   * default, CommonJS `require`) or a namespace member (`ns.guard(...)`) resolves to across files through the shared
+   * `import-graph.ts` binder; any other member callee never resolves and an unresolvable import confers nothing.
    */
   const resolve = (callee: ts.Expression): LocalGuard | undefined => {
-    if (!ts.isIdentifier(callee)) return undefined
-    const own = local.get(callee.text)
-    if (own) return own
-    const imp = links.imports.get(callee.text)
-    return imp ? importer.importedGuard(sf.fileName, imp.spec, imp.name) : undefined
-  }
-  /** Guard this file exports as `name`: an exported declaration / export clause, else a re-export or star export. */
-  const exportedGuard = (name: string): LocalGuard | undefined => {
-    const localName = links.exported.get(name)
-    if (localName !== undefined) {
-      const own = local.get(localName)
-      if (own) return own
-      const imp = links.imports.get(localName)
-      return imp ? importer.importedGuard(sf.fileName, imp.spec, imp.name) : undefined
-    }
-    const re = links.reExports.get(name)
-    if (re) return importer.importedGuard(sf.fileName, re.spec, re.name)
-    for (const spec of links.stars) {
-      const hit = importer.importedGuard(sf.fileName, spec, name)
-      if (hit) return hit
-    }
-    return undefined
+    if (ts.isIdentifier(callee))
+      return local.get(callee.text) ?? importer.importedGuard(sf.fileName, callee.text, null)
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression))
+      return undefined
+    return importer.importedGuard(sf.fileName, callee.expression.text, callee.name.text)
   }
   /** A resolved guard's scope: its parameters bound to the call-site arguments' role constants (caller scope). */
   const scopeOf = (
