@@ -9,7 +9,6 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { kovoRunChain } from '../scripts/lib/kovo-run-prove-script.ts'
@@ -30,7 +29,7 @@ import {
   type ResolvedUpperBoundTarget,
   type UpperBoundScorecard,
 } from '../scripts/oracle-upper-bound.ts'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 
 const RUNNER = resolve(import.meta.dirname, '../scripts/oracle-upper-bound.ts')
 const RELAY_URL = 'http://198.18.0.10:8080'
@@ -148,10 +147,7 @@ test('resolveExternalOobRelay: case relay wins, --farm-dir falls back per varian
 
 test('resolveExternalTarget threads the --farm-dir relay into target.oobRelay -> leaseCaseCanary', async t => {
   const dir = tmp(t)
-  const server = createServer((_req, res) => res.end('ok'))
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => new Promise<void>(done => server.close(() => done())))
-  const { port } = server.address() as { port: number }
+  const { port } = await listenDisposable(t, (_req, res) => res.end('ok'), { host: '127.0.0.1' })
   writeFileSync(join(dir, 'personas.json'), JSON.stringify({ personas: {} }))
   const [vuln] = parseExternalCase(
     baseCase({ targetOrigin: `http://127.0.0.1:${port}`, cleanOrigin: undefined }),
