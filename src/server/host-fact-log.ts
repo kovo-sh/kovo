@@ -42,6 +42,7 @@ import type {
 import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts'
 import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
 import type { ObservedAuthCustodyFacts } from './core/http/auth-custody-facts.ts'
+import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
 
 declare module './proof-receipt.ts' {
   interface ReceiptTranscriptEntry {
@@ -593,11 +594,6 @@ function normalizeOriginKey(origin: string): string {
   }
 }
 
-const AUTH_COOKIE_NAME_RE =
-  /(?:^|[._-])(?:sid|sess|session|sessionid|auth|token|jwt|access|identity|connect\.sid|jsessionid|phpsessid|asp\.net_sessionid)(?:$|[._-])/i
-const NON_AUTH_COOKIE_NAME_RE =
-  /^(?:theme|locale|lang|tz|timezone|prefs?|ab_?test|ga|_ga|_gid|csrftoken|csrf[_-]?token|xsrf[_-]?token|_csrf)$/i
-
 export function parseCookieHeaderNames(cookieHeader: string | null | undefined): string[] {
   if (!cookieHeader) return []
   const names: string[] = []
@@ -614,19 +610,12 @@ export function parseCookieHeaderNames(cookieHeader: string | null | undefined):
   return names
 }
 
-function pickAuthenticatingCookieName(
-  cookieNames: readonly string[],
-  explicitName?: string | null,
-): string | null {
-  if (explicitName && explicitName.trim()) return explicitName.trim()
-  if (cookieNames.length === 0) return null
-  return (
-    cookieNames.find(n => AUTH_COOKIE_NAME_RE.test(n)) ??
-    cookieNames.find(n => !NON_AUTH_COOKIE_NAME_RE.test(n)) ??
-    cookieNames[0] ??
-    null
-  )
-}
+/**
+ * R3-05: the authenticating cookie is bound by custody, never by name: only a lone host-bound
+ * (vault / session-jar) cookie is the carrier. Several bound cookies are ambiguous and fail closed to `null`.
+ */
+const custodyBoundCookieName = (bound: readonly string[]): string | null =>
+  bound.length === 1 ? bound[0]! : null
 
 /** H-13: `Set-Cookie` -> lowercase cookie name -> SameSite (`Strict|Lax|None|null`) map; never splits `Expires=`. */
 export function parseSetCookieSameSiteMap(
@@ -661,6 +650,13 @@ export function parseSetCookieSameSiteMap(
   return map
 }
 
+/** Non-cookie wire credential headers present on `headers`, from the shared `CREDENTIAL_HEADERS` vocabulary. */
+function wireCredentialHeaderNames(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): string[] {
+  return [...CREDENTIAL_HEADERS].filter(n => n !== 'cookie' && headerValues(headers, n).length > 0)
+}
+
 const NON_AUTH_PLACEMENT_HEADERS: ReadonlySet<string> = new Set([
   'cookie',
   'x-csrf-token',
@@ -674,9 +670,6 @@ export function deriveCredentialPlacement(
   wireProvenance?: Readonly<WireCredentialProvenance>,
 ): HostCredentialPlacement {
   const authVals = headerValues(headers, 'authorization')
-  const hasApiKey = headerValues(headers, 'x-api-key').length > 0
-  const hasAuthToken = headerValues(headers, 'x-auth-token').length > 0
-  const hasProxyAuth = headerValues(headers, 'proxy-authorization').length > 0
   const cookieVals = headerValues(headers, 'cookie')
   const cookieHeader = cookieVals.length > 0 ? cookieVals.join('; ') : null
   const cookieNamesFromHeader = parseCookieHeaderNames(cookieHeader)
@@ -696,10 +689,7 @@ export function deriveCredentialPlacement(
     addTrimmedTokens(authHeaderSet, wireProvenance.vaultHeaderNames, hdrOpts)
     addTrimmedTokens(authHeaderSet, wireProvenance.callerAuthHeaderNames, hdrOpts)
   }
-  if (authVals.length > 0) authHeaderSet.add('authorization')
-  if (hasApiKey) authHeaderSet.add('x-api-key')
-  if (hasAuthToken) authHeaderSet.add('x-auth-token')
-  if (hasProxyAuth) authHeaderSet.add('proxy-authorization')
+  for (const name of wireCredentialHeaderNames(headers)) authHeaderSet.add(name)
   const headerNames = [...authHeaderSet].sort()
 
   // R3-H-5: Bind host cookie names strictly to persona-vault / session-jar cookies — NEVER
@@ -733,9 +723,6 @@ export function deriveCredentialPlacement(
   const hasHeaderAuth =
     explicit?.personaAuthKind === 'header' ||
     capTargets.includes('header') ||
-    hasApiKey ||
-    hasAuthToken ||
-    hasProxyAuth ||
     authVals.some(v => !BEARER_RE.test(v)) ||
     headerNames.some(h => h !== 'authorization' || !hasBearer)
   const hasCookie =
@@ -769,9 +756,9 @@ export function deriveCredentialPlacement(
       authenticatingCookieName =
         !capAuthInjected && (boundMatches || (!wireProvenance && hostBoundCookies.length === 0))
           ? explicitName
-          : pickAuthenticatingCookieName(hostBoundCookies)
+          : custodyBoundCookieName(hostBoundCookies)
     } else {
-      authenticatingCookieName = pickAuthenticatingCookieName(hostBoundCookies)
+      authenticatingCookieName = custodyBoundCookieName(hostBoundCookies)
     }
   }
 
@@ -823,11 +810,7 @@ export function deriveAmbientAuthFromHeaders(
   }
   if (headers) {
     if (authVals.length > 0) return authVals.some(v => BEARER_RE.test(v)) ? 'bearer' : 'header'
-    if (
-      headerValues(headers, 'x-api-key').length > 0 ||
-      headerValues(headers, 'x-auth-token').length > 0
-    )
-      return 'header'
+    if (wireCredentialHeaderNames(headers).length > 0) return 'header'
     if (headerValues(headers, 'cookie').length > 0) return 'cookie'
   }
   return explicit && explicit !== 'unknown' ? explicit : 'unknown'
@@ -953,46 +936,36 @@ function buildCarrierText(
   return parts.join('\n')
 }
 
+/**
+ * R3-05: exact inverse of the carrier encodings (`buildCarrierText` and the verify-RPC kernel carrier): line 1
+ * is the request line, then the header block for `requestHeaders` — one `JSON.stringify` line or one
+ * `name: value` line per entry — then the raw body bytes. A header block that does not match `requestHeaders`
+ * exactly fails closed to `null`, as does a body that is (or ends with) `rawResponseBody`: response bytes are
+ * never attributed to the request.
+ */
 export function parseBodyFromCarrierText(
   carrierText: string | undefined,
   requestHeaders?: Readonly<Record<string, string>> | null,
   rawResponseBody?: string | null,
 ): string | null {
   if (!carrierText) return null
-  const hdrJson =
-    requestHeaders && Object.keys(requestHeaders).length > 0 ? JSON.stringify(requestHeaders) : null
-  const respTrim = rawResponseBody?.trim() || null
-  const bodyFrom = (text: string): string | null => {
-    const content: string[] = []
-    for (const line of text.split('\n')) {
-      const trimmed = line.trim()
-      if (!trimmed) {
-        if (content.length > 0) content.push('')
-        continue
-      }
-      if (
-        content.length === 0 &&
-        (/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.test(trimmed) ||
-          trimmed.startsWith('/'))
-      )
-        continue
-      if (content.length === 0 && hdrJson && trimmed === hdrJson) continue
-      if (content.length === 0 && /^[A-Za-z0-9-]+:\s/.test(trimmed)) continue
-      content.push(line)
-    }
-    const body = content.join('\n').trim()
-    return body.length > 0 ? body : null
-  }
-  // Legacy carriers appended the response after the request. Strip only a complete response
-  // suffix when a request body remains; never mistake a response-only carrier for a request.
-  if (respTrim) {
-    const trimmedCarrier = carrierText.trimEnd()
-    for (const suffix of [respTrim, respTrim.slice(0, 32 * 1024)]) {
-      if (!suffix || !trimmedCarrier.endsWith(suffix)) continue
-      return bodyFrom(trimmedCarrier.slice(0, -suffix.length).trimEnd())
-    }
-  }
-  return bodyFrom(carrierText)
+  const lines = carrierText.split('\n')
+  const entries = Object.entries(requestHeaders ?? {})
+  const headerLines = entries.map(([k, v]) => `${k}: ${v}`)
+  const blockLen =
+    lines[1] === JSON.stringify(requestHeaders ?? {})
+      ? 1
+      : headerLines.every((h, i) => lines[i + 1] === h)
+        ? headerLines.length
+        : -1
+  if (blockLen < 0 || lines.length <= blockLen + 1) return null
+  const body = lines.slice(blockLen + 1).join('\n')
+  if (!body) return null
+  // Response bytes joined by any whitespace (legacy appended carriers, trailing newline) never count as request.
+  const resp = rawResponseBody?.trim() ?? ''
+  const tail = body.trimEnd()
+  const at = tail.length - resp.length
+  return resp && tail.endsWith(resp) && (at === 0 || /\s/.test(tail.charAt(at - 1))) ? null : body
 }
 
 /**
@@ -1127,15 +1100,12 @@ export class HostFactLog {
       handle: actor,
     })
     const actorHasLabelSyntax = Boolean(actor && /[@()[\]]/.test(actor))
-    const actorIsBareRole = Boolean(
-      actor && /^(?:owner|admin(?:istrator)?|member|viewer|guest|user|editor)$/i.test(actor.trim()),
-    )
+    // R3-05: only explicit label syntax on the handle is parsed; a bare handle spelling never mints a role.
     const actorIdentity =
       actor &&
-      ((primaryIdentity.role === null &&
-        !hasExplicitPrivilege &&
-        (actorHasLabelSyntax || actorIsBareRole)) ||
-        (primaryIdentity.tenant === null && !hasExplicitTenant && actorHasLabelSyntax))
+      actorHasLabelSyntax &&
+      ((primaryIdentity.role === null && !hasExplicitPrivilege) ||
+        (primaryIdentity.tenant === null && !hasExplicitTenant))
         ? resolvePersonaIdentity({ roleLabel: actor, handle: actor })
         : null
     const actorRole: RoleName | null =
@@ -1163,15 +1133,12 @@ export class HostFactLog {
       wireCredentialProvenance?.session ??
       (input.sessionId === null ? null : undefined)
     const setCookieMap = parseSetCookieSameSiteMap(responseHeaders)
-    const sameSiteCookie =
-      credentialPlacement.authenticatingCookieName ??
-      pickAuthenticatingCookieName(credentialPlacement.jarCookieNames ?? [])
     const sameSite =
       input.sameSite !== undefined
         ? credentialPlacement.mixed || ambientAuth !== 'cookie'
           ? null
           : input.sameSite
-        : extractSameSiteFromHeaders(responseHeaders, sameSiteCookie)
+        : extractSameSiteFromHeaders(responseHeaders, credentialPlacement.authenticatingCookieName)
 
     const method = (input.method || 'GET').toUpperCase()
     const pathAndQuery = input.pathAndQuery || '/'

@@ -39,6 +39,7 @@ import {
   extractSameSiteFromHeaders,
   hasVaultScrubbedRequestPlane,
   hasVaultScrubbedToken,
+  parseBodyFromCarrierText,
   parseSetCookieSameSiteMap,
 } from '../src/server/host-fact-log.ts'
 import { sha256Hex, verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
@@ -520,7 +521,26 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
     response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
     body: '{}',
   })
-  assert.equal(sameSiteFromRecord(cookieRec), 'Lax', 'sameSiteFromRecord must bind to sid (Lax) and ignore leading cdn_lb SameSite=None')
+  // R3-05 custody binding: two wire cookies with no vault/jar custody are ambiguous -> no SameSite (never cdn_lb's None).
+  assert.equal(sameSiteFromRecord(cookieRec), null, 'custody-ambiguous cookie pair must never bind a SameSite by cookie name')
+  const loneRec = store.record({
+    op: 'http',
+    startedAt: 1020,
+    durationMs: 5,
+    request: {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: '/profile',
+      headers: { cookie: 'sid=real_sess_1' },
+      bodyBytes: 0,
+      bodySha256: 'a',
+      personaHandle: 'alice',
+      nonce: 'n1',
+    },
+    response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
+    body: '{}',
+  })
+  assert.equal(sameSiteFromRecord(loneRec), 'Lax', 'must bind to the lone sid (Lax) and ignore leading cdn_lb SameSite=None')
 })
 
 // ============================================================================
@@ -1013,4 +1033,90 @@ test('Cut C5j: Object.hasOwn guards prototype keys, duplicate/non-string headers
     body: '{"ok":true}',
   })
   assert.equal(deriveRecordAuthMeta(wsProbeRec, [wsSeedRec, wsProbeRec]).sameSite, null)
+})
+
+// ============================================================================
+// BL-Final-A W0B (R3-05): custody-bound auth cookie, no bare-handle role, shared credential headers,
+// exact carrier inverse
+// ============================================================================
+
+const vaultWire = (vaultCookieNames: string[]): WireCredentialProvenance => ({
+  authenticated: true,
+  source: 'persona_vault',
+  sources: ['persona_vault'],
+  personaHandle: 'p1',
+  session: null,
+  headerNames: ['cookie'],
+  cookieNames: vaultCookieNames,
+  vaultCookieNames,
+  jarCookieNames: [],
+  vaultHeaderNames: [],
+  callerAuthHeaderNames: [],
+  authMutated: false,
+})
+
+test('W0B: authenticating cookie binds by vault custody, never by cookie-name spelling', () => {
+  const lone = deriveCredentialPlacement({ cookie: 'session=1; zq9=opaque' }, undefined, vaultWire(['zq9']))
+  assert.equal(lone.authenticatingCookieName, 'zq9', 'the lone vault cookie binds even beside a session-named wire cookie')
+  const pair = deriveCredentialPlacement({ cookie: 'sid=a; zq9=b' }, undefined, vaultWire(['sid', 'zq9']))
+  assert.equal(pair.authenticatingCookieName, null, 'two custody cookies are ambiguous and fail closed')
+  const legacy = deriveCredentialPlacement({ cookie: 'theme=dark; sid=abc' })
+  assert.equal(legacy.authenticatingCookieName, null, 'unbound wire cookies never bind by name')
+
+  // Explicit null binding never falls back to a jar-name guess for the recorded SameSite.
+  const log = new HostFactLog()
+  const fact = log.recordExchange({
+    exchangeId: 'w0b-ss', method: 'POST', origin: ORIGIN, pathAndQuery: '/api/p', status: 200, actor: 'p1',
+    requestHeaders: { cookie: 'sid=a' },
+    responseHeaders: { 'set-cookie': 'sid=a; Path=/; SameSite=None' },
+    credentialPlacement: { personaAuthKind: 'cookie', mixed: false, authenticatingCookieName: null, jarCookieNames: ['sid'] },
+  })
+  assert.notEqual(fact.sameSite, 'None')
+})
+
+test('W0B: a bare persona handle never mints a role; explicit label syntax still parses', () => {
+  const log = new HostFactLog()
+  const bare = log.recordExchange({ exchangeId: 'w0b-bare', method: 'GET', origin: ORIGIN, pathAndQuery: '/', status: 200, actor: 'admin' })
+  assert.equal(bare.actorRole, null)
+  const labelled = log.recordExchange({
+    exchangeId: 'w0b-lbl', method: 'GET', origin: ORIGIN, pathAndQuery: '/', status: 200, actor: 'admin@acme',
+  })
+  assert.equal(labelled.actorRole, 'admin')
+  assert.equal(labelled.actorTenant, 'acme')
+})
+
+test('W0B: credential placement and ambient auth share the CREDENTIAL_HEADERS vocabulary', () => {
+  const p = deriveCredentialPlacement({ 'X-Access-Token': 't1' })
+  assert.equal(p.personaAuthKind, 'header')
+  assert.deepEqual(p.wireAuthHeaders, ['x-access-token'])
+  assert.equal(deriveAmbientAuthFromHeaders({ 'x-session-token': 't2' }), 'header')
+  assert.equal(deriveAmbientAuthFromHeaders({ 'x-request-id': 'r' }), 'unknown')
+})
+
+test('W0B: parseBodyFromCarrierText is the exact inverse of both carrier encodings', () => {
+  const log = new HostFactLog()
+  const body = '  Note: kept\n/leading-slash line\n\ntrailer  '
+  const headers = { 'content-type': 'text/plain', 'x-a': '1' }
+  const fact = log.recordExchange({
+    exchangeId: 'w0b-car', method: 'POST', origin: ORIGIN, pathAndQuery: '/api/n', status: 200,
+    requestHeaders: headers, rawRequestBody: body, rawResponseBody: '{"ok":true}',
+  })
+  assert.equal(parseBodyFromCarrierText(fact.carrierText, fact.requestHeaders, fact.rawResponseBody), body)
+  const rpcCarrier = ['/api/n', 'content-type: text/plain', 'x-a: 1', body].join('\n')
+  assert.equal(parseBodyFromCarrierText(rpcCarrier, headers, null), body)
+  assert.equal(parseBodyFromCarrierText(['/api/n', 'content-type: text/plain', 'x-a: 1', ''].join('\n'), headers), null)
+  // Header block that does not match the recorded headers, or response bytes in the body, fail closed.
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\n{"x-a":"2"}\n${body}`, headers), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n{"ok":true}`, null, '{"ok":true}'), null)
+  assert.equal(parseBodyFromCarrierText('POST /api/n\nreq=1', null, '{"ok":true}'), 'req=1')
+})
+
+test('W0B review: response bytes joined by any whitespace never become the parsed request body', () => {
+  const resp = '{"ok":true,"token":"oob-w0b-1"}'
+  // Legacy appended carrier with a trailing newline / indented response line still fails closed.
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n${resp}\n`, null, resp), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n  ${resp}  `, null, `${resp}\n`), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\n${resp}\n\n`, null, resp), null)
+  // A request body that merely ends with the response text glued to other bytes is kept.
+  assert.equal(parseBodyFromCarrierText('POST /api/n\nid=1', null, '1'), 'id=1')
 })

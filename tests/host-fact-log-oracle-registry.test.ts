@@ -121,7 +121,8 @@ test('HostFactLog: buildWorkerView scrubs secrets via EgressSanitizer without mu
   assert.equal(after.requestHeaders.authorization, 'Bearer vault_persona_secret_abc123')
   assert.equal(after.responseHeaders['set-cookie'], 'sid=cookie_secret_999; HttpOnly; SameSite=Strict')
   assert.equal(after.ambientAuth, 'bearer')
-  assert.equal(after.sameSite, 'Strict')
+  // R3-05 W0B: a mixed Bearer + cookie exchange has no custody-bound session cookie, so no SameSite is guessed.
+  assert.equal(after.sameSite, null)
   assert.equal(after.actorRole, 'member')
   assert.equal(after.actorTenant, 'acme')
 
