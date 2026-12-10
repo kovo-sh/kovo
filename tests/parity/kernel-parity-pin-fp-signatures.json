@@ -160,6 +160,9 @@
     "missing-auth-unconditional-login-bounce-guard-fp",
     "r3-14-claude-bypass-review-fp"
   ],
+  "claims/confirmation+impact+terminal_impact_unproven": [
+    "r305-blk-p1-smuggling-label-5xx-exemption-fp"
+  ],
   "claims/confirmation+impact": [
     "cmdi-cross-family-fp",
     "error-status-only-injection-fp",
