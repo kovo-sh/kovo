@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -54,12 +54,7 @@ const offline = async (): Promise<never> => {
 }
 
 const roots: string[] = []
-const servers: Server[] = []
 after(() => {
-  for (const s of servers) {
-    s.closeAllConnections()
-    s.close()
-  }
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
 const tempDir = (): string => {
@@ -204,9 +199,12 @@ describe('multi-origin FS sentinel map', () => {
     })
   })
 
-  it('real arena-race process: a malformed map fails the race at startup before any cell', async () => {
+  it('real arena-race process: a malformed map fails the race at startup before any cell', async t => {
     const server = createServer((_req, res) => res.end('ok'))
-    servers.push(server)
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
