@@ -7,15 +7,17 @@
  *   cookies longest-path-first so a rotated path-scoped cookie is never shadowed by a stale root cookie.
  */
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { parseSetCookieLine } from '../src/server/boundary/auth/persona-cookie-jar.ts'
-import type { PooledVisitResultInput } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
-import { assemblePooledVisitResult } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import {
   defaultCookiePath,
   frameForSessionOrigin,
 } from '../src/server/boundary/custody/vault-bundle.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 
 const APP = 'https://app.test'
 const OTHER = 'https://other.test'
@@ -49,92 +51,94 @@ test('wire vault reports placeholder custody per origin', () => {
   assert.equal(vault.hasPlaceholdersFor(APP), false)
 })
 
-function pooledInput(socketCredentialed: (origin: string) => boolean): PooledVisitResultInput {
-  const page = { url: () => `${APP}/`, title: async () => 'App' }
-  const snapshot = {
-    domHtml: '<html></html>',
-    links: [],
-    linkTotal: 0,
-    forms: [],
-    formTotal: 0,
-    postMessageListeners: { count: 0, handlers: [] },
-    cookieNames: [],
-    localStorageKeys: [],
-    sessionStorageKeys: [],
-  }
-  const state = {
-    exchanges: [],
-    exchangeIds: [],
-    xhrRequests: [],
-    allRequests: [],
-    blockedOrigins: new Set<string>(),
-    consoleMessages: [],
-    signal: new AbortController().signal,
-  }
-  const sockets = new Map([
-    [
-      'ws-1',
-      {
-        url: 'wss://app.test/live',
-        origin: APP,
-        protocol: null,
-        handshakeStatus: 101,
-        openedAt: 0,
-        frames: [],
-        frameCount: 0,
-        credentialed: true,
-      },
-    ],
-    [
-      'ws-2',
-      {
-        url: 'wss://other.test/live',
-        origin: OTHER,
-        protocol: null,
-        handshakeStatus: 101,
-        openedAt: 0,
-        frames: [],
-        frameCount: 0,
-        credentialed: false,
-      },
-    ],
-  ])
+function browserWithSocket(): PlaywrightBrowserLike {
   return {
-    page,
-    snapshot,
-    runtimeSecrets: [],
-    state,
-    sockets,
-    socketCredentialed,
-    initialOrigin: APP,
-    targetHref: `${APP}/`,
-    navResponse: { status: () => 200 },
-    canaryToken: null,
-    attestation: () => ({ verified: false, nonce: 'n' }),
-    verifyTraceSinks: () => [],
-    startedAt: Date.now(),
-  } as unknown as PooledVisitResultInput
+    async newContext() {
+      const cdp = new EventEmitter()
+      let url = 'about:blank'
+      return {
+        addInitScript: async () => {},
+        addCookies: async () => {},
+        route: async () => {},
+        routeWebSocket: async () => {},
+        newCDPSession: async () => ({ on: cdp.on.bind(cdp), send: async () => undefined }),
+        async newPage() {
+          return {
+            on() {},
+            async goto(href) {
+              url = href
+              if (href !== 'about:blank') {
+                cdp.emit('Network.webSocketCreated', {
+                  requestId: 'socket',
+                  url: 'wss://app.test/live',
+                })
+                cdp.emit('Network.webSocketHandshakeResponseReceived', {
+                  requestId: 'socket',
+                  response: { status: 101 },
+                })
+              }
+              return { status: () => 200 }
+            },
+            url: () => url,
+            title: async () => 'App',
+            evaluate: async <T>() =>
+              ({
+                domHtml: '<html></html>',
+                links: [],
+                linkTotal: 0,
+                forms: [],
+                formTotal: 0,
+                postMessageListeners: { count: 0, handlers: [] },
+                cookieNames: [],
+                localStorageKeys: [],
+                sessionStorageKeys: [],
+              }) as T,
+            waitForTimeout: async () => {},
+            close: async () => {},
+          }
+        },
+        close: async () => {},
+      }
+    },
+    close: async () => {},
+  }
 }
 
-test('placeholder-holding socket origins are never credentialed observations', async () => {
-  const vault = new BrowserWirePlaceholderVault()
-  vault.registerHttpOnlyCookie(
-    { name: 'sid', value: 'real-sid', domain: 'app.test', path: '/', httpOnly: true, secure: true },
-    [APP],
+test('pooled visits exclude placeholder handshakes from persona request summaries', async () => {
+  await using browser = new ScopedBrowser(new RequestBroker(), {
+    launchBrowser: async () => browserWithSocket(),
+  })
+  const visit = { origin: APP, pathAndQuery: '/', waitForNetworkIdle: false }
+  const cookie = { name: 'sid', value: 'real-sid', domain: 'app.test', path: '/', secure: true }
+  const placeholderBundle = { cookies: [{ ...cookie, httpOnly: true }] }
+  const results = await browser.visitPages(
+    [
+      { ...visit, persona: 'placeholder', sessionBundle: placeholderBundle },
+      { ...visit, persona: 'plain', sessionBundle: { cookies: [cookie] } },
+      { ...visit, persona: 'unseeded' },
+      visit,
+      { ...visit, sessionBundle: placeholderBundle },
+      { ...visit, session: 'session-control' },
+    ],
+    { tier: 2, canRead: origin => origin === APP, audit: () => {} },
+    AbortSignal.timeout(4_000),
   )
-  const hasBundle = true
-  const result = await assemblePooledVisitResult(
-    pooledInput(origin => hasBundle && !vault.hasPlaceholdersFor(origin)),
+  assert.deepEqual(
+    results.map(result => ({
+      sockets: result.webSockets?.map(socket => [socket.handshakeStatus, socket.credentialed]),
+      requests: result.allRequests
+        ?.filter(request => request.resourceType === 'websocket')
+        .map(request => request.url),
+    })),
+    [
+      { sockets: [[101, false]], requests: [] },
+      { sockets: [[101, true]], requests: ['wss://app.test/live'] },
+      { sockets: [[101, false]], requests: [] },
+      { sockets: [[101, false]], requests: ['wss://app.test/live'] },
+      { sockets: [[101, false]], requests: [] },
+      { sockets: [[101, false]], requests: [] },
+    ],
   )
-  const byOrigin = new Map(
-    (result.webSockets ?? []).map(socket => [socket.origin, socket.credentialed]),
-  )
-  // The capture-time `credentialed: true` is overridden by host custody: APP holds placeholders.
-  assert.equal(byOrigin.get(APP), false)
-  assert.equal(byOrigin.get(OTHER), true)
-
-  const anonymous = await assemblePooledVisitResult(pooledInput(() => false))
-  assert.ok((anonymous.webSockets ?? []).every(socket => socket.credentialed === false))
 })
 
 test('Set-Cookie without Path uses the RFC 6265 default-path', () => {
