@@ -69,6 +69,8 @@ describe('merge-train consumer code freshness', () => {
       'scripts/lib/merge-train-queue.mjs',
       'scripts/lib/merge-train-speculative.mts',
       'scripts/lib/pool-leases.mjs',
+      'scripts/lib/post-merge-p0-dispatch.mts',
+      'scripts/lib/post-merge-review.mts',
     ])
       assert.ok(paths.includes(p), p)
     assert.ok(paths.every(p => /\.m[jt]s$/.test(p)))
