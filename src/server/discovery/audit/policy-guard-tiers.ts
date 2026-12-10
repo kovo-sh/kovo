@@ -6,13 +6,6 @@ import { classDecoratorGroupStart } from './policy-decorator-spans.ts'
 import type { PolicyGuardKind, Unit } from './policy-model-types.ts'
 import type { GuardStrengthTier } from './policy-surface-cohorts.ts'
 
-export const emptyTierCounts = (): Record<GuardStrengthTier, number> => ({
-  none: 0,
-  authn_only: 0,
-  weak_perm: 0,
-  role_perm: 0,
-  owner_only: 0,
-})
 const OWNER_ONLY_ROLES: ReadonlySet<string> = new Set(['owner', 'superadmin'])
 const CLASS_MEMBER_START_RE =
   /^\s+@|^\s+(?:async\s+)?def\s|^\s+(?:(?:public|private|protected|static|async)\s+)*\w+\s*\([^)]*\)\s*(?::[^={]+)?\{\s*$/
