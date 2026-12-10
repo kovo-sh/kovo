@@ -16,7 +16,15 @@
  *      unreachable before its gate ran) cancels the rest and falls back to the single-node gate.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -110,7 +118,11 @@ interface PoolLibs {
   releasePlacementLease(id: string): boolean
   parsePickDecision(stdout: string): PickDecision
   startLeaseHeartbeat(id: string, o: { tag: string; log: (m: string) => void }): () => void
-  planGateShards(o: { root: string; total: number; env: NodeJS.ProcessEnv }):
+  planGateShards(o: {
+    root: string
+    total: number
+    env: NodeJS.ProcessEnv
+  }):
     | { ok: false; reason: string }
     | { ok: true; all: string[]; shards: string[][]; cover: CoverCheck }
   aggregateGateShards(
@@ -228,7 +240,8 @@ async function planInTipWorktree(req: ShardedGateRequest, total: number): Promis
     } catch (err) {
       return { kind: 'fallback', reason: `gate plan unreadable (${(err as Error).message})` }
     }
-    if (mode !== 'full') return { kind: 'fallback', reason: `gate scope '${String(mode)}' is not full` }
+    if (mode !== 'full')
+      return { kind: 'fallback', reason: `gate scope '${String(mode)}' is not full` }
     const plan = lib.planGateShards({ root: wt, total, env })
     if (!plan.ok) return { kind: 'fallback', reason: plan.reason }
     const c = plan.cover
@@ -415,7 +428,10 @@ export async function runShardedRemoteGate(
       { expected: plan.expected },
     )
     const verdict = agg.ok ? 'PASS' : `FAIL\n${agg.errors.map(e => `  FAIL ${e}`).join('\n')}`
-    appendFileSync(req.logPath, `[sharded-gate] ${verdict}\n${shards.map((_, i) => section(i)).join('')}`)
+    appendFileSync(
+      req.logPath,
+      `[sharded-gate] ${verdict}\n${shards.map((_, i) => section(i)).join('')}`,
+    )
     return { ok: agg.ok, host, rc: agg.ok ? 0 : 1, logPath: req.logPath }
   } finally {
     for (const stop of stops) stop()
