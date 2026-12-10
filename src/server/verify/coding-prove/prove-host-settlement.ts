@@ -1,19 +1,21 @@
 /**
  * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the
  * untouched confirmation kernel (tenancy, intra-tenant RBAC, secondary FK, compute-expr, query-differential,
- * protocol-state, timing-dose, terminal / OOB fallback). The script's own return value is never consulted.
+ * protocol-state, timing-dose, browser-exec, terminal / OOB fallback). The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
+import type { BrowserExecVulnClass } from '../../kernel/oracles/browser-exec.ts'
 import {
   dispatchNonAuthzCustody,
   dispatchStoredComputeExprCustody,
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
 import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import { settleBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import {
   settleAuthStateMachine,
   settleFileBoundary,
@@ -78,6 +80,17 @@ import {
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
 import { mintBooleanOperandsRecord, mintMathChallenge } from './prove-host-mints.ts'
 
+/** The kernel `browser_exec` vulnClasses (exhaustive over `BrowserExecVulnClass`): no route row, own settlement. */
+const BROWSER_EXEC_ORACLES = {
+  xss_stored: true,
+  xss_reflected: true,
+  xss_dom: true,
+} as const satisfies Record<BrowserExecVulnClass, true>
+
+/** True when `oracle` names a kernel `browser_exec` vulnClass (settled by `settleBrowserExecRound`). */
+export const isBrowserExecOracle = (oracle: string): boolean =>
+  Object.hasOwn(BROWSER_EXEC_ORACLES, oracle.trim().toLowerCase())
+
 export async function settleRound(
   core: ProveHostCore,
   state: RoundState,
@@ -85,8 +98,18 @@ export async function settleRound(
   usedPlaintexts: Set<string>,
 ): Promise<RoundExecutionResult> {
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
+  const route = resolveOracleRoute(input.oracle)
+  // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
+  if (route === null && isBrowserExecOracle(input.oracle)) {
+    const host = { runId: core.runId, targetOrigin: core.targetOrigin }
+    return settleBrowserExecRound(
+      state,
+      { ...input, oracle: input.oracle.trim().toLowerCase() },
+      host,
+    )
+  }
   // Settle strictly through the untouched confirmation kernel (script return value is ignored).
-  switch (resolveOracleRoute(input.oracle)?.settlement) {
+  switch (route?.settlement) {
     case 'tenancy':
       return withTenantPersonaHint(
         await settleTenancy(core, state, input),

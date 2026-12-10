@@ -685,7 +685,8 @@ describe('CodingProveHost expression evaluation and error classification', () =>
     {
       const floatingScripts = [
         `void Promise.reject(new Error('boom'));`,
-        `kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });`,
+        // A kept-but-never-awaited promise: the static preflight cannot prove it floats, the round contains it.
+        `const p = kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });`,
         `kovo.http('anonymous', { method: 'GET', url: '/' }).then(() => { throw new Error('late'); });`,
         `(async () => { throw new TypeError('inner'); })();`,
       ]

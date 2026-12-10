@@ -6,12 +6,24 @@
  *   - `--args` that are not a plain object (the sandbox would silently spread a string / array into `kovo.args`);
  *   - a script V8 cannot compile (the exact compile path of the rounds), with its line / column;
  *   - a non-optional call / dereference of a `kovo.<member>` the frozen sandbox API does not have;
- *   - a string-literal `kovo.mint('<kind>')` the host does not mint.
+ *   - a string-literal `kovo.mint('<kind>')` the host does not mint;
+ *   - a write to the frozen `kovo.args` (`kovo.args.k = v`, `delete kovo.args.k`, `kovo.args.k++`);
+ *   - a `kovo.http` / verb / `ws` / `browser.*` call whose promise is discarded (a bare, unawaited statement);
+ *   - a literal `role: '<tag>'` that is a near-miss of a role the (oracle, mode) contract of `ORACLE_SPEC_REGISTRY`
+ *     reads and is no role tag any settlement reads (settlement matches tags exactly).
  * Dynamic scripts always pass: computed members (`kovo[x]`), optional chains (`kovo.x?.()`), non-literal mint kinds
- * and scripts that declare or reassign their own `kovo` binding are never member-linted.
+ * or role tags, and scripts that declare or reassign their own `kovo` binding are never linted.
+ *
+ * `proofContractChecklist` is the `dryRun` view of the same AST: the (oracle, mode) contract's roles, host mints and
+ * params against what the script provably carries. Registry premises can have settlement-side alternatives (an
+ * adopted baseline, operand mints, an inferred parameter), so a missing mint / param is reported there, never blocked.
  */
 import ts from 'typescript'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptExpectedRoles,
+  ProofScriptInput,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import { ROUTE_ORACLE_SPECS, type OracleModeSpec } from './oracle-spec-registry.ts'
 import { ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import {
   compileProveScript,
@@ -19,7 +31,11 @@ import {
   sandboxScopeMetadataOf,
   scriptLineOf,
 } from './prove-explore.ts'
-import { describeOracles, oracleNotRoutableHint } from './prove-oracle-routing.ts'
+import {
+  describeOracles,
+  oracleNotRoutableHint,
+  resolveOracleRoute,
+} from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
@@ -95,11 +111,331 @@ function closestOf(
 const isTypoOf = (name: string, distance: number): boolean =>
   distance <= Math.max(1, Math.floor(name.length / 3))
 
+/** Script-text lint codes in diagnostic precedence order: the first one present names the rejection. */
+const LINT_CODES = [
+  'sandbox_api_misuse',
+  'preflight_readonly_args_write',
+  'preflight_unawaited_call',
+  'preflight_unknown_role',
+] as const
+type LintCode = (typeof LINT_CODES)[number]
+
+const LINT_EXPECTED: Readonly<Record<LintCode, string>> = {
+  sandbox_api_misuse: 'kovo.* calls the frozen round sandbox provides',
+  preflight_readonly_args_write:
+    'kovo.args is read-only: settlement params come from --args or kovo.bind({ params })',
+  preflight_unawaited_call:
+    'every kovo.http / verb / ws / browser call awaited before the script ends',
+  preflight_unknown_role: 'role tags spelled exactly as the oracle settlement reads them',
+}
+
 interface LintFinding {
+  readonly code: LintCode
   readonly line: number
   readonly column: number
   readonly message: string
   readonly fix: string
+}
+
+/** `kovo.<member>` calls whose promise carries a recorded exchange (an unawaited one may never be recorded). */
+const ASYNC_KOVO_MEMBERS: ReadonlySet<string> = new Set(['http', 'ws', ...HTTP_VERB_MEMBERS])
+
+/** `kovo.bind` slot keys whose role tag differs from the key (the rest tag their own name). */
+const BIND_ARRAY_SLOT_TAGS: ReadonlyMap<string, string> = new Map([['controls', 'control']])
+const BIND_PARAMS_KEY = 'params'
+
+const roleTagsOfMode = (m: OracleModeSpec): string[] => [
+  ...m.requiredRoles,
+  ...m.optionalRoles,
+  ...Object.entries(m.roleAliases).flatMap(([canonical, synonyms]) => [canonical, ...synonyms]),
+]
+
+/** Every role tag some registry contract names: a tag outside it is read by no route settlement. */
+const REGISTRY_ROLE_TAGS: ReadonlySet<string> = new Set(
+  ROUTE_ORACLE_SPECS.flatMap(r => r.modes.flatMap(roleTagsOfMode)),
+)
+
+/**
+ * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call: the mode named by `mode`, else by the oracle
+ * name itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route; `[]` for
+ * an oracle no route settles (registered kernel v8 families, bare kernel vulnClasses).
+ */
+export function oracleModeContractsOf(
+  oracle: string,
+  mode: string | undefined,
+): readonly OracleModeSpec[] {
+  const route = resolveOracleRoute(oracle)
+  if (route === null) return []
+  for (const key of [mode, oracle.trim().toLowerCase(), route.defaultMode]) {
+    const hit = route.spec.modes.filter(m => key !== undefined && m.mode === key)
+    if (hit.length > 0) return hit
+  }
+  return route.spec.modes
+}
+
+/** `role` followed by its registry synonyms across `modes` (canonical first, then declaration order). */
+function roleTagsWithSynonyms(modes: readonly OracleModeSpec[], role: string): string[] {
+  return [...new Set([role, ...modes.flatMap(m => m.roleAliases[role] ?? [])])]
+}
+
+/** The first exchange holding `role`, else the first holding one of its registry synonyms (in synonym order). */
+export function firstRoleArm<E extends { readonly roleTag?: string }>(
+  exchanges: readonly E[],
+  modes: readonly OracleModeSpec[],
+  role: string,
+): E | undefined {
+  for (const tag of roleTagsWithSynonyms(modes, role)) {
+    const hit = exchanges.find(e => e.roleTag === tag)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+const skipParens = (e: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(e) ? skipParens(e.expression) : e
+const isKovoIdent = (n: ts.Node): boolean => ts.isIdentifier(n) && n.text === 'kovo'
+/** `kovo.<name>` (any member when `name` is omitted). */
+const isKovoMember = (n: ts.Node, name?: string): n is ts.PropertyAccessExpression =>
+  ts.isPropertyAccessExpression(n) &&
+  isKovoIdent(n.expression) &&
+  (name === undefined || n.name.text === name)
+/** `kovo` used as a value (`f(kovo)`, `kovo[x]`, `{ kovo }`), not as `kovo.<member>` or a property name. */
+function kovoEscapes(node: ts.Node): boolean {
+  const p = node.parent
+  if (ts.isPropertyAccessExpression(p)) return false
+  return !((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name === node)
+}
+const propNameOf = (name: ts.PropertyName): string | null =>
+  ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null
+
+/** `kovo.args` / `kovo.args.<k>` / `kovo.args[<k>]` as a write target: the written key (`''` for `kovo.args`). */
+function argsWriteKey(target: ts.Expression): string | null {
+  const e = skipParens(target)
+  if (isKovoMember(e, 'args')) return ''
+  if (ts.isPropertyAccessExpression(e) && isKovoMember(skipParens(e.expression), 'args'))
+    return e.name.text
+  if (ts.isElementAccessExpression(e) && isKovoMember(skipParens(e.expression), 'args'))
+    return ts.isStringLiteralLike(e.argumentExpression) ? e.argumentExpression.text : '<key>'
+  return null
+}
+
+const isAssignment = (n: ts.BinaryExpression): boolean =>
+  n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+  n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+
+/** The written `kovo.args` key of an assignment / `++` / `--` / `delete` node, else `null`. */
+function argsWriteOf(node: ts.Node): string | null {
+  if (ts.isBinaryExpression(node) && isAssignment(node)) return argsWriteKey(node.left)
+  if (ts.isDeleteExpression(node)) return argsWriteKey(node.expression)
+  const unary = ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)
+  const step =
+    unary &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken ||
+      node.operator === ts.SyntaxKind.MinusMinusToken)
+  return step ? argsWriteKey(node.operand) : null
+}
+
+/** The `kovo.<member>` / `kovo.browser.<member>` an async call names (`null` for anything else / optional calls). */
+function asyncKovoCallee(call: ts.CallExpression): string | null {
+  const c = call.expression
+  if (call.questionDotToken || !ts.isPropertyAccessExpression(c) || c.questionDotToken) return null
+  if (isKovoMember(c) && ASYNC_KOVO_MEMBERS.has(c.name.text)) return `kovo.${c.name.text}`
+  return isKovoMember(c.expression, 'browser') ? `kovo.browser.${c.name.text}` : null
+}
+
+interface RoleSite {
+  readonly tag: string
+  readonly line: number
+  readonly column: number
+}
+
+/** What a script provably carries: literal role tags / mint kinds / bind params, and where it goes dynamic. */
+interface ScriptFacts {
+  readonly roleSites: RoleSite[]
+  readonly roleTags: Set<string>
+  readonly mintKinds: Set<string>
+  readonly paramKeys: Set<string>
+  rolesDynamic: boolean
+  mintsDynamic: boolean
+  paramsDynamic: boolean
+}
+
+interface ScriptScan {
+  readonly findings: LintFinding[]
+  readonly facts: ScriptFacts
+}
+
+const atOf = (sf: ts.SourceFile, n: ts.Node): { line: number; column: number } => {
+  const p = sf.getLineAndCharacterOfPosition(n.getStart(sf))
+  return { line: p.line + 1, column: p.character + 1 }
+}
+
+/** The options object of a `kovo.*` request call: `(persona, url, opts)` or `kovo.http(persona, { ...opts })`. */
+function requestOptionsOf(call: ts.CallExpression): ts.Expression | undefined {
+  const [, second, third] = call.arguments
+  if (third !== undefined) return third
+  return second !== undefined && ts.isObjectLiteralExpression(skipParens(second))
+    ? second
+    : undefined
+}
+
+/** Record the literal `role` of one request options argument (anything non-literal makes roles dynamic). */
+function noteRequestRole(sf: ts.SourceFile, opts: ts.Expression, facts: ScriptFacts): void {
+  const obj = skipParens(opts)
+  if (!ts.isObjectLiteralExpression(obj)) {
+    facts.rolesDynamic = true
+    return
+  }
+  for (const prop of obj.properties) {
+    if (ts.isSpreadAssignment(prop)) facts.rolesDynamic = true
+    else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === 'role')
+      facts.rolesDynamic = true
+    else if (ts.isPropertyAssignment(prop) && propNameOf(prop.name) === 'role') {
+      const init = skipParens(prop.initializer)
+      if (!ts.isStringLiteralLike(init)) facts.rolesDynamic = true
+      else {
+        facts.roleSites.push({ tag: init.text, ...atOf(sf, init) })
+        facts.roleTags.add(init.text)
+      }
+    } else if (ts.isPropertyAssignment(prop) && propNameOf(prop.name) === null)
+      facts.rolesDynamic = true
+  }
+}
+
+/** Slot tags and settlement params one `kovo.bind(...)` call provably sets. */
+function noteBindCall(call: ts.CallExpression, facts: ScriptFacts): void {
+  const arg = call.arguments[0] === undefined ? undefined : skipParens(call.arguments[0])
+  if (arg === undefined || !ts.isObjectLiteralExpression(arg)) {
+    facts.rolesDynamic = facts.paramsDynamic = true
+    return
+  }
+  for (const prop of arg.properties) {
+    const key =
+      ts.isSpreadAssignment(prop) || prop.name === undefined ? null : propNameOf(prop.name)
+    if (key === null) {
+      facts.rolesDynamic = facts.paramsDynamic = true
+      continue
+    }
+    facts.roleTags.add(BIND_ARRAY_SLOT_TAGS.get(key) ?? key)
+    facts.paramKeys.add(key)
+    if (key !== BIND_PARAMS_KEY) continue
+    const params = ts.isPropertyAssignment(prop) ? skipParens(prop.initializer) : undefined
+    if (params === undefined || !ts.isObjectLiteralExpression(params)) facts.paramsDynamic = true
+    else
+      for (const p of params.properties) {
+        const name = ts.isSpreadAssignment(p) || p.name === undefined ? null : propNameOf(p.name)
+        if (name === null) facts.paramsDynamic = true
+        else facts.paramKeys.add(name)
+      }
+  }
+}
+
+/**
+ * One pass over the script AST: member / mint-kind / args-write / unawaited-call findings plus the literal facts
+ * the role lint and the contract checklist read. A script that rebinds `kovo` yields no findings and fully
+ * dynamic facts; `kovo` handed around as a value (`f(kovo)`, `kovo[x]`) makes every fact dynamic.
+ */
+function scanScript(script: string): ScriptScan {
+  const sf = ts.createSourceFile(
+    LINT_FILENAME,
+    script,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  )
+  const facts: ScriptFacts = {
+    roleSites: [],
+    roleTags: new Set(),
+    mintKinds: new Set(),
+    paramKeys: new Set(),
+    rolesDynamic: false,
+    mintsDynamic: false,
+    paramsDynamic: false,
+  }
+  const allDynamic = (): void => {
+    facts.rolesDynamic = facts.mintsDynamic = facts.paramsDynamic = true
+  }
+  if (scriptRebindsKovo(sf)) {
+    allDynamic()
+    return { findings: [], facts }
+  }
+  const findings: LintFinding[] = []
+  const visit = (node: ts.Node): void => {
+    if (isKovoIdent(node) && kovoEscapes(node)) allDynamic()
+    if (isKovoMember(node)) {
+      if (!KOVO_SANDBOX_MEMBERS.has(node.name.text) && isHardUse(node)) {
+        findings.push(memberFinding(sf, node))
+      }
+      const call = node.parent
+      const called = ts.isCallExpression(call) && call.expression === node
+      const kind = called ? call.arguments[0] : undefined
+      if (node.name.text === 'mint') {
+        if (kind && ts.isStringLiteralLike(kind)) {
+          facts.mintKinds.add(kind.text)
+          if (!PROVE_MINT_KINDS.has(kind.text)) findings.push(mintFinding(sf, kind))
+        } else facts.mintsDynamic = true
+      }
+      if (called && node.name.text === 'bind') noteBindCall(call, facts)
+    }
+    const written = argsWriteOf(node)
+    if (written !== null) findings.push(argsWriteFinding(sf, node, written))
+    if (ts.isCallExpression(node)) {
+      const callee = asyncKovoCallee(node)
+      const opts = callee !== null ? requestOptionsOf(node) : undefined
+      if (opts !== undefined) noteRequestRole(sf, opts, facts)
+      const stmt = node.parent
+      if (callee !== null && ts.isExpressionStatement(stmt) && skipParens(stmt.expression) === node)
+        findings.push(unawaitedFinding(sf, node, callee))
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return { findings, facts }
+}
+
+function argsWriteFinding(sf: ts.SourceFile, node: ts.Node, key: string): LintFinding {
+  const target = key === '' ? 'kovo.args' : `kovo.args.${key}`
+  const k = key === '' ? 'key' : key
+  return {
+    code: 'preflight_readonly_args_write',
+    ...atOf(sf, node),
+    message: `${target} is written, but kovo.args is the frozen --args of the run`,
+    fix:
+      `kovo.args is read-only: set settlement params with --args '{"${k}": ...}' or ` +
+      `kovo.bind({ params: { ${k}: ... } }), and keep script-local values in a const`,
+  }
+}
+
+function unawaitedFinding(sf: ts.SourceFile, call: ts.CallExpression, callee: string): LintFinding {
+  return {
+    code: 'preflight_unawaited_call',
+    ...atOf(sf, call),
+    message: `${callee}(...) is not awaited (its exchange may never be recorded before settlement)`,
+    fix: `await ${callee}(...) — or keep the promise and await it (await Promise.all([...]) for a burst)`,
+  }
+}
+
+/**
+ * Role-tag typos: a literal tag no registry contract names that is a near-miss of a role the (oracle, mode)
+ * contract reads, in a script that never spells that role correctly and has no dynamic role tag.
+ */
+function roleFindings(facts: ScriptFacts, modes: readonly OracleModeSpec[]): LintFinding[] {
+  if (facts.rolesDynamic || modes.length === 0) return []
+  const contract = [...new Set(modes.flatMap(roleTagsOfMode))]
+  return facts.roleSites.flatMap(site => {
+    if (REGISTRY_ROLE_TAGS.has(site.tag)) return []
+    const near = closestOf(site.tag, contract)
+    if (!near || !isTypoOf(site.tag, near.distance) || facts.roleTags.has(near.name)) return []
+    return [
+      {
+        code: 'preflight_unknown_role' as const,
+        line: site.line,
+        column: site.column,
+        message: `role: ${JSON.stringify(site.tag)} is no role tag this oracle settles`,
+        fix: `did you mean role: '${near.name}'? (the contract reads: ${contract.join(', ')})`,
+      },
+    ]
+  })
 }
 
 /** `kovo` resolves to something else when the script declares or assigns its own binding of that name. */
@@ -155,6 +491,7 @@ function memberFinding(sf: ts.SourceFile, access: ts.PropertyAccessExpression): 
       ? `did you mean "kovo.${near.name}"?`
       : `send requests with kovo.http(persona, 'METHOD /path', opts?) or kovo.${verbs}(persona, url, opts?)`
   return {
+    code: 'sandbox_api_misuse',
     line: at.line + 1,
     column: at.character + 1,
     message: `kovo.${name} is not a kovo member`,
@@ -166,44 +503,12 @@ function mintFinding(sf: ts.SourceFile, kindArg: ts.StringLiteralLike): LintFind
   const at = sf.getLineAndCharacterOfPosition(kindArg.getStart(sf))
   const near = closestOf(kindArg.text, PROVE_MINT_KINDS)
   return {
+    code: 'sandbox_api_misuse',
     line: at.line + 1,
     column: at.character + 1,
     message: `kovo.mint(${JSON.stringify(kindArg.text)}) is not a host mint kind`,
     fix: `${near ? `did you mean "${near.name}"? ` : ''}${kovoMintUsage(PROVE_MINT_KINDS)}`,
   }
-}
-
-/** Member + mint-kind findings over the script AST (empty when the script rebinds `kovo`). */
-function kovoApiFindings(script: string): LintFinding[] {
-  const sf = ts.createSourceFile(
-    LINT_FILENAME,
-    script,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-  )
-  if (scriptRebindsKovo(sf)) return []
-  const findings: LintFinding[] = []
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'kovo'
-    ) {
-      if (!KOVO_SANDBOX_MEMBERS.has(node.name.text) && isHardUse(node)) {
-        findings.push(memberFinding(sf, node))
-      }
-      const call = node.parent
-      const kind =
-        ts.isCallExpression(call) && call.expression === node ? call.arguments[0] : undefined
-      if (node.name.text === 'mint' && kind && ts.isStringLiteralLike(kind)) {
-        if (!PROVE_MINT_KINDS.has(kind.text)) findings.push(mintFinding(sf, kind))
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return findings
 }
 
 /** 1-based column of a V8 compile error: the caret line under the offending source line of its stack. */
@@ -230,15 +535,19 @@ function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ProveDiagn
   }
 }
 
-/** The same `sandbox_api_misuse` the round would raise at runtime, caught statically with every site listed. */
+/**
+ * Every site of the script-text lints in one diagnostic: the highest-precedence code present names it (a
+ * `sandbox_api_misuse` is the same error the round would raise at runtime), and every finding is listed.
+ */
 function findingsDiagnostic(findings: readonly LintFinding[]): ProveDiagnostic {
-  const first = findings[0]!
+  const code = LINT_CODES.find(c => findings.some(f => f.code === c))!
+  const sorted = [...findings].sort((a, b) => a.line - b.line || a.column - b.column)
   return {
-    code: 'sandbox_api_misuse',
-    observed: `preflight: ${findings.map(f => `${f.message} (line ${f.line}:${f.column})`).join('; ')}; no request sent`,
-    expected: 'kovo.* calls the frozen round sandbox provides',
-    fix: [...new Set(findings.map(f => `line ${f.line}: ${f.fix}`))],
-    errorLine: first.line,
+    code,
+    observed: `preflight: ${sorted.map(f => `${f.message} (line ${f.line}:${f.column})`).join('; ')}; no request sent`,
+    expected: LINT_EXPECTED[code],
+    fix: [...new Set(sorted.map(f => `line ${f.line}: ${f.fix}`))],
+    errorLine: sorted.find(f => f.code === code)!.line,
   }
 }
 
@@ -294,7 +603,91 @@ export function lintProofScriptBeforeRun(
       return { diagnostic: syntaxDiagnostic(input, err), scriptError: true }
     throw err
   }
-  const findings = kovoApiFindings(input.script)
+  const { findings, facts } = scanScript(input.script)
+  findings.push(...roleFindings(facts, oracleModeContractsOf(input.oracle, input.mode)))
   if (findings.length === 0) return null
   return { diagnostic: findingsDiagnostic(findings), scriptError: true }
+}
+
+/** The `dryRun` contract view of a preflighted call (`ready` = no contract item provably missing). */
+export interface ProofContractChecklist {
+  readonly ready: boolean
+  /** One line per registry mode contract: roles / host mints / params as ok, missing or unknown (dynamic). */
+  readonly lines: readonly string[]
+  /** The closest mode's roles (`null` when no route contract applies). */
+  readonly expectedRoles: ProofScriptExpectedRoles | null
+}
+
+interface ContractItems {
+  readonly ok: string[]
+  readonly missing: string[]
+  readonly unknown: string[]
+}
+
+const contractItemsOf = (
+  wanted: readonly string[],
+  has: (name: string) => boolean,
+  dynamic: boolean,
+): ContractItems => ({
+  ok: wanted.filter(has),
+  missing: dynamic ? [] : wanted.filter(w => !has(w)),
+  unknown: dynamic ? wanted.filter(w => !has(w)) : [],
+})
+
+const renderItems = (label: string, items: ContractItems): string => {
+  const parts = (['ok', 'missing', 'unknown'] as const).flatMap(k =>
+    items[k].length > 0 ? [`${k} [${items[k].join(', ')}]`] : [],
+  )
+  return `${label} ${parts.length > 0 ? parts.join(' ') : '(none)'}`
+}
+
+/**
+ * The `ORACLE_SPEC_REGISTRY` contract of an (oracle, mode) call against what the script text provably carries:
+ * required roles (a registry synonym counts), host mints, and params (`--args` keys or literal `kovo.bind` params).
+ * A dynamic role / mint / param anywhere turns the unseen items `unknown`, never `missing`. Static only: no round,
+ * no request, no mint.
+ */
+export function proofContractChecklist(input: ProofScriptInput): ProofContractChecklist {
+  const modes = oracleModeContractsOf(input.oracle, input.mode)
+  const route = resolveOracleRoute(input.oracle)
+  if (route === null || modes.length === 0) {
+    return {
+      ready: true,
+      lines: [
+        `${input.oracle}: no registry role contract (kernel-family settlement); preflight passed`,
+      ],
+      expectedRoles: null,
+    }
+  }
+  const { facts } = scanScript(input.script)
+  const argKeys = new Set(Object.keys(input.args ?? {}))
+  const rows = modes.map(m => {
+    const roles = contractItemsOf(
+      m.requiredRoles,
+      r => roleTagsWithSynonyms([m], r).some(t => facts.roleTags.has(t)),
+      facts.rolesDynamic,
+    )
+    const mints = contractItemsOf(m.requiredMints, k => facts.mintKinds.has(k), facts.mintsDynamic)
+    const params = contractItemsOf(
+      m.requiredParams.map(p => p.name),
+      n => argKeys.has(n) || facts.paramKeys.has(n),
+      facts.paramsDynamic,
+    )
+    const gaps = roles.missing.length + mints.missing.length + params.missing.length
+    const line =
+      `mode ${m.mode} (${m.dialectId}): ${renderItems('roles', roles)}; ` +
+      `${renderItems('mints', mints)}; ${renderItems('params', params)}`
+    return { m, roles, gaps, line }
+  })
+  const best = [...rows].sort((a, b) => a.gaps - b.gaps)[0]!
+  return {
+    ready: best.gaps === 0,
+    lines: rows.map(r => r.line),
+    expectedRoles: {
+      settlement: route.settlement,
+      required: [...best.m.requiredRoles],
+      present: [...facts.roleTags],
+      missing: best.roles.missing,
+    },
+  }
 }

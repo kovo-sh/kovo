@@ -2,7 +2,9 @@
  * Prove-host extra non-AuthZ settlement (`layer: verify`): routes round-recorded exchanges to five
  * untouched confirmation-kernel evaluators (`file_boundary`, `auth_state_machine`, `header_contract`,
  * `missing_authentication`, `signed_url_upload_policy`). Never decides a verdict itself; relays only
- * the kernel's own verdict and host-witnessed evidence.
+ * the kernel's own verdict and host-witnessed evidence. Arms are read by role tag with the registry's role synonyms
+ * (`ORACLE_SPEC_REGISTRY` `roleAliases`, canonical tag first); settlement params are the round's effective args
+ * (`--args` overlaid with `kovo.bind({ params })`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -40,6 +42,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
 const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const VOLATILE_DIFF_HDRS: ReadonlySet<string> = new Set([
@@ -108,6 +112,14 @@ const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>
   nonce_in_control_request:
     "keep s.nonce out of role:'benignControl'; only role:'variant' carries it.",
 }
+/** The exchange holding `role`, else one holding a registry synonym of it for the call's (oracle, mode) contract. */
+const roleArmOf = (
+  state: RoundState,
+  input: ProofScriptInput,
+  role: string,
+): RecordedRoundExchange | undefined =>
+  firstRoleArm(state.exchanges, oracleModeContractsOf(input.oracle, input.mode), role)
+
 /** The route's manifest choreography note (`describeOracles()`), appended to settlement hints as the single source. */
 const routeNote = (canonical: string): string => resolveOracleRoute(canonical)?.note ?? ''
 
@@ -132,15 +144,11 @@ export function settleFileBoundary(
         "(read: enough '../' segments or absolute) or s.dir (write modes).",
     )
   }
-  const benignControl =
-    state.exchanges.find(e => e.roleTag === 'benignControl') ??
-    state.exchanges.find(e => e.roleTag === 'control')
-  const variant =
-    state.exchanges.find(e => e.roleTag === 'variant') ??
-    state.exchanges.find(e => e.roleTag === 'probe')
+  const benignControl = roleArmOf(state, input, 'benignControl')
+  const variant = roleArmOf(state, input, 'variant')
 
   if (mode === 'out_of_root_read') {
-    const baseline = state.exchanges.find(e => e.roleTag === 'baseline')
+    const baseline = roleArmOf(state, input, 'baseline')
     if (
       !baseline ||
       !benignControl ||
@@ -301,22 +309,20 @@ export function settleAuthStateMachine(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult | null {
+  const declared = effectiveProveArgs(state.bindings)['flawedParameter']
+  const baseline = roleArmOf(state, input, 'baseline')
+  const readback = roleArmOf(state, input, 'afterRead')
   const hasMultiStep =
     input.mode === 'state_transition' ||
     input.mode === 'denied_transition_readback' ||
-    typeof input.args?.flawedParameter === 'string' ||
-    state.exchanges.some(e => e.roleTag === 'baseline' || e.roleTag === 'afterRead')
+    typeof declared === 'string' ||
+    baseline !== undefined ||
+    readback !== undefined
   if (!hasMultiStep) return null
 
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const baseline = state.exchanges.find(e => e.roleTag === 'baseline')
-  const control = state.exchanges.find(e => e.roleTag === 'control')
-  const transition =
-    state.exchanges.find(e => e.roleTag === 'probe') ??
-    state.exchanges.find(e => e.roleTag === 'transition')
-  const readback =
-    state.exchanges.find(e => e.roleTag === 'afterRead') ??
-    state.exchanges.find(e => e.roleTag === 'readback')
+  const control = roleArmOf(state, input, 'control')
+  const transition = roleArmOf(state, input, 'probe')
   if (
     !baseline ||
     !control ||
@@ -351,8 +357,7 @@ export function settleAuthStateMachine(
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
     }
   })
-  const explicitParam =
-    typeof input.args?.flawedParameter === 'string' ? input.args.flawedParameter.trim() : ''
+  const explicitParam = typeof declared === 'string' ? declared.trim() : ''
   const flawedParameter = explicitParam || inferFlawedParameter(control, transition)
   const verdict = evaluateAuthStateMachineOracle({
     graph: buildEvidenceFactGraph({ exchanges: rawExchanges }),
@@ -413,9 +418,7 @@ export async function settleHeaderContract(
             ? 'open_redirect'
             : 'cors_credentialed_read'
 
-  const variant =
-    state.exchanges.find(e => e.roleTag === 'variant') ??
-    state.exchanges.find(e => e.roleTag === 'probe')
+  const variant = roleArmOf(state, input, 'variant')
 
   if (mode === 'open_redirect') {
     const canary = ledger.redirectCanaries.at(-1)
@@ -428,9 +431,7 @@ export async function settleHeaderContract(
           'and a role:"variant" carrying the canary.',
       )
     }
-    const control =
-      state.exchanges.find(e => e.roleTag === 'control') ??
-      state.exchanges.find(e => e.roleTag === 'benignControl')
+    const control = roleArmOf(state, input, 'control')
     if (!variant || !control || variant.exchangeId === control.exchangeId) {
       return rejectRound(
         pathTemplate,
@@ -667,8 +668,8 @@ export function settleSignedUrlUploadPolicy(
       'The signed-URL mint probe must be recorded in the host fact log.',
     )
   }
-  const args = isPlainRecord(input.args) ? input.args : {}
-  const handler = parseSignedUrlHandler(args.handler)
+  const args = effectiveProveArgs(state.bindings)
+  const handler = parseSignedUrlHandler(args['handler'])
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!handler) {
     return rejectRound(
