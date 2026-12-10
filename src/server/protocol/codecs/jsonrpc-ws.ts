@@ -305,9 +305,14 @@ function wsFramesOf(json: unknown, text: string | undefined): readonly unknown[]
   return isWsFramesEnvelope(encoded) ? encoded.frames : null
 }
 
+/** Escape a frame opId for the multi-frame join: batch / GraphQL opIds carry `,` themselves. */
+const escFrameOpId = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
+
 /**
  * WebSocket conversation -> non-read operation. A multi-frame conversation decodes EVERY frame on its own and keeps
- * each real sub-operation in order (`msg:connection_init,msg:subscribe|gql:<op>`), its args prefixed by frame index.
+ * each real sub-operation in order (`msg:[msg:connection_init,msg:subscribe|gql:<op>]`), its args prefixed by frame
+ * index. `msg:[` is no single-frame opId and every `,` inside a frame opId is escaped, so a single JSON-RPC batch frame
+ * (`[a, "msg:b"]`) never aliases the conversation `[[a], {type:"b"}]`, nor one frame split differently another.
  */
 export function decodeWsRequest(req: ProtocolRequestView): CodecRequestMatch {
   const frames = wsFramesOf(req.bodyJson, req.bodyText)
@@ -322,7 +327,7 @@ export function decodeWsRequest(req: ProtocolRequestView): CodecRequestMatch {
     for (const slot of sub.argSlots) argSlots.push({ ...slot, name: `${i}.${slot.name}` })
   })
   return {
-    opId: subs.map(sub => sub.opId).join(','),
+    opId: `msg:[${subs.map(sub => escFrameOpId(sub.opId)).join(',')}]`,
     isReadOperation: false,
     args,
     argSlots,

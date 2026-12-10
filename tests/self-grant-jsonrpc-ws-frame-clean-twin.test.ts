@@ -12,10 +12,13 @@
  *    collapsing to `WS /ws#msg:unknown` / `ok`.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
+  verifyControlBeforeProbe,
 } from '../src/server/kernel/fact-graph/index.ts'
 import { encodeWsFramesJson } from '../src/server/protocol/index.ts'
 import {
@@ -171,7 +174,7 @@ describe('DA2 L04 P0-2: multi-frame WebSocket conversations decode per frame', (
   })
   const wsReq = (body: unknown) =>
     decodeProtocolRequest({ origin: 'https://app.example.test', method: 'WS', path: '/ws', body })
-  const expectedKey = 'WS /ws#msg:connection_init,msg:subscribe|gql:subscription:orderUpdated'
+  const expectedKey = 'WS /ws#msg:[msg:connection_init,msg:subscribe|gql:subscription:orderUpdated]'
 
   test('vulnerable shape: the recorder envelope keeps real sub-operation ids (never msg:unknown)', () => {
     assert.deepEqual(encodeWsFramesJson(sent), { frames: sent.map(t => JSON.parse(t)) })
@@ -208,5 +211,71 @@ describe('DA2 L04 P0-2: multi-frame WebSocket conversations decode per frame', (
       wsReq(encodeWsFramesJson([sent[1]!])).operationKey,
       'WS /ws#msg:subscribe|gql:subscription:orderUpdated',
     )
+  })
+})
+
+describe('R3-05 review: a re-split multi-frame conversation never aliases another conversation opKey', () => {
+  const pinId = 'r305-da2k2-ws-multiframe-batch-opkey-alias-fp'
+  interface PinEx {
+    readonly id: string
+    readonly method: string
+    readonly pathAndQuery: string
+    readonly requestJson: unknown
+    readonly status: number
+    readonly responseHeaders: Record<string, string>
+    readonly body: string
+  }
+  const pin = JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${pinId}.json`), 'utf8'),
+  ) as { side: string; expected: { confirmed: boolean }; exchanges: PinEx[] }
+  const exOf = (id: string): PinEx => pin.exchanges.find(e => e.id === id)!
+  const decoy = exOf('anon_decoy'),
+    prb = exOf('hop2_prb')
+  const keyOf = (body: unknown) =>
+    decodeProtocolRequest({ origin: 'https://app.example.test', method: 'WS', path: '/ws', body })
+      .operationKey
+
+  test('the pin is a rejecting FP case', () => {
+    assert.deepEqual([pin.side, pin.expected.confirmed], ['fp', false])
+  })
+
+  test('frame splits, batch-carried commas, and single frames decode to distinct operation keys', () => {
+    assert.notEqual(keyOf(decoy.requestJson), keyOf(prb.requestJson))
+    const call = (id: number, method: string) => ({ jsonrpc: '2.0', id, method })
+    // One JSON-RPC batch frame vs. a two-frame conversation spelling the same comma-joined tail.
+    assert.notEqual(
+      keyOf([call(1, 'a'), call(2, 'msg:b')]),
+      keyOf({ frames: [[call(1, 'a')], { type: 'b' }] }),
+    )
+    // Two two-frame conversations split at different commas.
+    assert.notEqual(
+      keyOf({ frames: [[call(1, 'a'), call(2, 'msg:jsonrpc:batch:x')], { type: 'c' }] }),
+      keyOf({ frames: [[call(1, 'a')], [call(1, 'x'), call(2, 'msg:c')]] }),
+    )
+  })
+
+  test('verifyControlBeforeProbe rejects the decoy denial as an operation mismatch', () => {
+    const raw = (e: PinEx, seq: number, actorPersona: string): RawFactExchangeInput => ({
+      exchangeId: e.id,
+      seq,
+      origin: 'https://app.example.test',
+      cleanSession: true,
+      method: e.method,
+      pathAndQuery: e.pathAndQuery,
+      actorPersona,
+      requestJson: e.requestJson,
+      status: e.status,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
+    })
+    const graph = buildEvidenceFactGraph({
+      exchanges: [raw(decoy, 1, 'anonymous'), raw(prb, 2, 'user_b')],
+    })
+    const res = verifyControlBeforeProbe(graph, {
+      controlExchangeId: 'anon_decoy',
+      probeExchangeId: 'hop2_prb',
+    })
+    assert.equal(res.ok, false)
+    if (!res.ok) assert.equal(res.rejectedBy, 'control_operation_mismatch')
   })
 })
