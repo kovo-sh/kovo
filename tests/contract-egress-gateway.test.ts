@@ -10,7 +10,7 @@
  *  4. Pinned-IP HTTP/2 execution (`egressHttp2`) + SSRF enforcement.
  *  5. Host loopback HTTP + HTTPS `CONNECT` proxy (`createLoopbackProxy`): pinned IP dialing, header
  *     injection/stripping hooks, and SSRF/metadata/scope refusal on both HTTP and CONNECT tunnels.
- *  6. `ScopedBrowser` integration: loopback proxy wired into `visitPage` and `visitPages`,
+ *  6. `ScopedBrowser` integration: loopback proxy wired into `visitPage`,
  *     origin-locked storage hydration (`window.location.origin === targetOrigin`),
  *     and `EgressSanitizer` scrubbing.
  *  7. Static TypeScript AST contract test scanning `src/server/*.ts` for raw `fetch(`, `http.request(`,
