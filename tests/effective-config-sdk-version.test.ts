@@ -45,5 +45,8 @@ test('benchmark artifacts module resolves observed effective config with the wor
     timeout: 20_000,
   })
   assert.equal(child.status, 0, child.stderr)
-  assert.deepEqual(JSON.parse(child.stdout), { observed: true, sdkVersion: KOVO_VERIFY_SDK_VERSION })
+  assert.deepEqual(JSON.parse(child.stdout), {
+    observed: true,
+    sdkVersion: KOVO_VERIFY_SDK_VERSION,
+  })
 })
