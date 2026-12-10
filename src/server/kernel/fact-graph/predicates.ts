@@ -377,13 +377,13 @@ export function connModeStripped({
       )
 }
 /** Share/grant/membership/role/privacy path segment (query/fragment stripped, case-insensitive). */
-export const hasSharePathSegment = (pathAndQuery: string): boolean =>
+const hasSharePathSegment = (pathAndQuery: string): boolean =>
   (pathAndQuery.split(/[?#]/, 1)[0] ?? '')
     .toLowerCase()
     .split('/')
     .some(s => SHARE_PATH_SEGS.has(s))
 /** Non-REST operation id carrying share/grant/member/role/privacy intent (e.g. `addXMember`). */
-export const isShareOrGrantOpId = (op: { transport: string; opId: string }): boolean =>
+const isShareOrGrantOpId = (op: { transport: string; opId: string }): boolean =>
   op.transport !== 'rest' && SHARE_OP_RE.test(op.opId)
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(

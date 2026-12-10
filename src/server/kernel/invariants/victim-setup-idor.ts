@@ -21,8 +21,6 @@ import type {
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
 import {
   hasShareOrGrantInput,
-  hasSharePathSegment,
-  isShareOrGrantOpId,
   isHttp2xx as is2xx,
   isHttpAuthDenied,
   isHttpDeniedOrNotFound,
@@ -1250,6 +1248,7 @@ export function findVictimSetupCandidate(
     if (termEx.entityId?.trim() && setupIdTokens.has(termEx.entityId.trim().toLowerCase()))
       mintedIdTokens.add(termEx.entityId.trim().toLowerCase())
 
+    // Any landed victim mutation naming the minted id in-window vetoes (share/link/visibility shapes are open-ended).
     const victimSharedLater = allEntries.some(o => {
       if (o.exchangeId === setupEx.exchangeId || o.exchangeId === termEx.exchangeId) return false
       const oReq = decodeEntryRequest(o)
@@ -1258,10 +1257,7 @@ export function findVictimSetupCandidate(
         helpers.canonKey(actorOf(o)) === victimCanonKey &&
         (!isFiniteTs(o.timestampMs) ||
           (o.timestampMs >= setupEx.timestampMs! && o.timestampMs <= termEx.timestampMs!)) &&
-        entryContainsTokenInNonCredTarget(o, mintedIdTokens, true, 'match') &&
-        (hasSharePathSegment(o.step.route ?? o.step.pathAndQuery ?? '') ||
-          isShareOrGrantOpId(oReq) ||
-          setupGrantsAccessOrTargetsAttacker(o, attackerActor, attackerCanonKey))
+        entryContainsTokenInNonCredTarget(o, mintedIdTokens, true, 'match')
       )
     })
     if (victimSharedLater) continue
