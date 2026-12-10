@@ -242,7 +242,10 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
       unreadableRows: 0,
       rejectsUncoded: 0,
       rejects: [],
-      /** @type {Array<{ target: string, proveCalls: number, exit127: number, sessions: number, unreadableSessions: number, rejectsUncoded: number, rejects: Array<object> }>} */
+      /**
+       * @type {Array<{ target: string, proveCalls: number, exit127: number, sessions: number,
+       *   unreadableSessions: number, rejectsUncoded: number, rejects: Array<object> }>}
+       */
       cells: [],
     }
     for (const target of targets) {
