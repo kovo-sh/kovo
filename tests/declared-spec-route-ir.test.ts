@@ -1,15 +1,12 @@
 /**
  * Declared-spec route IR (the single production `RouteGuardIRRecord` producer after the framework route extractors
- * were retired) plus the framework-agnostic syntactic passthrough-middleware test that outlived them.
+ * were retired).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
-import ts from 'typescript'
-import { isPassthroughMiddlewareFn } from '../src/server/discovery/audit/middleware-passthrough.ts'
-import { compileSinkHypotheses } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 
 const OPENAPI_JSON = JSON.stringify(
@@ -155,21 +152,6 @@ describe('extractDeclaredRouteIR', () => {
     assert.equal(mem.filesScanned, 1, 'source files are not declared-spec candidates')
   })
 
-  it('declared-spec records never reach the sink compiler as unresolved code entry points', () => {
-    using r = repo({
-      'openapi.json': OPENAPI_JSON,
-      'src/server.ts': 'export const handler = () => 1\n',
-    })
-    const ir = extractDeclaredRouteIR({
-      source: { kind: 'root', root: r.root },
-      signal: null,
-    })
-    assert.equal(ir.records.length, 3)
-    const report = compileSinkHypotheses({ repoDir: r.root, routeIr: ir.records })
-    assert.equal(report.entrypoints, 0)
-    assert.equal(report.unresolvedEntrypoints, 0)
-  })
-
   it('mounts every pathTemplate under the declared servers[].url path / Swagger 2 basePath', () => {
     const spec = (head: Record<string, unknown>, path: string): string =>
       JSON.stringify({ ...head, paths: { [path]: { get: { responses: {} } } } })
@@ -222,51 +204,6 @@ describe('extractDeclaredRouteIR', () => {
           signal: ac.signal,
         }),
       /run aborted/,
-    )
-  })
-})
-
-describe('isPassthroughMiddlewareFn', () => {
-  const fnOf = (src: string): ts.FunctionLikeDeclaration => {
-    const sf = ts.createSourceFile('m.ts', src, ts.ScriptTarget.Latest, true)
-    let hit: ts.FunctionLikeDeclaration | undefined
-    const visit = (n: ts.Node): void => {
-      if (!hit && (ts.isArrowFunction(n) || ts.isFunctionExpression(n))) hit = n
-      ts.forEachChild(n, visit)
-    }
-    visit(sf)
-    return hit!
-  }
-
-  it('accepts a body that only calls next and rejects one that denies', () => {
-    assert.equal(
-      isPassthroughMiddlewareFn(fnOf('const m = async (c, next) => { c.log(); await next() }')),
-      true,
-    )
-    assert.equal(isPassthroughMiddlewareFn(fnOf('const m = (c, next) => next()')), true)
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) return c.json({}, 429); return next() }'),
-      ),
-      true,
-    )
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) return c.json({}, 401); await next() }'),
-      ),
-      false,
-    )
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) throw new Error("x"); await next() }'),
-      ),
-      false,
-    )
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) return; await next() }'),
-      ),
-      false,
     )
   })
 })

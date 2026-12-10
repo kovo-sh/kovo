@@ -40,6 +40,7 @@
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+    "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
     "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
     "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
@@ -54,7 +55,14 @@
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
-    "src/server/discovery/audit/sink-hypothesis-compiler.ts::compileSinkHypotheses",
+    "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
+    "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
+    "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
+    "src/server/discovery/audit/data-access-obligations.ts::schemaUniqueFields",
+    "src/server/discovery/audit/privilege-tier-lattice.ts::denyGateShape",
+    "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
+    "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
+    "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
@@ -153,6 +161,12 @@
       "expires": "2026-12-23"
     },
     {
+      "key": "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
       "owner": "blfa-w0a-kill-trace-compiler-entry",
       "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
@@ -231,9 +245,51 @@
       "expires": "2026-12-19"
     },
     {
-      "key": "src/server/discovery/audit/sink-hypothesis-compiler.ts::compileSinkHypotheses",
-      "owner": "c52-w1d-session-surface-rewire",
-      "ticket": "C52-MOVE3-SINK-COMPILER-DELETION",
+      "key": "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/data-access-obligations.ts::schemaUniqueFields",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::denyGateShape",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
       "expires": "2027-01-31"
     },
     {

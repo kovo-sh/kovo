@@ -1,14 +1,12 @@
 /**
  * Auth-state-machine (account takeover) routing + per-op high-impact telemetry (hermetic, <5s, no network):
- *   (a) the `auth_state` high-impact sink compiles to the kernel `auth_state_machine` oracle (never `protocol-state`);
- *   (b) account-takeover aliases are not `verify_finding` oracles: cited exchanges reject `unknown_oracle` without
+ *   (a) account-takeover aliases are not `verify_finding` oracles: cited exchanges reject `unknown_oracle` without
  *       dialing (takeovers settle and persist through the coding prove host receipt);
- *   (c) `prove.authTakeover` / `prove.fileBoundary` bump `rpc.prove.<op>.{calls,refused,confirmed,rejected}`;
- *   (d) a kernel-attested authenticated takeover scores PR:L (pre-auth bypass stays PR:N).
+ *   (b) `prove.authTakeover` / `prove.fileBoundary` bump `rpc.prove.<op>.{calls,refused,confirmed,rejected}`;
+ *   (c) a kernel-attested authenticated takeover scores PR:L (pre-auth bypass stays PR:N).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { HIGH_IMPACT_KIND_META } from '../src/server/discovery/audit/sink-high-impact-families.ts'
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
@@ -17,19 +15,6 @@ import {
   proveOutcomeOf,
 } from '../src/server/verify/rpc/prove-high-impact-handlers.ts'
 import type { UniversalProveHost } from '../src/server/verify/rpc/universal-prove-handlers.ts'
-
-describe('auth_state high-impact sink routing', () => {
-  it('compiles auth_state_transition to the auth_state_machine kernel oracle', () => {
-    assert.deepEqual(HIGH_IMPACT_KIND_META.auth_state_transition, [
-      'high_impact',
-      'auth_state_machine',
-    ])
-    assert.equal(
-      Object.values(HIGH_IMPACT_KIND_META).some(([, oracle]) => oracle === 'protocol-state'),
-      false,
-    )
-  })
-})
 
 describe('verify_finding account-takeover aliases', () => {
   for (const oracle of ['auth_state_machine', 'account_takeover', 'session_fixation']) {
