@@ -6,8 +6,8 @@
  *      loopback hostname aliasing (`localhost` / `127.0.0.1` / `[::1]`) only when scheme AND port match, and
  *      explicitly declared topology aliases (reverse proxy <-> upstream, host+port aliases). Distinct ports or
  *      schemes never collapse unless a declared alias says so.
- *   2. `originsEquivalent` and the agent-proof dedupe predicate (`originsEquivalentForAgentProofDedupe`,
- *      demoted from `src/server/exec-verify.ts`, D5=B). Both delegate to the policy: the legacy D2=A rule
+ *   2. The agent-proof dedupe predicate (`originsEquivalentForAgentProofDedupe`,
+ *      demoted from `src/server/exec-verify.ts`, D5=B). It delegates to the policy: the legacy D2=A rule
  *      (and its `isLoopbackOrigin` helper) that collapsed distinct loopback ports on non-root routes is
  *      retired (W2-P2 behavioral cutover).
  *
@@ -160,17 +160,6 @@ export function createOriginPolicy(declaredAliases: OriginAliasDeclarations = []
 
 /** The D2=B policy with no declared topology aliases. */
 export const DEFAULT_ORIGIN_POLICY: OriginPolicy = createOriginPolicy([])
-/** camelCase alias of `DEFAULT_ORIGIN_POLICY` (same frozen instance). */
-export const defaultOriginPolicy: OriginPolicy = DEFAULT_ORIGIN_POLICY
-
-/** Single authoritative origin-equivalence predicate for dedup: delegates to `policy` (default: D2=B, no aliases). */
-export function originsEquivalent(
-  originA: string | null | undefined,
-  originB: string | null | undefined,
-  policy: OriginPolicy = defaultOriginPolicy,
-): boolean {
-  return policy.equivalent(originA, originB)
-}
 
 /**
  * Agent-proof dedupe origin predicate (D2=B). Distinct local services/twins on different ports never collapse
@@ -183,7 +172,7 @@ export function originsEquivalentForAgentProofDedupe(
   _normalizedEndpoint?: string,
   policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
 ): boolean {
-  return originsEquivalent(originA, originB, policy)
+  return policy.equivalent(originA, originB)
 }
 
 // ---------------------------------------------------------------------------------------------

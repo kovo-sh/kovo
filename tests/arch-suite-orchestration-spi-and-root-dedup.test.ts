@@ -37,12 +37,9 @@ import {
   mergeChainFindingWithCompositeUpgrade,
   resolveCompositeSupersessionMatch,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
-import * as dedupIndex from '../src/server/core/dedup/index.ts'
 import {
   createOriginPolicy,
   DEFAULT_ORIGIN_POLICY,
-  defaultOriginPolicy,
-  originsEquivalent,
   originsEquivalentForAgentProofDedupe,
 } from '../src/server/core/dedup/origin-policy.ts'
 import {
@@ -656,32 +653,29 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.equal(createOriginPolicy().equivalent(a, b), false, `createOriginPolicy ${a} ${b}`)
       assert.equal(createOriginPolicy(new Map()).equivalent(a, b), false, `Map policy ${a} ${b}`)
       assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), false)
-      assert.equal(defaultOriginPolicy.equivalent(a, b), false)
-      assert.equal(originsEquivalent(a, b), false)
+      assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), false)
       assert.equal(originsEquivalentForAgentProofDedupe(a, b, '/v1/orders/:id'), false, 'non-root routes no longer widen equivalence')
       assert.equal(originsEquivalentForAgentProofDedupe(a, b), false)
       assert.equal(compositeChainOriginsEquivalent(a, b), false)
       assert.deepEqual(dedupe({ origin: a }, { origin: b }), { duplicate: false, rejectedBy: 'origin' })
     }
-    assert.strictEqual(defaultOriginPolicy, DEFAULT_ORIGIN_POLICY)
     assert.strictEqual(DEFAULT_DEDUP_POLICY.origin, DEFAULT_ORIGIN_POLICY)
-    assert.strictEqual(dedupIndex.originsEquivalent, originsEquivalent)
   })
   test('D2=B: loopback spellings alias only on the same scheme + effective port; scheme/port mismatches stay strict', () => {
     const same = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']
     for (const a of same) for (const b of same) {
-      assert.equal(originsEquivalent(a, b), true, `${a} ~ ${b}`)
+      assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), true, `${a} ~ ${b}`)
       assert.equal(originsEquivalentForAgentProofDedupe(a, b, '/'), true)
       assert.equal(compositeChainOriginsEquivalent(a, b), true)
       assert.equal(dedupe({ origin: a }, { origin: b }).duplicate, true)
     }
-    assert.equal(originsEquivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
-    assert.equal(originsEquivalent('http://app.example.test:80', 'http://app.example.test:8080'), false, 'port mismatch')
-    assert.equal(originsEquivalent('http://app.example.test', 'http://app.example.test:80'), true, 'implicit :80 == explicit :80')
-    assert.equal(originsEquivalent('https://app.example.test', 'https://app.example.test:443'), true, 'implicit :443 == explicit :443')
-    assert.equal(originsEquivalent('https://app.example.test', 'http://app.example.test:443'), false)
-    assert.equal(originsEquivalent('http://localhost', 'http://127.0.0.1:80'), true)
-    assert.equal(originsEquivalent(null, 'http://localhost:3000'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test:80', 'http://app.example.test:8080'), false, 'port mismatch')
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test', 'http://app.example.test:80'), true, 'implicit :80 == explicit :80')
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'https://app.example.test:443'), true, 'implicit :443 == explicit :443')
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'http://app.example.test:443'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost', 'http://127.0.0.1:80'), true)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(null, 'http://localhost:3000'), false)
   })
   test('D2=B: declared topology aliases collapse via OriginAliasRule[] and via Map declarations', () => {
     const ruleDeclared = createOriginPolicy([{ origins: ['http://127.0.0.1:4201', 'http://127.0.0.1:4202'], reason: 'proxy -> upstream' }])
@@ -691,7 +685,7 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     ]))
     for (const policy of [ruleDeclared, mapDeclared]) {
       assert.equal(policy.equivalent('http://localhost:4201', 'http://localhost:4202'), true)
-      assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://[::1]:4202', policy), true)
+      assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://[::1]:4202'), true)
       assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4202', '/', policy), true)
       assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4202', policy), true)
       assert.equal(dedupe({ origin: 'http://127.0.0.1:4201' }, { origin: 'http://127.0.0.1:4202' }, { origin: policy }).duplicate, true)
