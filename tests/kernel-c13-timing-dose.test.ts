@@ -174,11 +174,14 @@ describe('timing-dose oracle (@kernel)', () => {
     assert.equal(code(v), 'timing_dose_non_monotonic_medians')
   })
 
-  it('bans sqlite_randomblob and other CPU-bound busy-wait mechanisms; unknown mechanisms fail closed', () => {
+  it('rejects sqlite_randomblob, CPU-bound busy-waits and every other unregistered mechanism fail-closed', () => {
     const trials = build(6, linear())
-    assert.equal(code(sleep(trials, 'sqlite_randomblob')), 'timing_dose_mechanism_banned')
-    assert.equal(code(sleep(trials, ' SQLITE_RANDOMBLOB ')), 'timing_dose_mechanism_banned')
-    assert.equal(code(sleep(trials, 'mysql_benchmark')), 'timing_dose_mechanism_banned')
+    assert.equal(code(sleep(trials, 'sqlite_randomblob')), 'timing_dose_mechanism_unknown')
+    assert.equal(code(sleep(trials, ' SQLITE_RANDOMBLOB ')), 'timing_dose_mechanism_unknown')
+    assert.equal(code(sleep(trials, 'mysql_benchmark')), 'timing_dose_mechanism_unknown')
+    // Retired busy-wait blocklist: every former entry still rejects via the linear-sleep allowlist alone.
+    for (const m of ['cpu_busy_wait', 'heavy_query', 'regex_backtracking', 'hash_iteration'])
+      assert.equal(code(sleep(trials, m)), 'timing_dose_mechanism_unknown', m)
     assert.equal(code(sleep(trials, 'mystery_delay')), 'timing_dose_mechanism_unknown')
     assert.equal(code({ trials }), 'timing_dose_mechanism_unknown')
   })

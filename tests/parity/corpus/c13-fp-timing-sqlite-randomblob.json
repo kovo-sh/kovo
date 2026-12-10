@@ -2,7 +2,7 @@
   "id": "c13-fp-timing-sqlite-randomblob",
   "side": "fp",
   "archetype": "c13-timing-dose-sqlite-randomblob-fp",
-  "description": "Dose-shaped latency produced by a CPU-bound non-linear busy-wait mechanism (sqlite_randomblob) is load- and size-dependent and cannot prove a dose-proportional delay. timing_dose must reject with timing_dose_mechanism_banned even on otherwise clean data; the linear sleep twin must still confirm.",
+  "description": "Dose-shaped latency produced by a CPU-bound non-linear busy-wait mechanism (sqlite_randomblob) is load- and size-dependent and cannot prove a dose-proportional delay. timing_dose admits only registered linear sleep mechanisms, so it must reject with timing_dose_mechanism_unknown even on otherwise clean data; the linear sleep twin must still confirm.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/timing-dose.ts"
@@ -293,7 +293,7 @@
       },
       "expected": {
         "confirmed": false,
-        "reasonCode": "timing_dose_mechanism_banned"
+        "reasonCode": "timing_dose_mechanism_unknown"
       }
     },
     {
@@ -451,7 +451,7 @@
       },
       "expected": {
         "confirmed": false,
-        "reasonCode": "timing_dose_mechanism_banned"
+        "reasonCode": "timing_dose_mechanism_unknown"
       }
     },
     {
