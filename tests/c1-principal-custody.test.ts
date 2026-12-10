@@ -1,16 +1,14 @@
 /**
- * Track C1 — Unified Principal + Capability Custody Store behavioral tests.
+ * Track C1 — Unified Principal Custody Store behavioral tests.
  *
  * Covers:
- *   1. Multi-tenant principal registration & `listLowPrivFirst()` ordering without name regexes.
- *   2. Transparent `indexResponse()` -> `matchRequestValues()` / `lookupHandleByRawValue()` across
- *      raw, URL-encoded, JSON-escaped, and `Bearer `-stripped variants proving automatic cross-tenant
- *      lineage and deduplication against known values.
- *   3. `deriveMutatedCapability()` escape hatch preserving `derivedFromHandle` lineage.
- *   4. `WeakMap` non-serialization (`JSON.stringify` / `util.inspect` leak zero secrets), credential
+ *   1. Multi-tenant principal registration: structured `privilege` drives the privilege class (no name regexes).
+ *   2. Isolated-session header custody: every redaction-candidate header (canonical
+ *      `isRedactionCandidateHeader` projection), `Bearer `-stripped values, and per-pair `Cookie` values are
+ *      exact-scrubbed; non-credential headers are not.
+ *   3. `WeakMap` non-serialization (`JSON.stringify` / `util.inspect` leak zero secrets), credential
  *      rotation scrubbing across configured personas, isolated broker sessions, and cloned worker
  *      cookie rotations, plus `runAllRunDisposers(runId)` complete disposal.
- *   5. Scale bound: hundreds of observations and O(1) reverse lookups complete in < 50ms.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -43,172 +41,57 @@ function makePersona(overrides: Partial<ResolvedPersona> & { handle: string }): 
   }
 }
 
-test('C1: multi-tenant principal registration & listLowPrivFirst() ordering without name regexes', () => {
+test('C1: multi-tenant principal registration classifies privilege from structured fields, not names', () => {
   const store = new PrincipalCustodyStore({ runId: 'run-c1-ordering' })
-  // Deliberately opaque handles and labels (no "admin"/"viewer" strings in names) to prove
-  // ordering honors structured `privilege` + `configIndex` rather than name regexes.
+  // Deliberately opaque handles and labels (no "admin"/"viewer" strings in names) to prove the
+  // privilege class honors structured `privilege` rather than name regexes.
   const personas = new Map<string, ResolvedPersona>([
     ['acct_01', makePersona({ handle: 'acct_01', roleLabel: 'Slot Alpha', tenantRef: 'tenant-a', privilege: 'owner' })],
     ['acct_02', makePersona({ handle: 'acct_02', roleLabel: 'Slot Beta', tenantRef: 'tenant-b', privilege: 'admin' })],
     ['acct_03', makePersona({ handle: 'acct_03', roleLabel: 'Slot Gamma', tenantRef: 'tenant-a', privilege: 'member' })],
     ['acct_04', makePersona({ handle: 'acct_04', roleLabel: 'Slot Delta', tenantRef: 'tenant-b', privilege: 'viewer' })],
-    ['acct_05', makePersona({ handle: 'acct_05', roleLabel: 'Slot Epsilon', tenantRef: 'tenant-a', privilege: 'viewer' })],
   ])
-
-  store.registerPersonas(personas)
-
-  const ordered = store.listLowPrivFirst()
-  assert.deepEqual(
-    ordered.map(p => [p.handle, p.privilege, p.tenantRef]),
-    [
-      ['acct_04', 'viewer', 'tenant-b'],
-      ['acct_05', 'viewer', 'tenant-a'],
-      ['acct_03', 'member', 'tenant-a'],
-      ['acct_02', 'admin', 'tenant-b'],
-      ['acct_01', 'owner', 'tenant-a'],
-    ],
-  )
-
-  const tenantAOnly = store.listLowPrivFirst({ tenantRef: 'tenant-a' })
-  assert.deepEqual(tenantAOnly.map(p => p.handle), ['acct_05', 'acct_03', 'acct_01'])
+  const registered = store.registerPersonas(personas)
+  assert.deepEqual(registered.map(p => [p.handle, p.configIndex, p.kind]), [
+    ['acct_01', 0, 'configured_persona'], ['acct_02', 1, 'configured_persona'],
+    ['acct_03', 2, 'configured_persona'], ['acct_04', 3, 'configured_persona'],
+  ])
+  const cls = (h: string) => store.getPrincipal(h)!.privilegeClass
+  assert.deepEqual([cls('acct_04').rank, cls('acct_03').rank, cls('acct_02').rank, cls('acct_01').rank], [0, 1, 4, 5])
+  assert.deepEqual([cls('acct_04').elevated, cls('acct_03').elevated, cls('acct_02').elevated], [false, false, true])
+  assert.equal(store.getPrincipal('persona:acct_02')?.tenantRef, 'tenant-b')
+  assert.equal(store.getPrincipal('acct_99'), null)
   store.dispose()
 })
 
-test('C1: transparent indexResponse() -> matchRequestValues() / lookupHandleByRawValue() across variants & cross-tenant lineage', () => {
-  const store = new PrincipalCustodyStore({ runId: 'run-c1-autolink' })
-  const tenantAToken = 'tok_tenantA_static_778899aabbcc'
-  const tenantBToken = 'tok_tenantB_static_112233ddeeff'
-
-  store.registerPersonas(new Map([
-    ['actor_a', makePersona({ handle: 'actor_a', roleLabel: 'Tenant A Member', tenantRef: 'tenant-a', privilege: 'member', secret: tenantAToken })],
-    ['actor_b', makePersona({ handle: 'actor_b', roleLabel: 'Tenant B Admin', tenantRef: 'tenant-b', privilege: 'admin', secret: tenantBToken })],
-  ]))
-
-  const novelCookie = 'sid_b_live+99/88=776655aa'
-  const novelBearer = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJiX2FkbWluIiwidGVuYW50IjoidGVuYW50LWIifQ.sigB9876543210'
-  const novelLocationCode = 'code_b_redirect+44/55=667788'
-  const novelJsonTok = 'ext_b_tok/slash"quote_998877'
-
-  const sealed = store.indexResponse({
-    hopReceiptId: 'hop1_b',
-    origin: 'https://app.example.test',
-    ownerHandle: 'actor_b',
-    sourceExchangeId: 'ex-101',
+test('C1: isolated-session headers scrub every redaction-candidate header, Bearer-stripped, and per-pair cookie value', () => {
+  const store = new PrincipalCustodyStore({ runId: 'run-c1-iso-headers' })
+  store.registerPersona(makePersona({ handle: 'member_hdr', privilege: 'member' }), 0)
+  const bearer = 'iso_bearer_value_7f6e5d4c3b2a'
+  // Header names outside the retired fixed allowlist but inside the canonical redaction projection.
+  const customAuth = 'custom_auth_value_1a2b3c4d5e6f'
+  const tenantSession = 'tenant_session_value_9z8y7x6w5v'
+  const sid = 'cookie_sid_value_0f1e2d3c4b5a'
+  const csrf = 'cookie_csrf_value_5a4b3c2d1e0f'
+  const benign = 'benign_trace_value_abcdef012345'
+  const principal = store.registerIsolatedSession({
+    sessionKey: 'control:a1:default', personaHandle: 'member_hdr', origin: 'https://app.example.test/path',
     headers: {
-      Authorization: `Bearer ${novelBearer}`,
-      'Set-Cookie': [
-        `session_id=${novelCookie}; Path=/; HttpOnly; SameSite=Lax`,
-        'theme=dark; Path=/',
-      ],
-      Location: `https://app.example.test/callback?access_token=${encodeURIComponent(novelLocationCode)}&page=1`,
+      Authorization: `Bearer ${bearer}`, 'X-Custom-Auth': customAuth, 'X-Tenant-Session': tenantSession,
+      Cookie: `sid=${sid}; csrf=${csrf}; short=abc`, 'X-Trace-Id': benign,
     },
-    extractions: [
-      { slot: 'body_token', rawValue: novelJsonTok, carrier: 'body' },
-      // Already-known configured persona token must deduplicate and NOT re-seal.
-      { slot: 'dup_persona', rawValue: tenantBToken, carrier: 'body' },
-    ],
   })
-
-  assert.equal(sealed.length, 4)
-  // Calling indexResponse again with identical novel values deduplicates cleanly.
-  const sealedAgain = store.indexResponse({
-    hopReceiptId: 'hop2_b',
-    origin: 'https://app.example.test',
-    ownerHandle: 'actor_b',
-    headers: { Authorization: `Bearer ${novelBearer}` },
-  })
-  assert.equal(sealedAgain.length, 0)
-
-  // 1. Raw cookie value echoed back
-  const rawMatch = store.lookupHandleByRawValue(novelCookie)
-  assert.equal(rawMatch?.matchType, 'capability')
-  assert.equal(rawMatch?.matchedVariant, 'raw')
-  assert.equal(rawMatch?.sourceProvenance?.sourceActorTenant, 'tenant-b')
-  assert.equal(rawMatch?.sourceProvenance?.sourcePersonaHandle, 'actor_b')
-  assert.equal(rawMatch?.capability?.defaultCookieName, 'session_id')
-
-  // 2. Bearer-prefixed lookup strips "Bearer " cleanly
-  const bearerMatch = store.lookupHandleByRawValue(`Bearer ${novelBearer}`)
-  assert.equal(bearerMatch?.matchType, 'capability')
-  assert.equal(bearerMatch?.matchedVariant, 'bearer_stripped')
-  assert.equal(bearerMatch?.sourceProvenance?.sourceActorTenant, 'tenant-b')
-  assert.ok(store.vault.hasActive(bearerMatch!.capabilityHandle!))
-
-  // 3. URL-encoded variant lookup
-  const urlMatch = store.lookupHandleByRawValue(encodeURIComponent(novelLocationCode))
-  assert.equal(urlMatch?.matchType, 'capability')
-  assert.equal(urlMatch?.matchedVariant, 'url_encoded')
-  assert.equal(urlMatch?.sourceProvenance?.sourceActorTenant, 'tenant-b')
-
-  // 4. JSON-escaped variant lookup
-  const jsonEscaped = JSON.stringify(novelJsonTok).slice(1, -1)
-  const jsonMatch = store.lookupHandleByRawValue(jsonEscaped)
-  assert.equal(jsonMatch?.matchType, 'capability')
-  assert.equal(jsonMatch?.matchedVariant, 'json_escaped')
-  assert.equal(jsonMatch?.sourceProvenance?.sourceActorTenant, 'tenant-b')
-
-  // 5. Full request matching across headers + URL query + JSON body + configured principal token
-  const reqMatches = store.matchRequestValues({
-    origin: 'https://app.example.test',
-    headers: {
-      Authorization: `Bearer ${novelBearer}`,
-      Cookie: `other=1; session_id=${novelCookie}`,
-      'X-Forwarded-Auth': tenantAToken,
-    },
-    url: `https://app.example.test/api/export?code=${encodeURIComponent(novelLocationCode)}`,
-    body: JSON.stringify({ delegated: novelJsonTok }),
-  })
-
-  assert.equal(reqMatches.length, 5)
-  const tenantsMatched = new Set(reqMatches.map(m => m.sourceProvenance?.sourceActorTenant))
-  assert.deepEqual(tenantsMatched, new Set(['tenant-a', 'tenant-b']))
-
-  // Cross-origin restriction on capability handles is respected when targetOrigin differs
-  const wrongOriginMatches = store.matchRequestValues({
-    origin: 'https://other.example.test',
-    headers: { Authorization: `Bearer ${novelBearer}` },
-  })
-  assert.equal(wrongOriginMatches.length, 0)
-  store.dispose()
-})
-
-test('C1: deriveMutatedCapability() preserves derivedFromHandle lineage and provenance', () => {
-  const store = new PrincipalCustodyStore({ runId: 'run-c1-derive' })
-  store.registerPersona(makePersona({
-    handle: 'member_a',
-    roleLabel: 'Org A Member',
-    tenantRef: 'org-a',
-    privilege: 'member',
-  }), 0)
-
-  const originalJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSIsInJvbGUiOiJtZW1iZXIifQ.origSig1234567890'
-  const [baseCap] = store.indexResponse({
-    hopReceiptId: 'h1',
-    origin: 'https://app.example.test',
-    ownerHandle: 'member_a',
-    headers: { Authorization: `Bearer ${originalJwt}` },
-  })
-  assert.ok(baseCap)
-
-  const tamperedJwt = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSIsInJvbGUiOiJhZG1pbiJ9.tamperedSig987654'
-  const derived = store.deriveMutatedCapability(baseCap.handle, {
-    hopReceiptId: 'h2',
-    slot: 'jwt_alg_none',
-    rawValue: tamperedJwt,
-    kind: 'jwt',
-    carrier: 'derived',
-  })
-
-  assert.equal(derived.derivedFromHandle, baseCap.handle)
-  assert.equal(derived.principalId, baseCap.principalId)
-  assert.equal(derived.sourceProvenance?.sourceActorTenant, 'org-a')
-  assert.equal(store.vault.getMeta(derived.handle)?.derivedFromCapabilityId, baseCap.handle)
-
-  // Mutated value auto-links back to the derived handle with lineage intact
-  const matched = store.lookupHandleByRawValue(`Bearer ${tamperedJwt}`)
-  assert.equal(matched?.capabilityHandle, derived.handle)
-  assert.equal(matched?.capability?.derivedFromHandle, baseCap.handle)
-  assert.equal(matched?.sourceProvenance?.sourcePersonaHandle, 'member_a')
+  assert.equal(principal.kind, 'isolated_clone')
+  assert.equal(principal.parentPrincipalId, 'persona:member_hdr')
+  assert.deepEqual(principal.originAllowlist, ['https://app.example.test'])
+  const byValue = new Map(store.scrubDescriptors().map(d => [d.value, d.placeholder]))
+  for (const secret of [`Bearer ${bearer}`, bearer, customAuth, tenantSession, sid, csrf]) {
+    assert.ok(byValue.has(secret), `custodied header value must be exact-scrubbed: ${secret.slice(0, 12)}`)
+  }
+  assert.equal(byValue.get(customAuth), '[redacted:principal:member_hdr:x-custom-auth]')
+  assert.equal(byValue.get(sid), '[redacted:principal:member_hdr:cookie:sid]')
+  assert.equal(byValue.has(benign), false, 'non-credential headers are not custodied')
+  assert.equal(byValue.has(`sid=${sid}; csrf=${csrf}; short=abc`), false, 'cookie header is split per pair, not scrubbed whole')
   store.dispose()
 })
 
@@ -220,7 +103,7 @@ test('C1: WeakMap non-serialization, rotation scrubbing (isolated + cloned sessi
   const rotatedSecret = 'persona_rotated_secret_1122334455'
   const isoSecret = 'isolated_ctrl_bearer_aabbccddeeff'
   const clonedRotatedCookie = 'rotated_clone_sid_99001122334455'
-  const sealedRespToken = 'resp_sealed_token_ffeeddccbbaa99'
+  const sealedVaultToken = 'vault_sealed_token_ffeeddccbbaa99'
 
   const basePersona = makePersona({
     handle: 'member_rot',
@@ -275,13 +158,8 @@ test('C1: WeakMap non-serialization, rotation scrubbing (isolated + cloned sessi
   assert.ok(cloned)
   cloned.clone.applySetCookie('https://app.example.test', [`sid=${clonedRotatedCookie}; Path=/; HttpOnly`])
 
-  // Seal a novel response token
-  store.indexResponse({
-    hopReceiptId: 'hop_sec',
-    origin: 'https://app.example.test',
-    ownerHandle: 'member_rot',
-    headers: { 'X-Auth-Token': sealedRespToken },
-  })
+  // Seal a derived capability through the composed vault (its scrub descriptors merge into the store's).
+  store.vault.seal({ hopReceiptId: 'hop_sec', slot: 'tok', rawValue: sealedVaultToken, kind: 'header_secret' })
 
   // WeakMap non-serialization invariant: zero raw secrets appear in JSON, inspect, or keys
   const serialized = [
@@ -291,131 +169,26 @@ test('C1: WeakMap non-serialization, rotation scrubbing (isolated + cloned sessi
     inspect(store.vault),
     JSON.stringify(Object.keys(store)),
   ].join('\n')
-  for (const secret of [initialSecret, rotatedSecret, isoSecret, clonedRotatedCookie, sealedRespToken]) {
+  for (const secret of [initialSecret, rotatedSecret, isoSecret, clonedRotatedCookie, sealedVaultToken]) {
     assert.equal(serialized.includes(secret), false, `secret leaked in serialized store: ${secret.slice(0, 12)}`)
   }
 
   // Rotation scrubbing: ALL historical, current, isolated, cloned-rotated, and sealed secrets are scrubbed
   const descriptors = store.scrubDescriptors()
-  const sampleText = `init=${initialSecret} rot=${rotatedSecret} iso=${isoSecret} clone=${clonedRotatedCookie} cap=${sealedRespToken}`
+  const sampleText = `init=${initialSecret} rot=${rotatedSecret} iso=${isoSecret} clone=${clonedRotatedCookie} cap=${sealedVaultToken}`
   const redacted = redact(sampleText, descriptors)
-  for (const secret of [initialSecret, rotatedSecret, isoSecret, clonedRotatedCookie, sealedRespToken]) {
+  for (const secret of [initialSecret, rotatedSecret, isoSecret, clonedRotatedCookie, sealedVaultToken]) {
     assert.equal(redacted.includes(secret), false, `secret was not scrubbed: ${secret.slice(0, 12)}`)
   }
-
-  // Cloned & isolated tokens also resolve cleanly via lookupHandleByRawValue
-  assert.equal(store.lookupHandleByRawValue(isoSecret)?.handle, 'member_rot')
-  assert.equal(store.lookupHandleByRawValue(clonedRotatedCookie)?.handle, 'member_rot')
 
   // Complete disposal via runAllRunDisposers(runId)
   assert.equal(getPrincipalCustodyStore(runId), store)
   const drain = runAllRunDisposers(runId)
   assert.equal(drain.errors.length, 0)
   assert.equal(getPrincipalCustodyStore(runId), undefined)
-  assert.equal(store.listLowPrivFirst({ includeClones: true, includeInactive: true }).length, 0)
+  assert.equal(store.getPrincipal('member_rot'), null)
   assert.equal(store.vault.list().length, 0)
-  assert.equal(store.lookupHandleByRawValue(sealedRespToken), null)
+  // Principal scrub history is cleared; revoked vault capabilities stay scrubbable by design.
+  assert.deepEqual(store.scrubDescriptors().map(d => d.value), [sealedVaultToken])
   assert.equal(disposePrincipalCustodyStore(runId), false)
-})
-
-const SCALE_ORIGIN = 'https://app.example.test'
-
-function scaleToken(i: number): string {
-  return `tok_scale_${i.toString(36).padStart(4, '0')}+x${(i * 7919).toString(16)}/y${(i * 104729).toString(36)}`
-}
-
-function scaleLookupVariant(tok: string, i: number): string {
-  return i % 3 === 0 ? tok : i % 3 === 1 ? `Bearer ${tok}` : encodeURIComponent(tok)
-}
-
-function makeScaleStore(runId: string): PrincipalCustodyStore {
-  const store = new PrincipalCustodyStore({ runId })
-  store.registerPersona(makePersona({
-    handle: 'scale_user',
-    roleLabel: 'Member',
-    tenantRef: 'tenant-scale',
-    privilege: 'member',
-  }), 0)
-  return store
-}
-
-function sealScaleToken(store: PrincipalCustodyStore, i: number): void {
-  store.indexResponse({
-    hopReceiptId: `h_${i}`,
-    origin: SCALE_ORIGIN,
-    ownerHandle: 'scale_user',
-    extractions: [{ slot: 'tok', rawValue: scaleToken(i), carrier: 'body' }],
-  })
-}
-
-function lookupScaleToken(store: PrincipalCustodyStore, i: number): boolean {
-  return store.lookupHandleByRawValue(scaleLookupVariant(scaleToken(i), i), SCALE_ORIGIN)?.matchType === 'capability'
-}
-
-/**
- * Per-op cost (ms) as the MIN over short chunks. Each chunk is ~0.1ms, so it is rarely preempted;
- * the min tracks the true per-op cost even when 24+ parallel test workers oversubscribe the CPU.
- */
-function minPerOpMs(indices: readonly number[], chunk: number, op: (i: number) => void): number {
-  let best = Number.POSITIVE_INFINITY
-  for (let c = 0; c + chunk <= indices.length; c += chunk) {
-    const t0 = performance.now()
-    for (let k = c; k < c + chunk; k += 1) op(indices[k]!)
-    best = Math.min(best, (performance.now() - t0) / chunk)
-  }
-  return best
-}
-
-/** Per-seal and per-lookup cost once `size` capabilities are already sealed in the store. */
-function measureCustodyOpCosts(size: number, runId: string): { sealMs: number; lookupMs: number } {
-  const store = makeScaleStore(runId)
-  try {
-    for (let i = 0; i < size; i += 1) sealScaleToken(store, i)
-    const extra = Array.from({ length: 200 }, (_, k) => size + k)
-    const sealMs = minPerOpMs(extra, 20, i => sealScaleToken(store, i))
-    // Probe lookups spread across the whole store (oldest → newest), two passes for more samples.
-    const stride = Math.max(1, Math.floor((size + extra.length) / 200))
-    const probes = Array.from({ length: 200 }, (_, k) => (k * stride) % (size + extra.length))
-    let misses = 0
-    const lookupMs = minPerOpMs([...probes, ...probes], 25, i => { if (!lookupScaleToken(store, i)) misses += 1 })
-    assert.equal(misses, 0, `every sealed token must reverse-resolve (store size ${size})`)
-    return { sealMs, lookupMs }
-  } finally {
-    store.dispose()
-  }
-}
-
-test('C1: scale bound — 300 response seals + 300 reverse lookups resolve every token (< 250ms backstop)', () => {
-  const store = makeScaleStore('run-c1-scale')
-  try {
-    const count = 300
-    const t0 = performance.now()
-    for (let i = 0; i < count; i += 1) sealScaleToken(store, i)
-    let matchedCount = 0
-    for (let i = 0; i < count; i += 1) if (lookupScaleToken(store, i)) matchedCount += 1
-    const elapsedMs = performance.now() - t0
-    assert.equal(matchedCount, count)
-    // Catastrophic-regression backstop only (unloaded budget was 50ms; 5x headroom for CI contention).
-    // The real complexity guard is the per-op scaling test below.
-    assert.ok(elapsedMs < 250, `Expected ${count} seals + ${count} lookups in < 250ms, took ${elapsedMs.toFixed(2)}ms`)
-  } finally {
-    store.dispose()
-  }
-})
-
-// Complexity guard, not a wall-clock benchmark: with indexed reverse lookups, per-seal and
-// per-lookup cost is ~flat as the store grows (ratio ≈ 1). A per-op scan over every sealed value
-// would make a 10x larger store ≈ 10x slower per op. The bound (3x) sits well between the two and is
-// measured as min-over-short-chunks, so CPU contention cannot push a healthy store across it.
-test('C1: scale bound — per-op seal and reverse-lookup cost stays ~flat from 300 to 3000 sealed capabilities', () => {
-  measureCustodyOpCosts(300, 'run-c1-scale-warmup') // JIT warm-up; not measured.
-  const small = measureCustodyOpCosts(300, 'run-c1-scale-small')
-  const large = measureCustodyOpCosts(3000, 'run-c1-scale-large')
-  // Floor denominators at 0.5µs/op so timer granularity on a tiny cost cannot inflate the ratio.
-  const sealRatio = large.sealMs / Math.max(small.sealMs, 0.0005)
-  const lookupRatio = large.lookupMs / Math.max(small.lookupMs, 0.0005)
-  const detail = `seal ${(small.sealMs * 1000).toFixed(1)}µs → ${(large.sealMs * 1000).toFixed(1)}µs (x${sealRatio.toFixed(2)}), ` +
-    `lookup ${(small.lookupMs * 1000).toFixed(1)}µs → ${(large.lookupMs * 1000).toFixed(1)}µs (x${lookupRatio.toFixed(2)})`
-  assert.ok(sealRatio < 3, `per-seal cost must not grow with store size: ${detail}`)
-  assert.ok(lookupRatio < 3, `per-lookup cost must not grow with store size: ${detail}`)
 })
