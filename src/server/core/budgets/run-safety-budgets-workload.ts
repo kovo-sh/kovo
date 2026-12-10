@@ -343,8 +343,9 @@ export interface LiveMaxSubWorkers {
 /**
  * Harness Law #2 burn-rate sizing: the agents (Root included) the remaining budget keeps running until the deadline at
  * the realized per-agent burn, `floor(budgetLeft / (usdPerAgentSec * secondsLeft))`, minus the Root, never above the
- * resolved topology. A cheap model's burn never binds (its topology fan-out is unchanged); a model whose tokens cost
- * 15x as much burns 15x the USD per agent-second and is sized down to the few deep lanes the budget can actually fund.
+ * resolved topology and never below one lane when the topology grants any. A cheap model's burn never binds (its
+ * topology fan-out is unchanged); a model whose tokens cost 15x as much burns 15x the USD per agent-second and is
+ * sized down to the few deep lanes the budget can actually fund.
  * An operator `explicit_override`, an unmeasured burn, an unbounded budget or no deadline keep the topology. Pure.
  */
 export function resolveBurnBoundMaxSubWorkers(
@@ -359,7 +360,9 @@ export function resolveBurnBoundMaxSubWorkers(
   const perAgentRunwayUsd = burn.usdPerAgentSec * finiteNonNegative(secondsLeft)
   if (!(perAgentRunwayUsd > 0)) return keep
   const agents = Math.floor(finiteNonNegative(budgetLeftUsd) / perAgentRunwayUsd + 1e-9)
-  const children = Math.max(0, agents - 1)
+  // Burn sizing narrows breadth, never removes the swarm: a topology that grants lanes keeps >= 1 deep lane (a solo
+  // Root is a topology decision, `maxChildren === 0`); budget exhaustion is the run budget's own stop, not this bound.
+  const children = Math.max(Math.min(1, topology.maxChildren), agents - 1)
   return children < topology.maxChildren ? { maxChildren: children, bound: 'burn_rate' } : keep
 }
 

@@ -169,6 +169,18 @@ describe('burn-rate lane sizing (no model names)', () => {
     assert.equal(resolveBurnBoundMaxSubWorkers(topology, burn, open).maxChildren, 15)
   })
 
+  it('never sizes a granted swarm down to a solo Root (one short Root turn over a long window)', () => {
+    // A ~0.4s first Root turn extrapolated over 745s on $5 affords "1 agent": burn sizing keeps one lane.
+    const burn = { kind: 'measured', usdPerAgentSec: 0.00625 } as const
+    const lone = resolveBurnBoundMaxSubWorkers(topology, burn, {
+      budgetLeftUsd: 5,
+      secondsLeft: 745,
+    })
+    assert.deepEqual(lone, { maxChildren: 1, bound: 'burn_rate' })
+    const solo = resolveMaxSubWorkers({ explicitOverride: 1 }, 6, 1200, TABLES)
+    assert.equal(solo.maxChildren, 0)
+  })
+
   it('the Root refuses spawns past the realized-burn bound with raw facts', async () => {
     const { root, clock, counters } = harness(6, 1200)
     // The Root alone ran 20s at the pricey per-agent rate before its first fan-out.
