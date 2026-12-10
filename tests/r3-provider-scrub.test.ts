@@ -106,7 +106,6 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
       { name: 'opt', value: 'none' },
       { name: 'theme', value: 'dark' },
       { name: 'locale', value: 'en_US' },
-      { name: 'prefs', value: 'dark_mode_enabled' },
       { name: 'session_id', value: 'user' },
       { name: 'auth_token', value: 'concise' },
       { name: 'sid', value: 'input_text' },
@@ -126,7 +125,8 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
     assert.equal(isScrubbableDerivedValue('"k9M2pQ7vX4nL"'), true)
     assert.equal(isScrubbableDerivedValue('https://app.test/dashboard'), false)
     assert.equal(isScrubbableDerivedValue('%2Fsettings%2Fbilling'), false)
-    assert.equal(isScrubbableDerivedValue('dark_mode_enabled'), false)
+    // Fail closed: a long lowercase value may be a session id, so it scrubs whatever the cookie is named.
+    assert.equal(isScrubbableDerivedValue('dark_mode_enabled'), true)
 
     assert.equal(isAcceptableSecretNeedle('user'), false)
     assert.equal(isAcceptableSecretNeedle('auto'), false)
@@ -175,7 +175,7 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
     }
 
     const fromBundle = bundleSecrets(bundle)
-    for (const benign of ['user', 'auto', 'text', 'concise', 'input_text', 'dark', 'dark_mode_enabled', 'role=user; mode=auto; summary=concise']) {
+    for (const benign of ['user', 'auto', 'text', 'concise', 'input_text', 'dark', 'role=user; mode=auto; summary=concise']) {
       assert.ok(!fromBundle.includes(benign), `bundleSecrets must exclude benign value "${benign}"`)
     }
     for (const genuine of [genuineSessionCookie, genuineCsrfToken, genuineShortAuthSid, genuineHighEntropyGeneric, genuineJwt, genuineApiKey]) {
@@ -264,12 +264,12 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
         { name: 'c_9f2a', value: opaqueSid, domain: 'app.test', path: '/' },
         { name: 'return_to', value: 'https%3A%2F%2Fapp.test%2Fsettings', domain: 'app.test', path: '/' },
       ],
-      storage: { localStorage: { 'x.0': opaqueStored, view: 'grid_layout_compact' } },
+      storage: { localStorage: { 'x.0': opaqueStored, view: 'grid', flag: 'true' } },
     })
     assert.ok(secrets.includes(opaqueSid))
     assert.ok(secrets.includes(opaqueStored))
     assert.ok(!secrets.includes('https%3A%2F%2Fapp.test%2Fsettings'))
-    assert.ok(!secrets.includes('grid_layout_compact'))
+    assert.ok(!secrets.includes('grid') && !secrets.includes('true'))
   })
 })
 

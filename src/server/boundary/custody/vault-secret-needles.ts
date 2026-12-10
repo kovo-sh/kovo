@@ -108,8 +108,6 @@ const PROTOCOL_AND_GENERIC_WORDS = new Set([
   'low',
 ])
 
-/** Lowercase words joined by `.`/`_`/`-` (`dark_mode_enabled`): an enum/identifier value shape, not a token. */
-const PLAIN_LOWERCASE_IDENT_RE = /^[a-z]+(?:[._-][a-z]+)+$/
 const JWT_LIKE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?$/
 const COOKIE_PAIR_SINGLE_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/
 function distinctCharCount(value: string): number {
@@ -152,12 +150,12 @@ export function isAcceptableSecretNeedle(value: string): boolean {
  * Value-shape gate for heuristic/derived cookie and web-storage values (R4-H-17). The cookie name or storage
  * key is never consulted: names are framework-/target-chosen (see `identity/cookie-ablation.ts`), so a name
  * wordlist both misses opaque session names (leak) and admits auxiliary ones. A value qualifies when it passes
- * `isAcceptableSecretNeedle` and is neither a structural URL / path / boolean nor a plain lowercase identifier.
+ * `isAcceptableSecretNeedle` and is not a structural URL / path / boolean value. Long enum-like values
+ * (`dark_mode_enabled`) are over-redacted rather than risk leaking a lowercase session value (fail closed).
  */
 export function isScrubbableDerivedValue(value: string): boolean {
   const cleaned = value.trim().replace(/^["']|["']$/g, '')
-  if (!isAcceptableSecretNeedle(cleaned) || isStructuralCookieValue(cleaned)) return false
-  return !PLAIN_LOWERCASE_IDENT_RE.test(cleaned)
+  return isAcceptableSecretNeedle(cleaned) && !isStructuralCookieValue(cleaned)
 }
 
 function stripBase64Padding(value: string): string {
@@ -297,7 +295,11 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
   }
 
   /** Web-storage values are admitted by value shape alone; primary-tier storage keeps the minimal floor. */
-  const addStorageValue = (placeholder: string, value: string, provenance: SecretNeedleProvenance): void => {
+  const addStorageValue = (
+    placeholder: string,
+    value: string,
+    provenance: SecretNeedleProvenance,
+  ): void => {
     if (provenance === 'heuristic_derived' && !isScrubbableDerivedValue(value)) return
     addRaw(placeholder, value, provenance)
   }
