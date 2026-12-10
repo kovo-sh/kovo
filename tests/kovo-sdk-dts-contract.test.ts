@@ -158,6 +158,14 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         kovo.bind({ probe, victimSetup: setup.exchangeId, guardScope: 'target' })
         const cells = await kovo.matrix(['a', 'b'], [1, 2], async (p, v) => (await kovo.get(p, '/x/' + v)).status)
         for (const c of cells) if (c.ok) { const n: number = c.result; kovo.note('cell', n) }
+        const stored = await kovo.storedCompute({
+          store: async v => (await kovo.post(victim, '/notes', { json: { v } })).json() as { id: string },
+          read: created => kovo.get(victim, '/notes/' + (created?.id ?? 'seed')),
+          mode: 'stored',
+        })
+        kovo.note('stored', stored.challengeB)
+        // @ts-expect-error: store is required
+        await kovo.storedCompute({ read: () => kovo.get(victim, '/notes/seed') })
         const page = await kovo.fetchPageBundles(victim, '/', { match: /api\\//, maxBundles: 4 })
         const visit = await kovo.browser.visit(victim, '/', { attest: true })
         const ws = await kovo.ws(victim, { url: '/ws', role: 'control' })
