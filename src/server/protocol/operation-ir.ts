@@ -54,7 +54,7 @@ export {
   type MultipartEnvelope,
   type MultipartPart,
 } from './codecs/rest.ts'
-export { encodeWsFramesJson } from './codecs/jsonrpc-ws.ts'
+export { encodeWsFramesJson, joinWsFrameTexts } from './codecs/jsonrpc-ws.ts'
 export {
   canonicalArgShape,
   decodeRequestArgsMeta,
