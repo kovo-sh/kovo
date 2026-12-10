@@ -121,7 +121,7 @@ describe('SwarmBoard scoped delivery of leads and system alerts (L07 F1)', () =>
   test('[auth_degraded] host alerts from the persona health feed reach every running worker', () => {
     const b = board()
     const runId = `da2-auth-${process.pid}`
-    const unbind = bindPersonaAuthNotes({ runId } as MinimalSwarmRuntime, b, () => undefined)
+    const notes = bindPersonaAuthNotes({ runId } as MinimalSwarmRuntime, b, () => undefined)
     try {
       const degraded = { kind: 'degraded', persona: 'member', generation: 0, reason: 'r' } as const
       personaAuthHealthFeed.publish(runId, degraded)
@@ -132,8 +132,9 @@ describe('SwarmBoard scoped delivery of leads and system alerts (L07 F1)', () =>
         assert.equal(alerts.length, 1, `${id}: ${lines.join('\n')}`)
         assert.match(alerts[0]!, /^#3 alert \(host\) /)
       }
+      assert.equal(notes.degradedActive(), 1)
     } finally {
-      unbind()
+      notes.unbind()
       b.dispose()
     }
   })

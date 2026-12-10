@@ -87,6 +87,9 @@ export function repairKnownSchemaDrift(
     }
   } // C3-P1 S6/KIS + C10 principal fingerprint + C47 wireSeq/worker attribution (additive, idempotent)
   if (ctx.tableExists('runs')) client.exec(KERNEL_INPUT_SNAPSHOTS_DDL)
+  // Blindspot #3 P1-6: the lazy funnel unit ledger gained a nullable `stop_reason` (additive, idempotent).
+  if (ctx.tableExists('swarm_unit_ledger'))
+    ctx.ensureColumn('swarm_unit_ledger', 'stop_reason', 'TEXT')
   // Always ensure confirmation triggers match the current strict R2-12 SQL definition.
   installConfirmationGuards(ctx, jsonSupported)
 }

@@ -68,11 +68,16 @@ export interface SwarmUnitLedgerRow {
   readonly workerId: string | null
   readonly turnsSpent: number
   readonly updatedAt: number
+  /** Why the unit's worker stopped (its measured stop reason); `null` while it has not stopped. */
+  readonly stopReason: string | null
 }
 
 /** Outcome of one capped ledger write (structured truncation telemetry). */
 export interface FunnelLedgerWrite {
+  /** Rows SQLite actually changed (`changes`), never the attempted count. */
   readonly persisted: number
+  /** Kept rows whose primary key repeated an earlier row of the same batch (ignored / overwritten, never silent). */
+  readonly collisions: number
   readonly dropped: number
   readonly rowCap: number
   readonly truncated: boolean
@@ -106,6 +111,7 @@ export const FUNNEL_LEDGER_TABLE_COLUMNS: Readonly<Record<string, readonly strin
     'worker_id',
     'turns_spent',
     'updated_at',
+    'stop_reason',
   ],
 }
 
@@ -140,6 +146,7 @@ function initRunFunnelLedgerSchema(client: DatabaseSync): void {
       worker_id TEXT,
       turns_spent INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL,
+      stop_reason TEXT,
       PRIMARY KEY (run_id, unit_id)
     );
     CREATE INDEX IF NOT EXISTS swarm_unit_ledger_status ON swarm_unit_ledger (run_id, status);
@@ -207,7 +214,14 @@ export class RunFunnelLedgerRepository {
       return n
     })
     const dropped = rows.length - kept.length
-    return { persisted, dropped, rowCap, truncated: dropped > 0 }
+    // The run's rows were cleared first, so every ignored insert is an intra-batch primary-key collision.
+    return {
+      persisted,
+      collisions: kept.length - persisted,
+      dropped,
+      rowCap,
+      truncated: dropped > 0,
+    }
   }
 
   /** Upsert the run's Stage-1 unit rows (last state wins); rows past the workload-scaled cap are counted. */
@@ -222,13 +236,14 @@ export class RunFunnelLedgerRepository {
     const persisted = this.inSavepoint(() => {
       const upsert = this.client.prepare(
         `INSERT INTO swarm_unit_ledger (run_id, unit_id, hyp_key, track, module, tier, operation_key, status,
-           worker_id, turns_spent, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           worker_id, turns_spent, updated_at, stop_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (run_id, unit_id) DO UPDATE SET status = excluded.status, worker_id = excluded.worker_id,
-           turns_spent = excluded.turns_spent, updated_at = excluded.updated_at`,
+           turns_spent = excluded.turns_spent, updated_at = excluded.updated_at, stop_reason = excluded.stop_reason`,
       )
-      for (const r of kept)
-        upsert.run(
+      let n = 0
+      for (const r of kept) {
+        const info = upsert.run(
           runId,
           r.unitId,
           r.hypKey,
@@ -240,11 +255,15 @@ export class RunFunnelLedgerRepository {
           r.workerId,
           r.turnsSpent,
           r.updatedAt,
+          r.stopReason,
         )
-      return kept.length
+        n += Number(info.changes ?? 0)
+      }
+      return n
     })
     const dropped = rows.length - kept.length
-    return { persisted, dropped, rowCap, truncated: dropped > 0 }
+    const collisions = kept.length - new Set(kept.map(r => r.unitId)).size
+    return { persisted, collisions, dropped, rowCap, truncated: dropped > 0 }
   }
 }
 
@@ -261,11 +280,17 @@ export function funnelWriteTelemetry(
 ): Record<string, unknown> {
   const res = attempt(stage, write)
   if (res.status === 'fault')
-    return { storage: 'failed', persisted: 0, truncated: false, ...stageFailureTelemetry(res) }
+    return {
+      storage: 'failed',
+      persisted: 0,
+      collisions: 0,
+      truncated: false,
+      ...stageFailureTelemetry(res),
+    }
   const out = res.value
   return out
     ? { storage: 'sqlite', ...out }
-    : { storage: 'unavailable', persisted: 0, truncated: false }
+    : { storage: 'unavailable', persisted: 0, collisions: 0, truncated: false }
 }
 
 /**
