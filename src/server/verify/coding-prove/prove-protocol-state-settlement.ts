@@ -90,7 +90,7 @@ const CANARY_CARRIER: Readonly<
  * canary-carrying sub-oracle) a carrier arm whose recorded request used no host-minted `mutationCanary` handle
  * (nor, where adoptable, an anchored `kovo.adopt`). Host facts only; empty when the arms are all present.
  */
-function armGapHint(oracle: SubOracle, state: RoundState): string {
+function armGaps(oracle: SubOracle, state: RoundState): string[] {
   const c = contractOf(oracle)
   const missing = c.requiredRoles.filter(r => firstRoleArm(state.exchanges, [c], r) === undefined)
   const gaps = missing.length > 0 ? [`missing ${missing.map(r => `role:'${r}'`).join(', ')}`] : []
@@ -108,8 +108,14 @@ function armGapHint(oracle: SubOracle, state: RoundState): string {
         (carrier.adoptable ? ", or kovo.adopt(res, '/id') its own 2xx response" : ''),
     )
   }
-  return gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
+  return gaps
 }
+
+/** The `Fix first (<sub-oracle>): ...` hint lead for `gaps` (empty when there is none). */
+const fixFirst = (oracle: SubOracle, gaps: readonly string[]): string =>
+  gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
+const armGapHint = (oracle: SubOracle, state: RoundState): string =>
+  fixFirst(oracle, armGaps(oracle, state))
 
 const SUB_ORACLES: ReadonlySet<string> = new Set(
   resolveOracleRoute('protocol_state')?.aliases ?? [],
@@ -618,7 +624,8 @@ export function settleProtocolState(
     )
   }
   if ('gap' in shaped) {
-    return reject(shaped.reasonCode, `Fix first (${oracle}): ${shaped.gap}. ${armHintOf(oracle)}`)
+    const gaps = [...armGaps(oracle, state), shaped.gap]
+    return reject(shaped.reasonCode, `${fixFirst(oracle, gaps)}${armHintOf(oracle)}`)
   }
   const out = dispatchNonAuthzCustody(shaped.request)
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
