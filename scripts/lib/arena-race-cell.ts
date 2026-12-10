@@ -354,7 +354,9 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       const seamRt = rt as CellRuntime &
         Pick<SeamCodingSwarmRuntime, 'allowedOrigins' | 'getCoverageSummary'>
       // `--timeout-sec` / SIGTERM: host-attested partial result from the live bridge counters.
-      cellStop = input.raceStop.cell({ ...seamRt, counters: liveCounters }, step)
+      const runMetrics = (): LiveCellCounters['metrics'] =>
+        readLive?.().metrics ?? { kind: 'unavailable', reason: 'run_cell_live_counters_unbound' }
+      cellStop = input.raceStop.cell({ ...seamRt, counters: liveCounters, runMetrics }, step)
       cellStop.engineStop.signal.addEventListener('abort', () => ctl.abort('cell_stop'), {
         once: true,
       })

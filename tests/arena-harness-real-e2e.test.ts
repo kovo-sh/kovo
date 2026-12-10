@@ -293,6 +293,7 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     const cell = doc.results[0]!
     assert.equal(cell.stopReason, 'wall_clock')
     assert.equal(cell.partialResult, true)
+    assert.equal(cell.confirmedCount, 0, 'scored from the seam persisted-findings metric')
     assert.ok(cell.distinct2xxOps >= 1, 'the completed list operation survives the deadline')
     assert.ok(
       cell.twoXxRate > 0 && cell.twoXxRate < 1,
