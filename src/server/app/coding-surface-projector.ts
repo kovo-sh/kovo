@@ -416,6 +416,34 @@ function projectVariantLeads(
   return { leads: leads.length, unpatchedLeads }
 }
 
+// ---- static-lead JSONL rows (run-shared `/kovo-shared` plane) ----------------------------------------------------
+
+/** One static-layer doc re-published as JSONL into the run-shared plane: its plane file name and secret-free rows. */
+export interface StaticLeadJsonl {
+  readonly file: string
+  /** Telemetry suffix (`surface.shared_plane.<layer>`). */
+  readonly layer: 'sink_hypotheses' | 'source_modules'
+  readonly records: readonly Record<string, unknown>[]
+}
+
+/**
+ * The already-projected (redacted) static layers as plane JSONL rows: `sink-hypotheses.jsonl` (Layer 1) and
+ * `source-modules.jsonl` (Layer 2), read back from this projection's own docs (never re-walked). Empty unless the
+ * projection ran its static layers; a projected doc that does not parse back throws.
+ */
+export function staticLeadJsonl(
+  result: Pick<ProjectCodingSurfaceResult, 'dir' | 'routeIr' | 'sourceModules'>,
+): StaticLeadJsonl[] {
+  const out: StaticLeadJsonl[] = []
+  const add = (doc: string, key: string, layer: StaticLeadJsonl['layer']): void => {
+    const records = rows(readSurfaceDoc(result.dir, doc), key, doc)
+    out.push({ file: `${doc}l`, layer, records })
+  }
+  if (result.routeIr !== null) add('sink-hypotheses.json', 'hypotheses', 'sink_hypotheses')
+  if (result.sourceModules !== null) add('source-modules.json', 'modules', 'source_modules')
+  return out
+}
+
 // ---- read-back (runtime `surface` port) --------------------------------------------------------------------------
 
 /** Fail-closed shape errors: a projection this run wrote must parse back exactly. */
