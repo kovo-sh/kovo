@@ -81,5 +81,5 @@ export function resolveRetestClassBoundary(
   vulnClass: string | null | undefined,
 ): RetestClassBoundary {
   const entry = lookupVulnTaxonomy(vulnClass)
-  return entry ? RETEST_BOUNDARY_BY_CANONICAL_ID[entry.id] : 'unresolved'
+  return (entry && RETEST_BOUNDARY_BY_CANONICAL_ID[entry.id]) ?? 'unresolved'
 }
