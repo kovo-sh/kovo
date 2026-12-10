@@ -447,7 +447,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       broker: stubBroker(),
       backend: stubBackend(),
       labRunner,
-      deterministicSweep: false,
     })
     t.after(async () => {
       await exec.stop()

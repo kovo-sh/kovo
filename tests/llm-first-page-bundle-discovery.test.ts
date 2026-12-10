@@ -180,7 +180,6 @@ function seamRuntime(): RuntimeUnderTest {
     swarmRuntime: {
       factLog: { size: 0, getExchange: () => undefined },
       personas: new Map([['principal_a', {}]]),
-      verifyFinding: async () => ({ verified: false, reason: 'explore_only' }),
       hostBreaker: { check: () => ({ quarantined: false }) },
       closeWorkerShellPool: async () => {},
     },

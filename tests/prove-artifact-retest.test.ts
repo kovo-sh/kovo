@@ -138,7 +138,6 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   let sinkFindingId: string | null = null
   const sunk: ConfirmedOutcome[] = []
-  let verifyCalls = 0
   // The seam fact log: every broker hop is recorded under its broker exchange id with its host custody stamp.
   const factLog = createHostFactLog()
   const proveSend: SeamProveSend = async (persona, req, _signal, custody) => {
@@ -167,18 +166,12 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
       bump,
       seam: {
         browser: null,
-        hostRolePremises: [],
         storage: {
           event() {},
-          listEndpoints: () => [],
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
           factLog,
-          verifyFinding: async () => {
-            verifyCalls += 1
-            throw new Error('a host-confirmed receipt never re-settles through verifyFinding')
-          },
           // The run's FindingSink: persists a confirmed finding row and reports its id.
           persistHostConfirmedReceipt: bindHostReceiptPersistence({
             sink: {
@@ -222,7 +215,6 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed))
   assert.ok(sinkFindingId)
   assert.equal(confirmed.receiptId, sinkFindingId)
-  assert.equal(verifyCalls, 0)
   assert.deepEqual(
     sunk.map(c => c.vulnClass),
     ['sqli_boolean'],

@@ -221,7 +221,7 @@ test('R4-H-11.2: SQLite window-scroll guard — 260 rows on origin A never scrol
   const { runId, run } = await setupApprovedRun(storage, { seeds: [ORIGIN_A, ORIGIN_B], tier: 2 })
   const assetA = run.candidates.find(c => c.origin === ORIGIN_A)!
   const assetB = run.candidates.find(c => c.origin === ORIGIN_B)!
-  const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend() })
   t.after(() => engine.stop())
   const { reconPlanner } = internals(engine)
 
@@ -281,7 +281,7 @@ test('R4-H-11.3 + R4-H-12.1: unreachable origin releases automatically on a late
   const assetA = run.candidates.find(c => c.origin === ORIGIN_A)!
   const assetB = run.candidates.find(c => c.origin === ORIGIN_B)!
   storage.updateRun(runId, { phase: 'investigation', status: 'running' })
-  const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend() })
   t.after(() => engine.stop())
   const { reconPlanner } = internals(engine)
 
@@ -362,7 +362,7 @@ test('R4-H-12.2: run with live origin + quarantined origin holding a ready step 
   const assetB = run.candidates.find(c => c.origin === ORIGIN_B)!
   storage.updateRun(runId, { phase: 'investigation', status: 'running', roundNo: 2 })
 
-  const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend() })
   t.after(() => engine.stop())
   const { reconPlanner } = internals(engine)
 

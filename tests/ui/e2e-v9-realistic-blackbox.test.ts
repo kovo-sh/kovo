@@ -326,7 +326,7 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   assert.equal(new Set(approvedOrigins.map(o => new URL(o).origin)).size, 4, '4 distinct approved origins')
 
   const runStart = Date.now()
-  execution = new Execution(storage, { backend: createStubWorkerBackend(), deterministicSweep: false, runtime })
+  execution = new Execution(storage, { backend: createStubWorkerBackend(), runtime })
   // Execution.stop() leaves its ScopedBrowser to the process owner; close it here.
   phase0Browser = (execution as unknown as { browser?: { close(): Promise<void> } }).browser
   execution.start()

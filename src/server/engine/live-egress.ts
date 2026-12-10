@@ -10,7 +10,6 @@ import {
   selfGrantGuardIndexFor,
 } from '../boundary/cross-tenant-self-grant-guard.ts'
 import {
-  BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   type BrokerWebsocketRequest,
@@ -26,7 +25,6 @@ import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.
 import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
-import { evaluateRequestBudget, unwrapOrThrow } from '../core/fx/index.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
   applySyntheticWireTarget,
@@ -65,7 +63,6 @@ import {
   type EngineHttpRequest,
   type EngineHttpResponse,
   type NonProbeArm,
-  type Option7RaceTransport,
   type RawResponseCapture,
 } from './engine-contracts.ts'
 import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
@@ -711,52 +708,4 @@ export const createV9BrokerTransport =
       e.host.broker.executeHttp(brokerReq, e.grant, e.host.signal),
     )
     return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sentAtMs)
-  }
-
-export const createV9BrokerRaceTransport =
-  (e: V9EgressCtx): Option7RaceTransport =>
-  async req => {
-    assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
-    const fresh = e.host.storage.run(e.run.id)
-    unwrapOrThrow(
-      evaluateRequestBudget({
-        label: 'race_burst',
-        count: req.count,
-        spentRequests: fresh.spentRequests,
-        budgetRequests: fresh.budgetRequests,
-      }),
-      rejection => new BrokerDenied(rejection.message),
-    )
-    const raws: Array<RawResponseCapture | null> = Array.from({ length: req.count }, () => null)
-    const built = buildGuarded(e, () =>
-      raws.map((_, i) =>
-        toBrokerRequest(
-          e,
-          req,
-          r => {
-            raws[i] = r
-          },
-          req.timeoutMs ?? e.breaker.requestTimeoutMs,
-        ),
-      ),
-    )
-    const sentAtMs = Date.now()
-    const { results } = await viaHostBreaker(e, req.origin, () =>
-      e.host.broker.executeRaceBurst(
-        built.map(b => b.brokerReq),
-        e.grant,
-        e.host.signal,
-      ),
-    )
-    return results.map((res, i) =>
-      recordV9Exchange(
-        e,
-        req,
-        built[i]?.usePersona ?? false,
-        built[i]?.brokerReq ?? { headers: {}, pathAndQuery: res.pathAndQuery },
-        res,
-        raws[i] ?? null,
-        sentAtMs,
-      ),
-    )
   }

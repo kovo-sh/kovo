@@ -364,7 +364,6 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
     const started = Date.now()
     execution = new Execution(storage, {
       backend,
-      deterministicSweep: false,
       runtime,
     })
     execution.start()

@@ -76,16 +76,6 @@ function scopedSeam(): { seam: V9Option7ExecutionSeam; wire: EngineHttpRequest[]
       // Empty run log: every floor `kernel.prove` fails closed (`evidence_not_in_fact_log`), never a crash.
       factLog: { size: 0, getExchange: () => undefined, orderedExchanges: () => [] },
       personas: GRANT,
-      verifyFinding: async () => ({
-        verified: false,
-        failureCode: 'x',
-        rejectedBy: 'k',
-        offendingKey: null,
-        responsePreview: '',
-        nextHint: '',
-        round: 1,
-        mode: null,
-      }),
       hostBreaker: { check: () => ({ quarantined: false }) },
     },
     transcript: { directory: dir, sessionId: 'scope-1' },

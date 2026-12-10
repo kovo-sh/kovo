@@ -11,10 +11,6 @@ import type {
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import type {
-  VerifyFindingArgs,
-  VerifyFindingOutcome,
-} from '../src/server/engine/tools/verify-finding.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { kovoHttpVerbs } from '../src/server/verify/coding-prove/prove-explore.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -66,7 +62,6 @@ function premiseGapHarness(t: TestContext) {
       return { outcome: host, probeExchangeId: 'r1-probe' }
     },
   )
-  const verifyCalls: VerifyFindingArgs[] = []
   const kernel = createSeamKernelPort(
     {
       runId: 'run-1',
@@ -74,16 +69,10 @@ function premiseGapHarness(t: TestContext) {
         browser: null,
         storage: {
           event() {},
-          listEndpoints: () => [],
           run: id => ({ id, approvedPersonaIds: [] }),
         },
-        hostRolePremises: [],
         swarmRuntime: {
           factLog: createHostFactLog(),
-          verifyFinding: async (args): Promise<VerifyFindingOutcome> => {
-            verifyCalls.push(args)
-            throw new Error('a host-settled proof round is never re-checked through verifyFinding')
-          },
         },
       },
       bump: () => {},
@@ -95,13 +84,12 @@ function premiseGapHarness(t: TestContext) {
     [],
   )
   const input: ProofScriptInput = { oracle: 'intra_tenant_rbac_bfla', script: 'await 0' }
-  return { run: () => kernel.runProofScript(input), verifyCalls }
+  return { run: () => kernel.runProofScript(input) }
 }
 
 test('C46 single settlement: a host premise rejection is final (no verifyFinding re-check, hint verbatim)', async t => {
   const h = premiseGapHarness(t)
   const out = await h.run()
-  assert.equal(h.verifyCalls.length, 0)
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_role_restriction_premise')
   assert.equal(out.hint, 'host hint')

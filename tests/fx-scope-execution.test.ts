@@ -146,7 +146,7 @@ type ActorHost = { ensureRunActor(runId: string): { signal: AbortSignal } }
 test('Execution.disposeRun disposes the run actor\'s RunScope LIFO with signal aborted first', async (t) => {
   const storage = makeStore(t)
   const { runId } = await setupApprovedRun(storage, { budgetRequests: 50 })
-  const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend() })
   t.after(() => stopExecution(engine as never))
 
   const actor = (engine as unknown as ActorHost).ensureRunActor(runId)
@@ -167,7 +167,7 @@ test('Execution.disposeRun disposes the run actor\'s RunScope LIFO with signal a
 test('Execution.stop() aborts and disposes every active run scope', async (t) => {
   const storage = makeStore(t)
   const { runId } = await setupApprovedRun(storage, { budgetRequests: 50 })
-  const engine = new Execution(storage, { backend: stubBackend(), deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend() })
 
   ;(engine as unknown as ActorHost).ensureRunActor(runId)
   const scope = getOrCreateRunScope(runId)

@@ -313,7 +313,6 @@ async function runScan(input: ScanInput): Promise<ScanResult> {
     const started = Date.now()
     execution = new Execution(storage, {
       backend: createStubWorkerBackend(),
-      deterministicSweep: false,
       runtime,
     })
     execution.start()

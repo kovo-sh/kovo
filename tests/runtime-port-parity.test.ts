@@ -35,7 +35,6 @@ import {
   type EngineHttpResponse,
 } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import type { VerifyFindingOutcome } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 
 const PERSONA_BEARER = 'Bearer parity-persona-secret-5e81a2'
@@ -120,17 +119,6 @@ function seamTransport(): (req: EngineHttpRequest) => Promise<EngineHttpResponse
   }
 }
 
-const rejectedVerdict = (): VerifyFindingOutcome => ({
-  verified: false,
-  failureCode: 'probe_not_ok_or_empty_data',
-  rejectedBy: 'kernel:tenancy_canary',
-  offendingKey: null,
-  responsePreview: '',
-  nextHint: 'boundary held',
-  round: 1,
-  mode: 'A',
-})
-
 function buildSeam(
   origin: string,
   repoRoot: string,
@@ -166,7 +154,6 @@ function buildSeam(
     swarmRuntime: {
       factLog: new HostFactLog({ signingKey: randomBytes(32).toString('hex'), runId: 'run-seam' }),
       personas: new Map([['victim', {}]]),
-      verifyFinding: async () => rejectedVerdict(),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: pool,
       closeWorkerShellPool: async () => undefined,

@@ -1,23 +1,13 @@
 /**
- * Verify custody concurrency contract: the `verify_finding` origin quiesce class (stateless oracles hold nothing) and the
- * client-side AIMD LLM concurrency governor. Pure in-process timing (no I/O), well under 5s. The quiesce window itself
- * is pinned by `tests/plane1-adjudicator-quiesce.test.ts`.
+ * Client-side AIMD LLM concurrency governor contract. Pure in-process timing (no I/O), well under 5s.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { LLM_CONCURRENCY_GOVERNOR_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import { verifyCustodyOracleClass } from '../src/server/engine/live-adapters.ts'
 import { createLlmConcurrencyGovernor } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
-
-test('verify quiesce class: stateless oracles hold no origin; AuthZ, protocol-state and flow_canary hold their window', () => {
-  for (const oracle of ['sqli_boolean', 'xss_reflected', 'ssti', 'step_up_bypass'])
-    assert.equal(verifyCustodyOracleClass(oracle), 'stateless', oracle)
-  for (const oracle of [undefined, '', 'mass_assignment', 'tenancy_canary', 'flow_canary'])
-    assert.equal(verifyCustodyOracleClass(oracle), 'origin_window', String(oracle))
-})
 
 test('AIMD governor: 429 multiplicative decrease to the floor, clean-streak additive recovery, FIFO permits', async () => {
   const b = LLM_CONCURRENCY_GOVERNOR_BOUNDS

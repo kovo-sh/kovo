@@ -13,11 +13,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import {
-  ALL_VERIFY_FINDING_ORACLES,
-  type VerifyFindingArgs,
-  type VerifyFindingOutcome,
-} from '../src/server/engine/tools/verify-finding.ts'
+import { ALL_VERIFY_FINDING_ORACLES } from '../src/server/engine/tools/verify-finding.ts'
 import { CodingProveHost, resolveOracleRoute } from '../src/server/verify/coding-prove/index.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
@@ -54,7 +50,6 @@ function harness(
     adoptPersisted: () => {},
     confirmedPersisted: 0,
   }
-  const verifyCalls: VerifyFindingArgs[] = []
   const artifacts: string[] = []
   const events: Array<{ type: string; data: unknown }> = []
   const verdicts: Array<Record<string, unknown>> = []
@@ -69,26 +64,10 @@ function harness(
         },
         storage: {
           event: (_runId, type, _message, data) => void events.push({ type, data }),
-          listEndpoints: () => [],
           run: id => ({ id, approvedPersonaIds: [] }),
         },
-        hostRolePremises: [],
         swarmRuntime: {
           ...(opts.factLog === false ? {} : { factLog }),
-          verifyFinding: async (args): Promise<VerifyFindingOutcome> => {
-            verifyCalls.push(args)
-            return {
-              verified: true,
-              mode: 'A',
-              oracleId: args.oracle ?? 'tenancy_canary',
-              vulnClass: 'bola',
-              reason: 'confirmed',
-              roundsConfirmed: 2,
-              exchangeIds: args.exchangeIds ?? [],
-              findingId: 'vf-finding',
-              findingCreated: true,
-            }
-          },
           persistProveArtifact: findingId => void artifacts.push(findingId),
           ...(opts.bindSink === false
             ? {}
@@ -109,7 +88,7 @@ function harness(
     [origin],
     [],
   )
-  return { kernel, factLog, confirms, verifyCalls, artifacts, events, verdicts, counters }
+  return { kernel, factLog, confirms, artifacts, events, verdicts, counters }
 }
 
 function stubHost(t: TestContext, outcome: ProofScriptOutcome): void {
@@ -152,11 +131,6 @@ for (const [oracle, vulnClass] of [
     const out = await h.kernel.runProofScript(proof(oracle))
     assert.equal(out.confirmed, true)
     assert.equal(out.receiptId, 'finding-1')
-    assert.equal(
-      h.verifyCalls.length,
-      0,
-      'verify_finding cannot re-settle a terminal script-only class',
-    )
     assert.equal(h.confirms.length, 1)
     const c = h.confirms[0]!
     assert.equal(c.kind, 'kernel')
@@ -189,7 +163,6 @@ test('clean twin: a rejected file_boundary round never reaches the sink', async 
   const out = await h.kernel.runProofScript(proof('file_boundary'))
   assert.equal(out.confirmed, false)
   assert.equal(h.confirms.length, 0)
-  assert.equal(h.verifyCalls.length, 0)
 })
 
 test('fails closed when the run binds no host-receipt sink', async t => {
@@ -236,7 +209,6 @@ test('host-confirmed v8 family receipts persist through the FindingSink under th
     mock.mock.restore()
     assert.equal(out.confirmed, true, `${family}: ${out.reasonCode}`)
     assert.equal(out.receiptId, 'finding-1')
-    assert.equal(h.verifyCalls.length, 0)
     assert.equal(h.confirms.length, 1)
     assert.equal(h.confirms[0]!.vulnClass, family)
     assert.equal(h.confirms[0]!.receipt.verification.confirmed, true)
@@ -255,7 +227,6 @@ test('clean twin: an oracle the host cannot route fails closed with oracle_not_r
   assert.equal(out.reasonCode, 'oracle_not_routable')
   assert.equal(out.failedStage, 'finding_sink_settlement')
   assert.equal(h.confirms.length, 0, 'an unroutable oracle never reaches the sink')
-  assert.equal(h.verifyCalls.length, 0)
   assert.deepEqual(h.artifacts, [])
   assert.equal(h.counters.get('kernel.script_sink_rejected.oracle_not_routable'), 1)
 })
@@ -266,7 +237,6 @@ test('classes verify_finding knows persist directly through the FindingSink (no 
   const out = await h.kernel.runProofScript(proof('cross_tenant_read'))
   assert.equal(out.confirmed, true)
   assert.equal(out.receiptId, 'finding-1')
-  assert.equal(h.verifyCalls.length, 0, 'no second settlement through verifyFinding')
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.vulnClass, 'bola')
   assert.deepEqual(h.confirms[0]!.finding.exchangeIds, [
@@ -292,7 +262,6 @@ test('a host-settled sub-class (round vulnClass) is the persisted class under th
   const h = harness()
   const out = await h.kernel.runProofScript(proof('query_differential'))
   assert.equal(out.confirmed, true, JSON.stringify(out))
-  assert.equal(h.verifyCalls.length, 0)
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.vulnClass, 'nosqli', 'the confirming (round-2) class wins')
   assert.match(h.confirms[0]!.artifact.title, /query_differential/, 'canonical route oracle')
@@ -311,7 +280,6 @@ test('an oracle the host cannot route stays the host rejection and is recorded a
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'oracle_not_routable')
   assert.equal(out.hint, 'route hint')
-  assert.equal(h.verifyCalls.length, 0)
   assert.equal(h.confirms.length, 0)
   assert.equal(h.counters.get('kernel.script_unroutable'), 1)
   assert.deepEqual(h.events, [
@@ -365,7 +333,6 @@ test('kernel.prove settles single-hop through the kernel and persists directly t
     reasonCode: out.reasonCode,
     receiptId: 'finding-1',
   })
-  assert.equal(h.verifyCalls.length, 0, 'no verifyFinding settlement on kernel.prove')
   assert.equal(h.confirms.length, 1)
   const c = h.confirms[0]!
   assert.equal(c.vulnClass, 'auth_bypass')
@@ -385,7 +352,6 @@ test('clean twin: a kernel-rejected single-hop prove never reaches the sink (0 F
   assert.equal(out.confirmed, false)
   assert.equal(out.receiptId, undefined)
   assert.equal(h.confirms.length, 0)
-  assert.equal(h.verifyCalls.length, 0)
   assert.equal(h.counters.get('kernel.confirmed'), undefined)
   assert.equal(h.counters.get(`kernel.rejected.${out.reasonCode}`), 1)
   const forged = await h.kernel.prove({ ...singleHop, evidenceRefs: ['sh-prb', 'forged'] })
@@ -410,7 +376,6 @@ test('kernel.prove fails closed without a fact log or a bound sink', async () =>
     oracle: 'auth_state_machine',
     reasonCode: 'host_receipt_sink_unbound',
   })
-  assert.equal(unbound.verifyCalls.length, 0)
   assert.equal(unbound.counters.get('kernel.rejected.host_receipt_sink_unbound'), 1)
 })
 
@@ -479,5 +444,4 @@ test('every final seam verdict emits one structured verify_result event (codes +
     ],
   )
   assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')
-  assert.deepEqual([proofHost.verifyCalls.length, twin.verifyCalls.length], [0, 0])
 })

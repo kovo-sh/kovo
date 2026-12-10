@@ -21,7 +21,6 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostConfirmedProofReceipt } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import type { VerifyFindingOutcome } from '../src/server/engine/tools/verify-finding.ts'
 import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import { CodingProveHost, createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
@@ -406,7 +405,6 @@ describe('single settlement', () => {
       }),
     )
     const receipts: HostConfirmedProofReceipt[] = []
-    let verifyCalls = 0
     const kernel = createSeamKernelPort(
       {
         runId: 'run-c46',
@@ -414,16 +412,10 @@ describe('single settlement', () => {
           browser: null,
           storage: {
             event() {},
-            listEndpoints: () => [],
             run: id => ({ id, approvedPersonaIds: [] }),
           },
-          hostRolePremises: [],
           swarmRuntime: {
             factLog: createHostFactLog(),
-            verifyFinding: async (): Promise<VerifyFindingOutcome> => {
-              verifyCalls += 1
-              throw new Error('never re-replayed')
-            },
             persistHostConfirmedReceipt: r => (
               receipts.push(r),
               { findingId: 'f-1', created: true }
@@ -445,7 +437,6 @@ describe('single settlement', () => {
     })
     assert.equal(out.confirmed, true)
     assert.equal(out.receiptId, 'f-1')
-    assert.equal(verifyCalls, 0)
     assert.deepEqual(
       receipts.map(r => [r.oracle, r.vulnClass, r.exchangeIds, r.probeExchangeId]),
       [['compute_expr', 'cmdi', ['r1-a', 'r1-p', 'r2-a', 'r2-p'], 'r2-p']],

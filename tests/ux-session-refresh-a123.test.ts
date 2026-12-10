@@ -216,7 +216,8 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
   const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
   t.after(() => execution.stop())
-  execution.personaAuth.registerSession('imported_live', { session: v1, allowlist: [APP_ORIGIN] })
+  // Run-scoped pool entry (production registers per run; worker clones never attach to unscoped entries).
+  execution.personaAuth.registerSession('imported_live', { session: v1, allowlist: [APP_ORIGIN] }, runId)
 
   const workerA = buildExecutionGrant(execution, storage, runId)
   const workerB = buildExecutionGrant(execution, storage, runId)
@@ -235,7 +236,7 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
     value: 'sid=live_imported_cookie_v2_2222222222222222; uat=135',
     adapterUsed: 'imported',
   }
-  execution.personaAuth.sessions.rotate('imported_live', v2)
+  execution.personaAuth.sessions.rotate('imported_live', v2, runId)
 
   // Next request from ALREADY-CLONED workerA sends v2 immediately!
   await execution.broker.executeHttp({

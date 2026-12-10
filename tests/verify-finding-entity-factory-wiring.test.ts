@@ -12,7 +12,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import { createLiveEntityFactory } from '../src/server/engine/live-adapters.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import {
   executeVerifyFinding,
@@ -26,6 +25,7 @@ import { choreographMassAssignment } from '../src/server/verify/compiler/non-aut
 import { mutateJsonPath } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { shapeStepUpProbeVariants } from '../src/server/verify/inline/step-up-shaping.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
+import { createTestEntityFactory } from './helpers/live-entity-factory.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -205,7 +205,7 @@ function harness(origin: string, personas = makePersonas(origin)) {
   const vault = new CapturedWireVault()
   const personaLedger = new PersonaObjectLedger()
   const hostMintLedger: HostCanaryMintRecord[] = []
-  const live = createLiveEntityFactory({
+  const live = createTestEntityFactory({
     runId: `c25-w1a-${(runSeq += 1)}`,
     personaLedger,
     wireCatalog: null,

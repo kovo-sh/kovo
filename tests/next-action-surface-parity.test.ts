@@ -77,7 +77,6 @@ function catalogSeam(): V9Option7ExecutionSeam {
     swarmRuntime: {
       factLog: { size: 0 },
       personas: new Map(),
-      verifyFinding: async () => ({ verified: false }),
       hostBreaker: { check: () => ({ quarantined: false }) },
     },
     transcript: { directory: tmp('next-action-seam-'), sessionId: 'parity-1' },

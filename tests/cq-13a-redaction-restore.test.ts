@@ -311,7 +311,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps and derived-cus
   }
 
   const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDR], transport })
-  const engine = new Execution(storage, { backend: stubBackend(), broker, deterministicSweep: false })
+  const engine = new Execution(storage, { backend: stubBackend(), broker })
   t.after(() => stopExecution(engine as never))
 
   const signal = AbortSignal.timeout(10_000)
