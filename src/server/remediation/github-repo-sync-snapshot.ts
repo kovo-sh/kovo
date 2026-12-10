@@ -435,6 +435,9 @@ export async function materializeGitTreeBounded(
   })
 }
 
+/** Pre-checkout tree summary; working-tree bytes are materialized raw, so no `.gitattributes` slice is kept. */
+export type BoundedTreeSummary = Omit<PreCheckoutTreeSummary, 'gitattributesBlobs'>
+
 /**
  * Stream `git ls-tree -r -t -l -z HEAD` on a `--no-checkout` staging repository and abort
  * immediately if uncompressed blob bytes, file/inode count, or directory depth exceed limits.
@@ -453,7 +456,7 @@ export function inspectGitTreeBeforeCheckout(input: {
   maxRepoDepth: number
   signal?: AbortSignal
   timeoutMs: number
-}): Promise<PreCheckoutTreeSummary> {
+}): Promise<BoundedTreeSummary> {
   input.signal?.throwIfAborted()
   const deadline = input.signal
     ? AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs)])
@@ -501,7 +504,6 @@ export function inspectGitTreeBeforeCheckout(input: {
     let inodeCount = 0
     let maxDepth = 0
     const blobs: GitTreeBlobEntry[] = []
-    const gitattributesBlobs: GitTreeBlobEntry[] = []
     let remainder: Buffer = Buffer.alloc(0)
     let abortError: Error | null = null
     const errChunks: Buffer[] = []
@@ -609,11 +611,7 @@ export function inspectGitTreeBeforeCheckout(input: {
           )
           return
         }
-        const blobEntry: GitTreeBlobEntry = { mode, oid, size, relPath }
-        blobs.push(blobEntry)
-        if (segments[segments.length - 1]?.toLowerCase() === '.gitattributes') {
-          gitattributesBlobs.push(blobEntry)
-        }
+        blobs.push({ mode, oid, size, relPath })
       }
     }
 
@@ -668,7 +666,7 @@ export function inspectGitTreeBeforeCheckout(input: {
         return
       }
       if (code === 0) {
-        resolvePromise({ blobBytes, fileCount, inodeCount, maxDepth, blobs, gitattributesBlobs })
+        resolvePromise({ blobBytes, fileCount, inodeCount, maxDepth, blobs })
         return
       }
       const stderr = redact(Buffer.concat(errChunks).toString('utf8'), input.secrets)
