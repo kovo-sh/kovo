@@ -127,6 +127,31 @@ describe('R3-H-11: safe-regex analyzer bypass classes & flag hardening', () => {
     assert.equal(escapedBracket.matched, true)
   })
 
+  test('Class 5: negated classes keep non-ASCII overlap; \\s / \\S stay disjoint', () => {
+    // Before the invertSet fix, complementing a set that carried the non-ASCII flag cleared it, so
+    // `\\S` / `[^\\u00e9]` looked ASCII-only and hid overlapping non-ASCII quantified chains.
+    const overlapping: Array<[string, string]> = [
+      ['\\S run then non-ASCII letter run', '\\S+\\u00e9+$'],
+      ['negated non-ASCII class then other non-ASCII run', '^[^\\u00e9]+\\u00e8+$'],
+      ['negated \\s class then non-ASCII letter run', '^[^\\s]+\\u00e9+$'],
+      ['negated non-ASCII space then other non-ASCII space', '^[^\\u00a0]+\\u3000+$'],
+      ['negated \\S class then non-ASCII space run', '^[^\\S]+\\u00a0+$'],
+    ]
+    const evilHaystack = `${'\u00e9'.repeat(500)}!`
+    for (const [label, pattern] of overlapping) {
+      assert.equal(compileSafeClaimRegex(pattern).ok, false, `must reject ${label}: ${pattern}`)
+      const ran = runUntrustedRegex(pattern, evilHaystack)
+      assert.equal(ran.ok, false, `runUntrustedRegex must reject ${label}: ${pattern}`)
+      assert.equal(ran.matched, false)
+    }
+    // Precision: `\\s` and `\\S` are disjoint over all of Unicode, so common claims stay accepted.
+    for (const pattern of ['^Bearer\\s+\\S+$', '^\\S+\\s+\\S+$', '^\\S+\\u00a0+$']) {
+      assert.equal(compileSafeClaimRegex(pattern).ok, true, `must accept ${pattern}`)
+    }
+    const bearer = runUntrustedRegex('^Bearer\\s+\\S+$', 'Bearer tok_\u00e9.1')
+    assert.equal(bearer.ok && bearer.matched, true)
+  })
+
   test('Class 4: rejects i, u, and other non-linear/unsupported flags plus inline modifier groups', () => {
     const disallowedFlags = ['i', 'u', 'iu', 'mi', 'su', 'im', 'v', 'g', 'y', 'd', 'mm', 'ss', 'msu']
     for (const flags of disallowedFlags) {
