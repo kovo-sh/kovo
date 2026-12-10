@@ -197,10 +197,17 @@ describe('agy model resolution + argv', () => {
         const argv = agy.buildAgyArgv({ ...base, mode, prompt })
         const printAt = argv.findIndex(a => /^(-p|--print)(=|$)/.test(a))
         assert.equal(printAt, argv.length - 1, `${mode}: the print flag is the final element`)
-        assert.equal(argv[printAt], `--print=${prompt}`, 'prompt attached with =, never a separate token')
+        assert.equal(
+          argv[printAt],
+          `--print=${prompt}`,
+          'prompt attached with =, never a separate token',
+        )
         assert.equal(argv.filter(a => /^(-p|--print)(=|$)/.test(a)).length, 1)
         for (const flag of ['--model', '--effort', '--mode', '--output-format', '--print-timeout'])
-          assert.ok(argv.indexOf(flag) > -1 && argv.indexOf(flag) < printAt, `${flag} precedes --print`)
+          assert.ok(
+            argv.indexOf(flag) > -1 && argv.indexOf(flag) < printAt,
+            `${flag} precedes --print`,
+          )
       }
     assert.throws(() => agy.buildAgyArgv({ ...base, mode: 'ops', prompt: '' }), /empty prompt/)
   })

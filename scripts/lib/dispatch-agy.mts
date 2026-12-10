@@ -237,7 +237,12 @@ export function agyJobPlanFields(
   const a = resolveAgyModel(job.model)
   if (!a) return {}
   const printTimeoutSec = agyPrintTimeoutSec(env)
-  const agyArgv = buildAgyArgv({ mode: job.mode, ...a, printTimeoutSec, prompt: AGY_PROMPT_PLACEHOLDER })
+  const agyArgv = buildAgyArgv({
+    mode: job.mode,
+    ...a,
+    printTimeoutSec,
+    prompt: AGY_PROMPT_PLACEHOLDER,
+  })
   return {
     backend: AGY_BACKEND,
     claudeModel: null,
