@@ -90,8 +90,8 @@ export function walkJsonBfs(root: unknown, visit: (node: object, depth: number) 
 
 /** Structural tokens never naming an entity type (protocol scaffolding, CRUD verbs) — not a domain-noun list. */
 const NON_ENTITY_TOKENS: ReadonlySet<string> = new Set(['api', 'rest', 'v1', 'v2', 'v3', 'v4', 'trpc', 'graphql', 'rpc', 'input', 'json', 'get', 'find', 'list', 'all', 'by', 'byid', 'id', 'ids', 'query', 'search', 'read', 'fetch', 'show', 'view', 'create', 'update', 'delete', 'remove', 'me', 'self', 'new', 'index'])
-/** Entity-type tokens of a request path / operation (shared by witness fitness and focused dossiers): alphabetic segments, singularized. */
-export function entityTokensOfPath(rawPath: string): Set<string> {
+/** Entity-type tokens of a request path / operation: alphabetic segments, singularized. */
+function entityTokensOfPath(rawPath: string): Set<string> {
   const out = new Set<string>()
   for (const tok of (rawPath.split(/[?#]/)[0] ?? '').toLowerCase().split(/[^a-z0-9]+/)) {
     if (tok.length < 3 || /\d/.test(tok) || NON_ENTITY_TOKENS.has(tok)) continue
@@ -99,17 +99,12 @@ export function entityTokensOfPath(rawPath: string): Set<string> {
   }
   return out
 }
-/** Fitness of a candidate for a terminal: count of shared entity-type tokens (0 = unrelated surface). */
-export function entityFitness(terminalTokens: ReadonlySet<string>, candidatePath: string): number {
-  let shared = 0
-  for (const t of entityTokensOfPath(candidatePath)) if (terminalTokens.has(t)) shared += 1
-  return shared
-}
 
 /** Stable fitness ordering: higher entity-type overlap with `terminalPath` first, ties keep input order. */
 export function orderByEntityFitness<T>(items: readonly T[], terminalPath: string, pathOf: (item: T) => string): T[] {
   const termTokens = entityTokensOfPath(terminalPath)
-  return items.map((item, idx) => ({ item, idx, fit: entityFitness(termTokens, pathOf(item)) })).sort((a, b) => b.fit - a.fit || a.idx - b.idx).map(x => x.item)
+  const fitOf = (p: string): number => [...entityTokensOfPath(p)].filter(t => termTokens.has(t)).length
+  return items.map((item, idx) => ({ item, idx, fit: fitOf(pathOf(item)) })).sort((a, b) => b.fit - a.fit || a.idx - b.idx).map(x => x.item)
 }
 /**
  * Extract unique valid baseline object IDs (document order) from a JSON object or collection array. Self-identifier keys
