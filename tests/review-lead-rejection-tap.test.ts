@@ -33,9 +33,9 @@ import type {
 import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
 import { createReviewLeadEscrow } from '../src/server/verify/leads/lead-escrow.ts'
 import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
+import { leadOperationKeyCovers } from '../src/server/core/url/lead-operation-key.ts'
 import {
   createLeadRejectionTap,
-  leadOperationCovers,
   leadOperationKey,
   readbackRoleEffect,
 } from '../src/server/verify/leads/rejection-tap.ts'
@@ -92,9 +92,9 @@ function tapFor(
 test('lead operation identity: concrete ids fold to :id and templates cover their concrete paths', () => {
   assert.equal(leadOperationKey('post', '/api/orgs/{id}/x?y=1'), 'POST /api/orgs/:id/x')
   assert.equal(leadOperationKey('GET', '/api/items/12345'), 'GET /api/items/:id')
-  assert.ok(leadOperationCovers('POST /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
-  assert.ok(!leadOperationCovers('GET /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
-  assert.ok(!leadOperationCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
+  assert.ok(leadOperationKeyCovers('POST /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
+  assert.ok(!leadOperationKeyCovers('GET /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
+  assert.ok(!leadOperationKeyCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
 })
 
 test('premise-stripped rejection: tap -> escrow -> settlement persists ONE premise_gap lead (C19-E1..E5)', () => {
@@ -146,7 +146,9 @@ test('a confirmed (template) operation suppresses its concrete-path lead (C19-E7
   })
   observeLeadConfirmed(escrow, graph.trace, ORIGIN, 'POST', '/api/orgs/{id}/api-keys/rotate')
   assert.equal(graph.trace.get('seam.lead.confirmed_observed'), 1)
-  assert.equal(settleRunSessionLeads(graph as never, { id: 'run-1' }, escrow).persisted, 0)
+  const res = settleRunSessionLeads(graph as never, { id: 'run-1' }, escrow)
+  assert.equal(res.persisted, 0)
+  assert.equal(res.suppressedByConfirmed, 1, 'suppressed inside admission, before the lead ceiling')
   assert.equal(graph.storage.rows.length, 0)
 })
 

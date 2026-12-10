@@ -701,18 +701,18 @@ describe('provenance and advisory report contract', () => {
       (storage.client.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
       STORE_SCHEMA_VERSION,
     )
-    assert.equal(verificationClassForFinding({ status: 'static_verified' }), 'static_advisory')
-    assert.equal(verificationClassForFinding({ status: 'inconclusive' }), 'open_proof_gap')
+    assert.equal(verificationClassForFinding({ status: 'static_verified' }, undefined, []), 'static_advisory')
+    assert.equal(verificationClassForFinding({ status: 'inconclusive' }, undefined, []), 'open_proof_gap')
     assert.throws(
-      () => verificationClassForFinding({ status: 'confirmed', verificationTier: 'static_verified' }),
+      () => verificationClassForFinding({ status: 'confirmed', verificationTier: 'static_verified' }, undefined, []),
       /never as confirmed/,
     )
     assert.equal(
-      verificationClassForFinding({ status: 'pending', runtimeProofGap: 'awaiting pending_oob callback' } as never),
+      verificationClassForFinding({ status: 'pending', runtimeProofGap: 'awaiting pending_oob callback' } as never, undefined, []),
       'open_proof_gap',
       'prose never flips the persisted class',
     )
-    assert.equal(verificationClassForFinding({ status: 'pending' }, 'pending_oob'), 'pending_oob')
+    assert.equal(verificationClassForFinding({ status: 'pending' }, 'pending_oob', []), 'pending_oob')
   })
 
   test('v6 provenance: confirmed + static verification class is rejected by the store', async t => {

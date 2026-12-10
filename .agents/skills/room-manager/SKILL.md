@@ -65,6 +65,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - Start with a one-line verdict or status.
 - Use `##` headings for anything longer than a screen.
 - Put more than 3 parallel items in a list or table, and statuses in a Status column (Pino turns them into chips).
+- List 2+ branches/tasks as bullets, one per line: ``- `slug` — short note`` (Pino shows title, status and time); don't run them together in a sentence.
 - Key numbers: ONE short line, e.g. `<pino-facts>2 landed · 7 running · 1 failed</pino-facts>` — 2–6 items of ≤ 40 chars separated by `·`; never a list or sentences (use a normal list or a Status table for those).
 - Use `> [!VERDICT]` or `**Verdict:**` for conclusions.
 - Keep paragraphs to 3 sentences or fewer.
