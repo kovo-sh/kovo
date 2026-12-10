@@ -1,13 +1,12 @@
 /**
  * Forgiving, self-documenting `kovo.*` sandbox API helpers for `CodingProveHost` (`layer: verify`).
  *
- * Normalizes every accepted `kovo.http` call shape into one request, frames crash-proof frozen responses,
- * and owns opaque mint-handle substitution. Misuse raises `ProveSandboxApiMisuseError` carrying the exact
- * usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
+ * Normalizes every accepted `kovo.http` call shape into one request and owns opaque mint-handle substitution.
+ * Misuse raises `ProveSandboxApiMisuseError` carrying the exact usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
 import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
-import { createContext, Script } from 'node:vm'
+import { type Context, createContext, Script } from 'node:vm'
 
 import {
   decodeNextFlightPayload,
@@ -15,6 +14,7 @@ import {
 } from '../../core/http/next-flight.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
+import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 import {
@@ -312,29 +312,6 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
       ...(role !== undefined ? { role } : {}),
     },
   }
-}
-
-/** Frozen script-facing response; `text` is a read-only alias of `body` (empty string on 204 / HEAD). */
-export function frameProveHttpResponse(
-  rec: {
-    readonly status: number
-    readonly responseHeaders: Readonly<Record<string, string>> | undefined
-    readonly exchangeId: string
-  },
-  scrubbedBody: string,
-  scrub: (text: string) => string,
-) {
-  // Header values get the same minted-plaintext scrub as the body (`Location`, `Set-Cookie` reflections).
-  const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(rec.responseHeaders ?? {})) headers[k] = scrub(v)
-  return Object.freeze({
-    status: rec.status,
-    headers: Object.freeze(headers),
-    body: scrubbedBody,
-    text: scrubbedBody,
-    exchangeId: rec.exchangeId,
-    json: () => parseStructuredProveResponse(scrubbedBody, headers),
-  })
 }
 
 export function tryParseJson(text: string | undefined): unknown {
@@ -776,11 +753,8 @@ export function buildProveSandboxGlobals(
   kovo: object,
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
   consoleApi: object,
-): Record<string, unknown> {
-  const sandbox = createContext(
-    Object.create(null) as object,
-    PROVE_SANDBOX_CONTEXT_OPTIONS,
-  ) as Record<string, unknown>
+): Context {
+  const sandbox: Context = createContext(Object.create(null) as object, PROVE_SANDBOX_CONTEXT_OPTIONS)
   // The realm shims call the bridge only at script time; it is filled in once the membrane exists.
   const bridge: Record<string, unknown> = {}
   const factory = new Script(REALM_TOOLKIT_SOURCE, {
@@ -801,16 +775,6 @@ export interface ProveScriptNote {
   readonly detail?: string
 }
 
-function describeNoteDetail(detail: unknown): string | undefined {
-  if (detail === undefined) return undefined
-  if (typeof detail === 'string') return detail
-  try {
-    return JSON.stringify(detail) ?? String(detail)
-  } catch {
-    return String(detail)
-  }
-}
-
 /**
  * Record a non-failing diagnostic note (latest detail per label wins, so a note inside a retry loop
  * updates in place instead of growing the round's state). Misuse is a `sandbox_api_misuse`.
@@ -827,11 +791,10 @@ export function recordProveNote(
     )
   }
   const key = label.trim()
-  const described = describeNoteDetail(detail)
   const text =
-    described === undefined
+    detail === undefined
       ? undefined
-      : clipUtf8(described, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
+      : clipUtf8(formatProveValue(detail), PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
   notes.delete(key)
   notes.set(key, text === undefined ? { label: key } : { label: key, detail: text })
 }
