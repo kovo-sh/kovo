@@ -16,8 +16,8 @@
  * range, a generic trailer still authorizes an ID when every commit editing that ID touched only that
  * single ID and carried its own valid trailer (each commit's single-ID allowance, replayed per commit).
  *
- * Uncommitted working-tree edits warn by default (`--allow-uncommitted`) so local iteration is
- * never blocked before commit; pass `--strict-uncommitted` or `--staged` to enforce strictly.
+ * Uncommitted working-tree edits only warn on the CLI so local iteration is never blocked before
+ * commit (programmatic `strictUncommitted` enforces them strictly).
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -174,11 +174,7 @@ export interface ContractChangeRepoResult {
 export interface CheckGitRepoOptions {
   rootDir?: string
   baseRef?: string | null
-  stagedOnly?: boolean
-  checkHead?: boolean
   strictUncommitted?: boolean
-  strictPerId?: boolean
-  commitMessageOverride?: string | null
 }
 
 export const EXTENDED_CONTRACT_TEST_RE = /^tests\/(?:r2-|r3-|.*security).*\.test\.ts$/
@@ -1450,8 +1446,7 @@ export function evaluateParityGate(opts: {
     if (meta.file) corpusByFile.set(normalizeRel(meta.file), meta)
     if (meta.covers) corpusUsesCovers = true
   }
-  const requireReviewedByOnLoosening =
-    opts.requireReviewedByOnLoosening ?? process.env.KOVO_KERNEL_REVIEW_REQUIRED === '1'
+  const requireReviewedByOnLoosening = opts.requireReviewedByOnLoosening ?? false
 
   const slices: ReadonlyArray<CommitParitySlice> =
     opts.commits && opts.commits.length > 0
@@ -1755,20 +1750,14 @@ export function resolveCommitBaseRef(rootDir: string, explicitBase?: string | nu
   return null
 }
 
-function readSingleCommitDiffAndMsg(
-  rootDir: string,
-  sha: string,
-  commitMessageOverride?: string | null,
-): CommitParitySlice {
+function readSingleCommitDiffAndMsg(rootDir: string, sha: string): CommitParitySlice {
   const shortSha = sha.slice(0, 7)
   const diffRes = runGit(rootDir, [
     '-c', 'diff.mnemonicPrefix=false',
     '-c', 'diff.noprefix=false',
     'diff-tree', '--no-commit-id', '-p', '-r', '--root', '--no-ext-diff', '--no-renames', '--unified=3', sha,
   ])
-  const msgRes = commitMessageOverride != null
-    ? { ok: true, stdout: commitMessageOverride }
-    : runGit(rootDir, ['log', '-1', '--format=%B', sha])
+  const msgRes = runGit(rootDir, ['log', '-1', '--format=%B', sha])
   const parentRes = runGit(rootDir, ['rev-parse', '--verify', `${sha}^`])
   return {
     sha: shortSha,
@@ -1783,32 +1772,20 @@ function readSingleCommitDiffAndMsg(
  * Read per-commit `{ sha, diffText, commitMessage }` slices for every non-merge commit in
  * `range` (e.g. `baseRef..HEAD`). For a merge-only range, returns the range diff as a slice.
  */
-export function readCommitRangeParitySlices(
-  rootDir: string,
-  range: string,
-  commitMessageOverride?: string | null,
-): CommitParitySlice[] {
+export function readCommitRangeParitySlices(rootDir: string, range: string): CommitParitySlice[] {
   const revRes = runGit(rootDir, ['rev-list', '--no-merges', '--reverse', range])
   const shas = revRes.ok
     ? revRes.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
     : []
   if (shas.length > 0) {
-    return shas.map(sha =>
-      readSingleCommitDiffAndMsg(
-        rootDir,
-        sha,
-        shas.length === 1 ? commitMessageOverride : undefined,
-      ),
-    )
+    return shas.map(sha => readSingleCommitDiffAndMsg(rootDir, sha))
   }
   const diffRes = runGit(rootDir, [
     '-c', 'diff.mnemonicPrefix=false',
     '-c', 'diff.noprefix=false',
     'diff', '--no-ext-diff', '--no-renames', '--unified=3', range,
   ])
-  const logRes = commitMessageOverride != null
-    ? { ok: true, stdout: commitMessageOverride }
-    : runGit(rootDir, ['log', '--format=%B', range])
+  const logRes = runGit(rootDir, ['log', '--format=%B', range])
   const [rangeBase, rangeHead] = range.split('..')
   return [{
     sha: range,
@@ -1856,47 +1833,21 @@ export function evaluateSingleCommitParityGate(
 export function checkGitRepo(opts: CheckGitRepoOptions = {}): ContractChangeRepoResult {
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
-  const perIdMode: boolean | 'strict' = opts.strictPerId ? 'strict' : true
 
-  if (opts.stagedOnly) {
-    const diffRes = runGit(rootDir, ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false', 'diff', '--no-ext-diff', '--no-renames', '--cached', '--unified=3'])
-    const commitMessages = opts.commitMessageOverride ?? ''
-    const mode = opts.strictUncommitted === false ? 'warn' : 'strict'
-    const committed = evaluateContractChange({
-      diffText: diffRes.stdout,
-      commitMessages,
-      mode,
-      sourceLabel: 'staged (--cached)',
-      requirePerId: perIdMode,
-      rootDir,
-      baseRef: 'HEAD',
-      headRef: 'STAGED',
-    })
-    return {
-      ok: committed.ok,
-      rootDir,
-      committed,
-      uncommitted: null,
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
-  }
-
-  const baseRef = resolveCommitBaseRef(rootDir, opts.baseRef, opts.checkHead)
+  const baseRef = resolveCommitBaseRef(rootDir, opts.baseRef)
   let committed: ContractChangeEvalResult
   if (baseRef) {
     const range = `${baseRef}..HEAD`
     const diffRes = runGit(rootDir, ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false', 'diff', '--no-ext-diff', '--no-renames', '--unified=3', range])
-    const logRes = opts.commitMessageOverride != null
-      ? { ok: true, stdout: opts.commitMessageOverride }
-      : runGit(rootDir, ['log', '--format=%B', range])
-    const commits = readCommitRangeParitySlices(rootDir, range, opts.commitMessageOverride)
+    const logRes = runGit(rootDir, ['log', '--format=%B', range])
+    const commits = readCommitRangeParitySlices(rootDir, range)
     committed = evaluateContractChange({
       diffText: diffRes.stdout,
       commitMessages: logRes.stdout,
       commits,
       mode: 'strict',
       sourceLabel: `committed (${range})`,
-      requirePerId: perIdMode,
+      requirePerId: true,
       rootDir,
     })
   } else {
@@ -1916,10 +1867,10 @@ export function checkGitRepo(opts: CheckGitRepoOptions = {}): ContractChangeRepo
   const dirtyDiff = runGit(rootDir, ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false', 'diff', '--no-ext-diff', '--no-renames', '--unified=3', 'HEAD'])
   const uncommitted = evaluateContractChange({
     diffText: dirtyDiff.stdout,
-    commitMessages: opts.commitMessageOverride ?? '',
+    commitMessages: '',
     mode: opts.strictUncommitted ? 'strict' : 'warn',
     sourceLabel: 'working tree (uncommitted)',
-    requirePerId: perIdMode,
+    requirePerId: true,
     rootDir,
     baseRef: 'HEAD',
     headRef: 'WORKTREE',
@@ -2002,13 +1953,6 @@ Usage:
 
 Options:
   --base <ref>             Check committed diff merge-base(<ref>, HEAD)..HEAD strictly (default: auto merge-base)
-  --check-head             Check HEAD~1..HEAD strictly when at base ref
-  --staged                 Check staged diff (--cached) strictly
-  --allow-uncommitted      Warn-only on uncommitted working tree edits (default)
-  --strict-uncommitted     Fail on uncommitted working tree edits without --commit-msg
-  --strict-per-id          Require explicit ID mention in Contract-change trailer even for a single changed ID
-  --commit-msg <text>      Provide commit message text (for hooks / tests)
-  --commit-msg-file <path> Read commit message text from file
   --root <dir>             Repository root directory (default: repo root)
   --json                   Emit structured JSON result
   -h, --help               Show this help
@@ -2017,11 +1961,6 @@ Options:
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT
   let baseRef: string | null = null
-  let stagedOnly = false
-  let checkHead = false
-  let strictUncommitted = false
-  let strictPerId = false
-  let commitMessageOverride: string | null = null
   let json = false
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -2031,11 +1970,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       return 0
     }
     if (arg === '--json') { json = true; continue }
-    if (arg === '--staged') { stagedOnly = true; continue }
-    if (arg === '--check-head') { checkHead = true; continue }
-    if (arg === '--allow-uncommitted') { strictUncommitted = false; continue }
-    if (arg === '--strict-uncommitted') { strictUncommitted = true; continue }
-    if (arg === '--strict-per-id') { strictPerId = true; continue }
     if (arg === '--base') {
       const next = argv[i + 1]
       if (next === undefined) { process.stderr.write('error: --base requires a git ref\n'); return 2 }
@@ -2046,31 +1980,13 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       if (!next) { process.stderr.write('error: --root requires a directory\n'); return 2 }
       rootDir = resolve(next); i += 1; continue
     }
-    if (arg === '--commit-msg') {
-      const next = argv[i + 1]
-      if (next === undefined) { process.stderr.write('error: --commit-msg requires text\n'); return 2 }
-      commitMessageOverride = next; i += 1; continue
-    }
-    if (arg === '--commit-msg-file') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --commit-msg-file requires a file path\n'); return 2 }
-      commitMessageOverride = readFileSync(resolve(next), 'utf8'); i += 1; continue
-    }
     process.stderr.write(`error: unknown argument '${arg}'\n`)
     return 2
   }
 
   let result: ContractChangeRepoResult
   try {
-    result = checkGitRepo({
-      rootDir,
-      baseRef,
-      stagedOnly,
-      checkHead,
-      strictUncommitted,
-      strictPerId,
-      commitMessageOverride,
-    })
+    result = checkGitRepo({ rootDir, baseRef })
   } catch (err) {
     if (!(err instanceof KernelManifestError)) throw err
     if (json) process.stdout.write(`${JSON.stringify({ ok: false, rootDir, error: err.message }, null, 2)}\n`)

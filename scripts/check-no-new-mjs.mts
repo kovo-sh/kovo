@@ -8,7 +8,7 @@
  * `--update-baseline` rewrites the baseline to the current files, but ONLY to shrink it: it refuses (exit 1)
  * while any unlisted `.mjs` exists, so it can never admit a new one.
  *
- *   node scripts/check-no-new-mjs.mts [--json] [--update-baseline] [--root <repo>] [--baseline <p>]
+ *   node scripts/check-no-new-mjs.mts [--json] [--update-baseline] [--root <repo>]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -91,11 +91,10 @@ export function buildMjsBaseline(files: readonly string[]): MjsBaseline {
 
 export function runCheckNoNewMjs(opts: {
   rootDir: string
-  baselinePath?: string
   updateBaseline?: boolean
 }): MjsReport {
   const rootDir = resolve(opts.rootDir)
-  const baselinePath = resolve(rootDir, opts.baselinePath ?? DEFAULT_BASELINE)
+  const baselinePath = resolve(rootDir, DEFAULT_BASELINE)
   const current = listScriptsMjs(rootDir)
   const report = evaluateMjs(current, loadBaseline(baselinePath))
   if (opts.updateBaseline && report.ok && report.removed.length > 0) {
@@ -109,9 +108,8 @@ function parseArgs(argv: readonly string[]): {
   json: boolean
   updateBaseline: boolean
   root?: string
-  baseline?: string
 } {
-  const out: { json: boolean; updateBaseline: boolean; root?: string; baseline?: string } = {
+  const out: { json: boolean; updateBaseline: boolean; root?: string } = {
     json: false,
     updateBaseline: false,
   }
@@ -126,7 +124,6 @@ function parseArgs(argv: readonly string[]): {
     if (arg === '--json') out.json = true
     else if (arg === '--update-baseline') out.updateBaseline = true
     else if (arg === '--root') out.root = value()
-    else if (arg === '--baseline') out.baseline = value()
     else throw new Error(`unknown argument: ${arg}`)
   }
   return out
@@ -139,7 +136,7 @@ function main(): void {
   } catch (err) {
     process.stderr.write(`${TAG}: ${(err as Error).message}\n`)
     process.stderr.write(
-      `Usage: node scripts/${TAG}.mts [--json] [--update-baseline] [--root <dir>] [--baseline <p>]\n`,
+      `Usage: node scripts/${TAG}.mts [--json] [--update-baseline] [--root <dir>]\n`,
     )
     process.exit(2)
   }
@@ -148,7 +145,6 @@ function main(): void {
   try {
     report = runCheckNoNewMjs({
       rootDir: opts.root ?? repoRoot,
-      baselinePath: opts.baseline,
       updateBaseline: opts.updateBaseline,
     })
   } catch (err) {

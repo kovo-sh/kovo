@@ -25,7 +25,7 @@
  * redaction, lexer, and grammar-only files). The tag is ignored (and reported in the reason) anywhere else.
  *
  * Usage:
- *   node scripts/check-no-semantic-regex.ts [--root <repo>] [--baseline <file>] [--json]
+ *   node scripts/check-no-semantic-regex.ts [--root <repo>] [--json]
  *   node scripts/check-no-semantic-regex.ts --update-baseline [--force-init]
  *     `--update-baseline` rewrites the ratchet with the current counts, refusing any increase or new file
  *     unless `--force-init` (initial bootstrap only). Tombstones are preserved.
@@ -433,7 +433,7 @@ export function serializeRatchet(ratchet: SemanticRatchet): string {
 export function main(argv: readonly string[] = process.argv.slice(2)): number {
   const args = [...argv]
   if (args.includes('-h') || args.includes('--help')) {
-    console.log('usage: node scripts/check-no-semantic-regex.ts [--root <repo>] [--baseline <file>] [--json] [--update-baseline [--force-init]]')
+    console.log('usage: node scripts/check-no-semantic-regex.ts [--root <repo>] [--json] [--update-baseline [--force-init]]')
     return 0
   }
   const valueOf = (flag: string): string | undefined => {
@@ -441,7 +441,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     return i >= 0 ? args[i + 1] : undefined
   }
   const root = resolve(valueOf('--root') ?? process.cwd())
-  const baselinePath = resolve(root, valueOf('--baseline') ?? DEFAULT_BASELINE_REL)
+  const baselinePath = resolve(root, DEFAULT_BASELINE_REL)
   const json = args.includes('--json')
   const update = args.includes('--update-baseline')
   const forceInit = args.includes('--force-init')

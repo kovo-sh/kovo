@@ -42,7 +42,7 @@
  * Only `physical:<GUARD_ID>` or `render:lane=<id>` annotations exempt EVASIVE-CAP-CONST / INLINE-MIN-CLAMP hits.
  *
  * Usage:
- *   node scripts/check-no-arbitrary-caps.ts [--root <repo>] [--baseline <file>] [--json] [--verbose]
+ *   node scripts/check-no-arbitrary-caps.ts [--root <repo>] [--json]
  *   node scripts/check-no-arbitrary-caps.ts --update-baseline [--force-init]
  *   node scripts/check-no-arbitrary-caps.ts --audit-render-exemptions [--strict-render] [--json]
  *
@@ -808,7 +808,7 @@ const TAG = 'check-no-arbitrary-caps'
 export function main(argv: readonly string[] = process.argv.slice(2)): number {
   const args = [...argv]
   if (args.includes('-h') || args.includes('--help')) {
-    console.log(`usage: node scripts/${TAG}.ts [--root <repo>] [--baseline <file>] [--json] [--verbose] [--update-baseline [--force-init]]`)
+    console.log(`usage: node scripts/${TAG}.ts [--root <repo>] [--json] [--update-baseline [--force-init]]`)
     console.log(`       node scripts/${TAG}.ts --audit-render-exemptions [--strict-render] [--json]`)
     return 0
   }
@@ -817,7 +817,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     return i >= 0 ? args[i + 1] : undefined
   }
   const root = resolve(valueOf('--root') ?? process.cwd())
-  const baselinePath = resolve(root, valueOf('--baseline') ?? DEFAULT_BASELINE_REL)
+  const baselinePath = resolve(root, DEFAULT_BASELINE_REL)
   const update = args.includes('--update-baseline')
   const forceInit = args.includes('--force-init')
   const serverDir = join(root, SCAN_ROOT_REL)
@@ -896,7 +896,6 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   if (report.ok) {
     const lower = report.lowerable.length > 0 ? `; ${report.lowerable.length} file(s) below baseline — lower it with --update-baseline` : ''
     console.log(`${TAG}: PASS (${report.filesScanned} files, ${report.hits.length} ratcheted hits [${totals}], ${report.exemptions.length} annotated exemptions, ${report.durationMs}ms${lower})`)
-    if (args.includes('--verbose')) for (const f of report.lowerable) console.log(`  lowerable: ${f}`)
     return 0
   }
   for (const v of report.violations) console.error(`${v.file}:${v.line} [${v.rule}] ${v.reason}`)

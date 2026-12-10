@@ -358,8 +358,7 @@ export function main(argv: readonly string[]): number {
       if (!next) { console.error(`--root requires a directory\n${usage()}`); return 2 }
       root = next
       i += 1
-    } else if (arg.startsWith('--root=')) root = arg.slice('--root='.length)
-    else if (arg === '-h' || arg === '--help') { console.log(usage()); return 0 }
+    } else if (arg === '-h' || arg === '--help') { console.log(usage()); return 0 }
     else { console.error(`unknown option: ${arg}\n${usage()}`); return 2 }
   }
 

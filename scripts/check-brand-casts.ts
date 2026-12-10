@@ -20,9 +20,9 @@
  * trivia-tolerant textual escape-cast count differs from the baseline, are parsed (the per-file visitor lives
  * in `scripts/lib/brand-cast-ast.ts`).
  *
- * Usage: node scripts/check-brand-casts.ts [--json] [--root <dir>] [--update-baseline] [--init-baseline]
- *   --update-baseline lowers per-file escape-cast counts only (down-only); --init-baseline runs once when no
- *   baseline exists. A missing baseline otherwise fails closed (exit 2).
+ * Usage: node scripts/check-brand-casts.ts [--json] [--root <dir>] [--update-baseline]
+ *   --update-baseline lowers per-file escape-cast counts only (down-only). A missing baseline fails closed
+ *   (exit 2).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -182,21 +182,16 @@ function loadBaseline(path: string): BrandCastBaseline | null {
   return raw as BrandCastBaseline
 }
 
-/** Down-only: existing per-file allowances can only fall; an initial write records the exact counts. */
-function nextBaseline(
-  existing: BrandCastBaseline | null,
-  report: BrandCastReport,
-): BrandCastBaseline {
-  const counts =
-    existing === null ? Object.entries(report.escapeCasts) : Object.entries(existing.escapeCasts)
-  const lowered = counts
+/** Down-only: existing per-file allowances can only fall. */
+function nextBaseline(existing: BrandCastBaseline, report: BrandCastReport): BrandCastBaseline {
+  const lowered = Object.entries(existing.escapeCasts)
     .map(([file, n]) => [file, Math.min(n, report.escapeCasts[file] ?? 0)] as const)
     .filter(([, n]) => n > 0)
     .sort(([a], [b]) => a.localeCompare(b))
   return {
     version: 1,
     escapeCasts: Object.fromEntries(lowered),
-    legacyRedeclarations: existing?.legacyRedeclarations ?? [],
+    legacyRedeclarations: existing.legacyRedeclarations,
   }
 }
 
@@ -209,21 +204,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const t0 = performance.now()
   try {
     const existing = loadBaseline(baselinePath)
-    const init = existing === null && argv.includes('--init-baseline')
-    if (existing === null && !init) {
-      console.error(
-        `check-brand-casts: FAIL — ${BASELINE_FILE} missing (fail closed; --init-baseline creates it)`,
-      )
+    if (existing === null) {
+      console.error(`check-brand-casts: FAIL — ${BASELINE_FILE} missing (fail closed)`)
       return 2
     }
-    const writing = init || argv.includes('--update-baseline')
-    const baseline = existing ?? { version: 1 as const, escapeCasts: {}, legacyRedeclarations: [] }
-    const report = checkBrandCasts(root, baseline, writing)
+    const writing = argv.includes('--update-baseline')
+    const report = checkBrandCasts(root, existing, writing)
     if (writing) {
       writeFileSync(baselinePath, `${JSON.stringify(nextBaseline(existing, report), null, 2)}\n`)
-      console.log(`check-brand-casts: wrote ${BASELINE_FILE} (${init ? 'initial' : 'down-only'})`)
+      console.log(`check-brand-casts: wrote ${BASELINE_FILE} (down-only)`)
     }
-    const failures = report.violations.filter(v => !(init && v.vector === 'escape-cast-ratchet'))
+    const failures = report.violations
     const ms = Math.round(performance.now() - t0)
     if (argv.includes('--json')) console.log(JSON.stringify({ ...report, ms }, null, 2))
     for (const note of report.notes) console.log(`NOTE: ${note}`)

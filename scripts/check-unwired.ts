@@ -1452,7 +1452,6 @@ export interface UpdateBaselineOptions {
   baselinePath: string
   allowAddWithTicket?: boolean
   defaultTicketMeta?: { owner: string; ticket: string; expires: string } | null
-  perEntryTickets?: readonly TicketedBaselineAddition[]
   now?: string
   /** Move-ledger override (default: `loadRepoMoveLedger(rootDir)`). */
   moveLedger?: PathMoveLedger
@@ -1546,7 +1545,6 @@ export function updateBaselineMonotone(opts: UpdateBaselineOptions): UpdateBasel
   if (addedExports.length > 0 && opts.allowAddWithTicket) {
     const byKey = new Map<string, TicketedBaselineAddition>()
     for (const existingTa of candidate.ticketedAdditions ?? []) byKey.set(existingTa.key, existingTa)
-    for (const entry of opts.perEntryTickets ?? []) byKey.set(entry.key, entry)
 
     const missingOrInvalid: string[] = []
     for (const key of addedExports) {
@@ -1603,7 +1601,6 @@ function main(argv: string[] = process.argv.slice(2)): void {
   let owner = ''
   let ticket = ''
   let expires = ''
-  let addMetaPath = ''
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -1616,7 +1613,6 @@ function main(argv: string[] = process.argv.slice(2)): void {
     if (arg === '--owner') { owner = argv[++i] ?? ''; continue }
     if (arg === '--ticket') { ticket = argv[++i] ?? ''; continue }
     if (arg === '--expires') { expires = argv[++i] ?? ''; continue }
-    if (arg === '--add-meta') { addMetaPath = resolve(argv[++i] ?? ''); continue }
     console.error(`check-unwired: unknown argument '${arg}'`)
     process.exit(2)
   }
@@ -1624,17 +1620,12 @@ function main(argv: string[] = process.argv.slice(2)): void {
   const resolvedBaselinePath = baselinePath ?? join(rootDir, 'scripts/unwired-baseline.json')
 
   if (writeBaseline) {
-    let perEntryTickets: TicketedBaselineAddition[] = []
-    if (addMetaPath) {
-      perEntryTickets = JSON.parse(readFileSync(addMetaPath, 'utf8')) as TicketedBaselineAddition[]
-    }
     const defaultTicketMeta = owner || ticket || expires ? { owner, ticket, expires } : null
     const upd = updateBaselineMonotone({
       rootDir,
       baselinePath: resolvedBaselinePath,
       allowAddWithTicket,
       defaultTicketMeta,
-      perEntryTickets,
       now: nowDate,
     })
     if (json) {

@@ -28,7 +28,7 @@
  * capped by the monotone total `BASELINE_TOTAL_LOC_PINS` (may only decrease).
  *
  * Usage:
- *   node scripts/check-test-shape.ts [--root <dir>] [--dir tests] [--json] [--print-baseline] [-h|--help]
+ *   node scripts/check-test-shape.ts [--root <dir>] [--json] [--print-baseline] [-h|--help]
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, posix, relative, resolve, sep } from 'node:path'
@@ -101,7 +101,6 @@ export interface TestShapeReduction {
 
 export interface TestShapeScanOptions {
   rootDir?: string
-  dir?: string
   baselineByFile?: Readonly<Record<string, number>>
   baselineTotal?: number
   baselineFiles?: number
@@ -624,7 +623,7 @@ const sumValues = (r: Readonly<Record<string, number>>): number => Object.values
 export function scanTestShape(options: TestShapeScanOptions = {}): TestShapeScanResult {
   const t0 = Date.now()
   const rootDir = resolve(options.rootDir ?? REPO_ROOT)
-  const dir = options.dir ?? 'tests'
+  const dir = 'tests'
   const baselineByFile = options.baselineByFile ?? BASELINE_SOURCE_TEXT_REGEX_ASSERTS
   const baselineTotal =
     options.baselineTotal ?? Object.values(baselineByFile).reduce((sum, n) => sum + n, 0)
@@ -827,7 +826,6 @@ function formatBaselineConstant(name: string, counts: Record<string, number>): s
 export function main(): void {
   const args = process.argv.slice(2)
   let rootDir = REPO_ROOT
-  let dir = 'tests'
   let jsonOut = false
   let printBaseline = false
 
@@ -835,15 +833,13 @@ export function main(): void {
     const arg = args[i]!
     if (arg === '--root' && args[i + 1]) {
       rootDir = resolve(args[++i]!)
-    } else if (arg === '--dir' && args[i + 1]) {
-      dir = args[++i]!
     } else if (arg === '--json') {
       jsonOut = true
     } else if (arg === '--print-baseline') {
       printBaseline = true
     } else if (arg === '-h' || arg === '--help') {
       console.log(
-        'Usage: node scripts/check-test-shape.ts [--root <dir>] [--dir tests] [--json] [--print-baseline]  (prints all baseline constants)',
+        'Usage: node scripts/check-test-shape.ts [--root <dir>] [--json] [--print-baseline]  (prints all baseline constants)',
       )
       process.exit(0)
     } else {
@@ -852,7 +848,7 @@ export function main(): void {
     }
   }
 
-  const res = scanTestShape({ rootDir, dir })
+  const res = scanTestShape({ rootDir })
   if (printBaseline) {
     console.log(formatBaselineConstant('BASELINE_SOURCE_TEXT_REGEX_ASSERTS', res.countsByFile))
     console.log(formatBaselineConstant('BASELINE_SOURCE_TEXT_PROBES', res.sourceTextProbes.countsByFile))
