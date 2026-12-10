@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react'
+import { parseSeedOrigin } from '../../domain/project-inputs.ts'
 import { cn } from '../../lib/cn.ts'
 import { Icon } from '../run/icons.tsx'
 
@@ -6,14 +7,14 @@ import { Icon } from '../run/icons.tsx'
  * Seed-origin chip editor ([U12]): paste or type origins, each one becomes a
  * validated chip; "Edit as text" swaps to a plain textarea that stays in sync.
  *
- * The pure helpers below own all parsing so the modal, the tests, and the
- * text-mode escape hatch share one tokenizer/validator/dedupe path.
+ * The pure helpers below own all parsing so the modal and the text-mode escape
+ * hatch share one tokenizer/validator/dedupe path, built on the server's rule.
  */
 
 export interface OriginToken {
   /** The text exactly as the user entered it (trimmed). */
   raw: string
-  /** Normalised comparison key (`https://host[:port][/path]`), used for dedupe. */
+  /** Normalised comparison key (the origin the server would store), used for dedupe. */
   key: string
   valid: boolean
 }
@@ -24,33 +25,30 @@ export interface OriginSummary {
   invalidTokens: string[]
 }
 
-const HAS_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i
 const SEPARATOR_RE = /[\n,]/
 
 /**
- * Validates one origin with `new URL()`: `http:`/`https:` only and a real host.
- * A bare hostname (`app.example.com`, `localhost:3000`) is read as `https://…`,
- * mirroring the server's seed rule (the server stays authoritative).
+ * Validates one origin with the server's own rule (`parseSeedOrigin`). The editor does not know
+ * the project's environment, so a token is valid when the server accepts it under some environment
+ * (public HTTPS hostname, or a local-lab origin); the server re-checks against the real one on save.
+ * `key` is the normalized origin, used for dedupe.
  */
 export function normalizeOrigin(token: string): { valid: boolean; key: string } {
   const trimmed = token.trim()
   if (!trimmed) return { valid: false, key: '' }
-  try {
-    const url = new URL(HAS_SCHEME_RE.test(trimmed) ? trimmed : `https://${trimmed}`)
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return { valid: false, key: trimmed.toLowerCase() }
-    const hostname = url.hostname.replace(/^\[|\]$/g, '')
-    const realHost = hostname.length > 0 && (hostname === 'localhost' || hostname.includes('.') || hostname.includes(':'))
-    const path = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '')
-    return { valid: realHost, key: `${url.protocol}//${url.host}${path}${url.search}` }
-  } catch {
-    return { valid: false, key: trimmed.toLowerCase() }
-  }
+  const origin = parseSeedOrigin(trimmed, 'public', false) ?? parseSeedOrigin(trimmed, 'local-lab', true)
+  return origin ? { valid: true, key: origin } : { valid: false, key: trimmed.toLowerCase() }
+}
+
+/** Whitespace only separates tokens that every environment accepts (public HTTPS hostnames). */
+function isOriginInEveryEnvironment(token: string): boolean {
+  return parseSeedOrigin(token, 'public', false) !== null
 }
 
 /**
  * Splits pasted/typed text on new lines and commas, then on whitespace only
- * when every part is itself an origin — so "a.com b.com" yields two chips but
- * a phrase like "not a url" stays one (invalid) chip instead of three.
+ * when every part is itself a public origin — so "a.com b.com" yields two chips
+ * but a phrase like "not a url" stays one (invalid) chip instead of three.
  */
 export function tokenizeOrigins(text: string): string[] {
   const tokens: string[] = []
@@ -58,7 +56,7 @@ export function tokenizeOrigins(text: string): string[] {
     const trimmed = chunk.trim()
     if (!trimmed) continue
     const parts = trimmed.split(/\s+/)
-    if (parts.length > 1 && !parts.every(part => normalizeOrigin(part).valid)) tokens.push(trimmed)
+    if (parts.length > 1 && !parts.every(isOriginInEveryEnvironment)) tokens.push(trimmed)
     else tokens.push(...parts)
   }
   return tokens
@@ -99,11 +97,11 @@ export function formatOriginCount(total: number, invalid: number): string {
 /**
  * Applies a keystroke/paste to the pending draft. Separators (new line, comma)
  * commit every segment; a typed trailing space commits only when the draft is
- * already a valid origin, so multi-word typos are never shredded mid-typing.
+ * already a public origin, so multi-word typos are never shredded mid-typing.
  */
 export function applyOriginDraft(values: readonly string[], draft: string): { values: string[]; draft: string } {
   if (SEPARATOR_RE.test(draft)) return { values: mergeOrigins(values, tokenizeOrigins(draft)), draft: '' }
-  if (/\s$/.test(draft) && draft.trim() && normalizeOrigin(draft).valid) {
+  if (/\s$/.test(draft) && draft.trim() && isOriginInEveryEnvironment(draft.trim())) {
     return { values: mergeOrigins(values, [draft.trim()]), draft: '' }
   }
   return { values: [...values], draft }
