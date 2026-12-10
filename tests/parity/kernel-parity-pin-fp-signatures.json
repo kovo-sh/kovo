@@ -481,6 +481,7 @@
     "r3-05-mass-assign-writer-authority-mismatch-fp",
     "r3-05-rpc-disposable-twin-delete-fp",
     "r3-05-rpc-disposable-twin-opus-readback-principal-fp",
+    "r305-blk-p1-identity-binding-nested-attacker-ident-grant-fp",
     "r305-c32-causal-pre-window-owner-member-patch-fp",
     "r305-c32-causal-t3a-workspace-switch-fp",
     "r305-c32-causal-t3b-owner-only-edit-view-fp",
