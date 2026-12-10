@@ -90,6 +90,35 @@ describe('kovo-state-dir resolver', () => {
       assert.ok(p === '/sbx' || p.startsWith('/sbx/'), `${loc} -> ${p}`)
     }
   })
+
+  test('merge queue CLI reads the state root, then the gate override, then the home default', t => {
+    const home = tempDir(t, 'kss-queue-')
+    const root = join(home, 'queue-root')
+    const gate = join(home, 'queue-gate')
+    const fallback = join(home, '.config', 'kovo')
+    const script = join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
+    const cases = [
+      { dir: root, env: { KOVO_STATE_DIR: '~/queue-root', KOVO_GATE_STATE_DIR: gate } },
+      { dir: gate, env: { KOVO_STATE_DIR: ' ', KOVO_GATE_STATE_DIR: gate } },
+      { dir: fallback, env: {} },
+    ]
+    for (const [index, { dir, env }] of cases.entries()) {
+      const queue = {
+        schema: 'kovo.merge-train-queue/v1',
+        updatedAt: new Date(index * 1000).toISOString(),
+        entries: [],
+      }
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'merge-train-queue.json'), JSON.stringify(queue))
+      const result = spawnSync(process.execPath, [script, 'status'], {
+        cwd: home,
+        env: { HOME: home, ...env },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 0, result.stderr)
+      assert.deepEqual(JSON.parse(result.stdout), queue, dir)
+    }
+  })
 })
 
 /** Fixture suite: fails if any state location resolves into the host state dir or the ledger has a record. */
