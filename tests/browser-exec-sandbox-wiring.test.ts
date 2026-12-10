@@ -124,12 +124,7 @@ function driver(): BrowserHandle {
     }
     return result
   }
-  return {
-    visitPage,
-    visitPages: async (reqs, grant, signal) =>
-      Promise.all(reqs.map(r => visitPage(r, grant, signal))),
-    runBrowserSession: async () => [],
-  } as BrowserHandle
+  return { visitPage }
 }
 
 function host() {

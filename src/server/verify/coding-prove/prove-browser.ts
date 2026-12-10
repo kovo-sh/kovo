@@ -340,16 +340,19 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
       // A port that returned no attestor snapshot for an armed visit attested nothing (zero counters, unverified).
+      // Witness provenance is the attestor's verified-callback source frame, never the page URL; absent = null.
       const a = result.c8Attestation
-      const attested = result.c8Attested && a !== null && a.verified
+      const verified = result.c8Attested && a !== null && a.verified
+      const callback =
+        verified && a.frameOrigin !== null && a.attestedAtMs !== null
+          ? { frameOrigin: a.frameOrigin, attestedAtMs: a.attestedAtMs }
+          : null
       custody.recordNavigation({
         url: target.href,
-        finalUrl: result.finalUrl,
         persona: target.persona,
         roleTag: valid.role,
         attestationNonce: nonce,
-        attested,
-        attestedAtMs: attested ? a.attestedAtMs : null,
+        callback,
         callbackCount: a?.callbackCount ?? 0,
         rejectedAttempts: a?.rejectedAttempts ?? 0,
         startedAtMs,
