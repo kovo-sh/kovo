@@ -3,8 +3,10 @@
  * check-post-merge-review — backstop over the post-merge Opus review ledger (scripts/lib/post-merge-review.mts).
  *
  *   node scripts/check-post-merge-review.mts --list-open [--json]       open findings, review errors, pending reviews
- *   node scripts/check-post-merge-review.mts --fail-on-open [--json]    exit 1 while any P0 is `open` (or the ledger
- *                                                                       has an unparsable line: fail closed)
+ *   node scripts/check-post-merge-review.mts --fail-on-open [--json]    exit 1 while any P0 is `open`, any range's
+ *                                                                       latest outcome is review_error, any review is
+ *                                                                       still pending, or the ledger has an unparsable
+ *                                                                       line (a blind review never passes: fail closed)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
  *   node scripts/check-post-merge-review.mts --dispatch-open [--json]   claim + dispatch a fix-forward worker for every
@@ -18,11 +20,13 @@
  *                                                                       (`post-merge-review.mts run`); each landed
  *                                                                       branch sha is the closest `landed` merge-train
  *                                                                       entry by updatedAt (fallback: range head).
- *                                                                       Refused (exit 1) while no Claude auth exists.
+ *                                                                       Never probes local Claude auth: the child's
+ *                                                                       reviewer routes to authenticated pool nodes.
  * Options: --state-dir <dir> (default KOVO_GATE_STATE_DIR or ~/.config/kovo), --ledger <file>, --root <repo> (cwd).
  * scripts/verify-flip-gates.sh runs `--fail-on-open --json` next to check-kernel-review --fail-on-pending, so
  * default-ON flips and releases fail closed until every post-merge P0 is closed.
- * Exit: 0 ok, 1 open P0 / malformed ledger / close rejected / P0 left unowned / replay left errors, 2 usage error.
+ * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close rejected /
+ * P0 left unowned / replay left errors, 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -122,23 +126,28 @@ const brief = (f: FoldedFinding) => ({
   ts: f.ts,
 })
 
-/** Scan the ledger: open findings (P0 first), review errors, still-pending reviews. */
+/**
+ * Scan the ledger: open findings (P0 first), review errors, still-pending reviews. `ok` requires all of them empty:
+ * an errored (unreplayed) or pending range was never fully reviewed, so its P0s are unknown, not absent.
+ */
 export function scanLedger(file: string) {
   const { records, malformed } = readLedger(file)
   const { findings, reviews } = foldLedger(records)
   const open = findings.filter(f => f.status === 'open')
   open.sort((a, b) => a.severity.localeCompare(b.severity))
   const openP0 = open.filter(isOpenP0)
+  const reviewErrors = reviewBlindness(records).errored
+  const pending = reviews.filter(r => r.state === 'pending')
   return {
-    ok: openP0.length === 0 && malformed === 0,
+    ok: openP0.length === 0 && malformed === 0 && reviewErrors.length === 0 && pending.length === 0,
     ledger: file,
     malformed,
     openP0Count: openP0.length,
     openP0: openP0.map(brief),
     open: open.map(brief),
     closedCount: findings.filter(f => f.status === 'closed').length,
-    reviewErrors: reviews.filter(r => r.state === 'error'),
-    pending: reviews.filter(r => r.state === 'pending'),
+    reviewErrors,
+    pending,
   }
 }
 
@@ -160,11 +169,12 @@ async function dispatchOpen(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
     { repo: o.root, stateDir: o.stateDir, findings: findings.filter(isOpenP0) },
     { env, say },
   )
-  if (o.json) process.stdout.write(`${JSON.stringify({ ok: true, outcomes })}\n`)
+  const ok = !outcomes.some(r => r.status === 'error')
+  if (o.json) process.stdout.write(`${JSON.stringify({ ok, outcomes })}\n`)
   else
     for (const r of outcomes)
       process.stdout.write(`${r.status.toUpperCase()} ${r.id} ${r.stream}\n`)
-  return outcomes.some(r => r.status === 'error') ? 1 : 0
+  return ok ? 0 : 1
 }
 
 /** Merge-train queue ticket fields replay reads (the queue file carries more). */
@@ -253,14 +263,6 @@ async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
     process.stderr.write(`${TAG}: ${plans.length} errored range(s) to replay (dry run)\n`)
     return 0
   }
-  if (plans.length) {
-    const { reviewerAuthWarning } = await import('./lib/post-merge-review.mts')
-    const warn = reviewerAuthWarning(env)
-    if (warn) {
-      process.stderr.write(`POST_MERGE_REVIEW_AUTH_MISSING replay refused: ${warn}\n`)
-      return 1
-    }
-  }
   const results: Array<{ reviewId: string; exit: number | null; state: string; detail: string }> =
     []
   let next = 0
@@ -341,7 +343,8 @@ export async function main(
     if (scan.malformed)
       err(`${scan.malformed} unparsable ledger line(s) in ${scan.ledger} (fails closed)`)
     out(
-      `${TAG}: ${scan.openP0Count} open P0, ${scan.open.length} open total, ${scan.closedCount} closed`,
+      `${TAG}: ${scan.openP0Count} open P0, ${scan.open.length} open total, ${scan.closedCount} closed, ` +
+        `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending`,
     )
   }
   return o.mode === 'fail' && !scan.ok ? 1 : 0

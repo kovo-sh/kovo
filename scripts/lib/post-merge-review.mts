@@ -22,7 +22,10 @@
  * authenticated remote pool node or local claude, and fails closed (`DEGRADED_ASYNC` + `authMissing`, exit 77) only
  * when no reviewer is authenticated anywhere. That outcome (or a reason carrying the CLI login prompt) is ledgered
  * `review_error { errorClass: 'auth_missing' }`. `merge-queue-daemon --status` raises POST_MERGE_REVIEW_BLIND and
- * `check-post-merge-review.mts --replay-errors` re-runs the errored ranges once a login exists.
+ * `check-post-merge-review.mts --replay-errors` re-runs the errored ranges (through this same child, never probing
+ * local auth). A BLOCK with failed shards (`reason` set) ledgers review_done AND a `partial:` review_error, so the
+ * unreviewed shards stay replayable. SIGTERM/SIGINT/SIGHUP abort the review driver's process group (its reviewer
+ * groups + worktree are torn down) before the child exits 143.
  *
  * P0-AUTO-OWN (scripts/lib/post-merge-p0-dispatch.mts): each new open P0 gets one claimed fix-forward worker
  * (`fix-p0-<id>`, kovo-dispatch); every landing first closes findings named by `Fixes-post-merge: <id>` trailers.
@@ -40,11 +43,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  AUTH_MISSING_EXIT_CODE,
-  claudeAuthWarning,
-  isClaudeLoginPrompt,
-} from './dispatch-claude-auth.mts'
+import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
 import {
@@ -69,11 +68,17 @@ import {
 
 interface OpusReviewLib {
   DEFAULT_TIMEOUT_SEC: number
+  DRIVER_KILL_GRACE_MS: number
   appendQueue(queueFile: string, entries: Array<Record<string, unknown>>): unknown
   changedProdFiles(cwd: string, base: string, head?: string): string[]
   runReviewDriver(
     args: string[],
-    o: { cwd: string; env: Record<string, string | undefined>; backstopMs: number },
+    o: {
+      cwd: string
+      env: Record<string, string | undefined>
+      backstopMs: number
+      signal: AbortSignal | null
+    },
   ): Promise<{ code: number | null; out: string; reason?: string }>
 }
 const SELF = fileURLToPath(import.meta.url)
@@ -84,6 +89,8 @@ const opus = (await import(
 
 /** Grace on top of the reviewer's own runaway ceiling before the driver group is killed (review_error). */
 const DRIVER_BACKSTOP_GRACE_SEC = 30
+/** After a termination signal: how long past the driver's own SIGTERM->SIGKILL grace the child waits to settle. */
+const SIGNAL_EXIT_GRACE_MS = 5_000
 /** The review driver's kill backstop; ledgered on `review_started` so readers can detect orphaned children. */
 export const REVIEW_BACKSTOP_SEC = opus.DEFAULT_TIMEOUT_SEC + DRIVER_BACKSTOP_GRACE_SEC
 
@@ -136,6 +143,8 @@ export type ReviewFn = (r: {
   baseSha: string
   headSha: string
   queueFile: string
+  /** Aborted by the review child's termination signal: the driver group is killed, the worktree removed. */
+  signal: AbortSignal | null
 }) => Promise<ReviewOutcome>
 
 const message = (err: unknown): string => String((err as Error)?.message ?? err)
@@ -154,14 +163,6 @@ export function classifyReviewError(
   return { reason: `auth-missing: ${first.trim()}`, errorClass: 'auth_missing' }
 }
 
-/**
- * Local Claude auth check for `check-post-merge-review.mts --replay-errors`: null when a Claude auth source is
- * visible, or when the hermetic KOVO_OPUS_REVIEW_CMD stub (not `claude`) is the reviewer.
- */
-export function reviewerAuthWarning(env: NodeJS.ProcessEnv = process.env): string | null {
-  return env.KOVO_OPUS_REVIEW_CMD ? null : claudeAuthWarning(env)
-}
-
 function git(cwd: string, args: string[], { allowFail = false } = {}) {
   const r = spawnSync('git', args, {
     cwd,
@@ -175,7 +176,7 @@ function git(cwd: string, args: string[], { allowFail = false } = {}) {
 }
 
 /** Default review: the trusted opus-diff-review.mjs over base..head in a detached worktree at `headSha`. */
-export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFile }) => {
+export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFile, signal }) => {
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-post-merge-review-'))
   rmSync(wt, { recursive: true, force: true })
   try {
@@ -185,7 +186,8 @@ export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFil
       ...['--base', baseSha, '--head', 'HEAD', '--cwd', wt, '--queue-file', queueFile, '--json'],
     ]
     const backstopMs = REVIEW_BACKSTOP_SEC * 1000
-    const r = await opus.runReviewDriver(args, { cwd: wt, env: ensureKovoTmpEnv(), backstopMs })
+    const env = ensureKovoTmpEnv()
+    const r = await opus.runReviewDriver(args, { cwd: wt, env, backstopMs, signal })
     const exitAuthMissing = r.code === AUTH_MISSING_EXIT_CODE
     try {
       const parsed = JSON.parse(r.out.trim().split('\n').pop() || '') as ReviewOutcome
@@ -242,7 +244,12 @@ function attribute(range: ReviewRange, findings: readonly Finding[]) {
  */
 export async function runPostMergeReview(
   range: ReviewRange,
-  deps: { review?: ReviewFn; say?: (m: string) => void; dispatch?: P0DispatchDeps } = {},
+  deps: {
+    review?: ReviewFn
+    say?: (m: string) => void
+    dispatch?: P0DispatchDeps
+    signal?: AbortSignal
+  } = {},
 ): Promise<{ reviewId: string; records: LedgerRecord[] }> {
   const say = deps.say ?? ((m: string) => process.stdout.write(`${m}\n`))
   const reviewId = reviewIdFor(range.baseSha, range.headSha)
@@ -268,6 +275,7 @@ export async function runPostMergeReview(
       baseSha: range.baseSha,
       headSha: range.headSha,
       queueFile: range.queueFile,
+      signal: deps.signal ?? null,
     })
     if (!rv || !['PASS', 'BLOCK'].includes(String(rv.verdict)))
       return fail(
@@ -311,7 +319,22 @@ export async function runPostMergeReview(
     findings: findings.length,
     openP0: p0.length,
   }
-  appendLedger(ledger, [...findings, done])
+  // A BLOCK with failed shards (opus-diff-review keeps `reason`) is NOT a full review: ledger the partial outcome
+  // as the range's latest review_error so --fail-on-open stays red and --replay-errors re-reviews it.
+  const partial: ReviewErrorRecord[] =
+    rv.reason && !rv.skipped
+      ? [
+          {
+            kind: 'review_error',
+            ...ctx,
+            ts: nowIso(),
+            ...classifyReviewError(`partial: ${rv.reason}`, rv.authMissing === true),
+          },
+        ]
+      : []
+  appendLedger(ledger, [...findings, done, ...partial])
+  for (const p of partial)
+    say(`POST_MERGE_REVIEW_ERROR id=${reviewId} class=${p.errorClass} reason=${p.reason}`)
   const lines = p0.map(
     f =>
       `POST_MERGE_P0 id=${f.id} branch=${f.branch ?? 'unattributed'} file=${f.file}:${f.line ?? '-'}`,
@@ -325,7 +348,7 @@ export async function runPostMergeReview(
       { say, ...deps.dispatch },
     )
   }
-  return { reviewId, records: [...findings, done] }
+  return { reviewId, records: [...findings, done, ...partial] }
 }
 
 /** Ledger an intentional skip so `--status` never reports the landing as a silent review gap. */
@@ -493,25 +516,32 @@ async function main(argv: string[]): Promise<number> {
   }
   const range = parseRunArgs(argv.slice(1))
   const reviewId = reviewIdFor(range.baseSha, range.headSha)
+  const abort = new AbortController()
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     process.once(sig, () => {
-      appendLedger(ledgerPath(range.stateDir), [
-        {
-          kind: 'review_error',
-          reviewId,
-          base: range.baseSha,
-          head: range.headSha,
-          landed: range.branches.map(b => b.name),
-          ts: nowIso(),
-          reason: `review child terminated by ${sig}`,
-          errorClass: 'review_failed',
-        },
-      ])
-      process.exit(143)
+      const reason = `review child terminated by ${sig}`
+      // Kill the driver group (it SIGTERMs its reviewer groups); runPostMergeReview then ledgers the error once the
+      // driver closed and the worktree is gone. Backstop: still alive after the kill grace -> ledger + exit here.
+      abort.abort(reason)
+      setTimeout(() => {
+        appendLedger(ledgerPath(range.stateDir), [
+          {
+            kind: 'review_error',
+            reviewId,
+            base: range.baseSha,
+            head: range.headSha,
+            landed: range.branches.map(b => b.name),
+            ts: nowIso(),
+            reason,
+            errorClass: 'review_failed',
+          },
+        ])
+        process.exit(143)
+      }, opus.DRIVER_KILL_GRACE_MS + SIGNAL_EXIT_GRACE_MS).unref()
     })
   }
-  await runPostMergeReview(range)
-  return 0
+  await runPostMergeReview(range, { signal: abort.signal })
+  return abort.signal.aborted ? 143 : 0
 }
 
 const isMain = (): boolean => {
