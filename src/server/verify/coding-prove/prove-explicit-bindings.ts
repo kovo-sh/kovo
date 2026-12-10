@@ -287,10 +287,7 @@ export function normalizeConfigureInput(
   where = 'kovo.bind params',
 ): ReadonlyMap<string, unknown> {
   if (!isPlainObject(raw)) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected one plain object`,
-      KOVO_BIND_USAGE,
-    )
+    throw new ProveSandboxApiMisuseError(`${where}: expected one plain object`, KOVO_BIND_USAGE)
   }
   const out = new Map<string, unknown>()
   for (const [key, value] of Object.entries(raw)) {
@@ -303,10 +300,7 @@ function normalizeParam(key: string, value: unknown, where: string): unknown {
   const kind = CONFIGURE_PARAM_KINDS.get(key)
   if (kind === 'path') return pathSegmentsOf(value, where, KOVO_BIND_USAGE)
   if (kind === 'string' && (typeof value !== 'string' || value.length === 0)) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected a non-empty string`,
-      KOVO_BIND_USAGE,
-    )
+    throw new ProveSandboxApiMisuseError(`${where}: expected a non-empty string`, KOVO_BIND_USAGE)
   }
   if (kind === 'object' && !isPlainObject(value)) {
     throw new ProveSandboxApiMisuseError(`${where}: expected a plain object`, KOVO_BIND_USAGE)

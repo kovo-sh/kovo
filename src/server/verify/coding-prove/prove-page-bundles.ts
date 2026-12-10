@@ -26,7 +26,11 @@ import { isRegExp } from 'node:util/types'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
-const PAGE_BUNDLE_OPTION_KEYS: ReadonlySet<string> = new Set(['match', 'maxBundles', 'contextChars'])
+const PAGE_BUNDLE_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'match',
+  'maxBundles',
+  'contextChars',
+])
 const KOVO_FETCH_PAGE_BUNDLES_USAGE =
   'await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? })'
 

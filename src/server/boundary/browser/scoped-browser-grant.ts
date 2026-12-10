@@ -167,7 +167,9 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         if (html !== null && !scratch) throw new Error('browser domSnapshot requires a scratch dir')
         const kind = stepKinds[i]
         if (kind === undefined) {
-          throw new Error(`browser returned step outcome ${i} for ${stepKinds.length} requested steps`)
+          throw new Error(
+            `browser returned step outcome ${i} for ${stepKinds.length} requested steps`,
+          )
         }
         return {
           // Echo the caller's canonical camelCase `step.kind`, never the internal snake_case action type.
