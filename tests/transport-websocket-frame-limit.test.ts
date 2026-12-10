@@ -106,7 +106,7 @@ describe('WebSocketSession oversized-frame containment', () => {
     const session = await WebSocketSession.connect(
       new URL(`http://127.0.0.1:${started.port}/socket`),
       { address: '127.0.0.1', family: 4 },
-      { egress: { proxy: null, mtls: null }, timeoutMs: 2_000 },
+      { egress: { proxy: null, mtls: null }, maxBufferedBytes: 64 * 1024, timeoutMs: 2_000 },
     )
     assert.equal(session.handshake.accepted, true)
     return { session, ...started }
