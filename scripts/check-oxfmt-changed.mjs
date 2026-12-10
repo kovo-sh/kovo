@@ -2,13 +2,14 @@
 /**
  * Changed-files-only oxfmt gate: stops NEW line packing with zero big-bang reformat churn.
  *
- * Eligible = changed .ts/.tsx/.mts/.cts/.js/.mjs/.cjs under src/ scripts/ worker/ tests/, minus
- * src/server/kernel/**, scripts/kernel-manifest.json files, parity corpus and cassettes. Tiers:
+ * Eligible = changed .ts/.tsx/.mts/.cts/.js/.mjs/.cjs under src/ scripts/ worker/ tests/, minus parity
+ * corpus and cassettes (confirmation-kernel files are canonical since KERNEL-OXFMT-MIGRATION PR-3). Tiers:
  *   canonical: new files + files ALREADY oxfmt-canonical on base -> full
  *     `oxfmt --list-different` (monotone ratchet; only ~3% of the tree is canonical today).
  *   legacy: the rest -> every ADDED line must be <=140 chars, unless it is an import/export-from,
  *     comment or URL line, its code (string/template/regex/JSX-text contents and `//` tails
- *     masked) fits in 100 chars, or it already exists on base (moved/re-indented line).
+ *     masked) fits in 100 chars, it already exists on base (moved/re-indented line), or the whole
+ *     file is now oxfmt-canonical (wholesale migration; leftover long lines are unbreakable).
  *
  * Usage: node scripts/check-oxfmt-changed.mjs [--base <ref>] [--working] [--files a,b] [--write] [--json]
  * --base: diffs against merge-base(<ref>, HEAD); default main -> origin/main -> HEAD~1. Default
@@ -26,7 +27,7 @@ export const MAX_ADDED_LINE = 140
 export const PRINT_WIDTH = 100
 const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ELIGIBLE_RE = /^(?:src|scripts|worker|tests)\/(?!.*node_modules\/).*\.(?:[mc]?[jt]s|tsx)$/
-const EXCLUDED_RE = /^(?:src\/server\/kernel|tests\/parity\/corpus|tests\/sim\/cassettes)\//
+const EXCLUDED_RE = /^(?:tests\/parity\/corpus|tests\/sim\/cassettes)\//
 const DIFF_U0 = 'diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -M'.split(' ')
 const EXEMPT_LINE_RE = /^(?:import\b|export\s.*\bfrom\s|\/\/|\/\*|\*)|https?:\/\//
 
@@ -90,8 +91,7 @@ function changedFiles(root, base, o) {
   return out
 }
 
-export const isEligible = (path, kernel) =>
-  ELIGIBLE_RE.test(path) && !EXCLUDED_RE.test(path) && !kernel.has(path)
+export const isEligible = path => ELIGIBLE_RE.test(path) && !EXCLUDED_RE.test(path)
 
 function runOxfmt(env, args, cwd) {
   const r = spawnSync(env.bin, [...env.flags, ...args], { cwd, ...GIT_IO, stdio: 'pipe' })
@@ -107,20 +107,27 @@ function nonCanonical(env, rels, cwd) {
   return bad
 }
 
-function baseCanonical(root, env, base, files) {
-  const tmp = mkdtempSync(join(tmpdir(), 'oxfmt-base-'))
+/** Paths whose `text` is fully oxfmt-canonical (checked as temp copies; entries: `{ path, text }`). */
+function canonicalTexts(env, entries) {
+  if (entries.length === 0) return new Set()
+  const tmp = mkdtempSync(join(tmpdir(), 'oxfmt-text-'))
   try {
-    const rels = files.map((f, i) => {
-      const rel = `f${i}/${basename(f.basePath)}`
+    const rels = entries.map((e, i) => {
+      const rel = `f${i}/${basename(e.path)}`
       mkdirSync(join(tmp, `f${i}`))
-      writeFileSync(join(tmp, rel), git(root, ['show', `${base}:${f.basePath}`]))
+      writeFileSync(join(tmp, rel), e.text)
       return rel
     })
     const bad = nonCanonical(env, rels, tmp)
-    return new Set(files.filter((_, i) => !bad.has(rels[i])).map(f => f.path))
+    return new Set(entries.filter((_, i) => !bad.has(rels[i])).map(e => e.path))
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+}
+
+function baseCanonical(root, env, base, files) {
+  const at = f => ({ path: f.path, text: git(root, ['show', `${base}:${f.basePath}`]) })
+  return canonicalTexts(env, files.map(at))
 }
 
 /** Added lines per path from a `-U0` diff (working tree for --files/--working). */
@@ -156,10 +163,11 @@ async function literalMask(path, text) {
   return mask
 }
 
-async function legacyViolations(root, base, o, legacy) {
+async function legacyViolations(root, env, base, o, legacy) {
   const out = []
   const paths = legacy.map(f => f.path)
   const added = addedLines(root, base, o, paths)
+  const pending = []
   for (const f of legacy) {
     const long = (added.get(f.path) ?? []).filter(
       a => a.text.length > MAX_ADDED_LINE && !EXEMPT_LINE_RE.test(a.text.trim()),
@@ -170,6 +178,13 @@ async function legacyViolations(root, base, o, legacy) {
       o.mode === 'working'
         ? readFileSync(join(root, f.path), 'utf8')
         : git(root, ['show', `HEAD:${f.path}`])
+    pending.push({ f, long, path: f.path, text })
+  }
+  // A legacy file migrated wholesale to oxfmt-canonical (e.g. `oxfmt --write`) is not packing: its
+  // remaining long lines are unbreakable formatter output (string/template literals).
+  const migrated = canonicalTexts(env, pending)
+  for (const { f, long, text } of pending) {
+    if (migrated.has(f.path)) continue
     // A long line is a move (exempt) only if it occurs no more often now than on base.
     const keys = new Set(long.map(l => l.text.trim()))
     const count = (src, m = new Map()) => {
@@ -207,10 +222,8 @@ export async function main(argv = process.argv.slice(2)) {
     const base = resolveBase(root, o.base)
     if (!base) return report({ note: 'oxfmt-changed: no base ref resolvable; nothing to check' }, 0)
     const pick = rel => (existsSync(join(root, rel)) ? join(root, rel) : join(SELF_ROOT, rel))
-    const mf = join(root, 'scripts/kernel-manifest.json')
-    const kernel = new Set(existsSync(mf) ? JSON.parse(readFileSync(mf, 'utf8')).files : [])
     const files = changedFiles(root, base, o).filter(
-      f => isEligible(f.path, kernel) && existsSync(join(root, f.path)),
+      f => isEligible(f.path) && existsSync(join(root, f.path)),
     )
     if (files.length === 0)
       return report({ base, note: 'oxfmt-changed: 0 eligible changed files' }, 0)
@@ -222,7 +235,7 @@ export async function main(argv = process.argv.slice(2)) {
     const legacy = files.filter(f => f.basePath && !clean.has(f.path))
     if (o.write && canonical.length > 0) runOxfmt(env, ['--write', ...canonical], root)
     const failures = [...nonCanonical(env, canonical, root)].map(path => ({ path }))
-    failures.push(...(await legacyViolations(root, base, o, legacy)))
+    failures.push(...(await legacyViolations(root, env, base, o, legacy)))
     const why = f =>
       f.line
         ? `${f.line}: added line is ${f.length} chars (${f.code} code), wrap to <=${MAX_ADDED_LINE}`

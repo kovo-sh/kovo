@@ -220,7 +220,6 @@ describe('pre-gate oxfmt', () => {
       git,
       spawnSync,
       exists: () => true,
-      kernelFiles: new Set<string>(),
       say: (l: string) => lines.push(l),
     })
     return { r, gitCalls, lines, checks: () => checks }

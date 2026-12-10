@@ -335,7 +335,7 @@ test('W4-A2.3: kernel/receipts modules are R3-05 entry roots; the demoted shell 
     const src = readFileSync(join(REPO_ROOT, rel), 'utf8')
     assert.equal(classifyKernelFile(rel), 'verdict-core')
     assert.deepEqual(scanKernelFilePurity(rel, src, manifest), [], `${rel} must have 0 purity violations`)
-    assert.ok(src.split('\n').length <= 400, `${rel} must stay <= 400 LOC`)
+    assert.ok(src.split('\n').length <= 600, `${rel} must stay <= 600 LOC`)
   }
   assert.equal(existsSync(join(REPO_ROOT, EXEC_VERIFY_SHIM)), false, `${EXEC_VERIFY_SHIM}: D3=A shim must be deleted after W4-D`)
   assert.deepEqual(scanSourceForVerdictTripwires(EXEC_VERIFY_SHELL, readFileSync(join(REPO_ROOT, EXEC_VERIFY_SHELL), 'utf8')), [], `${EXEC_VERIFY_SHELL} must not produce verdicts`)

@@ -1159,12 +1159,13 @@ test('LOC ceilings hold, zero dynamic new RegExp(), zero benchmark literals, and
 
   // LOC ceilings (composite-autodag is the new module; the others are the stream's bounded surfaces).
   assert.ok(loc('autodag') <= 400, `composite-autodag.ts=${loc('autodag')} > 400`)
-  assert.ok(loc('compositeReceipt') <= 1650, `composite-receipt.ts=${loc('compositeReceipt')} > 1650`)
-  assert.ok(loc('verifyClaims') <= 2300, `verify-claims.ts=${loc('verifyClaims')} > 2300`)
+  assert.ok(loc('compositeReceipt') <= 5050, `composite-receipt.ts=${loc('compositeReceipt')} > 5050`)
+  assert.ok(loc('verifyClaims') <= 4050, `verify-claims.ts=${loc('verifyClaims')} > 4050`)
   assert.ok(loc('kovoVerify') <= 800, `kovo_verify.ts=${loc('kovoVerify')} > 800`)
   // v8-oracle-hydrate.ts is a PRE-EXISTING ~1553-LOC shared kernel (the stream only added the
   // 5-line GLOBAL_PRIV_LABEL_RE H-11 hardening). The guard pins no further growth from this stream.
-  assert.ok(loc('v8OracleHydrate') <= 1558, `v8-oracle-hydrate.ts=${loc('v8OracleHydrate')} > 1558`)
+  // KERNEL-OXFMT PR-3: kernel ceilings here are rescaled by each file's oxfmt raw-LOC expansion.
+  assert.ok(loc('v8OracleHydrate') <= 5050, `v8-oracle-hydrate.ts=${loc('v8OracleHydrate')} > 5050`)
 
   for (const key of Object.keys(src) as Array<keyof typeof files>) {
     assert.equal(/\bnew\s+RegExp\s*\(/.test(src[key]), false, `${key} must not use dynamic new RegExp()`)

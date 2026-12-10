@@ -1,6 +1,6 @@
 /**
  * Changed-files-only oxfmt gate (`scripts/check-oxfmt-changed.mjs`) in synthetic git repos: new files must be
- * oxfmt-canonical (and `--write` fixes them), kernel files are skipped, legacy (non-canonical on base) files
+ * oxfmt-canonical (and `--write` fixes them), kernel files are gated like any file, legacy (non-canonical on base) files
  * only fail on NEW long packed lines, already-canonical files ratchet, and the real repo diff passes.
  */
 import assert from 'node:assert/strict'
@@ -74,7 +74,7 @@ test('a packed new TS file fails, --write fixes it, then the check passes', { sk
   assert.equal(run(packedRepo, '--working', '--base', 'main').code, 0)
 })
 
-test('kernel-manifest and src/server/kernel files are skipped', { skip }, t => {
+test('confirmation-kernel files are gated like any other file (KERNEL-OXFMT PR-3)', { skip }, t => {
   const manifest = JSON.stringify({ files: ['src/server/composite-receipt.ts'] })
   const repo = repoWith(
     t,
@@ -85,9 +85,11 @@ test('kernel-manifest and src/server/kernel files are skipped', { skip }, t => {
       'docs/notes.ts': PACKED,
     },
   )
-  const r = run(repo, '--base', 'main', '--json')
-  assert.equal(r.code, 0, r.out)
-  assert.match(JSON.parse(r.out).note, /0 eligible changed files/)
+  const r = run(repo, '--base', 'main')
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /FAIL src\/server\/composite-receipt\.ts: not oxfmt-canonical/)
+  assert.match(r.out, /FAIL src\/server\/kernel\/verdict\.ts: not oxfmt-canonical/)
+  assert.doesNotMatch(r.out, /docs\/notes\.ts/)
 })
 
 test(
@@ -138,6 +140,38 @@ test('files already canonical on base stay canonical (whole-file ratchet)', { sk
   assert.equal(r.code, 1, r.out)
   assert.match(r.out, /FAIL tests\/fixture-clean\.ts: not oxfmt-canonical/)
 })
+
+// oxfmt keeps template literals on one line, so canonical output can still exceed 140 chars.
+const TEMPLATE_HEAD = 'export const rows = (rows: Array<{ ok: boolean; status: number }>) =>\n'
+const TEMPLATE_BODY =
+  '`[rows=${rows.length}, ok=${rows.filter(r => r.ok).length}, ' +
+  'status=${rows.filter(r => r.status >= 200).length}, all=${rows.filter(r => r.ok && r.status).length}]`'
+
+test(
+  'a legacy file migrated wholesale to oxfmt-canonical passes despite unbreakable long lines',
+  { skip },
+  t => {
+    const canonical = `${CLEAN}${TEMPLATE_HEAD}  ${TEMPLATE_BODY}\n`
+    const migrated = repoWith(
+      t,
+      { 'src/legacy.ts': `${PACKED}${CLEAN}` },
+      { 'src/legacy.ts': canonical },
+    )
+    const ok = run(migrated, '--base', 'main')
+    assert.equal(ok.code, 0, ok.out)
+    assert.match(ok.out, /0 canonical \+ 1 legacy file\(s\): OK/)
+    const packed = repoWith(
+      t,
+      { 'src/legacy.ts': `${PACKED}${CLEAN}` },
+      {
+        'src/legacy.ts': `${PACKED}${CLEAN}export const rows = (rows: Array<{ ok: boolean; status: number }>) => ${TEMPLATE_BODY}\n`,
+      },
+    )
+    const bad = run(packed, '--base', 'main')
+    assert.equal(bad.code, 1, bad.out)
+    assert.match(bad.out, /FAIL src\/legacy\.ts:\d+: added line is \d+ chars/)
+  },
+)
 
 test('real repo branch diff passes and worker-gate registers the check', { skip }, () => {
   const r = run(REPO_ROOT)

@@ -416,21 +416,6 @@ export function finalExitCode(exits) {
 
 export const PRE_GATE_OXFMT_MSG = 'style: auto-oxfmt before merge gate'
 const OXFMT_CHECK_SCRIPT = 'scripts/check-oxfmt-changed.mjs'
-const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
-
-/**
- * Confirmation-kernel file set of a worktree (R3-05: never auto-format these). Fails CLOSED: returns
- * `null` when the manifest is missing, unparseable, or has no `files` array, so callers refuse to format.
- */
-export function readKernelFiles(wt, read = p => readFileSync(p, 'utf8')) {
-  try {
-    const files = JSON.parse(read(join(wt, KERNEL_MANIFEST)))?.files
-    return Array.isArray(files) ? new Set(files) : null
-  } catch {
-    return null
-  }
-}
-
 /** Diff base for check-oxfmt-changed: explicit `deps.base`, else the job's integration branch, else `main`. */
 export function oxfmtBase(job, base) {
   return base || job.targetBranch || job.targetMerge?.into || 'main'
@@ -438,29 +423,28 @@ export function oxfmtBase(job, base) {
 
 /**
  * Drifted (oxfmt-fixable) paths in a check-oxfmt-changed `--json` report: failures without a `line`
- * (canonical-tier format misses), deduped, minus confirmation-kernel files. Legacy line-length
- * failures are counted in `legacy` (oxfmt never reformats legacy files; they need a manual wrap).
+ * (canonical-tier format misses), deduped. Confirmation-kernel files are canonical (KERNEL-OXFMT PR-3)
+ * and format like any file. Legacy line-length failures are counted in `legacy` (oxfmt never
+ * reformats legacy files; they need a manual wrap).
  */
-export function planOxfmtFix(report, kernelFiles = new Set()) {
+export function planOxfmtFix(report) {
   const failures = Array.isArray(report?.failures) ? report.failures : []
   const drifted = new Set()
   let legacy = 0
-  let kernel = 0
   for (const f of failures) {
     if (!f || typeof f.path !== 'string') continue
     if (f.line) legacy++
-    else if (kernelFiles.has(f.path)) kernel++
     else drifted.add(f.path)
   }
-  return { drifted: [...drifted].sort(), legacy, kernel }
+  return { drifted: [...drifted].sort(), legacy }
 }
 
 /**
  * Zero-LLM pre-gate on a CLEAN implement worktree checked out on `job.branch`: if check-oxfmt-changed
  * (diffed against `oxfmtBase(job, deps.base)`) or the gate's Markdown check (pre-gate-markdown-fmt.mts:
  * changed `.md`, never agent docs) reports ANY oxfmt drift, run `--write` on ONLY the drifted files
- * (never non-drifted, never kernel files), re-check them, and commit `style: auto-oxfmt before merge
- * gate`. An unreadable kernel manifest fails closed before anything runs. Any failure after the write
+ * (never non-drifted files), re-check them, and commit `style: auto-oxfmt before merge gate`.
+ * Any failure after the write
  * hard-resets to the starting HEAD and verifies the rollback (`<reason>+rollback-failed` if it did not
  * restore a clean tree at that HEAD). Unfixable legacy line failures are reported as `legacy=<n>` for the
  * merge gate. Never throws and never fails the job. Returns `{ fixed, reason, files, legacy }`.
@@ -483,8 +467,6 @@ export function runPreGateOxfmtAll(job, deps = {}) {
   const head = git(wt, ['rev-parse', 'HEAD'])
   if (head.code !== 0 || !head.stdout) return done(false, 'no-head')
   if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
-  const kernelFiles = deps.kernelFiles ?? readKernelFiles(wt)
-  if (!kernelFiles) return done(false, 'kernel-manifest-unreadable')
   const base = oxfmtBase(job, deps.base)
   const check = extra => {
     const r = spawnSync(process.execPath, [OXFMT_CHECK_SCRIPT, '--base', base, ...extra], {
@@ -505,12 +487,12 @@ export function runPreGateOxfmtAll(job, deps = {}) {
   const codeClean = first.code === 0
   if (!codeClean && (first.code !== 1 || !Array.isArray(first.json?.failures)))
     return done(false, 'check-error')
-  const plan = codeClean ? planOxfmtFix(null) : planOxfmtFix(first.json, kernelFiles)
+  const plan = planOxfmtFix(codeClean ? null : first.json)
   legacy = plan.legacy
-  const md = planMarkdownFix(wt, base, { git, spawnSync, env, kernelFiles })
+  const md = planMarkdownFix(wt, base, { git, spawnSync, env })
   if (!md.ok) return done(false, `markdown-${md.error}`)
   if (plan.drifted.length === 0 && md.drifted.length === 0)
-    return done(false, codeClean ? 'clean' : plan.kernel ? 'kernel-only' : 'legacy-lines-only')
+    return done(false, codeClean ? 'clean' : 'legacy-lines-only')
   const only = ['--files', plan.drifted.join(',')]
   // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
   const restore = reason => {

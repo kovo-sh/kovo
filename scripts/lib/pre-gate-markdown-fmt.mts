@@ -5,7 +5,7 @@
  * merge-base with `base`) is checked with `node_modules/.bin/oxfmt` run from the worktree root (the repo
  * `.oxfmtrc.json` is auto-discovered, as in the gate). Agent docs (AGENTS.md, CLAUDE.md, .agents/**) are
  * never auto-formatted: a kovo-dispatch commit carries no `Agent-docs-author: gemini-4-neon` trailer, so
- * it would trip check-agent-docs-author.mts. Kernel-manifest files are skipped like the code half.
+ * it would trip check-agent-docs-author.mts.
  */
 
 import { join } from 'node:path'
@@ -48,14 +48,12 @@ function oxfmt(wt: string, flag: string, files: string[], { spawnSync, env }: Ma
 export function planMarkdownFix(
   wt: string,
   base: string,
-  deps: MarkdownFmtDeps & { git: GitLike; kernelFiles: ReadonlySet<string> },
+  deps: MarkdownFmtDeps & { git: GitLike },
 ): MarkdownPlan {
-  const { git, kernelFiles } = deps
+  const { git } = deps
   const diff = git(wt, ['diff', '--name-only', '--no-renames', '--diff-filter=d', `${base}...HEAD`])
   if (diff.code !== 0) return { ok: false, error: 'diff-failed' }
-  const files = diff.stdout
-    .split('\n')
-    .filter(f => MARKDOWN_RE.test(f) && !isAgentDocPath(f) && !kernelFiles.has(f))
+  const files = diff.stdout.split('\n').filter(f => MARKDOWN_RE.test(f) && !isAgentDocPath(f))
   if (files.length === 0) return { ok: true, drifted: [] }
   const r = oxfmt(wt, '--list-different', files, deps)
   if (r.code === 0) return { ok: true, drifted: [] }

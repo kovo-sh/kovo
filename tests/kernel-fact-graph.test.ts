@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
@@ -54,11 +55,11 @@ function randomAlnum(rng: () => number, len: number): string {
   return out
 }
 
-// One per-file LOC budget for every fact-graph module (inside the 800-line single-read ceiling); the
-// whole-kernel byte budget stays a strict ratchet in scripts/check-kernel-guards.ts.
-const FACT_GRAPH_FILE_LOC_BUDGET = 500
+// One per-file raw-LOC budget for every fact-graph module (inside the 800-line single-read ceiling), sized
+// for oxfmt-canonical layout (KERNEL-OXFMT PR-3); line length is owned by the oxfmt gate.
+const FACT_GRAPH_FILE_LOC_BUDGET = 700
 
-test('fact-graph modules satisfy strict kernel purity, LOC budgets, and <=160 char line cap', () => {
+test('fact-graph modules satisfy strict kernel purity, LOC budgets, and are oxfmt-canonical', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   const factGraphFiles = ['types.ts', 'text-codecs.ts', 'predicates.ts', 'builder.ts', 'index.ts'].map(name => ({
     rel: `src/server/kernel/fact-graph/${name}`,
@@ -69,12 +70,13 @@ test('fact-graph modules satisfy strict kernel purity, LOC budgets, and <=160 ch
     const src = readFileSync(resolve(REPO_ROOT, rel), 'utf8')
     const lines = src.split('\n')
     assert.ok(lines.length - 1 <= maxLoc, `${rel} exceeded LOC budget: ${lines.length - 1} > ${maxLoc}`)
-    for (let i = 0; i < lines.length; i += 1) {
-      assert.ok(lines[i]!.length <= 160, `${rel}:${i + 1} exceeded 160 chars (${lines[i]!.length})`)
-    }
     const violations = scanKernelFilePurity(rel, src, kernelPlusFactGraph, 'verdict-core')
     assert.deepEqual(violations, [], `${rel} had purity violations: ${JSON.stringify(violations)}`)
   }
+  const oxfmt = resolve(REPO_ROOT, 'node_modules/.bin/oxfmt')
+  const rels = factGraphFiles.map(f => f.rel)
+  const fmt = spawnSync(oxfmt, ['-c', '.oxfmtrc.json', '--list-different', ...rels], { cwd: REPO_ROOT, encoding: 'utf8' })
+  assert.equal(fmt.status, 0, `fact-graph files are not oxfmt-canonical:\n${fmt.stdout}${fmt.stderr}`)
 })
 
 test('buildEvidenceFactGraph normalizes protocols, indexes innermost object IDs, freezes graph, and checks integrity', () => {

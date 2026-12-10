@@ -872,6 +872,8 @@ describe('verify-rpc module decomposition', () => {
   const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const SERVER_DIR = join(REPO_ROOT, 'src/server')
   const LOC_CEILING = 2300
+  // verify-claims.ts is an oxfmt-canonical confirmation-kernel file (KERNEL-OXFMT PR-3): raw LOC x1.76.
+  const LOC_CEILING_BY_MODULE: Partial<Record<string, number>> = { 'verify-claims.ts': 4050 }
 
   const SPLIT_MODULES = [
     'verify-rpc.ts',
@@ -911,7 +913,8 @@ describe('verify-rpc module decomposition', () => {
   test('verify-rpc.ts and every extracted sibling module stay <= 2,300 LOC', () => {
     for (const mod of SPLIT_MODULES) {
       const loc = countLoc(join(REPO_ROOT, canonicalVerifyModule(mod)))
-      assert.ok(loc <= LOC_CEILING, `${mod} is ${loc} LOC (ceiling is <= ${LOC_CEILING} LOC)`)
+      const ceiling = LOC_CEILING_BY_MODULE[mod] ?? LOC_CEILING
+      assert.ok(loc <= ceiling, `${mod} is ${loc} LOC (ceiling is <= ${ceiling} LOC)`)
       assert.ok(loc > 0, `${mod} must be non-empty`)
     }
   })

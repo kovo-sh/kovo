@@ -11,8 +11,8 @@
  *      control-precedes-anchor, readback persona mismatch, innermost object binding, job stubs);
  *   4. Exact boundary semantics of consolidated pure helpers (`isHttp2xx`, `isHttpAuthDenied`,
  *      `isHttpDeniedOrNotFound`) exported from `src/server/kernel/index.ts`;
- *   5. Manifest registration and the kernel line-length guard (`over160CharLines <= 1845`, zero >160-char
- *      lines in fact-graph files).
+ *   5. Manifest registration and the kernel structural guard (every manifest file present; line length is
+ *      owned by the oxfmt gate since KERNEL-OXFMT PR-3).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -675,10 +675,5 @@ test('C3b manifest registration & structural ratchets: all 5 fact-graph files re
   }
   const guards = runKernelGuards({ repoRoot: REPO_ROOT })
   assert.equal(guards.ok, true, `kernel guards failed: ${guards.violations.join('; ')}`)
-  assert.ok(guards.totals.over160CharLines <= 1845, `over160CharLines grew: ${guards.totals.over160CharLines}`)
-  for (const rel of expectedFactGraph) {
-    const m = guards.files[rel]
-    assert.ok(m, `missing metrics for ${rel}`)
-    assert.equal(m.longLines, 0, `${rel} had >160-char lines: ${m.longLines}`)
-  }
+  assert.equal(guards.manifestFiles, manifest.files.size)
 })

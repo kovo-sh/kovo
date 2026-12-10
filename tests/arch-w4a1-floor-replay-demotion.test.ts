@@ -97,10 +97,10 @@ describe('2. Kernel membership, purity and layering', () => {
     assert.ok(manifest.files.size >= 20, `expected non-trivial kernel manifest, got ${manifest.files.size}`)
   })
 
-  test('kernel/floor files are <= 500 LOC, verdict-core, and have 0 purity violations in every category', () => {
+  test('kernel/floor files are <= 750 LOC, verdict-core, and have 0 purity violations in every category', () => {
     for (const f of KERNEL_FLOOR_FILES) {
       const src = read(f)
-      assert.ok(src.split('\n').length <= 500, `${f} exceeds 500 LOC`)
+      assert.ok(src.split('\n').length <= 750, `${f} exceeds 750 LOC`)
       assert.equal(classifyKernelFile(f), 'verdict-core')
       assert.deepEqual(scanKernelFilePurity(f, src, manifest.files), [], `${f} purity violations`)
       const specifiers = src.split('\n').filter(line => line.startsWith('import ') || line.startsWith('export ')).filter(line => line.includes(" from '"))
