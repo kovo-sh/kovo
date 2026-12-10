@@ -23,8 +23,13 @@
  *   2. `dispatch-worker.mjs` exit 42 (`safety_stops` / model-downgrade handoff) stops the loop cleanly with exit 42 and
  *      a concise handoff summary so the coordinator escalates to Gemini Neon on the preserved worktree.
  *
+ * Hard timeouts (bls-05 K-18b): every child is bounded so a hung dispatch / fuzz / gate / git step can never silently
+ * stall the 24h review SLA. Dispatch sessions get `--dispatch-timeout-ms` (default 3h), every other step
+ * `--step-timeout-ms` (default 30m), git plumbing GIT_STEP_TIMEOUT_MS. A timed-out child gets SIGTERM, then SIGKILL after
+ * PROCESS_KILL_GRACE_MS, and the loop stops with `status=timeout` naming the step; git also fails closed on non-zero.
+ *
  * Output (token budget): stdout is ONE machine-readable line
- *   `[kernel-redblue] DONE status=<approved|handoff|rejected|exhausted|fuzz_failed|no_verdict|error> exit=<n>
+ *   `[kernel-redblue] DONE status=<approved|handoff|rejected|exhausted|fuzz_failed|no_verdict|timeout|error> exit=<n>
  *    rounds=<N> head=<sha> log=<path>`
  * plus <= 10 summary lines on non-approved outcomes. Progress notes go to stderr; raw step output, prompts, verdict
  * files and a JSONL event log live OUTSIDE the repo (`$KOVO_REDBLUE_LOG_DIR`, default
@@ -59,6 +64,18 @@ export const MAX_FINDINGS = 8
 export const MAX_FINDING_CHARS = 300
 export const OUTPUT_TAIL_BYTES = 64 * 1024
 export const SUMMARY_MAX_LINES = 10
+/** Operator wall-clock budget per dispatch-worker session (one Opus review / fix); `--dispatch-timeout-ms`. */
+export const DEFAULT_DISPATCH_TIMEOUT_MS = 3 * 60 * 60_000
+/** Operator wall-clock budget per fuzz / check-kernel-review / preflight step; `--step-timeout-ms`. */
+export const DEFAULT_STEP_TIMEOUT_MS = 30 * 60_000
+/** Read-only git plumbing (rev-parse / log / diff / status) on one local worktree. */
+export const GIT_STEP_TIMEOUT_MS = 2 * 60_000
+/** Upper bound for either timeout flag: the review lane's 24h SLA (r3-05-kernel-review.md). */
+export const TIMEOUT_CEILING_MS = 24 * 60 * 60_000
+/** SIGTERM -> SIGKILL escalation grace (dispatch-worker aborts its claude child on SIGTERM). */
+export const PROCESS_KILL_GRACE_MS = 3_000
+/** `timeout(1)` convention for a child killed by its wall-clock bound. */
+export const TIMEOUT_EXIT_CODE = 124
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const DONE_PREFIX = '[kernel-redblue] DONE'
 
@@ -79,6 +96,9 @@ Options:
   --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
                           Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
                           and approval requires check-kernel-review.ts --list-pending to report it closed.
+  --dispatch-timeout-ms <n>  Hard wall clock per dispatch-worker session (default ${DEFAULT_DISPATCH_TIMEOUT_MS}).
+  --step-timeout-ms <n>   Hard wall clock per fuzz / gate step (default ${DEFAULT_STEP_TIMEOUT_MS}).
+                          Both max ${TIMEOUT_CEILING_MS}; a timeout stops the loop with status=timeout (exit 1).
   --log-dir <dir>         Loop log directory (must be outside the worktree).
   --dry-run               Print the JSON plan; spawn nothing, write nothing.
   -h, --help              Show this help.
@@ -98,7 +118,7 @@ export class RedBlueUsageError extends Error {
 const VALUE_FLAGS = new Map([
   ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'],
   ['--fuzz-test', 'fuzzTest'], ['--max-fuzz-fixes', 'maxFuzzFixes'], ['--reviewer-model', 'reviewerModel'], ['--log-dir', 'logDir'],
-  ['--review-id', 'reviewId'],
+  ['--review-id', 'reviewId'], ['--dispatch-timeout-ms', 'dispatchTimeoutMs'], ['--step-timeout-ms', 'stepTimeoutMs'],
 ])
 
 function parseIntFlag(flag, raw, min, max) {
@@ -113,6 +133,7 @@ export function parseArgs(argv) {
   const opts = {
     worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
     maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
+    dispatchTimeoutMs: DEFAULT_DISPATCH_TIMEOUT_MS, stepTimeoutMs: DEFAULT_STEP_TIMEOUT_MS,
     dryRun: false, help: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -141,6 +162,8 @@ export function parseArgs(argv) {
   }
   opts.maxRounds = parseIntFlag('--max-rounds', opts.maxRounds, 1, MAX_ROUNDS_CAP)
   opts.maxFuzzFixes = parseIntFlag('--max-fuzz-fixes', opts.maxFuzzFixes, 0, 10)
+  opts.dispatchTimeoutMs = parseIntFlag('--dispatch-timeout-ms', opts.dispatchTimeoutMs, 1, TIMEOUT_CEILING_MS)
+  opts.stepTimeoutMs = parseIntFlag('--step-timeout-ms', opts.stepTimeoutMs, 1, TIMEOUT_CEILING_MS)
   if (isAbsolute(opts.fuzzTest) || opts.fuzzTest.split(/[\\/]/).includes('..')) {
     throw new RedBlueUsageError(`--fuzz-test must be a worktree-relative path, got "${opts.fuzzTest}"`)
   }
@@ -333,8 +356,12 @@ export function buildAuthorPrompt({ base, round, findings = [], gateFailures = [
 // ------------------------------------------------------------------------------------------------
 // Process + filesystem helpers
 // ------------------------------------------------------------------------------------------------
-/** Default runner: spawn, tee full output to `logPath`, keep the last OUTPUT_TAIL_BYTES in memory. */
-export function runProcess(command, args, { cwd, env = process.env, logPath } = {}) {
+/**
+ * Default runner: spawn, tee full output to `logPath`, keep the last OUTPUT_TAIL_BYTES in memory. `timeoutMs` is a hard
+ * wall clock: SIGTERM, SIGKILL after PROCESS_KILL_GRACE_MS, and the promise settles at the SIGKILL even if a grandchild
+ * still holds the output pipes. Resolves `{ code, output, timedOut }` (`code` TIMEOUT_EXIT_CODE when timed out).
+ */
+export function runProcess(command, args, { cwd, env = process.env, logPath, timeoutMs } = {}) {
   return new Promise((resolvePromise) => {
     let tail = ''
     const keep = (chunk) => {
@@ -346,15 +373,56 @@ export function runProcess(command, args, { cwd, env = process.env, logPath } = 
     try {
       child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (err) {
-      resolvePromise({ code: 127, output: `spawn failed: ${err?.message ?? err}` })
+      resolvePromise({ code: 127, output: `spawn failed: ${err?.message ?? err}`, timedOut: false })
       return
     }
+    let timedOut = false
+    let settled = false
+    let killTimer = null
+    const settle = (res) => {
+      if (settled) return
+      settled = true
+      clearTimeout(wallTimer)
+      clearTimeout(killTimer)
+      resolvePromise(res)
+    }
+    const timeoutResult = () => ({
+      code: TIMEOUT_EXIT_CODE, timedOut: true,
+      output: `${tail}\n[kernel-redblue] ${basename(String(command))} timed out after ${timeoutMs}ms`
+        + ` (SIGTERM, SIGKILL after ${PROCESS_KILL_GRACE_MS}ms)`,
+    })
+    const wallTimer = timeoutMs > 0
+      ? setTimeout(() => {
+        timedOut = true
+        child.kill('SIGTERM')
+        killTimer = setTimeout(() => {
+          child.kill('SIGKILL')
+          child.stdout.destroy()
+          child.stderr.destroy()
+          settle(timeoutResult())
+        }, PROCESS_KILL_GRACE_MS)
+      }, timeoutMs)
+      : null
     child.stdout.on('data', keep)
     child.stderr.on('data', keep)
-    child.on('error', (err) => resolvePromise({ code: 127, output: `${tail}\nspawn failed: ${err?.message ?? err}` }))
-    child.on('close', (code, signal) => resolvePromise({ code: code ?? (signal ? 128 : 1), output: tail }))
+    child.on('error', (err) => settle({ code: 127, output: `${tail}\nspawn failed: ${err?.message ?? err}`, timedOut: false }))
+    child.on('close', (code, signal) => {
+      settle(timedOut ? timeoutResult() : { code: code ?? (signal ? 128 : 1), output: tail, timedOut: false })
+    })
   })
 }
+
+/** A bounded loop step that timed out or (git) exited non-zero: the loop stops fail-closed with this diagnostic. */
+export class RedBlueStepError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.name = 'RedBlueStepError'
+    this.status = status
+  }
+}
+
+/** `exited <n>` or `timed out after <ms>ms` for gate-failure diagnostics. */
+const describeExit = (res, timeoutMs) => (res.timedOut ? `timed out after ${timeoutMs}ms` : `exited ${res.code}`)
 
 export function resolveDispatchCommand(env = process.env) {
   const bin = env.KOVO_REDBLUE_DISPATCH_BIN?.trim() || join(SCRIPT_DIR, 'dispatch-worker.mjs')
@@ -392,6 +460,7 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
   return {
     tool: 'kernel-redblue-loop', worktree, base: opts.base, bypassId: opts.bypassId, maxRounds: opts.maxRounds,
     maxFuzzFixes: opts.maxFuzzFixes, reviewerModel: opts.reviewerModel, reviewId: opts.reviewId ?? null, logDir,
+    timeoutsMs: { dispatch: opts.dispatchTimeoutMs, step: opts.stepTimeoutMs, git: GIT_STEP_TIMEOUT_MS },
     corpusCase: `${CORPUS_DIR}/${opts.bypassId}.json`,
     fuzzGate: { command: process.execPath, args: ['--test', opts.fuzzTest], cwd: worktree },
     reviewer: { command: dispatch.command, args: dispatchArgs('review') },
@@ -419,7 +488,8 @@ export function formatDone({ status, exitCode, rounds, head, logPath, lines = []
 }
 
 /**
- * Run the loop. `deps.run(command, args, { cwd, env, logPath })` -> `Promise<{ code, output }>` is injectable for tests;
+ * Run the loop. `deps.run(command, args, { cwd, env, logPath, timeoutMs })` -> `Promise<{ code, output, timedOut? }>` is
+ * injectable for tests;
  * `deps.readFile` / `deps.now` / `deps.stdout` / `deps.stderr` / `deps.env` likewise.
  */
 export async function runRedBlueLoop(options, deps = {}) {
@@ -463,11 +533,22 @@ export async function runRedBlueLoop(options, deps = {}) {
   const logPath = join(logDir, 'loop.jsonl')
   const event = (kind, data = {}) => appendFileSync(logPath, `${JSON.stringify({ t: new Date(now()).toISOString(), kind, ...data })}\n`)
   const note = (text) => stderr.write(`[kernel-redblue] ${text}\n`)
-  const git = async (args) => (await run('git', args, { cwd: worktree, env })).output.trim()
-  const head = async () => (await git(['rev-parse', '--short', 'HEAD'])) || null
+  /** Fail closed: a hung or failing git read must never be mistaken for "no commits / clean tree / no files". */
+  const git = async (args) => {
+    const res = await run('git', args, { cwd: worktree, env, timeoutMs: GIT_STEP_TIMEOUT_MS })
+    if (res.timedOut) throw new RedBlueStepError(`git ${args[0]} timed out after ${GIT_STEP_TIMEOUT_MS}ms in ${worktree}`, 'timeout')
+    if (res.code !== 0) throw new RedBlueStepError(`git ${args[0]} exited ${res.code}: ${sanitizeText(res.output, 200)}`, 'error')
+    return res.output.trim()
+  }
+  /** Best-effort HEAD for the DONE line only (`-` when unreadable); never gates a verdict. */
+  const head = async () => {
+    const res = await run('git', ['rev-parse', '--short', 'HEAD'], { cwd: worktree, env, timeoutMs: GIT_STEP_TIMEOUT_MS })
+    return res.code === 0 && !res.timedOut ? res.output.trim() || null : null
+  }
   const dispatch = resolveDispatchCommand(env)
   event('start', {
     worktree, base: opts.base, bypassId: opts.bypassId, reviewId: opts.reviewId ?? null, maxRounds: opts.maxRounds, fuzzTest: opts.fuzzTest,
+    dispatchTimeoutMs: opts.dispatchTimeoutMs, stepTimeoutMs: opts.stepTimeoutMs,
   })
   note(`start worktree=${worktree} base=${opts.base} bypass-id=${opts.bypassId} max-rounds=${opts.maxRounds} log=${logPath}`)
 
@@ -488,14 +569,22 @@ export async function runRedBlueLoop(options, deps = {}) {
       '--log', join(logDir, `${tag}.dispatch.log`), ...(role === 'review' ? ['--no-preamble'] : [])]
     note(`round ${round}: dispatch ${role === 'review' ? 'independent Reviewer' : 'Author'} Opus`)
     const res = await run(dispatch.command, args, {
-      cwd: worktree, logPath: join(logDir, `${tag}.stdout.log`),
+      cwd: worktree, logPath: join(logDir, `${tag}.stdout.log`), timeoutMs: opts.dispatchTimeoutMs,
       env: { ...env, KOVO_REDBLUE_ROLE: role === 'review' ? 'reviewer' : 'author', KOVO_REDBLUE_ROUND: String(round), ...extraEnv },
     })
     const summary = parseDispatchSummary(res.output)
-    event('dispatch', { role, round, code: res.code, status: summary.status })
-    return { code: res.code, output: res.output, summary }
+    const timedOut = res.timedOut === true
+    event('dispatch', { role, round, code: res.code, status: summary.status, timedOut })
+    return { code: res.code, output: res.output, summary, timedOut, stdoutLog: join(logDir, `${tag}.stdout.log`) }
   }
   const dispatchOutcome = async (role, round, res) => {
+    if (res.timedOut) {
+      return finish('timeout', 1, [
+        `${role} dispatch timed out after ${opts.dispatchTimeoutMs}ms in round ${round} (--dispatch-timeout-ms);`
+          + ' child killed, worktree preserved.',
+        `log: ${res.stdoutLog}`,
+      ])
+    }
     if (res.code === HANDOFF_EXIT_CODE) {
       return finish('handoff', HANDOFF_EXIT_CODE, [
         `${role} dispatch exited ${HANDOFF_EXIT_CODE} (safety stop / model handoff) in round ${round}; worktree preserved untouched.`,
@@ -512,8 +601,13 @@ export async function runRedBlueLoop(options, deps = {}) {
   /** Pre-round fuzz gate with bounded Author fix attempts (never spends a review round on a red fuzzer). */
   const fuzzGate = async (round) => {
     for (let attempt = 0; ; attempt++) {
-      const res = await run(process.execPath, ['--test', opts.fuzzTest], { cwd: worktree, env, logPath: join(logDir, `fuzz-r${round}-${attempt}.log`) })
-      event('fuzz', { round, attempt, code: res.code })
+      const res = await run(process.execPath, ['--test', opts.fuzzTest],
+        { cwd: worktree, env, logPath: join(logDir, `fuzz-r${round}-${attempt}.log`), timeoutMs: opts.stepTimeoutMs })
+      event('fuzz', { round, attempt, code: res.code, timedOut: res.timedOut === true })
+      if (res.timedOut) {
+        const why = `fuzz gate node --test ${opts.fuzzTest} timed out after ${opts.stepTimeoutMs}ms (--step-timeout-ms) in round ${round}`
+        return finish('timeout', 1, [why])
+      }
       if (res.code === 0) { note(`round ${round}: fuzz gate green`); return null }
       const failure = summarizeTestFailure(res.output)
       note(`round ${round}: fuzz gate RED (${failure.length} line(s)); ${attempt < opts.maxFuzzFixes ? 'dispatching Author fix' : 'no fix attempts left'}`)
@@ -547,11 +641,16 @@ export async function runRedBlueLoop(options, deps = {}) {
     if (foreign.length > 0) fail(`reviewer commits touched non-parity files (independence breach): ${foreign.slice(0, 5).join(', ')}`)
     const dirty = (await git(['status', '--porcelain', '--untracked-files=no'])).split('\n').filter(Boolean)
     if (dirty.length > 0) fail(`worktree has ${dirty.length} uncommitted tracked change(s)`)
-    const review = await run(process.execPath, ['scripts/check-kernel-review.ts', '--base', opts.base], { cwd: worktree, env, logPath: join(logDir, `check-kernel-review-r${reviewRounds}.log`) })
-    if (review.code !== 0) fail(`check-kernel-review.ts --base ${opts.base} exited ${review.code}`)
+    const review = await run(process.execPath, ['scripts/check-kernel-review.ts', '--base', opts.base],
+      { cwd: worktree, env, logPath: join(logDir, `check-kernel-review-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
+    if (review.code !== 0) fail(`check-kernel-review.ts --base ${opts.base} ${describeExit(review, opts.stepTimeoutMs)}`)
     if (opts.reviewId) for (const f of await postReviewClosureFailures()) fail(f)
-    const preflight = await run('bash', ['scripts/worker-gate.sh', '--preflight'], { cwd: worktree, env, logPath: join(logDir, `preflight-r${reviewRounds}.log`) })
-    if (preflight.code !== 0) fail(`worker-gate.sh --preflight exited ${preflight.code}: ${summarizeTestFailure(preflight.output, 4).join(' | ') || 'see log'}`, true)
+    const preflight = await run('bash', ['scripts/worker-gate.sh', '--preflight'],
+      { cwd: worktree, env, logPath: join(logDir, `preflight-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
+    if (preflight.code !== 0) {
+      const why = summarizeTestFailure(preflight.output, 4).join(' | ') || 'see log'
+      fail(`worker-gate.sh --preflight ${describeExit(preflight, opts.stepTimeoutMs)}: ${why}`, true)
+    }
     event('approval_gates', { round: reviewRounds, failures: failures.length })
     return { failures, preflightOnly: failures.length > 0 && preflightOnly }
   }
@@ -559,12 +658,13 @@ export async function runRedBlueLoop(options, deps = {}) {
   /** The gate's own backlog scan is the closure authority: the review must be listed CLOSED at HEAD. */
   const postReviewClosureFailures = async () => {
     const res = await run(process.execPath, ['scripts/check-kernel-review.ts', '--list-pending', '--json'],
-      { cwd: worktree, env, logPath: join(logDir, `list-pending-r${reviewRounds}.log`) })
+      { cwd: worktree, env, logPath: join(logDir, `list-pending-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
     const start = res.output.search(/^\{$/m)
     let scan = null
     try { scan = start >= 0 ? JSON.parse(res.output.slice(start)) : null } catch { scan = null }
     if (res.code !== 0 || !scan || !Array.isArray(scan.closed) || !Array.isArray(scan.open)) {
-      return [`check-kernel-review.ts --list-pending --json exited ${res.code} without a parseable scan (closure unverified)`]
+      const exit = describeExit(res, opts.stepTimeoutMs)
+      return [`check-kernel-review.ts --list-pending --json ${exit} without a parseable scan (closure unverified)`]
     }
     if (scan.closed.some((e) => e?.reviewId === opts.reviewId)) return []
     const open = scan.open.find((e) => e?.reviewId === opts.reviewId)
@@ -573,49 +673,61 @@ export async function runRedBlueLoop(options, deps = {}) {
     return [`post-review ${opts.reviewId} is still OPEN at HEAD${why ? `: ${why}` : ''}`]
   }
 
-  let reviewerNotes = []
-  let lastFindings = []
-  for (let round = 1; round <= opts.maxRounds; round++) {
-    const fuzzStop = await fuzzGate(round)
-    if (fuzzStop) return fuzzStop
-    reviewRounds = round
-    const preReviewHead = (await git(['rev-parse', 'HEAD'])) || 'HEAD'
-    const verdictFile = join(logDir, `review-r${round}.verdict.json`)
-    const reviewer = await runDispatch('review', round, buildReviewerPrompt({
-      base: opts.base, bypassId: opts.bypassId, round, maxRounds: opts.maxRounds, verdictFile, reviewerModel: opts.reviewerModel,
-      reviewId: opts.reviewId, priorGateFailures: reviewerNotes,
-    }), { KOVO_REDBLUE_VERDICT_FILE: verdictFile })
-    const reviewStop = await dispatchOutcome('reviewer', round, reviewer)
-    if (reviewStop) return reviewStop
-    let verdictFileText = ''
-    try { verdictFileText = readFile(verdictFile) } catch { /* fall back to the dispatch summary */ }
-    const verdict = parseVerdict({ verdictFileText, stdoutText: reviewer.output })
-    event('verdict', { round, verdict: verdict?.verdict ?? null, findings: verdict?.findings.length ?? 0, source: verdict?.source ?? null })
-    if (!verdict) return finish('no_verdict', 1, [`round ${round}: reviewer produced no VERDICT (verdict file or VERDICT: line); failing closed`])
-    note(`round ${round}: VERDICT ${verdict.verdict} (${verdict.findings.length} finding(s))`)
-
-    let authorPrompt
-    if (verdict.verdict === 'APPROVED') {
-      const gates = await verifyApproval(preReviewHead)
-      if (gates.failures.length === 0) return finish('approved', 0)
-      note(`round ${round}: approval failed ${gates.failures.length} independent gate(s)`)
-      if (round === opts.maxRounds) return finish('exhausted', 1, [`round ${round} approval failed the independent gate:`, ...gates.failures])
-      if (!gates.preflightOnly) { reviewerNotes = gates.failures; continue }
-      reviewerNotes = []
-      authorPrompt = buildAuthorPrompt({ base: opts.base, round, gateFailures: gates.failures, fuzzTest: opts.fuzzTest })
-    } else {
-      lastFindings = verdict.findings
-      reviewerNotes = []
-      if (round === opts.maxRounds) {
-        return finish('exhausted', 1, [`REJECTED in final round ${round}/${opts.maxRounds}; findings (sanitized):`, ...lastFindings.map(formatFinding)])
+  // A hung / failing git read (RedBlueStepError) stops the loop with a DONE line naming the step, never a silent pass.
+  try {
+    let reviewerNotes = []
+    let lastFindings = []
+    for (let round = 1; round <= opts.maxRounds; round++) {
+      const fuzzStop = await fuzzGate(round)
+      if (fuzzStop) return fuzzStop
+      reviewRounds = round
+      const preReviewHead = (await git(['rev-parse', 'HEAD'])) || 'HEAD'
+      const verdictFile = join(logDir, `review-r${round}.verdict.json`)
+      const reviewer = await runDispatch('review', round, buildReviewerPrompt({
+        base: opts.base, bypassId: opts.bypassId, round, maxRounds: opts.maxRounds, verdictFile, reviewerModel: opts.reviewerModel,
+        reviewId: opts.reviewId, priorGateFailures: reviewerNotes,
+      }), { KOVO_REDBLUE_VERDICT_FILE: verdictFile })
+      const reviewStop = await dispatchOutcome('reviewer', round, reviewer)
+      if (reviewStop) return reviewStop
+      let verdictFileText = ''
+      try { verdictFileText = readFile(verdictFile) } catch { /* fall back to the dispatch summary */ }
+      const verdict = parseVerdict({ verdictFileText, stdoutText: reviewer.output })
+      event('verdict',
+        { round, verdict: verdict?.verdict ?? null, findings: verdict?.findings.length ?? 0, source: verdict?.source ?? null })
+      if (!verdict) {
+        return finish('no_verdict', 1, [`round ${round}: reviewer produced no VERDICT (verdict file or VERDICT: line); failing closed`])
       }
-      authorPrompt = buildAuthorPrompt({ base: opts.base, round, findings: lastFindings, fuzzTest: opts.fuzzTest })
+      note(`round ${round}: VERDICT ${verdict.verdict} (${verdict.findings.length} finding(s))`)
+
+      let authorPrompt
+      if (verdict.verdict === 'APPROVED') {
+        const gates = await verifyApproval(preReviewHead)
+        if (gates.failures.length === 0) return finish('approved', 0)
+        note(`round ${round}: approval failed ${gates.failures.length} independent gate(s)`)
+        if (round === opts.maxRounds) {
+          return finish('exhausted', 1, [`round ${round} approval failed the independent gate:`, ...gates.failures])
+        }
+        if (!gates.preflightOnly) { reviewerNotes = gates.failures; continue }
+        reviewerNotes = []
+        authorPrompt = buildAuthorPrompt({ base: opts.base, round, gateFailures: gates.failures, fuzzTest: opts.fuzzTest })
+      } else {
+        lastFindings = verdict.findings
+        reviewerNotes = []
+        if (round === opts.maxRounds) {
+          const lead = `REJECTED in final round ${round}/${opts.maxRounds}; findings (sanitized):`
+          return finish('exhausted', 1, [lead, ...lastFindings.map(formatFinding)])
+        }
+        authorPrompt = buildAuthorPrompt({ base: opts.base, round, findings: lastFindings, fuzzTest: opts.fuzzTest })
+      }
+      const author = await runDispatch('author', round, authorPrompt)
+      const authorStop = await dispatchOutcome('author', round, author)
+      if (authorStop) return authorStop
     }
-    const author = await runDispatch('author', round, authorPrompt)
-    const authorStop = await dispatchOutcome('author', round, author)
-    if (authorStop) return authorStop
+    return finish('exhausted', 1, [`no approval within ${opts.maxRounds} round(s)`, ...lastFindings.map(formatFinding)])
+  } catch (err) {
+    if (err instanceof RedBlueStepError) return finish(err.status, 1, [err.message])
+    throw err
   }
-  return finish('exhausted', 1, [`no approval within ${opts.maxRounds} round(s)`, ...lastFindings.map(formatFinding)])
 }
 
 async function main() {
