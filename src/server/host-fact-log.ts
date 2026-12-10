@@ -41,6 +41,7 @@ import type {
 } from './proof-receipt.ts'
 import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts'
 import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
+import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import type { ObservedAuthCustodyFacts } from './core/http/auth-custody-facts.ts'
 import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
 
@@ -915,6 +916,36 @@ function safeJsonParse(raw: string | null | undefined): unknown {
   } catch {
     return undefined
   }
+}
+
+const decNum = (v: unknown): unknown =>
+  typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v) && Number.isFinite(+v) ? +v : v
+/**
+ * BH35 THE request-body adapter for oracle field readers: a structured, JSON-text or blank body reads as JSON;
+ * any other raw body is decoded through the Operation IR codec (form / multipart fields, query excluded; strict
+ * decimals as numbers); an undecodable, nested-keyed (`a[b]` / `a.b`), whitespace-keyed or `;`-split-ambiguous body stays opaque.
+ */
+export function decodeRequestFields(step: {
+  method: string
+  route?: string
+  pathAndQuery?: string
+  requestJson?: unknown
+  requestHeaders?: Readonly<Record<string, string>> | null
+}): unknown {
+  const raw = step.requestJson,
+    json = typeof raw === 'string' ? safeJsonParse(raw) : raw
+  if (typeof raw !== 'string' || json !== undefined || !raw.trim()) return json
+  const path = (step.route ?? step.pathAndQuery ?? '/').split('?')[0] || '/'
+  const { args } = decodeProtocolRequest({
+    method: step.method,
+    path,
+    headers: step.requestHeaders ?? {},
+    body: raw,
+  })
+  const kv = Object.entries(args)
+  return kv.length > 0 && !kv.some(([k, v]) => /[[.;\s]/.test(k) || String(v).includes(';'))
+    ? Object.fromEntries(kv.map(([k, v]) => [k, Array.isArray(v) ? v.map(decNum) : decNum(v)]))
+    : raw
 }
 
 function buildUrlString(origin: string, pathAndQuery: string, explicitUrl?: string): string {

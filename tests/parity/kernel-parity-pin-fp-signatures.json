@@ -923,8 +923,21 @@
     "v8-m2-claude-bypass-review-fp"
   ],
   "terminal_impact/v8_oracle_economic_conservation": [
+    "bh35-form-body-race-deposits-conserved-fp",
+    "bh35-form-whitespace-key-fold-fp",
     "blk-p1-post-probe-denied-control-forged-credit-fp",
     "mk-c4b-unresolvable-econ-action-fp",
+    "r305-bh35-bracket-form-key-fp",
+    "r305-bh35-dotted-form-key-fp",
+    "r305-bh35-form-action-flag-credit-fp",
+    "r305-bh35-form-funding-source-topup-fp",
+    "r305-bh35-form-semicolon-separator-fp",
+    "r305-bh35-json-string-sibling-credit-fp",
+    "r305-bh35-multipart-mixedcase-fp",
+    "r305-bh35-nested-credit-object-fp",
+    "r305-bh35-scalar-json-body-fp",
+    "r305-bh35-untyped-form-body-fp",
+    "r305-bh35-unread-sibling-credit-fp",
     "r9-kernel-econ-guard-opus-bypass-fp"
   ],
   "terminal_impact/v8_oracle_parser_cache_differential": [
