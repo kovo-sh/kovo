@@ -1,7 +1,7 @@
 /**
  * Prove-host wire dispatch (`layer: verify`): one brokered `kovo.http` exchange (mint substitution on
- * egress, scope pinning, custody stamping, round recording), the mandatory anonymous control replay, and
- * brokered `kovo.ws` conversations.
+ * egress, scope pinning, custody stamping, round recording), the mandatory anonymous control replay (an anonymous
+ * WebSocket upgrade for a `kovo.ws` probe), and brokered `kovo.ws` conversations.
  */
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -217,6 +217,8 @@ export async function ensureAnonControl(
   afterProbe = false,
   keepSecret?: string,
 ): Promise<void> {
+  // A `kovo.ws` probe's control is an anonymous WebSocket upgrade of its own plan, never an HTTP request.
+  if (probe.method === WS_METHOD) return ensureWsAnonControl(core, state, probe, afterProbe, keepSecret)
   const targetMethod = (methodOverride ?? probe.method).toUpperCase()
   // Multiplexed endpoints (GraphQL, tRPC, Server Actions) share one URL: only an anon call of the probe's own
   // canonical operation counts, so an earlier anonymous login on `POST /graphql` never suppresses the control.
@@ -268,7 +270,12 @@ export async function runProveWebsocket(
   state: RoundState,
 ): Promise<CodingProveWsOutcome> {
   core.onCounter?.('coding_prove.ws.calls')
-  const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
+  const usedHandles = new Set<string>()
+  // Every outbound piece (URL, headers, frames) resolves here: its handles are the conversation's custody set.
+  const resolve = (t: string): string => {
+    for (const handle of extractHandles(t, state.mints)) usedHandles.add(handle)
+    return replaceHandlesRaw(t, state.mints)
+  }
   const input = normalizeProveWsCall(...args) // (persona, req) | ({ persona?, ... }); misuse fails closed
   // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
   let persona: string
@@ -299,11 +306,15 @@ export async function runProveWebsocket(
     const msg = err instanceof Error ? err.message : String(err)
     throw new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${transportReasonCodeOf(err)}`)
   }
-  recordWebsocketExchange(core, state, persona, input, req, res)
+  const recorded = recordWebsocketExchange(core, state, persona, input, req, res, usedHandles)
+  wsInputsOf(state).set(recorded.exchangeId, { ...input, persona })
   return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
 }
 
-/** Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag). */
+/**
+ * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag) carrying the
+ * handles its outbound pieces substituted; a canary it carried is owner-attributed exactly like a `kovo.http` write.
+ */
 function recordWebsocketExchange(
   core: ProveHostCore,
   state: RoundState,
@@ -311,7 +322,8 @@ function recordWebsocketExchange(
   input: CodingProveWsInput,
   req: Parameters<CodingProveWsSend>[1],
   res: Awaited<ReturnType<CodingProveWsSend>>,
-): void {
+  usedHandles: ReadonlySet<string>,
+): RecordedRoundExchange {
   const frames = (dir: 'sent' | 'received') =>
     (res.frames ?? []).filter(f => f.direction === dir).map(f => f.data)
   const [sentFrames, receivedFrames] = [frames('sent'), frames('received')]
@@ -319,14 +331,25 @@ function recordWebsocketExchange(
   const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
+  const exchangeId = `${core.runId}:r${state.round}:ws${seq}`
+  const status = res.upgradeStatus ?? 0
+  // A 101 upgrade is the accepted conversation; a refused upgrade keeps its status (never owner-attributed).
+  attributeCanaryMints(state.canaries, usedHandles, {
+    ...pInfo,
+    persona,
+    exchangeId,
+    seq,
+    ...(res.connected ? {} : { status }),
+    ...(input.role ? { roleTag: input.role } : {}),
+  })
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
   const { [EXCHANGE_ID_HEADER]: _targetExchangeId, ...upgradeHeaders } = res.upgradeHeaders ?? {}
-  state.exchanges.push({
-    exchangeId: `${core.runId}:r${state.round}:ws${seq}`,
+  const recorded: RecordedRoundExchange = {
+    exchangeId,
     seq,
     origin: req.origin,
-    method: 'WS',
+    method: WS_METHOD,
     path: url.pathname,
     pathAndQuery: req.pathAndQuery,
     query: queryRecordOf(url),
@@ -336,7 +359,7 @@ function recordWebsocketExchange(
     requestHeaders: {},
     requestBody: sent || undefined,
     requestJson: framesJsonOf(sentFrames),
-    status: res.upgradeStatus ?? 0,
+    status,
     responseHeaders: upgradeHeaders,
     responseBody: received,
     responseJson: framesJsonOf(receivedFrames),
@@ -345,21 +368,118 @@ function recordWebsocketExchange(
     actorRole: pInfo.role,
     credentialFingerprint: credentialFingerprintOf(core, persona),
     ...(input.role ? { roleTag: input.role } : {}),
-    usedHandles: [],
-  })
+    usedHandles: [...usedHandles],
+  }
+  state.exchanges.push(recorded)
+  return recorded
 }
+
+/**
+ * The anonymous control of a `kovo.ws` probe (`kovo.http` control parity): the probe's own conversation re-planned
+ * without persona, its URL and framing headers byte-identical (credential / bypass header names stripped), every
+ * host-minted secret blanked from its frames (except `keepSecret`, the probe's own mutation canary), upgraded via
+ * `wsSend(null, ...)` and recorded as an `anon` WS exchange. A failed upgrade is counted, never silent; settlement still judges the missing control.
+ */
+async function ensureWsAnonControl(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  afterProbe: boolean,
+  keepSecret: string | undefined,
+): Promise<void> {
+  const hasAnon = state.exchanges.some(
+    e =>
+      e.actorPersona === ANONYMOUS_PERSONA &&
+      e.method === WS_METHOD &&
+      (!afterProbe || e.seq > probe.seq) &&
+      e.pathAndQuery === probe.pathAndQuery,
+  )
+  if (hasAnon) return
+  const planned = wsInputsByRound.get(state)?.get(probe.exchangeId)
+  if (planned === undefined) {
+    core.onCounter?.('coding_prove.anon_control_failed.ws_unplanned')
+    return
+  }
+  const { persona: _persona, role: _role, headers, ...conversation } = planned
+  const stripped = headers
+    ? attestedAnonReplayHeaders(headers, undefined, AUTH_OR_BYPASS_HEADER_RE).headers
+    : {}
+  const input: CodingProveWsInput = {
+    ...conversation,
+    ...(Object.keys(stripped).length > 0 ? { headers: stripped } : {}),
+    role: 'anon',
+  }
+  const scope = { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins }
+  const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
+  const blank = (t: string): string => blankMintedSecrets(resolve(t), state, keepSecret) ?? ''
+  core.onCounter?.('coding_prove.anon_control.ws_upgrade')
+  try {
+    const signal = effectiveRoundSignal(state.signal)
+    if (signal.aborted) {
+      throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
+    }
+    const wsSend = boundWebsocketSendOf(core.ws)
+    const { origin, pathAndQuery, headers: framing } = planProveWebsocket(input, scope, resolve)
+    const req: BrokerWsRequest = {
+      ...planProveWebsocket(input, scope, blank),
+      origin,
+      pathAndQuery,
+      ...(framing ? { headers: framing } : {}),
+    }
+    const res = await wsSend(null, req)
+    recordWebsocketExchange(core, state, ANONYMOUS_PERSONA, input, req, res, new Set())
+  } catch (err) {
+    const transport = err instanceof ProveHttpTransportError || err instanceof ProveWsRequestError
+    core.onCounter?.(`coding_prove.anon_control_failed.${transport ? 'transport' : 'error'}`)
+  }
+}
+
+type BrokerWsRequest = Parameters<CodingProveWsSend>[1]
+
+/** Recorded-exchange method of a `kovo.ws` conversation. */
+const WS_METHOD = 'WS'
 
 /** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
+/** Each round's `kovo.ws` inputs by recorded exchange id (dropped with the round): the anonymous control's plan. */
+const wsInputsByRound = new WeakMap<RoundState, Map<string, CodingProveWsInput>>()
+
+function wsInputsOf(state: RoundState): Map<string, CodingProveWsInput> {
+  const held = wsInputsByRound.get(state)
+  if (held) return held
+  const fresh = new Map<string, CodingProveWsInput>()
+  wsInputsByRound.set(state, fresh)
+  return fresh
+}
+
 /**
- * Per-frame JSON of one direction: a lone frame -> its JSON value, several -> the array of per-frame values
- * (frames are separate messages, never one newline-joined document). Any non-JSON frame -> `undefined`.
+ * JSON of one direction: a lone JSON frame -> its value. Otherwise, when every frame is one JSON document or a run
+ * of newline-delimited JSON lines -> `{ frames: [...] }` (per message / line, in order: separate messages, never one
+ * joined document). Any non-JSON frame or line -> `undefined`.
  */
 function framesJsonOf(texts: readonly string[]): unknown {
-  if (texts.length <= 1) return tryParseJson(texts[0])
-  const parsed = texts.map(text => tryParseJson(text))
-  return parsed.includes(undefined) ? undefined : parsed
+  if (texts.length === 0) return undefined
+  if (texts.length === 1) {
+    const lone = tryParseJson(texts[0])
+    if (lone !== undefined) return lone
+  }
+  const values: unknown[] = []
+  for (const text of texts) {
+    const whole = tryParseJson(text)
+    if (whole !== undefined) {
+      values.push(whole)
+      continue
+    }
+    const lines = text.split('\n').filter(line => line.trim().length > 0)
+    if (lines.length === 0) return undefined
+    for (const line of lines) {
+      const value = tryParseJson(line)
+      if (value === undefined) return undefined
+      values.push(value)
+    }
+  }
+  return { frames: values }
 }
 
 /** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */
