@@ -1,5 +1,6 @@
 /** C21 privilege-tier lattice + syntax-only deny-gate shapes (split from `sink-callgraph-binder.ts`); a resource-binding
- * gate consumes a principal / context root AND a caller target, and input / schema validators never gate. */
+ * gate consumes a principal / context root AND a caller target, and input / schema validators never gate. Also owns the
+ * weak-deny-gate excision ({@link residualDenyText}) and builder-chain handler unwrap ({@link unwrapHandler}). */
 import ts from 'typescript'
 /** Ordered privilege tiers (weakest first): `public < authenticated < tenant_member < tenant_admin_or_owner < step_up_mfa`. */
 const TIER_RANK = {
@@ -360,4 +361,78 @@ export function denyGateShape(
   }
   visit(scopeOf(c))
   return tested ? { shape: 'lookup', bindsResource } : undefined
+}
+/** Every deny gate under `root` with the {@link lookupCallEvidence} of the presence-tested local (else none). */
+function denyGates(root: ts.Node): Array<{ gate: ts.IfStatement; evidence: GuardEvidence[] }> {
+  const inits = new Map<string, ts.Expression>()
+  const out: Array<{ gate: ts.IfStatement; evidence: GuardEvidence[] }> = []
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer)
+      inits.set(n.name.text, stripTrivia(n.initializer))
+    if (ts.isIfStatement(n) && denies(n.thenStatement)) {
+      // Only presence of a LOOKED-UP ROW is interpretable; a decision call inside the condition is opaque policy.
+      const op = presenceOperand(n.expression)
+      const src = op && ts.isIdentifier(op) ? inits.get(op.text) : undefined
+      out.push({
+        gate: n,
+        evidence: src && ts.isCallExpression(src) ? lookupCallEvidence(src) : [],
+      })
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(root)
+  return out
+}
+
+/**
+ * Residual handler text once every WEAK deny gate (`authenticated` / `tenant_member` tier: lookup evidence plus each
+ * identifier / string literal ranked only on `ladder`) is excised; what survives stays a veto for the caller.
+ */
+export function residualDenyText(body: string, ladder: RoleLadder): string {
+  const sf = ts.createSourceFile('deny.ts', body, ts.ScriptTarget.Latest, true)
+  let out = '',
+    at = 0
+  for (const g of denyGates(sf)) {
+    const roles: GuardEvidence[] = []
+    const visit = (n: ts.Node): void => {
+      if (ts.isIdentifier(n) || ts.isStringLiteralLike(n))
+        roles.push({ kind: 'role', token: n.text })
+      ts.forEachChild(n, visit)
+    }
+    visit(g.gate)
+    const tier = privilegeTierOf([...roles, ...g.evidence], ladder)
+    const start = g.gate.getStart(sf)
+    if (start < at || (tier !== 'authenticated' && tier !== 'tenant_member')) continue
+    out += body.slice(at, start)
+    at = g.gate.getEnd()
+  }
+  return out + body.slice(at)
+}
+
+/** Last function argument of a call / builder chain (`client.schema(s).action(async () => ...)` -> the arrow). */
+export function unwrapHandler(e: ts.Node | undefined): ts.FunctionLikeDeclaration | undefined {
+  let cur: ts.Node | undefined = e
+  // Every step moves to a strict sub-node (expression / last argument / receiver), so AST depth bounds the walk.
+  while (cur) {
+    if (isFn(cur)) return cur
+    if (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isAwaitExpression(cur)) {
+      cur = cur.expression
+      continue
+    }
+    if (!ts.isCallExpression(cur)) return undefined
+    const fnArg = [...cur.arguments]
+      .reverse()
+      .find(
+        (a): a is ts.ArrowFunction | ts.FunctionExpression =>
+          ts.isArrowFunction(a) || ts.isFunctionExpression(a),
+      )
+    if (fnArg) return fnArg
+    const last = cur.arguments[cur.arguments.length - 1]
+    if (last && ts.isCallExpression(last)) {
+      cur = last
+      continue
+    }
+    cur = ts.isPropertyAccessExpression(cur.expression) ? cur.expression.expression : undefined
+  }
+  return undefined
 }

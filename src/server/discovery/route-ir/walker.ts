@@ -9,6 +9,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import type { RouteIRBudget, RouteIRSourceFile, RouteIRTruncation } from './types.ts'
 
 // kovo-cap: physical:ROUTE_IR_WALK_OOM_GUARD
@@ -25,6 +26,12 @@ export const DEFAULT_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
   maxTotalBytes: MAX_ROUTE_IR_TOTAL_BYTES,
   maxDepth: MAX_ROUTE_IR_WALK_DEPTH,
   maxRecords: MAX_ROUTE_IR_RECORDS,
+})
+
+/** The `declared_spec` walk: the shared ceilings with the registered declared-document per-file ceiling. */
+export const DECLARED_SPEC_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
+  ...DEFAULT_ROUTE_IR_BUDGET,
+  maxFileBytes: DECLARED_SPEC_MAX_FILE_BYTES,
 })
 
 /** JS/TS only: the sole `source` consumer (`'use server'` declarations) is a JS/TS-only directive. */
@@ -45,11 +52,21 @@ export interface RouteIRWalkResult {
 
 /**
  * Which files a walk admits: `source` = parseable JS/TS sources (declarations, minified bundles excluded);
- * `declared_spec` = JSON / YAML documents that may declare an API (OpenAPI / Swagger).
+ * `declared_spec` = JSON / YAML documents carrying an OpenAPI / Swagger version marker (walked under
+ * {@link DECLARED_SPEC_ROUTE_IR_BUDGET}).
  */
 export type RouteIRFileKind = 'source' | 'declared_spec'
 
 const DECLARED_SPEC_EXTS: readonly string[] = ['.json', '.yaml', '.yml']
+/** Version marker of an OpenAPI 3.x / Swagger 2.0 document (JSON or YAML key followed by a version literal). */
+const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*["']?\d/m
+
+/**
+ * Whether a read file's content is kept: every `source` file; a `declared_spec` file only when it carries a spec
+ * version marker, so non-spec JSON / YAML (lockfiles, fixtures, dashboards) never holds the total byte budget.
+ */
+const retainsContent = (kind: RouteIRFileKind, content: string): boolean =>
+  kind === 'source' || SPEC_VERSION_MARKER_RE.test(content)
 
 function isRouteIRPath(path: string, kind: RouteIRFileKind): boolean {
   if (path.includes('.min.') || path.split('/').some(seg => PRUNED_DIRS.has(seg))) return false
@@ -239,10 +256,14 @@ export function walkRouteIRFiles(
       let size: number
       try { size = statSync(join(abs, entry.name)).size } catch (error) { acc.noteUnreadable(fsErrorCode(error)); continue }
       if (!acc.admit(size)) continue
-      try { acc.files.push({ path: rel, content: readFileSync(join(abs, entry.name), 'utf8') }) } catch (error) {
+      let content: string
+      try { content = readFileSync(join(abs, entry.name), 'utf8') } catch (error) {
         acc.refund(size)
         acc.noteUnreadable(fsErrorCode(error))
+        continue
       }
+      if (retainsContent(kind, content)) acc.files.push({ path: rel, content })
+      else acc.refund(size)
     }
   }
   visit('', 0, [])
@@ -264,6 +285,7 @@ export function selectRouteIRFiles(
     const path = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
     if (!isRouteIRPath(path, kind)) continue
     if (path.split('/').length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
+    if (!retainsContent(kind, file.content)) continue
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })
   }
   return { files: acc.files, truncated: acc.truncations() }
