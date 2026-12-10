@@ -5,7 +5,7 @@
  */
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { encodeWsFramesJson } from '../../protocol/operation-ir.ts'
+import { encodeWsFramesJson, joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
@@ -308,6 +308,7 @@ export async function runProveWebsocket(
 /**
  * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag) carrying the
  * handles its outbound pieces substituted; a canary it carried is owner-attributed exactly like a `kovo.http` write.
+ * Bodies are the joined frame texts; `requestJson` / `responseJson` carry the frame boundaries (`encodeWsFramesJson`).
  */
 function recordWebsocketExchange(
   core: ProveHostCore,
@@ -321,7 +322,7 @@ function recordWebsocketExchange(
   const frames = (dir: 'sent' | 'received') =>
     (res.frames ?? []).filter(f => f.direction === dir).map(f => f.data)
   const [sentFrames, receivedFrames] = [frames('sent'), frames('received')]
-  const [sent, received] = [sentFrames.join('\n'), receivedFrames.join('\n')]
+  const [sent, received] = [joinWsFrameTexts(sentFrames), joinWsFrameTexts(receivedFrames)]
   const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
