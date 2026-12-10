@@ -6,10 +6,19 @@ import { assertLocalLabAllowed } from '../../src/server/lab-runner.ts'
 import type { CodeAuditorBackendConfig } from '../../src/server/engine/code-auditor-backend.ts'
 import {
   AUDITOR_BACKEND_HELP,
+  assertAuditorBackendFlagsSupported,
   isAuditorBackendFlag,
   resolveAuditorBackendFlags,
   type AuditorBackendFlags,
 } from './cli-auditor-backend-args.ts'
+
+/** `--budget-requests` defaults and the one CLI ceiling (the parser bound; the run row is never clamped below it). */
+export const CLI_DEFAULT_BUDGET_REQUESTS = 4_000
+export const CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS = 10_000
+export const CLI_MAX_BUDGET_REQUESTS = 25_000
+/** `--lab-port` / `--lab-health` defaults for a CLI-booted `--local-lab` stack. */
+export const CLI_DEFAULT_LAB_PORT = 8080
+export const CLI_DEFAULT_LAB_HEALTH_PATH = '/health'
 
 export type FailOnSeverity = 'critical' | 'high' | 'medium' | 'low'
 
@@ -71,13 +80,14 @@ export function formatCliHelp(): string {
     '                             "headers":{"x-api-key":"..."}} sends extra headers with the credential',
     '  --max-rps <n>              Max requests per second per origin (default: 5)',
     '  --budget-usd <n>           Max LLM spend budget in USD (default: 15)',
-    '  --budget-requests <n>      Max brokered requests (default: 4000 public / 10000 local-lab)',
+    `  --budget-requests <n>      Max brokered requests, 0..${CLI_MAX_BUDGET_REQUESTS} (default: ${CLI_DEFAULT_BUDGET_REQUESTS} public / ` +
+      `${CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS} local-lab)`,
     '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path',
     '  --fail-on <severity>       Exit code 2 threshold: critical|high|medium|low (default: high)',
     '  --local-lab                Enable local-lab HTTP/port target mode (requires KOVO_ALLOW_LOCAL_LAB=1)',
     '  --compose <file>           Docker Compose file relative to --repo for --local-lab stack',
-    '  --lab-port <n>             Internal port for --local-lab container (default: 8080)',
-    '  --lab-health <path>        Health check path for --local-lab container (default: /health)',
+    `  --lab-port <n>             Internal port for --local-lab container (default: ${CLI_DEFAULT_LAB_PORT})`,
+    `  --lab-health <path>        Health check path for --local-lab container (default: ${CLI_DEFAULT_LAB_HEALTH_PATH})`,
     '  --lab-seed <cmd>           Deterministic persona seed command for --local-lab stack',
     '  --iast                     Enable opt-in local-lab IAST & coverage telemetry side-channel',
     '  --output-dir <dir>         Output directory for SQLite state, Markdown & JSON reports',
@@ -222,8 +232,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       }
       case '--budget-requests': {
         const n = Number(nextValue(arg, i))
-        if (!Number.isInteger(n) || n < 0 || n > 25_000) {
-          throw new Error(`Invalid --budget-requests value "${args[i + 1]}": expected 0..25000.`)
+        if (!Number.isInteger(n) || n < 0 || n > CLI_MAX_BUDGET_REQUESTS) {
+          throw new Error(
+            `Invalid --budget-requests value "${args[i + 1]}": expected 0..${CLI_MAX_BUDGET_REQUESTS}.`,
+          )
         }
         opts.budgetRequests = n
         i++
@@ -313,6 +325,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     }
   }
 
+  assertAuditorBackendFlagsSupported(auditorFlags)
   const auditorBackend = resolveAuditorBackendFlags(auditorFlags, opts.noLlm)
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)

@@ -21,7 +21,10 @@ import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
 import { hydrateCliResumeRun, loadCliResumeRun } from './lib/cli-resume-run.ts'
 import { armRunCodeAuditorBackend, disarmRunCodeAuditorBackend } from '../src/server/engine/code-auditor-backend.ts'
-import { formatCliHelp, parseCliArgs, validateOriginForCli, type CliOptions } from './lib/cli-args.ts'
+import {
+  CLI_DEFAULT_BUDGET_REQUESTS, CLI_DEFAULT_LAB_HEALTH_PATH, CLI_DEFAULT_LAB_PORT, CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
+  formatCliHelp, parseCliArgs, validateOriginForCli, type CliOptions,
+} from './lib/cli-args.ts'
 import { loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
 import { determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
@@ -99,6 +102,25 @@ export function cliDefaultCapabilityTier(opts: Pick<CliOptions, 'tier' | 'localL
   if (opts.localLab) return 3
   if (opts.personas.length > 0) return 2
   return hasLiveTarget ? 1 : 0
+}
+
+/** CLI scan run profile (narrower than the domain defaults: one bounded headless scan per process). */
+const CLI_WORKER_CONCURRENCY = 4
+const CLI_WORKER_MAX_TURNS = 50
+/** Ceiling on a CLI-booted lab's startup (also bounded by `--timeout-sec`). */
+const CLI_LAB_BOOT_TIMEOUT_MS = 120_000
+
+/**
+ * The run's brokered-request budget: the operator's `--budget-requests` verbatim (the parser already bounds it to
+ * `CLI_MAX_BUDGET_REQUESTS`), else the public / local-lab default. Never clamped silently below the accepted value.
+ */
+export function cliBudgetRequests(opts: Pick<CliOptions, 'budgetRequests' | 'localLab'>): number {
+  return opts.budgetRequests ?? (opts.localLab ? CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS : CLI_DEFAULT_BUDGET_REQUESTS)
+}
+
+/** Best-effort startup recovery: a failure must not abort the scan, but it is reported (leaked lab containers). */
+function warnRecoveryFailure(step: string): (err: unknown) => void {
+  return err => console.error(`[kovo] ${step} failed; continuing: ${err instanceof Error ? err.message : String(err)}`)
 }
 
 /** `summary.json` spend: the run row's `spentUsd` when numeric and finite, else 0. */
@@ -204,9 +226,9 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
   // One composition root for the whole CLI process: Execution reuses it (no second registry runtime owning
   // the OOB relay / canary broker), and the `finally` below disposes it so no listener or FD outlives the scan.
   const cliRuntime = getAppRuntime({ dataDir, store: storage, maintenance: false, autoStartMaintenance: false })
-  await cliRuntime.startupRecover({ labRunner }).catch(() => undefined)
+  await cliRuntime.startupRecover({ labRunner }).catch(warnRecoveryFailure('Startup recovery'))
   if (opts.localLab) {
-    await labRunner.recoverAll(storage).catch(() => [])
+    await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
   }
   const engine = new Execution(storage, {
     labRunner, deterministicOnly: opts.noLlm, runtime: cliRuntime, ...cliExecutionDurationOptions(opts),
@@ -218,7 +240,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
 
   try {
     const environment: 'public' | 'local-lab' = opts.localLab ? 'local-lab' : 'public'
-    const budgetRequests = opts.budgetRequests ?? (opts.localLab ? 10_000 : 4_000)
+    const budgetRequests = cliBudgetRequests(opts)
     const resume = opts.resumeRunId ? loadCliResumeRun(storage, opts.resumeRunId) : null // fail fast, before any boot
 
     // Boot multi-service --internal LabRunner stack when --local-lab + --repo is used without an external --origin
@@ -232,6 +254,15 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       bootLab: shouldBootLab, origins: validatedOrigins, baseDir: tmpdir(), env: process.env, runner: labRunner,
     })
     if (scanSentinel.refused) console.error(`[kovo] FS sentinel hand-off refused (${scanSentinel.refused}).`)
+    const labPort = opts.labPort ?? CLI_DEFAULT_LAB_PORT
+    const labConfig = {
+      dockerComposeFile: opts.composeFile,
+      internalPort: labPort,
+      healthPath: opts.labHealthPath ?? CLI_DEFAULT_LAB_HEALTH_PATH,
+      seedCommand: opts.labSeedCommand,
+      iastEnabled: opts.iast,
+      iastRuntime: 'node' as const,
+    }
     let labHandle: Awaited<ReturnType<LabRunner['startLabTarget']>> | undefined
     if (shouldBootLab) {
       labHandle = await labRunner.startLabTarget({
@@ -239,23 +270,15 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
         environment: 'local-lab',
         repoDir: opts.repos[0],
         storage,
-        labConfig: {
-          enabled: true,
-          dockerComposeFile: opts.composeFile,
-          internalPort: opts.labPort ?? 8080,
-          healthPath: opts.labHealthPath ?? '/health',
-          seedCommand: opts.labSeedCommand,
-          iastEnabled: opts.iast,
-          iastRuntime: 'node',
-        },
-        signal: AbortSignal.timeout(Math.min(opts.timeoutSec * 1000, 120_000)),
+        labConfig: { enabled: true, ...labConfig },
+        signal: AbortSignal.timeout(Math.min(opts.timeoutSec * 1000, CLI_LAB_BOOT_TIMEOUT_MS)),
         ...(scanSentinel.mount ? { fsSentinelMount: scanSentinel.mount } : {}),
       })
     }
 
     const effectiveOrigins = validatedOrigins.length > 0
       ? (labHandle ? [...new Set([labHandle.origin, ...validatedOrigins])] : validatedOrigins)
-      : (labHandle ? [labHandle.origin] : (opts.localLab ? ['http://127.0.0.1:8080'] : ['https://static-audit.invalid']))
+      : (labHandle ? [labHandle.origin] : (opts.localLab ? [`http://127.0.0.1:${labPort}`] : ['https://static-audit.invalid']))
 
     const tier = cliDefaultCapabilityTier(opts, validatedOrigins.length > 0 || Boolean(labHandle))
 
@@ -264,18 +287,8 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       name: `CLI Scan (${basename(opts.outputDir)})`,
       seeds: effectiveOrigins,
       environment,
-      ...(labHandle ? {
-        labConfig: {
-          // CLI already booted this stack via shared labRunner; keep enabled: false so Execution does not boot a duplicate stack (M-20).
-          enabled: false,
-          dockerComposeFile: opts.composeFile,
-          internalPort: opts.labPort ?? 8080,
-          healthPath: opts.labHealthPath ?? '/health',
-          seedCommand: opts.labSeedCommand,
-          iastEnabled: opts.iast,
-          iastRuntime: 'node' as const,
-        },
-      } : {}),
+      // CLI already booted this stack via shared labRunner; enabled: false so Execution does not boot a duplicate (M-20).
+      ...(labHandle ? { labConfig: { enabled: false, ...labConfig } } : {}),
     })
 
     const mountedRepos = opts.repos.length > 0
@@ -327,10 +340,10 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       sourceMode: 'public',
       capabilityTier: tier,
       budgetUsd: opts.budgetUsd,
-      budgetRequests: Math.min(budgetRequests, 10_000),
+      budgetRequests,
       maxRpsPerOrigin: opts.maxRps,
-      workerConcurrency: 4,
-      workerMaxTurns: 50,
+      workerConcurrency: CLI_WORKER_CONCURRENCY,
+      workerMaxTurns: CLI_WORKER_MAX_TURNS,
     })
     scanSentinel.attach(runId)
     if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)
@@ -354,7 +367,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       capabilityTier: tier,
       approvedPersonaIds,
       budgetUsd: opts.budgetUsd,
-      budgetRequests: Math.min(budgetRequests, 10_000),
+      budgetRequests,
       maxRpsPerOrigin: opts.maxRps,
     })
 
