@@ -246,7 +246,7 @@ const PINNED_OUTCOME_CHECKS: Counts = {
   'src/server/kernel/oracles/tenancy-context-swap.ts::victimOwnsParent::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-created-id.ts::createdObjectIdForProbe::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-peer-unauth.ts::assessPeerIsolation::semanticOutcome': 1,
-  'src/server/kernel/oracles/tenancy-secondary-fk.ts::evaluateSecondaryFkWrite::semanticOutcome': 7,
+  'src/server/kernel/oracles/tenancy-secondary-fk.ts::evaluateSecondaryFkWrite::semanticOutcome': 5,
   'src/server/kernel/oracles/tenancy-secondary-fk.ts::hasPublicVeto::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-visibility.ts::isDeniedOrNotFoundFact::semanticOutcome': 2,
   'src/server/kernel/oracles/tenancy-visibility.ts::isEffectiveGrant::semanticOutcome': 2,

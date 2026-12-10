@@ -572,6 +572,9 @@
   "tenancy_canary/canary_entropy_insufficient": [
     "v10-tenancy-canary-unminted-fp"
   ],
+  "tenancy_canary/canary_only_in_error_envelope": [
+    "v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp"
+  ],
   "tenancy_canary/canary_owned_by_attacker_tenant": [
     "tenancy-canary-requester-owned-canary-echo-fp",
     "tenancy-canary-requester-persona-victim-tenant-mint-fp"

@@ -182,21 +182,26 @@ export interface CanonicalReadChecks {
 }
 
 const isErrorKey = (k: string): boolean => k === 'errors' || k === 'error'
-const stripWithin = (n: unknown): unknown => {
-  if (!n || typeof n !== 'object') return n
-  if (Array.isArray(n)) return n.map(stripWithin)
-  const out: Rec = {}
-  for (const [k, v] of Object.entries(n as Rec)) if (!isErrorKey(k)) out[k] = stripWithin(v)
-  return out
-}
 /**
- * Data view of a response with every `error` / `errors` subtree removed at any depth. Fail-closed: `undefined` (no data
- * credit) when the kept data overflows the `walkJsonLeaves` depth / array bounds, where error subtrees could not be told
- * apart from data. No leaf is admitted, so only those structural bounds (never the leaf count) apply.
+ * Data view of a response with every `error` / `errors` subtree removed at any depth. Exact and total (iterative, linear,
+ * shared / cyclic nodes memoized): error subtrees never earn positive data credit, and no data ever drops out of a veto view
+ * (an `undefined` / truncated view would fail one of those two callers open).
  */
 export function stripErrorSubtrees(node: unknown): unknown {
-  const w = walkJsonLeaves(node, { onOverflow: 'fail', skipKey: isErrorKey, admit: () => false })
-  return w.ok ? stripWithin(node) : undefined
+  const memo = new Map<object, Rec>(),
+    work: [Rec, Rec][] = []
+  const copy = (v: unknown): unknown => {
+    if (!v || typeof v !== 'object') return v
+    let out = memo.get(v)
+    if (!out) (memo.set(v, (out = (Array.isArray(v) ? [] : {}) as Rec)), work.push([v as Rec, out]))
+    return out
+  }
+  const root = copy(node)
+  for (let w = work.pop(); w; w = work.pop()) {
+    const arr = Array.isArray(w[0])
+    for (const [k, v] of Object.entries(w[0])) if (arr || !isErrorKey(k)) w[1][k] = copy(v)
+  }
+  return root
 }
 export const rawResponseContainsCanary = (ex: TenancyCanaryExchange, canary: string): boolean =>
   (typeof ex.responseBody === 'string' && ex.responseBody.includes(canary)) ||
@@ -207,9 +212,8 @@ export function dataPayloadContainsCanary(
   canary: string,
 ): boolean {
   if (fact.responseJson === undefined) return rawResponseContainsCanary(ex, canary)
-  const data = stripErrorSubtrees(fact.responseJson)
-  // Unstrippable (past the walk bounds): the unstripped body is a superset, so presence vetoes stay closed.
-  return safeSerialize(data === undefined ? fact.responseJson : data).includes(canary)
+  // Dual-use (positive credit AND presence veto): only an exact data view is sound for both.
+  return safeSerialize(stripErrorSubtrees(fact.responseJson)).includes(canary)
 }
 export const seqOrderValid = (a: TenancyCanaryExchange, b: TenancyCanaryExchange): boolean =>
   typeof a.seq !== 'number' || typeof b.seq !== 'number' || a.seq < b.seq

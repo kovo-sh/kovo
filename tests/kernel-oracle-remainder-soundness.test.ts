@@ -636,23 +636,37 @@ test('secondary_fk_write depth walks: deep attacker tenant markers and overflowi
   )
 })
 
-test('stripErrorSubtrees: error subtrees vanish at every depth; past the walk bounds there is no data view', () => {
+test('stripErrorSubtrees: exact data view at every depth / width (dual-use: positive credit AND presence veto)', () => {
   let n: unknown = { ok: 'keep', errors: [{ message: SFK_MUT }] }
   for (let i = 0; i < 12; i++) n = { [`d${i}`]: n }
   const s = JSON.stringify(stripErrorSubtrees(n))
   assert.ok(s.includes('keep'))
   assert.ok(!s.includes(SFK_MUT), 'depth-12 error subtree must not survive as data')
-  let tooDeep: unknown = { data: SFK_MUT }
+  // Deep data stays in the view (presence vetoes stay closed); deep errors still vanish.
+  let tooDeep: unknown = { data: SFK_MUT, error: 'drop' }
   for (let i = 0; i < 40; i++) tooDeep = { [`d${i}`]: tooDeep }
-  assert.equal(stripErrorSubtrees(tooDeep), undefined)
-  // An overflowing error subtree is dropped, never counted against the data bounds.
+  assert.ok(JSON.stringify(stripErrorSubtrees(tooDeep)).includes(SFK_MUT))
+  assert.ok(!JSON.stringify(stripErrorSubtrees(tooDeep)).includes('drop'))
+  const ex = sfkEx('deep', 1, 'b', 'GET', '/deep', 200, tooDeep)
+  const fact = (j: unknown) => ({ responseJson: j }) as unknown as FactExchange
+  assert.equal(dataPayloadContainsCanary(ex, fact(tooDeep), SFK_MUT), true)
   let deepErr: unknown = { x: 1 }
   for (let i = 0; i < 40; i++) deepErr = { e: deepErr }
   assert.deepEqual(stripErrorSubtrees({ data: { v: 1 }, errors: [deepErr] }), { data: { v: 1 } })
-  // Presence checks stay closed past the bounds: the unstripped body is the superset.
-  const ex = sfkEx('deep', 1, 'b', 'GET', '/deep', 200, tooDeep)
-  const fact = { responseJson: tooDeep } as unknown as FactExchange
-  assert.equal(dataPayloadContainsCanary(ex, fact, SFK_MUT), true)
+  // R3-05 bypass: an over-wide / over-deep data sibling never turns an error-only canary into data credit.
+  const wide = { rows: Array.from({ length: 4097 }, (_, i) => ({ i })), sync: { error: SFK_MUT } }
+  assert.equal(dataPayloadContainsCanary(ex, fact(wide), SFK_MUT), false)
+  assert.equal(
+    dataPayloadContainsCanary(ex, fact({ meta: tooDeep, e: { error: 'x' } }), 'drop'),
+    false,
+  )
+  // Shared / cyclic nodes terminate and are stripped once.
+  const cyc: Record<string, unknown> = { v: 1, error: SFK_MUT }
+  cyc['self'] = cyc
+  const out = stripErrorSubtrees({ a: cyc, b: cyc }) as Record<string, Record<string, unknown>>
+  assert.equal(out['a'], out['b'])
+  assert.equal(out['a']!['self'], out['a'])
+  assert.equal('error' in out['a']!, false)
 })
 
 test('canonical unfiltered read: a pagination / filter argument is never an unfiltered collection read (narrowing veto is live)', () => {
