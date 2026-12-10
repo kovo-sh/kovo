@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { isLocalLabEnvEnabled } from '../domain.ts'
 import type { RequestBroker } from './boundary/transport/broker.ts'
 import { parseSessionId } from './core/ids/custody-ids.ts'
-import { parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
+import { hasProveStep, parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
 import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
 import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from './kill-switch.ts'
@@ -201,15 +201,39 @@ function parseCodingSwarmArgs(args: unknown): ParsedCodingSwarmCommand | undefin
   return parseCodingSwarmCommand(rec.command, typeof rec.stdin === 'string' ? rec.stdin : undefined)
 }
 
-/**
- * `kovo-run ... --prove` (and historical `kovo-prove` rows in existing session DBs) settle through the confirmation
- * kernel: exit 0 + a confirmed verdict body renders as a finding. Explore runs (`kovo-run` without `--prove`) never do.
- */
+/** A `kovo-run --prove` (historical: `kovo-prove`) call, alone or as a builtin `&&` chain step (`hasProveStep`). */
 function isCodingSwarmProveCall(args: unknown): boolean {
   const parsed = parseCodingSwarmArgs(args)
-  if (parsed?.kind !== 'builtin') return false
-  if (parsed.builtin === 'kovo-prove') return true
-  return parsed.builtin === 'kovo-run' && parsed.argv.some(a => a === '--prove' || a.startsWith('--prove='))
+  return parsed !== undefined && hasProveStep(parsed)
+}
+
+/** True when one verification result document reports a confirmed / verified outcome. */
+function confirmedDocument(doc: unknown): boolean {
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return false
+  const out = doc as Record<string, unknown>
+  if (out.ok === false) return false
+  return out.verified === true || out.confirmed === true || out.status === 'confirmed'
+}
+
+/** True when a verification tool result (one JSON document) reports a confirmed outcome. */
+function verificationConfirmed(resultText: string): boolean {
+  const trimmed = resultText.trim()
+  return trimmed.startsWith('{') && confirmedDocument(safeJsonParse<unknown>(trimmed, null))
+}
+
+/**
+ * A prove body carries a confirmed verdict. `runBuiltinChain` prints every step's output in order, so the verdict is any
+ * top-level JSON document at a line boundary: one compact `{...}` line, or a column-0 `{` ... `}` pretty block.
+ */
+function proveBodyConfirmed(body: string): boolean {
+  const lines = body.trim().split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.startsWith('{')) continue
+    const end = lines[i] === '{' ? lines.indexOf('}', i + 1) : i
+    if (end < 0) continue
+    if (confirmedDocument(safeJsonParse<unknown>(lines.slice(i, end + 1).join('\n'), null))) return true
+  }
+  return false
 }
 
 /** `kovo-run` with a script (heredoc or `stdin`) -> `$ <first line> (N-line script)`; other commands as shell. */
@@ -221,19 +245,6 @@ function summarizeCodingSwarmShell(rec: Record<string, unknown>, command: string
   const first = (command.trim().split('\n')[0] ?? '').trim().replace(CLI_SECRET_FLAG_RE, '$1[redacted]')
   const lines = parsed.stdin.replace(/\n$/, '').split('\n').length
   return `$ ${clip(first, 200)} (${lines}-line script)`
-}
-
-/** True when a verification tool result reports a confirmed / verified outcome. */
-function verificationConfirmed(resultText: string): boolean {
-  const trimmed = resultText.trim()
-  if (!trimmed.startsWith('{')) return false
-  try {
-    const out = JSON.parse(trimmed) as Record<string, unknown>
-    if (out.ok === false) return false
-    return out.verified === true || out.confirmed === true || out.status === 'confirmed'
-  } catch {
-    return false
-  }
 }
 
 function summarizeArgs(args: unknown, secrets: readonly NamedSecret[], toolName = ''): string {
@@ -382,11 +393,11 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
                 target.argsPreview = `${target.argsPreview} → exit ${exit ?? '?'}`
                 target.status = isErr || exit !== 0 ? 'error' : 'ok'
               } else if (target.name === CODING_SWARM_SHELL_TOOL) {
-                // `kovo-run --prove` (historical: `kovo-prove`) exits 0 only on a kernel confirmation; its body is the
-                // kernel verdict JSON.
+                // `kovo-run --prove` (historical: `kovo-prove`) exits 0 only on a kernel confirmation; its body (or, in a
+                // builtin `&&` chain, one step's output in it) is the kernel verdict JSON.
                 const { exit, body } = codingSwarmShellResult(joinResultContent(msg.content))
                 if (exit !== undefined) target.argsPreview = `${target.argsPreview} → exit ${exit}`.trim()
-                const proved = proveCallIds.has(callId) && verificationConfirmed(body)
+                const proved = proveCallIds.has(callId) && proveBodyConfirmed(body)
                 target.status = isErr || exit !== 0 ? 'error' : proved ? 'finding' : 'ok'
               } else if (isErr) target.status = 'error'
               else if (VERIFY_TOOLS.has(target.name)) target.status = verificationConfirmed(joinResultContent(msg.content)) ? 'finding' : 'ok'

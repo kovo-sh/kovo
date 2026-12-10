@@ -20,6 +20,8 @@ import {
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import {
+  hasProveStep,
+  isProveArgv,
   parseCodingSwarmCommand,
   stripHeredocBodies,
   type BuiltinChainStep,
@@ -199,9 +201,6 @@ function readBashArgs(rawArgs: string): BashArgs {
   return { command: a.command, stdin: a.stdin }
 }
 
-const isProveArgv = (argv: readonly string[]): boolean =>
-  argv.some(a => a === '--prove' || a.startsWith('--prove='))
-
 /**
  * How one call of a multi-call turn is scheduled by `runToolCallBatch`. `ordered`: it runs alone, after every
  * earlier call settled and before any later one starts — a `kovo-run --prove` (its kernel rounds see exactly the
@@ -217,13 +216,8 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
   const a = readBashArgs(call.function.arguments)
   if (typeof a === 'string') return 'concurrent' // dispatch settles it as a usage error (exit 2)
   const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
-  if (parsed.kind === 'builtin_chain')
-    return parsed.steps.some(s => s.builtin === 'kovo-run' && isProveArgv(s.argv))
-      ? 'ordered'
-      : 'concurrent'
-  if (parsed.kind !== 'builtin') return 'concurrent'
-  if (parsed.pipeTail !== undefined) return 'ordered'
-  return parsed.builtin === 'kovo-run' && isProveArgv(parsed.argv) ? 'ordered' : 'concurrent'
+  if (parsed.kind === 'builtin' && parsed.pipeTail !== undefined) return 'ordered'
+  return hasProveStep(parsed) ? 'ordered' : 'concurrent'
 }
 
 /** One turn's tool calls as a batch: `execute` may overlap; `commit` (the transcript append) never does. */
