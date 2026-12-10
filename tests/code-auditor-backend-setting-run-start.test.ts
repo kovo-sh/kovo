@@ -2,7 +2,7 @@
  * Settings → Code Auditor backend reaches product runs: the live turn source's `prepare` (run start) arms the saved
  * backend for the run id through the same registry the CLI `--auditor-*` flags use, and the graph scope disarms it on
  * close. Clean twins: no saved setting => default + no arming; invalid stored value => default + a structured event;
- * an explicit (CLI) arming wins over the saved setting.
+ * an explicit (CLI) arming wins over the saved setting; a `cli_bridge` backend (no engine consumer) fails run start.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,6 +12,7 @@ import { after, describe, it } from 'node:test'
 import {
   armedRunCodeAuditorBackend,
   armRunCodeAuditorBackend,
+  CLI_BRIDGE_AUDITOR_UNSUPPORTED,
   CODE_AUDITOR_BACKEND_SETTING,
 } from '../src/server/engine/code-auditor-backend.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
@@ -96,7 +97,7 @@ describe('code auditor backend setting at run start', () => {
     assert.deepEqual(armedRunCodeAuditorBackend('run_profile'), { kind: 'default' })
   })
 
-  it('a saved cli_bridge backend maps an empty model to the CLI default', () => {
+  it('a saved cli_bridge backend fails the run start (never a silent default) and still disarms on close', () => {
     save(
       JSON.stringify({
         kind: 'cli_bridge',
@@ -107,15 +108,26 @@ describe('code auditor backend setting at run start', () => {
       }),
     )
     const h = startRun('run_bridge')
-    h.prepare()
-    assert.deepEqual(armedRunCodeAuditorBackend('run_bridge'), {
-      kind: 'cli_bridge',
-      provider: 'codex',
-      bridgeAddr: 'http://127.0.0.1:7777',
-      escalation: 'selective',
-    })
+    assert.throws(
+      () => h.prepare(),
+      (err: Error) =>
+        err.message === CLI_BRIDGE_AUDITOR_UNSUPPORTED && !err.message.includes('127.0.0.1'),
+    )
     h.close()
     assert.deepEqual(armedRunCodeAuditorBackend('run_bridge'), { kind: 'default' })
+  })
+
+  it('a CLI-armed cli_bridge backend fails the run start the same way', () => {
+    save(JSON.stringify({ kind: 'default' }))
+    armRunCodeAuditorBackend('run_cli_bridge', {
+      kind: 'cli_bridge',
+      provider: 'claude',
+      bridgeAddr: 'unix:///tmp/kovo-bridge.sock',
+    })
+    const h = startRun('run_cli_bridge')
+    assert.throws(() => h.prepare(), { message: CLI_BRIDGE_AUDITOR_UNSUPPORTED })
+    h.close()
+    assert.deepEqual(armedRunCodeAuditorBackend('run_cli_bridge'), { kind: 'default' })
   })
 
   it('an invalid stored value falls back to the default with a structured event', () => {
