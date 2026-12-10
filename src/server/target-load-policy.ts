@@ -151,7 +151,30 @@ export function resolveThrottleScope(input: ThrottleScopeInput): ThrottleScope {
     : 'route'
 }
 
-export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT = TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight
+/**
+ * AIMD 429 pacing (one congestion event = one step). A `429` is a `pace` step — one multiplicative origin RPS decrease
+ * and one origin 429-breaker charge — unless it answers a request already in flight when the previous step paced the
+ * origin (`echo`): those were dispatched before pacing could take effect, so one concurrent explore burst paces the
+ * origin once instead of tripping the hard circuit outright; throttling that persists AFTER pacing still trips it.
+ */
+export type ThrottlePacing = 'pace' | 'echo'
+
+export interface ThrottlePacingInput {
+  /** Unattributed in-flight requests left from the last pace step (`0` once spent or expired). */
+  readonly echoCredit: number
+  /** OTHER origin requests still in flight as this 429 is recorded (the hop's own slot is already released). */
+  readonly othersInFlight: number
+}
+
+export function stepThrottlePacing(input: ThrottlePacingInput): {
+  readonly pacing: ThrottlePacing
+  readonly echoCredit: number
+} {
+  if (input.echoCredit > 0) return { pacing: 'echo', echoCredit: input.echoCredit - 1 }
+  return { pacing: 'pace', echoCredit: Math.max(0, input.othersInFlight) }
+}
+
+export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT =TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight
 export const LOOPBACK_ORIGIN_MAX_IN_FLIGHT = TARGET_LOAD_POLICY_DEFAULTS.loopbackOriginMaxInFlight
 export const EXTERNAL_ORIGIN_MAX_RPS_CAP = TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxRps
 export const LOOPBACK_ORIGIN_MAX_RPS_CAP = TARGET_LOAD_POLICY_DEFAULTS.loopbackOriginMaxRps

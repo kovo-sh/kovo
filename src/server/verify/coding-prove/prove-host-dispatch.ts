@@ -3,10 +3,13 @@
  * egress, scope pinning, custody stamping, round recording), the mandatory anonymous control replay (an anonymous
  * WebSocket upgrade for a `kovo.ws` probe), and brokered `kovo.ws` conversations.
  */
+import { setTimeout as delay } from 'node:timers/promises'
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { encodeWsFramesJson, joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
+import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
+import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -59,6 +62,35 @@ import {
   scrubMintedSecretsFromBody,
   type RoundState,
 } from './prove-round-state.ts'
+
+/**
+ * A pre-wire `BrokerThrottled` deferral (zero bytes left — typically an explore burst's 429 cooldown on the origin) is
+ * pacing, never a round failure: the hop waits out `retryAfterMs` (else one circuit backoff base) inside its own round
+ * deadline — still holding its `EXCLUSIVE_PROVE` lease — then re-admits with a fresh custody stamp. A round whose
+ * deadline lapses mid-wait surfaces the typed `BROKER_THROTTLED` fact, never an untyped `transport_error`.
+ */
+async function sendThroughThrottle<T>(
+  core: ProveHostCore,
+  signal: AbortSignal,
+  send: () => Promise<T>,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await send()
+    } catch (err) {
+      const throttle = brokerThrottleOf(err)
+      if (throttle === null) throw err
+      core.onCounter?.('coding_prove.broker_throttled_wait')
+      const waitMs =
+        throttle.retryAfterMs > 0
+          ? throttle.retryAfterMs
+          : TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs
+      await delay(waitMs, undefined, { signal }).catch(() => {
+        throw throttle
+      })
+    }
+  }
+}
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -126,28 +158,30 @@ export async function dispatchExchange(
     const leaseToken = state.explore
       ? null
       : await roundQuiesceLeaseOf(core, state.session, resolvedUrl.origin, signal)
-    res = await core.sendFn(
-      persona,
-      {
-        method,
-        url: resolvedHref,
-        headers: resolvedHeaders,
-        ...(resolvedWireBody ?? {}),
-        ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
-        ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
-        ...(followRedirects ? { followRedirects } : {}),
-        session: state.session,
-        ...(leaseToken !== null ? { leaseToken } : {}),
-      },
-      signal,
-      // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
-      state.explore
-        ? undefined
-        : proveExchangeStamper(
-            core.mintOracle,
-            custodyMintsOf(state, usedHandles),
-            resolvedWireBody?.multipartParts,
-          ),
+    res = await sendThroughThrottle(core, signal, () =>
+      core.sendFn(
+        persona,
+        {
+          method,
+          url: resolvedHref,
+          headers: resolvedHeaders,
+          ...(resolvedWireBody ?? {}),
+          ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
+          ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
+          ...(followRedirects ? { followRedirects } : {}),
+          session: state.session,
+          ...(leaseToken !== null ? { leaseToken } : {}),
+        },
+        signal,
+        // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
+        state.explore
+          ? undefined
+          : proveExchangeStamper(
+              core.mintOracle,
+              custodyMintsOf(state, usedHandles),
+              resolvedWireBody?.multipartParts,
+            ),
+      ),
     )
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
