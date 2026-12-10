@@ -108,7 +108,8 @@ function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): 
   const payload = JSON.stringify({ op, args })
   return new Promise((resolve, reject) => {
     // Every reject path (host envelope error, socket error text) is scrubbed of the token actually sent.
-    const fail = (error: Error): void => reject(new CliError(redactToken(error.message, creds.token)))
+    const fail = (error: Error): void =>
+      reject(new CliError(redactToken(error.message, creds.token)))
     const req = httpRequest(
       {
         socketPath: target.socket,
@@ -159,7 +160,11 @@ function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): 
     )
     req.on('timeout', () => req.destroy(new CliError(`verify RPC call "${op}" timed out.`)))
     req.on('error', error =>
-      fail(error instanceof CliError ? error : new Error(`verify RPC connection failed: ${error.message}`)),
+      fail(
+        error instanceof CliError
+          ? error
+          : new Error(`verify RPC connection failed: ${error.message}`),
+      ),
     )
     req.end(payload)
   })

@@ -331,6 +331,7 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
     await rpc.close()
     await new Promise(resolve => target.close(resolve))
     await new Promise(resolve => eofServer.close(resolve))
+    echoServer.closeAllConnections()
     await new Promise(resolve => echoServer.close(resolve))
     await disposeRunScope(runId)
     rmSync(dir, { recursive: true, force: true })
@@ -477,10 +478,26 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
 
   test('the token read from KOVO_RPC_TOKEN_FILE is scrubbed from host errors and results', async () => {
     // `cli()` asserts the loaded token never reaches stdout/stderr; pin that redaction actually ran.
-    const rejected = await cli(['http', '--persona', 'principal_a', '--path', '/x', '--socket', echoSocket])
+    const rejected = await cli([
+      'http',
+      '--persona',
+      'principal_a',
+      '--path',
+      '/x',
+      '--socket',
+      echoSocket,
+    ])
     assert.equal(rejected.code, 1)
     assert.match(rejected.stderr, /capability \[REDACTED\] rejected \(echo \[REDACTED\]\)/)
-    const echoed = await cli(['prove', '--op', 'accessBoundary', '--json', '{}', '--socket', echoSocket])
+    const echoed = await cli([
+      'prove',
+      '--op',
+      'accessBoundary',
+      '--json',
+      '{}',
+      '--socket',
+      echoSocket,
+    ])
     assert.equal(echoed.code, 0)
     assert.deepEqual(JSON.parse(echoed.stdout), { presented: '[REDACTED]' })
   })
