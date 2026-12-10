@@ -147,6 +147,7 @@
     "w4a1-floor-replay-neon-fp"
   ],
   "claims/boundary+impact+jsonpath": [
+    "blfa-w0b-safe-regex-negated-class-nonascii-overlap-fp",
     "mk-c2-safe-regex-claim-fp"
   ],
   "claims/boundary+impact+structural_diff": [
