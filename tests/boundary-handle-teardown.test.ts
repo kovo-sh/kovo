@@ -1,0 +1,187 @@
+/**
+ * Boundary handle teardown: every boundary listener / pool must release its OS handles on stop, abort,
+ * or close, even when a peer is still connected or a launch lands after the owner was disposed.
+ *  - DNS-TCP: `stop()` destroys accepted clients instead of waiting for them to hang up.
+ *  - H2 pool: a connect aborted before SETTINGS forgets the entry and destroys session + socket.
+ *  - Loopback proxy: `close()` drops idle keep-alive HTTP connections.
+ *  - ScopedBrowser: a pool proxy that finishes binding after `close()` is closed, never published.
+ */
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { connect, createServer as createNetServer } from 'node:net'
+import type { AddressInfo, Server, Socket } from 'node:net'
+import { test } from 'node:test'
+import '../src/server/storage/oob-relay.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { createHttpTransport } from '../src/server/boundary/transport/transport.ts'
+import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
+import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+
+const TEST_OPTS = { timeout: 5_000 }
+const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
+
+async function portAcceptsConnections(port: number): Promise<boolean> {
+  return await new Promise(resolve => {
+    const socket = connect({ host: '127.0.0.1', port })
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+}
+
+test(
+  'DNS-TCP stop() resolves in <1s while a client connection is still open',
+  TEST_OPTS,
+  async () => {
+    const broker = new CanaryBroker({ dnsDomain: 'sink.canary.test' })
+    try {
+      const info = await broker.startDnsTcpListener({ dnsHost: '127.0.0.1', dnsPort: 0 })
+      const port = info.dnsTcpPort
+      assert.ok(port, 'DNS-TCP listener must bind')
+      const client = connect({ host: '127.0.0.1', port })
+      client.on('error', () => undefined)
+      await once(client, 'connect')
+      const clientClosed = once(client, 'close')
+      const started = Date.now()
+      await broker.stop()
+      assert.ok(Date.now() - started < 1_000, `stop() took ${Date.now() - started}ms`)
+      await clientClosed
+      assert.equal(await portAcceptsConnections(port), false, 'listener must be closed')
+    } finally {
+      broker.closeOob()
+    }
+  },
+)
+
+test(
+  'H2 connect aborted before SETTINGS destroys the socket and leaves no pooled session',
+  TEST_OPTS,
+  async () => {
+    let accepted = 0
+    const peerClosed: Array<Promise<unknown>> = []
+    // Accepts TCP but never speaks HTTP/2, so the h2c session stays in `connecting`.
+    const server: Server = createNetServer((socket: Socket) => {
+      accepted += 1
+      socket.on('error', () => undefined)
+      peerClosed.push(once(socket, 'close'))
+      socket.resume()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as AddressInfo
+    const transport = createHttpTransport({ http2: true }, () =>
+      Promise.reject(new Error('no http/1.1 fallback')),
+    )
+    try {
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        const controller = new AbortController()
+        const reason = new Error(`connect abort canary ${attempt}`)
+        // An h2c session emits 'connect' in the same tick its socket connects, so a timer never lands
+        // inside the handshake wait. Abort exactly when the TCP dial detaches its own abort listener
+        // (socket connected, h2 session not yet connected) — the window the pool used to leak in.
+        const { signal } = controller
+        const detach = signal.removeEventListener.bind(signal)
+        signal.removeEventListener = ((...args: Parameters<typeof detach>) => {
+          detach(...args)
+          if (!signal.aborted) controller.abort(reason)
+        }) as typeof signal.removeEventListener
+        await assert.rejects(
+          transport(new URL(`http://127.0.0.1:${port}/`), LOOPBACK, signal, {
+            method: 'POST',
+            body: 'x',
+          }),
+          (err: unknown) => err === reason,
+        )
+        // Socket destroyed on abort: the peer sees the close without any transport.close().
+        await peerClosed[attempt - 1]
+        // Pool forgot the dead entry: the next request dials a fresh connection instead of reusing it.
+        assert.equal(accepted, attempt)
+      }
+    } finally {
+      transport.close()
+      server.close()
+    }
+  },
+)
+
+test('loopback proxy close() drops a connection stalled mid-request', TEST_OPTS, async () => {
+  const proxy = await EgressGateway.createLoopbackProxy({})
+  const port = Number(new URL(proxy.proxyConfig.server).port)
+  // Plain (non-CONNECT) request whose headers never finish: an active HTTP connection that
+  // server.close() alone waits on until the headers timeout fires.
+  const client = connect({ host: '127.0.0.1', port })
+  client.on('error', () => undefined)
+  await once(client, 'connect')
+  client.write('GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\n')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const clientClosed = once(client, 'close')
+  const started = Date.now()
+  await proxy.close()
+  assert.ok(Date.now() - started < 1_000, `close() took ${Date.now() - started}ms`)
+  await clientClosed
+  assert.equal(await portAcceptsConnections(port), false)
+})
+
+function makeScopedBrowser(): ScopedBrowser {
+  const broker = {
+    sessionCookiesForBrowser: () => [],
+    getRegisteredSecrets: () => [],
+    getStorage: () => undefined,
+  } as unknown as RequestBroker
+  return new ScopedBrowser(broker, {
+    launchBrowser: async () => {
+      throw new Error('chromium is never launched by this test')
+    },
+  })
+}
+
+type PoolProxyHost = {
+  ensurePoolProxy(): Promise<EgressLoopbackProxy>
+  poolProxy: EgressLoopbackProxy | null
+}
+
+test(
+  'ScopedBrowser pool proxy that lands after close() is closed, not published',
+  TEST_OPTS,
+  async t => {
+    const realCreate = EgressGateway.createLoopbackProxy
+    const created: EgressLoopbackProxy[] = []
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    t.mock.method(
+      EgressGateway,
+      'createLoopbackProxy',
+      async (policy: Parameters<typeof realCreate>[0]) => {
+        const proxy = await realCreate(policy)
+        created.push(proxy)
+        await gate // slow bind: close() runs while the proxy launch is still in flight
+        return proxy
+      },
+    )
+    const scoped = makeScopedBrowser()
+    const host = scoped as unknown as PoolProxyHost
+    const launch = host.ensurePoolProxy()
+    const launchOutcome = launch.then(
+      () => 'resolved',
+      (err: Error) => err.message,
+    )
+    await new Promise(resolve => setImmediate(resolve))
+    const closing = scoped.close()
+    release()
+    await closing
+    assert.match(await launchOutcome, /ScopedBrowser was closed/)
+    assert.equal(host.poolProxy, null, 'a disposed pool never publishes a proxy')
+    assert.equal(created.length, 1)
+    const port = Number(new URL(created[0]!.proxyConfig.server).port)
+    assert.equal(await portAcceptsConnections(port), false, 'late proxy listener must be closed')
+    // Entry guard: a call after close() never binds another listener.
+    await assert.rejects(host.ensurePoolProxy(), /ScopedBrowser was closed/)
+    assert.equal(created.length, 1)
+  },
+)

@@ -204,6 +204,8 @@ export async function startLoopbackProxy(
       bindingSockets.clear()
       destroyAll(activeSockets)
       activeSockets.clear()
+      // Drop keep-alive/idle HTTP connections the CONNECT tracker never saw, so close() cannot hang.
+      server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))
     },
   }
