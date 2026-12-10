@@ -36,7 +36,13 @@ import {
 import { mintThenOutsider } from './upper-bound-fixture.ts'
 
 export type UpperBoundVariant = 'vuln' | 'clean'
-export type UpperBoundProtocol = 'rest' | 'trpc' | 'graphql' | 'graphql-ws' | 'next-action'
+export type UpperBoundProtocol =
+  | 'rest'
+  | 'trpc'
+  | 'graphql'
+  | 'graphql-ws'
+  | 'next-action'
+  | 'html-form'
 /** Every `UpperBoundProtocol` (external `kovo.proof-gt-case/v1` cases are validated against it, fail closed). */
 export const UPPER_BOUND_PROTOCOLS: readonly UpperBoundProtocol[] = Object.freeze([
   'rest',
@@ -44,6 +50,7 @@ export const UPPER_BOUND_PROTOCOLS: readonly UpperBoundProtocol[] = Object.freez
   'graphql',
   'graphql-ws',
   'next-action',
+  'html-form',
 ])
 /** `verify_finding` trace mode: A exchangeIds, B scriptRunId, C reproducer, D script. */
 export type UpperBoundTraceMode = 'A' | 'B' | 'C' | 'D'

@@ -8,7 +8,7 @@
  *
  *   {
  *     "schema": "kovo.proof-gt-case/v1",
- *     "id": "<case-id>", "app": "<app>", "oracleRoute": "<prove oracle>", "protocol": "rest|trpc|graphql|...",
+ *     "id": "<case-id>", "app": "<app>", "oracleRoute": "<prove oracle>", "protocol": "rest|trpc|graphql|html-form|...",
  *     "proveScript": "<kovo-run proof script>",
  *     "targetOrigin": "<vulnerable origin>", "cleanOrigin": "<clean-twin origin>",   // or --target-url
  *     "personasFile": "<personas.json, relative to the case file>",                 // or --personas
@@ -20,6 +20,9 @@
  * case: an explicit `FarmOobRelay`, a farm state dir holding `farm.json`, or a farm root (`<farmDir>/state/<app>[-clean]`).
  * Without it, the CLI `--farm-dir` farm state (else the personas file's own state dir) resolves the relay; a
  * containerized `oob_custody` target with no relay fails closed (`oob_relay_unresolved`).
+ *
+ * A route settled by sub-oracle (umbrella `protocol_state`) has no default mode: its case must name the sub-oracle as
+ * the `oracleRoute` alias or as `proveMode`, else loading fails fast (never a late `missing_protocol_state_oracle`).
  *
  * Extra keys (an external runner's own expectations) are ignored, never interpreted.
  */
@@ -111,6 +114,25 @@ function endpointsOf(c: Record<string, unknown>, where: string): UpperBoundCaseS
   return (c.endpoints as [string, string][]).map(([m, p]) => [m.toUpperCase(), p] as const)
 }
 
+/**
+ * Umbrella routes settle through a sub-oracle named by an alias (the route's own `aliases`); an umbrella case named by
+ * its canonical name must carry one of those aliases as `proveMode`, else fail closed at load time.
+ */
+function assertSubOracleNamed(oracleRoute: string, proveMode: string | null, where: string): void {
+  const route = resolveOracleRoute(oracleRoute)
+  if (route === null || route.settlement !== 'protocol_state' || route.defaultMode !== undefined)
+    return
+  const norm = (v: string) => v.trim().toLowerCase()
+  if (route.aliases.includes(norm(oracleRoute))) return
+  if (proveMode !== null && route.aliases.includes(norm(proveMode))) return
+  const named =
+    proveMode === null ? 'has no `proveMode`' : `\`proveMode\` '${proveMode}' is not a sub-oracle`
+  throw new ExternalCaseError(
+    `${where}: umbrella oracle '${route.canonical}' ${named}; set \`proveMode\` (or \`oracleRoute\`) to one of ` +
+      `${route.aliases.join('|')}`,
+  )
+}
+
 const OOB_RELAY_SHAPE = '{socketPath, publicUrl} | {stateDir} | {farmDir}'
 
 /** The case's `oobRelay` source; exactly one documented shape (no extra keys), else fail closed. */
@@ -162,6 +184,7 @@ export function parseExternalCase(
       `${where}: \`traceMode\` must be ${UPPER_BOUND_TRACE_MODES.join('|')}`,
     )
   const proveMode = optionalString(c, 'proveMode', where)
+  assertSubOracleNamed(oracleRoute, proveMode, where)
   const title = optionalString(c, 'title', where) ?? `${app} ${oracleRoute} (${id})`
   const credentialHeader = optionalString(c, 'credentialHeader', where)
   const endpoints = endpointsOf(c, where)
