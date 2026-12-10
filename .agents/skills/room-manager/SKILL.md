@@ -59,6 +59,16 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Pulse & autonomous lease:** ~30m `parallel-pulse.sh`, post-compaction backfill, never park idle on an active lease → [`rules/pulse-and-autonomous-lease.md`](rules/pulse-and-autonomous-lease.md)
 - **Plan tracking:** chat + `--dag` + `next-council-ledger.json` (no routine `plans.json` / `priorities.md` upkeep) → [`rules/plan-tracking.md`](rules/plan-tracking.md)
 
+## Write for Pino
+
+- Start with a one-line verdict or status.
+- Use `##` headings for anything longer than a screen.
+- Put more than 3 parallel items in a list or table, and statuses in a Status column (Pino turns them into chips).
+- Use `<pino-facts>` for key numbers.
+- Use `> [!VERDICT]` or `**Verdict:**` for conclusions.
+- Keep paragraphs to 3 sentences or fewer.
+- Link files as `[x.ts:12](file:///abs/path#L12)`, not raw paths.
+
 ## Per-turn quick checklist
 
 0. If your reply asks the user anything or offers choices → end the final message with one unfenced `<pino-action>`; never a prose question (even for quick yes/no dispatches; emit at the end of the final turn after all tool calls):
