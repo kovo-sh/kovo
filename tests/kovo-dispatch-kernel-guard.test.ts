@@ -176,7 +176,7 @@ describe('kovo-dispatch kernel-manifest guard (job-done)', () => {
   })
 
   test('(c) a non-kernel job touching only normal files passes', async t => {
-    const s = setup(t, ['scripts/feature.mjs', 'tests/feature.test.ts'])
+    const s = setup(t, ['scripts/feature.mjs', 'scripts/lib/feature-helper.mjs'])
     const { result, err, preGate } = await jobDone(t, s, {})
     assert.equal(result.exit, 0, err)
     assert.equal(result.mergePending, true)
