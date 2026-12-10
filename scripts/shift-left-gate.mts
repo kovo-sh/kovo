@@ -5,12 +5,13 @@
  * (`RUN_SWEEP`) or yields (`YIELD` + `reason`), and keeps the cross-run finding-fingerprint ledger.
  *
  * Shared primitives only (one authoritative path, no copies):
- *   - `scripts/lib/fingerprint-ledger.mjs`: atomic ledger load/save (corrupt JSON -> exit 2, never overwritten).
+ *   - `scripts/lib/fingerprint-ledger.mjs`: atomic ledger load/save (corrupt JSON -> exit 2, never overwritten),
+ *     history-keeping `recordFinding`, `markAudited`, `isReachable`, and the git / JSON / int flag parsers.
  *   - `scripts/bug-hunt-gate.mjs`: non-test diff delta, dirty files in other worktrees, fingerprint buckets.
  *   - `scripts/single-read-diet-gate.mjs`: pool status / quota / headroom signals, running-worker registry.
  *
  * Yield order (first match wins):
- *   main_red_lock               `${KOVO_GATE_STATE_DIR:-~/.config/kovo}/main-red.lock` exists
+ *   main_red_lock               `${KOVO_GATE_STATE_DIR:-~/.config/kovo}/main-red.lock` exists (`resolveKovoStatePath('gate')`)
  *   below_threshold             lastAuditedSha reachable AND nonTestCommits < 5 AND nonTestChangedLoc < min-loc
  *   worker_registry_unreadable  `${KOVO_STATE_DIR}/worker-registry.json` exists but is not JSON (fail closed)
  *   active_p0_wave              a running non-research worker in that registry
@@ -25,19 +26,17 @@
  *        | --record-finding '<json>' | --mark-audited <sha> [--summary '<json>']
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / git failure.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 
 type Json = Record<string, unknown>
-type Finding = Json & { id: string; status: string; history: Json[] }
 interface Ledger {
   lastAuditedSha: string | null
   rotationCursor: number
   runs: Json[]
-  findings: Record<string, Finding | undefined>
+  findings: Record<string, Json | undefined>
 }
 interface Delta {
   range: string | null
@@ -50,14 +49,21 @@ interface PoolSignals {
   headroomScope: string | null
 }
 interface LedgerLib {
-  OPEN_STATUSES: readonly string[]
-  CLOSED_STATUSES: readonly string[]
   fail: (message: string, exitCode?: number) => Error & { exitCode: number }
-  isObj: (v: unknown) => v is Json
   loadLedger: (path: string) => Ledger
-  saveLedger: (path: string, ledger: Ledger) => void
-  fingerprintOf: (f: Json, flag?: string) => string
   detectClassFlushAlerts: (ledger: Ledger, opts: { nowMs: number }) => Json[]
+  recordFinding: (o: { ledgerPath: string; finding: Json }) => Json
+  markAudited: (o: {
+    repo: string
+    ledgerPath: string
+    sha: string
+    summary: Json | null
+    retention: number
+  }) => Json
+  git: (repo: string, args: string[], soft?: boolean) => string | null
+  isReachable: (repo: string, sha: string | null) => boolean
+  jsonObject: (raw: string, flag: string) => Json
+  intFlag: (raw: string, flag: string, min: number) => number
 }
 interface BugHuntLib {
   computeDelta: (repo: string, baseSha: string) => Delta
@@ -77,16 +83,14 @@ interface DietLib {
 const sibling = (rel: string): string => new URL(rel, import.meta.url).href
 const lib = (await import(sibling('./lib/fingerprint-ledger.mjs'))) as LedgerLib
 const bugHunt = (await import(sibling('./bug-hunt-gate.mjs'))) as BugHuntLib
-const { fail, isObj } = lib
+const { fail, jsonObject } = lib
 
 const QUOTA_CONSUMED_YIELD_PCT = 90
 const HEADROOM_YIELD_PCT = 25
 const RUN_RETENTION = 50
-const STATUSES = [...lib.OPEN_STATUSES, ...lib.CLOSED_STATUSES]
-const CONFIG_DIR = join(homedir(), '.config', 'kovo')
-// Same state dirs as merge-stream.sh / bug-hunt-gate.mjs, so the gate sees the real red lock + registry.
-const STATE_DIR = process.env.KOVO_STATE_DIR || CONFIG_DIR
-const GATE_DIR = process.env.KOVO_GATE_STATE_DIR || CONFIG_DIR
+// The one state resolver: the red lock lives where merge-stream.sh writes it (`gate` never follows KOVO_STATE_DIR).
+const STATE_DIR = resolveKovoStateDir()
+const GATE_DIR = resolveKovoStatePath('gate')
 
 /** The 12 canonical shift-left lenses: one per real subsystem / failure-surface boundary. */
 const SHIFT_LEFT_LENSES = Object.freeze([
@@ -171,28 +175,6 @@ const SHIFT_LEFT_LENSES = Object.freeze([
   },
 ])
 
-function git(repo: string, args: string[], soft = false): string | null {
-  try {
-    return execFileSync('git', ['-C', repo, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-  } catch (err) {
-    if (soft) return null
-    const e = err as { stderr?: unknown; message?: string }
-    const why = String(e.stderr || e.message)
-      .split('\n')
-      .find(Boolean)
-    throw fail(`git ${args[0]} failed in ${repo}: ${why}`, 2)
-  }
-}
-
-function isReachable(repo: string, sha: string | null): boolean {
-  if (!sha || !/^[0-9a-f]{4,64}$/i.test(sha)) return false
-  if (git(repo, ['cat-file', '-e', `${sha}^{commit}`], true) === null) return false
-  return git(repo, ['merge-base', '--is-ancestor', sha, 'HEAD'], true) !== null
-}
-
 /** Registry + pool checks; returns the first yield reason, or null with the observed signals. */
 async function clusterYield(poolJson: string | null): Promise<Json> {
   const diet = (await import(sibling('./single-read-diet-gate.mjs'))) as DietLib
@@ -246,9 +228,9 @@ async function evaluateGate(o: GateOpts): Promise<Json> {
   const ledger = lib.loadLedger(o.ledgerPath)
   // `$0` class-flush trigger: every verdict past the red-lock check carries the shared alerts.
   const classFlushAlerts = lib.detectClassFlushAlerts(ledger, { nowMs: Date.now() })
-  const headSha = (git(o.repo, ['rev-parse', 'HEAD']) ?? '').trim()
+  const headSha = (lib.git(o.repo, ['rev-parse', 'HEAD']) as string).trim()
   const lastAuditedSha = ledger.lastAuditedSha
-  const reachable = isReachable(o.repo, lastAuditedSha)
+  const reachable = lib.isReachable(o.repo, lastAuditedSha)
   const delta: Delta = reachable
     ? bugHunt.computeDelta(o.repo, lastAuditedSha as string)
     : { range: null, nonTestCommits: null, nonTestChangedLoc: null }
@@ -282,77 +264,6 @@ async function evaluateGate(o: GateOpts): Promise<Json> {
   }
 }
 
-const FINDING_FIELDS = [
-  'file',
-  'symbol',
-  'class',
-  'line',
-  'severity',
-  'lens',
-  'summary',
-  'fixBranch',
-]
-
-/** Upsert one finding by fingerprint; status / fixBranch transitions append to its `history`. */
-function recordFinding(ledgerPath: string, input: Json): Json {
-  const explicit = typeof input.fingerprint === 'string' ? input.fingerprint : undefined
-  const fingerprint = lib.fingerprintOf(explicit ? { ...input, id: explicit } : input)
-  const status = input.status ?? 'open'
-  if (typeof status !== 'string' || !STATUSES.includes(status)) {
-    throw fail(`--record-finding: status must be ${STATUSES.join('|')}`)
-  }
-  const ledger = lib.loadLedger(ledgerPath)
-  const prev = ledger.findings[fingerprint]
-  const at = new Date().toISOString()
-  const entry: Finding = {
-    id: fingerprint,
-    status,
-    history: Array.isArray(prev?.history) ? [...prev.history] : [],
-  }
-  for (const k of FINDING_FIELDS) entry[k] = input[k] ?? prev?.[k] ?? null
-  entry.firstSeenAt = prev?.firstSeenAt ?? at
-  entry.updatedAt = at
-  const transitioned =
-    !prev || prev.status !== status || (prev.fixBranch ?? null) !== entry.fixBranch
-  if (transitioned) entry.history.push({ at, status, fixBranch: entry.fixBranch })
-  ledger.findings[fingerprint] = entry
-  lib.saveLedger(ledgerPath, ledger)
-  return { action: 'RECORDED_FINDING', fingerprint, created: !prev, transitioned, finding: entry }
-}
-
-function markAudited(repo: string, ledgerPath: string, sha: string, summary: Json | null): Json {
-  const resolved = git(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], true)?.trim()
-  if (!resolved) throw fail(`--mark-audited: cannot resolve commit ${sha}`)
-  const ledger = lib.loadLedger(ledgerPath)
-  const run: Json = {
-    sha: resolved,
-    previousSha: ledger.lastAuditedSha,
-    at: new Date().toISOString(),
-  }
-  if (summary) run.summary = summary
-  ledger.runs = [...ledger.runs, run].slice(-RUN_RETENTION)
-  ledger.lastAuditedSha = resolved
-  lib.saveLedger(ledgerPath, ledger)
-  return { action: 'MARKED_AUDITED', lastAuditedSha: resolved, runs: ledger.runs.length }
-}
-
-function jsonObject(raw: string, flag: string): Json {
-  let v: unknown
-  try {
-    v = JSON.parse(raw)
-  } catch (err) {
-    throw fail(`${flag}: invalid JSON (${(err as Error).message})`)
-  }
-  if (!isObj(v)) throw fail(`${flag}: expected a JSON object`)
-  return v
-}
-
-function intFlag(raw: string, flag: string): number {
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1) throw fail(`${flag} must be an integer >= 1`)
-  return n
-}
-
 /** Non-test commits since the last audit that trigger a sweep regardless of changed LOC. */
 const AUDIT_TRIGGER_NON_TEST_COMMITS = 5
 
@@ -380,16 +291,16 @@ async function main(argv: string[]): Promise<number> {
       throw fail('--mark-audited and --record-finding are mutually exclusive')
     } else if (mark !== undefined) {
       const summary = values.summary === undefined ? null : jsonObject(values.summary, '--summary')
-      result = markAudited(repo, ledgerPath, mark, summary)
+      result = lib.markAudited({ repo, ledgerPath, sha: mark, summary, retention: RUN_RETENTION })
     } else if (finding !== undefined) {
-      result = recordFinding(ledgerPath, jsonObject(finding, '--record-finding'))
+      result = lib.recordFinding({ ledgerPath, finding: jsonObject(finding, '--record-finding') })
     } else {
       result = await evaluateGate({
         repo,
         ledgerPath,
         redLockPath: join(GATE_DIR, 'main-red.lock'),
         minCommits: AUDIT_TRIGGER_NON_TEST_COMMITS,
-        minLoc: intFlag(values['min-loc'], '--min-loc'),
+        minLoc: lib.intFlag(values['min-loc'], '--min-loc', 1),
         poolJson: values['pool-json'] ? resolve(values['pool-json']) : null,
         poolCheck: !values['no-pool-check'],
       })

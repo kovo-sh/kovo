@@ -1,7 +1,7 @@
 /**
  * `$0` Bitter-Lesson subsystem debt scanner + audit ledger for `scripts/next-council-gate.mjs`
- * (`AUTO_BL_AUDIT`). Scans each `src/server/<subdir>` cluster (`.ts` files, LOC, regex-heuristic line
- * hits), routes it to its canonical read-only Research room, and compares against
+ * (`AUTO_BL_AUDIT`). Scans each `src/server/<subdir>` cluster (non-test `.ts` files, LOC,
+ * regex-heuristic line hits), routes it to its canonical read-only Research room, and compares against
  * `bl-audit-ledger.json` (`{ subdirs: { <subdir>: { lastAuditedSha, auditedAt } } }`).
  */
 import { execFileSync } from 'node:child_process'
@@ -29,8 +29,14 @@ export const BL_RESEARCH_ROOMS: Readonly<Record<string, string>> = Object.freeze
   runtime: '@research-infra-sandbox-benchmark',
   remediation: '@research-infra-sandbox-benchmark',
 })
-/** Heuristic-debt line signal: named regex consts, dynamic RegExp, and regex-literal-shaped spans. */
-const HEURISTIC_LINE = /_RE\b|new RegExp|\/[a-z].*\/[gim]*/
+/**
+ * Heuristic-debt line signal: named regex consts, dynamic RegExp, and regex literals -- a `/` in expression
+ * position (line start or after an operator/opener), so path strings (`'a/b/'`), `//` comments and division never count.
+ */
+const HEURISTIC_LINE =
+  /_RE\b|new RegExp|(?:^|[=(,:!&|?{};[]|\breturn)\s*\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuy]*/
+/** Test files never count toward a cluster's debt (same exclusions as `commitsSinceAudit`). */
+const isTestPath = (name: string) => name.endsWith('.test.ts') || name === '__tests__'
 
 export interface BlAuditEntry {
   lastAuditedSha: string
@@ -63,6 +69,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 function walkTs(dir: string, acc: string[]): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name)
+    if (isTestPath(e.name)) continue
     if (e.isDirectory()) walkTs(p, acc)
     else if (e.isFile() && e.name.endsWith('.ts')) acc.push(p)
   }
@@ -163,6 +170,8 @@ export function collectBlAuditCandidates(o: {
 }): BlAuditCandidate[] {
   const t = BL_AUDIT_THRESHOLDS
   const ledger = loadBlAuditLedger(o.ledgerPath)
+  // A missing scan root (e.g. the gate run outside the repo) is surfaced, never an empty clean bill.
+  if (!existsSync(o.root)) o.probeErrors.push(`bl_audit_root_missing:${o.root}`)
   const out: BlAuditCandidate[] = []
   for (const c of scanBlDebt(o.root)) {
     const researchRoom = BL_RESEARCH_ROOMS[c.subdir]
