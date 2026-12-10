@@ -147,9 +147,11 @@ export interface CodingSwarmSeamContract {
 const validDeadline = (v: number | undefined): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0
 
+/** The live seam's stall-credited horizon when bound (it supersedes the plain pair), else the declared pair. */
 function resolveRunTimeHorizon(
-  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal'>,
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'horizon'>,
 ): RunTimeHorizon {
+  if (seam.horizon !== undefined) return seam.horizon
   const { deadlineMs, signal } = seam
   const hasDeadline = validDeadline(deadlineMs)
   if (hasDeadline && signal) return { kind: 'bounded', deadlineMs, signal }
@@ -187,7 +189,7 @@ function resolveRunBrowserPort(browser: ScopedBrowserRuntime | null): RunBrowser
 
 /** Project the live execution seam onto the required bridge contract (once per run). */
 export function resolveCodingSwarmSeamContract(
-  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'browser' | 'v9RepoDir'>,
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'horizon' | 'browser' | 'v9RepoDir'>,
   liveBaseUrl: string,
 ): CodingSwarmSeamContract {
   const repo = resolveRunRepoPort(seam.v9RepoDir)
@@ -200,8 +202,10 @@ export function resolveCodingSwarmSeamContract(
 }
 
 /**
- * The engine config's wall-clock bounds for a horizon: `bounded` hands both over; an incomplete (`unbounded_test`)
- * horizon still forwards whichever half the seam declares, so a deadline or cancellation signal is never dropped.
+ * The engine config's wall-clock bounds for a horizon: `bounded` hands both over, its `deadlineMs` a LIVE read (a
+ * stall-credited horizon's deadline moves with every credited provider stall; copy it by property descriptor, never
+ * by spread); an incomplete (`unbounded_test`) horizon still forwards whichever half the seam declares, so a deadline
+ * or cancellation signal is never dropped.
  */
 export function horizonEngineBounds(
   horizon: RunTimeHorizon,
@@ -209,7 +213,12 @@ export function horizonEngineBounds(
 ): Pick<KovoEngineConfig, 'deadlineMs' | 'signal'> {
   switch (horizon.kind) {
     case 'bounded':
-      return { deadlineMs: horizon.deadlineMs, signal: horizon.signal }
+      return {
+        get deadlineMs() {
+          return horizon.deadlineMs
+        },
+        signal: horizon.signal,
+      }
     case 'unbounded_test': {
       const { deadlineMs, signal } = seam
       return {

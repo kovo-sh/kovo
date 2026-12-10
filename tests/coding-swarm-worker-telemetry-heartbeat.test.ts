@@ -136,6 +136,7 @@ test(
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
     } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
+    const deadline = Date.now() + 180
     const pool = new SwarmWorkerPool({
       rt,
       llm,
@@ -146,7 +147,7 @@ test(
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 1,
-      deadlineMs: Date.now() + 180,
+      deadlineMs: () => deadline,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,

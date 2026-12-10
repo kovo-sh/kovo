@@ -159,6 +159,7 @@ describe('PassiveRunFactsLedger', () => {
         unprobedSinkLeads: 0,
         tier0Open: 0,
         personaAuthDegradedActive: 0,
+        wireIndexFrames: 0,
       },
     })
     assert.deepEqual(summary, {
@@ -197,6 +198,7 @@ describe('PassiveRunFactsLedger', () => {
         unprobedSinkLeads: 0,
         tier0Open: 0,
         personaAuthDegradedActive: 0,
+        wireIndexFrames: 0,
       },
     })
     assert.equal(summary.verified, false)

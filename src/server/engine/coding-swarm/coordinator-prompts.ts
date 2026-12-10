@@ -48,10 +48,10 @@ export interface RootBriefFacts {
   readonly floorSummary: string
   /** Resolved sub-worker ceiling (`0` = solo Root: `spawn_worker` stays offered and is refused). */
   readonly maxChildren: number
-  /** Model-visible path of the run-shared wire index and the frames recorded in it at boot. */
-  readonly wireIndex: { readonly path: string; readonly frames: number }
-  /** White-box `$0` repo topology digest, bounded inline (`null` = black-box: no repository). */
-  readonly repoTopology: { readonly text: string; readonly path: string } | null
+  /** Model-visible path of the run-shared wire index (its frame count is a settlement fact, never a Turn-0 one). */
+  readonly wireIndex: { readonly path: string }
+  /** White-box `$0` repo topology digest as a disk pointer only, 0 bytes inline (`null` = black-box: no repository). */
+  readonly repoTopology: { readonly path: string } | null
 }
 
 /**
@@ -89,10 +89,10 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Sub-workers: max_children=${f.maxChildren} (idle worker slots = max_children - active_children; ` +
       'spawn_worker is refused with raw host facts when no slot is free).',
     planePointersLine(f.repoTopology !== null),
-    `Run-shared wire index: ${f.wireIndex.path} — ${f.wireIndex.frames} browser frame(s) so far (every worker's ` +
-      'rounds append to it; jq / rg it any time).',
+    `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
+      'any time).',
     f.repoTopology
-      ? `Repository topology ($0 digest; full doc ${f.repoTopology.path}):\n${f.repoTopology.text}`
+      ? `Repository topology ($0 digest, on disk, not inlined): ${f.repoTopology.path} — rg / sed -n it to slice areas.`
       : '',
     LIVE_WIRE_SCOUT_LINE,
   ]

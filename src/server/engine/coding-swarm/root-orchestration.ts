@@ -12,11 +12,12 @@
  *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE non-blocking raw-fact reflection (never a
  *     loop or a cage) whenever budget and time remain, whatever `proves_run` / `confirmed` say (C49 Move 6B: zero
  *     class or budget-share thresholds); any later call with an explicit `TerminalDisposition` is accepted at once.
- *     The reflection inlines raw frontier facts (the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0 obligations and
- *     the first `ROOT_REFLECTION_SINK_LEADS` unprobed `$0` sink leads, in the ledger's frontier order) and states that
- *     the next explicit-disposition call is accepted, with no nudge either way (C49 Move 6A).
- *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s`, children,
- *     proves and `confirmed` each split
+ *     The reflection inlines raw frontier facts (the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0 obligations, in
+ *     the ledger's frontier order) and states that the next explicit-disposition call is accepted, with no nudge
+ *     either way (C49 Move 6A).
+ *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
+ *     run's live, stall-credited deadline; `active_children` / `idle_worker_slots` / `max_children`; proves and
+ *     `confirmed` each split
  *     `(authz=<n> non_authz=<n>)` by the shared non-AuthZ oracle classifier, `tier0_open`,
  *     `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
@@ -129,12 +130,10 @@ export interface RootFrontierLead {
   readonly handlerRef: string | null
 }
 
-/** The open frontier the Root's facts read (both lists complete, best tier first). */
+/** The open frontier the Root's facts read (complete, best tier first). */
 export interface RootOpenFrontier {
   /** Tier-0 obligations still owed an attempt. */
   readonly tier0Open: readonly RootFrontierLead[]
-  /** `$0` static sink-hypothesis obligations no worker has attempted yet. */
-  readonly unprobedSinkLeads: readonly RootFrontierLead[]
 }
 
 /** Inspected vs seeded source modules (the white-box untouched-surface fact). */
@@ -146,14 +145,13 @@ export interface SourceModulesProgress {
 // kovo-cap: render:lane=root_reflection — leads inlined in the one-shot reflection; the rest render as `(+N more)`
 // and count `root.reflection.<list>_truncated` (the full frontier stays on the host ledger).
 const ROOT_REFLECTION_TIER0_LEADS = 10
-// kovo-cap: render:lane=root_reflection
-const ROOT_REFLECTION_SINK_LEADS = 3
 
 const renderLead = (l: RootFrontierLead): string =>
   `${l.method} ${l.pathTemplate} oracle=${l.oracleFamily}` +
   (l.handlerRef === null ? '' : ` handler=${l.handlerRef}`)
 
 export interface RootOrchestratorOptions {
+  /** The engine config: its `deadlineMs` is re-read on every fact (a live, stall-credited read on the live seam). */
   readonly cfg: Pick<KovoEngineConfig, 'budgetUsd' | 'deadlineMs' | 'concurrencyTopology'>
   /** The run's one board (leases, lifecycle, targeted messages). */
   readonly board: SwarmBoard
@@ -267,9 +265,10 @@ export class RootOrchestrator {
     const { host } = this.o
     const { maxChildren } = this.topologyResolved
     const modules = host.sourceModulesProgress()
+    const active = host.activeChildren()
     return [
       this.runwayFact(host.spendUsd(), this.secondsLeft()),
-      `active_children=${host.activeChildren()} max_children=${maxChildren}`,
+      `active_children=${active} idle_worker_slots=${Math.max(0, maxChildren - active)} max_children=${maxChildren}`,
       `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}`,
       `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
@@ -417,20 +416,11 @@ export class RootOrchestrator {
       this.hostFacts(),
     ]
     const frontier = o.host.openFrontier()
-    const lines = [
+    return [
       `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,
       this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
-    ]
-    if (frontier.unprobedSinkLeads.length > 0)
-      lines.push(
-        this.leadsLine(
-          'unprobed_sink_leads',
-          frontier.unprobedSinkLeads,
-          ROOT_REFLECTION_SINK_LEADS,
-        ),
-      )
-    lines.push('[host facts] the next finish_scan call with an explicit disposition is accepted.')
-    return lines.join('\n')
+      '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+    ].join('\n')
   }
 
   /** `[host facts] <label>: <lead>; <lead> (+N more)` over the first `shown` leads (`none` when empty). */

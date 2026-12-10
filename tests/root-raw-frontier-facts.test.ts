@@ -49,7 +49,6 @@ interface Facts {
   proves?: OracleClassSplit
   confirmed?: OracleClassSplit
   tier0Open?: readonly RootFrontierLead[]
-  sinks?: readonly RootFrontierLead[]
   modules?: { inspected: number; total: number }
   spendUsd?: number
   elapsedSec?: number
@@ -66,7 +65,7 @@ function orchestrator(f: Facts) {
     waitForWorkers: async () => '{}',
     provesRun: () => f.proves ?? { authz: 2, nonAuthz: 1 },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
-    openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3), unprobedSinkLeads: f.sinks ?? [] }),
+    openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
@@ -103,7 +102,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
       activeChildren: 2,
     })
     const expected =
-      'left=$1.50 (75%) / 500s active_children=2 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
+      'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4'
     assert.equal(root.hostFacts(), expected)
     assert.equal(root.hostFacts(), expected, 'same facts render byte-identically')
@@ -111,43 +110,34 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
 })
 
 describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with neutral wording', () => {
-  it('shows the first 10 tier-0 obligations and first 3 unprobed sink leads, counting the omitted rest', async () => {
-    const { counters, finish } = orchestrator({
-      tier0Open: leads(12),
-      sinks: leads(4, 'src/db/query.ts').map(l => ({ ...l, method: 'POST', oracleFamily: 'sqli' })),
-      activeChildren: 1,
-    })
+  it('shows the first 10 tier-0 obligations, counting the omitted rest (no sink-lead line)', async () => {
+    const { counters, finish } = orchestrator({ tier0Open: leads(12), activeChildren: 1 })
     const out = await finish()
     assert.equal(out.kind, 'output')
     const lines = (out.kind === 'output' ? out.text : '').split('\n')
-    assert.equal(lines.length, 4)
+    assert.equal(lines.length, 3)
     assert.match(
       lines[0]!,
       /^\[host facts\] finish_scan not applied yet \(one reflection per run\): /,
     )
     assert.match(
       lines[0]!,
-      / active_children=1 max_children=2 proves_run=3 \(authz=2 non_authz=1\) /,
+      / active_children=1 idle_worker_slots=1 max_children=2 proves_run=3 \(authz=2 non_authz=1\) /,
     )
     const tier0 = Array.from({ length: 10 }, (_, i) => `GET /api/r${i} oracle=idor`).join('; ')
     assert.equal(lines[1], `[host facts] tier0_open: ${tier0} (+2 more)`)
-    const sink = (i: number) => `POST /api/r${i} oracle=sqli handler=src/db/query.ts`
     assert.equal(
       lines[2],
-      `[host facts] unprobed_sink_leads: ${sink(0)}; ${sink(1)}; ${sink(2)} (+1 more)`,
-    )
-    assert.equal(
-      lines[3],
       '[host facts] the next finish_scan call with an explicit disposition is accepted.',
     )
     assert.doesNotMatch(lines.join('\n'), EXIT_NUDGE)
     assert.deepEqual(
       counters.filter(c => c.startsWith('root.reflection.')),
-      ['root.reflection.tier0_open_truncated', 'root.reflection.unprobed_sink_leads_truncated'],
+      ['root.reflection.tier0_open_truncated'],
     )
   })
 
-  it('omits the sink line when no unprobed sink lead exists and reports an empty tier-0 frontier', async () => {
+  it('reports an empty tier-0 frontier', async () => {
     const { counters, finish } = orchestrator({
       tier0Open: [],
       modules: { inspected: 3, total: 4 },
@@ -356,7 +346,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     assertKvPrefix(seen)
   })
 
-  it('(b)+(d) inlines the ledger frontier (tier-0 + unattempted sink leads) in the reflection', async () => {
+  it('(b)+(d) inlines the ledger tier-0 frontier in the reflection; sink leads stay a host-summary fact', async () => {
     const pending = [
       ...Array.from({ length: 11 }, (_, i) =>
         obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
@@ -374,14 +364,10 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     const reflected = appended(seen, 3)
     const tier0 = Array.from({ length: 10 }, (_, i) => `GET /api/o${i} oracle=idor`).join('; ')
     assert.ok(reflected.includes(`[host facts] tier0_open: ${tier0} (+1 more)\n`), reflected)
-    assert.ok(
-      reflected.includes(
-        '[host facts] unprobed_sink_leads: GET /api/o21 oracle=idor handler=src/h21.ts\n',
-      ),
-    )
+    assert.equal(reflected.includes('unprobed_sink_leads'), false)
     assert.match(
       reflected,
-      / active_children=0 max_children=0 proves_run=2 \(authz=1 non_authz=1\) /,
+      / active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 \(authz=1 non_authz=1\) /,
     )
     assert.doesNotMatch(reflected, EXIT_NUDGE)
     assert.equal(counters.get('coding_swarm.root.finish.reflection.no_confirmed'), 1)
