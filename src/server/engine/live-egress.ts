@@ -23,7 +23,6 @@ import {
 } from '../boundary/transport/origin-budget-breaker.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
-import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -69,6 +68,7 @@ import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
 import {
   brokerBodyFields,
   brokerSessionHandle,
+  currentWireSecrets,
   projectExactScrubbedWireView,
   recordedRequestBody,
   requestBodyTextView,
@@ -706,12 +706,18 @@ function recordV9Exchange(
           : undefined,
     })
   }
-  // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials included) over the raw
-  // capture; target-returned tokens stay readable. Without a capture it falls back to the broker-redacted body.
-  const live = e.grant.personas
-    ? buildPersonaSecretNeedles(e.grant.personas, { refreshFromDisk: false })
-    : []
-  const exact = [...secrets, ...live]
+  // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials and vault cookies the target
+  // rotated via Set-Cookie included) over the raw capture; target-returned tokens stay readable. Without a capture it
+  // falls back to the broker-redacted body.
+  const exact = currentWireSecrets({
+    secrets,
+    personas: e.grant.personas,
+    rotation: {
+      persona: res.personaHandle,
+      rawHeaders: traceHeaders,
+      vaultCookieNames: res.wireCredentialProvenance?.vaultCookieNames ?? [],
+    },
+  })
   return projectExactScrubbedWireView(
     attachRawCapture(
       {

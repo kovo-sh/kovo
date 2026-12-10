@@ -287,13 +287,15 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     if (!name.trim()) return false
     const cleaned = value.trim().replace(/^["']|["']$/g, '')
     if (!cleaned) return false
-    if (provenance === 'primary_credential') {
-      if (!isAcceptablePrimarySecretNeedle(cleaned)) return false
-      pushVerified(placeholder, cleaned)
-      return true
-    }
-    if (!isScrubbableDerivedValue(cleaned)) return false
+    const accept =
+      provenance === 'primary_credential'
+        ? isAcceptablePrimarySecretNeedle
+        : isScrubbableDerivedValue
+    if (!accept(cleaned)) return false
     pushVerified(placeholder, cleaned)
+    // A percent-encoded cookie value also leaks decoded (JSON echoes, rendered pages): register it under the same gate.
+    const decoded = urlDecodedCookieValue(cleaned)
+    if (decoded !== null && accept(decoded)) pushVerified(placeholder, decoded)
     return true
   }
 
@@ -316,7 +318,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     const trimmedHeader = (rawCookieHeader ?? '').trim()
     if (!trimmedHeader) return false
     const isSetCookie = Boolean(options.isSetCookie)
-    const pairs = isSetCookie ? [trimmedHeader.split(';')[0] ?? ''] : trimmedHeader.split(';')
+    const pairs = cookieHeaderPairs(trimmedHeader, isSetCookie)
     let matchedAny = false
     for (const pair of pairs) {
       const eq = pair.indexOf('=')
@@ -525,6 +527,30 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     build: finalize,
     values: () => [...new Set(finalize().map(entry => entry.value))],
   }
+}
+
+/**
+ * `name=value` pairs of one `Cookie` / `Set-Cookie` header value. A `Cookie` value carries `;`-separated pairs. A
+ * `Set-Cookie` value carries one leading pair per cookie, and several cookies arrive newline- or comma-joined when a
+ * header map flattens them: a comma only starts a new cookie when the next segment opens a `token=` pair, so an
+ * attribute such as `Expires=Wed, 21 Oct 2026 07:28:00 GMT` stays inside its cookie.
+ */
+export function cookieHeaderPairs(raw: string, isSetCookie: boolean): string[] {
+  if (!isSetCookie) return raw.split(';')
+  return raw.split(/\r?\n|,(?=\s*[^\s;,=]+=)/).map(cookie => cookie.split(';')[0] ?? '')
+}
+
+/** URL-decoded form of a percent-encoded cookie value; `null` when nothing decodes or the escapes are malformed. */
+export function urlDecodedCookieValue(value: string): string | null {
+  if (!/%[0-9A-Fa-f]{2}/.test(value)) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(value)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+  return decoded !== value && decoded.length > 0 ? decoded : null
 }
 
 /** Opaque fallback for a persona whose `[persona:<handle>:secret]` placeholder embeds a registered needle. */

@@ -59,6 +59,10 @@ import {
 import { openPageBundleArchive } from './prove-shared-plane.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
 import {
+  cookieHeaderPairs,
+  urlDecodedCookieValue,
+} from '../../boundary/custody/vault-secret-needles.ts'
+import {
   browserScratchTargetOf,
   type BrowserScratchTarget,
 } from '../../boundary/browser/har-scratch-sink.ts'
@@ -234,14 +238,18 @@ const SAFE_RUN_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
 /**
  * Exact credential values an exchange itself carried on sensitive headers (`isSensitiveHttpHeaderName`): the whole
- * value, each `cookie` pair value, the leading `set-cookie` pair value and an auth-scheme token. These attested
+ * value, every `cookie` / `set-cookie` pair value (URL-decoded too) and an auth-scheme token. These attested
  * runtime values are scrubbed byte-exactly from every archived field (no wordlists, no shape guessing).
  */
 function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
   const values = new Set<string>()
   const pairValue = (pair: string) => {
     const eq = pair.indexOf('=')
-    if (eq > 0) values.add(pair.slice(eq + 1).trim())
+    if (eq <= 0) return
+    const value = pair.slice(eq + 1).trim()
+    values.add(value)
+    const decoded = urlDecodedCookieValue(value)
+    if (decoded !== null) values.add(decoded)
   }
   for (const headers of [ex.requestHeaders, ex.responseHeaders]) {
     for (const [name, raw] of Object.entries(headers ?? {})) {
@@ -249,8 +257,8 @@ function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
       const value = raw.trim()
       values.add(value)
       const lower = name.toLowerCase()
-      if (lower === 'cookie') value.split(';').forEach(pairValue)
-      else if (lower.startsWith('set-cookie')) pairValue(value.split(';')[0] ?? '')
+      if (lower === 'cookie' || lower.startsWith('set-cookie'))
+        cookieHeaderPairs(value, lower !== 'cookie').forEach(pairValue)
       const words = value.split(/\s+/)
       if (words.length === 2) values.add(words[1]!)
     }
