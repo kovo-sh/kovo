@@ -13,9 +13,12 @@
  *
  * Memo: `${KOVO_GATE_STATE_DIR:-~/.config/kovo}/kernel-review-memo.jsonl` (mode 600). Any git error or an
  * unreadable memo is a miss (fresh review); malformed lines can never match and are counted, not trusted.
+ * Retention: once the memo holds more than MAX_RETAINED_KERNEL_REVIEW_MEMO_RECORDS lines, a record append rewrites
+ * it (tmp + rename) to the newest valid records and logs `KERNEL_REVIEW_MEMO_PRUNED`. Dropping a record (including
+ * one appended concurrently during the rewrite) only turns a later lookup into a miss, i.e. a fresh review.
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -24,6 +27,9 @@ const MANIFEST_REL = 'scripts/kernel-manifest.json'
 /** Kernel-lane directory: fingerprinted even when the manifest does not (yet) list a file there. */
 const KERNEL_DIR_PREFIX = 'src/server/kernel/'
 const FINGERPRINT_VERSION = 'kernel-review-memo/v2'
+/** Memo lines kept after compaction (newest first; operator-approved disk bound, BL-R3-SCRIPTS-B / K-22). */
+// kovo-cap: physical:KERNEL_REVIEW_MEMO_RETAINED_RECORDS
+export const MAX_RETAINED_KERNEL_REVIEW_MEMO_RECORDS = 256
 
 type SpawnResult = { readonly status: number | null; readonly stdout?: unknown }
 export type MemoSpawnSync = (
@@ -228,10 +234,44 @@ function latestReviewedBy(git: Git, mergeBase: string, headSha: string): string 
   )
 }
 
+type MemoWarn = (line: string) => void
+const stderrWarn: MemoWarn = line => {
+  process.stderr.write(`${line}\n`)
+}
+
+/**
+ * Rewrite the memo to its newest MAX_RETAINED_KERNEL_REVIEW_MEMO_RECORDS valid records once it holds more lines
+ * than that (malformed lines are dropped too). Logs the truncation; a failed rewrite is logged and leaves the
+ * memo as it was (the record append already succeeded).
+ */
+function compactMemo(path: string, warn: MemoWarn): void {
+  const memo = readMemo(path)
+  if (memo.kind === 'unreadable')
+    return warn(`[kovo-dispatch] KERNEL_REVIEW_MEMO_PRUNE_FAILED (${memo.reason})`)
+  const total = memo.records.length + memo.malformed
+  if (total <= MAX_RETAINED_KERNEL_REVIEW_MEMO_RECORDS) return
+  const kept = memo.records.slice(-MAX_RETAINED_KERNEL_REVIEW_MEMO_RECORDS)
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`
+  try {
+    writeFileSync(tmp, kept.map(r => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 })
+    renameSync(tmp, path)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    return warn(
+      `[kovo-dispatch] KERNEL_REVIEW_MEMO_PRUNE_FAILED path=${path} error=${(err as Error).message}`,
+    )
+  }
+  warn(
+    `[kovo-dispatch] KERNEL_REVIEW_MEMO_PRUNED path=${path} dropped=${total - kept.length} ` +
+      `malformed=${memo.malformed} retained=${kept.length} max=${MAX_RETAINED_KERNEL_REVIEW_MEMO_RECORDS}`,
+  )
+}
+
 /** Record a KERNEL_REVIEW_PASS; only a concrete `Reviewed-by:` review is memoized. */
 export function recordKernelReviewPass(
   ctx: MemoCtx,
   now: () => Date = () => new Date(),
+  warn: MemoWarn = stderrWarn,
 ): MemoRecordResult {
   const fp = kernelDiffFingerprint(ctx)
   if (!fp.ok) return { kind: 'skipped', reason: fp.reason }
@@ -251,5 +291,6 @@ export function recordKernelReviewPass(
   } catch (err) {
     return { kind: 'skipped', reason: `memo write failed: ${(err as Error).message}` }
   }
+  compactMemo(path, warn)
   return { kind: 'recorded', record }
 }
