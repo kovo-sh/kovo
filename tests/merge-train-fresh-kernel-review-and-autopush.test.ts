@@ -83,6 +83,31 @@ test('kernel review re-reads check-kernel-review from disk per call and keeps th
   })
 })
 
+/** Checker that splits `special` like check-kernel-review.ts: oxfmt-only files leave kernelFilesTouched. */
+function formatEquivalentChecker(formatEquivalentFiles: string[]) {
+  const out = JSON.stringify({ ok: true, kernelFilesTouched: [], formatEquivalentFiles, violations: [] })
+  return `import { fileURLToPath } from 'node:url'
+export function loadConfirmationKernelManifest() { return { files: [] } }
+export function checkKernelReviewRepo() { return ${out} }
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.stdout.write(${JSON.stringify(out)})
+`
+}
+
+test('kernel review counts checker-adjudicated format-equivalent kernel files as covered', t => {
+  const dir = tmp(t, 'kovo-mt-fmt-eq-')
+  const script = join(dir, 'check-kernel-review.mjs')
+  const special = ['src/server/kernel/x.ts']
+  const review = () => trainKernelReview({ worktree: dir, baseRef: 'HEAD~1', special, script })
+  writeFileSync(script, formatEquivalentChecker(special))
+  assert.deepEqual(review(), { ok: true, note: '' })
+  // Negative twin: not adjudicated (and still unreviewed after widening) stays uncovered, fail closed.
+  writeFileSync(script, formatEquivalentChecker([]))
+  assert.deepEqual(review(), {
+    ok: false,
+    note: 'kernel-lane paths outside the R3-05 review: src/server/kernel/x.ts',
+  })
+})
+
 function trainFixture(t: TestContext, { withOrigin }: { withOrigin: boolean }) {
   const root = tmp(t, 'kovo-mt-autopush-')
   const repo = join(root, 'repo')
