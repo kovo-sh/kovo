@@ -31,7 +31,6 @@ import {
   CANONICAL_CLASS_TO_OWASP,
   OWASP_CATEGORY_LABELS,
   OWASP_CATEGORY_META,
-  TRACE_TERMINAL_CLASS_ALIASES,
   VULN_TAXONOMY,
   resolveVulnTaxonomy,
 } from '../src/vuln-taxonomy.ts'
@@ -76,7 +75,6 @@ function verifyFindingClasses(): string[] {
 
 const EMITTERS: Readonly<Record<string, readonly string[]>> = {
   'vuln-taxonomy': VULN_TAXONOMY.flatMap(e => [e.id, ...e.aliases]),
-  'trace-proof-compiler': Object.entries(TRACE_TERMINAL_CLASS_ALIASES).flatMap(([terminal, aliases]) => [terminal, ...aliases]),
   'verify-finding': verifyFindingClasses(),
   'modern-saas-oracles': ['sca_corroborated_cve', 'signed_url_upload_policy', 'xff_ratelimit_bypass'],
   'oracle-spec': DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(spec => [spec.canonicalVulnClass, ...spec.labels]),
@@ -109,13 +107,6 @@ describe('taxonomy exhaustiveness: zero unclassified fallbacks', () => {
       }
     })
   }
-
-  it('trace terminal-class aliases never cross an OWASP cell', () => {
-    for (const [terminal, aliases] of Object.entries(TRACE_TERMINAL_CLASS_ALIASES)) {
-      const cell = resolveVulnTaxonomy(terminal)!.owaspCategory
-      for (const alias of aliases) assert.equal(resolveVulnTaxonomy(alias)!.owaspCategory, cell, `${alias} -> ${terminal} crosses OWASP cells`)
-    }
-  })
 
   it('finding-narrative keeps no unclassified-authz label workaround', () => {
     assert.doesNotMatch(src('src/server/engine/finding-narrative.ts'), /UNCLASSIFIED_AUTHZ_LABELS/)

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Finding } from '../src/domain.ts'
-import { declarativeReplaySpecSchema, replaySpecOrigins, replaySpecSchema } from '../src/replay-spec.ts'
+import { declarativeReplaySpecSchema, replaySpecOrigins } from '../src/replay-spec.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import {
   HEADER_POSTURE_CATEGORY,
@@ -554,7 +554,7 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   })
 
   // --- 3A. race_burst Replay Spec ---
-  const raceSpec: DeclarativeReplaySpec = replaySpecSchema.parse({
+  const raceSpec: DeclarativeReplaySpec = declarativeReplaySpecSchema.parse({
     ...replayBase(appOrigin),
     kind: 'race_burst',
     title: 'Single-Use Coupon TOCTOU Double-Redemption',

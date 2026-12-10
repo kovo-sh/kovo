@@ -60,6 +60,9 @@ export interface DedupeFamilyException {
  * Derived consumers (`exec-verify.ts`, `coverage-category.ts`, `dedupe.ts`) MUST read from this
  * table rather than maintaining parallel regex ladders or separate CWE-family maps.
  */
+/** Shared object/tenant authorization CWE family (BOLA, dual-tenant ABAC, cross-tenant data access). */
+const AUTHORIZATION_CWE_FAMILY: readonly string[] = Object.freeze(['CWE-639', 'CWE-284', 'CWE-285', 'CWE-862', 'CWE-863', 'CWE-566', 'CWE-1220'])
+
 export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
   {
     id: 'bola',
@@ -104,7 +107,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
       'unauthorized_access',
     ],
     canonicalCwe: 'CWE-639',
-    cweFamily: ['CWE-639', 'CWE-284', 'CWE-285', 'CWE-862', 'CWE-863', 'CWE-566', 'CWE-1220'],
+    cweFamily: AUTHORIZATION_CWE_FAMILY,
     dedupeFamily: 'authorization',
     owaspCategory: 'broken-access-control',
     label: 'broken object-level authorization',
@@ -115,7 +118,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     id: 'dual_tenant_abac',
     aliases: ['dual_tenant_abac', 'abac_bypass'],
     canonicalCwe: 'CWE-639',
-    cweFamily: ['CWE-639', 'CWE-284', 'CWE-285', 'CWE-862', 'CWE-863', 'CWE-566', 'CWE-1220'],
+    cweFamily: AUTHORIZATION_CWE_FAMILY,
     dedupeFamily: 'authorization',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant ABAC authorization bypass',
@@ -133,7 +136,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
       'multi_tenant_bypass',
     ],
     canonicalCwe: 'CWE-639',
-    cweFamily: ['CWE-639', 'CWE-284', 'CWE-285', 'CWE-862', 'CWE-863', 'CWE-566', 'CWE-1220'],
+    cweFamily: AUTHORIZATION_CWE_FAMILY,
     dedupeFamily: 'authorization',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant data access',
@@ -955,28 +958,6 @@ export function dedupeCweFamiliesFor(cwe: string | null | undefined): ReadonlySe
 }
 
 /**
- * True iff two concrete CWEs are identical or belong to intersecting derived taxonomy dedupe
- * families. Returns false if either CWE is unlisted/non-concrete or their families are disjoint.
- */
-export function cweFamiliesIntersect(
-  cweA: string | null | undefined,
-  cweB: string | null | undefined,
-): boolean {
-  if (!cweA || !cweB) return false
-  const normA = normalizeCwe(cweA)
-  const normB = normalizeCwe(cweB)
-  if (!isConcreteCwe(normA) || !isConcreteCwe(normB)) return false
-  if (normA === normB) return true
-  const famsA = DEDUPE_CWE_FAMILIES_BY_CWE.get(normA)
-  const famsB = DEDUPE_CWE_FAMILIES_BY_CWE.get(normB)
-  if (!famsA || !famsB) return false
-  for (const fam of famsA) {
-    if (famsB.has(fam)) return true
-  }
-  return false
-}
-
-/**
  * True iff BOTH CWEs are known taxonomy CWEs (`DEDUPE_CWE_FAMILIES_BY_CWE`) and belong to strictly
  * disjoint families. Unlisted CWEs (e.g. generic CWE-20) are NOT treated as conflicting singletons
  * so semantic dedupe never spuriously inflates finding counts for unmapped CWEs.
@@ -1110,21 +1091,3 @@ export function humanizeCategoryLabel(category: string | null | undefined): stri
   words[0] = words[0]!.charAt(0).toUpperCase() + words[0]!.slice(1)
   return words.join(' ')
 }
-
-/**
- * Trace-compiler terminal-class routing: worker-supplied vulnClass spellings -> the kernel terminal class whose
- * contract compiles them (`src/server/trace-proof-compiler.ts`). Lives here so every spelling is also a taxonomy
- * alias whose OWASP cell matches its terminal class (enforced by `tests/taxonomy-exhaustiveness.test.ts`).
- */
-export const TRACE_TERMINAL_CLASS_ALIASES: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  dual_tenant_abac: ['cross_tenant_data_access', 'cross_tenant_access', 'tenant_isolation', 'tenant_isolation_bypass', 'multi_tenant_bypass', 'abac_bypass'],
-  privilege_escalation: ['privesc', 'priv_esc', 'role_escalation', 'vertical_privesc', 'vertical_escalation', 'admin_escalation'],
-  bola: ['horizontal_privesc', 'horizontal_escalation', 'broken_object_level_authorization'],
-  bfla: ['broken_function_level_authorization'],
-  broken_access_control: ['bac', 'access_control_bypass', 'unauthorized_access'],
-  temporal_revocation: ['revoked_token', 'revoked_session', 'stale_token', 'token_revocation_bypass', 'session_revocation_bypass'],
-  economic_conservation: ['balance_conservation', 'overcredit', 'double_credit', 'negative_balance', 'coupon_reuse', 'over_refund'],
-  cryptographic_scope_replay: ['token_replay', 'hmac_forgery', 'signature_forgery', 'scope_replay', 'scope_escalation', 'jwt_confusion'],
-  parser_cache_differential: ['cache_bleed', 'web_cache_deception', 'web_cache_poisoning', 'request_smuggling', 'path_confusion'],
-  cross_surface_pivot: ['cross_surface', 'internal_pivot', 'ssrf_pivot'],
-})

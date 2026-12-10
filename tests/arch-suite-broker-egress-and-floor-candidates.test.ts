@@ -786,12 +786,12 @@ describe('deterministic floor candidate enumeration', () => {
         assert.equal(health?.code, 'receipt_unbuildable')
       }
     })
-    test('summarizeVerifiedReplaySpec fails closed for unparsed specs, disallowed recipe pairings, and meta-only agent_script rows', () => {
+    test('summarizeVerifiedReplaySpec fails closed for unparsed specs, recipe envelopes, meta-only agent_script rows, and static specs', () => {
       const validRecipe = floorRecipeEnvelopeSchema.parse({
         recipeId: 'redirect',
         args: { origin: ORIGIN, method: 'GET', pathAndQuery: '/login' },
       })
-      // Disallowed kind/recipe pairing (ws_chain + redirect) stays legacy
+      // Recipe envelopes never execute on retest, so every pairing stays legacy
       const disallowed = summarizeVerifiedReplaySpec({
         ...baseFields,
         kind: 'ws_chain',
@@ -811,7 +811,7 @@ describe('deterministic floor candidate enumeration', () => {
       const malformedRunner = summarizeVerifiedReplaySpec({ kind: 'rce_proof', origin: ORIGIN })
       assert.equal(malformedRunner.currency, 'legacy')
       assert.equal(malformedRunner.verificationTier, 'unverified')
-      // Schema-valid static_ast_proof is tagged static verificationTier
+      // Schema-valid static_ast_proof is not host-verified: legacy/unverified
       const staticSpec = summarizeVerifiedReplaySpec({
         ...baseFields,
         kind: 'static_ast_proof',
@@ -823,8 +823,8 @@ describe('deterministic floor candidate enumeration', () => {
         ruleOrPattern: 'render($X)',
         runtimeProofGap: 'Static sink verified without live execution.',
       })
-      assert.equal(staticSpec.currency, 'typed_runner')
-      assert.equal(staticSpec.verificationTier, 'static')
+      assert.equal(staticSpec.currency, 'legacy')
+      assert.equal(staticSpec.verificationTier, 'unverified')
     })
   })
 })

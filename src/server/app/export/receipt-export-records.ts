@@ -22,7 +22,6 @@ export function buildVerifiedReplaySpecExport(
     | {
         spec: unknown
         proofKind?: string | null
-        proofRuntime?: string | null
         proofScriptSha256?: string | null
       }
     | undefined,
@@ -31,7 +30,6 @@ export function buildVerifiedReplaySpecExport(
   if (!specRow) return undefined
   const summary = summarizeVerifiedReplaySpec(specRow.spec, {
     proofKind: specRow.proofKind,
-    proofRuntime: specRow.proofRuntime,
     proofScriptSha256: specRow.proofScriptSha256,
   })
   return { ...summary, ...(receipt?.vulnClass ? { vulnClass: receipt.vulnClass } : {}) }
