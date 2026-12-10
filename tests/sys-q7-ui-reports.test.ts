@@ -11,6 +11,7 @@ import { newProject, newRun } from '../src/domain.ts'
 import type { EvidenceSummary, Finding, InlineVerifyFeedback, ReportBody } from '../src/domain.ts'
 import { FSTAT_ORDER, normFStatus, stLabel } from '../src/components/run/meta.ts'
 import { buildVerdict } from '../src/components/run/model.ts'
+import { resolveCompositeRetestMeta } from '../src/shared/composite-retest-meta.ts'
 import type { Detail, FindingRow } from '../src/components/run/model.ts'
 import {
   buildProvenanceReport,
@@ -172,10 +173,10 @@ function loadInspectorHelpers() {
     try { return new URL(origin).host } catch { return origin }
   }
   const fn = new Function(
-    'exports', 'React', 'normFStatus', 'Tag', 'Icon', 'StatusGlyph', 'cn', 'host',
+    'exports', 'React', 'normFStatus', 'Tag', 'Icon', 'StatusGlyph', 'cn', 'host', 'resolveCompositeRetestMeta',
     transpiled,
   )
-  fn(exportsObj, React, normFStatus, StubTag, StubIcon, StubStatusGlyph, cn, host)
+  fn(exportsObj, React, normFStatus, StubTag, StubIcon, StubStatusGlyph, cn, host, resolveCompositeRetestMeta)
   return exportsObj as {
     canVerifyFix: (f: { status: string; replaySpecId?: string | null }) => boolean
     canGeneratePatch: (f: { status: string; codeLocations?: unknown[] }) => boolean
