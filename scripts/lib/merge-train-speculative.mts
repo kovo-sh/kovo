@@ -48,6 +48,8 @@ export interface GateResult {
   readonly host?: string
   readonly logPath?: string
   readonly note?: string
+  /** Set by a reused speculative verdict: land this exact gated commit (same base + tree). */
+  readonly gatedTip?: string
 }
 export type Gate = (req: GateRequest) => Promise<GateResult>
 export interface BatchRow {
@@ -109,6 +111,7 @@ interface Speculation {
   readonly k: number
   readonly claims: readonly QueueClaim[]
   readonly onSha: string
+  readonly tip: string
   readonly tree: string
   readonly result: Promise<GateResult> | null
 }
@@ -171,13 +174,16 @@ export async function runSpeculativeBatches(
       const busy = claims.filter(c => seen.has(c.branch)).map(c => c.branch)
       if (busy.length) {
         // A branch re-enqueued at a new head while its old head is in this cycle: next cycle, never twice here.
-        discard({ k, claims, onSha, tree: '', result: null }, `branch_in_cycle:${busy.join(',')}`)
+        discard(
+          { k, claims, onSha, tip: '', tree: '', result: null },
+          `branch_in_cycle:${busy.join(',')}`,
+        )
         return null
       }
       const tipBranches = claims.map(c => ({ name: c.branch, sha: c.sha }))
       const built = io.buildTip(o.repo, onSha, tipBranches)
       if (!built.included.length || built.tip === onSha)
-        return { k, claims, onSha, tree: '', result: null } // nothing to gate: the head pass settles them
+        return { k, claims, onSha, tip: '', tree: '', result: null } // nothing to gate: the head pass settles them
       const branches = built.included.map(b => b.name)
       log(`SPECULATIVE gate=${k} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
       const result = io
@@ -193,7 +199,7 @@ export async function runSpeculativeBatches(
           log(`SPECULATIVE gate=${k} on=${onSha} ${note}`)
           return { ok: false, unavailable: true, note }
         })
-      return { k, claims, onSha, tree: io.treeOf(o.repo, built.tip), result }
+      return { k, claims, onSha, tip: built.tip, tree: io.treeOf(o.repo, built.tip), result }
     }
   }
 
@@ -218,13 +224,12 @@ export async function runSpeculativeBatches(
           ? spec.result.then(r => {
               if (r.unavailable) return inner(req)
               reused += 1
-              log(
-                `SPECULATIVE_REUSE gate=${spec.k} on=${req.baseSha} ok=${!!r.ok} tip=${req.tipSha}`,
-              )
-              return r
+              log(`SPECULATIVE_REUSE gate=${spec.k} on=${req.baseSha} ok=${!!r.ok} tip=${spec.tip}`)
+              return { ...r, gatedTip: spec.tip }
             })
           : inner(req)
-        if (first) next = speculate(k + 1, req.tipSha, run)
+        // The next batch speculates on the commit this gate would land (the reused speculative tip, if any).
+        if (first) next = speculate(k + 1, spec ? spec.tip : req.tipSha, run)
         first = false
         return run
       }

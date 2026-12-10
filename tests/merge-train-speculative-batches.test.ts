@@ -141,6 +141,7 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     assert.equal(calls[1].baseSha, cN, 'C_{N+1} is built on C_N')
     assert.deepEqual(calls[1].branches, ['agents/late'])
     assert.equal(env.head('main^1'), cN, 'N landed first; N+1 fast-forwarded C_N -> C_{N+1}')
+    assert.equal(env.head('main'), calls[1].tipSha, 'the exact speculative commit lands')
     assert.equal(
       env.git('rev-parse', 'main^{tree}'),
       env.git('rev-parse', `${calls[1].tipSha}^{tree}`),
@@ -153,6 +154,36 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     )
     assert.ok(logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=${cN} ok=true`)))
     assert.ok(env.tickets().every(e => e.state === 'landed' && e.attempts === 1))
+  })
+
+  test('sliding window: N+2 speculates on the reused N+1 tip and all three land without re-gates', async t => {
+    const env = setupRepo(t, ['agents/a', 'agents/late1', 'agents/late2'])
+    env.enqueue('agents/a')
+    const logs: string[] = []
+    const calls: GateReq[] = []
+    const started: (() => void)[] = []
+    const waitFor = (n: number) => new Promise<void>(res => (started[n] = res))
+    const gate = async (req: GateReq) => {
+      calls.push(req)
+      const n = calls.length
+      started[n]?.()
+      if (n <= 2) {
+        const next = waitFor(n + 1)
+        env.enqueue(n === 1 ? 'agents/late1' : 'agents/late2')
+        await next
+      }
+      return { ok: true, host: 'mock' }
+    }
+    const s = await runCycle(env, { gate }, logs)
+    contractOk(s)
+    assert.deepEqual(s.merged, ['agents/a', 'agents/late1', 'agents/late2'])
+    assert.equal(calls.length, 3)
+    assert.equal(calls[1].baseSha, calls[0].tipSha)
+    assert.equal(calls[2].baseSha, calls[1].tipSha, 'N+2 is built on the exact N+1 speculative tip')
+    assert.equal(env.head('main'), calls[2].tipSha)
+    assert.equal(env.head('main^1'), calls[1].tipSha)
+    assert.equal(env.head('main^1^1'), calls[0].tipSha)
+    assert.deepEqual(s.speculative, { passes: 3, reused: 2, discarded: [] })
   })
 
   test('N fails: N+1 speculative result discarded, released attempt-free, re-gated on main', async t => {

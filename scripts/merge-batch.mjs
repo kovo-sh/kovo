@@ -533,7 +533,8 @@ async function runBatch(rawOpts, deps, buildCache) {
       baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}),
       branches: built.included.map((b) => b.name),
     })
-    return { group: built.included, baseSha, tip: built.tip, pass: !!g.ok,
+    // gatedTip: a reused speculative verdict lands its exact gated commit (same base + tree, checked by the wrapper).
+    return { group: built.included, baseSha, tip: g.gatedTip || built.tip, pass: !!g.ok,
       unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
   }
   const opusNote = (b) => {
