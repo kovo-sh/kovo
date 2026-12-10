@@ -1,7 +1,7 @@
 /**
  * kovo-dispatch post-job results (extracted from scripts/kovo-dispatch.mjs; never imports it back):
  *   - worker-exec log markers (RESULT / RESCUE / DONE), true-exit resolution and the summary table;
- *   - the run-level `job-done` hook (writes --out, re-creates rescued remote handoffs, auto-merges);
+ *   - the run-level `job-done` hook (writes --out, re-creates rescued remote handoffs, queues auto-merges);
  *   - re-exports the repo-wide merge lock (kovo-dispatch-merge-lock.mjs: held only for mechanical merge gates);
  *   - `merge-stream.sh` / `merge-batch.mjs` runners + merge-batch `--json` verdict parsing;
  *   - `extractMergeErrorSummary()`: concise (<= 60 lines), secret-redacted failure excerpt of a merge log;
@@ -319,14 +319,12 @@ export function parseMergeBatchResult(
 }
 
 /**
- * Land the green branches of a deferred --batch auto-merge run: >= 2 -> ONE merge-batch.mjs under the
- * repo-wide merge lock (one gate + O(log N) bisect); 1 -> merge-stream.sh WITHOUT the outer lock (it
- * pre-gates speculatively and locks only to land). When the repo has no
- * merge-batch.mjs yet, falls back to serial merge-stream.sh calls with an explicit MERGE_BATCH_UNAVAILABLE.
- * `requireBatch` (opus-review repairs) forces merge-batch.mjs even for 1 branch and fails closed without it.
- * Returns `{ [branch]: { exit, line, status?, summary? } }`.
+ * Land one `--auto-repair`ed branch. Default: merge-stream.sh WITHOUT the outer lock (it pre-gates
+ * speculatively and locks only to land, BH7-06). `requireBatch` (opus-review repairs) lands through
+ * merge-batch.mjs under the repo-wide merge lock so the repaired tip re-runs the 8-Rule Opus seam gate,
+ * and fails closed when merge-batch.mjs is missing. Returns `{ exit, line, status?, summary? }`.
  */
-export async function runDeferredMerges(branches, deps = {}) {
+export async function runRepairMerge(branch, deps) {
   const {
     repoRoot,
     lockDir,
@@ -335,44 +333,31 @@ export async function runDeferredMerges(branches, deps = {}) {
     exists = existsSync,
   } = deps
   const { say = () => {}, lockDeps, requireBatch = false } = deps
-  if (branches.length === 0) return {}
   const spawn = (cmd, args, o) => spawnSync(cmd === 'node' ? process.execPath : cmd, args, o)
-  const serial = () =>
-    Object.fromEntries(
-      branches.map(b => [b, runMergeStream(b, { repoRoot, env, spawnSync: spawn, say })]),
-    )
-  const onWait = () => say(`[kovo-dispatch] MERGE_WAIT batch=${branches.length} lock=${lockDir}`)
-  if (branches.length < 2 && !requireBatch) return serial()
+  if (!requireBatch) return runMergeStream(branch, { repoRoot, env, spawnSync: spawn, say })
   if (!exists(join(repoRoot, MERGE_BATCH_SCRIPT))) {
-    if (requireBatch) {
-      // The 8-Rule Opus seam gate lives only in merge-batch.mjs: never fall back to merge-stream.sh here.
-      const line = `merge-batch: UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing (seam review required)`
-      say(
-        `[kovo-dispatch] MERGE_BATCH_REQUIRED_UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing in ${repoRoot}`,
-      )
-      return Object.fromEntries(branches.map(b => [b, { exit: 1, line, summary: line }]))
-    }
+    // The 8-Rule Opus seam gate lives only in merge-batch.mjs: never fall back to merge-stream.sh here.
+    const line = `merge-batch: UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing (seam review required)`
     say(
-      `[kovo-dispatch] MERGE_BATCH_UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing in ${repoRoot}; ` +
-        `falling back to ${branches.length} serial merge-stream.sh runs`,
+      `[kovo-dispatch] MERGE_BATCH_REQUIRED_UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing in ${repoRoot}`,
     )
-    return serial()
+    return { exit: 1, line, summary: line }
   }
+  const onWait = () => say(`[kovo-dispatch] MERGE_WAIT batch=1 lock=${lockDir}`)
   return withMergeLock(
     lockDir,
     () => {
-      const cmd = buildMergeBatchCommand(branches)
-      say(`[kovo-dispatch] MERGE_BATCH_START branches=${branches.length} cmd=${cmd.join(' ')}`)
+      const cmd = buildMergeBatchCommand([branch])
+      say(`[kovo-dispatch] MERGE_BATCH_START branches=1 cmd=${cmd.join(' ')}`)
       const r = spawn(cmd[0], cmd.slice(1), {
         cwd: repoRoot,
         env: ensureKovoTmpEnv(env),
         encoding: 'utf8',
         maxBuffer: 64 << 20,
       })
-      const out = withSavedFindings(parseMergeBatchResult(r, branches), { env, say })
-      const landed = Object.values(out).filter(m => m.exit === 0).length
+      const out = withSavedFindings(parseMergeBatchResult(r, [branch]), { env, say })[branch]
       say(
-        `[kovo-dispatch] MERGE_BATCH_DONE exit=${r.status ?? 'signal'} landed=${landed}/${branches.length}`,
+        `[kovo-dispatch] MERGE_BATCH_DONE exit=${r.status ?? 'signal'} landed=${out.exit === 0 ? 1 : 0}/1`,
       )
       return out
     },
@@ -720,26 +705,17 @@ export async function runJobDone(argv, deps = {}) {
     }
   }
 
-  if (result.exit === 0 && job.autoMerge && !branchMissing && job.deferMerge) {
+  if (result.exit === 0 && job.autoMerge && !branchMissing) {
+    // Every main auto-merge lands through the parent's merge train (kovo-dispatch.mjs mainMergeTrain);
+    // an auto-merge job without one is an illegal ctx: fail the hook closed (job-done-hook-failed).
+    if (!job.deferMerge)
+      throw new Error(
+        `job-done: auto-merge job ${job.stream} has no merge train (deferMerge=false)`,
+      )
     result.mergePending = true
     say(
       `[kovo-dispatch] MERGE_DEFERRED job=${job.stream} branch=${job.branch} (lands with the batch via ${MERGE_BATCH_SCRIPT})`,
     )
-  } else if (result.exit === 0 && job.autoMerge && !branchMissing) {
-    // No outer withMergeLock: merge-stream.sh takes the repo-wide lock itself only to land (BH7-06).
-    const merged = runMergeStream(job.branch, {
-      repoRoot: ctx.repoRoot,
-      env,
-      spawnSync: deps.spawnSync,
-      say,
-      label: `job=${job.stream}`,
-    })
-    result.merge = merged
-    say(`[kovo-dispatch] MERGE_DONE job=${job.stream} exit=${merged.exit} ${merged.line}`)
-    if (merged.exit !== 0) {
-      result.exit = merged.exit
-      result.detail = mergeFailureDetail(merged)
-    }
   }
   const checked = parseJobDoneResultV1(result) // writer-side contract check: never emit an off-contract file
   if (!checked.ok)

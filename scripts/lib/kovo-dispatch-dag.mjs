@@ -41,7 +41,7 @@ import {
 import {
   finalExitCode,
   formatSummary,
-  runDeferredMerges,
+  runRepairMerge,
   runPreGateOxfmtAll,
 } from './kovo-dispatch-results.mjs'
 import { withMergeLockReleased } from './kovo-dispatch-merge-lock.mjs'
@@ -558,8 +558,8 @@ export async function repairMergeFailedRow(row, deps) {
     })
     return lastRebase
   }
-  const remerge = async ({ requireBatch = false } = {}) => {
-    const merged = await runDeferredMerges([row.branch], {
+  const remerge = async (_row, { requireBatch = false } = {}) => {
+    const m = await runRepairMerge(row.branch, {
       repoRoot,
       lockDir: plan.mergeLock,
       env,
@@ -567,7 +567,6 @@ export async function repairMergeFailedRow(row, deps) {
       ...mergeDeps,
       requireBatch,
     })
-    const m = merged[row.branch] ?? { exit: 1, line: 'merge: no result' }
     return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
   }
   const tipOf = () => {
@@ -625,7 +624,7 @@ export async function repairMergeFailedRow(row, deps) {
       )
       return { exit: 1, detail: 'repair-no-advance', merge: null }
     }
-    return remerge({ requireBatch: true })
+    return remerge(row, { requireBatch: true })
   }
   // $0 deterministic oxfmt on the rebased local worktree (the same PRE_GATE_OXFMT as job-done; no LLM).
   const reformat = async () =>
