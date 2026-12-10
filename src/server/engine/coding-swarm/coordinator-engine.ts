@@ -23,7 +23,8 @@
  *
  * Every LLM turn is metered per role (`createSwarmRoleMeter`: the Root's conversation family vs sub-workers), reported
  * on the engine result and as `coding_swarm.role.*` counters; the run's ONE terminal disposition is the
- * `coding_swarm.root.disposition.<d>` counter. Failures fail the run closed.
+ * `coding_swarm.root.disposition.<d>` counter. Failures fail the run closed as ONE `SwarmRunFailedError` whose typed
+ * settlement (`run-failure-settlement.ts`) marks a provider outage before any verdict (the run settles `failed`).
  */
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -61,6 +62,7 @@ import {
   type RootOrchestrationHost,
 } from './root-orchestration.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
 import {
   countWireIndexFrames,
@@ -566,11 +568,10 @@ async function runCodingSwarmCoordinator(
     failures.push(...reconcile(board, ledger))
     bodyCompleted = true
     if (failures.length > 0) {
-      const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
-      throw new AggregateError(
-        failures,
-        `${CODING_SWARM_COORDINATOR_ID}: ${failures.length} failure(s): ${reasons}`,
-      )
+      const progress = { provesRun: provesRun.authz + provesRun.nonAuthz, confirmed: board.confirmedCount }
+      const settlement = classifySwarmRunFailure(failures, progress)
+      counter(`run_failure.${settlement.kind}`)
+      throw new SwarmRunFailedError(failures, settlement, CODING_SWARM_COORDINATOR_ID)
     }
   } finally {
     cfg.signal?.removeEventListener('abort', upstreamAbort)
