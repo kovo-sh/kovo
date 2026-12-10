@@ -105,7 +105,10 @@ function readTail(path: string | undefined): string[] {
 }
 
 function mainSha(repo: string): string | null {
-  const r = spawnSync('git', ['rev-parse', '--verify', `${BASE_REF}^{commit}`], { cwd: repo, encoding: 'utf8' })
+  const r = spawnSync('git', ['rev-parse', '--verify', `${BASE_REF}^{commit}`], {
+    cwd: repo,
+    encoding: 'utf8',
+  })
   return r.status === 0 ? r.stdout.trim() : null
 }
 
@@ -113,13 +116,36 @@ function mainSha(repo: string): string | null {
  * After a MERGED landing, spawn the export radar detached (never blocks landing): it flags in-flight branches
  * importing an export this landing removed. Hermetic tests without KOVO_STATE_DIR never touch the real logs.
  */
-function launchExportRadar(repo: string, before: string | null, branch: string, deps: { env: Env; say: (l: string) => void }) {
+function launchExportRadar(
+  repo: string,
+  before: string | null,
+  branch: string,
+  deps: { env: Env; say: (l: string) => void },
+) {
   if (deps.env.NODE_TEST_CONTEXT && !deps.env.KOVO_STATE_DIR) return
   const after = mainSha(repo)
-  if (!before || !after) return deps.say(`merge-stream: export radar skipped — cannot resolve ${BASE_REF} (before=${before} after=${after})`)
+  if (!before || !after)
+    return deps.say(
+      `merge-stream: export radar skipped — cannot resolve ${BASE_REF} (before=${before} after=${after})`,
+    )
   if (before === after) return
-  const args = [EXPORT_RADAR, '--repo', repo, '--before', before, '--after', after, '--branch', branch]
-  const child = spawn(process.execPath, args, { cwd: repo, env: deps.env, detached: true, stdio: 'ignore' })
+  const args = [
+    EXPORT_RADAR,
+    '--repo',
+    repo,
+    '--before',
+    before,
+    '--after',
+    after,
+    '--branch',
+    branch,
+  ]
+  const child = spawn(process.execPath, args, {
+    cwd: repo,
+    env: deps.env,
+    detached: true,
+    stdio: 'ignore',
+  })
   child.on('error', err => deps.say(`merge-stream: export radar spawn failed: ${err.message}`))
   child.unref()
 }

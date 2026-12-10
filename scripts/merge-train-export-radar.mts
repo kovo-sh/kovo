@@ -81,7 +81,11 @@ const lines = (s: string): string[] => s.split('\n').filter(Boolean)
 
 /** File text at `<rev>:<path>`, or null when the path does not exist in that tree. */
 function showOrNull(cwd: string, rev: string, path: string): string | null {
-  const r = spawnSync('git', ['cat-file', '-p', `${rev}:${path}`], { cwd, encoding: 'utf8', maxBuffer: GIT_STDOUT_MAX_BYTES })
+  const r = spawnSync('git', ['cat-file', '-p', `${rev}:${path}`], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: GIT_STDOUT_MAX_BYTES,
+  })
   return r.status === 0 ? r.stdout : null
 }
 
@@ -152,20 +156,30 @@ function pidAlive(pid: unknown): boolean {
   }
 }
 
-type RegistryRow = { branch?: unknown; worktree?: unknown; status?: unknown; pid?: unknown; finishedAt?: unknown }
+type RegistryRow = {
+  branch?: unknown
+  worktree?: unknown
+  status?: unknown
+  pid?: unknown
+  finishedAt?: unknown
+}
 
 /** In-flight branches: queue tickets, then live registry worktrees (which supersede a ticket's committed tip). */
 function inFlightTargets(env: Env, landedBranch: string | null): Target[] {
   const byBranch = new Map<string, Target>()
   for (const e of readQueue(queuePath(env)).entries) {
-    if (IN_FLIGHT_STATES.has(e.state)) byBranch.set(e.branch, { kind: 'commit', branch: e.branch, sha: e.sha })
+    if (IN_FLIGHT_STATES.has(e.state))
+      byBranch.set(e.branch, { kind: 'commit', branch: e.branch, sha: e.sha })
   }
   const regPath = join(envLayoutPath('state', env), 'worker-registry.json')
   if (existsSync(regPath)) {
-    const reg = JSON.parse(readFileSync(regPath, 'utf8')) as { workers?: Record<string, RegistryRow> }
+    const reg = JSON.parse(readFileSync(regPath, 'utf8')) as {
+      workers?: Record<string, RegistryRow>
+    }
     for (const w of Object.values(reg.workers ?? {})) {
       if (w.status !== 'running' || w.finishedAt || !pidAlive(w.pid)) continue
-      if (typeof w.branch !== 'string' || typeof w.worktree !== 'string' || !isDir(w.worktree)) continue
+      if (typeof w.branch !== 'string' || typeof w.worktree !== 'string' || !isDir(w.worktree))
+        continue
       byBranch.set(w.branch, { kind: 'worktree', branch: w.branch, dir: w.worktree })
     }
   }
@@ -179,7 +193,9 @@ function branchDiff(repo: string, t: Target, after: string) {
   const tip = t.kind === 'commit' ? t.sha : 'HEAD'
   const mergeBase = git(cwd, ['merge-base', tip, after]).trim()
   const diffArgs = t.kind === 'commit' ? [mergeBase, tip] : [mergeBase]
-  const changed = new Set(lines(git(cwd, ['diff', '--name-only', '--no-renames', '--diff-filter=d', ...diffArgs])))
+  const changed = new Set(
+    lines(git(cwd, ['diff', '--name-only', '--no-renames', '--diff-filter=d', ...diffArgs])),
+  )
   let files: Set<string>
   let readTip: (p: string) => string | null
   if (t.kind === 'commit') {
@@ -194,9 +210,17 @@ function branchDiff(repo: string, t: Target, after: string) {
   return { cwd, mergeBase, files, importers, readTip }
 }
 
-function scanTarget(repo: string, t: Target, after: string, removed: ReadonlySet<string>): RadarHit[] {
+function scanTarget(
+  repo: string,
+  t: Target,
+  after: string,
+  removed: ReadonlySet<string>,
+): RadarHit[] {
   const d = branchDiff(repo, t, after)
-  const resolver = makeResolver(d.files, compilerOptionsAt(d.cwd, t.kind === 'commit' ? t.sha : 'HEAD'))
+  const resolver = makeResolver(
+    d.files,
+    compilerOptionsAt(d.cwd, t.kind === 'commit' ? t.sha : 'HEAD'),
+  )
   const keysOf = (text: string | null, importer: string): Set<string> => {
     const keys = new Set<string>()
     if (text === null) return keys
@@ -214,7 +238,14 @@ function scanTarget(repo: string, t: Target, after: string, removed: ReadonlySet
       const sep = key.lastIndexOf('::')
       const file = key.slice(0, sep)
       const name = key.slice(sep + 2)
-      hits.push({ branch: t.branch, symbol: key, file, name, importer, source: t.kind === 'commit' ? 'queue' : 'worktree' })
+      hits.push({
+        branch: t.branch,
+        symbol: key,
+        file,
+        name,
+        importer,
+        source: t.kind === 'commit' ? 'queue' : 'worktree',
+      })
     }
   }
   return hits
@@ -247,7 +278,10 @@ export function runExportRadar(opts: {
 
 export function exportRadarPaths(env: Env): { log: string; jsonl: string } {
   const state = envLayoutPath('state', env)
-  return { log: join(state, 'merge-logs', 'export-radar.log'), jsonl: join(state, 'export-radar.jsonl') }
+  return {
+    log: join(state, 'merge-logs', 'export-radar.log'),
+    jsonl: join(state, 'export-radar.jsonl'),
+  }
 }
 
 function record(env: Env, logLines: string[], records: object[]): void {
@@ -274,7 +308,8 @@ export function main(argv: readonly string[], env: Env = process.env): number {
       },
       strict: true,
     }).values
-    if (!values.before || !values.after) throw new Error('--before <sha> and --after <sha> are required')
+    if (!values.before || !values.after)
+      throw new Error('--before <sha> and --after <sha> are required')
   } catch (err) {
     process.stderr.write(`export-radar: ${(err as Error).message}\n`)
     return 2
@@ -285,12 +320,21 @@ export function main(argv: readonly string[], env: Env = process.env): number {
   try {
     const before = git(repo, ['rev-parse', '--verify', `${values.before}^{commit}`]).trim()
     removedBy = git(repo, ['rev-parse', '--verify', `${values.after}^{commit}`]).trim()
-    const r = runExportRadar({ repo, before, after: removedBy, env, landedBranch: values.branch ?? null })
+    const r = runExportRadar({
+      repo,
+      before,
+      after: removedBy,
+      env,
+      landedBranch: values.branch ?? null,
+    })
     const base = { schema: EXPORT_RADAR_SCHEMA, at, removedBy, before }
     const logLines = [
-      ...r.hits.map(h => `EXPORT_RADAR branch=${h.branch} symbol=${h.symbol} removedBy=${removedBy}`),
+      ...r.hits.map(
+        h => `EXPORT_RADAR branch=${h.branch} symbol=${h.symbol} removedBy=${removedBy}`,
+      ),
       ...r.errors.map(
-        e => `EXPORT_RADAR_ERROR branch=${e.branch ?? '-'} removedBy=${removedBy} reason=${oneLine(e.reason)}`,
+        e =>
+          `EXPORT_RADAR_ERROR branch=${e.branch ?? '-'} removedBy=${removedBy} reason=${oneLine(e.reason)}`,
       ),
     ]
     const records = [

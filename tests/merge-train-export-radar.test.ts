@@ -59,7 +59,11 @@ function fixture(t: TestContext) {
   }
   git('init', '-q', '-b', 'main')
   const tsconfig = JSON.stringify({
-    compilerOptions: { module: 'ESNext', moduleResolution: 'bundler', allowImportingTsExtensions: true },
+    compilerOptions: {
+      module: 'ESNext',
+      moduleResolution: 'bundler',
+      allowImportingTsExtensions: true,
+    },
   })
   const before = commit(
     {
@@ -78,7 +82,9 @@ function fixture(t: TestContext) {
   }
   const shas = {
     // removed export X, via a value import in a test file
-    'agents/a': branch('agents/a', { 'tests/a.test.ts': `import { X } from '../src/lib.ts'\nvoid X\n` }),
+    'agents/a': branch('agents/a', {
+      'tests/a.test.ts': `import { X } from '../src/lib.ts'\nvoid X\n`,
+    }),
     // unaffected: still-exported names + an X import that predates the merge-base
     'agents/b': branch('agents/b', {
       'src/b.ts': `import { keep, type Keep } from './lib.ts'\nexport const k: Keep = { k: keep }\n`,
@@ -89,7 +95,9 @@ function fixture(t: TestContext) {
       'src/c.ts': `import * as lib from './lib.js'\nimport { Gone } from './old'\nexport const c = lib.Y() + Gone\n`,
     }),
     // landed already: must never be reported
-    'agents/landed': branch('agents/landed', { 'src/l.ts': `import { X } from './lib.ts'\nvoid X\n` }),
+    'agents/landed': branch('agents/landed', {
+      'src/l.ts': `import { X } from './lib.ts'\nvoid X\n`,
+    }),
   }
   const after = commit(
     { 'src/lib.ts': LIB_AFTER, 'src/existing.ts': `export const e = 1\n` },
@@ -113,12 +121,23 @@ function fixture(t: TestContext) {
   // Live dispatcher worktree with UNCOMMITTED WIP importing the removed export.
   const wt = join(root, 'wt-live')
   git('worktree', 'add', '-q', '-b', 'agents/live', wt, before)
-  write({ 'src/wip.ts': `import type { Keep } from './lib.ts'\nimport { X } from './lib.ts'\nvoid X\n` }, wt)
+  write(
+    {
+      'src/wip.ts': `import type { Keep } from './lib.ts'\nimport { X } from './lib.ts'\nvoid X\n`,
+    },
+    wt,
+  )
   writeFileSync(
     join(state, 'worker-registry.json'),
     JSON.stringify({
       workers: {
-        live: { branch: 'agents/live', worktree: wt, status: 'running', pid: process.pid, finishedAt: null },
+        live: {
+          branch: 'agents/live',
+          worktree: wt,
+          status: 'running',
+          pid: process.pid,
+          finishedAt: null,
+        },
         dead: { branch: 'agents/dead', worktree: wt, status: 'running', pid: 0, finishedAt: null },
       },
     }),
@@ -129,8 +148,22 @@ function fixture(t: TestContext) {
 function runRadar(f: { repo: string; state: string; before: string; after: string }) {
   return spawnSync(
     process.execPath,
-    [RADAR, '--repo', f.repo, '--before', f.before, '--after', f.after, '--branch', 'agents/landing'],
-    { cwd: f.repo, env: { ...GIT_ENV, KOVO_STATE_DIR: f.state, KOVO_GATE_STATE_DIR: '' }, encoding: 'utf8' },
+    [
+      RADAR,
+      '--repo',
+      f.repo,
+      '--before',
+      f.before,
+      '--after',
+      f.after,
+      '--branch',
+      'agents/landing',
+    ],
+    {
+      cwd: f.repo,
+      env: { ...GIT_ENV, KOVO_STATE_DIR: f.state, KOVO_GATE_STATE_DIR: '' },
+      encoding: 'utf8',
+    },
   )
 }
 
@@ -139,7 +172,10 @@ test('export radar: removed / renamed / deleted-module exports flag exactly the 
   const r = runRadar(f)
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
   assert.match(r.stdout, /^export-radar: removed=3 scanned=4 hits=4 errors=0$/m)
-  const log = readFileSync(join(f.state, 'merge-logs', 'export-radar.log'), 'utf8').trim().split('\n').sort()
+  const log = readFileSync(join(f.state, 'merge-logs', 'export-radar.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .sort()
   assert.deepEqual(log, [
     `EXPORT_RADAR branch=agents/a symbol=src/lib.ts::X removedBy=${f.after}`,
     `EXPORT_RADAR branch=agents/c symbol=src/lib.ts::Y removedBy=${f.after}`,
@@ -160,7 +196,11 @@ test('export radar: removed / renamed / deleted-module exports flag exactly the 
   const live = recs.find(x => x.branch === 'agents/live')
   assert.deepEqual([live?.source, live?.importer, live?.name], ['worktree', 'src/wip.ts', 'X'])
   assert.equal(recs.find(x => x.branch === 'agents/a')?.importer, 'tests/a.test.ts')
-  assert.ok(!recs.some(x => x.branch === 'agents/b' || x.branch === 'agents/landed' || x.branch === 'agents/dead'))
+  assert.ok(
+    !recs.some(
+      x => x.branch === 'agents/b' || x.branch === 'agents/landed' || x.branch === 'agents/dead',
+    ),
+  )
 })
 
 test('export radar: a landing that removes no export writes nothing; a bad sha is a recorded fatal error', t => {
@@ -174,6 +214,8 @@ test('export radar: a landing that removes no export writes nothing; a bad sha i
   assert.equal(bad.status, 1)
   const log = readFileSync(join(f.state, 'merge-logs', 'export-radar.log'), 'utf8')
   assert.match(log, /^EXPORT_RADAR_ERROR branch=- removedBy=\S+ reason=git rev-parse .*deadbeef/m)
-  const rec = JSON.parse(readFileSync(join(f.state, 'export-radar.jsonl'), 'utf8').trim()) as Record<string, string>
+  const rec = JSON.parse(
+    readFileSync(join(f.state, 'export-radar.jsonl'), 'utf8').trim(),
+  ) as Record<string, string>
   assert.equal(rec.kind, 'error')
 })

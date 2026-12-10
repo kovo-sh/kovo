@@ -23,7 +23,8 @@ export type ModuleExports = {
 export type Resolver = (spec: string, importer: string) => string | null
 
 function scriptKind(fileName: string): ts.ScriptKind {
-  if (/\.[mc]?tsx?$/.test(fileName)) return fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  if (/\.[mc]?tsx?$/.test(fileName))
+    return fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   return fileName.endsWith('x') ? ts.ScriptKind.JSX : ts.ScriptKind.JS
 }
 
@@ -106,7 +107,8 @@ export function importRefs(text: string, fileName: string): ImportRef[] {
       if (clause.name) refs.push({ spec, name: 'default' })
       const nb = clause.namedBindings
       if (nb && ts.isNamespaceImport(nb)) nsLocals.set(nb.name.text, spec)
-      else if (nb) for (const el of nb.elements) refs.push({ spec, name: (el.propertyName ?? el.name).text })
+      else if (nb)
+        for (const el of nb.elements) refs.push({ spec, name: (el.propertyName ?? el.name).text })
     } else if (ts.isExportDeclaration(st)) {
       const spec = specText(st.moduleSpecifier)
       const clause = st.exportClause
@@ -129,7 +131,8 @@ export function importRefs(text: string, fileName: string): ImportRef[] {
       if (spec !== undefined) refs.push({ spec, name: node.right.text })
     } else if (ts.isImportTypeNode(node) && node.qualifier) {
       const arg = node.argument
-      const spec = ts.isLiteralTypeNode(arg) && ts.isStringLiteral(arg.literal) ? arg.literal.text : null
+      const spec =
+        ts.isLiteralTypeNode(arg) && ts.isStringLiteral(arg.literal) ? arg.literal.text : null
       let q: ts.EntityName = node.qualifier
       while (ts.isQualifiedName(q)) q = q.left
       if (spec !== null) refs.push({ spec, name: q.text })
@@ -150,11 +153,16 @@ export function radarCompilerOptions(tsconfigText: string | null): ts.CompilerOp
   }
   if (tsconfigText === null) return defaults
   const parsed = ts.parseConfigFileTextToJson('tsconfig.json', tsconfigText)
-  if (parsed.error) throw new Error(`tsconfig.json: ${ts.flattenDiagnosticMessageText(parsed.error.messageText, '\n')}`)
+  if (parsed.error)
+    throw new Error(
+      `tsconfig.json: ${ts.flattenDiagnosticMessageText(parsed.error.messageText, '\n')}`,
+    )
   const raw = (parsed.config as { compilerOptions?: unknown } | undefined)?.compilerOptions ?? {}
   const conv = ts.convertCompilerOptionsFromJson(raw, VROOT)
   if (conv.errors.length) {
-    const why = conv.errors.map(e => ts.flattenDiagnosticMessageText(e.messageText, '\n')).join('; ')
+    const why = conv.errors
+      .map(e => ts.flattenDiagnosticMessageText(e.messageText, '\n'))
+      .join('; ')
     throw new Error(`tsconfig.json compilerOptions: ${why}`)
   }
   return { ...defaults, ...conv.options, allowJs: true }
