@@ -365,16 +365,24 @@ describe('non-AuthZ budgets mirrored by the anti_abuse_parity kernel oracle', ()
     method: 'POST',
     pathAndQuery: '/api/v1/session',
     status: 200,
-    timestampMs: 1_796_200_000_000 + seq * 1000,
+    timestampMs: 1_796_200_000_000 + (seq - 1) * 1000,
     requestHeaders: { 'content-type': 'application/json' },
     requestBody: { email: 'alice@example.test', password: 'valid-account-credential' },
     responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'sid=v; HttpOnly' },
     responseBody: '{"ok":true,"sessionId":"s1"}',
   })
+  const authCustody = freezeObservedAuthCustodyFacts({
+    verifiedLoginTargets: [{ origin: ORIGIN, method: 'POST', path: '/api/v1/session' }],
+    attestedPrincipalValues: [attestPrincipalValue('alice@example.test')],
+    authLifecycleNamespaces: ['cookie:sid'],
+    idpOrigins: [],
+    publicRoutes: [],
+  })
   const burst = (latencies: ReadonlyArray<number | undefined>) =>
     evaluateAntiAbuseParity({
       invalidBurst: latencies.map((l, i) => guess(i, l)),
       validControl: control(latencies.length + 1),
+      authCustody,
     })
   /** First third at `head`, last third at `tail`, middle between: a monotone slow-down profile. */
   const thirds = (head: number, tail: number): number[] => {
