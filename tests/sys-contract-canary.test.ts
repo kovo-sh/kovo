@@ -161,7 +161,7 @@ test('worker --prove oracle menu advertises every routable oracle, alias and cat
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
-  assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /^  auth_bypass: client_supplied_identity$/m)
+  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.split('\n').includes('  auth_bypass: client_supplied_identity'))
   // The control-vs-identity-variant choreography is the registry route note, rendered into the generated kovo.d.ts.
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
