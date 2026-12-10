@@ -3,11 +3,13 @@
  * kernel-diff fingerprint; a later chain run on the same branch whose fingerprint is byte-identical may
  * reuse it instead of re-spawning the reviewer (the caller still re-runs the check-kernel-review gates).
  *
- * Fingerprint = sha256 over, for every confirmation-kernel path (base ∪ head `scripts/kernel-manifest.json`,
- * plus anything under `src/server/kernel/`) that differs between merge-base(<base>, head) and head:
- * (path, base mode, head mode, base blob, head blob, current <base>-tip blob), plus the manifest's own
- * base/head blob ids. Pure git plumbing, no text normalization: one byte of any touched kernel file, the
- * manifest, an added/removed kernel path, or a kernel blob moved on <base> all change it.
+ * Fingerprint = sha256 over, for every confirmation-kernel path (merge-base ∪ head ∪ current <base>-tip
+ * `scripts/kernel-manifest.json`, ∪ the caller's gating kernel set, plus anything under `src/server/kernel/`)
+ * that differs between merge-base(<base>, head) and head: (path, base mode, head mode, base blob, head blob,
+ * current <base>-tip blob), plus all three manifest blob ids and the caller's sorted kernel set. Pure git
+ * plumbing, no text normalization: one byte of any touched kernel file, any of the manifests (including a
+ * <base>-tip manifest that newly lists a path the branch touched), an added/removed kernel path, or a kernel
+ * blob moved on <base> all change it.
  *
  * Memo: `${KOVO_GATE_STATE_DIR:-~/.config/kovo}/kernel-review-memo.jsonl` (mode 600). Any git error or an
  * unreadable memo is a miss (fresh review); malformed lines can never match and are counted, not trusted.
@@ -21,7 +23,7 @@ export const KERNEL_REVIEW_MEMO_FILE = 'kernel-review-memo.jsonl'
 const MANIFEST_REL = 'scripts/kernel-manifest.json'
 /** Kernel-lane directory: fingerprinted even when the manifest does not (yet) list a file there. */
 const KERNEL_DIR_PREFIX = 'src/server/kernel/'
-const FINGERPRINT_VERSION = 'kernel-review-memo/v1'
+const FINGERPRINT_VERSION = 'kernel-review-memo/v2'
 
 type SpawnResult = { readonly status: number | null; readonly stdout?: unknown }
 export type MemoSpawnSync = (
@@ -57,6 +59,8 @@ type MemoCtx = {
   readonly base: string
   readonly env: MemoEnv
   readonly spawnSync: MemoSpawnSync
+  /** The kernel set the caller gates on (its loaded manifest); always unioned in and hashed. */
+  readonly kernel: ReadonlySet<string>
 }
 
 export function kernelReviewMemoPath(env: MemoEnv): string {
@@ -123,11 +127,17 @@ export function kernelDiffFingerprint(ctx: MemoCtx): KernelDiffFingerprint {
     git(['rev-parse', '--verify', '--quiet', `${rev}:${MANIFEST_REL}`])?.trim() || null
   const mBase = manifestBlob(mergeBase)
   const mHead = manifestBlob(headSha)
-  if (!mBase || !mHead) return fail(`${MANIFEST_REL} missing at merge-base or head`)
+  const mTip = manifestBlob(baseSha)
+  if (!mBase || !mHead || !mTip)
+    return fail(`${MANIFEST_REL} missing at merge-base, head or ${ctx.base} tip`)
   const baseFiles = manifestFiles(git, mBase)
   const headFiles = manifestFiles(git, mHead)
-  if (!baseFiles || !headFiles) return fail(`${MANIFEST_REL} unreadable at merge-base or head`)
-  const kernel = new Set([...baseFiles, ...headFiles])
+  const tipFiles = manifestFiles(git, mTip)
+  if (!baseFiles || !headFiles || !tipFiles)
+    return fail(`${MANIFEST_REL} unreadable at merge-base, head or ${ctx.base} tip`)
+  if (ctx.kernel.size === 0) return fail('caller kernel set is empty')
+  const callerKernel = [...ctx.kernel].sort()
+  const kernel = new Set([...baseFiles, ...headFiles, ...tipFiles, ...callerKernel])
   const raw = git([
     'diff',
     '--raw',
@@ -146,8 +156,9 @@ export function kernelDiffFingerprint(ctx: MemoCtx): KernelDiffFingerprint {
     .map(([path, meta]) => `${path}\t${meta}\t${tipBlobs.get(path) ?? 'absent'}`)
     .sort()
   const hash = createHash('sha256')
-  for (const l of [FINGERPRINT_VERSION, `${MANIFEST_REL}\t${mBase}\t${mHead}`, ...lines])
-    hash.update(`${l}\n`)
+  const manifests = `${MANIFEST_REL}\t${mBase}\t${mHead}\t${mTip}`
+  const callerSet = `caller-kernel\t${JSON.stringify(callerKernel)}`
+  for (const l of [FINGERPRINT_VERSION, manifests, callerSet, ...lines]) hash.update(`${l}\n`)
   return { ok: true, fingerprint: hash.digest('hex'), headSha, mergeBase }
 }
 

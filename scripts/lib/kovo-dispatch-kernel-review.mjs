@@ -236,7 +236,7 @@ export function runKernelReviewChain(job, deps) {
     )
     return { ok: true, skipped: true, kernelFiles }
   }
-  const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync }
+  const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync, kernel }
   if (kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })) return { ok: true, kernelFiles }
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
   try {

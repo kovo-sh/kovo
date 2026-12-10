@@ -201,6 +201,16 @@ describe('kernel review memo fingerprint', () => {
     assertMiss(s)
   })
 
+  test('(vi-b) main-tip manifest newly lists a non-kernel file the branch touched -> miss', t => {
+    const s = setup(t)
+    onBranch(s, () => s.write('src/x.ts', 'export const x = 1\n'), 'branch edits x')
+    s.git('commit', '-q', '--allow-empty', '-m', `review again\n\n${TRAILER}`)
+    assert.match(run(s).log, /KERNEL_REVIEW_MEMO_RECORDED/)
+    const addX = () => s.write(MANIFEST, JSON.stringify({ files: [K1, K2, 'src/x.ts'] }))
+    onMain(s, addX, 'main promotes src/x.ts into the kernel')
+    assertMiss(s) // not rebased: merge-base + head manifests unchanged, only the main tip lists src/x.ts
+  })
+
   test('(vii) corrupt memo -> miss + fresh review', t => {
     const s = reviewed(t)
     writeFileSync(s.memo, '{not json\n\u0000\u0001garbage\n')
