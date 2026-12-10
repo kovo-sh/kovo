@@ -21,9 +21,9 @@ import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm'
 import type { EndpointSource, Finding, OwaspCategory } from '../../../domain.ts'
 import type { FindingProvenance } from '../../../report-summary.ts'
 import {
-  classifyCompositeChainOverlap, compositeChainOriginsEquivalent, compositeChainRichnessScore,
+  classifyCompositeChainOverlap, compositeChainRichnessScore,
   extractCompositeChainDedupSignature, extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint,
-  matchSubstantialUpstreamCompositeOverlap, sortChainDuplicateRows,
+  sortChainDuplicateRows,
   type CompositeChainDedupSignature, type OriginPolicy,
 } from '../../core/dedup/composite-chain-dedup.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
@@ -71,8 +71,8 @@ export {
 } from './findings-remediation.ts'
 
 export {
-  classifyCompositeChainOverlap, compositeChainOriginsEquivalent, compositeChainRichnessScore, extractCompositeChainDedupSignature,
-  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, matchSubstantialUpstreamCompositeOverlap, sortChainDuplicateRows,
+  classifyCompositeChainOverlap, compositeChainRichnessScore, extractCompositeChainDedupSignature,
+  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, sortChainDuplicateRows,
   type CompositeChainDedupSignature,
 }
 

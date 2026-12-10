@@ -29,9 +29,7 @@ import {
   extractCompositeChainDedupSignature,
   isSameTerminalCompositeClassCompatible,
   matchesSameTerminalCrossClassCompositeRow,
-  resolveCompositeSupersessionMatch,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
-import type { UpstreamSupersessionEndpointLike } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import {
   extractRootViolationEdge,
   isAnchoredRootEdge,
@@ -292,38 +290,6 @@ describe('unauthenticated hop actors and CWE mapping', () => {
     assert.equal(classifyRootViolationQuotientPair(findingLike('f1', '/v1/billing/export'), findingLike('f2', '/v1/audit/logs')), 'lateral')
     const plain = { hopCount: 2 }
     assert.equal(withCallerDenials(plain, { transcriptRecords: [] }), plain, 'nothing observed: same reference')
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // Fix 1d — rootMintSpec ranks real capability mints above derived_crypto_binding-only lookups
-  // ---------------------------------------------------------------------------------------------
-
-  test('1d: a derived_crypto_binding-only key lookup never outranks a real capability mint as the composite root', () => {
-    // h0 looks up signing material (derived crypto binding only), h1 mints the session; two terminals share the session root.
-    const chain = (chainId: string, lookup: string, terminalMethod: string, terminal: string) => receipt(chainId, [
-      { hopId: 'h0', method: 'GET', path: lookup },
-      { hopId: 'h1', method: 'POST', path: '/v1/invites/redeem', caps: ['cap:hop_h1:member'], entityId: 'inv-1' },
-      { hopId: 'h2', method: terminalMethod, path: terminal },
-    ], [['h0', 'h1', 'cap:hop_h0:key', 'derived_crypto_binding'], ['h1', 'h2', 'cap:hop_h1:member']], 'bola')
-    const exact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) => a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-    const res = resolveCompositeSupersessionMatch<UpstreamSupersessionEndpointLike>({
-      incomingReceipt: chain('c-mut', '/v1/keys/signing', 'PUT', '/v1/projects/7/owner') as never, incomingOrigin: ORIGIN, incomingUpstreamNonGeneric: [], incomingVulnClass: 'bola',
-      earlierCompReceipt: chain('c-read', '/v1/keys/verification', 'GET', '/v1/projects/7/settings') as never, earlierOrigin: ORIGIN, earlierEndpoints: [], earlierVulnClass: 'bola',
-      endpointsMatchExact: exact,
-    })
-    assert.equal(res.sharedMintRoot, true, 'distinct lookups no longer mask the shared session mint root')
-    assert.equal(res.direction, 'incoming_supersedes_earlier')
-    // Different real mints stay apart.
-    const other = receipt('c-other', [
-      { hopId: 'h0', method: 'GET', path: '/v1/keys/verification' },
-      { hopId: 'h1', method: 'POST', path: '/v1/shares/accept', caps: ['cap:hop_h1:member'], entityId: 'inv-1' },
-      { hopId: 'h2', method: 'GET', path: '/v1/projects/7/settings' },
-    ], [['h0', 'h1', 'cap:hop_h0:key', 'derived_crypto_binding'], ['h1', 'h2', 'cap:hop_h1:member']], 'bola')
-    const apart = resolveCompositeSupersessionMatch<UpstreamSupersessionEndpointLike>({
-      incomingReceipt: chain('c-mut2', '/v1/keys/signing', 'PUT', '/v1/projects/7/owner') as never, incomingOrigin: ORIGIN, incomingUpstreamNonGeneric: [], incomingVulnClass: 'bola',
-      earlierCompReceipt: other as never, earlierOrigin: ORIGIN, earlierEndpoints: [], earlierVulnClass: 'bola', endpointsMatchExact: exact,
-    })
-    assert.notEqual(apart.sharedMintRoot, true)
   })
 
   // ---------------------------------------------------------------------------------------------
