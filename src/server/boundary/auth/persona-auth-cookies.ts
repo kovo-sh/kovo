@@ -135,30 +135,6 @@ export function cookiesToHeader(cookies: ReadonlyMap<string, string>): string {
   return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
 }
 
-export function storageStateCookieToRecord(raw: unknown): PersonaCookieRecord | null {
-  if (!raw || typeof raw !== 'object') return null
-  const rec = raw as Record<string, unknown>
-  if (typeof rec.name !== 'string' || typeof rec.value !== 'string') return null
-  if (typeof rec.domain !== 'string' || !rec.domain) return null
-  const rawExpires =
-    typeof rec.expires === 'number' && Number.isFinite(rec.expires) ? rec.expires : undefined
-  return {
-    name: rec.name,
-    value: rec.value,
-    domain: rec.domain,
-    path: typeof rec.path === 'string' && rec.path.startsWith('/') ? rec.path : '/',
-    ...(rec.httpOnly === true ? { httpOnly: true } : {}),
-    ...(rec.secure === true ? { secure: true } : {}),
-    ...(rec.sameSite === 'Strict' || rec.sameSite === 'Lax' || rec.sameSite === 'None'
-      ? { sameSite: rec.sameSite }
-      : {}),
-    // Playwright storageState uses seconds; be tolerant of millisecond input.
-    ...(rawExpires && rawExpires > 0
-      ? { expires: rawExpires < 1e12 ? Math.floor(rawExpires * 1000) : Math.floor(rawExpires) }
-      : {}),
-  }
-}
-
 function cookieDomainAllowed(domain: string, allowlist: readonly string[]): boolean {
   const host = domain.replace(/^\.+/, '').toLowerCase()
   if (!host) return false

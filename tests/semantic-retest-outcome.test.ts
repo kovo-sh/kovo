@@ -15,6 +15,7 @@ import { assessRetestHealth, calibrateAnonRedirects, classifyRetestArmOutcome, d
 import { compileVerifyFixPredicate, evaluateCompiledVerifyFixPredicate } from '../src/server/verify-fix-predicate.ts'
 import { detectSessionExpiry, fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
 import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-expiry.ts'
+import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 
 const KEY = 'c8-s2-signing-key-0123456789abcdef'
 const RETEST_KEY = 'c8-s2-retest-key-fedcba9876543210'
@@ -198,23 +199,36 @@ test('detectSessionExpiry: calibrated SPA soft-200 login shell triggers re-auth;
 })
 
 test('requestReauthOutcome returns typed outcomes instead of an erased false', async () => {
-  const mgr = new PersonaAuthManager({ reauthMinIntervalMs: 1_000 })
+  const mgr = new PersonaAuthManager()
+  const allowlist = ['https://app.example.test']
+  const session = (value: string) => ({ headerType: 'bearer', value, adapterUsed: 'json' }) as MintedPersonaSession
   try {
     assert.deepEqual(await mgr.requestReauthOutcome('ghost'), { kind: 'skipped', reason: 'no_handler' })
     const boom = Object.assign(new Error('secret-bearing message sk_live_abc'), { name: 'IdpTimeoutError' })
-    mgr.registerReauth('alice', async () => { throw boom })
+    mgr.registerSession('alice', { session: session('tok-a'), allowlist, refresh: async () => { throw boom } })
     const failed = await mgr.requestReauthOutcome('alice')
-    assert.deepEqual(failed, { kind: 'failed', reason: 'handler_threw', errorClass: 'IdpTimeoutError' })
+    assert.deepEqual(failed, { kind: 'failed', reason: 'refresh_failed' })
     assert.ok(!JSON.stringify(failed).includes('sk_live'), 'error messages never leak into the outcome')
     assert.deepEqual(await mgr.requestReauthOutcome('alice'), { kind: 'skipped', reason: 'paced' })
     assert.equal(await mgr.requestReauth('alice'), false, 'boolean adapter derives from the typed outcome')
-    mgr.registerReauth('bob', async () => {})
+    mgr.registerSession('bob', { session: session('tok-b'), allowlist, refresh: async () => session('tok-b2') })
     assert.deepEqual(await mgr.requestReauthOutcome('bob'), { kind: 'refreshed' })
     const ac = new AbortController(); ac.abort()
     assert.deepEqual(await mgr.requestReauthOutcome('bob', undefined, undefined, ac.signal), { kind: 'skipped', reason: 'aborted' })
     assert.equal(reauthSucceeded(poolRefreshToReauthOutcome('already-fresh')), true)
     assert.deepEqual(poolRefreshToReauthOutcome('circuit-open'), { kind: 'skipped', reason: 'circuit_open' })
     assert.deepEqual(poolRefreshToReauthOutcome('failed'), { kind: 'failed', reason: 'refresh_failed' })
+  } finally {
+    mgr.stopAll()
+  }
+})
+
+test('reauth has one authoritative path: no raw registerReauth handler side-channel survives', () => {
+  const mgr = new PersonaAuthManager()
+  try {
+    for (const removed of ['registerReauth', 'importSession', 'bootstrapEphemeralRunSessions', 'withEphemeralRunSessions']) {
+      assert.equal(removed in mgr, false, `${removed} was deleted with its zero-caller path`)
+    }
   } finally {
     mgr.stopAll()
   }

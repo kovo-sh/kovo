@@ -23,8 +23,6 @@ import { fileURLToPath } from 'node:url'
 import { type DeclarativeReplaySpec, declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
   generateTotp,
-  importHar,
-  importStorageState,
   normalizeTotpSeed,
   PersonaAuthError,
   PersonaAuthManager,
@@ -538,81 +536,6 @@ describe('v6-auth', () => {
     assert.throws(() => generateTotp('bad seed!'), (err: unknown) => err instanceof PersonaAuthError)
   })
 
-  test('storageState import hydrates HttpOnly cookies and per-origin storage without network access', async t => {
-    const storage = makeStorage(t)
-    const { projectId, persona } = makeLoginPersona(storage)
-    const manager = new PersonaAuthManager()
-
-    const result = await manager.importSession(storage, projectId, persona.id, {
-      cookies: [
-        {
-          name: 'app_sid',
-          value: 'imported-cookie-value-1122334455',
-          domain: 'app.example.com',
-          path: '/',
-          expires: Math.floor(Date.now() / 1000) + 3600,
-          httpOnly: true,
-          secure: true,
-          sameSite: 'Lax',
-        },
-        {
-          name: 'api_sid',
-          value: 'imported-api-cookie-value-6677889900',
-          domain: 'api.example.com',
-          path: '/',
-          httpOnly: true,
-          secure: true,
-        },
-      ],
-      origins: [
-        {
-          origin: appOrigin,
-          localStorage: [{ name: 'app.jwt', value: 'imported-storage-jwt-value-556677' }],
-        },
-      ],
-    }, 'storage-state')
-
-    assert.equal(result.adapterUsed, 'import')
-    assert.equal(result.headerType, 'cookie')
-    const resolved = resolvedPersona(storage, projectId, persona.id)
-    assert.deepEqual(buildPersonaHeader(resolved, appOrigin), { Cookie: 'app_sid=imported-cookie-value-1122334455' })
-    assert.deepEqual(buildPersonaHeader(resolved, apiOrigin), { Cookie: 'api_sid=imported-api-cookie-value-6677889900' })
-
-    const app = buildPersonaBrowserAttachment(resolved, appOrigin)
-    assert.equal(app?.cookies.find(cookie => cookie.name === 'app_sid')?.httpOnly, true)
-    assert.deepEqual(app?.storage?.localStorage, { 'app.jwt': 'imported-storage-jwt-value-556677' })
-    assert.equal(buildPersonaBrowserAttachment(resolved, apiOrigin)?.storage, null)
-
-    // HAR import: Authorization + tenant header scoped to the API origin only.
-    const har = importHar({
-      log: {
-        entries: [
-          {
-            request: {
-              url: `${apiOrigin}/v1/me`,
-              headers: [
-                { name: 'Authorization', value: 'Bearer har-imported-token-value-1234567890' },
-                { name: 'X-Tenant-Id', value: 'tenant-har' },
-                { name: 'X-Org-Id', value: 'org-har' },
-                { name: 'X-CSRF-Token', value: 'csrf-har-value-99887766' },
-                { name: 'Accept', value: 'application/json' },
-              ],
-              cookies: [{ name: 'api_sid', value: 'har-cookie-value-1234567890', domain: 'api.example.com', path: '/' }],
-            },
-          },
-        ],
-      },
-    }, [appOrigin, apiOrigin])
-    assert.ok(har.session.bundle)
-    const harApiHeaders = har.session.bundle?.attachments?.find(rule => rule.origin === apiOrigin)?.headers
-    assert.ok(harApiHeaders)
-    assert.equal(harApiHeaders!.Authorization, 'Bearer har-imported-token-value-1234567890')
-    assert.equal(harApiHeaders!['X-Tenant-Id'], 'tenant-har')
-    assert.equal(harApiHeaders!['X-Org-Id'], 'org-har')
-    assert.equal(harApiHeaders!['X-CSRF-Token'], 'csrf-har-value-99887766')
-    assert.equal(harApiHeaders!.Accept, undefined)
-  })
-
   test('CAPTCHA: a script tag alone never blocks, a rendered widget does, and a post-submit challenge is terminal', async t => {
     // 1. Script-tag-only page: login succeeds.
     {
@@ -715,18 +638,6 @@ describe('v6-auth', () => {
       assert.ok(!scrubbed.includes(value), `${value} must be scrubbed from logs`)
     }
 
-    // Import failure for an out-of-scope origin does not echo the credential value.
-    assert.throws(
-      () => importStorageState({
-        cookies: [{ name: 'x', value: 'out-of-scope-secret-value-99887766', domain: 'evil.example.net', path: '/' }],
-        origins: [],
-      }, [appOrigin]),
-      (err: unknown) => {
-        assert.ok(err instanceof PersonaAuthError)
-        assert.ok(!err.message.includes('out-of-scope-secret-value-99887766'))
-        return true
-      },
-    )
   })
 })
 
