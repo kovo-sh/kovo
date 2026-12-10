@@ -486,6 +486,16 @@ function hasLiveCookie(raw: string, name: string, ctrl: AntiAbuseExchange): bool
   const expires = attrs.get('expires')
   return expires === undefined || Date.parse(expires) > (ctrl.timestampMs ?? Infinity)
 }
+/** The control repeats a burst-constant leaf (same path and value): a denial variant of the burst envelope. */
+function sharesBurstLeaf(vals: readonly unknown[], c: unknown, d = 0): boolean {
+  if (c === null || typeof c !== 'object' || d > MAX_FIELD_DEPTH) return false
+  return Object.entries(c).some(([k, x]) => {
+    const vs = vals.map(v => (v !== null && typeof v === 'object' ? (v as Obj)[k] : undefined))
+    return x === null || typeof x !== 'object'
+      ? vs.every(v => Object.is(v, x))
+      : sharesBurstLeaf(vs, x, d + 1)
+  })
+}
 function controlLiveness(
   control: ResponseRow,
   target: { origin: string; method: string; path: string },
@@ -506,6 +516,7 @@ function controlLiveness(
   const document = responseDocument(ctrl)
   if (
     isGraphqlFailure(ctrl, document) ||
+    sharesBurstLeaf(documents, document) ||
     (document != null &&
       document !== '' &&
       homogeneousDocument([...documents, document], [...rows, control]))
@@ -661,18 +672,10 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
   }
   const ctrlTs = ctrl.timestampMs
   if (ctrlTs == null || !Number.isFinite(ctrlTs) || ctrlTs < previousTime!)
-    return rej(
-      'control_not_after_burst',
-      'post_burst_valid_control_timestamp',
-      'Control timestamp.',
-    )
+    return rej('control_not_after_burst', 'post_burst_valid_control_timestamp', 'Control time.')
   const ctrlGap = ctrlTs - previousTime!
   if (ctrlGap > maxBurstGap)
-    return rej(
-      'control_cadence_mismatch',
-      'control_within_observed_burst_cadence',
-      'Control exceeds the longest burst gap.',
-    )
+    return rej('control_cadence_mismatch', 'control_within_observed_burst_cadence', 'Late control.')
   const seenGuesses = new Set<string>()
   const distinctXff = new Set<string>()
   const responses: ResponseRow[] = []

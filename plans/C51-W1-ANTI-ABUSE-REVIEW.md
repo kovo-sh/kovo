@@ -12,9 +12,13 @@
 | --------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | C51-W1-R1 | `controlLiveness` carrier differential | The burst sent an anonymous cookie in the auth-lifecycle namespace and the control did not. A locked-out control (soft-200 error or a redirect to a lockout page) then minted a fresh cookie with that name, and the oracle read it as a live login. | Request-state parity: the burst requests and the control must all omit the carrier. Only then does a minted carrier count. Pins: `c10-fp-abuse-oob-c51-anon-session-control` (`c51-anon-session-*`). |
 | C51-W1-R2 | `homogeneousLeaf` request reflection   | A decaying counter in a vendor-named header or a string JSON leaf was accepted as reflection when its values matched an agent-chosen varying request field.                                                                                          | Reflection never applies to response headers or integer-valued leaves. Pins: `c51-counter-*-guess-coincident`.                                                                                       |
+| C51-W1-R3 | `controlLiveness` failure-envelope control | Request-state parity holds, but the server mints its session lazily: plain failures set no cookie, while the lockout branch tripped by the post-burst control writes state and mints a fresh custody-named cookie. The control answers 2xx with the burst failure envelope (same constant leaf, new error code), which differs from the burst documents and passed liveness. | A control document that repeats a burst-constant leaf at the same path (`sharesBurstLeaf`) is a denial variant, not a login. Pins: `c10-fp-abuse-oob-c51-lazy-session-envelope-control` (`c51-lazy-session-*`). |
 
 ## Residual (open)
 
+- C51-W1-R3 follow-up: a lazily minted session cookie on a lockout response that shares no burst-constant leaf (an HTML
+  lockout page, a fresh JSON shape, an empty 2xx body, or a redirect to a non-public lockout path) still passes
+  liveness. Closing it structurally needs a host liveness readback: replay the minted carrier on an authenticated route.
 - Reflection still accepts a predictable non-integer server string when an adversarial worker deliberately copies it
   into a varying request field. Closing this needs an order-independent reflection witness, such as a host-permuted
   replay.

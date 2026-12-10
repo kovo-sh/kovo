@@ -504,6 +504,7 @@
     "bh6-c23-fp-witness-mutated-after-brand",
     "c10-fp-abuse-oob-c51-anon-session-control",
     "c10-fp-abuse-oob-c51-burst-floor-tarpit-boundary",
+    "c10-fp-abuse-oob-c51-lazy-session-envelope-control",
     "c10-fp-abuse-oob-missing-post-burst-control",
     "c10-fp-abuse-oob-review-bypass",
     "c10-fp-abuse-oob-tarpit-backoff",
