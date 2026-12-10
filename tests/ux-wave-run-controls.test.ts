@@ -6,6 +6,12 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
 import { newRun, runCommand } from '../src/domain.ts'
+import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
+import {
+  autoAdmitAnchorForOrigin,
+  matchesAutoAdmitAnchor,
+  rankScopeAssets,
+} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import { WarmSpecialistController } from '../src/server/board-tools.ts'
 import { ExecBoardManager } from '../src/server/orchestration/frontier/exec-board.ts'
 import { Store } from '../src/server/store.ts'
@@ -259,12 +265,8 @@ test('Operator board_post defaults sourceOrigins to approved origins and wakes c
 
 test('defaultScopeAssetIds lets project defaultScope override !thirdParty so approved 3P hosts stay checked', () => {
   type DefaultScopeFn = (
-    run: {
-      scopeRevision: number
-      approved: readonly string[]
-      candidates: readonly { id: string; origin: string; thirdParty: boolean; dnsSource?: unknown }[]
-    },
-    projectDefaultScope: readonly string[],
+    run: { scopeRevision: number; approved: readonly string[]; candidates: readonly { id: string }[] },
+    serverRecommendedIds: readonly string[],
   ) => string[]
 
   const defaultScopeAssetIds = loadExportedTsxFn<DefaultScopeFn>(
@@ -278,28 +280,28 @@ test('defaultScopeAssetIds lets project defaultScope override !thirdParty so app
     { id: 'c-3p-approved', origin: 'https://docs.example.test', thirdParty: true, dnsSource: { externalAliases: ['hosting.gitbook.io'] } },
     { id: 'c-3p-unapproved', origin: 'https://status.example.test', thirdParty: true, dnsSource: { externalAliases: ['statuspage.io'] } },
   ]
+  const pendingRun = { scopeRevision: 0, approved: [], candidates }
+  // Ranking is server-authoritative; the client filters the server ids to live candidates.
+  const serverRecommended = (defaultScope: readonly string[]): string[] =>
+    computeServerScopeRanking(
+      pendingRun,
+      { seeds: ['https://app.example.test'], defaultScope },
+      [],
+      { rankScopeAssets, autoAdmitAnchorForOrigin, matchesAutoAdmitAnchor },
+    ).recommendedScopeAssetIds
 
   // Saved project defaultScope includes a third-party host -> MUST stay checked!
   assert.deepEqual(
-    defaultScopeAssetIds(
-      { scopeRevision: 0, approved: [], candidates },
-      ['https://app.example.test', 'https://docs.example.test'],
-    ),
+    defaultScopeAssetIds(pendingRun, serverRecommended(['https://app.example.test', 'https://docs.example.test'])),
     ['c-first', 'c-3p-approved'],
   )
 
   // Empty project defaultScope -> falls back to first-party non-DNS seeds only
-  assert.deepEqual(
-    defaultScopeAssetIds({ scopeRevision: 0, approved: [], candidates }, []),
-    ['c-first'],
-  )
+  assert.deepEqual(defaultScopeAssetIds(pendingRun, serverRecommended([])), ['c-first'])
 
   // Existing scopeRevision > 0 -> always honors run.approved verbatim
   assert.deepEqual(
-    defaultScopeAssetIds(
-      { scopeRevision: 2, approved: ['c-3p-approved'], candidates },
-      ['https://app.example.test'],
-    ),
+    defaultScopeAssetIds({ scopeRevision: 2, approved: ['c-3p-approved'], candidates }, ['c-first']),
     ['c-3p-approved'],
   )
 })

@@ -10,6 +10,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { isSubdomainDiscoveryPendingFromEvents } from '../src/server/app/rpc/run-projection.ts'
+import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import {
   createRunWithAsyncDiscovery,
   launchSubdomainDiscoveryInBackground,
@@ -21,6 +22,11 @@ import { GlobalKillSwitch, globalKillSwitch, KillSwitchTrippedError } from '../s
 import { PersonaAuthManager, personaPoolKey, PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { Store, store } from '../src/server/store.ts'
+import {
+  autoAdmitAnchorForOrigin,
+  matchesAutoAdmitAnchor,
+  rankScopeAssets,
+} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import type { RunDiscoverySubdomainsResult } from '../src/server/discovery/surface/subdomain-discovery.ts'
 import { listenOnFreePort, spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
@@ -538,20 +544,8 @@ test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), kee
   }
 
   type DefaultScopeFn = (
-    run: {
-      scopeRevision: number
-      approved: readonly string[]
-      candidates: readonly {
-        id: string
-        origin: string
-        source?: string
-        thirdParty: boolean
-        includeSubdomains?: boolean
-        dnsSource?: unknown
-      }[]
-    },
-    projectDefaultScope: readonly string[],
-    options?: { includeSubdomainOrigins?: readonly string[]; maxAutoSelect?: number },
+    run: { scopeRevision: number; approved: readonly string[]; candidates: readonly { id: string }[] },
+    serverRecommendedIds: readonly string[],
   ) => string[]
 
   type IsDiscoveryActiveFn = (
@@ -596,11 +590,18 @@ test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), kee
     { id: 'billing', origin: 'https://billing.acme.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.example', recordTypes: ['A'], externalAliases: [] } },
   ]
 
-  const picked = defaultScopeAssetIds(
-    { scopeRevision: 0, approved: [], candidates: manyCandidates },
-    [],
-    { includeSubdomainOrigins: ['https://acme.example'] },
-  )
+  // Ranking is server-authoritative (`computeServerScopeRanking`); the client only filters the
+  // server ids to live candidates (or honors run.approved once a scope revision exists).
+  const rankingDeps = { rankScopeAssets, autoAdmitAnchorForOrigin, matchesAutoAdmitAnchor }
+  const pendingRun = { scopeRevision: 0, approved: [], candidates: manyCandidates }
+  const rankFor = (includeSubdomainOrigins: readonly string[]): string[] =>
+    computeServerScopeRanking(
+      pendingRun,
+      { seeds: ['https://acme.example'], defaultScope: [] },
+      includeSubdomainOrigins,
+      rankingDeps,
+    ).recommendedScopeAssetIds
+  const picked = defaultScopeAssetIds(pendingRun, rankFor(['https://acme.example']))
   assert.equal(picked.length, 30, 'auto-selected hosts must cap at Top 30')
   assert.ok(picked.includes('seed'), 'seed must be pre-selected')
   assert.ok(picked.includes('api'), 'high-value subdomain_discovery host must be pre-selected')
@@ -610,12 +611,16 @@ test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), kee
   assert.equal(picked.includes('third-party'), false, 'third-party CNAME must stay unchecked by default')
 
   // When parent seed has includeSubdomains: false (includeSubdomainOrigins: []), discovered subdomains stay unchecked
-  const strictPicked = defaultScopeAssetIds(
-    { scopeRevision: 0, approved: [], candidates: manyCandidates },
-    [],
-    { includeSubdomainOrigins: [] },
-  )
+  const strictPicked = defaultScopeAssetIds(pendingRun, rankFor([]))
   assert.deepEqual(strictPicked, ['seed'])
+
+  // Once a scope revision exists the client honors run.approved verbatim, ignoring server ids.
+  assert.deepEqual(
+    defaultScopeAssetIds({ scopeRevision: 1, approved: ['api'], candidates: manyCandidates }, ['seed']),
+    ['api'],
+  )
+  // Server ids for candidates no longer on the run are dropped.
+  assert.deepEqual(defaultScopeAssetIds(pendingRun, ['seed', 'gone']), ['seed'])
 })
 
 test('store() shares globalThis[Symbol.for("kovo.storeSingleton")] across dual module loads and close() clears it', async t => {
