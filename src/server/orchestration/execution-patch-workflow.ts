@@ -176,9 +176,10 @@ async function runPatchWorkflowOnce(
         }
         retestAssignmentId = claimedRetest.id
         const { grant: retestGrant } = host.buildGrant(retestJob, run, approvedOrigins)
+        // Explicit Gate-4 baseline: a control arm that never mutates auth state (no probe/first-step fallback).
         const controlStep =
           specRow.spec.kind === 'http_chain'
-            ? (specRow.spec.steps.find(step => step.role === 'control') ?? specRow.spec.steps[0])
+            ? specRow.spec.steps.find(s => s.role === 'control' && !s.request.authMutation)
             : undefined
         labRetest = {
           labRunner: host.labRunner,
@@ -199,9 +200,6 @@ async function runPatchWorkflowOnce(
                   pathAndQuery: controlStep.request.pathAndQuery,
                   persona: controlStep.request.persona,
                   ...(controlStep.request.headers ? { headers: controlStep.request.headers } : {}),
-                  ...(controlStep.request.jsonBody !== undefined
-                    ? { body: JSON.stringify(controlStep.request.jsonBody) }
-                    : {}),
                 },
                 baselineExpectStatus: [200, 201, 204],
               }
