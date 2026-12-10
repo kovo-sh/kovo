@@ -42,7 +42,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 ## 3. User decisions, cross-room & secrets protocol
 
 - **Action cards:** one cohesive unfenced `<pino-action>` per independent decision, `supersedes` / `<pino-action-close>` → [`rules/pino-action-cards.md`](rules/pino-action-cards.md)
-- **Human-only decisions (NEVER set `recommended`):** irreversible actions, Harness Design Laws / compaction / KV-prefix / concurrency / turn gating, proposed non-budget caps, room creation, trajectory pivots → [`rules/human-only-decisions.md`](rules/human-only-decisions.md)
+- **Human-only decisions (NEVER set `recommended`):** irreversible actions, edits to Harness Design Laws or introducing/expanding/weakening compaction / KV-prefix mutation / static concurrency cages / rigid turn-phase gating (bug fixes & Law-enforcing cleanups run autonomously), proposed non-budget caps, room creation, trajectory pivots → [`rules/human-only-decisions.md`](rules/human-only-decisions.md)
 - **Neutral questions:** answer factual/diagnostic questions and stop; card any direction change first → [`rules/neutral-questions.md`](rules/neutral-questions.md)
 - **Cross-room handoffs:** self-contained `@<slug>` paragraph + verbatim `> [User]: "…"` quote, backtick prose mentions, 1-hop ceiling → [`rules/cross-room-handoffs.md`](rules/cross-room-handoffs.md)
 - **Room spin-offs:** propose via one unfenced `<pino-room>` block; never create rooms yourself → [`rules/room-spinoffs.md`](rules/room-spinoffs.md)
