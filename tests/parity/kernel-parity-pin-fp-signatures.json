@@ -411,6 +411,7 @@
     "r305-c32-review-c49-401-in-session-stepup-fp",
     "r305-c32-review-c49-401-redirect-reauth-fp",
     "r305-c32-review-c49-401-unattested-custom-carrier-fp",
+    "r305-c32-review-c50-idless-custody-anchor-self-patch-fp",
     "r305-c32-review-foreign-id-alive-forged-subject-fp",
     "r305-c32-review-gql-audit-read-vs-rename-fp",
     "r305-c32-review-idless-alive-forged-subject-fp",

@@ -30,6 +30,7 @@ import {
   isWire401Denial,
   principalSelfIdentity,
   principalShadow,
+  selfIdNorm,
   withAttestedCarriers,
 } from './intra-tenant-rbac-principal.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
@@ -334,6 +335,8 @@ function aliveSelfIds(
     return null
   const own = principalSelfIdentity(alive.fact, ctx.graph.exchanges, custody, excluded)
   if (own.kind !== 'anchored' || !own.ids.has(aSub)) return null
+  // R3-05 (C50): an id-less anchored read (`{user:{email}}`) cannot exclude the actor's own object id; fail closed.
+  if (!anchorRecordId(alive.fact.responseJson, own.anchors, own.ids, 0)) return null
   const pk = credId(ctx.probe, ctx.pf),
     txCred = buildTxCredMap(ctx),
     all = new Set<string>([...own.ids, ...canonicalCustodyAnchors(custody, excluded)])
@@ -350,6 +353,23 @@ function aliveSelfIds(
     for (const id of extra) if (!fToks.has(id)) all.add(id)
   }
   return all
+}
+/** Some record holding a custody anchor directly also carries its own primary / subject id inside the self set. */
+function anchorRecordId(
+  node: unknown,
+  anchors: ReadonlySet<string>,
+  ids: ReadonlySet<string>,
+  d: number,
+): boolean {
+  if (d > 4 || !node || typeof node !== 'object') return false
+  const vals = Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)
+  if (!Array.isArray(node) && vals.some(v => anchors.has(selfIdNorm(v)))) {
+    const rec = node as Record<string, unknown>,
+      flat = Object.fromEntries(Object.entries(rec).filter(([, v]) => typeof v !== 'object'))
+    const pid = readOwnPrimaryId(rec)
+    if ((pid && ids.has(pid)) || [...collectSubjectIds(flat)].some(s => ids.has(s))) return true
+  }
+  return vals.some(v => anchorRecordId(v, anchors, ids, d + 1))
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
