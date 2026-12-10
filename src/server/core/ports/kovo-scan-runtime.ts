@@ -458,7 +458,8 @@ export interface RuntimeBrowserExchange {
 }
 
 export interface RuntimeBrowserStepOutcome {
-  readonly kind: string
+  /** The requested step's canonical camelCase `kind`, echoed verbatim. */
+  readonly kind: RuntimeBrowserStep['kind']
   readonly ok: boolean
   readonly detail?: string
   /** Container-visible scratch path of a `domSnapshot` step's rendered DOM. */
@@ -470,7 +471,13 @@ export interface RuntimeBrowserVisitResult {
   readonly status: number | null
   readonly finalUrl: string
   readonly title: string
+  /** Redacted rendered DOM HTML; `domText` is the same value under its legacy name. */
   readonly domText: string
+  readonly domHtml: string
+  /** True when the registered DOM snapshot ceiling clipped `domHtml` (the rendered page is longer). */
+  readonly domHtmlTruncated: boolean
+  /** XHR records the script does not see: report-window overflow plus records outside the approved origins. */
+  readonly exchangesOmitted: number
   readonly exchanges: readonly RuntimeBrowserExchange[]
   readonly console: readonly { readonly type: 'error' | 'warning'; readonly text: string }[]
   readonly steps: readonly RuntimeBrowserStepOutcome[]

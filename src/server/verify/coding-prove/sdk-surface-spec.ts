@@ -10,6 +10,7 @@
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import { ALLOWED_BOOLEAN_STYLES } from './prove-dialects-catalog.ts'
+import { ARRAY_SLOTS, CONFIGURE_PARAM_KINDS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
@@ -234,6 +235,20 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   },
 }
 
+const BIND_PARAM_TYPES = {
+  path: 'string | readonly string[]',
+  string: 'string',
+  object: 'Record<string, unknown>',
+} as const
+/** `kovo.bind` slot / param declarations rendered from the binder's own key tables (one source of truth). */
+const KOVO_BIND_SLOT_LINES = [...SINGLE_SLOTS].map(k => `  ${k}?: KovoExchangeRef`).join('\n')
+const KOVO_BIND_ARRAY_LINES = [...ARRAY_SLOTS.keys()]
+  .map(k => `  ${k}?: readonly KovoExchangeRef[]`)
+  .join('\n')
+const KOVO_BIND_PARAM_LINES = [...CONFIGURE_PARAM_KINDS]
+  .map(([k, kind]) => `  ${k}?: ${BIND_PARAM_TYPES[kind]}`)
+  .join('\n')
+
 const SUPPORT_DECLARATIONS = `
 /** Opaque \`__KOVO_MINT_<hex>__\` handle (formatted canaries: the value itself); the host substitutes on the wire. */
 type KovoMintHandle = string
@@ -312,11 +327,16 @@ type KovoBrowserStep =
 
 /** Rendered (post-JS) page state; zero credential material. */
 interface KovoBrowserVisitResult {
-  readonly status: number | null; readonly finalUrl: string; readonly title: string; readonly domText: string
+  readonly status: number | null; readonly finalUrl: string; readonly title: string
+  /** Redacted rendered DOM HTML (\`domText\` is the legacy alias); \`domHtmlTruncated\`: a size ceiling clipped it. */
+  readonly domHtml: string; readonly domText: string; readonly domHtmlTruncated: boolean
+  /** XHR records not listed in \`exchanges\` (report-window overflow + off-scope origins); never a silent drop. */
+  readonly exchangesOmitted: number
   /** Same-origin XHR / fetch exchanges the page issued (scrubbed request templates). */
   readonly exchanges: ReadonlyArray<{ method: string; url: string; status: number | null; [key: string]: unknown }>
   readonly console: ReadonlyArray<{ readonly type: 'error' | 'warning'; readonly text: string }>
-  readonly steps: ReadonlyArray<{ kind: string; ok: boolean; detail?: string; path?: string }>
+  /** One outcome per requested step; \`kind\` echoes the step's camelCase \`kind\`. */
+  readonly steps: ReadonlyArray<{ kind: KovoBrowserStep['kind']; ok: boolean; detail?: string; path?: string }>
   /** True ONLY when the attestation binding received this visit's host-minted nonce. */
   readonly c8Attested: boolean
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
@@ -365,15 +385,24 @@ interface KovoState {
 /** An exchangeId or a \`kovo.http\` response of this round. */
 type KovoExchangeRef = string | KovoResponse
 
+/** Settlement params (\`params\` or the same keys top-level); path params take a pointer, dotted path or segments. */
+interface KovoBindParams {
+${KOVO_BIND_PARAM_LINES}
+  [key: string]: unknown
+}
+
 interface KovoBindSlots {
-  probe?: KovoExchangeRef; victimSetup?: KovoExchangeRef; beforeRead?: KovoExchangeRef; afterRead?: KovoExchangeRef
-  attackerBaseline?: KovoExchangeRef; privilegedControl?: KovoExchangeRef
-  control?: KovoExchangeRef; controls?: readonly KovoExchangeRef[]
+${KOVO_BIND_SLOT_LINES}
+  control?: KovoExchangeRef
+${KOVO_BIND_ARRAY_LINES}
   /** RFC 6901 pointer of the secondary-FK leaf. */
-  fkLeafPath?: string
+  fkLeafPath?: string | readonly string[]
   /** \`'relPath:line'\` of the white-box guard. */
   guardAnchor?: string
   guardScope?: 'target' | 'sibling'
+  params?: KovoBindParams
+  /** Top-level spelling of the known \`params\` keys. */
+${KOVO_BIND_PARAM_LINES}
 }
 `
 

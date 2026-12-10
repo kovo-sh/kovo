@@ -25,6 +25,12 @@ import { isRegExp } from 'node:util/types'
 
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
+/** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
+const PAGE_BUNDLE_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'match',
+  'maxBundles',
+  'contextChars',
+])
 const KOVO_FETCH_PAGE_BUNDLES_USAGE =
   'await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? })'
 
@@ -272,6 +278,14 @@ export function kovoFetchPageBundles(
     if (opts !== undefined && (opts === null || typeof opts !== 'object')) {
       throw new ProveSandboxApiMisuseError(
         'kovo.fetchPageBundles: opts must be an object',
+        KOVO_FETCH_PAGE_BUNDLES_USAGE,
+      )
+    }
+    const unknownKeys = opts ? Object.keys(opts).filter(k => !PAGE_BUNDLE_OPTION_KEYS.has(k)) : []
+    if (unknownKeys.length > 0) {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.fetchPageBundles: unknown opts key(s) ${unknownKeys.join(', ')}; valid keys: ` +
+          [...PAGE_BUNDLE_OPTION_KEYS].join(', '),
         KOVO_FETCH_PAGE_BUNDLES_USAGE,
       )
     }
