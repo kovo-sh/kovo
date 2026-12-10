@@ -166,7 +166,7 @@ export async function dispatchExchange(
   const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
   const resBody = typeof res.body === 'string' ? res.body : ''
   const seq = ++state.seq
-  const exchangeId = resHeaders['x-kovo-exchange-id'] ?? `${core.runId}:r${state.round}:x${seq}`
+  const exchangeId = resHeaders[EXCHANGE_ID_HEADER] ?? `${core.runId}:r${state.round}:x${seq}`
   const pInfo = personaInfoOf(core, persona)
   const credFp = credentialFingerprintOf(core, persona)
 
@@ -314,13 +314,16 @@ function recordWebsocketExchange(
 ): void {
   const frames = (dir: 'sent' | 'received') =>
     (res.frames ?? []).filter(f => f.direction === dir).map(f => f.data)
-  const [sent, received] = [frames('sent').join('\n'), frames('received').join('\n')]
+  const [sentFrames, receivedFrames] = [frames('sent'), frames('received')]
+  const [sent, received] = [sentFrames.join('\n'), receivedFrames.join('\n')]
   const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
-  const upgradeHeaders = res.upgradeHeaders ?? {}
+  // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
+  // id is always host-minted and the header is dropped from the recorded view.
+  const { [EXCHANGE_ID_HEADER]: _targetExchangeId, ...upgradeHeaders } = res.upgradeHeaders ?? {}
   state.exchanges.push({
-    exchangeId: upgradeHeaders['x-kovo-exchange-id'] ?? `${core.runId}:r${state.round}:ws${seq}`,
+    exchangeId: `${core.runId}:r${state.round}:ws${seq}`,
     seq,
     origin: req.origin,
     method: 'WS',
@@ -332,11 +335,11 @@ function recordWebsocketExchange(
     rawRequestBody: sent || undefined,
     requestHeaders: {},
     requestBody: sent || undefined,
-    requestJson: tryParseJson(sent),
+    requestJson: framesJsonOf(sentFrames),
     status: res.upgradeStatus ?? 0,
     responseHeaders: upgradeHeaders,
     responseBody: received,
-    responseJson: tryParseJson(received),
+    responseJson: framesJsonOf(receivedFrames),
     actorPersona: persona,
     actorTenant: pInfo.tenant,
     actorRole: pInfo.role,
@@ -344,6 +347,19 @@ function recordWebsocketExchange(
     ...(input.role ? { roleTag: input.role } : {}),
     usedHandles: [],
   })
+}
+
+/** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+/**
+ * Per-frame JSON of one direction: a lone frame -> its JSON value, several -> the array of per-frame values
+ * (frames are separate messages, never one newline-joined document). Any non-JSON frame -> `undefined`.
+ */
+function framesJsonOf(texts: readonly string[]): unknown {
+  if (texts.length <= 1) return tryParseJson(texts[0])
+  const parsed = texts.map(text => tryParseJson(text))
+  return parsed.includes(undefined) ? undefined : parsed
 }
 
 /** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */

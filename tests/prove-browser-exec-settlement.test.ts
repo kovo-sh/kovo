@@ -1,0 +1,318 @@
+/**
+ * Rung-1 (<5s) `browser_exec` settlement + unified `kovo.bind` params, against a 127.0.0.1 comments app whose
+ * vulnerable twin renders stored HTML raw and whose clean twin HTML-escapes it:
+ *   - a host-minted `browserExecNonce` planted through a recorded write and attested on the probe navigation
+ *     (clean twin silent) confirms through the untouched `browser_exec` kernel oracle;
+ *   - the escaped clean twin, a forged (script-made) nonce, a missing mint, a missing / firing clean twin all
+ *     reject (0 FP);
+ *   - `kovo.bind({ baseline, parallel, serial, params })` tags every slot, normalizes `/a`, `a.b` and `['a']` paths
+ *     into ONE param store, and fails closed on `--args` / earlier-binding / slot conflicts.
+ * The loopback "browser" arms the C-8 binding exactly like the scoped browser: a navigation attests only when the
+ * rendered markup executes `__kovoAttestExecution(<armed nonce>)` (here: an unescaped inline script carrying it).
+ */
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { after, before, describe, it } from 'node:test'
+import { HostMintedOracle } from '../src/server/proof-receipt.ts'
+import {
+  mintBrowserExecNonce,
+  recordBrowserAttestation,
+  settleBrowserExecRound,
+} from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import {
+  applyProveBindCall,
+  effectiveProveArgs,
+  newProveRoundBindings,
+  normalizeConfigureInput,
+} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  closeRoundSockets,
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+
+const RUN_ID = 'run-browser-exec-rung1'
+const BINDING = '__kovoAttestExecution'
+
+type Twin = 'vulnerable' | 'clean'
+let origin = ''
+let twin: Twin = 'vulnerable'
+const comments = new Map<string, string>()
+const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+
+function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
+  const url = new URL(req.url ?? '/', 'http://loopback')
+  if (req.method === 'POST' && url.pathname === '/comments') {
+    const id = randomUUID()
+    comments.set(id, String((JSON.parse(body) as { text?: unknown }).text ?? ''))
+    res.writeHead(201, { 'content-type': 'application/json' })
+    return void res.end(JSON.stringify({ id }))
+  }
+  const m = /^\/comments\/([^/]+)$/.exec(url.pathname)
+  const text = m ? comments.get(m[1]!) : undefined
+  if (req.method === 'GET' && text !== undefined) {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return void res.end(
+      `<html><body><p>${twin === 'clean' ? escapeHtml(text) : text}</p></body></html>`,
+    )
+  }
+  res.writeHead(404).end()
+}
+
+const server = createServer((req, res) => {
+  let body = ''
+  req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+  req.on('end', () => handle(req, res, body))
+})
+before(async () => {
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  const addr = server.address()
+  if (addr === null || typeof addr === 'string') throw new Error('no loopback port')
+  origin = `http://127.0.0.1:${addr.port}`
+})
+after(() => new Promise<void>(r => server.close(() => r())))
+
+function newState(cliArgs: Readonly<Record<string, unknown>> = {}): RoundState {
+  const state: RoundState = {
+    round: 1,
+    explore: false,
+    oracle: new HostMintedOracle(),
+    mints: new Map(),
+    canaries: [],
+    mathChallenges: [],
+    booleanPairs: [],
+    booleanOperands: [],
+    exchanges: [],
+    deferred: [],
+    oobMints: [],
+    seq: 0,
+    signal: new AbortController().signal,
+    notes: new Map(),
+    console: new ProveConsoleBuffer(t => t),
+    session: 'r1:1',
+    bindings: newProveRoundBindings(cliArgs),
+    ...newRoundExecLedgers(),
+  }
+  return state
+}
+
+function recorded(
+  state: RoundState,
+  over: Partial<RecordedProveExchange> & { readonly path: string },
+): RecordedProveExchange {
+  const ex: RecordedProveExchange = {
+    exchangeId: `ex-${state.exchanges.length + 1}`,
+    seq: ++state.seq,
+    origin,
+    method: 'GET',
+    pathAndQuery: over.path,
+    query: {},
+    rawRequestUrl: `${origin}${over.path}`,
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestHeaders: {},
+    requestBody: undefined,
+    requestJson: undefined,
+    status: 200,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona: 'alice',
+    actorTenant: 'tenant-a',
+    actorRole: null,
+    credentialFingerprint: 'fp-alice',
+    usedHandles: [],
+    ...over,
+  }
+  state.exchanges.push(ex)
+  return ex
+}
+
+/** Real loopback POST of a comment; `handles` are the mint handles the request carried (host substitution). */
+async function plant(state: RoundState, text: string, handles: string[]): Promise<string> {
+  const res = await fetch(`${origin}/comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text }),
+  })
+  const { id } = (await res.json()) as { id: string }
+  recorded(state, { path: '/comments', method: 'POST', status: res.status, usedHandles: handles })
+  return id
+}
+
+/** Loopback C-8 visit: attested iff the rendered markup runs the binding with exactly the armed nonce. */
+async function visit(
+  state: RoundState,
+  path: string,
+  roleTag: string,
+  armed: string,
+): Promise<void> {
+  const startedAtMs = Date.now()
+  const priorExchangeCount = state.exchanges.length
+  const res = await fetch(`${origin}${path}`)
+  const html = await res.text()
+  const attested = html.includes(`<script>${BINDING}("${armed}")</script>`)
+  const endedAtMs = Math.max(Date.now(), startedAtMs + 1)
+  recordBrowserAttestation(state, {
+    url: `${origin}${path}`,
+    finalUrl: `${origin}${path}`,
+    persona: 'bob',
+    roleTag,
+    attestationNonce: armed,
+    attested,
+    attestedAtMs: attested ? endedAtMs : null,
+    startedAtMs,
+    endedAtMs,
+    priorExchangeCount,
+  })
+}
+
+const payload = (nonce: string): string => `<script>${BINDING}("${nonce}")</script>`
+const settle = (state: RoundState, oracle = 'xss_stored') =>
+  settleBrowserExecRound(state, { oracle, script: '' }, { runId: RUN_ID, targetOrigin: origin })
+
+/** Stored-XSS round: plant the minted nonce + a benign twin comment, visit both (probe / clean twin). */
+async function storedRound(opts: { readonly twinFires?: boolean; readonly forge?: boolean } = {}) {
+  const state = newState()
+  const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+  // A forged round plants and arms its own script-made nonce: the payload executes, but no host mint backs it.
+  const armed = opts.forge ? randomBytes(24).toString('base64url') : mint.nonce
+  const evil = await plant(state, payload(armed), opts.forge ? [] : [mint.handle])
+  const benign = await plant(state, opts.twinFires ? payload(armed) : 'hello', [])
+  await visit(state, `/comments/${evil}`, 'probe', armed)
+  await visit(state, `/comments/${benign}`, 'control', armed)
+  return state
+}
+
+describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean twin)', () => {
+  it('confirms a stored-HTML execution witnessed with the host-minted nonce; clean twin silent', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound())
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(out.reasonCode, 'confirmed')
+    assert.equal(out.pathTemplate, '/comments/:id')
+    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-1'])
+  })
+
+  it('rejects the HTML-escaped clean twin app (0 FP)', async () => {
+    twin = 'clean'
+    const out = settle(await storedRound())
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_no_sink_witness')
+  })
+
+  it('rejects a forged (script-made) nonce even when the payload executes', async () => {
+    twin = 'vulnerable'
+    const state = await storedRound({ forge: true })
+    assert.equal(state.browserAttestations[0]?.attested, true, 'the forged payload did execute')
+    const out = settle(state)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_nonce_not_host_minted')
+  })
+
+  it('rejects a round with no host-minted nonce', async () => {
+    twin = 'vulnerable'
+    const state = newState()
+    const nonce = randomBytes(24).toString('base64url')
+    const id = await plant(state, payload(nonce), [])
+    await visit(state, `/comments/${id}`, 'probe', nonce)
+    assert.equal(settle(state).reasonCode, 'browser_exec_nonce_not_minted')
+  })
+
+  it('rejects a missing clean twin and a clean twin that also fires', async () => {
+    twin = 'vulnerable'
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+    const id = await plant(state, payload(mint.nonce), [mint.handle])
+    await visit(state, `/comments/${id}`, 'probe', mint.nonce)
+    assert.equal(settle(state).reasonCode, 'xss_missing_clean_twin')
+    const fired = settle(await storedRound({ twinFires: true }))
+    assert.equal(fired.reasonCode, 'xss_clean_twin_fired')
+  })
+
+  it('rejects stored XSS without the planting write (probe recorded before any write)', async () => {
+    twin = 'vulnerable'
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+    const id = randomUUID()
+    comments.set(id, payload(mint.nonce))
+    await visit(state, `/comments/${id}`, 'probe', mint.nonce)
+    await visit(state, `/comments/${await plant(state, 'hi', [])}`, 'control', mint.nonce)
+    assert.equal(settle(state).reasonCode, 'xss_stored_missing_write')
+  })
+
+  it('closes round sockets deterministically and rethrows close failures', () => {
+    const state = newState()
+    let closed = 0
+    state.openWsSockets.add({ close: () => void closed++ })
+    state.openWsSockets.add({
+      close: () => {
+        throw new Error('boom')
+      },
+    })
+    assert.throws(() => closeRoundSockets(state), AggregateError)
+    assert.equal(closed, 1)
+    assert.equal(state.openWsSockets.size, 0)
+  })
+})
+
+describe('kovo.bind unified slots + params', () => {
+  function raceRound(cliArgs: Readonly<Record<string, unknown>> = {}) {
+    const state = newState(cliArgs)
+    const ids = ['/balance', '/withdraw', '/withdraw', '/withdraw'].map(
+      path => recorded(state, { path }).exchangeId,
+    )
+    return { state, ids }
+  }
+
+  it('binds baseline / parallel / serial and stores normalized params in ONE store', () => {
+    const { state, ids } = raceRound()
+    const [base, p1, p2, s1] = ids as [string, string, string, string]
+    applyProveBindCall(state.bindings, state.exchanges, {
+      baseline: base,
+      parallel: [p1, p2],
+      serial: [s1],
+      params: { statePath: '/balanceCents', effect: 'double_spend' },
+    })
+    assert.deepEqual(
+      state.exchanges.map(e => e.roleTag),
+      ['baseline', 'parallel', 'parallel', 'serial'],
+    )
+    assert.deepEqual(state.bindings.params.get('statePath'), ['balanceCents'])
+    assert.equal(state.bindings.explicit, true)
+    // `kovo.configure` spelling (dotted / array) of the same value is idempotent on the same store.
+    applyProveBindCall(state.bindings, state.exchanges, { params: { statePath: 'balanceCents' } })
+    applyProveBindCall(state.bindings, state.exchanges, { statePath: ['balanceCents'] })
+    assert.deepEqual(
+      normalizeConfigureInput({ fkLeaf: ['a'], statePath: 'a.b' }).get('statePath'),
+      ['a', 'b'],
+    )
+    assert.deepEqual(effectiveProveArgs(state.bindings)['statePath'], ['balanceCents'])
+  })
+
+  it('fails closed on --args conflicts, earlier-binding conflicts and slot conflicts', () => {
+    const { state, ids } = raceRound({ statePath: ['otherCents'], tamperKind: 'alg_none' })
+    const misuse = (raw: unknown, re: RegExp) =>
+      assert.throws(
+        () => applyProveBindCall(state.bindings, state.exchanges, raw),
+        (e: unknown) => e instanceof ProveSandboxApiMisuseError && re.test(e.message),
+      )
+    misuse({ params: { statePath: '/balanceCents' } }, /conflicts with --args statePath/)
+    assert.equal(state.bindings.params.size, 0, 'a rejected call stores nothing')
+    applyProveBindCall(state.bindings, state.exchanges, { tamperKind: 'alg_none' })
+    misuse({ params: { effect: 'a' }, effect: 'b' }, /disagrees with params\.effect/)
+    applyProveBindCall(state.bindings, state.exchanges, { effect: 'a' })
+    misuse({ params: { effect: 'b' } }, /conflicts with the earlier binding/)
+    misuse({ statePath: '' }, /non-empty JSON pointer/)
+    misuse({ params: { handler: 'x' } }, /plain object/)
+    applyProveBindCall(state.bindings, state.exchanges, { probe: ids[1] })
+    misuse({ parallel: [ids[1]] }, /already holds slot "probe"/)
+    misuse({ parallel: ids[2] }, /expected an array/)
+    misuse({ nope: 1 }, /unknown key/)
+    assert.deepEqual(effectiveProveArgs(state.bindings)['statePath'], ['otherCents'])
+  })
+})

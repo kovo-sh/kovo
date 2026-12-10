@@ -79,6 +79,15 @@ export function closeRunSession(
       .originStats()
       .reduce((n, st) => n + st.responses + st.timeouts + st.throttled, 0),
   )
+  // SE-11: tarpit-exempt slow completions, route-scoped 429 deferrals and half-open recoveries reach the run event log.
+  try {
+    storage.event(run.id, 'broker.origin_breaker_counters', 'Per-run origin breaker counters.', {
+      workerId: assignment.id,
+      ...graph.originBudgetBreaker.counters(),
+    })
+  } catch {
+    /* ignore if closed */
+  }
   graph.trace.count('seam.frontier.persisted', countPersistedFrontier(graph))
   let settleSeeded = false
   try {

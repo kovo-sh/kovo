@@ -69,6 +69,8 @@ export interface WireTapContext {
   addInitScript(script: string): Promise<void>
   route(url: string, handler: (route: WireTapRoute) => Promise<void> | void): Promise<void>
   addCookies?(cookies: BrowserSeedCookie[]): Promise<void>
+  /** Playwright `BrowserContext.clearCookies`: by name (jar-deleted cookie) or all (persona auth epoch rotated). */
+  clearCookies?(filter?: { name: string }): Promise<void>
 }
 
 /** Canonical classifier + persona resolver, injected by `scoped-browser.ts` (keeps the import graph acyclic). */
@@ -279,15 +281,32 @@ function assetScopedGrant(grant: Grant, assetOrigin: string): Grant {
 }
 
 /**
- * Mirror non-HttpOnly session-jar cookies into the Playwright context so SPA JS (`document.cookie`, Axios XSRF
- * double-submit) observes the same values the broker sends on the wire. Values never leave the browser process.
+ * Non-HttpOnly cookie names the response's `Set-Cookie` touched that the broker jar no longer mirrors for this origin
+ * (RFC 6265 deletion: `Max-Age<=0` / past `Expires`, as applied by `broker-jar.ts`). The page must stop observing them.
  */
-async function mirrorJarCookies(context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string): Promise<void> {
-  if (!context.addCookies) return
+export function jarDeletedMirrorCookieNames(
+  touched: readonly { readonly name: string; readonly httpOnly: boolean }[],
+  mirrored: readonly { readonly name: string }[],
+): string[] {
+  const live = new Set(mirrored.map(cookie => cookie.name))
+  return [...new Set(touched.filter(c => !c.httpOnly && !live.has(c.name)).map(c => c.name))]
+}
+
+/**
+ * Mirror non-HttpOnly session-jar cookies into the Playwright context so SPA JS (`document.cookie`, Axios XSRF
+ * double-submit) observes the same values the broker sends on the wire, and clear the ones the jar just deleted (a
+ * logout / auth rotation never leaves a stale cookie behind in the page). Values never leave the browser process.
+ */
+async function mirrorJarCookies(
+  context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string, exchange: BrokerExchangeResult,
+): Promise<void> {
   const { session, runId, assignmentId, sessionGroupRole } = site.brokerScope
   try {
     const cookies = site.broker.sessionCookiesForBrowser({ ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole }, origin)
-    if (cookies.length === 0) return
+    if (context.clearCookies) {
+      for (const name of jarDeletedMirrorCookieNames(exchange.setCookies ?? [], cookies)) await context.clearCookies({ name })
+    }
+    if (cookies.length === 0 || !context.addCookies) return
     const collector = site.jarSecrets ?? site.secrets
     for (const cookie of cookies) {
       if (cookie.value && cookie.value.length >= 6) collector.push({ value: cookie.value, placeholder: `[redacted:cookie:${cookie.name}]` })
@@ -529,7 +548,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       timeoutMs: site.timeoutMs,
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
-    if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin)
+    if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange)
     tap?.('sent', persona)
     const cacheKey = staticChunkKey(site, req, assetHydration)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange)

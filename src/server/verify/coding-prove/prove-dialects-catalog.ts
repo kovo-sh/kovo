@@ -1,37 +1,27 @@
 /**
- * `kovo-prove-dialects/v1` catalog (extracted from `prove-host.ts`): the fail-closed load-time validator for the
- * schema-validated `prove-dialects.data.json` syntax table, plus the mint-kind / boolean-style vocabularies
- * `CodingProveHost` admits.
+ * `kovo-prove-dialects/v1` catalog: the fail-closed validator for dialect rows plus the mint-kind / boolean-style
+ * vocabularies `CodingProveHost` admits. `DEFAULT_PROVE_DIALECTS_CATALOG` is derived from the modes of
+ * `ORACLE_SPEC_REGISTRY` (and `ALLOWED_MINT_KINDS` from `SDK_MINT_SPECS`), then re-validated here, so the
+ * registry is the only source of dialect ids, modes, mint premises and syntax.
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
-import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
+import {
+  type ProveMintKind,
+  ROUTE_ORACLE_SPECS,
+  SDK_MINT_SPECS,
+  type SdkMintKind,
+} from './oracle-spec-registry.ts'
+
+export type { ProveMintKind } from './oracle-spec-registry.ts'
 
 export const PROVE_DIALECTS_SCHEMA = 'kovo-prove-dialects/v1' as const
 
-export type ProveMintKind =
-  | 'victimCanary'
-  | 'mutationCanary'
-  | 'mathChallenge'
-  | 'booleanPair'
-  | 'oobCanary'
-  | 'fsSentinel'
-  | 'fsSnapshot'
-  | 'corsCanaryOrigin'
-  | 'redirectCanary'
-  | 'timingDose'
-
-export const ALLOWED_MINT_KINDS: ReadonlySet<string> = new Set<ProveMintKind>([
-  'victimCanary',
-  'mutationCanary',
-  'mathChallenge',
-  'booleanPair',
-  'oobCanary',
-  'fsSentinel',
-  'fsSnapshot',
-  'corsCanaryOrigin',
-  'redirectCanary',
-  'timingDose',
-])
+/** Mint kinds a dialect may name as its premise (`SDK_MINT_SPECS[kind].dialectPremise`). */
+export const ALLOWED_MINT_KINDS: ReadonlySet<string> = new Set<ProveMintKind>(
+  (Object.keys(SDK_MINT_SPECS) as SdkMintKind[]).filter(
+    (k): k is ProveMintKind => SDK_MINT_SPECS[k].dialectPremise,
+  ),
+)
 
 export const ALLOWED_BOOLEAN_STYLES: ReadonlySet<string> = new Set<BooleanPairStyle>([
   'numeric',
@@ -79,7 +69,7 @@ function assertNonEmptyString(val: unknown, label: string): string {
   return val
 }
 
-/** Fail-closed schema validator for `prove-dialects.data.json`. */
+/** Fail-closed schema validator for a `kovo-prove-dialects/v1` catalog. */
 export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
   if (!isPlainRecord(raw)) {
     throw new TypeError('prove-dialects: root must be a plain object')
@@ -170,5 +160,24 @@ export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
   })
 }
 
-export const DEFAULT_PROVE_DIALECTS_CATALOG: ProveDialectsCatalog =
-  parseProveDialectsCatalog(proveDialectsRaw)
+/** The registry's modes as raw catalog rows (dialect `oracle` = the owning route's canonical name). */
+function registryDialectRows(): Record<string, unknown>[] {
+  return ROUTE_ORACLE_SPECS.flatMap(spec =>
+    spec.modes.map(m => ({
+      id: m.dialectId,
+      oracle: spec.canonicalName,
+      mode: m.mode,
+      mintKinds: [...m.requiredMints],
+      requiresAnonControl: m.requiresAnonControl,
+      ...(m.syntax.kind === 'delimiters'
+        ? { openDelim: m.syntax.openDelim, closeDelim: m.syntax.closeDelim }
+        : {}),
+      ...(m.syntax.kind === 'boolean_style' ? { booleanStyle: m.syntax.booleanStyle } : {}),
+    })),
+  )
+}
+
+export const DEFAULT_PROVE_DIALECTS_CATALOG: ProveDialectsCatalog = parseProveDialectsCatalog({
+  schema: PROVE_DIALECTS_SCHEMA,
+  dialects: registryDialectRows(),
+})

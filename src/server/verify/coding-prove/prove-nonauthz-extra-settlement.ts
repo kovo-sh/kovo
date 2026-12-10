@@ -15,6 +15,7 @@ import {
   attestFileBoundarySentinel,
   evaluateFileBoundaryOracle,
   type FileBoundaryMode,
+  type FileBoundaryReasonCode,
 } from '../../kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../kernel/oracles/header-contract.ts'
 import {
@@ -31,6 +32,7 @@ import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -86,6 +88,29 @@ function sealRoundExchange(core: ProveHostCore, ex: RecordedRoundExchange): Witn
   })
 }
 
+const FS_SENTINEL_MINT =
+  "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
+/** Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup / arm shape (keyed by kernel code). */
+const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>>> = {
+  sentinel_inside_web_root:
+    "webRoot must be the target's own absolute served / upload dir (never / or a parent of the OS temp dir): " +
+    `${FS_SENTINEL_MINT} plants s.path outside it.`,
+  sentinel_location_invalid: `webRoot must be an absolute, normalised path: ${FS_SENTINEL_MINT}.`,
+  sentinel_absent_from_variant:
+    "role:'variant' must read s.path out of root (enough '../' segments before it, or absolute s.path) so its " +
+    '2xx body returns the secret.',
+  benign_control_tripped_sentinel:
+    "role:'benignControl' must request an in-root benign name on the same route, never s.path / s.dir.",
+  no_out_of_root_write:
+    "role:'variant' must write into s.dir out of root (enough '../' segments, or absolute s.dir), then " +
+    "kovo.mint('fsSnapshot').",
+  nonce_mismatch: "the file role:'variant' writes into s.dir must contain exactly s.nonce.",
+  nonce_in_control_request:
+    "keep s.nonce out of role:'benignControl'; only role:'variant' carries it.",
+}
+/** The route's manifest choreography note (`describeOracles()`), appended to settlement hints as the single source. */
+const routeNote = (canonical: string): string => resolveOracleRoute(canonical)?.note ?? ''
+
 /** `file_boundary` (`out_of_root_read` | `out_of_root_write` | `archive_slip`) -> `evaluateFileBoundaryOracle`. */
 export function settleFileBoundary(
   core: ProveHostCore,
@@ -103,7 +128,8 @@ export function settleFileBoundary(
       pathTemplate,
       'file_boundary',
       'missing_fs_sentinel',
-      'Mint a host-planted out-of-root sentinel via kovo.mint("fsSentinel", { webRoot }) before sending the arms.',
+      `Mint the host out-of-root sentinel BEFORE the arms: ${FS_SENTINEL_MINT}; role:'variant' then targets s.path ` +
+        "(read: enough '../' segments or absolute) or s.dir (write modes).",
     )
   }
   const benignControl =
@@ -209,7 +235,7 @@ function relayFileBoundary(
       pathTemplate,
       'file_boundary',
       machineCode('file_boundary_rejected', v.rejectedBy, v.reasonCode),
-      v.reason,
+      `${(v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) || routeNote('file_boundary')} (${v.reason})`,
     )
   }
   return {
@@ -720,7 +746,7 @@ export function settleSignedUrlUploadPolicy(
       resolvedPath,
       'signed_url_upload_policy',
       machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
-      verdict.reason,
+      `${verdict.reason} ${routeNote('signed_url_upload_policy')}`,
     )
   }
   return {

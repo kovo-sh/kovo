@@ -73,20 +73,17 @@ function wireOwnedBroker(
   storage: Store,
   personaAuth: PersonaAuthManager,
 ): RequestBroker {
-  // The broker's caller signal and observed pool generation bound every re-auth (abort + single-flight dedup).
+  // The broker's caller signal bounds every re-auth; stale-generation dedup is the broker's persona custody generation.
   broker.setReauth(async (personaHandle, runId, _origin, options) => {
-    const { signal, observedGeneration } = options ?? {}
-    if (!runId)
-      return personaAuth.requestReauth(personaHandle, observedGeneration, undefined, signal)
+    const signal = options?.signal
+    if (!runId) return personaAuth.requestReauth(personaHandle, undefined, undefined, signal)
     if (personaAuth.sessions.has(personaHandle, runId))
-      return personaAuth.requestReauth(personaHandle, observedGeneration, runId, signal)
-    if (await personaAuth.requestReauth(personaHandle, observedGeneration, runId, signal))
-      return true
+      return personaAuth.requestReauth(personaHandle, undefined, runId, signal)
+    if (await personaAuth.requestReauth(personaHandle, undefined, runId, signal)) return true
     const probe = personaAuth.cloneSession(personaHandle)
     if (!probe) return false
     const isUnscoped = !probe.runId
     probe.dispose()
-    // The observed generation belongs to the run-scoped entry: never dedup the unscoped fallback against it.
     return isUnscoped
       ? personaAuth.requestReauth(personaHandle, undefined, undefined, signal)
       : false

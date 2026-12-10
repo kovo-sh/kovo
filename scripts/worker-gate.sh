@@ -9,6 +9,8 @@
 # Path-scoped fast lanes (fail-closed):
 #   docs-only: documentation and skill paths run hygiene, format, and review checks.
 #   scripts-only: script and test paths run static checks, incremental tsc, and selected suites.
+#   tests-only: a scripts-only diff confined to tests/**; additionally skips the strict-scope typecheck job
+#     unless a changed file falls under a tsconfig.strict.json / tsconfig.scripts.json include.
 #   full: all other diffs, unknown or empty diffs, explicit full requests, and gate shards.
 #   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
@@ -320,8 +322,10 @@ gate_parallelism_plan() {
     GATE_FAST_JOBS="$KOVO_FAST_TEST_JOBS"
     GATE_FAST_JOBS_SOURCE="env"
   elif (( GATE_LOW_CPU == 1 )) || [[ "${KOVO_POOL_REMOTE:-0}" == "1" && "${KOVO_POOL_JOB_KIND:-}" == *-gate ]]; then
-    # Gate leased on a headless pool node (pool-exec env): min(24, cpus - 4), still <= 1 job / 1.5 GiB.
-    reserve=$(( cpus / 4 )); (( GATE_LOW_CPU == 1 )) || reserve=4
+    # Headless pool-node gate (pool-exec env): min(24, cpus - (max(4, cpus/4) + 2)) keeps cores free for the
+    # single-threaded tsc + strict-scope typecheckers; still <= 1 job / 1.5 GiB.
+    reserve=$(( cpus / 4 ))
+    if (( GATE_LOW_CPU == 0 )); then (( reserve >= 4 )) || reserve=4; reserve=$(( reserve + 2 )); fi
     (( reserve >= 1 )) || reserve=1
     GATE_FAST_JOBS=$(( cpus - reserve ))
     (( GATE_FAST_JOBS >= 2 )) || GATE_FAST_JOBS=2
@@ -394,6 +398,8 @@ SCOPE_MODE=full
 SCOPE_REASON="could not resolve gate scope"
 RUN_TSC=1
 RUN_UNWIRED=1
+RUN_STRICT_SCOPE=1
+TESTS_ONLY=0
 FAST_TEST_MODE=full
 CHANGED_FILE_COUNT=0
 SCOPED_TEST_FILES=()
@@ -420,9 +426,24 @@ const git = (...args) => execFileSync('git', ['--literal-pathspecs', ...args], {
 const decode = (raw) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
 const gitText = (...args) => decode(git(...args)).trim();
 const full = (reason, baseRef = null, changedFiles = []) => ({
-  mode: 'full', reason, baseRef, changedFiles, runTsc: true, runUnwired: true,
+  mode: 'full', reason, baseRef, changedFiles, runTsc: true, runUnwired: true, runStrictScope: true, testsOnly: false,
   fastTestMode: 'full', scopedTestFiles: [],
 });
+// Pure tests/** diffs leave the strict-scope programs' inputs unchanged unless a changed file falls under one of their
+// include globs (literal prefix before the first wildcard). Unreadable configs or inherited includes fail closed (run).
+function strictScopeInputTouched(files) {
+  return ['tsconfig.strict.json', 'tsconfig.scripts.json'].some((config) => {
+    let include;
+    try {
+      ({ include } = JSON.parse(readFileSync(join(root, config), 'utf8')));
+    } catch (err) {
+      return err?.code !== 'ENOENT';
+    }
+    if (!Array.isArray(include)) return true;
+    const prefixes = include.map((glob) => String(glob).split(/[*?{[]/)[0]);
+    return files.some((file) => prefixes.some((prefix) => file.startsWith(prefix)));
+  });
+}
 
 function paths(raw) {
   if (raw.length === 0) return [];
@@ -491,7 +512,7 @@ async function classify() {
       );
       return {
         ...full('documentation and skill paths', baseRef, changedFiles),
-        mode: 'docs-only', runTsc: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
+        mode: 'docs-only', runTsc: false, runStrictScope: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
         fastTestMode: 'skip', markdownFiles, briefFiles,
       };
     }
@@ -523,9 +544,11 @@ async function classify() {
       selected.add(file);
     }
     const scoped = selected.size > 0 && !unpaired;
+    const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
     return {
       ...full('script and test paths' + (unpaired ? '; no paired suite for ' + unpaired : ''), baseRef, changedFiles),
       mode: 'scripts-only', fastTestMode: scoped ? 'scoped' : 'full', scopedTestFiles: scoped ? [...selected].sort() : [],
+      testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
       scriptLintFiles: changedFiles.filter((file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file)),
     };
   } catch {
@@ -553,6 +576,7 @@ function render(plan) {
       'PREFLIGHT_TEST_FILES=' + array(pf.selectedTests), 'PREFLIGHT_DEFERRED_COUNT=' + pf.deferredTests.length] : []),
     'SCOPE_MODE=' + sh(plan.mode), 'SCOPE_REASON=' + sh(plan.reason), 'SCOPE_BASE=' + sh(plan.baseRef ?? ''),
     'RUN_TSC=' + Number(plan.runTsc), 'RUN_UNWIRED=' + Number(plan.runUnwired),
+    'RUN_STRICT_SCOPE=' + Number(plan.runStrictScope), 'TESTS_ONLY=' + Number(plan.testsOnly),
     'FAST_TEST_MODE=' + sh(plan.fastTestMode), 'CHANGED_FILE_COUNT=' + plan.changedFiles.length,
     'SCOPED_TEST_FILES=' + array(plan.scopedTestFiles), 'MARKDOWN_FILES=' + array(plan.markdownFiles),
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
@@ -567,14 +591,15 @@ EOF
   fi
   eval "$SCOPE_PLAN"
 elif (( PRINT_PLAN == 1 )); then
-  printf '%s\n' '{"mode":"full","runTsc":true,"runUnwired":true,"fastTestMode":"full","scopedTestFiles":[]}'
+  printf '%s%s\n' '{"mode":"full","runTsc":true,"runUnwired":true,"runStrictScope":true,"testsOnly":false,' \
+    '"fastTestMode":"full","scopedTestFiles":[]}'
   exit 0
 fi
 
-# Build-artifact consumers: suites that read build/server|build/client (or lazily `npm run build`
-# themselves). Only these, plus check-prod-deps (scans build/server/**), need the SSR/client bundle.
+# Build-artifact consumers (+ check-prod-deps): suites reading build/server|client or running `npm run build`, and
+# every tests/ui/** suite (boots the built server, so a tests/**-only diff still prebuilds on a clean worktree).
 test_needs_build() {
-  case "$1" in tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
+  case "$1" in tests/ui/*|tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
   grep -Eq "build/(server|client)|npm run build|['\"]build['\"]" "$1" 2>/dev/null
 }
 FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
@@ -665,7 +690,8 @@ step "gate scope"
 echo "mode=${SCOPE_MODE} (${SCOPE_REASON})"
 case "$SCOPE_MODE" in
   docs-only) echo "worker-gate: FAST_LANE=docs-only (files=$CHANGED_FILE_COUNT)";;
-  scripts-only) echo "worker-gate: FAST_LANE=scripts-only (files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})";;
+  scripts-only) echo "worker-gate: FAST_LANE=$( (( TESTS_ONLY == 1 )) && echo tests || echo scripts)-only" \
+    "(files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})";;
   full) echo "worker-gate: FAST_LANE=full";;
 esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
@@ -865,11 +891,11 @@ if (nmRel || wnmRel) {
   data.fileNames = data.fileNames.map((entry) => {
     if (typeof entry !== 'string') return entry;
     if (wnmRel) {
-      const wm = entry.match(/^(?:\.\.\/)+.*?(?:^|\/)worker\/node_modules(\/.*)$/);
+      const wm = entry.match(/^(?:\.\.\/)+(?:.*?\/)?worker\/node_modules(\/.*)$/);
       if (wm) return `${wnmRel}${wm[1]}`;
     }
     if (nmRel) {
-      const nm = entry.match(/^(?:\.\.\/)+.*?(?:^|\/)node_modules(\/.*)$/);
+      const nm = entry.match(/^(?:\.\.\/)+(?:.*?\/)?node_modules(\/.*)$/);
       if (nm) return `${nmRel}${nm[1]}`;
     }
     return entry;
@@ -1072,8 +1098,10 @@ prebuild_harvest() {
 # Static checks start after the fast suites so the longest (LPT-first) suites claim CPUs at t=0.
 (( SHARD_K > 1 )) || static_checks_launch
 # C31 W2 scoped strict typecheck: own background job beside tsc (scripts/lib/gate-strict-scope.sh).
-if (( SHARD_K == 1 )) && [[ "$SCOPE_MODE" != "docs-only" && -f scripts/lib/gate-strict-scope.sh ]]; then
+if (( SHARD_K == 1 && RUN_STRICT_SCOPE == 1 )) && [[ "$SCOPE_MODE" != "docs-only" && -f scripts/lib/gate-strict-scope.sh ]]; then
   strict_scope_launch "$tsc_pid"
+elif (( SHARD_K == 1 && RUN_STRICT_SCOPE == 0 )) && [[ "$SCOPE_MODE" != "docs-only" ]]; then
+  phase_record SKIPPED "strict-scope typecheck ratchet (tests/**-only diff outside tsconfig.strict/scripts includes)"
 fi
 
 # Fail-fast supervisor: poll rc files; on the first static/tsc/unwired failure kill the fast-suite

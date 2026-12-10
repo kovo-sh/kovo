@@ -2,12 +2,15 @@
 /**
  * arena-race: head-to-head engine arena over the warm-farm cluster (EXPERIMENT-HARNESS-ARCH b).
  *
- *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>]
- *        [--budget 4] [--target-urls <app=url,...>] [--repo <dir> | --repo-dir <dir>]
+ *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>] [--run-dir <dir>]
+ *        [--budget 4] [--target-urls <app=url,...>] [--repo-dirs <target=dir,...>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
  *        [--dry-run] [--local] [--out <json>] [--health-path <path>] [--restart-hook <shell cmd>]
  *        [--timeout-sec <n> | --cell-timeout-sec <n>] [--record-cassettes <dir> | --playback-cassettes <dir>]
+ *   node scripts/arena-race.ts merge --out <merged.json> <race.json>...   (cells carry `role`: self-scoring docs)
+ * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target or none (a twin
+ * never shares an app's realpath); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
  *
  * Engines: `default` (the production engine via `kovo-bench`; `--no-llm` races `--mode no-llm`, `--budget-usd` always
  * forwarded) plus quarantined experiments, each resolved by one slug (or a short swarm alias, incl. the single-lane
@@ -45,7 +48,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type {
@@ -94,6 +97,8 @@ import {
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import * as arenaTargets from './lib/arena-targets.ts'
+import * as arenaRunDir from './lib/arena-run-dir.ts'
 import {
   listExperimentEngines,
   registerExperimentEngine,
@@ -131,7 +136,12 @@ export interface ArenaOptions {
   budgetUsd: number
   /** Base URL per arena target for in-process experiment cells (`app=url`). */
   targetUrls: Record<string, string>
-  repoDir: string | null
+  /** White-box repo per target (`--repo-dirs`): complete or empty (`lib/arena-targets.ts`). */
+  repoDirs: Record<string, string>
+  /** Race run dir (`--run-dir`, default `~/.cache/kovo/arena/<runId>`). */
+  runDir: string | null
+  /** Profile pool loaded once from the startup data-dir snapshot (never argv; empty = no LLM port). */
+  llmPool: arenaRunDir.ArenaRunDir['llmPool']
   personasJson: string | null
   /** Warm-farm state root: every target (and clean twin) loads `<dir>/<target>/personas.json`. */
   personasDir: string | null
@@ -186,7 +196,9 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     twins: [],
     budgetUsd: DEFAULT_BUDGET_USD,
     targetUrls: {},
-    repoDir: null,
+    repoDirs: {},
+    runDir: null,
+    llmPool: [],
     personasJson: null,
     personasDir: null,
     transcriptDir: null,
@@ -217,7 +229,12 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--twins') opts.twins = csv(val())
     else if (a === '--budget') opts.budgetUsd = Number(val())
     else if (a === '--out') opts.out = val()
-    else if (a === '--repo-dir' || a === '--repo') opts.repoDir = val()
+    else if (a === '--repo-dirs') opts.repoDirs = arenaTargets.parseRepoDirs(val())
+    else if (a === '--repo-dir' || a === '--repo')
+      throw new ArenaUsageError(
+        `${a} was replaced by --repo-dirs <target>=<dir>,... (one repo per target)`,
+      )
+    else if (a === '--run-dir') opts.runDir = val()
     else if (a === '--personas-json') opts.personasJson = val()
     else if (a === '--personas-dir') opts.personasDir = val()
     else if (a === '--transcript-dir') opts.transcriptDir = val()
@@ -243,7 +260,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else throw new ArenaUsageError(`unknown argument ${a}`)
   }
   if (opts.engines.length === 0) throw new ArenaUsageError('--engines is required')
-  if (opts.apps.length === 0) throw new ArenaUsageError('--apps is required')
+  arenaTargets.validateArenaTargets(opts)
   if (!Number.isFinite(opts.budgetUsd) || opts.budgetUsd <= 0)
     throw new ArenaUsageError('--budget must be a positive USD amount')
   if (new Set(opts.engines.map(arms.resolveArenaEngineSelector)).size !== opts.engines.length)
@@ -269,17 +286,6 @@ export function loadPersonasForTarget(
     isTwin: opts.twins.includes(target),
     targetUrl: opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null),
   })
-}
-
-function resolveDataDirForRun(opts: ArenaOptions): string | null {
-  if (opts.noLlm) return null
-  if (opts.dataDir) return resolve(opts.dataDir)
-  // Keep `node --test` hermetic unless `--data-dir` is explicitly passed.
-  if (process.env.NODE_TEST_CONTEXT) return null
-  const envDir = process.env.KOVO_DATA_DIR?.trim()
-  if (envDir) return resolve(envDir)
-  const defaultDir = join(homedir(), 'guardian-data')
-  return existsSync(join(defaultDir, 'kovo.sqlite')) ? defaultDir : null
 }
 
 /** Validate the quarantine, print its inventory, and register every experiment that ships an `engine.ts`. */
@@ -330,7 +336,10 @@ export function buildArenaPlan(
       budgetUsd: opts.budgetUsd,
       benchCmd: experimental.has(engineId)
         ? null
-        : arms.defaultBenchCommand({ ...opts, target: t }),
+        : arenaTargets.withBenchRepo(
+            arms.defaultBenchCommand({ ...opts, target: t }),
+            arenaTargets.targetRepoDir(opts, t),
+          ),
     })),
   )
 }
@@ -433,15 +442,14 @@ export async function runExperimentStep(
   const { engine } = arms.resolveArenaEngine(step.engineId)
   const personas = loadPersonasForTarget(opts, step.target)
   const seedTemplates = loadTemplatesForTarget(opts, step.target)
-  const dataDir = resolveDataDirForRun(opts)
+  const repoDir = arenaTargets.targetRepoDir(opts, step.target)
   const cellId = `${step.engineId}@${step.target}`
   const secrets = personaSecrets(personas)
   // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
   const cassette = await openArenaCellCassette({
     ...opts.cassette,
     ...step,
-    dataDir,
-    profileFilter: opts.profileFilter,
+    llmPool: opts.llmPool,
     origins: [url],
     secrets,
   })
@@ -453,7 +461,7 @@ export async function runExperimentStep(
       const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
       const transcriptRoot = cellTranscriptDir(opts, cellId)
       // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
-      const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId })
+      const repoShell = createHostedRepoShell({ repoDir, runId: cellId })
       const transcript = createArenaTranscriptSink({
         directory: transcriptRoot.dir,
         cellId,
@@ -461,14 +469,13 @@ export async function runExperimentStep(
       })
       const rt = createKovoScanRuntime({
         target: url,
-        repoDir: opts.repoDir,
+        repoDir,
         ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
         ...(repoShell.workspaceSessions ? { workspaceSessions: repoShell.workspaceSessions } : {}),
         personas,
         seedTemplates,
         budgetUsd: step.budgetUsd,
-        dataDir,
-        profileFilter: opts.profileFilter,
+        llmPool: opts.llmPool, // playback: the cassette's replay pool below replaces it
         transcript,
         ...cassette.runtimeOptions,
         ...oob?.runtimeOptions,
@@ -496,7 +503,7 @@ export async function runExperimentStep(
     const projection = await settleOrStrand(
       rt.projectSurface({
         outDir: surfaceDir,
-        mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
+        mode: repoDir !== null ? 'accelerated' : 'minimal',
       }),
       `${cellId} surface projection`,
     )
@@ -557,10 +564,14 @@ export async function runExperimentStep(
     ...cassetteSummary,
     engineId: step.engineId,
     target: step.target,
+    role: step.role,
   }
   if (isPrematureNonBudgetStop(cell)) console.error(`[arena-race] ${formatPrematureStop(cell)}`)
   return { ...cell, telemetry, teardownErrors }
 }
+
+/** The preflight's target: the first app, else (a twin-only race) the first twin. */
+const smokeTarget = (opts: ArenaOptions): string | null => opts.apps[0] ?? opts.twins[0] ?? null
 
 /** Preflight plan: experiment engines only (the `default` engine is smoked via kovo-bench + --telemetry-json). */
 export function buildSmokePreflightPlan(
@@ -568,7 +579,7 @@ export function buildSmokePreflightPlan(
   plan: readonly ArenaStep[],
 ): SmokePreflightPlan {
   const engines = [...new Set(plan.filter(s => s.benchCmd === null).map(s => s.engineId))]
-  return { enabled: !opts.skipSmoke, firstTarget: opts.apps[0] ?? null, engines }
+  return { enabled: !opts.skipSmoke, firstTarget: smokeTarget(opts), engines }
 }
 
 /**
@@ -580,7 +591,7 @@ export async function runSmokePreflight(
   engineId: string,
   opts: ArenaOptions,
 ): Promise<SmokePreflightRecord> {
-  const target = opts.apps[0]!
+  const target = smokeTarget(opts)!
   const url = experimentTargetUrl(opts, target)
   const dir = mkdtempSync(join(tmpdir(), 'kovo-arena-smoke-'))
   try {
@@ -617,7 +628,7 @@ async function guardedSmokePreflight(
   } catch (err) {
     if (err instanceof ArenaUsageError) throw err
     const msg = err instanceof Error ? err.message : String(err)
-    const target = opts.apps[0] ?? ''
+    const target = smokeTarget(opts) ?? ''
     return { engineId, target, ok: false, failedChecks: ['preflight_error'], errors: [msg] }
   }
 }
@@ -641,13 +652,19 @@ function runStep(step: ArenaStep): ArenaCellOutcome {
   const reported = json.stopReason ?? json.summary?.stopReason
   const stopReason =
     typeof reported === 'string' && reported !== '' ? reported : UNREPORTED_STOP_REASON
-  return { ...resultFromBenchJson(step, json), stopReason, budgetUsd: step.budgetUsd }
+  return {
+    ...resultFromBenchJson(step, json),
+    role: step.role,
+    stopReason,
+    budgetUsd: step.budgetUsd,
+  }
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   const raceStop = arenaStop.createArenaRaceStop()
   let oob: ArenaOobBroker | null = null // one canary listener per race, shared by every in-process cell
   try {
+    if (argv[0] === 'merge') return arenaStop.runArenaMerge(argv.slice(1))
     const opts = parseArenaArgs(raceStop.parseArgs(argv))
     await loadExperimentEngines()
     const topo = (await import(
@@ -674,12 +691,16 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return 0
     }
     for (const s of plan) if (s.benchCmd === null) experimentTargetUrl(opts, s.target)
+    const sourceDataDir = arenaRunDir.resolveArenaSourceDataDir(opts, process.env)
+    const run = arenaRunDir.prepareArenaRunDir({ ...opts, sourceDataDir, env: process.env })
+    opts.llmPool = run.llmPool // one snapshot, one pool: no cell opens a Store on the source data dir
+    console.error(`[arena-race] run-dir=${run.runDir} llm-pool=${run.llmPool.length}`)
     if (plan.some(s => s.benchCmd === null)) oob = await createArenaOobBroker({ local: opts.local })
     const results: ArenaCellOutcome[] = []
     const errors: ArenaCellError[] = []
     const preflight = new Map<string, SmokePreflightRecord>()
     const checkpoint = (complete: boolean) =>
-      arenaStop.checkpointArenaRace(opts.out, opts.twins, {
+      arenaStop.checkpointArenaRace(opts.out, {
         complete,
         results,
         errors,
@@ -722,7 +743,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         if (opts.out) checkpoint(false)
         continue
       }
-      const cleanTwin = opts.twins.includes(s.target)
+      const cleanTwin = s.role === 'twin'
       const guarded = await runLivenessGuarded<
         ArenaCellOutcome & { teardownErrors?: readonly string[] }
       >({
@@ -755,7 +776,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         for (const error of failure?.teardownErrors ?? []) note(`teardown ${error}`)
         return failedCellResult(s, (Date.now() - started) / 1000, failure?.spendUsd ?? 0)
       }
-      results.push(settleGuardedCell({ guarded, cleanTwin, toCell, markDied: markTargetDied }))
+      results.push(settleGuardedCell({ guarded, toCell, markDied: markTargetDied }))
       if (opts.out) checkpoint(false)
     }
     const interrupted = raceStop.interrupted()

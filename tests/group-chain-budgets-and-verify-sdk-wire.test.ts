@@ -37,7 +37,6 @@ import {
 import { redact } from '../src/server/redact.ts'
 import {
   ensureRpcMountReadable,
-  prepareVerifySdkMount,
   readVerifySdkFiles,
   WarmWorkerPool,
   workerContainerCreateArgs,
@@ -493,7 +492,7 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
   const createServer = createNetServer // import alias: createServer from 'node:net' (name collides with a sibling block)
   // Regression tests for non-root Docker worker (UID 10001) permissions under host umask 0077.
   // Covers:
-  //   1. kovo_verify SDK staging (`prepareVerifySdkMount` / `readVerifySdkFiles`) on 0700/0600 host paths
+  //   1. kovo_verify SDK reads (`readVerifySdkFiles`) on 0700/0600 host paths
   //   2. `/kovo-rpc` bind-mount permission hardening (`ensureRpcMountReadable` / `workerContainerCreateArgs`)
   //   3. Direct `WarmWorkerPool` staging of 0700/0600 `reposDir`
   //   4. `worker/Dockerfile` chmod + non-root UID 10001 build-time readability/boot invariants
@@ -516,7 +515,7 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
     }
   }
 
-  test('prepareVerifySdkMount stages 0o700/0o600 mock SDK into 0o755/0o644 container-readable copy under umask 0077', () => {
+  test('readVerifySdkFiles reads a 0o700/0o600 kovo_verify SDK under umask 0077 without touching host modes', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-sdk-perms-'))
     try {
       withUmask077(() => {
@@ -527,51 +526,13 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
         const sdkBody = 'export const KOVO_VERIFY_TEST_SDK = "ok"\n'
         writeFileSync(mockSdkFile, sdkBody, { mode: 0o600 })
         chmodSync(mockSdkFile, 0o600)
-
-        assert.equal(statSync(mockSdkDir).mode & 0o777, 0o700, 'precondition: host SDK dir is 0o700')
-        assert.equal(statSync(mockSdkFile).mode & 0o777, 0o600, 'precondition: host SDK file is 0o600')
-
-        const prepared = prepareVerifySdkMount(mockSdkDir)
-        try {
-          assert.equal(prepared.staged, true, '0o700/0o600 SDK dir must be staged for UID 10001 readability')
-          assert.notEqual(prepared.mountDir, realpathSync(mockSdkDir))
-
-          const stagedDirMode = statSync(prepared.mountDir).mode & 0o777
-          const stagedFile = join(prepared.mountDir, 'kovo_verify.ts')
-          const stagedFileMode = statSync(stagedFile).mode & 0o777
-          assert.equal(stagedDirMode, 0o755, 'staged SDK dir must be 0o755')
-          assert.equal(stagedDirMode & 0o005, 0o005, 'staged SDK dir must grant o+rx for container UID 10001')
-          assert.equal(stagedFileMode, 0o644, 'staged kovo_verify.ts must be 0o644')
-          assert.equal(stagedFileMode & 0o004, 0o004, 'staged kovo_verify.ts must grant o+r for container UID 10001')
-          assert.equal(readFileSync(stagedFile, 'utf8'), sdkBody)
-
-          // Original host files must remain untouched.
-          assert.equal(statSync(mockSdkDir).mode & 0o777, 0o700)
-          assert.equal(statSync(mockSdkFile).mode & 0o777, 0o600)
-
-          // readVerifySdkFiles reads cleanly from both explicit 0700/0600 path and KOVO_VERIFY_SDK_DIR env.
-          const loadedDirect = readVerifySdkFiles(mockSdkDir)
-          assert.deepEqual(loadedDirect, [{ name: 'kovo_verify.ts', content: sdkBody }])
-
-          withEnv({ KOVO_VERIFY_SDK_DIR: mockSdkDir }, () => {
-            const loadedEnv = readVerifySdkFiles()
-            assert.deepEqual(loadedEnv, [{ name: 'kovo_verify.ts', content: sdkBody }])
-          })
-        } finally {
-          const stagedDir = prepared.mountDir
-          prepared.cleanup()
-          prepared.cleanup() // idempotent
-          assert.equal(existsSync(stagedDir), false, 'cleanup must remove staged SDK directory')
-        }
-
-        // Already world-readable 0o755/0o644 SDK directory binds directly without copying.
-        chmodSync(mockSdkDir, 0o755)
-        chmodSync(mockSdkFile, 0o644)
-        const direct = prepareVerifySdkMount(mockSdkDir)
-        assert.equal(direct.staged, false, '0o755/0o644 SDK dir should not be unnecessarily copied')
-        assert.equal(direct.mountDir, realpathSync(mockSdkDir))
-        direct.cleanup()
-        assert.equal(existsSync(mockSdkFile), true, 'direct cleanup must never delete caller SDK dir')
+        // The SDK is read host-side and staged per call (never bind-mounted), so restrictive modes are fine.
+        assert.deepEqual(readVerifySdkFiles(mockSdkDir), [{ name: 'kovo_verify.ts', content: sdkBody }])
+        withEnv({ KOVO_VERIFY_SDK_DIR: mockSdkDir }, () => {
+          assert.deepEqual(readVerifySdkFiles(), [{ name: 'kovo_verify.ts', content: sdkBody }])
+        })
+        assert.equal(statSync(mockSdkDir).mode & 0o777, 0o700)
+        assert.equal(statSync(mockSdkFile).mode & 0o777, 0o600)
       })
     } finally {
       rmSync(scratch, { recursive: true, force: true })

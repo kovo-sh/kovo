@@ -17,8 +17,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import * as facade from '../src/server/runtime/sandbox/worker-backend.ts'
+import { allocateVerifyRootDir } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import {
-  allocateVerifyRootDir,
   applyWorkerGroupMode,
   dockerHost,
   resolveWorkerSharedGid,

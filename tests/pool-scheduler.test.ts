@@ -168,7 +168,7 @@ describe('pool-scheduler: selectNode', () => {
     assert.deepEqual(load.local, { cores: 1, ramGb: 4, jobs: 1 })
   })
 
-  it('backpressure: every eligible node below 15% headroom -> wait (pool_saturated)', () => {
+  it('backpressure: every eligible node below the 22% standard admission tier -> wait (pool_saturated)', () => {
     const state = [node('local', { load1: 22 }), node('kovo-worker-1', { load1: 24 })]
     const d = pool.selectNode(state, 'generic')
     assert.equal(d.action, 'wait')
@@ -178,8 +178,10 @@ describe('pool-scheduler: selectNode', () => {
     // RAM saturation alone also blocks.
     const ram = pool.selectNode([node('local', { memAvailKb: 20 * GB })], 'generic')
     assert.deepEqual([ram.action, ram.reason], ['wait', 'pool_saturated'])
-    // Just above the threshold places.
-    assert.equal(pool.selectNode([node('kovo-worker-1', { load1: 22 })], 'generic').action, 'place')
+    // 19% headroom sits in the gate reserve band: a standard job waits, a merge gate places; 26% places both.
+    assert.equal(pool.selectNode([node('kovo-worker-1', { load1: 22 })], 'generic').action, 'wait')
+    assert.equal(pool.selectNode([node('kovo-worker-1', { load1: 22 })], 'merge-gate').action, 'place')
+    assert.equal(pool.selectNode([node('kovo-worker-1', { load1: 20 })], 'generic').action, 'place')
   })
 
   it('a job must fit in the free cores/RAM (clamped to node capacity for oversized jobs)', () => {

@@ -98,6 +98,9 @@ export class WebSocketSession {
   private failure: Error | undefined
   private readonly fragments: Buffer[] = []
   private fragmentsOpcode: number | undefined
+  /** Server close frame (`0x8`) status code / UTF-8 reason; `null` until the server sends one. */
+  private serverClose: { readonly code: number | null; readonly reason: string | null } | null =
+    null
   readonly handshake: {
     status: number
     headers: Record<string, string>
@@ -232,6 +235,11 @@ export class WebSocketSession {
     return session
   }
 
+  /** Status code / reason of the server's close frame; both `null` when the server never sent one. */
+  get closeInfo(): { readonly code: number | null; readonly reason: string | null } {
+    return this.serverClose ?? { code: null, reason: null }
+  }
+
   get isOpen(): boolean {
     return !this.closed && !this.socket.destroyed
   }
@@ -289,6 +297,10 @@ export class WebSocketSession {
       }
       if (frame.opcode === 0xa) continue
       if (frame.opcode === 0x8) {
+        // RFC 6455 §5.5.1: an optional 2-byte status code, then an optional UTF-8 reason.
+        const code = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : null
+        const reason = frame.payload.length > 2 ? frame.payload.subarray(2).toString('utf8') : null
+        this.serverClose = { code, reason }
         this.closed = true
         return
       }

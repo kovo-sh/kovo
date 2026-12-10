@@ -952,6 +952,7 @@ http.createServer((req, res) => {
     const fs = await import("node:fs")
     const { createHash } = await import("node:crypto")
     const { LinuxWorkerBackend, dockerCliRunner } = await import("/app/src/server/runtime/sandbox/worker-backend.ts")
+    const { assertWorkerMountContract } = await import("/app/scripts/lib/docker-mount-contract-probe.mts")
     const fail = msg => { throw new Error("FAIL " + msg) }
     const docker = args => execFileSync("docker", args, { encoding: "utf8" })
     const sha256 = text => createHash("sha256").update(text).digest("hex")
@@ -977,8 +978,9 @@ http.createServer((req, res) => {
       if (c.HostConfig.Privileged) fail("worker is privileged")
       if (!(c.HostConfig.CapDrop || []).includes("ALL")) fail("worker does not drop ALL capabilities")
       if (!(c.HostConfig.SecurityOpt || []).some(o => o.startsWith("no-new-privileges"))) fail("worker lacks no-new-privileges")
-      if (c.Mounts.some(m => m.Destination === "/var/run/docker.sock" || m.Source === "/var/run/docker.sock")) fail("worker can see docker.sock")
-      if (!c.Mounts.some(m => m.Type === "volume" && m.Name === scratchVolume)) fail("worker does not mount the KOVO_WORKER_SCRATCH_VOLUME subpath")
+      // MOUNTS-table contract (scripts/lib/docker-mount-contract-probe.mts): no docker.sock, manifest access modes,
+      // every mount a KOVO_WORKER_SCRATCH_VOLUME subpath.
+      assertWorkerMountContract(c, { scratchVolume })
       if (!c.Mounts.some(m => m.Destination === "/kovo-ipc" && m.Type === "volume" && m.Name === scratchVolume && m.RW)) fail("worker lacks the writable /kovo-ipc spill mount on the scratch volume")
       if (!(c.Config.Env || []).includes("KOVO_IPC_DIR=/kovo-ipc")) fail("worker does not spill to KOVO_IPC_DIR=/kovo-ipc")
     }

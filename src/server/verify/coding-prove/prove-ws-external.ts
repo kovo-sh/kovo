@@ -185,7 +185,7 @@ function wsInvalid(message: string): ProveWsRequestError {
  * `untilFirstNext: true` -> the broker GraphQL-over-WS conversation (`graphqlSubscription`), which alone can stop
  * after the first `next`. Nothing is guessed: the dialect is the one whose wire subprotocol equals the script's
  * `protocol`, and the payload is lifted from the script's own subscribe frame, whose `type` must be the dialect's
- * subscribe type. Script frames the conversation cannot carry (`initMessage`, `messages[]`) fail closed.
+ * subscribe type. A script `initMessage` (`connection_init`) rides as the init payload; `messages[]` fail closed.
  */
 function untilFirstNextPlanOf(
   input: CodingProveWsInput,
@@ -197,20 +197,11 @@ function untilFirstNextPlanOf(
     const offered = GRAPHQL_WS_DIALECTS.map(graphqlWsSubprotocol).join(' | ')
     throw wsInvalid(`untilFirstNext needs protocol = a GraphQL-over-WS subprotocol (${offered})`)
   }
-  if (input.initMessage !== undefined || (input.messages?.length ?? 0) > 0) {
-    throw wsInvalid(
-      'untilFirstNext runs the broker conversation; initMessage / messages[] cannot ride it',
-    )
+  if ((input.messages?.length ?? 0) > 0) {
+    throw wsInvalid('untilFirstNext runs the broker conversation; messages[] cannot ride it')
   }
-  const sub = input.subscribeMessage
-  let frame: unknown = sub
-  if (typeof sub === 'string') {
-    try {
-      frame = JSON.parse(sub)
-    } catch {
-      frame = null
-    }
-  }
+  const initPayload = initPayloadOf(input.initMessage, resolve)
+  const frame = scriptFrameOf(input.subscribeMessage)
   const payload = isPlainRecord(frame) ? frame['payload'] : undefined
   if (!isPlainRecord(frame) || !isPlainRecord(payload) || typeof payload['query'] !== 'string') {
     throw wsInvalid(
@@ -237,8 +228,40 @@ function untilFirstNextPlanOf(
       ? { variables: JSON.parse(resolve(JSON.stringify(variables))) as Record<string, unknown> }
       : {}),
     ...(operationName !== undefined ? { operationName } : {}),
+    ...(initPayload !== null ? { initPayload } : {}),
     untilFirstNext: true,
   }
+}
+
+/** A script frame given as an object or JSON text; unparseable text is `null` (the caller fails closed). */
+function scriptFrameOf(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The conversation's `connection_init` payload, lifted from the script's own `initMessage`
+ * (`{ type: 'connection_init', payload?: {...} }`, mint handles resolved); `null` when absent or payload-less.
+ */
+function initPayloadOf(
+  raw: unknown,
+  resolve: (text: string) => string,
+): Record<string, unknown> | null {
+  if (raw === undefined) return null
+  const frame = scriptFrameOf(raw)
+  if (!isPlainRecord(frame) || frame['type'] !== 'connection_init') {
+    throw wsInvalid(
+      'untilFirstNext needs initMessage = a { type: "connection_init", payload? } frame',
+    )
+  }
+  const payload = frame['payload']
+  if (payload === undefined || payload === null) return null
+  if (!isPlainRecord(payload)) throw wsInvalid('initMessage.payload must be a plain object')
+  return JSON.parse(resolve(JSON.stringify(payload))) as Record<string, unknown>
 }
 
 /** Caller upgrade headers with mint handles resolved; the broker still enforces its forbidden-caller-header policy. */

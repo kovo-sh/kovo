@@ -65,7 +65,9 @@ export interface ArenaCellCassetteSummary {
   readonly cassetteTelemetry?: ArenaCassetteTelemetry
 }
 export interface ArenaCellCassette {
-  readonly runtimeOptions: Partial<Pick<KovoScanRuntimeOptions, 'dataDir' | 'profileFilter'>>
+  readonly runtimeOptions: Partial<
+    Pick<KovoScanRuntimeOptions, 'dataDir' | 'profileFilter' | 'llmPool'>
+  >
   wrap(llm: RuntimeLlmPort | null): RuntimeLlmPort | null
   close(): Promise<void>
   /** Call after `close()`; throws `ArenaCassetteError` (`cassette_secret_leak_detected`) on a replay-wire leak. */
@@ -76,8 +78,8 @@ export interface OpenArenaCellCassetteInput {
   readonly dir: string | null
   readonly engineId: string
   readonly target: string
-  readonly dataDir?: string | null
-  readonly profileFilter?: string
+  /** Preloaded live profile pool (record mode needs >= 1; resolved once by the caller, never per cell). */
+  readonly llmPool?: readonly RuntimeLlmProfileConfig[]
   readonly origins: readonly string[]
   readonly secrets?: readonly NamedSecret[]
   readonly env?: Record<string, string | undefined>
@@ -229,15 +231,14 @@ function playbackFinalSummary(
  * resolution at the replay lane's seeded `$0` data dir); `wrap(rt.llm)` is the LLM port handed to the engine;
  * `close()` stops the replay listener (idempotent); `finalSummary()` (after `close()`) is the secret-free
  * `{ cassetteMode, cassettePath }` plus, on playback, `cassetteTelemetry` — and throws on a replay-wire secret leak.
- * `startReplay` is the `$0` replay lane (`startReplayLlm`).
+ * `startReplay` is the `$0` replay lane (`startReplayLlm`). Record mode wraps the caller's preloaded `llmPool`.
  */
 export async function openArenaCellCassette({
   mode,
   dir,
   engineId,
   target,
-  dataDir = null,
-  profileFilter = '',
+  llmPool = [],
   origins,
   secrets = [],
   env = process.env,
@@ -268,10 +269,22 @@ export async function openArenaCellCassette({
       restoreLocalModel()
       throw err
     }
+    // The replay lane's own seeded `$0` data dir (never the operator's): its pool replaces any live `llmPool`.
+    let replayPool: RuntimeLlmProfileConfig[]
+    try {
+      replayPool = resolveEnabledProfilesFromDataDir(replay.dataDir, REPLAY_PROFILE_NAME)
+    } catch (err) {
+      await replay.close().finally(restoreLocalModel)
+      throw err
+    }
     let telemetry: ArenaCassetteTelemetry | null = null
     const snapshot = () => (telemetry ??= replay.telemetry())
     return {
-      runtimeOptions: { dataDir: replay.dataDir, profileFilter: REPLAY_PROFILE_NAME },
+      runtimeOptions: {
+        dataDir: replay.dataDir,
+        profileFilter: REPLAY_PROFILE_NAME,
+        llmPool: replayPool,
+      },
       wrap: llm => {
         if (!llm)
           throw new ArenaCassetteError(`replay profile did not bind for ${engineId}@${target}`)
@@ -288,7 +301,7 @@ export async function openArenaCellCassette({
       finalSummary: () => playbackFinalSummary(summary, snapshot(), `${engineId}@${target}`),
     }
   }
-  if (!dataDir || resolveEnabledProfilesFromDataDir(dataDir, profileFilter).length === 0)
+  if (llmPool.length === 0)
     throw new ArenaCassetteError(
       `--record-cassettes needs an enabled LLM profile for ${engineId}@${target} (pass --data-dir with one)`,
     )

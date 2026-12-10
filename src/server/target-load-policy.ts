@@ -64,6 +64,8 @@ export const TARGET_LOAD_POLICY_DEFAULTS = {
   /** Default broker circuit breaker thresholds & backoff bounds. */
   circuit5xxThreshold: 5,
   circuit429Threshold: 8,
+  /** Distinct route templates that must each 429 inside one circuit window before throttling escalates origin-wide. */
+  routeThrottleEscalationTemplates: 2,
   circuitWindowMs: 30_000,
   circuitBackoffBaseMs: 1_000,
   circuitBackoffMaxMs: 30_000,
@@ -120,6 +122,33 @@ export function classifyTargetLoadStatus(status: number): TargetLoadStatusClass 
   if (status >= 500 && status <= 599) return 'transient'
   if (status >= 400 && status <= 499) return 'client_error'
   return 'healthy'
+}
+
+/**
+ * Blast radius of one target `429`:
+ *   - `self_induced`: our own exclusive proof burst (synchronized batch / race lock holder) provoked it — honor
+ *     `Retry-After` on that route only; never halve the shared origin `adaptiveRps` nor feed the origin breaker.
+ *   - `route`: a single route template is throttled — cool down ONLY that route.
+ *   - `origin`: the route is unknown, or >= `routeThrottleEscalationTemplates` distinct templates 429'd in the window
+ *     — origin-wide Retry-After, adaptive RPS halving, and the 429 origin breaker apply.
+ */
+export type ThrottleScope = 'self_induced' | 'route' | 'origin'
+
+export interface ThrottleScopeInput {
+  /** The 429 arrived while this origin's exclusive batch/race lock was held (our own burst). */
+  readonly exclusiveHolder: boolean
+  /** The response's route template is known (WebSocket upgrades carry none). */
+  readonly routeKnown: boolean
+  /** Distinct route templates with an ambient (non-self-induced) 429 inside the circuit window, this one included. */
+  readonly distinctThrottledTemplates: number
+}
+
+export function resolveThrottleScope(input: ThrottleScopeInput): ThrottleScope {
+  if (input.exclusiveHolder) return 'self_induced'
+  if (!input.routeKnown) return 'origin'
+  return input.distinctThrottledTemplates >= TARGET_LOAD_POLICY_DEFAULTS.routeThrottleEscalationTemplates
+    ? 'origin'
+    : 'route'
 }
 
 export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT = TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight

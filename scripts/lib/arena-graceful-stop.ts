@@ -17,7 +17,11 @@
  * runtime so the engine's in-flight calls fail fast. The abandoned engine promise is tracked (its late settlement is
  * logged, never an unhandled rejection) and `exitAfterArenaStop` force-exits only while one is still pending — after
  * the result document has been written synchronously.
+ *
+ * Checkpoint + merge: every cell carries its own `role` (`app` | `twin`), so `--out` docs are self-scoring and
+ * `arena-race merge --out <merged.json> <race.json>...` folds per-process races into one scorecard.
  */
+import { readFileSync } from 'node:fs'
 import type { CoverageSummary } from '../../src/server/core/coverage/coverage-summary.ts'
 import type {
   KovoEngineResult,
@@ -25,7 +29,13 @@ import type {
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
 import { hostCellStop, type CellHostStop } from './arena-host-coverage.ts'
-import { buildScoreRows, evaluateArenaFairness, type ArenaCellOutcome } from './arena-scoring.ts'
+import {
+  arenaExitCode,
+  buildScoreRows,
+  evaluateArenaFairness,
+  formatArenaScorecard,
+  type ArenaCellOutcome,
+} from './arena-scoring.ts'
 import { atomicWriteJsonSync } from './atomic-json.mts'
 
 export interface ArenaCellError {
@@ -46,7 +56,6 @@ export interface SmokePreflightRecord {
 /** Checkpoint after each cell so completed cell summaries survive a later abort. */
 export function checkpointArenaRace(
   path: string | null,
-  twins: readonly string[],
   snapshot: {
     readonly complete: boolean
     readonly results: readonly ArenaCellOutcome[]
@@ -54,11 +63,90 @@ export function checkpointArenaRace(
     readonly smokePreflight: readonly SmokePreflightRecord[]
   },
 ) {
-  const rows = buildScoreRows(snapshot.results, twins)
-  const fairness = evaluateArenaFairness(snapshot.results, twins)
-  if (path)
-    atomicWriteJsonSync(path, { schema: 'kovo-arena-result/v1', ...snapshot, rows, fairness })
+  const rows = buildScoreRows(snapshot.results)
+  const fairness = evaluateArenaFairness(snapshot.results)
+  if (path) atomicWriteJsonSync(path, { schema: ARENA_RESULT_SCHEMA, ...snapshot, rows, fairness })
   return { rows, fairness }
+}
+
+const ARENA_RESULT_SCHEMA = 'kovo-arena-result/v1'
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** One `--out` race doc as a merge input: every cell must carry its own `role` (legacy role-less docs fail closed). */
+function readRaceDoc(path: string) {
+  let doc: unknown
+  try {
+    doc = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (err) {
+    throw new ArenaUsageError(`merge: cannot read ${path} (${(err as Error).message})`)
+  }
+  const bad = (why: string) => new ArenaUsageError(`merge: ${path} ${why}`)
+  if (!isObj(doc) || doc.schema !== ARENA_RESULT_SCHEMA) throw bad(`is not ${ARENA_RESULT_SCHEMA}`)
+  const { results, errors, smokePreflight } = doc
+  if (!Array.isArray(results) || !Array.isArray(errors) || !Array.isArray(smokePreflight))
+    throw bad('lacks results / errors / smokePreflight arrays')
+  for (const r of results)
+    if (
+      !isObj(r) ||
+      typeof r.engineId !== 'string' ||
+      typeof r.target !== 'string' ||
+      (r.role !== 'app' && r.role !== 'twin') ||
+      typeof r.confirmedCount !== 'number'
+    )
+      throw bad('has a cell without engineId / target / role / confirmedCount')
+  return {
+    complete: doc.complete === true,
+    results: results as ArenaCellOutcome[],
+    errors: errors as ArenaCellError[],
+    smokePreflight: smokePreflight as SmokePreflightRecord[],
+  }
+}
+
+/**
+ * Fold per-process race docs (e.g. one per cluster node / cell) into one race snapshot. Fails closed on a cell raced
+ * twice or a target scored under two roles; `complete` only when every input is complete.
+ */
+function mergeArenaRaceDocs(paths: readonly string[]) {
+  const docs = paths.map(readRaceDoc)
+  const results = docs.flatMap(d => d.results)
+  const cells = new Set<string>()
+  const roles = new Map<string, string>()
+  for (const r of results) {
+    const id = `${r.engineId}@${r.target}`
+    if (cells.has(id)) throw new ArenaUsageError(`merge: cell ${id} appears in more than one input`)
+    cells.add(id)
+    if ((roles.get(r.target) ?? r.role) !== r.role)
+      throw new ArenaUsageError(`merge: target ${r.target} is scored as both app and twin`)
+    roles.set(r.target, r.role)
+  }
+  return {
+    complete: docs.every(d => d.complete),
+    results,
+    errors: docs.flatMap(d => d.errors),
+    smokePreflight: docs.flatMap(d => d.smokePreflight),
+  }
+}
+
+/** `arena-race merge --out <merged.json> <race.json>...`: merged scorecard + exit code (1 when any input is partial). */
+export function runArenaMerge(argv: readonly string[]): number {
+  const inputs: string[] = []
+  let out: string | null = null
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (a === '--out') {
+      out = argv[++i] ?? null
+      if (out === null || out.startsWith('--'))
+        throw new ArenaUsageError('merge: --out needs a value')
+    } else if (a.startsWith('--')) throw new ArenaUsageError(`merge: unknown argument ${a}`)
+    else inputs.push(a)
+  }
+  if (out === null || inputs.length === 0)
+    throw new ArenaUsageError('usage: arena-race merge --out <merged.json> <race.json>...')
+  const merged = mergeArenaRaceDocs(inputs)
+  const { rows, fairness } = checkpointArenaRace(out, merged)
+  console.log(formatArenaScorecard(rows, fairness, !merged.complete))
+  return merged.complete ? arenaExitCode(rows, fairness) : 1
 }
 
 /** An arena await whose promise can no longer settle: the event loop drained while it was still pending. */

@@ -45,8 +45,6 @@
     "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
     "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
     "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
-    "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceBarrierRegistry",
-    "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceError",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
     "src/server/compose-parse.ts::isValidOciImageReference",
@@ -74,6 +72,7 @@
     "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
+    "src/server/engine/coding-swarm/root-orchestration.ts::RootOrchestrator",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
@@ -136,7 +135,6 @@
     "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
     "src/server/runtime/sandbox/worker-backend.ts::cleanupLiveWorkerResources",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
-    "src/server/runtime/sandbox/worker-backend.ts::prepareVerifySdkMount",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
     "src/server/storage/artifact-ttl.ts::DEFAULT_ZDR_TTL_POLICY",
     "src/server/storage/oob-relay.ts::summarizeOobRelayStatus",
@@ -153,6 +151,9 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
+    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
+    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
+    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::settleBrowserExecRound",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
     "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
@@ -192,18 +193,6 @@
       "owner": "p2-external-http",
       "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceBarrierRegistry",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceError",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
@@ -317,6 +306,12 @@
       "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
       "owner": "bl5-h2-collapse-phase0-recon",
       "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/engine/coding-swarm/root-orchestration.ts::RootOrchestrator",
+      "owner": "c47-w0-s5",
+      "ticket": "C47-MWPI-W1-S4",
       "expires": "2026-12-23"
     },
     {
@@ -576,6 +571,24 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
+      "owner": "c48-w0-browser-exec",
+      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
+      "owner": "c48-w0-browser-exec",
+      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::settleBrowserExecRound",
+      "owner": "c48-w0-browser-exec",
+      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
+      "expires": "2026-12-31"
     },
     {
       "key": "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",

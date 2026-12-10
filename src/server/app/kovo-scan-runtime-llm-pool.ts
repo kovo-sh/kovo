@@ -52,14 +52,17 @@ function toRuntimeProfileConfig(p: ResolvedModelProfile): RuntimeLlmProfileConfi
   }
 }
 
-/** Ordered enabled, healthy, credentialed profile pool from `dataDir` (empty when none / no `kovo.sqlite`). */
+/**
+ * Ordered enabled, healthy, credentialed profile pool from `dataDir` (empty when none / no `kovo.sqlite`). A profile
+ * lookup never runs startup run recovery (`autoRecover: false`): it must not fail or reclaim another process's runs.
+ */
 export function resolveEnabledProfilesFromDataDir(
   dataDir: string,
   profileFilter?: string | null,
 ): RuntimeLlmProfileConfig[] {
   const resolvedDir = resolve(dataDir)
   if (!existsSync(join(resolvedDir, 'kovo.sqlite'))) return []
-  const store = new Store(resolvedDir)
+  const store = new Store(resolvedDir, { autoRecover: false })
   try {
     return selectProfilePool(privateModelProfiles(store), profileFilter).map(toRuntimeProfileConfig)
   } finally {

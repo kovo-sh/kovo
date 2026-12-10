@@ -158,7 +158,7 @@ async function runCell(
     ...parseArenaArgs(['--engines', engineId, '--apps', APP, '--twins', TWIN, '--no-llm']),
     targetUrls: { [APP]: base, [TWIN]: base },
     personasDir: tmp('kovo-earned-personas-'),
-    repoDir: mode === 'white_box' ? tmp('kovo-earned-repo-') : null,
+    repoDirs: mode === 'white_box' ? { [target]: tmp('kovo-earned-repo-') } : {},
   }
   const step = {
     engineId,
@@ -223,14 +223,14 @@ describe('earned completion through real arena cells (host coverage summary -> A
 
     const twin = await runCell(converging, TWIN)
     const results = [cell, { ...twin, engineId: lazy }]
-    const fairness = evaluateArenaFairness(results, [TWIN])
+    const fairness = evaluateArenaFairness(results)
     assert.deepEqual(fairness.codes, ['PREMATURE_NON_BUDGET_STOP'])
     assert.deepEqual(
       fairness.prematureStops.map(p => p.target),
       [APP],
     )
     assert.ok((fairness.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER] ?? 0) > 0)
-    const rows = buildScoreRows(results, [TWIN])
+    const rows = buildScoreRows(results)
     assert.match(
       formatArenaScorecard(rows, fairness),
       /INCONCLUSIVE \(FAIRNESS_VIOLATION: PREMATURE_NON_BUDGET_STOP\)/,
@@ -248,11 +248,11 @@ describe('earned completion through real arena cells (host coverage summary -> A
 
     const app = await runCell(converging, APP)
     const results = [app, twin]
-    const fairness = evaluateArenaFairness(results, [TWIN])
+    const fairness = evaluateArenaFairness(results)
     assert.deepEqual(fairness.codes, [])
     assert.deepEqual(fairness.prematureStops, [])
     assert.equal(fairness.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER], 2)
-    const rows = buildScoreRows(results, [TWIN])
+    const rows = buildScoreRows(results)
     const out = formatArenaScorecard(rows, fairness)
     assert.match(out, /\| TIER0% \| CONVERGED \| GT_C \|/)
     assert.match(out, /\| 100\.0% \| 2\/2 \| — \|/)
@@ -266,7 +266,7 @@ describe('earned completion through real arena cells (host coverage summary -> A
     assert.equal(cell.coverageSummary?.tier0Open, 1)
     assert.equal(cell.coverageSummary?.openAtStop, 2)
     assert.equal(verifyHostCoverageSummary(cell), 'premature', 'claimed convergence is not earned')
-    assert.deepEqual(evaluateArenaFairness([cell], []).codes, ['PREMATURE_NON_BUDGET_STOP'])
+    assert.deepEqual(evaluateArenaFairness([cell]).codes, ['PREMATURE_NON_BUDGET_STOP'])
   })
 
   it('a black-box convergence claim without saturated ground-truth coverage is premature', async () => {

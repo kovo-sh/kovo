@@ -7,7 +7,8 @@
  * the C10 alias-invariant `credentialFingerprint` (broker `principalCredentialFingerprint`), copied headers,
  * finite status / latency, pre-scrub `secretMatches`, and write-time body + header redaction (`Store.recordExchange`).
  * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
- * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`.
+ * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`; a broker
+ * exchange's `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
  */
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -30,6 +31,7 @@ export type WireExchange = Pick<
       | 'durationMs'
       | 'secretMatches'
       | 'principalCredentialFingerprint'
+      | 'originQuiesce'
     >
   >
 
@@ -73,7 +75,10 @@ export function recordWireExchange(
     // C10 principal-disjointness: alias-invariant (the persona-salted `credentialFingerprint` stays on custody meta).
     credentialFingerprint: ex.principalCredentialFingerprint ?? null,
     ...(ex.secretMatches ? { secretMatches: ex.secretMatches } : {}),
-    ...(input.attribution ? { attribution: input.attribution } : {}),
+    // The broker's origin quiesce stamp is attested hop attribution; caller-attested fields (worker, auth gen) win.
+    ...(input.attribution || ex.originQuiesce
+      ? { attribution: { ...ex.originQuiesce, ...input.attribution } }
+      : {}),
     secrets: input.secrets,
   })
   return { id: saved.id }

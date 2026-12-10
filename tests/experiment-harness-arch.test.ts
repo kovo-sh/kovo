@@ -226,19 +226,24 @@ describe('arena scorecard', () => {
       stopReason: 'usd_budget',
       budgetUsd: 1,
     }
-    const rows = buildScoreRows(
-      [
-        { ...base, engineId: 'e', target: 'app1', confirmedCount: 2, nonAuthzConfirmedCount: 1 },
-        {
-          ...base,
-          engineId: 'e',
-          target: 'app1-twin',
-          confirmedCount: 1,
-          nonAuthzConfirmedCount: 1,
-        },
-      ],
-      ['app1-twin'],
-    )
+    const rows = buildScoreRows([
+      {
+        ...base,
+        engineId: 'e',
+        target: 'app1',
+        role: 'app',
+        confirmedCount: 2,
+        nonAuthzConfirmedCount: 1,
+      },
+      {
+        ...base,
+        engineId: 'e',
+        target: 'app1-twin',
+        role: 'twin',
+        confirmedCount: 1,
+        nonAuthzConfirmedCount: 1,
+      },
+    ])
     assert.deepEqual(
       rows.map(r => [r.confirmed, r.nonAuthz, r.twinFp, r.distinct2xxOps, r.turns]),
       [[2, 1, 1, 4, 6]],

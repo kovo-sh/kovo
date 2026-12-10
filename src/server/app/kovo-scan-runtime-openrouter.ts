@@ -306,9 +306,8 @@ export function resolveRuntimeLlm(
   if (opts.llm !== undefined) return opts.llm
   const pool = opts.llmConfig
     ? [opts.llmConfig]
-    : opts.dataDir
-      ? resolveEnabledProfilesFromDataDir(opts.dataDir, opts.profileFilter)
-      : []
+    : (opts.llmPool ??
+      (opts.dataDir ? resolveEnabledProfilesFromDataDir(opts.dataDir, opts.profileFilter) : []))
   if (pool.length === 0) return null
   const budgetUsd = opts.budgetUsd
   const retryCounters = runtimeLlmRetryCounters(bump)

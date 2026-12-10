@@ -25,20 +25,65 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import { ProveWsRequestError } from './prove-ws-external.ts'
 
+/** Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint. */
 export type ProveMintKind = CatalogProveMintKind | 'booleanOperands'
+
+/**
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and host-minted `browser_exec` sink nonces.
+ * They live in `RoundState.mints` (so handle substitution, blanking and scrubbing cover them) but are never a
+ * `kovo.mint(kind)` argument.
+ */
+export type RoundLedgerMintKind =
+  | 'mathBenign'
+  | 'booleanBase'
+  | 'booleanTrue'
+  | 'booleanFalse'
+  | 'booleanOperandA'
+  | 'booleanOperandEqual'
+  | 'booleanOperandUnequal'
+  | 'browserExecNonce'
 
 interface MintEntry {
   readonly handle: string
-  readonly kind:
-    | ProveMintKind
-    | 'mathBenign'
-    | 'booleanBase'
-    | 'booleanTrue'
-    | 'booleanFalse'
-    | 'booleanOperandA'
-    | 'booleanOperandEqual'
-    | 'booleanOperandUnequal'
+  readonly kind: ProveMintKind | RoundLedgerMintKind
   readonly plaintext: string
+}
+
+/** One host-minted `browser_exec` sink nonce (its plaintext also sits in `mints` under `handle`). */
+export interface BrowserExecNonceMintRecord {
+  readonly handle: string
+  /** Run the nonce was minted for (the kernel rejects a sink nonce of another run). */
+  readonly runId: string
+  readonly nonce: string
+  readonly mintedAtMs: number
+}
+
+/**
+ * Host-attested C-8 execution snapshot of one `kovo.browser.visit` / `session` navigation that armed the isolated
+ * attestation binding with `attestationNonce` (`attested` = the binding received exactly that nonce).
+ */
+export interface BrowserAttestationRecord {
+  readonly navigationId: string
+  /** Requested (handle-resolved) navigation URL, fragment included. */
+  readonly url: string
+  /** Post-redirect URL the page settled on (the frame the binding call came from). */
+  readonly finalUrl: string
+  readonly persona: string
+  /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
+  readonly roleTag: string | null
+  readonly attestationNonce: string
+  readonly attested: boolean
+  /** Host clock when the attested callback was observed; `null` when `attested` is false. */
+  readonly attestedAtMs: number | null
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  /** `exchanges.length` when the navigation started: only these exchanges completed before it. */
+  readonly priorExchangeCount: number
+}
+
+/** A round-owned websocket closed deterministically when the round is disposed. */
+export interface RoundSocketHandle {
+  close(): void
 }
 
 export interface MathMintRecord {
@@ -89,6 +134,35 @@ export interface RoundState {
   readonly session: string
   /** `kovo.bind` / `kovo.adopt` explicit settlement bindings (round-scoped). */
   readonly bindings: ProveRoundBindings
+  /** Host-attested C-8 browser navigations of the round (`browser_exec` settlement input). */
+  readonly browserAttestations: BrowserAttestationRecord[]
+  /** Host-minted `browser_exec` sink nonces of the round. */
+  readonly browserExecNonces: BrowserExecNonceMintRecord[]
+  /** Websockets the round still holds open; `closeRoundSockets` disposes them. */
+  readonly openWsSockets: Set<RoundSocketHandle>
+}
+
+/** Fresh, empty round-scoped browser-exec / websocket ledgers (spread into every new `RoundState`). */
+export const newRoundExecLedgers = (): Pick<
+  RoundState,
+  'browserAttestations' | 'browserExecNonces' | 'openWsSockets'
+> => ({ browserAttestations: [], browserExecNonces: [], openWsSockets: new Set() })
+
+/**
+ * Close every socket the round still holds and empty the set. Every close is attempted; close failures are
+ * rethrown together afterwards (never swallowed).
+ */
+export function closeRoundSockets(state: Pick<RoundState, 'openWsSockets'>): void {
+  const failures: unknown[] = []
+  for (const socket of state.openWsSockets) {
+    try {
+      socket.close()
+    } catch (err) {
+      failures.push(err)
+    }
+  }
+  state.openWsSockets.clear()
+  if (failures.length > 0) throw new AggregateError(failures, 'round websocket close failed')
 }
 
 export interface RoundExecutionResult {
