@@ -16,6 +16,8 @@
  *                        constant initialised with `new Set(` or a string-literal array (one tool registry).
  *   G5 envReads        — per file (minus `src/server/{app,core}/config/**`): `process.env` tokens.
  *      envDefaults     — the subset `= process.env` capturing the whole env (default params / aliases).
+ *   G6 legacyBans      — ABSOLUTE (never baselined): deleted C47-MWPI legacy modules / dual-path symbols / env lane
+ *                        pins anywhere under `src/`, `worker/`, `scripts/` (`scripts/lib/architecture-legacy-bans.ts`).
  *
  *   Telemetry (report `telemetry`, informational only — never a violation, never in the baseline):
  *      packedLines     — per file: physical lines >= `PACKED_LINE_CHARS` chars.
@@ -32,6 +34,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { scanLegacyBans, type LegacyBanHit } from './lib/architecture-legacy-bans.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const TAG = 'check-architecture-ratchets'
@@ -46,7 +49,7 @@ export const EFFECTIVE_BYTES_PER_LINE = 100
 /** Informational reporting threshold (mirrors `scripts/layer-map.json#fileCaps.default`); never fails CI. */
 export const EFFECTIVE_LINE_CAP = 2000
 export const ROOT_SERVICES: readonly string[] = Object.freeze([
-  'RequestBroker', 'CanaryBroker', 'OobRelay', 'HostTimeoutBreaker', 'CredentialProvenanceStore', 'PersonaObjectLedger',
+  'RequestBroker', 'CanaryBroker', 'OobRelay', 'CredentialProvenanceStore', 'PersonaObjectLedger',
   'WireTemplateCatalog', 'Option7C12Runtime', 'AssetFrontier', 'EvidenceBus', 'ProxyGrid',
 ])
 export const TRACKED_DEP_INTERFACES: readonly string[] = Object.freeze(['V9Option7ExecutionSeam', 'RunGraph'])
@@ -97,6 +100,8 @@ export interface RatchetReport {
   readonly current: RatchetCounts
   readonly totals: Record<Metric, number>
   readonly violations: RatchetViolation[]
+  /** G6 absolute legacy-path bans (any hit fails; never baselined). */
+  readonly legacyBans: readonly LegacyBanHit[]
   /** Informational file-size telemetry (`packedLines`, `effectiveLines > EFFECTIVE_LINE_CAP`); never fails. */
   readonly telemetry: FileSizeTelemetry
   /** Keys whose baseline allowance exceeds the current count (run --update-baseline). */
@@ -239,9 +244,10 @@ export function checkArchitectureRatchets(root: string, baseline: RatchetCounts)
   }
   const total = (m: Metric): number => Object.values(scan.counts[m]).reduce((x, y) => x + y, 0)
   const totals = Object.fromEntries(METRICS.map(m => [m, total(m)])) as Record<Metric, number>
+  const legacyBans = scanLegacyBans(root)
   return {
-    ok: violations.length === 0, filesScanned: scan.filesScanned, current: scan.counts, totals, violations,
-    telemetry: scan.telemetry, lowerable, durationMs: Date.now() - t0,
+    ok: violations.length === 0 && legacyBans.length === 0, filesScanned: scan.filesScanned, current: scan.counts,
+    totals, violations, legacyBans, telemetry: scan.telemetry, lowerable, durationMs: Date.now() - t0,
   }
 }
 
@@ -291,9 +297,13 @@ function printTelemetry(t: FileSizeTelemetry): void {
   }
 }
 
-function printViolations(violations: readonly RatchetViolation[]): void {
-  for (const v of violations) console.error(`  ${v.key}${v.line ? `:${v.line}` : ''} [${v.guard} ${v.metric}] ${v.detail}`)
+function printViolations(report: Pick<RatchetReport, 'violations' | 'legacyBans'>): void {
+  for (const v of report.violations) console.error(`  ${v.key}${v.line ? `:${v.line}` : ''} [${v.guard} ${v.metric}] ${v.detail}`)
+  for (const b of report.legacyBans) console.error(`  ${b.file}${b.line ? `:${b.line}` : ''} [G6 ${b.rule}] '${b.match}': ${b.hint}`)
 }
+
+const failureCount = (report: Pick<RatchetReport, 'violations' | 'legacyBans'>): number =>
+  report.violations.length + report.legacyBans.length
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   if (argv.includes('--help')) { console.log(`usage: node scripts/${TAG}.ts [--json] [--root <repo>] [--baseline <file>] [--update-baseline]`); return 0 }
@@ -319,8 +329,8 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const report = checkArchitectureRatchets(root, bootstrap ? scanArchitecture(root).counts : baseline)
   if (update) {
     if (!report.ok) {
-      console.error(`${TAG}: REFUSED — --update-baseline only lowers the baseline; ${report.violations.length} count(s) exceed their allowance:`)
-      printViolations(report.violations)
+      console.error(`${TAG}: REFUSED — --update-baseline only lowers the baseline; ${failureCount(report)} violation(s) (counts over allowance / G6 legacy bans):`)
+      printViolations(report)
       return 1
     }
     writeFileSync(baselinePath, renderBaseline(report.current))
@@ -336,8 +346,8 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     console.log(`${TAG}: PASS (${report.durationMs}ms; ${report.filesScanned} files; ${totals}; telemetry: ${sized})${lower}`)
     printTelemetry(report.telemetry)
   } else {
-    console.error(`${TAG}: FAIL — ${report.violations.length} ratchet violation(s) (baseline ${BASELINE_REL} only moves down)`)
-    printViolations(report.violations)
+    console.error(`${TAG}: FAIL — ${failureCount(report)} ratchet violation(s) (baseline ${BASELINE_REL} only moves down; G6 bans are absolute)`)
+    printViolations(report)
   }
   return report.ok ? 0 : 1
 }

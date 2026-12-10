@@ -32,7 +32,6 @@ const REQUIRED_SERVICES = [
   'frontierStore',
   'findingSink',
   'exchangeRecorder',
-  'tenantCustodyLease',
   'scope',
   'trace',
 ]
@@ -168,16 +167,6 @@ test('composeRun builds one frozen graph per run and fails fast instead of detac
     graph.credentialProvenance,
     'each composed run owns its own store',
   )
-  assert.notEqual(
-    composeRun(deps, run).tenantCustodyLease,
-    graph.tenantCustodyLease,
-    'each composed run owns its own tenant custody lease',
-  )
-  const fresh = await Promise.race([
-    graph.tenantCustodyLease.acquire(['tenant-a']).then(release => (release(), true)),
-    new Promise<boolean>(resolve => setImmediate(() => resolve(false))),
-  ])
-  assert.equal(fresh, true, 'a fresh run holds no tenant custody')
 
   const assignment = storage.makeWorker(run, 'investigation', run.candidates[0]!, 'graph', 'test')
   const sink = graph.findingSink.bind({

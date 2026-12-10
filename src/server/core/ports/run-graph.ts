@@ -304,7 +304,6 @@ interface RunGraphBindings {
   readonly frontierStore: unknown
   readonly findingSink: unknown
   readonly exchangeRecorder: unknown
-  readonly tenantCustodyLease: unknown
   readonly oobCustodySink: unknown
 }
 
@@ -331,8 +330,6 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly frontierStore: T['frontierStore']
   readonly findingSink: T['findingSink']
   readonly exchangeRecorder: T['exchangeRecorder']
-  /** C20: the run's ONE per-tenant custody lease, held by every proof pass's `seed -> probe -> anon` window. */
-  readonly tenantCustodyLease: T['tenantCustodyLease']
   /** SL2-01: the run's ONE OOB custody sink (K4-confirmed boundaries -> the late-promotion drain). */
   readonly oobCustodySink: T['oobCustodySink']
   /** C24 W0-A: the run's ONE Plane-1 lossless wire capture store (shared by browser, broker, and replay lanes). */
