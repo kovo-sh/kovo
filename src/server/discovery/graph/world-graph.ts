@@ -128,20 +128,13 @@ export function collectOpenChainHypotheses(storage: Store, run: Pick<Run, 'id' |
 }
 
 // ---------------------------------------------------------------------------
-// Recall Lever 1: Priority-Ordered Suspect Queue & Open-Chain Stop Hold
+// Recall Lever 1: Open-Chain Stop Hold
 // ---------------------------------------------------------------------------
 
 /** Wall-clock reserve below which open chain hypotheses no longer hold the run open. */
 export const OPEN_CHAIN_WALL_RESERVE_MS = 60_000
 /** Reserve share of `maxDurationMs` (the smaller of the two reserves applies). */
 export const OPEN_CHAIN_WALL_RESERVE_SHARE = 0.1
-
-export interface SuspectRankKey { priority: number; declaredHops: number; index: number }
-
-/** Deterministic suspect order: priority desc, declared chain hops desc, then record order (`index`). */
-export function rankSuspectsByPriority<T extends SuspectRankKey>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => b.priority - a.priority || b.declaredHops - a.declaredHops || a.index - b.index)
-}
 
 export interface OpenChainHoldInput {
   /** Converted chain hypotheses whose declared hops exceed their max verified hop (not exhausted). */
