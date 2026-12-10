@@ -10,7 +10,6 @@ import * as types from '../src/server/boundary/custody/vault-types.ts'
 
 /** Runtime (value) export surface of the persona vault facade; importers depend on every name. */
 const FACADE_VALUE_EXPORTS = [
-  'MIN_GENERIC_COOKIE_NEEDLE_LENGTH',
   'MIN_PERSONA_SECRET_NEEDLE_LENGTH',
   'MIN_PRIMARY_SECRET_NEEDLE_LENGTH',
   'assertOriginsWithinProjectScope',
@@ -29,11 +28,9 @@ const FACADE_VALUE_EXPORTS = [
   'frameForSessionOrigin',
   'isAcceptablePrimarySecretNeedle',
   'isAcceptableSecretNeedle',
-  'isAuthRelevantCookieName',
   'isBrowserSessionConfig',
-  'isHighEntropySecretValue',
   'isPersonaRevoked',
-  'isScrubbableCookieNeedle',
+  'isScrubbableDerivedValue',
   'isSessionExpired',
   'listProjectPersonas',
   'normalizeBrowserStorageBundle',
