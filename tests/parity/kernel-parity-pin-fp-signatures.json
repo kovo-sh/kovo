@@ -84,6 +84,7 @@
     "authz-untenanted-public-post-identical-read-fp",
     "authz-untenanted-public-post-lone-probe-fp",
     "bfla-in-policy-fp",
+    "blk-p1-floor-verdicts-r305-bfla-echo-unpersisted-fp",
     "bh33-socketio-ws-multiframe-connect-error-fp",
     "boundary-same-persona-sibling-object-403-fp",
     "c21-r305-opir-args-gql-array-past-item-cap-fp",
