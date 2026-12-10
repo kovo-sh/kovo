@@ -16,7 +16,6 @@ import type {
   ProtocolResponseView,
   SemanticOutcome,
 } from '../operation-ir.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { decodeGraphqlRequest } from './graphql.ts'
 import {
   assignArgs,
@@ -89,10 +88,9 @@ function paramSlots(params: unknown, prefix: string, args: Record<string, unknow
 }
 
 /**
- * Decode a JSON-RPC 2.0 request (single or batch); `null` when the body is not explicitly JSON-RPC framed. Read-ness is
- * the HTTP method's alone (RFC 9110 replay-safe `GET` / `HEAD` / `OPTIONS`): a JSON-RPC method NAME never makes a
- * state-changing request a readback. A batch over MAX_BATCH fails closed: never a read, and its opId carries an
- * overflow marker instead of silently dropping the tail calls.
+ * Decode a JSON-RPC 2.0 request (single or batch); `null` when the body is not explicitly JSON-RPC framed. Never a read:
+ * a body-carried procedure is opaque — neither its NAME nor a replay-safe HTTP method (`GET` + body) makes it a
+ * readback. A batch over MAX_BATCH carries an overflow marker instead of silently dropping the tail calls.
  */
 export function decodeJsonRpcRequest(req: ProtocolRequestView): CodecRequestMatch | null {
   const isBatch = Array.isArray(req.bodyJson)
@@ -112,7 +110,7 @@ export function decodeJsonRpcRequest(req: ProtocolRequestView): CodecRequestMatc
   return {
     // Position-preserving batch opId so slot swaps never collide on operationKey.
     opId: isBatch ? batchId : subOperations[0]!,
-    isReadOperation: !overflow && isReplaySafeReadMethod(req.method),
+    isReadOperation: false,
     ...(isBatch ? { isBatch: true, subOperations } : {}),
     args,
     argSlots,

@@ -33,18 +33,19 @@ const rpcIsRead = (method: string, httpMethod = 'POST'): boolean =>
     body: { jsonrpc: '2.0', id: 1, method },
   }).isReadOperation
 
-describe('JSON-RPC read-ness is the HTTP method, never the method-name verb', () => {
+describe('JSON-RPC calls are never reads: neither the method-name verb nor a GET carrier', () => {
   for (const m of SNAKE_MUTATORS) {
-    test(`${m} (and namespaced svc.${m}) is non-read`, () => {
+    test(`${m} (and namespaced svc.${m}) is non-read, also on a GET carrier`, () => {
       assert.equal(rpcIsRead(m), false)
       assert.equal(rpcIsRead(`svc.${m}`), false)
+      assert.equal(rpcIsRead(m, 'GET'), false)
     })
   }
 
   for (const m of READS) {
-    test(`POST ${m} is non-read (no verb guessing); GET ${m} is a read`, () => {
+    test(`${m} is non-read on every HTTP method (body-carried procedure is opaque)`, () => {
       assert.equal(rpcIsRead(m), false)
-      assert.equal(rpcIsRead(m, 'GET'), true)
+      assert.equal(rpcIsRead(m, 'GET'), false)
       assert.equal(rpcIsRead(m, 'PUT'), false)
     })
   }
@@ -68,12 +69,17 @@ describe('JSON-RPC read-ness is the HTTP method, never the method-name verb', ()
   })
 })
 
-describe('clean-twin FP pin: POST JSON-RPC calls are never omitted from interveningMutations', () => {
-  const ex = (exchangeId: string, seq: number, method: string): RawFactExchangeInput => ({
+describe('clean-twin FP pin: JSON-RPC calls are never omitted from interveningMutations', () => {
+  const ex = (
+    exchangeId: string,
+    seq: number,
+    method: string,
+    httpMethod = 'POST',
+  ): RawFactExchangeInput => ({
     exchangeId,
     seq,
     origin: 'https://app.example.test',
-    method: 'POST',
+    method: httpMethod,
     pathAndQuery: '/rpc',
     actorPersona: 'tenant-a:member',
     tenant: 'tenant-a',
@@ -99,6 +105,15 @@ describe('clean-twin FP pin: POST JSON-RPC calls are never omitted from interven
     assert.deepEqual(
       graph.interveningMutations.map(m => m.exchangeId),
       ['read-1'],
+    )
+    assert.equal(graph.readbacks.length, 0)
+  })
+
+  test('a GET-carried grant_read share is an intervening mutation, never a readback (R3-05 DA2 K2)', () => {
+    const graph = buildEvidenceFactGraph({ exchanges: [ex('share-1', 1, 'grant_read', 'GET')] })
+    assert.deepEqual(
+      graph.interveningMutations.map(m => m.exchangeId),
+      ['share-1'],
     )
     assert.equal(graph.readbacks.length, 0)
   })

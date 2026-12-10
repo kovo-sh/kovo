@@ -4,9 +4,9 @@
  * 1. Cross-tenant self-grant guard: every RFC 9110 non-replay-safe method (`PATCH`, `DELETE`, ...) is guarded and the
  *    body is read through the canonical `extractWireLeaves` grammar (multipart / nested JSON), while replay-safe reads,
  *    own-tenant identities, and prose mentions stay unrefused (clean twin).
- * 2. JSON-RPC codec: read-ness is the HTTP method's alone and JSON-RPC needs explicit framing (`jsonrpc: "2.0"` or a
- *    declared `application/json-rpc` media type) — a REST `PUT` whose body carries `id` / `method` members is a plain
- *    REST write and never a readback.
+ * 2. JSON-RPC codec: a body-carried JSON-RPC call is never a read (no method-name verb guessing, no `GET` carrier
+ *    credit) and JSON-RPC needs explicit framing (`jsonrpc: "2.0"` or a declared `application/json-rpc` media type) —
+ *    a REST `PUT` whose body carries `id` / `method` members is a plain REST write and never a readback.
  * 3. Multi-frame WebSocket: the ONE `{ frames: [...] }` encoding (`encodeWsFramesJson`, the `kovo.ws` recorder's
  *    producer) decodes per frame — real sub-operation ids and a refused-subscription error frame survive instead of
  *    collapsing to `WS /ws#msg:unknown` / `ok`.
@@ -124,7 +124,7 @@ describe('DA2 L04 P0-1: JSON-RPC read-ness is the HTTP method, framing must be e
     assert.equal(graph.readbacks.length, 0)
   })
 
-  test('clean twin: explicit JSON-RPC framing still decodes; only replay-safe methods read', () => {
+  test('clean twin: explicit JSON-RPC framing still decodes; a body-carried call never reads', () => {
     const rpc = (method: string, body: unknown, contentType = 'application/json') =>
       decodeProtocolRequest({
         origin: 'https://app.example.test',
@@ -137,7 +137,7 @@ describe('DA2 L04 P0-1: JSON-RPC read-ness is the HTTP method, framing must be e
     assert.equal(rpc('POST', framed).operationKey, 'POST /rpc#jsonrpc:getUser')
     assert.equal(rpc('POST', framed).isReadOperation, false)
     assert.equal(rpc('PUT', framed).isReadOperation, false)
-    assert.equal(rpc('GET', framed).isReadOperation, true)
+    assert.equal(rpc('GET', framed).isReadOperation, false)
     const v1 = rpc(
       'POST',
       { id: 1, method: 'get', params: [] },
