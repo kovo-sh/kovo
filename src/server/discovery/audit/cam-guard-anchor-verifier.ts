@@ -1,14 +1,16 @@
 /**
- * C32-E5 / C45-S05: host verifier for `file:line` role-guard anchors (`layer: discovery`): CAM blueprint anchors and
- * `kovo-run --prove --guard-anchor`. Role order is the canonical ASCENDING kernel-parity rank (`core/auth/persona-rank`).
+ * C32-E5 / C45-S05 / C50: host verifier for `file:line` role-guard anchors (`layer: discovery`): CAM blueprint anchors
+ * and `kovo-run --prove --guard-anchor` (explicit and auto-resolved anchors take the SAME path). Roles are OPAQUE
+ * constants (`cam-guard-role-operands.ts`); the canonical ASCENDING kernel-parity rank only orders the admitted set.
  *
  *   - TS / JS: the TypeScript AST of the exported handler, router registration (`router.post(path, ...mw, fn)`) or
- *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is a decorator role
- *     argument, an `if` role check whose branch has a live deny exit, or a statement-position call / router middleware
- *     / procedure-builder root that RESOLVES to a same-file body whose own role check has a live deny exit (role
- *     arguments bind to that body's parameters). A guard's name never confers a role: unresolved (imported) guards,
- *     comments, string literals, dead `if (false)` branches, authentication-only checks, resource-binding predicates
- *     (`isOwner(user, doc)`) and resolved bodies with no live deny exit never count.
+ *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is an `if` whose
+ *     branch DOMINATES a live deny exit and compares a principal value against role constants, or a decorator /
+ *     statement-position call / router middleware / procedure-builder root that RESOLVES to a same-file body holding
+ *     such a check (role arguments bind to that body's parameters). A guard's name never confers a role: unresolved
+ *     (imported) guards, comments, string literals, dead `if (false)` branches, non-dominating exits, authentication-only
+ *     checks, per-owner / request entity-ID bindings (`doc.ownerId === user.id`, lookups keyed by `req.params.id`) and
+ *     resolved bodies with no live deny exit never count.
  *   - Python / Ruby / Go / Java / PHP: the shared polyglot policy extractor's structural guards (decorators /
  *     `Depends`, `before_action`, middleware, `@PreAuthorize`) bound to the anchor by their enclosing handler, read from
  *     the run-cached WHOLE-REPO policy model so a cross-file policy (Pundit `WebhookPolicy#create?`, a DRF permission
@@ -17,13 +19,23 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import ts from 'typescript'
-import { isPrivilegedRole, rankRole } from '../../core/auth/persona-rank.ts'
+import { rankRole } from '../../core/auth/persona-rank.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
 import {
   polyglotGuardHits,
   repoPolicyContextOf,
   type RepoPolicyContext,
 } from './cam-guard-polyglot-linkage.ts'
+import {
+  hasAnyDenyExit,
+  isFalsy,
+  isStatementCall,
+  opaqueRole,
+  roleAnalyzer,
+  type LocalGuard,
+  type Requirement,
+  type RoleScope,
+} from './cam-guard-role-operands.ts'
 import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
 import { resolveVerifiedRolePremise, type VerifiedRolePremise } from './sibling-role-attestation.ts'
 
@@ -66,7 +78,8 @@ export type CamGuardAnchorRejectReason =
   | 'no_exported_handler'
   | 'no_role_guard_ast'
   | 'vacuous_guard'
-  | 'role_not_privileged'
+  | 'entity_binding_guard'
+  | 'role_not_guarded'
   | 'cross_file_policy_unverified'
 
 export type CamGuardAnchorVerification =
@@ -101,11 +114,6 @@ const TS_EXTS: ReadonlySet<string> = new Set([
   '.mjs',
   '.cjs',
 ])
-const ALIAS: Readonly<Record<string, string>> = {
-  superuser: 'superadmin',
-  administrator: 'admin',
-  sysadmin: 'superadmin',
-}
 const fail = (reason: CamGuardAnchorRejectReason): CamGuardAnchorVerification => ({
   verified: false,
   reason,
@@ -113,129 +121,9 @@ const fail = (reason: CamGuardAnchorRejectReason): CamGuardAnchorVerification =>
 const lineOf = (sf: ts.SourceFile, pos: number): number =>
   sf.getLineAndCharacterOfPosition(pos).line + 1
 const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)]
-/** Ascending canonical rank order (least privileged first). */
+/** Least privileged admitted role first: kernel-parity declared rank (undeclared `-1` never dropped), then lexical. */
 const ascending = (roles: readonly string[]): string[] =>
   uniq(roles).sort((a, b) => rankRole(a) - rankRole(b) || a.localeCompare(b))
-
-/** A canonical ranked role named by one source token (`'ADMIN'`, `Role.OWNER`, `ROLE_ADMIN`), else undefined. */
-function normRole(raw: string): string | undefined {
-  let t = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
-  if (t.startsWith('role') && t.length > 4) t = t.slice(4)
-  t = ALIAS[t] ?? t
-  return rankRole(t) >= 0 ? t : undefined
-}
-
-/** Whole identifier words (`requireOrgAdmin` -> require, org, admin; `is_superuser` -> is, superuser). */
-const identWords = (name: string): string[] =>
-  name
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-
-/** Ranked roles named by identifiers / string literals inside one expression (AST tokens, never raw text). */
-function rolesFromExpr(expr: ts.Node): string[] {
-  const out: string[] = []
-  const walk = (n: ts.Node): void => {
-    const raw = ts.isStringLiteralLike(n)
-      ? n.text
-      : ts.isPropertyAccessExpression(n)
-        ? n.name.text
-        : ts.isIdentifier(n)
-          ? n.text
-          : null
-    if (raw === null) return ts.forEachChild(n, walk)
-    const r = normRole(raw)
-    if (r) out.push(r)
-    // `['admin', 'owner'].includes(x)`: a non-role member name still has a receiver that may list roles.
-    else if (ts.isPropertyAccessExpression(n)) walk(n.expression)
-  }
-  walk(expr)
-  return ascending(out)
-}
-
-/** True when an expression reads a role attribute (`user.role`, `session.roles`, `ctx.user.role`) structurally. */
-function readsRoleAttribute(expr: ts.Node): boolean {
-  let found = false
-  const walk = (n: ts.Node): void => {
-    if (found) return
-    const name = ts.isPropertyAccessExpression(n) ? n.name.text : ts.isIdentifier(n) ? n.text : null
-    if (name !== null && identWords(name).some(w => w === 'role' || w === 'roles')) found = true
-    ts.forEachChild(n, walk)
-  }
-  walk(expr)
-  return found
-}
-
-const calleeName = (call: ts.CallExpression): string =>
-  ts.isPropertyAccessExpression(call.expression)
-    ? call.expression.name.text
-    : ts.isIdentifier(call.expression)
-      ? call.expression.text
-      : ''
-
-function hasLiveDenyExit(node: ts.Node): boolean {
-  let found = false
-  const walk = (n: ts.Node): void => {
-    if (found || ts.isFunctionLike(n)) return
-    if (
-      ts.isThrowStatement(n) ||
-      (ts.isReturnStatement(n) && n.expression?.kind !== ts.SyntaxKind.TrueKeyword)
-    ) {
-      found = true
-      return
-    }
-    if (ts.isCallExpression(n)) {
-      const c = calleeName(n),
-        a0 = n.arguments[0]
-      if (
-        c === 'redirect' ||
-        (c === 'status' &&
-          a0 &&
-          ts.isNumericLiteral(a0) &&
-          (a0.text === '401' || a0.text === '403'))
-      ) {
-        found = true
-        return
-      }
-    }
-    ts.forEachChild(n, walk)
-  }
-  walk(node)
-  return found
-}
-
-const unparen = (e: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(e) ? unparen(e.expression) : e
-
-/**
- * True when a condition is a NEGATIVE check (`!pred(u)`, `role !== x`, `rank(role) < k`), so an exit in its branch
- * denies the unentitled caller; a positive branch (`if (isAdmin(u)) return data`) grants and is never a guard.
- */
-function isNegativeCheck(cond: ts.Expression): boolean {
-  const e = unparen(cond)
-  if (ts.isPrefixUnaryExpression(e)) return e.operator === ts.SyntaxKind.ExclamationToken
-  if (!ts.isBinaryExpression(e)) return false
-  const op = e.operatorToken.kind
-  if (op === ts.SyntaxKind.BarBarToken) return isNegativeCheck(e.left) && isNegativeCheck(e.right)
-  if (op === ts.SyntaxKind.AmpersandAmpersandToken)
-    return isNegativeCheck(e.left) || isNegativeCheck(e.right)
-  return (
-    op === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
-    op === ts.SyntaxKind.ExclamationEqualsToken ||
-    op === ts.SyntaxKind.LessThanToken
-  )
-}
-
-const isFalsy = (e: ts.Expression): boolean =>
-  e.kind === ts.SyntaxKind.FalseKeyword ||
-  e.kind === ts.SyntaxKind.NullKeyword ||
-  (ts.isNumericLiteral(e) && e.text === '0') ||
-  (ts.isIdentifier(e) && e.text === 'undefined')
 
 interface Handler {
   readonly symbol: string
@@ -243,6 +131,8 @@ interface Handler {
   readonly decs: readonly ts.Decorator[]
   /** Router middleware arguments and tRPC procedure-builder roots guarding the handler. */
   readonly gates: readonly ts.Expression[]
+  /** Route-template parameter names of a router registration (`/x/:id` -> `id`): request entity-ID selectors. */
+  readonly routeParams: ReadonlySet<string>
   readonly span: number
 }
 
@@ -274,6 +164,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
     node: ts.Node,
     decs: readonly ts.Decorator[],
     gates: readonly ts.Expression[] = [],
+    routeParams: ReadonlySet<string> = new Set(),
   ) => {
     const start = Math.min(
       lineOf(sf, node.getStart(sf)),
@@ -281,7 +172,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
     )
     const end = lineOf(sf, node.getEnd())
     if (targetLine >= start && targetLine <= end)
-      out.push({ symbol, node, decs, gates, span: end - start })
+      out.push({ symbol, node, decs, gates, routeParams, span: end - start })
   }
   const addRouterProcedures = (owner: string, init: ts.CallExpression) => {
     for (const arg of init.arguments)
@@ -329,174 +220,83 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
       if (!last || !(ts.isFunctionLike(last) || ts.isIdentifier(last))) continue
       const routeArg = args[0]
       const route = routeArg && ts.isStringLiteralLike(routeArg) ? ` ${routeArg.text}` : ''
-      add(`${call.expression.getText(sf)}${route}`, call, [], args.slice(route ? 1 : 0, -1))
+      const routeParams = new Set([...route.matchAll(/:(\w+)/g)].map(x => x[1]!))
+      add(
+        `${call.expression.getText(sf)}${route}`,
+        call,
+        [],
+        args.slice(route ? 1 : 0, -1),
+        routeParams,
+      )
     }
   }
   return out.sort((a, b) => a.span - b.span)[0] ?? null
 }
 
-/** A same-file guard definition: positional parameter names (`rest` for `...xs`) and the node its checks live in. */
-interface LocalGuard {
-  readonly params: readonly { readonly name: string; readonly rest: boolean }[]
-  readonly node: ts.Node
-}
-
-const paramsOf = (fn: ts.SignatureDeclaration): LocalGuard['params'] =>
-  fn.parameters.map(p => ({
-    name: ts.isIdentifier(p.name) ? p.name.text : '',
-    rest: p.dotDotDotToken !== undefined,
-  }))
-
-/**
- * Same-file guard definitions by name: function declarations, `const x = (...) => { ... }`, and builder chains
- * (`const adminProcedure = t.procedure.use(({ ctx, next }) => { ... })`) whose nested callbacks hold the checks.
- */
-function localGuards(sf: ts.SourceFile): ReadonlyMap<string, LocalGuard> {
-  const out = new Map<string, LocalGuard>()
-  for (const st of sf.statements) {
-    if (ts.isFunctionDeclaration(st) && st.name && st.body)
-      out.set(st.name.text, { params: paramsOf(st), node: st.body })
-    else if (ts.isVariableStatement(st))
-      for (const d of st.declarationList.declarations) {
-        if (!ts.isIdentifier(d.name) || !d.initializer) continue
-        const init = d.initializer
-        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
-          out.set(d.name.text, { params: paramsOf(init), node: init.body })
-        else if (ts.isCallExpression(init)) out.set(d.name.text, { params: [], node: init })
-      }
-  }
-  return out
-}
-
-/** A call in statement position (`requireAdmin(u)`, `await assertRole(u, 'admin')`): it asserts, never branches. */
-function isStatementCall(n: ts.CallExpression): boolean {
-  let p: ts.Node = n.parent
-  while (ts.isAwaitExpression(p) || ts.isParenthesizedExpression(p)) p = p.parent
-  return ts.isExpressionStatement(p)
-}
-
-/** True when any live deny exit exists anywhere in a guard definition (nested middleware callbacks included). */
-function hasAnyDenyExit(node: ts.Node): boolean {
-  if (hasLiveDenyExit(node)) return true
-  let found = false
-  const walk = (n: ts.Node): void => {
-    if (found) return
-    if (ts.isFunctionLike(n) && (n as ts.FunctionLikeDeclarationBase).body)
-      found = hasLiveDenyExit((n as ts.FunctionLikeDeclarationBase).body!)
-    ts.forEachChild(n, walk)
-  }
-  walk(node)
-  return found
-}
-
-/**
- * Roles a guard expression binds through the guard's parameters: each parameter identifier in `expr` (never a
- * property name) contributes the roles of the call argument at its position (`requireRole('admin')` +
- * `if (req.user.role !== role)`).
- */
-function paramBoundRoles(
-  expr: ts.Node,
-  guard: LocalGuard,
-  args: readonly ts.Expression[],
-): string[] {
-  const out: string[] = []
-  const walk = (n: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(n)) return walk(n.expression)
-    if (ts.isIdentifier(n)) {
-      const i = guard.params.findIndex(p => p.name === n.text)
-      const p = guard.params[i]
-      if (p) out.push(...(p.rest ? args.slice(i) : args.slice(i, i + 1)).flatMap(rolesFromExpr))
-      return
-    }
-    ts.forEachChild(n, walk)
-  }
-  walk(expr)
-  return out
-}
-
 function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
   const hits: GuardHit[] = []
-  let sawVacuous = false
-  const local = localGuards(sf)
+  let sawVacuous = false,
+    sawEntity = false
+  const ra = roleAnalyzer(sf, h.routeParams)
   const push = (roles: readonly string[], node: ts.Node) => {
-    const priv = roles.filter(isPrivilegedRole)
-    if (priv.length > 0)
+    if (roles.length > 0)
       hits.push({
-        roles: priv,
+        roles: ascending(roles),
         line: lineOf(sf, node.getStart(sf)),
         pattern: node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120),
         crossFile: false,
       })
   }
-  /** Same-file guard a plain identifier names (a member callee `auth.x(...)` never resolves to a local `x`). */
-  const resolve = (callee: ts.Expression): LocalGuard | undefined =>
-    ts.isIdentifier(callee) ? local.get(callee.text) : undefined
+  /** Roles one branch requirement contributes: an entity-bypassable or role-denying branch contributes none. */
+  const rolesOf = (req: Requirement | null): readonly string[] => {
+    if (!req) return []
+    if (req.entity) sawEntity = true
+    else if (req.deniesRole && req.roles.length === 0) sawVacuous = true
+    return req.entity ? [] : req.roles
+  }
   /**
-   * Roles a resolved guard definition requires: every negative role check (`role !== x`, `!roles.includes(r)`)
-   * whose branch has a live deny exit, plus nested resolved guard calls. `inProgress` breaks recursion cycles.
+   * Roles a resolved guard definition requires: every condition whose branch dominates a live deny exit, plus nested
+   * resolved guard calls (role arguments bound to the definition's parameters). A definition with no deny exit at all
+   * is vacuous.
    */
   const definitionRoles = (
     guard: LocalGuard,
     args: readonly ts.Expression[],
-    inProgress: ReadonlySet<LocalGuard>,
+    caller: RoleScope,
   ): string[] => {
+    if (caller.inProgress.has(guard)) return []
     if (!hasAnyDenyExit(guard.node)) {
       sawVacuous = true
       return []
     }
-    const next = new Set(inProgress).add(guard)
+    const sc = ra.scopeOf(guard, args, caller)
     const out: string[] = []
     const walk = (n: ts.Node): void => {
-      if (ts.isIfStatement(n)) {
-        if (isFalsy(n.expression)) return n.elseStatement ? walk(n.elseStatement) : undefined
-        const cond = n.expression
-        if (hasLiveDenyExit(n.thenStatement) && isNegativeCheck(cond) && readsRoleAttribute(cond))
-          out.push(...rolesFromExpr(cond), ...paramBoundRoles(cond, guard, args))
-      } else if (ts.isCallExpression(n) && isStatementCall(n)) {
-        const inner = resolve(n.expression)
-        if (inner && !next.has(inner)) out.push(...definitionRoles(inner, n.arguments, next))
+      if (ts.isIfStatement(n) && isFalsy(n.expression))
+        return n.elseStatement ? walk(n.elseStatement) : undefined
+      if (ts.isIfStatement(n)) out.push(...rolesOf(ra.branchRequirement(n, sc)))
+      else if (ts.isCallExpression(n) && isStatementCall(n)) {
+        const inner = ra.resolve(n.expression)
+        if (inner) out.push(...definitionRoles(inner, n.arguments, sc))
       }
       ts.forEachChild(n, walk)
     }
     walk(guard.node)
-    return ascending(out)
+    return out
   }
-  /** Roles a guard call asserts: only through its resolved same-file definition (a name confers nothing). */
-  const callRoles = (n: ts.CallExpression): string[] => {
-    const guard = resolve(n.expression)
-    return guard ? definitionRoles(guard, n.arguments, new Set()) : []
+  /** Roles a guard call / decorator asserts: only through its resolved same-file definition (a name confers nothing). */
+  const callRoles = (n: ts.CallExpression, caller: RoleScope): string[] => {
+    const guard = ra.resolve(n.expression)
+    return guard ? definitionRoles(guard, n.arguments, caller) : []
   }
-  /**
-   * Roles a predicate in a denying condition tests (`if (!hasRole(u, 'admin')) throw`): the resolved same-file
-   * predicate's returned role-attribute comparison, with role arguments bound to its parameters.
-   */
-  const predicateRoles = (n: ts.CallExpression): string[] => {
-    const guard = resolve(n.expression)
-    if (!guard) return []
-    const out: string[] = []
-    const take = (e: ts.Expression): void => {
-      // Only a POSITIVE test (`u.role === r`) names the role the caller's negation requires.
-      if (readsRoleAttribute(e) && !isNegativeCheck(e))
-        out.push(...rolesFromExpr(e), ...paramBoundRoles(e, guard, n.arguments))
-    }
-    if (ts.isBlock(guard.node)) {
-      const walk = (x: ts.Node): void => {
-        if (ts.isFunctionLike(x)) return
-        if (ts.isReturnStatement(x) && x.expression) take(x.expression)
-        ts.forEachChild(x, walk)
-      }
-      walk(guard.node)
-    } else if (guard.params.length > 0 && ts.isExpression(guard.node)) take(guard.node)
-    return ascending(out)
-  }
+  const top = ra.rootScope(h.node)
   for (const dec of h.decs)
-    if (ts.isCallExpression(dec.expression))
-      push(dec.expression.arguments.flatMap(rolesFromExpr), dec)
+    if (ts.isCallExpression(dec.expression)) push(callRoles(dec.expression, top), dec)
   for (const g of h.gates) {
     if (ts.isIdentifier(g)) {
-      const guard = resolve(g)
-      if (guard) push(definitionRoles(guard, [], new Set()), g)
-    } else if (ts.isCallExpression(g)) push(callRoles(g), g)
+      const guard = ra.resolve(g)
+      if (guard) push(definitionRoles(guard, [], top), g)
+    } else if (ts.isCallExpression(g)) push(callRoles(g, top), g)
   }
   const visit = (n: ts.Node): void => {
     if (ts.isIfStatement(n)) {
@@ -505,35 +305,16 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
         if (n.elseStatement) visit(n.elseStatement)
         return
       }
-      if (hasLiveDenyExit(n.thenStatement)) {
-        const cond = n.expression
-        const eq =
-          ts.isBinaryExpression(cond) &&
-          (cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-            cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken)
-        const testedRoles: string[] = []
-        const scan = (x: ts.Node): void => {
-          if (ts.isCallExpression(x)) testedRoles.push(...predicateRoles(x))
-          ts.forEachChild(x, scan)
-        }
-        scan(cond)
-        if (readsRoleAttribute(cond) && eq) {
-          // `if (user.role === 'admin') throw` DENIES the named role: never a requirement on the caller.
-          sawVacuous = true
-        } else if (isNegativeCheck(cond)) {
-          const attr = readsRoleAttribute(cond) ? rolesFromExpr(cond) : []
-          push(ascending([...attr, ...testedRoles]), cond)
-        }
-      }
+      push(rolesOf(ra.branchRequirement(n, top)), n.expression)
       visit(n.thenStatement)
       if (n.elseStatement) visit(n.elseStatement)
       return
     }
-    if (ts.isCallExpression(n) && isStatementCall(n)) push(callRoles(n), n)
+    if (ts.isCallExpression(n) && isStatementCall(n)) push(callRoles(n, top), n)
     ts.forEachChild(n, visit)
   }
   visit(h.node)
-  return { hits, sawVacuous }
+  return { hits, sawVacuous, sawEntity }
 }
 
 /**
@@ -590,7 +371,13 @@ export function verifyCamGuardAnchor(
     if (!handler) return fail('no_exported_handler')
     const found = findRoleGuardHits(sf, handler)
     if (found.hits.length === 0)
-      return fail(found.sawVacuous ? 'vacuous_guard' : 'no_role_guard_ast')
+      return fail(
+        found.sawVacuous
+          ? 'vacuous_guard'
+          : found.sawEntity
+            ? 'entity_binding_guard'
+            : 'no_role_guard_ast',
+      )
     hits = found.hits
     symbol = handler.symbol
   } else {
@@ -600,12 +387,11 @@ export function verifyCamGuardAnchor(
     hits = poly.hits
     symbol = poly.hits[0]!.symbol
   }
-  // Least privileged role every guard path admits (ascending rank: index 0), unless the caller names one.
+  // Least privileged opaque role every guard path admits (ascending: index 0), unless the caller names a guarded one.
   const allRoles = ascending(hits.flatMap(h => h.roles))
-  const hint = input.requiredRole ? normRole(input.requiredRole) : undefined
-  if (hint && !isPrivilegedRole(hint)) return fail('role_not_privileged')
+  const hint = input.requiredRole ? opaqueRole(input.requiredRole) : undefined
   const requiredRole = hint ? (allRoles.includes(hint) ? hint : undefined) : allRoles[0]
-  if (!requiredRole) return fail('role_not_privileged')
+  if (!requiredRole) return fail('role_not_guarded')
   const best =
     hits.find(h => h.roles.includes(requiredRole) && Math.abs(h.line - line) <= 3) ??
     hits.find(h => h.roles.includes(requiredRole)) ??

@@ -19,7 +19,8 @@ import {
 } from '../../run-safety-budgets.ts'
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import * as dao from './data-access-obligations.ts'
-import { ROLE_LADDER, type NextServerActionBinding } from './policy-model-extractor.ts'
+import { DECLARED_ROLE_LADDER } from '../../core/auth/persona-rank.ts'
+import type { NextServerActionBinding } from './policy-model-extractor.ts'
 import * as cg from './sink-callgraph-binder.ts'
 import { authFamily, type AuthHypothesisExtra } from './sink-auth-family.ts'
 import * as hi from './sink-high-impact-families.ts'
@@ -281,7 +282,7 @@ function entryTier(
     }
     if (r.node.body) visit(r.node.body)
   }
-  return cg.privilegeTierOf(ev, ROLE_LADDER)
+  return cg.privilegeTierOf(ev, DECLARED_ROLE_LADDER)
 }
 
 const MUTATING = (method: string): boolean =>

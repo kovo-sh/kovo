@@ -58,32 +58,45 @@ describe('canonical ascending persona rank (kernel parity)', () => {
       assert.equal(rankRole(opaque), -1, String(opaque))
   })
 
-  it('orders personas by declared rank or a non-contradicted witness, never by handle spelling', () => {
+  it('orders personas only by asymmetric witnesses; declared ranks veto, never promote; handles confer nothing', () => {
     const roles: Record<string, string | null> = {
       boss: 'owner',
       reader: 'member',
+      reader2: 'member',
       superadmin_bob: null,
       aud: null,
     }
-    const witness = (o: string, m: string) => ({
+    const witness = (o: string, m: string, path = '/api/x') => ({
       tenant: 't',
+      origin: 'http://127.0.0.1:9',
+      method: 'PATCH',
+      pathAndQuery: path,
       ownerExchange: { persona: o },
       memberExchange: { persona: m },
     })
     const port = createPersonaRankPort({
       roleOf: p => roles[p] ?? null,
-      witnesses: [witness('reader', 'boss'), witness('aud', 'superadmin_bob')],
+      witnesses: [
+        witness('boss', 'reader'),
+        witness('reader', 'boss', '/api/y'),
+        witness('boss', 'reader2'),
+        witness('aud', 'superadmin_bob'),
+      ],
     })
-    assert.equal(port.outranks('boss', 'reader', 't'), true)
-    assert.equal(
-      port.outranks('reader', 'boss', 't'),
-      false,
-      'witness never inverts declared ranks',
-    )
+    assert.equal(port.outranks('boss', 'reader2', 't'), true, 'witnessed, declared order agrees')
+    assert.equal(port.outranks('reader2', 'boss', 't'), false, 'unwitnessed declared pair')
+    assert.equal(port.outranks('boss', 'reader', 't'), false, 'bidirectional witnesses never order')
+    assert.equal(port.outranks('reader', 'boss', 't'), false, 'declared veto + bidirectional')
     assert.equal(port.outranks('superadmin_bob', 'reader', 't'), false, 'handle confers nothing')
-    assert.equal(port.outranks('aud', 'superadmin_bob', 't'), true, 'witnessed unranked pair')
+    assert.equal(port.outranks('aud', 'superadmin_bob', 't'), true, 'witnessed undeclared pair')
     assert.equal(port.outranks('aud', 'superadmin_bob', 'other'), false, 'witness is tenant-scoped')
     assert.equal(port.outranks('boss', 'boss', 't'), false)
+    const declaredOnly = createPersonaRankPort({ roleOf: p => roles[p] ?? null, witnesses: [] })
+    assert.equal(
+      declaredOnly.outranks('boss', 'reader', 't'),
+      false,
+      'a declaration never promotes',
+    )
   })
 })
 

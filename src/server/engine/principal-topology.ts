@@ -16,7 +16,7 @@
  */
 
 import { parsePersonaIdentity } from './persona-object-ledger.ts'
-import { ROLE_RANK } from '../discovery/audit/policy-model-extractor.ts'
+import { canonicalRole, rankRole } from '../core/auth/persona-rank.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 
 /** A typed principal node. `tenant` must already be normalized and authoritative; the graph never parses `id`. */
@@ -265,13 +265,7 @@ export function buildPrincipalTopologyGraph<P>(
 
 const normTenant = (raw: string): string => raw.trim().toLowerCase().replace(/_/g, '-')
 
-function normalizeRoleToken(tok: string): string | null {
-  if (ROLE_RANK.includes(tok)) return tok
-  if (tok === 'user') return 'member'
-  if (tok === 'readonly') return 'viewer'
-  return null
-}
-
+/** The declared role a raw role label names, ranked ONLY by the canonical `core/auth/persona-rank` table. */
 function extractRoleToken(raw: string): string | null {
   const lower = raw.trim().toLowerCase()
   if (
@@ -283,26 +277,27 @@ function extractRoleToken(raw: string): string | null {
   ) {
     return null
   }
-  const direct = normalizeRoleToken(lower)
+  const direct = canonicalRole(lower)
   if (direct) return direct
   if (lower.includes('read-only')) return 'viewer'
   const parts = lower.split(/[^a-z0-9]+/).filter(Boolean)
-  const kept = new Set<string>()
+  let best: string | null = null
   for (let i = 0; i < parts.length; i += 1) {
-    if (!(i > 0 && (parts[i - 1] === 'non' || parts[i - 1] === 'not'))) kept.add(parts[i]!)
+    if (i > 0 && (parts[i - 1] === 'non' || parts[i - 1] === 'not')) continue
+    const c = canonicalRole(parts[i])
+    if (
+      c &&
+      (best === null ||
+        rankRole(c) > rankRole(best) ||
+        (rankRole(c) === rankRole(best) && c < best))
+    )
+      best = c
   }
-  for (const r of ROLE_RANK) if (kept.has(r)) return r
-  if (kept.has('user')) return 'member'
-  if (kept.has('readonly')) return 'viewer'
-  return null
+  return best
 }
 
-/** Canonical role privilege rank derived from `ROLE_RANK` (higher = more privileged; anon/opaque = -1). */
-export const rankOfRole = (role: string): number => {
-  const tok = extractRoleToken(role)
-  const idx = tok === null ? -1 : ROLE_RANK.indexOf(tok)
-  return idx < 0 ? -1 : ROLE_RANK.length - 1 - idx
-}
+/** Canonical role privilege rank (`core/auth/persona-rank`: higher = more privileged; anon/opaque = -1). */
+export const rankOfRole = (role: string): number => rankRole(extractRoleToken(role))
 
 /** Project `GridPrincipal[]` onto normalized topology personas. */
 export function personasFromGridPrincipals(

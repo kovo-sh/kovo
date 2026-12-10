@@ -455,8 +455,11 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
     }
   }
 
-  it('orders declared roles relatively: a viewer probe under an editor control, no admin persona needed', async () => {
-    const got = await select({ lead: 'editor', reader: 'viewer' }, ['lead', 'reader'])
+  it('declared roles never promote alone: an editor control over a viewer probe needs a denial witness', async () => {
+    const roles = { lead: 'editor', reader: 'viewer' }
+    const none = await select(roles, ['lead', 'reader'])
+    assert.deepEqual([none.probe, none.control], ['x2', null], 'a declaration is veto-only')
+    const got = await select(roles, ['lead', 'reader'], [witness('lead', 'reader')])
     assert.deepEqual([got.probe, got.control], ['x2', 'x1'])
   })
 
@@ -478,7 +481,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
     assert.equal(got.probe, null, 'the kernel is never called with a host-picked probe')
   })
 
-  it('a witness contradicting the declared order never inverts it', async () => {
+  it('a witness contradicting the declared order is vetoed and never inverts it', async () => {
     const got = await select(
       { boss: 'owner', reader: 'viewer' },
       ['boss', 'reader'],
@@ -486,8 +489,8 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
     )
     assert.deepEqual(
       [got.probe, got.control],
-      ['x2', 'x1'],
-      'viewer stays the probe under the owner',
+      ['x2', null],
+      'declared veto: the viewer never outranks the owner, and the owner gains no unwitnessed order',
     )
   })
 })
