@@ -1,6 +1,6 @@
 /**
  * Universal Root Agent orchestration port (C47-MWPI W0-S5): the Turn-0 Root's control-tool semantics over the run's
- * ONE `SwarmBoard`, consumed by the worker loop at the W1 cutover. Host-owned facts only; the Root (an LLM) owns
+ * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4). Host-owned facts only; the Root (an LLM) owns
  * every decision about what to spawn, message, or finish.
  *
  *   - `spawn_worker({ mode, area, brief })`: `audit` (egress-denied code audit) or `verify` (live verification
@@ -26,7 +26,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
-import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import {
   ROOT_FINISH_SCAN_PI_TOOL,
   ROOT_SPAWN_WORKER_PI_TOOL,
@@ -78,7 +78,7 @@ export interface RootWorkerSpec {
   readonly brief: string
 }
 
-/** Host capabilities behind the Root's control tools (bound by the worker loop at the W1 cutover). */
+/** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
 export interface RootOrchestrationHost {
   /** Start one sub-worker session; a throw releases its lease and propagates (never swallowed). */
   launch(spec: RootWorkerSpec): void
@@ -201,6 +201,13 @@ export class RootOrchestrator {
           `unknown tool '${name}' (root tools: ${ROOT_SWARM_TOOLS.map(t => t.name).join(', ')})`,
         )
     }
+  }
+
+  /** Raw sub-worker + prove facts the Root's `[host progress]` line carries every turn (never a gate). */
+  hostFacts(): string {
+    const { host } = this.o
+    const { maxChildren } = this.topologyResolved
+    return `active_children=${host.activeChildren()} max_children=${maxChildren} proves_run=${host.provesRun()}`
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */

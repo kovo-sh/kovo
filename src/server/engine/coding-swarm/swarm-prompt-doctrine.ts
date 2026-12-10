@@ -1,6 +1,6 @@
 /**
- * Operator-approved Bitter-Lesson prompt structure (`BITTER-LESSON-PROMPTS: a`) shared by the Coordinator prompts and
- * worker briefs of the production coding swarm (`coding-swarm-coordinator`, `coordinator-prompts.ts`). Four parts, all
+ * Operator-approved Bitter-Lesson prompt structure (`BITTER-LESSON-PROMPTS: a`) shared by the Root and sub-worker
+ * sessions of the production coding swarm (`coding-swarm-coordinator`, `coordinator-prompts.ts`). Four parts, all
  * run-constant text (KV-prefix stable) — never a ranked checklist, a protocol / framework hunting hint or a tenancy-only
  * bias; the model decides what to do from raw host facts:
  *
@@ -11,10 +11,10 @@
  *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
  *      telemetry; each research-workflow line lives once, in its recipient's system prompt (never repeated in briefs).
  *
- * `buildWorkerSystemPrompt` (C44 cutover) is the ONE worker system prompt of the production swarm: every worker
- * session (Solo-Lead, Coordinator-spawned worker, checkpoint reset) opens with the same byte-identical prompt, and its
- * run-invariant static head (goal, safety, tools, Script API) precedes every per-run fact (target, origins, personas,
- * oracles), so that head is byte-identical across runs and targets too (cross-run KV-cache reuse).
+ * `buildWorkerSystemPrompt` (C44; C47-MWPI W1-S4) is the ONE session system prompt of the production swarm: every
+ * session of a role (the Root, a Root-spawned sub-worker, a checkpoint reset) opens with the same byte-identical
+ * prompt, and its run-invariant static head (goal, safety, tools, Script API; the Root adds its control tools) precedes
+ * every per-run fact (target, origins, personas, oracles), so that head is byte-identical across runs and targets too.
  */
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
@@ -35,9 +35,9 @@ Safety (non-destructive, authorized scope only):
 - no flooding, load or denial-of-service traffic: every live request is a benign control-vs-variant differential;
 - only the host confirmation-kernel verdict counts as a finding (never self-assert one).`
 
-/** Part 4 — what every spawned worker can do (the Coordinator plans against it; workers run it). */
+/** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
 export const WORKER_TOOL_DOCS = `\
-Worker tools (every spawned worker has them in its own workspace):
+Worker tools (the Root and every sub-worker have them in their own workspace):
 - bash: rg / jq / sed -n / ls / find over /repos (white-box source mount), /kovo-scratch (your spilled outputs and
   browser HAR captures) and the run-shared read-only plane /kovo-shared (wire-index.jsonl browser frames, bundles/
   page bundles, observed-surface.jsonl, and on white-box runs repo-tree.md + repo-files.txt) every worker shares.
@@ -45,30 +45,10 @@ Worker tools (every spawned worker has them in its own workspace):
   kovo.ws; never settles) and kovo-run --prove <oracle> --mode <mode> (kernel verdict): host builtins of bash.
 - kovo-board fact <text> | kovo-board lead <area> <text>: the shared SwarmBoard (facts, leads, kernel confirmations).`
 
-/** Research workflow (a): the Coordinator's universal lines (raw-telemetry orientation; workers probe live). */
-export const COORDINATOR_WORKFLOW_LINE =
-  'Research workflow: workers do all live work; idle slots are unused capacity. Monitor idle_slot_seconds and ' +
-  "each worker's readsSinceLiveProbe.\n" +
-  'Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot a concrete boundary.\n' +
-  "When a worker's facts show many sourceReads with liveProbes: 0, message_worker it to resolve live IDs and " +
-  'probe via kovo-run now. A growing readsSinceLiveProbe after earlier probes calls for the same live check.'
-
-/** Research workflow (b): a worker. */
+/** Research workflow: every session (the Root and its sub-workers). */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers; ' +
   'escalate a promising differential straight to kovo-run --prove.'
-
-/** Raw host telemetry the Coordinator reads every turn (facts only: never a quota or a phase gate). */
-export const COORDINATOR_TELEMETRY_DOCS =
-  'Raw host telemetry: a [host progress] line with spend / budget, elapsed / deadline, slots busy, idle_slots, ' +
-  'zero_worker_elapsed (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
-  'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec, readsSinceLiveProbe, ' +
-  'browserExchanges, live2xx, live3xx, live4xx (non-401), live401, live5xx, liveOther, httpExchanges (the ' +
-  'status buckets sum to it), probesSinceProve, unprovedDiffs (routes with a live 2xx/5xx flip or 2xx byte delta ' +
-  'and no prove attempt), lastReject { oracle, reasonCode, count } }; the footer repeats the live ones per active ' +
-  'worker (worker_live_facts); wait_for_workers also wakes on a physical host heartbeat; ' +
-  'a worker that exits without final text ' +
-  'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -117,22 +97,54 @@ function attributedPersonaCount(personas: readonly SwarmFloorPersona[]): number 
   return personas.filter(p => p.tenant !== null || p.role !== null).length
 }
 
-/** Run-invariant worker head: byte-identical across every worker, run and target (one cross-run KV prefix). */
-const WORKER_STATIC_HEAD: string = [
-  'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
-  SWARM_IMPACT_GOAL,
-  OBSERVED_SURFACE_SEED_NOTE,
-  NON_DESTRUCTIVE_SAFETY_RULES,
-  WORKER_TOOL_DOCS,
-  WORKER_WORKFLOW_LINE,
-  codingSwarmProofApiPreamble('bash'),
-].join('\n')
+/** The Root's control tools (Root sessions only; schemas: `coordinator-tool-surface.ts`). */
+export const ROOT_CONTROL_TOOL_DOCS = `\
+Root control tools (you also run bash, kovo-run and kovo-board yourself):
+- spawn_worker({ mode, area, brief }): one sub-worker on a path-prefix area lease. mode=audit reads source only
+  (kovo-run is refused: zero target egress); mode=verify probes and proves live. Refused with raw [host facts] when
+  no sub-worker slot is free (max_children may be 0) or the area overlaps a held lease.
+- wait_for_workers({ waitSec? }): the next worker report / board event or a host heartbeat, as raw JSON facts.
+- message_worker({ workerId, message }): a targeted board note the worker reads before its next turn.
+- finish_scan({ disposition, summary }): the ONLY end of the scan (verified | inconclusive | budget | deadline);
+  in-flight sub-workers are awaited. A reply without a tool call never ends the scan.
+Every [host progress] line also reports active_children, max_children and proves_run (kernel prove calls so far).`
+
+/** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
+const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
+  root: [
+    'You are the Root agent of a defensive QA swarm verifying an authorized target: you inspect, probe and prove ' +
+      'directly, and may delegate leased areas to sub-workers.',
+    SWARM_IMPACT_GOAL,
+    OBSERVED_SURFACE_SEED_NOTE,
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_TOOL_DOCS,
+    ROOT_CONTROL_TOOL_DOCS,
+    WORKER_WORKFLOW_LINE,
+    codingSwarmProofApiPreamble('bash'),
+  ].join('\n'),
+  child: [
+    'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
+    SWARM_IMPACT_GOAL,
+    OBSERVED_SURFACE_SEED_NOTE,
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_TOOL_DOCS,
+    WORKER_WORKFLOW_LINE,
+    codingSwarmProofApiPreamble('bash'),
+  ].join('\n'),
+}
+
+/** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
+export type SwarmSessionKind = 'root' | 'child'
 
 /**
- * Built per worker session: the static head first, then the per-run facts (target, origins, personas, mode,
- * oracles). Every worker of a run receives the byte-identical prompt; runs share the static head byte for byte.
+ * Built per session: the role's static head first, then the per-run facts (target, origins, personas, mode,
+ * oracles). Every session of a role in a run receives the byte-identical prompt; runs share the static head.
  */
-export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
+export function buildWorkerSystemPrompt(
+  rt: WorkerPromptRuntime,
+  target: string,
+  kind: SwarmSessionKind,
+): string {
   const { allowedOrigins: origins, personas, kernel } = rt
   if (origins === undefined || personas === undefined) {
     throw new WorkerPromptRuntimeError(
@@ -146,7 +158,7 @@ export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string)
   const attributed = attributedPersonaCount(personas)
   if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
-    WORKER_STATIC_HEAD,
+    SESSION_STATIC_HEAD[kind],
     'Run facts:',
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,
