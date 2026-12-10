@@ -80,16 +80,18 @@ const rejectedVerdict = (v, linked) =>
  * Code-shaped rejection tuple `{ oracle, failedStage, reasonCode }` from one prove tool result, or null.
  * `linked` = the result is known to answer a prove call (then `ok:false` counts too); unlinked results count only
  * with an explicit `confirmed:false` kernel verdict. `defaultStage` fills a missing stage (direct `prove` => 'prove').
+ * A rejected verdict without any code-shaped reason yields `reasonCode: null` (counted as uncoded, never dropped);
+ * a coded verdict later in the body wins over an uncoded one.
  */
 export function rejectFromResultText(text, { linked = false, defaultStage = null } = {}) {
   const { body } = splitExitLine(text)
   const objs = jsonObjectsIn(body)
+  let uncoded = null
   for (let i = objs.length - 1; i >= 0; i -= 1) {
     const v = objs[i]
     if (!rejectedVerdict(v, linked)) continue
     const reasonCode = codeOrNull(v.reasonCode) ?? codeOrNull(v.reason) ?? codeOrNull(v.error)
-    if (reasonCode === null) continue
-    return {
+    const tuple = {
       oracle: codeOrNull(v.oracle),
       failedStage:
         codeOrNull(v.failedStage) ??
@@ -98,8 +100,10 @@ export function rejectFromResultText(text, { linked = false, defaultStage = null
         defaultStage,
       reasonCode,
     }
+    if (reasonCode !== null) return tuple
+    uncoded ??= tuple
   }
-  return null
+  return uncoded
 }
 
 const proveToolStage = name => (name === 'prove' || name === 'prove_kernel' ? 'prove' : null)
@@ -117,6 +121,7 @@ export function telemetryFromModels(models) {
         if (c.id) calls.set(c.id, c)
       }
   let exit127 = 0
+  let rejectsUncoded = 0
   const rejects = []
   for (const msg of messages) {
     if (msg?.role !== 'toolResult' || !Array.isArray(msg.content)) continue
@@ -129,23 +134,47 @@ export function telemetryFromModels(models) {
       // A result linked to a non-prove call (http_send, ls, ...) never yields a kernel reject.
       if (call && !linked) continue
       const r = rejectFromResultText(c.text, { linked, defaultStage: proveToolStage(name) })
-      if (r) rejects.push(r)
+      if (r?.reasonCode === null) rejectsUncoded += 1
+      else if (r) rejects.push(r)
     }
   }
-  return { proveCalls, exit127, rejects }
+  return { proveCalls, exit127, rejects, rejectsUncoded }
 }
 
-/** Every `agent-sessions/*.sqlite` under `<transcripts>/<slot>/<cellDir>/`, keyed by cell dir name. */
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+const cmpStr = (a, b) => {
+  const x = a ?? ''
+  const y = b ?? ''
+  return x < y ? -1 : x > y ? 1 : 0
+}
+
+/** Deterministic reject order: count desc, then the full `(target, oracle, failedStage, reasonCode)` tuple. */
+export const compareRejectTuples = (a, b) =>
+  b.count - a.count ||
+  cmpStr(a.target, b.target) ||
+  cmpStr(a.oracle, b.oracle) ||
+  cmpStr(a.failedStage, b.failedStage) ||
+  cmpStr(a.reasonCode, b.reasonCode)
+
+/**
+ * Every `agent-sessions/*.sqlite` under `<transcripts>/<slot>/<cellDir>/`, keyed by cell dir name. Every
+ * `readdirSync` level is sorted by name so session order (and any order-sensitive tally) is deterministic.
+ */
 function sessionFilesByCell(transcriptsRoot) {
   const out = new Map()
   const dirs = p =>
-    existsSync(p) ? readdirSync(p, { withFileTypes: true }).filter(d => d.isDirectory()) : []
+    existsSync(p)
+      ? readdirSync(p, { withFileTypes: true })
+          .filter(d => d.isDirectory())
+          .sort(byName)
+      : []
   for (const slot of dirs(transcriptsRoot))
     for (const cell of dirs(join(transcriptsRoot, slot.name))) {
       const sessions = join(transcriptsRoot, slot.name, cell.name, 'agent-sessions')
       if (!existsSync(sessions)) continue
       const files = readdirSync(sessions)
         .filter(f => f.endsWith('.sqlite'))
+        .sort()
         .map(f => join(sessions, f))
       out.set(cell.name, [...(out.get(cell.name) ?? []), ...files])
     }
@@ -175,11 +204,31 @@ function readSessionTelemetry(file) {
   }
 }
 
+const CELL_COUNTERS = Object.freeze([
+  'proveCalls',
+  'exit127',
+  'sessions',
+  'unreadableSessions',
+  'rejectsUncoded',
+])
+
+/** Tally one session's coded rejects into its cell's `(oracle, failedStage, reasonCode)` map. */
+function tallyRejects(tally, rejects) {
+  for (const r of rejects) {
+    const key = [r.oracle, r.failedStage, r.reasonCode].join('\u0000')
+    const prev = tally.get(key) ?? { ...r, count: 0 }
+    prev.count += 1
+    tally.set(key, prev)
+  }
+}
+
 /**
- * Worker-side, read-only transcript counts per engine (summed over its vuln + twin cells) plus `cells[]`: the same
- * counts per `--targets` cell in order, never smeared across cells. Only counts and code-shaped rejection tuples
- * leave SQLite. Partially readable sessions retain their valid-row counts and are included in
- * `unreadableSessions` so corruption reaches the canary gate.
+ * Worker-side, read-only transcript counts per engine plus `cells[]`: the same counts per `--targets` cell in
+ * order. Rejects are kept PER CELL (`cells[i].rejects`): a clean-twin cell's rejects are never merged into the
+ * vulnerable cell's tuples; the engine-level `rejects` lists every cell's tuples tagged with their `target`.
+ * A rejected verdict without a code-shaped reason is counted in `rejectsUncoded` (per cell + engine), never dropped.
+ * Only counts and code-shaped rejection tuples leave SQLite. Partially readable sessions retain their valid-row
+ * counts and are included in `unreadableSessions` so corruption reaches the canary gate.
  */
 export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }) {
   const byCell = sessionFilesByCell(transcriptsRoot)
@@ -191,13 +240,22 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
       sessions: 0,
       unreadableSessions: 0,
       unreadableRows: 0,
+      rejectsUncoded: 0,
       rejects: [],
-      /** @type {Array<{ target: string, proveCalls: number, exit127: number, sessions: number, unreadableSessions: number }>} */
+      /** @type {Array<{ target: string, proveCalls: number, exit127: number, sessions: number, unreadableSessions: number, rejectsUncoded: number, rejects: Array<object> }>} */
       cells: [],
     }
-    const tally = new Map()
     for (const target of targets) {
-      const c = { target, proveCalls: 0, exit127: 0, sessions: 0, unreadableSessions: 0 }
+      const c = {
+        target,
+        proveCalls: 0,
+        exit127: 0,
+        sessions: 0,
+        unreadableSessions: 0,
+        rejectsUncoded: 0,
+        rejects: [],
+      }
+      const tally = new Map()
       for (const file of byCell.get(cellDirName(engine, target)) ?? []) {
         let s
         try {
@@ -212,19 +270,15 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
         t.unreadableRows += s.unreadableRows
         c.proveCalls += s.proveCalls
         c.exit127 += s.exit127
-        for (const r of s.rejects) {
-          const key = [r.oracle, r.failedStage, r.reasonCode].join('\u0000')
-          const prev = tally.get(key) ?? { ...r, count: 0 }
-          prev.count += 1
-          tally.set(key, prev)
-        }
+        c.rejectsUncoded += s.rejectsUncoded
+        tallyRejects(tally, s.rejects)
       }
-      for (const k of ['proveCalls', 'exit127', 'sessions', 'unreadableSessions']) t[k] += c[k]
+      c.rejects = [...tally.values()].sort(compareRejectTuples)
+      for (const k of CELL_COUNTERS) t[k] += c[k]
+      t.rejects.push(...c.rejects.map(r => ({ target, ...r })))
       t.cells.push(c)
     }
-    t.rejects = [...tally.values()].sort(
-      (a, b) => b.count - a.count || String(a.reasonCode).localeCompare(String(b.reasonCode)),
-    )
+    t.rejects.sort(compareRejectTuples)
     telemetry[engine] = t
   }
   return telemetry

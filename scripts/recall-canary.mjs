@@ -103,6 +103,18 @@ const LOCAL_HOSTS = new Set(['local', 'localhost'])
 
 export class CanaryUsageError extends Error {}
 
+/** Structured collect failure: `code` is the code-shaped reason surfaced inside `telemetry_unavailable`. */
+export class CanaryCollectError extends Error {
+  constructor(code, message = code) {
+    super(message)
+    this.code = code
+  }
+}
+
+/** Code-shaped `errorCode` of a failed collect step (never free text or paths). */
+export const collectErrorCodeOf = err =>
+  codeOrNull(err?.code) ?? codeOrNull(err?.name) ?? 'collect_failed'
+
 const csv = v =>
   String(v)
     .split(',')
@@ -395,7 +407,14 @@ export function engineRowsFromRace(raceDoc, plan) {
  * Join scorecard rows with transcript telemetry (null telemetry = unavailable, the gate fails closed).
  * `proveCalls` prefers the host cell counter (`cellProveCalls`) over the transcript count; `proveCallsSource` says which.
  * Each per-cell row gets ITS OWN transcript counts (`transcript`, matched by target; null when not collected).
+ * `topRejects` keeps each tuple's `target` and tags its scheduled `role` (vuln / twin): clean-twin rejects stay
+ * distinguishable and are never merged into the vulnerable cell's tuples. `rejectsUncoded` counts code-less rejects.
  */
+const withRole = (reject, cells) => {
+  const role = cells.find(c => c.target === reject.target)?.role
+  return role ? { ...reject, role } : reject
+}
+
 export function mergeCanaryRows(raceRows, telemetry) {
   return raceRows.map(r => {
     const t = telemetry?.[r.engine] ?? null
@@ -413,7 +432,8 @@ export function mergeCanaryRows(raceRows, telemetry) {
       exit127: t ? t.exit127 : null,
       sessions: t ? t.sessions : null,
       unreadableSessions: t ? t.unreadableSessions : null,
-      topRejects: t ? t.rejects : [],
+      rejectsUncoded: t ? (t.rejectsUncoded ?? 0) : null,
+      topRejects: t ? t.rejects.map(x => withRole(x, r.cells)) : [],
     }
   })
 }
@@ -426,11 +446,12 @@ export function mergeCanaryRows(raceRows, telemetry) {
  * Fail-closed gate: PASS only when every requested engine has a row with `confirmed >= 1`, `twinFp === 0`,
  * `exit127 === 0`, `proveCalls >= 1`, >= 1 readable and 0 unreadable transcript sessions and (with a twin) a
  * twin cell that ran, the race `fairness` block is present with no blocking code, and the `cellBinding`
- * certification (from `engineRowsFromRace`) is present and empty. Each violation is one failure.
+ * certification (from `engineRowsFromRace`) is present and empty. Each violation is one failure. A failed collect
+ * step's code-shaped `collectErrorCode` rides inside every `telemetry_unavailable` failure (`errorCode` + detail).
  */
 export function evaluateCanaryGate(
   rows,
-  { engines, includeCleanTwin = true, fairness, cellBinding } = {},
+  { engines, includeCleanTwin = true, fairness, cellBinding, collectErrorCode = null } = {},
 ) {
   const failures = []
   if (Array.isArray(cellBinding)) failures.push(...cellBinding)
@@ -455,7 +476,13 @@ export function evaluateCanaryGate(
     else if (r.cellErrors > 0)
       fail(engine, 'cell_result_invalid', `failed or malformed cells=${r.cellErrors}`)
     if (r.telemetry !== true) {
-      fail(engine, 'telemetry_unavailable', 'transcript counts unavailable')
+      const why = collectErrorCode ? ` (errorCode=${collectErrorCode})` : ''
+      failures.push({
+        engine,
+        reason: 'telemetry_unavailable',
+        detail: `transcript counts unavailable${why}`,
+        ...(collectErrorCode ? { errorCode: collectErrorCode } : {}),
+      })
       continue
     }
     if (!Number.isInteger(r.sessions) || r.sessions < 1) {
@@ -485,7 +512,7 @@ export function formatCanaryTable(rows, failures = []) {
     const mine = failures.filter(f => f.engine === r.engine).map(f => f.reason)
     const rejects = (r.topRejects ?? [])
       .filter((_, i) => i < TABLE_REJECT_COLUMNS)
-      .map(x => `${x.reasonCode ?? '?'}@${x.failedStage ?? '?'}×${x.count}`)
+      .map(x => `${x.role === 'twin' ? 'twin:' : ''}${x.reasonCode ?? '?'}@${x.failedStage ?? '?'}×${x.count}`)
       .join(', ')
     lines.push(
       `| ${r.engine} | ${show(r.confirmed)} | ${show(r.twinFp)} | ${show(r.proveCalls)} | ${show(r.exit127)} | ` +
@@ -575,7 +602,14 @@ export const defaultCanaryDeps = () => ({
       })
     }
     const r = await runArgv(c.argv)
-    return r.code === 0 ? (lastJsonLine(r.stdout)?.telemetry ?? null) : null
+    if (r.code !== 0)
+      throw new CanaryCollectError(
+        r.error ? `collect_spawn_${codeOrNull(r.error) ?? 'error'}` : `collect_exit_${r.code}`,
+      )
+    const telemetry = lastJsonLine(r.stdout)?.telemetry
+    if (!telemetry || typeof telemetry !== 'object')
+      throw new CanaryCollectError('collect_output_unparseable')
+    return telemetry
   },
   listCassettes: plan =>
     existsSync(plan.cassetteDir)
@@ -656,11 +690,16 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
   }
   report.fairness = canaryFairnessFromRace(raceDoc)
   let telemetry = null
+  let collectErrorCode = null
   try {
     telemetry = await deps.collect(plan)
-  } catch {
-    telemetry = null // fails closed below as telemetry_unavailable for every engine
+    if (!telemetry) collectErrorCode = 'collect_no_telemetry'
+  } catch (err) {
+    // Fails closed below as telemetry_unavailable for every engine, carrying the structured errorCode.
+    telemetry = null
+    collectErrorCode = collectErrorCodeOf(err)
   }
+  report.collectErrorCode = collectErrorCode
   const certified = engineRowsFromRace(raceDoc, plan)
   report.rows = mergeCanaryRows(certified.rows, telemetry)
   const gate = evaluateCanaryGate(report.rows, {
@@ -668,6 +707,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     includeCleanTwin: plan.twin !== null,
     fairness: report.fairness,
     cellBinding: certified.failures,
+    collectErrorCode,
   })
   if (race.code !== 0)
     gate.failures.unshift({

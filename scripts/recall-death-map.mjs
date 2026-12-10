@@ -10,8 +10,12 @@
  * actions, observed tenant headers, agentic 2xx rate, turn spend by tool, and the top rejection reason
  * codes. It never selects request/response bodies, headers, cookies, paths, or event `message` text;
  * every emitted string is a sanitized code (`[A-Za-z0-9_.:-]`, <= 64 chars) or `redacted`.
- * All SQLite access goes through the shared read-only `scripts/lib/sqlite-funnel-reader.mjs`; kernel-input
- * snapshot and verification-lead rejections are always merged with `events` verify rejections.
+ * All SQLite access goes through the shared read-only `scripts/lib/sqlite-funnel-reader.mjs`. Rejections are a
+ * `(stage, oracle, reasonCode)` histogram (`rejectionHistogram`): `events` verify verdicts, kernel-input snapshots
+ * and live verification leads are separate stages, never summed (one attempt lands in all three). `top3Rejections`
+ * and the rejection-wall cliff read the `verify` stage only; `topRejectsByOracle` surfaces each oracle's top rejects.
+ * Confirmed findings use the product `COUNTED_FINDING_FILTER`; `lifecycle` carries completed / failed / checkpoint,
+ * persona-auth degraded / healed, KIS persist-failure and submit_verify_script counters.
  *
  * Ceilings join by EXACT target label only (no substring guessing): `--ub-json` per-app upper bound and
  * `--ground-truth` `kovo.ground-truth/v2` confirmed records (`scripts/lib/ground-truth-schema.mjs`).
@@ -31,7 +35,12 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { groundTruthCeilingsByLabel, loadGroundTruthLedger } from './lib/ground-truth-schema.mjs'
 import { cohortForLabel, isHeldOut, loadManifest } from './lib/oss-corpus-manifest.mjs'
-import { readAgentSessions, readFunnel, sanitizeLabel } from './lib/sqlite-funnel-reader.mjs'
+import {
+  readAgentSessions,
+  readFunnel,
+  REJECTION_STAGES,
+  sanitizeLabel,
+} from './lib/sqlite-funnel-reader.mjs'
 
 export { sanitizeCode } from './lib/sqlite-funnel-reader.mjs'
 
@@ -53,6 +62,31 @@ export const USAGE = `Usage:
 
 class UsageError extends Error {}
 
+const VERIFY_STAGE = REJECTION_STAGES.verify
+
+/** Verify-stage reason codes (summed over oracles WITHIN the stage only) -> top `n`. */
+function verifyStageTop(tuples, n = TOP_N) {
+  const byCode = new Map()
+  for (const t of tuples)
+    if (t.stage === VERIFY_STAGE) byCode.set(t.reasonCode, (byCode.get(t.reasonCode) ?? 0) + t.count)
+  return topEntries(byCode, 'reasonCode', n)
+}
+
+/** Per-oracle top rejects across stages (tuples stay distinct per stage); oracle-less rows are `unattributed`. */
+function topRejectsByOracle(tuples, n = TOP_N) {
+  const groups = new Map()
+  for (const t of tuples) {
+    const oracle = t.oracle ?? 'unattributed'
+    const g = groups.get(oracle) ?? { oracle, total: 0, rejects: [] }
+    g.total += t.count
+    g.rejects.push({ stage: t.stage, reasonCode: t.reasonCode, count: t.count })
+    groups.set(oracle, g)
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.total - a.total || (a.oracle < b.oracle ? -1 : a.oracle > b.oracle ? 1 : 0))
+    .map(g => ({ ...g, rejects: g.rejects.slice(0, n) }))
+}
+
 function topEntries(map, keyName, n = TOP_N) {
   return [...map.entries()]
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
@@ -70,7 +104,7 @@ export async function extractTarget(target, path) {
   return {
     target: sanitizeLabel(target),
     confirmed: f.confirmed,
-    harvested2xxOps: ex?.ops ?? f.harvestEvent ?? 0,
+    harvested2xxOps: ex?.ops ?? f.harvestEvent ?? f.lifecycle.distinct2xxOps ?? 0,
     pairedActions: f.paired,
     sourceOnlyActions: f.sourceOnly,
     pairedActionRatio: actions > 0 ? round3((f.paired ?? 0) / actions) : null,
@@ -78,12 +112,15 @@ export async function extractTarget(target, path) {
     http2xx: ex?.ok ?? null,
     httpTotal: ex?.total ?? null,
     agentic2xxRate: ex && ex.total > 0 ? round3(ex.ok / ex.total) : null,
-    turnsTotal: f.turns ?? (toolCalls > 0 ? toolCalls : 0),
+    turnsTotal: f.turns ?? f.lifecycle.turnsExecuted ?? (toolCalls > 0 ? toolCalls : 0),
     durableTranscriptTurns: transcripts.turns,
     transcriptSessions: transcripts.sessions,
     stageRows: f.stageRows,
     turnSpendByTool: topEntries(f.tools, 'tool'),
-    top3Rejections: topEntries(f.rejections, 'reasonCode'),
+    top3Rejections: verifyStageTop(f.rejections),
+    rejectionHistogram: f.rejections,
+    topRejectsByOracle: topRejectsByOracle(f.rejections),
+    lifecycle: f.lifecycle,
     ubCeiling: null,
     groundTruthCeiling: null,
     cohort: null,
@@ -127,11 +164,29 @@ const ceilingOf = m =>
  */
 function firewallHeldOut(t) {
   if (!isHeldOut(t.cohort)) return t
-  const withheld = { turnSpendByTool: [], top3Rejections: [], triggers: [], cliffReasons: [] }
+  const lifecycle = {
+    ...t.lifecycle,
+    terminationReason: null,
+    failureErrorName: null,
+    personaDegradedReasons: [],
+    kisPersistFailures: [],
+  }
+  const withheld = {
+    turnSpendByTool: [],
+    top3Rejections: [],
+    rejectionHistogram: [],
+    topRejectsByOracle: [],
+    lifecycle,
+    triggers: [],
+    cliffReasons: [],
+  }
   return { ...t, ...withheld, cliffScore: 0, firewalled: true }
 }
 
-/** Per-target trigger evaluation; `cliffScore` (0..3) ranks leverage across targets. */
+/**
+ * Per-target trigger evaluation; `cliffScore` (0..3) ranks leverage across targets. The rejection wall reads
+ * `top3Rejections` = the verify stage only (kernel-input / lead rows of the same attempts never inflate it).
+ */
 export function evaluateTriggers(m) {
   const reasons = []
   let cliffScore = 0
@@ -268,6 +323,17 @@ export function renderMarkdown(report) {
       ? `- RANKED_BOTTLENECK #1: ${b.target} — ${b.cliff} (score=${b.cliffScore})`
       : '- RANKED_BOTTLENECK: none',
   )
+  const oracleLines = report.targets.flatMap(t =>
+    t.topRejectsByOracle.length
+      ? [
+          `- ${t.target}: ${t.topRejectsByOracle
+            .slice(0, TOP_N)
+            .map(g => `${g.oracle}[${g.rejects.map(r => `${r.reasonCode}@${r.stage}:${r.count}`).join(' ')}]`)
+            .join('; ')}`,
+        ]
+      : [],
+  )
+  if (oracleLines.length) lines.push('', '**Per-oracle top rejects**', ...oracleLines)
   if (report.truncated) lines.push('- note: discovery truncated (walk depth / DB ceiling hit)')
   if (lines.length > MAX_MARKDOWN_LINES) {
     const keep = lines.slice(0, MAX_MARKDOWN_LINES - 1)

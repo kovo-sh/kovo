@@ -6,6 +6,10 @@
  * request/response bodies, headers, cookies, paths, event `message` text, or transcript content;
  * every emitted string is a code (`[A-Za-z0-9_.:-]`, <= 64 chars) or `redacted`. Every table read
  * is schema-probed first, so older / partial data dirs degrade to `null` instead of throwing.
+ *
+ * Rejections are a `(stage, oracle, reasonCode)` histogram: `events` verify verdicts, `kernel_input_snapshots` and
+ * live `verification_leads` are separate stages (one attempt lands in all three, so they are never summed).
+ * Confirmed findings use the product's `COUNTED_FINDING_FILTER`; leads use the live-lead filter.
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -86,13 +90,118 @@ function tableColumns(db, table) {
 const countRows = (db, table) =>
   tableColumns(db, table) ? db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n : null
 
-/** Only `kind` + `detail` are read; `message` is never selected. */
+/**
+ * Structured lifecycle / verify event kinds (only `kind` + `detail` are read; `message` is never selected).
+ * Producers: `engine/coding-swarm/index.ts` (completed / failed), `seam-kernel-port.ts` (verify_result),
+ * `boundary/transport/persona-auth-custody.ts` (persona_auth.*), `verify/replay/live-kis-sink.ts` (kis.persist_failed).
+ */
+export const FUNNEL_EVENT_KINDS = Object.freeze([
+  'session.static_surface.built',
+  'phase0.completed',
+  'autorize.ledger.tenant_headers_hydrated',
+  'v9.option7.verify_result',
+  'v9.option7.submit_verify_script',
+  'v9.option7.completed',
+  'v9.option7.failed',
+  'v9.option7.counters_checkpoint',
+  'broker.persona_auth.degraded',
+  'broker.persona_auth.healed',
+  'v11.kis.persist_failed',
+])
+
 const EVENT_KINDS_SQL = `SELECT kind, detail FROM events
-  WHERE kind IN ('session.static_surface.built', 'phase0.completed', 'autorize.ledger.tenant_headers_hydrated',
-    'v9.option7.verify_result')
+  WHERE kind IN (${FUNNEL_EVENT_KINDS.map(k => `'${k}'`).join(', ')})
     OR kind LIKE 'autorize.harvest.%'
     OR (json_valid(detail) AND (json_extract(detail, '$.tool') IS NOT NULL
-      OR json_extract(detail, '$.toolName') IS NOT NULL))`
+      OR json_extract(detail, '$.toolName') IS NOT NULL))
+  ORDER BY rowid`
+
+/** Rejection stages: each source table / event kind is its own histogram (never summed into one map). */
+export const REJECTION_STAGES = Object.freeze({
+  verify: 'verify',
+  submitVerifyScript: 'submit_verify_script',
+  kernelInput: 'kernel_input',
+  lead: 'lead',
+})
+
+/** Code of a verify rejection; a rejection without any structured code is `uncoded` (never dropped). */
+const rejectCodeOf = d =>
+  sanitizeCode(d.errorCode ?? leadingCode(d.reason) ?? d.rejectedBy ?? 'uncoded')
+
+const isRejectedVerdict = d =>
+  d.confirmed !== true && d.verified !== true && d.outcome !== 'confirmed'
+
+/** One histogram cell per `(stage, oracle, reasonCode)`; oracle `null` when the producer did not carry one. */
+function bumpRejection(hist, stage, oracle, reasonCode, by = 1) {
+  const o = oracle === null || oracle === undefined ? null : sanitizeCode(oracle)
+  const key = [stage, o ?? '', reasonCode].join('\u0000')
+  const prev = hist.get(key) ?? { stage, oracle: o, reasonCode, count: 0 }
+  prev.count += by
+  hist.set(key, prev)
+}
+
+function newLifecycle() {
+  return {
+    completed: 0,
+    failed: 0,
+    countersCheckpoints: 0,
+    submitVerifyScripts: 0,
+    personaAuthDegraded: 0,
+    personaAuthHealed: 0,
+    kisPersistFailed: 0,
+    terminationReason: null,
+    failureErrorName: null,
+    engineConfirmed: null,
+    distinct2xxOps: null,
+    turnsExecuted: null,
+    probes: null,
+    personaDegradedReasons: new Map(),
+    kisPersistFailures: new Map(),
+  }
+}
+
+function readLifecycle(kind, d, acc) {
+  const lc = acc.lifecycle
+  if (kind === 'v9.option7.completed' || kind === 'v9.option7.failed') {
+    if (kind === 'v9.option7.completed') {
+      lc.completed += 1
+      lc.terminationReason = sanitizeCode(d.terminationReason) ?? lc.terminationReason
+      lc.distinct2xxOps = maxOf(lc.distinct2xxOps, num(d.distinct2xxOps))
+      lc.turnsExecuted = maxOf(lc.turnsExecuted, num(d.turnsExecuted) ?? num(d.engineTurnsUsed))
+    } else {
+      lc.failed += 1
+      lc.failureErrorName = sanitizeCode(d.errorName) ?? lc.failureErrorName
+    }
+    lc.engineConfirmed = maxOf(lc.engineConfirmed, num(d.confirmedCount))
+    lc.probes = maxOf(lc.probes, num(d.probes))
+  } else if (kind === 'v9.option7.counters_checkpoint') {
+    lc.countersCheckpoints += 1
+    lc.probes = maxOf(lc.probes, num(d.probes))
+    lc.turnsExecuted = maxOf(lc.turnsExecuted, num(d.turnsExecuted) ?? num(d.engineTurnsUsed))
+  } else if (kind === 'broker.persona_auth.degraded') {
+    lc.personaAuthDegraded += 1
+    bump(lc.personaDegradedReasons, sanitizeCode(leadingCode(d.reason) ?? 'uncoded'))
+  } else if (kind === 'broker.persona_auth.healed') {
+    lc.personaAuthHealed += 1
+  } else if (kind === 'v11.kis.persist_failed') {
+    lc.kisPersistFailed += 1
+    bumpRejection(
+      lc.kisPersistFailures,
+      'kis_persist',
+      d.oracle,
+      sanitizeCode(leadingCode(d.reason) ?? 'uncoded'),
+    )
+  } else if (kind === 'v9.option7.submit_verify_script') {
+    lc.submitVerifyScripts += 1
+    if (isRejectedVerdict(d))
+      bumpRejection(
+        acc.rejections,
+        REJECTION_STAGES.submitVerifyScript,
+        d.oracleId ?? d.oracle,
+        rejectCodeOf(d),
+      )
+  }
+}
 
 function readEvents(db, acc) {
   const cols = tableColumns(db, 'events')
@@ -118,32 +227,40 @@ function readEvents(db, acc) {
     } else if (kind.startsWith('autorize.harvest.')) {
       if (/2xx|harvested|ops/.test(kind))
         acc.harvestEvent = maxOf(acc.harvestEvent, num(d.count) ?? num(d.value) ?? num(d.n))
-    }
-    if (
-      kind === 'v9.option7.verify_result' &&
-      d.confirmed !== true &&
-      d.verified !== true &&
-      d.outcome !== 'confirmed'
-    ) {
-      const code = sanitizeCode(
-        d.errorCode ?? leadingCode(d.reason) ?? d.rejectedBy ?? d.failedStage ?? 'unknown',
-      )
-      bump(acc.rejections, code)
-    }
+    } else if (kind === 'v9.option7.verify_result') {
+      if (isRejectedVerdict(d))
+        bumpRejection(acc.rejections, REJECTION_STAGES.verify, d.oracleId ?? d.oracle, rejectCodeOf(d))
+    } else readLifecycle(kind, d, acc)
     const tool = d.tool ?? d.toolName
     if (typeof tool === 'string') bump(acc.tools, sanitizeCode(tool))
   }
 }
 
+/** `storage/repos/telemetry-settings.ts` counted-finding filter (superseded + triaged false positives excluded). */
+export const COUNTED_FINDING_FILTER =
+  "superseded_by_finding_id IS NULL AND triage_status != 'false_positive'"
+/** Live verification leads: not superseded by a confirmed finding and not dismissed by the operator. */
+export const LIVE_LEAD_FILTER =
+  "superseded_by_finding_id IS NULL AND operator_disposition != 'dismissed'"
+
+/** The counted-finding filter, applied when the (older / partial) schema carries its columns. */
+const countedFindingClause = cols =>
+  cols.has('superseded_by_finding_id') && cols.has('triage_status')
+    ? ` AND ${COUNTED_FINDING_FILTER}`
+    : ''
+
 function readFindings(db) {
   const cols = tableColumns(db, 'findings')
   if (!cols) return 0
+  const counted = countedFindingClause(cols)
   if (cols.has('status'))
-    return db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE status = 'confirmed'`).get().n
+    return db
+      .prepare(`SELECT COUNT(*) AS n FROM findings WHERE status = 'confirmed'${counted}`)
+      .get().n
   if (cols.has('finding'))
     return db
       .prepare(
-        `SELECT COUNT(*) AS n FROM findings WHERE json_extract(finding, '$.status') = 'confirmed'`,
+        `SELECT COUNT(*) AS n FROM findings WHERE json_extract(finding, '$.status') = 'confirmed'${counted}`,
       )
       .get().n
   return 0
@@ -184,25 +301,61 @@ function readTurns(db) {
 }
 
 /**
- * Kernel-input snapshots + verification-lead rejections. Always merged into `rejections`
- * (never skipped when `events` already carried verify rejections: each table is its own stage).
+ * Kernel-input snapshot + live verification-lead rejections, each in its OWN stage of the histogram: one rejected
+ * attempt typically lands in `events` (verify), `kernel_input_snapshots` and `verification_leads` at once, so the
+ * stages are never summed into one reason count. Dismissed / superseded leads are not live and are skipped.
  */
-function readStageRejections(db, rejections) {
+function readStageRejections(db, hist) {
   const kis = tableColumns(db, 'kernel_input_snapshots')
-  if (kis?.has('reason_code') && kis.has('outcome')) {
+  if (kis?.has('outcome')) {
+    const oracle = kis.has('oracle') ? 'oracle' : 'NULL'
+    const code = kis.has('reason_code') ? 'reason_code' : 'NULL'
     const rows = db
-      .prepare(`SELECT reason_code AS code, COUNT(*) AS n FROM kernel_input_snapshots
-      WHERE outcome <> 'confirmed' AND reason_code IS NOT NULL GROUP BY reason_code`)
+      .prepare(`SELECT ${oracle} AS oracle, ${code} AS code, COUNT(*) AS n FROM kernel_input_snapshots
+      WHERE outcome <> 'confirmed' GROUP BY 1, 2`)
       .all()
-    for (const r of rows) bump(rejections, sanitizeCode(r.code), r.n)
+    for (const r of rows)
+      bumpRejection(hist, REJECTION_STAGES.kernelInput, r.oracle, sanitizeCode(r.code ?? 'uncoded'), r.n)
   }
   const leads = tableColumns(db, 'verification_leads')
   if (leads?.has('reject_code')) {
+    const live =
+      leads.has('superseded_by_finding_id') && leads.has('operator_disposition')
+        ? ` AND ${LIVE_LEAD_FILTER}`
+        : ''
+    const oracle = leads.has('oracle') ? 'oracle' : 'NULL'
     const rows = db
-      .prepare(`SELECT reject_code AS code, COUNT(*) AS n FROM verification_leads
-      WHERE reject_code IS NOT NULL GROUP BY reject_code`)
+      .prepare(`SELECT ${oracle} AS oracle, reject_code AS code, COUNT(*) AS n FROM verification_leads
+      WHERE reject_code IS NOT NULL${live} GROUP BY 1, 2`)
       .all()
-    for (const r of rows) bump(rejections, sanitizeCode(r.code), r.n)
+    for (const r of rows)
+      bumpRejection(hist, REJECTION_STAGES.lead, r.oracle, sanitizeCode(r.code), r.n)
+  }
+}
+
+const cmpStr = (a, b) => {
+  const x = a ?? ''
+  const y = b ?? ''
+  return x < y ? -1 : x > y ? 1 : 0
+}
+
+/** Deterministic histogram order: count desc, then the full `(stage, oracle, reasonCode)` tuple. */
+export const compareRejectionTuples = (a, b) =>
+  b.count - a.count ||
+  cmpStr(a.stage, b.stage) ||
+  cmpStr(a.oracle, b.oracle) ||
+  cmpStr(a.reasonCode, b.reasonCode)
+
+const sortedTuples = hist => [...hist.values()].sort(compareRejectionTuples)
+
+function finishLifecycle(lc) {
+  const { personaDegradedReasons, kisPersistFailures, ...counts } = lc
+  return {
+    ...counts,
+    personaDegradedReasons: [...personaDegradedReasons.entries()]
+      .sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]))
+      .map(([reasonCode, count]) => ({ reasonCode, count })),
+    kisPersistFailures: sortedTuples(kisPersistFailures),
   }
 }
 
@@ -244,12 +397,15 @@ export async function readFunnel(path) {
       harvestEvent: null,
       rejections: new Map(),
       tools: new Map(),
+      lifecycle: newLifecycle(),
     }
     const confirmed = readFindings(db)
     readEvents(db, acc)
     readStageRejections(db, acc.rejections)
     return {
       ...acc,
+      rejections: sortedTuples(acc.rejections),
+      lifecycle: finishLifecycle(acc.lifecycle),
       confirmed,
       exchanges: readExchanges(db),
       turns: readTurns(db),
