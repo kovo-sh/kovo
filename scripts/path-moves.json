@@ -94,7 +94,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "f850d5dd3d27e1479af071690757d03cea8eed026a57f75f8620056e8f83ea15"
+      "astFingerprint": "74d7aded8859cdf6aa076774f510a592d7759f7afc7f45eb9b557c3217d59c24"
     },
     {
       "from": "src/passive-dns.ts",
