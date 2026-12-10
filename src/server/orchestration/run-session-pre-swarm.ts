@@ -3,7 +3,8 @@
  *
  * BOTH turn sources (`agentic` and `--no-llm`) run this exact pipeline BEFORE `TurnSource.drive()` hands off, over the
  * frames already captured into the run's Plane-1 `CapturedWireVault` (the host never pre-synthesizes seed traffic):
- *   1. `session.entityFactory.learnFromVault(vault)` + `autorize.ledger.tenant_headers_hydrated` telemetry;
+ *   1. seed the Plane-1 capture + live role-denial ledger from the vault (truncated frames are counted, never seeded;
+ *      `learnFromVault` + `tenant_headers_hydrated` already run once at session open in `run-session.ts`);
  *   2. `executeAutorizeReplay` over `CapturedWireVault` with REQUIRED `personas` + `allowedOrigins`
  *      (`assertNoCrossTenantSelfGrant` always active);
  *   3. `verifyPlane1Anomalies` (`run-session-plane1-verify.ts`): every anomaly is host-adjudicated through the ONE
@@ -277,24 +278,15 @@ async function runPreSwarmStageBody(
   const capture = new Plane1ExchangeCapture()
   const transport = capture.wrap(autorizeSessionTransport(session, executed, { signal, onRequest }))
   const vault = graph.capturedWireVault
-  const observedTenantHeaders = session.personaLedger.listTenantHeaders()
-  if (observedTenantHeaders.length > 0) {
-    onEvent(
-      'autorize.ledger.tenant_headers_hydrated',
-      `Hydrated ${observedTenantHeaders.length} tenant-context header(s) into PersonaObjectLedger.`,
-      {
-        observed: observedTenantHeaders.length,
-        count: observedTenantHeaders.length,
-        headerNames: [...new Set(observedTenantHeaders.map(h => h.headerName))].sort(),
-      },
-    )
-  }
-  session.entityFactory.learnFromVault({
-    listTemplates: () => vault.listTemplates(),
-  })
-  // Seed Plane-1 capture (so vault `ids.owner` resolves into the transcript) and the live role-denial ledger.
+  // Seed Plane-1 capture (so vault `ids.owner` resolves into the transcript) and the live role-denial ledger. A frame
+  // whose response body the vault truncated is never seeded (partial transcript) and is counted, never silently dropped.
+  let seedSkippedTruncated = 0
   for (const frame of vault.listReplayable()) {
-    if (!frame.hostExchangeId || frame.responseBodyTruncated) continue
+    if (!frame.hostExchangeId) continue
+    if (frame.responseBodyTruncated) {
+      seedSkippedTruncated += 1
+      continue
+    }
     capture.seed({
       exchangeId: frame.hostExchangeId,
       origin: frame.origin,
@@ -326,6 +318,12 @@ async function runPreSwarmStageBody(
       responseBody: frame.rawResponseBody,
     })
   }
+  if (seedSkippedTruncated > 0)
+    onEvent(
+      'pre_swarm.seed_skipped_truncated',
+      `Pre-swarm skipped ${seedSkippedTruncated} truncated vault frame(s) when seeding the Plane-1 transcript.`,
+      { skipped: seedSkippedTruncated },
+    )
 
   const replay =
     vault.listReplayable().length > 0
@@ -459,6 +457,7 @@ async function runPreSwarmStageBody(
     confirmed: confirm.confirmed.length,
     dossiers: session.autorizeDossiers.length,
     rejected: confirm.rejected,
+    seedSkippedTruncated,
     setupWriteExchanges: autorizeConfirm?.setupWriteExchanges ?? 0,
     choreographedExchanges: autorizeConfirm?.choreographedExchanges ?? 0,
     fixtureMintsOk: factoryCounters['fixture.mints_ok'],

@@ -23,6 +23,71 @@ import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
 import { settleRunSessionLeads } from './run-session-leads.ts'
 
+/** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
+type CloseStep =
+  | 'dispose_clones'
+  | 'stop_refreshers'
+  | 'settle_worker'
+  | 'release_live_claim'
+  | 'record_origin_coverage'
+  | 'breaker_counters_event'
+  | 'count_persisted_frontier'
+  | 'read_run_status'
+  | 'persist_threat_model'
+  | 'close_sweep'
+  | 'settle_seeded_steps'
+  | 'settle_run_status'
+  | 'session_closed_event'
+  | 'close_unsettled_run'
+
+/**
+ * Report a failed close step as a secret-free `seam.close.step_failed` run event. When the store itself is closed the
+ * failure surfaces as one `process.emitWarning` (code `KOVO_SESSION_CLOSE`) instead of vanishing.
+ */
+function reportCloseStepFailure(
+  storage: LiveRunGraph['storage'],
+  runId: string,
+  assignmentId: string | null,
+  step: CloseStep,
+  err: unknown,
+): void {
+  const errorName = err instanceof Error ? err.name : typeof err
+  try {
+    storage.event(runId, 'seam.close.step_failed', `Run session close step ${step} failed.`, {
+      ...(assignmentId !== null ? { assignmentId } : {}),
+      step,
+      errorName,
+    })
+  } catch (eventErr) {
+    const sinkError = eventErr instanceof Error ? eventErr.name : typeof eventErr
+    process.emitWarning(
+      `Run session close step ${step} failed (${errorName}); run event sink unavailable (${sinkError}).`,
+      { code: 'KOVO_SESSION_CLOSE' },
+    )
+  }
+}
+
+/** Run `fn` as close step `step`: a throw is reported + counted (`failed`) and yields `undefined`; close continues. */
+type CloseStepGuard = <T>(step: CloseStep, fn: () => T) => T | undefined
+
+function closeStepGuard(
+  storage: LiveRunGraph['storage'],
+  runId: string,
+  assignmentId: string,
+): { readonly guard: CloseStepGuard; readonly failed: readonly CloseStep[] } {
+  const failed: CloseStep[] = []
+  const guard: CloseStepGuard = (step, fn) => {
+    try {
+      return fn()
+    } catch (err) {
+      failed.push(step)
+      reportCloseStepFailure(storage, runId, assignmentId, step, err)
+      return undefined
+    }
+  }
+  return { guard, failed }
+}
+
 /** ONE finalizer for both turn sources: world state, clones, refreshers, worker, claim, coverage, seeded steps, run status. */
 export function closeRunSession(
   session: RunSession,
@@ -32,18 +97,11 @@ export function closeRunSession(
 ): void {
   const { graph, run, assignment, secrets } = session
   const { storage } = graph
+  const { guard, failed } = closeStepGuard(storage, run.id, assignment.id)
   releaseV9RunWorldState(run.id, session.wireCatalog)
-  try {
-    disposeClones()
-  } catch {
-    /* ignore */
-  }
-  try {
-    graph.personaAuth.stopRunRefreshers(run.id)
-  } catch {
-    /* ignore */
-  }
-  try {
+  guard('dispose_clones', disposeClones)
+  guard('stop_refreshers', () => graph.personaAuth.stopRunRefreshers(run.id))
+  guard('settle_worker', () => {
     const existing = storage.worker(assignment.id)
     const terminal =
       existing !== undefined &&
@@ -60,19 +118,11 @@ export function closeRunSession(
         outcome: input.workerOutcome,
       })
     else if (input.turnsUsed > 0) storage.updateWorker(assignment.id, turns)
-  } catch {
-    /* ignore */
-  }
-  try {
-    releaseLiveClaim?.()
-  } catch {
-    /* ignore */
-  }
-  try {
-    recordV9OriginCoverage(graph, run, assignment, graph.originBudgetBreaker, secrets)
-  } catch {
-    /* ignore if closed */
-  }
+  })
+  if (releaseLiveClaim) guard('release_live_claim', releaseLiveClaim)
+  guard('record_origin_coverage', () =>
+    recordV9OriginCoverage(graph, run, assignment, graph.originBudgetBreaker, secrets),
+  )
   graph.trace.count(
     'seam.breaker.observed',
     graph.originBudgetBreaker
@@ -80,63 +130,57 @@ export function closeRunSession(
       .reduce((n, st) => n + st.responses + st.timeouts + st.throttled, 0),
   )
   // SE-11: tarpit-exempt slow completions, route-scoped 429 deferrals and half-open recoveries reach the run event log.
-  try {
+  guard('breaker_counters_event', () =>
     storage.event(run.id, 'broker.origin_breaker_counters', 'Per-run origin breaker counters.', {
       workerId: assignment.id,
       ...graph.originBudgetBreaker.counters(),
-    })
-  } catch {
-    /* ignore if closed */
-  }
-  graph.trace.count('seam.frontier.persisted', countPersistedFrontier(graph))
-  let settleSeeded = false
-  try {
-    settleSeeded = storage.run(run.id).status === 'running' && input.runStatus !== 'budget_paused'
-  } catch {
-    /* ignore */
-  }
+    }),
+  )
+  graph.trace.count(
+    'seam.frontier.persisted',
+    guard('count_persisted_frontier', () => countPersistedFrontier(graph)) ?? 0,
+  )
+  const settleSeeded =
+    guard(
+      'read_run_status',
+      () => storage.run(run.id).status === 'running' && input.runStatus !== 'budget_paused',
+    ) ?? false
   const threat = input.threatModel
-  try {
-    if (threat)
+  if (threat)
+    guard('persist_threat_model', () =>
       persistV9ThreatModel(
         storage,
         run,
         threat.assets,
         session.approvedCandidateOrigins,
         threat.confirmedOrigins,
-      )
-  } catch {
-    /* advisory */
-  }
+      ),
+    )
   const sweep = input.sweep
-  try {
-    if (sweep) {
+  if (sweep)
+    guard('close_sweep', () => {
       noteSweepCandidateAttempts(session.coverage, session.autorizeDossiers)
       session.coverage.closeSweep(session.approvedCandidateOrigins, [...sweep.exchanges], {
         completed: sweep.completed,
         terminationReason: sweep.terminationReason,
       })
-    }
-  } catch {
-    /* advisory */
-  }
-  try {
-    if (settleSeeded) settleV9SeededSteps(storage, run, assignment.id, threat?.assets ?? null)
-  } catch {
-    /* advisory */
-  }
+    })
+  if (settleSeeded)
+    guard('settle_seeded_steps', () =>
+      settleV9SeededSteps(storage, run, assignment.id, threat?.assets ?? null),
+    )
   // C19 W1 (C19-E2..E5): every worker settled; flush + admit + persist review leads BEFORE the report is written.
   settleRunSessionLeads(graph, run, session.reviewLeadEscrow)
   if (input.runStatus) {
+    const runStatus = input.runStatus
     const coverageSummary = summarizeRunCoverage(session)
-    if (
-      settleRunStatus(session, input.runStatus, input.partialReport, coverageSummary) &&
-      coverageSummary
+    const settled = guard('settle_run_status', () =>
+      settleRunStatus(session, runStatus, input.partialReport, coverageSummary),
     )
-      graph.trace.count('seam.coverage_summary.persisted')
+    if (settled && coverageSummary) graph.trace.count('seam.coverage_summary.persisted')
   }
   graph.trace.count('seam.session.closed')
-  try {
+  guard('session_closed_event', () =>
     storage.event(
       run.id,
       'seam.session.closed',
@@ -145,11 +189,10 @@ export function closeRunSession(
         assignmentId: assignment.id,
         turnSource: session.turnSource,
         trace: graph.trace.snapshot(),
+        stepsFailed: [...failed],
       },
-    )
-  } catch {
-    /* ignore if closed */
-  }
+    ),
+  )
 }
 
 /** Kernel outcome of one shared pre-swarm candidate (an Autorize dossier) for the sweep coverage ledger. */
@@ -183,16 +226,13 @@ function noteSweepCandidateAttempts(
     coverage.noteAttempt(d.origin, V9_SWEEP_COVERAGE_CATEGORY, dossierCandidateOutcome(d))
 }
 
-/** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); advisory, 0 when unreadable. */
+/** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); a throw is a guarded close step. */
 function countPersistedFrontier(graph: LiveRunGraph): number {
-  let store: FrontierStore | null = null
+  const store = new FrontierStore(graph.frontierStore)
   try {
-    store = new FrontierStore(graph.frontierStore)
     return store.count()
-  } catch {
-    return 0
   } finally {
-    store?.close()
+    store.close()
   }
 }
 
@@ -204,18 +244,19 @@ function summarizeRunCoverage(session: RunSession): RunCoverageSummary | null {
   try {
     return collectRunCoverageSummary(session)
   } catch (err) {
+    const errorName = err instanceof Error ? err.name : typeof err
     try {
       session.graph.storage.event(
         session.run.id,
         'seam.coverage_summary.failed',
         'Run coverage summary could not be built; the report omits it.',
-        {
-          assignmentId: session.assignment.id,
-          errorName: err instanceof Error ? err.name : typeof err,
-        },
+        { assignmentId: session.assignment.id, errorName },
       )
-    } catch {
-      /* ignore if closed */
+    } catch (eventErr) {
+      process.emitWarning(
+        `Run coverage summary failed (${errorName}); run event sink unavailable (${eventErr instanceof Error ? eventErr.name : typeof eventErr}).`,
+        { code: 'KOVO_SESSION_CLOSE' },
+      )
     }
     return null
   }
@@ -231,24 +272,19 @@ function settleRunStatus(
   const { storage } = session.graph
   const runId = session.run.id
   const extras = { coverageSummary }
-  try {
-    return storage.transaction(() => {
-      const fresh = storage.run(runId)
-      if (fresh.status !== 'running') return false
-      if (status !== 'complete') {
-        storage.setStatus(fresh, status)
-        storage.writeReport(storage.run(runId), true, extras)
-        return true
-      }
-      storage.updateRun(runId, { phase: 'complete' })
-      storage.setStatus(storage.run(runId), 'complete')
-      storage.writeReport(storage.run(runId), partialReport, extras)
+  return storage.transaction(() => {
+    const fresh = storage.run(runId)
+    if (fresh.status !== 'running') return false
+    if (status !== 'complete') {
+      storage.setStatus(fresh, status)
+      storage.writeReport(storage.run(runId), true, extras)
       return true
-    })
-  } catch {
-    /* ignore if closed */
-    return false
-  }
+    }
+    storage.updateRun(runId, { phase: 'complete' })
+    storage.setStatus(storage.run(runId), 'complete')
+    storage.writeReport(storage.run(runId), partialReport, extras)
+    return true
+  })
 }
 
 /**
@@ -274,7 +310,7 @@ export function closeUnsettledRun(
       storage.setStatus(current, 'failed')
       storage.writeReport(storage.run(runId), true)
     })
-  } catch {
-    /* store closed */
+  } catch (err) {
+    reportCloseStepFailure(storage, runId, null, 'close_unsettled_run', err)
   }
 }

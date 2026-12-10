@@ -129,7 +129,18 @@ export function autorizeSessionTransport(
         responseBody: stripNamedSecrets(res.body ?? '', secrets),
         hostExchangeId: saved.id,
       }
-    } catch {
+    } catch (err) {
+      // A faulted broker send is a typed, counted unsent arm (never a silent `null`).
+      emit(
+        'pre_swarm.send_failed',
+        'Pre-swarm brokered send failed; the arm is treated as unsent.',
+        {
+          errorName: err instanceof Error ? err.name : typeof err,
+          method: normalizeHttpMethod(req.method),
+          origin: req.origin,
+          aborted: signal.aborted,
+        },
+      )
       return null
     }
   }
