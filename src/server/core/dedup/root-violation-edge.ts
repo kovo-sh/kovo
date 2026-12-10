@@ -21,7 +21,6 @@ import { isRedactionCandidateHeader } from '../http/credential-headers.ts'
 import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
-import { isSharedUtilityRoute } from './origin-policy.ts'
 import type { VerifyTranscriptLike } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
 
@@ -82,9 +81,28 @@ const IMPACT_TIER_BY_CANONICAL_CWE: ReadonlyMap<string, number> = new Map([
   ['CWE-639', 2],
 ])
 
-/** True for shared auth/session/utility routes (`isSharedUtilityRoute`) that never make a shared root by themselves. */
+/** Single-segment shared auth/session/health endpoints (after an optional `/api` / `/vN` mount prefix). */
+const SHARED_AUTH_LEAF_SEGMENTS: ReadonlySet<string> = new Set(['login', 'logout', 'me', 'health', 'healthz', 'token', 'session'])
+/** Second segments under `/auth` that stay a shared auth step (`/auth` alone is shared too). */
+const SHARED_AUTH_STEP_SEGMENTS: ReadonlySet<string> = new Set(['login', 'logout', 'callback', 'token', 'session', 'me', 'refresh'])
+const VERSION_SEGMENT_RE = /^v\d+$/
+
+/**
+ * True ONLY for exact shared auth/session/health endpoints (`/login`, `/api/v1/me`, `/oauth/token`, `/auth/callback`,
+ * ...) that never make a shared root or a chain key by themselves. Deliberately narrower than the transparent-proxy
+ * `isSharedUtilityRoute`: data-bearing trees (`/public/**`, `/static/**`), root, and status routes stay non-generic.
+ */
 export function isGenericSharedAuthOrUtilityEndpoint(normalizedEndpoint: string): boolean {
-  return normalizedEndpoint.trim() !== '' && isSharedUtilityRoute(normalizedEndpoint.trim())
+  const trimmed = normalizedEndpoint.trim().toLowerCase()
+  if (!trimmed.startsWith('/')) return false
+  const segs = trimmed.replace(/\/+$/, '').split('/').slice(1)
+  if (segs[0] === 'api' || VERSION_SEGMENT_RE.test(segs[0] ?? '')) segs.shift()
+  if (VERSION_SEGMENT_RE.test(segs[0] ?? '')) segs.shift()
+  const [head, step, ...rest] = segs
+  if (!head || rest.length > 0) return false
+  if (head === 'auth') return step === undefined || SHARED_AUTH_STEP_SEGMENTS.has(step)
+  if (head === 'oauth') return step === 'token'
+  return step === undefined && SHARED_AUTH_LEAF_SEGMENTS.has(head)
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
