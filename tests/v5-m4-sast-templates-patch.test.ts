@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { parseDependencyManifests } from '../src/server/cve-broker.ts'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import {
   loadSafeTemplates,
@@ -131,7 +130,7 @@ test('M4-T6: Gates 4 and 6 never pass offline; a route-disabling patch is never 
 // M4-T8: Unified tech fingerprint (live + manifests) & SCA correlation
 // ============================================================================
 
-test('M4-T8: tech tags unify live headers with mounted manifests; SCA advisories cover Python/Java/Go/Ruby', async () => {
+test('M4-T8: tech tags unify live headers with mounted manifests', async () => {
   const live = techTagsFromResponse({ 'x-powered-by': 'Next.js 14.2.0', server: 'nginx/1.25' }, '<div id="__next">shell</div>')
   const repo = techTagsFromManifests([
     { name: 'package.json', content: JSON.stringify({ dependencies: { express: '4.18.2', next: '14.2.0' } }) },
@@ -144,16 +143,4 @@ test('M4-T8: tech tags unify live headers with mounted manifests; SCA advisories
   for (const expected of ['nextjs', 'express', 'django', 'fastapi', 'go', 'springboot', 'rails']) {
     assert.ok(merged.includes(expected), `expected merged tech tag ${expected}, got ${merged.join(',')}`)
   }
-
-  const manifests = [
-    { name: 'backend/requirements.txt', content: 'django==4.0.1\n' },
-    { name: 'services/api/pom.xml', content: '<dependency><artifactId>spring-core</artifactId><version>6.0.10</version></dependency>' },
-    { name: 'cmd/app/go.mod', content: 'require github.com/gin-gonic/gin v1.8.0\n' },
-    { name: 'web/Gemfile', content: "gem 'rails', '7.0.4'\n" },
-  ]
-  const deps = parseDependencyManifests(manifests)
-  assert.ok(deps.some(d => d.ecosystem === 'PyPI' && d.package === 'django' && d.version === '4.0.1'))
-  assert.ok(deps.some(d => d.ecosystem === 'Maven' && d.package === 'spring-core'))
-  assert.ok(deps.some(d => d.ecosystem === 'Go' && d.package.includes('gin-gonic')))
-  assert.ok(deps.some(d => d.ecosystem === 'RubyGems' && d.package === 'rails'))
 })

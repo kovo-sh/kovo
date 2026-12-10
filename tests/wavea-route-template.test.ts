@@ -89,12 +89,9 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
 })
 
 describe('Wave A #2b: origin fallback removal', () => {
-  test('graph-coordinator and exec-recon-planner contain zero default_tenant or target.local literals', () => {
-    const coordinator = readFileSync(resolve(REPO_ROOT, 'src/server/graph-coordinator.ts'), 'utf8')
+  test('exec-recon-planner contains zero default_tenant or target.local literals', () => {
     const planner = readFileSync(resolve(REPO_ROOT, resolveCanonicalPath('src/server/exec-recon-planner.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
 
-    assert.equal(coordinator.includes('default_tenant'), false)
-    assert.equal(coordinator.includes('target.local'), false)
     assert.equal(planner.includes('default_tenant'), false)
   })
 })

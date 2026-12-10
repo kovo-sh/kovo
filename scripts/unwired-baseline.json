@@ -28,12 +28,6 @@
       "disposition": "keep-unwired",
       "ticket": "MEASURED-GATE-SIGNED-SCOPE",
       "reason": "Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands."
-    },
-    {
-      "key": "src/server/qa-anomalies.ts::inspectRunPostCompletionAnomalies",
-      "disposition": "keep-unwired",
-      "ticket": "FOUNDRY-PHASE1B-QA-DOGFOOD",
-      "reason": "Consumed by the extracted qa-dogfood harness (foundry) through the KOVO_WHITEBOX_MODULES qaAnomalies seam; no in-repo caller after Phase 1B."
     }
   ],
   "baselinedExports": [
@@ -52,8 +46,6 @@
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
-    "src/server/cve-broker.ts::parseDependencyManifests",
-    "src/server/cve-broker.ts::parsePomDependencies",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
@@ -62,10 +54,6 @@
     "src/server/engine/verify-reject-leads.ts::settleVerifyFindingRejection",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
     "src/server/github-auth.ts::resolveGithubPatPath",
-    "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
-    "src/server/graph-coordinator.ts::decideNext",
-    "src/server/graph-coordinator.ts::extractChainHops",
-    "src/server/graph-coordinator.ts::formatChainHopsBrief",
     "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
     "src/server/kernel/floor/engine-verdicts.ts::CWE_NUMBER_RE",
     "src/server/kernel/floor/engine-verdicts.ts::CWE_TO_RECEIPT_CLASS",
@@ -97,7 +85,6 @@
     "src/server/probes/context.ts::surfaceParamLocations",
     "src/server/proof-receipt.ts::safeRegexTest",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
-    "src/server/proof-tools.ts::proofToolNames",
     "src/server/public-suffix.ts::publicSuffix",
     "src/server/receipt-export.ts::getReceiptSigningPublicKey",
     "src/server/receipt-export.ts::verifyProofReceiptBundle",
@@ -244,12 +231,6 @@
       "expires": "2026-12-19"
     },
     {
-      "key": "src/server/cve-broker.ts::parsePomDependencies",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
       "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
       "owner": "agents/c21-w1b-swarm-cutover",
       "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
@@ -284,30 +265,6 @@
       "owner": "bitter-lesson-purge",
       "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::decideNext",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::extractChainHops",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::formatChainHopsBrief",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",

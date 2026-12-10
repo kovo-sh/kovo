@@ -29,7 +29,6 @@
     "discovery/providers/phase0-recon.ts": {"NO-SEMANTIC-REGEX": 2},
     "engine/persona-object-ledger.ts": {"NO-SEMANTIC-REGEX": 1},
     "evidence-provenance.ts": {"NO-SEMANTIC-REGEX": 1},
-    "graph-coordinator.ts": {"NO-SEMANTIC-REGEX": 3},
     "host-fact-log.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "kernel/fact-graph/builder.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/fact-graph/predicates.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 2},
