@@ -76,13 +76,6 @@ export const RESUMABLE_NON_TERMINAL_RUN_STATUSES = [
   'budget_paused',
 ] as const satisfies readonly ResumableNonTerminalRunStatus[]
 
-/** Canonical subset of `RESUMABLE_NON_TERMINAL_RUN_STATUSES` defined in `RunStatus`. */
-export const CANONICAL_RESUMABLE_NON_TERMINAL_RUN_STATUSES = [
-  'waiting',
-  'paused',
-  'budget_paused',
-] as const satisfies readonly CanonicalResumableNonTerminalRunStatus[]
-
 /** Every canonical `RunStatus` value defined by `src/domain.ts`, in lifecycle order. */
 export const RUN_STATUSES = [
   'waiting',
@@ -118,20 +111,6 @@ void _assertTerminalActiveDisjoint
 void _assertTerminalResumableDisjoint
 void _assertActiveResumableDisjoint
 
-/**
- * Exhaustive compile-time classification map over every `RunStatus`.
- * Adding a new member to `RunStatus` in `src/domain.ts` forces an explicit entry here.
- */
-export const RUN_STATUS_CLASSIFICATION: Readonly<Record<RunStatus, RunStatusCategory>> = {
-  waiting: 'resumable_non_terminal',
-  running: 'actively_executing',
-  paused: 'resumable_non_terminal',
-  budget_paused: 'resumable_non_terminal',
-  stopped: 'terminal',
-  failed: 'terminal',
-  complete: 'terminal',
-}
-
 /** Exhaustive classifier over canonical `RunStatus` values (compile-time checked via `never`). */
 export function classifyRunStatus(status: RunStatus): RunStatusCategory {
   switch (status) {
@@ -163,10 +142,6 @@ const TERMINAL_RUN_STATUS_SET: ReadonlySet<string> = /*#__PURE__*/ new Set<strin
 
 const ACTIVELY_EXECUTING_RUN_STATUS_SET: ReadonlySet<string> = /*#__PURE__*/ new Set<string>(
   ACTIVELY_EXECUTING_RUN_STATUSES,
-)
-
-const RESUMABLE_NON_TERMINAL_RUN_STATUS_SET: ReadonlySet<string> = /*#__PURE__*/ new Set<string>(
-  RESUMABLE_NON_TERMINAL_RUN_STATUSES,
 )
 
 const NON_TERMINAL_RUN_STATUS_SET: ReadonlySet<string> = /*#__PURE__*/ new Set<string>([
@@ -203,14 +178,6 @@ export function isTerminalRunStatus(status: string | null | undefined): boolean 
 export function isActivelyExecutingRunStatus(status: string | null | undefined): boolean {
   const normalized = normalizeStatus(status)
   return normalized !== null && ACTIVELY_EXECUTING_RUN_STATUS_SET.has(normalized)
-}
-
-/**
- * True for resumable non-terminal run statuses (`'queued'`, `'waiting'`, `'paused'`, `'budget_paused'`).
- */
-export function isResumableNonTerminalRunStatus(status: string | null | undefined): boolean {
-  const normalized = normalizeStatus(status)
-  return normalized !== null && RESUMABLE_NON_TERMINAL_RUN_STATUS_SET.has(normalized)
 }
 
 /**
@@ -392,7 +359,12 @@ export interface DeriveRunActivityInput {
   trackedActiveTasks?: boolean
 }
 
-function toCanonicalRunStatus(status: RunStatus | string | null | undefined): RunStatus {
+/**
+ * Single legacy-alias normalizer for raw run status strings: `'completed'` → `'complete'`,
+ * `'cancelled'`/`'canceled'` → `'stopped'`, `'queued'` → `'waiting'`; empty/unknown → `'stopped'`.
+ * Shared by `deriveRunActivity()` and the UI lifecycle vocabulary (`runLifecycleOf`).
+ */
+export function toCanonicalRunStatus(status: RunStatus | string | null | undefined): RunStatus {
   const normalized = normalizeStatus(status)
   if (!normalized) return 'stopped'
   if (isCanonicalRunStatus(normalized)) return normalized
@@ -475,6 +447,18 @@ export function deriveRunActivity(input: DeriveRunActivityInput): RunActivity {
     hasParkedApprovals,
     blockingReasons,
   }
+}
+
+/**
+ * True when a run is finished for operator controls and workflow views: its lifecycle (the derived
+ * `activity.lifecycle` when present, else the raw status, legacy aliases included) is terminal, or
+ * its phase reached `'complete'`.
+ */
+export function isRunFinished(
+  run: { status: RunStatus | string | null | undefined; phase?: string | null },
+  activity?: Pick<RunActivity, 'lifecycle'> | null,
+): boolean {
+  return isTerminalRunStatus(activity?.lifecycle ?? run.status) || run.phase === 'complete'
 }
 
 /** True when deleting a run requires explicit stop/confirmation (live work OR parked approvals). */
