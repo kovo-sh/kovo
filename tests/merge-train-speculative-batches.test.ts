@@ -6,7 +6,7 @@
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -263,17 +263,19 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     )
   })
 
-  test('real consume cycle: a ticket arriving mid-gate is gated speculatively and lands', async t => {
+  test('real consume cycle: a ticket arriving mid-gate is gated speculatively and lands', t => {
     const env = setupRepo(t, ['agents/a', 'agents/late'])
     env.enqueue('agents/a')
     const marker = join(env.stateDir, 'head-gated')
     const enqueueLate = `${JSON.stringify(process.execPath)} ${JSON.stringify(LIB)} enqueue --branch agents/late --repo ${JSON.stringify(env.repo)}`
     const gateCmd = `if [ ! -e ${marker} ]; then touch ${marker}; ${enqueueLate} >/dev/null; sleep 1.6; fi; exit 0`
-    const child = spawn(
+    const r = spawnSync(
       process.execPath,
       [LIB, 'consume', '--base', 'main', '--remote-gate', 'off'],
       {
         cwd: env.repo,
+        encoding: 'utf8',
+        timeout: 30_000,
         env: {
           ...GIT_ENV,
           KOVO_STATE_DIR: env.stateDir,
@@ -284,15 +286,10 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
           KOVO_MERGE_NO_PUSH: '1',
           KOVO_GATE_CACHE_BYPASS: '1',
         },
-        stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-    let out = ''
-    let err = ''
-    child.stdout.on('data', d => (out += d))
-    child.stderr.on('data', d => (err += d))
-    const code = await new Promise(res => child.on('close', res))
-    assert.equal(code, 0, err)
+    const [out, err] = [r.stdout, r.stderr]
+    assert.equal(r.status, 0, err)
     const parsed = parseMergeBatchResultV1(out)
     assert.ok(parsed.ok, out)
     assert.deepEqual(parsed.value.merged, ['agents/a', 'agents/late'])
