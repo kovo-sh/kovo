@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s) pins for the factual RBAC hints (the white-box premise-gap bridge was retired in C46: the prove host's
  * RBAC settlement auto-resolves a verified route guard itself, pinned in `c46-prove-ergonomics.test.ts`):
- *   - `missingPremiseHint` prints `probe=<METHOD> <template> status=<n>`, `probe_denied_by_target` on 401/403/404, and
- *     an untagged session-liveness step; two `role: 'probe'` steps fail fast with `ambiguous_probe_tag`.
+ *   - `missingPremiseHint` prints raw facts only (`veto=`, `probe=<METHOD> <template> status=<n> typedDenial=`,
+ *     `denialWitnessCount=`, `unresolved=`); two `role: 'probe'` steps fail fast with `ambiguous_probe_tag`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -20,21 +20,25 @@ describe('missing_role_restriction_premise hint facts', () => {
       0,
       null,
     )
-    assert.match(hint, /probe=PATCH \/api\/teams\/\{id\} status=403 denialWitnessCount=0/)
-    assert.match(hint, /probe_denied_by_target — access control enforced, stop retrying/)
+    assert.match(
+      hint,
+      /veto=missing_role_restriction_premise probe=PATCH \/api\/teams\/\{id\} status=403 typedDenial=false denialWitnessCount=0/,
+    )
+    assert.doesNotMatch(hint, /stop retrying|pursue|cannot confirm/)
   })
 
-  it('a 2xx probe carries no denial note; the session-liveness GET is explicitly untagged', () => {
+  it('a 2xx probe prints raw facts only (no recipe prose)', () => {
     const hint = missingPremiseHint(
       reason,
       { method: 'DELETE', template: '/api/teams/{id}', status: 204 },
       1,
-      null,
+      'probe_is_read_operation',
     )
-    assert.match(hint, /probe=DELETE \/api\/teams\/\{id\} status=204/)
-    assert.doesNotMatch(hint, /probe_denied_by_target/)
-    assert.match(hint, /UNTAGGED probe-persona 2xx GET/)
-    assert.match(hint, /never role: "probe"/)
+    assert.equal(
+      hint,
+      `${reason} veto=missing_role_restriction_premise probe=DELETE /api/teams/{id} status=204 typedDenial=false ` +
+        'denialWitnessCount=1 unresolved=probe_is_read_operation',
+    )
   })
 
   it('two role: probe steps fail fast with ambiguous_probe_tag naming both step indices', () => {

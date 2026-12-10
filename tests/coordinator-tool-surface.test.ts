@@ -22,7 +22,10 @@ import {
 import {
   COORDINATOR_SWARM_TOOLS,
   requestsCoordinatorTools,
+  SPAWN_WORKER_PI_TOOL,
+  WAIT_FOR_WORKERS_PI_TOOL,
 } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import type { SwarmWakeReason } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -139,4 +142,21 @@ test('the live driver puts Coordinator tools on the provider wire and counts und
   ])
   assert.equal(metrics.traceCounters?.[COORDINATOR_TURN_COUNTER], 1)
   assert.equal(metrics.traceCounters?.[UNDECLARED_TOOL_DROPPED_COUNTER], 1)
+})
+
+test('wait_for_workers names exactly the SwarmWaitResult fields and wake reasons; spawn_worker brief carries no recipe', () => {
+  const wakeReasons: readonly SwarmWakeReason[] = [
+    'worker_exit',
+    'board_post',
+    'confirmed',
+    'heartbeat',
+  ]
+  const wait = WAIT_FOR_WORKERS_PI_TOOL.description
+  for (const reason of wakeReasons) assert.ok(wait.includes(reason), reason)
+  for (const field of ['wokeOn', 'reports', 'workers']) assert.ok(wait.includes(field), field)
+  assert.doesNotMatch(wait, /slot_unlocked|board events|cursor/)
+  const brief = (
+    SPAWN_WORKER_PI_TOOL.parameters as { properties: { brief: { description: string } } }
+  ).properties.brief.description
+  assert.doesNotMatch(brief, /control_arm|variant_arm|persona|role contrast/)
 })

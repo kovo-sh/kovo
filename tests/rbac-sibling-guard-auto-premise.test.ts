@@ -7,7 +7,7 @@
  *     the guarded sibling) -> CONFIRMED;
  *   - clean twin 1 (the route carries the guard: member 403 on the target) -> REJECTED (`probe_denied_by_target`);
  *   - clean twin 2 (no guarded sibling anywhere: members legitimately allowed) -> REJECTED
- *     (`missing_role_restriction_premise` + a guarded-sibling-witness hint), never an invented premise;
+ *     (`missing_role_restriction_premise` + `auto_guard_anchor_unresolved=`), never an invented premise;
  *   - variants: a vacuous sibling guard (no deny exit) or one in another file binds nothing.
  */
 import assert from 'node:assert/strict'
@@ -230,14 +230,12 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
     assert.equal(res.out.failedStage, 'probe_denied_by_target')
   })
 
-  it('clean twin 2: no guarded sibling (member legitimately allowed) -> REJECTED with a sibling-witness hint', async t => {
+  it('clean twin 2: no guarded sibling (member legitimately allowed) -> REJECTED with the unresolved auto-guard fact', async t => {
     const res = await settle(adminRepo(t, 'open'), round({ memberSibling: 200, probeStatus: 200 }))
     assert.equal(res.out.confirmed, false)
     assert.equal(res.premise, null)
     assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
     assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=no_verified_route_guard/)
-    assert.match(res.out.hint ?? '', /guardAnchor/)
-    assert.match(res.out.hint ?? '', /guarded sibling witness/)
   })
 
   for (const twin of ['vacuous', 'cross_file'] as const) {

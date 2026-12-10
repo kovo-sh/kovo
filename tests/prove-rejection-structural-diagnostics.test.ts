@@ -97,7 +97,7 @@ const MUTATING_PROBE = `
 `
 
 describe('missing_role_restriction_premise names the failed structural check', () => {
-  it('a read probe reports probe_is_read_operation and the white-box guard requirement', async () => {
+  it('a read probe reports the raw probe_is_read_operation fact (no recipe prose)', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
       await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99/settings', role: 'privilegedControl' });
@@ -106,17 +106,23 @@ describe('missing_role_restriction_premise names the failed structural check', (
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.match(out.hint ?? '', /unresolved=probe_is_read_operation\b/)
-    assert.match(out.hint ?? '', /white-box guard premise/)
+    assert.doesNotMatch(
+      out.hint ?? '',
+      /white-box guard premise|stop retrying|pursue|cannot confirm/,
+    )
     assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
   })
 
-  it('a witness for another persona reports no_witness_for_probe_persona and the witness shape', async () => {
+  it('a witness for another persona reports no_witness_for_probe_persona and the raw probe facts', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('viewer')}${MUTATING_PROBE}`)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.match(out.hint ?? '', /unresolved=no_witness_for_probe_persona\b/)
-    assert.match(out.hint ?? '', /sibling resource under the probe path prefix returning 2xx/)
+    assert.match(
+      out.hint ?? '',
+      /veto=missing_role_restriction_premise probe=PUT \/api\/projects\/p_owner_99\/settings status=200/,
+    )
     assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
   })
 

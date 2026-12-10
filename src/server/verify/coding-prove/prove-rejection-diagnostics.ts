@@ -516,17 +516,6 @@ export function literalIdLintOf(
   return out
 }
 
-/** Settlement codes whose usual root cause is persona choreography (anonymous setup / probe, no peer tenant). */
-const PERSONA_CHOREOGRAPHY_CODES: ReadonlySet<string> = new Set([
-  'invalid_tenant_attribution',
-  'unminted_or_untrusted_canary',
-  'missing_cross_tenant_probe',
-  'missing_host_victim_canary',
-  'victim_canary_not_owner_sent',
-  'victim_owner_not_tenant_attributed',
-  'unminted_mutation_canary',
-])
-
 /** Configured run persona metadata the fix hint may name (ids + tenants only, never credentials). */
 export interface ProvePersonaView {
   readonly id: string
@@ -535,9 +524,9 @@ export interface ProvePersonaView {
 }
 
 /**
- * Append the configured authenticated personas (ids + tenants) to a rejected cross-tenant round when its code is a
- * persona-attribution failure or its `probe` tag sits on an unauthenticated exchange. Facts only: the role-slot
- * contract lives in `expectedRoles`; never carries tokens, cookies, or header values.
+ * Append the configured authenticated persona roster (ids + tenants) to every rejected tenancy round, plus whether the
+ * round's `probe`-tagged exchange carried a credential. Facts only: the role-slot contract lives in `expectedRoles`;
+ * never carries tokens, cookies, or header values.
  */
 export function withTenantPersonaHint<
   R extends {
@@ -548,14 +537,18 @@ export function withTenantPersonaHint<
 >(result: R, exchanges: readonly RecordedProveExchange[], personas: Iterable<ProvePersonaView>): R {
   if (result.confirmed) return result
   const probe = exchanges.find(e => e.roleTag === 'probe')
-  const unauthProbe = probe !== undefined && probe.credentialFingerprint === null
-  if (!unauthProbe && !PERSONA_CHOREOGRAPHY_CODES.has(result.reasonCode)) return result
+  const probeAuth =
+    probe === undefined
+      ? 'none'
+      : probe.credentialFingerprint === null
+        ? 'unauthenticated'
+        : 'authenticated'
   const authed = [...personas].filter(p => p.authenticated && p.tenant)
   const listed = authed.map(p => `${p.id} (tenant ${p.tenant})`).join(', ') || 'none'
   const tenants = new Set(authed.map(p => p.tenant)).size
-  const peerNote =
-    tenants < 2 ? '; no two authenticated personas in distinct tenants are configured' : ''
-  const line = `persona fix (${result.reasonCode}): authenticated personas: ${listed}${peerNote}; anonymous is only the public control`
+  const line =
+    `personas (${result.reasonCode}): authenticated=[${listed}] distinctTenants=${tenants} ` +
+    `probeCredential=${probeAuth}`
   return { ...result, hint: result.hint ? `${result.hint}\n${line}` : line }
 }
 
