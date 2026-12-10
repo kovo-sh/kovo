@@ -253,6 +253,19 @@ function runtimeCounters(stderr: string): Record<string, number> {
 const TICK = `[cell-tick] ${CELL_ID} `
 const STOP_MARK = (reason: string) => `${CELL_ID}: cell stopped (stopReason=${reason})`
 
+/**
+ * Stop-mark -> process close is a hang guard, not a latency SLO: a regression that waits on the held target's
+ * never-answered socket never closes (the file wall cap fires instead). An idle host winds down in ~50ms, but the
+ * merge gate's 16-way contention has measured 2-12s across unrelated commits, so this bound sits far above that
+ * and still well under the per-file wall cap.
+ */
+const WIND_DOWN_HANG_MS = 25_000
+const assertWoundDown = (run: Run): void =>
+  assert.ok(
+    run.msAfterMark !== null && run.msAfterMark < WIND_DOWN_HANG_MS,
+    `wind-down ${run.msAfterMark}ms`,
+  )
+
 describe('arena-race real-process harness E2E', { concurrency: true }, () => {
   before(async () => {
     fx = await createFixture()
@@ -287,7 +300,7 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     })
     assert.equal(run.signal, null)
     assert.equal(run.code, 0, run.stderr)
-    assert.ok(run.msAfterMark !== null && run.msAfterMark < 2000, `wind-down ${run.msAfterMark}ms`)
+    assertWoundDown(run)
     const doc = readCell(out, run)
     assert.equal(doc.complete, true, 'a wall-clock stop completes the race')
     const cell = doc.results[0]!
@@ -312,7 +325,7 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     })
     assert.equal(run.signal, null)
     assert.equal(run.code, 0, run.stderr)
-    assert.ok(run.msAfterMark !== null && run.msAfterMark < 2000, `wind-down ${run.msAfterMark}ms`)
+    assertWoundDown(run)
     const doc = readCell(out, run, 'solo')
     assert.equal(doc.complete, true, 'the wall-clock stop is checkpointed as a complete race')
     assert.deepEqual(doc.errors, [])
@@ -337,7 +350,7 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     assert.ok(signalled, 'the cell was running (live tick) when SIGTERM was sent')
     assert.equal(run.signal, null, 'SIGTERM is handled, never the default kill')
     assert.equal(run.code, 1, 'an interrupted race is INCONCLUSIVE, not a silent death')
-    assert.ok(run.msAfterMark !== null && run.msAfterMark < 2000, `wind-down ${run.msAfterMark}ms`)
+    assertWoundDown(run)
     const doc = readCell(out, run)
     assert.equal(doc.complete, false, 'an interrupted race is never marked complete')
     assert.equal(doc.results[0]!.stopReason, 'signal')
