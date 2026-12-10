@@ -56,59 +56,39 @@ export function assertAllowedBrowserHost(
   }
 }
 
-export function normalizeTargetOrigin(raw: string, allowLocalLab: boolean): URL {
-  let parsed: URL
-  try {
-    parsed = new URL(raw.trim())
-  } catch {
-    throw new Error('targetOrigin must be a valid HTTP(S) origin.')
-  }
+/**
+ * The ONE browser URL admission primitive (target origins, origin-list entries, operator navigations): an
+ * HTTP(S) URL with no embedded credentials, plaintext HTTP only in local-lab mode, and an allowed host.
+ */
+export function admitBrowserHttpUrl(raw: string, allowLocalLab: boolean, label: string): URL {
+  if (!URL.canParse(raw.trim())) throw new Error(`${label} must be a valid HTTP(S) URL.`)
+  const parsed = new URL(raw.trim())
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('targetOrigin must use http:// or https://.')
+    throw new Error(`${label} must use http:// or https://.`)
   }
   if (parsed.username || parsed.password) {
-    throw new Error('targetOrigin must not contain embedded credentials.')
+    throw new Error(`${label} must not contain embedded credentials.`)
   }
   if (parsed.protocol === 'http:' && !allowLocalLab) {
-    throw new Error('Plaintext HTTP targetOrigin is blocked for public projects.')
+    throw new Error(`Plaintext HTTP ${label} is blocked for public projects.`)
   }
-  assertAllowedBrowserHost(parsed.hostname, allowLocalLab, 'targetOrigin')
+  assertAllowedBrowserHost(parsed.hostname, allowLocalLab, label)
   return parsed
 }
 
+/** Admitted, scope-normalized origin of an origin-list entry; `strict` throws on refusal, else returns `null`. */
 export function validateAndNormalizeOriginEntry(
   raw: string,
   allowLocalLab: boolean,
   label: string,
   strict: boolean,
 ): string | null {
-  let parsed: URL
   try {
-    parsed = new URL(raw.trim())
-  } catch {
-    if (strict) throw new Error(`${label} entry "${raw}" must be a valid HTTP(S) origin.`)
-    return null
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    if (strict) throw new Error(`${label} entry "${raw}" must use http:// or https://.`)
-    return null
-  }
-  if (parsed.username || parsed.password) {
-    if (strict) throw new Error(`${label} entry "${raw}" must not contain embedded credentials.`)
-    return null
-  }
-  if (parsed.protocol === 'http:' && !allowLocalLab) {
-    if (strict)
-      throw new Error(`Plaintext HTTP ${label} entry "${raw}" is blocked for public projects.`)
-    return null
-  }
-  try {
-    assertAllowedBrowserHost(parsed.hostname, allowLocalLab, label)
+    return normalizeScopeOrigin(admitBrowserHttpUrl(raw, allowLocalLab, `${label} entry "${raw}"`).origin)
   } catch (err) {
     if (strict) throw err
     return null
   }
-  return normalizeScopeOrigin(parsed.origin)
 }
 
 /**
