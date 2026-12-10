@@ -16,7 +16,7 @@ import { assertNever } from '../../run-status.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
 
-export type ProveVerdictCategory =
+export type ProveNextMoveClass =
   | 'fix_script'
   | 'wrong_oracle_pivot'
   | 'retry_unchanged'
@@ -26,7 +26,7 @@ export type ProveVerdictCategory =
   | 'evidence_gap'
 
 /** Host facts the verdict is derived from (statuses and the host's own fix lines, never bodies). */
-export interface ProveVerdictFacts {
+export interface ProveNextMoveFacts {
   readonly reasonCode: string
   /** Concrete host-derived `fix:` lines of the rejection (empty when the host holds no correction). */
   readonly fix: readonly string[]
@@ -36,8 +36,8 @@ export interface ProveVerdictFacts {
   readonly probe: { readonly status: number } | undefined
 }
 
-export interface ProveVerdict {
-  readonly category: ProveVerdictCategory
+export interface ProveNextMove {
+  readonly category: ProveNextMoveClass
   /** Rendered `verdict:` value (category first, then one clause of guidance). */
   readonly line: string
 }
@@ -47,40 +47,40 @@ const TRANSIENT_GLUE_CODES: ReadonlySet<string> = new Set(['throttled_429', 'thr
 
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
-const verdict = (category: ProveVerdictCategory, why: string): ProveVerdict => ({
+const move = (category: ProveNextMoveClass, why: string): ProveNextMove => ({
   category,
   line: `${category}: ${why}`,
 })
 
 const NO_ORACLE_PIVOT = wrongOraclePivotOf('no registered oracle covers this attempt class')
 
-function deniedOr(facts: ProveVerdictFacts, otherwise: ProveVerdict): ProveVerdict {
+function deniedOr(facts: ProveNextMoveFacts, otherwise: ProveNextMove): ProveNextMove {
   const status = facts.probe?.status
   return status !== undefined && DENIED_PROBE_STATUSES.has(status)
-    ? verdict(
+    ? move(
         'target_enforced_pivot',
         `the probe was denied (${status}); the target enforces this operation, pivot to another`,
       )
     : otherwise
 }
 
-function latticeVerdict(cls: LeadRejectClass, facts: ProveVerdictFacts): ProveVerdict {
+function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNextMove {
   const code = facts.reasonCode
   switch (cls) {
     case 'flash_suppliable':
-      return verdict(
+      return move(
         'retry_unchanged',
         `${code} is host-resuppliable; re-run the same script unchanged`,
       )
     case 'glue':
       return TRANSIENT_GLUE_CODES.has(code.trim().toLowerCase())
-        ? verdict('retry_unchanged', `${code} is transient; re-run the same script unchanged`)
-        : verdict(
+        ? move('retry_unchanged', `${code} is transient; re-run the same script unchanged`)
+        : move(
             'environment_blocked',
             `${code} is a host/environment stage, not a verdict on the target; read the hint above`,
           )
     case 'safety_blocked_destructive':
-      return verdict(
+      return move(
         'environment_blocked',
         `${code}: the host safety gate held the probe; use a non-destructive sibling operation`,
       )
@@ -90,7 +90,7 @@ function latticeVerdict(cls: LeadRejectClass, facts: ProveVerdictFacts): ProveVe
       if (isKernelRefutation(code)) {
         return deniedOr(
           facts,
-          verdict(
+          move(
             'target_refuted',
             `the kernel refuted the claim (${code}); pivot to another operation`,
           ),
@@ -106,18 +106,18 @@ function latticeVerdict(cls: LeadRejectClass, facts: ProveVerdictFacts): ProveVe
   }
 }
 
-const evidenceGap = (code: string): ProveVerdict =>
-  verdict(
+const evidenceGap = (code: string): ProveNextMove =>
+  move(
     'evidence_gap',
     `${code}: the kernel lacks evidence the host cannot derive; compare recorded vs expected/contract above`,
   )
 
 /** Lattice-driven verdict of one rejected round (`fix_script` only with concrete `fix:` lines). */
-export function proveVerdictOf(facts: ProveVerdictFacts): ProveVerdict {
+export function proveNextMoveOf(facts: ProveNextMoveFacts): ProveNextMove {
   if (facts.fix.length > 0) {
-    return verdict('fix_script', 'apply the corrections listed below, then re-run')
+    return move('fix_script', 'apply the corrections listed below, then re-run')
   }
   if (facts.visibility !== null)
     return { category: 'wrong_oracle_pivot', line: PUBLIC_ANCHOR_PIVOT }
-  return latticeVerdict(classifyKernelRejectCode(facts.reasonCode), facts)
+  return latticeMoveOf(classifyKernelRejectCode(facts.reasonCode), facts)
 }

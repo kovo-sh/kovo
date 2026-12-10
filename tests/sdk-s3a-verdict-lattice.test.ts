@@ -21,7 +21,7 @@ import {
   type RecordedProveExchange,
   rejectedProofOutcome,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { proveVerdictOf } from '../src/server/verify/coding-prove/prove-verdict-category.ts'
+import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
 import { settleTerminalOracle } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import {
   KovoRpcError,
@@ -34,8 +34,8 @@ import {
 } from '../worker/kovo_verify/kovo_verify.ts'
 
 const NO_FIX: readonly string[] = []
-const verdictOf = (reasonCode: string, probeStatus?: number, fix = NO_FIX) =>
-  proveVerdictOf({
+const nextMoveOf = (reasonCode: string, probeStatus?: number, fix = NO_FIX) =>
+  proveNextMoveOf({
     reasonCode,
     fix,
     visibility: null,
@@ -45,18 +45,18 @@ const verdictOf = (reasonCode: string, probeStatus?: number, fix = NO_FIX) =>
 describe('lattice-driven prove verdict', () => {
   it('maps lattice classes to factual next moves and never fix_script without fix lines', () => {
     for (const code of ['public_resource', 'same_tenant', 'answer_in_request']) {
-      assert.equal(verdictOf(code, 200), 'target_refuted', code)
+      assert.equal(nextMoveOf(code, 200), 'target_refuted', code)
     }
-    assert.equal(verdictOf('public_resource', 403), 'target_enforced_pivot')
-    assert.equal(verdictOf('verify_backend_unavailable'), 'environment_blocked')
-    assert.equal(verdictOf('destructive_payload'), 'environment_blocked')
-    assert.equal(verdictOf('throttled_429'), 'retry_unchanged')
-    assert.equal(verdictOf('anon_window_tainted'), 'retry_unchanged')
-    assert.equal(verdictOf('oob_unsupported_class'), 'wrong_oracle_pivot')
-    assert.equal(verdictOf('missing_role_restriction_premise', 200), 'evidence_gap')
-    assert.equal(verdictOf('not_a_known_code', 404), 'target_enforced_pivot')
-    assert.equal(verdictOf('not_a_known_code', 200), 'evidence_gap')
-    assert.equal(verdictOf('public_resource', 200, ['supply args.x']), 'fix_script')
+    assert.equal(nextMoveOf('public_resource', 403), 'target_enforced_pivot')
+    assert.equal(nextMoveOf('verify_backend_unavailable'), 'environment_blocked')
+    assert.equal(nextMoveOf('destructive_payload'), 'environment_blocked')
+    assert.equal(nextMoveOf('throttled_429'), 'retry_unchanged')
+    assert.equal(nextMoveOf('anon_window_tainted'), 'retry_unchanged')
+    assert.equal(nextMoveOf('oob_unsupported_class'), 'wrong_oracle_pivot')
+    assert.equal(nextMoveOf('missing_role_restriction_premise', 200), 'evidence_gap')
+    assert.equal(nextMoveOf('not_a_known_code', 404), 'target_enforced_pivot')
+    assert.equal(nextMoveOf('not_a_known_code', 200), 'evidence_gap')
+    assert.equal(nextMoveOf('public_resource', 200, ['supply args.x']), 'fix_script')
   })
 
   it('the rendered hint never reads fix_script when the host holds no fix line', () => {
@@ -186,6 +186,7 @@ describe('worker SDK ergonomics', () => {
         if (saved[k] === undefined) delete process.env[k]
         else process.env[k] = saved[k]
       }
+      server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))
       rmSync(dir, { recursive: true, force: true })
     })

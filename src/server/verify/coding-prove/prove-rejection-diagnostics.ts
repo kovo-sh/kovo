@@ -44,7 +44,7 @@ import {
   scriptPathOf,
   visibilityLeafOf,
 } from './prove-wire-diff.ts'
-import { proveVerdictOf, type ProveVerdict } from './prove-verdict-category.ts'
+import { proveNextMoveOf, type ProveNextMove } from './prove-next-move.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -623,8 +623,8 @@ interface ProveDiagnosticV2 extends ProveDiagnostic {
   readonly contractChecklist: ContractChecklist
   /** Rendered, bounded wire diff (`''` when no section applies). */
   readonly wireDiff: string
-  /** Lattice-driven next-move verdict (`prove-verdict-category.ts`). */
-  readonly verdict: ProveVerdict
+  /** Lattice-driven next-move verdict (`prove-next-move.ts`). */
+  readonly nextMove: ProveNextMove
 }
 
 /** Fix lines derived from the structured rejection facts (never from reason-code text). */
@@ -702,7 +702,7 @@ function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
   return renderProveDiagnostic(d, clip, [
     `contract: ${renderContractChecklist(d.contractChecklist)}`,
     ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
-    `verdict: ${d.verdict.line}`,
+    `verdict: ${d.nextMove.line}`,
   ])
 }
 
@@ -757,7 +757,7 @@ function proveDiagnosticV2Of(
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     contractChecklist: checklist,
     wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
-    verdict: proveVerdictOf({ reasonCode: r.reasonCode, fix, visibility, probe }),
+    nextMove: proveNextMoveOf({ reasonCode: r.reasonCode, fix, visibility, probe }),
   }
 }
 
