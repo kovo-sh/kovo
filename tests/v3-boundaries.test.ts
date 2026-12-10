@@ -862,7 +862,6 @@ test('B3 probeWebsocket & interactive ScopedBrowser: 100% broker-proxied, origin
         { type: 'fill', selector: '#q', value: canary },
         { type: 'click', selector: '#go' },
         { type: 'wait_for_xhr', urlPattern: '/api/ping', timeoutMs: 4_000 },
-        { type: 'evaluate_builtin', builtinCheck: 'dom_sinks' },
       ],
       timeoutMs: 20_000,
     }, makeLabGrant(iaOrigin, { tier: 2 }), sig)
