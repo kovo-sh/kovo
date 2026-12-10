@@ -18,6 +18,7 @@ import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import { buildProtocolSurface } from '../engine/app-knowledge-index.ts'
 import {
   armedRunCodeAuditorBackend,
+  armRunCodeAuditorBackendFromSetting,
   disarmRunCodeAuditorBackend,
   splitCodeAuditorProfiles,
 } from '../engine/code-auditor-backend.ts'
@@ -113,17 +114,18 @@ export function createLlmTurnSource(
     },
     prepare(graph, run) {
       assertV9ModelConfigured(graph.storage, run, graph.profiles)
-      // A Dual-Role `profile` auditor backend must resolve to an enabled profile before the run starts (fail fast).
-      splitCodeAuditorProfiles(graph.profiles, armedRunCodeAuditorBackend(run.id))
+      // Run-scoped disposal of the run's armed auditor backend on EVERY exit path (the graph scope drains on close).
+      graph.scope.defer('code-auditor-backend', () => disarmRunCodeAuditorBackend(run.id))
+      // Settings -> Code Auditor backend (an explicit CLI `--auditor-*` arming wins); a Dual-Role `profile` backend
+      // must resolve to an enabled profile before the run starts (fail fast).
+      splitCodeAuditorProfiles(
+        graph.profiles,
+        armRunCodeAuditorBackendFromSetting(graph.storage, run.id),
+      )
       return concurrency ? scaleRunWorkerConcurrency(graph.storage, run, concurrency) : run
     },
     async drive(session) {
-      try {
-        await driveLiveEngine(session, concurrency)
-      } finally {
-        // Run-scoped disposal of the run's armed auditor backend once its engine settled.
-        disarmRunCodeAuditorBackend(session.run.id)
-      }
+      await driveLiveEngine(session, concurrency)
     },
   }
 }

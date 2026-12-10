@@ -3,7 +3,6 @@ import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   CODE_AUDITOR_CLI_PROVIDERS,
-  codeAuditorBackendSettings,
   DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS,
   type CodeAuditorBackendSettings,
   type CodeAuditorBackendState,
@@ -27,7 +26,11 @@ import {
   type CliBridgeProviderName,
 } from '../../runtime/llm/cli-bridge-client.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
-import { readStoreSetting, writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
+import { writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
+import {
+  CODE_AUDITOR_BACKEND_SETTING,
+  readCodeAuditorBackendSetting,
+} from '../../engine/code-auditor-backend.ts'
 import * as tables from '../../storage/schema.ts'
 import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import type { Store } from '../../store.ts'
@@ -108,20 +111,12 @@ function setModelProfilePriorities({ store, execution }: ActionContext, data: { 
 
 // --- Dual-Role Code Auditor backend (Settings → Code Auditor backend) ---
 
-const CODE_AUDITOR_BACKEND_SETTING = 'code_auditor_backend'
-
 /** The stored backend; an unreadable / stale value surfaces as an error instead of silently becoming the default. */
 function readCodeAuditorBackend(storage: Store): CodeAuditorBackendSettings {
-  const raw = readStoreSetting(storage, CODE_AUDITOR_BACKEND_SETTING)
-  if (raw === null) return DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS
-  let parsed: ReturnType<typeof codeAuditorBackendSettings.safeParse> | null = null
-  try {
-    parsed = codeAuditorBackendSettings.safeParse(JSON.parse(raw))
-  } catch {
-    parsed = null // corrupt JSON: reported below with the same actionable message as a schema mismatch.
-  }
-  if (!parsed?.success) throw new Error('The saved Code Auditor backend is invalid. Choose a backend and save again.')
-  return parsed.data
+  const read = readCodeAuditorBackendSetting(storage)
+  if (read.status === 'absent') return DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS
+  if (read.status === 'invalid') throw new Error('The saved Code Auditor backend is invalid. Choose a backend and save again.')
+  return read.settings
 }
 
 /** Whether the server env holds a usable bridge token (the token itself never leaves the server). */
