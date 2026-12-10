@@ -67,6 +67,7 @@ import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMerge
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
 import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
+import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './lib/gate-shard-balance.mts'
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
 import { formatSoloFanoutLine, partitionSolo, runSoloFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
@@ -298,6 +299,7 @@ export function makeDefaultGate(opts, io = {}) {
     }
   }
   const idEnv = identityEnv(opts.repo)
+  const timingsPath = join(opts.stateDir, GATE_TIMINGS_FILE)
   return async function gate(req) {
     const key = gateCacheKey(git, opts.repo, { baseSha: req.baseSha, tipSha: req.tipSha, gateCmd })
     const cached = lookupGateCache(git, opts.repo, key)
@@ -306,6 +308,7 @@ export function makeDefaultGate(opts, io = {}) {
       return { ok: true, host: 'cache', cached: true, rc: 0, logPath: '' }
     }
     const r = await placedGate(req)
+    harvestGateLogTimings(r.logPath, timingsPath) // per-file GATE_FILE_MS -> shard balancing (placement only)
     if (r.ok && !opts.dryRun) recordGatePass(git, opts.repo, key, { host: r.host, env: idEnv })
     return r
   }
@@ -323,7 +326,7 @@ export function makeDefaultGate(opts, io = {}) {
     }
     const drop = (id) => { if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync) }
     const sharded = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local'
-      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd }) : null
+      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd, timingsPath }) : null
     if (sharded) return sharded
     let host = ''
     let pick = null
