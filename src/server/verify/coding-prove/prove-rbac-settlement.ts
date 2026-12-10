@@ -96,6 +96,8 @@ export interface ProveRbacSettlementResult {
 }
 
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
+/** A host-recorded live wire denial witness bound the round's role premise (judged by the untouched kernel). */
+const LIVE_DENIAL_WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
 
 /** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
 const probeFacts = (
@@ -443,10 +445,20 @@ export async function settleProveIntraTenantRbac(
       tenant,
     })
     unresolved = resolved.unresolved
+    if (resolved.unresolved !== null && witnesses.length > 0)
+      deps.onCounter(`coding_prove.rbac.live_premise_unresolved.${resolved.unresolved}`)
     if (resolved.premise) {
       premise = resolved.premise
-      // Witnesses are host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
-      for (const [i, inj] of resolved.injectedExchanges.entries()) {
+      deps.onCounter(LIVE_DENIAL_WITNESS_RECORDED)
+      deps.onCounter(`coding_prove.rbac.live_denial_alive.${resolved.aliveSource}`)
+      // Round hops ride the same broker, so the ledger may have paired them under the SAME fact-log ids: those stay
+      // the round's own exchanges (a duplicate id voids both copies in the kernel's transcript index). The rest were
+      // host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
+      const roundIds = new Set(exchanges.map(e => e.exchangeId))
+      const earlier = resolved.injectedExchanges.filter(inj => !roundIds.has(inj.exchangeId))
+      if (earlier.length < resolved.injectedExchanges.length)
+        deps.onCounter('coding_prove.rbac.live_denial_witness_in_round')
+      for (const [i, inj] of earlier.entries()) {
         const pInfo = deps.personaInfoOf(inj.persona ?? 'anonymous')
         extraTranscript.push({
           exchangeId: inj.exchangeId,

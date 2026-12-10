@@ -12,7 +12,8 @@
  *     itself names the role (`IsTenantAdmin`, `RequireAdmin`) and is declared in another repo file confers nothing
  *     unless that declaration's body attests the role (an in-repo name is never taken on trust).
  *   - The definition body is verified structurally: each in-body guard line (a name on the declaration line never
- *     confers a role) must be a single-role check (no boolean connective, no multi-element role literal set, no
+ *     confers a role) must be a single-role check (no boolean connective other than a De Morgan-safe positive
+ *     conjunction a returned / `unless` grant requires in full, no multi-element role literal set, no
  *     literal-`true` alternative grant) that either has a live deny exit (an `if` / `unless` branch or a modifier
  *     statement that returns / raises / aborts / answers 401 / 403) or is the predicate's own return value.
  *   - A guard anchored inside a policy class itself must be reached by a controller guard (another file) whose route
@@ -135,6 +136,31 @@ const CONTINUES_RE = /(?:\|\||&&|\b(?:or|and)|[(,\\]|\b(?:if|unless))\s*$/
 const CONTINUATION_HEAD_RE = /^(?:\|\||&&|(?:or|and)\b|\.)/
 const CLASS_DECL_RE = /^\s*(?:(?:export|public|final|abstract|open)\s+)*class\s+([A-Za-z_]\w*)/
 
+/** Negation, alternation, ternary / null-coalescing and nested conditionals (grammar): a conjunct that is not positive. */
+const NON_POSITIVE_CONJUNCT_RE = /\|\||!|\?\?|\?:|\s\?\s|\b(?:or|not|if|unless|else)\b/
+const POSITIVE_GRANT_HEAD_RE = /^(?:\}\s*)?(?:return\s+|unless\s+)/
+
+/**
+ * De Morgan-safe positive conjunction: the guard line GRANTS only when every conjunct holds, so each conjunct (the role
+ * check included) is required. Only the predicate's own returned value (`return a && b`, a bare final `a && b`) or an
+ * `unless` deny (`raise X unless a && b`, `unless a && b` block) qualifies; an `if` deny (`if !admin && !owner: 403`,
+ * `if !admin && cond: 403`) grants on `admin || owner` / `admin || !cond` and stays disjunctive, as does any negated,
+ * alternative, ternary or null-coalescing conjunct. Ruby's `return a and b` is `(return a) and b`, so a returned
+ * keyword `and` qualifies only in Python.
+ */
+function isPositiveConjunctiveGrant(bare: string, language: PolicyRule['language']): boolean {
+  if (MODIFIER_RE.test(bare) && !/\sunless\s/.test(bare)) return false
+  if (CONDITIONAL_HEAD_RE.test(bare) && !/^(?:\}\s*)?unless\b/.test(bare)) return false
+  const cond = MODIFIER_RE.test(bare)
+    ? bare.slice(bare.lastIndexOf(' unless ') + 8)
+    : bare.replace(POSITIVE_GRANT_HEAD_RE, '').replace(/\s*(?:\bthen|\bdo|[:{;])\s*$/, '')
+  const returned = /^(?:\}\s*)?return\b/.test(bare)
+  const keywordAnd = /\band\b/.test(cond)
+  if (!cond.includes('&&') && !keywordAnd) return false
+  if (keywordAnd && returned && language !== 'python') return false
+  return !NON_POSITIVE_CONJUNCT_RE.test(cond)
+}
+
 const indentOf = (s: string): number => s.length - s.trimStart().length
 const wordsOf = (s: string): string[] => s.split(/[^A-Za-z0-9_$]+/).filter(Boolean)
 const stripStrings = (s: string): string => s.replace(/'[^']*'|"[^"]*"/g, "''")
@@ -244,7 +270,8 @@ function verifyDefinition(def: Definition, lines: readonly string[]): Definition
   for (const ln of guardLines) {
     const expr = logicalLine(lines, ln, last)
     const bare = stripStrings(expr)
-    if (CONNECTIVE_RE.test(bare) || LITERAL_SET_RE.test(expr))
+    const positiveConj = isPositiveConjunctiveGrant(bare, def.rules[0]!.language)
+    if ((CONNECTIVE_RE.test(bare) && !positiveConj) || LITERAL_SET_RE.test(expr))
       return { kind: 'rejected', reason: 'disjunctive' }
     if (CONDITIONAL_HEAD_RE.test(bare)) {
       const branch = blockLines(lines, ln).map(k => lines[k - 1] ?? '')
