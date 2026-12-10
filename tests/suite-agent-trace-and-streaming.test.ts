@@ -248,6 +248,8 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
   // H-31: Warm-pool owner PID label + PID-safe removeStaleCreated / removeInactive
   // ============================================================================
 
+  const H31_PID_NS = 'pid:[4026531836]'
+
   async function getGuaranteedDeadPid(): Promise<number> {
     const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' })
     const pid = child.pid!
@@ -308,14 +310,19 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
       const unlabelledOldName = `kovo-${randomUUID()}`
       const unlabelledFreshId = '5'.repeat(64)
       const unlabelledFreshName = `kovo-${randomUUID()}`
+      const nsLessFreshId = '6'.repeat(64)
+      const nsLessFreshName = `kovo-${randomUUID()}`
 
+      // Owner-labelled rows carry the `kovo.owner_pid_ns` label production stamps at create time.
       const lsRows = [
         // Aged idle warm container owned by a LIVE parallel process -> MUST BE SKIPPED!
-        `${liveOldId}\t${liveOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${process.pid}\tpool-live-peer`,
+        `${liveOldId}\t${liveOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${process.pid}\tpool-live-peer\t${H31_PID_NS}`,
         // Aged container owned by a DEAD process -> MUST BE SWEPT!
-        `${deadOldId}\t${deadOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-old`,
+        `${deadOldId}\t${deadOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-old\t${H31_PID_NS}`,
         // Recent container owned by a DEAD process -> MUST BE SWEPT!
-        `${deadFreshId}\t${deadFreshName}\t${now - 2_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-fresh`,
+        `${deadFreshId}\t${deadFreshName}\t${now - 2_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-fresh\t${H31_PID_NS}`,
+        // Recent dead-PID container MISSING its pid_ns label -> namespace unprovable, foreign TTL applies -> SKIPPED!
+        `${nsLessFreshId}\t${nsLessFreshName}\t${now - 2_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-ns-less\t`,
         // Legacy unlabelled aged container -> MUST BE SWEPT!
         `${unlabelledOldId}\t${unlabelledOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t\t`,
         // Legacy unlabelled fresh container (within grace window) -> MUST BE SKIPPED!
@@ -338,7 +345,7 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
         return ''
       }
 
-      const backend = new LinuxWorkerBackend({ dockerRunner: runner, staleCreatedMs: 120_000 })
+      const backend = new LinuxWorkerBackend({ dockerRunner: runner, staleCreatedMs: 120_000, ownerPidNs: H31_PID_NS })
       await backend.reclaimInactive()
 
       assert.equal(sawOwnerPidFormat, true, 'removeStaleCreated must query kovo.owner_pid label from Docker')
@@ -347,6 +354,7 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
       assert.ok(removedIds.includes(deadFreshId), 'dead-PID container must be swept even when recently created')
       assert.ok(removedIds.includes(unlabelledOldId), 'aged unlabelled container must be swept')
       assert.ok(!removedIds.includes(unlabelledFreshId), 'fresh unlabelled container within grace threshold must be spared')
+      assert.ok(!removedIds.includes(nsLessFreshId), 'pid_ns-less owner within foreign TTL must be spared (fail-closed)')
     })
 
     test('removeInactive(owner) spares containers labeled with a live sibling PID while reaping dead-PID and unlabelled orphans', async (t: TestContext) => {
@@ -361,6 +369,7 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
       const legacyOrphanId = 'c'.repeat(64)
       const legacyOrphanName = `kovo-${randomUUID()}`
       const now = Date.now()
+      const aged = `${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC`
 
       const removedIds: string[] = []
       const runner: DockerRunner = async args => {
@@ -368,9 +377,9 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
           const hasWorkspaceFilter = args.some(a => a.startsWith('label=dev.kovo.workspace='))
           if (!hasWorkspaceFilter) return ''
           return [
-            `${liveSiblingId}\t${liveSiblingName}\t${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC\tother-session-1\t${process.pid}`,
-            `${deadOrphanId}\t${deadOrphanName}\t${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC\tother-session-2\t${deadPid}`,
-            `${legacyOrphanId}\t${legacyOrphanName}\t${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC\tother-session-3\t`,
+            `${liveSiblingId}\t${liveSiblingName}\t${aged}\tother-session-1\t${process.pid}\t${H31_PID_NS}`,
+            `${deadOrphanId}\t${deadOrphanName}\t${aged}\tother-session-2\t${deadPid}\t${H31_PID_NS}`,
+            `${legacyOrphanId}\t${legacyOrphanName}\t${aged}\tother-session-3\t`,
           ].join('\n')
         }
         if (args[0] === 'container' && args[1] === 'rm') {
@@ -384,6 +393,7 @@ describe('run-deletion drain safety and warm-pool ownership', () => {
       const backend = new LinuxWorkerBackend({
         workspace: { id: 'ws-h31', directory: wsDir },
         dockerRunner: runner,
+        ownerPidNs: H31_PID_NS,
       })
       t.after(() => backend.closeWarmPool())
       await backend.reclaimInactive()

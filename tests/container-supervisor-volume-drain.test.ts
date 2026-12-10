@@ -82,7 +82,7 @@ function fakeDaemon(): FakeDaemon {
         return targets
           .map(t => {
             const c = daemon.containers.get(t)
-            return `${c?.runId}\t${c?.ownerPid}\t\t\t`
+            return `${c?.runId}\t${c?.ownerPid}\t${OWNER_PID_NS}\t\t`
           })
           .join('\n')
       }
@@ -110,12 +110,16 @@ function captureWarnings(t: TestContext): string[] {
   return warnings
 }
 
+/** Same PID namespace as the fake owner labels/records, so dead owners are probed locally (not TTL-spared). */
+const OWNER_PID_NS = 'pid:[4026531836]'
+
 function supervisorFor(daemon: FakeDaemon, stateDir: string): ContainerSupervisor {
   return new ContainerSupervisor({
     docker: daemon.docker,
     stateDir,
     env: {},
     ownerPid: 4242,
+    ownerPidNs: OWNER_PID_NS,
     isPidAlive: () => false,
   })
 }
@@ -131,6 +135,7 @@ function crashRecord(runId: string, fields: Partial<LabRunRecord>): LabRunRecord
     startedAt: 1,
     updatedAt: 1,
     pid: 999_999,
+    pidNs: OWNER_PID_NS,
     ...fields,
   }
 }

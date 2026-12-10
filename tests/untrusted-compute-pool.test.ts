@@ -193,6 +193,7 @@ test('UntrustedComputePool terminates infinite/pathological worker tasks on time
 })
 
 test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and reaps orphans on recoverAll', async t => {
+  const SUPERVISOR_PID_NS = 'pid:[4026531836]'
   const workspace = mkdtempSync(join(tmpdir(), 'kovo-supervisor-'))
   t.after(() => rmSync(workspace, { recursive: true, force: true }))
   const stateDir = join(workspace, 'state')
@@ -251,7 +252,8 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
         return targets
           .map(name => {
             const entry = live.get(name)
-            return entry ? `${entry.runId}\t${entry.ownerPid ?? ''}` : ''
+            // Owner-labelled rows carry the `kovo.owner_pid_ns` label production stamps at create time.
+            return entry ? `${entry.runId}\t${entry.ownerPid ?? ''}\t${entry.ownerPid ? SUPERVISOR_PID_NS : ''}` : ''
           })
           .filter(Boolean)
           .join('\n')
@@ -311,6 +313,7 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
     docker,
     stateDir,
     ownerPid: 4242,
+    ownerPidNs: SUPERVISOR_PID_NS,
     isPidAlive: pid => pid === 7777, // 7777 is alive sibling; 9999 is dead crashed PID
   })
 
