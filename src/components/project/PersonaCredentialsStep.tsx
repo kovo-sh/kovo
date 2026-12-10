@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { HTTP_HEADER_NAME_PATTERN } from '../../domain.ts'
 import type { PersonaLoginAdapter } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
@@ -122,6 +122,7 @@ export function PersonaCredentialsStep({
   origins,
   setOrigins,
 }: PersonaCredentialsStepProps) {
+  const secretFieldProps = { secret, setSecret, secretError, setSecretError, keepingSameAuthKind }
   return (
     <div
       data-slot="persona-step-panel"
@@ -357,8 +358,13 @@ export function PersonaCredentialsStep({
             </NativeSelect>
           </label>
 
-          {staticKind === 'header' ? (
-            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+          <div
+            className={cn(
+              'grid items-start gap-3',
+              staticKind === 'header' && 'grid-cols-1 sm:grid-cols-2',
+            )}
+          >
+            {staticKind === 'header' && (
               <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
                 Header name
                 <Input
@@ -371,63 +377,13 @@ export function PersonaCredentialsStep({
                   onChange={e => setHeaderName(e.target.value)}
                 />
               </label>
-              <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-                Credential secret
-                <Input
-                  className="w-full"
-                  name="secret"
-                  type="password"
-                  maxLength={4096}
-                  autoComplete="off"
-                  aria-invalid={secretError ? true : undefined}
-                  aria-describedby={secretError ? 'persona-secret-err' : undefined}
-                  value={secret}
-                  onChange={e => {
-                    setSecret(e.target.value)
-                    if (secretError) setSecretError('')
-                  }}
-                  placeholder={
-                    keepingSameAuthKind
-                      ? 'Leave blank to keep existing secret'
-                      : 'Never displayed back after saving'
-                  }
-                />
-                {secretError && (
-                  <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">
-                    {secretError}
-                  </p>
-                )}
-              </label>
-            </div>
-          ) : (
-            <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-              Credential secret
-              <Input
-                className="w-full"
-                name="secret"
-                type="password"
-                maxLength={4096}
-                autoComplete="off"
-                aria-invalid={secretError ? true : undefined}
-                aria-describedby={secretError ? 'persona-secret-err' : undefined}
-                value={secret}
-                onChange={e => {
-                  setSecret(e.target.value)
-                  if (secretError) setSecretError('')
-                }}
-                placeholder={
-                  keepingSameAuthKind
-                    ? 'Leave blank to keep existing secret'
-                    : 'Never displayed back after saving'
-                }
-              />
-              {secretError && (
-                <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">
-                  {secretError}
-                </p>
-              )}
-            </label>
-          )}
+            )}
+            <PersonaSecretField
+              label="Credential secret"
+              newSecretPlaceholder="Never displayed back after saving"
+              {...secretFieldProps}
+            />
+          </div>
         </div>
       )}
 
@@ -435,37 +391,17 @@ export function PersonaCredentialsStep({
       {authMode === 'automated_login' &&
         (isImported ? (
           <div className="grid gap-3">
-            <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-              Imported cookie or token
-              <Input
-                className="w-full font-mono text-[12px]"
-                name="secret"
-                type="password"
-                maxLength={4096}
-                autoComplete="off"
-                aria-invalid={secretError ? true : undefined}
-                aria-describedby={secretError ? 'persona-secret-err' : undefined}
-                value={secret}
-                onChange={e => {
-                  setSecret(e.target.value)
-                  if (secretError) setSecretError('')
-                }}
-                placeholder={
-                  keepingSameAuthKind
-                    ? 'Leave blank to keep existing secret'
-                    : 'Cookie header (name=value; …), Bearer <token>, or a JWT'
-                }
-              />
-              {secretError && (
-                <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">
-                  {secretError}
-                </p>
-              )}
+            <PersonaSecretField
+              label="Imported cookie or token"
+              className="font-mono text-[12px]"
+              newSecretPlaceholder="Cookie header (name=value; …), Bearer <token>, or a JWT"
+              {...secretFieldProps}
+            >
               <small className="text-[11.5px] font-normal text-fg-subtle">
                 JWT credentials refresh on their own <code>exp</code>; re-import when the credential
                 expires.
               </small>
-            </label>
+            </PersonaSecretField>
           </div>
         ) : (
           <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
@@ -483,33 +419,11 @@ export function PersonaCredentialsStep({
                 placeholder="test-a@example.com"
               />
             </label>
-            <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-              Password
-              <Input
-                className="w-full"
-                name="secret"
-                type="password"
-                maxLength={4096}
-                autoComplete="off"
-                aria-invalid={secretError ? true : undefined}
-                aria-describedby={secretError ? 'persona-secret-err' : undefined}
-                value={secret}
-                onChange={e => {
-                  setSecret(e.target.value)
-                  if (secretError) setSecretError('')
-                }}
-                placeholder={
-                  keepingSameAuthKind
-                    ? 'Leave blank to keep existing secret'
-                    : 'Encrypted on your machine'
-                }
-              />
-              {secretError && (
-                <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">
-                  {secretError}
-                </p>
-              )}
-            </label>
+            <PersonaSecretField
+              label="Password"
+              newSecretPlaceholder="Encrypted on your machine"
+              {...secretFieldProps}
+            />
           </div>
         ))}
 
@@ -612,5 +526,60 @@ export function PersonaCredentialsStep({
         </DisclosureContent>
       </Disclosure>
     </div>
+  )
+}
+
+interface PersonaSecretFieldProps {
+  label: string
+  /** Shown when there is no stored secret of the same kind to keep. */
+  newSecretPlaceholder: string
+  className?: string
+  children?: ReactNode
+  secret: string
+  setSecret: SetString
+  secretError: string
+  setSecretError: SetString
+  keepingSameAuthKind: boolean
+}
+
+/** The one `name="secret"` input every credential mode renders (cookie/header/imported/password). */
+function PersonaSecretField({
+  label,
+  newSecretPlaceholder,
+  className,
+  children,
+  secret,
+  setSecret,
+  secretError,
+  setSecretError,
+  keepingSameAuthKind,
+}: PersonaSecretFieldProps) {
+  return (
+    <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
+      {label}
+      <Input
+        className={cn('w-full', className)}
+        name="secret"
+        type="password"
+        maxLength={4096}
+        autoComplete="off"
+        aria-invalid={secretError ? true : undefined}
+        aria-describedby={secretError ? 'persona-secret-err' : undefined}
+        value={secret}
+        onChange={e => {
+          setSecret(e.target.value)
+          if (secretError) setSecretError('')
+        }}
+        placeholder={
+          keepingSameAuthKind ? 'Leave blank to keep existing secret' : newSecretPlaceholder
+        }
+      />
+      {secretError && (
+        <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">
+          {secretError}
+        </p>
+      )}
+      {children}
+    </label>
   )
 }

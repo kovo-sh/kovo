@@ -41,6 +41,11 @@ export interface GithubDeviceFlowState {
   copyCode: () => Promise<void>
 }
 
+/** Best-effort server cleanup; local state is already reset and the server TTL reaps anything missed. */
+function cancelFlowQuietly(flowId: string): Promise<void> {
+  return cancelGithubDeviceFlowAction({ data: { flowId } }).then(() => undefined, () => undefined)
+}
+
 function clipboardWrite(text: string): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return Promise.resolve(false)
   return navigator.clipboard.writeText(text).then(() => true).catch(() => false)
@@ -75,10 +80,16 @@ export function useGithubDeviceFlow({
   activeFlowIdRef.current = flowId
   // Wall-clock start of the active flow, so a slow_down restart does not push GitHub's expiry back.
   const flowStartedAtRef = useRef(0)
-  useEffect(() => () => {
-    const pending = activeFlowIdRef.current
-    activeFlowIdRef.current = null
-    if (pending) void cancelGithubDeviceFlowAction({ data: { flowId: pending } }).catch(() => undefined)
+  // A start request can resolve after unmount; it must cancel its own server flow instead of orphaning it.
+  const unmountedRef = useRef(false)
+  useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true
+      const pending = activeFlowIdRef.current
+      activeFlowIdRef.current = null
+      if (pending) void cancelFlowQuietly(pending)
+    }
   }, [])
 
   useEffect(() => {
@@ -171,12 +182,17 @@ export function useGithubDeviceFlow({
       const started = await startGithubDeviceFlowAction({
         data: trimmed ? { clientId: trimmed } : undefined,
       })
+      if (unmountedRef.current) {
+        void cancelFlowQuietly(started.flowId)
+        return
+      }
+      activeFlowIdRef.current = started.flowId
       flowStartedAtRef.current = Date.now()
       setFlow(started)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start GitHub sign-in.')
+      if (!unmountedRef.current) setError(err instanceof Error ? err.message : 'Could not start GitHub sign-in.')
     } finally {
-      setStarting(false)
+      if (!unmountedRef.current) setStarting(false)
     }
   }, [clientId, configured, disabled, onStart, starting])
 
@@ -186,12 +202,7 @@ export function useGithubDeviceFlow({
     setFlow(null)
     setCodeCopied(false)
     setError('')
-    if (!activeId) return
-    try {
-      await cancelGithubDeviceFlowAction({ data: { flowId: activeId } })
-    } catch {
-      // Best-effort cleanup; local state is already reset.
-    }
+    if (activeId) await cancelFlowQuietly(activeId)
   }, [flow?.flowId])
 
   const copyCode = useCallback(async () => {

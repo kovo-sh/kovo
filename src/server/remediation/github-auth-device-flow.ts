@@ -20,6 +20,15 @@ import {
   validateTokenString,
 } from './github-auth-vault.ts'
 
+function isHttpUrl(raw: string): boolean {
+  try {
+    const { protocol } = new URL(raw)
+    return protocol === 'https:' || protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 interface PendingDeviceFlow {
   flowId: string
   deviceCode: string
@@ -115,6 +124,10 @@ export async function startGithubDeviceFlowWith(
     typeof parsed.verification_uri === 'string' ? parsed.verification_uri.trim() : ''
   if (!deviceCode || !userCode || !verificationUri) {
     throw new Error('GitHub device authorization response was missing required fields.')
+  }
+  // Rendered as an `<a href target=_blank>`; the upstream base URL is configurable, so fail closed on non-http(s).
+  if (!isHttpUrl(verificationUri)) {
+    throw new Error('GitHub device authorization returned a non-http(s) verification URI.')
   }
 
   const expiresIn =
