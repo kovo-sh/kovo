@@ -18,6 +18,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { resolveStatusFailureRule } from '../src/server/runtime/llm/failure-policy.ts'
 
 import {
   STEP_STATUS,
@@ -405,7 +406,10 @@ test('R2-07.6: RunActor reconciler produces typed failure statuses, protects ter
     sourceOrigins: [ORIGIN],
   })
   const wModel = storage.makeWorker(run, 'investigation', asset, sModel.title, sModel.hypothesis, { stepId: sModel.id, sourceOrigins: [ORIGIN] })
-  storage.updateWorker(wModel.id, { status: 'failed', outcome: 'OpenRouter 429 rate limit exceeded' })
+  // Persisted outcome is the Kovo-minted 429 policy message; the typed classifier never reads free-form prose.
+  const rateLimitedOutcome = resolveStatusFailureRule(429)?.message
+  assert.ok(rateLimitedOutcome, '429 failure policy rule must mint a canonical message')
+  storage.updateWorker(wModel.id, { status: 'failed', outcome: rateLimitedOutcome })
   storage.updateChainStep(sModel.id, { status: 'running', assignedWorkerId: wModel.id })
 
   // (b) Settled worker with infra error -> step reconciled to `infra_failed`
