@@ -32,13 +32,36 @@ export interface OobDrainRelay {
 }
 
 export interface OobDrainError {
-  phase: 'preflight_pending' | 'promote_late' | 'pending_check' | 'drain'
+  phase: 'preflight_pending' | 'promote_late' | 'pending_check' | 'drain' | 'promotion_write'
   message: string
   code?: string
   at: number
 }
 
-export interface OobDrainResult {
+/**
+ * DA2-L08 P0-2: how the bounded drain ended. `timed_out` means subscriptions were still pending when the
+ * grace window closed, so the final report must carry an explicit coverage gap instead of reading complete.
+ */
+export type OobDrainOutcome =
+  | { kind: 'drained' }
+  | { kind: 'timed_out'; remainingSubscriptions: number }
+
+export type OobDrainResult = OobDrainMetrics & OobDrainOutcome
+
+/** Classify a drain by the pending subscriptions left when it stopped. */
+export function oobDrainOutcome(remaining: number): OobDrainOutcome {
+  return remaining > 0 ? { kind: 'timed_out', remainingSubscriptions: remaining } : { kind: 'drained' }
+}
+
+/** Explicit report coverage gap for a drain that stopped with subscriptions still pending. */
+export function buildOobDrainTimeoutGap(result: OobDrainMetrics & { remainingSubscriptions: number }): string {
+  const n = result.remainingSubscriptions
+  const subs = `${n} subscription${n === 1 ? '' : 's'}`
+  return `OOB callback drain stopped after ${result.oobDrainMs} ms with ${subs} still pending; ` +
+    'async OOB callbacks arriving after finalization are not covered by this report.'
+}
+
+export interface OobDrainMetrics {
   oobDrainMs: number
   promotedLate: number
   remaining: number
@@ -85,6 +108,21 @@ export function buildOobDrainCoverageGap(errors: readonly OobDrainError[]): stri
   const codeSuffix = first?.code ? ` [${first.code}]` : ''
   const detail = first?.message ? `: ${first.message}` : ''
   return `OOB callback drain degraded (${errors.length} relay/storage error${errors.length === 1 ? '' : 's'} during ${phases}${codeSuffix})${detail}; late async OOB callbacks could not be verified before finalizing.`
+}
+
+/**
+ * DA2-L08 P0-1: fold claimed-but-unwritten OOB promotions (verifier outbox residue) into the drain result as
+ * an explicit degraded coverage gap, so a transient write failure can never finalize a clean report.
+ */
+export function withUnackedPromotionGap(result: OobDrainResult, unacked: number): OobDrainResult {
+  if (unacked <= 0) return result
+  const error: OobDrainError = {
+    phase: 'promotion_write',
+    message: `${unacked} claimed OOB promotion${unacked === 1 ? '' : 's'} still awaiting a confirmed finding write`,
+    at: Date.now(),
+  }
+  const errors = [...(result.errors ?? []), error]
+  return { ...result, errors, degraded: true, coverageGap: buildOobDrainCoverageGap(errors) }
 }
 
 const activeDrainControllers = new Map<string, Set<AbortController>>()
@@ -184,9 +222,10 @@ export async function drainPendingOob(
   const buildResult = (oobDrainMs: number, remaining: number): OobDrainResult => {
     const degraded = !lastPromoteOk || !lastPendingOk || (errors.length > 0 && remaining > 0)
     if (errors.length === 0) {
-      return { oobDrainMs, promotedLate, remaining }
+      return { oobDrainMs, promotedLate, remaining, ...oobDrainOutcome(remaining) }
     }
     return {
+      ...oobDrainOutcome(remaining),
       oobDrainMs,
       promotedLate,
       remaining,
@@ -287,6 +326,7 @@ export function scheduleFinalReport(host: FinalizeHost, run: Run): void {
   }
   if (preflightError) {
     host.lastDrain.set(run.id, {
+      kind: 'drained',
       oobDrainMs: 0,
       promotedLate: 0,
       remaining: 0,
@@ -322,6 +362,7 @@ export function scheduleFinalReport(host: FinalizeHost, run: Run): void {
         // Surface unexpected drain failures as an explicit coverage gap rather than silently finalizing clean.
         const drainErr = formatDrainError('drain', error, Date.now())
         host.lastDrain.set(run.id, {
+          ...oobDrainOutcome(pending),
           oobDrainMs: 0,
           promotedLate: 0,
           remaining: pending,
@@ -386,6 +427,7 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
           at: Date.now(),
         }]))
       }
+      if (drain?.kind === 'timed_out') drainGaps.push(buildOobDrainTimeoutGap(drain))
       const allGaps = [...failureGaps, ...drainGaps]
       const partial = allGaps.length > 0
       const complete = host.storage.updateRun(current.id, { phase: 'complete', status: 'complete' })
@@ -410,7 +452,7 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
         ? ` ${drain.promotedLate} late async callback(s) were promoted before finalizing.`
         : ''
       const degradedNote = drainGaps.length > 0
-        ? ' OOB callback drain encountered relay/storage errors; recorded an explicit coverage gap.'
+        ? ' OOB callback drain was degraded or stopped with pending callbacks; recorded an explicit coverage gap.'
         : ''
       const summary = partial
         ? (failureGaps.length > 0
