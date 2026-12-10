@@ -16,7 +16,7 @@ import {
   verifyPlane1Anomalies,
   type VerifyPlane1AnomaliesDeps,
 } from '../src/server/orchestration/run-session-plane1-verify.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   adjudicateTranscript,
   type AdjudicateWithChoreographyInput,

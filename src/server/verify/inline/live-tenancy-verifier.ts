@@ -10,7 +10,7 @@
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../kernel/index.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   buildMinimalTenancyReplaySpec, extractBaselineObjectIds, isCleanEmptyQueryGet,
   isValidBaselineId, mintHostTenancyCanary, mintLedgerCustodyCanary, registerBaselineIdsFromExchange,

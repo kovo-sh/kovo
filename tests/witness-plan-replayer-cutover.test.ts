@@ -11,7 +11,7 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { TraceStep } from '../src/server/verify/compiler/trace-witness-plan.ts'
 import type { TracePlanWitnessMode } from '../src/server/verify/compiler/trace-witness-plan-types.ts'
 import {

@@ -561,6 +561,7 @@
     "c13-fp-compute-query-noisy-timestamp-diff",
     "c13-fp-compute-query-r305-c51-review-arm-constant-noise",
     "c13-fp-compute-query-r305-c51-review-same-request-repeats",
+    "c13-fp-compute-query-r305-c53-json-carrier-reserialized-true-arm",
     "c13-fp-compute-query-r305-dsl-carrier-prefix",
     "c13-fp-compute-query-r305-dsl-carrier-split",
     "c13-fp-compute-query-trivial-or-error-challenge",

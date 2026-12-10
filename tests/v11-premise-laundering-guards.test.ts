@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   buildHostRolePremisesFromPolicy, evaluateLiveTenancyOrRbac, type IntraTenantRolePremise, type PolicyRolePremiseInput,
 } from '../src/server/verify/inline/live-tenancy-verifier.ts'

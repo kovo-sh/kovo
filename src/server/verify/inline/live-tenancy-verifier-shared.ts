@@ -25,7 +25,7 @@ import {
   type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { NON_TENANT_HEADERS } from '../compiler/trace-witness-modes.ts'
 import { resolveHostRole } from './persona-role-order.ts'
 import { structuredResponseField } from './xml-response-projection.ts'
