@@ -1,0 +1,9 @@
+# BLFA-P0-4 — parser_cache_differential `mutationPersisted` hydration soundness
+
+BL-Final-A P0-4 (kernel, R3-05 review lane).
+
+| ID           | Change                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BLFA-P0-04` | `hydrateParserCache` (v8-oracle-hydrate) no longer sets `mutationPersisted` from a 2xx readback digest differing from the denied 401/403 `cleanControl` digest (always true). It requires `hasBracketingBaselineDelta`: a same-origin/route/method/actor pre-probe baseline read whose state fingerprint differs from the post-probe readback, which must strictly follow the probe. Pin: `tests/v8-hydrate-mutation-persisted.test.ts`. |
+
+R3-05 review (claude-opus-5-5): the readback must also be bound to the differential probe (`isReadbackBoundToTarget`: route family or target entity id, same origin); a self-drifting unrelated route (activity feed recording the denied control) no longer supplies the delta. Pins: `tests/v8-hydrate-mutation-persisted.test.ts`, corpus `blfa-p0-4-parser-mutation-unbound-readback-drift-fp`. Residual: an unrelated successful write between the last pre-probe baseline and the readback can still supply the delta.
