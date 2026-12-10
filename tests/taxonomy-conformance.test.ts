@@ -57,9 +57,9 @@ import {
   DEDUPE_FAMILY_EXCEPTIONS,
   UNCLASSIFIED_TAXONOMY_KEY,
   VULN_TAXONOMY,
-  cweFamiliesIntersect,
   lookupVulnTaxonomy,
 } from '../src/vuln-taxonomy.ts'
+import { cweFamiliesIntersect } from './helpers/cwe-family-intersect.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
