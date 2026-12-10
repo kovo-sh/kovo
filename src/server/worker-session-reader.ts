@@ -661,7 +661,6 @@ export async function testPersonaAuth(
       hints.push('Session expired (HTTP 403)')
     }
 
-    const explicitClerkSignedIn = headersLower['x-clerk-auth-status'] === 'signed-in'
     const explicitClerkSignedOut = headersLower['x-clerk-auth-status'] === 'signed-out'
     const successfulStatus = res.status >= 200 && res.status < 300
     let inconclusive = successfulStatus && Boolean(finalExpiry.inconclusive)
@@ -669,8 +668,9 @@ export async function testPersonaAuth(
     if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
     // Diff authenticated vs anonymous GET so identical public 200 SPA shells are flagged
-    // inconclusive instead of returning a false-green sign-in verification.
-    if (ok && !explicitClerkSignedIn) {
+    // inconclusive instead of returning a false-green sign-in verification. A target-supplied
+    // `signed-in` status header is untrusted and never skips the differential.
+    if (ok) {
       try {
         const firstAnonRes = await broker.executeHttp(
           {
@@ -740,7 +740,11 @@ export async function testPersonaAuth(
           ks.assertAllowed(tenantId)
           throw err
         }
-        // Anonymous comparison failed (e.g. transient error); fall back to authenticated response alone.
+        // Fail closed: without the anonymous differential a public 200 shell is indistinguishable from signed-in.
+        ok = false
+        inconclusive = true
+        const reason = err instanceof Error ? err.message : String(err)
+        hints.push(`Inconclusive: anonymous comparison request failed (${redact(reason, secrets)})`)
       }
     }
 

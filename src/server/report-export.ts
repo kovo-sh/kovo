@@ -191,15 +191,22 @@ export function exportReportMarkdown(
   const retestArtifactsById = loadRetestCompositeArtifacts(storage, run.id, runRetests)
   const storeCompositeInputs = extractStoreCompositeReceipts([...runSpecs.values()], runRetests, findingsMetaById, retestArtifactsById)
     .filter(item => !item.findingId || activeFindingIds.has(item.findingId))
-  const compositeByChain = new Map<string, PortableCompositeReceiptRecord>()
-  const addCompositeIfInScope = (item: CompositeChainMarkdownInput) => {
+  // chainId is model-supplied and non-unique across findings: key by (findingId, chainId) like the receipt bundle.
+  const compositeByKey = new Map<string, PortableCompositeReceiptRecord>()
+  const compositeKey = (r: PortableCompositeReceiptRecord) => `${r.findingId ?? ''}\u0000${r.chainId}`
+  const addCompositeIfInScope = (item: CompositeChainMarkdownInput, explicit: boolean) => {
     const normalized = normalizeCompositeForMarkdown(item, secrets, zdr)
     if (normalized.hops.some(h => !approved.has(h.origin))) return
-    compositeByChain.set(normalized.chainId, normalized)
+    if (explicit && !normalized.findingId) {
+      // A finding-less explicit override replaces every store composite carrying the same chainId.
+      for (const [key, r] of compositeByKey) if (r.chainId === normalized.chainId) compositeByKey.delete(key)
+    }
+    compositeByKey.set(compositeKey(normalized), normalized)
   }
-  for (const item of storeCompositeInputs) addCompositeIfInScope(item)
-  for (const item of options.compositeReceipts ?? []) addCompositeIfInScope(item)
-  const compositeChains = [...compositeByChain.values()].sort((a, b) => a.chainId.localeCompare(b.chainId))
+  for (const item of storeCompositeInputs) addCompositeIfInScope(item, false)
+  for (const item of options.compositeReceipts ?? []) addCompositeIfInScope(item, true)
+  const compositeChains = [...compositeByKey.values()]
+    .sort((a, b) => a.chainId.localeCompare(b.chainId) || (a.findingId ?? '').localeCompare(b.findingId ?? ''))
   if (compositeChains.length > 0) {
     lines.push(formatCompositeChainMarkdown(compositeChains, { secrets, zdr }))
   }
