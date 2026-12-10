@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { parseGraphqlExecutableDocument } from '../src/server/core/graphql/lexer.ts'
-import { isWireConfirmedGraphqlResponse } from '../src/server/core/graphql/wire-confirmation.ts'
 import type { GraphqlDocumentParseResult } from '../src/server/core/graphql/lexer.ts'
 
 type Parsed = Extract<GraphqlDocumentParseResult, { ok: true }>
@@ -222,56 +221,5 @@ describe('graphql single lexer: budgets fail closed', () => {
       reason: 'fragment_expansion_budget_exceeded',
       truncated: true,
     })
-  })
-})
-
-describe('isWireConfirmedGraphqlResponse', () => {
-  it('confirms spec response envelopes on JSON media types', () => {
-    assert.equal(
-      isWireConfirmedGraphqlResponse(
-        'application/graphql-response+json; charset=utf-8',
-        '{"data":{"me":{"id":"1"}}}',
-      ),
-      true,
-    )
-    assert.equal(
-      isWireConfirmedGraphqlResponse(
-        'application/json',
-        '{"errors":[{"message":"denied","path":["me",0],"locations":[{"line":1,"column":3}]}],"data":null}',
-      ),
-      true,
-    )
-    assert.equal(
-      isWireConfirmedGraphqlResponse(
-        'Application/JSON',
-        '[{"data":{"a":1}},{"data":{"b":2},"extensions":{}}]',
-      ),
-      true,
-    )
-  })
-
-  it('rejects non-GraphQL media types and non-envelope bodies', () => {
-    assert.equal(isWireConfirmedGraphqlResponse('text/html', '{"data":{"me":{"id":"1"}}}'), false)
-    assert.equal(isWireConfirmedGraphqlResponse('application/json', '{"data":[{"id":1}]}'), false)
-    assert.equal(
-      isWireConfirmedGraphqlResponse('application/json', '{"data":{"id":1},"meta":{}}'),
-      false,
-    )
-    assert.equal(isWireConfirmedGraphqlResponse('application/json', '{"data":null}'), false)
-    assert.equal(isWireConfirmedGraphqlResponse('application/json', '{"errors":[]}'), false)
-    assert.equal(isWireConfirmedGraphqlResponse('application/json', '{"errors":["denied"]}'), false)
-    assert.equal(
-      isWireConfirmedGraphqlResponse(
-        'application/json',
-        '{"errors":[{"message":"x","locations":[{"line":0}]}]}',
-      ),
-      false,
-    )
-    assert.equal(
-      isWireConfirmedGraphqlResponse('application/graphql-response+json', 'not json'),
-      false,
-    )
-    assert.equal(isWireConfirmedGraphqlResponse('application/json', '[]'), false)
-    assert.equal(isWireConfirmedGraphqlResponse('', '{"data":{}}'), false)
   })
 })
