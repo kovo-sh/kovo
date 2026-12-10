@@ -100,3 +100,14 @@ test('mutationPersisted: readback observed before the probe or after-probe-only 
   const postProbeOnly = entry('base', 1150, 'GET', '/api/wallet', 200, { balance: 10 })
   assert.equal(hydrate([control, probe, postProbeOnly, readback]).mutationPersisted, false)
 })
+
+test('mutationPersisted: a self-drifting readback route not bound to the probe target never proves persistence', () => {
+  // R3-05 review: an activity feed that records the denied control drifts between baseline and readback on its own.
+  const baseline = entry('base', 900, 'GET', '/api/activity', 200, { events: [] })
+  const feed = entry('rb', 1200, 'GET', '/api/activity', 200, {
+    events: [{ type: 'transfer_denied' }],
+  })
+  const out = hydrate([baseline, control, probe, feed])
+  assert.equal(out.mutationPersisted, false)
+  assert.equal(evaluateParserCacheDifferential(out as never).satisfied, false)
+})

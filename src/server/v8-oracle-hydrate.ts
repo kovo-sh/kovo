@@ -2000,8 +2000,7 @@ function hydrateParserCache(h: HCtx): void {
             : cv
           : pv
   } else {
-    out.canonicalValue = ''
-    out.variantValue = ''
+    out.canonicalValue = out.variantValue = ''
   }
   const rbE = entryOf(h, 'postMutationReadback')
   if (ik === 'mutation' && recOf(h, 'postMutationReadback'))
@@ -2011,6 +2010,7 @@ function hydrateParserCache(h: HCtx): void {
       is2xx(rbE.step.status) &&
       !isEntryStub(rbE) &&
       isChronoBeforeEntry(p, rbE) &&
+      isReadbackBoundToTarget(rbE, p) &&
       hasBracketingBaselineDelta(rbE, p, h.idx.entriesById),
     )
 }
