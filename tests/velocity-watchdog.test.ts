@@ -90,6 +90,7 @@ const tick = (cell: string, kv: string) => `[cell-tick] ${cell} ${kv} topRej=non
 
 const scan = (c: Cluster, extra: Rec = {}) =>
   wd.scanClusterVelocity({
+    psProbe: () => '',
     stateDir: c.stateDir,
     gitDir: c.gitDir,
     logDirs: [c.logDir],
@@ -100,7 +101,17 @@ const scan = (c: Cluster, extra: Rec = {}) =>
     ...extra,
   })
 
-function runCli(c: Cluster, args: string[]) {
+/** PATH `ps` shim: prints `<root>/ps.txt` (empty table unless a test writes one), so CLI runs never see host processes. */
+function psShim(c: Cluster, table = '') {
+  const bin = join(c.root, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(c.root, 'ps.txt'), table)
+  writeFileSync(join(bin, 'ps'), `#!/bin/sh\ncat '${join(c.root, 'ps.txt')}'\n`, { mode: 0o755 })
+  return bin
+}
+
+function runCli(c: Cluster, args: string[], psTable = '') {
+  const PATH = `${psShim(c, psTable)}:${process.env.PATH ?? ''}`
   const r = spawnSync(
     process.execPath,
     [
@@ -118,7 +129,7 @@ function runCli(c: Cluster, args: string[]) {
     ],
     {
       encoding: 'utf8',
-      env: { ...process.env, KOVO_TMPDIR: join(c.root, 'tmp'), KOVO_STATE_DIR: c.stateDir },
+      env: { ...process.env, PATH, KOVO_TMPDIR: join(c.root, 'tmp'), KOVO_STATE_DIR: c.stateDir },
     },
   )
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
@@ -316,6 +327,93 @@ describe('velocity-watchdog Layer 1 scanner', () => {
     const r = runCli(c, [])
     assert.equal(r.code, 1)
     assert.match(r.stderr, /SCAN_ERROR registry .*malformed JSON/)
+  })
+})
+
+describe('velocity-watchdog hung_test_process signal', () => {
+  const HUNG = '/usr/bin/node --test --test-concurrency=1 tests/foundry-sweep.test.ts'
+  const psRow = (pid: number, ppid: number, etimes: number, args: string) =>
+    `${String(pid).padStart(7)} ${String(ppid).padStart(7)} ${String(etimes).padStart(9)} ${args}`
+  const hungSignals = (rows: string[]) =>
+    wd
+      .scanClusterVelocity({
+        stateDir: cluster().stateDir,
+        now: NOW,
+        isAlive: alive,
+        logDirs: [],
+        psProbe: () => `${rows.join('\n')}\n`,
+      })
+      .signals.filter((s: Rec) => s.signal === 'hung_test_process')
+
+  it('a node --test runner alive 720s emits hung_test_process with pid, elapsed, and command', () => {
+    const [s, ...rest] = hungSignals([psRow(5150, 1, 720, HUNG)])
+    assert.equal(rest.length, 0)
+    assert.equal(s.job, 'pid-5150')
+    assert.equal(s.code, 'node_test_over_threshold')
+    assert.equal(s.elapsedSec, 720)
+    assert.deepEqual(s.detail, { pid: 5150, ppid: 1, command: HUNG, thresholdSec: 600 })
+  })
+
+  it('a 45s node --test run and a long-lived non-test node server do not trigger', () => {
+    const rows = [
+      psRow(5151, 1, 45, 'node --test tests/x.test.ts'),
+      psRow(5152, 1, 86_400, 'node server.mjs --port 3000'),
+      psRow(5153, 5151, 900, 'node --test-reporter=spec tests/x.test.ts'),
+      psRow(5154, 1, 900, 'bash -c echo node --test'),
+    ]
+    assert.deepEqual(hungSignals(rows), [])
+  })
+
+  it("ignores the watchdog's own pid and its ancestor chain, still flags unrelated runners", () => {
+    const self = process.pid
+    const rows = [
+      psRow(7001, 1, 3600, 'node --test tests/outer.test.ts'),
+      psRow(7002, 7001, 3600, 'sh -c node scripts/velocity-watchdog.mjs'),
+      psRow(self, 7002, 3600, 'node --test scripts/velocity-watchdog.mjs'),
+      psRow(7003, 1, 3600, 'node --test tests/stuck.test.ts'),
+    ]
+    const all = wd.scanClusterVelocity({
+      stateDir: cluster().stateDir,
+      now: NOW,
+      isAlive: alive,
+      logDirs: [],
+      psProbe: () => rows.join('\n'),
+    }).signals
+    assert.deepEqual(
+      all.filter((s: Rec) => s.signal === 'hung_test_process').map((s: Rec) => s.detail.pid),
+      [7003],
+    )
+  })
+
+  it('long command lines are clipped in the signal detail', () => {
+    const [s] = hungSignals([psRow(5155, 1, 601, `node --test ${'tests/a.test.ts '.repeat(40)}`)])
+    assert.ok(s.detail.command.length <= 241)
+    assert.ok(s.detail.command.endsWith('…'))
+  })
+
+  it('a failing ps probe fails closed as SCAN_ERROR', () => {
+    const r = wd.scanClusterVelocity({
+      stateDir: cluster().stateDir,
+      now: NOW,
+      isAlive: alive,
+      logDirs: [],
+      psProbe: () => {
+        throw new Error('ps exited 1')
+      },
+    })
+    assert.equal(r.verdict, 'SCAN_ERROR')
+    assert.ok(r.errors.some((e: string) => e.startsWith('ps: ')))
+  })
+
+  it('CLI end to end: PATH ps shim with a hung runner exits 3 and prints the signal', () => {
+    const c = healthyCluster()
+    const r = runCli(c, [], `${psRow(8080, 1, 720, HUNG)}\n`)
+    assert.equal(r.code, 3, r.stderr)
+    assert.match(
+      r.stdout,
+      /SIGNAL hung_test_process job=pid-8080 code=node_test_over_threshold elapsed=720s/,
+    )
+    assert.match(r.stdout, /cmd="\/usr\/bin\/node --test/)
   })
 })
 
