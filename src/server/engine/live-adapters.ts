@@ -17,6 +17,7 @@ import {
 import type { Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
+import { deriveVaultAuthCustodyFacts } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { bindLiveSeamBrowser } from './live-seam-browser.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
@@ -159,7 +160,8 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
   const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
-  const factLog = createHostFactLog()
+  // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
+  const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
   const egress: V9EgressCtx = {
