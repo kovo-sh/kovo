@@ -12,9 +12,11 @@
  *     next bridge re-owes);
  *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`) is emitted once; a failed
  *     run still reports the bridge's measured `brokerRefusals` / `engineCounters` (snapshotted before close);
- *   - both events carry the measured per-role LLM cost (`roleCost`, `types.ts`: coordinator vs worker spend and cached
+ *   - both events carry the measured per-role LLM cost (`roleCost`, `types.ts`: Root vs sub-worker spend and cached
  *     input shares; all-zero without an LLM port), and a run with no attested termination metric reports
- *     `unknown_termination`, never `completed`.
+ *     `unknown_termination`, never `completed`; `v9.option7.completed` carries the typed `terminalDisposition`
+ *     (`TerminalDisposition`, `null` for an engine that reported none) and the run result its measured prefix-cache
+ *     hit turns and peak live-agent concurrency.
  */
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import { isPreSwarmHandle } from '../engine-contracts.ts'
@@ -31,7 +33,10 @@ import {
 import {
   createSwarmRoleMeter,
   EMPTY_SWARM_ROLE_BREAKDOWN,
+  PEAK_CONCURRENCY_COUNTER,
+  PREFIX_CACHE_HIT_TURNS_COUNTER,
   swarmRoleCostOf,
+  terminalDispositionOf,
   UNKNOWN_TERMINATION_REASON,
   type SwarmRoleCost,
 } from './types.ts'
@@ -129,8 +134,9 @@ function transcriptDurabilityOk(turnsUsed: number, snapshot: SeamBridgeSnapshot)
 }
 
 /**
- * The engine's measured outcome in the run's completion contract (`finalizeRun` -> `RunSession.close`). Counters only
- * the default swarm produces (forks, blackboard recipes, provider circuits, ...) are zero for a `KovoEngine` run.
+ * The engine's measured outcome in the run's completion contract (`finalizeRun` -> `RunSession.close`). Prefix-cache
+ * hit turns and peak live-agent concurrency are the engine's measured counters; counters only the default swarm
+ * produces (forks, blackboard recipes, provider circuits, ...) are zero for a `KovoEngine` run.
  */
 function projectSeamRunResult(
   runId: string,
@@ -143,11 +149,12 @@ function projectSeamRunResult(
     (snapshot.brokerRefusals['BROKER_DENIED'] ?? 0) +
     (snapshot.brokerRefusals['PRINCIPAL_SCOPE_DENIED'] ?? 0)
   const zeroQueue = { queued: 0, launched: 0, confirmed: 0, refuted: 0, inconclusive: 0 }
+  const measured = (name: string): number => snapshot.counters[name] ?? 0
   return {
     runId,
     assets: [],
     forksCreated: 0,
-    prefixCachePreservedCount: 0,
+    prefixCachePreservedCount: measured(PREFIX_CACHE_HIT_TURNS_COUNTER),
     negativeCacheHits: 0,
     raceBurstsExecuted: 0,
     autoCompiledDrafts: 0,
@@ -181,7 +188,7 @@ function projectSeamRunResult(
       originsUncovered: snapshot.originsUncovered,
       siblingSweepsSpawned: 0,
       spawnRejected: 0,
-      peakConcurrency: 0,
+      peakConcurrency: measured(PEAK_CONCURRENCY_COUNTER),
       blackboard: {
         tenantIds: [],
         recipes: 0,
@@ -228,6 +235,7 @@ function emitCompleted(
       tokens: m?.tokens ?? 0,
       elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
       terminationReason: m?.terminationReason ?? UNKNOWN_TERMINATION_REASON,
+      terminalDisposition: terminalDispositionOf(snapshot.counters),
       turnsExecuted: projected.turnsExecuted,
       engineTurnsUsed: result.turnsUsed,
       repoDirResolved: Boolean(seam.v9RepoDir),

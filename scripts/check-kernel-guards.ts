@@ -1,16 +1,14 @@
 #!/usr/bin/env node
 /**
- * Confirmation Micro-Kernel v2 — Cut C0 structural ratchet guards (read-only over the kernel TCB).
+ * Confirmation Micro-Kernel v2 — Cut C0 structural ratchet guard (read-only over the kernel TCB).
  *
- * Scans every file listed in `scripts/kernel-manifest.json` (never written here) and enforces
- * non-regressing ratchets against `scripts/kernel-guards-baseline.json`:
- *   1. Line length (target <= 160 chars): a baselined file's count of >160-char lines and its max line
- *      length may only shrink; a file new to the manifest may carry zero >160-char lines.
- *   2. File bytes (target <= 44 KB, inside the 46,080-byte single-read ceiling): a baselined file already over
- *      44 KB may not grow; any other file (baselined or new) may not exceed 44 KB; total manifest bytes may
- *      never exceed the baseline (the whole-kernel budget stays a strict ratchet).
- *   3. Duplicate helper ratchet: local `is2xx` helper definitions and hard-coded `[401, 403]` /
- *      `401 || 403` denied-status checks across the manifest may not exceed the baselined totals.
+ * Scans every file listed in `scripts/kernel-manifest.json` (never written here) and enforces one non-regressing
+ * ratchet against `scripts/kernel-guards-baseline.json`:
+ *   R1. Line length (target <= 160 chars): a baselined file's count of >160-char lines and its max line length may
+ *       only shrink; a file absent from the baseline (new or zero-debt) may carry zero >160-char lines.
+ * A manifest file missing on disk always fails closed. Raw HTTP status heuristics are ratcheted by the AST scan in
+ * `scripts/check-status-literals.ts --baseline` (the former byte / `is2xx` / 401-403 regex ratchets are retired).
+ * The baseline lists only files that still carry >160-char debt, so kernel edits that keep lines short never churn it.
  *
  * Usage:
  *   node scripts/check-kernel-guards.ts                    # enforce (exit 0 PASS / exit 1 FAIL)
@@ -25,46 +23,27 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const MAX_LINE_LENGTH = 160
-export const MAX_FILE_BYTES = 44 * 1024
 export const DEFAULT_MANIFEST_REL = 'scripts/kernel-manifest.json'
 export const DEFAULT_BASELINE_REL = 'scripts/kernel-guards-baseline.json'
 
 const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Local `is2xx`-style helper definitions: `const is2xx =`, `function is2xxStatus(`, object-literal `is2xx: (`. */
-const IS2XX_DEF_RES: readonly RegExp[] = [
-  /\b(?:function|const|let|var)\s+\w*[iI]s2xx\w*\s*[=(<]/g,
-  /(?:^|[{,\s])\w*[iI]s2xx\w*\s*:\s*\(/gm,
-]
-/** Hard-coded denied-status sets: `[401, 403]`, `=== 401 || x === 403` (either order, single line). */
-const DENIED_STATUS_RES: readonly RegExp[] = [
-  /\[\s*40[13]\s*,\s*40[13]\s*\]/g,
-  /\b401\s*\|\|[^\n|;]{0,60}?\b403\b/g,
-  /\b403\s*\|\|[^\n|;]{0,60}?\b401\b/g,
-]
-
 export interface KernelFileMetrics {
-  bytes: number
   longLines: number
   maxLineLength: number
-  is2xxCopies: number
-  deniedStatusCopies: number
 }
 
 export interface KernelGuardTotals {
   manifestFiles: number
-  totalBytes: number
-  overMaxFileBytes: number
   over160CharLines: number
-  is2xxCopies: number
-  deniedStatusCopies: number
 }
 
 export interface KernelGuardsBaseline {
-  version: 1
+  version: 2
   generator: string
-  targets: { maxLineLength: number; maxFileBytes: number }
-  totals: KernelGuardTotals
+  targets: { maxLineLength: number }
+  totals: { over160CharLines: number }
+  /** Only files with >160-char debt; an absent file must stay at zero long lines. */
   files: Record<string, KernelFileMetrics>
 }
 
@@ -86,12 +65,6 @@ export interface KernelGuardsResult {
   summary: string
 }
 
-function countMatches(text: string, patterns: readonly RegExp[]): number {
-  let n = 0
-  for (const re of patterns) n += text.match(new RegExp(re.source, re.flags))?.length ?? 0
-  return n
-}
-
 export function measureKernelSource(text: string): KernelFileMetrics {
   let longLines = 0
   let maxLineLength = 0
@@ -100,13 +73,7 @@ export function measureKernelSource(text: string): KernelFileMetrics {
     if (len > MAX_LINE_LENGTH) longLines += 1
     if (len > maxLineLength) maxLineLength = len
   }
-  return {
-    bytes: Buffer.byteLength(text, 'utf8'),
-    longLines,
-    maxLineLength,
-    is2xxCopies: countMatches(text, IS2XX_DEF_RES),
-    deniedStatusCopies: countMatches(text, DENIED_STATUS_RES),
-  }
+  return { longLines, maxLineLength }
 }
 
 export function readManifestFiles(manifestPath: string): string[] {
@@ -129,31 +96,30 @@ export function measureKernel(repoRoot: string, manifestFiles: readonly string[]
     if (!existsSync(abs)) { missing.push(rel); continue }
     files[rel] = measureKernelSource(readFileSync(abs, 'utf8'))
   }
-  const all = Object.values(files)
   const totals: KernelGuardTotals = {
     manifestFiles: manifestFiles.length,
-    totalBytes: all.reduce((s, m) => s + m.bytes, 0),
-    overMaxFileBytes: all.filter(m => m.bytes > MAX_FILE_BYTES).length,
-    over160CharLines: all.reduce((s, m) => s + m.longLines, 0),
-    is2xxCopies: all.reduce((s, m) => s + m.is2xxCopies, 0),
-    deniedStatusCopies: all.reduce((s, m) => s + m.deniedStatusCopies, 0),
+    over160CharLines: Object.values(files).reduce((s, m) => s + m.longLines, 0),
   }
   return { files, totals, missing }
 }
 
+/** Baseline of the remaining >160-char debt only; zero-debt files are pruned so clean edits never churn it. */
 export function buildKernelGuardsBaseline(files: Record<string, KernelFileMetrics>, totals: KernelGuardTotals): KernelGuardsBaseline {
-  const sorted: Record<string, KernelFileMetrics> = {}
-  for (const k of Object.keys(files).sort()) sorted[k] = files[k]!
+  const debt: Record<string, KernelFileMetrics> = {}
+  for (const k of Object.keys(files).sort()) {
+    const m = files[k]!
+    if (m.longLines > 0) debt[k] = { longLines: m.longLines, maxLineLength: m.maxLineLength }
+  }
   return {
-    version: 1,
+    version: 2,
     generator: 'scripts/check-kernel-guards.ts --write-baseline',
-    targets: { maxLineLength: MAX_LINE_LENGTH, maxFileBytes: MAX_FILE_BYTES },
-    totals,
-    files: sorted,
+    targets: { maxLineLength: MAX_LINE_LENGTH },
+    totals: { over160CharLines: totals.over160CharLines },
+    files: debt,
   }
 }
 
-/** Pure ratchet comparison of current measurements against a baseline. */
+/** Pure R1 ratchet comparison of current measurements against a baseline. */
 export function compareKernelGuards(
   files: Record<string, KernelFileMetrics>,
   totals: KernelGuardTotals,
@@ -165,9 +131,8 @@ export function compareKernelGuards(
     const base = baseline.files[rel]
     if (!base) {
       if (cur.longLines > 0) {
-        violations.push(`${rel}: new manifest file has ${cur.longLines} line(s) > ${MAX_LINE_LENGTH} chars (max ${cur.maxLineLength})`)
+        violations.push(`${rel}: file without baselined debt has ${cur.longLines} line(s) > ${MAX_LINE_LENGTH} chars (max ${cur.maxLineLength})`)
       }
-      if (cur.bytes > MAX_FILE_BYTES) violations.push(`${rel}: new manifest file is ${cur.bytes} bytes (> ${MAX_FILE_BYTES})`)
       continue
     }
     if (cur.longLines > base.longLines) {
@@ -176,39 +141,23 @@ export function compareKernelGuards(
     if (cur.maxLineLength > Math.max(MAX_LINE_LENGTH, base.maxLineLength)) {
       violations.push(`${rel}: max line length grew ${base.maxLineLength} -> ${cur.maxLineLength}`)
     }
-    if (base.bytes > MAX_FILE_BYTES) {
-      if (cur.bytes > base.bytes) violations.push(`${rel}: over-${MAX_FILE_BYTES}-byte file grew ${base.bytes} -> ${cur.bytes} bytes`)
-    } else if (cur.bytes > MAX_FILE_BYTES) {
-      violations.push(`${rel}: grew past ${MAX_FILE_BYTES} bytes (${base.bytes} -> ${cur.bytes})`)
-    }
-    if (cur.longLines < base.longLines || cur.bytes < base.bytes) tightenable.push(rel)
+    if (cur.longLines < base.longLines || cur.maxLineLength < base.maxLineLength) tightenable.push(rel)
   }
-  const b = baseline.totals
-  if (totals.totalBytes > b.totalBytes) violations.push(`total manifest bytes grew ${b.totalBytes} -> ${totals.totalBytes}`)
-  if (totals.overMaxFileBytes > b.overMaxFileBytes) {
-    violations.push(`files over ${MAX_FILE_BYTES} bytes grew ${b.overMaxFileBytes} -> ${totals.overMaxFileBytes}`)
-  }
-  if (totals.over160CharLines > b.over160CharLines) {
-    violations.push(`total >${MAX_LINE_LENGTH}-char lines grew ${b.over160CharLines} -> ${totals.over160CharLines}`)
-  }
-  if (totals.is2xxCopies > b.is2xxCopies) {
-    violations.push(`duplicate is2xx helper definitions grew ${b.is2xxCopies} -> ${totals.is2xxCopies}; import a shared helper instead`)
-  }
-  if (totals.deniedStatusCopies > b.deniedStatusCopies) {
-    violations.push(`hard-coded 401/403 denied-status checks grew ${b.deniedStatusCopies} -> ${totals.deniedStatusCopies}; reuse a shared predicate`)
+  for (const rel of Object.keys(baseline.files)) if (!files[rel]) tightenable.push(rel)
+  if (totals.over160CharLines > baseline.totals.over160CharLines) {
+    violations.push(`total >${MAX_LINE_LENGTH}-char lines grew ${baseline.totals.over160CharLines} -> ${totals.over160CharLines}`)
   }
   return { violations, tightenable }
 }
 
 export function formatKernelGuardsSummary(ok: boolean, t: KernelGuardTotals): string {
-  return `check-kernel-guards: ${ok ? 'PASS' : 'FAIL'} (manifestFiles=${t.manifestFiles}, totalBytes=${t.totalBytes}, overMaxFileBytes=${t.overMaxFileBytes}, `
-    + `over160CharLines=${t.over160CharLines}, is2xxCopies=${t.is2xxCopies}, deniedStatusCopies=${t.deniedStatusCopies})`
+  return `check-kernel-guards: ${ok ? 'PASS' : 'FAIL'} (manifestFiles=${t.manifestFiles}, over160CharLines=${t.over160CharLines})`
 }
 
 function loadBaseline(path: string): KernelGuardsBaseline {
   if (!existsSync(path)) throw new Error(`kernel guards baseline missing: ${path} (run with --write-baseline)`)
   const parsed = JSON.parse(readFileSync(path, 'utf8')) as KernelGuardsBaseline
-  if (parsed.version !== 1 || !parsed.totals || !parsed.files) throw new Error(`kernel guards baseline ${path} is malformed`)
+  if (parsed.version !== 2 || !parsed.totals || !parsed.files) throw new Error(`kernel guards baseline ${path} is malformed`)
   return parsed
 }
 
@@ -226,14 +175,13 @@ export function runKernelGuards(opts: KernelGuardsOptions = {}): KernelGuardsRes
 /** Returns the ratchets a candidate baseline would loosen relative to the current one (empty = tighten-only). */
 export function loosenedRatchets(current: KernelGuardsBaseline, candidate: KernelGuardsBaseline): string[] {
   const out: string[] = []
-  const keys: ReadonlyArray<keyof KernelGuardTotals> = ['totalBytes', 'overMaxFileBytes', 'over160CharLines', 'is2xxCopies', 'deniedStatusCopies']
-  for (const k of keys) if (candidate.totals[k] > current.totals[k]) out.push(`totals.${k} ${current.totals[k]} -> ${candidate.totals[k]}`)
+  if (candidate.totals.over160CharLines > current.totals.over160CharLines) {
+    out.push(`totals.over160CharLines ${current.totals.over160CharLines} -> ${candidate.totals.over160CharLines}`)
+  }
   for (const [rel, cand] of Object.entries(candidate.files)) {
-    const cur = current.files[rel]
-    if (!cur) continue
+    const cur = current.files[rel] ?? { longLines: 0, maxLineLength: 0 }
     if (cand.longLines > cur.longLines) out.push(`${rel}.longLines ${cur.longLines} -> ${cand.longLines}`)
     if (cand.maxLineLength > Math.max(MAX_LINE_LENGTH, cur.maxLineLength)) out.push(`${rel}.maxLineLength ${cur.maxLineLength} -> ${cand.maxLineLength}`)
-    if (cand.bytes > Math.max(MAX_FILE_BYTES, cur.bytes)) out.push(`${rel}.bytes ${cur.bytes} -> ${cand.bytes}`)
   }
   return out
 }

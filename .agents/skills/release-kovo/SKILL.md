@@ -134,7 +134,7 @@ bash scripts/release-smoke-vm.sh --version <ver> --target https://will.dyad.sh/ 
   --budget-usd 0.50 --duration-min 5
 ```
 
-Boots a disposable `overlay.qcow2` on a cached, read-only (`chmod 444`) Docker-ready base (`ubuntu-24.04-docker-ready-<bakeHash>.qcow2`, ~12s boot; zero API keys, zero SSH keys; flags `--rebuild-base`, `--no-docker-cache`), relaxes `kernel.apparmor_restrict_unprivileged_userns`, launches released `docker-compose.yml` + `docker/chromium-seccomp.json` with `docker-proxy` (`EXEC: "0"`), scans with `deepseek/deepseek-v4.1-flash-1017`, and verifies `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
+Boots a disposable `overlay.qcow2` on a cached, read-only (`chmod 444`) Docker-ready base (`ubuntu-24.04-docker-ready-<bakeHash>.qcow2`, ~12s boot; zero API keys, zero SSH keys; flag `--rebuild-base` — legacy `--no-docker-cache` deprecated), relaxes `kernel.apparmor_restrict_unprivileged_userns`, launches released `docker-compose.yml` + `docker/chromium-seccomp.json` with `docker-proxy` (`EXEC: "0"`), scans with `deepseek/deepseek-v4.1-flash-1017`, and verifies `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
 
 Require `SMOKE: PASS` with all hard invariants true: `composeTopologyOk == true`, `dockerProxyExecBlocked == true`, `workerImageHandshakeOk == true`, `browserSandboxOk == true`, `zeroInternalProviderStrings == true`, `durableTranscriptTurns > 0` (when `turnsUsed > 0`), `phase0Completed == true` (or `endpointsCount >= 1`), and `runUiHttp == 200`.
 

@@ -82,14 +82,22 @@ before(async () => {
   await new Promise<void>(done => target!.listen(0, '127.0.0.1', done))
   const targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
   synth = await createSynthLlmServer()
-  // Two real tool turns (the first names the live target origin, recorded as `<origin:0>`), then the scripted
-  // policy is exhausted and the Solo-Lead worker settles through the engine's own completion path.
-  const bash = (command: string) => ({
+  // Two real tool turns (the first names the live target origin, recorded as `<origin:0>`), then the Universal Root
+  // Agent ends via finish_scan: the first call on `proves_run === 0` gets one raw-fact reflection, the second is
+  // always honored (a tool-less reply never ends the Root).
+  const call = (name: string, args: Record<string, unknown>) => ({
     kind: 'tool_calls' as const,
-    calls: [{ name: 'bash', arguments: { command } }],
+    calls: [{ name, arguments: args }],
     label: 'arena-cassette',
   })
-  const turns = [bash(`kovo-board fact target origin ${targetUrl}/api/items`), bash('ls')]
+  const bash = (command: string) => call('bash', { command })
+  const finish = () => call('finish_scan', { disposition: 'inconclusive', summary: 'cassette' })
+  const turns = [
+    bash(`kovo-board fact target origin ${targetUrl}/api/items`),
+    bash('ls'),
+    finish(),
+    finish(),
+  ]
   synth.registerSession(SESSION, { policy: scriptedPolicy(turns), seed: 1, secrets: [MODEL_KEY] })
   const dataDir = join(tempDir('kovo-arena-cassette-data-'), 'data')
   await seedReplayDataDir(dataDir, synth.baseUrlFor(SESSION), MODEL_KEY)
@@ -139,8 +147,8 @@ function arena(extra: readonly string[], out: string): Promise<Run> {
     ...process.env,
     KOVO_ALLOW_LOCAL_MODEL: '1',
     KOVO_TMPDIR: tempDir('kovo-arena-cassette-tmp-'),
-    // One Solo-Lead worker (ends on its text-only reply once the scripted policy is exhausted): a deterministic
-    // turn count for record vs playback, and no Coordinator session looping on tool-less replies.
+    // The Root alone (`max_children === 0`, ends via its scripted finish_scan): a deterministic turn count for
+    // record vs playback.
     KOVO_WORKER_CONCURRENCY: '1',
   }
   delete env.NODE_TEST_CONTEXT

@@ -368,7 +368,15 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       async complete(req) {
         calls += 1
         const replied = req.messages.some(m => m.role === 'tool')
-        return replied ? resp('done') : resp('read', 'cat svc/big.txt')
+        if (!replied) return resp('read', 'cat svc/big.txt')
+        // The Universal Root Agent ends only via finish_scan (repeated past any one raw-fact reflection).
+        const finish = { disposition: 'inconclusive', summary: 'done' }
+        const call = { name: 'finish_scan', arguments: JSON.stringify(finish) }
+        return {
+          ...resp('done'),
+          toolCalls: [{ id: `c${calls}`, type: 'function', function: call }],
+          finishReason: 'tool_calls',
+        }
       },
     }
     const rt: MinimalSwarmRuntime = {
@@ -403,7 +411,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 1 },
       surface: { read: () => null },
     }
-    // One operator-pinned slot: the Solo-Lead worker spills, then settles on its text-only reply.
+    // One operator-pinned slot: the Root alone spills, then ends via finish_scan.
     await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
       codingSwarmEngine.run(rt, { target: 'http://app.test', budgetUsd: 1 }),
     )

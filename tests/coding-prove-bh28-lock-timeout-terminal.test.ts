@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
@@ -177,11 +177,16 @@ function spyHost(statusOf: (path: string) => number) {
       return { confirmed: false, kind: ref.kind, familyOrRule: 'spy', reason: 'spy_rejected' }
     },
   } as typeof real
-  // Every hop is "recorded": the transport stamps its id and the binding's recordedIds holds it.
+  // Every hop is "recorded": the transport stamps its id and the binding's recordedIds holds it. The real (empty)
+  // fact log projects no host exchange, so a non-4xx control is never a path-leaving redirect control.
   const recordedIds = new Set<string>()
   let seq = 0
   const host = createCodingProveHost({
-    ...proveHostTestPorts({ kind: 'recorded', factLog: {} as HostFactLog, recordedIds }),
+    ...proveHostTestPorts({
+      kind: 'recorded',
+      factLog: new HostFactLog({ runId: 'bh28-terminal' }),
+      recordedIds,
+    }),
     runId: 'bh28-terminal',
     targetOrigin: 'http://127.0.0.1:9',
     personas: [...PERSONAS],

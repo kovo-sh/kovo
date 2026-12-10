@@ -105,6 +105,7 @@ async function runTurn(scratchDir: string) {
   }
   const counters = new Map<string, number>()
   const r = await runMinimalCodingWorker({
+    role: { kind: 'child', mode: 'verify', brief: '' } as const,
     rt: runtime(counters),
     llm,
     board: new SwarmBoard(() => {}),

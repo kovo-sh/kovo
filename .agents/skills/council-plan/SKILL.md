@@ -5,8 +5,9 @@ description: >-
   council on a hard engineering or design problem — 1 Claude Opus 5.5
   (`c<N>-opus`) + 1 Claude Fable 5.2 (`c<N>-fable`) + 1 OpenAI Astra
   (`c<N>-astra`, `gpt-6.2-astra`, `local`, `priority`) dispatched as ONE
-  `scripts/kovo-dispatch.mjs --dag … --mode research` call (Opus + Fable on
-  `--pool remote`, mandatory Astra pinned `local` `priority` automatically),
+  `scripts/kovo-dispatch.mjs --dag …` call (per-job `"mode": "research"` in
+  the manifest; Opus + Fable on `--pool remote`, mandatory Astra pinned `local`
+  `priority` automatically),
   PLUS 1 Gemini 4 Carbon High (`c<N>-carbon`) + 1 Gemini 4 Neon XHigh
   (`c<N>-neon`) read-only seat spawned in parallel on EVERY council,
   unconditionally and regardless of Gemini swarm quota. Every seat gets the
@@ -45,7 +46,7 @@ Use when a problem needs **five independent, read-only architectural proposals**
 - **Governance & safety locks:**
   - **Harness & caps sign-off:** any council touching `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` follows [`harness-design/SKILL.md`](../harness-design/SKILL.md) and [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md); human-only decisions never carry `recommended` ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
   - **R3-05 kernel councils:** include the 6-row Adversarial Clean-Twin Counterexample Checklist (`0.0%` clean-twin FP), declare `"allowKernel": true` / `"kernelReview": true`, and pre-include kernel reject/manifest files in the lease ([`reference.md` §5](reference.md#5-kernel-councils-adversarial-clean-twin-counterexample-checklist)).
-- **Recall councils ([`reference.md`](reference.md#recall-council-loop)):** auto-triggered by `FUNNEL_CLIFF`, `LOW_CONVERSION`, repeat-patch tripwire, or recall `< 50%`. Mandatory 60s `$0` pre-council `node scripts/recall-death-map.mjs --runs-dir … --ub-json … --markdown` pasted verbatim into Brief Section 1 targeting `RANKED_BOTTLENECK`.
+- **Recall councils ([`reference.md`](reference.md#recall-council-loop)):** auto-triggered by `FUNNEL_CLIFF`, `LOW_CONVERSION`, repeat-patch tripwire, or recall `< 50%`. Mandatory 60s `$0` pre-council `node scripts/recall-death-map.mjs --runs-dir … --ub-json …` pasted verbatim into Brief Section 1 targeting `RANKED_BOTTLENECK`.
 
 ## Execution Steps (details & templates in [`reference.md`](reference.md#step-15-execution-templates))
 

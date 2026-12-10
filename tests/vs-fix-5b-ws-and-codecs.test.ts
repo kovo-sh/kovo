@@ -326,10 +326,14 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
   })
   assert.equal(out.confirmed, false)
   assert.deepEqual(rejections[0]?.exchangeIds, ['vs5b:r1:ws1'])
-  // Each received frame parses on its own (no newline-joined document): both frames' leaves are visible.
+  // Each received frame parses on its own (no newline-joined document): a multi-frame conversation projects to
+  // `{ frames: [...] }`, so both frames' leaves are visible under `frames.N`.
   const trace = out.trace?.[0] ?? ''
   assert.match(trace, /sent:\[op\]/)
-  assert.match(trace, /seen:\[2\] body:\{0\.seq=1, 0\.owner="a", 1\.seq=2, 1\.owner="b"\}/)
+  assert.match(
+    trace,
+    /seen:\[frames\] body:\{frames\.0\.seq=1, frames\.0\.owner="a", frames\.1\.seq=2, frames\.1\.owner="b"\}/,
+  )
   assert.doesNotMatch(trace, /forged-by-target/)
 })
 

@@ -6,7 +6,7 @@
  * `synth-llm-museum.test.ts`; the K=3 determinism run in `synth-llm-determinism.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -47,6 +47,26 @@ function childEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   delete env.NODE_OPTIONS
   delete env.NODE_TEST_CONTEXT
   return env
+}
+
+/** True while `pid` is alive; `kill(pid, 0)` throws ESRCH once it is gone. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH')
+    return false
+  }
+}
+
+/** Teardown: SIGTERM, then SIGKILL after a short grace; resolves once the child has exited. */
+async function reap(child: ChildProcess, exited: Promise<unknown>): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  child.kill('SIGTERM')
+  const fallback = setTimeout(() => void child.kill('SIGKILL'), 2_000)
+  await exited
+  clearTimeout(fallback)
 }
 
 const FAILOVER = ['--policy', 'chaos-fuzzer', '--seed', '3', '--failover', '--chaos-rate', '1']
@@ -152,20 +172,21 @@ const serveChild = spawn(
     '--port',
     '0',
   ],
-  { cwd: REPO, env: childEnv({}) },
+  // The IPC channel ties the child to this file's process: if it dies before `after` runs, the child shuts down.
+  { cwd: REPO, env: childEnv({}), stdio: ['ignore', 'pipe', 'inherit', 'ipc'] },
 )
 let serveStdout = ''
-serveChild.stdout.on('data', (c: Buffer) => (serveStdout += c.toString('utf8')))
+serveChild.stdout!.on('data', (c: Buffer) => (serveStdout += c.toString('utf8')))
 const serveExited = new Promise<number | null>(done => serveChild.on('close', done))
 const serveReady = new Promise<Record<string, unknown>>((done, fail) => {
-  serveChild.stdout.on('data', () => {
+  serveChild.stdout!.on('data', () => {
     if (serveStdout.includes('\n'))
       done(JSON.parse(serveStdout.split('\n')[0]!) as Record<string, unknown>)
   })
   serveChild.on('close', code => fail(new Error(`serve exited early (${code})`)))
 })
 serveReady.catch(() => undefined)
-after(() => void serveChild.kill('SIGKILL'))
+after(() => reap(serveChild, serveExited))
 
 test('serve: seeds a loopback responses profile, streams a turn, shuts down cleanly on SIGTERM', async () => {
   const first = await serveReady
@@ -199,8 +220,45 @@ test('serve: seeds a loopback responses profile, streams a turn, shuts down clea
   )
   serveChild.kill('SIGTERM')
   assert.equal(await serveExited, 0)
+  assert.equal(alive(serveChild.pid!), false, 'the serve child is reaped after SIGTERM')
   const shutdown = JSON.parse(serveStdout.trim().split('\n').at(-1)!) as Record<string, unknown>
   assert.deepEqual([shutdown.event, shutdown.requests], ['shutdown', 1])
+})
+
+test('serve: SIGKILLed parent (no teardown hook runs) leaves no orphan serve child', async () => {
+  // An intermediate parent spawns `serve` over IPC, reports its PID once ready, then is SIGKILLed.
+  const parentSrc = [
+    "const c = require('node:child_process').spawn(process.execPath, process.argv.slice(1),",
+    "  { stdio: ['ignore', 'pipe', 'ignore', 'ipc'] })",
+    "c.stdout.once('data', () => process.stdout.write(c.pid + '\\n'))",
+  ].join('\n')
+  const serveArgs = ['serve', '--policy', 'adversarial-liar', '--seed', '6']
+  const parent = spawn(process.execPath, ['-e', parentSrc, CLI, ...serveArgs], {
+    cwd: REPO,
+    env: childEnv({}),
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const parentExited = new Promise(done => parent.on('close', done))
+  let pid = 0
+  try {
+    pid = await new Promise<number>((done, fail) => {
+      let buf = ''
+      parent.stdout.on('data', (c: Buffer) => {
+        buf += c.toString('utf8')
+        if (buf.includes('\n')) done(Number(buf.trim()))
+      })
+      parent.on('close', code => fail(new Error(`parent exited early (${code})`)))
+    })
+    assert.ok(Number.isInteger(pid) && pid > 0 && alive(pid), 'serve child is up')
+    parent.kill('SIGKILL')
+    await parentExited
+    const deadline = Date.now() + 5_000
+    while (alive(pid) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25))
+    assert.equal(alive(pid), false, 'orphaned serve child must exit when its IPC parent dies')
+  } finally {
+    await reap(parent, parentExited)
+    if (pid > 0 && alive(pid)) process.kill(pid, 'SIGKILL')
+  }
 })
 
 test('benchmark-realistic --synth: flag contract + ephemeral $0 loopback profile with synthTelemetry', async () => {

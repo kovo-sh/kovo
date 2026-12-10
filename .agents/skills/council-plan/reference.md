@@ -49,7 +49,7 @@ Before authoring ANY recall council brief, run (zero LLM, read-only, secret-free
 
 ```bash
 node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
-  --ub-json <oracle-upper-bound-scorecard.json> --markdown
+  --ub-json <oracle-upper-bound-scorecard.json>
 ```
 
 (`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting <= 40-line funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.

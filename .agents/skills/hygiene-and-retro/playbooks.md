@@ -208,7 +208,7 @@ Dry-run first, print counts only, then delete (never touch live work):
 ## Playbook G — Warm-farm & `$0`-cassette freshness (daily)
 
 1. **Warm farm healthy:** `foundry/scripts/warm-oss-farm.sh status --json` on each headless node per `~/.config/kovo/warm-farm-topology.json` (`appToNode`, `<= maxStandingContainers`). Down/unhealthy target → one `warm-oss-farm.sh up --targets <app>` retry, then `reset --target <app>`; second failure → card.
-2. **`kovo:local-dev` matches `origin/main`:** after `git fetch origin main`, compare `docker image inspect kovo:local-dev --format '{{.Created}}'` on `kovo-worker-1` vs `git log -1 --format=%cI origin/main -- src worker Dockerfile package.json package-lock.json`. If older, sync with `remote-lab-exec.sh --host kovo-worker-1 --sync-repo` and rebuild via `--local-images` (never pull GHCR for dev).
+2. **`kovo:local-dev` matches `origin/main`:** after `git fetch origin main`, compare `docker image inspect kovo:local-dev --format '{{.Created}}'` on `kovo-worker-1` vs `git log -1 --format=%cI origin/main -- src worker Dockerfile package.json package-lock.json`. If older, sync with `~/foundry/scripts/remote-lab-exec.sh --host kovo-worker-1 --sync-repo` and rebuild via `--local-images` (never pull GHCR for dev).
 3. **Committed cassettes green in `$0` playback:** `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known. Keep `<= 8` cassettes / `<= 100 KB` caps.
 4. Log `{farm: up/total, imageFresh, cassettes: pass/total}`. Silent when all three green.
 
