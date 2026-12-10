@@ -383,13 +383,14 @@ test('feeder leases: live coding-worker / worker-gate leases count; cooldown and
   assert.equal(q.countFeederLeases({ path: ledger }), 2)
 })
 
-test('merge-queue-daemon holds a lone ticket while a feeder lease is live and gates 3 branches as ONE batch', async t => {
-  const root = tmp(t, 'kovo-coalesce-e2e-')
+/** Hermetic train repo: stub merge-batch gate (GATE_TRACE), isolated queue state + pool-lease ledger. */
+function trainRepo(t: TestContext, prefix: string) {
+  const root = tmp(t, prefix)
   const repo = join(root, 'repo')
   const state = join(root, 'state')
   const ledger = join(root, 'pool-leases.json')
   mkdirSync(repo)
-  const env = {
+  const env: Record<string, string | undefined> = {
     ...GIT_ENV,
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
@@ -418,18 +419,37 @@ test('merge-queue-daemon holds a lone ticket while a feeder lease is live and ga
   const base = git(['commit-tree', git(['write-tree']), '-m', 'base'])
   git(['update-ref', 'refs/heads/main', base])
   const queueFile = join(state, 'merge-train-queue.json')
-  const branch = (name: string) => {
+  /** Create agents/<name> (one new src/waves file) off base; `enqueue` also tickets it directly. */
+  const branch = (name: string, enqueue = true) => {
     git(['read-tree', base])
     const blob = git(['hash-object', '-w', '--stdin'], `export const ${name} = 1\n`)
     git(['update-index', '--add', '--cacheinfo', `100644,${blob},src/waves/${name}.ts`])
     const sha = git(['commit-tree', git(['write-tree']), '-p', base, '-m', name])
     git(['update-ref', `refs/heads/agents/${name}`, sha])
     git(['read-tree', base])
-    q.enqueueBranch(
-      { branch: `agents/${name}`, sha, skipPreflightReview: true },
-      { file: queueFile },
-    )
+    if (enqueue)
+      q.enqueueBranch(
+        { branch: `agents/${name}`, sha, skipPreflightReview: true },
+        { file: queueFile },
+      )
   }
+  const landed = (name: string) =>
+    spawnSync('git', ['merge-base', '--is-ancestor', `agents/${name}`, 'main'], { cwd: repo })
+      .status === 0
+  return {
+    root,
+    repo,
+    env,
+    ledger,
+    queueFile,
+    branch,
+    landed,
+    gates: () => readFileSync(env.GATE_TRACE!, 'utf8'),
+  }
+}
+
+test('merge-queue-daemon holds a lone ticket while a feeder lease is live and gates 3 branches as ONE batch', async t => {
+  const { repo, env, ledger, branch, landed } = trainRepo(t, 'kovo-coalesce-e2e-')
   branch('a')
   const owner = liveOwner(t)
   recordLease(ledger, owner.pid!, 'coding-worker')
@@ -469,14 +489,107 @@ test('merge-queue-daemon holds a lone ticket while a feeder lease is live and ga
   assert.equal(summary.cycles[0].dequeued, 3)
   assert.equal(summary.cycles[0].coalesce.reason, 'feeders_done')
   assert.equal(summary.cycles[0].gateCalls, 1)
-  assert.equal(readFileSync(env.GATE_TRACE, 'utf8'), 'gate\n')
-  for (const b of ['a', 'b', 'c'])
-    assert.equal(
-      spawnSync('git', ['merge-base', '--is-ancestor', `agents/${b}`, 'main'], { cwd: repo })
-        .status,
-      0,
-      b,
-    )
+  assert.equal(readFileSync(env.GATE_TRACE!, 'utf8'), 'gate\n')
+  for (const b of ['a', 'b', 'c']) assert.ok(landed(b), b)
+})
+
+// ------------------------------------------------------------------------------------------------
+// merge-stream.sh <branch> onto main: ONE coalescing train path (scripts/lib/merge-train-land.mts)
+// ------------------------------------------------------------------------------------------------
+
+const MERGE_STREAM = join(SCRIPTS, 'merge-stream.sh')
+
+function mergeStream(repo: string, env: Record<string, string | undefined>, args: string[]) {
+  const t0 = Date.now()
+  return new Promise<{ code: number | null; stdout: string; stderr: string; ms: number }>(done => {
+    const child = spawn('bash', [MERGE_STREAM, ...args], {
+      cwd: repo,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', c => (stdout += c))
+    child.stderr.on('data', c => (stderr += c))
+    child.on('close', code => done({ code, stdout, stderr, ms: Date.now() - t0 }))
+  })
+}
+
+test('merge-stream.sh <branch>: 0 feeder leases -> lands via the train at once (0ms of a 15s window)', async t => {
+  const { repo, env, branch, landed, gates, queueFile } = trainRepo(t, 'kovo-ms-train-')
+  branch('solo', false)
+  const r = await mergeStream(repo, { ...env, KOVO_MERGE_COALESCE_MS: '15000' }, ['agents/solo'])
+  assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
+  assert.match(
+    r.stdout,
+    /^merge-stream: MERGED \(base=main, stream=agents\/solo, via=merge-train, /m,
+  )
+  assert.ok(r.ms < 5_000, `no coalesce wait with zero other workers (took ${r.ms}ms)`)
+  assert.doesNotMatch(r.stderr, /coalesce: 1 queued ticket/)
+  assert.equal(gates(), 'gate\n')
+  assert.ok(landed('solo'))
+  const [ticket] = q.readQueue(queueFile).entries
+  assert.deepEqual(
+    [ticket.branch, ticket.state, ticket.status],
+    ['agents/solo', 'landed', 'MERGED'],
+  )
+})
+
+test('merge-stream.sh <branch>: a live feeder lease holds the lone ticket for the short window, then lands', async t => {
+  const { repo, env, ledger, branch, landed } = trainRepo(t, 'kovo-ms-train-feeder-')
+  branch('held', false)
+  const owner = liveOwner(t)
+  recordLease(ledger, owner.pid!, 'coding-worker')
+  const r = await mergeStream(repo, { ...env, KOVO_MERGE_COALESCE_MS: '600' }, [
+    'agents/held',
+    '--json',
+  ])
+  assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
+  assert.match(r.stderr, /coalesce: 1 queued ticket; waiting up to 600ms for 1 active feeder lease/)
+  assert.match(r.stderr, /coalesce: window_elapsed after \d+ms/)
+  assert.ok(r.ms >= 600, `the window was honored (${r.ms}ms)`)
+  const summary = JSON.parse(r.stdout.trim().split('\n').pop()!)
+  assert.deepEqual([summary.ok, summary.status, summary.via], [true, 'MERGED', 'merge-train'])
+  assert.ok(landed('held'))
+})
+
+test('merge-stream.sh enqueues by default; red-main recovery, KOVO_MERGE_STREAM_DIRECT=1 and gate knobs run in place', async t => {
+  const root = tmp(t, 'kovo-ms-route-')
+  const repo = join(root, 'repo')
+  const bin = join(root, 'bin')
+  const trace = join(root, 'land')
+  mkdirSync(bin)
+  spawnSync('git', ['init', '-q', '-b', 'main', repo])
+  spawnSync('git', ['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: repo, env: GIT_ENV })
+  // PATH shim: record (never run) the train landing; every other node call is the real node.
+  const shim = `#!/bin/sh\ncase "$1" in *merge-train-land.mts) shift; echo "$*" >> "$LAND_TRACE"; exit 0;; esac\nexec "$REAL_NODE" "$@"\n`
+  writeFileSync(join(bin, 'node'), shim, { mode: 0o755 })
+  const env = {
+    ...GIT_ENV,
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    REAL_NODE: process.execPath,
+    LAND_TRACE: trace,
+    KOVO_GATE_STATE_DIR: join(root, 'state'),
+    KOVO_STATE_DIR: join(root, 'state'),
+  }
+  const lands = () => readFileSync(trace, 'utf8').trim().split('\n')
+  const ok = await mergeStream(repo, env, ['agents/x', '--push', '--sync-warm-farm', '--json'])
+  assert.equal(ok.code, 0, ok.stderr)
+  assert.deepEqual(lands(), ['agents/x --remote-gate local --push --sync-warm-farm --json'])
+  const direct: [string[], Record<string, string>][] = [
+    [['agents/x'], { KOVO_MERGE_STREAM_DIRECT: '1' }],
+    [['agents/x', '--clear-red-lock'], {}],
+    [['agents/x', '--dry-run'], {}],
+    [['agents/x', '--base', 'dev'], {}],
+    [['agents/x', '--gate-cmd', 'true'], {}],
+    [['--train', 'agents/x', 'agents/y'], {}],
+  ]
+  for (const [args, extra] of direct) {
+    const r = await mergeStream(repo, { ...env, ...extra }, args)
+    assert.notEqual(r.code, 0, `${args.join(' ')} ran in place (fixture refs are missing)`)
+    assert.match(r.stdout + r.stderr, /not found|TRAIN_/, args.join(' '))
+  }
+  assert.equal(lands().length, 1, 'only the plain <branch> onto main enqueued')
 })
 
 // ------------------------------------------------------------------------------------------------

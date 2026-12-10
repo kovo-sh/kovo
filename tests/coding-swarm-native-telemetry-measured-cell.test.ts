@@ -1,24 +1,22 @@
 /**
- * Council #46 stream S4a (Rung 1, < 5s): native-unit worker activity, the Coordinator footer's raw Law-3 facts, tool-batch counters
+ * Council #46 stream S4a (Rung 1, < 5s): native-unit worker activity, the Root's raw Law-3 sub-worker facts, tool-batch counters
  * and the run cell's measured-vs-unavailable terminal metrics.
  *
  *   (a) 200 / 401 / 404 / 500 reconcile: every HTTP exchange lands in exactly one status bucket (5xx never dropped,
  *       401 its own bucket), commands and exchanges are separate totals, a 2xx/5xx flip is an unproved diff route
  *       until a prove attempt targets it, and identical kernel rejections extend one `lastReject` streak;
- *   (b) a REAL pool worker + REAL Coordinator session: the footer carries `worker_live_facts` with `live5xx`,
- *       `live401`, `probesSinceProve`, `lastReject` and `unprovedDiffs`, and both loops emit `tool_batch.*`;
+ *   (b) a REAL pool sub-worker: the Root's `wait_for_workers` facts carry `live5xx`, `live401`, `probesSinceProve`,
+ *       `lastReject` and `unprovedDiffs` (C47-MWPI W1-S4: the Coordinator footer is gone), and the loop emits
+ *       `tool_batch.*`;
  *   (c) terminal metrics are `measured` (with the seam's numbers) or explicitly `unavailable`, never a silent `0`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { snapshotTerminalMetrics } from '../src/server/app/run-cell.ts'
-import { createTurnProgress } from '../src/server/core/budgets/turn-gate.ts'
-import { runCoordinatorSession } from '../src/server/engine/coding-swarm/coordinator-loop.ts'
-import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { runToolCallBatch } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -129,28 +127,20 @@ const bash = (command: string, stdin?: string): [string, unknown] => [
   stdin === undefined ? { command } : { command, stdin },
 ]
 
-describe('Coordinator footer: raw Law-3 live facts', () => {
-  it('(b) live5xx / live401 / lastReject / unprovedDiffs reach the footer; batch counters emitted', async () => {
+describe('Root wait_for_workers: raw Law-3 live facts', () => {
+  it('(b) live5xx / live401 / lastReject / unprovedDiffs reach wait_for_workers; batch counters emitted', async () => {
     const counters = new Map<string, number>()
     const count = (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d)
     let release = (): void => {}
     const gate = new Promise<void>(r => (release = r))
-    const coordinatorTools: string[] = []
     const llm: SwarmLlmPort = {
       model: 'mock',
       contextWindow: 200_000,
       calls: () => 0,
       spendUsd: () => 0,
       async complete(req: SwarmLlmRequest) {
-        const { id, turn } = req.conversation!
+        const { turn } = req.conversation!
         await new Promise(r => setImmediate(r))
-        if (id === 'coordinator') {
-          for (const m of req.messages)
-            if (m.role === 'tool') coordinatorTools.push(m.content ?? '')
-          if (turn === 0) return reply('', [bash('kovo-board fact looking')])
-          release()
-          return reply('', [['finish_scan', { summary: 'done' }]])
-        }
         if (turn === 0)
           return reply('', [
             bash('kovo-run', "await kovo.get('alice', '/api/items/7')"),
@@ -217,13 +207,6 @@ describe('Coordinator footer: raw Law-3 live facts', () => {
       sessionPrefix: 'run-c46-s4a',
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
-      concurrency: {
-        initialConcurrency: 1,
-        maxConcurrency: 1,
-        target: 1,
-        tryRamp: () => false,
-        noteActive: () => {},
-      },
       budgetUsd: 50,
       deadlineMs: null,
       contextWindow: 200_000,
@@ -233,7 +216,10 @@ describe('Coordinator footer: raw Law-3 live facts', () => {
       failRun: err => assert.fail(String(err)),
       now: Date.now,
     })
-    assert.equal(pool.spawn('items', () => 'brief').kind, 'started')
+    // Admitted the way the Root's orchestrator admits it: lease + `spawned` first, then the launch.
+    assert.equal(board.claimArea('w1', 'items'), true)
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
+    pool.launch({ workerId: 'w1', mode: 'verify', area: 'items', brief: 'brief' })
     // Let the worker run its explore + prove turns and block on the gate (still active).
     for (let i = 0; i < 200 && (pool.activeFacts()[0]?.proveCalls ?? 0) === 0; i++)
       await new Promise(r => setImmediate(r))
@@ -250,55 +236,26 @@ describe('Coordinator footer: raw Law-3 live facts', () => {
     })
     assert.equal(counters.get('coding_swarm.activity.http_5xx'), 1)
 
-    const hostDir = tempDir('kovo-c46-coord-')
-    mkdirSync(hostDir, { recursive: true })
-    const end = await runCoordinatorSession({
-      rt,
-      llm,
-      pool,
-      board,
-      ledger,
-      state: { boardCursor: board.head, reflections: 1, turns: 0 },
-      conversationId: 'coordinator',
-      sessionId: 'run-c46-s4a:coordinator',
-      signal: controller.signal,
-      admitTurn: () => true,
-      budgetUsd: 50,
-      deadlineMs: null,
-      contextWindow: 200_000,
-      toolOutputMaxBytes: 64_000,
-      scratch: new WorkerScratch(hostDir, undefined),
-      sandbox: undefined,
-      mounted: false,
-      systemPrompt: 'system',
-      opening: 'opening',
-      observedLines: 0,
-      progress: createTurnProgress({
-        spendUsd: () => 0,
-        elapsedSec: () => 1,
-        now: Date.now,
-        counter: () => {},
-      }),
-      counter: swarmCounter,
-      now: Date.now,
-    })
-    assert.equal(end.kind, 'finished')
+    const raw = JSON.parse(await pool.waitForWorkers(0.01)) as {
+      workers: Record<string, unknown>[]
+    }
+    const w1 = raw.workers.find(w => w['workerId'] === 'w1')!
+    const { live401, live5xx, probesSinceProve, lastReject, unprovedDiffs } = w1
+    assert.deepEqual(
+      { live401, live5xx, probesSinceProve, lastReject, unprovedDiffs },
+      {
+        live401: 1,
+        live5xx: 1,
+        probesSinceProve: 0,
+        lastReject: { oracle: 'cross_tenant_read', reasonCode: 'no_differential', count: 1 },
+        unprovedDiffs: ['GET /api/items/:id'],
+      },
+    )
+    release()
+    await pool.drain()
     pool.dispose()
-    const footer = coordinatorTools[0]!
-    const line = footer.split('\n').find(l => l.startsWith('worker_live_facts '))
-    assert.ok(line, footer)
-    const live = JSON.parse(line.slice('worker_live_facts '.length)) as Record<string, unknown>
-    assert.deepEqual(live['w1'], {
-      live401: 1,
-      live5xx: 1,
-      probesSinceProve: 0,
-      lastReject: { oracle: 'cross_tenant_read', reasonCode: 'no_differential', count: 1 },
-      unprovedDiffs: ['GET /api/items/:id'],
-    })
-    assert.equal(counters.get('coding_swarm.unproved_diffs_surfaced'), 1)
-    assert.equal(counters.get('coding_swarm.worker.last_reject_reported'), 1)
     assert.ok((counters.get('coding_swarm.tool_batch.parallel') ?? 0) >= 1, 'worker explore + ls')
-    assert.ok((counters.get('coding_swarm.tool_batch.single') ?? 0) >= 2, 'coordinator + prove')
+    assert.ok((counters.get('coding_swarm.tool_batch.single') ?? 0) >= 1, 'the ordered prove')
   })
 })
 

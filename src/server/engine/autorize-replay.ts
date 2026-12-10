@@ -97,6 +97,8 @@ export interface AutorizeReplayRequest {
   readonly body?: string
   readonly persona?: string
   readonly csrfBind?: boolean
+  /** A held verify window's `EXCLUSIVE_PROVE` quiesce lease on this origin (the hop re-enters the hold). */
+  readonly leaseToken?: string
 }
 
 export interface AutorizeReplayResponse {

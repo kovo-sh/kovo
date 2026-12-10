@@ -46,7 +46,6 @@ export function opsFlagConflict(opts) {
   if (opts.jobs.some(j => j.mode === 'implement')) return null
   const flags = [
     opts.autoMerge && '--auto-merge',
-    opts.enqueueMerge && '--enqueue-merge',
     opts.preflightReview && '--preflight-review',
     opts.kernelReview && '--kernel-review',
     opts.allowKernel && '--allow-kernel',

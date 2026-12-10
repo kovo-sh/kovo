@@ -17,8 +17,8 @@ import {
 import { exercisedKeys, mutateToolCalls } from './schema-synth.ts'
 import {
   encodeShellCalls,
-  isShellSurface,
   shellManifest,
+  shellSurfaceTool,
   virtualizeShellView,
 } from './shell-surface.ts'
 import type {
@@ -401,8 +401,8 @@ export async function createSynthLlmServer(
       headers: req.headers,
       keyOrigins: st.config.keyOrigins,
     })
-    // The coding swarm's single `bash` surface: policies plan over virtual probe / verdict tools (`shell-surface.ts`).
-    const shellTool = isShellSurface(wireView) ? wireView.tools[0]!.name : null
+    // The coding swarm's `bash` surface: policies plan over virtual probe / verdict tools (`shell-surface.ts`).
+    const shellTool = shellSurfaceTool(wireView)
     const view = shellTool ? virtualizeShellView(wireView) : wireView
     const usage: WireUsage = { ...DEFAULT_USAGE, ...(st.config.usage ?? {}) }
     const model = st.config.model ?? (view.model || 'kovo-synth')

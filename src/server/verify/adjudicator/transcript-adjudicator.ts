@@ -32,7 +32,6 @@ import {
   type ChoreographResponse, type ChoreographSendAsPersona,
 } from '../inline/verify-auto-choreograph.ts'
 import { experimentActorFacts, planForReplayPass, ReplayCreatedObjectBinder } from './experiment-replay-pass.ts'
-import { tenantCustodyKeysForArms, withOptionalTenantCustody, type TenantCustodyLease } from '../inline/tenant-custody-lease.ts'
 import { evaluateV11Claim, hostTenantMembershipsFromFactLog, liveKernelKisTaps, parseJsonSafe } from './v11-claim-adjudicator.ts'
 import type { V11KisSink } from './v11-claim-adjudicator.ts'
 import {
@@ -455,10 +454,14 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
   }
 }
 
+/**
+ * Window custody belongs to the `sendAsPersona` owner: it holds the window's origins on the run quiesce barrier and its
+ * hops carry their held lease token (`withVerifyQuiesceCustody`); adjudication itself sends nothing.
+ */
 export interface AdjudicateWithChoreographyInput extends AdjudicateTranscriptInput {
   readonly sendAsPersona?: ChoreographSendAsPersona; readonly privilegedWitnessCandidates?: readonly ExperimentArm[]
   readonly baselineCollectionCandidates?: readonly ExperimentArm[]; readonly victimSeedCandidates?: readonly ExperimentArm[]
-  readonly maxChoreographExchanges?: number; readonly custodyLease?: TenantCustodyLease; readonly signal?: AbortSignal // C20 run custody
+  readonly maxChoreographExchanges?: number
 }
 
 /** Adjudicate a host transcript and auto-choreograph missing differential controls once on typed rejects. */
@@ -472,15 +475,12 @@ export async function adjudicateTranscriptWithChoreography(input: AdjudicateWith
     : (hydratedFactLog ? buildRecordedExchangesFromFactLog(hydratedFactLog, input.credentialProvenance, input.exchangeOrigins) : [])
   const { exchanges, personas } = enrichRecordedExchangesWithProvenance(baseExchanges, input.credentialProvenance, input.personas)
   const factLog = hydratedFactLog ?? buildFactLogFromRecordedExchanges(exchanges, personas, input.policyContext?.signingKey)
-  const custodyArms = [factLog.orderedExchanges().map(ex => ({ origin: ex.origin, principalId: ex.actor })), // C20 (sends only)
-    input.privilegedWitnessCandidates, input.baselineCollectionCandidates, input.victimSeedCandidates]
-  return withOptionalTenantCustody(input.sendAsPersona ? input.custodyLease : null,
-    () => tenantCustodyKeysForArms(custodyArms, personas, input.credentialProvenance), () => runChoreographedAdjudication({
+  return runChoreographedAdjudication({
     baseInput: { ...input, factLog, recordedExchanges: undefined, personas }, factLog, personas, adjudicate: adjudicateTranscript,
     sendAsPersona: input.sendAsPersona, privilegedWitnessCandidates: input.privilegedWitnessCandidates,
     baselineCollectionCandidates: input.baselineCollectionCandidates, victimSeedCandidates: input.victimSeedCandidates,
     maxChoreographExchanges: input.maxChoreographExchanges,
-  }), input.signal)
+  })
 }
 
 /**
@@ -492,7 +492,7 @@ export async function executeExperimentPlan(params: {
   readonly credentialProvenance?: CredentialProvenanceStore | null; readonly policyContext?: TerminalOraclePolicyContext
   readonly kernel?: BoundKernel; readonly autoChoreograph?: boolean; readonly kisSink?: V11KisSink
   readonly privilegedWitnessCandidates?: readonly ExperimentArm[]; readonly baselineCollectionCandidates?: readonly ExperimentArm[]
-  readonly victimSeedCandidates?: readonly ExperimentArm[]; readonly custodyLease?: TenantCustodyLease; readonly signal?: AbortSignal
+  readonly victimSeedCandidates?: readonly ExperimentArm[]
 }): Promise<TranscriptAdjudicationOutcome> {
   const { transport, personas } = params
   const replayCount = Math.max(1, Math.min(3, Math.floor(params.plan.replayCount ?? 2)))
@@ -565,15 +565,11 @@ export async function executeExperimentPlan(params: {
     })
   }
 
-  const ep = params.plan, custodyArms = [ep.arms, ep.privilegedWitnessCandidates, ep.baselineCollectionCandidates, ep.victimSeedCandidates,
-    params.privilegedWitnessCandidates, params.baselineCollectionCandidates, params.victimSeedCandidates] // C20: every pass actor's tenant
-  const runOnce = (pass: number) => withOptionalTenantCustody(params.custodyLease,
-    () => tenantCustodyKeysForArms(custodyArms, personas, params.credentialProvenance), () => runPass(pass), params.signal)
   // The receipt stays anchored on pass 1 (the plan's own run-ledger mint); later passes only add independent replays.
-  const first = await runOnce(0)
+  const first = await runPass(0)
   if (!first.confirmed) return { ...first, replayVerifiedCount: 0 }
   for (let pass = 2; pass <= replayCount; pass += 1) {
-    const replayOutcome = await runOnce(pass - 1)
+    const replayOutcome = await runPass(pass - 1)
     if (!replayOutcome.confirmed) {
       return { ...replayOutcome, confirmed: false, reason: `Clean replay pass ${pass}/${replayCount} did not reproduce (${replayOutcome.reason}).`, replayVerifiedCount: pass - 1 }
     }

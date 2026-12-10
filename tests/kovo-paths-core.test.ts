@@ -27,6 +27,7 @@ import {
   writeServeBootstrapUrl,
 } from '../scripts/lib/serve-paths.ts'
 import { buildHermeticTestEnv, PRODUCTION_NODE_FLAGS } from '../scripts/runtime-profile.ts'
+import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 
 const HOME = '/home/tester'
 const CWD = '/work/checkout'
@@ -209,9 +210,14 @@ test('serve state is keyed per data dir, migrates a legacy kill switch, and cons
 
 test('hermetic test env isolates every kovo-paths dir', () => {
   const env = buildHermeticTestEnv('/h', {
-    baseEnv: { KOVO_STATE_DIR: '/leak', KOVO_PATH_PROFILE: 'operator', PATH: '/bin' },
+    baseEnv: { KOVO_STATE_DIR: '/leak', KOVO_PATH_PROFILE: 'operator', PATH: '/bin', HOME },
   })
-  assert.equal(env.KOVO_TMPDIR, '/h/t')
+  assert.equal(env.KOVO_TMPDIR, `${HOME}/.cache/kovo/tmp`, 'scratch is the disk-backed root')
+  assert.equal(
+    buildHermeticTestEnv('/h', { baseEnv: { HOME, KOVO_TMPDIR: ' /disk/scratch ' } }).KOVO_TMPDIR,
+    '/disk/scratch',
+    'an explicit operator scratch root is honoured',
+  )
   assert.equal(env.KOVO_STATE_DIR, '/h/s')
   assert.equal(env.KOVO_CACHE_DIR, '/h/c')
   assert.equal(env.KOVO_LAB_STATE_DIR, '/h/s/lab-state')
@@ -221,6 +227,28 @@ test('hermetic test env isolates every kovo-paths dir', () => {
     undefined,
     'ambient profile never leaks into hermetic children',
   )
+})
+
+test('CI runner shape (TMPDIR=/tmp, no KOVO_TMPDIR, no compute-pool.json): scratch never lands on /tmp', t => {
+  // GitHub runners leave TMPDIR unset, so run-fast-tests puts every per-file sandbox under /tmp/kf-*;
+  // the hermetic child must still resolve the disk-backed scratch root (real rolling-app-probe CLI).
+  const home = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-paths-ci-home-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const env = buildHermeticTestEnv('/tmp/kf-ci-pin', {
+    baseEnv: { PATH: process.env.PATH, HOME: home, TMPDIR: '/tmp', CI: 'true' },
+  })
+  const scratchRoot = join(home, '.cache', 'kovo', 'tmp')
+  assert.equal(env.KOVO_TMPDIR, scratchRoot)
+  assert.equal(resolveKovoPaths(env).tmpDir, scratchRoot)
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/rolling-app-probe.mjs', '--app', 'pin-app', '--mode', 'live', '--dry-run', '--json'],
+    { encoding: 'utf8', timeout: 20_000, env },
+  )
+  assert.equal(result.status, 0, result.stderr)
+  const plan = JSON.parse(result.stdout) as { outDir: string }
+  // The plan prints paths under the child's $HOME as `~/...`.
+  assert.ok(plan.outDir.startsWith('~/.cache/kovo/tmp/rolling-probes/'), plan.outDir)
 })
 
 test('serve.ts --print-paths reports the resolved layout in a real process', t => {

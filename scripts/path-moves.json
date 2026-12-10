@@ -511,13 +511,6 @@
       "kind": "move"
     },
     {
-      "from": "src/server/experiments/coding-swarm-coordinator/coordinator-loop.ts",
-      "to": "src/server/engine/coding-swarm/coordinator-loop.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts",
       "to": "src/server/engine/coding-swarm/coordinator-prompts.ts",
       "wave": "W4",
@@ -525,22 +518,8 @@
       "kind": "move"
     },
     {
-      "from": "src/server/experiments/coding-swarm-coordinator/solo-lead.ts",
-      "to": "src/server/engine/coding-swarm/solo-lead.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/experiments/coding-swarm-coordinator/swarm-worker-loop.ts",
       "to": "src/server/engine/coding-swarm/swarm-worker-loop.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
-      "from": "src/server/experiments/coordinator-host-notice.ts",
-      "to": "src/server/engine/coding-swarm/coordinator-host-notice.ts",
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"

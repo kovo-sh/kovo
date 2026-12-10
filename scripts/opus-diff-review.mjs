@@ -462,6 +462,39 @@ export function claudeReviewArgs() {
   ]
 }
 
+/** Live detached reviewer process groups (pgid = child pid); the CLI SIGTERM handler kills them before exiting. */
+const liveReviewerGroups = new Set()
+/** Grace between SIGTERM and SIGKILL for reviewer groups (CLI) and for merge-batch's review-driver backstop. */
+const REVIEWER_KILL_GRACE_MS = 2_000
+const DRIVER_KILL_GRACE_MS = REVIEWER_KILL_GRACE_MS + 3_000
+
+function signalGroup(pid, signal) {
+  try { process.kill(-pid, signal) } catch (err) { if (err?.code !== 'ESRCH') throw err }
+}
+
+/**
+ * Spawn `node <args>` (the review driver) as its own process group. On `backstopMs` the whole group gets SIGTERM,
+ * then SIGKILL after `graceMs`; resolves `{ code, out, reason? }` only once the child has CLOSED, so the caller may
+ * delete the driver's worktree afterwards.
+ */
+export function runReviewDriver(args, { cwd, env, backstopMs, graceMs = DRIVER_KILL_GRACE_MS }) {
+  return new Promise((done) => {
+    let out = ''
+    let reason = ''
+    let killTimer = null
+    const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'inherit'], detached: true })
+    const guard = setTimeout(() => {
+      reason = 'review process exceeded its timeout grace'
+      signalGroup(child.pid, 'SIGTERM')
+      killTimer = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), graceMs)
+    }, backstopMs)
+    const settle = (r) => { clearTimeout(guard); clearTimeout(killTimer); done(r) }
+    child.stdout.on('data', (c) => { out += c })
+    child.on('error', (err) => settle({ code: null, out: '', reason: `spawn-error: ${err.code || err.message}` }))
+    child.on('close', (code) => settle(reason ? { code: null, out: '', reason } : { code, out }))
+  })
+}
+
 /**
  * Run the reviewer (claude or the KOVO_OPUS_REVIEW_CMD stub) under the per-shard watchdog: `stallSec` without any
  * stdout/stderr output, or `ceilingSec` in total, kills the process group. `stream-json` frames are inspected live
@@ -489,6 +522,7 @@ export function runReviewer({
     const stream = createStreamParser(REVIEW_MODEL)
     const finish = (r) => { if (!settled) { settled = true; watchdog?.clear(); done(r) } }
     const child = spawn(cmd, args, { cwd, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    if (child.pid) liveReviewerGroups.add(child.pid)
     watchdog = armReviewWatchdog({ child, stallSec, ceilingSec, onTimeout: (reason) => finish({ ok: false, reason }) })
     child.stdout.on('data', (c) => {
       watchdog.touch()
@@ -500,6 +534,7 @@ export function runReviewer({
     child.stdin.on('error', () => { /* reviewer stub that never reads stdin: EPIPE is expected */ })
     child.on('error', (err) => finish({ ok: false, reason: `spawn-error: ${err.code || err.message}` }))
     child.on('close', (code, signal) => {
+      liveReviewerGroups.delete(child.pid)
       const violation = stream.end()
       const { sawResult, resultText } = stream.state
       if (code !== 0) finish({ ok: false, reason: `reviewer exit ${code ?? signal}${violation ? ` (${violation.reason})` : ''}` })
@@ -698,7 +733,20 @@ async function main(argv) {
   return r.verdict === 'BLOCK' ? 1 : 0
 }
 
+/** SIGTERM (merge-batch backstop / operator): kill every reviewer group (they are detached), then exit 143. */
+function exitOnSigterm() {
+  for (const pid of liveReviewerGroups) signalGroup(pid, 'SIGTERM')
+  const deadline = Date.now() + REVIEWER_KILL_GRACE_MS
+  const poll = setInterval(() => {
+    if (liveReviewerGroups.size > 0 && Date.now() < deadline) return
+    clearInterval(poll)
+    for (const pid of liveReviewerGroups) signalGroup(pid, 'SIGKILL')
+    process.exit(143)
+  }, 50)
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  process.once('SIGTERM', exitOnSigterm)
   main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => {
     process.stderr.write(`opus-diff-review: fatal: ${err?.message ?? err}\n`)
     process.exitCode = 2

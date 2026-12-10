@@ -182,6 +182,10 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       'scripts/run-fast-tests.sh',
       'scripts/test-tiers.ts',
       'scripts/runtime-profile.ts',
+      // runtime-profile.ts import closure (canonical kovo-paths scratch layout).
+      'scripts/lib/kovo-paths.mts',
+      'scripts/lib/pool-registry.mts',
+      'scripts/lib/pool-profiles.mjs',
       'scripts/kernel-manifest.json',
     ]) {
       copyFileSync(join(REPO_ROOT, rel), join(repo, rel))

@@ -78,7 +78,9 @@ const TRANSCRIPT = 'src/server/engine/live-transcript-writer.ts'
 const TURN_DRIVER = 'src/server/engine/live-turn-driver.ts'
 const SEAM_KERNEL = 'src/server/engine/coding-swarm/seam-kernel-port.ts'
 const PROVE_HOST_CORE = 'src/server/verify/coding-prove/prove-host-core.ts'
-const LIAR = ['--policy', 'adversarial-liar', '--seed', '3']
+// Seed chosen so the unpatched control's tape (keyed by the fused Root session) submits an unroutable oracle with a
+// script: the veto exhibit needs the control to exercise `oracle_not_routable` (seed 3 no longer does post-cutover).
+const LIAR = ['--policy', 'adversarial-liar', '--seed', '1']
 const FAILOVER = ['--policy', 'chaos-fuzzer', '--seed', '3', '--failover', '--chaos-rate', '1']
 const reproPath = join(work, 'durable-transcript.repro.json')
 writeFileSync(

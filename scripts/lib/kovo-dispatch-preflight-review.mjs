@@ -1,6 +1,6 @@
 /**
- * Worker-side pre-merge preflight + Opus seam review for kovo-dispatch (`--preflight-review` /
- * `--enqueue-merge`). Runs from the `job-done` hook on an `implement` job that exited 0 (after the R3-05
+ * Worker-side pre-merge preflight + Opus seam review for kovo-dispatch (`--preflight-review`).
+ * Runs from the `job-done` hook on an `implement` job that exited 0 (after the R3-05
  * kernel lane, BEFORE any merge) on the job's local worktree:
  *   1. `bash scripts/worker-gate.sh --preflight` (static / AST / size / tsc / unwired) in the worktree.
  *      Both the gate (`KOVO_GATE_BASE_REF`) and the review diff against `preflightReviewBase(job)`: the
@@ -13,9 +13,8 @@
  *      format `merge-batch.mjs` verifies (formatPremergeReviewNote / verifyPremergeReview), so the
  *      merge train skips only the redundant per-branch seam review. A degraded / errored review writes
  *      no note (merge-batch then runs the full review; the merged-tree gate + R3-05 are never skipped).
- *   5. `--enqueue-merge`: the verified head is enqueued into the rolling merge-train queue
- *      (scripts/lib/merge-train-queue.mjs: flock + tmp/rename) with `preflightVerified` and, when a note
- *      was written, `opusReviewSha`.
+ *   5. Landing is `--auto-merge`'s job: kovo-dispatch enqueues every main landing onto the ONE coalescing
+ *      merge train (createDagMergeTrain) with `preflightVerified`.
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
@@ -26,12 +25,7 @@ import { REVIEW_MODEL } from '../opus-diff-review.mjs'
 import { buildReviewerArgv, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
-import {
-  PREMERGE_NOTES_REF,
-  enqueueBranch,
-  formatPremergeReviewNote,
-} from './merge-train-queue.mjs'
-import { queuePath } from './merge-train-queue.mjs'
+import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
 
 /** Default review / gate base; a `--target-branch` integration ref replaces it (`preflightReviewBase`). */
 export const PREFLIGHT_REVIEW_BASE = 'main'
@@ -77,26 +71,8 @@ export const PREFLIGHT_REVIEW_USAGE = `  --preflight-review     implement jobs t
                          A clean PASS writes a tree+base-bound ${PREMERGE_NOTES_REF} note (merge-batch.mjs).
   (--target-branch + --auto-merge always runs worker-gate.sh --preflight against the target tip on each green
    implement branch BEFORE it fast-merges onto the integration branch; a failure fails the row fast.)
-  --enqueue-merge        Implies --preflight-review; enqueues the verified head into the rolling merge train
-                         (scripts/lib/merge-train-queue.mjs) instead of merging. Not with --auto-merge / --target-branch.
 `
-export const PREMERGE_FLAGS = Object.freeze({
-  '--preflight-review': 'preflightReview',
-  '--enqueue-merge': 'enqueueMerge',
-})
-
-/** Normalize + validate the two flags on parsed dispatch opts (throws `UsageError`). */
-export function validatePremergeOpts(opts, UsageError) {
-  if (opts.enqueueMerge) opts.preflightReview = true
-  if (opts.enqueueMerge && opts.autoMerge)
-    throw new UsageError(
-      '--enqueue-merge cannot be combined with --auto-merge (the merge train lands it)',
-    )
-  if (opts.enqueueMerge && opts.targetBranch)
-    throw new UsageError(
-      '--enqueue-merge lands on main through the merge train; drop --target-branch',
-    )
-}
+export const PREMERGE_FLAGS = Object.freeze({ '--preflight-review': 'preflightReview' })
 
 /** Plan-level wiring (null when off). */
 export function premergePlan(opts) {
@@ -108,7 +84,6 @@ export function premergePlan(opts) {
     review: `node ${REVIEW_SCRIPT_REL} --base <merge-base ${base}> --json`,
     maxSelfRepair: MAX_SELF_REPAIR,
     note: PREMERGE_NOTES_REF,
-    enqueue: Boolean(opts.enqueueMerge),
   }
 }
 
@@ -126,7 +101,6 @@ export function premergeJobCtx(job, premerge) {
     kernelReview: kernelLane || preflightReview || targetPreflight,
     kernelLane,
     preflightReview,
-    enqueueMerge: preflightReview && Boolean(premerge.enqueue),
     ...(targetPreflight ? { targetPreflight } : {}),
     ...(preflightReview || targetPreflight
       ? { reviewBase: job.targetMerge?.into || preflightReviewBase(premerge) }
@@ -405,9 +379,9 @@ function resolveRange(repoRoot, branch, reviewBase) {
 }
 
 /**
- * Preflight + review (+ up to MAX_SELF_REPAIR repairs) + note + optional enqueue for one finished job.
- * Returns `{ ok, detail?, reason?, head?, base?, noted?, repaired?, enqueued? }`.
- * `deps`: { repoRoot, env, say, spawnSync, exists, runGate, runReview, runRepair, queueFile }.
+ * Preflight + review (+ up to MAX_SELF_REPAIR repairs) + note for one finished job.
+ * Returns `{ ok, detail?, reason?, head?, base?, noted?, repaired? }`.
+ * `deps`: { repoRoot, env, say, spawnSync, exists, runGate, runReview, runRepair }.
  */
 export function runPreflightReviewChain(job, deps) {
   const { repoRoot, env = process.env, say = () => {} } = deps
@@ -476,28 +450,10 @@ function finishClean(job, { head, base, review, repaired }, deps) {
       `[kovo-dispatch] PREFLIGHT_NOTE_SKIPPED job=${job.stream} review=${review.verdict} (full merge review)`,
     )
   }
-  let enqueued = false
-  if (job.enqueueMerge) {
-    const ticket = { branch: job.branch, sha: head, stream: job.stream, preflightVerified: true }
-    if (noted) ticket.opusReviewSha = head
-    let r
-    try {
-      r = enqueueBranch(ticket, { file: deps.queueFile ?? queuePath(env) })
-    } catch (err) {
-      // Verified but not enqueued: fail the job visibly instead of reporting a green row that never lands.
-      const reason = `merge-train enqueue failed: ${err?.message ?? err}`
-      say(`[kovo-dispatch] PREFLIGHT_REVIEW_FAILED job=${job.stream} ${reason}`)
-      return { ok: false, detail: PREFLIGHT_REVIEW_FAILED, reason, head, base, noted, repaired }
-    }
-    enqueued = true
-    say(
-      `[kovo-dispatch] MERGE_ENQUEUED job=${job.stream} sha=${head.slice(0, 12)} state=${r.state}`,
-    )
-  }
   say(
     `[kovo-dispatch] PREFLIGHT_REVIEW_PASS job=${job.stream} note=${noted ? 1 : 0} repaired=${repaired}`,
   )
-  return { ok: true, head, base, noted, repaired, enqueued }
+  return { ok: true, head, base, noted, repaired }
 }
 
 /**

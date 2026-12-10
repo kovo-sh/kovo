@@ -464,7 +464,7 @@ test('value_binding verifies multi-exchange race burst, derived hmac_sign/jwt_si
   assert.equal(badDigestRes.failedStage, 'edge_binding')
 })
 
-test('VerifyRpcServer backfills late capability.seal onto subsequent 6-request race burst and verifies hmac_sign value_binding edges host-side', async () => {
+test('VerifyRpcServer backfills late capability.seal onto subsequent 6-request race burst and verifies hmac_sign value_binding edges host-side', async t => {
   const ORDER_ID = 'mh_ord_42_c0ffee'
   const UNUSED_TOKEN = 'unused-secret-99887766'
   const SIGNING_KEY_VAL = 'q34-loopback-hmac-secret-778899'
@@ -490,9 +490,14 @@ test('VerifyRpcServer backfills late capability.seal onto subsequent 6-request r
     })
   })
   server.listen(0, '127.0.0.1')
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  })
   await once(server, 'listening')
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const hostDir = mkdtempSync(join(tmpdir(), 'kovo-q34-vb-'))
+  t.after(() => rmSync(hostDir, { recursive: true, force: true }))
   const rpc = new VerifyRpcServer({
     runId: 'run-q34-vb',
     assignmentId: 'assign-q34-vb',
@@ -502,6 +507,7 @@ test('VerifyRpcServer backfills late capability.seal onto subsequent 6-request r
     hostDir,
     capabilityVault: new DerivedCapabilityVault({ runId: 'run-q34-vb' }),
   })
+  t.after(() => rpc.close())
   await rpc.start()
   const call = (op: string, args: Record<string, unknown>) => rpcCall(rpc.socketPath, rpc.token, rpc.nonce, op, args)
   try {
@@ -628,7 +634,8 @@ test('VerifyRpcServer backfills late capability.seal onto subsequent 6-request r
   } finally {
     await rpc.close()
     rmSync(hostDir, { recursive: true, force: true })
-    server.close()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
   }
 })
 

@@ -201,6 +201,7 @@ describe('minimal worker progress + sandbox resilience', () => {
     }
     const { rt, counters } = workerRuntime(llm)
     const r = await runMinimalCodingWorker({
+      role: { kind: 'child', mode: 'verify', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

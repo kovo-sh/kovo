@@ -201,6 +201,7 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
     }
     const scratchDir = join(fresh(), 'w1')
     await runMinimalCodingWorker({
+      role: { kind: 'child', mode: 'verify', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

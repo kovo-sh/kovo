@@ -6,12 +6,17 @@
  *   - `PRODUCTION_NODE_FLAGS`: matches `package.json` (`start`/`scan`) and `scripts/cli.ts`.
  *   - `buildHermeticTestEnv(tmpDir)`: allowlisted child process environment with isolated
  *     per-file `KOVO_DATA_DIR`, `TMPDIR`, every `kovo-paths.ts` dir (`KOVO_STATE_DIR` / `KOVO_CACHE_DIR` /
- *     `KOVO_TMPDIR` / `KOVO_LAB_STATE_DIR`), and XDG data/config/state dirs, stripping ambient
+ *     `KOVO_LAB_STATE_DIR`), and XDG data/config/state dirs, stripping ambient
  *     `KOVO_*`, `OPENROUTER_*`, proxy vars, and other host leaks unless explicitly allowlisted.
+ *     `KOVO_TMPDIR` is the one exception: it is pinned to the disk-backed Kovo scratch root
+ *     (ambient `$KOVO_TMPDIR`, else `$HOME/.cache/kovo/tmp`), never the per-file sandbox, because the
+ *     sandbox is shortened onto the `/tmp` tmpfs for socket paths and the scratch contract forbids `/tmp`.
  */
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { envLayoutPath } from './lib/kovo-paths.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
   '--disable-proto=delete',
@@ -79,7 +84,9 @@ export function buildHermeticTestEnv(
   env.TMPDIR = childTmp
   env.TMP = childTmp
   env.TEMP = childTmp
-  env.KOVO_TMPDIR = childTmp
+  // Disk-backed scratch root resolved for the CHILD's HOME: the sandbox may sit on /tmp (see
+  // resolveShortHermeticTmpRoot), and Kovo scratch must never land on the /tmp tmpfs.
+  env.KOVO_TMPDIR = envLayoutPath('tmp', { KOVO_TMPDIR: baseEnv.KOVO_TMPDIR, HOME: env.HOME })
   env.KOVO_STATE_DIR = join(resolvedTmp, 's')
   env.KOVO_CACHE_DIR = join(resolvedTmp, 'c')
   env.KOVO_LAB_STATE_DIR = join(resolvedTmp, 's', 'lab-state')
@@ -87,6 +94,8 @@ export function buildHermeticTestEnv(
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
   env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')
   env.NODE_OPTIONS = options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS
+  // Operator-selected leak-detector mode reaches the child's `--import` preload.
+  if (baseEnv.KOVO_LEAK_DETECT !== undefined) env.KOVO_LEAK_DETECT = baseEnv.KOVO_LEAK_DETECT
 
   if (options.extraEnv) {
     for (const [key, val] of Object.entries(options.extraEnv)) {
@@ -128,12 +137,25 @@ export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix = '
   return dir
 }
 
+/** Handle-leak detector preload (`KOVO_LEAK_DETECT=enforce|report|off`, default `report`). */
+export const LEAK_DETECTOR_PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'leak-detector-preload.ts')
+
+/**
+ * Preload args for the leak detector: only when the preload ships in this checkout (gate fixture
+ * repos copy `runtime-profile.ts` alone) and the operator has not opted out.
+ */
+function leakDetectorImportArgs(env: NodeJS.ProcessEnv): string[] {
+  if (env.KOVO_LEAK_DETECT === 'off' || !existsSync(LEAK_DETECTOR_PRELOAD_PATH)) return []
+  return ['--import', LEAK_DETECTOR_PRELOAD_PATH]
+}
+
 export function buildHermeticNodeTestArgs(
   testFile: string,
   extraTestArgs: readonly string[] = [],
 ): string[] {
   return [
     ...PRODUCTION_NODE_FLAGS,
+    ...leakDetectorImportArgs(process.env),
     '--test',
     '--test-isolation=none',
     '--test-reporter=tap',

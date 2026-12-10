@@ -8,13 +8,22 @@
  * round 1 only confirmed because its own transcript held no effective owner grant, so it can never veto round 2.
  * Tenancy canary only: an intra-tenant RBAC proof's privileged role-mutation control IS an owner-tenant grant, so wiring
  * this into RBAC settlement would veto every multi-round RBAC proof (needs proof-scoped exclusion first).
+ * The same run log also bounds every tenancy / RBAC / secondary-FK proof window's origin quiescence (C47 W1-S3b).
  */
-import type { TenancyCanaryExchange } from '../../kernel/index.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
+import {
+  originQuiesceReject,
+  type OriginQuiesceProof,
+} from '../../kernel/oracles/tenancy-window-soundness.ts'
+import { assertNever } from '../../run-status.ts'
 import { buildRecordedExchangesFromFactLog } from '../adjudicator/transcript-adjudicator.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 export interface ProvePriorRunGrantPersonas {
   readonly personaInfoOf: (persona: string) => {
@@ -67,4 +76,100 @@ export function provePriorRunGrants(
   return priorRunGrantCandidates(buildRecordedExchangesFromFactLog(factLog), round, (ex, seq) =>
     toPriorRunGrant(ex, seq, dir),
   )
+}
+
+/**
+ * C47 W1-S3b origin quiescence over one settling round's proof window, read off the same run-wide fact log every
+ * worker records into. `run_window`: the kernel `OriginQuiesceProof` (always minted when a run log is bound);
+ * `single_worker_transcript`: no run log is bound, so no sibling worker can share the origin's custody (legacy kernel
+ * input, the proof stays absent by the kernel's own contract).
+ */
+export type ProveQuiesceWindow =
+  | { readonly kind: 'run_window'; readonly proof: OriginQuiesceProof }
+  | { readonly kind: 'single_worker_transcript'; readonly reason: string }
+
+const unquiesced = (reason: string): ProveQuiesceWindow => ({
+  kind: 'run_window',
+  proof: { kind: 'unquiesced', reason },
+})
+
+/**
+ * The window's fact-log facts for the round exchanges bounding it: `null` when any member is missing from the run log
+ * or its recorded fact disagrees with the round exchange on method / origin / path (an id the target forged).
+ */
+function windowFacts(
+  factLog: HostFactLog,
+  members: readonly RecordedProveExchange[],
+): readonly Readonly<HostExchangeFact>[] | null {
+  const facts: Readonly<HostExchangeFact>[] = []
+  for (const ex of members) {
+    const fact = factLog.getExchange(ex.exchangeId)
+    const path = fact?.pathAndQuery.split('?', 1)[0]
+    if (!fact || fact.method.toUpperCase() !== ex.method.toUpperCase()) return null
+    if (fact.origin !== ex.origin || path !== ex.path) return null
+    facts.push(fact)
+  }
+  return facts
+}
+
+/**
+ * Mint the round's proof-window quiescence from the run fact log: the window is the fact-log `seq` slice
+ * `[earliest member .. latest member]` (the anchor through the readback, never the round transcript alone) on the
+ * anchor's origin. Every non-read hop (not `GET` / `HEAD` / `OPTIONS`, the barrier's own epoch rule) advances the
+ * origin mutation epoch; window hops outside the round are foreign. A member missing from the run log, or an empty
+ * member list, can not bound the window: `unquiesced` (`intervening_mutations_not_excluded`), fail closed.
+ */
+export function proveOriginQuiesceWindow(
+  evidence: ProveEvidenceBinding,
+  round: readonly { readonly exchangeId: string }[],
+  members: readonly RecordedProveExchange[],
+): ProveQuiesceWindow {
+  if (evidence.kind === 'unbound')
+    return { kind: 'single_worker_transcript', reason: evidence.reason }
+  const facts = windowFacts(evidence.factLog, members)
+  if (!facts || facts.length === 0) return unquiesced('intervening_mutations_not_excluded')
+  const anchor = facts.reduce((a, f) => (f.seq < a.seq ? f : a))
+  const end = facts.reduce((a, f) => (f.seq > a.seq ? f : a))
+  if (facts.some(f => f.origin !== anchor.origin))
+    return unquiesced('intervening_mutations_not_excluded')
+  const own = new Set(round.map(e => e.exchangeId))
+  let epochStart = 0
+  let ownMutatingExchanges = 0
+  let foreignMutationsInWindow = 0
+  for (const f of evidence.factLog.orderedExchanges()) {
+    if (f.origin !== anchor.origin || isReplaySafeReadMethod(f.method) || f.seq > end.seq) continue
+    if (f.seq < anchor.seq) epochStart += 1
+    else if (own.has(f.exchangeId)) ownMutatingExchanges += 1
+    else foreignMutationsInWindow += 1
+  }
+  return {
+    kind: 'run_window',
+    proof: {
+      kind: 'broker_origin_quiesced',
+      epochStart,
+      epochEnd: epochStart + ownMutatingExchanges + foreignMutationsInWindow,
+      ownMutatingExchanges,
+      foreignMutationsInWindow,
+      uncertainEpoch: false,
+    },
+  }
+}
+
+/** The kernel's own window-soundness verdict on a minted proof (`null` = holds); a single-worker transcript has none. */
+export function quiesceWindowReject(window: ProveQuiesceWindow, mode: string): string | null {
+  switch (window.kind) {
+    case 'run_window':
+      return originQuiesceReject(window.proof, mode)
+    case 'single_worker_transcript':
+      return null
+    default:
+      return assertNever(window, 'ProveQuiesceWindow')
+  }
+}
+
+/** The tenancy kernel input field for a window (the proof is absent only on a single-worker transcript). */
+export function originQuiesceInputOf(
+  window: ProveQuiesceWindow,
+): Pick<TenancyCanaryInput, 'originQuiesceProof'> {
+  return window.kind === 'run_window' ? { originQuiesceProof: window.proof } : {}
 }

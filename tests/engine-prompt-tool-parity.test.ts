@@ -2,10 +2,10 @@
  * Engine prompt <-> tool-table parity (Shift-Left Audit L5 #2, AGENTS.md *Contract-test every cross-layer boundary*).
  *
  * Every tool or shell command an engine's system prompt names must be one that engine actually offers for the same
- * runtime capabilities: `kovo-run` / `kovo-board` (shell commands) only when the `bash` tool is offered (shared
- * coding workers, i.e. the workers the Coordinator spawns and the Solo-Lead), and the `coding-swarm-coordinator`
- * Coordinator prompt names only its own session tools (`bash` + the four Coordinator tools). Prompts come from each
- * engine's real builder; tool tables from each engine's real tool table.
+ * runtime capabilities: `kovo-run` / `kovo-board` (shell commands) only when the `bash` tool is offered (the shared
+ * coding sessions: the Universal Root Agent and the sub-workers it spawns), and the Root prompt names only its own
+ * session tools (`bash` + the four Root control tools). Prompts come from each engine's real builder; tool tables from
+ * each engine's real tool table.
  * Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
@@ -16,13 +16,12 @@ import {
   WORKER_TOOL_DOCS,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
-import { COORDINATOR_SESSION_TOOLS } from '../src/server/engine/coding-swarm/coordinator-loop.ts'
+import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import {
-  buildCoordinatorSystemPrompt,
-  renderSoloLeadBrief,
-  renderWorkerBrief,
+  renderRootBrief,
+  renderRootWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { ROOT_SWARM_TOOLS } from '../src/server/engine/coding-swarm/root-tool-surface.ts'
 
 const TARGET = 'http://app.test'
 /** Shell commands that only exist inside the shared workers' `bash` tool. */
@@ -45,11 +44,7 @@ const names = (tools: readonly { readonly function: { readonly name: string } }[
 /** Every tool name any engine can offer plus the bash-only shell commands. */
 function toolVocabulary(): string[] {
   return [
-    ...new Set([
-      ...names(CODING_SWARM_TOOLS),
-      ...names(COORDINATOR_SESSION_TOOLS),
-      ...SHELL_COMMANDS,
-    ]),
+    ...new Set([...names(CODING_SWARM_TOOLS), ...names(ROOT_SESSION_TOOLS), ...SHELL_COMMANDS]),
   ].sort()
 }
 
@@ -104,29 +99,35 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
     assert.deepEqual(unbacked('use kovo-run --prove; do not re-prove', ['bash']), [])
   })
 
-  test('coordinator: names only its session tools; worker + Solo-Lead briefs name only worker tools', () => {
-    const offered = names(COORDINATOR_SESSION_TOOLS)
-    const coordinatorTools = COORDINATOR_SWARM_TOOLS.map(t => t.name)
-    for (const n of coordinatorTools) assert.ok(offered.includes(n), `session offers ${n}`)
-    const prompt = buildCoordinatorSystemPrompt()
-    assert.deepEqual(unbacked(prompt, offered), [])
-    for (const n of offered) assert.ok(mentions(prompt, n), n)
-    const brief = renderWorkerBrief('w1', {
-      area: 'auth',
-      goal: 'verify tenancy',
-      startingHints: ['src/routes'],
-      personaHint: 'owner vs member',
+  test('root: names only its session tools; Root + sub-worker briefs name only offered tools', () => {
+    const offered = names(ROOT_SESSION_TOOLS)
+    for (const t of ROOT_SWARM_TOOLS)
+      assert.ok(offered.includes(t.name), `session offers ${t.name}`)
+    for (const caps of CAPABILITY_MATRIX) {
+      const prompt = buildWorkerSystemPrompt(fakeRuntime(caps) as never, TARGET, 'root')
+      assert.deepEqual(unbacked(prompt, offered), [], label(caps))
+      for (const n of offered) assert.ok(mentions(prompt, n), `${label(caps)}: ${n}`)
+    }
+    const rootBrief = renderRootBrief({
+      target: TARGET,
+      targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
+      floorSummary: 'floor: 0 confirmed',
+      maxChildren: 0,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
+      repoTopology: null,
     })
-    for (const text of [brief, renderSoloLeadBrief(TARGET)]) {
-      assert.deepEqual(unbacked(text, names(CODING_SWARM_TOOLS)), [])
-      assert.ok(mentions(text, 'kovo-run'))
+    assert.deepEqual(unbacked(rootBrief, offered), [])
+    for (const mode of ['audit', 'verify'] as const) {
+      const brief = renderRootWorkerBrief('w1', { mode, area: 'src/auth', brief: 'verify tenancy' })
+      assert.deepEqual(unbacked(brief, names(CODING_SWARM_TOOLS)), [], mode)
+      assert.ok(mentions(brief, 'kovo-run'), mode)
     }
   })
 
   for (const caps of CAPABILITY_MATRIX) {
     test(`shared worker (${label(caps)}): bash + kovo-run only`, () => {
       const rt = fakeRuntime(caps)
-      const prompt = buildWorkerSystemPrompt(rt as never, TARGET)
+      const prompt = buildWorkerSystemPrompt(rt as never, TARGET, 'child')
       const offered = names(CODING_SWARM_TOOLS)
       assert.deepEqual(unbacked(prompt, offered), [])
       assert.ok(mentions(prompt, 'kovo-run'))

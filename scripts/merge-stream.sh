@@ -74,6 +74,8 @@
 #   KOVO_GH_BIN              Override gh CLI binary (default: gh)
 #   KOVO_TMPDIR              Preferred temp root when TMPDIR is unset/empty (default: $HOME/guardian-bench-tmp if writable)
 #   KOVO_MERGE_STREAM_VERBOSE Set to 1 for --verbose (merge-queue-daemon sets it: it parses the full output)
+#   KOVO_MERGE_STREAM_DIRECT Set to 1 by the merge-train consumer: run in place (default for a plain <branch>
+#                            onto main: enqueue onto the coalescing merge train via scripts/lib/merge-train-land.mts)
 #   KOVO_MERGE_LOG_DIR       Quiet-mode log dir (default: ${KOVO_STATE_DIR:-<gate state dir>}/merge-logs)
 #   KOVO_MERGE_BASE_MOVED_RETRIES  Single-branch BASE_MOVED auto-retries (0|1, default 1; capped at 1)
 #   KOVO_REF_LOCK_WAIT_SEC   Max wait for the ref-update flock (default: 10)
@@ -122,7 +124,8 @@ if [[ -n "$MERGE_LOCK_CARRIED" && -n "$MERGE_LOCK_NONCE" ]]; then
 fi
 # Merge-train queue lock holder carried across a BASE_MOVED re-exec (internal; see acquire_queue_lock).
 QUEUE_LOCK_HOLDER="${_KOVO_QUEUE_LOCK_HOLDER:-}"
-QUEUE_LOCK_STATE=""  # "" (not held) | owned (our holder process) | inherited (an ancestor holds it)
+QUEUE_LOCK_STATE=""  # "" (not held) | pending (holder waiting) | owned (our holder process) | inherited (ancestor)
+QUEUE_LOCK_READY=""  # holder handshake file while pending; removed by release_queue_lock on any exit path
 QUEUE_LOCK_WAIT_S=0
 LANDING_LOCK_REASON=""
 unset _KOVO_QUEUE_LOCK_HOLDER
@@ -513,6 +516,19 @@ fi
 if (( TRAIN == 0 )) && [[ -z "$STREAM_REF" && "$CLEAR_RED_LOCK" -eq 0 ]]; then
   echo "merge-stream: missing <branch-or-commit> argument (use --help for usage)" >&2
   exit 2
+fi
+
+# ONE coalescing merge path: a plain `<branch>` landing on main ([--push] [--sync-warm-farm] [--json]
+# [--remote-gate auto|local]) enqueues onto the merge train and waits for its batch verdict. Direct: the train
+# consumer (KOVO_MERGE_STREAM_DIRECT=1), red-main recovery, --train/--dry-run/non-main, and gate knobs.
+if [[ "${KOVO_MERGE_STREAM_DIRECT:-0}" != "1" && "$BASE_REF" == "main" && "$GATE_CMD" == "$DEFAULT_GATE_CMD" ]] &&
+  (( TRAIN + CLEAR_RED_LOCK + DRY_RUN + NO_FF + INTEGRATION_PROMOTION == 0 )) && [[ "$REMOTE_GATE_MODE" =~ ^(auto|local)$ ]] &&
+  [[ "$SKIP_KERNEL_REVIEW" != "1" && "$SKIP_CI_CHECK" != "1" && "$FORCE_FULL_GATE" != "1" ]]; then
+  land_args=("$STREAM_REF" --remote-gate "$REMOTE_GATE_MODE")
+  if (( AUTO_PUSH == 1 )); then land_args+=(--push); fi
+  if (( AUTO_SYNC_FARM == 1 )); then land_args+=(--sync-warm-farm); fi
+  if (( JSON_OUT == 1 )); then land_args+=(--json); fi
+  cd "$REPO_ROOT" && exec node "${SCRIPT_DIR}/lib/merge-train-land.mts" "${land_args[@]}"
 fi
 
 read_base_sha() {
@@ -1437,15 +1453,21 @@ acquire_queue_lock() {
   bash -c 'for f in /dev/fd/*; do n="${f##*/}"; (( n > 2 )) && eval "exec ${n}>&-"; done
     exec {fd}>>"$1" || exit 70
     flock -n "$fd" || { echo waiting >"$4"; flock -w "$2" -E 75 "$fd" || exit 75; }
+    kill -0 "$3" 2>/dev/null || exit 0
     printf "pid=%s\nsince=%s\n" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$1.owner"
     echo locked >"$4"
     while kill -0 "$3" 2>/dev/null; do sleep 0.2 {fd}>&-; done' \
     merge-queue-lock "$lock" "$timeout" "$$" "$ready" </dev/null >/dev/null 2>&1 &
+  # Pending: the EXIT trap (release_merge_lock -> release_queue_lock) now kills the holder and removes $ready.
   QUEUE_LOCK_HOLDER=$!
+  QUEUE_LOCK_STATE="pending"
+  QUEUE_LOCK_READY="$ready"
   while [[ "$(<"$ready")" != locked ]]; do
     if ! kill -0 "$QUEUE_LOCK_HOLDER" 2>/dev/null && [[ "$(<"$ready")" != locked ]]; then
       rm -f -- "$ready"
       QUEUE_LOCK_HOLDER=""
+      QUEUE_LOCK_STATE=""
+      QUEUE_LOCK_READY=""
       QUEUE_LOCK_WAIT_S=$(( $(date +%s) - start ))
       LANDING_LOCK_REASON="merge-train queue lock ${lock} not acquired after ${QUEUE_LOCK_WAIT_S}s"
       return 1
@@ -1459,6 +1481,7 @@ acquire_queue_lock() {
     sleep 0.1
   done
   rm -f -- "$ready"
+  QUEUE_LOCK_READY=""
   QUEUE_LOCK_STATE="owned"
   QUEUE_LOCK_WAIT_S=$(( $(date +%s) - start ))
   return 0
@@ -1466,12 +1489,16 @@ acquire_queue_lock() {
 
 release_queue_lock() {
   local lock="${STATE_DIR}/merge-queue.lock"
-  if [[ "$QUEUE_LOCK_STATE" == "owned" && -n "$QUEUE_LOCK_HOLDER" ]]; then
+  # Any holder we spawned (owned OR still pending) dies with us; its blocked `flock -w` child goes first.
+  if [[ -n "$QUEUE_LOCK_HOLDER" && "$QUEUE_LOCK_STATE" != "inherited" ]]; then
     [[ "$(sed -n 's/^pid=//p' "${lock}.owner" 2>/dev/null | head -n1)" != "$$" ]] || rm -f -- "${lock}.owner"
+    pkill -TERM -P "$QUEUE_LOCK_HOLDER" 2>/dev/null || true
     kill "$QUEUE_LOCK_HOLDER" 2>/dev/null || true
   fi
+  [[ -z "$QUEUE_LOCK_READY" ]] || rm -f -- "$QUEUE_LOCK_READY"
   QUEUE_LOCK_STATE=""
   QUEUE_LOCK_HOLDER=""
+  QUEUE_LOCK_READY=""
   return 0
 }
 

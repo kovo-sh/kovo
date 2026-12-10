@@ -93,14 +93,14 @@ describe('heavy-process active-CPU weights (phantom local 0% lockout)', () => {
       nodeTest: 0,
       docker: 0,
       chromium: 1,
-      claude: 2.5,
+      claude: 0.5,
       tooling: 0,
       gate: 0,
     })
     for (const nproc of [16, 32]) {
       const fixed = pool.computeHeadroom(node('local', { nproc, load1: 2.6, heavyProcs: census }))
       assert.ok(fixed.freeCpuRatio > 0.5, `${nproc} cores: cpu headroom ${fixed.freeCpuRatio}`)
-      assert.equal(fixed.heavyBurstCores, 3.5)
+      assert.equal(fixed.heavyBurstCores, 1.5)
     }
     const phantom = pool.computeHeadroom(
       node('local', { nproc: 16, load1: 2.6, heavyProcs: { total: 6 } }),
@@ -108,21 +108,22 @@ describe('heavy-process active-CPU weights (phantom local 0% lockout)', () => {
     assert.equal(phantom.freeCpuRatio, 0, 'the flat 2-cores-per-group legacy reading')
   })
 
-  it('a group reserves its fresh weight at launch and fades linearly to settled over the 180s ramp', () => {
-    assert.equal(pool.HEAVY_RAMP_MS, 180_000)
+  it('a group reserves its fresh weight at launch and fades linearly to settled over the 45s ramp', () => {
+    assert.equal(pool.HEAVY_RAMP_MS, 45_000)
+    assert.equal(pool.HEAVY_RAMP_MS, pool.LAUNCH_CPU_DECAY_MS, 'one load1-lag window')
     assert.deepEqual(
-      [0, 90, 180, 3600, NaN].map(age => pool.heavyGroupCores('claude', age)),
-      [2, 1.25, 0.5, 0.5, 0.5],
+      [0, 9, 45, 3600, NaN].map(age => pool.heavyGroupCores('claude', age)),
+      [2, 1.62, 0.1, 0.1, 0.1],
     )
     assert.equal(pool.heavyGroupCores('gate', 0), pool.JOB_PROFILES['worker-gate'].cores)
     const ps = [
       '10 Sl 0 claude',
-      '11 Sl 90 claude',
-      '12 S 45 bash scripts/worker-gate.sh',
+      '11 Sl 9 claude',
+      '12 S 18 bash scripts/worker-gate.sh',
       '12 R 40 node --test a.ts',
     ]
     const c = pool.countHeavyProcesses(ps.join('\n'))
-    assert.deepEqual([c.kindCores.claude, c.kindCores.gate, c.total], [3.25, 6.5, 3])
+    assert.deepEqual([c.kindCores.claude, c.kindCores.gate, c.total], [3.62, 5.6, 3])
   })
 
   it('remote awk breakdown matches the local census (counts + ramped cores) through REMOTE_PROBE_SCRIPT', () => {
@@ -154,7 +155,7 @@ describe('heavy-process active-CPU weights (phantom local 0% lockout)', () => {
     const census = pool.countHeavyProcesses(
       ['1 S 9000 claude', '2 S 9000 claude', '3 S 9000 tsc -b'].join('\n'),
     )
-    assert.equal(pool.untrackedHeavyCores(census, 0), 3)
+    assert.equal(pool.untrackedHeavyCores(census, 0), 2.2)
     assert.equal(pool.untrackedHeavyCores(census, 2), 2)
     assert.equal(pool.untrackedHeavyCores(census, 5), 0)
     assert.equal(pool.untrackedHeavyCores({ total: 4 }, 1), 3 * pool.HEAVY_PROC_BURST_CORES)

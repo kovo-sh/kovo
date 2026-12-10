@@ -252,17 +252,14 @@ test(
   },
 )
 
-test(
-  'the real dispatcher releases a dependent after landing and skips dependents of rejected tickets',
-  { timeout: 5000 },
-  t => {
-    const f = fixture(t)
-    const bin = join(f.root, 'bin')
-    mkdirSync(bin)
-    writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-    writeFileSync(
-      join(bin, 'node'),
-      `#!/bin/sh
+/** Run the real kovo-dispatch.mjs; a PATH `node` shim stands in for worker-exec (commits src/waves/<stream>.ts). */
+function dispatch(f: ReturnType<typeof fixture>, args: string[]) {
+  const bin = join(f.root, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  writeFileSync(
+    join(bin, 'node'),
+    `#!/bin/sh
 set -eu
 if [ "$1" != scripts/kovo-dispatch.mjs ] || [ "$2" != worker-exec ]; then
   exec "$REAL_NODE" "$@"
@@ -276,9 +273,28 @@ git update-index --add --cacheinfo "100644,$blob,src/waves/$stream.ts"
 sha=$(git commit-tree "$(git write-tree)" -p "$base" -m "$stream")
 git update-ref "refs/heads/agents/$stream" "$sha"
 `,
-      { mode: 0o755 },
-    )
-    writeFileSync(join(f.root, 'brief.md'), 'Add a fixture module.\n')
+    { mode: 0o755 },
+  )
+  writeFileSync(join(f.root, 'brief.md'), 'Add a fixture module.\n')
+  return spawnSync(process.execPath, [join(scripts, 'kovo-dispatch.mjs'), ...args], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    timeout: 4800,
+    env: {
+      ...f.env,
+      REAL_NODE: process.execPath,
+      PATH: `${bin}:${process.env.PATH}`,
+      KOVO_WORKER_REGISTRY: '0',
+      KOVO_POOL_LEASES_OFF: '1',
+    },
+  })
+}
+
+test(
+  'the real dispatcher releases a dependent after landing and skips dependents of rejected tickets',
+  { timeout: 5000 },
+  t => {
+    const f = fixture(t)
     const dag = join(f.root, 'dag.json')
     writeFileSync(
       dag,
@@ -293,28 +309,53 @@ git update-ref "refs/heads/agents/$stream" "$sha"
         { id: 'after-bad', dependsOn: ['bad'], cmd: 'exit 17' },
       ]),
     )
-    const r = spawnSync(
-      process.execPath,
-      [join(scripts, 'kovo-dispatch.mjs'), '--dag', dag, '--auto-merge', '--pool', 'local'],
-      {
-        cwd: f.repo,
-        encoding: 'utf8',
-        timeout: 4800,
-        env: {
-          ...f.env,
-          REAL_NODE: process.execPath,
-          PATH: `${bin}:${process.env.PATH}`,
-          KOVO_WORKER_REGISTRY: '0',
-          KOVO_POOL_LEASES_OFF: '1',
-          KOVO_MERGE_TRAIN: '1',
-        },
-      },
-    )
+    const r = dispatch(f, ['--dag', dag, '--auto-merge', '--pool', 'local'])
     assert.equal(r.status, 1, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
     assert.match(r.stderr, /MERGE_ENQUEUED job=healthy/)
     assert.match(r.stderr, /MERGE_ENQUEUED job=bad/)
     assert.match(r.stderr, /DAG_DONE id=after-healthy exit=0/)
     assert.match(r.stderr, /DAG_SKIP id=after-bad reason=upstream-failed/)
     assert.doesNotMatch(r.stderr, /BASE_MOVED/)
+  },
+)
+
+test(
+  'single-job --stream --auto-merge lands through the SAME coalescing train (never a direct merge-stream.sh)',
+  { timeout: 5000 },
+  t => {
+    const f = fixture(t)
+    const r = dispatch(f, [
+      '--stream',
+      'solo',
+      '--prompt-file',
+      '../brief.md',
+      '--auto-merge',
+      '--pool',
+      'local',
+    ])
+    assert.equal(r.status, 0, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /MERGE_ENQUEUED job=solo/)
+    assert.match(r.stderr, /merge-train: MERGED agents\/solo/)
+    assert.doesNotMatch(
+      r.stderr,
+      /MERGE_START|merge-stream\.sh/,
+      'no direct 1-branch merge-stream gate',
+    )
+    assert.deepEqual(f.gates(), ['src/waves/solo.ts'])
+    assert.ok(f.mainFiles().includes('src/waves/solo.ts'))
+    assert.deepEqual(
+      f.tickets().map(e => [e.branch, e.state, e.status]),
+      [['agents/solo', 'landed', 'MERGED']],
+    )
+    const gone = dispatch(f, [
+      '--stream',
+      'x',
+      '--prompt-file',
+      '../brief.md',
+      '--enqueue-merge',
+      '--dry-run',
+    ])
+    assert.equal(gone.status, 2, 'the --enqueue-merge dual path is deleted')
+    assert.match(gone.stderr, /unknown option --enqueue-merge/)
   },
 )

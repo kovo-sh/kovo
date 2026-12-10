@@ -175,7 +175,13 @@ describe('non-authz host differential choreography: mass_assignment & csrf loopb
   }
 
   before(async () => {
-    server = createServer(async (req, res) => {
+    server = createServer((req, res) => {
+      void handleRequest(req, res).catch(err => {
+        if (!res.headersSent) res.statusCode = 500
+        res.end(String(err))
+      })
+    })
+    const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
       const url = new URL(req.url ?? '/', origin)
       const [, fam, route] = url.pathname.split('/')
       const authed = req.headers.cookie === VALID_COOKIE
@@ -347,12 +353,13 @@ describe('non-authz host differential choreography: mass_assignment & csrf loopb
         return sendJson(res, 200, { data: { updateMember: { ...acct } } })
       }
       sendJson(res, 404, { error: 'not_found' })
-    })
+    }
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
 
   after(async () => {
+    server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
 

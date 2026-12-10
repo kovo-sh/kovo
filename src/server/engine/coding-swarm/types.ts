@@ -1,16 +1,46 @@
 /**
- * Coding-swarm role cost attribution (C43 W0): every LLM turn an engine serves is metered onto exactly one role, so
- * coordinator overhead is always measured explicitly (never inferred from totals):
- *   - `coordinator`: turns whose `conversation.id` is a declared coordinator conversation
- *     (`SWARM_COORDINATOR_CONVERSATION_ID` and its `.h<n>` handoff generations, `coordinator-engine.ts`);
- *   - `worker`: every other turn that extends a conversation (worker sessions, checkpoint-reset `<id>.r<n>` included);
+ * Coding-swarm role cost attribution (C43 W0; C47-MWPI W1-S4): every LLM turn an engine serves is metered onto exactly
+ * one role, so Root overhead is always measured explicitly (never inferred from totals):
+ *   - `coordinator`: turns of the Universal Root Agent's conversation family (`SWARM_COORDINATOR_CONVERSATION_ID` and
+ *     its checkpoint-reset `.r<n>` sessions, `coordinator-engine.ts`): structural id read, never text matching;
+ *   - `worker`: every other turn that extends a conversation (sub-worker sessions, their `<id>.r<n>` resets included);
  *   - `untagged`: one-shot calls that extend no conversation (e.g. tool-less route triage).
  * The meter is a pure observing decorator over the engine-facing LLM port: requests and responses pass through
  * unchanged (KV prefix untouched), and a run with no LLM port reports the explicit all-zero breakdown.
  */
 
-/** Conversation id of the swarm Coordinator's append-only session (`coordinator-engine.ts`). */
+import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
+
+/** Conversation id (and board / worker id) of the run's Universal Root Agent session (`coordinator-engine.ts`). */
 export const SWARM_COORDINATOR_CONVERSATION_ID = 'coordinator'
+
+/** `true` for the Root's conversation and its checkpoint-reset sessions (`coordinator`, `coordinator.r<n>`). */
+export function isRootConversationId(id: string): boolean {
+  return (
+    id === SWARM_COORDINATOR_CONVERSATION_ID ||
+    id.startsWith(`${SWARM_COORDINATOR_CONVERSATION_ID}.`)
+  )
+}
+
+/** Run counter: LLM turns whose provider reported cached (KV-prefix reused) input tokens (Root + sub-workers). */
+export const PREFIX_CACHE_HIT_TURNS_COUNTER = 'coding_swarm.llm.prefix_cache_hit_turns'
+
+/** Run counter whose total is the peak number of concurrently live agents (the Root + running sub-workers). */
+export const PEAK_CONCURRENCY_COUNTER = 'coding_swarm.peak_concurrency'
+
+/** Run counter prefix of the engine's ONE terminal disposition (`coding_swarm.root.disposition.<d>` = 1). */
+export const TERMINAL_DISPOSITION_COUNTER_PREFIX = 'coding_swarm.root.disposition.'
+
+/** The run's typed terminal disposition from its counters; `null` when the engine reported none (or not exactly one). */
+export function terminalDispositionOf(
+  counters: Readonly<Record<string, number>>,
+): TerminalDisposition | null {
+  const hit = ROOT_TERMINAL_DISPOSITIONS.filter(
+    d => (counters[`${TERMINAL_DISPOSITION_COUNTER_PREFIX}${d}`] ?? 0) > 0,
+  )
+  return hit.length === 1 ? hit[0]! : null
+}
 
 /**
  * Termination reason reported when the host has no attested metric for why a run ended. It is never `completed`:
@@ -115,16 +145,14 @@ function conversationIdOf(req: object): string | null {
 }
 
 /** One run-scoped role meter (the caller owns its lifetime; nothing is retained beyond the counters). */
-export function createSwarmRoleMeter(
-  coordinatorConversationIds: ReadonlySet<string> = new Set([SWARM_COORDINATOR_CONVERSATION_ID]),
-): SwarmRoleMeter {
+export function createSwarmRoleMeter(): SwarmRoleMeter {
   const b: Record<keyof SwarmRoleBreakdown, number> = { ...EMPTY_SWARM_ROLE_BREAKDOWN }
   const record = (req: object, usage: RoleMeteredUsage): void => {
     const id = conversationIdOf(req)
     if (id === null) {
       b.untaggedUsd += usage.costUsd
       b.untaggedCalls += 1
-    } else if (coordinatorConversationIds.has(id)) {
+    } else if (isRootConversationId(id)) {
       b.coordinatorUsd += usage.costUsd
       b.coordinatorCalls += 1
       b.coordinatorInputTokens += usage.inputTokens

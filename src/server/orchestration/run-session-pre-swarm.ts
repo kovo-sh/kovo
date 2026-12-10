@@ -51,6 +51,7 @@ import {
 } from '../core/budgets/run-safety-budgets-swarm.ts'
 import { countSeamCounter } from '../core/ports/run-graph.ts'
 import type { RecordedRequestExchange } from '../verify/compiler/trace-proof-compiler-types.ts'
+import { brokerVerifyQuiesceCustody } from '../verify/adjudicator/verify-quiesce-custody.ts'
 import {
   Plane1ExchangeCapture,
   verifyPlane1Anomalies,
@@ -354,7 +355,8 @@ async function runPreSwarmStageBody(
           // Dynamic RBAC premise evaluations land in the authoritative session trace snapshot (not only events).
           onCounter: counter => void countSeamCounter(graph.trace, counter),
           credentialProvenance: graph.credentialProvenance,
-          custodyLease: graph.tenantCustodyLease,
+          // Verify windows hold their origins on the run quiesce barrier as the stage's own broker worker.
+          quiesce: brokerVerifyQuiesceCustody(graph.broker, run.id, assignment.id),
           signal,
           shouldStop: stageStop,
           persist: (out, hostSteps, vulnClassHint) =>

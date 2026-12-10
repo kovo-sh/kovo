@@ -30,11 +30,13 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { Store } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
 
 const ORIGIN = 'https://parity.example.test'
 
 /** Loopback-free egress: every probe answers a JSON 404 (the session shape, not the sweep verdict, is under test). */
 const broker = {
+  ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
   executeHttp: async (req: BrokerHttpRequest) => ({
     origin: req.origin,
     finalOrigin: req.origin,
@@ -251,6 +253,7 @@ test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, a
   })
 
   const liveBroker = {
+    ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
     executeHttp: async (req: BrokerHttpRequest) => {
       const persona = req.persona ?? null
       const ok = (body: unknown) => ({
@@ -452,6 +455,7 @@ test('C25 W1-B: single Plane-1 pre-swarm cutover wires session.entityFactory (Mo
       persona === 'org_a_owner' ? 'org-a' : persona === 'org_b_owner' ? 'org-b' : null
 
     const widgetBroker = {
+      ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
       executeHttp: async (req: BrokerHttpRequest) => {
         const persona = req.persona ?? null
         const tenant = tenantOf(persona)
@@ -669,6 +673,7 @@ test('C32-E6: --no-llm and agentic preserve dynamic RBAC premise confirmation pa
 
       let projectTitle = 'Owner Seeded Project'
       const rbacBroker = {
+        ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
         executeHttp: async (req: BrokerHttpRequest) => {
           const persona = req.persona ?? null
           const reply = (status: number, body: unknown) => ({

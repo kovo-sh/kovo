@@ -180,6 +180,9 @@ const cookieValue = (w: Wire, name: string) =>
     .map(c => c.split(';')[0] ?? '')
     .find(c => c.startsWith(`${name}=`))
 
+/** Bounded WS wait: a server that never completes or drops the socket fails the test instead of hanging it. */
+const WS_WAIT_MS = 5_000
+
 async function gqlOverWs(origin: string, protocols: string[], auth: string): Promise<any[]> {
   const ws = new WebSocket(`${origin.replace('http:', 'ws:')}/graphql`, protocols)
   const messages: any[] = []
@@ -191,14 +194,17 @@ async function gqlOverWs(origin: string, protocols: string[], auth: string): Pro
   const closed = once(ws, 'close')
   try {
     await new Promise<void>((resolve, reject) => {
-      ws.onerror = () => reject(new Error('websocket error'))
+      const timer = setTimeout(() => reject(new Error('websocket wait timed out')), WS_WAIT_MS)
+      const settle = (fn: () => void) => () => (clearTimeout(timer), fn())
+      ws.onerror = settle(() => reject(new Error('websocket error')))
+      ws.onclose = settle(() => reject(new Error('websocket closed before complete')))
       ws.onopen = () =>
         ws.send(JSON.stringify({ type: 'connection_init', payload: { authorization: auth } }))
       ws.onmessage = e => {
         const m = JSON.parse(String(e.data))
         messages.push(m)
         if (m.type === 'connection_ack') ws.send(JSON.stringify(subscribe))
-        if (m.type === 'complete') resolve()
+        if (m.type === 'complete') settle(resolve)()
       }
     })
   } finally {
