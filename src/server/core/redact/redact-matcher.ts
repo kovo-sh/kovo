@@ -319,6 +319,19 @@ function selectNonOverlappingSpans(
   return accepted
 }
 
+/** Truncation telemetry: a matcher clipped at `maxSecrets` is never silent (one warning per distinct cap). */
+const warnedSecretMatcherCaps = new Set<number>()
+function warnSecretMatcherTruncated(maxSecrets: number, offered: number): void {
+  if (warnedSecretMatcherCaps.has(maxSecrets)) return
+  warnedSecretMatcherCaps.add(maxSecrets)
+  process.emitWarning(
+    `exact-secret matcher clipped to ${maxSecrets} of ${offered} offered secrets`,
+    {
+      code: 'KOVO_REDACT_SECRETS_TRUNCATED',
+    },
+  )
+}
+
 const EMPTY_SECRET_MATCHER = new SecretMatcher([], [], [], [], new Map(), Infinity)
 
 interface WeakMatcherEntry {
@@ -371,6 +384,7 @@ export function compileSecretMatcher(
 ): SecretMatcher {
   const {
     DEFAULT_MAX_EXACT_SECRETS,
+    MAX_EXACT_SECRETS_CEILING,
     MAX_EXACT_SECRET_CHARS,
     MAX_MATCHER_LRU_ENTRIES,
     MAX_SECRET_VARIANT_INPUT_CHARS,
@@ -378,7 +392,13 @@ export function compileSecretMatcher(
   } = redactHost()
   if (secrets.length === 0) return EMPTY_SECRET_MATCHER
   const minLen = Math.max(1, options.minLength ?? 4)
-  const maxSecrets = Math.max(1, options.maxSecrets ?? DEFAULT_MAX_EXACT_SECRETS)
+  // Scale with the caller's secret set (never silently drop overflow jar cookies / CSRF tokens) up to the
+  // registered per-run redaction ceiling; an explicit `maxSecrets` is still honoured verbatim.
+  const maxSecrets = Math.max(
+    1,
+    options.maxSecrets ??
+      Math.min(MAX_EXACT_SECRETS_CEILING, Math.max(DEFAULT_MAX_EXACT_SECRETS, secrets.length)),
+  )
   const variantFloor = Math.min(options.variantMinLengthFloor ?? 4, minLen)
 
   const weakHit = matcherWeakCache.get(secrets)
@@ -402,7 +422,10 @@ export function compileSecretMatcher(
     if (seenValues.has(boundedVal)) continue
     seenValues.add(boundedVal)
     deduped.push(boundedVal === s.value ? s : { value: boundedVal, placeholder: s.placeholder })
-    if (deduped.length >= maxSecrets) break
+    if (deduped.length >= maxSecrets) {
+      if (i + 1 < secrets.length) warnSecretMatcherTruncated(maxSecrets, secrets.length)
+      break
+    }
   }
 
   if (deduped.length === 0) return EMPTY_SECRET_MATCHER
