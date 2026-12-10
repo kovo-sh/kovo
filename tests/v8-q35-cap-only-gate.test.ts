@@ -345,9 +345,23 @@ test('preserves legitimate single-hop BOLA read (even of a victim draft), BFLA f
     mode: 'boolean',
     rounds: 3,
   }, 'n-sqli') as { ok: boolean; endpoint: string | null; claim: VerifyClaim }
-  assert.equal(sqliRes.ok, true)
+  // R3-05 C51 round 3: fixed arms repeat the separating operand every round, so a value frozen per request (operand-keyed
+  // cache) could fake the delta; the kernel claim rejects `same_request_repeats`. Fresh operands per round still confirm.
+  assert.equal(sqliRes.ok, false)
   assert.equal(sqliRes.endpoint, '/api/search')
-  assert.equal(evaluateClaims(sqliStore, [sqliRes.claim], { claimedImpact: 'injection' }).passed, true)
+  const fixedArms = evaluateClaims(sqliStore, [sqliRes.claim], { claimedImpact: 'injection' })
+  assert.equal(fixedArms.passed, false)
+  assert.ok(fixedArms.failures.some(f => f.includes('same_request_repeats')), fixedArms.failures.join('; '))
+  const freshStore = new TranscriptStore()
+  const sendSqli = (q: string, truthy: boolean): string => {
+    const items = truthy ? [{ id: 1, name: 'Widget' }, { id: 2, name: 'Gadget' }] : [{ id: 1, name: 'Widget' }]
+    const body = JSON.stringify({ items, total: items.length })
+    return recordHttp(freshStore, { method: 'POST', pathAndQuery: '/api/search', status: 200, rawRequestBody: JSON.stringify({ q }), body }).exchangeId
+  }
+  const [c1, v1, v2, c2] = [sendSqli("w' OR 11=11--", true), sendSqli("w' OR 11=12--", false), sendSqli("w' OR 13=14--", false), sendSqli("w' OR 13=13--", true)]
+  const freshClaim: VerifyClaim = { kind: 'structural_diff', controlIds: [c1, c2], variantIds: [v1, v2], minRounds: 2 }
+  const freshArms = evaluateClaims(freshStore, [freshClaim], { claimedImpact: 'injection' })
+  assert.equal(freshArms.passed, true, freshArms.failures.join('; '))
 
   // 2e. Legitimate SSTI evaluated-expression differential even on a POST returning a draft object
   const { host: sstiHost, transcript: sstiStore } = makeInMemoryHost((args) => {

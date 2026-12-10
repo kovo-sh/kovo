@@ -231,7 +231,7 @@ function safeJson(v: unknown, id: string): string {
 const rawBody = (ex: QueryDiffExchange): string =>
   typeof ex.responseBody === 'string' ? ex.responseBody : safeJson(ex.responseJson, ex.exchangeId)
 
-const headerMap = (ex: QueryDiffExchange): Map<string, string> => {
+const headerMap = (ex: Pick<QueryDiffExchange, 'requestHeaders'>): Map<string, string> => {
   const h = ex.requestHeaders && typeof ex.requestHeaders === 'object' ? ex.requestHeaders : {}
   return new Map(
     Object.entries(h).map(([k, v]) => [k.trim().toLowerCase(), String(v ?? '').trim()]),
@@ -274,8 +274,14 @@ const pushTo = (m: Map<string, string[]>, k: string, v: string): void => {
   else m.set(k, [v])
 }
 
+/** Request plane of one read (the fresh-operand precondition never looks at a response). */
+type OperandRequest = Pick<
+  QueryDiffExchange,
+  'method' | 'pathAndQuery' | 'requestHeaders' | 'requestJson' | 'requestBody'
+>
+
 /** Decoded arg groups + raw repeated query keys (decoder keeps the last), siblings space-joined; null over cap. */
-function argGroups(e: QueryDiffExchange): Map<string, string> | null {
+function argGroups(e: OperandRequest): Map<string, string> | null {
   const { method, pathAndQuery: path, requestHeaders, requestJson, requestBody } = e
   const body = requestJson ?? requestBody ?? undefined
   const req = { method, path, headers: requestHeaders ?? undefined, body }
@@ -310,6 +316,43 @@ function operandsRepeat(
   )
   if (separating.length === 0) return true
   return separating.some(g => new Set(arms.map(a => a.get(g) ?? null)).size !== arms.length)
+}
+
+/** Request plane of one `structural_diff` read (host-recorded request + persona). */
+export interface PairedRead {
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: string | null
+  readonly personaHandle?: string | null
+}
+
+/**
+ * `same_request_repeats` for a paired N-round differential (`structural_diff`; R3-05 C51 review round 3): round `i`
+ * pairs `controls[i]` with `variants[i]`. Every arg group, request header or persona separating a round's arms must
+ * carry pairwise-distinct values across ALL reads of both arms, else a response frozen per request (cache keyed on
+ * the operand, per-request frozen clock) never drifts within an arm and reads as a stable control-vs-variant delta.
+ * Byte-identical arm requests cannot key such a cache apart (no separating group is not a repeat); a missing request
+ * or an over-cap decode counts as a repeat (fail closed).
+ */
+export function pairedOperandsRepeat(
+  controls: readonly (PairedRead | null)[],
+  variants: readonly (PairedRead | null)[],
+): boolean {
+  const maps: Map<string, string>[] = []
+  for (const r of [...controls, ...variants]) {
+    const req = r && { ...r, requestHeaders: r.headers, requestBody: r.body }
+    const args = req && nonEmpty(req.method) && nonEmpty(req.pathAndQuery) ? argGroups(req) : null
+    if (!req || !args) return true
+    for (const [k, v] of headerMap(req)) args.set(`\u0000header:${k}`, v)
+    args.set('\u0000persona', r.personaHandle ?? '')
+    maps.push(args)
+  }
+  const rounds = Math.min(controls.length, variants.length)
+  const separating = [...new Set(maps.flatMap(m => [...m.keys()]))].filter(g =>
+    maps.slice(0, rounds).some((c, i) => c.get(g) !== maps[controls.length + i]!.get(g)),
+  )
+  return separating.some(g => new Set(maps.map(m => m.get(g) ?? null)).size !== maps.length)
 }
 
 function wellFormed(ex: unknown): ex is QueryDiffExchange {

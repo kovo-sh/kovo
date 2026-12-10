@@ -772,12 +772,13 @@ describe('causal fingerprints and verify-claims budgets', () => {
         const variants: string[] = []
         const sendControl = (i: number) =>
           controls.push(recordHttp(transcript, {
-            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}`, status: 200,
+            // R3-05 C51 round 3: every separating operand is fresh per read (same_request_repeats otherwise).
+            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&view=base-${attempt}-${i}`, status: 200,
             body: `{"items":["base"],"balance":${balance},"marker":"ok"}`, nonce,
           }).exchangeId)
         const sendVariant = (i: number) =>
           variants.push(recordHttp(transcript, {
-            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&extra=1`, status: 200,
+            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&view=extra-${attempt}-${i}`, status: 200,
             body: attempt === 1
               ? `{"items":["base","extra_alpha"],"balance":${balance},"marker":"ok"}`
               : `{"items":["base","extra_beta","extra_gamma"],"balance":${balance},"marker":"ok"}`,

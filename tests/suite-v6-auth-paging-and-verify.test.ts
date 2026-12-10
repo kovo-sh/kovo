@@ -1173,7 +1173,10 @@ describe('v6-sdk-helpers', () => {
         mode: 'boolean',
         rounds: 3,
       })
-      assert.equal(booleanProof.ok, true, booleanProof.missingEvidence.join(','))
+      // R3-05 C51 round 3: fixed arms (`view=user` / `view=admin` every round) repeat the separating operand, so a
+      // value frozen per request could fake the delta; the worker diff separates, the kernel claim fails closed.
+      assert.equal(booleanProof.ok, false)
+      assert.ok(booleanProof.missingEvidence.includes('claim_evidence'), booleanProof.missingEvidence.join(','))
       assert.equal(booleanProof.claim.kind, 'structural_diff')
       // R3-H-2: the stable delta is reported as a count + keyed HMAC digests only; raw lowercased
       // body fragments (rotating `data-request-id` nonces stripped) must never reach the worker.
@@ -1185,8 +1188,9 @@ describe('v6-sdk-helpers', () => {
       const statsText = JSON.stringify(booleanProof.stats).toLowerCase()
       assert.ok(!statsText.includes('welcome') && !statsText.includes('administrator') && !statsText.includes('ledger-secret'))
       assert.deepEqual([...new Set(booleanProof.transcriptSummary.map(entry => entry.role))].sort(), ['control', 'probe'])
-      const oracle = evaluateClaims(server.transcript, ctx.claims)
-      assert.equal(oracle.passed, true, oracle.failures.join('; '))
+      const oracle = evaluateClaims(server.transcript, [booleanProof.claim])
+      assert.equal(oracle.passed, false)
+      assert.ok(oracle.failures.some(f => f.includes('same_request_repeats')), oracle.failures.join('; '))
 
       fixtureState.diffHardened = true
       const hardened = await ctx.proveBooleanOrTimingDiff({
