@@ -22,6 +22,7 @@
  * `arena-race merge --out <merged.json> <race.json>...` folds per-process races into one scorecard.
  */
 import { readFileSync } from 'node:fs'
+import type { LiveCellCounters } from '../../src/server/app/run-cell.ts'
 import type { CoverageSummary } from '../../src/server/core/coverage/coverage-summary.ts'
 import type {
   KovoEngineResult,
@@ -220,6 +221,8 @@ const REJECTED_PREFIX = 'kernel.rejected.'
 export interface ArenaStopRuntime extends Pick<KovoScanRuntime, 'broker' | 'kernel'> {
   readonly allowedOrigins: readonly string[]
   counters(): Readonly<Record<string, number>>
+  /** The seam's live run metrics: `confirmedPersisted` counts distinct FindingSink-created confirmed findings. */
+  runMetrics(): LiveCellCounters['metrics']
   readonly telemetry: { spendUsd(): number; elapsedSec(): number }
   getCoverageSummary?: (() => CoverageSummary) | undefined
 }
@@ -282,7 +285,10 @@ function topRejectedAttempts(
 
 /**
  * Host-attested partial result of a stopped cell, from host counters, completed exchanges and the spend meter.
- * The per-oracle confirmation breakdown is only available from the completed engine result.
+ * `confirmedCount` is the run's distinct persisted confirmed findings (a repeat proof the FindingSink merges into an
+ * existing finding is not a new one), never the `kernel.confirmed` prove-event counter; unreadable metrics fail the
+ * cell closed (no credit, and a twin cell is a failed twin, never a clean 0). The per-oracle confirmation breakdown
+ * is only available from the completed engine result.
  */
 function stoppedCellResult(
   rt: ArenaStopRuntime,
@@ -290,10 +296,15 @@ function stoppedCellResult(
   step: { readonly engineId: string; readonly target: string },
   http: Pick<KovoEngineResult, 'distinct2xxOps' | 'twoXxRate'>,
 ): KovoEngineResult & { readonly partialResult: true } {
+  const metrics = rt.runMetrics()
+  if (metrics.kind !== 'measured')
+    throw new Error(
+      `${step.engineId}@${step.target}: stopped cell confirmed findings unknown (${metrics.reason}); not credited`,
+    )
   return {
     engineId: step.engineId,
     target: step.target,
-    confirmedCount: counters['kernel.confirmed'] ?? 0,
+    confirmedCount: metrics.confirmedPersisted,
     nonAuthzConfirmedCount: 0,
     confirmedByOracle: {},
     ...http,

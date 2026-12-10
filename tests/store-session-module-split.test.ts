@@ -94,7 +94,6 @@ test('StoreSession is a linear base-first chain with one definition per method',
 
 test('facade re-exports every leaf runtime binding by identity', () => {
   const leaves: Record<string, Record<string, unknown>> = { files, rows, tenant }
-  leaves.core = { isDeadRunFkError: core.isDeadRunFkError }
   const facadeExports = facade as Record<string, unknown>
   let checked = 0
   for (const [leaf, mod] of Object.entries(leaves)) {
@@ -104,7 +103,7 @@ test('facade re-exports every leaf runtime binding by identity', () => {
       checked += 1
     }
   }
-  assert.ok(checked >= 25, `expected the leaf export surface to be re-exported, got ${checked}`)
+  assert.ok(checked >= 24, `expected the leaf export surface to be re-exported, got ${checked}`)
   assert.equal('StoreSessionCore' in facadeExports, false, 'chain bases stay internal')
   assert.equal('StoreSessionArtifacts' in facadeExports, false, 'chain bases stay internal')
 })

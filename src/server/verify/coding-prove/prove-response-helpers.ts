@@ -21,7 +21,7 @@ export function bodyTruncatedMark(res: {
   return res.bodyTruncated === true ? { [PROVE_BODY_TRUNCATED_HEADER]: '1' } : {}
 }
 
-export interface ProveRawResponse {
+interface ProveRawResponse {
   readonly status: number
   readonly headers: Readonly<Record<string, string>> | undefined
   readonly body: string
@@ -142,6 +142,29 @@ function matchBody(body: string, re: RegExp | string, group: number): string | n
   const m = execOnce(re, body)
   if (!m) return null
   return m[group] ?? (m.length === 1 && group === 1 ? m[0] : null)
+}
+
+/**
+ * The one script-facing `kovo.http` frame: header values get the same minted-plaintext `scrub` as the (already
+ * scrubbed) body (`Location`, `Set-Cookie` reflections), then the frozen helper view.
+ */
+export function frameProveHttpResponse(
+  rec: {
+    readonly status: number
+    readonly responseHeaders: Readonly<Record<string, string>> | undefined
+    readonly exchangeId: string
+  },
+  scrubbedBody: string,
+  scrub: (text: string) => string,
+): ProveResponseView {
+  const headers: Record<string, string> = {}
+  for (const [k, v] of Object.entries(rec.responseHeaders ?? {})) headers[k] = scrub(v)
+  return buildProveResponseHelpers({
+    status: rec.status,
+    headers,
+    body: scrubbedBody,
+    exchangeId: rec.exchangeId,
+  })
 }
 
 /** Frozen, crash-proof script response view (never throws on malformed bodies or missing headers). */

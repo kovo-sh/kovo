@@ -89,12 +89,7 @@ export function renderRootWorkerBrief(
   workerId: string,
   spec: { readonly mode: RootWorkerMode; readonly area: string; readonly brief: string },
 ): string {
-  const head = `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]`
-  const auditScope =
-    'Review the source for the assigned area and report concrete leads. Target egress is disabled.'
-  return spec.mode === 'audit'
-    ? [head, spec.brief, auditScope].join('\n')
-    : [head, spec.brief].join('\n')
+  return `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]\n${spec.brief}`
 }
 
 // ---- Narration-only Root turn ----

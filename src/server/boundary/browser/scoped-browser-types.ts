@@ -3,7 +3,6 @@ import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import type { BrowserWebSocketRecord } from './scoped-browser-context-capture.ts'
 import type { WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
 
 /** Structural wire frame forwarded by the WireTap capture sink (redacted, bounded). */
@@ -34,7 +33,7 @@ export interface BrowserSessionBundle {
   cookies?: BrowserSeedCookie[]
   localStorage?: Record<string, string>
   sessionStorage?: Record<string, string>
-  /** Pre-built storage hydration script (v6-auth `storageHydrationScript()`). */
+  /** Pre-built storage hydration init script. */
   initScript?: string | null
   /** Per-origin request headers attached to the persona (broker still injects on the wire). */
   headers?: Record<string, string>
@@ -257,8 +256,6 @@ export interface BrowserVisitResult {
   selectorResult?: BrowserSelectorResult | null
   fetchResult?: BrowserFetchResult | null
   redirectSummary?: BrowserRedirectSummary
-  /** WebSocket traffic observed through CDP `Network.webSocket*` events (bounded previews). */
-  webSockets?: BrowserWebSocketRecord[]
   /** Present when a capped list (links/forms/xhr/requests/blocked origins) dropped items: never a silent loss. */
   listTruncation?: BrowserListTruncation
   exchangeIds: string[]
@@ -292,8 +289,6 @@ export interface PlaywrightBindingSource {
 export interface PlaywrightPage {
   on(event: 'console', listener: (msg: { type(): string; text(): string }) => void): void
   on(event: 'pageerror', listener: (err: Error) => void): void
-  /** Renderer process crash: pending page calls may never settle (see `raceDeadline`). */
-  on(event: 'crash', listener: () => void): void
   exposeBinding?(
     name: string,
     callback: (source: PlaywrightBindingSource, ...args: unknown[]) => unknown,
@@ -316,13 +311,6 @@ export interface PlaywrightPage {
   title(): Promise<string>
   evaluate<T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A): Promise<T>
   close(): Promise<void>
-}
-
-/** Minimal CDP surface used for WebSocket observation (`Network.webSocket*`). */
-export interface PlaywrightCdpSession {
-  send(method: string, params?: Record<string, unknown>): Promise<unknown>
-  on(event: string, listener: (payload: Record<string, unknown>) => void): void
-  detach?(): Promise<void>
 }
 
 export interface PlaywrightContext {
@@ -351,16 +339,12 @@ export interface PlaywrightContext {
     handler: (ws: PlaywrightWebSocketRoute) => Promise<void> | void,
   ): Promise<void>
   newPage(): Promise<PlaywrightPage>
-  newCDPSession?(page: PlaywrightPage): Promise<PlaywrightCdpSession>
   close(): Promise<void>
 }
 
 export interface PlaywrightBrowserLike {
   newContext(options?: Record<string, unknown>): Promise<PlaywrightContext>
   close(): Promise<void>
-  isConnected?(): boolean
-  on?(event: 'disconnected', listener: () => void): unknown
-  off?(event: 'disconnected', listener: () => void): unknown
 }
 
 export interface ScopedBrowserOptions {
@@ -369,22 +353,6 @@ export interface ScopedBrowserOptions {
   /** Passive CDN/static GET hydration allowlist (active probing stays on target origins). */
   assetOrigins?: readonly string[]
   assetOriginAllowlist?: (origin: string) => boolean
-  /** Resolve HttpOnly cookie + web-storage material for a persona before pooled context seeding. */
-  resolveSessionBundle?: (
-    persona: string,
-    origin: string,
-  ) => BrowserSessionBundle | null | Promise<BrowserSessionBundle | null>
-  /** Capture WebSocket traffic through CDP. Defaults to true. */
-  captureWebSockets?: boolean
-  /** Upper bound on simultaneously pooled idle/active contexts before LRU eviction. Defaults to 8. */
-  maxPooledContexts?: number
-  /**
-   * Hard upper bound on simultaneous active + creating pooled contexts before backpressure kicks in.
-   * Defaults to a small bounded burst above `maxPooledContexts` (`min(20, max + clamp(floor(max/2), 1, 4))`).
-   */
-  maxActiveContexts?: number
-  /** Maximum time (ms) a caller waits on pool backpressure when all slots are active. Defaults to 15_000. */
-  poolAcquireTimeoutMs?: number
   /** Optional injectable DNS resolver for deterministic EgressGateway loopback proxy tests. */
   proxyResolveHost?: (hostname: string) => Promise<string[]>
 }
@@ -421,16 +389,4 @@ export interface BrowserRequestClassification {
   assetHydration: boolean
   readOnlyGraphql: boolean
   reason: string | null
-}
-
-// ---------------------------------------------------------------------------------------------
-// Pooled per-persona contexts, session hydration, WS capture, interactive traversal
-// ---------------------------------------------------------------------------------------------
-
-export interface BrowserPoolStats {
-  launches: number
-  contextsCreated: number
-  contextsClosed: number
-  pagesCreated: number
-  activeContexts: number
 }

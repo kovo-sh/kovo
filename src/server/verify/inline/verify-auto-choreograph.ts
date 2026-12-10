@@ -13,8 +13,8 @@ import { compileVariant, decodeTemplate, type VariantBinding } from '../../proto
 import { BidirectionalSlotCodec, type SlotNode, type SlotTree } from '../../protocol/slot-codec.ts'
 import type { AdjudicateTranscriptInput, ExperimentArm, ExperimentArmRole, MissingFactSlot, TranscriptAdjudicationOutcome } from '../adjudicator/transcript-adjudicator.ts'
 import { parseJsonSafe, type V11IntraTenantRbacClaim, type V11OracleClaim } from '../adjudicator/v11-claim-adjudicator.ts'
-import { isCleanEmptyQueryGet, mintHostTenancyCanary, orderByEntityFitness, walkJsonBfs } from './live-tenancy-baseline-helpers.ts'
-import { findReusablePrivilegedControl, privilegedReplayWithConflictRetry } from './priv-control-reuse.ts'
+import { ID_KEY_RE, isCleanEmptyQueryGet, mintHostTenancyCanary, orderByEntityFitness, walkJsonBfs } from './live-tenancy-baseline-helpers.ts'
+import { DELETE_OP_RE, findReusablePrivilegedControl, privilegedReplayWithConflictRetry } from './priv-control-reuse.ts'
 import { matchHostRolePremise } from './role-premise-matcher.ts'
 import {
   basePathOf, buildPersonaRoleContext, ChoreographStepUnsent, decodeFact, findCrossTenantVictim, findSameTenantPeers,
@@ -27,7 +27,6 @@ import {
   bindFreshMarker, hasCallerRoleBody, hasReadbackBracket, isEnumRoleBody, isSelfScopedEnumPath,
   needsAnonBeforeProbe, planReadbackStrategies, resolveMutationReadbackPlan, withEnumRole, type ReadbackStrategy,
 } from './choreograph-readback.ts'
-import type { LiveChoreographRecordedExchange, LiveChoreographRoute, LiveChoreographTransport } from './replay-primitives.ts'
 
 export {
   ChoreographStepUnsent, mergePathAndQuery,
@@ -225,12 +224,7 @@ export interface ChoreographMissingControlsResult {
 }
 
 export const MAX_CONTROL_CHOREOGRAPHY_EXCHANGES = 16
-/** K3 witnesses are entity-fitness-ordered and consumed until the request budget runs out (3 exchanges each, after the tail reserve). */
-const WITNESS_EXCHANGE_COST = 3, WITNESS_TAIL_RESERVE = 3, PRIVILEGED_REPLAY_RESERVE = 4
-export const witnessAffordance = (budget = MAX_CONTROL_CHOREOGRAPHY_EXCHANGES): number => Math.max(1, Math.floor((Math.floor(budget) - WITNESS_TAIL_RESERVE - PRIVILEGED_REPLAY_RESERVE) / WITNESS_EXCHANGE_COST))
-const ID_KEY_RE = /^(?:id|uuid|resourceid|objectid|recordid|entityid|itemid)$/i
 const TEXT_FIELD_RE = /^(?:title|name|text|body|content|description|label|note|summary|value)$/i
-const DELETE_OP_RE = /(?:^|[._/-])(?:delete|remove|destroy|purge)(?:$|[._/-])/i
 const SUPPORTED_SLOTS: ReadonlySet<MissingFactSlot> = new Set(['privileged_control', 'victim_anchor', 'attacker_baseline', 'victim_seed', 'role_restriction_premise', 'anon_denied_control', 'before_after_readback', 'after_readback'])
 
 const normKey = (s: string): string => s.trim().toLowerCase().replace(/[_-]/g, '')
@@ -731,45 +725,4 @@ export async function runChoreographedAdjudication(params: RunChoreographedAdjud
     ...(choreo.ownerExchangeId ? { ownerExchangeId: choreo.ownerExchangeId } : {}),
     ...(choreo.controlExchangeId ? { controlExchangeId: choreo.controlExchangeId } : {}) })
   return { ...second, autoChoreographed: true, choreographedSteps: choreo.steps, evidence: { ...second.evidence, autoChoreographed: true, choreographedExchanges: choreo.exchangesSent, ...(choreo.latticeDominanceObserved ? { k3LatticeWitnessConfirmed: true } : {}) } }
-}
-export interface LiveChoreographySeamParams {
-  readonly transport: LiveChoreographTransport; readonly recordedExchanges: readonly LiveChoreographRecordedExchange[]
-  readonly routes?: readonly LiveChoreographRoute[]; readonly isRunStop: (err: unknown) => boolean
-}
-export interface LiveChoreographyArgs {
-  readonly sendAsPersona: ChoreographSendAsPersona; readonly privilegedWitnessCandidates: readonly ExperimentArm[]
-}
-export interface LiveChoreographySeam { argsFor(terminalExchangeId: string, origin: string, oracleId: string, terminalPath?: string): LiveChoreographyArgs | null }
-
-const PRIVILEGED_SURFACE_RE = /(?:^|[/._-])(?:admin|settings|billing|members?|roles?|permissions?|audit|invites?|team|manage|security|api[-_]?keys?|webhooks?)(?:$|[/._-])/i
-const UNSAFE_WITNESS_RE = /(?:^|[/._-])(?:log[-_]?out|sign[-_]?out|logoff|sessions?|login|sign[-_]?in|oauth|callback|delete|remove|revoke|reset|verify|confirm|unsubscribe)(?:$|[/._-])/i
-
-/** Bounded K3 witness candidates from the run's discovered route catalog: same-origin, concrete, read-only GETs on privileged surfaces. */
-export function selectLiveWitnessCandidates(routes: readonly LiveChoreographRoute[] | undefined, origin: string, terminalPath?: string, limit = witnessAffordance()): ExperimentArm[] {
-  const originLc = norm(origin).replace(/\/+$/, ''), out: ExperimentArm[] = [], seen = new Set<string>(terminalPath ? [basePathOf(terminalPath)] : [])
-  for (const r of routes ?? []) {
-    const path = r.pathTemplate.trim()
-    if (norm(r.origin).replace(/\/+$/, '') !== originLc || r.method.toUpperCase() !== 'GET' || r.isMutation || r.isAuthInfra || !path.startsWith('/') || /[{}:*?#]/.test(path) || seen.has(path) || !PRIVILEGED_SURFACE_RE.test(path) || UNSAFE_WITNESS_RE.test(path)) continue
-    seen.add(path); out.push({ role: 'privileged_control', origin: r.origin, method: 'GET', path })
-  }
-  // Fitness-ordered over the WHOLE eligible catalog, then bounded by what the request budget can pay for (never by catalog position).
-  return (terminalPath ? orderByEntityFitness(out, terminalPath, a => a.path) : out).slice(0, Math.max(0, Math.floor(limit)))
-}
-/** Live `RequestBroker` persona sender + route-catalog K3 witness candidates for `adjudicateTranscriptWithChoreography`. */
-function createLiveChoreographySeam(params: LiveChoreographySeamParams): LiveChoreographySeam {
-  const done = new Set<string>()
-  const sendAsPersona: ChoreographSendAsPersona = async (persona, req) => {
-    let res: Awaited<ReturnType<LiveChoreographTransport>>
-    try { res = await params.transport({ origin: req.origin, method: req.method, path: mergePathAndQuery(req.path, req.query), headers: req.headers ?? {}, ...(req.body !== undefined ? { body: req.body } : {}), ...(isAnonHandle(persona) ? {} : { principalId: persona }) }) }
-    catch (err) { if (params.isRunStop(err)) throw err; throw new ChoreographStepUnsent(err instanceof Error ? err.name : 'broker_error') }
-    if (!res.exchangeId) throw new ChoreographStepUnsent('missing_exchange_id')
-    const rec = [...params.recordedExchanges].reverse().find(x => x.exchangeId === res.exchangeId), body = rec?.responseBody ?? res.bodyText
-    return { exchangeId: res.exchangeId, status: res.status, headers: rec?.responseHeaders ?? res.headers ?? {}, ...(body !== undefined ? { body } : {}), ...(rec?.responseJson !== undefined ? { json: rec.responseJson } : {}) }
-  }
-  return {
-    argsFor(terminalExchangeId, origin, oracleId, terminalPath) {
-      const key = `${terminalExchangeId}|${oracleId}`; if (done.has(key)) return null; done.add(key)
-      return { sendAsPersona, privilegedWitnessCandidates: selectLiveWitnessCandidates(params.routes, origin, terminalPath) }
-    },
-  }
 }

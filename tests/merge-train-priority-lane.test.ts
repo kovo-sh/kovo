@@ -40,7 +40,12 @@ test('a critical ticket enqueued after 10 normals is dequeued first and alone', 
   for (let i = 0; i < 10; i++) enqueue(`agents/n${i}`, i)
   enqueue('agents/crit', 99, 'critical')
   assert.deepEqual(dequeue(), ['agents/crit'])
-  assert.equal(dequeue().length, 10)
+  assert.equal(
+    dequeue().length,
+    8,
+    'adaptive normal-lane N starts at 8 (merge-train-adaptive-batch.test.ts)',
+  )
+  assert.equal(dequeue().length, 2)
   assert.deepEqual(dequeue(), [])
 })
 
@@ -94,10 +99,28 @@ test('CLI --priority critical round-trips through enqueue and status', t => {
   const env = { ...process.env, KOVO_STATE_DIR: dir }
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [LIB, ...args], { cwd: dir, env, encoding: 'utf8' })
-  const enq = run('enqueue', '--branch', 'agents/hot', '--sha', sha(7), '--priority', 'critical')
+  const enq = run(
+    'enqueue',
+    '--branch',
+    'agents/hot',
+    '--sha',
+    sha(7),
+    '--priority',
+    'critical',
+    '--skip-check',
+  )
   assert.equal(enq.status, 0, enq.stderr)
   assert.equal(JSON.parse(enq.stdout).priority, 'critical')
-  const bad = run('enqueue', '--branch', 'agents/bad', '--sha', sha(8), '--priority', 'high')
+  const bad = run(
+    'enqueue',
+    '--branch',
+    'agents/bad',
+    '--sha',
+    sha(8),
+    '--priority',
+    'high',
+    '--skip-check',
+  )
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /priority must be one of critical\|normal \(got 'high'\)/)
   const st = run('status')

@@ -12,6 +12,7 @@ import type { ChainStep, Run, Store } from '../../store.ts'
 import type { CoordinatorTask } from './exec-recon-planner-state.ts'
 import { ExecReconPlannerPhase0 } from './exec-recon-planner-phase0.ts'
 import { startReconCoordinatorChat } from './exec-recon-planner-coordinator.ts'
+import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownership.ts'
 
 // Facade: the planner is split into a class chain (state -> quarantine -> phase0 -> this) plus
 // free-function modules; every previously exported symbol is re-exported here unchanged.
@@ -77,10 +78,17 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     this.stepIdsByRun.set(runId, stepIds)
   }
 
-  /** Pre-v9 hook: Phase-0 for every unmapped live run (white-box included), then the fresh row so v9 bootstraps from the mapped surface. */
+  /** Pre-v9 hook: Phase-0 for every unmapped live run (white-box included), then the fresh row so v9 bootstraps from the mapped surface.
+   *  A revise / scope edit that landed meanwhile supersedes the task: it is aborted and throws, so no session opens on
+   *  the successor's revisions. */
   async prepareRunForV9(run: Run, task: CoordinatorTask): Promise<ReturnType<Store['run']>> {
     if (this.needsPhase0BeforeV9(run)) await this.runPhase0IfNeeded(run, task)
-    return this.storage.run(run.id)
+    const fresh = this.storage.run(run.id)
+    if (taskHoldsRun(task, fresh)) return fresh
+    task.controller.abort()
+    const detail = supersededRevisionDetail(task, fresh)
+    this.storage.event(run.id, 'run.session.superseded', 'Run task superseded during preparation; the successor owns the run.', detail)
+    throw new Error('Run task superseded by a newer goal or scope revision.')
   }
 
   /** Phase-0 runs before v9 until the live surface is mapped (local-lab included). Linked repos / JSON OpenAPI specs never skip it (white-box + authenticated

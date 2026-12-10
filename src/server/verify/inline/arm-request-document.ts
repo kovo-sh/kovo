@@ -8,7 +8,8 @@
  *   - `liftTemplateCarriers` moves placeholder-bearing URL query strings / urlencoded text bodies into structured
  *     `query` / `form` objects BEFORE placeholders render (a rendered `+ & % # =` never re-splits the wire shape).
  */
-import { decodeProtocolRequest, protocolRequestOfArm } from '../../protocol/operation-ir.ts'
+import { protocolRequestOfArm } from '../../protocol/investigator-status.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { formRecordOf } from '../../protocol/request-body-encoder.ts'
 import { asRecord } from '../../verify-claims.ts'

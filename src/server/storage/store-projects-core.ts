@@ -59,7 +59,8 @@ function redactNonJsonSpecContent(content: string): string {
   return out.join('\n')
 }
 
-function redactProjectSpecContent(content: string): string {
+/** Structure-preserving spec redaction: JSON values / YAML path-key values, never keys or layout. */
+export function redactProjectSpecContent(content: string): string {
   const trimmed = content.trimStart()
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     let parsed: unknown

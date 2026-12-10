@@ -309,17 +309,21 @@ const uniqueById = (facts: readonly CapabilityFact[], id: string): CapabilityFac
   return hits.length === 1 ? hits[0]! : null
 }
 
-/** True iff `subject` is a whole path segment, query value, or request leaf (case-folded). */
-function referencesSubject(f: CapabilityFact, subject: string): boolean {
-  if (!subject) return false
+/**
+ * `yes` iff `subject` is a whole path segment, query value, or request leaf (case-folded); `unknown` when absent from
+ * a request body the leaf walk could not fully see (never proven absent).
+ */
+function referencesSubject(f: CapabilityFact, subject: string): 'yes' | 'no' | 'unknown' {
+  if (!subject) return 'no'
   const tokens = new Set<string>(),
     { path } = splitTarget(f.pathAndQuery)
   for (const seg of path.split('/')) tokens.add(norm(seg))
   const raw = f.pathAndQuery.split('#')[0] ?? '',
     qi = raw.indexOf('?')
   if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) tokens.add(norm(v))
-  collectLeaves(f.requestJson, tokens)
-  return tokens.has(subject) || tokens.has(norm(encodeURIComponent(subject)))
+  const walk = collectLeaves(f.requestJson, tokens)
+  if (tokens.has(subject) || tokens.has(norm(encodeURIComponent(subject)))) return 'yes'
+  return walk === 'complete' ? 'no' : 'unknown'
 }
 
 /** Non-read exchange that may have changed state (anything but a clean 4xx). */
@@ -401,21 +405,18 @@ export function evaluateSuperiorTargetMutation(
     )
       return fail('revocation_not_target_specific', 'capability_readback')
   }
-  if (!referencesSubject(m, ts)) return fail('mutation_not_target_bound', 'mutation')
+  if (referencesSubject(m, ts) !== 'yes') return fail('mutation_not_target_bound', 'mutation')
   if (input.facts.some(f => f !== m && f.seq > b.seq && f.seq < r.seq && mayHaveMutated(f)))
     return fail('intervening_mutation', 'capability_readback')
-  // Stale epoch: drop evidence predating any state change naming either principal.
+  // Stale epoch: drop evidence predating any state change naming either principal. A change the leaf walk could not
+  // fully see fails closed: advancing would also drop counter cells, keeping would keep a stale witness.
+  const named = input.facts.filter(f => f !== m && f.seq < m.seq && mayHaveMutated(f))
+  const refs = named.map(f => [referencesSubject(f, as), referencesSubject(f, ts)])
+  if (refs.some(x => !x.includes('yes') && x.includes('unknown')))
+    return fail('leaf_walk_budget_exhausted', 'capability_lattice')
   const epoch = Math.max(
     -Infinity,
-    ...input.facts
-      .filter(
-        f =>
-          f !== m &&
-          f.seq < m.seq &&
-          mayHaveMutated(f) &&
-          (referencesSubject(f, as) || referencesSubject(f, ts)),
-      )
-      .map(f => f.seq),
+    ...named.filter((_, i) => refs[i]!.includes('yes')).map(f => f.seq),
   )
   const lattice = buildCapabilityLattice(input.facts.filter(f => f.seq < m.seq && f.seq > epoch))
   if (!assessCapabilityDominance(lattice, tenant, a, t))

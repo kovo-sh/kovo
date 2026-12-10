@@ -167,7 +167,10 @@ test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and
   assert.ok(records.every(r => r.request?.origin === origin), 'host transcript records carry the request origin')
 
   // Direct adjudicator seam: an explicit exchangeId → origin map backfills; it never invents an origin it was not given.
-  const term = { hostTranscript: signed, runId: 'run-rail2-sdk-receipt', personas: new Map(), vulnClassHint: 'sqli', terminalExchangeId: patched.exchangeId, credentialProvenance: null }
+  const term = {
+    hostTranscript: signed, runId: 'run-rail2-sdk-receipt', personas: new Map(), vulnClassHint: 'sqli',
+    terminalExchangeId: patched.exchangeId,
+  }
   const withMap = adjudicateTranscript({ ...term, exchangeOrigins: new Map([[patched.exchangeId, origin]]) })
   assert.doesNotMatch(withMap.reason ?? '', /Receipt failed schema validation/)
   if ((signed.entries ?? []).some(e => !e.origin)) {

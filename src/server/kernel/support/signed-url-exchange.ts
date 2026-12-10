@@ -1,15 +1,13 @@
 /**
  * Pure R3-05 confirmation-kernel exchange-level helpers for the `signed_url_mint` oracle (W4-A3):
  * signed-URL extraction from host-recorded exchanges, request-plane redaction checks, canonical
- * origin/route/body keys, persona handle normalization and nested-prefix injection detection.
+ * origin/route/body keys and persona handle normalization.
  * Moved verbatim out of the demoted I/O shell `src/server/verify/script/verify-support.ts`.
  */
-import type { NormalizedRequestCarrier } from '../../proof-kernel/reflection.ts'
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
-  WRITE_URL_FIELD_RE,
   parseSignedCloudUrl,
   type ParsedSignedCloudUrl,
   type SignedCloudUrlExtraction,
@@ -53,6 +51,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
     if (depth > 6 || val === null || val === undefined) return
     if (typeof val === 'string') {
       if (val.includes('https://')) {
+        if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
         for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
       }
       return
@@ -71,10 +70,10 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
           } else if (/(?:upload|put|write)_?url/i.test(lk) && child.includes('https://')) {
             hasWriteEnvelopeHint = true
             writeHintReason = `response_field:${k}`
-          } else if (WRITE_URL_FIELD_RE.test(lk) && child.includes('https://')) {
-            pushCandidate(child)
           }
           if (child.includes('https://')) {
+            // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
+            if (child.trimStart().toLowerCase().startsWith('https://')) pushCandidate(child)
             for (const match of child.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
           }
         } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
@@ -152,19 +151,34 @@ export function containsRedactedRequestPlane(exchange: SignedUrlMintExchange): b
   return REDACTED_PLACEHOLDER_RE.test(requestCarrierText(exchange))
 }
 
-export function stableCanonicalJson(value: unknown, depth = 0): string {
-  if (depth > 8) return 'null'
+/** Key-sorted canonical JSON; `null` (fail closed) past the depth ceiling instead of collapsing deep subtrees. */
+export function stableCanonicalJson(value: unknown, depth = 0): string | null {
+  // kovo-cap: physical:JSON_WALK_DEPTH — overflow fails closed (null), never collapses to an equal key.
+  if (depth > 8) return null
   if (value === undefined) return 'null'
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value))
-    return `[${value.map(v => stableCanonicalJson(v, depth + 1)).join(',')}]`
+  const parts: string[] = []
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      const c = stableCanonicalJson(v, depth + 1)
+      if (c === null) return null
+      parts.push(c)
+    }
+    return `[${parts.join(',')}]`
+  }
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableCanonicalJson(v, depth + 1)}`).join(',')}}`
+  for (const [k, v] of entries) {
+    const c = stableCanonicalJson(v, depth + 1)
+    if (c === null) return null
+    parts.push(`${JSON.stringify(k)}:${c}`)
+  }
+  return `{${parts.join(',')}}`
 }
 
-export function canonicalExchangeBody(exchange: SignedUrlMintExchange): string {
+/** Canonical request body; `null` when a JSON body nests past the canonicalization depth ceiling. */
+export function canonicalExchangeBody(exchange: SignedUrlMintExchange): string | null {
   if (exchange.requestJson !== undefined) {
     if (typeof exchange.requestJson === 'string') {
       const trimmed = exchange.requestJson.trim()
@@ -255,24 +269,4 @@ export function isUnauthenticatedExchange(exchange: SignedUrlMintExchange): bool
     }
   }
   return true
-}
-
-export function hasPathInjectionIntoNestedDir(
-  control: ParsedSignedCloudUrl,
-  probe: ParsedSignedCloudUrl,
-  prbCarrier: NormalizedRequestCarrier,
-): boolean {
-  if (prbCarrier.malformedEscape) return false
-  if (probe.normalizedParentDir === control.normalizedParentDir) return false
-  const probeSegs = probe.normalizedParentDir.split('/').filter(Boolean)
-  const ctlSegs = control.normalizedParentDir.split('/').filter(Boolean)
-  const extraSegs = probeSegs
-    .slice(ctlSegs.length)
-    .filter(seg => seg !== '<dynamic>' && seg.length >= 2)
-  if (extraSegs.length === 0) return false
-  const decodedAll = [...prbCarrier.inputComponents, ...prbCarrier.comparables]
-    .join('\n')
-    .toLowerCase()
-  const hasSep = decodedAll.includes('/') || decodedAll.includes('..') || decodedAll.includes('\\')
-  return hasSep && extraSegs.some(seg => decodedAll.includes(seg))
 }

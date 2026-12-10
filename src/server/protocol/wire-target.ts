@@ -15,13 +15,9 @@
  *     GraphQL document (the suffix never stands in for one);
  *   - every other canonical opId -> strip the suffix (the transport path / body already selects the operation);
  *   - any other `#fragment` is left untouched so `RequestBroker` admission rejects it fail-closed.
- * Every translation is recorded as the `protocol.wire_target.synthetic_op_translated` live-trace counter.
  */
-import { bumpForkCounter } from './fork-captured-request.ts'
 import { splitOperationSuffix } from './operation-key.ts'
 import { isPlainObj, parseJsonSafe } from './slot-codec-framings.ts'
-
-export const WIRE_TARGET_SYNTHETIC_OP_TRANSLATED = 'protocol.wire_target.synthetic_op_translated'
 
 /** Canonical opId family (the `splitOperationSuffix` grammar): the opId text before its first `:`. */
 export type SyntheticOpProtocol =
@@ -183,11 +179,9 @@ export function translateSyntheticWireTarget(input: SyntheticWireTargetInput): S
   return { ok: true, path, headers, translated: suffix }
 }
 
-/** Wire egress seam: `translateSyntheticWireTarget` + the `protocol.wire_target.synthetic_op_translated` counter. */
+/** Wire egress seam: `translateSyntheticWireTarget`. */
 export function applySyntheticWireTarget(input: SyntheticWireTargetInput): SyntheticWireTarget {
-  const out = translateSyntheticWireTarget(input)
-  if (out.ok && out.translated) bumpForkCounter(WIRE_TARGET_SYNTHETIC_OP_TRANSLATED)
-  return out
+  return translateSyntheticWireTarget(input)
 }
 
 /** Thrown by egress entrypoints that cannot return a structured tool error; the message carries code + hint. */

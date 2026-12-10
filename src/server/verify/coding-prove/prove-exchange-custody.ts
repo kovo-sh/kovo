@@ -15,7 +15,7 @@ import {
   type HostMintedOracle,
   type HostStampedBooleanPair,
 } from '../../proof-receipt.ts'
-import { paramMapFromArmArgs } from '../inline/verify-prove-handlers-shared.ts'
+import { armRequestDocumentOf } from '../inline/arm-request-document.ts'
 import type { ProveMultipartWirePart } from './prove-http-body.ts'
 
 /** The recorded wire shape of one dispatched prove exchange (the broker's exchange id + the sent request). */
@@ -36,6 +36,62 @@ export type ProveExchangeCustodyStamps =
 export type ProveExchangeStamper = (
   target: ProveExchangeCustodyTarget,
 ) => ProveExchangeCustodyStamps
+
+/**
+ * Physical JSON nesting bound for {@link paramMapFromArmArgs}: deep enough that nested filter arrays
+ * (`body:query.filters[0].values[0]`, leaf depth 5) keep their leaves; deeper leaves are not parameters.
+ */
+const MAX_ARM_PARAM_FLATTEN_DEPTH = 8
+
+/**
+ * Flat param map of a normalized arm: raw URL query params (`k`) plus `body:<path>` leaves of its structured request
+ * document (`armRequestDocumentOf`: JSON / form / multipart body, or the GET-carried tRPC `input` / GraphQL document,
+ * whose raw query keys it replaces), so a captured slot resolves identically on every carrier.
+ */
+export function paramMapFromArmArgs(armArgs: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {}
+  const pathStr = String(armArgs.path ?? '/')
+  const qIdx = pathStr.indexOf('?')
+  const doc = armRequestDocumentOf({ ...armArgs, path: pathStr })
+  if (qIdx >= 0) {
+    for (const [k, v] of new URLSearchParams(pathStr.slice(qIdx + 1)).entries()) {
+      if (!doc?.queryKeys.includes(k)) out[k] = v
+    }
+  }
+  if (!doc) return out
+  if (doc.carrier === 'text') {
+    out['body:$'] = String(doc.document)
+    return out
+  }
+  // JSON objects and arrays flatten alike (`body:[0].f`), matching the host request-param extractor.
+  const flatten = (val: unknown, prefix = '', depth = 0): void => {
+    if (depth > MAX_ARM_PARAM_FLATTEN_DEPTH || val === null || val === undefined) return
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      out[`body:${prefix || '$'}`] = String(val)
+      return
+    }
+    if (Array.isArray(val)) {
+      // kovo-cap: physical:ARM_PARAM_FLATTEN_ARRAY_WIDTH — per-array fan-out bound of the depth-bounded flatten walk.
+      val.slice(0, 16).forEach((item, idx) => flatten(item, `${prefix}[${idx}]`, depth + 1))
+      return
+    }
+    if (typeof val === 'object') {
+      for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
+        flatten(child, prefix ? `${prefix}.${k}` : k, depth + 1)
+      }
+    }
+  }
+  if (doc.carrier === 'json' || doc.carrier === 'query_input' || doc.carrier === 'query_envelope') {
+    flatten(doc.document)
+    return out
+  }
+  // Form / multipart fields: one leaf per field (a repeated field reads its last value).
+  for (const [k, v] of Object.entries(doc.document as Record<string, unknown>)) {
+    const last = Array.isArray(v) ? v.at(-1) : v
+    if (last !== undefined && last !== null) out[`body:${k}`] = String(last)
+  }
+  return out
+}
 
 /** A custody-bearing mint a dispatched request carries (boolean arm or arithmetic challenge). */
 export type ProveCustodyMint =

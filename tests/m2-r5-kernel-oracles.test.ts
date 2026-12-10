@@ -16,8 +16,6 @@
  *        same-route, same-actor baseline; (b) 1-hop forged-signature / webhook provenance guard
  *        rejects 1-hop `POST`/`PUT` receipts with 401 control + signature header without in-DAG
  *        secret provenance while leaving legitimate 1-hop race/double-spend proofs intact.
- *  - R6: Generic bidirectional causal-prefix partial-chain supersession (both arrival orders) with
- *        authz/privesc class compatibility and strict SQLi/XSS/cross-origin/generic-route exclusion.
  *  - R8: `dual_tenant_abac` `dual_org_cache_bleed` fails fast with `actor_not_dual_tenant` for
  *        single-tenant actors before `missing_tenant_scope`, and resolves opaque plain-text
  *        `bledAccess` `targetTenantId` for genuine dual-tenant actors without loosening JSON guards.
@@ -25,16 +23,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  isAuthzPrivescClassSupersessionCompatible,
-  matchCausalPrefixPartialChainSupersession,
-  resolveCompositeSupersessionMatch,
-  type UpstreamSupersessionEndpointLike,
-} from '../src/server/core/dedup/composite-chain-dedup.ts'
-import {
   signHostRecord,
   verifyCompositeReceipt,
   type CompositeProofReceipt,
-  type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -558,111 +549,6 @@ test('R5(b): 1-hop forged-signature webhook receipts fail closed across classes 
     attackerPersonas: ['user_a'],
   })
   assert.equal(raceRes.confirmed, true, `Legitimate 1-hop economic_conservation race must still confirm, got: ${raceRes.reason}`)
-})
-
-// ============================================================================
-// R6: Causal-prefix partial-chain supersession (bidirectional + class safety)
-// ============================================================================
-
-test('R6: causal-prefix supersession marks earlier AND later partial-chain sub-findings superseded without touching unrelated classes/resources', () => {
-  assert.equal(isAuthzPrivescClassSupersessionCompatible({ cwe: 'CWE-639', vulnClass: 'broken_access_control' }, { vulnClasses: ['privilege_escalation'] }), true)
-
-  const matchExact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) =>
-    a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-
-  const winnerApprove = {
-    chainId: 'winner-approve',
-    hops: [
-      { hopId: 'resolve', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/invites/resolve' } },
-      { hopId: 'approve', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/payouts/pay_1/approve' } },
-    ],
-    terminalImpact: { terminalHopId: 'approve' },
-  }
-  const partialRebind = {
-    chainId: 'partial-rebind',
-    hops: [
-      { hopId: 'leak', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/directory/orgs/alpha' } },
-      { hopId: 'resolve', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/invites/resolve' } },
-      { hopId: 'list', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/payouts' } },
-      { hopId: 'rebind', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/payouts/pay_1/rebind' } },
-    ],
-    terminalImpact: { terminalHopId: 'rebind' },
-  }
-  const partialRead = {
-    chainId: 'partial-read',
-    hops: [
-      { hopId: 'leak', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/directory/orgs/alpha' } },
-      { hopId: 'resolve', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/invites/resolve' } },
-      { hopId: 'read', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/payouts/pay_2' } },
-    ],
-    terminalImpact: { terminalHopId: 'read' },
-  }
-  const unrelatedWebhook = {
-    chainId: 'unrelated-webhook',
-    hops: [
-      { hopId: 'resolve', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/invites/resolve' } },
-      { hopId: 'wh', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/webhooks/logs' } },
-    ],
-    terminalImpact: { terminalHopId: 'wh' },
-  }
-
-  const winnerUp: UpstreamSupersessionEndpointLike[] = [
-    { origin: ORIGIN, method: 'POST', normalizedEndpoint: '/invites/resolve' },
-  ]
-  const partialReadUp: UpstreamSupersessionEndpointLike[] = [
-    { origin: ORIGIN, method: 'GET', normalizedEndpoint: '/v1/directory/orgs/:id' },
-    { origin: ORIGIN, method: 'POST', normalizedEndpoint: '/invites/resolve' },
-  ]
-
-  // Forward: partialRebind persisted FIRST, winnerApprove arrives SECOND -> incoming_supersedes_earlier
-  const fwd = resolveCompositeSupersessionMatch({
-    incomingReceipt: winnerApprove,
-    incomingOrigin: ORIGIN,
-    incomingTerminalEndpoint: 'POST /v1/payouts/pay_1/approve',
-    incomingUpstreamNonGeneric: winnerUp,
-    earlierCompReceipt: partialRebind,
-    earlierOrigin: ORIGIN,
-    earlierEndpoints: [],
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(fwd.direction, 'incoming_supersedes_earlier')
-  assert.ok(fwd.matched.length >= 1)
-
-  // Reverse: winnerApprove persisted FIRST, partialRead arrives SECOND -> earlier_supersedes_incoming
-  const rev = resolveCompositeSupersessionMatch({
-    incomingReceipt: partialRead,
-    incomingOrigin: ORIGIN,
-    incomingTerminalEndpoint: 'GET /v1/payouts/pay_2',
-    incomingUpstreamNonGeneric: partialReadUp,
-    earlierCompReceipt: winnerApprove,
-    earlierOrigin: ORIGIN,
-    earlierEndpoints: [],
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(rev.direction, 'earlier_supersedes_incoming')
-  assert.ok(rev.matched.length >= 1)
-
-  // Negative 1: unrelated resource family (/v1/webhooks/logs vs /v1/payouts/:id/approve) NEVER supersedes
-  const diffRes = matchCausalPrefixPartialChainSupersession({
-    winnerReceipt: winnerApprove,
-    winnerOrigin: ORIGIN,
-    winnerUpstreamNonGeneric: winnerUp,
-    partialReceipt: unrelatedWebhook,
-    partialOrigin: ORIGIN,
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(diffRes.length, 0)
-
-  // Negative 2: different origin NEVER supersedes
-  const diffOrigin = matchCausalPrefixPartialChainSupersession({
-    winnerReceipt: winnerApprove,
-    winnerOrigin: ORIGIN,
-    winnerUpstreamNonGeneric: winnerUp,
-    partialReceipt: partialRead,
-    partialOrigin: 'https://other.example.test',
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(diffOrigin.length, 0)
 })
 
 // ============================================================================

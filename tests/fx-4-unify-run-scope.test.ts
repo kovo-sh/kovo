@@ -137,9 +137,8 @@ test('Execution.disposeRun releases the run\'s ScopedBrowser contexts inside the
   getOrCreateRunScope(runId).defer(() => { order.push('pool') })
   await engine.disposeRun(runId, { terminalState: 'completed', reason: 'fx-4 test' })
   // Resolved before disposeRun settles (awaited, not fire-and-forget), after the later-registered pool.
-  // `disposeRun`'s post-actor `cleanupRunState` re-runs the idempotent release (same as pre-fx-4).
-  assert.deepEqual(order.slice(0, 2), ['pool', 'release:true'])
-  assert.ok(order.slice(2).every(e => e === 'release:true'), 'only idempotent re-releases; shared pool never closed')
+  // The actor's LIFO drain is the ONE teardown: `disposeRun` never re-runs `cleanupRunState` after it.
+  assert.deepEqual(order, ['pool', 'release:true'], 'released exactly once; shared pool never closed')
 })
 
 // ---------------------------------------------------------------------------

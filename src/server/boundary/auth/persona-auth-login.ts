@@ -46,7 +46,12 @@ import {
 import { normalizeHostname } from '../../public-suffix.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
 
-/** Challenge probe: a blocked challenge route, a challenge frame, or a rendered widget / challenge copy. */
+/** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
+const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
+/** OAuth authorization-request link (RFC 6749 §4.1.1 required parameters) or an explicit operator marker. */
+const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
+
+/** Challenge probe: a blocked challenge route, a challenge frame, or a rendered challenge widget. */
 async function captchaChallengeVisible(
   p: PlaywrightFormPage,
   captchaRouteHit: boolean,
@@ -55,6 +60,7 @@ async function captchaChallengeVisible(
   const frameUrls = p.frames?.().map(f => f.url()) ?? []
   if (frameUrls.some(u => CAPTCHA_PATTERN.test(u))) return true
   const dom = (await p.evaluate(() => {
+    // A visible-text match ties detection to one UI language; only structural widget markers count.
     const selectors = [
       'iframe[src*="challenges.cloudflare.com"]',
       'iframe[src*="turnstile"]',
@@ -67,11 +73,7 @@ async function captchaChallengeVisible(
       '.h-captcha',
       '[data-captcha-provider]',
     ]
-    if (selectors.some(selector => document.querySelector(selector))) return { captcha: true }
-    const text = (document.body?.innerText || '').slice(0, 4000)
-    return {
-      captcha: /verify you are human|complete the captcha|cloudflare security check/i.test(text),
-    }
+    return { captcha: selectors.some(selector => document.querySelector(selector)) }
   })) as unknown as { captcha?: boolean } | boolean
   if (typeof dom === 'boolean') return dom
   return Boolean(dom && typeof dom === 'object' && dom.captcha)
@@ -167,12 +169,7 @@ export async function browserLoginStrategy(
   const captchaVisible = (p: PlaywrightFormPage): Promise<boolean> =>
     captchaChallengeVisible(p, captchaRouteHit)
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
-    (await p
-      .locator(
-        'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[name*="verification" i], input[id*="otp" i]',
-      )
-      .first()
-      .count()) > 0
+    (await p.locator(OTP_INPUT).first().count()) > 0
   const submit = async (p: PlaywrightFormPage, fallbackSelector: string): Promise<void> => {
     const btn = await firstPresentLocator(p, LOGIN_AFFORDANCES.submitControls)
     if (btn) await btn.click({ timeout: 5_000 })
@@ -224,11 +221,7 @@ export async function browserLoginStrategy(
     // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
     // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
     if (!(await hasCredentialInput())) {
-      const ssoLink = page
-        .locator(
-          '[data-kovo-sso], a[href*="authorize?client_id"], a[href*="/oauth2/"], a[href*="/oidc/"]',
-        )
-        .first()
+      const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
       if ((await ssoLink.count()) > 0) {
         await ssoLink.click({ timeout: 5_000 })
         await page.waitForLoadState?.('domcontentloaded', { timeout: 5_000 }).catch(() => undefined)
@@ -265,13 +258,8 @@ export async function browserLoginStrategy(
       if (!totpSeed) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
-      const otpInput = page
-        .locator(
-          'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[name*="verification" i], input[id*="otp" i]',
-        )
-        .first()
-      await otpInput.fill(generateTotp(totpSeed), { timeout: 5_000 })
-      await submit(page, 'input[autocomplete="one-time-code"], input[name*="otp" i]')
+      await page.locator(OTP_INPUT).first().fill(generateTotp(totpSeed), { timeout: 5_000 })
+      await submit(page, OTP_INPUT)
       await page.waitForTimeout(800)
     }
 

@@ -420,3 +420,63 @@ describe('disambiguation, bounds and secret hygiene', () => {
     assert.match(multi, /fix: pick the script mode: --mode ssti\|code_eval\|cmdi\|stored/)
   })
 })
+
+describe('contract + literal-id recall: diagnostics agree with the preflight resolver', () => {
+  it('an explicit sibling-settlement --mode reads that mode row (never the route default)', () => {
+    const r1 = record(1, [
+      { method: 'PATCH', path: '/api/notes/n-1', role: 'probe', json: { a: 1 } },
+    ])
+    const { hint } = reject(
+      { oracle: 'cross_tenant_read', mode: 'write' },
+      { reasonCode: 'probe_missing_canary' },
+      r1,
+    )
+    assert.match(lineOf(hint, 'contract:'), /^contract: contract cross_tenant_read\/write:/)
+    assert.doesNotMatch(hint, /pick the script mode/)
+  })
+
+  const tenancyRead = (path: string) =>
+    record(
+      1,
+      [
+        {
+          persona: 'victim',
+          method: 'POST',
+          path: '/api/notes',
+          role: 'victimSetup',
+          json: { body: VC_HANDLE },
+          handles: [VC_HANDLE],
+          res: { ok: true },
+        },
+        { persona: 'peer', path, role: 'probe', res: { body: 'x' } },
+      ],
+      ['victimCanary'],
+    )
+
+  it('an interpolated id never lints just because its digits occur elsewhere in the script', () => {
+    const script =
+      "const a = kovo.args.accountId // e.g. 1\nawait kovo.get('peer', `/accounts/${a}/members`, { role: 'probe' })"
+    const { out } = reject(
+      { oracle: 'cross_tenant_read', script },
+      { reasonCode: 'probe_missing_canary' },
+      tenancyRead('/accounts/1/members'),
+    )
+    assert.equal(out.literalIdLint, undefined)
+  })
+
+  it('a literal id lints as an advisory field but never becomes fix_script over a kernel refutation', () => {
+    const script = "await kovo.get('peer', '/accounts/1/members', { role: 'probe' })"
+    const { out, hint } = reject(
+      { oracle: 'cross_tenant_read', script },
+      { reasonCode: 'probe_missing_canary' },
+      tenancyRead('/accounts/1/members'),
+    )
+    assert.deepEqual(
+      out.literalIdLint?.map(l => [l.step, l.segment]),
+      [[2, '1']],
+    )
+    assert.doesNotMatch(hint, /hard-coded/)
+    assert.doesNotMatch(hint, /verdict: fix_script/)
+    assert.match(hint, /verdict: target_refuted/)
+  })
+})

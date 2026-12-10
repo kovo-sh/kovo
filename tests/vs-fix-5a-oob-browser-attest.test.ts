@@ -303,7 +303,6 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
               attestation: attestor.snapshot(),
             } as unknown as BrowserVisitResult
           },
-          visitPages: async () => [],
         },
         close: async () => undefined,
       }),

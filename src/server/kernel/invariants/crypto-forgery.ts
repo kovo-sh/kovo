@@ -314,27 +314,29 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 }
 
 /**
- * R3-05 N1: True when a pre-probe baseline on `rb`'s own route/method/actor exists before `target`
- * and every such baseline differs structurally from `rb`. Never used alone to bind an unrelated route.
+ * R3-05 N1 / C1 (sole implementation, re-exported by state-witness): `rb`'s state fingerprint plus those of every
+ * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline read; null when `rb` has no
+ * fingerprintable state or route.
  */
-export function hasPreProbeBaselineDelta(
+export function preProbeBaselineFingerprints(
   rb: HydratableEntry,
-  target: HydratableEntry,
+  target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
-): boolean {
+): { rbFp: string; baselines: Array<string | null> } | null {
   const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body)
   const rbRoute = canonicalReadbackRouteKey(rb)
-  if (!rbFp || !rbRoute) return false
+  if (!rbFp || !rbRoute) return null
   const rbMeth = rb.step.method.toUpperCase(),
     rbActor = normKey(guardActorOf(rb))
-  const cutoff = isFiniteTs(target.timestampMs)
-    ? target.timestampMs
+  const targetTs = target?.timestampMs
+  const cutoff = isFiniteTs(targetTs)
+    ? targetTs
     : isFiniteTs(rb.timestampMs)
       ? rb.timestampMs
       : null
   const baselines: Array<string | null> = []
   for (const pre of entriesById.values()) {
-    if (pre.exchangeId === rb.exchangeId || pre.exchangeId === target.exchangeId) continue
+    if (pre.exchangeId === rb.exchangeId || pre.exchangeId === target?.exchangeId) continue
     if (
       !isOk(pre.step.status) ||
       !stepReadsState(pre.step) ||
@@ -350,7 +352,19 @@ export function hasPreProbeBaselineDelta(
       baselines.push(readbackStateFingerprint(pre.step.json, pre.step.body))
     }
   }
-  return baselines.some(fp => fp !== null) && !baselines.includes(rbFp)
+  return { rbFp, baselines }
+}
+/**
+ * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline
+ * read exists and EVERY such baseline differs from `rb`. Never used alone to bind an unrelated route.
+ */
+export function hasBracketingBaselineDelta(
+  rb: HydratableEntry,
+  target: HydratableEntry | undefined,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+): boolean {
+  const b = preProbeBaselineFingerprints(rb, target, entriesById)
+  return Boolean(b && b.baselines.some(fp => fp !== null) && !b.baselines.includes(b.rbFp))
 }
 
 /**

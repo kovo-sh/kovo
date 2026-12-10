@@ -4,14 +4,10 @@
  * material forms a bundle (headers-only included). Oversized or header-injecting bundles are rejected WHOLE
  * (`SessionBundleRejectedError`, thrown before any context is seeded) — credential values are never sliced.
  */
-import type { Grant } from '../transport/broker.ts'
-import { cookieRecordsFromHeader } from '../auth/persona-auth.ts'
-import { buildPersonaBrowserAttachment } from '../custody/vault.ts'
 import {
   CREDENTIAL_PROVENANCE_BUDGET,
   PERSONA_TOKEN_DISCOVERY_BUDGET,
 } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { alignSeedCookieDomain } from './session-seed.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 import type { BrowserSessionBundle } from './scoped-browser-types.ts'
 
@@ -160,76 +156,4 @@ export function normalizeSeedBundle(raw: unknown): BrowserSessionBundle | null {
     throw overBudget('char_budget_exceeded', chars, ceilings.maxChars, ceilings.maxCharsBudget)
   }
   return Object.keys(bundle).length > 0 ? bundle : null
-}
-/** Structural read of optional persona session material (legacy `headerType`/`value` sessions keep working). */
-export function personaSessionBundle(
-  grant: Grant,
-  persona: string | undefined,
-  origin?: string,
-): BrowserSessionBundle | null {
-  if (!persona) return null
-  const resolved = grant.personas?.get(persona)
-  if (!resolved) return null
-  if (origin) {
-    try {
-      const attachment = buildPersonaBrowserAttachment(resolved, origin)
-      if (attachment) {
-        const cookies = attachment.cookies.map(cookie => ({
-          name: cookie.name,
-          value: cookie.value,
-          domain: alignSeedCookieDomain(cookie, origin).domain,
-          path: cookie.path,
-          secure: cookie.secure,
-          httpOnly: cookie.httpOnly,
-          ...(cookie.sameSite ? { sameSite: cookie.sameSite } : {}),
-          ...(cookie.expires !== undefined ? { expires: cookie.expires } : {}),
-        }))
-        const headers: Record<string, string> = { ...attachment.headers }
-        // A cookie-auth persona stores a raw Cookie header. A pooled context must own the jar
-        // instead: split the header into individual HttpOnly cookies and never forward it.
-        const rawCookieHeader = headers.Cookie ?? headers.cookie
-        if (rawCookieHeader) {
-          if (cookies.length === 0) {
-            for (const record of cookieRecordsFromHeader(rawCookieHeader, origin)) {
-              cookies.push({
-                name: record.name,
-                value: record.value,
-                domain: record.domain,
-                path: record.path,
-                secure: record.secure === true,
-                httpOnly: record.httpOnly === true,
-                ...(record.sameSite ? { sameSite: record.sameSite } : {}),
-                ...(record.expires !== undefined ? { expires: record.expires } : {}),
-              })
-            }
-          }
-          delete headers.Cookie
-          delete headers.cookie
-        }
-        return {
-          ...(cookies.length > 0 ? { cookies } : {}),
-          ...(attachment.storage?.localStorage
-            ? { localStorage: attachment.storage.localStorage }
-            : {}),
-          ...(attachment.storage?.sessionStorage
-            ? { sessionStorage: attachment.storage.sessionStorage }
-            : {}),
-          ...(attachment.initScript ? { initScript: attachment.initScript } : {}),
-          ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        }
-      }
-    } catch {
-      // Fall through to structural legacy material.
-    }
-  }
-  const record = resolved as unknown as Record<string, unknown>
-  for (const key of ['sessionBundle', 'bundle']) {
-    const bundle = normalizeSeedBundle(record[key])
-    if (bundle) return bundle
-  }
-  return normalizeSeedBundle({
-    cookies: record.cookies,
-    localStorage: record.localStorage,
-    sessionStorage: record.sessionStorage,
-  })
 }

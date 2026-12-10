@@ -171,8 +171,10 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
             goalRevision: currentRun.goalRevision,
             scopeRevision: currentRun.scopeRevision,
             seq: nextSeq,
-            title: redact(input.title.slice(0, 200)),
-            hypothesis: redact(input.hypothesis.slice(0, 1200)),
+            // Redact the full text first: truncating first can split a secret past the redactor.
+            // kovo-cap: render:chain step title/hypothesis display width
+            title: redact(input.title).slice(0, 200),
+            hypothesis: redact(input.hypothesis).slice(0, 1200),
             category: input.category ?? 'misconfig-exposure',
             priority: Math.max(0, Math.min(100, Math.round(input.priority ?? 50))),
             targetAssetIds: [...new Set(input.targetAssetIds)],

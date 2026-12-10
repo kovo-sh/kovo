@@ -67,6 +67,7 @@ import { SseResponseSignalTracker } from './provider-stream-inbound.ts'
 import { runProviderBeforeRequestHooks, runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import { withParallelToolCalls } from './parallel-tool-calls.ts'
 import { reasoningUnsupportedRetryBody, withReasoningCapability } from './reasoning-capability.ts'
+import { hasUnprovenGroupedToolReplay, peekGroupedToolReplay, withGroupedToolReplayCapability } from './responses-grouped-tool-replay.ts'
 import { computeProviderRetryBackoffMs } from './retry-backoff.ts'
 import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
 
@@ -229,6 +230,8 @@ function makeFetch(
     const outboundPayload = withParallelToolCalls(settings.protocol, scrubbedPayload) // tool-bearing -> parallel_tool_calls: true
     // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
     let outboundRaw = withReasoningCapability(settings, outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw)
+    outboundRaw = withGroupedToolReplayCapability(settings, outboundRaw) // pairs known to reject grouped tool replays
+    const peekGroupedReplay = hasUnprovenGroupedToolReplay(settings, outboundPayload)
     if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')
     // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
     const abortUsage = estimateAbortUsage(Buffer.byteLength(outboundRaw, 'utf8'), options.estimatedCachedInputTokens)
@@ -286,7 +289,7 @@ function makeFetch(
       let awaitingResponse = true
 
       try {
-        const response = seamFetch
+        let response = seamFetch
           ? await seamFetch(targetUrl, {
               method: 'POST',
               headers,
@@ -366,6 +369,11 @@ function makeFetch(
           const error = JSON.stringify({ error: { message } })
           recordResponse?.(error)
           return new Response(error, { status: effectiveStatus, headers: { 'content-type': 'application/json' } })
+        }
+        if (peekGroupedReplay) { // in-stream `invalid_request_error` on a grouped tool replay -> one interleaved retry
+          const peeked = await peekGroupedToolReplay(settings, outboundRaw, response, responseLimit)
+          if (peeked.retryBody !== null) { clearFirstEventTimer(); outboundRaw = peeked.retryBody; continue }
+          response = peeked.response
         }
 
         const hookCooldown2xx = runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers })
@@ -701,6 +709,19 @@ function makeFetch(
 
 /** The single host handed to `provider-core-stream.ts` / `provider-core-pool.ts` (see `ProviderCoreHost`). */
 const providerCoreHost: ProviderCoreHost = Object.freeze({ makeFetch, classifyProviderFailure })
+/**
+ * Single-profile host: `makeFetch` keeps the latest attempt's typed failure (HTTP status, in-stream `error` /
+ * `response.failed` frame, drop, stall) and `classifyProviderFailure` prefers it over re-reading the surfaced
+ * message, so a failed 2xx stream keeps its typed kind (e.g. `stream_drop`) instead of untyped provider prose.
+ */
+function attemptAwareHost(): { host: ProviderCoreHost; lastFailure: () => ProviderFailureError | null } {
+  const attemptFailureState: { error?: ProviderFailureError } = {}
+  const host: ProviderCoreHost = {
+    makeFetch: (s, sc, o, counter, id, internal) => makeFetch(s, sc, o, counter, id, { ...internal, attemptFailureState }),
+    classifyProviderFailure: (error, opts) => classifyProviderFailure(attemptFailureState.error ?? error, opts),
+  }
+  return { host: Object.freeze(host), lastFailure: () => attemptFailureState.error ?? null }
+}
 /** Bounded GET under the provider egress policy (local-lab off; loopback only if `isLocalModelEnvEnabled`): `/models` probes. */
 export function providerEgressGet(url: string, headers: Record<string, string>, limits: { timeoutMs: number; maxResponseBytes: number }) {
   const policy = { ...limits, allowedLoopbackOnlyHosts: isLocalModelEnvEnabled() ? ['127.0.0.1', 'localhost'] : undefined }
@@ -713,7 +734,8 @@ export function provider(
   options: ProviderOptions,
   testSeams: ProviderTestSeams = noProviderTestSeams,
 ) {
-  return providerWithHost(providerCoreHost, settings, scenario, options, testSeams)
+  const { host, lastFailure } = attemptAwareHost()
+  return { ...providerWithHost(host, settings, scenario, options, testSeams), lastFailure }
 }
 
 export function providerPool(
@@ -730,7 +752,7 @@ export async function testProvider(
   record?: CallRecorder,
   testSeams: ProviderTestSeams = noProviderTestSeams,
 ): Promise<{ ok: true }> {
-  return testProviderWithHost(providerCoreHost, settings, record, testSeams)
+  return testProviderWithHost(attemptAwareHost().host, settings, record, testSeams)
 }
 
 // Boundary -> runtime inversion: the Tier-3 Safety Judge opens its single tool-less `fast` stream through this port.

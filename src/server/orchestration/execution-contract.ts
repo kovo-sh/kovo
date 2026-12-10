@@ -37,7 +37,6 @@ export abstract class ExecutionContract {
   protected abstract readonly deterministicOnly: Execution['deterministicOnly']
   protected abstract readonly wallClock: Execution['wallClock']
   protected abstract readonly agenticLaneJobs: Execution['agenticLaneJobs']
-  protected abstract readonly agenticLaneStopping: Execution['agenticLaneStopping']
   protected abstract readonly agenticLaneAssignmentIds: Execution['agenticLaneAssignmentIds']
   protected abstract readonly verificationDraining: Execution['verificationDraining']
   protected abstract readonly lastOobDrain: Execution['lastOobDrain']

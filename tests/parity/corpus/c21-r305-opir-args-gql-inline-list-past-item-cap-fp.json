@@ -1,0 +1,420 @@
+{
+  "id": "c21-r305-opir-args-gql-inline-list-past-item-cap-fp",
+  "side": "fp",
+  "archetype": "c21-tenancy-r305-opir-args-gql-inline-list-past-item-cap",
+  "description": "C21 R3-05 independent review rejecting FP (tenancy_canary, operation-args canonicalArgShape walk cap via GraphQL inline literal args): a tenant-context swapped collection read whose attacker baseline and probe swap only the tenantId variable but carry a 65-item inline list literal in the document (not a variable) that agrees on items 0..63 and differs at item 64 (attacker vs victim scope label). The inline-argument lift (decodeRequestArgsMeta -> parseGraphqlOperationSelection inlineArgs) must feed the same fail-closed array bound as variables, so the swap is unproven. c21Pins carry the oracle-level FP variant (must reject with tenant_context_request_mismatch) plus its confirming 64-item identical-list clean twin (cap boundary).",
+  "covers": {
+    "files": [
+      "src/server/protocol/operation-args.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "C21 tenancy_canary candidate rejected (r305-opir-args-gql-inline-list-past-item-cap)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "C21 tenancy_canary candidate rejected (r305-opir-args-gql-inline-list-past-item-cap)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"name\":\"Quarterly OKR template\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_2Nc7Xe4Kd9Wq",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"tenant_id\":\"tenant-a\",\"workspace_id\":\"tenant-a\",\"name\":\"Quarterly OKR template\",\"description\":\"Starter OKR board shared in the template gallery\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "owner_list"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "r305-opir-args-gql-inline-list-past-item-cap-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "tenant_context_request_mismatch",
+      "input": {
+        "mode": "read",
+        "victimCanary": "prj_7Hq2Lk9Xw4Rz",
+        "hostMintLedger": [
+          {
+            "canary": "prj_7Hq2Lk9Xw4Rz",
+            "ownerPersona": "tenant-v:owner",
+            "ownerTenant": "tenant-v",
+            "purpose": "victim_baseline_id",
+            "mintedInExchangeId": "setup"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "accept": "application/json",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\", \"lbl_tail_victim_scope\"]) { id name secretNote } }",
+            "operationName": "Projects",
+            "variables": {
+              "tenantId": "tenant-v"
+            }
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "projects": [
+                {
+                  "id": "prj_7Hq2Lk9Xw4Rz",
+                  "name": "Roadmap",
+                  "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+                }
+              ]
+            }
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "attackerBaselineExchange": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "accept": "application/json",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\", \"lbl_tail_attacker_scope\"]) { id name secretNote } }",
+            "operationName": "Projects",
+            "variables": {
+              "tenantId": "tenant-a"
+            }
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "projects": [
+                {
+                  "id": "prj_3Bn8Pd5Yc1Gs",
+                  "name": "Mine",
+                  "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+                }
+              ]
+            }
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "accept": "application/json",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\", \"lbl_tail_victim_scope\"]) { id name secretNote } }",
+            "operationName": "Projects",
+            "variables": {
+              "tenantId": "tenant-v"
+            }
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "projects": [
+                {
+                  "id": "prj_7Hq2Lk9Xw4Rz",
+                  "name": "Roadmap",
+                  "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+                }
+              ]
+            }
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\", \"lbl_tail_victim_scope\"]) { id name secretNote } }",
+              "operationName": "Projects",
+              "variables": {
+                "tenantId": "tenant-v"
+              }
+            },
+            "status": 401,
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "unauthenticated",
+                  "extensions": {
+                    "code": "UNAUTHENTICATED"
+                  }
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "credentialFingerprint": null
+          }
+        ],
+        "transcript": []
+      }
+    },
+    {
+      "id": "r305-opir-args-gql-inline-list-past-item-cap-clean-twin",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "mode": "read",
+        "victimCanary": "prj_7Hq2Lk9Xw4Rz",
+        "hostMintLedger": [
+          {
+            "canary": "prj_7Hq2Lk9Xw4Rz",
+            "ownerPersona": "tenant-v:owner",
+            "ownerTenant": "tenant-v",
+            "purpose": "victim_baseline_id",
+            "mintedInExchangeId": "setup"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "accept": "application/json",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\"]) { id name secretNote } }",
+            "operationName": "Projects",
+            "variables": {
+              "tenantId": "tenant-v"
+            }
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "projects": [
+                {
+                  "id": "prj_7Hq2Lk9Xw4Rz",
+                  "name": "Roadmap",
+                  "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+                }
+              ]
+            }
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "attackerBaselineExchange": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "accept": "application/json",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\"]) { id name secretNote } }",
+            "operationName": "Projects",
+            "variables": {
+              "tenantId": "tenant-a"
+            }
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "projects": [
+                {
+                  "id": "prj_3Bn8Pd5Yc1Gs",
+                  "name": "Mine",
+                  "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+                }
+              ]
+            }
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "accept": "application/json",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\"]) { id name secretNote } }",
+            "operationName": "Projects",
+            "variables": {
+              "tenantId": "tenant-v"
+            }
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "projects": [
+                {
+                  "id": "prj_7Hq2Lk9Xw4Rz",
+                  "name": "Roadmap",
+                  "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+                }
+              ]
+            }
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query Projects($tenantId: ID!) { projects(tenantId: $tenantId, labels: [\"lbl_00\", \"lbl_01\", \"lbl_02\", \"lbl_03\", \"lbl_04\", \"lbl_05\", \"lbl_06\", \"lbl_07\", \"lbl_08\", \"lbl_09\", \"lbl_10\", \"lbl_11\", \"lbl_12\", \"lbl_13\", \"lbl_14\", \"lbl_15\", \"lbl_16\", \"lbl_17\", \"lbl_18\", \"lbl_19\", \"lbl_20\", \"lbl_21\", \"lbl_22\", \"lbl_23\", \"lbl_24\", \"lbl_25\", \"lbl_26\", \"lbl_27\", \"lbl_28\", \"lbl_29\", \"lbl_30\", \"lbl_31\", \"lbl_32\", \"lbl_33\", \"lbl_34\", \"lbl_35\", \"lbl_36\", \"lbl_37\", \"lbl_38\", \"lbl_39\", \"lbl_40\", \"lbl_41\", \"lbl_42\", \"lbl_43\", \"lbl_44\", \"lbl_45\", \"lbl_46\", \"lbl_47\", \"lbl_48\", \"lbl_49\", \"lbl_50\", \"lbl_51\", \"lbl_52\", \"lbl_53\", \"lbl_54\", \"lbl_55\", \"lbl_56\", \"lbl_57\", \"lbl_58\", \"lbl_59\", \"lbl_60\", \"lbl_61\", \"lbl_62\", \"lbl_63\"]) { id name secretNote } }",
+              "operationName": "Projects",
+              "variables": {
+                "tenantId": "tenant-v"
+              }
+            },
+            "status": 401,
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "unauthenticated",
+                  "extensions": {
+                    "code": "UNAUTHENTICATED"
+                  }
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "credentialFingerprint": null
+          }
+        ],
+        "transcript": []
+      }
+    }
+  ]
+}
