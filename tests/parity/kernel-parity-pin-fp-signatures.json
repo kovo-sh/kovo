@@ -357,6 +357,9 @@
     "r305-lens04-conserved-balance-cross-origin-cited-fp",
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
+  "proof_receipt/impact:-": [
+    "blk-p0-signed-url-decoy-control-mint-fp"
+  ],
   "proof_receipt/impact:oracle_disagreement": [
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",

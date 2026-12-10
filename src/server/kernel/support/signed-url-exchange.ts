@@ -51,6 +51,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
     if (depth > 6 || val === null || val === undefined) return
     if (typeof val === 'string') {
       if (val.includes('https://')) {
+        if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
         for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
       }
       return
@@ -71,6 +72,8 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
             writeHintReason = `response_field:${k}`
           }
           if (child.includes('https://')) {
+            // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
+            if (child.trimStart().toLowerCase().startsWith('https://')) pushCandidate(child)
             for (const match of child.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
           }
         } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
