@@ -34,10 +34,13 @@ import {
   resolveCodingSwarmSeamContract,
   type CodingSwarmSeamContract,
 } from '../engine/coding-swarm/seam-contracts.ts'
+import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
+import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import { buildV9LiveSeam } from '../engine/live-adapters.ts'
 import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
-import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
+import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from '../engine/proxy-grid.ts'
+import { wireTemplateIdentity } from '../protocol/operation-key.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import {
   createLlmTurnSource,
@@ -171,6 +174,16 @@ export interface InProcessExecutionSeamOptions {
   readonly maxRpsPerOrigin?: number
   readonly maxDurationMs: number
   readonly signal: AbortSignal
+  /**
+   * Where `kovo.mint('fsSentinel')` plants (`mounted_lab` + `labFsSentinelPortOf(mount)` for a containerized lab
+   * target). Omitted declares the target host-colocated (`host_local_tmp`, counted `seam.in_process.fs_sentinel_*`).
+   */
+  readonly fsSentinel?: SeamFsSentinelBinding
+  /**
+   * Operator wire templates (`--templates-json`) seeded as session routes on the target origin: the seam vault, the
+   * `/surface/` read and the projection list them beside the broker-observed catalog. A malformed template throws.
+   */
+  readonly seedTemplates?: readonly RuntimeWireTemplate[]
 }
 
 /** A declared principal as bound into the seam (secret-free). */
@@ -368,6 +381,38 @@ function boundBrowserCounter(port: CodingSwarmSeamContract['browser']): string {
   }
 }
 
+/** The cell's declared sentinel binding; omitted => the target shares the host filesystem (in-process fixture). */
+function cellFsSentinel(opts: InProcessExecutionSeamOptions): SeamFsSentinelBinding {
+  return opts.fsSentinel ?? { kind: 'host_local_tmp', reason: 'in_process_cell_host_colocated' }
+}
+
+const PASSIVE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** Seed templates as non-authoritative session routes on the target origin (fail fast on a malformed template). */
+function seedTemplateRoutes(
+  templates: readonly RuntimeWireTemplate[],
+  target: string,
+): readonly GridRoute[] {
+  const origin = new URL(target).origin
+  return templates.map(t => {
+    const method = t.method.toUpperCase()
+    if (!/^[A-Z]+$/.test(method) || !t.pathTemplate.startsWith('/'))
+      throw new Error(`in-process cell seed template '${method} ${t.pathTemplate}' is malformed`)
+    wireTemplateIdentity(t) // the vault's identity key (throws on a malformed operation key)
+    return {
+      routeKey: `${method} ${t.pathTemplate}`,
+      origin,
+      method,
+      pathTemplate: t.pathTemplate,
+      authSchemes: [],
+      isMutation: !PASSIVE_METHODS.has(method),
+      isAuthInfra: false,
+      authoritative: false,
+      ...(t.opId !== undefined ? { operationKey: t.opId } : {}),
+    }
+  })
+}
+
 /** The cell's model pool (`selectProfilePool`, arena parity); a filter that matches nothing fails before any run exists. */
 function cellProfilePool(storage: Store, profileFilter: string | undefined) {
   const pool = selectProfilePool(privateModelProfiles(storage), profileFilter ?? null)
@@ -492,6 +537,8 @@ export async function createInProcessExecutionSeam(
 ): Promise<InProcessExecutionSeam> {
   const profiles = cellProfilePool(opts.storage, opts.profileFilter)
   const rate = cellMaxRpsPerOrigin(opts.maxRpsPerOrigin)
+  const fsSentinel = cellFsSentinel(opts)
+  const seedRoutes = seedTemplateRoutes(opts.seedTemplates ?? [], opts.target)
   const { run, repoMount } = createApprovedRun(opts, vaultCredentials(opts.personas), rate)
   const removeRepoMount = (): void => {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
@@ -558,9 +605,14 @@ export async function createInProcessExecutionSeam(
       principals: { value: declared.principals },
       scopePolicy: { value: declared.scopePolicy },
     }) as RunSession
-    const seam: V9Option7ExecutionSeam = {
+    const live: V9Option7ExecutionSeam = {
       ...buildV9LiveSeam(bound),
       ...sessionSeamRunFields(bound, concurrency),
+    }
+    const seam: V9Option7ExecutionSeam = {
+      ...live,
+      v9FsSentinel: fsSentinel,
+      ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).
     const contract = resolveCodingSwarmSeamContract(seam, opts.target)
@@ -571,6 +623,8 @@ export async function createInProcessExecutionSeam(
     bump('seam.in_process.cells_bound')
     if (rate.kind === 'set' && rate.clamped) bump('seam.in_process.max_rps_clamped')
     bump('seam.in_process.declared_personas', opts.personas.length)
+    bump(`seam.in_process.fs_sentinel_${fsSentinel.kind}`)
+    if (seedRoutes.length > 0) bump('seam.in_process.seed_templates', seedRoutes.length)
     bump(`seam.in_process.repo_${opts.repo.kind}`)
     bump('seam.in_process.profiles_selected', profiles.length)
     if (opts.profileFilter !== undefined) bump('seam.in_process.profile_filter_applied')

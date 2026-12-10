@@ -3,10 +3,15 @@
  * to): a loopback app reached through the real `RequestBroker` with a vault persona, the live LLM binding served by the
  * production `providerPool` failing over from an exhausted (HTTP 402) profile to a healthy one, and the run's terminal
  * engine report — measured role cost, broker refusals and the durable SQLite transcript — surfaced on the typed result.
+ *
+ * Stage 2a runner hooks (arena / experiment-smoke cut-over): a declared `mounted_lab` FS sentinel reaches the seam
+ * kernel port (a minted sentinel plants under the lab mount and resolves at its container path), seed templates
+ * project identically to the adapter (`surface.templates_projected`), the live counters reader serves real bridge
+ * counters mid-run, and the coverage snapshot exports at settle and resumes fail-closed on the next cell.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -17,12 +22,18 @@ import type { InProcessPersonaConfig } from '../src/server/app/in-process-execut
 import {
   runCell,
   type CellRuntime,
+  type LiveCellCounters,
   type RunCellOptions,
   type RunCellResult,
 } from '../src/server/app/run-cell.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoEngine,
+  KovoEngineResult,
+  KovoScanRuntime,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -140,8 +151,20 @@ function spineEngine(fail: boolean): KovoEngine {
   }
 }
 
+type CellHooks = Partial<
+  Pick<
+    RunCellOptions,
+    'fsSentinel' | 'seedTemplates' | 'onLiveCountersReady' | 'surfaceOutDir' | 'coverageResume'
+  >
+>
+
 /** One cell over its own Store (exhausted profile ranked first) and app services, released before returning. */
-async function cell(llm: RunCellOptions['llm'], fail: boolean): Promise<RunCellResult> {
+async function cell(
+  llm: RunCellOptions['llm'],
+  fail: boolean,
+  hooks: CellHooks = {},
+  engine: KovoEngine = spineEngine(fail),
+): Promise<RunCellResult> {
   const dir = mkdtempSync(join(tmpdir(), 'retire-arena-s1-'))
   dirs.push(dir)
   const storage = new Store(dir)
@@ -167,7 +190,7 @@ async function cell(llm: RunCellOptions['llm'], fail: boolean): Promise<RunCellR
         personaAuth: new PersonaAuthManager(),
         canaryBroker: runtime.canaryBroker,
       },
-      engine: spineEngine(fail),
+      engine,
       target: origin,
       environment: 'local-lab',
       capabilityTier: 2,
@@ -176,6 +199,7 @@ async function cell(llm: RunCellOptions['llm'], fail: boolean): Promise<RunCellR
       budgetUsd: 1,
       maxDurationMs: 30_000,
       signal: new AbortController().signal,
+      ...hooks,
     })
   } finally {
     await runtime.dispose()
@@ -227,5 +251,184 @@ describe('runCell production-spine benchmark parity', () => {
     assert.equal(terminal.outcome, 'failed')
     assert.equal(terminal.roleCost.coordinatorSpendUsd + terminal.roleCost.workerSpendUsd, 0)
     assert.equal(terminal.transcript.kind, 'durable', JSON.stringify(terminal.transcript))
+  })
+})
+
+const tempDir = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
+
+/** A no-LLM engine that runs `body` on the cell runtime, then returns a zero-finding result. */
+function probeEngine(body: (rt: KovoScanRuntime) => Promise<void>): KovoEngine {
+  return {
+    id: 'stage-2a-probe-engine',
+    async run(rt, cfg): Promise<KovoEngineResult> {
+      await body(rt)
+      return {
+        engineId: 'stage-2a-probe-engine',
+        target: cfg.target,
+        confirmedCount: 0,
+        nonAuthzConfirmedCount: 0,
+        confirmedByOracle: {},
+        distinct2xxOps: 0,
+        twoXxRate: 0,
+        turnsUsed: 0,
+        spendUsd: 0,
+        elapsedSec: rt.telemetry.elapsedSec(),
+      }
+    },
+  }
+}
+
+const SENTINEL_SCRIPT = `const s = kovo.mint('fsSentinel', { webRoot: '/srv/app/public' })
+return { path: s.path, dir: s.dir }`
+
+describe('runCell Stage 2a runner hooks', () => {
+  it('a declared mounted_lab FS sentinel reaches the seam kernel port (plants under the lab mount)', async () => {
+    const hostDir = tempDir('retire-arena-s2a-lab-')
+    mkdirSync(join(hostDir, 'write'))
+    const mount = { readPath: '/lab/read', readSecret: 'r', writeDir: '/lab/write', hostDir }
+    let minted: unknown = null
+    const result = await cell(
+      { kind: 'disabled_no_llm' },
+      false,
+      { fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') } },
+      probeEngine(async rt => {
+        const kernel = rt.kernel as CellRuntime['kernel'] & {
+          runExploreScript(i: { script: string }): Promise<{ returnValue?: unknown }>
+        }
+        minted = (await kernel.runExploreScript({ script: SENTINEL_SCRIPT })).returnValue ?? null
+      }),
+    )
+    assert.equal(result.stopReason, 'completed', result.error ?? '')
+    assert.equal(result.hostCounters['seam.in_process.fs_sentinel_mounted_lab'], 1)
+    assert.equal(result.engineCounters['kernel.fs_sentinel_mounted_lab'], 1)
+    assert.equal(result.engineCounters['coding_prove.fs_sentinel.mounted_lab_minted'], 1)
+    const { path } = minted as { path: string; dir: string }
+    assert.ok(path.startsWith('/lab/write/kovo-fs-'), JSON.stringify(minted))
+  })
+
+  it('an undeclared sentinel is the explicit host-colocated default (counted, never silent)', async () => {
+    const result = await cell({ kind: 'disabled_no_llm' }, false)
+    assert.equal(result.hostCounters['seam.in_process.fs_sentinel_host_local_tmp'], 1)
+    assert.equal(result.engineCounters['kernel.fs_sentinel_host_local_tmp'], 1)
+    assert.equal(result.engineCounters['kernel.fs_sentinel_undeclared'], undefined)
+  })
+
+  it('seed templates reach the vault and the projected /surface/ (+3 templates_projected)', async () => {
+    // The seam vault always lists the session's approved seed route(s); seeds add exactly their own rows.
+    const baseline = await cell(
+      { kind: 'disabled_no_llm' },
+      false,
+      { surfaceOutDir: join(tempDir('retire-arena-s2a-surface-'), 'surface') },
+      probeEngine(async () => {}),
+    )
+    const base = baseline.hostCounters['surface.templates_projected'] ?? -1
+    assert.ok(base >= 0, JSON.stringify(baseline.hostCounters))
+    const outDir = join(tempDir('retire-arena-s2a-surface-'), 'surface')
+    const seedTemplates = [
+      { method: 'get', pathTemplate: '/api/items/{id}' },
+      { method: 'POST', pathTemplate: '/api/items' },
+      { method: 'DELETE', pathTemplate: '/api/items/{id}' },
+    ]
+    let listed = 0
+    const result = await cell(
+      { kind: 'disabled_no_llm' },
+      false,
+      { seedTemplates, surfaceOutDir: outDir },
+      probeEngine(async rt => {
+        listed = rt.vault.listTemplates().length
+      }),
+    )
+    assert.equal(result.stopReason, 'completed', result.error ?? '')
+    assert.equal(listed, base + 3)
+    assert.equal(result.hostCounters['seam.in_process.seed_templates'], 3)
+    assert.equal(result.hostCounters['surface.templates_projected'], base + 3)
+    assert.equal(result.surface.kind, 'projected')
+    if (result.surface.kind !== 'projected') return
+    assert.equal(result.surface.projection.templatesProjected, base + 3)
+    assert.ok(readdirSync(outDir).includes('wire-templates.json'), readdirSync(outDir).join(','))
+  })
+
+  it('a malformed seed template fails the cell before any run exists', async () => {
+    await assert.rejects(
+      cell({ kind: 'disabled_no_llm' }, false, {
+        seedTemplates: [{ method: 'GET', pathTemplate: 'not a path' }],
+      }),
+      /seed template/,
+    )
+  })
+
+  it('the live counters reader serves real bridge counters mid-run, then the settled read', async () => {
+    let reader: (() => LiveCellCounters) | null = null
+    let mid: LiveCellCounters | null = null
+    const result = await cell(
+      { kind: 'disabled_no_llm' },
+      false,
+      { onLiveCountersReady: read => void (reader = read) },
+      probeEngine(async rt => {
+        await rt.broker.send(PERSONA.id, { method: 'GET', url: `${origin}/live` })
+        rt.telemetry.recordCounter('stage2a.live_probe', 2)
+        mid = reader?.() ?? null
+      }),
+    )
+    assert.equal(result.stopReason, 'completed', result.error ?? '')
+    const live = mid as LiveCellCounters | null
+    assert.ok(live, 'reader handed to the caller before the engine ran')
+    assert.equal(live.phase, 'running')
+    assert.equal(live.engine.kind, 'live')
+    if (live.engine.kind !== 'live') return
+    assert.equal(live.engine.counters['stage2a.live_probe'], 2)
+    assert.equal(live.engine.counters['kernel.fs_sentinel_host_local_tmp'], 1)
+    assert.equal(live.host['seam.in_process.cells_bound'], 1)
+    assert.equal(live.metrics.kind, 'measured')
+    const settled = (reader as unknown as () => LiveCellCounters)()
+    assert.equal(settled.phase, 'settled', 'post-run reads are the frozen terminal read')
+    assert.equal(settled.engine.kind, 'live')
+    if (settled.engine.kind === 'live')
+      assert.equal(settled.engine.counters['stage2a.live_probe'], 2)
+  })
+
+  it('exports the coverage snapshot at settle and resumes its open obligations on the next cell', async () => {
+    const signature = {
+      origin,
+      method: 'GET',
+      pathTemplate: '/api/stage2a/{id}',
+      actorRole: PERSONA.id,
+      oracleFamily: 'cross_tenant_read',
+      paramOrBodyShapeHash: 'shape-0',
+    }
+    let key = ''
+    const first = await cell(
+      { kind: 'disabled_no_llm' },
+      false,
+      {},
+      probeEngine(async rt => {
+        key = rt.coverage!.register(signature, 1).key
+      }),
+    )
+    const snapshot = first.coverageSnapshot
+    assert.ok(snapshot, 'snapshot exported at engine settle')
+    assert.ok(snapshot.obligations.some(o => o.key === key && o.outcome === 'open'))
+    let resumedOutcome: string | undefined
+    const second = await cell(
+      { kind: 'disabled_no_llm' },
+      false,
+      { coverageResume: JSON.parse(JSON.stringify(snapshot)) },
+      probeEngine(async rt => {
+        const port = rt.coverage as unknown as {
+          exportSnapshot(): { obligations: readonly { key: string; outcome: string }[] }
+        }
+        resumedOutcome = port.exportSnapshot().obligations.find(o => o.key === key)?.outcome
+      }),
+    )
+    assert.equal(second.stopReason, 'completed', second.error ?? '')
+    assert.ok((second.hostCounters['run_cell.coverage_resumed'] ?? 0) >= 1)
+    assert.equal(resumedOutcome, 'open')
+    await assert.rejects(
+      cell({ kind: 'disabled_no_llm' }, false, { coverageResume: { version: 99 } }),
+    )
   })
 })
