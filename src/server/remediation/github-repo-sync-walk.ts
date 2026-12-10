@@ -14,6 +14,10 @@ import {
 } from './github-repo-sync-git.ts'
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
 
+/** Schema previews indexed per repo; further schemas stay on the mount and are reported in `warnings`. */
+// kovo-cap: render:schema-spec-preview-window (skipped schemas remain on the mount; each skip is warned)
+const MAX_INDEXED_SCHEMA_FILES = 16
+
 export function walkClonedRepo(
   rootDir: string,
   secrets: readonly NamedSecret[],
@@ -114,11 +118,17 @@ export function walkClonedRepo(
         } else {
           warnings.push(`Skipped oversized lockfile ${relPath} (${lstat.size} bytes).`)
         }
-      } else if (
-        (isOpenApi || isGraphql) &&
-        schemaFiles.length < 16 &&
-        lstat.size <= maxFileBytes * 2
-      ) {
+      } else if (isOpenApi || isGraphql) {
+        if (schemaFiles.length >= MAX_INDEXED_SCHEMA_FILES) {
+          warnings.push(
+            `Skipped schema ${relPath}: ${MAX_INDEXED_SCHEMA_FILES}-file schema index cap reached.`,
+          )
+          continue
+        }
+        if (lstat.size > maxFileBytes * 2) {
+          warnings.push(`Skipped oversized schema ${relPath} (${lstat.size} bytes).`)
+          continue
+        }
         try {
           const raw = readFileSync(fullPath, 'utf8')
           const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
@@ -131,8 +141,10 @@ export function walkClonedRepo(
           }
           schemaFiles.push(item)
           files.push(item)
-        } catch {
-          /* ignore unreadable schema */
+        } catch (err) {
+          warnings.push(
+            `Failed to read ${relPath}: ${redact(err instanceof Error ? err.message : String(err), secrets)}`,
+          )
         }
       }
     }
