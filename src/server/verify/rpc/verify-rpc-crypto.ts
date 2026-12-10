@@ -16,22 +16,8 @@ import type {
 } from '../../boundary/custody/derived.ts'
 import type { HostCryptoAttestation } from '../../composite-receipt.ts'
 import { asRecord } from '../../verify-claims.ts'
-import { isJsonObject } from './verify-rpc-exchange.ts'
+import { normalizeHashArgs, normalizeHmacSignArgs } from '../../../shared/worker-rpc.ts'
 import { VerifyRpcBrowserOobBase } from './verify-rpc-browser-oob.ts'
-
-// kovo-cap: render:error-message-arg-key-list (cryptoArgKeys only names the received args in a thrown hint)
-const cryptoCapArg = (v: unknown): string =>
-    typeof v === 'string'
-      ? v.trim()
-      : isJsonObject(v) && typeof v.handle === 'string'
-        ? v.handle.trim()
-        : '',
-  cryptoArgKeys = (a: Record<string, unknown>): string =>
-    Object.keys(a)
-      .slice(0, 16)
-      .map(k => k.replace(/[^\w.-]/g, '').slice(0, 32))
-      .filter(Boolean)
-      .join(', ') || 'none'
 
 export abstract class VerifyRpcCryptoBase extends VerifyRpcBrowserOobBase {
   /** Charges the run-scoped seal budget once (explicit run cap, else the safety-budget cap, else the default). */
@@ -45,48 +31,17 @@ export abstract class VerifyRpcCryptoBase extends VerifyRpcBrowserOobBase {
   }
 
   protected handleCryptoHmacSign(args: Record<string, unknown>, nonce: string): unknown {
-    const secretHandle = cryptoCapArg(
-      args.secretHandle ??
-        args.handle ??
-        args.capability ??
-        args.keyHandle ??
-        args.secret ??
-        args.key ??
-        args.secret_handle,
-    ) // aliases; sealed result objects `{ handle }` unwrap
-    const literalKey = typeof args.literalKey === 'string' ? args.literalKey : ''
-    if (secretHandle && literalKey)
-      throw new Error('crypto.hmacSign accepts either secretHandle or literalKey, not both.')
-    if (!secretHandle && !literalKey)
-      throw new Error(
-        `crypto.hmacSign requires secretHandle (or explicit non-secret literalKey); expected { secretHandle: cap.handle, payload: bodyStr, alg: 'sha256', encoding: 'hex' } (aliases handle/capability/keyHandle/secret/key); received keys: [${cryptoArgKeys(args)}].`,
-      )
-    const rawPayload = args.payload ?? args.data ?? args.body ?? args.message ?? args.input,
-      payload =
-        typeof rawPayload === 'string'
-          ? rawPayload
-          : rawPayload && typeof rawPayload === 'object'
-            ? JSON.stringify(rawPayload)
-            : null // strings keep exact bytes; JSON objects/arrays auto-stringify
-    if (payload === null)
-      throw new Error(
-        `crypto.hmacSign requires a string payload (or a JSON object/array to stringify; aliases data/body/message/input); received keys: [${cryptoArgKeys(args)}].`,
-      )
-    const algArg = args.alg ?? args.algorithm ?? args.hash,
-      alg = (typeof algArg === 'string' ? algArg.trim().toLowerCase() : 'sha256') as HostHmacAlg
-    const encoding = (
-      typeof args.encoding === 'string' ? args.encoding.trim().toLowerCase() : 'hex'
-    ) as HostHmacEncoding
-    if (alg !== 'sha256' && alg !== 'sha384' && alg !== 'sha512')
-      throw new Error(`Unsupported HMAC alg "${String(alg)}".`)
-    if (encoding !== 'hex' && encoding !== 'base64' && encoding !== 'base64url')
-      throw new Error(`Unsupported HMAC encoding "${String(encoding)}".`)
+    // Canonical alias/enum parsing (shared contract); malformed args fail closed before any budget is charged.
+    const normalized = normalizeHmacSignArgs(args),
+      { payload } = normalized,
+      alg: HostHmacAlg = normalized.alg,
+      encoding: HostHmacEncoding = normalized.encoding
     // R2-C-4: Charge run-scoped seal budget for every HMAC signing request.
     this.chargeRunSealBudget()
 
-    if (!secretHandle) {
+    if (normalized.keySource === 'literal') {
       const lit = computeNonSecretLiteralHmac({
-        literalKey,
+        literalKey: normalized.literalKey,
         payload,
         alg,
         encoding,
@@ -127,7 +82,8 @@ export abstract class VerifyRpcCryptoBase extends VerifyRpcBrowserOobBase {
     }
 
     // R2-C-4: Sealed capability custody path — enforce key entropy floor and return ONLY an opaque derived handle (NEVER raw HMAC output!).
-    const slotArgs = this.resolveDerivedSlotArgs(args, secretHandle, 'hmac'),
+    const { secretHandle } = normalized,
+      slotArgs = this.resolveDerivedSlotArgs(args, secretHandle, 'hmac'),
       signed = this.capabilityVault.hostHmacSign({
         secretHandle,
         payload,
@@ -169,30 +125,14 @@ export abstract class VerifyRpcCryptoBase extends VerifyRpcBrowserOobBase {
     args: Record<string, unknown>,
     nonce: string,
   ): unknown {
-    const algArg = args.alg ?? args.algorithm,
-      inputHandle = cryptoCapArg(
-        args.inputHandle ??
-          args.handle ??
-          args.capability ??
-          args.secretHandle ??
-          args.sourceHandle,
-      ),
-      alg = (typeof algArg === 'string' ? algArg.trim().toLowerCase() : 'sha256') as HostHashAlg,
-      encoding = (
-        typeof args.encoding === 'string' ? args.encoding.trim().toLowerCase() : 'hex'
-      ) as HostHmacEncoding
-    if (!inputHandle)
-      throw new Error(
-        `crypto.hash requires inputHandle (a sealed cap:... handle from ctx.seal_capability); expected { inputHandle: cap.handle, alg: 'sha256', encoding: 'hex' } (aliases handle/capability/secretHandle/sourceHandle); received keys: [${cryptoArgKeys(args)}].`,
-      )
-    if (
-      (args.prefix !== undefined && typeof args.prefix !== 'string') ||
-      (args.suffix !== undefined && typeof args.suffix !== 'string')
-    )
-      throw new Error('crypto.hash prefix/suffix must be strings.')
+    // Canonical alias/enum/affix parsing (shared contract); malformed args fail closed before any budget is charged.
+    const normalized = normalizeHashArgs(args),
+      { inputHandle, prefix, suffix } = normalized,
+      alg: HostHashAlg = normalized.alg,
+      encoding: HostHmacEncoding = normalized.encoding
     const affixes = {
-      ...(typeof args.prefix === 'string' ? { prefix: args.prefix } : {}),
-      ...(typeof args.suffix === 'string' ? { suffix: args.suffix } : {}),
+      ...(prefix !== undefined ? { prefix } : {}),
+      ...(suffix !== undefined ? { suffix } : {}),
     }
     // R2-C-4: Charge the run-scoped seal budget only for live sealed inputs (rejected placeholders/literals/unknown handles fail closed without burning budget).
     if (this.capabilityVault.hasActive(inputHandle)) this.chargeRunSealBudget()
