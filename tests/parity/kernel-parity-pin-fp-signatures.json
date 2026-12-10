@@ -238,6 +238,7 @@
     "v11-k2a-field-scope-typename-mismatch-fp"
   ],
   "intra_tenant_rbac_bfla/after_read_patch_not_benign": [
+    "v10-intra-tenant-rbac-r305-blk-p1-priv-alias-readback-patch-fp",
     "v10-kern-enum-role-header-value-patch-fp",
     "v10-kern-enum-role-nonbenign-patch-fp"
   ],

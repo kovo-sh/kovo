@@ -10,7 +10,7 @@ import type { z } from 'zod'
 import { personaHandle, type Finding, type HttpMethod } from '../../../domain.ts'
 import { httpChainReplaySpecSchema } from '../../../replay-spec.ts'
 import type { HostCanaryMintRecord, IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
-import { isBenignFieldOnlyPatch } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { fieldOnlyPatchWrites } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { calibratedConfirmedSeverity } from '../confirmed-finding-copy.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
@@ -381,10 +381,10 @@ export function findAttackerBaselineExchange(
   }
   return undefined
 }
-/** True iff an exchange is a benign field-only `PATCH` — the kernel's own predicate on its oracle fact (no second copy). */
+/** Field-only `PATCH` readback candidate: the kernel's own shape predicate (probe parity is re-checked by the kernel). */
 export function isBenignFieldOnlyPatchExchange(ex: IntraTenantRbacExchange): boolean {
   const fact = ex.method.toUpperCase() === 'PATCH' ? buildOracleFactGraph([ex]).exchanges[0] : undefined
-  return fact !== undefined && isBenignFieldOnlyPatch(ex, fact)
+  return fact !== undefined && fieldOnlyPatchWrites(ex, fact) !== null
 }
 const BAD_PCT_RE = /%(?![0-9a-fA-F]{2})/
 
