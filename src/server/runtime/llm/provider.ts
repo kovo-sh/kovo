@@ -64,7 +64,7 @@ import {
 } from './provider-stream.ts'
 import type { SecretSource } from './provider-stream.ts'
 import { SseResponseSignalTracker } from './provider-stream-inbound.ts'
-import { runProviderBeforeRequestHooks, runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
+import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import { withParallelToolCalls } from './parallel-tool-calls.ts'
 import { reasoningUnsupportedRetryBody, withReasoningCapability } from './reasoning-capability.ts'
 import { hasUnprovenGroupedToolReplay, peekGroupedToolReplay, withGroupedToolReplayCapability } from './responses-grouped-tool-replay.ts'
@@ -214,7 +214,7 @@ function makeFetch(
     } else {
       headers.set('x-api-key', settings.key)
     }
-    applySessionAffinityHeaders(headers, runProviderBeforeRequestHooks({ endpoint: settings.endpoint, model: settings.model, sessionId: internal.sessionId ?? options.sessionId, runId: options.runId, scenario }))
+    applySessionAffinityHeaders(headers, internal.affinity) // hooks already ran once in `makeCallContext`
 
     const raw = await request.text()
     if (Buffer.byteLength(raw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')

@@ -189,48 +189,17 @@ export type ProviderOptions = {
   ) => void
 }
 
-const SESSION_KEY_ASSET_CHARS = 8
-const SESSION_KEY_WORKER_CHARS = 18
-
-function sessionKeyHash(value: string, chars: number): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, chars)
-}
-
-function sessionKeySegment(raw: string, maxChars: number): string {
-  const cleaned = String(raw ?? '').replace(/[^A-Za-z0-9_.-]/g, '_')
-  if (cleaned && cleaned.length <= maxChars && cleaned === raw) return cleaned
-  // Lossy or long segments keep a readable prefix plus a digest of the RAW value so distinct inputs never collide.
-  const digest = sessionKeyHash(String(raw ?? ''), 8)
-  const prefixChars = Math.max(0, maxChars - digest.length - 1)
-  return prefixChars > 0 ? `${cleaned.slice(0, prefixChars)}~${digest}` : digest.slice(0, maxChars)
-}
-
-/**
- * Compact, collision-free prompt-cache / session-affinity key `kovo:<runHash12>:v9:<asset>:<worker>` (<= 48 chars), so
- * OpenAI's 64-char `prompt_cache_key` clamp never truncates `hunter-1` and `hunter-10..19` (or `sibling_sweep-*`) onto
- * the same key. Short safe worker ids are kept verbatim; long or unsafe segments become `prefix~digest8`.
- */
-export function formatCompactSessionKey(runId: string, assetId: string, branchId: string): string {
-  const run = sessionKeyHash(String(runId ?? ''), 12)
-  const asset = sessionKeySegment(assetId, SESSION_KEY_ASSET_CHARS)
-  const worker = sessionKeySegment(branchId, SESSION_KEY_WORKER_CHARS)
-  return `kovo:${run}:v9:${asset}:${worker}`
-}
-
 /** OpenAI clamps `prompt_cache_key` to 64 chars; longer keys collide once truncated. */
 const PROMPT_CACHE_KEY_LIMIT_CHARS = 64
-const V9_SESSION_KEY_RE = /^kovo:([^:]+):v9:([^:]+):(.+)$/
 
 /**
- * Wire-boundary session key: keys within the 64-char `prompt_cache_key` clamp pass through unchanged (sim servers and
- * cassettes parse them); longer v9 keys become `formatCompactSessionKey(...)`, any other long key a digest-suffixed
- * 64-char form, so truncation can never merge `hunter-1` with `hunter-1x`.
+ * Wire-boundary session key: keys within the 64-char `prompt_cache_key` clamp pass through unchanged (v9 keys are
+ * already bounded by `engine/v9-session-key.ts`); any longer key becomes a digest-suffixed 64-char form, so
+ * truncation can never merge `hunter-1` with `hunter-1x`.
  */
 export function compactWireSessionKey(key: string | undefined): string | undefined {
   if (!key || key.length <= PROMPT_CACHE_KEY_LIMIT_CHARS) return key
-  const v9 = V9_SESSION_KEY_RE.exec(key)
-  if (v9) return formatCompactSessionKey(v9[1]!, v9[2]!, v9[3]!)
-  const digest = sessionKeyHash(key, 16)
+  const digest = createHash('sha256').update(key).digest('hex').slice(0, 16)
   return `${key.slice(0, PROMPT_CACHE_KEY_LIMIT_CHARS - digest.length - 1)}~${digest}`
 }
 
@@ -388,6 +357,11 @@ export function createTranscriptTokenEstimator(): {
   }
 }
 
+export interface ResolvedSessionAffinity {
+  readonly headers: Readonly<Record<string, string>>
+  readonly sessionId?: string
+}
+
 export interface MakeFetchInternalOptions {
   /** Charge logical turn budget (`callCounter.count++`) inside `makeFetch` (true for single `provider()`, false for `providerPool()`). */
   chargeLogicalTurn?: boolean
@@ -401,8 +375,8 @@ export interface MakeFetchInternalOptions {
   attemptFailureState?: { error?: ProviderFailureError }
   /** Optional per-attempt proactive cooldown carrier populated by transport hooks from 2xx headers. */
   attemptBurstCooldownState?: { cooldown?: ProviderResponseCooldown }
-  /** Optional resolved session ID for session-affinity headers. */
-  sessionId?: string
+  /** Session affinity (merged hook headers + compacted session id) resolved ONCE per call by `makeCallContext`. */
+  affinity: ResolvedSessionAffinity
   /** Resolved per-candidate `ProviderRuntimePolicy` (recomputed per failover candidate). */
   candidatePolicy?: ProviderRuntimePolicy
   /** Test/embedder transport seams (`noProviderTestSeams` in production). */
