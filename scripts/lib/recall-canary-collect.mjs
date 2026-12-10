@@ -176,9 +176,10 @@ function readSessionTelemetry(file) {
 }
 
 /**
- * Worker-side, read-only transcript counts per engine (summed over its vuln + twin cells). Only counts and
- * code-shaped rejection tuples leave SQLite. Partially readable sessions retain their valid-row counts
- * and are included in `unreadableSessions` so corruption reaches the canary gate.
+ * Worker-side, read-only transcript counts per engine (summed over its vuln + twin cells) plus `cells[]`: the same
+ * counts per `--targets` cell in order, never smeared across cells. Only counts and code-shaped rejection tuples
+ * leave SQLite. Partially readable sessions retain their valid-row counts and are included in
+ * `unreadableSessions` so corruption reaches the canary gate.
  */
 export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }) {
   const byCell = sessionFilesByCell(transcriptsRoot)
@@ -191,23 +192,26 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
       unreadableSessions: 0,
       unreadableRows: 0,
       rejects: [],
+      /** @type {Array<{ target: string, proveCalls: number, exit127: number, sessions: number, unreadableSessions: number }>} */
+      cells: [],
     }
     const tally = new Map()
-    for (const target of targets)
+    for (const target of targets) {
+      const c = { target, proveCalls: 0, exit127: 0, sessions: 0, unreadableSessions: 0 }
       for (const file of byCell.get(cellDirName(engine, target)) ?? []) {
         let s
         try {
           s = readSessionTelemetry(file)
         } catch {
           // Counted and carried into every row; evaluateCanaryGate fails closed on any unreadable session.
-          t.unreadableSessions += 1
+          c.unreadableSessions += 1
           continue
         }
-        if (s.unreadableRows > 0) t.unreadableSessions += 1
-        else t.sessions += 1
+        if (s.unreadableRows > 0) c.unreadableSessions += 1
+        else c.sessions += 1
         t.unreadableRows += s.unreadableRows
-        t.proveCalls += s.proveCalls
-        t.exit127 += s.exit127
+        c.proveCalls += s.proveCalls
+        c.exit127 += s.exit127
         for (const r of s.rejects) {
           const key = [r.oracle, r.failedStage, r.reasonCode].join('\u0000')
           const prev = tally.get(key) ?? { ...r, count: 0 }
@@ -215,6 +219,9 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
           tally.set(key, prev)
         }
       }
+      for (const k of ['proveCalls', 'exit127', 'sessions', 'unreadableSessions']) t[k] += c[k]
+      t.cells.push(c)
+    }
     t.rejects = [...tally.values()].sort(
       (a, b) => b.count - a.count || String(a.reasonCode).localeCompare(String(b.reasonCode)),
     )
