@@ -25,10 +25,17 @@ const bin = join(root, 'bin')
 const providerDataDir = join(root, 'provider')
 const recordFlag = '--record-cassettes'
 const playbackFlag = '--playback-cassettes'
+/** Minimal streamed Responses "ok" reply: the runtime/llm provider the preflight dials is SSE-only. */
+const OK_SSE = [
+  { type: 'response.output_text.delta', output_index: 0, delta: 'ok' },
+  { type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 1 } } },
+]
+  .map(f => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`)
+  .join('')
 const provider = createServer((req, res) => {
   req.resume()
-  res.writeHead(200, { 'content-type': 'application/json' })
-  res.end(JSON.stringify({ output: [] }))
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  res.end(OK_SSE)
 })
 
 // Replace the external foundry runner. The canary, babysitter, provider preflight and transcript reader are real.
