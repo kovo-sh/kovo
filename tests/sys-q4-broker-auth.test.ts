@@ -10,7 +10,7 @@
  *     immediately supersede older jar entries.
  *  3. Multi-origin `storageByOrigin` isolation & per-origin attachment resolution across
  *     `buildImportedBundle()` (imported-adapter primitive), `buildSessionFromBrowserBundle()`,
- *     `frameForSessionOrigin()`, `buildPersonaHeader()`, and `buildPersonaBrowserAttachment()`
+ *     `frameForSessionOrigin()` and `buildPersonaHeader()`
  *     (zero cross-origin key clobbering, zero `origins[0]` collapse, full secret scrubbing).
  *  4. Provenance-bound ephemeral credential channel: admits signed/opaque Bearer tokens whose
  *     exact SHA-256 digest was observed in an in-scope non-privileged exchange response during
@@ -33,7 +33,6 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import { buildImportedBundle } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
 import {
-  buildPersonaBrowserAttachment,
   buildPersonaHeader,
   buildSessionFromBrowserBundle,
   bundleSecrets,
@@ -642,8 +641,9 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
   const browserSession: MintedPersonaSession = buildSessionFromBrowserBundle(browserBundle, [APP_ORIGIN, API_ORIGIN])
   writePersonaSessionFile(resolved.sessionPath!, browserSession)
 
-  const appAttach = buildPersonaBrowserAttachment(resolved, APP_ORIGIN)
-  const apiAttach = buildPersonaBrowserAttachment(resolved, API_ORIGIN)
+  const allowlist = [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN]
+  const appAttach = frameForSessionOrigin(browserSession, allowlist, APP_ORIGIN, resolved.headerName)
+  const apiAttach = frameForSessionOrigin(browserSession, allowlist, API_ORIGIN, resolved.headerName)
   assert.equal(appAttach?.storage?.localStorage?.token, 'browser_app_token_111111')
   assert.equal(apiAttach?.storage?.localStorage?.token, 'browser_api_token_222222')
   assert.equal(appAttach?.headers['X-Org-Id'], 'org-app')

@@ -55,8 +55,12 @@ export type MintRecordLike = {
 
 /* --- Shared structural helpers --- */
 
-export const SENSITIVE_DATA_KEY_RE =
-  /secret|passw|private|credential|api_?key|ssn|card|iban|balance|amount|salary|price|credit|debit|ledger|cents|vault|payout|settlement/i
+const SENSITIVE_TOKEN_RE =
+  /(?:^|_)(?:secrets?|passw(?:or)?ds?|private|credentials?|api_?keys?|ssns?|cards?|ibans?|balances?|amounts?|salary|salaries|prices?|credits?|debits?|ledgers?|cents|vaults?|payouts?|settlements?)\d*(?:_|$)/
+/** Sensitive-data key: whole snake-case token match after camel/kebab normalization (`cardNumber` yes, `discard_reason` no). */
+export const SENSITIVE_DATA_KEY_RE: Pick<RegExp, 'test'> = {
+  test: k => SENSITIVE_TOKEN_RE.test(snakeKey(k)),
+}
 export const SESSION_TOK_RE =
   /^(?:token|access_?token|session_?token|id_?token|jwt|bearer_?token|auth_?token)$/i
 const STATE_PRESERVE_KEY_RE =
@@ -103,10 +107,6 @@ const MINT_STRONG_KEY_RE =
     /(?:^|_)(?:templates?|grants?|polic(?:y|ies)|delegations?|capabilit(?:y|ies)|inherited|auto_release|token_id|(?:grant|cap(?:ability)?|delegation|policy|template|token)_handles?)(?:_|$)/,
   MINT_PROSE_KEY_RE = /^(?:name|label)$/,
   MINT_GRANT_ATTR_RE = /^(?:scopes?|permissions?|expires|expiry|exp|ttl|expires_at)$/,
-  MINT_WRAPPER_KEY_RE =
-    /^(?:ok|success|status_code|http_status|count|total|total_count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor)$/,
-  MINT_ENV_META_KEY_RE =
-    /^(?:ok|success|status|status_code|http_status|meta|pagination|total|total_count|count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor|timestamp|ts|created_at|updated_at|request_id|trace_id|correlation_id)$/,
   AUTH_ROUTE_SEG_RE = /(?:^|\/)(?:login|logout|sessions?|oauth|auth|signin|signup|register)(?:\/|$)/
 const MINT_META_KEY_RE =
     /^(?:id|key|ref|uid|uuid|name|label|slug|description|kind|type|status|state|status_code|http_status|handles?|roles?|scopes?|permissions?|level|tier|tenant|org|workspace|owner|principal|subject|actor|user|expires|expiry|exp|ttl|timestamp|ts|enabled|active|ok|success|items|data|meta|payload|pagination|result|results|records|entries|total|total_count|count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor)$|_(?:id|ids|at|by|slug|key)$/,
@@ -115,7 +115,7 @@ const MINT_META_KEY_RE =
   MINT_ENVELOPE_KEY_RE = /^(?:data|payload|result|results|items|records|entries)$/,
   isRealRecordKey = (k: string, nk: string): boolean =>
     PROTO_KEY_RE.test(nk) ||
-    SENSITIVE_DATA_KEY_RE.test(k) ||
+    SENSITIVE_DATA_KEY_RE.test(nk) ||
     SESSION_TOK_RE.test(k.trim()) ||
     (MINT_DOMAIN_KEY_RE.test(nk) && !MINT_ENVELOPE_KEY_RE.test(nk))
 /** Bitmask: 0 = invalid (sensitive/session-token/free-form/unlisted/domain-record/overflow/non-plain), 1 = meta, 2 = bare handle, 4 = grant attr, 8 = strong mint key. A lone non-sensitive, non-domain-entity object or listing array wrapper (`{ automation: {...} }`, `{ ok, automation: {...} }`, `{ automations: [...] }`) at root, top-level array, or inside a data/listing envelope unwraps once all benign envelope-meta siblings pass; domain-entity & prototype keys never unwrap nor carry nested objects. */
@@ -131,7 +131,7 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
   const es = arr ? [] : Object.entries(node as Record<string, unknown>)
   if (!arr && es.some(([k]) => isProtoKey(k))) return 0
   if (!arr && (depth === 0 || (depth === 1 && !key) || MINT_ENVELOPE_KEY_RE.test(key))) {
-    const wr = es.filter(([k]) => !MINT_ENV_META_KEY_RE.test(snakeKey(k)))
+    const wr = es.filter(([k]) => !isEnvMetaKey(snakeKey(k)))
     if (wr.length === 1) {
       const [wk, wv] = wr[0]!,
         wnk = snakeKey(wk)
@@ -155,7 +155,7 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
       sub =
         arr ||
         !(
-          SENSITIVE_DATA_KEY_RE.test(k) ||
+          SENSITIVE_DATA_KEY_RE.test(nk) ||
           SESSION_TOK_RE.test(k.trim()) ||
           !(own || MINT_META_KEY_RE.test(nk)) ||
           (!own && v !== null && typeof v === 'object' && isRealRecordKey(k, nk))
@@ -201,8 +201,8 @@ const mintLeaves = (
       const nk = k ? snakeKey(k) : ''
       if (
         nk &&
-        !isVolatileStateKey(k) &&
-        !MINT_WRAPPER_KEY_RE.test(nk) &&
+        (CONTENT_KEY_RE.test(nk) || IDENTITY_KEY_RE.test(nk) || !isVolatileStateKey(k)) &&
+        !(nk !== 'status' && ENV_META_LEAF_RE.test(nk)) &&
         !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
       )
         out.push(`${nk}=${String(n)}`)
@@ -278,6 +278,8 @@ const TIME_VAL_RE = /^\d{4}-\d{2}-\d{2}[ t]\d{2}:\d{2}/i
 const ENV_META_CONTAINER_RE = /^(?:meta|pagination)$/
 const ENV_META_LEAF_RE =
   /^(?:ok|success|status|status_code|http_status|total|total_count|count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor|timestamp|ts|created_at|updated_at|request_id|trace_id|correlation_id)$/
+const isEnvMetaKey = (nk: string): boolean =>
+  ENV_META_LEAF_RE.test(nk) || ENV_META_CONTAINER_RE.test(nk)
 const SUBJECT_WRAPPER_KEY_RE =
   /^(?:user|current_user|session_user|actor|principal|subject|identity|assignee|invitee|recipient)$/
 const SUBJECT_ID_KEY_RE =
@@ -422,7 +424,11 @@ function scanLeaf(
   const v = lowerVal(raw),
     isStr = typeof raw === 'string',
     prose = isStr && /\s/.test(v),
-    compact = !prose && (!isStr || v.length <= 64)
+    compact = !prose && (!isStr || v.length <= 64),
+    descriptor =
+      typeof raw === 'boolean' ||
+      (TIME_KEY_RE.test(nk) && (!prose || TIME_VAL_RE.test(v)) && (!isStr || v.length <= 64)) ||
+      (compact && (ENV_META_LEAF_RE.test(nk) || ID_KEY_RE.test(nk) || ENUM_KEY_RE.test(nk)))
   if (ctx.self.has(v) || isEchoed(ctx, nk, v)) {
     acc.echo += 1
     return
@@ -437,13 +443,7 @@ function scanLeaf(
       acc.prot += 1
       return
     }
-    if (
-      typeof raw === 'boolean' ||
-      (TIME_KEY_RE.test(nk) && (!prose || TIME_VAL_RE.test(v)) && (!isStr || v.length <= 64)) ||
-      (compact && (ENV_META_LEAF_RE.test(nk) || ID_KEY_RE.test(nk) || ENUM_KEY_RE.test(nk)))
-    )
-      return
-    acc.prot += 1
+    if (!descriptor) acc.prot += 1
     return
   }
   if (CARRIER_KEY_RE.test(nk)) {
@@ -484,9 +484,7 @@ function scanLeaf(
     if (!compact || (!scope.grant && ctx.tenant && v !== ctx.tenant)) acc.prot += 1
     return
   }
-  if (typeof raw === 'boolean') return
-  if (TIME_KEY_RE.test(nk) && (!prose || TIME_VAL_RE.test(v)) && (!isStr || v.length <= 64)) return
-  if (compact && (ENV_META_LEAF_RE.test(nk) || ID_KEY_RE.test(nk) || ENUM_KEY_RE.test(nk))) return
+  if (descriptor) return
   if (SUBJECT_ID_KEY_RE.test(nk)) {
     if (ctx.write && !scope.domain && (scope.grant || scope.subject) && compact)
       acc.subjectIdentities += 1
@@ -626,8 +624,9 @@ const result = (
 /**
  * Universal Primitive 1: structural terminal-effect type of one host-observed response. Precedence:
  * non-2xx → self_scoped_ack; corroborated durable delta → protected_state_mutation (unless the response only reads back a
- * cited mint); cited-mint readback / allowlisted grant metadata → capability_mint_only; hostile structure → fail closed as a
- * protected payload (never suppressed); non-echoed sensitive/victim data → protected_data_exfiltration; minted capability
+ * cited mint); cited-mint readback → capability_mint_only; hostile structure → fail closed as a protected payload (never
+ * suppressed); allowlisted grant metadata with zero protected leaves → capability_mint_only (a protected leaf always wins
+ * over the allowlist); non-echoed sensitive/victim data → protected_data_exfiltration; minted capability
  * material without protected payload → capability_mint_only (a verified session grant against a denied control stays
  * protected); otherwise caller-echo / descriptor-only acks → self_scoped_ack.
  */
@@ -712,7 +711,10 @@ export function classifyTerminalEffect(raw: EffectClassificationInput): EffectCl
       false,
       false,
     )
-  if (isCapabilityOrGrantMintResponse(val, undefined, input.status, input.method, input.route))
+  if (
+    acc.prot === 0 &&
+    isCapabilityOrGrantMintResponse(val, undefined, input.status, input.method, input.route)
+  )
     return result(
       'capability_mint_only',
       'allowlisted_grant_metadata',

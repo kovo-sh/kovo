@@ -28,23 +28,32 @@ const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<Record<string, ReadonlySet<string>>
   ]),
 }
 
+/** Typed fail-closed refusal: the confirmation-evidence / promoted-sync triggers require SQLite JSON1. */
+export class SqliteJson1UnavailableError extends Error {
+  constructor(cause: unknown) {
+    super('SQLite JSON1 (json_extract/json_type) is required for confirmation-evidence triggers', {
+      cause,
+    })
+    this.name = 'SqliteJson1UnavailableError'
+  }
+}
+
 /**
- * Probe SQLite JSON1 (`json_extract` + `json_type`) capability once cleanly instead of catching
- * and swallowing trigger `syntax error` failures at install time.
+ * Probe SQLite JSON1 (`json_extract` + `json_type`) once at store open and fail closed: the store
+ * never opens without the confirmation-evidence triggers, so a missing JSON1 build is fatal.
  */
-export function hasSqliteJsonSupport(client: DatabaseSync): boolean {
+export function assertSqliteJsonSupport(client: DatabaseSync): void {
+  let row: { ok?: unknown; kind?: unknown } | undefined
   try {
-    const row = client
+    row = client
       .prepare(
         `SELECT json_extract('{"ok":true}', '$.ok') AS ok, json_type('{"ok":true}', '$.ok') AS kind`,
       )
-      .get() as { ok?: unknown; kind?: unknown } | undefined
-    return Number(row?.ok) === 1 && row?.kind === 'true'
+      .get() as typeof row
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error)
-    if (/no such function:\s*json_(?:extract|type)/i.test(msg)) return false
-    throw error
+    throw new SqliteJson1UnavailableError(error)
   }
+  if (Number(row?.ok) !== 1 || row?.kind !== 'true') throw new SqliteJson1UnavailableError(row)
 }
 
 const PROMOTED_SYNC_TRIGGERS = [
@@ -52,12 +61,8 @@ const PROMOTED_SYNC_TRIGGERS = [
   'findings_sync_promoted_update',
 ] as const
 
-export function installPromotedFindingSyncTriggers(
-  ctx: MigrationContext,
-  jsonSupported = hasSqliteJsonSupport(ctx.client),
-): void {
+export function installPromotedFindingSyncTriggers(ctx: MigrationContext): void {
   if (!ctx.tableExists('findings')) return
-  if (!jsonSupported) return
   // BH1-01: every CASE list derives from the domain enums (incl. `needs_review`) via FindingCodec.
   const sql = promotedFindingColumnSql('NEW.finding')
   const sets = PROMOTED_FINDING_COLUMNS.map(c => `${c} = (${sql[c]})`).join(',\n          ')
@@ -81,11 +86,8 @@ export function installPromotedFindingSyncTriggers(
  * member (e.g. the pre-fix trigger rewrote `needs_review -> pending`) get the triggers reinstalled
  * and the promoted columns re-backfilled from `finding` JSON. No-op once the triggers are current.
  */
-export function repairStalePromotedFindingSync(
-  ctx: MigrationContext,
-  jsonSupported: boolean,
-): boolean {
-  if (!ctx.tableExists('findings') || !jsonSupported) return false
+export function repairStalePromotedFindingSync(ctx: MigrationContext): boolean {
+  if (!ctx.tableExists('findings')) return false
   const rows = ctx.client
     .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)`)
     .all(...PROMOTED_SYNC_TRIGGERS) as Array<{ name: string; sql: string | null }>
@@ -96,7 +98,7 @@ export function repairStalePromotedFindingSync(
     rows.every(r => PROMOTED_FINDING_COLUMNS.every(c => (r.sql ?? '').includes(expected[c])))
   if (current) return false
   FindingCodec.backfillPromotedColumns(ctx.client)
-  installPromotedFindingSyncTriggers(ctx, jsonSupported)
+  installPromotedFindingSyncTriggers(ctx)
   return true
 }
 

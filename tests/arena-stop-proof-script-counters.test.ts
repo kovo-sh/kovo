@@ -120,6 +120,15 @@ test('signal stop counts final seam verdicts once, including a separate direct p
     },
     kernel,
     counters: () => Object.fromEntries(counters),
+    runMetrics: () => ({
+      kind: 'measured',
+      probesSent: 0,
+      confirmedPersisted: persisted.length,
+      costUsd: 0,
+      tokens: 0,
+      elapsedMs: 1000,
+      terminationReason: 'completed',
+    }),
     telemetry: { spendUsd: () => 0, elapsedSec: () => 1 },
   }
   const proc = new EventEmitter()

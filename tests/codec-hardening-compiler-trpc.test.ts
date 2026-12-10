@@ -13,7 +13,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeTrpcResponse, trpcProceduresOf } from '../src/server/protocol/codecs/trpc.ts'
 import { extractEnvelopeEntityIds, resolveEntitySlots } from '../src/server/protocol/entity-slot.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  isUnauthenticatedDenialReason,
+} from '../src/server/protocol/operation-ir.ts'
 import {
   ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
@@ -281,6 +284,37 @@ test('TRPC-07: plain primitive JSON inputs decode as the procedure input', () =>
     decodeProtocolRequest({ method: 'POST', path: '/api/trpc/doc.get', body: '7' }).args.input,
     7,
   )
+})
+
+test('TRPC-08 (R3-05): tRPC numeric error codes outrank English message text', () => {
+  const err = (json: Record<string, unknown>) => ({ error: { json } })
+  const decode = (json: unknown, isBatch = false) =>
+    decodeTrpcResponse({ status: 200, headers: {}, json }, isBatch)
+  // A -32001 / -32003 whose prose reads as not-found / validation stays a denial (was text-classified).
+  for (const [code, message, name, unauth] of [
+    [-32001, 'Document not found', 'UNAUTHORIZED', true],
+    [-32003, 'Validation failed', 'FORBIDDEN', false],
+  ] as const) {
+    const d = decode(err({ message, code }))
+    assert.equal(d.outcome, 'denied', `${code}: ${message}`)
+    assert.equal(d.denialReason, `trpc_${name}`)
+    // R3-05 review: `-32001` is tRPC UNAUTHORIZED -> an unauthenticated (401) denial, never an authenticated 403.
+    assert.equal(isUnauthenticatedDenialReason(d.denialReason), unauth, `${code} 401/403 split`)
+  }
+  // Inside a batch the denial is the worst outcome and is never masked by a sibling success.
+  const batch = decode(
+    [{ result: { data: { id: 1 } } }, err({ message: 'Not found', code: -32001 })],
+    true,
+  )
+  assert.equal(batch.outcome, 'denied')
+  // Clean twins: matching prose keeps its numeric outcome; structured `data.code` keeps its reason.
+  assert.equal(decode(err({ message: 'Not found', code: -32004 })).outcome, 'not_found')
+  assert.equal(decode(err({ message: 'Forbidden', code: -32004 })).outcome, 'not_found')
+  const structured = decode(err({ message: 'x', code: -32001, data: { code: 'UNAUTHORIZED' } }))
+  assert.equal(structured.denialReason, 'UNAUTHORIZED')
+  // An unmapped numeric code still falls back to message text, then to a plain error.
+  assert.equal(decode(err({ message: 'Forbidden', code: -32603 })).outcome, 'denied')
+  assert.equal(decode(err({ message: 'boom', code: -32603 })).outcome, 'error')
 })
 
 test('NF-06/07: Flight `$$` escapes decode / re-encode and outlined `$<hex>` refs are immutable', () => {

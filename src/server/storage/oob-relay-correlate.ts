@@ -199,12 +199,9 @@ export abstract class OobRelayCorrelator extends OobRelayIngest {
     if (callback.runId && callback.runId !== subscription.runId) return false
     if (callback.receivedAt > subscription.expiresAt) return false
     if (subscription.artifact && callback.artifact !== subscription.artifact) return false
-    if (
-      subscription.allowlist.length > 0 &&
-      !ipInAllowlist(callback.sourceIp, subscription.allowlist)
-    )
-      return false
-    return true
+    // Same fail-closed semantics as ingest: an empty (or decoded-malformed) subscription allowlist admits nothing, so a
+    // callback admitted via a sibling subscription's allowlist can never be claimed by this one.
+    return ipInAllowlist(callback.sourceIp, subscription.allowlist)
   }
 
   private claim(subscription: OobSubscription, callback: OobCallback, now: number): OobPromotion {

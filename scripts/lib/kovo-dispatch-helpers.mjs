@@ -215,7 +215,7 @@ export function formatTargetBranchPlan({ ref, autoMerge, promoteMain, jobCount, 
     autoMerge
       ? `  intermediate merges: fast-merge each green implement job onto ${ref}${lockDir ? ` under lock ${lockDir}` : ' under a per-target lock'}` +
         ` (main's check-unwired / R1 hollow-seam gate deferred to promotion; dependents start from the updated ${ref})`
-      : `  intermediate merges: none (no --auto-merge; jobs only branch from ${ref})`,
+      : `  intermediate merges: none (--hold; jobs only branch from ${ref})`,
     promoteMain
       ? `  promote-main: ${buildPromoteCommand(ref).join(' ')} (once, after all ${jobCount} jobs succeed)`
       : `  promote-main: off (land ${ref} later with ${buildPromoteCommand(ref).join(' ')})`,
@@ -437,6 +437,7 @@ export function recordCooldownLease({
   try {
     lease = transactPlacement({
       ...leaseOpts,
+      jobKind,
       select: () => decision,
       lease: () => ({
         jobKind,

@@ -18,7 +18,7 @@
  * Each tick spawns at most `SPAWN_BURST_PER_NODE` jobs per eligible node.
  *
  * Merge modes for `implement`: inline (default; `kovo-dispatch --auto-merge --auto-repair 2`) or
- * `--decoupled-merge` (no `--auto-merge`: workers commit on `agents/<stream>` and
+ * `--decoupled-merge` (`--hold`: workers commit on `agents/<stream>` and
  * exit; a clean exit becomes `ready_to_merge`, which KEEPS its file lease until the merge sweeper
  * lands it and marks it `merged`).
  *
@@ -442,6 +442,8 @@ export function dispatchArgs(item) {
   // Decoupled merge: the worker only commits on agents/<stream>; the merge sweeper lands it later.
   if (item.mode === 'implement' && item.mergeMode !== 'decoupled')
     args.push('--auto-merge', '--auto-repair', '2')
+  // kovo-dispatch auto-merges implement jobs by default: decoupled items must opt out explicitly.
+  else if (item.mode === 'implement') args.push('--hold')
   if (item.kernelReview) args.push('--kernel-review')
   args.push('--timeout-sec', String(item.timeoutSec))
   return args

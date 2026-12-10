@@ -4,18 +4,16 @@
  * Same-persona 2xx control vs 2xx probe: the probe must differ in a single parameter carrying a
  * traversal/separator construct, keep host & bucket (host/bucket differences are non-evidence), and
  * be re-signed by the server with a distinct non-echoed signature for a path escaping the control
- * parent prefix; an optional in-prefix ablation arm must stay inside the control prefix.
- * Extracted unchanged from `assessSignedUrlMintDifferential` (`signed-url-mint.ts`).
+ * parent prefix; a supplied in-prefix ablation arm must be usable (2xx, non-echoed signed URL) and
+ * stay inside the control prefix. A deeper probe directory that still sits under the control prefix
+ * (e.g. a benign in-prefix subfolder) is never an escape.
  */
 import {
   carrierEchoesSignedUrlNeedles,
   hasTraversalOrSeparatorDifferential,
 } from '../../proof-kernel/reflection.ts'
-import {
-  extractSignedCloudUrls,
-  hasPathInjectionIntoNestedDir,
-  normalizedPersonaHandle,
-} from './signed-url-exchange.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { extractSignedCloudUrls, normalizedPersonaHandle } from './signed-url-exchange.ts'
 import type {
   ParsedSignedCloudUrl,
   SignedUrlMintAssessment,
@@ -87,13 +85,19 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
     prbCarrier,
     'single_param',
   )
-  const ablationUrls = (() => {
-    if (!ablation || !ablCarrier) return null
-    if (ablation.status === null || ablation.status < 200 || ablation.status >= 300) return []
-    return extractSignedCloudUrls(ablation).urls.filter(
-      u => !carrierEchoesSignedUrlNeedles(ablCarrier, [u.signature, u.rawUrl]),
+  const ablationUrls =
+    ablation && ablCarrier && isHttp2xx(ablation.status)
+      ? extractSignedCloudUrls(ablation).urls.filter(
+          u => !carrierEchoesSignedUrlNeedles(ablCarrier, [u.signature, u.rawUrl]),
+        )
+      : []
+  if (ablation && ablationUrls.length === 0) {
+    return fail(
+      'signed_url_ablation_unusable',
+      ['in_prefix_ablation_control'],
+      'Supplied in-prefix ablation arm is unusable (non-2xx, or no non-echoed signed URL); the prefix change cannot be bound to the traversal construct.',
     )
-  })()
+  }
 
   const {
     escape,
@@ -102,7 +106,12 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
     sawHostOrBucketOnly,
     sawNoTraversalInput,
     sawAblationEscaped,
-  } = scanKeyTraversalEscapes(ctx, nonEchoedControlUrls, hasBoundTraversalInput, ablationUrls)
+  } = scanKeyTraversalEscapes(
+    ctx,
+    nonEchoedControlUrls,
+    hasBoundTraversalInput,
+    ablation ? ablationUrls : null,
+  )
   if (escape) return escape
   if (sawAblationEscaped) {
     return fail(
@@ -160,7 +169,7 @@ function scanKeyTraversalEscapes(
   hasBoundTraversalInput: boolean,
   ablationUrls: readonly ParsedSignedCloudUrl[] | null,
 ): KeyTraversalScan {
-  const { ablation, prbCarrier, ctlStatus, prbStatus, nonEchoedProbeUrls } = ctx
+  const { ctlStatus, prbStatus, nonEchoedProbeUrls } = ctx
   let sawSameSignature = false
   let sawNoEscape = false
   let sawHostOrBucketOnly = false
@@ -178,15 +187,12 @@ function scanKeyTraversalEscapes(
         sawHostOrBucketOnly = true
         continue
       }
-      const escapedParentPrefix = !prbUrl.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir)
-      const injectedNestedDir =
-        !escapedParentPrefix && hasPathInjectionIntoNestedDir(ctlUrl, prbUrl, prbCarrier)
-      if (escapedParentPrefix || injectedNestedDir) {
+      if (!prbUrl.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir)) {
         if (!hasBoundTraversalInput) {
           sawNoTraversalInput = true
           continue
         }
-        if (ablationUrls && ablationUrls.length > 0) {
+        if (ablationUrls) {
           const ablationStaysInPrefix = ablationUrls.some(
             au =>
               au.host === ctlUrl.host &&
@@ -198,17 +204,16 @@ function scanKeyTraversalEscapes(
             continue
           }
         }
-        const escapeKind = escapedParentPrefix ? 'parent_prefix_escape' : 'injected_prefix_escape'
         const escape: SignedUrlMintAssessment = {
           confirmed: true,
           variant: 'key_traversal',
           provider: prbUrl.provider,
-          reason: `Server re-signed a canonicalized ${prbUrl.provider} object path (${prbUrl.canonicalPathname}) escaping control prefix (${ctlUrl.parentDir}) via ${escapeKind} with a distinct server-generated cryptographic signature (${prbUrl.signatureParam}).`,
+          reason: `Server re-signed a canonicalized ${prbUrl.provider} object path (${prbUrl.canonicalPathname}) escaping control prefix (${ctlUrl.parentDir}) via parent_prefix_escape with a distinct server-generated cryptographic signature (${prbUrl.signatureParam}).`,
           rejectedBy: null,
           missingEvidence: [],
           evidence: {
             variant: 'key_traversal',
-            escapeKind,
+            escapeKind: 'parent_prefix_escape',
             provider: prbUrl.provider,
             controlStatus: ctlStatus,
             probeStatus: prbStatus,
@@ -223,9 +228,7 @@ function scanKeyTraversalEscapes(
             signatureParam: prbUrl.signatureParam,
             algorithm: prbUrl.algorithm,
             signatureDistinct: true,
-            ...(ablation
-              ? { ablationVerifiedInPrefix: Boolean(ablationUrls && ablationUrls.length > 0) }
-              : {}),
+            ...(ablationUrls ? { ablationVerifiedInPrefix: true } : {}),
           },
         }
         return {

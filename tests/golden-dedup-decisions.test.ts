@@ -97,14 +97,15 @@ describe('golden: endpoint and origin primitives', () => {
     const table: Array<[string, boolean]> = [
       ['', false],
       ['   ', false],
-      // One shared utility-route predicate with transcript alias witnessing (`isSharedUtilityRoute`): bare root,
-      // status/metrics, any single `/auth/*` or `/oauth/*` step, and well-known/static trees are generic too.
-      ['/', true],
-      ['/api/status', true],
-      ['/metrics', true],
+      // Exact shared auth/session/health endpoints only: root, status/metrics, other `/oauth/*` steps, and
+      // well-known/static/public trees stay distinct dedup keys (narrower than `isSharedUtilityRoute`).
+      ['/', false],
+      ['/api/status', false],
+      ['/metrics', false],
       ['/auth/callback', true],
-      ['/oauth/authorize', true],
-      ['/.well-known/jwks.json', true],
+      ['/oauth/authorize', false],
+      ['/.well-known/jwks.json', false],
+      ['/api/public/invoices/:id', false],
       ['/auth/callback/extra', false],
       ['/login', true],
       ['/login/', true],

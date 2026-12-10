@@ -375,7 +375,7 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
 
   store.client.prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
     .run('run-3', 'proj-acme', 'complete', 'complete', now)
-  store.client.prepare('INSERT INTO events (run_id, kind) VALUES (?, ?)').run('run-3', 'run.wall_clock_exhausted')
+  store.client.prepare('INSERT INTO events (run_id, kind) VALUES (?, ?)').run('run-3', 'run.budget_paused')
   recordRunCompletedTelemetry(store, 'run-3', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls[2]!.json.properties.outcome, 'budget_stopped')

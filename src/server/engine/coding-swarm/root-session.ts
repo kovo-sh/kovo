@@ -19,9 +19,8 @@
  *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
  */
 import type { Tool } from '@earendil-works/pi-ai'
-import type { RootWorkerMode } from './coordinator-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS, type RootWorkerMode } from './coordinator-tool-surface.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
-import { ROOT_SWARM_TOOLS } from './root-tool-surface.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -63,10 +62,10 @@ const toToolDef = (t: Tool): SwarmLlmToolDef => ({
 /** Run-constant Root tool list: `bash` + every Root control schema (all registered in `OPTION7_PI_TOOLS`). */
 export const ROOT_SESSION_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
   ...CODING_SWARM_TOOLS,
-  ...ROOT_SWARM_TOOLS.map(toToolDef),
+  ...COORDINATOR_SWARM_TOOLS.map(toToolDef),
 ])
 
-const ROOT_CONTROL_NAMES: ReadonlySet<string> = new Set(ROOT_SWARM_TOOLS.map(t => t.name))
+const ROOT_CONTROL_NAMES: ReadonlySet<string> = new Set(COORDINATOR_SWARM_TOOLS.map(t => t.name))
 
 const isRootControl = (role: SwarmSessionRole, call: SwarmLlmToolCall): boolean =>
   role.kind === 'root' && ROOT_CONTROL_NAMES.has(call.function.name)

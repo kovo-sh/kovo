@@ -1,9 +1,8 @@
 /**
- * CapabilityLedger argument validators, SQLite row decoders, and the provenance-proof memo shape.
+ * CapabilityLedger argument validators and SQLite row decoders.
  */
 import { fail, SHA256_HEX_RE } from './capability-ledger-types.ts'
 import type {
-  AttackerProvenanceViolation,
   CapabilityKind,
   CapabilityNode,
   CapabilityProvenance,
@@ -91,29 +90,4 @@ export const rowToNegativeEdge = (r: DbRow): NegativeEdge => ({
   notes: r.notes as string,
   createdAtMs: r.created_at_ms as number,
   updatedAtMs: r.updated_at_ms as number,
-})
-
-export interface ProofMemo {
-  valid: boolean
-  hopDepth: number
-  rootCapIds: Set<string>
-  attackerRootPersonas: Set<string>
-  derivedPersonas: Set<string>
-  pathCapIds: string[]
-  pathEdgeIds: string[]
-  violations: AttackerProvenanceViolation[]
-}
-
-export const failedProof = (
-  violations: AttackerProvenanceViolation[],
-  capId?: string,
-): ProofMemo => ({
-  valid: false,
-  hopDepth: 0,
-  rootCapIds: new Set(capId ? [capId] : []),
-  attackerRootPersonas: new Set(),
-  derivedPersonas: new Set(),
-  pathCapIds: capId ? [capId] : [],
-  pathEdgeIds: [],
-  violations,
 })

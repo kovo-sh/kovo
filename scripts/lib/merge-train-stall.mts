@@ -1,0 +1,474 @@
+/**
+ * Merge-train stall detection (`merge-queue-daemon.mjs --status`) and the operator `--fast-lane` mode.
+ *
+ * `evaluateTrainStall` is pure: given the queue entries, the repo merge lock (`<git-common-dir>/kovo-dispatch-merge.lock`
+ * `owner.json`) and the holder's argv, it reports why the train is not landing:
+ *   no_landing       — ready tickets exist, the last landing is older than NO_LANDING_THRESHOLD_MS, and the oldest
+ *                      ready ticket has also waited that long (a ticket that just arrived on an idle queue is no stall);
+ *   long_lock        — a consumer gating a batch larger than LONG_LOCK_BATCH_THRESHOLD has held the merge lock past
+ *                      LONG_LOCK_THRESHOLD_MS;
+ *   critical_waiting — a critical ticket has been queued past CRITICAL_WAIT_THRESHOLD_MS;
+ *   dead_claims      — in-flight tickets whose claimant pid is gone.
+ * Thresholds are decision thresholds, not caps. Only dead claims older than DEAD_CLAIM_SILENT_THRESHOLD_MS count
+ * toward `silentFailureCount`.
+ *
+ * `runFastLane` holds the shared consumer flock (so every consumer returns LOCK_BUSY), lands the named branches one
+ * by one with the exact merge-batch invocation the operator runbook uses, stops at the first `main-red.lock`, and
+ * always releases the flock. It never signals other processes. Every probe is injectable for <5s tests.
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
+
+export const NO_LANDING_THRESHOLD_MS = 10 * 60_000
+export const LONG_LOCK_THRESHOLD_MS = 8 * 60_000
+export const LONG_LOCK_BATCH_THRESHOLD = 16
+export const CRITICAL_WAIT_THRESHOLD_MS = 5 * 60_000
+export const DEAD_CLAIM_SILENT_THRESHOLD_MS = 3 * 60_000
+/** How long `--fast-lane` retries the busy consumer flock before FAST_LANE_FAIL lock_busy. */
+export const FAST_LANE_LOCK_WAIT_MS = 60_000
+export const FAST_LANE_POLL_MS = 2_000
+const MERGE_LOCK_DIR = 'kovo-dispatch-merge.lock'
+const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-batch.mjs')
+const LANDED_OK = ['MERGED', 'NOOP', 'ALREADY_ON_BASE']
+
+export type StallReason = 'no_landing' | 'long_lock' | 'critical_waiting' | 'dead_claims'
+export type HolderKind = 'consumer' | 'merge-batch' | 'other'
+
+export interface StallEntry {
+  readonly branch: string
+  readonly state: string
+  readonly priority?: string
+  readonly enqueuedAt?: string
+  readonly updatedAt?: string
+  readonly claimedBy?: number | null
+  readonly claimedAt?: string | null
+}
+/** Parsed merge-lock `owner.json` (null pid / atMs when torn; `atMs` then falls back to the dir mtime). */
+export interface MergeLockOwner {
+  readonly pid: number | null
+  readonly host: string | null
+  readonly atMs: number | null
+}
+export interface StallInput {
+  readonly nowMs: number
+  readonly entries: readonly StallEntry[]
+  readonly mergeLock: MergeLockOwner | null
+  /** Holder argv from `/proc/<pid>/cmdline`; null when unreadable or on another host. */
+  readonly holderArgv: readonly string[] | null
+  readonly pidAlive: (pid: number) => boolean
+}
+export interface LockHolder {
+  pid: number | null
+  kind: HolderKind
+  branches: string[]
+  heldMs: number | null
+}
+export interface DeadClaim {
+  branch: string
+  claimedBy: number | null
+  ageMs: number | null
+}
+export interface TrainStall {
+  stalled: boolean
+  reasons: StallReason[]
+  lockHolder: LockHolder | null
+  lastLandingAgoMs: number | null
+  oldestCriticalWaitMs: number | null
+  inFlightBatchSize: number
+  deadClaims: DeadClaim[]
+  /** Dead claims older than DEAD_CLAIM_SILENT_THRESHOLD_MS (added to `silentFailureCount`). */
+  silentCount: number
+}
+
+const ms = (iso: string | null | undefined): number | null => {
+  const t = Date.parse(iso ?? '')
+  return Number.isFinite(t) ? t : null
+}
+
+/** Classify the merge-lock holder by the script its argv runs. Unreadable argv -> `other`. */
+export function classifyHolder(argv: readonly string[] | null): HolderKind {
+  if (!argv || argv.length === 0) return 'other'
+  const names = argv.map(a => basename(a))
+  const at = names.indexOf('merge-train-queue.mjs')
+  if ((at >= 0 && argv[at + 1] === 'consume') || names.includes('merge-queue-daemon.mjs'))
+    return 'consumer'
+  if (names.includes('merge-batch.mjs')) return 'merge-batch'
+  return 'other'
+}
+
+export function evaluateTrainStall(input: StallInput): TrainStall {
+  const { nowMs, entries } = input
+  const age = (t: number | null) => (t === null ? null : Math.max(0, nowMs - t))
+  const landings = entries.filter(e => e.state === 'landed').map(e => ms(e.updatedAt))
+  const lastLanding = landings.reduce<number | null>(
+    (m, t) => (t !== null && (m === null || t > m) ? t : m),
+    null,
+  )
+  const lastLandingAgoMs = age(lastLanding)
+  const queued = entries.filter(e => e.state === 'queued')
+  const oldestWait = (list: readonly StallEntry[]) =>
+    list.reduce<number | null>((m, e) => {
+      const w = age(ms(e.enqueuedAt))
+      return w !== null && (m === null || w > m) ? w : m
+    }, null)
+  const oldestCriticalWaitMs = oldestWait(queued.filter(e => e.priority === 'critical'))
+  const inFlight = entries.filter(e => e.state === 'in_flight')
+  const isLive = (e: StallEntry) => typeof e.claimedBy === 'number' && input.pidAlive(e.claimedBy)
+  const deadClaims = inFlight
+    .filter(e => !isLive(e))
+    .map(e => ({
+      branch: e.branch,
+      claimedBy: e.claimedBy ?? null,
+      ageMs: age(ms(e.claimedAt ?? e.updatedAt)),
+    }))
+  const inFlightBatchSize = inFlight.length - deadClaims.length
+  const lockHolder = holderOf(input, inFlight)
+  const reasons: StallReason[] = []
+  const readyWait = oldestWait(queued)
+  if (
+    queued.length > 0 &&
+    (lastLandingAgoMs === null || lastLandingAgoMs > NO_LANDING_THRESHOLD_MS) &&
+    readyWait !== null &&
+    readyWait > NO_LANDING_THRESHOLD_MS
+  )
+    reasons.push('no_landing')
+  if (
+    lockHolder?.kind === 'consumer' &&
+    (lockHolder.heldMs ?? 0) > LONG_LOCK_THRESHOLD_MS &&
+    inFlightBatchSize > LONG_LOCK_BATCH_THRESHOLD
+  )
+    reasons.push('long_lock')
+  if (oldestCriticalWaitMs !== null && oldestCriticalWaitMs > CRITICAL_WAIT_THRESHOLD_MS)
+    reasons.push('critical_waiting')
+  if (deadClaims.length > 0) reasons.push('dead_claims')
+  const silentCount = deadClaims.filter(d => (d.ageMs ?? 0) > DEAD_CLAIM_SILENT_THRESHOLD_MS).length
+  return {
+    stalled: reasons.length > 0,
+    reasons,
+    lockHolder,
+    lastLandingAgoMs,
+    oldestCriticalWaitMs,
+    inFlightBatchSize,
+    deadClaims,
+    silentCount,
+  }
+}
+
+function holderOf(input: StallInput, inFlight: readonly StallEntry[]): LockHolder | null {
+  const lock = input.mergeLock
+  if (!lock) return null
+  return {
+    pid: lock.pid,
+    kind: classifyHolder(input.holderArgv),
+    branches: inFlight
+      .filter(e => lock.pid !== null && e.claimedBy === lock.pid)
+      .map(e => e.branch),
+    heldMs: lock.atMs === null ? null : Math.max(0, input.nowMs - lock.atMs),
+  }
+}
+
+/** One `TRAIN_STALL reasons=… holder=…` line, or null when the train is moving. */
+export function trainStallLine(s: TrainStall): string | null {
+  if (!s.stalled) return null
+  const h = s.lockHolder
+  const holder = h
+    ? `${h.pid ?? 'unknown'}:${h.kind}:${Math.round((h.heldMs ?? 0) / 1000)}s`
+    : 'none'
+  return `  TRAIN_STALL reasons=${s.reasons.join(',')} holder=${holder}`
+}
+
+// --------------------------------------------------------------------------------------------
+// Default probes (git common dir, owner.json, /proc cmdline)
+// --------------------------------------------------------------------------------------------
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** `owner.json` of the merge lock dir; null when the lock is free. A torn owner ages by the dir mtime. */
+export function readMergeLockOwner(lockDir: string): MergeLockOwner | null {
+  const st = statSync(lockDir, { throwIfNoEntry: false })
+  if (!st?.isDirectory()) return null
+  let raw: { pid?: unknown; host?: unknown; at?: unknown } = {}
+  try {
+    raw = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'))
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (!(err instanceof SyntaxError) && code !== 'ENOENT') throw err
+  }
+  const pid = Number.isSafeInteger(raw.pid) && (raw.pid as number) > 0 ? (raw.pid as number) : null
+  return {
+    pid,
+    host: typeof raw.host === 'string' ? raw.host : null,
+    atMs: ms(typeof raw.at === 'string' ? raw.at : null) ?? st.mtimeMs,
+  }
+}
+
+/** `/proc/<pid>/cmdline` argv; null when the process is gone or unreadable (never throws). */
+export function readProcCmdline(pid: number): string[] | null {
+  try {
+    const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean)
+    return argv.length ? argv : null
+  } catch {
+    return null // gone / other user / no procfs: the holder is classified `other`
+  }
+}
+
+export function mergeLockDir(repo: string): string {
+  const r = spawnSync('git', ['-C', repo, 'rev-parse', '--git-common-dir'], { encoding: 'utf8' })
+  if (r.status !== 0)
+    throw new Error(`git rev-parse --git-common-dir failed: ${(r.stderr || '').trim()}`)
+  return join(resolve(repo, r.stdout.trim()), MERGE_LOCK_DIR)
+}
+
+/** Collect the live stall report for `--status`. */
+export function collectTrainStall(
+  repo: string,
+  entries: readonly StallEntry[],
+  nowMs = Date.now(),
+): TrainStall {
+  const mergeLock = readMergeLockOwner(mergeLockDir(repo))
+  const local = mergeLock?.pid != null && (mergeLock.host === null || mergeLock.host === hostname())
+  const holderArgv = local ? readProcCmdline(mergeLock.pid as number) : null
+  return evaluateTrainStall({ nowMs, entries, mergeLock, holderArgv, pidAlive })
+}
+
+// --------------------------------------------------------------------------------------------
+// --fast-lane
+// --------------------------------------------------------------------------------------------
+
+export interface FastLaneLock {
+  release(): void
+}
+export interface MergeBatchOutcome {
+  status: string
+  sha: string
+}
+export interface FastLaneResult {
+  branch: string
+  status: string
+  sha: string
+  secs: number
+}
+export interface FastLaneRecord {
+  kind: 'fast_lane'
+  status: 'FAST_LANE_DONE' | 'FAST_LANE_STOPPED' | 'FAST_LANE_FAIL'
+  ok: boolean
+  startedAt: string
+  branches: string[]
+  results: FastLaneResult[]
+  heldMs: number
+  error?: string
+}
+export interface FastLaneDeps {
+  readonly acquireLock: () => FastLaneLock | null
+  readonly lockOwnerPid: () => number | null
+  readonly redLocked: () => boolean
+  /** Branch head sha when the branch is already on `origin/<base>`, else null. */
+  readonly onBase: (branch: string) => string | null
+  /** Current `refs/heads/<branch>` sha (the head merge-batch is about to land), or null if unknown. */
+  readonly branchHead: (branch: string) => string | null
+  readonly runMergeBatch: (branch: string) => MergeBatchOutcome
+  /** Queue ticket sha for `branch` (null = no open ticket); settles it as landed iff it equals `head`. */
+  readonly settleTicket: (branch: string, head: string, landedSha: string) => string | null
+  readonly now: () => number
+  readonly sleep: (ms: number) => Promise<void>
+  readonly log: (line: string) => void
+  readonly persist: (record: FastLaneRecord) => void
+}
+
+/** Parse `--fast-lane b1,b2`: non-empty, no option-looking names (never forwarded as merge-batch flags). */
+export function parseFastLaneBranches(raw: string): string[] {
+  const list = raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+  if (list.length === 0) throw new Error('--fast-lane requires at least one branch')
+  const bad = list.find(b => b.startsWith('-'))
+  if (bad) throw new Error(`--fast-lane: invalid branch '${bad}'`)
+  return list
+}
+
+async function waitForFlock(deps: FastLaneDeps): Promise<FastLaneLock | null> {
+  const start = deps.now()
+  for (;;) {
+    const lock = deps.acquireLock()
+    if (lock) return lock
+    if (deps.now() - start >= FAST_LANE_LOCK_WAIT_MS) return null
+    deps.log(`FAST_LANE_WAIT holder=${deps.lockOwnerPid() ?? 'unknown'}`)
+    await deps.sleep(FAST_LANE_POLL_MS)
+  }
+}
+
+/** Settle the branch's merge-train ticket after a fast-lane landing; a ticket for another head is left queued. */
+function settleFastLaneTicket(
+  deps: FastLaneDeps,
+  branch: string,
+  head: string,
+  landedSha: string,
+): void {
+  const ticket = deps.settleTicket(branch, head, landedSha)
+  if (ticket === null) return
+  if (ticket === head)
+    deps.log(`FAST_LANE_TICKET_LANDED branch=${branch} ticket=${ticket} landed=${landedSha}`)
+  else deps.log(`FAST_LANE_TICKET_SKIPPED branch=${branch} ticket=${ticket} landed=${head}`)
+}
+
+/** Land `branches` in order under the consumer flock. Returns the exit code (0 all landed, 1 otherwise). */
+export async function runFastLane(
+  branches: readonly string[],
+  deps: FastLaneDeps,
+): Promise<number> {
+  const startedAt = new Date(deps.now()).toISOString()
+  const record: FastLaneRecord = {
+    kind: 'fast_lane',
+    status: 'FAST_LANE_FAIL',
+    ok: false,
+    startedAt,
+    branches: [...branches],
+    results: [],
+    heldMs: 0,
+  }
+  const lock = await waitForFlock(deps)
+  if (!lock) {
+    deps.log('FAST_LANE_FAIL lock_busy')
+    deps.persist({ ...record, error: 'lock_busy' })
+    return 1
+  }
+  const heldFrom = deps.now()
+  try {
+    record.status = 'FAST_LANE_DONE'
+    for (const branch of branches) {
+      if (deps.redLocked()) {
+        deps.log(`FAST_LANE branch=${branch} status=BLOCKED_RED_LOCK sha=- secs=0`)
+        record.results.push({ branch, status: 'BLOCKED_RED_LOCK', sha: '', secs: 0 })
+        record.status = 'FAST_LANE_STOPPED'
+        break
+      }
+      const t0 = deps.now()
+      const landed = deps.onBase(branch)
+      const head = landed ?? deps.branchHead(branch)
+      const r =
+        landed !== null ? { status: 'ALREADY_ON_BASE', sha: landed } : deps.runMergeBatch(branch)
+      const secs = Math.round((deps.now() - t0) / 1000)
+      deps.log(`FAST_LANE branch=${branch} status=${r.status} sha=${r.sha || '-'} secs=${secs}`)
+      record.results.push({ branch, status: r.status, sha: r.sha, secs })
+      if ((r.status === 'MERGED' || r.status === 'ALREADY_ON_BASE') && head)
+        settleFastLaneTicket(deps, branch, head, r.sha || head)
+    }
+    record.ok =
+      record.status === 'FAST_LANE_DONE' && record.results.every(r => LANDED_OK.includes(r.status))
+    return record.ok ? 0 : 1
+  } catch (err) {
+    record.status = 'FAST_LANE_FAIL'
+    record.error = (err as Error).message
+    throw err
+  } finally {
+    lock.release()
+    record.heldMs = deps.now() - heldFrom
+    deps.persist(record)
+  }
+}
+
+export interface FastLaneCliOpts {
+  readonly repo: string
+  readonly base: string
+  readonly remoteGate: string
+  readonly push: boolean | null
+}
+
+const gitOk = (repo: string, args: readonly string[]) =>
+  spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+
+/** Production deps: real flock, `origin/<base>` ancestry, and a `merge-batch.mjs <b> … --json` child per branch. */
+export function defaultFastLaneDeps(
+  opts: FastLaneCliOpts,
+  io: {
+    readonly lockPath: string
+    readonly redLock: string
+    readonly acquireQueueLock: (path: string, waitSeconds: number) => FastLaneLock | null
+    readonly log: (line: string) => void
+    readonly persist: (record: FastLaneRecord) => void
+  },
+): FastLaneDeps {
+  const originRef = `refs/remotes/origin/${opts.base}`
+  const branchHead = (branch: string): string | null => {
+    const r = gitOk(opts.repo, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/heads/${branch}^{commit}`,
+    ])
+    return r.status === 0 ? r.stdout.trim() : null
+  }
+  const fetch = gitOk(opts.repo, ['fetch', '--quiet', 'origin', opts.base])
+  if (fetch.status !== 0)
+    io.log(`notice — git fetch origin ${opts.base} failed; using the local ${originRef}`)
+  return {
+    acquireLock: () => io.acquireQueueLock(io.lockPath, 0),
+    lockOwnerPid: () => {
+      const owner = existsSync(`${io.lockPath}.owner`)
+        ? readFileSync(`${io.lockPath}.owner`, 'utf8')
+        : ''
+      return Number(/^pid=(\d+)$/m.exec(owner)?.[1]) || null
+    },
+    redLocked: () => existsSync(io.redLock),
+    branchHead,
+    onBase: branch => {
+      const head = branchHead(branch)
+      if (head === null) return null // unknown branch: merge-batch reports it
+      const anc = gitOk(opts.repo, ['merge-base', '--is-ancestor', head, originRef])
+      return anc.status === 0 ? head : null
+    },
+    settleTicket: (branch, head, landedSha) => {
+      const file = queuePath(process.env)
+      const ticket = readQueue(file).entries.find(
+        e => e.branch === branch && (e.state === 'queued' || e.state === 'in_flight'),
+      )
+      if (!ticket) return null
+      // markLanded re-checks the sha under the queue lock, so a concurrent re-enqueue stays queued.
+      if (ticket.sha === head) markLanded(branch, head, { file, landedSha })
+      return ticket.sha
+    },
+    runMergeBatch: branch => {
+      const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
+      const args = [
+        MERGE_BATCH_SCRIPT,
+        branch,
+        '--base',
+        opts.base,
+        '--remote-gate',
+        gate,
+        '--json',
+      ]
+      if (opts.push === true) args.push('--push')
+      const r = spawnSync(process.execPath, args, {
+        cwd: opts.repo,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'inherit'],
+        maxBuffer: 64 * 1024 * 1024,
+      })
+      if (r.error) throw new Error(`spawn merge-batch: ${r.error.message}`)
+      const parsed = parseMergeBatchResultV1(r.stdout)
+      if (!parsed.ok)
+        throw new Error(`invalid merge-batch summary (rc=${r.status}): ${parsed.reason}`)
+      const row = parsed.value.results.find(x => x.branch === branch)
+      return row ? { status: row.status, sha: row.sha } : { status: 'UNRESOLVED', sha: '' }
+    },
+    now: Date.now,
+    sleep: wait => new Promise(done => setTimeout(done, wait)),
+    log: io.log,
+    persist: io.persist,
+  }
+}

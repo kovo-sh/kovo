@@ -1,4 +1,9 @@
-import { MAX_REDACT_INPUT_BYTES, redactJsonTree, redactWithMatcher } from './redact-heuristic.ts'
+import {
+  type JsonLeafScrub,
+  MAX_REDACT_INPUT_BYTES,
+  redactJsonTree,
+  redactWithMatcher,
+} from './redact-heuristic.ts'
 import { compileSecretMatcher, type SecretMatcher } from './redact-matcher.ts'
 import type { NamedSecret } from './redact-types.ts'
 
@@ -121,7 +126,12 @@ export function redactZdr(text: string, secrets: readonly NamedSecret[] = []): s
  * never survives), numeric literals (a card / SSN / registered secret stored as a JSON number), and PII-named keys.
  */
 export function redactZdrJsonValue<T>(value: T, options: PiiRedactionOptions = {}): T {
+  return redactJsonTree(value, zdrJsonScrub(options))
+}
+
+/** ZDR leaf scrubbers (secrets + PII in strings, keys, numeric literals; PII-named keys) for one structural walk. */
+export function zdrJsonScrub(options: PiiRedactionOptions): JsonLeafScrub {
   const matcher = compilePiiMatcher(options)
   const text = (raw: string): string => redactPiiWithMatcher(raw, options, matcher)
-  return redactJsonTree(value, { text, literal: text, piiKey: sensitivePiiKeyPattern })
+  return { text, literal: text, piiKey: sensitivePiiKeyPattern, subtree: null }
 }

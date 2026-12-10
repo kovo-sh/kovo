@@ -184,7 +184,7 @@ describe('structured unauthenticated-vs-forbidden denial reasons', () => {
   const CODEC_REASONS = [
     'UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED', 'NOT_AUTHENTICATED',
     'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'INSUFFICIENT_PERMISSIONS', 'SESSION_EXPIRED',
-    'http_401', 'http_403', 'code_401', 'code_403', 'status_401', 'status_403', 'trpc_-32001', 'trpc_-32003', 'auth_redirect', 'rsc_auth_denial',
+    'http_401', 'http_403', 'code_401', 'code_403', 'status_401', 'status_403', 'trpc_UNAUTHORIZED', 'trpc_FORBIDDEN', 'auth_redirect', 'rsc_auth_denial',
     'message', 'graphql_error', 'rpc_error', 'ws_error', 'envelope', 'unauthorized', 'auth.login', 'error:forbidden', '',
   ]
   /**

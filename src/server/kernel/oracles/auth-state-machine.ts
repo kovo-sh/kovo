@@ -60,11 +60,9 @@ export interface AuthStateMachineVerdict {
 }
 
 const STRONG_ATOM_LEN = 12,
-  MIN_PARAM_LEN = 3
+  MIN_PARAM_LEN = 4 // aligned with hasReflectionInRequest's 4-char floor so encoded short parameters cannot escape both checks
 const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
   NO_SKIP: ReadonlySet<string> = new Set()
-/** Role / elevation transitions are consent-shaped here on top of the identity-binding consent vocabulary. */
-const ELEVATION_RE = /(?:promot|role|elevat)/
 /** Per-request volatile headers excluded from control / readback parity. */
 const VOLATILE_HDRS: ReadonlySet<string> = new Set(
   'date x-request-id x-correlation-id traceparent tracestate content-length idempotency-key x-csrf-token x-xsrf-token'.split(
@@ -99,10 +97,6 @@ const isDenied = (ex: FactExchange): boolean =>
   isHttpDeniedOrNotFound(ex.status) ||
   ex.hasTypedDenialError ||
   (isHttp2xx(ex.status) && (ex.semanticOutcome === 'denied' || ex.semanticOutcome === 'not_found'))
-const consentOrElevation = (ex: FactExchange): boolean =>
-  isConsentShaped(ex) ||
-  ELEVATION_RE.test(pathOnly(ex)) ||
-  (!ex.isReadOperation && ELEVATION_RE.test(reqBody(ex).toLowerCase()))
 /** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter. */
 function requestSig(ex: FactExchange, param: string, skip: ReadonlySet<string>): string {
   const d = param.toLowerCase()
@@ -137,24 +131,17 @@ function requestSig(ex: FactExchange, param: string, skip: ReadonlySet<string>):
     hdrs,
   ])
 }
-/** Request keys (JSON, form, query) plus the raw parameter reflection. */
-function carriesParam(ex: FactExchange, param: string): boolean {
-  const keys = new Set<string>()
-  const walk = (node: unknown, depth: number): void => {
-    if (depth > 4 || !isRec(node)) return
-    for (const [k, v] of Object.entries(node)) {
-      keys.add(k.toLowerCase())
-      walk(v, depth + 1)
-    }
-  }
-  walk(ex.requestJson, 0)
-  const q = ex.pathAndQuery.includes('?')
-    ? ex.pathAndQuery.slice(ex.pathAndQuery.indexOf('?') + 1)
-    : ''
-  for (const kv of `${q}&${ex.requestBody ?? ''}`.split('&'))
-    keys.add((kv.split('=', 1)[0] ?? '').trim().toLowerCase())
-  return keys.has(param.toLowerCase()) || hasReflectionInRequest(ex, param)
-}
+/** Stripping the parameter (URL/form-decoded key or exact value, JSON, headers) changes the request, or it is reflected. */
+const carriesParam = (ex: FactExchange, param: string): boolean =>
+  requestSig(ex, param, NO_SKIP) !== requestSig(ex, '\u0000', NO_SKIP) ||
+  hasReflectionInRequest(ex, param)
+/** T's view off the credential / volatile header plane: a session or CSRF token is never the flawed parameter. */
+const offCredPlane = (ex: FactExchange): FactExchange => ({
+  ...ex,
+  requestHeaders: Object.fromEntries(
+    Object.entries(ex.requestHeaders).filter(([k]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k)),
+  ),
+})
 
 function verdict(
   ok: boolean,
@@ -240,14 +227,17 @@ export function evaluateAuthStateMachineOracle(
   if (t.hasTypedDenialError || (isHttp2xx(t.status) && t.semanticOutcome !== 'ok')) {
     return reject('transition_not_successful', 'transition carries a denial or soft-200 error', ctx)
   }
-  if (!carriesParam(t, param))
+  if (!carriesParam(offCredPlane(t), param))
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
   if (carriesParam(n, param))
     return reject('control_carries_flawed_parameter', 'control includes flawed parameter', ctx)
   if (isCleanOk(n) || !isDenied(n))
     return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
-  if (requestSig(n, param, NO_SKIP) !== requestSig(t, param, NO_SKIP)) {
+  if (
+    credKey(n) !== credKey(t) ||
+    requestSig(n, param, NO_SKIP) !== requestSig(t, param, NO_SKIP)
+  ) {
     return reject(
       'control_not_paired',
       'control differs from transition beyond the flawed parameter',
@@ -309,7 +299,9 @@ export function evaluateAuthStateMachineOracle(
     )
   const onFlow = bindingTargets(graph, attacker, t, null, attacker)
   for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || ex.seq >= r.seq || !consentOrElevation(ex)) continue
+    if (ex.canonicalActor === attacker || ex.seq >= r.seq) continue
+    // Structural, not lexical: a non-attacker state change (write or action-verb GET) aimed at the attacker / T's flow.
+    if (!isConsentShaped(ex) && (isRecon(ex) || !onFlow(ex))) continue
     if (isRecon(ex) && !onFlow(ex) && !sameOp(ex, t)) continue
     return reject(
       ex.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',

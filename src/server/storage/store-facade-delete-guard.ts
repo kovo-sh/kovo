@@ -12,6 +12,7 @@ import {
   type RunActivity,
 } from '../run-status.ts'
 import type { Store } from '../store.ts'
+import type { ProjectDeleteLiveRun } from './store-projects.ts'
 
 // Active-run delete guards moved verbatim from `src/server/store.ts` (re-exported by the facade).
 
@@ -161,15 +162,18 @@ export async function deleteRunWithActiveGuard(
   return result
 }
 
+const isLiveForDelete = (live: Pick<ProjectDeleteLiveRun, 'status' | 'runningAssignments'>) =>
+  isActivelyExecutingRunStatus(live.status) || live.runningAssignments > 0
+
 /**
  * In-tx re-check for `deleteRun`: a concurrent `resume` during the dispose wait may have
  * reactivated the run or claimed a worker; abort the delete instead of wiping live rows.
  */
 function assertRunStillQuiescent(
   runId: string,
-  live: { status: string; runningAssignments: number },
+  live: { status: ProjectDeleteLiveRun['status']; runningAssignments: number },
 ): void {
-  if (isActivelyExecutingRunStatus(live.status) || live.runningAssignments > 0) {
+  if (isLiveForDelete(live)) {
     throw new RunDeleteBusyError(
       [runId],
       `Cannot delete: run was reactivated (status ${live.status}, ${live.runningAssignments} running workers) while stopping. Retry after it settles.`,
@@ -183,13 +187,9 @@ export async function deleteProjectWithActiveGuard(
   labRunner: DeleteLabControl,
   input: { projectId: string; stopActive?: boolean; waitTimeoutMs?: number },
 ): Promise<{ deleted: boolean; projectId: string; deletedRuns: number }> {
-  let detail: ReturnType<Store['projectDetail']> | null = null
-  try {
-    detail = db.projectDetail(input.projectId)
-  } catch {
-    return { deleted: false, projectId: input.projectId, deletedRuns: 0 }
-  }
-  const allRunIds = detail.runs.map(r => r.id)
+  // `null` only when the project row is already gone; tenant/storage errors propagate (no blanket catch).
+  const allRunIds = db.projectsRepo.projectRunIdsForDelete(input.projectId)
+  if (!allRunIds) return { deleted: false, projectId: input.projectId, deletedRuns: 0 }
   const blockedRunIds = allRunIds.filter(runId =>
     isRunDeleteBlocked(getRunDeleteActivity(db, exec, labRunner, runId)),
   )
@@ -214,7 +214,22 @@ export async function deleteProjectWithActiveGuard(
     if (report && (report.tasksTimedOut ?? 0) > 0) throw new RunDeleteBusyError([runId])
     await labRunner.stopLabTarget(runId).catch(() => undefined)
   }
-  const result = db.deleteProject(input.projectId)
+  const result = db.deleteProject(input.projectId, assertProjectStillQuiescent)
   if (result.deleted) exec.wake()
   return result
+}
+
+/**
+ * In-tx re-check for `deleteProject`: a concurrent `resume` (or a run started on the project) during
+ * the stop/dispose wait aborts the delete instead of cascading rows out from under live workers.
+ */
+function assertProjectStillQuiescent(liveRuns: readonly ProjectDeleteLiveRun[]): void {
+  const busy = liveRuns.filter(run => isLiveForDelete(run))
+  if (busy.length === 0) return
+  throw new RunDeleteBusyError(
+    busy.map(run => run.id),
+    `Cannot delete project: ${busy.length === 1 ? 'a run was' : `${busy.length} runs were`} reactivated while stopping (${busy
+      .map(run => `${run.id}: status ${run.status}, ${run.runningAssignments} running workers`)
+      .join('; ')}). Retry after active work settles.`,
+  )
 }

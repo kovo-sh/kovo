@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { EndpointSource } from '../../../domain.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/finding-fingerprint.ts'
 import { isSqliteBusyError, StageError } from '../../core/result/stage-result.ts'
@@ -35,6 +35,17 @@ export type EndpointFilter = {
   untestedClass?: string
   minRiskScore?: number
   maxCoveragePct?: number
+}
+
+/** Every hop of an exchange (origin, final origin, each redirect) is in the non-empty `approved` list; SQL-pushed before any `LIMIT`. */
+export function exchangeOriginsApprovedSql(approved: readonly string[]): SQL {
+  const t = tables.brokerExchanges
+  const list = sql.join(
+    approved.map(o => sql`${o}`),
+    sql`, `,
+  )
+  return sql`(${t.origin} IN (${list}) AND ${t.finalOrigin} IN (${list}) AND NOT EXISTS (
+    SELECT 1 FROM json_each(${t.redirectOrigins}) WHERE json_each.value NOT IN (${list})))`
 }
 
 /** C7 keyset walker: re-query `page(lastRow)` until a short page — yields EVERY row with O(pageSize) memory, zero truncation. */
@@ -367,6 +378,7 @@ export abstract class FindingsQueriesRepository {
     return { ...row, body }
   }
 
+  /** Newest-first exchanges matching `query`; origin + approval filters are SQL-pushed before `LIMIT` so unapproved rows never crowd out approved matches. */
   searchExchanges(
     runId: string,
     query: string,
@@ -379,69 +391,32 @@ export abstract class FindingsQueriesRepository {
     this.session.flushNow()
     this.session.requireRun(runId)
     const limit = Math.min(Math.max(1, opts.limit ?? 30), 100)
+    const t = tables.brokerExchanges
+    const approved = opts.approvedOrigins ? [...opts.approvedOrigins] : undefined
+    if (approved?.length === 0) return []
     const q = query.trim()
-    let rows: BrokerExchange[]
-    if (!q) {
-      rows = this.session.db
-        .select()
-        .from(tables.brokerExchanges)
-        .where(
-          opts.origin
-            ? and(
-                eq(tables.brokerExchanges.runId, runId),
-                eq(tables.brokerExchanges.origin, opts.origin),
-              )
-            : eq(tables.brokerExchanges.runId, runId),
-        )
-        .orderBy(desc(tables.brokerExchanges.createdAt))
-        .limit(limit * 2)
-        .all()
-    } else if (this.session.ftsAvailable && q.length >= 3) {
-      const escaped = '"' + q.replaceAll('"', '""') + '"'
-      const ids = this.session.client
-        .prepare(
-          `SELECT exchange_id FROM broker_exchanges_fts WHERE run_id = ? AND broker_exchanges_fts MATCH ? LIMIT ?`,
-        )
-        .all(runId, escaped, limit * 3) as Array<{ exchange_id: string }>
-      const matchIds = ids.map(r => r.exchange_id)
-      rows = matchIds.length
-        ? this.session.db
-            .select()
-            .from(tables.brokerExchanges)
-            .where(
-              and(
-                eq(tables.brokerExchanges.runId, runId),
-                inArray(tables.brokerExchanges.id, matchIds),
-              ),
-            )
-            .orderBy(desc(tables.brokerExchanges.createdAt))
-            .all()
-        : []
-    } else {
-      const likePattern = `%${q.toLowerCase()}%`
-      rows = this.session.db
-        .select()
-        .from(tables.brokerExchanges)
-        .where(
-          and(
-            eq(tables.brokerExchanges.runId, runId),
-            sql`(lower(${tables.brokerExchanges.pathAndQuery}) LIKE ${likePattern} OR lower(${tables.brokerExchanges.bodyPreview}) LIKE ${likePattern} OR lower(${tables.brokerExchanges.respHeaders}) LIKE ${likePattern})`,
-          ),
-        )
-        .orderBy(desc(tables.brokerExchanges.createdAt))
-        .limit(limit * 2)
-        .all()
-    }
-    return rows
-      .filter(ex => {
-        if (opts.origin && ex.origin !== opts.origin) return false
-        if (opts.approvedOrigins) {
-          const origins = [ex.origin, ex.finalOrigin, ...ex.redirectOrigins]
-          if (origins.some(o => !opts.approvedOrigins!.has(o))) return false
-        }
-        return true
-      })
-      .slice(0, limit)
+    const like = `%${q.toLowerCase()}%`
+    const match = !q
+      ? undefined
+      : this.session.ftsAvailable && q.length >= 3
+        ? sql`${t.id} IN (SELECT exchange_id FROM broker_exchanges_fts
+            WHERE run_id = ${runId} AND broker_exchanges_fts MATCH ${'"' + q.replaceAll('"', '""') + '"'})`
+        : sql`(lower(${t.pathAndQuery}) LIKE ${like} OR lower(${t.bodyPreview}) LIKE ${like}
+            OR lower(${t.respHeaders}) LIKE ${like})`
+    return this.session.db
+      .select()
+      .from(t)
+      .where(
+        and(
+          eq(t.runId, runId),
+          opts.origin ? eq(t.origin, opts.origin) : undefined,
+          approved ? exchangeOriginsApprovedSql(approved) : undefined,
+          match,
+        ),
+      )
+      .orderBy(desc(t.createdAt), sql`${t}.rowid DESC`)
+      .limit(limit)
+      .all()
   }
 
   // --- Retention GC & storage footprint (v6.2) ---

@@ -1,11 +1,10 @@
 /**
  * R2 — Proof-carrying hop-checkpoint handoff (behavioral guards).
  *
- * Pins, against real exported functions plus a real `CapabilityLedger`:
+ * Pins, against real exported functions:
  *  1. Hop-checkpoint handoff briefs carry a sanitized `proofDraft` and trimming under a tight byte
  *     budget drops notebook chatter / off-spine hops first while preserving the root hop and the
  *     terminal hop of the root-to-terminal spine.
- *  2. Continuation parent context marks shorter composites partial and picks the predicted next hop.
  *
  * The v8 hop-continuation rotation (`enqueueHopContinuationOnRotation`, `HOP_CONTINUATION_DIRECTIVE`,
  * `MAX_CHAIN_CONTINUATIONS`) and the v8 worker proof-handoff state were deleted in Kill-v8 Stage 2.
@@ -13,8 +12,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { CapabilityLedger, DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, finalizeHopCheckpointBrief, sanitizeProofDraft, type CompactCheckpointHop, type HopCheckpointBrief, type HopProofDraft } from '../src/server/capability-ledger.ts'
-import { formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
+import { DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, finalizeHopCheckpointBrief, sanitizeProofDraft, type CompactCheckpointHop, type HopCheckpointBrief, type HopProofDraft } from '../src/server/capability-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -98,39 +96,3 @@ test('R2.1c: finalizeHopCheckpointBrief keeps proofDraft and the root-to-termina
   const floor = finalizeHopCheckpointBrief(raw, 512)
   assert.ok(floor.checkpointBytes <= 512, `hard byte cap still holds at the ledger minimum (got ${floor.checkpointBytes})`)
 })
-
-test('R2.1d: CapabilityLedger.buildHopCheckpointBrief marks side branches off-spine, carries proofDraft, and trims them first', () => {
-  const ledger = new CapabilityLedger(':memory:', { runId: 'run-r2' })
-  const caps = [1, 2, 3, 4].map(n => formatDerivedCapabilityHandle(`spine${n}`, 'slot'))
-  const side = formatDerivedCapabilityHandle('side1', 'slot')
-  const add = (capId: string, at: number, provenance: 'attacker_seed' | 'derived_hop') => ledger.addCapability({
-    capId, kind: 'state_handle', provenance, tenantScope: 'tenant_alpha', actorPersona: 'member_alpha',
-    serviceOrigin: ORIGIN, surface: 'http', artifactDigest: computeDigest(capId), artifactSummary: `node ${capId}`, createdAtMs: at,
-  })
-  add(caps[0]!, 1000, 'attacker_seed'); add(side, 1050, 'attacker_seed')
-  caps.slice(1).forEach((c, i) => add(c, 1100 + i * 100, 'derived_hop'))
-  caps.slice(1).forEach((c, i) => ledger.addCausalEdge({
-    preconditionCapIds: i === 1 ? [caps[i]!, side] : [caps[i]!], actorContext: { persona: 'member_alpha', tenantScope: 'tenant_alpha' },
-    hopReceiptId: `rcpt-${i + 1}-${i + 2}`, edgeBindingKind: 'value_binding', postconditionCapId: c,
-    sourceTimestampMs: 1000 + i * 100, targetTimestampMs: 1100 + i * 100,
-  }))
-  const brief = ledger.buildHopCheckpointBrief(caps[3]!, DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, { proofDraft: sampleDraft() })
-  assert.equal(brief.verifiedHops[0]!.capId, caps[0], 'root-most hop first')
-  assert.equal(brief.verifiedHops.at(-1)!.capId, caps[3], 'terminal hop last')
-  assert.deepEqual(brief.verifiedHops.filter(h => h.offSpine).map(h => h.capId), [side], 'only the side branch is off-spine')
-  assert.equal(brief.proofDraft?.rejectedBy, 'composite_receipt:terminal_oracle')
-  assert.deepEqual(brief.proofDraft?.orderedHops, sampleDraft().orderedHops)
-
-  const tight = finalizeHopCheckpointBrief({ ...brief, workflowNotebook: bigBrief([]).workflowNotebook! }, 900)
-  assert.ok(tight.checkpointBytes <= 900)
-  assert.equal(tight.brief.verifiedHops[0]!.capId, caps[0], 'root hop preserved through trimming')
-  assert.equal(tight.brief.verifiedHops.at(-1)!.capId, caps[3], 'terminal hop preserved through trimming')
-  assert.equal(tight.brief.verifiedHops.some(h => h.capId === side), false, 'off-spine hop dropped before any spine hop')
-})
-
-function computeDigest(seed: string): string {
-  let hex = ''
-  for (let i = 0; hex.length < 64; i += 1) hex += (seed.charCodeAt(i % seed.length) + i).toString(16).padStart(2, '0')
-  return hex.slice(0, 64)
-}
-

@@ -3,7 +3,7 @@
  * protocol-operation decoding (read vs. mutation, canonical operation keys), and small JSON/path helpers.
  * Split verbatim out of `src/server/trace-proof-compiler.ts` (the public facade).
  */
-import { type DecodedRequest, decodeProtocolRequest } from '../../protocol/index.ts'
+import { type DecodedRequest, decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { type CanonicalOperationKey, mintOperationKey } from '../../protocol/operation-key.ts'
 import type { RecordedRequestExchange, StepPlan } from './trace-proof-compiler-types.ts'
 
