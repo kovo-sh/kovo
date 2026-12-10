@@ -397,6 +397,7 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-transport-header-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-transport-header-percent-encoded-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-utf8-zero-width-split-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   ...Object.fromEntries([
     'r305-tenancy-access-connection-mode-not-grant-tp', 'r305-tenancy-bare-access-grant-value-fp', 'r305-tenancy-bare-access-grant-path-fp',
