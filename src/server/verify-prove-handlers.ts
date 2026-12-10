@@ -15,6 +15,7 @@ import {
   defaultHostMintedOracle,
   verifyHostExpressionProbe,
   type ExpressionConstructFamily,
+  type HostMintedBooleanPairChallenge,
   type HostMintedExpressionChallenge,
 } from './proof-receipt.ts'
 import {
@@ -25,6 +26,7 @@ import {
 } from './verify-claims.ts'
 import {
   type ProveHttpExchangeResult,
+  type ProveHttpExchangeStamps,
   type ProveHandlerHost,
   bindDifferentialExchangeStamp,
   proveMintBinding,
@@ -55,6 +57,7 @@ import {
   withDifferentialDiagnostics,
   type DifferentialArms,
 } from './verify/inline/verify-prove-handlers-differential.ts'
+import type { PreparedDifferentialPlan } from './verify/inline/boolean-diff-style-ladder.ts'
 import {
   computeExprCustodyRequest,
   computeExprVulnClassOf,
@@ -63,7 +66,6 @@ import {
   renderedExpressionCarrier,
 } from './verify/inline/non-authz-dispatch.ts'
 import {
-  armPersonaOf,
   computeExprRejectionReason,
   injectionExpressionIntent,
   isNonAuthzDifferentialClass,
@@ -82,6 +84,38 @@ export {
 } from './verify/inline/verify-prove-handlers-boundary.ts'
 export { handleProveOob, handleProveRace } from './verify/inline/verify-prove-handlers-oob-race.ts'
 export { handleProveSignedUrlMint } from './verify/inline/verify-prove-handlers-signed-url.ts'
+
+/** Pre-send arm stamps for ONE round, bound to that round's freshly minted pair (never reused across rounds). */
+function differentialRoundStamps(
+  p: PreparedDifferentialPlan,
+  pair: HostMintedBooleanPairChallenge | null,
+): Record<'baseline' | 'control' | 'variant', ProveHttpExchangeStamps> {
+  const oracle = defaultHostMintedOracle
+  const timing = (arm: 'control' | 'probe') =>
+    p.timingChallenge
+      ? { timingChallenge: oracle.stampTimingChallengeArm(p.timingChallenge, arm, p.targetBind) }
+      : {}
+  return {
+    baseline: hostAssignedStamp(
+      'setup',
+      pair
+        ? { hostBooleanPair: oracle.stampBooleanPairArm(pair, 'baseline', p.targetBind) }
+        : undefined,
+    ),
+    control: hostAssignedStamp('control', {
+      ...(pair
+        ? { hostBooleanPair: oracle.stampBooleanPairArm(pair, p.controlBoolArm, p.targetBind) }
+        : {}),
+      ...timing('control'),
+    }),
+    variant: hostAssignedStamp('probe', {
+      ...(pair
+        ? { hostBooleanPair: oracle.stampBooleanPairArm(pair, p.variantBoolArm, p.targetBind) }
+        : {}),
+      ...timing('probe'),
+    }),
+  }
+}
 
 export async function handleProveDifferential(
   host: ProveHandlerHost,
@@ -110,67 +144,15 @@ export async function handleProveDifferential(
   if (!prepared.ok) return prepared.response
   const p = prepared.plan
 
-  const baselineStamp = hostAssignedStamp(
-    'setup',
-    p.booleanPair
-      ? {
-          hostBooleanPair: defaultHostMintedOracle.stampBooleanPairArm(
-            p.booleanPair,
-            'baseline',
-            p.targetBind,
-          ),
-        }
-      : undefined,
-  )
-  const controlStamp = hostAssignedStamp('control', {
-    ...(p.booleanPair
-      ? {
-          hostBooleanPair: defaultHostMintedOracle.stampBooleanPairArm(
-            p.booleanPair,
-            p.controlBoolArm,
-            p.targetBind,
-          ),
-        }
-      : {}),
-    ...(p.timingChallenge
-      ? {
-          timingChallenge: defaultHostMintedOracle.stampTimingChallengeArm(
-            p.timingChallenge,
-            'control',
-            p.targetBind,
-          ),
-        }
-      : {}),
-  })
-  const variantStamp = hostAssignedStamp('probe', {
-    ...(p.booleanPair
-      ? {
-          hostBooleanPair: defaultHostMintedOracle.stampBooleanPairArm(
-            p.booleanPair,
-            p.variantBoolArm,
-            p.targetBind,
-          ),
-        }
-      : {}),
-    ...(p.timingChallenge
-      ? {
-          timingChallenge: defaultHostMintedOracle.stampTimingChallengeArm(
-            p.timingChallenge,
-            'probe',
-            p.targetBind,
-          ),
-        }
-      : {}),
-  })
-
-  const baselineExchanges: ProveHttpExchangeResult[] = p.seedBaseline ? [p.seedBaseline] : []
-  const controlExchanges: ProveHttpExchangeResult[] = p.seedControl ? [p.seedControl] : []
-  const variantExchanges: ProveHttpExchangeResult[] = p.seedVariant ? [p.seedVariant] : []
+  const baselineExchanges: ProveHttpExchangeResult[] = []
+  const controlExchanges: ProveHttpExchangeResult[] = []
+  const variantExchanges: ProveHttpExchangeResult[] = []
+  const roundPairs: HostMintedBooleanPairChallenge[] = []
   let roundStop: DifferentialRoundStop | null = null
   const issue = async (
     round: number,
     armArgs: Record<string, unknown>,
-    stamp: typeof controlStamp,
+    stamp: ProveHttpExchangeStamps,
   ) => {
     try {
       const ex = await host.runHttpExchange(armArgs, nonce, stamp)
@@ -187,12 +169,18 @@ export async function handleProveDifferential(
       return null
     }
   }
-  for (let index = p.startRound; index < rounds && !roundStop; index += 1) {
-    if (p.baseBaselineArgs) {
-      const baseEx = await issue(index + 1, { ...p.baseBaselineArgs }, baselineStamp)
+  // Every round mints fresh operands + stamps and issues baseline / true / false back to back (consecutive seq).
+  for (let index = 0; index < rounds && !roundStop; index += 1) {
+    const minted = p.mintRound()
+    if (!minted.ok) return minted.response
+    const { booleanPair, baselineArgs, controlArgs, variantArgs } = minted.arms
+    if (booleanPair) roundPairs.push(booleanPair)
+    const stamps = differentialRoundStamps(p, booleanPair)
+    if (baselineArgs) {
+      const baseEx = await issue(index + 1, baselineArgs, stamps.baseline)
       if (!baseEx) break
       bindDifferentialExchangeStamp(host, baseEx.exchangeId, p.targetBind, {
-        booleanPair: p.booleanPair,
+        booleanPair,
         boolArm: 'baseline',
       })
       baselineExchanges.push(baseEx)
@@ -205,20 +193,24 @@ export async function handleProveDifferential(
       index % 2 === 0 ? ['control', 'variant'] : ['variant', 'control']
     for (const which of order) {
       if (roundStop) break
-      const armArgs = which === 'control' ? { ...p.baseControlArgs } : { ...p.baseVariantArgs }
-      const ex = await issue(index + 1, armArgs, which === 'control' ? controlStamp : variantStamp)
+      const isControl = which === 'control'
+      const ex = await issue(
+        index + 1,
+        isControl ? controlArgs : variantArgs,
+        isControl ? stamps.control : stamps.variant,
+      )
       if (!ex) break
       bindDifferentialExchangeStamp(host, ex.exchangeId, p.targetBind, {
-        booleanPair: p.booleanPair,
-        boolArm: which === 'control' ? p.controlBoolArm : p.variantBoolArm,
+        booleanPair,
+        boolArm: isControl ? p.controlBoolArm : p.variantBoolArm,
         timingChallenge: p.timingChallenge,
-        timingArm: which === 'control' ? 'control' : 'probe',
+        timingArm: isControl ? 'control' : 'probe',
       })
-      if (which === 'control') controlExchanges.push(ex)
+      if (isControl) controlExchanges.push(ex)
       else variantExchanges.push(ex)
       if (index === 0 && which === order[0]) {
         const priv = checkTranscriptPrivilegedPersona(host, ex, mode, nonAuthz, [
-          proofEntry(which === 'control' ? 'control' : 'probe', ex),
+          proofEntry(isControl ? 'control' : 'probe', ex),
         ])
         if (priv) return priv
       }
@@ -242,14 +234,14 @@ export async function handleProveDifferential(
   const verdict = (
     mode === 'timing'
       ? finishTimingDifferential(arms, p.timingChallenge)
-      : finishBooleanDifferential(arms, p.boolParity, p.booleanPair)
+      : finishBooleanDifferential(arms, p.boolParity, roundPairs[0] ?? null)
   ) as Record<string, unknown>
   return withDifferentialDiagnostics(
     host,
     verdict,
     roundStop,
     rounds,
-    armPersonaOf(p.baseVariantArgs),
+    p.armPersona,
   )
 }
 

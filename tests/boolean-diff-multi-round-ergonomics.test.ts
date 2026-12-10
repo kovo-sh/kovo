@@ -179,7 +179,11 @@ interface DiffOutcome {
   readonly requests: number
   /** Host custody builder + `query_differential` kernel over every host-recorded stamped exchange. */
   readonly custody: { confirmed: boolean; reason: string }
+  /** Every host-recorded exchange (stamped rounds and unstamped style-ladder probes) in host `seq` order. */
+  readonly facts: HostFacts
 }
+
+type HostFacts = ReturnType<HostFactLog['orderedExchanges']>
 
 /** One default-args `ctx.prove.booleanDiff` call (no `rounds`) over the real verify RPC seam. */
 async function booleanDiff(
@@ -208,7 +212,8 @@ async function booleanDiff(
       ...extraArgs,
     })
     const log = HostFactLog.fromTranscriptStore(rpc.transcript, { runId })
-    const stamped = log.orderedExchanges().filter(f => f.hostBooleanPair)
+    const facts = log.orderedExchanges()
+    const stamped = facts.filter(f => f.hostBooleanPair)
     let custody: { confirmed: boolean; reason: string }
     try {
       const out = dispatchNonAuthzCustody(
@@ -218,7 +223,7 @@ async function booleanDiff(
     } catch (err) {
       custody = { confirmed: false, reason: err instanceof Error ? err.message : String(err) }
     }
-    return { resp, out: resp.result ?? {}, requests: app.requests(), custody }
+    return { resp, out: resp.result ?? {}, requests: app.requests(), custody, facts }
   } finally {
     await rpc.close()
     await app.close()
@@ -304,7 +309,10 @@ describe('ctx.prove.booleanDiff early round stops are typed and actionable (neve
   })
 
   test('an exchange failure mid-loop returns differential_round_aborted instead of throwing', async () => {
-    const { resp, out, custody } = await booleanDiff('drop_after_first_round')
+    // Explicit style: no ladder probes, so the socket drop (request 4+) lands right after verification round 1.
+    const { resp, out, custody } = await booleanDiff('drop_after_first_round', 'org_a_member', {
+      booleanStyle: 'numeric',
+    })
     assert.equal(
       resp.ok,
       true,
@@ -333,5 +341,92 @@ describe('ctx.prove.booleanDiff privileged persona hygiene', () => {
     assert.ok(advisory.includes('org_a_member'), 'names a non-owner member persona')
     assert.ok(advisory.includes('is forbidden'), 'names the receipt rejection it prevents')
     assert.ok(String(out.hint).includes(advisory), 'advisory is part of the hint')
+  })
+})
+
+/** Host-stamped exchanges grouped by the challenge minted for their round, each group in host `seq` order. */
+function roundsByChallenge(facts: HostFacts): HostFacts[] {
+  const groups = new Map<string, HostFacts[number][]>()
+  for (const f of facts) {
+    const id = f.hostBooleanPair?.challengeId
+    if (id) groups.set(id, [...(groups.get(id) ?? []), f])
+  }
+  return [...groups.values()].map(g => [...g].sort((a, b) => a.seq - b.seq))
+}
+
+const citedIds = (out: Record<string, unknown>): Set<string> =>
+  new Set([...ids(out, 'baselineIds'), ...ids(out, 'controlIds'), ...ids(out, 'variantIds')])
+
+describe('ctx.prove.booleanDiff mints fresh operands for every round (no same-request repeats)', () => {
+  for (const [label, extra] of [
+    ['style ladder', {}],
+    ['explicit booleanStyle', { booleanStyle: 'numeric' }],
+  ] as const) {
+    test(`${label}: each round carries its own distinct pair and never repeats a request operand`, async () => {
+      const { out, custody, facts } = await booleanDiff('vulnerable', 'org_a_member', extra)
+      assert.equal(custody.confirmed, true, custody.reason)
+      const rounds = roundsByChallenge(facts)
+      const controls = ids(out, 'controlIds')
+      assert.ok(controls.length >= 2, `>= 2 rounds (got ${controls.length})`)
+      assert.equal(rounds.length, controls.length, 'one freshly minted challenge per round')
+      for (const round of rounds) {
+        assert.deepEqual(
+          round.map(f => f.hostBooleanPair!.arm).sort(),
+          ['baseline', 'false', 'true'],
+          'each challenge stamps exactly one baseline / true / false read',
+        )
+      }
+      for (const arm of ['true', 'false'] as const) {
+        const operands = rounds.map(r => r.find(f => f.hostBooleanPair!.arm === arm)!.pathAndQuery)
+        assert.equal(new Set(operands).size, operands.length, `${arm} operands differ every round`)
+      }
+      const stampedIds = new Set(facts.filter(f => f.hostBooleanPair).map(f => f.exchangeId))
+      assert.deepEqual(citedIds(out), stampedIds, 'cited arms == host-stamped round arms')
+    })
+  }
+
+  test('each round reads baseline / true / false back to back at consecutive seq', async () => {
+    const { facts } = await booleanDiff('vulnerable')
+    const rounds = roundsByChallenge(facts)
+    assert.ok(rounds.length >= 2)
+    for (const round of rounds) {
+      assert.equal(round[0]!.hostBooleanPair!.arm, 'baseline', 'the round baseline is read first')
+      const seqs = round.map(f => f.seq)
+      assert.deepEqual(
+        seqs,
+        seqs.map((_, i) => seqs[0]! + i),
+        `round reads are consecutive (${seqs.join(',')})`,
+      )
+    }
+  })
+
+  test('style-ladder discovery probes are never recycled as round-1 custody', async () => {
+    const { out, facts } = await booleanDiff('vulnerable')
+    const resolution = out.booleanPairResolution as { candidateMatrix?: { outcome: string }[] }
+    assert.ok(resolution.candidateMatrix?.some(c => c.outcome === 'resolved'), 'ladder resolved')
+    const probes = facts.filter(f => !f.hostBooleanPair)
+    assert.ok(probes.length >= 3, `ladder probes were sent (got ${probes.length})`)
+    const cited = citedIds(out)
+    for (const p of probes) assert.equal(cited.has(p.exchangeId), false, 'probe is never cited')
+    const firstStamped = Math.min(...facts.filter(f => f.hostBooleanPair).map(f => f.seq))
+    assert.ok(Math.max(...probes.map(p => p.seq)) < firstStamped, 'rounds run after discovery')
+  })
+
+  test('an unresolved ladder never splices exchanges from different styles into kernel custody (0 FP)', async () => {
+    const { out, custody, facts } = await booleanDiff('clean')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.kernelCustody, undefined, 'no cross-style kernel custody request')
+    assert.equal(facts.filter(f => f.hostBooleanPair).length, 0, 'no probe exchange is stamped')
+    assert.equal(custody.confirmed, false)
+  })
+
+  test('explicit-style clean twin with fresh per-round pairs stays 0 FP', async () => {
+    const { out, custody, facts } = await booleanDiff('clean', 'org_a_member', {
+      booleanStyle: 'numeric',
+    })
+    assert.equal(out.ok, false)
+    assert.equal(out.confirmed, false)
+    assert.equal(custody.confirmed, false, 'host custody never confirms the clean twin')
+    assert.ok(roundsByChallenge(facts).length >= 2, 'fresh rounds still ran')
   })
 })

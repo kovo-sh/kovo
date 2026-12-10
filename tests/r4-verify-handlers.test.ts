@@ -536,9 +536,12 @@ test('R4-C-1: verify-support enforces canonical skeleton / equal-length / same-c
 
   // Every baseline/control/variant transcript record carries its hostBooleanPair stamp
   const factLog = rpc.buildHostFactLog()
+  // Every round mints a fresh pair: each round's baseline carries its own challenge; `hostBooleanPair` is round 1's.
+  const roundChallenges = out.baselineIds.map(id => rpc.transcript.get(id)?.hostBooleanPair?.challengeId)
+  assert.equal(roundChallenges[0], out.hostBooleanPair.challengeId)
+  assert.equal(new Set(roundChallenges).size, out.baselineIds.length, 'no pair is replayed across rounds')
   for (const id of out.baselineIds) {
     assert.equal(rpc.transcript.get(id)?.hostBooleanPair?.arm, 'baseline')
-    assert.equal(rpc.transcript.get(id)?.hostBooleanPair?.challengeId, out.hostBooleanPair.challengeId)
     assert.equal(factLog.getExchange(id)?.hostBooleanPair?.arm, 'baseline')
   }
   for (const id of out.controlIds) {
