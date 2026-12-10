@@ -6,9 +6,9 @@
  *      (no `node:*`, no cross-layer), zero dynamic RegExp, LOC ceilings.
  *   2. `normalizeHmacSignArgs` / `normalizeHashArgs`: every handle + payload alias, nested capability objects,
  *      alg/encoding defaults + rejection, crisp missing-handle / missing-payload diagnostics.
- *   3. Typed shapes: PTC HTTP/race-burst wire types, `CompositeReceiptStep`, all 4 `CompositeCausalEdge` kinds,
+ *   3. Typed shapes: `race.burst` wire result types, `CompositeReceiptStep`, all 4 `CompositeCausalEdge` kinds,
  *      `WorkerRpcAction` discriminated union + wire-op map (pinned to SDK call sites and host dispatchers).
- *   4. Worker SDKs consume the contract TYPE-ONLY and still execute standalone when staged alone in a temp dir.
+ *   4. The worker SDK consumes the contract TYPE-ONLY and still executes standalone when staged alone in a temp dir.
  *   5. Live SDK ↔ contract alias parity for `ctx.hmac_sign` / `ctx.hash` against a mock RPC host.
  */
 import assert from 'node:assert/strict'
@@ -23,20 +23,18 @@ import ts from 'typescript'
 import * as workerContract from '../worker/rpc-contract.ts'
 import * as sharedContract from '../src/shared/worker-rpc.ts'
 import type {
-  CompositeCausalEdge, CompositeReceiptStep, PtcHttpRequest, PtcHttpResponse, PtcRaceBurstRequest, PtcRaceBurstResponse,
+  CompositeCausalEdge, CompositeReceiptStep, RaceBurstWireExchange, RaceBurstWireResponse,
   WorkerRpcAction, WorkerRpcActionOf, WorkerRpcOp, WorkerRpcResult, RpcEnvelope, AsyncAwaitResult,
 } from '../src/shared/worker-rpc.ts'
-import type { HmacSignInput as SdkHmacSignInput, PtcHttpResponse as SdkPtcHttpResponse } from '../worker/rpc-contract.ts'
+import type { HmacSignInput as SdkHmacSignInput, RaceBurstWireExchange as SdkRaceBurstWireExchange } from '../worker/rpc-contract.ts'
 import { KovoSdkPreflightError, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
 import type { CausalEdgeInput, HopReceiptInput, HmacSignInput } from '../worker/kovo_verify/kovo_verify.ts'
-import type { PtcRaceBurstResponse as ClientRaceBurstResponse } from '../worker/ptc_client.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const WORKER_CONTRACT = join(REPO_ROOT, 'worker/rpc-contract.ts')
 const SHARED_CONTRACT = join(REPO_ROOT, 'src/shared/worker-rpc.ts')
 const SDK_TS = join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts')
-const PTC_CLIENT = join(REPO_ROOT, 'worker/ptc_client.ts')
 const BEGIN = '// BEGIN CANONICAL WORKER-RPC CONTRACT'
 const END = '// END CANONICAL WORKER-RPC CONTRACT'
 const read = (p: string) => readFileSync(p, 'utf8')
@@ -200,44 +198,44 @@ test('unwrapCapabilityHandle: strings, nested objects, single-element arrays, de
 // ---------------------------------------------------------------------------
 // 3. Typed shapes + action union
 // ---------------------------------------------------------------------------
-test('PTC HTTP + race-burst wire types and WorkerRpcAction union are shape-correct (compile-time + runtime)', () => {
-  const req: PtcHttpRequest = { method: 'POST', pathAndQuery: '/api/items?x=1', as: 'alice', headers: { 'content-type': 'application/json' }, body: { a: 1 }, followRedirects: false }
-  const res: PtcHttpResponse = { exchangeId: 'ex_1', stagedPath: null, origin: 'http://a.test', finalOrigin: 'http://a.test', redirectOrigins: [], originHint: 'http://b.test', status: 200, mediaType: 'application/json', respHeaders: { 'set-cookie': ['a=1'] }, setCookies: ['a=1'], bodyBytes: 2, bodySha256: '0'.repeat(64), bodyPreview: '{}', durationMs: 3, json: {}, body: {}, text: '{}' }
-  const sdkRes: SdkPtcHttpResponse = res // worker copy and shared copy are structurally identical
-  const burstReq: PtcRaceBurstRequest = { requests: [req, req], barrier: 'h2', session: 's', origin: 'http://a.test', timeoutMs: 5000, minDistinctOutcomes: 2, expectAllSuccess: false, readRoute: '/api/balance', readMethod: 'GET', readPersona: 'alice', balanceField: 'balance', capField: 'cap', unitDebit: 1, vulnClass: 'race_condition' }
-  const burstRes: PtcRaceBurstResponse = { mode: 'h2-single-packet', fallbackReason: null, raceBatchId: 'rb_1', count: 2, stagedPath: null, summary: {}, results: [res, res], exchanges: [res], baseline: null, post: res }
-  const clientBurst: ClientRaceBurstResponse = burstRes // re-exported by worker/ptc_client.ts
+test('race-burst wire result types and WorkerRpcAction union are shape-correct (compile-time + runtime)', () => {
+  const res: RaceBurstWireExchange = { exchangeId: 'ex_1', stagedPath: null, origin: 'http://a.test', finalOrigin: 'http://a.test', redirectOrigins: [], originHint: 'http://b.test', status: 200, mediaType: 'application/json', respHeaders: { 'set-cookie': ['a=1'] }, setCookies: ['a=1'], bodyBytes: 2, bodySha256: '0'.repeat(64), bodyPreview: '{}', durationMs: 3, json: {}, body: {}, text: '{}' }
+  const sdkRes: SdkRaceBurstWireExchange = res // worker copy and shared copy are structurally identical
+  const burstRes: RaceBurstWireResponse = {
+    mode: 'h2-single-packet', fallbackReason: null, raceBatchId: 'rb_1', count: 2, stagedPath: null, summary: {},
+    results: [res, res], exchanges: [res], baseline: null, post: res,
+  }
   assert.equal(sdkRes.originHint, 'http://b.test')
-  assert.equal(clientBurst.results.length, 2)
-  assert.equal(burstReq.requests.length, 2)
+  const raceResult: WorkerRpcResult<'http.race_burst'> = burstRes
+  assert.equal(raceResult.results.length, 2)
 
   const ops = sharedContract.WORKER_RPC_OPS
-  assert.equal(ops.length, 29); assert.equal(new Set(ops).size, ops.length, 'unique ops')
+  assert.equal(ops.length, 19); assert.equal(new Set(ops).size, ops.length, 'unique ops')
   assert.deepEqual(Object.keys(sharedContract.WORKER_RPC_WIRE_OPS).sort(), [...ops].sort(), 'every op has a wire op')
   const actions: WorkerRpcAction[] = [
     { op: 'http.send', args: { path: '/a', method: 'GET' } }, { op: 'http.race_burst', args: { requests: [{ path: '/a', method: 'POST' }, { path: '/a', method: 'POST' }], barrier: 'auto' } },
     { op: 'crypto.hmac_sign', args: { secretHandle: KEY, payload: 'p', alg: 'sha256', hopReceiptId: 'h', slot: 's' } }, { op: 'crypto.hash', args: { inputHandle: KEY, prefix: 'p' } },
     { op: 'composite.verify', args: { receipt: { chainId: 'c', terminalVulnClass: 'idor', hops: [], terminalImpact: { terminalHopId: 'h1' } } } },
-    { op: 'prove.boolean_diff', args: { control: '/a', variant: '/b', mode: 'boolean' } }, { op: 'ptc.race', args: { mode: 'race', requests: [req], barrier: 'http1' } }, { op: 'ptc.searchRun', args: { target: 'facts' } },
+    { op: 'prove.boolean_diff', args: { control: '/a', variant: '/b', mode: 'boolean' } },
   ]
   const describe = (a: WorkerRpcAction): string => {
     switch (a.op) { // discriminated narrowing on `op`
       case 'crypto.hmac_sign': return `hmac:${a.args.secretHandle}`
       case 'http.race_burst': return `race:${a.args.requests.length}`
-      case 'ptc.race': return `ptc-race:${a.args.mode}`
       default: return a.op
     }
   }
-  assert.deepEqual(actions.map(describe), ['http.send', 'race:2', `hmac:${KEY}`, 'crypto.hash', 'composite.verify', 'prove.boolean_diff', 'ptc-race:race', 'ptc.searchRun'])
+  assert.deepEqual(actions.map(describe), ['http.send', 'race:2', `hmac:${KEY}`, 'crypto.hash', 'composite.verify', 'prove.boolean_diff'])
   const hmacAction: WorkerRpcActionOf<'crypto.hmac_sign'> = { op: 'crypto.hmac_sign', args: { secretHandle: KEY, payload: { a: 1 } } }
   const sdkHmac: HmacSignInput = hmacAction.args; const contractHmac: SdkHmacSignInput = sdkHmac
   const hashResult: WorkerRpcResult<'crypto.hash'> | undefined = undefined
-  const someOp: WorkerRpcOp = 'ptc.queryCves'
+  const someOp: WorkerRpcOp = 'composite.verify'
   assert.equal(contractHmac.secretHandle, KEY); assert.equal(hashResult, undefined); assert.equal(sharedContract.isWorkerRpcOp(someOp), true)
 
   for (const a of actions) assert.deepEqual(sharedContract.parseWorkerRpcAction(JSON.parse(JSON.stringify(a))), a)
-  assert.deepEqual(sharedContract.parseWorkerRpcAction({ op: 'ptc.probe' }), { op: 'ptc.probe', args: {} })
+  assert.deepEqual(sharedContract.parseWorkerRpcAction({ op: 'oob.mint' }), { op: 'oob.mint', args: {} })
   assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'shell.exec', args: {} })), /rpc\.op: unknown op "shell\.exec"/)
+  assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'ptc.http', args: {} })), /rpc\.op: unknown op "ptc\.http"/)
   assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'http.send', args: [] })), /http\.send\.args: expected a plain object; got array/)
   assert.match(errorOf(() => sharedContract.parseWorkerRpcAction(null)), /rpc\.action: expected \{ op, args \}; got null/)
 })
@@ -267,17 +265,12 @@ test('RpcEnvelope + AsyncAwaitResult are discriminated unions: illegal reply sta
 })
 
 test('wire op map is pinned to real SDK call sites and host dispatchers', () => {
-  // The host-side `PtcRpcServer` (and its `DEFAULT_PTC_ALLOWED_OPS`) was only ever instantiated by the dead
-  // v5-v8 `ptc-exploiter` path and was deleted in kill-dead-tier-a (now banned by check-v8-contamination).
-  // `ptc.*` wire ops are therefore pinned to the worker SDK call sites only; live v9 dispatch is VerifyRpcServer.
-  const sdk = read(SDK_TS), ptc = read(PTC_CLIENT), verifyRpc = read(join(REPO_ROOT, 'src/server/verify/rpc/verify-rpc.ts'))
+  // The PTC runtime (host `PtcRpcServer`, worker `ptc_client.ts`, bridge `op: 'ptc'`) is retired; every wire op is a
+  // live `VerifyRpcServer` dispatch sent by the kovo_verify SDK.
+  const sdk = read(SDK_TS), verifyRpc = read(join(REPO_ROOT, 'src/server/verify/rpc/verify-rpc.ts'))
   for (const [op, wire] of Object.entries(sharedContract.WORKER_RPC_WIRE_OPS)) {
-    if (op.startsWith('ptc.')) {
-      assert.ok(ptc.includes(`rpc('${wire}'`), `ptc_client.ts must call rpc('${wire}') for ${op}`)
-    } else {
-      assert.ok(sdk.includes(`'${wire}'`), `kovo_verify.ts must send '${wire}' for ${op}`)
-      assert.ok(verifyRpc.includes(`'${wire}'`), `verify-rpc.ts must dispatch '${wire}' for ${op}`)
-    }
+    assert.ok(sdk.includes(`'${wire}'`), `kovo_verify.ts must send '${wire}' for ${op}`)
+    assert.ok(verifyRpc.includes(`'${wire}'`), `verify-rpc.ts must dispatch '${wire}' for ${op}`)
   }
 })
 
@@ -355,39 +348,33 @@ test('SealCapabilityKind mirrors the kovo_verify.ts SealCapabilityInput.kind uni
 // ---------------------------------------------------------------------------
 // 4. Type-only consumption + standalone staging
 // ---------------------------------------------------------------------------
-test('worker SDKs reference the contract type-only (zero runtime import) and keep their own runtime surface', () => {
-  for (const [p, rel] of [[SDK_TS, '../rpc-contract.ts'], [PTC_CLIENT, './rpc-contract.ts']] as const) {
-    const refs = moduleRefs(p).filter(r => !r.spec.startsWith('node:'))
-    assert.ok(refs.length >= 1, `${p} must consume the shared contract`)
-    for (const r of refs) {
-      assert.equal(r.spec, rel, `${p}: only the shared contract may be referenced`)
-      assert.equal(r.typeOnly, true, `${p}: '${r.spec}' must be import type / export type (erased by type stripping)`)
-    }
+test('worker SDK references the contract type-only (zero runtime import) and keeps its own runtime surface', () => {
+  const refs = moduleRefs(SDK_TS).filter(r => !r.spec.startsWith('node:'))
+  assert.ok(refs.length >= 1, 'kovo_verify.ts must consume the shared contract')
+  for (const r of refs) {
+    assert.equal(r.spec, '../rpc-contract.ts', 'kovo_verify.ts: only the shared contract may be referenced')
+    assert.equal(r.typeOnly, true, `kovo_verify.ts: '${r.spec}' must be import type / export type (erased by type stripping)`)
   }
   const sdk = read(SDK_TS)
   assert.match(sdk, /export interface SealCapabilityInput \{/, 'SealCapabilityInput stays declared in kovo_verify.ts')
   for (const sym of ['VerifyContext', 'ChainBuilder', 'runVerification', 'runEntrypoint', 'defineVerification', 'hydrateExchange', 'unwrapCapabilityHandle', 'normalizeCompositeReceipt', 'resolveUniversalPrimitive', 'KovoSdkPreflightError', 'KOVO_VERIFY_SDK_VERSION', 'UNIVERSAL_EVIDENCE_PRIMITIVES', 'primitives']) {
     assert.ok(new RegExp(`export (?:async )?(?:class|function|const) ${sym}\\b`).test(sdk), `kovo_verify.ts must still export ${sym}`)
   }
-  for (const sym of ['createKovoClient', 'hydrateHttpResponse', 'hydrateHttpResult']) assert.match(read(PTC_CLIENT), new RegExp(`export function ${sym}\\b`))
 })
 
-test('kovo_verify.ts and ptc_client.ts each execute standalone when staged alone (no rpc-contract.ts on disk)', () => {
+test('kovo_verify.ts executes standalone when staged alone (no rpc-contract.ts on disk)', () => {
   const root = mkdtempSync(join(tmpdir(), 'v9-rpc-standalone-'))
   try {
     const dir = join(root, 'a', 'b'); mkdirSync(dir, { recursive: true })
-    copyFileSync(SDK_TS, join(dir, 'kovo_verify.ts')); copyFileSync(PTC_CLIENT, join(dir, 'ptc_client.ts'))
+    copyFileSync(SDK_TS, join(dir, 'kovo_verify.ts'))
     writeFileSync(join(dir, 'context.json'), JSON.stringify({ nonce: 'n1', runId: 'r1', targetOrigins: ['http://app.test'], sdkVersion: 'kovo_verify/v8' }))
     writeFileSync(join(dir, 'token'), 'tok')
     for (const p of [join(root, 'rpc-contract.ts'), join(root, 'a', 'rpc-contract.ts'), join(dir, 'rpc-contract.ts')]) assert.equal(existsSync(p), false)
     const entry = [
       "import { VerifyContext, unwrapCapabilityHandle, resolveUniversalPrimitive, normalizeCompositeReceipt, KOVO_VERIFY_SDK_VERSION } from './kovo_verify.ts'",
-      "import { createKovoClient, hydrateHttpResult } from './ptc_client.ts'",
       'const ctx = new VerifyContext()',
       "const receipt = normalizeCompositeReceipt({ chainId: 'c', terminalVulnClass: 'IDOR', hops: [], terminalImpact: { terminalHopId: 'h' } }, 'http://app.test')",
-      "const client = createKovoClient({ socketPath: '/nonexistent.sock', tokenFile: '/nonexistent' })",
-      "const hydrated = hydrateHttpResult({ results: [{ bodyPreview: '{\"a\":1}' }] })",
-      "console.log(JSON.stringify({ v: KOVO_VERIFY_SDK_VERSION, origin: ctx.targetOrigin, cap: unwrapCapabilityHandle({ handle: 'cap:x' }), prim: resolveUniversalPrimitive('dual_tenant_abac'), tv: receipt.receipt.terminalVulnClass, http: typeof client.http, json: hydrated.results[0].json }))",
+      "console.log(JSON.stringify({ v: KOVO_VERIFY_SDK_VERSION, origin: ctx.targetOrigin, cap: unwrapCapabilityHandle({ handle: 'cap:x' }), prim: resolveUniversalPrimitive('dual_tenant_abac'), tv: receipt.receipt.terminalVulnClass }))",
     ].join('\n')
     writeFileSync(join(dir, 'entry.ts'), entry)
     const run = spawnSync(process.execPath, [join(dir, 'entry.ts')], {
@@ -395,7 +382,7 @@ test('kovo_verify.ts and ptc_client.ts each execute standalone when staged alone
       env: { ...process.env, KOVO_RPC_CONTEXT_FILE: join(dir, 'context.json'), KOVO_RPC_TOKEN_FILE: join(dir, 'token'), KOVO_RPC_SOCKET: join(dir, 'none.sock'), KOVO_VERIFY_NONCE: 'n1' },
     })
     assert.equal(run.status, 0, `standalone run failed (ERR_MODULE_NOT_FOUND would mean a runtime contract import): ${run.stderr.slice(0, 600)}`)
-    assert.deepEqual(JSON.parse(run.stdout.trim().split('\n').at(-1)!), { v: 'kovo_verify/v8', origin: 'http://app.test', cap: 'cap:x', prim: 'access_differential', tv: 'idor', http: 'function', json: { a: 1 } })
+    assert.deepEqual(JSON.parse(run.stdout.trim().split('\n').at(-1)!), { v: 'kovo_verify/v8', origin: 'http://app.test', cap: 'cap:x', prim: 'access_differential', tv: 'idor' })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

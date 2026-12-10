@@ -17,7 +17,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveAppAsset, resolveAppRoot } from '../src/server/runtime/app-paths.ts'
 import { UntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { readVerifySdkFiles } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { readPtcClientSource } from '../src/server/runtime/tools/ptc-rpc.ts'
 import { verifyScript } from '../src/server/verify/script/verify-runner.ts'
 import { withEnv } from './v4-tier-helpers.ts'
 import { withEnv as withScopedEnv } from './helpers/with-env.ts'
@@ -32,7 +31,6 @@ const CRITICAL_RUNTIME_ASSETS: ReadonlyArray<{ rel: string; kind: 'file' | 'dir'
   { rel: 'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts', kind: 'file' },
   { rel: 'worker/kovo_verify', kind: 'dir' },
   { rel: 'worker/kovo_verify/kovo_verify.ts', kind: 'file' },
-  { rel: 'worker/ptc_client.ts', kind: 'file' },
 ]
 
 function withoutAppRootEnv<T>(fn: () => T): T {
@@ -117,18 +115,15 @@ describe('runtime consumers succeed from the simulated bundle location', () => {
     assert.deepEqual(await pool.run('parse_json', { text: '[1,2]' }), [1, 2])
   })
 
-  test('kovo_verify SDK files and PTC client load from bundle-resolved paths', async () => {
+  test('kovo_verify SDK files load from bundle-resolved paths', async () => {
     const sdkDir = withoutAppRootEnv(() => resolveAppAsset('worker/kovo_verify', bundleChunkUrl))
     const files = readVerifySdkFiles(sdkDir)
     assert.ok(files.some(file => file.name === 'kovo_verify.ts' && file.content.length > 0))
-    const ptcPath = withoutAppRootEnv(() => resolveAppAsset('worker/ptc_client.ts', bundleChunkUrl))
-    assert.ok(readPtcClientSource(ptcPath).length > 0)
   })
 
-  test('default SDK/PTC resolution works with KOVO_APP_ROOT pointing at the app root (Docker ENV)', async () => {
-    await withEnv({ KOVO_APP_ROOT: repoRoot, KOVO_VERIFY_SDK_DIR: undefined, KOVO_PTC_CLIENT_PATH: undefined }, () => {
+  test('default SDK resolution works with KOVO_APP_ROOT pointing at the app root (Docker ENV)', async () => {
+    await withEnv({ KOVO_APP_ROOT: repoRoot, KOVO_VERIFY_SDK_DIR: undefined }, () => {
       assert.ok(readVerifySdkFiles().some(file => file.name === 'kovo_verify.ts'))
-      assert.ok(readPtcClientSource().length > 0)
     })
   })
 })

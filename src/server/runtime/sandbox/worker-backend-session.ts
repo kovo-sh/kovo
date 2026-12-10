@@ -5,7 +5,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { ptcExecRequestSchema, ptcExecResultSchema, readPtcClientSource } from '../tools/ptc-rpc.ts'
 import { readArchivedIpcRef, readMountedIpcRef } from './worker-ipc.ts'
 import { readVerifyContextRunId, type RunVerifyAttemptLease } from './run-container-pool.ts'
 import type { WorkerSession } from './worker-backend.ts'
@@ -695,23 +694,6 @@ class WorkerSessionChannel {
           timeoutMs,
         )
         return verifyScriptResultSchema.parse(res.result)
-      },
-      async ptcExec(rawReq, opSignal) {
-        const parsed = ptcExecRequestSchema.parse(rawReq)
-        const res = await request(
-          {
-            op: 'ptc',
-            code: parsed.code,
-            clientCode: readPtcClientSource(),
-            ...(parsed.timeoutMs !== undefined ? { timeoutMs: parsed.timeoutMs } : {}),
-            ...(parsed.maxOutputBytes !== undefined
-              ? { maxOutputBytes: parsed.maxOutputBytes }
-              : {}),
-          },
-          opSignal,
-          (parsed.timeoutMs ?? 60_000) + 15_000,
-        )
-        return ptcExecResultSchema.parse(res.result)
       },
       async shellExec(rawReq, opSignal) {
         // Resolve the registered defaults host-side so the worker never runs on its own mirror defaults.
