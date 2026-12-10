@@ -29,15 +29,21 @@ interface TwinOpts {
   hardened?: boolean
 }
 
-/** Host-stamped `ctx.prove.booleanDiff` rounds: one baseline + N true/false rounds on one minted pair. */
+/**
+ * Host-stamped `ctx.prove.booleanDiff` rounds, as the live prove loop sends them: every round mints a FRESH pair and
+ * issues its baseline / true / false arms back to back (`b t f | b f t | ...`, nested ABBA across rounds). Baselines
+ * after round 1 are ids `b<r>`; the kernel rejects repeated operands (`same_request_repeats`).
+ */
 function stampedTwin(opts: TwinOpts = {}) {
   const runId = opts.runId ?? 'run-qd-custody'
   const log = new HostFactLog({ runId })
-  const pair = defaultHostMintedOracle.mintBooleanPair('10', {
-    style: 'numeric',
-    binding: { runId: opts.mintRunId ?? runId, ...BINDING },
-  })
-  const record = (exchangeId: string, arm: BoolArm, body: string) => {
+  const mint = () =>
+    defaultHostMintedOracle.mintBooleanPair('10', {
+      style: 'numeric',
+      binding: { runId: opts.mintRunId ?? runId, ...BINDING },
+    })
+  const pairs: ReturnType<typeof mint>[] = []
+  const record = (pair: (typeof pairs)[number], exchangeId: string, arm: BoolArm, body: string) => {
     const stamp = defaultHostMintedOracle.stampBooleanPairArm(pair, arm, { ...BINDING, exchangeId })
     log.recordExchange({
       exchangeId,
@@ -53,18 +59,21 @@ function stampedTwin(opts: TwinOpts = {}) {
     })
     return stamp
   }
-  record('b', 'baseline', ROWS)
-  const ids = ['b']
-  // ABBA host send order (t f | f t | ...), as the live prove loop sends; the kernel rejects non-nested rounds.
+  const ids: string[] = []
   for (let r = 1; r <= (opts.rounds ?? 2); r += 1) {
+    const pair = mint()
+    pairs.push(pair)
+    const baselineId = r === 1 ? 'b' : `b${r}`
+    record(pair, baselineId, 'baseline', ROWS)
+    ids.push(baselineId)
     const arms = [
-      () => record(`t${r}`, 'true', ROWS),
-      () => record(`f${r}`, 'false', opts.hardened ? ROWS : EMPTY),
+      () => record(pair, `t${r}`, 'true', ROWS),
+      () => record(pair, `f${r}`, 'false', opts.hardened ? ROWS : EMPTY),
     ]
     for (const send of r % 2 ? arms : arms.reverse()) send()
     ids.push(`t${r}`, `f${r}`)
   }
-  return { log, ids, runId, pair }
+  return { log, ids, runId, pairs }
 }
 
 /** Five ordinary worker-chosen filter requests (no host-minted stamps): the BH14-02 bypass shape. */
@@ -153,10 +162,25 @@ describe('query_differential exchangeIds path enforces host-minted boolean custo
 
   test('citing a cherry-picked subset of host rounds is rejected (C-7)', async () => {
     const twin = stampedTwin({ rounds: 3 })
+    // b t1 f1 | b2 t2 (f2 omitted): a cited fresh-minted round must be cited whole.
     const { res, persisted } = await verify('sqli_boolean', twin.log, twin.ids.slice(0, 5))
     assert.equal(!res.verified && res.failureCode, 'uncited_boolean_pair_round')
     assert.equal(persisted.length, 0)
   })
+
+  test(
+    'omitting an entire fresh-minted host round is rejected (C-7)',
+    {
+      todo:
+        'C-7 groups rounds by hostBooleanPair.challengeId; with one fresh pair per round a wholly omitted round ' +
+        'shares no challenge with the cited ones (needs a host round-group binding, outside the kernel lease)',
+    },
+    async () => {
+      const twin = stampedTwin({ rounds: 3 })
+      const { res } = await verify('sqli_boolean', twin.log, twin.ids.slice(0, 6))
+      assert.equal(!res.verified && res.failureCode, 'uncited_boolean_pair_round')
+    },
+  )
 
   test('a stamp minted under a foreign run fails host verification', async () => {
     const twin = stampedTwin({ runId: 'run-qd-victim', mintRunId: 'run-qd-attacker' })
@@ -184,7 +208,7 @@ describe('query_differential exchangeIds path enforces host-minted boolean custo
         ...(f.hostBooleanPair ? { hostBooleanPair: f.hostBooleanPair } : {}),
       })
     }
-    const ids = ['b', 't1', 'f1', 't2', 'forged']
+    const ids = ['b', 't1', 'f1', 'b2', 't2', 'forged']
     const { res, persisted } = await verify('sqli_boolean', log, ids)
     assert.equal(!res.verified && res.failureCode, 'host_boolean_pair_custody_rejected')
     assert.equal(persisted.length, 0)

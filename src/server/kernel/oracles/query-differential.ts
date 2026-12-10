@@ -53,6 +53,8 @@ const REASONS = {
   arms_not_nested:
     'true/false arms must carry host send order nested ABBA (t1<f1<f2<t2 or f1<t1<t2<f2)',
   same_request_arms: 'true and false arms sent identical requests',
+  same_request_repeats:
+    'an operand separating the true and false arms recurs across arms (each round needs freshly minted operands)',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
   intentional_query_dsl_slot: 'baseline carrier arg is absent or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
@@ -185,7 +187,6 @@ interface Noise {
   readonly text: (exchangeId: string) => DriftRead
 }
 
-/** Equal modulo noise, a real difference, or past the token alignment ceiling (fail closed by the caller). */
 /**
  * `equal` modulo noise; `differs` on a structural / JSON-leaf difference or a text hunk that touches no drift slot;
  * `ambiguous` when every remaining text hunk touches a slot (neither equal nor evidence); `over_cap` past the token
@@ -290,6 +291,27 @@ function argGroups(e: QueryDiffExchange): Map<string, string> | null {
   return new Map([...out].map(([g, vs]) => [g, vs.join(' ')]))
 }
 
+/**
+ * Fresh operands. Drift sees only noise that differs between same-polarity repeats; a response frozen per distinct
+ * request (cache keyed on the operand, per-request frozen clock) replays identical bytes for an identical repeat, so no
+ * slot forms and a value frozen at each arm's first send reads as a stable true-vs-false delta. Every arg group that
+ * separates the true and false arms of a round must therefore carry pairwise-distinct values across `t1 f1 t2 f2`, and
+ * at least one such group must exist. Carrier headers are one value per polarity by definition (they repeat), so any
+ * carrier header fails too. Arms: `[t1, f1, t2, f2]`.
+ */
+function operandsRepeat(
+  arms: readonly ReadonlyMap<string, string>[],
+  carrierHeaderCount: number,
+): boolean {
+  if (carrierHeaderCount > 0) return true
+  const [t1, f1, t2, f2] = arms
+  const separating = [...new Set(arms.flatMap(a => [...a.keys()]))].filter(
+    g => t1!.get(g) !== f1!.get(g) || t2!.get(g) !== f2!.get(g),
+  )
+  if (separating.length === 0) return true
+  return separating.some(g => new Set(arms.map(a => a.get(g) ?? null)).size !== arms.length)
+}
+
 function wellFormed(ex: unknown): ex is QueryDiffExchange {
   if (!ex || typeof ex !== 'object') return false
   const e = ex as QueryDiffExchange
@@ -318,8 +340,8 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (sameReq) return no('same_request_arms', sameReq.falseStep)
   const replay = pairs.find(p => key(p.trueStep) === key(base))
   if (replay) return no('true_arm_replays_baseline', replay.trueStep)
-  const [bl, t1, t2] = [base, p1.trueStep, p2.trueStep].map(argGroups)
-  if (!bl || !t1 || !t2) return no('input_over_cap', base)
+  const [bl, t1, f1, t2, f2] = all.map(argGroups)
+  if (!bl || !t1 || !f1 || !t2 || !f2) return no('input_over_cap', base)
   // Every group a true arm rewrites must be a baseline data literal (absent -> reject).
   const rewritten = [...new Set([...bl.keys(), ...t1.keys(), ...t2.keys()])].filter(
     g => t1.get(g) !== bl.get(g) || t2.get(g) !== bl.get(g),
@@ -389,5 +411,7 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (vc === 'sqli_error' && falseKind !== 'error') return no('false_arm_not_error', p1.falseStep)
   if (vc !== 'sqli_error' && (falseKind === 'error' || falseKind === 'throttled'))
     return no('false_arm_error', p1.falseStep)
+  // Confirmation precondition, checked last so every response-plane defect keeps its own reason code.
+  if (operandsRepeat([t1, f1, t2, f2], hdrs.length)) return no('same_request_repeats', p2.trueStep)
   return verdict('confirmed', p2.falseStep.exchangeId, vc)
 }

@@ -16,6 +16,7 @@
 | C51-W0-03 | `structural-diff.ts`, `response-similarity.ts`, `query-differential.ts` | English key-name regexes (csrf / nonce / request-id / etag / ...) and length or shape thresholds (`>=16` hex, `>=24` opaque, digit runs, epoch ranges, clock templates) decided what was "dynamic". Localized or unnamed values leaked through. | Drift only. Two same-arm reads align; their differing hunks become slots. A later difference is explained only inside a slot and no wider than that slot's drift. A lone read has no slots.                                                             |
 | C51-W0-04 | `structural_diff` claim / worker differential                           | Control and variant reads were compared without send order: batched reads (`c c v v`) let a monotone clock tick between arms and fake a stable delta.                                                                                           | `assessStructuralDifferential` requires >= 2 reads per arm, distinct host `seq`, and overlapping arm spans (interleaved). Batched arms fail closed (`not_interleaved`).                                                                                 |
 | C51-W0-05 | alignment work bound                                                    | A sequence diff is quadratic in the unaligned middle.                                                                                                                                                                                           | `RESPONSE_DIFF_MAX_TOKENS` (registered via `run-safety-budgets.ts`) bounds each side of the middle after common prefix / suffix trimming. Over it: similarity uses an order-aware shingle multiset (`truncated: true`); kernel comparisons fail closed. |
+| C51-W0-06 | `query_differential` (R3-05 review round 2)                              | Drift only sees noise that differs between same-polarity repeats. A response frozen per distinct request (cache keyed on the request, per-request frozen clock) replays identical bytes when a round repeats the previous round's operands: no slot forms, and a value frozen at each arm's first send reads as a stable true-vs-false delta even under nested consecutive `seq`. | New reject `same_request_repeats` (confirmation precondition, checked last): every arg group separating the true and false arms must carry pairwise-distinct values across `t1 f1 t2 f2`, at least one such group must exist, and any carrier header (one value per polarity, so it repeats) fails. Lattice: `flash_suppliable` (the host re-sends fresh rounds), as is `arms_not_nested`. |
 
 ## Binding spec (oracle-facing)
 
@@ -35,6 +36,11 @@
 - **query_differential.** Noise = JSON leaf paths that differ between pair1 and pair2 of one polarity, plus each arm
   read's text slots against its same-polarity repeat. The baseline is a lone read (no slots). `identical_error_envelopes`
   uses the same noise. Any comparison over the alignment ceiling rejects with `input_over_cap`.
+- **Fresh operands (R3-05 review round 2).** `query_differential` rejects `same_request_repeats` unless every arg group
+  that separates the true and false arms carries pairwise-distinct values across `t1 f1 t2 f2` (freshly minted per
+  round, as `ctx.prove.booleanDiff` sends since `c51-w0a-fresh-boolean-operands`: `b t f | b f t` at consecutive `seq`).
+  A cache-buster alone is not enough (the separating operand itself must be fresh); carrier headers repeat by
+  definition and always fail. Checked last, so every response-plane defect keeps its own reason code.
 - **structural_diff.** Each read is annotated with slots against every other read of its arm; round `i` compares the
   `i`-th control and variant reads (send order); the delta is the evidence common to EVERY round.
 
@@ -47,6 +53,10 @@
 - R3-05 review round 1 (REJECT -> fixed): `tests/parity/corpus/c13-fp-compute-query-r305-c51-review-arm-constant-noise.json`
   (polarity-batched clock, period-2 round-robin text + JSON, slot-straddling banner; ABBA round-robin guard; banner
   twin). Structural-only pins (ABAB round-robin, ABBA clock carry, split-slot banner) in the rung-1 test.
+- R3-05 review round 2 (REJECT -> fixed): `tests/parity/corpus/c13-fp-compute-query-r305-c51-review-same-request-repeats.json`
+  (frozen-per-request clock with repeated operands, cache-buster-only variant, clean fresh-operand twin, confirming
+  fresh-operand positive control at consecutive `seq`). The header-plane corpus twin and BH6-04 header-carried tests
+  now reject `same_request_repeats`; the sqli_error pins carry fresh query operands.
 - Order migration: existing c13 corpus pins carry nested `seq`; `structural_diff` corpus cases that recorded `c v c v`
   are re-ordered ABBA (every FP still rejects at its original stage, every TP confirms).
 
@@ -65,3 +75,14 @@
   extra repeat read per style (follow-up stream).
 - Hand-authored `structural_diff` claims that batch all controls before all variants now fail closed
   (`not_interleaved`); the host prove handler already sends ABBA order.
+- **Header-carried predicates no longer confirm** (`same_request_repeats`): a polarity-consistent carrier header is
+  indistinguishable from a repeated operand, and a per-round fresh header value is indistinguishable from a nonce
+  (it is excluded from the request key, so the arms fall to `same_request_arms`). Recall loss accepted fail-closed.
+- **Coding-prove host follow-up (merge blocker).** `kovo-run --prove` settlement still replays pair 2 (and the
+  boolean style replays) byte-identically for `kovo.mint("booleanPair")` (`prove-host-settlement.ts`,
+  `prove-byte-parity.ts` / `resolveBooleanPairArms`); those differentials now reject `same_request_repeats` until the
+  host mints a fresh pair per replayed round (outside the kernel lease).
+- **C-7 whole-round omission.** With one fresh pair per round, `uncitedBooleanPairRound` (grouped by `challengeId`)
+  cannot see a wholly omitted round on the `exchangeIds` path (pinned as a `todo` in
+  `tests/query-differential-boolean-custody.test.ts`); needs a host round-group binding.
+- `structural_diff` reads carry no request, so the fresh-operand precondition lives in `query_differential` only.

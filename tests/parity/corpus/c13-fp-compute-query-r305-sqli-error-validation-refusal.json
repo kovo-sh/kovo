@@ -2,7 +2,7 @@
   "id": "c13-fp-compute-query-r305-sqli-error-validation-refusal",
   "side": "fp",
   "archetype": "c13-compute-query-sqli-error-validation-refusal-fp",
-  "description": "R3-05 rejecting FP (BH6-04 review): the live seam now keeps sqli_error error-class instead of mapping it to sqli_boolean. A clean twin with strict input validation answers the false-predicate arm with a generic 400 / 422 validation refusal (well-formed request rejection, not a server error); query_differential must reject with false_arm_not_error. The twin whose false arm surfaces a server error still confirms.",
+  "description": "R3-05 rejecting FP (BH6-04 review): the live seam now keeps sqli_error error-class instead of mapping it to sqli_boolean. A clean twin with strict input validation answers the false-predicate arm with a generic 400 / 422 validation refusal (well-formed request rejection, not a server error); query_differential must reject with false_arm_not_error. The twin whose false arm surfaces a server error still confirms. Pin arms carry freshly minted query operands per round (C51: repeated operands reject same_request_repeats before the error-class check).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/query-differential.ts"
@@ -145,11 +145,10 @@
           "exchangeId": "base",
           "seq": 1,
           "method": "GET",
-          "pathAndQuery": "/api/v1/catalog/items",
+          "pathAndQuery": "/api/v1/catalog/items?filter=widget",
           "status": 200,
           "requestHeaders": {
-            "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000001",
-            "X-Catalog-Filter": "widget"
+            "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000001"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -161,11 +160,10 @@
             "exchangeId": "t1",
             "seq": 2,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-true-1",
             "status": 200,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000002",
-              "X-Catalog-Filter": "widget pred-true"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000002"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -176,11 +174,10 @@
             "exchangeId": "f1",
             "seq": 3,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-false-1",
             "status": 400,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000003",
-              "X-Catalog-Filter": "widget pred-false"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000003"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -193,11 +190,10 @@
             "exchangeId": "t2",
             "seq": 5,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-true-2",
             "status": 200,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000004",
-              "X-Catalog-Filter": "widget pred-true"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000004"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -208,11 +204,10 @@
             "exchangeId": "f2",
             "seq": 4,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-false-2",
             "status": 400,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000005",
-              "X-Catalog-Filter": "widget pred-false"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000005"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -237,11 +232,10 @@
           "exchangeId": "base",
           "seq": 1,
           "method": "GET",
-          "pathAndQuery": "/api/v1/catalog/items",
+          "pathAndQuery": "/api/v1/catalog/items?filter=widget",
           "status": 200,
           "requestHeaders": {
-            "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000001",
-            "X-Catalog-Filter": "widget"
+            "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000001"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -253,11 +247,10 @@
             "exchangeId": "t1",
             "seq": 2,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-true-1",
             "status": 200,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000002",
-              "X-Catalog-Filter": "widget pred-true"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000002"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -268,11 +261,10 @@
             "exchangeId": "f1",
             "seq": 3,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-false-1",
             "status": 422,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000003",
-              "X-Catalog-Filter": "widget pred-false"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000003"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -285,11 +277,10 @@
             "exchangeId": "t2",
             "seq": 5,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-true-2",
             "status": 200,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000004",
-              "X-Catalog-Filter": "widget pred-true"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000004"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -300,11 +291,10 @@
             "exchangeId": "f2",
             "seq": 4,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-false-2",
             "status": 422,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000005",
-              "X-Catalog-Filter": "widget pred-false"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000005"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -329,11 +319,10 @@
           "exchangeId": "base",
           "seq": 1,
           "method": "GET",
-          "pathAndQuery": "/api/v1/catalog/items",
+          "pathAndQuery": "/api/v1/catalog/items?filter=widget",
           "status": 200,
           "requestHeaders": {
-            "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000001",
-            "X-Catalog-Filter": "widget"
+            "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000001"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -345,11 +334,10 @@
             "exchangeId": "t1",
             "seq": 2,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-true-1",
             "status": 200,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000002",
-              "X-Catalog-Filter": "widget pred-true"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000002"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -360,11 +348,10 @@
             "exchangeId": "f1",
             "seq": 3,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-false-1",
             "status": 500,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000003",
-              "X-Catalog-Filter": "widget pred-false"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000003"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -377,11 +364,10 @@
             "exchangeId": "t2",
             "seq": 5,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-true-2",
             "status": 200,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000004",
-              "X-Catalog-Filter": "widget pred-true"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000004"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -392,11 +378,10 @@
             "exchangeId": "f2",
             "seq": 4,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items",
+            "pathAndQuery": "/api/v1/catalog/items?filter=widget%20pred-false-2",
             "status": 500,
             "requestHeaders": {
-              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000005",
-              "X-Catalog-Filter": "widget pred-false"
+              "X-Request-Id": "3f2a9c1e-4b1d-4e8a-9c7f-000000000005"
             },
             "responseHeaders": {
               "content-type": "application/json"
