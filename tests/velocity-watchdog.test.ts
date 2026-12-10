@@ -173,6 +173,11 @@ describe('velocity-watchdog Layer 1 scanner', () => {
     assert.deepEqual(out.signals, [])
     assert.equal(out.inputs.runningWorkers, 1)
     assert.equal(out.triage, null)
+    for (const retired of ['--recent-sec', '--thrash-edits', '--stall-sec', '--reject-cliff']) {
+      const bad = runCli(c, [retired, '5'])
+      assert.equal(bad.code, 2, retired)
+      assert.match(bad.stderr, /unknown argument/)
+    }
   })
 
   it('merge_lock_starvation: MERGE_WAIT behind a dead, AUTO_REPAIR, or idle holder', () => {

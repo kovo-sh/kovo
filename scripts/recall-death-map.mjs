@@ -3,7 +3,7 @@
  * Recall Death-Map (`$0` LLM, defensive QA recall-funnel extractor for Council briefs).
  *
  *   node scripts/recall-death-map.mjs --runs-dir <dir> [--sqlite <name>=<path>]... [--ub-json <path>]
- *        [--ground-truth <ledger.jsonl>] [--corpus-manifest <path>] [--json | --markdown]
+ *        [--ground-truth <ledger.jsonl>] [--corpus-manifest <path>] [--json]
  *
  * Opens every `kovo.sqlite` READ-ONLY (node:sqlite) and projects ONLY structured, secret-free funnel
  * counters per target: confirmed findings, harvested 2xx operations, paired vs source-only server
@@ -48,7 +48,8 @@ export const MAX_DBS = 1000
 
 export const USAGE = `Usage:
   node scripts/recall-death-map.mjs --runs-dir <dir> [--sqlite <name>=<path>]... [--ub-json <path>]
-       [--ground-truth <ledger.jsonl>] [--corpus-manifest <path>] [--json | --markdown]`
+       [--ground-truth <ledger.jsonl>] [--corpus-manifest <path>] [--json]
+(default output: Markdown)`
 
 class UsageError extends Error {}
 
@@ -335,7 +336,6 @@ export async function main(argv = process.argv.slice(2), write = s => process.st
         'ground-truth': { type: 'string' },
         'corpus-manifest': { type: 'string' },
         json: { type: 'boolean' },
-        markdown: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
       strict: true,
@@ -344,7 +344,6 @@ export async function main(argv = process.argv.slice(2), write = s => process.st
       write(`${USAGE}\n`)
       return 0
     }
-    if (values.json && values.markdown) throw new UsageError('pass only one of --json / --markdown')
     const report = await buildReport({
       runsDir: values['runs-dir'],
       sqlite: values.sqlite ?? [],

@@ -202,8 +202,6 @@ describe('BH7-03 shared inflight ledger: one POOL_FLOOR token across concurrent 
     const batch = (name: string) => ({
       jobs: [{ name, cmd: 'sleep 0.15' }],
       maxParallel: Infinity,
-      failFast: false,
-      keepRunning: false,
       logDir: tmp(),
       pool: 'local',
     })

@@ -31,7 +31,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import {
   ArenaUsageError,
-  loadArenaInProcessPersonas,
+  loadArenaPersonas,
   type ArenaPersonaSources,
 } from '../scripts/lib/arena-cell-runtime.ts'
 import { summarizeArenaLlmLatency } from '../scripts/lib/arena-llm-latency.ts'
@@ -284,12 +284,19 @@ describe('runCell arena parity over the in-process seam', () => {
       isTwin,
       targetUrl: origin,
     })
-    const vulnPersonas = loadArenaInProcessPersonas('app-vuln', src(false))
-    const twinPersonas = loadArenaInProcessPersonas('app-twin', src(true))
-    assert.deepEqual(
-      twinPersonas.map(p => [p.id, p.tenantId, p.privilegeTier, p.authKind]),
-      [['twin_owner', 'org-twin_owner', 'high', 'bearer']],
-    )
+    // The production arena loader resolves each target's own persona file (twin isolation).
+    assert.deepEqual(Object.keys(loadArenaPersonas('app-vuln', src(false))), ['vuln_owner'])
+    assert.deepEqual(Object.keys(loadArenaPersonas('app-twin', src(true))), ['twin_owner'])
+    const declared = (id: string, secret: string): InProcessPersonaConfig => ({
+      id,
+      tenantId: `org-${id}`,
+      role: 'owner',
+      privilegeTier: 'high',
+      authKind: 'bearer',
+      secret,
+    })
+    const vulnPersonas = [declared('vuln_owner', VULN_TOKEN)]
+    const twinPersonas = [declared('twin_owner', TWIN_TOKEN)]
     // A twin without its own persona file never inherits a shared flat map.
     const shared = join(state, 'shared.json')
     writeFileSync(
@@ -297,14 +304,8 @@ describe('runCell arena parity over the in-process seam', () => {
       JSON.stringify({ vuln_owner: { authKind: 'bearer', secret: VULN_TOKEN } }),
     )
     assert.throws(
-      () => loadArenaInProcessPersonas('app-other-twin', src(true, shared)),
+      () => loadArenaPersonas('app-other-twin', src(true, shared)),
       (err: unknown) => err instanceof ArenaUsageError && /clean twin/.test(err.message),
-    )
-    // Principal metadata is declared, never inferred: an entry without privilegeTier fails closed.
-    assert.throws(
-      () => loadArenaInProcessPersonas('app-shared', src(false, shared)),
-      (err: unknown) =>
-        err instanceof ArenaUsageError && /tenantRef|privilegeTier/.test(err.message),
     )
 
     const vulnDir = tempDir('arena-parity-vuln-')

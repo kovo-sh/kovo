@@ -43,7 +43,7 @@ import {
   summarizeMatrix,
 } from '../scripts/benchmark-agentic-matrix.ts'
 import type { MatrixArgs, MatrixCell, MatrixCellResult } from '../scripts/benchmark-agentic-matrix.ts'
-import { resolveOobCallbackPorts } from '../scripts/benchmark-env.ts'
+import { resolveOobCallbackPorts } from '../scripts/benchmark-realistic.ts'
 import {
   AimdLimiter,
   cellLabel,
@@ -56,7 +56,6 @@ import {
   rewriteProfileEndpoints,
   Semaphore,
 } from '../scripts/benchmark-parallel.ts'
-import { orchestrationEnv } from '../scripts/benchmark-realistic-matrix.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { WarmWorkerPool, workerContainerCreateArgs } from '../src/server/runtime/sandbox/worker-backend.ts'
 
@@ -1091,19 +1090,6 @@ describe('parallel matrix throughput controls', () => {
       const at = argv.indexOf('--data-dir')
       assert.equal(argv[at + 1], '/tmp/cells/a/source')
       assert.ok(argv.includes('--isolate-data-dir'))
-    })
-
-    test('realistic matrix cells get unique cell ids and data dirs', () => {
-      const opts = {
-        suite: 'realistic' as const, apps: ['acme-saas'], seeds: [42], split: 'dev' as const,
-        concurrency: 2, outDir: '/tmp/rb-matrix-iso', timeoutMs: 1_000, mode: 'grey-box',
-        profileMode: 'v4-full', minFreeMemGb: 6, maxActiveWorkers: 16, warmWorkers: true,
-      }
-      const a = orchestrationEnv(opts, { app: 'acme-saas', seed: 42 })
-      const b = orchestrationEnv(opts, { app: 'shopflow', seed: 42 })
-      assert.notEqual(a.KOVO_CELL_ID, b.KOVO_CELL_ID)
-      assert.notEqual(a.KOVO_DATA_DIR, b.KOVO_DATA_DIR)
-      assert.equal(a.KOVO_ALLOW_LOCAL_LAB, '1')
     })
 
     test('cellLabel yields a docker-safe, collapsed label', () => {

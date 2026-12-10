@@ -664,10 +664,10 @@ describe('dispatch-worker: quiet output (log file + compact summary)', () => {
     return d
   }
 
-  it('parses --stream / --verbose / --log', () => {
+  it('parses --stream / --log; --verbose is no longer an alias', () => {
     assert.equal(mod.parseArgs(['--prompt', 'p']).stream, false)
     assert.equal(mod.parseArgs(['--stream', '--prompt', 'p']).stream, true)
-    assert.equal(mod.parseArgs(['--verbose', '--prompt', 'p']).stream, true)
+    assert.throws(() => mod.parseArgs(['--verbose', '--prompt', 'p']), mod.DispatchUsageError)
     assert.equal(mod.parseArgs(['--log=/tmp/x.log', '--prompt', 'p']).log, '/tmp/x.log')
     assert.throws(() => mod.parseArgs(['--log', '', '--prompt', 'p']), mod.DispatchUsageError)
   })

@@ -299,7 +299,7 @@ describe('run-batch across processes on one ledger', () => {
     const sink = { write: () => true }
     let err = ''
     const r = await rb.runBatch(
-      { jobs: [{ name: process.env.JOB, cmd: 'sleep 0.4' }], maxParallel: Infinity, failFast: false, keepRunning: false,
+      { jobs: [{ name: process.env.JOB, cmd: 'sleep 0.4' }], maxParallel: Infinity,
         logDir: process.env.LOG_DIR, pool: 'local' },
       { env: process.env, stdout: sink, stderr: { write: (c) => { err += c; return true } }, poolPollMs: 40,
         poolNodes: [{ name: 'local', local: true, interactive: true }],
@@ -345,8 +345,6 @@ describe('run-batch across processes on one ledger', () => {
       {
         jobs: [{ name: 'x', cmd: 'sleep 0.2' }],
         maxParallel: Infinity,
-        failFast: false,
-        keepRunning: false,
         logDir: tmp(),
         pool: 'local',
       },
@@ -365,5 +363,22 @@ describe('run-batch across processes on one ledger', () => {
     assert.deepEqual(seen, [1], 'the running job held exactly one lease')
     assert.equal(handle.size, 0)
     assert.deepEqual(leases.readLeaseSnapshot({ path }).leases, [])
+  })
+})
+
+describe('pool-daemon CLI (real process)', () => {
+  const daemonScript = join(REPO_ROOT, 'scripts', 'pool-daemon.mjs')
+  const run = (argv: string[]) =>
+    spawnSync(process.execPath, [daemonScript, ...argv], { encoding: 'utf8', timeout: 5_000 })
+
+  it('is serve-only: retired status / ensure / --fresh exit 2 before binding', () => {
+    for (const argv of [['status'], ['ensure'], ['serve', '--fresh']]) {
+      const r = run(argv)
+      assert.equal(r.status, 2, argv.join(' '))
+      assert.match(r.stderr, /unknown argument/)
+    }
+    const help = run(['--help'])
+    assert.equal(help.status, 0, help.stderr)
+    assert.match(help.stdout, /\[serve\] \[--host/)
   })
 })

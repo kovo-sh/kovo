@@ -81,7 +81,7 @@ describe('dispatch-worker: host-sized default MemoryMax', () => {
     assert.equal(dw.resolveDefaultWorkerMemMax(Number.NaN), '12G')
   })
 
-  test('explicit --mem-max / --mem-tier heavy / KOVO_WORKER_MEM_MAX keep winning over the host default', () => {
+  test('explicit --mem-tier heavy / KOVO_WORKER_MEM_MAX keep winning over the host default', () => {
     const big = { totalMemBytes: 92 * 1e9 }
     const def = dw.resolveDispatchMemCapConfig({}, {}, big)
     assert.equal(def.memMax, '18G')
@@ -95,9 +95,9 @@ describe('dispatch-worker: host-sized default MemoryMax', () => {
     assert.equal(envWins.source, 'KOVO_WORKER_MEM_MAX')
     assert.equal(dw.resolveDispatchMemCapConfig({ memTier: 'heavy' }, {}, big).memMaxBytes, 32 * G)
     assert.equal(
-      dw.resolveDispatchMemCapConfig({ memMax: '4G' }, { KOVO_WORKER_MEM_MAX: '8G' }, big)
+      dw.resolveDispatchMemCapConfig({ memTier: 'heavy' }, { KOVO_WORKER_MEM_MAX: '8G' }, big)
         .memMaxBytes,
-      4 * G,
+      32 * G,
     )
   })
 

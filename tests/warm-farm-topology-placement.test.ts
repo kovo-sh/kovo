@@ -509,6 +509,14 @@ describe('sync-warm-farm.sh --all-pool (default)', () => {
     assert.equal(broken.status, 1)
     assert.match(broken.stdout, /^sync-warm-farm: FAILED pool reason=topology-unresolved/)
   })
+
+  test('only space-separated flag forms parse: retired --flag=value forms exit 2 (usage)', () => {
+    for (const arg of ['--host=node-a', '--ref=main', '--remote-repo=~/r']) {
+      const r = spawnSync('bash', [SYNC_SH, arg], { encoding: 'utf8', timeout: 5_000 })
+      assert.equal(r.status, 2, arg)
+      assert.match(r.stderr, /unknown argument/)
+    }
+  })
 })
 
 describe('pool-kvm-run.mjs: headlessOnly + 45m renewable lease', () => {

@@ -23,11 +23,6 @@ import {
   withScorecardVersion,
 } from '../scripts/benchmark-realistic.ts'
 import {
-  formatMatrixSummaryLine as formatRealisticMatrixLine,
-  type CellResult as RealisticCellResult,
-  summarizeMatrix as summarizeRealisticMatrix,
-} from '../scripts/benchmark-realistic-matrix.ts'
-import {
   collectCellResult,
   type MatrixCell,
   type MatrixCellResult,
@@ -120,7 +115,7 @@ import {
  *  2. `benchmark-realistic.ts` `translateFindings` + `benchmarks/realistic-bench/grader/match.ts`:
  *     `vulnClass` from verifying spec probe class, mutated-only params (no inventory widening),
  *     classless findings marked `unmatched_classless`, and `classCompatible` failing closed.
- *  3. `benchmark-realistic-matrix.ts` & `benchmark-agentic-matrix.ts`:
+ *  3. `benchmark-agentic-matrix.ts` (incl. the `--no-llm` deterministic matrix):
  *     `failed > 0` -> `status: 'INVALID'` + `recall: null` (no valid recall line printed);
  *     `tp + fp === 0` -> `precision: null` (never `1`).
  *  4. `smoke-agentic.ts`:
@@ -239,13 +234,11 @@ describe('cq-1 fail-closed measurement and scoring', () => {
       assert.equal(def.conventionalWordlist, false)
       const helpArgs = parseRealisticArgs(['--help'], {})
       assert.equal(helpArgs.conventionalWordlist, false)
-      const explicitOff = parseRealisticArgs(['--app', 'acme-saas', '--no-conventional-wordlist'], {})
-      assert.equal(explicitOff.conventionalWordlist, false)
       const optIn = parseRealisticArgs(['--app', 'acme-saas', '--conventional-wordlist'], {})
       assert.equal(optIn.conventionalWordlist, true)
       assert.throws(
-        () => parseRealisticArgs(['--conventional-wordlist', '--no-conventional-wordlist'], {}),
-        /not both/,
+        () => parseRealisticArgs(['--no-conventional-wordlist'], {}),
+        /unknown flag --no-conventional-wordlist/,
       )
     })
     test('withScorecardReportability stamps wordlistOn and reportable = !wordlistOn', () => {
@@ -399,40 +392,8 @@ describe('cq-1 fail-closed measurement and scoring', () => {
   // ---------------------------------------------------------------------------
   // 3. Matrix summaries fail closed on cell failure and empty precision
   // ---------------------------------------------------------------------------
-  describe('cq-1 #3: realistic & agentic matrix fail-closed status, recall and precision', () => {
-    test('realistic matrix emits status INVALID and recall null when any cell fails, without printing recall', () => {
-      const cells: RealisticCellResult[] = [
-        {
-          app: 'acme-saas', seed: 1, ok: true, exitCode: 0, runtimeMs: 1000,
-          confirmed: 10, targets: 20, recall: 0.5, precision: 1, decoyFp: 0, decoys: 4, unmatchedFp: 0, costUsd: 0.2,
-        },
-        {
-          app: 'shopflow', seed: 1, ok: false, exitCode: 1, runtimeMs: 500,
-          confirmed: 0, targets: 0, recall: null, precision: null, decoyFp: 0, decoys: 0, unmatchedFp: 0, costUsd: 0, error: 'boom',
-        },
-      ]
-      const totals = summarizeRealisticMatrix(cells)
-      assert.equal(totals.status, 'INVALID')
-      assert.equal(totals.failed, 1)
-      assert.equal(totals.recall, null)
-      assert.equal(totals.precision, 1)
-      const line = formatRealisticMatrixLine({
-        suite: 'realistic', totals, concurrency: 2, wallSec: '1.5', pauseCount: 0, pauses: 'none', orphans: 0, outDir: '/tmp/out',
-      })
-      assert.match(line, /status=INVALID/)
-      assert.doesNotMatch(line, /\brecall=/)
-      assert.doesNotMatch(line, /\bconfirmed=/)
-    })
-    test('realistic & agentic matrices return precision null (never 1) when tp + fp === 0', () => {
-      const emptyRealistic = summarizeRealisticMatrix([
-        {
-          app: 'acme-saas', seed: 1, ok: true, exitCode: 0, runtimeMs: 1000,
-          confirmed: 0, targets: 20, recall: 0, precision: null, decoyFp: 0, decoys: 4, unmatchedFp: 0, costUsd: 0,
-        },
-      ])
-      assert.equal(emptyRealistic.status, 'VALID')
-      assert.equal(emptyRealistic.recall, 0)
-      assert.equal(emptyRealistic.precision, null)
+  describe('cq-1 #3: matrix fail-closed status, recall and precision', () => {
+    test('the agentic matrix returns precision null (never 1) when tp + fp === 0', () => {
       const emptyAgentic = summarizeAgenticMatrix([
         makeAgenticCellResult({ confirmed: 0, decoyFp: 0, unmatchedFp: 0, precision: null }),
       ])

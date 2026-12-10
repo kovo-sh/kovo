@@ -246,7 +246,7 @@ export function ratchetCmd({ stream, baseRef, ratchets }) {
  * `./<name>` prompts (write them beside the DAG JSON). Throws on nothing to repair or > MAX_GREENING_JOBS.
  */
 export function buildGreeningDag(opts) {
-  const { failures, findings = [], prefix, baseRef = 'main', baseSha = null, model = 'opus' } = opts
+  const { failures, findings = [], prefix, baseRef = 'main', baseSha = null } = opts
   if (!REF_RE.test(baseRef)) throw new Error(`invalid base ref ${JSON.stringify(baseRef)}`)
   if (baseSha !== null && !/^[0-9a-f]{7,64}$/.test(baseSha)) throw new Error('invalid --base-sha')
   if (!PREFIX_RE.test(prefix ?? '')) throw new Error(`invalid prefix ${JSON.stringify(prefix)}`)
@@ -259,7 +259,13 @@ export function buildGreeningDag(opts) {
     const stream = `${prefix}-${ids.length + 1}-${title.replace(/[^\w.-]+/g, '-')}`.slice(0, 64)
     const text = renderPrompt({ stream, title, lease, phases, findings: fs, baseRef })
     prompts.push({ name: `${stream}.md`, text })
-    const job = { id: stream, stream, promptFile: `./${stream}.md`, model, mode: 'implement' }
+    const job = {
+      id: stream,
+      stream,
+      promptFile: `./${stream}.md`,
+      model: 'opus',
+      mode: 'implement',
+    }
     dag.push({ ...job, ...(lease && { lease }), dependsOn })
     ids.push(stream)
     return stream

@@ -1099,6 +1099,17 @@ test('rogue leak into benchmarks/results/runs', () => {
       assert.ok(pkg.scripts['worker:build']?.includes('scripts/worker-source-hash.sh'))
       assert.ok(pkg.scripts['worker:build']?.includes('kovo-worker:v4'))
     })
+
+    test('rejects unknown flags (retired --sdk-version / -t) instead of leaking them into docker build', () => {
+      for (const argv of [['--sdk-version', 'x'], ['-t', 'kovo-worker:v4'], ['--no-cache']]) {
+        const res = spawnSync('bash', ['scripts/worker-source-hash.sh', ...argv], {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+        })
+        assert.equal(res.status, 2, argv.join(' '))
+        assert.match(res.stderr, /unknown argument/)
+      }
+    })
   })
 })
 

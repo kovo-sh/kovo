@@ -32,10 +32,7 @@ interface BatchOpts {
   jobs: BatchJobInput[]
   maxParallel: number
   pool?: string
-  remoteBundle?: boolean
   remoteRepoDir?: string
-  failFast: boolean
-  keepRunning: boolean
   logDir?: string
   onJobDone?: string
   jobTimeoutSec?: number
@@ -95,15 +92,16 @@ function alive(pid: number): boolean {
 }
 
 describe('run-batch: argument parsing', () => {
-  it('parses --job, --jobs-file, --max-parallel, --fail-fast, --keep-running', () => {
+  it('parses --job, --jobs-file, --max-parallel; retired --fail-fast / --keep-running / --remote-bundle are unknown', () => {
     const files: Record<string, string> = { '/x/jobs.json': JSON.stringify([{ name: 'c', cmd: 'echo c', cwd: '/tmp' }]) }
-    const o = mod.parseArgs(['--job', 'a=echo a=1', '--job=b=echo b', '--jobs-file', '/x/jobs.json', '--max-parallel', '2', '--fail-fast', '--keep-running'], {
+    const o = mod.parseArgs(['--job', 'a=echo a=1', '--job=b=echo b', '--jobs-file', '/x/jobs.json', '--max-parallel', '2'], {
       readFile: (p) => files[p],
     })
     assert.deepEqual(o.jobs, [{ name: 'a', cmd: 'echo a=1' }, { name: 'b', cmd: 'echo b' }, { name: 'c', cmd: 'echo c', cwd: '/tmp' }])
     assert.equal(o.maxParallel, 2)
-    assert.equal(o.failFast, true)
-    assert.equal(o.keepRunning, true)
+    for (const retired of ['--fail-fast', '--keep-running', '--remote-bundle']) {
+      assert.throws(() => mod.parseArgs([retired, '--job', 'a=x']), /unknown option/)
+    }
   })
 
   it('rejects bad input with usage exit 2', () => {
@@ -128,11 +126,11 @@ describe('run-batch: argument parsing', () => {
     assert.equal(o.jobTimeoutSec, 90)
   })
 
-  it('pool default: off under --max-parallel, CI, or KOVO_POOL_OFF=1; explicit --pool always wins', () => {
+  it('pool default: off under CI or KOVO_POOL_OFF=1 (never --max-parallel); explicit --pool always wins', () => {
     const pool = (argv: string[], env: NodeJS.ProcessEnv = {}) => mod.parseArgs(['--job', 'a=x', ...argv], { env }).pool
     assert.equal(pool([]), 'auto')
     assert.equal(pool([], { CI: 'false', KOVO_POOL_OFF: '0' }), 'auto')
-    assert.equal(pool(['--max-parallel', '2']), 'off')
+    assert.equal(pool(['--max-parallel', '2']), 'auto')
     for (const env of [{ CI: 'true' }, { CI: '1' }, { KOVO_POOL_OFF: '1' }]) {
       assert.equal(pool([], env), 'off', JSON.stringify(env))
       assert.equal(pool(['--pool', 'auto'], env), 'auto', JSON.stringify(env))
@@ -222,35 +220,6 @@ describe('run-batch: execution', () => {
     assert.equal(r.status, 0, r.stderr)
     // `pwd` prints the physical path; run-fast-tests.sh points TMPDIR at a /tmp symlink, so compare realpaths.
     assert.ok(r.stdout.includes(realpathSync(work)), r.stdout)
-  })
-
-  it('--fail-fast prints immediately, kills running jobs, skips pending ones', () => {
-    const marker = join(tmp(), 'slow.pid')
-    const r = runCli([
-      '--fail-fast', '--max-parallel', '2',
-      '--job', `slow=echo $$ > ${marker}; sleep 20`,
-      '--job', 'boom=sleep 0.3; echo kaboom; exit 9',
-      '--job', 'never=echo should-not-run',
-    ])
-    assert.equal(r.status, 9)
-    assert.ok(r.ms < 8000, `did not wait for the slow job (${r.ms}ms)`)
-    assert.match(r.stdout, /^\[run-batch\] FAIL-FAST DONE jobs=3 ok=0 failed=1 handoff=0 killed=1 skipped=1 exit=9 /)
-    assert.match(r.stdout, /slow\s+killed\s/)
-    assert.match(r.stdout, /never\s+skipped\s+-\s+-\s+/)
-    assert.match(r.stdout, /--- boom \(exit 9\) last 10 lines:\n {2}kaboom\n/)
-    const pid = Number(readFileSync(marker, 'utf8'))
-    assert.equal(alive(pid), false, 'slow job process group was killed')
-    assert.equal(readdirSync(r.logDir).some((f) => f.endsWith('-never.log')), false)
-  })
-
-  it('--fail-fast --keep-running leaves running jobs alive (detached)', () => {
-    const marker = join(tmp(), 'slow.pid')
-    const r = runCli(['--fail-fast', '--keep-running', '--job', `slow=echo $$ > ${marker}; sleep 5`, '--job', 'boom=sleep 0.3; exit 4'])
-    assert.equal(r.status, 4)
-    assert.match(r.stdout, /slow\s+running\s/)
-    const pid = Number(readFileSync(marker, 'utf8'))
-    assert.equal(alive(pid), true, 'slow job still running')
-    process.kill(-pid, 'SIGKILL')
   })
 
   it('SIGTERM kills every job process group and still prints the table', async () => {
@@ -467,9 +436,8 @@ function makeLocalAndRemoteRepos() {
 }
 
 describe('run-batch: remote git-bundle SSH dispatch', () => {
-  it('parses --remote-bundle, --remote-repo-dir, and per-job remoteBranch/remoteBundle; rejects invalid targets', () => {
-    const o = mod.parseArgs(['--pool', 'remote', '--remote-bundle', '--remote-repo-dir', '~/guardian-lab/repo', '--job', 'cw=echo hi'])
-    assert.equal(o.remoteBundle, true)
+  it('parses --remote-repo-dir and per-job remoteBranch/remoteBundle; rejects invalid targets', () => {
+    const o = mod.parseArgs(['--pool', 'remote', '--remote-repo-dir', '~/guardian-lab/repo', '--job', 'cw=echo hi'])
     assert.equal(o.remoteRepoDir, '~/guardian-lab/repo')
     assert.deepEqual(mod.resolveRemoteBundleConfig(o.jobs[0], o, {}), { remoteRepoDir: '~/guardian-lab/repo', baseRef: 'HEAD' })
     // Without remoteCmd or remote bundle config, resolveRemoteBundleConfig returns null (executes locally).
@@ -536,8 +504,6 @@ describe('run-batch: remote git-bundle SSH dispatch', () => {
           },
         ],
         maxParallel: Infinity,
-        failFast: false,
-        keepRunning: false,
         logDir: tmp('kovo-rb-logs-'),
         pool: 'auto',
       },
@@ -618,8 +584,6 @@ describe('run-batch: remote git-bundle SSH dispatch', () => {
           },
         ],
         maxParallel: Infinity,
-        failFast: false,
-        keepRunning: false,
         logDir: tmp('kovo-rb-logs-'),
         pool: 'auto',
       },
@@ -654,8 +618,6 @@ describe('run-batch: remote git-bundle SSH dispatch', () => {
           },
         ],
         maxParallel: Infinity,
-        failFast: false,
-        keepRunning: false,
         logDir: tmp('kovo-rb-logs-'),
         pool: 'auto',
       },

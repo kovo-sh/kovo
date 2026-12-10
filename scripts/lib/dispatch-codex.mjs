@@ -1,5 +1,5 @@
 /**
- * Optional Codex CLI sub-agent backend for scripts/dispatch-worker.mjs + scripts/kovo-dispatch.mjs. Aliases
+ * Optional Codex CLI sub-agent backend for scripts/kovo-dispatch.mjs. Aliases
  * follow the 5-tier routing ladder (.agents/skills/room-manager/rules/routing-ladder.md owns the ladder):
  *
  *  - `--model sol` (alias `sol-62`, id `gpt-6.2-sol`, effort `high`, tier `ultrafast`): rush fast-lane Tier 1.
@@ -25,9 +25,9 @@
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join } from 'node:path'
 import { finished } from 'node:stream'
 import { withDefensiveQaBanner } from '../check-worker-brief.mjs'
 import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
@@ -509,113 +509,4 @@ export function formatCodexDone(res, { mode }) {
     ...(res.reason ? [`reason=${res.reason}`] : []),
     `log=${res.logPath ?? '-'}`,
   ].join(' ')
-}
-
-const CLI_VALUE_FLAGS = new Map([
-  ['--model', 'model'],
-  ['--service-tier', 'serviceTier'],
-  ['--mode', 'mode'],
-  ['--worktree', 'worktree'],
-  ['--prompt', 'prompt'],
-  ['--prompt-file', 'promptFile'],
-  ['--out', 'out'],
-  ['--log', 'log'],
-])
-
-export class CodexUsageError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'CodexUsageError'
-  }
-}
-
-/** Parse dispatch-worker's codex argv (`--model <codex>` selects this path). Pure. */
-export function parseCodexWorkerArgs(argv, { cwd = process.cwd() } = {}) {
-  const o = { mode: 'implement', dryRun: false }
-  for (let i = 0; i < argv.length; i++) {
-    const raw = argv[i]
-    if (raw === '--dry-run') {
-      o.dryRun = true
-      continue
-    }
-    const eq = raw.startsWith('--') ? raw.indexOf('=') : -1
-    const flag = eq > 0 ? raw.slice(0, eq) : raw
-    const key = CLI_VALUE_FLAGS.get(flag)
-    if (!key)
-      throw new CodexUsageError(
-        `codex backend: unsupported option ${flag} (Claude-only flags do not apply)`,
-      )
-    if (eq < 0 && i + 1 >= argv.length) throw new CodexUsageError(`${flag} requires a value`)
-    o[key] = eq > 0 ? raw.slice(eq + 1) : argv[++i]
-  }
-  const modeError = codexModeError(o.mode)
-  if (modeError) throw new CodexUsageError(modeError)
-  if (!isCodexModel(o.model))
-    throw new CodexUsageError(`--model ${JSON.stringify(o.model)} is not a codex model`)
-  if ((o.prompt === undefined) === (o.promptFile === undefined)) {
-    throw new CodexUsageError('exactly one of --prompt / --prompt-file is required')
-  }
-  if (o.out !== undefined && o.mode === 'implement')
-    throw new CodexUsageError('--out applies to research/ops')
-  o.codex = resolveCodexModel(o.model, o.serviceTier, { UsageError: CodexUsageError })
-  o.worktree = resolve(cwd, o.worktree ?? '.')
-  return o
-}
-
-/** True when a dispatch-worker argv selects the codex backend (`--model <codex>`). */
-export function argvSelectsCodex(argv) {
-  const i = argv.findIndex(a => a === '--model' || a.startsWith('--model='))
-  if (i < 0) return false
-  return isCodexModel(argv[i].includes('=') ? argv[i].slice(argv[i].indexOf('=') + 1) : argv[i + 1])
-}
-
-/** dispatch-worker CLI path for codex models: dry-run plan, or run + DONE line (+ `--out` result). */
-export async function runCodexWorkerCli(argv, deps = {}) {
-  const stdout = deps.stdout ?? process.stdout
-  const stderr = deps.stderr ?? process.stderr
-  const env = deps.env ?? process.env
-  let o
-  try {
-    o = parseCodexWorkerArgs(argv, { cwd: deps.cwd })
-  } catch (err) {
-    if (!(err instanceof CodexUsageError)) throw err
-    stderr.write(`[dispatch-codex] error: ${err.message}\n`)
-    return 2
-  }
-  const { model, serviceTier, reasoningEffort, daybreak } = o.codex
-  if (o.dryRun) {
-    const codexArgv = codexArgvFor(o.mode, o.codex, o.worktree)
-    const plan = {
-      backend: CODEX_BACKEND,
-      mode: o.mode,
-      model,
-      serviceTier,
-      reasoningEffort,
-      daybreak,
-      sandbox: CODEX_SANDBOX_BY_MODE[o.mode],
-    }
-    Object.assign(plan, {
-      bin: resolveCodexBin(env),
-      codexArgv,
-      worktree: o.worktree,
-      prompt: 'stdin',
-      out: o.out ? resolve(o.out) : null,
-    })
-    stdout.write(`${JSON.stringify(plan, null, 2)}\n`)
-    return 0
-  }
-  const prompt = o.prompt ?? readFileSync(resolve(o.promptFile), 'utf8')
-  const res = await runCodexWorker({
-    ...o,
-    prompt,
-    env,
-    signal: deps.signal,
-    spawnImpl: deps.spawnImpl,
-    logPath: o.log,
-  })
-  for (const w of res.warnings) stderr.write(`[dispatch-codex] WARN ${w}\n`)
-  stdout.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
-  if (res.exitCode === 0 && o.out) writeFileSync(resolve(o.out), res.text)
-  else if (res.exitCode === 0 && res.text) stdout.write(`${res.text}\n`)
-  return res.exitCode
 }

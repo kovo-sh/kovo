@@ -36,12 +36,6 @@ import { listSeeds as realisticListSeeds } from '../benchmarks/realistic-bench/g
 import { gradeRun as gradeRealisticRun } from '../benchmarks/realistic-bench/grader/score.ts'
 import { aggregateScorecards as aggregateRealisticScorecards } from '../benchmarks/realistic-bench/grader/aggregate.ts'
 import {
-  readScorecard as readRealisticMatrixScorecard,
-  summarizeMatrix as summarizeRealisticMatrix,
-  writeRealisticMatrixLedgerRows,
-  type CellResult as RealisticMatrixCellResult,
-} from '../scripts/benchmark-realistic-matrix.ts'
-import {
   collectCellResult as collectAgenticCellResult,
   parseMatrixArgs as parseAgenticMatrixArgs,
   summarizeMatrix as summarizeAgenticMatrix,
@@ -254,82 +248,10 @@ describe('R2-05 #2: realistic-bench zero precision-1 defaults', () => {
 // ---------------------------------------------------------------------------
 
 describe('R2-05 #3: matrix aggregators, default per-run ledger writing & promotion', () => {
-  test('realistic & agentic matrices fail closed via ScorecardReader, keep rawPrecision distinct, and write per-run JSONL by default', (t) => {
+  test('the matrix fails closed via ScorecardReader, keeps rawPrecision distinct, writes per-run JSONL by default, and promotes VALID rows only', (t) => {
     const dir = makeTmpDir(t, 'r205-matrix-')
     const runsDir = join(dir, 'runs')
     const committedLedger = join(dir, 'ledger.jsonl')
-
-    // Realistic matrix readScorecard rejects precision=1 on empty card
-    const emptyCardPath = join(dir, 'empty.json')
-    writeFileSync(emptyCardPath, JSON.stringify({
-      app: 'acme-saas', seed: 1, targets: 20, confirmed: 0, precision: 1, decoyFalsePositives: 0, unmatchedFalsePositives: 0,
-    }))
-    const parsedEmpty = readRealisticMatrixScorecard(emptyCardPath)
-    assert.ok(parsedEmpty)
-    assert.equal(parsedEmpty.cellState, 'ok_no_claims')
-    assert.equal(parsedEmpty.precision, null)
-    assert.equal(parsedEmpty.rawPrecision, null)
-
-    // Realistic matrix readScorecard treats inert/INVALID scorecard as failed (null)
-    const inertCardPath = join(dir, 'inert.json')
-    writeFileSync(inertCardPath, JSON.stringify({
-      app: 'shopflow', seed: 1, targets: 20, confirmed: 0, precision: 1, status: 'INVALID',
-    }))
-    assert.equal(readRealisticMatrixScorecard(inertCardPath), null)
-
-    // Realistic matrix summary + default per-run ledger writing + promotion
-    const realisticCells: RealisticMatrixCellResult[] = [
-      {
-        app: 'acme-saas', seed: 1, ok: true, exitCode: 0, runtimeMs: 1000,
-        confirmed: 2, targets: 10, recall: 0.2, precision: 1, rawPrecision: 0.5, strictPrecision: 0.5,
-        cellState: 'ok_with_claims', decoyFp: 0, decoys: 2, unmatchedFp: 0, misclassifiedCount: 2, costUsd: 0.1,
-      },
-      {
-        app: 'shopflow', seed: 1, ok: true, exitCode: 0, runtimeMs: 1000,
-        confirmed: 0, targets: 10, recall: 0, precision: null, rawPrecision: null, strictPrecision: null,
-        cellState: 'ok_no_claims', decoyFp: 0, decoys: 2, unmatchedFp: 0, costUsd: 0.05,
-      },
-      {
-        app: 'opsportal', seed: 1, ok: false, exitCode: 1, runtimeMs: 500,
-        confirmed: 0, targets: 10, recall: null, precision: null, rawPrecision: null, strictPrecision: null,
-        cellState: 'failed_inert', decoyFp: 0, decoys: 0, unmatchedFp: 0, costUsd: 0, error: 'crashed',
-      },
-    ]
-    const rTotals = summarizeRealisticMatrix(realisticCells)
-    assert.equal(rTotals.status, 'INVALID')
-    assert.equal(rTotals.recall, null)
-
-    const rWritten = writeRealisticMatrixLedgerRows({
-      results: realisticCells,
-      suiteName: 'realistic-bench',
-      split: 'dev',
-      mode: 'grey-box',
-      recordedAt: '2026-11-26T00:00:00.000Z',
-      gitSha: TEST_GIT_SHA,
-      dirty: false,
-      benchmarkVersion: HASH_A,
-      effectiveConfigHash: HASH_B,
-      runsDir,
-      runId: 'realistic-test-run',
-    })
-    assert.ok(existsSync(rWritten.perRunPath), 'per-run JSONL must be written without --ledger')
-    const perRunRows = readLedgerRows(rWritten.perRunPath)
-    assert.equal(perRunRows.length, 3)
-    assert.equal(perRunRows[0]!.headlinePrecision, 1)
-    assert.equal(perRunRows[0]!.rawPrecision, 0.5, 'realistic matrix must NOT copy headline precision into rawPrecision')
-    assert.equal(perRunRows[1]!.precision, null, 'ok_no_claims row must have null precision')
-    assert.equal(perRunRows[1]!.cellState, 'ok_no_claims')
-    assert.equal(perRunRows[2]!.status, 'INVALID')
-    assert.equal(perRunRows[2]!.cellState, 'failed_inert')
-
-    // Promote only VALID rows into committed ledger (idempotent on second call)
-    const promo1 = promoteLedgerRows(rWritten.perRunPath, { targetLedgerPath: committedLedger })
-    assert.equal(promo1.promoted, 2)
-    assert.equal(promo1.skippedInvalid, 1)
-    const promo2 = promoteLedgerRows(rWritten.perRunPath, { targetLedgerPath: committedLedger })
-    assert.equal(promo2.promoted, 0)
-    assert.equal(promo2.skippedDuplicate, 2)
-    assert.equal(readLedgerRows(committedLedger).length, 2)
 
     // Agentic matrix collectCellResult: ok_no_claims vs failed_inert vs ok_with_claims
     const agentOutDir = join(dir, 'agentic')
@@ -382,6 +304,15 @@ describe('R2-05 #3: matrix aggregators, default per-run ledger writing & promoti
     assert.equal(aRows[0]!.precision, null)
     assert.equal(aRows[1]!.status, 'INVALID')
     assert.equal(aRows[1]!.cellState, 'failed_inert')
+
+    // `--ledger` promotion: only VALID rows reach the committed ledger, idempotently.
+    const validRows = aRows.filter(r => r.status === 'VALID').length
+    const promo1 = promoteLedgerRows(aWritten.perRunPath, { targetLedgerPath: committedLedger })
+    assert.equal(promo1.promoted, validRows)
+    assert.equal(promo1.skippedInvalid, aRows.length - validRows)
+    const promo2 = promoteLedgerRows(aWritten.perRunPath, { targetLedgerPath: committedLedger })
+    assert.equal(promo2.promoted, 0)
+    assert.equal(readLedgerRows(committedLedger).length, validRows)
   })
 })
 

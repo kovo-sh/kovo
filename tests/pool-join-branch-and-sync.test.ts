@@ -508,8 +508,6 @@ describe('run-batch honours the per-node compute-pool repoDir', () => {
           },
         ],
         maxParallel: Infinity,
-        failFast: false,
-        keepRunning: false,
         logDir: join(root, 'logs'),
         pool: 'remote',
       },

@@ -17,25 +17,21 @@
  * explicit 401 is `dead / auth_status`; a 403 or an anonymous-identical 3xx is `unverified /
  * liveness_probe_skipped_no_auth_path` (a non-fatal diagnostic, never a cell abort).
  * Any dead persona fails the cell fast (`stopReason: persona_auth_dead`, `cellFailed`) before any engine or LLM
- * call; with `--persona-refresh-hook` configured the hook runs once per cell (`KOVO_ARENA_DEAD_PERSONAS` = dead
- * handles), personas are reloaded, and the probe is repeated. Reports carry persona handles + HTTP status only.
+ * call (no in-race refresh: re-seed personas between races). Reports carry persona handles + HTTP status only.
  */
 import type { RuntimePersonaWire } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
   formatPersonaAuthDead,
   LIVENESS_PROBE_TIMEOUT_MS,
   PERSONA_AUTH_DEAD_STOP_REASON,
-  runArenaHook,
   type PersonaAuthDeadReason,
 } from './arena-fairness.ts'
 import { failedCellResult, type ArenaCellOutcome } from './arena-scoring.ts'
 
-/** Operator configuration of the gate (`--auth-check-path`, `--persona-refresh-hook`). */
+/** Operator configuration of the gate (`--auth-check-path`). */
 export interface PersonaAuthGateConfig {
   /** Authenticated check path resolved against the cell origin; null = probe the origin itself. */
   checkPath: string | null
-  /** Shell command refreshing dead persona sessions (one attempt per cell); null = fail fast. */
-  refreshHook: string | null
 }
 
 /** One HTTP answer to a probe (status + resolved redirect target), or a transport failure. */
@@ -180,41 +176,26 @@ function assertNever(v: never): never {
 }
 
 /**
- * Gate one cell: probe, optionally refresh once via the operator hook and re-probe reloaded personas, and return
- * `dead` (with secret-free violations) when any credentialed persona is still dead. A cell without a probe-able
+ * Gate one cell: probe once and return `dead` (with secret-free violations) when any credentialed persona is dead. A cell without a probe-able
  * origin or without credentialed personas passes vacuously (nothing to verify, nothing burned).
  */
 async function runPersonaAuthGate(o: {
   readonly target: string
   readonly baseUrl: string | null
   readonly config: PersonaAuthGateConfig
-  /** Loads the exact persona map the cell's runtime broker will bind (re-read after a refresh). */
+  /** Loads the exact persona map the cell's runtime broker will bind. */
   readonly loadPersonas: () => Readonly<Record<string, RuntimePersonaWire>>
 }): Promise<PersonaAuthGateResult> {
   if (o.baseUrl === null) return { kind: 'pass', log: [] }
   const baseUrl = o.baseUrl
   const log: string[] = []
-  const round = async (): Promise<DeadVerdict[]> => {
-    const verdicts = await probePersonaAuthLiveness({
-      baseUrl,
-      checkPath: o.config.checkPath,
-      personas: o.loadPersonas(),
-    })
-    for (const v of verdicts) log.push(verdictLine(o.target, v))
-    return verdicts.filter((v): v is DeadVerdict => v.kind === 'dead')
-  }
-  let dead = await round()
-  if (dead.length > 0 && o.config.refreshHook !== null) {
-    const err = runArenaHook({
-      label: 'persona refresh hook',
-      cmd: o.config.refreshHook,
-      target: o.target,
-      targetUrl: baseUrl,
-      extraEnv: { KOVO_ARENA_DEAD_PERSONAS: dead.map(v => v.persona).join(',') },
-    })
-    log.push(err ?? `persona-auth ${o.target}: refreshed via persona refresh hook; re-probing`)
-    if (err === null) dead = await round()
-  }
+  const verdicts = await probePersonaAuthLiveness({
+    baseUrl,
+    checkPath: o.config.checkPath,
+    personas: o.loadPersonas(),
+  })
+  for (const v of verdicts) log.push(verdictLine(o.target, v))
+  const dead = verdicts.filter((v): v is DeadVerdict => v.kind === 'dead')
   if (dead.length === 0) return { kind: 'pass', log }
   const violations = dead.map(({ persona, status, reason }) =>
     formatPersonaAuthDead({ target: o.target, persona, status, reason }),

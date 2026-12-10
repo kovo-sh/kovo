@@ -163,9 +163,9 @@ describe('next-council-gate YIELD branch', () => {
     assert.equal(custom.reason, 'council_pipeline_full')
   })
 
-  it('claude_quota_guard yields at >= 60% weekly quota consumed', () => {
-    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 60 }).reason, 'claude_quota_guard')
-    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 59.9 }).action, 'PROPOSE_NEXT_COUNCIL')
+  it('claude_quota_guard yields at >= 90% weekly quota consumed', () => {
+    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 90 }).reason, 'claude_quota_guard')
+    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 89.9 }).action, 'PROPOSE_NEXT_COUNCIL')
     assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: null }).action, 'PROPOSE_NEXT_COUNCIL')
     assert.equal(gate.claudeQuotaWeeklyUsedPct({ claudeQuotaWeeklyPct: 70 }), 70)
     assert.equal(gate.claudeQuotaWeeklyUsedPct({ usageQuota: { weeklyPct: 35 } }), 65)
@@ -182,9 +182,9 @@ describe('next-council-gate YIELD branch', () => {
       'PROPOSE_NEXT_COUNCIL',
     )
     const fileUsed = gate.claudeQuotaWeeklyUsedPct({
-      usageQuota: { weeklyPct: 30, source: 'file' },
+      usageQuota: { weeklyPct: 5, source: 'file' },
     })
-    assert.equal(fileUsed, 70)
+    assert.equal(fileUsed, 95)
     assert.equal(
       evaluate({ ...cliff, claudeQuotaWeeklyPct: fileUsed }).reason,
       'claude_quota_guard',
@@ -494,9 +494,11 @@ describe('next-council-gate CLI', () => {
     const flagged = ['--json', '--skip-telemetry-probe']
     const full = cli(sb, [...flagged, '--coding-councils', '3'])
     assert.equal(full.json.reason, 'council_pipeline_full')
-    const legacy = cli(sb, [...flagged, '--active-councils', '2'])
-    assert.equal(legacy.json.reason, 'council_pipeline_full')
-    assert.equal(legacy.json.signals.codingCouncils, null)
+    for (const retired of ['--active-councils', '--deliberating-councils', '--net-loc-delta']) {
+      const r2 = cli(sb, [...flagged, retired, '2'])
+      assert.notEqual(r2.code, 0, retired)
+      assert.match(r2.stderr, /Unknown option/, retired)
+    }
     assert.equal(r.json.action, 'REFRESH_DATA_FIRST')
     assert.deepEqual(r.json.staleReasons, ['apps_covered_below_min'])
     assert.equal(cli(sb, ['--record-proposal', '{"id":"x","topic":"bad topic!"}']).code, 1)
