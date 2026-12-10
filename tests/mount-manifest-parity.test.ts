@@ -2,7 +2,7 @@
  * Rung-1 (<5 s, no Docker) parity for the ONE worker mount contract (`mount-manifest.ts`): the `MOUNTS` table, the
  * single `toMountArg` producer (plain bind / DooD host_bind / DooD volume-subpath, fail-closed outside the scratch
  * root), `normalizePermissions` (explicit modes under `umask 077`, throws on a failed chgrp), the umask-proof `/repos`
- * stager, DooD-safe lab sentinel binds, the daemon profile classifiers, and the `docker-mount-contract-probe.mts`
+ * stager, DooD-safe lab sentinel binds, the daemon info classifier, and the `docker-mount-contract-probe.mts`
  * inspect contract used by the prod smoke.
  */
 import assert from 'node:assert/strict'
@@ -16,10 +16,7 @@ import {
   mintLabFsSentinel,
   removeLabFsSentinel,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
-import {
-  classifyMountProbe,
-  parseDaemonInfoProfile,
-} from '../src/server/runtime/sandbox/daemon-profile.ts'
+import { parseDaemonInfoProfile } from '../src/server/runtime/sandbox/daemon-profile.ts'
 import {
   allocateMountDir,
   MOUNTS,
@@ -249,60 +246,17 @@ describe('lab FS sentinel binds', () => {
 })
 
 describe('daemon profile classifiers', () => {
-  test('docker info -> server major + idmap attestation', () => {
+  test('docker info -> server major', () => {
     assert.equal(parseDaemonInfoProfile(null), null)
     assert.deepEqual(
       parseDaemonInfoProfile({
         ServerVersion: '25.0.3',
         SecurityOptions: ['name=seccomp,profile=builtin', 'name=userns'],
       }),
-      { serverMajor: 25, idmapped: true },
+      { serverMajor: 25 },
     )
-    assert.deepEqual(
-      parseDaemonInfoProfile({ ServerVersion: '27.1.0', SecurityOptions: ['name=rootless'] }),
-      {
-        serverMajor: 27,
-        idmapped: true,
-      },
-    )
-    assert.deepEqual(parseDaemonInfoProfile({ SecurityOptions: 'bogus' }), {
-      serverMajor: null,
-      idmapped: false,
-    })
-  })
-
-  test('nonce observation -> code', () => {
-    const expected = { readNonce: 'r1', writeNonce: 'w1', idmapped: false }
-    const ok = {
-      read: { ok: true, content: 'r1' },
-      write: { ok: true },
-      written: { content: 'w1', uid: 10001 },
-    } as const
-    assert.equal(classifyMountProbe(ok, expected), null)
-    assert.equal(
-      classifyMountProbe({ ...ok, read: { ok: false, code: 'ENOENT' } }, expected),
-      'MOUNT_FS_FOREIGN',
-    )
-    assert.equal(
-      classifyMountProbe({ ...ok, read: { ok: true, content: 'other' } }, expected),
-      'MOUNT_FS_FOREIGN',
-    )
-    assert.equal(classifyMountProbe({ ...ok, written: null }, expected), 'MOUNT_FS_FOREIGN')
-    assert.equal(
-      classifyMountProbe({ ...ok, write: { ok: false, code: 'EACCES' } }, expected),
-      'MOUNT_EACCES',
-    )
-    assert.equal(
-      classifyMountProbe(
-        { ...ok, read: { ok: false, code: 'EACCES' } },
-        { ...expected, idmapped: true },
-      ),
-      'MOUNT_IDMAP_REMAPPED',
-    )
-    assert.equal(
-      classifyMountProbe({ ...ok, written: { content: 'w1', uid: 110001 } }, expected),
-      'MOUNT_IDMAP_REMAPPED',
-    )
+    assert.deepEqual(parseDaemonInfoProfile({ ServerVersion: '27.1.0' }), { serverMajor: 27 })
+    assert.deepEqual(parseDaemonInfoProfile({ ServerVersion: 'dev' }), { serverMajor: null })
   })
 })
 
