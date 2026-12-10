@@ -67,7 +67,6 @@
     "src/server/graph-coordinator.ts::decideNext",
     "src/server/graph-coordinator.ts::extractChainHops",
     "src/server/graph-coordinator.ts::formatChainHopsBrief",
-    "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/oracles/temporal-revocation.ts::createHostRevocationWitness",
     "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
@@ -295,12 +294,6 @@
       "owner": "purge-3-v8-orchestration",
       "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
     },
     {
       "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
