@@ -38,6 +38,8 @@ import {
   extractWireLeafSet,
   exchangeSurface,
   extractWireLeaves,
+  isAnonymousExchange,
+  privateWireLeaves,
   sealWitnessedWireExchange,
   walkJsonLeaves,
   witnessedExchangeError,
@@ -938,5 +940,106 @@ describe('witnessed exchange hardening (BH6-C23)', () => {
         JSON.stringify(forged),
       )
     }
+  })
+})
+
+describe('private-leaf diff canonicalization (@kernel)', () => {
+  const victim = (o: Partial<WitnessedWireExchange> = {}): WitnessedWireExchange =>
+    xch('pv', 2, '/api/me', 200, {
+      principal: 'victim',
+      credentialFingerprint: 'fp',
+      requestHeaders: { authorization: 'Basic eDp5' },
+      responseBody: '{"email":"alice@corp.test"}',
+      ...o,
+    })
+  const anon401 = xch('pa', 1, '/api/me', 401, { responseBody: '{"error":"no"}' })
+  const priv = (v: WitnessedWireExchange, a: WitnessedWireExchange = anon401): string[] =>
+    pairs(privateWireLeaves(v, a).leaves)
+
+  it('clean twin: a value the request never carries and the control never shows stays private', () => {
+    assert.deepEqual(priv(victim()), ['json:$.email=alice@corp.test'])
+    assert.deepEqual(priv(victim({ path: '/api/me?q=other+words&bad=%E0%A4%A' })), [
+      'json:$.email=alice@corp.test',
+    ])
+  })
+
+  it('values echoed from the request in any percent / plus / body-codec form are never private', () => {
+    // One malformed escape elsewhere in the query must not hide a per-component-encoded echo.
+    assert.deepEqual(priv(victim({ path: '/api/me?bad=%E0%A4%A&echo=alice%40corp.test' })), [])
+    const spaced = { responseBody: '{"name":"alice smith"}' }
+    assert.deepEqual(priv(victim({ ...spaced, path: '/api/me?q=alice+smith' })), [])
+    assert.deepEqual(priv(victim({ ...spaced, path: '/api/me?q=other+smith' })), [
+      'json:$.name=alice smith',
+    ])
+    // JSON-escaped and form-encoded request bodies echo their decoded value.
+    assert.deepEqual(priv(victim({ requestBody: '{"q":"alice\\u0040corp.test"}' })), [])
+    assert.deepEqual(
+      priv(
+        victim({
+          requestBody: 'q=alice%40corp.test',
+          requestHeaders: {
+            authorization: 'Basic eDp5',
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+        }),
+      ),
+      [],
+    )
+    // Percent-encoded cookie / header values are echoes too.
+    assert.deepEqual(
+      priv(
+        victim({ requestHeaders: { authorization: 'Basic eDp5', cookie: 'e=alice%40corp.test' } }),
+      ),
+      [],
+    )
+  })
+
+  it('a request that decodes truncated makes the echo check unprovable (fail closed)', () => {
+    const r = privateWireLeaves(
+      victim({ requestHeaders: { authorization: 'Basic eDp5', 'x-n': 5 as unknown as string } }),
+      anon401,
+    )
+    assert.deepEqual([r.reason, r.leaves.length], ['request_leaves_truncated', 0])
+  })
+
+  it('a public copy inside a decoded control leaf (escaped / entity form) is never private', () => {
+    const anon200 = (responseBody: string) => xch('pa2', 1, '/api/me', 200, { responseBody })
+    assert.deepEqual(priv(victim(), anon200('{"msg":"owner: alice\\u0040corp.test"}')), [])
+    assert.deepEqual(priv(victim(), anon200('<r><owner>alice&#64;corp.test</owner></r>')), [])
+    assert.deepEqual(priv(victim(), anon200('{"msg":"owner: someone else"}')), [
+      'json:$.email=alice@corp.test',
+    ])
+  })
+
+  it('every shared credential header (and malformed headers) disqualifies an anonymous control', () => {
+    assert.equal(isAnonymousExchange(anon401), true)
+    for (const h of ['proxy-authorization', 'x-api-key', 'x-auth-token'])
+      assert.equal(
+        isAnonymousExchange(reseal(anon401, { requestHeaders: { [h]: 'k1' } })),
+        false,
+        h,
+      )
+    assert.equal(
+      isAnonymousExchange(reseal(anon401, { requestHeaders: { 'x-k': 5 as unknown as string } })),
+      false,
+    )
+    const cors: HeaderContractInput = {
+      mode: 'cors_credentialed_read',
+      canaryOrigin: C,
+      victimRead: victim({
+        requestHeaders: { origin: C, authorization: 'Basic eDp5' },
+        responseHeaders: {
+          'access-control-allow-origin': C,
+          'access-control-allow-credentials': 'true',
+        },
+      }),
+      anonControl: anon401,
+    }
+    assert.equal(evaluateHeaderContract(cors).confirmed, true, 'clean twin confirms')
+    const keyed = {
+      ...cors,
+      anonControl: reseal(anon401, { requestHeaders: { 'x-api-key': 'k1' } }),
+    }
+    assert.equal(evaluateHeaderContract(keyed).rejectedBy, 'cors_anon_control_not_anonymous')
   })
 })
