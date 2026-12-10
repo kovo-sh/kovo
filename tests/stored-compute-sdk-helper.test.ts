@@ -8,38 +8,28 @@
  * - Misuse (a `read` that never sends, a `store` that drops the value) fails closed before settlement.
  */
 import assert from 'node:assert/strict'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, describe, it } from 'node:test'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-const disposers: Array<() => unknown> = []
-after(async () => {
-  for (const d of disposers.splice(0)) await d()
-})
+type Handler = (req: IncomingMessage, body: string, res: ServerResponse) => void
 
-async function startLoopback(
-  handler: (req: IncomingMessage, body: string, res: ServerResponse) => void,
-): Promise<string> {
-  const srv = createServer((req, res) => {
+/** Loopback target + seam runtime over it, both torn down by the test's own `t.after`. */
+async function runtimeFor(t: TestContext, handler: Handler) {
+  const listener = await listenDisposable(t, (req, res) => {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => handler(req, body, res))
   })
-  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
-  disposers.push(() => new Promise<void>(r => srv.close(() => r())))
-  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  const rt = await createSeamScanRuntime({ target: listener.origin })
+  t.after(() => rt.dispose())
+  return rt
 }
 
 /** The vulnerable twin's template engine: `{{a*b}}` renders the product. */
 const evaluate = (text: string): string =>
   text.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
-
-async function runtimeFor(handler: Parameters<typeof startLoopback>[0]) {
-  const rt = await createSeamScanRuntime({ target: await startLoopback(handler) })
-  disposers.push(() => rt.dispose())
-  return rt
-}
 
 const prove = (rt: Awaited<ReturnType<typeof runtimeFor>>, script: string) =>
   rt.kernel.runProofScript({ oracle: 'compute_expr', mode: 'stored', script })
@@ -65,8 +55,8 @@ describe('kovo.storedCompute on an overwrite target', () => {
     kovo.note('statuses', [out.baseline.status, out.control.status, out.challengeA.status, out.challengeB.status])
   `
 
-  it('confirms the evaluating twin and rejects the literal-echo clean twin (0 FP)', async () => {
-    const rt = await runtimeFor(handler)
+  it('confirms the evaluating twin and rejects the literal-echo clean twin (0 FP)', async t => {
+    const rt = await runtimeFor(t, handler)
     const ok = await prove(rt, script('eval'))
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.ok(
@@ -106,8 +96,8 @@ describe('kovo.storedCompute on an id-allocating target', () => {
     })
   `
 
-  it('confirms the evaluating twin and rejects the literal-echo clean twin (0 FP)', async () => {
-    const rt = await runtimeFor(handler)
+  it('confirms the evaluating twin and rejects the literal-echo clean twin (0 FP)', async t => {
+    const rt = await runtimeFor(t, handler)
     const ok = await prove(rt, script('eval'))
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     const clean = await prove(rt, script('plain'))
@@ -115,8 +105,8 @@ describe('kovo.storedCompute on an id-allocating target', () => {
     assert.notEqual(clean.reasonCode, 'order_violation')
   })
 
-  it('fails closed when read never sends or store drops the value', async () => {
-    const rt = await runtimeFor(handler)
+  it('fails closed when read never sends or store drops the value', async t => {
+    const rt = await runtimeFor(t, handler)
     const noBaseline = await prove(
       rt,
       `await kovo.storedCompute({
