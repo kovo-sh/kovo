@@ -221,7 +221,7 @@ describe('opus review process groups', { concurrency: true }, () => {
     git('commit', '-q', '-m', 'tool')
     const pidFile = join(root, 'reviewer.pid')
     const stub = `echo $$ > ${JSON.stringify(pidFile)}; exec sleep 30`
-    const env = { ...process.env, KOVO_OPUS_REVIEW_CMD: stub }
+    const env: NodeJS.ProcessEnv = { ...process.env, KOVO_OPUS_REVIEW_CMD: stub }
     delete env.KOVO_OPUS_REVIEW_CACHE_DIR
     const queue = join(root, 'queue.json')
     const args = [OPUS_REVIEW, '--base', base, '--cwd', repo, '--queue-file', queue, '--json']
