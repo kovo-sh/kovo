@@ -100,16 +100,13 @@ export interface HostCanaryMintRecord {
   readonly format?: 'slug' | 'uuid' | 'email'
 }
 /**
- * C53 host stamps, read only by `victimIssuedHandle`. Optional because non-host fixtures / oracles omit them; absence
- * is fail-closed: it falls back to the legacy, stricter rule and never weakens clean-twin rejection.
- * - `factLogSeq` absent on either side: same-timeline raw-seq order; cross-timeline pairs always count as redeemable.
- * - `sessionId` absent on hop or probe: the hop's `Set-Cookie` counts as a redemption in any jar.
+ * C53 host stamp, read only by `victimIssuedHandle`. Optional because non-host fixtures / oracles omit it; absence is
+ * fail-closed: without `factLogSeq` on both sides, same-timeline raw-seq order applies and cross-timeline pairs always
+ * count as redeemable. No cookie-jar scoping: a hop's `Set-Cookie` counts as a redemption in any jar (pmr-719520888774).
  */
 export type TenancyCanaryExchange = WindowEvidenceExchange & {
   /** Host fact-log position, monotonic across rounds and the run (orders cross-timeline pairs). */
   readonly factLogSeq?: number
-  /** Host cookie-jar / browser-session id the exchange ran in (scopes a denied hop's `Set-Cookie`). */
-  readonly sessionId?: string
 }
 export interface TenancyCanaryInput {
   readonly mode: TenancyCanaryMode
@@ -602,9 +599,9 @@ function victimIssuedHandle(
     }),
     isIssued = (t: string) => issued.some(i => i.got.has(t))
   // redeemer side: the whole raw request of the probe AND of every non-victim-side hop (round + run-wide) that may have redeemed a
-  // handle: its response points at the victim object, sets a cookie in the probe's jar (or, being a non-denied 2xx / 3xx, in any jar:
-  // server-side grants are not jar-bound), or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque
-  // grant, not an exploratory leak). Tightening-only.
+  // handle: its response points at the victim object or sets a cookie (any jar, any status: a denied hop's cookie can be copied into
+  // the probe by hand), or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an
+  // exploratory leak). Tightening-only.
   const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
   const vid = toks(bound[0]!)[0] ?? '',
     ok = (f: FactExchange) =>
@@ -612,12 +609,9 @@ function victimIssuedHandle(
       (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) &&
       !f.hasTypedDenialError &&
       !isDeniedOrNotFoundFact(f)
-  const jar = (ex: TenancyCanaryExchange) =>
-    ex.sessionId === undefined || probe.sessionId === undefined || ex.sessionId === probe.sessionId
-  const redeems = (ex: TenancyCanaryExchange, f: FactExchange): boolean =>
+  const redeems = (f: FactExchange): boolean =>
     respToks(f, new Set()).has(vid) ||
-    ((jar(ex) || ok(f)) &&
-      Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')) ||
+    Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie') ||
     (ok(f) &&
       ![safeSerialize(f.responseJson ?? f.responseBody), ...Object.values(f.responseHeaders)]
         .flatMap(s => toks(s, true))
@@ -626,7 +620,7 @@ function victimIssuedHandle(
   // host fact log when both carry `factLogSeq` — echoed the hop's own value. Cross-timeline unordered / equal pairs still count.
   const hop = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => {
     const f = fact(g)(ex)
-    return f && redeems(ex, f) ? [{ run, seq: ex.seq, fl: flOf(ex), t: rawReq(ex, f) }] : []
+    return f && redeems(f) ? [{ run, seq: ex.seq, fl: flOf(ex), t: rawReq(ex, f) }] : []
   }
   const hops = [
     ...pending

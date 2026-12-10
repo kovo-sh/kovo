@@ -310,13 +310,8 @@ export const ACTIVE_ENGINE_PRODUCT_SCRIPTS: readonly string[] = ['scripts/cli.ts
  */
 export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = [
   // DEL-LEGACY-VERIFY-52K Wave 0B retired the `$0` Autorize pre-swarm stage from both turn sources (`--no-llm` runs the
-  // coding-prove `disabled_no_llm` floor); Wave 1A deleted `run-session-pre-swarm.ts` + its verify bridges, and Wave 1B
-  // (DEL-LEGACY-VERIFY-52K-W1B) deletes the orphaned Autorize / finding-narrative cluster below.
-  'src/server/engine/autorize-diff.ts',
-  'src/server/engine/autorize-dossier.ts',
-  'src/server/engine/autorize-handoff.ts',
-  'src/server/engine/autorize-replay-helpers.ts',
-  'src/server/engine/autorize-replay.ts',
+  // coding-prove `disabled_no_llm` floor); Wave 1A deleted the `run-session-pre-swarm.ts` + `autorize-*` cluster, its
+  // verify bridges and `script-proof-finding.ts`; Wave 1B (DEL-LEGACY-VERIFY-52K-W1B) deletes the orphaned narrative below.
   'src/server/engine/finding-narrative.ts',
 ]
 /** Proof-kernel files that must never share a runtime import cycle (resolved through ledger aliases). */

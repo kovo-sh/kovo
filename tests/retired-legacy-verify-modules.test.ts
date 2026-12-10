@@ -21,17 +21,24 @@ const RETIRED_LEGACY_MODULES = [
   'evidence-bus',
   'rbac-weak-perm-pivot',
   'option7-reject-feedback',
-  // DEL-LEGACY-VERIFY-52K Wave 1A: the `$0` Autorize pre-swarm stage and its verify bridges.
+  // DEL-LEGACY-VERIFY-52K Wave 1A: the `$0` Autorize pre-swarm stage, its `autorize-*` cluster and verify bridges.
+  'autorize-diff',
+  'autorize-dossier',
+  'autorize-handoff',
+  'autorize-replay',
+  'autorize-replay-helpers',
   'run-session-pre-swarm',
   'run-session-plane1-verify',
+  'plane1-persona-attribution',
   'run-session-stage-transport',
+  'verify-quiesce-custody',
   'script-proof-finding',
   'verify-reject-leads',
 ] as const
 
 describe('retired legacy verify modules are deleted (one authoritative path)', () => {
-  it('all 16 retired legacy modules are absent anywhere under src/server/ and src/ never imports them', () => {
-    assert.equal(RETIRED_LEGACY_MODULES.length, 16)
+  it('all 23 retired legacy modules are absent anywhere under src/server/ and src/ never imports them', () => {
+    assert.equal(RETIRED_LEGACY_MODULES.length, 23)
     const retired = new Set(RETIRED_LEGACY_MODULES.map(m => `${m}.ts`))
     const importRe = new RegExp(`from '[^']*/(?:${RETIRED_LEGACY_MODULES.join('|')})(?:\\.ts)?'`)
     const present: string[] = []

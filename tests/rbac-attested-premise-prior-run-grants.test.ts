@@ -4,7 +4,8 @@
  *      TP-shaped mutation on a role-, key-, billing-, SSO- or org-shaped route with no host-attested premise is rejected
  *      `missing_role_restriction_premise`; the same transcript with a policy-model (white-box) premise confirms.
  *   2. R305-GRANT-01 `priorRunExchanges` reach the kernel `priorRunGrants` veto through the shared transcript adjudicator:
- *      an earlier owner grant that seats the prober vetoes (`intervening_share_or_grant`), an inert run-wide exchange keeps recall.
+ *      an earlier owner grant that seats the prober vetoes (`intervening_share_or_grant`), an inert run-wide exchange
+ *      keeps recall.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
