@@ -169,7 +169,7 @@ describe('evaluateTier3Approval stage wiring through the facade', () => {
       }),
     )
     assert.equal(billing.decision, 'escalate_human')
-    assert.equal(billing.riskLevel, 'high')
+    assert.equal(billing.hostFloor, 'low')
 
     const invalid = await facade.evaluateTier3Approval(base({ llmCall: async () => 'not json' }))
     assert.equal(invalid.failSafeReason, 'judge_invalid_response')

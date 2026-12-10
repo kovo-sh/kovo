@@ -272,7 +272,7 @@ describe('browser-session-auth facade split', () => {
 
       await assert.rejects(
         session.navigate('http://app.example.com/'),
-        /Plaintext HTTP navigation is blocked/,
+        /Plaintext HTTP Navigation URL is blocked/,
       )
       await assert.rejects(session.navigate('https://u:p@app.example.com/'), /embedded credentials/)
       await assert.rejects(session.navigate(`${TARGET}/admin/users`), /denylisted route/)

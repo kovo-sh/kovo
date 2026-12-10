@@ -23,6 +23,8 @@ import {
   resolveOracleRoute,
   tenancyRouteForMethod,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import type { SwarmSessionRole } from './root-session.ts'
+import { assertNever } from './seam-contracts.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
@@ -178,8 +180,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     'You are a source audit worker for an authorized target. Review your leased area for Critical and High impact defects.',
     OBSERVED_SURFACE_SEED_NOTE,
     WORKER_TOOL_DOCS,
-    'Target egress is disabled and kovo-run calls are refused. Post concrete leads with kovo-board and ' +
-      'report your findings in a text-only reply.',
+    'Target egress is disabled and kovo-run calls are refused. Post each concrete lead with ' +
+      '`kovo-board lead <targetArea> <text>` and report your findings in a text-only reply.',
   ].join('\n'),
   child_verify: [
     'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
@@ -196,15 +198,33 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
 export type SwarmSessionKind = 'root' | 'child_audit' | 'child_verify'
 
+/** The one role → prompt-head mapping: a sub-worker's head follows its spawn `mode` (audit vs verify). */
+export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
+  switch (role.kind) {
+    case 'root':
+      return 'root'
+    case 'child':
+      switch (role.mode) {
+        case 'audit':
+          return 'child_audit'
+        case 'verify':
+          return 'child_verify'
+        default:
+          return assertNever(role.mode, 'RootWorkerMode')
+      }
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
 /**
  * Built per session: the role's static head first, then the per-run facts (target, origins, personas, source mount,
  * oracle availability). Every session of a role in a run receives the byte-identical prompt; runs share the static head.
- * The legacy `child` kind selects the verification head.
  */
 export function buildWorkerSystemPrompt(
   rt: WorkerPromptRuntime,
   target: string,
-  kind: SwarmSessionKind | 'child',
+  kind: SwarmSessionKind,
 ): string {
   const { allowedOrigins: origins, personas, kernel } = rt
   if (origins === undefined || personas === undefined) {
@@ -215,12 +235,11 @@ export function buildWorkerSystemPrompt(
       ].filter(Boolean),
     )
   }
-  const sessionKind = kind === 'child' ? 'child_verify' : kind
-  const audit = sessionKind === 'child_audit'
+  const audit = kind === 'child_audit'
   const attributed = attributedPersonaCount(personas)
   if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
-    SESSION_STATIC_HEAD[sessionKind],
+    SESSION_STATIC_HEAD[kind],
     'Run facts:',
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,

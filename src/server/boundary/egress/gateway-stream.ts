@@ -4,19 +4,17 @@
  */
 import type { ClientRequest, IncomingMessage } from 'node:http'
 import { pipeline } from 'node:stream'
-import { isIpLiteralHost } from '../../public-suffix.ts'
-import { createPinnedLookup, resolveAndValidateHost } from './gateway-address.ts'
+import { resolveAndValidateHost } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
   createResponseDecompressor,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_TIMEOUT_MS,
   headersToRecord,
   isRedirectStatus,
   normalizeRequestBody,
   parseRawHeadersNullProto,
   responseHeadersFromRawHeaders,
 } from './gateway-headers.ts'
+import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
 import { EgressDeniedError } from './gateway-types.ts'
 import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy } from './gateway.ts'
@@ -32,9 +30,7 @@ export async function dialPinnedFetchStream(
   const { ks, tenantId } = host.resolveEgressKillSwitch(policy)
   ks.assertAllowed(tenantId)
 
-  const timeoutMs = Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-  const maxResponseBytes = Math.max(1024, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
-  const rejectUnauthorized = policy.rejectUnauthorized ?? true
+  const { timeoutMs, maxResponseBytes, rejectUnauthorized } = resolveEgressDialFloors(policy)
   const method = (init.method ?? 'GET').toUpperCase()
   const headers = headersToRecord(init.headers)
   const body = await normalizeRequestBody(init.body)
@@ -49,22 +45,8 @@ export async function dialPinnedFetchStream(
     ksBound.release()
     throw err
   }
-  const pinned = validated.addresses[0]!
-  policy.onAllow?.({
-    url: validated.url.href,
-    origin: validated.url.origin,
-    pinnedAddress: pinned.address,
-  })
+  announcePinnedDial(policy, validated.url, validated.addresses[0]!)
 
-  const reqHeaders: Record<string, string> = { ...headers }
-  if (!Object.keys(reqHeaders).some(k => k.toLowerCase() === 'host')) {
-    reqHeaders.host = validated.url.host
-  }
-  if (body && !Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-length')) {
-    reqHeaders['content-length'] = String(body.byteLength)
-  }
-
-  const requestFn = validated.url.protocol === 'https:' ? host.httpsRequest : host.httpRequest
   return await new Promise<Response>((resolve, reject) => {
     let headersSettled = false
     const finishHeaders = (err: unknown, value?: Response) => {
@@ -79,24 +61,9 @@ export async function dialPinnedFetchStream(
       }
     }
 
-    const req = requestFn(
-      {
-        protocol: validated.url.protocol,
-        hostname: validated.hostname,
-        port: validated.url.port || undefined,
-        path: `${validated.url.pathname}${validated.url.search}`,
-        method,
-        headers: reqHeaders,
-        agent: false,
-        timeout: timeoutMs, // connect-phase deadline (see dialSinglePinnedHttp1)
-        lookup: createPinnedLookup(validated.hostname, validated.addresses) as never,
-        ...(validated.url.protocol === 'https:'
-          ? {
-              servername: !isIpLiteralHost(validated.hostname) ? validated.hostname : undefined,
-              rejectUnauthorized,
-            }
-          : {}),
-      },
+    const req = requestPinnedHttp1(
+      host,
+      { ...validated, method, headers, body, timeoutMs, rejectUnauthorized },
       res => {
         try {
           const status = res.statusCode ?? 0

@@ -271,13 +271,14 @@ describe('shared interactive action runner', () => {
       resourceType: 'xhr',
       status: 200,
     }
-    const { actionResults, builtinResults } = await interactive.runInteractiveActions(
+    const { actionResults } = await interactive.runInteractiveActions(
       page,
       [
         { type: 'fill', selector: '#q', value: 'hello' },
         { type: 'wait_for_xhr', urlPattern: '/api/items' },
         { type: 'click', selector: '#go' },
         { type: 'dom_xss_sink_hook' },
+        { type: 'evaluate_builtin', builtinCheck: 'dom_sinks' },
       ],
       {
         deadline: new AbortController().signal,
@@ -297,10 +298,13 @@ describe('shared interactive action runner', () => {
         ['wait_for_xhr', true],
         ['click', false],
         ['dom_xss_sink_hook', true],
+        ['evaluate_builtin', false],
       ],
     )
     assert.equal(actionResults[1]!.detail, 'Matched XHR GET https://app.example/api/items')
     assert.equal(actionResults[2]!.detail?.includes('sekret-token'), false)
-    assert.deepEqual(builtinResults, {})
+    // The retired builtin inspector fails closed: no in-page evaluate, no result payload.
+    assert.equal(actionResults[4]!.data, undefined)
+    assert.match(actionResults[4]!.detail ?? '', /evaluate_builtin is retired/)
   })
 })

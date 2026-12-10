@@ -16,12 +16,10 @@ import {
   buildDnsResponse,
   parseDnsQuery,
 } from '../src/server/boundary/transport/canary-broker-dns.ts'
-import { stageOk } from '../src/server/core/result/stage-result.ts'
 import * as facade from '../src/server/boundary/transport/canary-broker.ts'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
 import '../src/server/storage/oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import type { CanaryOutboxPort } from '../src/server/boundary/transport/canary-broker.ts'
 
 const ORIGIN = 'https://app.split.example'
 
@@ -110,39 +108,44 @@ test('a DNS query is answered by the codec and recorded as a hit', async t => {
   assert.equal(buildDnsResponse(unknown, parsed, false, '127.0.0.1').readUInt16BE(2) & 0x000f, 3)
 })
 
-test('the zero-producer gn2o_ scan is gone; legacy second_order_scan outbox entries fail closed', () => {
-  const promoted: string[] = []
-  const outbox: CanaryOutboxPort = {
-    observe: () => assert.fail('observe is not reached by recovery'),
-    markPromoted: () => assert.fail('markPromoted is not reached by recovery'),
-    recordFailure: () => assert.fail('recordFailure is not reached by recovery'),
-    drain(promote) {
-      const legacy = promote({
-        id: 'legacy-1',
-        kind: 'second_order_scan',
-        runId: 'run-split-legacy',
-        payload: {
-          runId: 'run-split-legacy',
-          markers: ['gn2o_deadbeef'],
-          origin: ORIGIN,
-          endpoint: '/x',
-        },
-        status: 'observed',
-      })
-      promoted.push(legacy.status)
-      return stageOk('canary.outbox_recover', {
-        scanned: 1,
-        promoted: 0,
-        failed: 1,
-        deadLettered: 0,
-      })
+test('a relay fault during hit promotion is reported as canary.stage_degraded, never swallowed', () => {
+  const events: Array<{ runId: string | null; kind: string }> = []
+  const storage = {
+    insertSecondOrderCanary: () => assert.fail('no second-order mint in this case'),
+    markSecondOrderCanarySurfaced: () => assert.fail('no second-order surface in this case'),
+    listSecondOrderCanaries: () => [],
+    event: (runId: string | null, kind: string) => {
+      events.push({ runId, kind })
     },
   }
-  const broker = new CanaryBroker({ outbox, recoverOutboxOnStart: false })
+  const broker = new CanaryBroker({ storage })
+  const canary = broker.mintCanary('run-split-fault', 'ssrf-probe', ORIGIN)
+  broker.closeOob()
+  broker.recordCallback(canary.token, { remoteIp: '198.51.100.7', path: `/c/${canary.token}` })
+  assert.equal(broker.checkCanary(canary.token, { runId: 'run-split-fault' }).hit, true)
+  assert.deepEqual(events, [{ runId: 'run-split-fault', kind: 'canary.stage_degraded' }])
+})
+
+test('the unwired public relay profile and duplicate canary outbox stay deleted', () => {
+  const members = new Set<string>()
+  for (const layer of [CanaryBrokerListenerBase, CanaryBrokerLedgerBase, CanaryBroker])
+    for (const name of Object.getOwnPropertyNames(layer.prototype)) members.add(name)
+  for (const removed of [
+    'startPublicProfile',
+    'stopPublicProfile',
+    'startHttpsListener',
+    'stopHttpsListener',
+    'startDnsTcpListener',
+    'stopDnsTcpListener',
+    'publicHttpHandler',
+    'recoverOutbox',
+    'canaryPersistenceTelemetry',
+  ]) {
+    assert.equal(members.has(removed), false, `${removed} must not come back`)
+  }
+  const broker = new CanaryBroker()
   try {
-    const result = broker.recoverOutbox()
-    assert.equal(result.status, 'ok')
-    assert.deepEqual(promoted, ['fault'], 'a legacy second-order entry is never silently promoted')
+    assert.deepEqual(Object.keys(broker.relayStatus().listener).sort(), ['dns', 'http'])
   } finally {
     broker.closeOob()
   }
