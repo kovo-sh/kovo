@@ -14,19 +14,19 @@
  * / local `pool-scheduler.mjs remote-gate --host <h>` processes) blocks ONLY the hot node, and a
  * global congestion window persisted as `aimdState` in the queue file halves (+60s cooldown) on >= 2
  * provider rate-limit events (429 / 529 / `<synthetic>` handoff, read from reaped worker logs) in 5m,
- * ramping +2 per clean 60s back to `--hard-cap` (default + ceiling 32; `--max-concurrent` alias).
+ * ramping +2 per clean 60s back to `--hard-cap` (default + ceiling 32).
  * Each tick spawns at most `SPAWN_BURST_PER_NODE` jobs per eligible node.
  *
- * Merge modes for `implement`: inline (default; `kovo-dispatch --auto-merge --auto-repair 2`, explicit
- * `--auto-merge`) or `--decoupled-merge` (no `--auto-merge`: workers commit on `agents/<stream>` and
+ * Merge modes for `implement`: inline (default; `kovo-dispatch --auto-merge --auto-repair 2`) or
+ * `--decoupled-merge` (no `--auto-merge`: workers commit on `agents/<stream>` and
  * exit; a clean exit becomes `ready_to_merge`, which KEEPS its file lease until the merge sweeper
  * lands it and marks it `merged`).
  *
  * Usage (every command accepts `--queue <path>`):
  *   add --stream <s> --prompt-file <p> --files <csv> [--priority 50] [--mode implement|research]
  *       [--model opus|fable] [--kernel-review] [--timeout-sec 1800]
- *   cancel --stream <s> | status [--json] | tick [--hard-cap 32] [--decoupled-merge|--auto-merge]
- *   [--dry-run] [--json] | run [--interval-sec 15] [--hard-cap 32] [--decoupled-merge|--auto-merge]
+ *   cancel --stream <s> | status [--json] | tick [--hard-cap 32] [--decoupled-merge]
+ *   [--dry-run] [--json] | run [--interval-sec 15] [--hard-cap 32] [--decoupled-merge]
  *   [--stop-when-empty]
  *
  * Exit codes: 0 ok, 1 bad input, 2 duplicate active stream / corrupt queue / lock timeout.
@@ -586,12 +586,11 @@ export function runTick(opts = {}) {
 // ---------------------------------------------------------------- CLI
 
 const STRING_FLAGS = ['stream', 'prompt-file', 'files', 'priority', 'mode', 'model', 'queue']
-STRING_FLAGS.push('timeout-sec', 'hard-cap', 'max-concurrent', 'interval-sec')
+STRING_FLAGS.push('timeout-sec', 'hard-cap', 'interval-sec')
 const BOOL_FLAGS = ['kernel-review', 'dry-run', 'json', 'stop-when-empty', 'decoupled-merge']
-BOOL_FLAGS.push('auto-merge')
 const INT_FLAGS = { priority: [-1e9, 1e9], timeoutSec: [1, 7 * 24 * 3600] }
 const CAP_RANGE = [1, HARD_MAX_CONCURRENT]
-Object.assign(INT_FLAGS, { hardCap: CAP_RANGE, maxConcurrent: CAP_RANGE, intervalSec: [1, 86400] })
+Object.assign(INT_FLAGS, { hardCap: CAP_RANGE, intervalSec: [1, 86400] })
 const camel = k => k.replace(/-(\w)/g, (_, c) => c.toUpperCase())
 
 export function parseArgs(argv) {
@@ -618,14 +617,10 @@ export function parseArgs(argv) {
   return o
 }
 
-/** Resolve tick admission/merge flags: `--max-concurrent` aliases `--hard-cap`; merge modes exclusive. */
+/** Resolve tick admission/merge flags (inline merge unless `--decoupled-merge`). */
 export function resolveTickFlags(o) {
-  if (o.hardCap !== undefined && o.maxConcurrent !== undefined && o.hardCap !== o.maxConcurrent)
-    throw fail('--hard-cap and --max-concurrent (alias) disagree')
-  if (o.decoupledMerge && o.autoMerge)
-    throw fail('--decoupled-merge and --auto-merge are exclusive')
   return {
-    hardCap: o.hardCap ?? o.maxConcurrent ?? DEFAULTS.hardCap,
+    hardCap: o.hardCap ?? DEFAULTS.hardCap,
     decoupledMerge: Boolean(o.decoupledMerge),
   }
 }

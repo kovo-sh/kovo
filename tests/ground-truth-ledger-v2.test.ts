@@ -109,6 +109,13 @@ describe('ground-truth v2 receipt schema', () => {
     )
     assert.equal(r.status, 1)
     assert.deepEqual(JSON.parse(r.stdout).rejected, [{ line: 3, errors: ['invalid_json'] }])
+    const retired = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/lib/ground-truth-schema.mjs'), '--ledger', path, '--record', '{}'],
+      { encoding: 'utf8' },
+    )
+    assert.equal(retired.status, 1, 'the write CLI is retired: writers call upsertGroundTruthRecord')
+    assert.match(retired.stderr, /Unknown option '--ledger'/)
   })
 })
 

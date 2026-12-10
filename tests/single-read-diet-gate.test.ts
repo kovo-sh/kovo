@@ -218,6 +218,14 @@ describe('single-read-diet-gate YIELD conditions', () => {
     assert.equal(run(repo, state, pool()).reason, 'worker_registry_unreadable')
   })
 
+  it('rejects the retired --gate-state-dir flag (exit 1): --state-dir owns the red-lock dir', () => {
+    const { repo, state, pool } = sandbox()
+    const args = [SCRIPT, '--json', '--repo-dir', repo, '--pool-json', pool(), '--gate-state-dir', state]
+    const r = spawnSync(process.execPath, args, { env: cleanEnv(), encoding: 'utf8' })
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /Unknown option/)
+  })
+
   it('--dry-run still lists candidates while yielding', () => {
     const { repo, state, pool } = sandbox()
     const out = run(repo, state, pool({ weeklyPct: 10 }), '--dry-run')

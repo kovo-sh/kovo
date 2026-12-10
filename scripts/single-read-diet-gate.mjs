@@ -21,7 +21,8 @@
  * `kind` is AST-structural: `data-table` when pure-literal data nodes cover >= half the file, else `code-module`.
  *
  * Usage: node scripts/single-read-diet-gate.mjs [--json] [--dry-run] [--ignore-active-workers]
- *          [--pool-json <path>] [--state-dir <dir>] [--gate-state-dir <dir>] [--repo-dir <dir>]
+ *          [--pool-json <path>] [--state-dir <dir>] [--repo-dir <dir>]
+ *   --state-dir  worker registry dir; also the main-red.lock dir (else KOVO_GATE_STATE_DIR, else ~/.config/kovo).
  *   --dry-run  also scan + list candidates when yielding (inspection only; the gate never writes state).
  * Exit: 0 ok (DISPATCH or YIELD) | 1 bad usage | 2 git / manifest failure.
  */
@@ -317,7 +318,6 @@ const OPTIONS = {
   'ignore-active-workers': { type: 'boolean', default: false },
   'pool-json': { type: 'string' },
   'state-dir': { type: 'string' },
-  'gate-state-dir': { type: 'string' },
   'repo-dir': { type: 'string', default: '.' },
 }
 
@@ -330,7 +330,7 @@ export function main(
     const { values } = parseArgs({ args: argv, options: OPTIONS, strict: true })
     const stateDir = resolve(values['state-dir'] ?? env.KOVO_STATE_DIR ?? CONFIG_DIR)
     const gateStateDir = resolve(
-      values['gate-state-dir'] ?? values['state-dir'] ?? env.KOVO_GATE_STATE_DIR ?? CONFIG_DIR,
+      values['state-dir'] ?? env.KOVO_GATE_STATE_DIR ?? CONFIG_DIR,
     )
     const result = evaluateDietGate({
       repo: resolve(values['repo-dir']),

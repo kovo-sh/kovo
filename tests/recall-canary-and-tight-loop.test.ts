@@ -1179,7 +1179,7 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// Real-process end-to-end: `--engine` fast canary + air-gapped target manifest header (< 5s, no ssh / LLM / Docker)
+// Real-process end-to-end: single-engine canary + air-gapped target manifest header (< 5s, no ssh / LLM / Docker)
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
@@ -1200,7 +1200,7 @@ const violations = JSON.parse(process.env.STUB_RACE_VIOLATIONS ?? '[]')
 writeFileSync(at('--out'), JSON.stringify({ verdict: 'NO_WINNER', reason: 'stub', violations, records: cells }))
 `
 
-describe('recall-canary real process: --engine fast canary + target manifest header', () => {
+describe('recall-canary real process: single-engine canary + target manifest header', () => {
   const MANIFEST = {
     app: 'formbricks',
     vulnVersion: '4.8.7',
@@ -1286,11 +1286,11 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
   it('real process: the fast canary keeps the provider preflight fail-closed (no race without a green pool)', () => {
     // Temp HOME has no ~/guardian-data: the real preflight snapshot fails, so the stub race is never invoked.
     const s = setup(['coding-swarm-coordinator'], 'canary-fast-red', null)
-    const { child, report } = runCli(s, 'canary-fast-red', ['--engine', 'coordinator'])
+    const { child, report } = runCli(s, 'canary-fast-red', ['--engines', 'coordinator'])
     assert.equal(child.status, 1, child.stderr + child.stdout)
     assert.equal(report.verdict, 'FAIL')
     assert.deepEqual(report.engines, ['coding-swarm-coordinator'])
-    assert.equal(report.timeoutSec, 120)
+    assert.equal(report.timeoutSec, 180)
     assert.deepEqual(
       report.failures.map((f: Rec) => f.reason),
       ['preflight_failed'],
@@ -1302,7 +1302,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
   it('--playback-cassettes requires a directory', () => {
     const runId = 'canary-playback'
     const s = setup(['coding-swarm-coordinator'], runId, null)
-    const { child } = runCli(s, runId, ['--engine', 'coordinator', '--playback-cassettes'])
+    const { child } = runCli(s, runId, ['--engines', 'coordinator', '--playback-cassettes'])
     assert.equal(child.status, rc.USAGE_EXIT_CODE)
     assert.match(child.stderr, /--playback-cassettes needs a value/)
     assert.match(child.stderr, /--playback-cassettes <dir>/)
@@ -1361,9 +1361,9 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     }
   }
 
-  it('--engine coordinator races (real babysitter -> stub race), collects and gates ONLY the coordinator', async () => {
+  it('--engines coordinator races (real babysitter -> stub race), collects and gates ONLY the coordinator', async () => {
     const s = setup(['coding-swarm-coordinator'], 'canary-fast', null)
-    const report = await raceLocal(s, 'canary-fast', ['--engine', 'coordinator'])
+    const report = await raceLocal(s, 'canary-fast', ['--engines', 'coordinator'])
     assert.equal(
       existsSync(s.dispatchMarker),
       false,
@@ -1373,7 +1373,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     const at = (f: string) => argv[argv.indexOf(f) + 1]
     assert.equal(at('--engines'), 'coding-swarm-coordinator')
     assert.equal(at('--targets'), 'formbricks,formbricks-clean')
-    assert.deepEqual([at('--clones'), at('--cell-timeout-sec')], ['1', '120'])
+    assert.deepEqual([at('--clones'), at('--cell-timeout-sec')], ['1', '180'])
     assert.equal(at('--record-cassettes'), s.cassettes)
     assert.equal(argv.includes('--playback-cassettes'), false)
     assert.equal(argv.includes('--no-repo'), false)
@@ -1402,7 +1402,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
       host: 'local',
       detail: 'post-cell probe refused',
     }
-    const report = await raceLocal(s, 'canary-unfair', ['--engine', 'coordinator'], [violation])
+    const report = await raceLocal(s, 'canary-unfair', ['--engines', 'coordinator'], [violation])
     assert.deepEqual(report.fairness.codes, ['TARGET_LIVENESS_LOST'])
     assert.equal(report.rows[0].confirmed, 1, 'the per-engine rows alone would have passed')
     assert.equal(report.verdict, 'FAIL')
@@ -1417,7 +1417,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
 
   it('--no-repo forwards black-box mode to the real race argv and records noRepo: true', async () => {
     const s = setup(['coding-swarm-coordinator'], 'canary-no-repo', null)
-    const report = await raceLocal(s, 'canary-no-repo', ['--engine', 'coordinator', '--no-repo'])
+    const report = await raceLocal(s, 'canary-no-repo', ['--engines', 'coordinator', '--no-repo'])
     const argv: string[] = JSON.parse(readFileSync(s.argvFile, 'utf8'))
     assert.equal(argv.filter(a => a === '--no-repo').length, 1)
     // The cassette pair stays last: the legacy-help fallback strips exactly the trailing two args.
@@ -1441,12 +1441,11 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     )
     assert.equal(lines[1], 'Notes: cross-org IDOR')
     assert.deepEqual(report.targetManifest, { ...MANIFEST, notes: 'cross-org IDOR' })
-    // `--engines coordinator` is a subset, not the fast preset: the default per-cell timeout stands.
     assert.equal(report.timeoutSec, 180)
   })
 })
 
-describe('loadTargetManifest / --engine parsing', () => {
+describe('loadTargetManifest / --engines parsing', () => {
   const foundryWith = (manifest: unknown) => {
     const foundry = tmp()
     const dir = join(foundry, 'scripts', 'oss-dogfood', 'targets')
@@ -1525,22 +1524,21 @@ describe('loadTargetManifest / --engine parsing', () => {
     assert.equal('defaultManifestFoundryDir' in collect, false)
   })
 
-  it('--engine resolves aliases, excludes --engines, and is the only flag that defaults to 120s', () => {
-    const o = rc.parseCanaryArgs(['--engine', 'coordinator'])
-    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-coordinator'], 120])
+  it('--engines resolves aliases (one engine or many); the retired --engine / --include-clean-twin are unknown', () => {
+    const o = rc.parseCanaryArgs(['--engines', 'coordinator'])
+    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-coordinator'], 180])
     assert.equal(
-      rc.parseCanaryArgs(['--engine', 'coordinator', '--timeout-sec', '90']).timeoutSec,
+      rc.parseCanaryArgs(['--engines', 'coordinator', '--timeout-sec', '90']).timeoutSec,
       90,
     )
     assert.deepEqual(rc.parseCanaryArgs(['--engines', 'coordinator,coding-swarm-solo']).engines, [
       'coding-swarm-coordinator',
       'coding-swarm-solo',
     ])
-    assert.deepEqual(rc.parseCanaryArgs(['--engine', 'high-coord']).engines, ['high-coord'])
-    assert.throws(
-      () => rc.parseCanaryArgs(['--engine', 'coordinator', '--engines', 'coding-swarm-solo']),
-      rc.CanaryUsageError,
-    )
+    assert.deepEqual(rc.parseCanaryArgs(['--engines', 'high-coord']).engines, ['high-coord'])
+    for (const retired of [['--engine', 'coordinator'], ['--include-clean-twin']]) {
+      assert.throws(() => rc.parseCanaryArgs(retired), rc.CanaryUsageError)
+    }
     const rec = rc.parseCanaryArgs([
       '--record-cassettes',
       'rec-dir',

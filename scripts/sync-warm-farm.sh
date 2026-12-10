@@ -47,7 +47,7 @@
 #                                       [--checks-only]
 # Env:   KOVO_WARM_FARM_HOST (single-host mode), KOVO_REMOTE_REPO_DIR (default remote repo),
 #        KOVO_WARM_FARM_TOPOLOGY (topology file), KOVO_SSH_BIN (ssh binary; tests inject a local shim),
-#        KOVO_SSH_CONNECT_TIMEOUT (default 5), KOVO_RSYNC_BIN (rsync binary for --browser-parity)
+#        KOVO_SSH_CONNECT_TIMEOUT (default 5)
 # Output: one `sync-warm-farm: <STATUS> key=value...` line per node on stdout (+ the POOL line in --all-pool).
 #         STATUS = ALREADY_SYNCED | SYNCED | PLAN | REMOTE_AHEAD | NON_FAST_FORWARD | UNREACHABLE | FAILED
 #                  (+ BROWSER_OK | BROWSER_SYNCED | BROWSER_MISSING | PREFLIGHT_OK | PREFLIGHT_FAILED with the opt-in checks)
@@ -69,7 +69,6 @@ UNREACHABLE_EXIT=75
 BROWSER_PARITY=0  # --browser-parity (or --preflight): Playwright headless-shell parity on each synced node
 PREFLIGHT=0       # --preflight: run scripts/preflight-node-capabilities.ts --json on each synced node
 CHECKS_ONLY=0     # --checks-only: no sync, only the requested post-sync checks
-RSYNC_BIN="${KOVO_RSYNC_BIN:-rsync}"
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die_usage() { printf 'sync-warm-farm: %s\n' "$1" >&2; exit 2; }
@@ -78,12 +77,9 @@ emit() { printf 'sync-warm-farm: %s\n' "$*"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --host) HOST="${2:-}"; HOST_FLAG=1; [[ $# -ge 2 ]] || die_usage "--host requires a value"; shift 2 ;;
-    --host=*) HOST="${1#--host=}"; HOST_FLAG=1; shift ;;
     --all-pool) ALL_POOL_FLAG=1; shift ;;
     --remote-repo) REMOTE_REPO="${2:-}"; [[ $# -ge 2 ]] || die_usage "--remote-repo requires a value"; shift 2 ;;
-    --remote-repo=*) REMOTE_REPO="${1#--remote-repo=}"; shift ;;
     --ref) REF="${2:-}"; [[ $# -ge 2 ]] || die_usage "--ref requires a value"; shift 2 ;;
-    --ref=*) REF="${1#--ref=}"; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --force) FORCE=1; shift ;;
     --browser-parity) BROWSER_PARITY=1; shift ;;
@@ -203,7 +199,7 @@ browser_parity() {
   rc=0
   if [[ -z "$via" ]]; then
     source=local-ms-playwright
-    "$RSYNC_BIN" -a --delete -e "$SSH_BIN -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT" \
+    rsync -a --delete -e "$SSH_BIN -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT" \
       "$local_dir" "${HOST}:${node_root}/" </dev/null >/dev/null 2>"${WORK}/rsync.err" || rc=$?
     if (( rc != 0 )); then
       emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=rsync-failed rc=${rc} stderr=$(err_tail "${WORK}/rsync.err")"

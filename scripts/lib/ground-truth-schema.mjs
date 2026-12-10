@@ -14,8 +14,7 @@
  *   refuted                     both boots ran, but the differential did NOT hold
  *
  *   node scripts/lib/ground-truth-schema.mjs --validate <ledger.jsonl>
- *   node scripts/lib/ground-truth-schema.mjs --ledger <ledger.jsonl> --record <json>
- * Exit: 0 ok | 1 invalid record / bad input | 2 unreadable ledger.
+ * Exit: 0 ok | 1 invalid record / bad input | 2 unreadable ledger. Writers use `upsertGroundTruthRecord`.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -142,29 +141,13 @@ export function main(argv = process.argv.slice(2), out = s => process.stdout.wri
       args: argv,
       options: {
         validate: { type: 'string' },
-        ledger: { type: 'string' },
-        record: { type: 'string' },
       },
       strict: true,
     })
-    let result
-    if (values.validate !== undefined) {
-      const { records, rejected } = loadGroundTruthLedger(resolve(values.validate))
-      result = { schema: GROUND_TRUTH_SCHEMA, valid: records.length, rejected }
-      out(`${JSON.stringify(result)}\n`)
-      return rejected.length ? 1 : 0
-    }
-    if (values.record === undefined || values.ledger === undefined)
-      throw fail('pass --validate <jsonl> or --ledger <jsonl> --record <json>')
-    let rec
-    try {
-      rec = JSON.parse(values.record)
-    } catch (err) {
-      throw fail(`--record: invalid JSON (${err.message})`)
-    }
-    result = upsertGroundTruthRecord(resolve(values.ledger), rec)
-    out(`${JSON.stringify(result)}\n`)
-    return 0
+    if (values.validate === undefined) throw fail('pass --validate <jsonl>')
+    const { records, rejected } = loadGroundTruthLedger(resolve(values.validate))
+    out(`${JSON.stringify({ schema: GROUND_TRUTH_SCHEMA, valid: records.length, rejected })}\n`)
+    return rejected.length ? 1 : 0
   } catch (err) {
     process.stderr.write(`ground-truth-schema: ${err.message}\n`)
     return err.exitCode ?? (String(err.code).startsWith('ERR_PARSE_ARGS') ? 1 : 2)

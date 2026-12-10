@@ -494,9 +494,11 @@ describe('next-council-gate CLI', () => {
     const flagged = ['--json', '--skip-telemetry-probe']
     const full = cli(sb, [...flagged, '--coding-councils', '3'])
     assert.equal(full.json.reason, 'council_pipeline_full')
-    const legacy = cli(sb, [...flagged, '--active-councils', '2'])
-    assert.equal(legacy.json.reason, 'council_pipeline_full')
-    assert.equal(legacy.json.signals.codingCouncils, null)
+    for (const retired of ['--active-councils', '--deliberating-councils', '--net-loc-delta']) {
+      const r2 = cli(sb, [...flagged, retired, '2'])
+      assert.notEqual(r2.code, 0, retired)
+      assert.match(r2.stderr, /Unknown option/, retired)
+    }
     assert.equal(r.json.action, 'REFRESH_DATA_FIRST')
     assert.deepEqual(r.json.staleReasons, ['apps_covered_below_min'])
     assert.equal(cli(sb, ['--record-proposal', '{"id":"x","topic":"bad topic!"}']).code, 1)

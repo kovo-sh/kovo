@@ -271,6 +271,15 @@ describe('shift-left diff gate (real process)', { concurrency: true }, () => {
     assert.equal(s.run('--record-finding', '{"file":"x"}').status, 1)
   })
 
+  it('rejects the retired --red-lock / --min-commits flags (exit 1)', () => {
+    const s = sandbox()
+    for (const retired of ['--red-lock', '--min-commits']) {
+      const r = s.run(retired, '5')
+      assert.equal(r.status, 1, retired)
+      assert.match(r.stderr, /Unknown option/)
+    }
+  })
+
   it('exits 2 on a corrupt ledger and never overwrites it', () => {
     const s = sandbox()
     s.commit({ 'src/a.ts': 3 })

@@ -521,15 +521,10 @@ async function loadDeathMap(o, sources) {
   return { report: await buildReport({ runsDir: o.runsDir }), mtimeMs }
 }
 
-/**
- * Council load signals. Split overrides (`--coding-councils` / `--deliberating-councils`) win per
- * counter; a lone legacy `--active-councils` keeps the combined counter (and its combined cap).
- */
+/** Council load signals; a `--coding-councils` override wins over the counted coding councils. */
 function councilLoad(ov, counted) {
-  const legacy = ov.codingCouncils === undefined && ov.deliberatingCouncils === undefined
-  if (legacy && ov.activeCouncils !== undefined) return { activeCouncils: ov.activeCouncils }
   const codingCouncils = ov.codingCouncils ?? counted.codingCouncils
-  const deliberatingCouncils = ov.deliberatingCouncils ?? counted.deliberatingCouncils
+  const { deliberatingCouncils } = counted
   return {
     activeCouncils: codingCouncils + deliberatingCouncils,
     codingCouncils,
@@ -596,8 +591,8 @@ export async function collectSignals(o) {
     ...councilLoad(ov, countCouncils(pri, ledger, nowMs)),
     claudeQuotaWeeklyPct: claudeQuotaWeeklyUsedPct(pool),
     activePlanTitles: pri.plans.filter(p => !p.complete).map(p => `${p.id} ${p.title}`),
-    activeWave0Pct: ov.activeWave0Pct ?? pri.activeWave0Pct,
-    queuedBlueprints: ov.queuedBlueprints ?? pri.queuedBlueprints,
+    activeWave0Pct: pri.activeWave0Pct,
+    queuedBlueprints: pri.queuedBlueprints,
     headroomPct: headlessHeadroomPct(pool),
     hasTelemetry: dm !== null || ledger.lastSweepAt !== null,
     sweepAgeHours: sweepMs === null ? null : round1((nowMs - sweepMs) / HOUR_MS),
@@ -619,7 +614,7 @@ export async function collectSignals(o) {
     repeatPatchEscalations: Array.isArray(pulse?.repeatPatchEscalations)
       ? pulse.repeatPatchEscalations
       : [],
-    netLocDelta: ov.netLocDelta ?? netLocAcrossCouncils(ledger),
+    netLocDelta: netLocAcrossCouncils(ledger),
     councilTrajectory: councilTrajectory(ledger),
     snoozedTopics: pruneSnoozes(ledger.snoozedTopics, nowMs),
     homeNodes: Object.fromEntries(CANONICAL_APPS.map(a => [a, homeNodeFor(topology, a)])),
@@ -673,7 +668,6 @@ const OPTIONS = {
   ledger: { type: 'string', default: join(STATE_DIR, 'next-council-ledger.json') },
   'red-lock': { type: 'string', default: join(GATE_DIR, 'main-red.lock') },
   priorities: { type: 'string', default: join(STATE_DIR, 'priorities.md') },
-  repo: { type: 'string', default: '.' },
   'death-map-json': { type: 'string' },
   'runs-dir': { type: 'string' },
   'pool-json': { type: 'string' },
@@ -681,14 +675,9 @@ const OPTIONS = {
   now: { type: 'string' },
   'skip-telemetry-probe': { type: 'boolean', default: false },
   'non-test-commits-since-sweep': { type: 'string' },
-  'net-loc-delta': { type: 'string' },
-  'active-councils': { type: 'string' },
   'coding-councils': { type: 'string' },
-  'deliberating-councils': { type: 'string' },
   'max-coding-councils': { type: 'string' },
   'max-deliberating-councils': { type: 'string' },
-  'active-wave0-pct': { type: 'string' },
-  'queued-blueprints': { type: 'string' },
   'max-sweep-age-hours': { type: 'string' },
   'max-commits-since-sweep': { type: 'string' },
   'min-apps': { type: 'string' },
@@ -724,12 +713,7 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
       const num = (flag, o) => numFlag(v[flag], `--${flag}`, o)
       const overrides = {
         nonTestCommitsSinceSweep: num('non-test-commits-since-sweep'),
-        netLocDelta: num('net-loc-delta', { min: -Infinity }),
-        activeCouncils: num('active-councils'),
         codingCouncils: num('coding-councils'),
-        deliberatingCouncils: num('deliberating-councils'),
-        activeWave0Pct: num('active-wave0-pct', { int: false }),
-        queuedBlueprints: num('queued-blueprints'),
       }
       const thresholds = Object.fromEntries(
         Object.entries({
@@ -744,7 +728,7 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
       const opt = p => (p === undefined ? undefined : resolve(p))
       const signals = await collectSignals({
         now: v.now,
-        repo: resolve(v.repo),
+        repo: process.cwd(),
         ledgerPath,
         redLockPath: resolve(v['red-lock']),
         prioritiesPath: resolve(v.priorities),

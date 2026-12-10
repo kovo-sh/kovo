@@ -10,8 +10,8 @@
  *   - `scripts/single-read-diet-gate.mjs`: pool status / quota / headroom signals, running-worker registry.
  *
  * Yield order (first match wins):
- *   main_red_lock               `${KOVO_GATE_STATE_DIR:-~/.config/kovo}/main-red.lock` (`--red-lock`) exists
- *   below_threshold             lastAuditedSha reachable AND nonTestCommits < min-commits AND nonTestChangedLoc < min-loc
+ *   main_red_lock               `${KOVO_GATE_STATE_DIR:-~/.config/kovo}/main-red.lock` exists
+ *   below_threshold             lastAuditedSha reachable AND nonTestCommits < 5 AND nonTestChangedLoc < min-loc
  *   worker_registry_unreadable  `${KOVO_STATE_DIR}/worker-registry.json` exists but is not JSON (fail closed)
  *   active_p0_wave              a running non-research worker in that registry
  *   pool_status_unavailable     `--pool-json` / live `pool-scheduler.mjs status --json` failed (fail closed)
@@ -20,8 +20,8 @@
  * The threshold check runs before the cluster checks so an idle diff never pays the live pool probe.
  * `--no-pool-check` skips the registry + pool checks (hermetic tests / manual runs only).
  *
- * Usage: node scripts/shift-left-gate.mts [--json] [--repo p] [--ledger p] [--red-lock p] [--min-commits 5]
- *          [--min-loc 400] [--pool-json p] [--no-pool-check]
+ * Usage: node scripts/shift-left-gate.mts [--json] [--repo p] [--ledger p] [--min-loc 400] [--pool-json p]
+ *          [--no-pool-check]
  *        | --record-finding '<json>' | --mark-audited <sha> [--summary '<json>']
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / git failure.
  */
@@ -353,12 +353,13 @@ function intFlag(raw: string, flag: string): number {
   return n
 }
 
+/** Non-test commits since the last audit that trigger a sweep regardless of changed LOC. */
+const AUDIT_TRIGGER_NON_TEST_COMMITS = 5
+
 const OPTIONS = {
   json: { type: 'boolean', default: false },
   repo: { type: 'string', default: '.' },
   ledger: { type: 'string', default: join(STATE_DIR, 'shift-left-ledger.json') },
-  'red-lock': { type: 'string', default: join(GATE_DIR, 'main-red.lock') },
-  'min-commits': { type: 'string', default: '5' },
   'min-loc': { type: 'string', default: '400' },
   'pool-json': { type: 'string' },
   'no-pool-check': { type: 'boolean', default: false },
@@ -386,8 +387,8 @@ async function main(argv: string[]): Promise<number> {
       result = await evaluateGate({
         repo,
         ledgerPath,
-        redLockPath: resolve(values['red-lock']),
-        minCommits: intFlag(values['min-commits'], '--min-commits'),
+        redLockPath: join(GATE_DIR, 'main-red.lock'),
+        minCommits: AUDIT_TRIGGER_NON_TEST_COMMITS,
         minLoc: intFlag(values['min-loc'], '--min-loc'),
         poolJson: values['pool-json'] ? resolve(values['pool-json']) : null,
         poolCheck: !values['no-pool-check'],

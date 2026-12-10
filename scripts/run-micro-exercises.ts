@@ -4,11 +4,11 @@
  * (`tests/fixtures/micro-exercises/`) through the production engine cell (`src/server/app/run-cell.ts` ->
  * `coding-swarm-coordinator`) and print a compact TP / FP scorecard.
  *
- *   node scripts/run-micro-exercises.ts [--only ex1,ex3 | --exercises ex1,ex3] [--filter <substr>]
+ *   node scripts/run-micro-exercises.ts [--only ex1,ex3] [--filter <substr>]
  *        [--budget 0.25] [--timeout-sec 120] [--no-llm] [--concurrency 6] [--no-stop-on-first-confirm]
  *        [--stream-jsonl <path|->] [--cells-dir <dir>] [--out <scorecard.json>] [--data-dir <dir>]
- *        [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run] [--local | --remote auto|<node> |
- *        --shard-nodes <n1,n2,..>] [--frontier-only | --all] [--graduation-ledger <path>]
+ *        [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run] [--local | --remote auto|<n1,n2,..>]
+ *        [--frontier-only | --all] [--graduation-ledger <path>]
  *   node scripts/run-micro-exercises.ts --reset-graduation [ex1,ex7 | <id>,..] [--graduation-ledger <path>]
  *
  * Exercises are every `MicroExercise[]` exported by `tests/fixtures/micro-exercises/index.ts` (`ex<N>` alias or full
@@ -25,7 +25,7 @@
  * `--cells-dir`, retained for forensics. The first host-kernel confirmation on a VULN twin aborts that cell only; a
  * clean twin always runs to completion / timeout (honest 0-FP). As each exercise settles a `[MICRO_DONE]` line is
  * printed and its JSON record appended to `--stream-jsonl` (`-` = stdout). `--remote auto` shards across the pool's
- * headless nodes, `--remote <node>` / `--shard-nodes` across named ones (never `local`): each shard ships HEAD via
+ * headless nodes, `--remote <n1,n2,..>` across named ones (never `local`): each shard ships HEAD via
  * `pool-scheduler.mjs remote-exec`, re-runs this script with `--local --stream-jsonl -` (profile filter + tier
  * forwarded), re-streaming its records here; an unreachable node fails closed. `--dry-run` only prints the plan.
  *
@@ -195,14 +195,12 @@ function positive(flag: string, raw: string): number {
 
 const VALUE_FLAGS: ReadonlySet<string> = new Set(
   (
-    '--exercises --only --filter --budget --timeout-sec --out --data-dir --profile-filter --concurrency ' +
-    '--stream-jsonl --cells-dir --remote --shard-nodes --capability-tier --graduation-ledger'
+    '--only --filter --budget --timeout-sec --out --data-dir --profile-filter --concurrency ' +
+    '--stream-jsonl --cells-dir --remote --capability-tier --graduation-ledger'
   ).split(' '),
 )
 const BOOL_FLAGS: ReadonlySet<string> = new Set(
-  '--no-llm --local --dry-run --stop-on-first-confirm --no-stop-on-first-confirm --frontier-only --all'.split(
-    ' ',
-  ),
+  '--no-llm --local --dry-run --no-stop-on-first-confirm --frontier-only --all'.split(' '),
 )
 
 function tierFlag(raw = `${LOCAL_LAB_CAPABILITY_TIER}`): CapabilityTier {
@@ -220,10 +218,9 @@ function usage<T>(fn: () => T): T {
 }
 
 function pickExercises(flags: ReadonlyMap<string, string>): MicroExercise[] {
-  if (flags.has('--exercises') && flags.has('--only'))
-    throw new MicroUsageError('--exercises and --only are aliases; pass one')
-  const only = flags.get('--only') ?? flags.get('--exercises')
-  return usage(() => grad.selectExercises(grad.EXERCISE_REGISTRY, only, flags.get('--filter')))
+  return usage(() =>
+    grad.selectExercises(grad.EXERCISE_REGISTRY, flags.get('--only'), flags.get('--filter')),
+  )
 }
 
 /** Resolve a shard node to its ssh host alias via the pool config (the name itself when unlisted). */
@@ -235,17 +232,13 @@ function shardNode(name: string, pool: readonly Partial<MicroShardNode>[]): Micr
 
 function parsePlacement(flags: ReadonlyMap<string, string>, local: boolean): MicroPlacement {
   const remote = flags.get('--remote')
-  const shards = flags.get('--shard-nodes')
-  if (remote !== undefined && shards !== undefined)
-    throw new MicroUsageError('--remote and --shard-nodes are exclusive')
-  if (local && (remote !== undefined || shards !== undefined))
-    throw new MicroUsageError('--local excludes --remote / --shard-nodes')
-  if (remote === undefined && shards === undefined) return { kind: 'local' }
+  if (local && remote !== undefined) throw new MicroUsageError('--local excludes --remote')
+  if (remote === undefined) return { kind: 'local' }
   const nodes = pool.loadPoolConfig()
   const names =
     remote === 'auto'
       ? nodes.filter(n => !n.local && !n.interactive).map(n => n.name)
-      : (shards ?? remote!).split(',').map(s => s.trim())
+      : remote.split(',').map(s => s.trim())
   if (names.length === 0 || names.some(n => n === ''))
     throw new MicroUsageError('no headless shard node (pool config lists none / empty node name)')
   if (new Set(names).size !== names.length) throw new MicroUsageError('duplicate shard node')
@@ -274,8 +267,6 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
     flags.set(flag, value)
     i += 1
   }
-  if (bools.has('--stop-on-first-confirm') && bools.has('--no-stop-on-first-confirm'))
-    throw new MicroUsageError('--stop-on-first-confirm and --no-stop-on-first-confirm conflict')
   if (bools.has('--frontier-only') && bools.has('--all'))
     throw new MicroUsageError('--frontier-only and --all conflict')
   const placement = parsePlacement(flags, bools.has('--local'))
