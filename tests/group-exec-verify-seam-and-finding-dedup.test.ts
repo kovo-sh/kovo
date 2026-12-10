@@ -42,7 +42,6 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../src/server/verify/rpc/verify-rpc.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { listLedgerCapabilities } from './helpers/capability-handles.ts'
 import { eq } from 'drizzle-orm'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -450,8 +449,7 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       ...worker1Outputs,
       ...worker2Outputs,
       JSON.stringify(worker2Proof.exchanges),
-      JSON.stringify(listLedgerCapabilities(storage.capabilityLedger(runId))),
-      JSON.stringify(storage.capabilityLedger(runId).listCausalEdges()),
+      JSON.stringify(storage.capabilityLedger(runId).listNegativeEdges()),
     ].join('\n')
     assert.equal(allSurfaces.includes(RAW_SIGNING_SALT), false, 'Raw signing salt must NEVER leak into LLM/transcript/ledger surfaces')
     assert.equal(allSurfaces.includes('eyJhbGci'), false, 'Raw minted JWT must NEVER leak into LLM/transcript/ledger surfaces')
@@ -672,54 +670,18 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
     t.after(() => { void execution.stop() })
 
     const ledger = storage.capabilityLedger(runId)
-    // Seed Hop 1 + Hop 2 verified causal edges (0 confirmed terminal findings yet!).
-    const seed = ledger.addCapability({
-      capId: 'cap:hop_seed:member_b',
-      kind: 'identity_session',
-      provenance: 'attacker_seed',
-      tenantScope: 'beta',
-      actorPersona: 'member_b',
-      serviceOrigin: origin,
-      surface: 'http',
-      artifactDigest: 'a'.repeat(64),
-      createdAtMs: 1000,
-    })
-    const hop2Cap = ledger.addCapability({
-      capId: 'cap:hop_2:scoped_token',
-      kind: 'scoped_token',
-      promotionStatus: 'capability_only',
-      provenance: 'derived_hop',
-      tenantScope: 'acme',
-      actorPersona: 'member_b',
-      serviceOrigin: origin,
-      surface: 'webhook',
-      artifactDigest: 'b'.repeat(64),
-      createdAtMs: 1010,
-    })
-    ledger.addCausalEdge({
-      preconditionCapIds: [seed.capId],
-      actorContext: { persona: 'member_b', tenantScope: 'acme', serviceOrigin: origin },
-      hopReceiptId: 'hop-2-reach',
-      edgeBindingKind: 'derived_crypto_binding',
-      postconditionCapId: hop2Cap.capId,
-      sourceTimestampMs: 1005,
-      targetTimestampMs: 1010,
-    })
-
+    // One host-verified Hop 2 reach (0 confirmed terminal findings yet!).
     const controller = new FrontierWaveController({ ledger })
-    const hopEvents = ledger.listCausalEdges().map(edge => {
-      const postNode = edge.postconditionCapId ? ledger.getCapability(edge.postconditionCapId) : null
-      return {
-        hopReceiptId: edge.hopReceiptId,
-        branchKey: edge.postconditionCapId ?? edge.edgeId,
-        depth: Math.max(1, edge.preconditionCapIds.length + 1),
-        hostVerified: true,
-        tenantScope: postNode?.tenantScope ?? edge.actorContext.tenantScope ?? 'default_tenant',
-        serviceOrigin: postNode?.serviceOrigin ?? edge.actorContext.serviceOrigin ?? 'unknown',
-        surface: postNode?.surface ?? 'http',
-        ...(postNode ? { capabilityId: postNode.capId } : {}),
-      }
-    })
+    const hopEvents = [{
+      hopReceiptId: 'hop-2-reach',
+      branchKey: 'cap:hop_2:scoped_token',
+      depth: 2,
+      hostVerified: true,
+      tenantScope: 'acme',
+      serviceOrigin: origin,
+      surface: 'webhook' as const,
+      capabilityId: 'cap:hop_2:scoped_token',
+    }]
     const wave1 = controller.evaluateWaveProgress({ completedAssignments: 1, verifiedHopReceipts: hopEvents })
     const expansions1 = wave1.reachDelta.newHopReceiptIds.length
     assert.equal(expansions1, 1, 'New verified HopReceipt must expand frontier reach')

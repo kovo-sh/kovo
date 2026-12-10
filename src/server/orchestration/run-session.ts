@@ -231,7 +231,6 @@ export function openRunSession(
     storage,
     approvedOrigins,
     secrets,
-    personaLedger,
   })
   hydratePersonaLedgerFromStorage(personaLedger, storage, run.id, secrets)
   // Phase 0 is over once the session opens: its captures stay pinned (Tier 0) against later probe churn.

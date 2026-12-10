@@ -70,7 +70,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "c05b673b04afdf11275150bb46866a43a1b793d7aa38bcec46b4c884d67a3e8d"
+      "astFingerprint": "101576a6d68491336a3e9e265bfcb946cdeabd617bef8bc870386910b872bcdf"
     },
     {
       "from": "src/server/subdomain-discovery.ts",
@@ -426,7 +426,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "0540ced5a14de186c17a638f8626be85aefcc1704160b328adaeb9913fa7c452"
+      "astFingerprint": "b1ecf275028039ecf0ca5cea69c6e20e7df8a4d0237a345bc3a23f559ecaad25"
     },
     {
       "from": "src/server/verify-rpc.ts",

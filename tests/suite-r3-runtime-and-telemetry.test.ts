@@ -73,7 +73,7 @@ import type {
 import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { deleteProjectWithActiveGuard, deleteRunWithActiveGuard, Store } from '../src/server/store.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
-import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_CONTEXT_NAME,

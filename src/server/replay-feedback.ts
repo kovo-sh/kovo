@@ -2,32 +2,15 @@
  * Inline replay-verification feedback formatting.
  *
  * Turns a `ReplayVerificationResult` into the bounded, redacted, actionable
- * `InlineVerifyFeedback` an agent uses to repair a spec, plus the `verifyReplaySpecInline`
- * entrypoint that runs one attempt and formats it. Extracted from `replay-verifier.ts` (Cut 3f)
- * so the verifier module only owns the legacy declarative VM. Every public symbol is re-exported
- * from `replay-verifier.ts`, so caller imports are unchanged.
+ * `InlineVerifyFeedback` persisted on the replay spec row (`ExecVerifier.verifyReplaySpecJob`).
  */
 import { maxInlineVerifyRetries } from '../domain.ts'
 import type { InlineVerifyFeedback } from '../domain.ts'
 import type { DeclarativeReplaySpec } from '../replay-spec.ts'
 import type { BrokerExchangeResult } from './boundary/transport/broker.ts'
-import { personaSecrets } from './boundary/custody/vault.ts'
 import { redact, redactJsonValue } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
-import { inconclusiveResult, verifyReplaySpec } from './verify/replay/replay-verifier.ts'
-import type { ReplayVerificationResult, VerifyReplaySpecParams } from './verify/replay/replay-verifier.ts'
-
-export interface VerifyReplaySpecInlineParams extends VerifyReplaySpecParams {
-  findingId?: string
-  attemptCount?: number
-  maxRetries?: number
-  secrets?: readonly NamedSecret[]
-}
-
-export interface InlineReplayVerificationResult {
-  feedback: InlineVerifyFeedback
-  replay: ReplayVerificationResult
-}
+import type { ReplayVerificationResult } from './verify/replay/replay-verifier.ts'
 
 function toStepStatusItem(
   id: string,
@@ -362,42 +345,3 @@ export function buildInlineVerifyFeedback(
   // slipped through and guarantees the persisted feedback never carries live credentials.
   return redactJsonValue(rawFeedback, secrets)
 }
-
-export async function verifyReplaySpecInline(
-  params: VerifyReplaySpecInlineParams,
-): Promise<InlineReplayVerificationResult> {
-  const maxRetries = Math.max(0, params.maxRetries ?? maxInlineVerifyRetries)
-  const maxAttempts = 1 + maxRetries
-  const attemptCount = Math.max(1, params.attemptCount ?? 1)
-  const allSecrets: NamedSecret[] = [
-    ...(params.secrets ?? []),
-    ...(params.grant.secrets ?? []),
-    ...(params.grant.personas ? personaSecrets(params.grant.personas) : []),
-  ]
-
-  if (attemptCount > maxAttempts) {
-    const reason = `Inline verification retry limit reached (maxInlineVerifyRetries=${maxRetries}).`
-    const emptyReplay = inconclusiveResult(reason, [], [], { retryLimitExceeded: true })
-    const feedback = redactJsonValue({
-      verdict: 'inconclusive',
-      controlPassed: false,
-      assertionSummary: {
-        observed: 'retry_limit_exceeded',
-        expected: `<= ${maxAttempts} verification attempts`,
-        reason,
-      },
-      stepStatuses: [],
-      retriesRemaining: 0,
-    } satisfies InlineVerifyFeedback, allSecrets)
-    return { feedback, replay: emptyReplay }
-  }
-
-  const replay = await verifyReplaySpec(params)
-  const finalSecrets: NamedSecret[] = [
-    ...allSecrets,
-    ...(params.broker.getRegisteredSecrets?.() ?? []),
-  ]
-  const feedback = buildInlineVerifyFeedback(params.spec, replay, attemptCount, maxRetries, finalSecrets)
-  return { feedback, replay }
-}
-

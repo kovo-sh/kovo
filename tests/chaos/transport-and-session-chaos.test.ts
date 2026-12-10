@@ -42,7 +42,6 @@ import {
 import { VerifyContext } from '../../worker/kovo_verify/kovo_verify.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { withEnv } from '../helpers/with-env.ts'
-import { listLedgerCapabilities } from '../helpers/capability-handles.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -697,12 +696,11 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
         }
         // Shared contended endpoint: every worker upserts the same row every round (must stay exactly 1 row).
         ops.push(['upsertSharedEndpoint', () => storage.upsertEndpoint({ runId: run.id, origin: ORIGIN_A, method: 'GET', pathTemplate: sharedPath, source: 'surface_probe', riskScore: Math.floor(rng() * 100) })])
-        ops.push(['addCapability', () => {
+        ops.push(['recordNegativeEdge', () => {
           const capId = `cap:hop_w${w}r${round}:tok`
-          storage.capabilityLedger(run.id).addCapability({
-            capId, kind: 'scoped_token', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: `tenant_${w % 3}`,
-            actorPersona: `member_t${w % 3}`, artifactDigest: createHash('sha256').update(capId).digest('hex'), provenance: 'derived_hop',
-            metadata: { fieldName: 'apiKey', endpoint: `/v1/w${w}/records`, method: 'GET', worker: w, round },
+          storage.capabilityLedger(run.id).recordNegativeEdge({
+            preconditionCapIds: [capId], targetSurfaceKey: `GET /v1/w${w}/records`, hypothesisClass: `round_${round}`,
+            falsifiedByExchangeIds: [`ex_w${w}r${round}`], reason: 'control_blocked_cleanly', notes: `worker ${w} round ${round}`,
           })
           capIds.push(capId)
         }])
@@ -720,8 +718,9 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
     const readerLoop = (async () => {
       while (hammering) {
         try {
-          for (const row of reader!.prepare('SELECT metadata_json, parent_hop_receipt_ids_json FROM capability_nodes WHERE run_id = ?').all(run.id) as Array<{ metadata_json: string; parent_hop_receipt_ids_json: string }>) {
-            JSON.parse(row.metadata_json); JSON.parse(row.parent_hop_receipt_ids_json)
+          const negSql = 'SELECT precondition_cap_ids_json AS pre, falsified_by_exchange_ids_json AS ex FROM capability_negative_edges WHERE run_id = ?'
+          for (const row of reader!.prepare(negSql).all(run.id) as Array<{ pre: string; ex: string }>) {
+            JSON.parse(row.pre); JSON.parse(row.ex)
           }
           reader!.prepare('SELECT COUNT(*) AS n FROM broker_exchanges WHERE run_id = ?').get(run.id)
           readerSweeps += 1
@@ -748,9 +747,9 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
     const endpoints = storage.listEndpoints(run.id, { limit: 1000 })
     assert.equal(endpoints.length, WORKERS * ROUNDS * EP_PER_ROUND + 1, 'per-worker endpoints + exactly one shared contended row')
     assert.equal(endpoints.filter(e => e.pathTemplate === sharedPath).length, 1)
-    const caps = listLedgerCapabilities(storage.capabilityLedger(run.id))
-    assert.equal(caps.length, WORKERS * ROUNDS)
-    assert.deepEqual(new Set(caps.map(c => c.capId)), new Set(capIds))
+    const negatives = storage.capabilityLedger(run.id).listNegativeEdges()
+    assert.equal(negatives.length, WORKERS * ROUNDS)
+    assert.deepEqual(new Set(negatives.flatMap(n => n.preconditionCapIds)), new Set(capIds))
 
     // Every written row reads back as valid JSON with the exact fields written.
     for (const id of exchangeIds) {
@@ -767,9 +766,10 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
       assert.equal((JSON.parse(row.resp_headers!) as Record<string, string>)['content-type'], 'application/json')
       assert.ok(Array.isArray(JSON.parse(row.secret_matches!)))
     }
-    for (const c of caps) {
-      assert.equal(c.metadata.endpoint, `/v1/w${String(c.metadata.worker)}/records`)
-      assert.equal(c.capId, `cap:hop_w${String(c.metadata.worker)}r${String(c.metadata.round)}:tok`)
+    for (const n of negatives) {
+      const [, w, round] = /^worker (\d+) round (\d+)$/.exec(n.notes) ?? []
+      assert.equal(n.targetSurfaceKey, `GET /v1/w${w}/records`)
+      assert.deepEqual(n.preconditionCapIds, [`cap:hop_w${w}r${round}:tok`])
     }
     for (const row of storage.client.prepare('SELECT path_template, sink_kinds, tested_classes FROM endpoints WHERE run_id = ?').all(run.id) as Array<Record<string, string>>) {
       const sinks = JSON.parse(row.sink_kinds!) as unknown, tested = JSON.parse(row.tested_classes!) as unknown
