@@ -88,8 +88,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
       o.concurrency = Number(val())
       if (!Number.isInteger(o.concurrency) || o.concurrency < 1)
         throw new Error('--concurrency expects a positive integer')
-    }
-    else if (a === '--close') [o.mode, o.id] = ['close', val()]
+    } else if (a === '--close') [o.mode, o.id] = ['close', val()]
     else if (a === '--by') o.by = val()
     else if (a === '--json') o.json = true
     else if (a === '--state-dir') o.stateDir = resolve(val())
@@ -100,7 +99,9 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   }
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
   if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
-    throw new Error(`${o.mode === 'dispatch' ? '--dispatch-open' : '--replay-errors'} uses --state-dir, not --ledger`)
+    throw new Error(
+      `${o.mode === 'dispatch' ? '--dispatch-open' : '--replay-errors'} uses --state-dir, not --ledger`,
+    )
   o.ledger ||= ledgerPath(o.stateDir)
   return o
 }
@@ -219,7 +220,11 @@ function runReplayChild(o: Opts, p: ReplayPlan, env: NodeJS.ProcessEnv): Promise
   const args = [
     ...['-n', '10', process.execPath, child, 'run', '--repo', o.root],
     ...['--base', p.review.base, '--head', p.review.head, '--state-dir', o.stateDir],
-    ...['--queue-file', reviewQueue, ...p.branches.flatMap(b => ['--branch', `${b.name}=${b.sha}`])],
+    ...[
+      '--queue-file',
+      reviewQueue,
+      ...p.branches.flatMap(b => ['--branch', `${b.name}=${b.sha}`]),
+    ],
   ]
   return new Promise(done => {
     const c = spawn('nice', args, { cwd: o.root, env, stdio: ['ignore', fd, fd] })
@@ -252,7 +257,8 @@ async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
       return 1
     }
   }
-  const results: Array<{ reviewId: string; exit: number | null; state: string; detail: string }> = []
+  const results: Array<{ reviewId: string; exit: number | null; state: string; detail: string }> =
+    []
   let next = 0
   const worker = async () => {
     while (next < plans.length) {
@@ -265,7 +271,8 @@ async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
         ? `verdict=${rv.verdict}`
         : `${rv?.errorClass ?? 'no_outcome'}: ${rv?.reason ?? `child exit ${exit}`}`
       results.push({ reviewId: p.review.reviewId, exit, state: ok ? 'done' : 'error', detail })
-      if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> ${ok ? 'done' : 'error'} ${detail}\n`)
+      if (!o.json)
+        process.stdout.write(`REPLAY ${label(p)} -> ${ok ? 'done' : 'error'} ${detail}\n`)
     }
   }
   await Promise.all(Array.from({ length: Math.min(o.concurrency, plans.length) }, worker))

@@ -103,7 +103,9 @@ const message = (err: unknown): string => String((err as Error)?.message ?? err)
 const nowIso = (): string => new Date().toISOString()
 
 /** Typed `review_error` fields: the CLI login prompt is `auth_missing` (`auth-missing: <first line>`). */
-export function classifyReviewError(reason: string): Pick<ReviewErrorRecord, 'reason' | 'errorClass'> {
+export function classifyReviewError(
+  reason: string,
+): Pick<ReviewErrorRecord, 'reason' | 'errorClass'> {
   if (!isClaudeLoginPrompt(reason)) return { reason, errorClass: 'review_failed' }
   const first = reason.split('\n').find(l => l.trim()) ?? reason
   return { reason: `auth-missing: ${first.trim()}`, errorClass: 'auth_missing' }

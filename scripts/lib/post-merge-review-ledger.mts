@@ -276,7 +276,11 @@ export function reviewBlindness(records: readonly LedgerRecord[]): ReviewBlindne
   if (tail.length === BLIND_ERROR_STREAK && tail.every(r => r.kind === 'review_error'))
     why.push('error_streak')
   const lastDone = outcomes.findLastIndex(r => r.kind === 'review_done')
-  if (outcomes.slice(lastDone + 1).some(r => r.kind === 'review_error' && r.errorClass === 'auth_missing'))
+  if (
+    outcomes
+      .slice(lastDone + 1)
+      .some(r => r.kind === 'review_error' && r.errorClass === 'auth_missing')
+  )
     why.push('auth_missing_since_done')
   const errored = foldLedger(records)
     .reviews.filter(r => r.state === 'error')
