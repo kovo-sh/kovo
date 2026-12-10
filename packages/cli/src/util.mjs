@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
 export class CliError extends Error {
@@ -13,12 +14,56 @@ export class CliError extends Error {
   }
 }
 
-/** Strip anything that looks like a 64-hex session/pairing secret or a bearer value from text. */
+/**
+ * Strip Kovo's own secret shapes (64-hex session/pairing secrets, `kovo_local=` / `bootstrap=` values).
+ * This is only the Kovo-specific base pass of the CLI redactor: any server- or target-derived text must go
+ * through `redactText` (`fix-prompt.mjs`), which also covers headers, auth schemes, JWTs and token shapes.
+ */
 export function redactSecrets(text) {
   return String(text)
     .replace(/\b[0-9a-f]{64}\b/gi, '[redacted]')
     .replace(/(kovo_local=)[^;\s]+/gi, '$1[redacted]')
     .replace(/(bootstrap=)[^&\s]+/gi, '$1[redacted]')
+}
+
+/** Non-secret CLI stack state file in the Kovo home (tag, port, bind, managed file hashes). */
+export const STATE_FILE = 'kovo-cli.json'
+
+/** `<home>/kovo-cli.json` as an object (`{}` when absent or unreadable). */
+export function readState(home) {
+  try {
+    const parsed = JSON.parse(readFileSync(join(home, STATE_FILE), 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * The URL the CLI connects to for a stack bound on `bind:port`, plus the loopback Origin/Host Kovo answers on.
+ * Wildcard/`localhost` binds connect over 127.0.0.1; IPv6 literals are bracketed (`http://[::1]:8000`).
+ */
+export function stackConnection({ bind = '127.0.0.1', port }) {
+  const host = String(bind)
+  const connectHost = host === '0.0.0.0' || host === '::' || host === 'localhost' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
+  return { url: `http://${connectHost}:${port}`, origin: `http://127.0.0.1:${port}` }
+}
+
+/** True for loopback URL hostnames (`127.0.0.0/8`, `[::1]`, `localhost`): the only cleartext-safe cookie targets. */
+export function isLoopbackHostname(hostname) {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
+}
+
+/**
+ * Mirror of the canonical non-terminal run statuses in `src/shared/run-status.ts` (actively executing `running`
+ * + resumable `queued|waiting|paused|budget_paused`). The CLI ships zero-dependency, so the set is literal;
+ * `tests/kovo-cli.test.ts` pins it to `isNonTerminalRunStatus`.
+ */
+export const NON_TERMINAL_RUN_STATUSES = Object.freeze(['running', 'queued', 'waiting', 'paused', 'budget_paused'])
+
+/** `isNonTerminalRunStatus` mirror: the run has not finished (it may still resume and spend budget). */
+export function isNonTerminalRunStatus(status) {
+  return typeof status === 'string' && NON_TERMINAL_RUN_STATUSES.includes(status.trim().toLowerCase())
 }
 
 /**

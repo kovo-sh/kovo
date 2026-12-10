@@ -12,8 +12,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, sta
 import { randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { httpRequest } from './http.mjs'
-import { CliError, redactSecrets } from './util.mjs'
-import { SERVER_FN_METHODS, SERVER_FN_MODULES, decodeNode, encodePayload, serverFnId } from './wire.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { CliError, isLoopbackHostname, readState, stackConnection } from './util.mjs'
+import { SERVER_FNS, decodeNode, encodePayload, serverFnId } from './wire.mjs'
 
 export const DEFAULT_URL = 'http://127.0.0.1:8000'
 export const SESSION_FILE = 'session.json'
@@ -82,12 +83,14 @@ export function normalizeServerUrl(raw) {
 }
 
 /**
- * Resolve the server URL and session token.
- * URL: `--url` > `KOVO_URL` > session.json > fallback (stack-derived) > http://127.0.0.1:8000.
+ * Resolve the server URL and session token for the Kovo home `home`.
+ * URL: `--url` > `KOVO_URL` > session.json > the stack's saved bind/port (`kovo-cli.json`) > http://127.0.0.1:8000.
  * Token: `--token` > `KOVO_TOKEN` > session.json.
  */
-export function resolveConnection(ctx, { url, token, home, fallback } = {}) {
+export function resolveConnection(ctx, { url, token, home }) {
   const session = readSession(ctx, home)
+  const state = readState(home)
+  const fallback = state.port ? stackConnection({ bind: state.bind, port: state.port }) : undefined
   const pick = (...vals) => vals.find(v => typeof v === 'string' && v.trim() !== '')
   const urlSource = url ? '--url' : ctx.env.KOVO_URL ? 'KOVO_URL' : session?.url ? 'session' : fallback?.url ? 'stack' : 'default'
   const rawUrl = pick(url, ctx.env.KOVO_URL, session?.url, fallback?.url, DEFAULT_URL)
@@ -118,7 +121,7 @@ export async function checkHealth(ctx, conn, { timeoutMs = 5_000 } = {}) {
     const res = await request(`${conn.url}/health`, { method: 'GET', headers: { host: hostHeaders(conn).host }, timeoutMs })
     return { ok: res.status === 200, status: res.status }
   } catch (error) {
-    return { ok: false, status: 0, error: redactSecrets(error?.code ?? error?.message ?? String(error)) }
+    return { ok: false, status: 0, error: redactText(error?.code ?? error?.message ?? String(error), { max: 500 }) }
   }
 }
 
@@ -129,15 +132,29 @@ function authHint(status) {
   return undefined
 }
 
-function requireToken(conn) {
+// Contexts already warned about a cleartext owner cookie (one warning per CLI invocation, GC'd with the ctx).
+const warnedCleartextCookie = new WeakSet()
+
+/**
+ * The `kovo_local` owner-session cookie header for `conn`. The owner session is full control of Kovo, so sending
+ * it over cleartext `http://` to a non-loopback host (e.g. `--bind 192.168.1.5`) warns once on stderr.
+ */
+function ownerCookie(ctx, conn) {
   if (!conn.token) {
     throw new CliError(`Not signed in to ${conn.url}.`, { hint: 'Run `kovo login` (or set KOVO_TOKEN) first.' })
   }
+  const target = new URL(conn.url)
+  if (target.protocol === 'http:' && !isLoopbackHostname(target.hostname) && !warnedCleartextCookie.has(ctx)) {
+    warnedCleartextCookie.add(ctx)
+    ctx.err(`[kovo] warning: sending the Kovo owner session over cleartext http:// to non-loopback ${target.host}; `
+      + 'anyone on that network path can capture it. Prefer https:// or an SSH tunnel to 127.0.0.1.')
+  }
+  return `kovo_local=${conn.token}`
 }
 
 /** Authenticated `POST /_kovo/auth/pairing-link` -> one-click 5-minute single-use browser link. */
 export async function mintPairingLink(ctx, conn) {
-  requireToken(conn)
+  const cookie = ownerCookie(ctx, conn)
   const request = ctx.request ?? httpRequest
   const res = await request(`${conn.url}/_kovo/auth/pairing-link`, {
     method: 'POST',
@@ -145,7 +162,7 @@ export async function mintPairingLink(ctx, conn) {
       ...hostHeaders(conn),
       accept: 'application/json',
       'sec-fetch-site': 'same-origin',
-      cookie: `kovo_local=${conn.token}`,
+      cookie,
       'content-length': '0',
     },
     timeoutMs: 10_000,
@@ -163,24 +180,21 @@ export async function mintPairingLink(ctx, conn) {
   return { url: body.url, expiresAt: body.expiresAt, ttlSeconds: body.ttlSeconds }
 }
 
-/**
- * Server functions defined outside `src/actions.ts` (TanStack Start hashes the defining module into the id,
- * so these need their own module path). `triageFindingAction` lives in `src/actions-triage.ts`.
- */
-export const EXTRA_SERVER_FNS = Object.freeze({
-  triageFindingAction: Object.freeze({ module: 'src/actions-triage.ts', method: 'POST' }),
-})
+/** Read-only view of the `SERVER_FNS` entries defined outside `src/actions.ts` (kept for the bundle/MCP tests). */
+export const EXTRA_SERVER_FNS = Object.freeze(
+  Object.fromEntries(Object.entries(SERVER_FNS).filter(([, entry]) => entry.module !== 'src/actions.ts')),
+)
 
-/** `{ id, method, module }` for a known Kovo server function, or `null`. */
+/** `{ id, method, module }` for a known Kovo server function (`SERVER_FNS`), or `null`. */
 export function resolveServerFn(name) {
-  if (Object.hasOwn(SERVER_FN_METHODS, name)) return { id: serverFnId(name), method: SERVER_FN_METHODS[name], module: SERVER_FN_MODULES[name] }
-  const extra = Object.hasOwn(EXTRA_SERVER_FNS, name) ? EXTRA_SERVER_FNS[name] : undefined
-  return extra ? { id: serverFnId(name, extra.module), method: extra.method, module: extra.module } : null
+  if (!Object.hasOwn(SERVER_FNS, name)) return null
+  const { module, method } = SERVER_FNS[name]
+  return { id: serverFnId(name), method, module }
 }
 
 /** Call a Kovo server function by name and return its decoded `result`. */
 export async function rpcCall(ctx, conn, name, data) {
-  requireToken(conn)
+  const cookie = ownerCookie(ctx, conn)
   const fn = resolveServerFn(name)
   if (!fn) throw new CliError(`Unknown Kovo RPC method ${name}.`)
   const { method } = fn
@@ -192,7 +206,7 @@ export async function rpcCall(ctx, conn, name, data) {
     accept: 'application/json',
     'x-tsr-serverfn': 'true',
     'sec-fetch-site': 'same-origin',
-    cookie: `kovo_local=${conn.token}`,
+    cookie,
   }
   let res
   try {
@@ -206,7 +220,7 @@ export async function rpcCall(ctx, conn, name, data) {
       })
   } catch (error) {
     if (error instanceof CliError) throw error
-    throw new CliError(`Cannot reach Kovo at ${conn.url} (${redactSecrets(error?.code ?? error?.message ?? error)}).`, {
+    throw new CliError(`Cannot reach Kovo at ${conn.url} (${redactText(error?.code ?? error?.message ?? error, { max: 200 })}).`, {
       hint: 'Is the stack running? Try `kovo status` or `kovo up`.',
     })
   }
@@ -221,7 +235,7 @@ export async function rpcCall(ctx, conn, name, data) {
   try {
     decoded = decodeNode(JSON.parse(res.text))
   } catch (error) {
-    throw new CliError(`${name}: undecodable Kovo response (HTTP ${res.status}): ${redactSecrets(error?.message ?? error).slice(0, 200)}`, {
+    throw new CliError(`${name}: undecodable Kovo response (HTTP ${res.status}): ${redactText(error?.message ?? error, { max: 200 })}`, {
       hint: res.status === 404 || res.status === 500 ? 'The server may run a different Kovo version; match the CLI to the image tag.' : undefined,
     })
   }
@@ -234,8 +248,9 @@ export async function rpcCall(ctx, conn, name, data) {
   return decoded && typeof decoded === 'object' && 'result' in decoded ? decoded.result : decoded
 }
 
+/** Server error text -> one printable line through the full CLI redactor (headers, auth schemes, JWTs, tokens). */
 function sanitizeMessage(message) {
-  return redactSecrets(String(message ?? 'unknown error')).replace(/[^\x20-\x7e]/g, ' ').slice(0, 500)
+  return redactText(message ?? 'unknown error', { max: 500 }).replace(/[^\x20-\x7e]/g, ' ')
 }
 
 function modelHint(message) {

@@ -198,39 +198,37 @@ export function decodePayload(envelope) {
   return decodeNode(envelope.t)
 }
 
-/** Source modules that define Kovo's `createServerFn` handlers (repo-relative, as hashed by the compiler). */
-export const SERVER_FN_MODULES = Object.freeze({
-  workspaceData: 'src/actions.ts',
-  projectData: 'src/actions.ts',
-  createProject: 'src/actions.ts',
-  addProjectAsset: 'src/actions.ts',
-  runData: 'src/actions.ts',
-  runShellData: 'src/actions.ts',
-  createRun: 'src/actions.ts',
-  commandRun: 'src/actions.ts',
-  downloadReportMarkdown: 'src/actions.ts',
-  exportSarifAction: 'src/actions.ts',
+const fn = (module, method) => Object.freeze({ module, method })
+
+/**
+ * The single registry of Kovo server functions the CLI calls: the repo-relative module that defines each
+ * `createServerFn` handler (TanStack Start hashes it into the id) and the HTTP method it is registered with
+ * (`createServerFn({ method })`). `tests/kovo-cli.test.ts` pins both against the source.
+ */
+export const SERVER_FNS = Object.freeze({
+  workspaceData: fn('src/actions.ts', 'GET'),
+  projectData: fn('src/actions.ts', 'GET'),
+  createProject: fn('src/actions.ts', 'POST'),
+  addProjectAsset: fn('src/actions.ts', 'POST'),
+  runData: fn('src/actions.ts', 'GET'),
+  runShellData: fn('src/actions.ts', 'GET'),
+  createRun: fn('src/actions.ts', 'POST'),
+  commandRun: fn('src/actions.ts', 'POST'),
+  downloadReportMarkdown: fn('src/actions.ts', 'GET'),
+  exportSarifAction: fn('src/actions.ts', 'GET'),
+  triageFindingAction: fn('src/actions-triage.ts', 'POST'),
 })
 
-/** HTTP method each server function is registered with (`createServerFn({ method })`). */
-export const SERVER_FN_METHODS = Object.freeze({
-  workspaceData: 'GET',
-  projectData: 'GET',
-  createProject: 'POST',
-  addProjectAsset: 'POST',
-  runData: 'GET',
-  runShellData: 'GET',
-  createRun: 'POST',
-  commandRun: 'POST',
-  downloadReportMarkdown: 'GET',
-  exportSarifAction: 'GET',
-})
+// Read-only views of `SERVER_FNS` for the bundle/MCP tests that still key on them (no independent entries).
+const project = pick => Object.freeze(Object.fromEntries(Object.entries(SERVER_FNS).map(([name, entry]) => [name, pick(entry)])))
+export const SERVER_FN_MODULES = project(entry => entry.module)
+export const SERVER_FN_METHODS = project(entry => entry.method)
 
 /**
  * Production server-function id: TanStack Start hashes `<repo-relative file>--<var>_createServerFn_handler`
  * with SHA-256 (see `start-compiler/compiler.js#generateFunctionId`).
  */
-export function serverFnId(name, module = SERVER_FN_MODULES[name]) {
+export function serverFnId(name, module = Object.hasOwn(SERVER_FNS, name) ? SERVER_FNS[name].module : undefined) {
   if (!module) throw new Error(`Unknown Kovo server function: ${name}`)
   return createHash('sha256').update(`${module}--${name}_createServerFn_handler`).digest('hex')
 }
