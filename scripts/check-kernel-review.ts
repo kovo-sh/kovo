@@ -67,6 +67,7 @@ import {
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
 import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
+import { gateGitProbe, gateGitRead, GateGitReadError, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 import { partitionEmitEquivalentKernelFiles } from './lib/kernel-emit-equivalence.ts'
 import {
   formatKernelMoveViolations,
@@ -937,20 +938,6 @@ function runKernelMoveVerification(
   })
 }
 
-function runGit(rootDir: string, args: string[]): { ok: boolean; stdout: string } {
-  try {
-    const stdout = execFileSync('git', args, {
-      cwd: rootDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return { ok: true, stdout }
-  } catch {
-    return { ok: false, stdout: '' }
-  }
-}
-
 export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): KernelReviewEvalResult {
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
@@ -993,29 +980,12 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
 
   const range = `${baseRef}..HEAD`
   // --no-renames: a rename must surface BOTH the old (possibly kernel) path and the new path.
-  const nameStatusRes = runGit(rootDir, ['diff', '--no-renames', '--name-status', range])
-  if (!nameStatusRes.ok) {
-    return {
-      ok: false,
-      required: true,
-      manifestSource: manifest.source,
-      sourceLabel: `committed (${range})`,
-      kernelFilesTouched: [],
-      corpusFilesInDiff: [],
-      expeditedOverride: null,
-      cosmeticOverride: null,
-      authorModels: [],
-      reviewedByTrailers: [],
-      acceptedReview: null,
-      bypassCase: null,
-      violations: [`git diff --no-renames --name-status ${range} failed; kernel review gate fails closed`],
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
-  }
+  // Verdict-bearing reads (name-status, log, corpus blobs) throw GateGitReadError; main() exits fail-closed.
+  const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
   const changedFiles: string[] = []
   const addedOrModifiedCorpusFiles: string[] = []
 
-  for (const line of nameStatusRes.stdout.split(/\r?\n/)) {
+  for (const line of nameStatus.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
     const parts = trimmed.split('\t')
@@ -1028,7 +998,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     }
   }
 
-  const logRes = runGit(rootDir, ['log', '--format=%B', range])
+  const commitMessages = gateGitRead(rootDir, ['log', '--format=%B', range])
 
   const corpusFileContents = new Map<string, string>()
   for (const corpusFile of addedOrModifiedCorpusFiles) {
@@ -1041,14 +1011,13 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
         // Fall back to git show HEAD:<file>
       }
     }
-    const showRes = runGit(rootDir, ['show', `HEAD:${corpusFile}`])
-    if (showRes.ok) corpusFileContents.set(corpusFile, showRes.stdout)
+    corpusFileContents.set(corpusFile, gateGitRead(rootDir, ['show', `HEAD:${corpusFile}`]))
   }
 
   const evalRes = evaluateKernelReview({
     changedFiles,
     addedOrModifiedCorpusFiles,
-    commitMessages: logRes.stdout,
+    commitMessages,
     rootDir,
     baseRef,
     headRef: 'HEAD',
@@ -1111,16 +1080,16 @@ interface ScannedCommit {
 
 function resolvePostReviewWindow(rootDir: string, opts: ScanPostReviewsOptions): { args: string[]; label: string } | { error: string } {
   if (opts.since) {
-    const verify = runGit(rootDir, ['rev-parse', '--verify', '--quiet', `${opts.since}^{commit}`])
+    const verify = gateGitProbe(rootDir, ['rev-parse', '--verify', '--quiet', `${opts.since}^{commit}`])
     if (!verify.ok) return { error: `--since ref "${opts.since}" does not resolve to a commit; post-review scan fails closed` }
     return { args: [`${opts.since}..HEAD`], label: `${opts.since}..HEAD` }
   }
   const maxCommits = DEFAULT_POST_REVIEW_SCAN_COMMITS
-  const tag = runGit(rootDir, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
+  const tag = gateGitProbe(rootDir, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
   const tagName = tag.ok ? tag.stdout.trim() : ''
   let covers = ''
   if (tagName) {
-    const count = runGit(rootDir, ['rev-list', '--count', `${tagName}..HEAD`])
+    const count = gateGitProbe(rootDir, ['rev-list', '--count', `${tagName}..HEAD`])
     const sinceTag = count.ok ? Number(count.stdout.trim()) : Number.NaN
     if (Number.isFinite(sinceTag) && sinceTag > maxCommits) {
       return { args: [`${tagName}..HEAD`], label: `${tagName}..HEAD (${sinceTag} commits since latest semver tag)` }
@@ -1133,7 +1102,8 @@ function resolvePostReviewWindow(rootDir: string, opts: ScanPostReviewsOptions):
 /** Reads every tracked `tests/parity/corpus/*.json` at HEAD (git objects, not the working tree). */
 function readCorpusAtHead(rootDir: string): Map<string, { side: string | null; expectedConfirmed: boolean | null; file: string }> {
   const out = new Map<string, { side: string | null; expectedConfirmed: boolean | null; file: string }>()
-  const ls = runGit(rootDir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/parity/corpus'])
+  // Probe: an unreadable corpus listing yields no closures (open reviews stay open = fail closed).
+  const ls = gateGitProbe(rootDir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/parity/corpus'])
   if (!ls.ok) return out
   const files = ls.stdout.split('\n').map(f => f.trim()).filter(isParityCorpusFile)
   if (files.length === 0) return out
@@ -1226,8 +1196,8 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
   })
   const empty = { open: [], closed: [], malformed: [], scannedCommits: 0 }
 
-  if (!runGit(rootDir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok) {
-    if (!runGit(rootDir, ['rev-parse', '--git-dir']).ok) {
+  if (!gateGitProbe(rootDir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok) {
+    if (!gateGitProbe(rootDir, ['rev-parse', '--git-dir']).ok) {
       return done({ ok: false, window: '(none)', ...empty, violations: [`${rootDir} is not a git repository; post-review scan fails closed`] })
     }
     return done({ ok: true, window: '(no commits)', ...empty, violations: [] })
@@ -1235,12 +1205,15 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
   const window = resolvePostReviewWindow(rootDir, opts)
   if ('error' in window) return done({ ok: false, window: '(unresolved)', ...empty, violations: [window.error] })
 
-  const log = runGit(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...window.args])
-  if (!log.ok) {
-    return done({ ok: false, window: window.label, ...empty, violations: [`git log ${window.args.join(' ')} failed; post-review scan fails closed`] })
+  let logText: string
+  try {
+    logText = gateGitRead(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...window.args])
+  } catch (err) {
+    if (!(err instanceof GateGitReadError)) throw err
+    return done({ ok: false, window: window.label, ...empty, violations: [`${err.message}; post-review scan fails closed`] })
   }
   const commits: ScannedCommit[] = []
-  for (const record of log.stdout.split('\0')) {
+  for (const record of logText.split('\0')) {
     const [sha, ct, message] = record.replace(/^\n+/, '').split('\x1f')
     if (!sha || !/^[0-9a-f]{7,64}$/.test(sha.trim())) continue
     commits.push({ sha: sha.trim(), committedAtSec: Number(ct), message: message ?? '' })
@@ -1412,19 +1385,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return exitCode
   }
 
-  const result = checkKernelReviewRepo({
-    rootDir,
-    baseRef,
-    allowCaseIds: allowCaseIds.size > 0 ? allowCaseIds : undefined,
+  return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {
+    const result = checkKernelReviewRepo({ rootDir, baseRef, allowCaseIds: allowCaseIds.size > 0 ? allowCaseIds : undefined })
+    if (json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    } else {
+      const report = `${formatKernelReviewReport(result)}\n`
+      if (result.ok) process.stdout.write(report)
+      else process.stderr.write(report)
+    }
+    return result.ok ? 0 : 1
   })
-  if (json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  } else {
-    const report = `${formatKernelReviewReport(result)}\n`
-    if (result.ok) process.stdout.write(report)
-    else process.stderr.write(report)
-  }
-  return result.ok ? 0 : 1
 }
 
 function resolveMainPath(argv1: string): string {
