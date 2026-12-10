@@ -201,6 +201,12 @@ const FRAMEWORKS: readonly Framework[] = [
   {
     name: 'Rails',
     file: 'app/controllers/invoices_controller.rb',
+    // Ruby has no host-local parser: Gate 1 passes only once the repo's own (vendored, offline) test run passes.
+    extraFiles: {
+      Gemfile: "source 'https://rubygems.org'\n",
+      'vendor/bundle/README': 'vendored gems\n',
+    },
+    testCommand: 'bundle exec rails test',
     source: [
       'class InvoicesController < ApplicationController',
       '  def show',
