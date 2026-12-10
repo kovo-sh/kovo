@@ -416,8 +416,18 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
   const primArt = prim ? credentialArtifact(prim) : null,
     secArt = sec ? credentialArtifact(sec) : null,
     baseArt = base ? credentialArtifact(base) : null
+  // A revocation presented with a wire credential the denied primary holds but the accepted secondary lacks is scoped to
+  // the primary's session (e.g. logout of session B): B's denial never proves a different session A was revoked.
+  const wireKeys = (e: T | undefined): Set<string> =>
+      new Set(
+        e ? credentialComponents(e).flatMap(c => (c.key.startsWith('cap:') ? [] : [c.key])) : [],
+      ),
+    secW = wireKeys(sec),
+    revW = wireKeys(rev),
+    revScopedToPrim = [...wireKeys(prim)].some(k => !secW.has(k) && revW.has(k))
   const secReplaysRevoked =
-    !secArt || secArt === primArt || secArt === baseArt || (!primArt && !baseArt)
+    !revScopedToPrim &&
+    (!secArt || secArt === primArt || secArt === baseArt || (!primArt && !baseArt))
   // The revocation must target the replayed principal: self-service (issued by that principal), or bound to its
   // entity / consumed capability. A revocation-shaped path alone never binds someone else's revocation to this credential.
   const revKey = rev?.entityId?.trim() ?? '',

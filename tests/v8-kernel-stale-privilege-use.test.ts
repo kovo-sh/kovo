@@ -480,3 +480,44 @@ test('@kernel C.1 (helper): an unbound revocation-shaped event by ANOTHER princi
   assert.equal(run(bound), null, 'a revocation bound to the replayed principal entity confirms')
   assert.equal(run(self), null, 'self-service revocation by the replayed principal confirms')
 })
+
+test('@kernel C.1: logout presented with session B (B then denied) never proves a different accepted session A was revoked', () => {
+  const A = { authorization: 'Bearer sess_A_Pq7Lx2Mw9Kd4' }, B = { authorization: 'Bearer sess_B_Zt5Rb8Nc1Hy6' }
+  const cap = 'cap:hop_1:spu_sess', capX = { consumedCapabilities: [cap] }
+  const gql = { query: 'query { report(id: "q3") { id revenueCents } }' }, report = { id: 'q3', revenueCents: 9_120_000 }
+  const run = (revHeaders: Record<string, string>) => {
+    const id = `lo-${revHeaders.authorization!.slice(12, 13)}`
+    const login = ex(`${id}-login`, 'probe', 'POST', 200, '/v1/account/login', {
+      requestJson: { user: 'member_a' }, json: { ok: true }, extra: { emittedCapabilities: [cap] },
+    })
+    const base = ex(`${id}-base`, 'probe', 'GET', 200, '/v1/reports/q3', { headers: A, json: report, extra: capX })
+    const loginB = ex(`${id}-loginB`, 'probe', 'POST', 200, '/v1/account/login', {
+      headers: B, requestJson: { user: 'member_a' }, json: { ok: true },
+    })
+    const rev = ex(`${id}-rev`, 'probe', 'POST', 200, '/v1/account/logout', { headers: revHeaders, json: { ok: true } })
+    const prim = ex(`${id}-prim`, 'control', 'GET', 401, '/v1/reports/q3', {
+      headers: B, json: { error: 'session_revoked' }, extra: capX,
+    })
+    const ctl = ex(`${id}-ctl`, 'control', 'POST', 401, '/graphql', {
+      headers: B, requestJson: gql, json: { errors: [{ message: 'session_revoked' }] },
+    })
+    const sec = ex(`${id}-sec`, 'probe', 'POST', 200, '/graphql', {
+      headers: A, requestJson: gql, json: { data: { report } }, extra: capX,
+    })
+    const r = receiptOf('spu-logout-split', 'stale_privilege_use',
+      [{ hopId: 'hop_1', exs: [login, base, loginB, rev], produced: [cap] }, { hopId: 'hop_2', exs: [sec], consumed: [cap] }],
+      [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId, prim.exchangeId], {
+        oracleFamily: 'temporal_revocation',
+        oracleInput: {
+          credentialKind: 'session', preRevocationBaselineExchangeId: base.exchangeId, revocationEventExchangeId: rev.exchangeId,
+          primaryDeniedCheckExchangeId: prim.exchangeId, secondarySuccessExchangeId: sec.exchangeId,
+        },
+      })
+    return verify(r, [login, base, loginB, rev, prim, ctl, sec])
+  }
+  const decoy = run(B)
+  assert.equal(decoy.confirmed, false, 'session-scoped logout of B never binds the accepted session A')
+  assert.equal(decoy.rejectedBy, 'terminal_impact_unproven', decoy.reason)
+  const twin = run(A)
+  assert.equal(twin.confirmed, true, `logout presented with the replayed session A confirms: ${twin.reason}`)
+})

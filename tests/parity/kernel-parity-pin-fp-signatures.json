@@ -801,6 +801,7 @@
     "s2-unclassified-terminal-gate-neon-fp",
     "single-hop-handle-with-sibling-readback-fp",
     "spu-own-tenant-revoke-regenerated-session-fp",
+    "spu-logout-other-session-split-fp",
     "spu-own-tenant-signed-export-forged-sig-fp",
     "spu-self-minted-own-tenant-token-elevation-fp",
     "spu-session-fixation-relabel-own-scope-fp",
