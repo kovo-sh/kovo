@@ -107,7 +107,7 @@ export interface LabTargetHandle {
 }
 
 export interface LabRunnerOptions {
-  /** Where crash-recovery records live. Defaults to KOVO_LAB_STATE_DIR or <tmp>/kovo-lab-state. */
+  /** Where crash-recovery records live. Defaults to `KovoPaths.labStateDir` (`KOVO_LAB_STATE_DIR`, else `<stateDir>/lab-state`). */
   stateDir?: string
   /** Injectable Docker CLI runner (tests use a deterministic fake). */
   docker?: DockerRunner

@@ -9,6 +9,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
+import { runtimeConfigEnv } from '../core/config/index.ts'
+import { resolveKovoPaths } from '../core/config/kovo-paths.ts'
 import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { assertNever } from '../run-status.ts'
@@ -71,6 +73,10 @@ function checkTsSyntaxSync(
  */
 const CONFLICT_HUNK_RE = /^<{7}(?:[ \t][^\n]*)?\r?\n[\s\S]*?^={7}\r?\n[\s\S]*?^>{7}(?:[ \t]|\r?$)/m
 
+/** Persistent toolchain-deps cache for `kovo.repoExec`: the canonical `<cacheDir>/repo-exec` (never `/tmp`). */
+function repoExecCacheDir(): string {
+  return join(resolveKovoPaths(runtimeConfigEnv()).cacheDir, 'repo-exec')
+}
 /**
  * Deterministic post-patch static sanity check with native parsers only: TS/JS parse (TypeScript compiler), JSON parse,
  * and unresolved git conflict hunks in any modified file. Languages without a host-local parser are verified by the
@@ -354,7 +360,7 @@ export async function verifyPatchApplicability(params: {
           depsSourceDir: repoRoot,
           command: params.testCommand,
           image: backend?.workerImage ?? '',
-          cacheDir: join(tmpdir(), 'kovo-repo-exec-cache'),
+          cacheDir: repoExecCacheDir(),
           registryPolicy: params.registryPolicy,
           ...(signal ? { signal } : {}),
           ...(params.onCounter ? { onCounter: params.onCounter } : {}),
@@ -422,7 +428,7 @@ export async function execOnPatchedRepoCopy(params: {
       depsSourceDir: params.repoRoot,
       command: params.command,
       image: params.image,
-      cacheDir: join(tmpdir(), 'kovo-repo-exec-cache'),
+      cacheDir: repoExecCacheDir(),
       registryPolicy: params.registryPolicy,
       ...(params.signal ? { signal: params.signal } : {}),
       ...(params.onCounter ? { onCounter: params.onCounter } : {}),

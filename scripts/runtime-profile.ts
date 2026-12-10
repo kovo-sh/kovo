@@ -5,7 +5,8 @@
  * Single source of truth for:
  *   - `PRODUCTION_NODE_FLAGS`: matches `package.json` (`start`/`scan`) and `scripts/cli.ts`.
  *   - `buildHermeticTestEnv(tmpDir)`: allowlisted child process environment with isolated
- *     per-file `KOVO_DATA_DIR`, `TMPDIR`, and XDG data/config dirs, stripping ambient
+ *     per-file `KOVO_DATA_DIR`, `TMPDIR`, every `kovo-paths.ts` dir (`KOVO_STATE_DIR` / `KOVO_CACHE_DIR` /
+ *     `KOVO_TMPDIR` / `KOVO_LAB_STATE_DIR`), and XDG data/config/state dirs, stripping ambient
  *     `KOVO_*`, `OPENROUTER_*`, proxy vars, and other host leaks unless explicitly allowlisted.
  */
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
@@ -78,8 +79,13 @@ export function buildHermeticTestEnv(
   env.TMPDIR = childTmp
   env.TMP = childTmp
   env.TEMP = childTmp
+  env.KOVO_TMPDIR = childTmp
+  env.KOVO_STATE_DIR = join(resolvedTmp, 's')
+  env.KOVO_CACHE_DIR = join(resolvedTmp, 'c')
+  env.KOVO_LAB_STATE_DIR = join(resolvedTmp, 's', 'lab-state')
   env.XDG_DATA_HOME = join(resolvedTmp, 'xdg-d')
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
+  env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')
   env.NODE_OPTIONS = options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS
 
   if (options.extraEnv) {
@@ -116,6 +122,9 @@ export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix = '
   mkdirSync(join(dir, 't'), { recursive: true, mode: 0o700 })
   mkdirSync(join(dir, 'xdg-d'), { recursive: true, mode: 0o700 })
   mkdirSync(join(dir, 'xdg-c'), { recursive: true, mode: 0o700 })
+  mkdirSync(join(dir, 'xdg-s'), { recursive: true, mode: 0o700 })
+  mkdirSync(join(dir, 's', 'lab-state'), { recursive: true, mode: 0o700 })
+  mkdirSync(join(dir, 'c'), { recursive: true, mode: 0o700 })
   return dir
 }
 

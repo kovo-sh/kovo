@@ -62,6 +62,7 @@ ENV NODE_ENV=production \
     PORT=8000 \
     KOVO_LISTEN_HOST=0.0.0.0 \
     KOVO_DATA_DIR=/data \
+    KOVO_STATE_DIR=/data/state \
     KOVO_APP_ROOT=/app \
     KOVO_WORKER_IMAGE=${KOVO_WORKER_IMAGE} \
     KOVO_POSTHOG_KEY=${KOVO_POSTHOG_KEY} \

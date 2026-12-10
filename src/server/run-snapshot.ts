@@ -28,6 +28,7 @@ import { isTerminalStepStatus } from '../step-status.ts'
 import { redactJsonValue } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
 import type { Store } from './store.ts'
+import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
 
 export const SNAPSHOT_SCHEMA_VERSION = 1
 export const SNAPSHOT_ARTIFACT_REGISTRY_VERSION = 1
@@ -509,7 +510,7 @@ export function copySnapshotDatabase(input: {
   const target = resolve(input.targetDir)
   rmSync(target, { recursive: true, force: true })
   mkdirSync(target, { recursive: true, mode: 0o700 })
-  mkdirSync(join(target, 'credentials'), { recursive: true, mode: 0o700 })
+  mkdirSync(kovoCredentialsDir(target), { recursive: true, mode: 0o700 })
   const source = join(resolve(input.snapshotDir), 'kovo.sqlite')
   if (!existsSync(source)) throw new SnapshotError('SNAPSHOT_NOT_FOUND', `no kovo.sqlite in ${input.snapshotDir}`)
   const databasePath = join(target, 'kovo.sqlite')
@@ -669,7 +670,7 @@ export function rebindPersonaCredentials(
   for (const row of personaRows) {
     const credential = byHandle.get(row.handle)
     if (!credential) continue
-    const path = join(storage.directory, 'credentials', row.credentialId)
+    const path = join(kovoCredentialsDir(storage.directory), row.credentialId)
     // A stale session file would be trusted on resume; remove it so login really re-runs.
     rmSync(`${path}.session`, { force: true })
     writeFileSync(path, JSON.stringify({ v: 1, email: credential.email, password: credential.password }), { mode: 0o600 })

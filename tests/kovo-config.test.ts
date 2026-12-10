@@ -12,6 +12,7 @@ import {
   resolveSafetyConfig,
   TARGET_LOAD_ENV_KEYS,
 } from '../src/server/core/config/index.ts'
+import { resolveKovoDataDir } from '../src/server/core/config/kovo-paths.ts'
 import type { ConfigKeyKind } from '../src/server/core/config/schema.ts'
 import {
   isLocalLabEnabled,
@@ -84,7 +85,11 @@ describe('KovoConfig schema', () => {
     const config = loadKovoConfig({})
     assert.equal(config.safety.allowLocalLab, false)
     assert.deepEqual(config.safety.allowedPorts, [])
-    assert.equal(config.safety.dataDir, '.kovo')
+    assert.equal(
+      config.safety.dataDir,
+      resolveKovoDataDir({}),
+      'dataDir default comes from kovo-paths',
+    )
     assert.equal(config.safety.dockerHost, null)
     assert.deepEqual(config.operational.targetLoad, {})
   })

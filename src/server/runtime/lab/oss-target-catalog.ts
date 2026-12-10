@@ -19,8 +19,9 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
 
 /** Physical read bound on a cohort manifest. */
 const MAX_OSS_MANIFEST_BYTES = 1_048_576
@@ -246,9 +247,9 @@ export function ossFactoryLedgerKey(repo: string, sha: string): string {
   return `${repo.toLowerCase()}@${sha.toLowerCase()}`
 }
 
-/** `${stateDir:-~/.config/kovo}/oss-factory-ledger.json`. */
+/** `${stateDir:-<KovoPaths.stateDir>}/oss-factory-ledger.json` (resolver honors `KOVO_STATE_DIR` + path profile). */
 export function defaultOssFactoryLedgerPath(stateDir?: string): string {
-  return join(stateDir || join(homedir(), '.config', 'kovo'), 'oss-factory-ledger.json')
+  return join(stateDir || resolveKovoPaths(runtimeConfigEnv()).stateDir, 'oss-factory-ledger.json')
 }
 
 /** Load the dedupe ledger; a missing file is empty, an oversized or malformed one fails closed. */

@@ -15,11 +15,10 @@
  * chain `-registry` -> `-reaper` -> `ContainerSupervisor` (option resolution, label scans, recovery).
  */
 import { existsSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
 import {
   LAB_LABELS,
   LAB_PATHS,
-  LAB_STATE_DIR_ENV,
   runDocker,
   safeRemoveLabTempDir,
   validateLabRunId,
@@ -42,7 +41,6 @@ import { ContainerSupervisorReaper, dockerArgvBatches, isMissingContainerError }
 import { errorText } from './container-supervisor-registry.ts'
 import { isDockerProxyDeniedError, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { resolveKovoTmpDir } from '../lab/lab-runner-repo-sandbox.ts'
 import { currentPidNamespace, normalizeDockerLabel, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   labRunRecordPath,
@@ -79,8 +77,7 @@ export const DEFAULT_LAB_FOREIGN_OWNER_TTL_MS = 30 * 60_000
 
 /** Directory holding crash-recovery records; owner-only, disk-backed (never tmpfs), never inside the repo. */
 export function labStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env[LAB_STATE_DIR_ENV]?.trim()
-  return configured && isAbsolute(configured) ? configured : join(resolveKovoTmpDir(), 'kovo-lab-state')
+  return resolveKovoPaths(env).labStateDir
 }
 
 /**

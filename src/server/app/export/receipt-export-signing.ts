@@ -12,6 +12,7 @@ import type {
   ReceiptBundleAlgorithm,
   ReceiptSigningKeyPair,
 } from './receipt-export-types.ts'
+import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 
 const RECEIPT_SIGNING_KEY_FILE = 'receipt-signing.ed25519.pem'
 const RECEIPT_SIGNING_PUB_FILE = 'receipt-signing.ed25519.pub.pem'
@@ -61,7 +62,7 @@ function readValidatedReceiptSigningKey(
  * workspace UUIDs or other public identifiers.
  */
 export function loadOrCreateReceiptSigningKeyPair(storage: Store): ReceiptSigningKeyPair {
-  const credDir = join(storage.directory, 'credentials')
+  const credDir = kovoCredentialsDir(storage.directory)
   mkdirSync(credDir, { recursive: true, mode: 0o700 })
   chmodSync(credDir, 0o700)
   const privateKeyPath = join(credDir, RECEIPT_SIGNING_KEY_FILE)

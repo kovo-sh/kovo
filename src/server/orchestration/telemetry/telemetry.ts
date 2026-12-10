@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { egressFetch } from '../../boundary/egress/gateway.ts'
+import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
 import { countTerminalRuns, deleteStoreSetting, readStoreSetting, writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
 import type { StoreSettingsClient } from '../../storage/repos/telemetry-settings.ts'
 
@@ -256,7 +257,7 @@ function kovoVersion(env: TelemetryEnv): string {
   return VERSION_RE.test(raw) ? raw : (VERSION_CORE_RE.exec(raw)?.[0] ?? 'dev')
 }
 function deploymentMode(env: TelemetryEnv): 'docker' | 'local' {
-  return env.KOVO_DATA_DIR === '/data' || existsSync('/.dockerenv') ? 'docker' : 'local'
+  return resolveKovoDataDir(env) === '/data' || existsSync('/.dockerenv') ? 'docker' : 'local'
 }
 function osPlatform(): string {
   return ['linux', 'darwin', 'win32'].includes(process.platform) ? process.platform : 'other'

@@ -18,7 +18,6 @@ export {
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_BASE_URL,
   DEFAULT_GITHUB_MAX_AUTO_SELECT,
-  DEFAULT_GITHUB_PAT_PATH,
   cancelGithubDeviceFlow,
   classifyGithubPatKind,
   clearGithubPat,

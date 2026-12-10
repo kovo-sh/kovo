@@ -117,7 +117,6 @@ export {
   LAB_PROXY_IMAGE_DEFAULT,
   LAB_PROXY_IMAGE_ENV,
   LAB_PROXY_SCRIPT,
-  LAB_STATE_DIR_ENV,
   buildLabContainerRunArgs,
   buildLabNetworkCreateArgs,
   buildLabProxyRunArgs,

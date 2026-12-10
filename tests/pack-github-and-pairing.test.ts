@@ -29,7 +29,6 @@ import { createKovoLocalServer } from '../scripts/serve.ts'
 import {
   cancelGithubDeviceFlow,
   clearGithubPat,
-  DEFAULT_GITHUB_PAT_PATH,
   defaultSelectedRepoNames,
   getGithubAuthStatus,
   getGithubPatStatus,
@@ -43,7 +42,7 @@ import {
   startGithubDeviceFlow,
   syncGithubRepos,
 } from '../src/server/remediation/github-connector.ts'
-import { resolveFreshGithubCredential } from '../src/server/github-auth.ts'
+import { getDefaultGithubPatPath, resolveFreshGithubCredential } from '../src/server/github-auth.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 describe('GitHub device-flow connection (formerly v7-github-device-flow)', () => {
@@ -527,8 +526,8 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
     const dataDir = tempDataDir('kovo-gh-pat-')
     const rawToken = 'github_pat_11EXAMPLE_VAULT_TOKEN_SECRET_9876543210'
     try {
-      // Before save: resolve falls back to DEFAULT_GITHUB_PAT_PATH
-      assert.equal(resolveGithubPatPath(dataDir), DEFAULT_GITHUB_PAT_PATH)
+      // Before save: resolve falls back to the per-call fixture path
+      assert.equal(resolveGithubPatPath(dataDir), getDefaultGithubPatPath())
 
       // Save writes <dataDir>/credentials/github.pat with 0700 dir and 0600 file
       const saved = saveGithubPat(dataDir, `  ${rawToken}\n`)
@@ -581,7 +580,7 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
       const cleared = clearGithubPat(dataDir)
       assert.equal(cleared.cleared, true)
       assert.equal(existsSync(patPath), false)
-      assert.equal(resolveGithubPatPath(dataDir), DEFAULT_GITHUB_PAT_PATH)
+      assert.equal(resolveGithubPatPath(dataDir), getDefaultGithubPatPath())
       assert.equal(JSON.stringify(cleared).includes(classicToken), false)
       assert.equal(cleared.status.source === 'vault', false)
 
