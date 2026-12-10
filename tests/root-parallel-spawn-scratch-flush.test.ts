@@ -83,7 +83,12 @@ async function batchCounters(names: readonly string[]): Promise<{
 }
 
 test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers splits it', async () => {
-  const fan = await batchCounters(['spawn_worker', 'spawn_worker', 'spawn_worker', 'message_worker'])
+  const fan = await batchCounters([
+    'spawn_worker',
+    'spawn_worker',
+    'spawn_worker',
+    'message_worker',
+  ])
   assert.equal(fan.counts.get('tool_batch.parallel'), 1)
   assert.equal(fan.counts.get('tool_batch.single') ?? 0, 0)
   assert.deepEqual(fan.order, ['c0', 'c1', 'c2', 'c3'], 'results commit in call-index order')
@@ -103,7 +108,11 @@ test('Root prompts fan out lease-first over the shared plane pointers, with no s
   })
   assert.match(brief, /several spawn_worker calls in ONE turn launch concurrently/)
   assert.match(brief, /idle worker slots = max_children - active_children/)
-  for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt', '/kovo-shared/surface/'])
+  for (const pointer of [
+    '/kovo-shared/repo-tree.md',
+    '/kovo-shared/repo-files.txt',
+    '/kovo-shared/surface/',
+  ])
     assert.ok(brief.includes(pointer), pointer)
   assert.ok(brief.includes(LIVE_WIRE_SCOUT_LINE))
   assert.doesNotMatch(brief, /probe and prove directly/)
@@ -120,7 +129,10 @@ test('Root prompts fan out lease-first over the shared plane pointers, with no s
     'root',
   )
   assert.doesNotMatch(root, /probe and prove directly/)
-  assert.ok(!root.includes(WORKER_WORKFLOW_LINE), 'no solo probe-first workflow line in the Root head')
+  assert.ok(
+    !root.includes(WORKER_WORKFLOW_LINE),
+    'no solo probe-first workflow line in the Root head',
+  )
   assert.match(root, /fan them out to parallel sub-workers/)
   assert.match(SESSION_OPENING_TAIL.root, /\/kovo-shared\/repo-files\.txt/)
   assert.doesNotMatch(SESSION_OPENING_TAIL.root, /probe live with kovo-run/)
