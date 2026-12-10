@@ -44,12 +44,18 @@
     "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
+    "src/server/core/budgets/run-safety-budgets-swarm.ts::PRE_SWARM_STAGE_DEADLINE_STOP_REASON",
+    "src/server/core/budgets/run-safety-budgets-swarm.ts::PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON",
+    "src/server/core/budgets/run-safety-budgets-swarm.ts::resolvePreSwarmStageDeadlines",
+    "src/server/core/budgets/run-safety-budgets-swarm.ts::resolvePreSwarmWallclockCeiling",
+    "src/server/core/budgets/run-safety-budgets-workload.ts::withPrepassRequestCeiling",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
+    "src/server/core/ports/run-graph.ts::countSeamCounter",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/cve-broker.ts::parseDependencyManifests",
@@ -62,15 +68,33 @@
     "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
     "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
     "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
+    "src/server/engine/autorize-handoff.ts::AUTORIZE_UNREACHED_REJECTION",
+    "src/server/engine/autorize-handoff.ts::autorizeDifferentialLeads",
+    "src/server/engine/autorize-handoff.ts::unreachedAnomalyDossiers",
+    "src/server/engine/autorize-replay.ts::AUTORIZE_POOL_CONCURRENCY",
+    "src/server/engine/autorize-replay.ts::AUTORIZE_REPLAY_COUNTERS",
+    "src/server/engine/autorize-replay.ts::executeAutorizeReplay",
+    "src/server/engine/autorize-replay.ts::mapAutorizePool",
+    "src/server/engine/autorize-replay.ts::resolveAutorizePoolConcurrency",
+    "src/server/engine/engine-contracts.ts::matrixSweepStopLabel",
+    "src/server/engine/finding-narrative.ts::UNAUTHENTICATED_PROOF_VULN_CLASS",
+    "src/server/engine/finding-narrative.ts::brokerExchangeRowInput",
+    "src/server/engine/finding-narrative.ts::clampAtBoundary",
+    "src/server/engine/finding-narrative.ts::classifyKernelActors",
+    "src/server/engine/finding-narrative.ts::composeKernelFindingNarrative",
+    "src/server/engine/finding-narrative.ts::isAuthzVulnClass",
+    "src/server/engine/finding-narrative.ts::kernelFindingVulnClass",
+    "src/server/engine/finding-narrative.ts::kernelReceiptShape",
+    "src/server/engine/finding-narrative.ts::linkReceiptExchangeIds",
+    "src/server/engine/finding-narrative.ts::replayStepRoles",
+    "src/server/engine/finding-narrative.ts::replayTranscriptExchangesOf",
+    "src/server/engine/finding-narrative.ts::sentenceCase",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/seed-surface.ts::armedRunSeedSurface",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
     "src/server/engine/tools/verify-finding.ts::executeVerifyFinding",
-    "src/server/engine/verify-reject-leads.ts::factLogExchangeResolver",
-    "src/server/engine/verify-reject-leads.ts::settleV9RejectedVerify",
-    "src/server/engine/verify-reject-leads.ts::settleVerifyFindingRejection",
-    "src/server/engine/verify-reject-leads.ts::v9RejectCode",
+    "src/server/engine/tools/verify-finding.ts::isAuthzVerifyFindingOracle",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
     "src/server/github-auth.ts::resolveGithubPatPath",
     "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
@@ -85,12 +109,7 @@
     "src/server/oracle-invariants.ts::clearRegisteredCanaryMarkers",
     "src/server/oracle-invariants.ts::registerCanaryMarkers",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
-    "src/server/orchestration/run-session-pre-swarm.ts::PreSwarmStream",
-    "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmConfirm",
-    "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmSweep",
-    "src/server/orchestration/run-session-pre-swarm.ts::resolveMatrixSweepSlotStop",
-    "src/server/orchestration/run-session-pre-swarm.ts::runSessionPreSwarmStage",
-    "src/server/orchestration/run-session-pre-swarm.ts::startAsyncPreSwarmStream",
+    "src/server/orchestration/plane1-persona-attribution.ts::attributePlane1Personas",
     "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
     "src/server/proof-tools.ts::proofToolNames",
@@ -101,6 +120,8 @@
     "src/server/remediation/patch-workflow.ts::summarizeCompositePatchClosure",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
+    "src/server/run-safety-budgets.ts::MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON",
+    "src/server/run-safety-budgets.ts::resolveMatrixSweepConfirmReserveMs",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
@@ -131,6 +152,10 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
+    "src/server/verify/adjudicator/verify-quiesce-custody.ts::brokerVerifyQuiesceCustody",
+    "src/server/verify/adjudicator/verify-quiesce-custody.ts::verifyWindowTelemetry",
+    "src/server/verify/adjudicator/verify-quiesce-custody.ts::verifyWindowUncertain",
+    "src/server/verify/adjudicator/verify-quiesce-custody.ts::withVerifyQuiesceCustody",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::AUTH_QUERY_KEYS",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::ECONOMIC_CONSERVATION_CLASSES",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::EMAIL_VAL_RE",
@@ -155,6 +180,9 @@
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::slugifyChainId",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::stepClaimedDelta",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
+    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
+    "src/server/verify/inline/role-premise-coverage.ts::classifyExchangePremiseCoverage",
+    "src/server/verify/leads/reject-lattice.ts::finalRbacPremiseRejectCode",
     "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",
     "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
@@ -209,6 +237,36 @@
       "expires": "2026-12-23"
     },
     {
+      "key": "src/server/core/budgets/run-safety-budgets-swarm.ts::PRE_SWARM_STAGE_DEADLINE_STOP_REASON",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-swarm.ts::PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-swarm.ts::resolvePreSwarmStageDeadlines",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-swarm.ts::resolvePreSwarmWallclockCeiling",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-workload.ts::withPrepassRequestCeiling",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
@@ -243,6 +301,12 @@
       "owner": "bitter-lesson-purge",
       "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/run-graph.ts::countSeamCounter",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
     },
     {
       "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
@@ -311,6 +375,132 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/engine/autorize-handoff.ts::AUTORIZE_UNREACHED_REJECTION",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-handoff.ts::autorizeDifferentialLeads",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-handoff.ts::unreachedAnomalyDossiers",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-replay.ts::AUTORIZE_POOL_CONCURRENCY",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-replay.ts::AUTORIZE_REPLAY_COUNTERS",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-replay.ts::executeAutorizeReplay",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-replay.ts::mapAutorizePool",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/autorize-replay.ts::resolveAutorizePoolConcurrency",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/engine-contracts.ts::matrixSweepStopLabel",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::brokerExchangeRowInput",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::clampAtBoundary",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::classifyKernelActors",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::composeKernelFindingNarrative",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::isAuthzVulnClass",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::kernelFindingVulnClass",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::kernelReceiptShape",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::linkReceiptExchangeIds",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::replayStepRoles",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::replayTranscriptExchangesOf",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::sentenceCase",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/engine/finding-narrative.ts::UNAUTHENTICATED_PROOF_VULN_CLASS",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
       "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
       "owner": "agents/c21-w1b-swarm-cutover",
       "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
@@ -341,28 +531,10 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/engine/verify-reject-leads.ts::factLogExchangeResolver",
-      "owner": "bitter-lesson-purge",
-      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/engine/verify-reject-leads.ts::settleV9RejectedVerify",
-      "owner": "dlv-w0-extract-host-tenancy-helpers",
-      "ticket": "DEL-LEGACY-VERIFY-52K",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/engine/verify-reject-leads.ts::settleVerifyFindingRejection",
-      "owner": "bitter-lesson-purge",
-      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/engine/verify-reject-leads.ts::v9RejectCode",
-      "owner": "dlv-w0-extract-host-tenancy-helpers",
-      "ticket": "DEL-LEGACY-VERIFY-52K",
-      "expires": "2027-01-15"
+      "key": "src/server/engine/tools/verify-finding.ts::isAuthzVerifyFindingOracle",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
     },
     {
       "key": "src/server/graph-coordinator.ts::decideNext",
@@ -413,39 +585,9 @@
       "expires": "2026-12-17"
     },
     {
-      "key": "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmConfirm",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmSweep",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/orchestration/run-session-pre-swarm.ts::PreSwarmStream",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/orchestration/run-session-pre-swarm.ts::resolveMatrixSweepSlotStop",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/orchestration/run-session-pre-swarm.ts::runSessionPreSwarmStage",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/orchestration/run-session-pre-swarm.ts::startAsyncPreSwarmStream",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "key": "src/server/orchestration/plane1-persona-attribution.ts::attributePlane1Personas",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
     },
     {
@@ -465,6 +607,18 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::resolveMatrixSweepConfirmReserveMs",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
     },
     {
       "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -549,6 +703,30 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/verify/adjudicator/verify-quiesce-custody.ts::brokerVerifyQuiesceCustody",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/adjudicator/verify-quiesce-custody.ts::verifyWindowTelemetry",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/adjudicator/verify-quiesce-custody.ts::verifyWindowUncertain",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/adjudicator/verify-quiesce-custody.ts::withVerifyQuiesceCustody",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
     },
     {
       "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::AUTH_QUERY_KEYS",
@@ -687,6 +865,24 @@
       "owner": "blfa-w0a-kill-trace-compiler-entry",
       "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-coverage.ts::classifyExchangePremiseCoverage",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/leads/reject-lattice.ts::finalRbacPremiseRejectCode",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
     },
     {
       "key": "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",

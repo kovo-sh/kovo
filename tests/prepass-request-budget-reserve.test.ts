@@ -1,6 +1,5 @@
-// Class-level guard: deterministic pre-investigator stages (Phase-0 + the $0-LLM pre-swarm Autorize replay over the
-// CapturedWireVault) can never exhaust a run's `budgetRequests` before the agentic investigator takes a turn.
-// Regression shape: org-in-a-box Layer 2 (250 un-deployed monolith `/api/mono/moduleNNN/:id` frames, budget 800).
+// Class-level guard: deterministic pre-investigator stages can never exhaust a run's `budgetRequests` before the
+// agentic investigator takes a turn (the registered prepass ceiling reserves the agent's share).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -8,94 +7,8 @@ import {
   resolvePrepassRequestCeiling,
   withPrepassRequestCeiling,
 } from '../src/server/run-safety-budgets.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  executeAutorizeReplay,
-  type AutorizeReplayTransport,
-} from '../src/server/engine/autorize-replay.ts'
-import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import { resolveMatrixSweepSlotStop } from '../src/server/orchestration/run-session-pre-swarm.ts'
-import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
 
-const ORIGIN = 'http://127.0.0.1:4777'
 const RUN_BUDGET = 800
-const STATIC_ROUTES = 250
-const PRINCIPALS: GridPrincipal[] = [
-  {
-    id: 'org-a:owner',
-    tenantId: 'org-a',
-    role: 'owner',
-    privilegeTier: 'high',
-    authState: 'active',
-    multiTenant: false,
-  },
-  {
-    id: 'org-b:owner',
-    tenantId: 'org-b',
-    role: 'owner',
-    privilegeTier: 'high',
-    authState: 'active',
-    multiTenant: false,
-  },
-]
-/** Phase-0 captures: one entity-bound detail frame plus the 250-module monolith surface, recorded straight into the vault. */
-function seededVault(): CapturedWireVault {
-  const vault = new CapturedWireVault()
-  const paths = [
-    '/api/projects/1001',
-    ...Array.from(
-      { length: STATIC_ROUTES },
-      (_, i) => `/api/mono/module${String(i).padStart(3, '0')}/1001`,
-    ),
-  ]
-  for (const [i, path] of paths.entries()) {
-    const frame = vault.record({
-      origin: ORIGIN,
-      method: 'GET',
-      path,
-      requestHeaders: { accept: 'application/json' },
-      responseStatus: 200,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: '{"id":"1001","ok":true}',
-      personaLabel: 'org-a:owner',
-      hostExchangeId: `ex_phase0_${i}`,
-    })
-    assert.ok(frame, `vault records ${path}`)
-  }
-  return vault
-}
-
-function seededLedger(): PersonaObjectLedger {
-  const ledger = new PersonaObjectLedger({ principals: PRINCIPALS })
-  for (const [resourceId, tenant] of [
-    ['1001', 'org-a'],
-    ['2002', 'org-b'],
-  ] as const) {
-    ledger.record({
-      resourceId,
-      entityKind: 'project',
-      ownerPersona: `${tenant}:owner`,
-      tenant,
-      role: 'owner',
-      fieldName: 'id',
-      mintSource: 'resource_harvest',
-      origin: ORIGIN,
-    })
-    // Real-run shape: resource samples keyed on a generic `id` (e.g. `/api/me`) hydrate an `id`-kind entry.
-    ledger.record({
-      resourceId: tenant === 'org-a' ? '101' : '202',
-      entityKind: 'id',
-      ownerPersona: `${tenant}:owner`,
-      tenant,
-      role: 'owner',
-      fieldName: 'id',
-      mintSource: 'resource_harvest',
-      origin: ORIGIN,
-    })
-  }
-  return ledger
-}
 
 test('prepass ceiling: half of budgetRequests, the rest always reserved; unlimited budgets have no ceiling', () => {
   assert.deepEqual(resolvePrepassRequestCeiling({ runBudgetRequests: RUN_BUDGET }), {
@@ -140,94 +53,4 @@ test('withPrepassRequestCeiling: host stop wins, trips once at the ceiling with 
   assert.deepEqual(withPrepassRequestCeiling({ stage: 'x' }), {})
   const upstream = (): string | null => null
   assert.equal(withPrepassRequestCeiling({ stage: 'x', shouldStop: upstream }).shouldStop, upstream)
-})
-
-/**
- * The agentic RunSession pre-investigator order: the shared pre-swarm Plane-1 Autorize stage replays the vault under
- * the pre-investigator slot stop (as `runSessionPreSwarmStage` wires it); whatever it leaves is the agent's reserve.
- */
-async function runPrepass(phase0Spent: number) {
-  let spent = phase0Spent,
-    monoSends = 0
-  const events: string[] = []
-  const runStop = () => (spent >= RUN_BUDGET ? ('timed_out' as const) : null)
-  const onEvent = (kind: string) => {
-    events.push(kind)
-  }
-  const replayTransport: AutorizeReplayTransport = async req => {
-    spent += 1
-    const path = req.pathAndQuery
-    let status = 200
-    let body = '{"ok":true}'
-    if (path.startsWith('/api/mono/')) {
-      monoSends += 1
-      status = 404
-      body = '{}'
-    }
-    return {
-      status,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: body,
-      hostExchangeId: `ex_${spent}`,
-    }
-  }
-  const personaLedger = seededLedger(),
-    vault = seededVault()
-  const personas = new Map<string, ResolvedPersona>(
-    PRINCIPALS.map(p => [
-      p.id,
-      {
-        id: p.id,
-        handle: p.id,
-        tenantRef: p.tenantId,
-        originAllowlist: [ORIGIN],
-      } as unknown as ResolvedPersona,
-    ]),
-  )
-  const slot = resolveMatrixSweepSlotStop({
-    runStop,
-    deadlineMs: Number.POSITIVE_INFINITY,
-    now: Date.now,
-    budgetRequests: RUN_BUDGET,
-    spentRequests: () => spent,
-    onEvent,
-  })
-  await executeAutorizeReplay({
-    vault,
-    personaLedger,
-    principals: PRINCIPALS,
-    personas,
-    allowedOrigins: [ORIGIN],
-    transport: replayTransport,
-    shouldStop: slot.shouldStop,
-  })
-  return { spent, monoSends, replayEndSpent: spent, events }
-}
-
-test('prepass: 250 captured /:id frames + budgetRequests 800 never exhaust the run before the investigator', async () => {
-  const out = await runPrepass(238) // the org-in-a-box Phase-0 spend
-  const { ceiling, reservedForAgent } = resolvePrepassRequestCeiling({
-    runBudgetRequests: RUN_BUDGET,
-  })!
-  assert.ok(out.spent < RUN_BUDGET, `spent=${out.spent}`)
-  // a slot may finish its in-flight variant/anon/victim arms after the ceiling trips
-  assert.ok(out.replayEndSpent <= ceiling + 4, `pre-investigator spend=${out.replayEndSpent}`)
-  assert.ok(
-    RUN_BUDGET - out.replayEndSpent >= reservedForAgent - 4,
-    'agentic reserve intact when the investigator starts',
-  )
-  assert.ok(out.monoSends > 0, 'the replay runs until the ceiling, not zero')
-  assert.ok(
-    out.events.includes('run.prepass_request_ceiling'),
-    'the ceiling, not the vault size, stops the replay',
-  )
-})
-
-test('prepass: a Phase-0 that already used the pre-investigator share leaves the replay 0 requests', async () => {
-  const ceiling = resolvePrepassRequestCeiling({ runBudgetRequests: RUN_BUDGET })!.ceiling
-  const out = await runPrepass(ceiling)
-  assert.ok(out.events.includes('run.prepass_request_ceiling'), 'structured ceiling event emitted')
-  assert.equal(out.monoSends, 0)
-  assert.ok(out.replayEndSpent <= ceiling + 4, `pre-investigator spend=${out.replayEndSpent}`)
-  assert.ok(out.spent < RUN_BUDGET, `spent=${out.spent}`)
 })

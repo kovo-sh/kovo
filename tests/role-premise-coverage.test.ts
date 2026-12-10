@@ -1,11 +1,10 @@
 /**
  * Structural role-premise coverage (`role-premise-coverage.ts`): the GraphQL placeholder binder, the policy operation index
- * (`op_guarded | op_guarded_unbindable | op_unguarded | op_unbound`), and the final `premise_not_applicable` settlement of an RBAC premise miss on an
- * operation the policy model extracted without a restricting guard (control vs. variant; guarded / unbound stay premise gaps).
+ * (`op_guarded | op_guarded_unbindable | op_unguarded | op_unbound`), and the reject lattice's final `premise_not_applicable`
+ * code for an RBAC premise miss on an operation the policy model extracted without a restricting guard.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { settleVerifyFindingRejection } from '../src/server/engine/verify-reject-leads.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
 import {
@@ -177,49 +176,11 @@ const terminal: RecordedRequestExchange = {
   status: 200,
   timestampMs: 1,
 }
-function settle(oracle: string, code: string, recorded: RecordedRequestExchange[] = [terminal]) {
-  const reports: Array<Record<string, unknown>> = []
-  const settled = settleVerifyFindingRejection(
-    {
-      report: r => {
-        reports.push(r as unknown as Record<string, unknown>)
-      },
-    },
-    null,
-    { oracle, terminalExchangeId: 'hx_probe' },
-    { verified: false, mode: 'A', failureCode: code, rejectedBy: `kernel:${oracle}` },
-    ['hx_probe'],
-    recorded,
-    buildPolicyOperationIndex(MODEL),
-  )
-  return { settled, status: reports[0]?.status }
-}
-
-test('verify_finding settlement: RBAC premise miss on an unguarded operation is final; guarded / other oracles stay gaps', () => {
-  const unguarded = settle('intra_tenant_rbac_bfla', 'missing_role_restriction_premise')
-  assert.deepEqual(
-    [
-      unguarded.settled?.reason,
-      unguarded.settled?.rejectClass,
-      unguarded.settled?.premiseCoverage,
-      unguarded.status,
-    ],
-    ['premise_not_applicable', 'refuted', 'op_unguarded', 'no_issue_found'],
-  )
+test('exchange coverage: guarded / unguarded operations classify from the policy index; no index is op_unbound', () => {
+  const index = buildPolicyOperationIndex(MODEL)
+  assert.equal(classifyExchangePremiseCoverage(terminal, index), 'op_unguarded')
   const guardedEx = { ...terminal, method: 'DELETE', pathAndQuery: '/api/projects/4021' }
-  const guarded = settle('intra_tenant_rbac_bfla', 'missing_role_restriction_premise', [guardedEx])
-  assert.deepEqual(
-    [
-      guarded.settled?.reason,
-      guarded.settled?.rejectClass,
-      guarded.settled?.premiseCoverage,
-      guarded.status,
-    ],
-    ['missing_role_restriction_premise', 'premise_gap', 'op_guarded', 'needs_follow_up'],
-  )
-  const tenancy = settle('tenancy_canary', 'missing_role_restriction_premise')
-  assert.equal(tenancy.settled?.premiseCoverage, undefined)
-  assert.equal(tenancy.settled?.rejectClass, 'premise_gap')
+  assert.equal(classifyExchangePremiseCoverage(guardedEx, index), 'op_guarded')
   assert.equal(classifyExchangePremiseCoverage(terminal, null), 'op_unbound')
 })
 

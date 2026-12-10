@@ -9,7 +9,7 @@
  *
  * Hermetic loopback proofs (generic `/api/gql` app, vulnerable vs. enforced clean twin, 0 FP):
  *   5. leaky `createItem` (unique `name` + `slug`) confirms in <= 2 privileged sends/round; clean twin 0 FP;
- *   6. `deleteOneGroup` (already-consumed id) settles as `preflight_privileged_control_rejected` / `glue` / `needs_follow_up`;
+ *   6. `deleteOneGroup` (already-consumed id) fails closed unsent as `privileged_control_rejected` (`glue` reject class);
  *   7. `assignRoleToMember` (already assigned) fails closed as `privileged_control_rejected` in 1 send;
  *   8. repeatable `editProviderConfig` preserves leaky confirmation and clean twin rejection;
  *   9. rejection details name the replaying persona + decoded outcome, and a camelCase unique-name conflict whose
@@ -21,10 +21,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import {
-  factLogExchangeResolver,
-  settleVerifyFindingRejection,
-} from '../src/server/engine/verify-reject-leads.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { markerSwapControl } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
@@ -688,7 +684,7 @@ test('loopback: leaky createItem (unique name + slug) confirms in <= 2 privilege
   )
 })
 
-test('loopback: deleteOneGroup on consumed id settles as preflight_privileged_control_rejected / glue / needs_follow_up', async t => {
+test('loopback: deleteOneGroup on consumed id fails closed unsent as privileged_control_rejected (glue reject class)', async t => {
   const delQ = 'mutation DeleteOneGroup($id: ID!) { deleteOneGroup(id: $id) { id } }'
   const steps = [
     gqlStep('org_a_admin', delQ, () => ({ id: 'grp_pre_1' })),
@@ -715,23 +711,7 @@ test('loopback: deleteOneGroup on consumed id settles as preflight_privileged_co
   )
   assert.match(String(run.out.reason), /as org_a_admin would consume the probe target/)
 
-  const reports: Array<{ status?: string; proofGapReason?: string }> = []
-  const settled = settleVerifyFindingRejection(
-    { report: entry => reports.push(entry) },
-    null,
-    { oracle: RBAC, terminalExchangeId: run.terminalExchangeId },
-    run.out,
-    run.cited,
-    [],
-    null,
-    factLogExchangeResolver(run.log),
-  )
-  assert.ok(settled)
-  assert.equal(settled.reason, 'preflight_privileged_control_rejected')
-  assert.equal(settled.rejectClass, 'glue')
   assert.equal(classifyKernelRejectCode('preflight_privileged_control_rejected'), 'glue')
-  assert.equal(reports[0]?.status, 'needs_follow_up')
-  assert.equal(reports[0]?.proofGapReason, 'glue:preflight_privileged_control_rejected')
 
   const twin = await runWsVerify(t, { enforce: true }, steps, 'deleteOneGroup')
   assert.equal(twin.out.verified, false, JSON.stringify(twin.out))
