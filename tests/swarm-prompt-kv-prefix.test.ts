@@ -54,10 +54,12 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
   const a = buildWorkerSystemPrompt(
     runtime(runA.origin, 'owner-a', ['bola', 'run_a_only_oracle'], true),
     runA.target,
+    'child',
   )
   const b = buildWorkerSystemPrompt(
     runtime(runB.origin, 'member-b', ['run_b_only_oracle'], false),
     runB.target,
+    'child',
   )
 
   test('two runs share a byte-identical >= 4 KB prefix before the first target / origin string', () => {
@@ -104,7 +106,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
     ]
     for (const [field, make] of drops) {
       assert.throws(
-        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target),
+        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target, 'child'),
         new RegExp(`missing required worker facts: ${field.replace('.', '\\.')}$`),
         field,
       )

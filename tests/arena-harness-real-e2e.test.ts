@@ -400,6 +400,7 @@ it('the real worker lists multiple repo paths and rejects operands outside the r
   let turns = 0
   try {
     await runMinimalCodingWorker({
+      role: { kind: 'child', mode: 'verify', brief: '' } as const,
       rt,
       board,
       llm: {

@@ -126,7 +126,7 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
   for (const caps of CAPABILITY_MATRIX) {
     test(`shared worker (${label(caps)}): bash + kovo-run only`, () => {
       const rt = fakeRuntime(caps)
-      const prompt = buildWorkerSystemPrompt(rt as never, TARGET)
+      const prompt = buildWorkerSystemPrompt(rt as never, TARGET, 'child')
       const offered = names(CODING_SWARM_TOOLS)
       assert.deepEqual(unbacked(prompt, offered), [])
       assert.ok(mentions(prompt, 'kovo-run'))

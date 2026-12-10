@@ -209,6 +209,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
   dirs.push(root)
   const started = Date.now()
   const r = await runMinimalCodingWorker({
+    role: { kind: 'child', mode: 'verify', brief: '' } as const,
     rt: workerRuntime(delays),
     llm,
     board: new SwarmBoard(() => {}),

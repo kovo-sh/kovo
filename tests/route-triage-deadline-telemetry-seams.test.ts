@@ -217,6 +217,7 @@ describe('non-prove shell turns advance explores_since_prove', () => {
       },
     }
     const r = await runMinimalCodingWorker({
+      role: { kind: 'child', mode: 'verify', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

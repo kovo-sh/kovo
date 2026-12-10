@@ -38,13 +38,13 @@ export type SwarmSessionRole =
   | {
       readonly kind: 'root'
       readonly orchestrator: RootOrchestrator
-      /** The Root's assignment (`renderRootBrief`), appended after its opening facts in every session. */
+      /** The Root's assignment (`renderRootBrief`), closing its opening facts in every (checkpoint-reset) session. */
       readonly brief: string
     }
   | {
       readonly kind: 'child'
       readonly mode: RootWorkerMode
-      /** The full, untruncated Root brief (`renderRootWorkerBrief`), appended after its opening facts. */
+      /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
       readonly brief: string
     }
 

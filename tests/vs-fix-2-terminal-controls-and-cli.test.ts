@@ -153,6 +153,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-vs-fix-2-'))
     try {
       await runMinimalCodingWorker({
+        role: { kind: 'child', mode: 'verify', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),

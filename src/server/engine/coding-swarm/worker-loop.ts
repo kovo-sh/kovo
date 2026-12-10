@@ -378,10 +378,10 @@ class MinimalCodingWorker {
   }
 
   /**
-   * Fresh-session opening turn, bounded by the registered brief budget: the run-shared plane facts (the observed
-   * surface is published there first), then sibling board events (and, on a checkpoint resume, this worker's own
-   * events + last reasoning) newest-first within their share of the budget. Every drop is counted and stays readable
-   * in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
+   * Fresh-session opening turn: the run-shared plane facts (the observed surface is published there first), then
+   * sibling board events (and, on a checkpoint resume, this worker's own events + last reasoning) newest-first within
+   * their share of the registered brief budget, then the role's full, untruncated brief. Every drop is counted and
+   * stays readable in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
    */
   private async openingUser(cp?: CheckpointBrief): Promise<string> {
     const { board, workerId, area, scratchDir, rt } = this.o
@@ -421,7 +421,7 @@ class MinimalCodingWorker {
       const reasoning = (cp.reasoning || '(none)').split('\n')
       parts.push(await this.brief('Last reasoning:', reasoning, spare / 4, cp.path, 'reasoning'))
     }
-    return [...head, ...parts, tail].filter(Boolean).join('\n\n')
+    return [...head, ...parts, tail, this.o.role.brief].filter(Boolean).join('\n\n')
   }
 
   /**
@@ -457,7 +457,6 @@ class MinimalCodingWorker {
     await this.append({ role: 'system', content: this.systemPrompt })
     const meta = checkpoint ? { metadata: { checkpointReset: this.checkpointResets } } : undefined
     await this.append({ role: 'user', content: await this.openingUser(checkpoint) }, meta)
-    await this.append({ role: 'user', content: this.o.role.brief }, { metadata: { brief: true } })
   }
 
   /** Independent calls of a turn dispatch concurrently; spill + append run in call-index order. */

@@ -337,6 +337,7 @@ describe('runMinimalCodingWorker (shared by every Solo-Lead / Coordinator worker
     admitTurn: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
+    role: { kind: 'child', mode: 'verify', brief: '' } as const,
     ...extra,
   })
 
