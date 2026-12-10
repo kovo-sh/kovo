@@ -28,6 +28,7 @@ import type {
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
   MIN_CALLER_ATTESTATION_NONCE_CHARS,
   type ScopedBrowserRuntime,
@@ -105,7 +106,7 @@ export interface CreateProveBrowserApiOptions {
   readonly onCapturedExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
   /** Canonical approved origins; a relative `url` resolves against the first. */
   readonly allowedOrigins: readonly string[]
-  /** Persona handles the round may drive. */
+  /** Configured persona handles the round may drive (unauthenticated aliases resolve to `anonymous`). */
   readonly personas: readonly string[]
   readonly custody: ProveBrowserCustody
   /** Round cancellation: aborting tears down any open browser lease. */
@@ -314,15 +315,33 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     return abs.href
   }
 
+  /**
+   * `kovo.http` parity (`dispatchPersonaOf`): a configured round persona passes as-is, an explicit unauthenticated
+   * alias canonicalises to {@link ANONYMOUS_PERSONA} (no vault entry => the browser grant attaches zero credentials),
+   * and any other handle fails closed before a lease opens.
+   */
+  const drivablePersona = (persona: unknown, usage: string): string => {
+    if (typeof persona === 'string') {
+      if (personas.has(persona)) return persona
+      if (canonicalPersonaId(persona) === ANONYMOUS_PERSONA) return ANONYMOUS_PERSONA
+    }
+    const valid = [...new Set([...personas, ANONYMOUS_PERSONA])].sort().join(', ')
+    return misuse(
+      `persona must be a round persona handle (valid: ${valid})`,
+      usage,
+      'browser_persona_denied',
+    )
+  }
+
   const resolve = (
     persona: unknown,
     url: unknown,
     usage: string,
   ): { persona: string; href: string } => {
-    if (typeof persona !== 'string' || !personas.has(persona)) {
-      misuse('persona must be one of the round persona handles', usage, 'browser_persona_denied')
+    return {
+      persona: drivablePersona(persona, usage),
+      href: custody.resolveUrl(resolveUrl(url, usage)),
     }
-    return { persona, href: custody.resolveUrl(resolveUrl(url, usage)) }
   }
 
   /** Drive one navigation; an armed one is recorded on the round with the host attestor's own counters. */
