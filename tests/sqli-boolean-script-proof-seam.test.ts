@@ -28,9 +28,13 @@ import type {
 import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import { NON_AUTHZ_ORACLE_FAMILY } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import {
+  BOOLEAN_DIFF_EXAMPLE_ARGS,
   BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-  shapeDifferentialArgs,
 } from '../src/server/verify/inline/differential-arg-shaping.ts'
+import {
+  canonicalArmRequest,
+  validateBooleanDiffArgs,
+} from '../src/server/verify/inline/prove-arg-schemas.ts'
 import { normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
   VERIFY_NONCE_HEADER,
@@ -269,13 +273,15 @@ async function runScript(twin: Twin, steps: ScriptStep) {
 }
 
 /** Flash attempt #8/#28 shape: a request-shaped `booleanBase` plus path-less `{ json }` arms. */
-const requestShapedBase: ScriptStep = async rpc => {
+/** Canonical template form: one concrete JSON template + the slot the host renders base / true / false into. */
+const templateSlot: ScriptStep = async rpc => {
   await rpc('prove.differential', {
     mode: 'boolean',
-    booleanBase: { persona: PERSONA, method: 'POST', path: FILTER, json: filterBody('10') },
-    baseline: { json: filterBody('{{boolBase}}') },
-    control: { json: filterBody('{{boolTrue}}') },
-    variant: { json: filterBody('{{boolFalse}}') },
+    persona: PERSONA,
+    method: 'POST',
+    path: FILTER,
+    template: { json: filterBody('10') },
+    slot: 'body.payload.0.values.0',
   })
 }
 
@@ -323,50 +329,37 @@ describe('sqli_boolean hints never teach an AuthZ helper', () => {
   })
 })
 
-describe('prove.boolean_or_timing_diff arm shaping and diagnostics', () => {
-  test('missing arms name the received keys, the aliases and the exact example', () => {
-    const out = shapeDifferentialArgs({
-      persona: PERSONA,
-      leafPath: 'payload.0.values.0',
-      controlArm: 'arm-handle',
-    })
+describe('prove.booleanDiff strict canonical intake and diagnostics', () => {
+  test('unknown fields name the field, the canonical fields and the canonical example', () => {
+    const out = validateBooleanDiffArgs(
+      { persona: PERSONA, leafPath: 'payload.0.values.0', controlArm: 'arm-handle' },
+      'http://127.0.0.1:1',
+    )
     assert.equal(out.ok, false)
     if (out.ok) return
-    assert.ok(
-      out.error.startsWith(
-        'prove_boolean_or_timing_diff (ctx.prove.booleanDiff / timingDiff) requires `control` and `variant`',
-      ),
-    )
-    assert.ok(
-      out.error.slice(0, 200).includes('got keys [persona, leafPath, controlArm]'),
-      out.error.slice(0, 200),
-    )
-    assert.ok(out.error.includes('trueArm') && out.error.includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE))
+    assert.equal(out.code, 'invalid_prove_args')
+    assert.ok(out.message.includes('"leafPath"'), out.message)
+    assert.ok(out.message.includes('canonical fields: mode, control, variant'), out.message)
+    assert.ok(out.canonicalExample.includes('ctx.prove.booleanDiff'))
   })
 
-  test('aliases, shared top-level request fields, request wrappers and bare JSON-body arms shape into full POST arms', () => {
+  test('arm aliases, request wrappers, request-shaped booleanBase and bare JSON-body arms are rejected', () => {
     const shapes: Record<string, unknown>[] = [
-      {
-        method: 'POST',
-        path: FILTER,
-        persona: PERSONA,
-        control: filterBody('a'),
-        variant: filterBody('b'),
-      },
+      { method: 'POST', path: FILTER, control: filterBody('a'), variant: filterBody('b') },
       {
         booleanBase: { persona: PERSONA, method: 'POST', path: FILTER },
-        trueArm: { json: filterBody('a') },
-        falseArm: { json: filterBody('b') },
+        control: { json: filterBody('a') },
+        variant: { json: filterBody('b') },
       },
+      { path: FILTER, trueArm: { json: filterBody('a') }, falseArm: { json: filterBody('b') } },
       {
         request: { persona: PERSONA, method: 'POST', url: FILTER },
-        controlArm: { json: filterBody('a') },
-        probeArm: { json: filterBody('b') },
+        control: { json: filterBody('a') },
+        variant: { json: filterBody('b') },
       },
       {
         control: {
           request: { persona: PERSONA, method: 'POST', path: FILTER, json: filterBody('a') },
-          valuePath: 'x',
         },
         variant: {
           request: { persona: PERSONA, method: 'POST', path: FILTER, json: filterBody('b') },
@@ -378,25 +371,45 @@ describe('prove.boolean_or_timing_diff arm shaping and diagnostics', () => {
       },
     ]
     for (const [i, shape] of shapes.entries()) {
-      const out = shapeDifferentialArgs(shape)
-      assert.equal(out.ok, true, `shape ${i}`)
-      if (!out.ok) continue
-      for (const [arm, value] of [
-        ['control', 'a'],
-        ['variant', 'b'],
-      ] as const) {
-        const n = normalizeArmTarget('http://127.0.0.1:1', out.args[arm])
-        assert.equal(n.method, 'POST', `shape ${i} ${arm}`)
-        assert.equal(n.path, FILTER, `shape ${i} ${arm}`)
-        assert.equal(n.persona, PERSONA, `shape ${i} ${arm}`)
-        assert.deepEqual(
-          JSON.parse(String(n.body)),
-          filterBody(value),
-          `shape ${i} ${arm}: JSON body is never dropped`,
-        )
+      const out = validateBooleanDiffArgs(shape, 'http://127.0.0.1:1')
+      assert.equal(out.ok, false, `shape ${i}`)
+      if (!out.ok) assert.equal(out.code, 'invalid_prove_args', `shape ${i}`)
+    }
+  })
+
+  test('shared top-level request and full arms validate into identical POST arms with JSON bodies', () => {
+    const full = (v: string) => ({
+      persona: PERSONA,
+      method: 'POST',
+      path: FILTER,
+      json: filterBody(v),
+    })
+    for (const shape of [
+      {
+        method: 'POST',
+        path: FILTER,
+        persona: PERSONA,
+        booleanBase: '10',
+        control: { json: filterBody('{{boolTrue}}') },
+        variant: { json: filterBody('{{boolFalse}}') },
+      },
+      { booleanBase: '10', control: full('{{boolTrue}}'), variant: full('{{boolFalse}}') },
+    ]) {
+      const out = validateBooleanDiffArgs(shape, 'http://127.0.0.1:1')
+      if (!out.ok) assert.fail(out.message)
+      for (const arm of [out.canonical.control, out.canonical.variant]) {
+        const n = normalizeArmTarget('http://127.0.0.1:1', canonicalArmRequest(arm))
+        assert.equal(n.method, 'POST')
+        assert.equal(n.path, FILTER)
+        assert.equal(n.persona, PERSONA)
         assert.equal((n.headers as Record<string, string>)['content-type'], 'application/json')
       }
+      assert.equal(out.canonical.differingParam, 'body:payload[0].values[0]')
     }
+    assert.equal(
+      validateBooleanDiffArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS }, 'http://127.0.0.1:1').ok,
+      true,
+    )
   })
 
   test('path-less arms without a shared route fail with the accepted target keys and the received key names', () => {
@@ -413,9 +426,9 @@ describe('prove.boolean_or_timing_diff arm shaping and diagnostics', () => {
 describe('sqli_boolean script proofs over the real verify RPC seam', () => {
   test('Flash arm shapes reach the host executor and mint a stamped boolean pair (query_differential kernel custody confirms the vulnerable twin, rejects the clean twin)', async () => {
     const shapes: Array<[string, ScriptStep]> = [
-      ['request-shaped booleanBase + { json } arms', requestShapedBase],
+      ['template + slot', templateSlot],
       [
-        'top-level request + bare JSON-body arms',
+        'top-level request + { json } arms',
         async rpc => {
           await rpc('prove.differential', {
             mode: 'boolean',
@@ -423,9 +436,9 @@ describe('sqli_boolean script proofs over the real verify RPC seam', () => {
             path: FILTER,
             persona: PERSONA,
             booleanBase: '10',
-            baseline: filterBody('{{boolBase}}'),
-            control: filterBody('{{boolTrue}}'),
-            variant: filterBody('{{boolFalse}}'),
+            baseline: { json: filterBody('{{boolBase}}') },
+            control: { json: filterBody('{{boolTrue}}') },
+            variant: { json: filterBody('{{boolFalse}}') },
           })
         },
       ],
@@ -466,7 +479,7 @@ describe('sqli_boolean script proofs over the real verify RPC seam', () => {
         `${label}: host-stamped arms reach the query_differential kernel`,
       )
     }
-    const clean = (await runScript('clean', requestShapedBase)).results.at(-1)!
+    const clean = (await runScript('clean', templateSlot)).results.at(-1)!
     assert.notEqual(
       (clean.result?.kernelCustody as { confirmed?: boolean } | undefined)?.confirmed,
       true,
@@ -476,7 +489,7 @@ describe('sqli_boolean script proofs over the real verify RPC seam', () => {
   })
 
   test('claim-less JSON-body POST script settles claims_missing and relays the class hint', async () => {
-    const vuln = await runScript('vulnerable', requestShapedBase)
+    const vuln = await runScript('vulnerable', templateSlot)
     assert.equal(vuln.proof.verdict.reason, 'claims_missing')
     assert.equal(
       vuln.proof.verdict.usageHint,

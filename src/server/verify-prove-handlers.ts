@@ -67,10 +67,9 @@ import {
   computeExprRejectionReason,
   injectionExpressionIntent,
   isNonAuthzDifferentialClass,
-  shapeDifferentialArgs,
-  shapeInjectionArgs,
   type DifferentialRoundStop,
 } from './verify/inline/differential-arg-shaping.ts'
+import { differentialIntake, injectionIntake } from './verify/inline/prove-arg-intake.ts'
 
 export type {
   ProveHandlerHost,
@@ -92,9 +91,9 @@ export async function handleProveDifferential(
   const rawMode: 'boolean' | 'timing' = rawArgs.mode === 'timing' ? 'timing' : 'boolean'
   const expanded = expandCapturedDifferential(host, rawArgs, rawMode)
   if (!expanded.ok) return expanded.response
-  const shaped = shapeDifferentialArgs(expanded.args)
-  if (!shaped.ok) throw new Error(shaped.error)
-  const args = shaped.args
+  const intake = differentialIntake(host, expanded, rawMode)
+  if (!intake.ok) return intake.response
+  const args = intake.args
   const mode: 'boolean' | 'timing' = args.mode === 'timing' ? 'timing' : 'boolean'
   const session = typeof args.session === 'string' && args.session ? args.session : `diff-${mode}`
   const message = typeof args.message === 'string' && args.message ? args.message : undefined
@@ -330,18 +329,23 @@ export async function handleProveInjection(
 ): Promise<unknown> {
   const expanded = expandCapturedInjection(host, rawArgs)
   if (!expanded.ok) return expanded.response
-  const shaped = shapeInjectionArgs(expanded.args) // arm aliases + shared request fields + bare-object arms (one shape table)
-  if (!shaped.ok) throw new Error(shaped.error)
-  const args = shaped.args
+  const intake = injectionIntake(host, expanded) // strict canonical schema (prove-arg-schemas.ts)
+  if (!intake.ok) return intake.response
+  const args = intake.args
   const rawControl = args.control,
     rawProbe = args.probe
   const session = typeof args.session === 'string' && args.session ? args.session : 'injection-diff'
-  const expectedRaw = args.expectedOutput ?? args.expected_output
-  const workerExpected = typeof expectedRaw === 'string' ? expectedRaw.trim() : ''
-  const rawFamily = String(args.expressionFamily ?? args.expression_family ?? '')
+  const expectedRaw = args.expectedOutput
+  // Any worker-chosen marker (string or not) stays fail-closed: it never confirms, only `worker_chosen_marker_rejected`.
+  const workerExpected =
+    expectedRaw === undefined
+      ? ''
+      : (typeof expectedRaw === 'string' ? expectedRaw : JSON.stringify(expectedRaw)).trim() ||
+        'expectedOutput'
+  const rawFamily = String(args.expressionFamily ?? '')
     .trim()
     .toLowerCase()
-  const vulnRaw = args.vulnClass ?? args.vuln_class
+  const vulnRaw = args.vulnClass
   const vulnClass = typeof vulnRaw === 'string' && vulnRaw.trim() ? vulnRaw.trim() : undefined
   const message = typeof args.message === 'string' && args.message ? args.message : undefined
   const intent = injectionExpressionIntent(rawFamily, vulnClass)
@@ -417,8 +421,8 @@ export async function handleProveInjection(
           ? parity2.reason
           : 'arm identity mismatch'
       const reason =
-        `${baseReason}. Keep non-injected params (e.g. dispatch guards) identical on both arms, ` +
-        'put shared params in top-level query: {...}, or omit control to auto-derive it from probe.'
+        `${baseReason}. Keep non-injected params (e.g. dispatch guards) identical on both arms; ` +
+        'only the {{expr}} slot may differ.'
       return host.scrubRecord({
         ok: false,
         confirmed: false,

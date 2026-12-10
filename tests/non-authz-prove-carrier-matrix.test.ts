@@ -170,20 +170,29 @@ function loopbackHost(runId: string): ProveHandlerHost {
   }
 }
 
-/** One arm per placeholder, shaped by carrier. */
-const CARRIERS: Record<string, (prefix: string, ph: string) => Record<string, unknown> | string> = {
-  query: (p, ph) => `/${p}/query?id=${ph}`,
+/** One canonical request-object arm per placeholder, shaped by carrier (form/multipart = raw `body` + content-type). */
+const FORM_CT = { 'content-type': 'application/x-www-form-urlencoded' }
+const MULTIPART_CT = { 'content-type': 'multipart/form-data; boundary=kovoCarrier' }
+const CARRIERS: Record<string, (prefix: string, ph: string) => Record<string, unknown>> = {
+  query: (p, ph) => ({ path: `/${p}/query?id=${ph}` }),
   json: (p, ph) => ({ method: 'POST', path: `/${p}/json`, json: { id: ph } }),
-  form: (p, ph) => ({ method: 'POST', path: `/${p}/form`, form: { id: ph } }),
+  form: (p, ph) => ({ method: 'POST', path: `/${p}/form`, headers: FORM_CT, body: `id=${ph}` }),
   multipart: (p, ph) => ({
     method: 'POST',
     path: `/${p}/multipart`,
-    multipart: [{ name: 'id', value: ph }],
+    headers: MULTIPART_CT,
+    body: `--kovoCarrier\r\nContent-Disposition: form-data; name="id"\r\n\r\n${ph}\r\n--kovoCarrier--\r\n`,
   }),
-  trpc_get: (p, ph) => ({ path: `/${p}/rpc/items.byId`, query: { input: { json: { id: ph } } } }),
+  trpc_get: (p, ph) => ({
+    path: `/${p}/rpc/items.byId`,
+    query: { input: JSON.stringify({ json: { id: ph } }) },
+  }),
   graphql_get: (p, ph) => ({
     path: `/${p}/graphql`,
-    query: { query: 'query Q($id: String!) { item(id: $id) { id } }', variables: { id: ph } },
+    query: {
+      query: 'query Q($id: String!) { item(id: $id) { id } }',
+      variables: JSON.stringify({ id: ph }),
+    },
   }),
 }
 
