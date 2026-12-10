@@ -178,7 +178,9 @@ function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: str
   try {
     lib.releasePlacementLease(leaseId)
   } catch (err) {
-    say(`merge-batch: sharded gate lease ${leaseId} release failed (${errLine(err)}); TTL reclaims it`)
+    say(
+      `merge-batch: sharded gate lease ${leaseId} release failed (${errLine(err)}); TTL reclaims it`,
+    )
   }
 }
 
@@ -200,7 +202,9 @@ async function placeHeadlessNodes(lib: PoolLibs, want: number): Promise<ShardNod
   try {
     placeInto(lib, headless, prof, want, picked)
   } catch (err) {
-    say(`merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`)
+    say(
+      `merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`,
+    )
     for (const p of picked) releaseLease(lib, p.leaseId)
     return []
   }
@@ -413,7 +417,8 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
       if (!node.leaseId) return
       libs().then(
         l => releaseLease(l, node.leaseId),
-        err => say(`merge-batch: sharded gate lease ${node.leaseId} release skipped (${errLine(err)})`),
+        err =>
+          say(`merge-batch: sharded gate lease ${node.leaseId} release skipped (${errLine(err)})`),
       )
     },
     heartbeat: node => {
@@ -423,7 +428,10 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
         l => {
           if (!stopped) stop = l.startLeaseHeartbeat(node.leaseId, { tag: 'merge-batch', log: say })
         },
-        err => say(`merge-batch: sharded gate lease ${node.leaseId} heartbeat skipped (${errLine(err)})`),
+        err =>
+          say(
+            `merge-batch: sharded gate lease ${node.leaseId} heartbeat skipped (${errLine(err)})`,
+          ),
       )
       return () => {
         stopped = true

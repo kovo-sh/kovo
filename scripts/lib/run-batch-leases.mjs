@@ -138,7 +138,9 @@ export function createInflightLedger(deps = {}) {
       return true
     } catch (err) {
       const stderr = deps.stderr ?? process.stderr
-      stderr.write(`[run-batch] POOL_LEASE ${what} failed job=${job.name} (${err?.message ?? err})\n`)
+      stderr.write(
+        `[run-batch] POOL_LEASE ${what} failed job=${job.name} (${err?.message ?? err})\n`,
+      )
       return false
     }
   }
@@ -187,7 +189,9 @@ export function createInflightLedger(deps = {}) {
       if (!entry) return
       held.delete(job)
       clearInterval(entry.timer)
-      ledgerOp('release', job, () => releasePlacementLease(entry.leaseId, { ...ledger, now: now() }))
+      ledgerOp('release', job, () =>
+        releasePlacementLease(entry.leaseId, { ...ledger, now: now() }),
+      )
       for (const w of [...waiters]) w()
     },
     entries() {
