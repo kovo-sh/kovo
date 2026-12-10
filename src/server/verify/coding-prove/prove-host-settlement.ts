@@ -30,6 +30,7 @@ import {
   adoptGetFallbackBinding,
   bindMutationCanary,
   bindVictimCanary,
+  formattedVictimBinding,
   hostMintLedgerOf,
   missingProbeTagHint,
   missingVictimCanaryDiagnostic,
@@ -183,13 +184,13 @@ async function settleTenancy(
       : null
   if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
   const victimMint = adoptGet ? undefined : seedMint
-  // No seed mint (read only): an explicit `kovo.adopt`-ed baseline id. Never a guess; a formatted (slug / uuid / email)
-  // mint is a `victim_seed` like any other (`bindVictimCanary`), judged by the kernel's own formatted-seed rule.
+  // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
   const baseline =
     adoptGet ??
     (victimMint || mode !== 'read'
       ? null
-      : adoptedVictimBinding(state.exchanges, state.bindings.adopted))
+      : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
+        formattedVictimBinding(state.canaries, state.exchanges)))
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =

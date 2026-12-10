@@ -8,11 +8,10 @@
  *   - probe selection: the settlement probe is exactly the ONE exchange the script tagged `role: 'probe'` (or bound
  *     via `kovo.bind({ probe })`), judged verbatim whatever its persona. The host never picks, substitutes, or
  *     retags a probe: with no tag it rejects and lists the candidate steps; two or more tags reject as ambiguous;
- *   - victim seeds: a `kovo.mint('victimCanary')` mint — verbatim `kovo_tc_` or host-minted 128-bit formatted
- *     (`{ format: 'slug' | 'uuid' | 'email' }`) — binds as a `victim_seed`; the kernel's own formatted-seed rule judges
- *     the latter (one seed path, no host-side baseline-id rewrite);
- *   - baseline victim binding (read mode, no seed mint): only a script-declared `kovo.adopt` value anchored on the
- *     exact exchange it came from binds as a `victim_baseline_id`. The host never scans responses to guess a victim id.
+ *   - baseline victim binding (read mode, no seed mint): only explicit host-custody values bind as a
+ *     `victim_baseline_id` — a script-declared `kovo.adopt` value anchored on the exact exchange it came from, or a
+ *     formatted `kovo.mint('victimCanary', { format })` secret anchored on the owner exchange that sent it. The host
+ *     never scans responses to guess a victim id.
  *
  * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
@@ -25,6 +24,7 @@ import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
   baselineIdIneligibility,
   baselineIdKeyKind,
+  extractBaselineObjectIds,
   isNamedTenant,
   norm,
   walkJsonBfs,
@@ -133,8 +133,10 @@ export function bindVictimCanary(
   )
   const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
   for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
-    // Verbatim and formatted victim mints alike: the kernel's seed rules judge the bound value.
-    const mint = canaries.find(c => c.kind === 'victimCanary' && ex.usedHandles.includes(c.handle))
+    // A formatted secret has no kernel seed prefix: it settles as a baseline id (`formattedVictimBinding`).
+    const mint = canaries.find(
+      c => c.kind === 'victimCanary' && !c.format && ex.usedHandles.includes(c.handle),
+    )
     if (!mint) continue
     bindMintToExchange(mint, ex)
     return mint
@@ -317,7 +319,7 @@ export function missingProbeTagHint(
 
 /**
  * An explicit host-custody victim object id bound as a `victim_baseline_id` (read mode, no seed mint): a
- * `kovo.adopt`-ed value. Never a host-guessed id.
+ * `kovo.adopt`-ed value or a formatted `victimCanary` secret. Never a host-guessed id.
  */
 export interface VictimBaselineBinding<E> {
   readonly canary: string
@@ -399,34 +401,71 @@ function readAnchorOf<E extends RecordedProveExchange>(
   )
 }
 
-/** The host mint formats the kernel admits as a formatted `victim_seed` (URL shapes stay unformatted: never a seed). */
-const KERNEL_SEED_FORMATS: Readonly<
-  Partial<Record<ProveCanaryFormat, NonNullable<HostCanaryMintRecord['format']>>>
-> = { slug: 'slug', uuid: 'uuid', email: 'email' }
+/**
+ * A formatted `kovo.mint('victimCanary', { format })` secret (host-drawn, so never a guess) bound as a read-mode
+ * `victim_baseline_id`. Owner: the mint's host-attested fresh-mint owner ({@link attributeCanaryMints}: persona +
+ * tenant of its first accepted owner send) — another persona whose exchange merely carried the secret later (a slug in
+ * a URL path) never claims it; among that owner's sends an explicit `victimSetup` / `beforeRead` comes first, as
+ * {@link bindVictimCanary} does for seed mints. Anchor: that owner's explicit `role: 'beforeRead'` readback returning
+ * the secret, else the sending exchange itself. Bound id: {@link mintedObjectIdOf}. The kernel's baseline rules decide.
+ */
+export function formattedVictimBinding<E extends RecordedProveExchange>(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly E[],
+): VictimBaselineBinding<E> | null {
+  const owners = exchanges.filter(
+    e => isTenantAttributedActor(e) && e.roleTag !== 'probe' && isHttp2xx(e.status),
+  )
+  const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
+  const senders = [...preferred, ...owners.filter(e => !preferred.includes(e))]
+  for (const mint of canaries.filter(c => c.kind === 'victimCanary' && c.format)) {
+    const attested = (e: E): boolean =>
+      mint.ownerPersona === undefined ||
+      (e.actorPersona === mint.ownerPersona && e.actorTenant === mint.ownerTenant)
+    const sender = senders.find(e => e.usedHandles.includes(mint.handle) && attested(e))
+    if (!sender) continue
+    const anchor =
+      owners.find(
+        e =>
+          e.roleTag === 'beforeRead' &&
+          e.actorPersona === sender.actorPersona &&
+          e.responseBody.includes(mint.plaintext),
+      ) ?? sender
+    const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
+    const canary = mintedObjectIdOf(anchor, mint.plaintext)
+    if (ownerPersona !== null)
+      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+  }
+  return null
+}
 
 /**
- * The kernel mint ledger: attributed host seed mints plus an explicit baseline-id binding. A formatted victimCanary
- * carries its host-minted 128-bit `format`, so the kernel judges it as a formatted `victim_seed` in every mode.
+ * The anchor's object id carrying a formatted secret: the secret when an id leaf equals it, else the ONE id leaf that
+ * embeds it verbatim (a composite `space:Page.<secret>` id: it carries the fresh 128-bit host secret, so it is minted
+ * by this run, never a pre-existing baseline id), else the secret itself (the kernel's exact-id anchor check decides).
  */
+function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string {
+  const ids = extractBaselineObjectIds(anchor.responseJson)
+  if (ids.includes(secret)) return secret
+  const composite = ids.filter(id => id.includes(secret))
+  return composite.length === 1 ? composite[0]! : secret
+}
+
+/** The kernel mint ledger: attributed host seed mints plus an explicit baseline-id binding. */
 export function hostMintLedgerOf<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
   baseline: VictimBaselineBinding<E> | null,
 ): HostCanaryMintRecord[] {
-  const minted = canaries
-    .filter(c => Boolean(c.ownerPersona && c.ownerTenant))
-    .map((c): HostCanaryMintRecord => {
-      const format =
-        c.kind === 'victimCanary' && c.format ? KERNEL_SEED_FORMATS[c.format] : undefined
-      return {
-        canary: c.plaintext,
-        ownerPersona: c.ownerPersona!,
-        ownerTenant: c.ownerTenant!,
-        purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
-        ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
-        ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
-        ...(format ? { format } : {}),
-      }
-    })
+  const minted: HostCanaryMintRecord[] = canaries
+    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && !c.format)
+    .map(c => ({
+      canary: c.plaintext,
+      ownerPersona: c.ownerPersona!,
+      ownerTenant: c.ownerTenant!,
+      purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
+      ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
+      ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
+    }))
   if (!baseline) return minted
   return [
     ...minted,
@@ -447,26 +486,24 @@ export type MissingVictimCanaryCode =
   | 'setup_rejected_non2xx'
   | 'victim_owner_not_tenant_attributed'
   | 'victim_canary_not_owner_sent'
+  | 'formatted_victim_canary_read_only'
   | 'missing_host_victim_canary'
 
 /** The tenancy settlement modes these hints serve (`secondary_fk_write` settles through its own planner). */
 export type TenancyHintMode = 'read' | 'write' | 'delete'
 
 /**
- * Strict-field advice per mode. A formatted (slug / uuid / email) victimCanary is a `victim_seed` in every mode; the
- * write-mode `mutationCanary` stays a verbatim `kovo_tc_` token (the kernel never admits a formatted mutation canary).
- * Read mode: the kernel's anti-reflection rule rejects a probe request carrying the seed, so the probe must address
- * the object by its own id, never by the seed.
+ * Strict-field advice per mode. The kernel judges write / delete proofs only through verbatim `kovo_tc_` seeds
+ * (`victim_seed` / `attacker_mutation`); a formatted mint settles solely as a read-mode `victim_baseline_id`, so
+ * write / delete hints never suggest `{ format }` (following it could never bind).
  */
 function strictFieldAdvice(mode: TenancyHintMode): string {
-  const victim =
-    'for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" | "uuid" | "email" })'
   if (mode === 'read')
-    return `${victim}; the read probe must address the object by its own id (kovo.adopt), never by the seed`
-  if (mode === 'delete') return victim
+    return 'for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" })'
   return (
-    `${victim}; the probe's kovo.mint("mutationCanary") stays a verbatim kovo_tc_* token: when a strict field ` +
-    'rejects "_", carry it in a free-text / description / metadata field that accepts it'
+    `${mode}-mode proofs need the verbatim kovo.mint("victimCanary") / kovo.mint("mutationCanary") kovo_tc_* ` +
+    'tokens (formatted { format } mints are read-only): when a strict field rejects "_", carry the token in a ' +
+    'free-text / description / metadata / email field that accepts it'
   )
 }
 
@@ -509,7 +546,9 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, or only a seed no tenant owner sent in a 2xx exchange, with no bound
+ *   - write / delete mode with only a formatted mint, which the kernel never accepts as a write seed
+ *     (`formatted_victim_canary_read_only`);
+ *   - no seed mint at all, or only a formatted mint no tenant owner sent in a 2xx exchange, with no bound
  *     `kovo.adopt` value (`missing_host_victim_canary`); the hint names `kovo.mint` / `kovo.adopt`, never host
  *     id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
@@ -528,7 +567,8 @@ function missingVictimHop(
   exchanges: readonly RecordedProveExchange[],
   mode: TenancyHintMode,
 ): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
-  const seeds = canaries.filter(c => c.kind === 'victimCanary')
+  const victims = canaries.filter(c => c.kind === 'victimCanary')
+  const seeds = victims.filter(c => !c.format)
   const carriesSeed = (e: RecordedProveExchange) =>
     seeds.some(c => e.usedHandles.includes(c.handle))
   const mangledSetups = exchanges.filter(
@@ -543,7 +583,20 @@ function missingVictimHop(
         `${strictFieldAdvice(mode)}.`,
     }
   }
-  if (seeds.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
+  const formatted = victims.filter(c => c.format)
+  if (mode !== 'read' && formatted.length > 0 && seeds.length === 0) {
+    const sent = exchanges.filter(e => formatted.some(c => e.usedHandles.includes(c.handle)))
+    const sentNote =
+      sent.length > 0 ? ` (sent on ${sent.map(e => stepOf(exchanges, e)).join(', ')})` : ''
+    return {
+      reasonCode: 'formatted_victim_canary_read_only',
+      hint:
+        `A formatted victimCanary${sentNote} never binds in ${mode} mode: the kernel's ${mode} proof requires the ` +
+        'verbatim kovo_tc_ seed as victim_seed, and formatted mints settle only as read-mode baseline object ids. ' +
+        `${strictFieldAdvice(mode)}.`,
+    }
+  }
+  if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
     return {
       reasonCode: 'victim_canary_handle_not_transmitted',
       hint:
@@ -568,7 +621,7 @@ function missingVictimHop(
         `The target rejected the owner setup carrying victimCanary (${setups.map(e => stepOf(exchanges, e)).join(', ')}` +
           `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
           'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
-          `CSRF) until it returns 2xx; ${strictFieldAdvice(mode)}.`,
+          `CSRF) until it returns 2xx; ${setupStrictFormatAdvice(mode)}.`,
     }
   }
   if (seedSends.length > 0 && ownerSends.length === 0) {
@@ -592,10 +645,11 @@ function missingVictimHop(
     hint:
       (mode === 'read' ? '' : writeSeedPairLine(canaries, exchanges)) +
       ineligibleTargetedIdNote(exchanges) +
-      (seeds.some(c => c.format)
-        ? 'A formatted (slug/email/uuid) victimCanary binds as a victim seed once the tenant-owner persona sends it ' +
-          "outside the probe in an authenticated 2xx write (role: 'victimSetup'); the role: 'probe' cross-tenant " +
-          'exchange then targets the object that write seeded.'
+      (formatted.length > 0
+        ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
+          "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
+          "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
+          'it in its path, query, or JSON body.'
         : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
           "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
           "(role: 'probe'). Read mode without a mint: kovo.adopt(res, '/id') the object id from the owner's " +
@@ -623,6 +677,12 @@ function writeSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly Recorded
     ? "Write/delete mode requires BOTH kovo.mint('victimCanary') (sent in an owner 2xx write setup) AND " +
         `kovo.mint('mutationCanary') (sent in the probe); ${why}.\n`
     : ''
+}
+
+function setupStrictFormatAdvice(mode: TenancyHintMode): string {
+  return mode === 'read'
+    ? 'strict formats via kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })'
+    : strictFieldAdvice(mode)
 }
 
 /**

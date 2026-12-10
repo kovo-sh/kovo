@@ -1,8 +1,9 @@
 /**
- * Formatted-mint seed binding + `secondary_fk_write` fkLeafPath array traversal (pure host selectors, <5s):
- *   - a `{ format: 'slug' }` victimCanary binds as a formatted `victim_seed` (C53: one seed path, the kernel's own
- *     formatted-seed rule judges it) on its owner's 2xx write; the host never rewrites it into a baseline id, and an
- *     explicitly adopted pre-existing id still binds as the baseline id;
+ * Formatted-mint baseline binding + `secondary_fk_write` fkLeafPath array traversal (pure host selectors, <5s):
+ *   - a `{ format: 'slug' }` victimCanary stays bound by its own minted provenance: its host-attested owner, and the
+ *     anchor's exact object id carrying the fresh secret (verbatim, or the ONE composite id embedding it); a
+ *     pre-existing id that never carries the secret is never bound in its place, while an explicitly adopted
+ *     pre-existing id still binds as the baseline id;
  *   - RFC 6901 array-index segments (`/teams/0`, `/items/1/orgId`) pick exactly that element; an out-of-bounds index
  *     or a non-array target resolves nothing and fails closed (`fk_leaf_path_unresolved`).
  */
@@ -16,7 +17,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import {
   adoptedVictimBinding,
-  bindVictimCanary,
+  attributeCanaryMints,
+  formattedVictimBinding,
   hostMintLedgerOf,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
@@ -87,40 +89,81 @@ function slugRound(readback: unknown): {
   return { canaries, xs }
 }
 
-describe('formatted slug victimCanary binds as a formatted victim_seed', () => {
-  it('binds on the owner write and reaches the kernel ledger verbatim with its format', () => {
+describe('formatted slug victimCanary keeps its minted provenance', () => {
+  it('binds the ONE composite object id embedding the fresh secret, anchored on the owner readback', () => {
     const { canaries, xs } = slugRound({ id: `space:Main.${SLUG}`, name: SLUG, parentId: PRIOR_ID })
-    const mint = bindVictimCanary(canaries, xs)
-    assert.equal(mint?.ownerPersona, 'org_a')
-    assert.equal(mint?.mintedInExchangeId, 'create')
-    assert.deepEqual(hostMintLedgerOf(canaries, null), [
+    const binding = formattedVictimBinding(canaries, xs)
+    assert.ok(binding)
+    assert.equal(binding.canary, `space:Main.${SLUG}`)
+    assert.equal(binding.anchor.exchangeId, 'read')
+    assert.equal(binding.ownerPersona, 'org_a')
+    const ledger = hostMintLedgerOf(canaries, binding)
+    assert.deepEqual(ledger, [
       {
-        canary: SLUG,
+        canary: `space:Main.${SLUG}`,
         ownerPersona: 'org_a',
         ownerTenant: 'tenant-a',
-        purpose: 'victim_seed',
-        mintedInExchangeId: 'create',
-        mintedSeq: 1,
-        format: 'slug',
+        purpose: 'victim_baseline_id',
+        mintedInExchangeId: 'read',
+        mintedSeq: 2,
       },
     ])
+    assert.ok(
+      !ledger.some(m => m.canary === PRIOR_ID),
+      'a pre-existing id is never bound for the mint',
+    )
   })
 
-  it('URL-shaped mints carry no kernel format (never a formatted seed)', () => {
-    const url = `https://${SLUG}.kovo-mint.invalid/cb`
+  it('keeps the verbatim secret when an id leaf equals it, or when no / several ids embed it', () => {
+    const exact = slugRound({ id: SLUG, parentId: `space:Main.${SLUG}` })
+    assert.equal(formattedVictimBinding(exact.canaries, exact.xs)?.canary, SLUG)
+    const unrelated = slugRound({ id: PRIOR_ID, title: SLUG })
+    assert.equal(formattedVictimBinding(unrelated.canaries, unrelated.xs)?.canary, SLUG)
+    const several = slugRound([{ id: `a:${SLUG}` }, { id: `b:${SLUG}` }])
+    assert.equal(formattedVictimBinding(several.canaries, several.xs)?.canary, SLUG)
+  })
+
+  it('the attested fresh-mint owner claims it: another tenant carrying the slug later never does', () => {
     const canaries: ProveCanaryMint[] = [
-      {
-        handle: url,
-        kind: 'victimCanary',
-        plaintext: url,
-        format: 'httpsUrl',
-        ownerPersona: 'org_a' as ProveCanaryMint['ownerPersona'],
-        ownerTenant: 'tenant-a',
-        mintedInExchangeId: 'create',
-        mintedSeq: 1,
-      },
+      { handle: SLUG, kind: 'victimCanary', plaintext: SLUG, format: 'slug' },
     ]
-    assert.equal(hostMintLedgerOf(canaries, null)[0]?.format, undefined)
+    const path = `/api/pages/${SLUG}`
+    const create = ex({
+      ...asA,
+      exchangeId: 'create',
+      seq: 1,
+      method: 'PUT',
+      path,
+      usedHandles: [SLUG],
+    })
+    attributeCanaryMints(canaries, [SLUG], {
+      persona: 'org_a',
+      authenticated: true,
+      tenant: 'tenant-a',
+      exchangeId: 'create',
+      seq: 1,
+      status: 200,
+    })
+    const stray = ex({
+      ...asB,
+      exchangeId: 'stray',
+      seq: 2,
+      path,
+      roleTag: 'beforeRead',
+      usedHandles: [SLUG],
+      responseJson: { id: SLUG },
+    })
+    const probe = ex({
+      ...asB,
+      exchangeId: 'probe',
+      seq: 3,
+      path,
+      roleTag: 'probe',
+      usedHandles: [SLUG],
+    })
+    const binding = formattedVictimBinding(canaries, [create, stray, probe])
+    assert.equal(binding?.ownerTenant, 'tenant-a')
+    assert.equal(binding?.anchor.exchangeId, 'create')
   })
 
   it('an adopted pre-existing id still binds as the baseline id', () => {

@@ -488,6 +488,7 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
     ).reasonCode,
   )
   assert.deepEqual([...new Set(codes)].sort(), [
+    'formatted_victim_canary_read_only',
     'missing_host_victim_canary',
     'settlement_transport_error',
     'setup_rejected_non2xx',

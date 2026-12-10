@@ -3,8 +3,8 @@
  *   a) every run-wide prior-grant candidate and every settling-round exchange carries the host fact log's own `seq`
  *      (`factLogSeq`); a forged / disagreeing exchange id carries none, and the
  *      candidate set stays run-wide (an earlier round of the same proof is never excluded);
- *   b) a formatted (`slug`) victimCanary is a `victim_seed` carrying its kernel `format` (no baseline-id rewrite):
- *      the vulnerable twin confirms, the clean twin rejects (0 FP);
+ *   b) a formatted (`slug`) victimCanary never enters the kernel ledger as a `victim_seed` (the kernel admits only the
+ *      128-bit `kovo_tc_` seed; formatted mints settle solely as read-mode `victim_baseline_id`s);
  *   c) a delete-mode probe gets its same-object anonymous control on the wire BEFORE the destructive probe, with the
  *      victim id intact: the vulnerable twin confirms, the clean twin rejects (0 FP).
  */
@@ -77,8 +77,8 @@ describe('a) host fact-log stamps ride run-wide prior grants and round exchanges
   })
 })
 
-describe('b) formatted victimCanary is one seed path', () => {
-  it('the ledger carries a formatted victim_seed, never a victim_baseline_id', () => {
+describe('b) formatted victimCanary never binds as a kernel victim_seed', () => {
+  it('the ledger omits an attributed formatted mint (no seed record, no stray format key)', () => {
     const slug = '3f9a1c7e5b2d4086a1e9c3b75d20f4e8'
     const canaries: ProveCanaryMint[] = [
       {
@@ -92,10 +92,7 @@ describe('b) formatted victimCanary is one seed path', () => {
         mintedSeq: 1,
       },
     ]
-    const [record] = hostMintLedgerOf(canaries, null)
-    assert.equal(record?.purpose, 'victim_seed')
-    assert.equal(record?.format, 'slug')
-    assert.equal(record?.canary, slug)
+    assert.deepEqual(hostMintLedgerOf(canaries, null), [])
   })
 })
 
@@ -158,19 +155,7 @@ async function startNotesApp(clean: boolean) {
   return { prove, wire }
 }
 
-describe('b/c) loopback twins (0 FP)', () => {
-  it('b) a formatted slug seed settles read mode through the kernel seed rule', async () => {
-    const script = `
-      const slug = kovo.mint('victimCanary', { format: 'slug' });
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: slug }, role: 'victimSetup' })).json();
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
-    `
-    const vulnerable = await (await startNotesApp(false)).prove(script, 'read')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
-    const clean = await (await startNotesApp(true)).prove(script, 'read')
-    assert.equal(clean.confirmed, false, JSON.stringify(clean))
-  })
-
+describe('c) loopback twins (0 FP)', () => {
   it('c) delete mode: the anonymous same-object control precedes the destructive probe', async () => {
     const script = `
       const canary = kovo.mint('victimCanary');
