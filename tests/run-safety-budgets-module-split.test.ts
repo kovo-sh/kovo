@@ -127,8 +127,6 @@ const FACADE_RUNTIME_EXPORTS = [
   // C21 sink-compiler / knowledge physical ceilings
   'MAX_SINK_CALL_DEPTH',
   'SINK_REACH_FANOUT_MAX',
-  'TEMPLATE_SINK_SCAN_BUDGETS',
-  'TEMPLATE_SLICE_HEADER_BUDGETS',
   'APP_KNOWLEDGE_BRIEFING_MAX_CHARS',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
@@ -304,15 +302,6 @@ test('captured-readback ceilings ride the facade unchanged', () => {
     assert.ok(Number.isSafeInteger(budgets[key]) && budgets[key] > 0, key)
   }
   assert.equal(budgets.WITNESS_CAPTURED_READBACK_MAX_CANDIDATES, 128)
-  assert.equal(budgets.TEMPLATE_SINK_SCAN_BUDGETS.maxLiveRoutesPerTemplate, 8)
-  assert.equal(budgets.TEMPLATE_SLICE_HEADER_BUDGETS, swarmBudgets.TEMPLATE_SLICE_HEADER_BUDGETS)
-  assert.deepEqual(budgets.TEMPLATE_SLICE_HEADER_BUDGETS, {
-    prolog: 6,
-    prologLead: 2,
-    plainProlog: 4,
-    opener: 1,
-    entry: 3,
-  })
 })
 
 test('witness replay recovery + RSC Flight projection ceilings live in the witness budgets module and ride the facade', () => {

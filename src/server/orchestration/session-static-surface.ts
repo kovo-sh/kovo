@@ -132,8 +132,6 @@ export interface BuildSessionStaticSurfaceInput {
   readonly run: Run
   readonly assignmentId: string
   readonly repoDir: string | null
-  /** Live (stored + Phase-0 catalog) route paths the sink compiler binds hypotheses to. */
-  readonly livePaths: readonly string[]
   readonly runtimeServerActions: readonly RuntimeServerAction[]
 }
 
@@ -240,7 +238,6 @@ export function buildSessionStaticSurface(
         repoDir,
         routeIr,
         sdlOperations: diskSdlOperations,
-        livePaths: input.livePaths,
         ...actionInput,
       }),
     ),
@@ -279,19 +276,16 @@ export function buildSessionStaticSurface(
         count: sinkReport.hypotheses.length,
         byKind: { ...sinkReport.byKind },
         entrypoints: sinkReport.entrypoints,
-        templateEntrypoints: sinkReport.templateEntrypoints,
+        templateDocuments: sinkReport.templateDocuments.length,
         unresolvedEntrypoints: sinkReport.unresolvedEntrypoints,
         truncated: sinkReport.truncated,
         walkTruncated: sinkReport.walkTruncated,
         templateWalkTruncated: sinkReport.templateWalkTruncated,
-        templateBindTruncated: sinkReport.templateBindTruncated,
         oversizeSkipped: sinkReport.oversizeSkipped,
-        templateSitesRouted: sinkReport.templateSitesRouted,
-        templateSitesUnrouted: sinkReport.templateSitesUnrouted,
         slicesDropped: sinkReport.slicesDropped,
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
-        sliceHeadersTruncated: sinkReport.sliceHeadersTruncated,
+        summariesClipped: sinkReport.summariesClipped,
       },
     )
     // Route-bound 6-stack high-impact leads: counts by kind and CVSS potential tier only (no files, routes, or text).

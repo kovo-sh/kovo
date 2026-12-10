@@ -7,18 +7,18 @@
  *   - `dynamic_sql_query`: string-interpolated / concatenated SQL or HQL reaching a query API;
  *   - `template_expression_eval`: caller data reaching an expression / template evaluator;
  *   - outbound SSRF, tenant-context header and step-up omission (the original single-hop pass).
- * Go / PHP bodies use the `sink-family-sql-polyglot.ts` query tables, and every handler line also runs the
- * `sink-high-impact-families.ts` classifier (route-bound `high_impact` leads, deduped against the sites above); Go
- * handlers also follow bounded helper hops (`sink-go-helper-hops.ts`: receiver methods, struct-field services).
- * Template documents (Velocity `.vm`, FreeMarker `.ftl`, JSP, wiki `.xml` pages) live in `sink-template-family.ts`.
- * Every table is framework / language grammar (API names), never an application noun. Hypotheses are leads.
+ * Sink detection is never re-tabled here: query calls come from `sink-family-sql-polyglot.ts` (`sqlQueryCall`, the
+ * same name sets as its line classifier) and evaluator / outbound-fetch lines from the ONE authoritative
+ * `classifySinkLine` (`sink-high-impact-families.ts`), which also emits route-bound `high_impact` leads over every
+ * handler line (deduped against the sites above); this module only adds the cross-line taint (built query text,
+ * caller locals). Go handlers also follow bounded helper hops (`sink-go-helper-hops.ts`). Template documents are raw
+ * facts the agent reads itself. Every table is framework / language grammar (API names), never an application noun.
  */
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import * as dao from './data-access-obligations.ts'
 import * as gh from './sink-go-helper-hops.ts'
 import * as sql from './sink-family-sql-polyglot.ts'
 import * as hi from './sink-high-impact-families.ts'
-import { argOf, firstSink } from './sink-template-family.ts'
 
 export type PolyglotSinkKind =
   | 'outbound_ssrf_sink'
@@ -90,49 +90,6 @@ export const POLY_REQUEST =
     )
     .concat('r.URL.Path c.Param('.split(' '))
     .concat('chi.URLParam( mux.Vars( c.QueryParam( c.Params( .PathValue('.split(' '))
-/** Query APIs whose string argument is SQL / HQL text (ActiveRecord + Arel, JDBC / JPA / Hibernate, DB-API). */
-const RB_QUERY = '.where .order .reorder .having .group .joins .select .pluck .from .find_by_sql'
-  .split(' ')
-  .concat(
-    '.count_by_sql .execute .exec_query .select_all .select_rows .update_all .delete_all'.split(
-      ' ',
-    ),
-  )
-  .concat(['Arel.sql'])
-const JAVA_QUERY = 'createQuery( createNativeQuery( createSQLQuery( executeQuery( executeUpdate('
-  .split(' ')
-  .concat(
-    'prepareStatement( queryForList( queryForObject( queryForMap( addBatch( .query('.split(' '),
-  )
-  .concat('.execute( .hql( .xwql('.split(' '))
-const PY_QUERY = '.execute( .executemany( .executescript( .raw( text( .extra('.split(' ')
-/** Expression / template evaluators (EL / SpEL / OGNL / MVEL / Velocity / FreeMarker / ERB / Jinja / eval). */
-const JAVA_EVAL =
-  '.evaluate( .eval( parseExpression( createValueExpression( createMethodExpression('
-    .split(' ')
-    .concat('.interpret( Ognl.getValue( MVEL.eval( MVEL.compileExpression('.split(' '))
-    .concat(['new Template('])
-    .concat('.parseContent( .parseGroovyFromString( .renderText('.split(' '))
-const RB_EVAL = 'eval( instance_eval( class_eval( ERB.new( Template.parse( .constantize'
-  .split(' ')
-  .concat(['render inline:'])
-const PY_EVAL = 'eval( exec( render_template_string( Template( .from_string('.split(' ')
-/** Per-stack query / evaluator tables (Rust and other stacks have none: their bodies yield no SQL / eval sites). */
-const QUERY_APIS: Readonly<Record<Lang, readonly string[]>> = {
-  ruby: RB_QUERY,
-  java: JAVA_QUERY,
-  python: PY_QUERY,
-  ...sql.POLYGLOT_QUERY_APIS,
-  other: [],
-}
-const EVAL_APIS: Readonly<Record<Lang, readonly string[]>> = {
-  ruby: RB_EVAL,
-  java: JAVA_EVAL,
-  python: PY_EVAL,
-  go: ['.Parse('],
-  php: ['eval(', '->createTemplate(', 'create_function('],
-  other: [],
-}
 /** Sanitizing conversions inside an interpolation (`#{id.to_i}`, `quote(x)`): the value is no longer SQL text. */
 const SQL_SANITIZE = '.to_i .to_f .to_d .to_r Integer( Float( quote sanitize'.split(' ')
 
@@ -220,7 +177,8 @@ function concatenated(text: string, lang: Lang): string[] {
   for (const m of text.matchAll(/["']\s*\+\s*([A-Za-z_][\w.]*)/g)) out.push(m[1]!.split('.')[0]!)
   for (const m of text.matchAll(/([A-Za-z_][\w.]*)(?:\([^)]*\))?\s*\+\s*["']/g))
     out.push(m[1]!.split('.')[0]!)
-  if (text.includes('String.format(')) out.push(...lineIdents(argOf(text, 'String.format(')))
+  const fmt = text.indexOf('String.format(')
+  if (fmt >= 0) out.push(...lineIdents(dao.balancedSlice(text, fmt + 'String.format'.length)))
   return out.filter(id => !ALL_CAPS.test(id))
 }
 
@@ -251,8 +209,8 @@ function scopeSites(
   lang: Lang,
   callerNames: ReadonlySet<string>,
 ): ScopeScan {
-  const query = QUERY_APIS[lang]
-  const evals = EVAL_APIS[lang]
+  const ext =
+    lang === 'java' ? '.java' : lang === 'python' ? '.py' : lang === 'ruby' ? '.rb' : `.${lang}`
   const built = new Map<string, string[]>()
   const caller = new Set(callerNames)
   // Ruby `@ivar`, PHP `$var` (`.=` appends), Go `:=` declarations.
@@ -292,26 +250,28 @@ function scopeSites(
         unbound: fragment,
         sink: 'SQL text',
       })
-    const q = firstSink(l, query)
+    const q = lang === 'other' ? undefined : sql.sqlQueryCall(l, lang)
     if (q) {
-      const arg = argOf(l, q)
+      const arg = q.arg
       dynamicSink ||= /^\s*@?[A-Za-z_][\w.]*\s*(?:[,)]|$)/.test(arg)
       const direct = builds(arg)
       const viaVar = dao.identifiersIn(arg).flatMap(id => built.get(id) ?? [])
       const unbound = [...new Set([...direct, ...viaVar])]
-      if (unbound.length) out.push({ kind: 'dynamic_sql_query', line: base + k, unbound, sink: q })
+      if (unbound.length)
+        out.push({ kind: 'dynamic_sql_query', line: base + k, unbound, sink: `${q.name}(` })
     }
-    const e = firstSink(l, evals)
-    if (e) {
-      const arg = argOf(l, e)
-      const names = dao.identifiersIn(arg).filter(id => caller.has(id))
-      const req = has(arg, POLY_REQUEST) || (lang === 'ruby' && arg.includes('params'))
+    if (lang !== 'other' && hi.classifySinkLine(l, ext) === 'template_eval') {
+      // The evaluated operand is the line's right-hand side (an assigned local is the result, never the input).
+      const rhs = v ? l.slice(l.indexOf(v) + v.length) : l
+      const names = dao.identifiersIn(rhs).filter(id => caller.has(id))
+      const req = has(rhs, POLY_REQUEST) || (lang === 'ruby' && rhs.includes('params'))
+      const sink = /([A-Za-z_][\w.:]*)\s*\(/.exec(rhs.trim())?.[1] ?? 'evaluator'
       if (names.length || req)
         out.push({
           kind: 'template_expression_eval',
           line: base + k,
           unbound: names.length ? names : ['request'],
-          sink: e,
+          sink,
         })
     }
   })

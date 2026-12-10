@@ -11,7 +11,6 @@ import type { AuthHypothesisExtra } from './sink-auth-family.ts'
 import * as dao from './data-access-obligations.ts'
 import * as cg from './sink-callgraph-binder.ts'
 import type * as sei from './sink-entry-index.ts'
-import type { RouteMatchTier } from './sink-template-compile.ts'
 import type { SinkEntrypointKind, SinkHypothesisKind } from './sink-hypothesis-compiler.ts'
 import { denies } from './privilege-tier-lattice.ts'
 import { surfaceCohortKey } from './policy-surface-cohorts.ts'
@@ -117,7 +116,7 @@ export type Emit = (
   line: number,
   unbound: readonly string[],
   why: string,
-  extra?: AuthHypothesisExtra & { readonly routeMatchTier?: RouteMatchTier },
+  extra?: AuthHypothesisExtra,
 ) => void
 
 export function sitesOf(e: Entry, g: cg.SinkCallGraph): Site[] {

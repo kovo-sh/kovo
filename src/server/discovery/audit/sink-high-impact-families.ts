@@ -17,11 +17,13 @@ import * as dao from './data-access-obligations.ts'
 import type { ReachedFn } from './sink-callgraph-binder.ts'
 import { GO_REQUEST_READS } from './sink-go-request-reads.ts'
 import * as sql from './sink-family-sql-polyglot.ts'
-import {
-  TEMPLATE_LANGUAGE_EXTS,
-  TEMPLATE_SKIP_FILENAMES,
-  templateSites,
-} from './sink-template-family.ts'
+
+/** Template-language document extensions (code walks never read them; the sink walk classifies their directives). */
+export const TEMPLATE_LANGUAGE_EXTS: ReadonlySet<string> = new Set(
+  '.vm .ftl .jsp .jspx .twig .erb .xml'.split(' '),
+)
+/** Build descriptors that share a template extension but are never templates (skipped before read / budget). */
+export const TEMPLATE_SKIP_FILENAMES: ReadonlySet<string> = new Set(['pom.xml'])
 
 export type SinkSiteClass =
   | 'sql_interpolation'
@@ -218,7 +220,9 @@ const TEMPLATE_DIRECTIVE_EVAL: readonly RegExp[] = [
 const TEMPLATE_EVAL: readonly RegExp[] = [
   ...ENGINE_TEMPLATE_EVAL,
   /->createTemplate\s*\(/,
-  /\bLiquid::Template\.parse\s*\(/,
+  /\bTemplate\.parse\s*\(|\.constantize\b/,
+  // Unified EL / interpreter entrypoints evaluating runtime text (JSP / JSF EL factories, BeanShell-style `interpret`).
+  /\.create(?:Value|Method)Expression\s*\(|\.interpret\s*\(\s*[A-Za-z_$]/,
   /\brender_template_string\s*\(/,
   /\bjinja2\.Template\s*\(/,
   /\.from_string\s*\(/,
@@ -574,26 +578,16 @@ const siteOf = (sinkFile: string, sinkLine: number, sinkClass: SinkSiteClass): S
   sinkClass,
 })
 
-/** Sink sites of one walked file; template documents: taint-proven template sites first, then directive matches. */
+/** Sink sites of one walked file (template documents: directive / embedded-engine lines only). */
 export function fileSinkSites(file: dao.RepoSourceFile): SinkSite[] {
-  const template = TEMPLATE_LANGUAGE_EXTS.has(file.ext)
-  const out: SinkSite[] = template
-    ? templateSites(file.rel, file.text).map(t =>
-        siteOf(
-          file.rel,
-          t.line,
-          t.kind === 'dynamic_sql_query' ? 'sql_interpolation' : 'template_eval',
-        ),
-      )
-    : []
-  const proven = new Set(out.map(s => s.sinkLine))
-  const comment = template ? isTemplateCommentLine : isCommentLine
+  const comment = TEMPLATE_LANGUAGE_EXTS.has(file.ext) ? isTemplateCommentLine : isCommentLine
+  const out: SinkSite[] = []
   file.text.split('\n').forEach((line, i) => {
-    if (proven.has(i + 1) || comment(line)) return
+    if (comment(line)) return
     const c = classifySinkLine(line, file.ext)
     if (c !== null) out.push(siteOf(file.rel, i + 1, c))
   })
-  return out.sort((a, b) => a.sinkLine - b.sinkLine)
+  return out
 }
 
 /** Template-language documents plus Groovy scripts (code-shaped, outside the shared source extensions). */

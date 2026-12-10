@@ -83,7 +83,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_1',
       repoDir: root,
-      livePaths: ['/api/projects/7'],
       runtimeServerActions: [],
     })
     try {
@@ -112,7 +111,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_3',
       repoDir: null,
-      livePaths: [],
       runtimeServerActions: [],
     })
     assert.equal(empty.routeIr.length + empty.sinkHypotheses.length + empty.obligations.length, 0)
@@ -125,7 +123,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_4',
       repoDir: fixture(MONOREPO),
-      livePaths: [],
       runtimeServerActions: [],
     })
     assert.equal(none.routeIr.length, 0)

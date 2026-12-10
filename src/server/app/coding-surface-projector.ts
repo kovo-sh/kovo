@@ -307,6 +307,8 @@ function projectStaticLayers(
     unresolvedEntrypoints: sinks.unresolvedEntrypoints,
     byKind: sinks.byKind,
     truncated: sinks.truncated,
+    // Raw template facts (file + unresolved include directives): the agent reads the documents via `read source`.
+    templateDocuments: sinks.templateDocuments,
     hypotheses: sinks.hypotheses.map(h => ({
       id: h.id,
       family: h.family,

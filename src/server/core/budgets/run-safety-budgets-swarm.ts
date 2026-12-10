@@ -13,20 +13,6 @@ export const SWARM_BOARD_ENTRY_TEXT_MAX_BYTES = 2_048
 export const WITNESS_CAPTURED_READBACK_MAX_CANDIDATES = 128
 
 /**
- * Template sink hypothesis code-slice header line ceilings (`renderHypothesisCodeSlice`): own declared prolog (XML lead
- * lines + trailing pre-body lines, or the first non-empty lines of a plain template), the nearest enclosing block opener
- * and the multi-hop entry document's prolog. Never silent: a clipped header is counted per hypothesis under
- * `sliceHeadersTruncated` and reported on `session.sink_compiler.hypotheses_bound`.
- */
-export const TEMPLATE_SLICE_HEADER_BUDGETS = {
-  prolog: 6,
-  prologLead: 2,
-  plainProlog: 4,
-  opener: 1,
-  entry: 3,
-} as const
-
-/**
  * C27 W1: agentic runs launch the swarm at `T=0` and stream the `$0` pre-swarm Autorize stage CONCURRENTLY
  * (`startAsyncPreSwarmStream`). Its sweep/replay slot stop trips once it has spent this fraction of the run window
  * that remained at launch; kernel confirmation of already-found anomalies honours only the run stop. Never silent: the

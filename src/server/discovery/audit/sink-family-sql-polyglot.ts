@@ -8,6 +8,7 @@
  * `Arel.sql`, JPA / Hibernate `createNativeQuery` / `createQuery`, PDO / mysqli. Every table is API grammar, never an
  * application noun; a parameterized call (`?` / `$1` / `:name` binds) carries no interpolation and stays clean.
  */
+import * as dao from './data-access-obligations.ts'
 
 export type SinkLang = 'ts' | 'python' | 'go' | 'ruby' | 'java' | 'php' | 'other'
 
@@ -119,19 +120,43 @@ export function isSqlSinkLine(line: string, lang: SinkLang): boolean {
   return false
 }
 
-/**
- * Go / PHP query APIs whose string argument is SQL text, for the polyglot handler-body taint pass
- * (`sink-polyglot-families.ts`; Ruby / Java / Python tables live there).
- */
-export const POLYGLOT_QUERY_APIS: Readonly<Record<'go' | 'php', readonly string[]>> = {
-  go: '.Query( .QueryRow( .QueryContext( .QueryRowContext( .Exec( .ExecContext( .Raw( .Order( .Where('.split(
-    ' ',
-  ),
-  php: '::raw( ->whereRaw( ->orderByRaw( ->selectRaw( ->havingRaw( ->query( ->exec( ->prepare( ::select('
+/** Raw-text query entrypoints beyond the fragment / executor sets (ActiveRecord, Arel, Django, GORM, Laravel, JDBC). */
+const RAW_QUERY_METHODS: ReadonlySet<string> = new Set(
+  'raw Raw extra literal sql find_by_sql count_by_sql exec_query select_all select_rows update_all delete_all from'
     .split(' ')
-    .concat('mysqli_query( pg_query( ::statement('.split(' ')),
+    .concat('statement unprepared queryForList queryForObject queryForMap addBatch'.split(' ')),
+)
+/** Query names callable bare (free functions); every other query name must be a `.` / `->` / `::` method call. */
+const FREE_QUERY_CALLS: ReadonlySet<string> = new Set(
+  'text raw literal mysqli_query pg_query'.split(' '),
+)
+const QUERY_CALL = /(\.|->|::|(?:^|[^\w$]))([A-Za-z_]\w*)(\s*\(|\s+(?=["'@:A-Za-z_]))/g
+/**
+ * The first query-API call on a line and its argument text, over the SAME fragment / executor / raw-text sets as
+ * {@link isSqlSinkLine} (one table for every stack; Ruby fragment calls may omit their parentheses).
+ */
+export function sqlQueryCall(
+  line: string,
+  lang: SinkLang,
+): { readonly name: string; readonly arg: string } | undefined {
+  for (const m of line.matchAll(QUERY_CALL)) {
+    const recv = m[1]!,
+      name = m[2]!,
+      open = m[3]!
+    const known =
+      ORM_FRAGMENT_METHODS.has(name) ||
+      SQL_EXECUTOR_METHODS.has(name) ||
+      RAW_QUERY_METHODS.has(name)
+    const method = recv === '.' || recv === '->' || recv === '::'
+    if (!known || (!method && !FREE_QUERY_CALLS.has(name))) continue
+    const paren = open.trimStart() === '('
+    if (!paren && lang !== 'ruby') continue
+    const at = m.index + m[0].length
+    const arg = paren ? dao.balancedSlice(line, at - 1) || line.slice(at) : line.slice(at)
+    return { name, arg }
+  }
+  return undefined
 }
-
 /**
  * Identifiers a Go / PHP line splices into string text: Go `"..." + x` / `fmt.Sprintf(fmt, x)`, PHP `"... $x"` /
  * `"{$x}"` interpolation and `"..." . $x` concatenation (`$`-prefixed, matching `dao.identifiersIn`).

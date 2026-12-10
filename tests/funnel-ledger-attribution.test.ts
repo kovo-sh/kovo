@@ -98,7 +98,6 @@ function buildSurface(store: Store, runId: string, repoDir: string | null) {
     run: { id: runId } as never,
     assignmentId: 'asg_funnel',
     repoDir,
-    livePaths: [],
     runtimeServerActions: [],
   })
 }

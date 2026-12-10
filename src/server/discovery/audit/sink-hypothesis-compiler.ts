@@ -5,14 +5,18 @@
  * hypotheses across STRUCTURAL sink families (framework grammar only, no app nouns): 1. `unscoped_orm_access` /
  * `secondary_fk_binding`; 2. `weak_or_missing_role_guard` (guard-tier divergence vs sibling mutations);
  * 3. `unchecked_tenant_header`; 4. `outbound_ssrf_sink`; 5. `step_up_factor_omission`; 6. `unverified_identity_merge`;
- * 7. `missing_authentication` ({@link authFamily}); 8. `dynamic_sql_query` / `template_expression_eval` (polyglot +
- * template documents); 9. `high_impact` (6-stack x 5-class + SQL grammar of `sink-high-impact-families.ts`, whose
+ * 7. `missing_authentication` ({@link authFamily}); 8. `dynamic_sql_query` / `template_expression_eval` (polyglot
+ * handlers); 9. `high_impact` (6-stack x 5-class + SQL grammar of `sink-high-impact-families.ts`, whose
  * repo-wide {@link compileSinkSites} pass is the single sink-site authority the Code Auditor map projects from).
  * Every suppression is PARAMETER-BOUND: a check only dominates a sink when it consumes the same caller value (or an
- * object fetched by it). Hypotheses are kernel leads, never findings.
+ * object fetched by it). Template documents are raw facts ({@link TemplateDocumentFact}: file + include directive lines)
+ * the agent reads itself; no template grammar is compiled here. Hypotheses are kernel leads, never findings.
  */
 import ts from 'typescript'
-import { APP_KNOWLEDGE_BRIEFING_MAX_CHARS } from '../../run-safety-budgets.ts'
+import {
+  APP_KNOWLEDGE_BRIEFING_MAX_CHARS,
+  resolveDataAccessObligationScanBudgets,
+} from '../../run-safety-budgets.ts'
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import * as dao from './data-access-obligations.ts'
 import { ROLE_LADDER, type NextServerActionBinding } from './policy-model-extractor.ts'
@@ -24,12 +28,7 @@ import { goHelperHopTruncatedEntries } from './sink-go-helper-hops.ts'
 import * as pf from './sink-polyglot-families.ts'
 import * as ps from './sink-polyglot-scope.ts'
 import * as py from './sink-python-helper-hops.ts'
-import {
-  allocateCodeSlices,
-  isLiveBoundOperation,
-  renderHypothesisCodeSlice,
-} from './sink-hypothesis-slices.ts'
-import { compileTemplateSites, type RouteMatchTier } from './sink-template-compile.ts'
+import { allocateCodeSlices, renderHypothesisCodeSlice } from './sink-hypothesis-slices.ts'
 import * as er from './sink-entry-records.ts'
 import * as az from './sink-authz-families.ts'
 import {
@@ -75,7 +74,6 @@ export type SinkEntrypointKind =
   | 'graphql'
   | 'socketio'
   | 'polyglot_controller'
-  | 'template'
 
 export interface CompiledSinkHypothesis {
   readonly id: string
@@ -100,8 +98,6 @@ export interface CompiledSinkHypothesis {
   readonly requestShapeHint?: string
   /** `missing_authentication`: identity-guarded sibling (`METHOD /path`) whose anonymous 401/403 is the premise. */
   readonly guardedSibling?: string
-  /** `template`: live-route evidence tier of `operationKey` (ranks slices and `sinkHypothesisRisk`). */
-  readonly routeMatchTier?: RouteMatchTier
   readonly cvssPotentialTier?: hi.CvssPotentialTier // `high_impact`: critical = code / command / query execution
 }
 export { compileSinkSites } from './sink-high-impact-families.ts'
@@ -115,14 +111,18 @@ export interface CompileSinkHypothesesInput {
   readonly sdlOperations?: readonly dao.GraphqlSdlOperation[]
   /** Extra tenant-context header names beyond the structural `x-<tenant stem>[-id]` grammar. */
   readonly tenantHeaders?: readonly string[]
-  /** Phase-0 live route paths: template entry documents bind to the live route serving them (structural suffix). */
-  readonly livePaths?: readonly string[]
+}
+/** One template-language document as a raw fact: the agent reads it (and its includes) via `read source`. */
+export interface TemplateDocumentFact {
+  readonly file: string
+  /** Include / parse / extends directive lines (1-based line + clipped source text), unresolved. */
+  readonly includes: readonly { readonly line: number; readonly text: string }[]
 }
 export interface CompiledSinkReport {
   readonly hypotheses: readonly CompiledSinkHypothesis[]
   readonly entrypoints: number
-  /** Template documents (Velocity / FreeMarker / JSP / wiki pages) whose request reads bound >= 1 hypothesis. */
-  readonly templateEntrypoints: number
+  /** Template-language documents under the deployed roots (raw facts, never compiled into hypotheses). */
+  readonly templateDocuments: readonly TemplateDocumentFact[]
   readonly unresolvedEntrypoints: number
   /** Route-IR records whose value is pure data (generated client type maps), not a handler (never unresolved). */
   readonly nonHandlerRecords: number
@@ -133,21 +133,16 @@ export interface CompiledSinkReport {
   readonly walkTruncated: boolean
   /** Template walk hit its file / byte ceiling. */
   readonly templateWalkTruncated: boolean
-  /** Template include-hop / fan-out / macro-closure / live-route fan-out ceiling was hit while binding. */
-  readonly templateBindTruncated: boolean
   /** Template documents skipped for exceeding the per-file byte ceiling. */
   readonly oversizeSkipped: number
-  /** Template sites bound to a Phase-0 live route vs offline `template:<file>` leads. */
-  readonly templateSitesRouted: number
-  readonly templateSitesUnrouted: number
   /** Hypotheses whose code slice did not fit the ranked briefing budget. */
   readonly slicesDropped: number
   /** Entrypoints whose call reach hit `SINK_REACH_FANOUT_MAX` (deeper callees were not inspected). */
   readonly reachFanoutTruncated: number
   /** Go entrypoints whose helper-hop walk hit `GO_HELPER_HOP_BUDGETS.maxDepth` (deeper tainted calls not followed). */
   readonly goHelperHopTruncated: number
-  /** Kept template code slices whose declared header was clipped by `TEMPLATE_SLICE_HEADER_BUDGETS`. */
-  readonly sliceHeadersTruncated: number
+  /** Hypotheses whose summary was clipped to `RENDER.summaryChars`. */
+  readonly summariesClipped: number
 }
 
 /** kind -> [family, suggested kernel oracle]. */
@@ -164,15 +159,11 @@ const KIND_META: Readonly<Record<SinkHypothesisKind, readonly [SinkFamily, strin
   template_expression_eval: ['expression_eval', 'compute_expr'],
   ...hi.HIGH_IMPACT_KIND_META,
 }
-const OUTBOUND = new Set(
-  'fetch axios axios.get axios.post axios.put axios.patch axios.request got got.get got.post'
-    .split(' ')
-    .concat(
-      'http.request http.get https.request https.get ky ky.get undici.request request needle'.split(
-        ' ',
-      ),
-    ),
-)
+/** Template include / parse / extends / import directives (template-language grammar; targets left unresolved). */
+const TEMPLATE_INCLUDE: readonly RegExp[] = [
+  /#(?:parse|include)\s*\(|\{\{\s*include\b|<#(?:include|import)\b/,
+  /<%@\s*include\b|<jsp:include\b|\{%-?\s*(?:include|extends|import|from)\b|<%=?\s*render\b/,
+]
 // kovo-cap: render:per-hypothesis code slice (lines before / total lines / chars per line) and summary chars in the briefing
 const RENDER = { before: 6, lines: 30, lineChars: 200, summaryChars: 240 } as const
 const { norm, has, hostGuardIn, STEP_UP_CALL, isTenantHeader } = pf
@@ -233,7 +224,8 @@ function ssrfFamily(e: Entry, g: cg.SinkCallGraph, emit: Emit): void {
   if (e.reached.some(r => hostGuardIn(r.node.getText(g.sourceFile(r.file)!)))) return
   for (const { r, sf, c, callee } of sitesOf(e, g)) {
     const a = c.arguments[0]
-    if (!OUTBOUND.has(callee) || !a) continue
+    // The ONE authoritative outbound-fetch grammar (`classifySinkLine`), applied to the call's own text.
+    if (!a || hi.classifySinkLine(c.getText(sf), '.ts') !== 'outbound_fetch') continue
     // A constant origin prefix (`${BASE}/x/${id}`, 'https://h/' + id) pins the host: out of family.
     if (ts.isTemplateExpression(a) && a.head.text) continue
     if (ts.isBinaryExpression(a) && ts.isStringLiteralLike(a.left)) continue
@@ -309,8 +301,8 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
   const out = new Map<string, CompiledSinkHypothesis>()
   const claim = hi.sinkSiteClaims() // a `high_impact` lead never repeats a `file:line` another hypothesis bound
   let unresolved = 0,
-    nonHandler = 0
-  let templateFiles: ReadonlyMap<string, string> = new Map()
+    nonHandler = 0,
+    summariesClipped = 0
   const mk =
     (
       entry: Pick<Entry, 'kind' | 'operationKey'> & {
@@ -333,6 +325,7 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
         hops: at.depth,
         unboundParams: [...new Set(unbound)],
       }
+      summariesClipped += summary.length > RENDER.summaryChars ? 1 : 0
       out.set(key, {
         id: `sink_${fnv(key)}`,
         family,
@@ -420,33 +413,11 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
     mk,
   )
   authFamily(entries, g, (e, labels) => entryTier(e, g, labels), mk)
-  const templates = compileTemplateSites(input)
-  templateFiles = templates.files
-  const templateDocs = new Set<string>()
-  for (const t of templates.sites) {
-    templateDocs.add(t.entrypointFile)
-    const ref = {
-      rec: { sourceFile: t.entrypointFile, line: t.entrypointLine },
-      kind: 'template' as const,
-      operationKey: t.operationKey,
-    }
-    const shape = t.requestShapeHint ? { requestShapeHint: t.requestShapeHint } : {}
-    const extra = { ...shape, routeMatchTier: t.routeMatchTier }
-    mk(ref)(t.kind, { file: t.file, depth: t.hops }, t.line, t.unbound, t.why, extra)
-  }
-  const headerClipped = new Set<string>()
+  const templates = templateDocuments(input, RENDER.lineChars)
   const sliceOf = (h: CompiledSinkHypothesis): string =>
-    renderHypothesisCodeSlice(
-      h,
-      g.files.get(h.file) ?? templateFiles.get(h.file) ?? '',
-      templateFiles.get(h.entrypointFile),
-      RENDER,
-      () => headerClipped.add(h.id),
-    )
+    renderHypothesisCodeSlice(h, g.files.get(h.file) ?? '', RENDER)
   const alloc = allocateCodeSlices([...out.values()], sliceOf, APP_KNOWLEDGE_BRIEFING_MAX_CHARS)
   const slicesDropped = alloc.slicesDropped
-  // Dropped slices are already counted under `slicesDropped`; count header clips on kept slices only.
-  const sliceHeadersTruncated = [...headerClipped].filter(id => alloc.slices.has(id)).length
   const order = (a: CompiledSinkHypothesis, b: CompiledSinkHypothesis): number =>
     a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.kind < b.kind ? -1 : 1)
   const hypotheses = [...out.values()]
@@ -456,32 +427,58 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
   for (const h of hypotheses) byKind[h.kind] = (byKind[h.kind] ?? 0) + 1
   const reachFanoutTruncated = g.fanoutTruncatedEntries()
   const goHelperHopTruncated = goHelperHopTruncatedEntries(g.files)
-  const routed = templates.sites.filter(t => isLiveBoundOperation(t.operationKey)).length
   const truncated =
     index.truncated ||
-    templates.truncated ||
+    templates.walkTruncated ||
     templates.oversizeSkipped > 0 ||
     slicesDropped > 0 ||
     reachFanoutTruncated > 0 ||
     goHelperHopTruncated > 0 ||
-    sliceHeadersTruncated > 0
+    summariesClipped > 0
   return {
     hypotheses,
     entrypoints: entries.length,
-    templateEntrypoints: templateDocs.size,
+    templateDocuments: templates.docs,
     unresolvedEntrypoints: unresolved,
     nonHandlerRecords: nonHandler,
     byKind,
     truncated,
     walkTruncated: index.truncated,
     templateWalkTruncated: templates.walkTruncated,
-    templateBindTruncated: templates.bindTruncated,
     oversizeSkipped: templates.oversizeSkipped,
-    templateSitesRouted: routed,
-    templateSitesUnrouted: templates.sites.length - routed,
     slicesDropped,
     reachFanoutTruncated,
     goHelperHopTruncated,
-    sliceHeadersTruncated,
+    summariesClipped,
   }
+}
+
+/** Template documents under the deployed roots as raw facts (bounded obligation walk; truncation reported). */
+function templateDocuments(
+  input: Pick<CompileSinkHypothesesInput, 'repoDir' | 'allowedRelRoots'>,
+  lineChars: number,
+): { docs: TemplateDocumentFact[]; walkTruncated: boolean; oversizeSkipped: number } {
+  let oversizeSkipped = 0
+  const walked = cg.walkRelRoots(input, resolveDataAccessObligationScanBudgets({}), (dir, b) => {
+    const sub = dao.buildRepoSourceIndex(dir, b, {
+      exts: hi.TEMPLATE_LANGUAGE_EXTS,
+      skipFileNames: hi.TEMPLATE_SKIP_FILENAMES,
+      preserveLexOrder: true,
+    })
+    oversizeSkipped += sub.oversizeSkipped
+    return sub
+  })
+  const docs = [...walked.files]
+    .map(f => ({
+      file: f.rel,
+      includes: f.text
+        .split('\n')
+        .flatMap((l, i) =>
+          TEMPLATE_INCLUDE.some(re => re.test(l))
+            ? [{ line: i + 1, text: l.trim().slice(0, lineChars) }]
+            : [],
+        ),
+    }))
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
+  return { docs, walkTruncated: walked.truncated, oversizeSkipped }
 }
