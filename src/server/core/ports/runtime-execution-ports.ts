@@ -52,7 +52,11 @@ export function stripCodeFences(rawCode: string): string {
 
 const SDK_MODULE = './kovo_verify.ts'
 const SDK_SPECIFIER_RE = /^(?:\.\/)?kovo_verify(?:\.(?:ts|mts|js|mjs))?$/
-const SELF_RUNNERS: ReadonlySet<string> = new Set(['runVerification', 'runEntrypoint', '__kovo_run'])
+const SELF_RUNNERS: ReadonlySet<string> = new Set([
+  'runVerification',
+  'runEntrypoint',
+  '__kovo_run',
+])
 const HOOKS = ['verify', 'setup', 'cleanup'] as const
 type TextEdit = readonly [start: number, end: number, text: string]
 
@@ -67,7 +71,12 @@ export function verifyScriptShape(code: string) {
   const edits: TextEdit[] = []
   const hooks = new Set<string>()
   const propertyKeys = new Set<string>()
-  let [runsItself, callsDefineVerification, importsDefineVerification, usesCtx] = [false, false, false, false]
+  let [runsItself, callsDefineVerification, importsDefineVerification, usesCtx] = [
+    false,
+    false,
+    false,
+    false,
+  ]
   const sdkSpecifier = (node: ts.Node | undefined): void => {
     if (!node || !ts.isStringLiteralLike(node) || !SDK_SPECIFIER_RE.test(node.text)) return
     sdkSpecifiers.push(node.text)
@@ -84,7 +93,9 @@ export function verifyScriptShape(code: string) {
     } else if (ts.isPropertyAssignment(node) && !ts.isComputedPropertyName(node.name)) {
       propertyKeys.add(node.name.text)
     } else if (ts.isCallExpression(node)) {
-      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression
+      const callee = ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name
+        : node.expression
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) sdkSpecifier(node.arguments[0])
       runsItself ||= ts.isIdentifier(callee) && SELF_RUNNERS.has(callee.text)
       callsDefineVerification ||= ts.isIdentifier(callee) && callee.text === 'defineVerification'
@@ -189,7 +200,9 @@ export function prepareVerifyScript(
   }
 
   if (!shape.usesCtx) return applyEdits(unfenced, edits)
-  const leading = statements.findIndex(st => !ts.isImportDeclaration(st) && !ts.isImportEqualsDeclaration(st))
+  const leading = statements.findIndex(
+    st => !ts.isImportDeclaration(st) && !ts.isImportEqualsDeclaration(st),
+  )
   const importCount = leading === -1 ? statements.length : leading
   const importsEnd = importCount > 0 ? statements[importCount - 1]!.getEnd() : 0
   const imports = applyEdits(unfenced, edits, 0, importsEnd)

@@ -31,7 +31,10 @@ describe('AST verify-script normalizer', () => {
 
   test('runner names in strings do not suppress wrapping', () => {
     const out = prepared("await ctx.log('runEntrypoint(')")
-    assert.equal(out, `${SDK}await __kovo_run(async (ctx) => {\nawait ctx.log('runEntrypoint(')\n}, "T")\n`)
+    assert.equal(
+      out,
+      `${SDK}await __kovo_run(async (ctx) => {\nawait ctx.log('runEntrypoint(')\n}, "T")\n`,
+    )
   })
 
   test('export default function declarations bind as a function expression', () => {
@@ -48,7 +51,9 @@ describe('AST verify-script normalizer', () => {
       prepared('async function verify(ctx) {}\nconst cleanup = () => {}'),
       /await __kovo_run\(\{ verify, cleanup \}, "T"\)\n$/,
     )
-    const entry = prepared("import a from 'kovo_verify.js'\nasync function (ctx) { await import(\"./kovo_verify\") }")
+    const entry = prepared(
+      'import a from \'kovo_verify.js\'\nasync function (ctx) { await import("./kovo_verify") }',
+    )
     assert.equal(
       entry,
       `${SDK}import a from './kovo_verify.ts'\nawait __kovo_run((\nasync function (ctx) { await import('./kovo_verify.ts') }\n), "T")\n`,
@@ -56,16 +61,30 @@ describe('AST verify-script normalizer', () => {
   })
 
   test('SDK-argument alias keys come from object literals only', () => {
-    assert.deepEqual(detectKovoVerifyScriptAliases("await ctx.http_send({ route: '/a' }) // { persona: 'x' }"), [])
-    assert.deepEqual(detectKovoVerifyScriptAliases("await ctx.http_send({ persona: 'x' })"), ['sdk_arg:persona'])
-    assert.deepEqual(detectKovoVerifyScriptAliases('const verify = async (ctx) => {}'), ['script:named_verify_fn'])
+    assert.deepEqual(
+      detectKovoVerifyScriptAliases("await ctx.http_send({ route: '/a' }) // { persona: 'x' }"),
+      [],
+    )
+    assert.deepEqual(detectKovoVerifyScriptAliases("await ctx.http_send({ persona: 'x' })"), [
+      'sdk_arg:persona',
+    ])
+    assert.deepEqual(detectKovoVerifyScriptAliases('const verify = async (ctx) => {}'), [
+      'script:named_verify_fn',
+    ])
   })
 })
 
 describe('defineLatePort', () => {
   test('fails closed with the owner named until registered, then serves the latest value', () => {
-    const port = defineLatePort<number>('The demo port', 'demo.ts', message => new RangeError(message))
-    assert.throws(() => port.get(), (err: unknown) => err instanceof RangeError && /demo\.ts/.test(err.message))
+    const port = defineLatePort<number>(
+      'The demo port',
+      'demo.ts',
+      message => new RangeError(message),
+    )
+    assert.throws(
+      () => port.get(),
+      (err: unknown) => err instanceof RangeError && /demo\.ts/.test(err.message),
+    )
     port.register(1)
     port.register(2)
     assert.equal(port.get(), 2)

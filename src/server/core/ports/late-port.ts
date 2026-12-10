@@ -12,7 +12,9 @@ export function defineLatePort<T>(
     register: value => void (slot = { value }),
     get: () => {
       if (slot) return slot.value
-      throw unregisteredError(`${port} is not registered: load ${owner} in the composition root first.`)
+      throw unregisteredError(
+        `${port} is not registered: load ${owner} in the composition root first.`,
+      )
     },
   }
 }
