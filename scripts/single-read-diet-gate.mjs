@@ -9,7 +9,7 @@
  *   worker_registry_unreadable  registry exists but is not valid JSON (fail closed)
  *   active_p0_wave           a running non-diet, non-research worker in `${KOVO_STATE_DIR}/worker-registry.json`
  *   pool_status_unavailable  `pool-scheduler.mjs status --json` (or `--pool-json`) failed / unparseable
- *   claude_quota_guard       weekly Claude quota consumed >= 50% (usageQuota.weeklyPct is the REMAINING %);
+ *   claude_quota_guard       weekly Claude quota consumed >= 90% (usageQuota.weeklyPct is the REMAINING %);
  *                            non-CLI `agy-usage-non-cli` readings never count (`claudeQuotaWeeklyUsedPct`)
  *   low_cluster_headroom     best online headless node (else best online node) effectiveFreeRatio < 40%
  *   lease_set_truncated      the shared lease scan truncated, so exclusion would be incomplete (fail closed)
@@ -39,7 +39,7 @@ import { readJson, reconcileRegistry } from './sync-priorities.mjs'
 /** Antigravity `read_file` single-read platform boundaries. */
 export const READ_LINE_BOUNDARY = 800
 export const READ_BYTE_BOUNDARY = 46_080
-export const QUOTA_CONSUMED_YIELD_PCT = 50
+export const QUOTA_CONSUMED_YIELD_PCT = 90
 export const HEADROOM_YIELD_RATIO = 0.4
 export const DATA_TABLE_COVERAGE = 0.5
 const CHURN_WINDOW = '30.days'

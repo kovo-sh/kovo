@@ -171,12 +171,12 @@ describe('single-read-diet-gate YIELD conditions', () => {
     assert.equal(run(repo, state, pool(), '--ignore-active-workers').action, 'DISPATCH')
   })
 
-  it('yields when weekly Claude quota is >= 50% consumed (weeklyPct is remaining %)', () => {
+  it('yields when weekly Claude quota is >= 90% consumed (weeklyPct is remaining %)', () => {
     const { repo, state, pool } = sandbox()
-    const out = run(repo, state, pool({ weeklyPct: 50 }))
+    const out = run(repo, state, pool({ weeklyPct: 10 }))
     assert.equal(out.reason, 'claude_quota_guard')
-    assert.equal(out.weeklyConsumedPct, 50)
-    assert.equal(run(repo, state, pool({ weeklyPct: 51 })).action, 'DISPATCH')
+    assert.equal(out.weeklyConsumedPct, 90)
+    assert.equal(run(repo, state, pool({ weeklyPct: 11 })).action, 'DISPATCH')
   })
 
   it('never yields claude_quota_guard on non-CLI agy-usage readings; genuine CLI exhaustion still yields', () => {

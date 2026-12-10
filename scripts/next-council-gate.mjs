@@ -78,7 +78,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   maxCodingCouncils: 3,
   maxDeliberatingCouncils: 2,
   /** Consumed share of the weekly Claude quota at which the gate yields (`claude_quota_guard`). */
-  maxClaudeQuotaWeeklyPct: 60,
+  maxClaudeQuotaWeeklyPct: 90,
   recallTargetPct: 80,
   minHeadroomPct: 25,
   maxSweepAgeHours: 24,

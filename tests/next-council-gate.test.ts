@@ -163,9 +163,9 @@ describe('next-council-gate YIELD branch', () => {
     assert.equal(custom.reason, 'council_pipeline_full')
   })
 
-  it('claude_quota_guard yields at >= 60% weekly quota consumed', () => {
-    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 60 }).reason, 'claude_quota_guard')
-    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 59.9 }).action, 'PROPOSE_NEXT_COUNCIL')
+  it('claude_quota_guard yields at >= 90% weekly quota consumed', () => {
+    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 90 }).reason, 'claude_quota_guard')
+    assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: 89.9 }).action, 'PROPOSE_NEXT_COUNCIL')
     assert.equal(evaluate({ ...cliff, claudeQuotaWeeklyPct: null }).action, 'PROPOSE_NEXT_COUNCIL')
     assert.equal(gate.claudeQuotaWeeklyUsedPct({ claudeQuotaWeeklyPct: 70 }), 70)
     assert.equal(gate.claudeQuotaWeeklyUsedPct({ usageQuota: { weeklyPct: 35 } }), 65)
@@ -182,9 +182,9 @@ describe('next-council-gate YIELD branch', () => {
       'PROPOSE_NEXT_COUNCIL',
     )
     const fileUsed = gate.claudeQuotaWeeklyUsedPct({
-      usageQuota: { weeklyPct: 30, source: 'file' },
+      usageQuota: { weeklyPct: 5, source: 'file' },
     })
-    assert.equal(fileUsed, 70)
+    assert.equal(fileUsed, 95)
     assert.equal(
       evaluate({ ...cliff, claudeQuotaWeeklyPct: fileUsed }).reason,
       'claude_quota_guard',
