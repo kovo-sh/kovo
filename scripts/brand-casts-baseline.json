@@ -2,7 +2,10 @@
   "version": 1,
   "escapeCasts": {
     "scripts/bench-ledger.ts": 1,
-    "scripts/benchmark-realistic.ts": 18,
+    "scripts/benchmark-realistic-artifacts.ts": 4,
+    "scripts/benchmark-realistic-cell-support.ts": 10,
+    "scripts/benchmark-realistic-recon-cache.ts": 2,
+    "scripts/benchmark-realistic.ts": 2,
     "scripts/lib/path-aliases.ts": 1,
     "scripts/lib/ts-imports.ts": 1,
     "scripts/synth-llm.ts": 2,

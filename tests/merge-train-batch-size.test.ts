@@ -70,7 +70,9 @@ function dequeue(file: string, opts: Record<string, unknown> = {}) {
     return true
   }) as typeof process.stderr.write
   try {
-    const claims = q.dequeueReadyBatch({ file, now: () => NOW, ...opts }) as { branch: string }[]
+    const claims = q.dequeueReadyBatch({ file, now: () => NOW, soloSlots: 4, ...opts }) as {
+      branch: string
+    }[]
     return { branches: claims.map(c => c.branch), stderr: lines.join('') }
   } finally {
     process.stderr.write = write
@@ -113,17 +115,19 @@ describe('pass-rate-sized merge-train batches', () => {
     ]
     assert.deepEqual(firstTryPassRate(entries, NOW), { p: 0.9, samples: 10 })
     assert.deepEqual(firstTryPassRate([queued(1)], NOW), { p: null, samples: 0 })
-    assert.deepEqual(sizeReadyBatch(entries, 8, NOW), {
+    assert.deepEqual(sizeReadyBatch({ entries }, 4, NOW), {
       p: 0.9,
       samples: 10,
+      slots: 4,
+      ceiling: 8,
       adaptive: 8,
       passRate: 6,
       n: 6,
     })
-    const none = sizeReadyBatch([], 8, NOW)
+    const none = sizeReadyBatch({ entries: [] }, 4, NOW)
     assert.equal(
       formatBatchSizeLine(none, 8, 72),
-      'BATCH_SIZE n=8 adaptive=8 passRate=none queued=72',
+      'BATCH_SIZE n=8 adaptive=8 passRate=none queued=72 ceiling=8 slots=4',
     )
   })
 
@@ -138,7 +142,10 @@ describe('pass-rate-sized merge-train batches', () => {
       Array.from({ length: 6 }, (_, i) => queued(i).branch),
       'oldest six',
     )
-    assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=18$/m)
+    assert.match(
+      stderr,
+      /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=18 ceiling=8 slots=4$/m,
+    )
     // An explicit caller max still bounds the claim.
     const next = dequeue(file, { max: 2 })
     assert.equal(next.branches.length, 2)
@@ -149,7 +156,7 @@ describe('pass-rate-sized merge-train batches', () => {
     for (const hist of [history(12, 0), []]) {
       const { branches, stderr } = dequeue(queueFile(t, [...hist, ...all]))
       assert.equal(branches.length, 8)
-      assert.match(stderr, /BATCH_SIZE n=8 adaptive=8 passRate=none queued=18$/m)
+      assert.match(stderr, /BATCH_SIZE n=8 adaptive=8 passRate=none queued=18 ceiling=8 slots=4$/m)
     }
   })
 
@@ -171,12 +178,15 @@ describe('pass-rate-sized merge-train batches', () => {
         '--input-type=module',
         '-e',
         `const lib = await import(${JSON.stringify(pathToFileURL(LIB).href)})
-console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}, now: () => ${NOW} }).map(e => e.branch)))`,
+console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}, now: () => ${NOW}, soloSlots: 4 }).map(e => e.branch)))`,
       ],
       { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: '' } },
     )
     assert.equal(r.status, 0, r.stderr)
     assert.equal(JSON.parse(r.stdout).length, 6)
-    assert.match(r.stderr, /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=8$/m)
+    assert.match(
+      r.stderr,
+      /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=8 ceiling=8 slots=4$/m,
+    )
   })
 })

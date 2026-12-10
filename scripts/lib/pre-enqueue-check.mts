@@ -359,7 +359,10 @@ export function runPlacedPreEnqueueCheck(
     repoRoot: input.repoRoot,
     env: deps.env ?? process.env,
     say: place.say,
-    spawnSync: (cmd, args, opts) => spawn(cmd, [...args], { ...opts }),
+    // Forward only an injected spawn: the default must stay unwrapped so placement sees no injected transport.
+    ...(deps.spawnSync
+      ? { spawnSync: (cmd, args, opts) => spawn(cmd, [...args], { ...opts }) }
+      : {}),
   }
   const job = {
     stream: place.stream,

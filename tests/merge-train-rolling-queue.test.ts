@@ -23,6 +23,8 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 'mtq@test.local',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
+  // Spawned `enqueue` CLIs run the pre-enqueue check: pin it local (a loaded host would place it on a pool node).
+  KOVO_POOL_OFF: '1',
 }
 const REVIEWER = 'claude-opus-5-5'
 const fakeSha = (i: number) => i.toString(16).padStart(40, 'a')
@@ -121,7 +123,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
     const outs = await runConcurrent(
       4,
       () =>
-        `console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}, max: 7, claimant: ${process.pid} }).map((e) => e.branch)))`,
+        `console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}, max: 7, claimant: ${process.pid}, soloSlots: 4 }).map((e) => e.branch)))`,
     )
     const claimed = outs.flatMap(o => JSON.parse(o) as string[])
     assert.equal(claimed.length, 20)

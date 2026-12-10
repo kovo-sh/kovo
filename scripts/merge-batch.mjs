@@ -68,6 +68,7 @@ import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-revi
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 import { formatGatePlacementLine, planGatePlacement } from './lib/merge-gate-load-placement.mts'
+import { localGateReason, pickScores, writeGateLogPlacement } from './lib/merge-gate-log-placement.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
@@ -171,7 +172,7 @@ export function pickPoolHost(repo, run = spawnSync, { node = '', excludeNode = '
   const argv = [sched, 'pick', '--job', 'merge-gate', '--json', ...pin]
   const r = run(process.execPath, argv, { cwd: repo, env: ensureKovoTmpEnv(), encoding: 'utf8', timeout: 20_000 })
   if (r?.stderr) process.stderr.write(r.stderr) // PLACE_SCORE / lease diagnostics stay in the merge log
-  return parsePickDecision(r?.stdout)
+  return { ...parsePickDecision(r?.stdout), scores: pickScores(r?.stdout) } // scores -> the gate log GATE_PLACEMENT header
 }
 
 /** Headless rescue floor: below the scheduler's 15% gate floor, any online headless node >= 10% still beats `local`. */
@@ -268,6 +269,9 @@ async function probeHosts(pick, what) {
 }
 export const defaultBisectHosts = () => probeHosts(pickBisectNodes, 'bisect')
 export const defaultSoloFanoutHosts = () => probeHosts(pickSoloFanoutNodes, 'solo fan-out')
+/** Solo fan-out pool picker. Injected gates (tests) never probe the real pool unless a picker is injected too. */
+const soloHostPicker = (deps, remoteGate) => deps.pickSoloFanoutHosts
+  || (deps.gate || process.env.KOVO_MERGE_BATCH_GATE_CMD || remoteGate === 'off' ? async () => null : defaultSoloFanoutHosts)
 
 /**
  * Default gate: remote via pool-scheduler remote-gate (exit 75 => unreachable: one sibling headless node via
@@ -343,8 +347,11 @@ export function makeDefaultGate(opts, io = {}) {
     const drop = (id) => { if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync) }
     const sharded = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local'
       ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd, timingsPath }) : null
-    if (sharded) return sharded
+    // Every gate log starts with its GATE_PLACEMENT header (newest placement first: a sibling retry sits above).
+    const mark = (node, host, reason, p) => writeGateLogPlacement(logPath, { node, host, reason, scores: p?.scores ?? [] })
+    if (sharded) return (mark(sharded.host, sharded.host, 'sharded', null), sharded)
     let host = ''
+    let placedVia = ''
     let pick = null
     // Bisect pins and `local` halves are leased picks on that node; a remote pin that cannot place re-picks unpinned.
     const target = mode === 'force' ? (pinned && pinned !== 'local' ? pinned : '') : pinned || (hint === 'local' ? 'local' : '')
@@ -360,6 +367,7 @@ export function makeDefaultGate(opts, io = {}) {
           const was = pick.node || pick.reason || 'wait'
           say(`merge-batch: headless rescue placed ${label} on ${rescue.node || rescue.host} (scheduler: ${was})`)
           pick = rescue
+          placedVia = `headless_rescue:${was}`
         }
       }
       host = pick.host
@@ -371,6 +379,7 @@ export function makeDefaultGate(opts, io = {}) {
     try {
       if (!host && mode === 'force') return { ok: false, unavailable: true, host: 'no-headless-node', rc: REMOTE_UNREACHABLE, logPath }
       for (let attempt = 0; host && attempt < 2; attempt++) {
+        mark(pick?.node || host, host, placedVia || pick?.reason || 'placed', pick)
         const r = await remote(host, pick?.leaseId, { baseSha, tipSha, label, logPath })
         if (r.rc !== REMOTE_UNREACHABLE) return { ok: r.rc === 0, host, rc: r.rc, logPath }
         if (mode === 'force' && attempt === 1) return { ok: false, unavailable: true, host, rc: r.rc, logPath }
@@ -379,12 +388,15 @@ export function makeDefaultGate(opts, io = {}) {
         const failed = host
         pick = attempt === 0 ? await place({ excludeNode: failed }, true) : null
         host = pick?.action === 'place' && pick.host !== failed ? pick.host : ''
+        placedVia = `sibling_retry:${failed}_unreachable`
         if (host) say(`merge-batch: remote gate on ${failed} unreachable; retrying ${label} on sibling ${host}`)
         else if (mode === 'force') return { ok: false, unavailable: true, host: failed, rc: r.rc, logPath }
       }
       // Local without a leased local pick: the one logged forced-lease path (lib/merge-gate-local-lease.mts).
       const held = pick?.action === 'place' && !pick.host && leases.has(pick.leaseId)
       const unlease = held ? () => {} : await leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
+      const retried = placedVia.startsWith('sibling_retry')
+      mark('local', 'local', localGateReason({ remoteGateOff: mode === 'off', held, retried, pickReason: pick?.reason }), pick)
       try { return { ...(await local({ baseSha, tipSha, logPath })), logPath } } finally { unlease() }
     } finally {
       for (const id of [...leases]) drop(id)
@@ -468,7 +480,7 @@ async function runBatch(rawOpts, deps, buildCache) {
   const remotePlacement = !process.env.KOVO_MERGE_BATCH_GATE_CMD && opts.remoteGate !== 'off'
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())
-  const soloHosts = deps.pickSoloFanoutHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultSoloFanoutHosts())
+  const soloHosts = soloHostPicker(deps, opts.remoteGate)
   const kernelReview = deps.kernelReview || defaultKernelReview
   const say = (m) => process.stderr.write(`${m}\n`)
   const mainRed = createMainRedClassifier({ repo, rerunOnBase: deps.rerunOnBase || rerunTestsOnBase, say })
@@ -779,7 +791,9 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   } })
   const io = { runMergeBatch: settleEarly, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'),
     ...deps.speculative }
-  const s = await runSpeculativeBatches({ ...o, repo, base }, deps, queueOpts, io)
+  // Adaptive batch ceiling = SOLO_ROUNDS_BUDGET x the solo fan-out slots a red batch splits across (merge-train-batch-size.mts).
+  const soloSlots = soloFanoutSlots(await soloHostPicker(deps, o.remoteGate || 'auto')()).length
+  const s = await runSpeculativeBatches({ ...o, repo, base }, deps, { ...queueOpts, soloSlots }, io)
   return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
     opusFindings: [], queue: { dequeued: 0, settled: null } }
 }

@@ -28,6 +28,7 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -665,7 +666,7 @@ test('Live interactive Chromium capture streams CDP screencast frames and script
 // ---------------------------------------------------------------------------
 
 test('PersonaFormModal exposes the 3 universal auth modes with embedded live-browser canvas, storageState fallback, and cURL parser', () => {
-  const modalSrc = readFileSync(join(REPO_ROOT, 'src/components/project/PersonaFormModal.tsx'), 'utf8')
+  const modalSrc = readPersonaFormModalSource()
   assert.match(modalSrc, /Browser Session/)
   assert.match(modalSrc, /Recommended/)
   assert.match(modalSrc, /Sign in with browser/)

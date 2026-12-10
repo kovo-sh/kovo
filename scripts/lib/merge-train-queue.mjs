@@ -247,8 +247,8 @@ export function enqueueBranch(
 }
 
 /**
- * Atomically claim up to min(`max`, adaptive N, pass-rate size) queued tickets (oldest first) for ONE rolling cycle
- * (merge-train-batch-size.mts; logs BATCH_SIZE). Dead-claimant in-flight tickets are reclaimed first (RECLAIMED).
+ * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), pass-rate size) queued
+ * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
  * A ready critical ticket is claimed ALONE (merge-train-priority.mts lane rules). Returns copies of the claims.
  */
 export function dequeueReadyBatch({
@@ -256,6 +256,7 @@ export function dequeueReadyBatch({
   max = Infinity,
   claimant = process.pid,
   now = Date.now,
+  soloSlots = null,
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
@@ -263,7 +264,7 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
-    const bound = size.sizeReadyBatch(q.entries, size.queueAdaptiveSize(q), now())
+    const bound = size.sizeReadyBatch(q, soloSlots, now())
     const { lane: picked, picked: ready } = lane.selectPriorityBatch(
       queued,
       lane.queueLastLane(q),

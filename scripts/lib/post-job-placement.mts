@@ -14,11 +14,15 @@
  * Local is used only when no remote is eligible: `--pool local` / KOVO_POOL_OFF=1 / CI, a pick that places no
  * remote node, or a remote reported unreachable before anything ran (`fallbackLocal`). A remote run that ran and
  * failed is never retried locally: its exit code is the result (fail closed).
+ * Under `node --test` (this process or the env it was handed) placement is always local (`test-context`) so a
+ * test never reaches real fleet nodes, unless the caller injected its own transport: a non-default `spawnSync`
+ * (scripted scheduler) or an explicit KOVO_SSH_BIN shim + KOVO_COMPUTE_POOL registry.
  */
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
+import { underTestRunner } from './pool-leases.mjs'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
 const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
@@ -79,14 +83,23 @@ interface Ctx {
   readonly env: Env
   readonly say: (line: string) => void
   readonly spawn: SpawnFn
+  /** The caller supplied its own scheduler transport (scripted spawn or ssh shim + registry). */
+  readonly injectedTransport: boolean
 }
 const defaultSpawn: SpawnFn = (cmd, args, opts) => nodeSpawnSync(cmd, args, opts)
-const ctxOf = (deps: PostJobDeps): Ctx => ({
-  repoRoot: deps.repoRoot,
-  env: deps.env ?? process.env,
-  say: deps.say ?? (() => {}),
-  spawn: deps.spawnSync ?? defaultSpawn,
-})
+const ctxOf = (deps: PostJobDeps): Ctx => {
+  const env = deps.env ?? process.env
+  const scripted = deps.spawnSync !== undefined && deps.spawnSync !== nodeSpawnSync
+  return {
+    repoRoot: deps.repoRoot,
+    env,
+    say: deps.say ?? (() => {}),
+    spawn: deps.spawnSync ?? defaultSpawn,
+    injectedTransport: scripted || (!!env.KOVO_SSH_BIN && !!env.KOVO_COMPUTE_POOL),
+  }
+}
+/** `node --test` in this process or in the env handed to the placed children. */
+const inTestContext = (env: Env): boolean => underTestRunner() || underTestRunner(env, [])
 const text = (v: unknown): string => (v == null ? '' : String(v))
 const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
 
@@ -116,6 +129,7 @@ function placePostJob(
   if (pin) return { where: 'local', why: pin }
   if (job.postJobPool === 'local') return { where: 'local', why: 'dispatch --pool local' }
   if (poolOffByEnv(c.env)) return { where: 'local', why: 'KOVO_POOL_OFF=1 / CI' }
+  if (!c.injectedTransport && inTestContext(c.env)) return { where: 'local', why: 'test-context' }
   const leasePid = String(process.pid)
   const r = scheduler(c, [
     'pick',

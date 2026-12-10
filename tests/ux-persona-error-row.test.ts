@@ -14,6 +14,7 @@ import {
   updateProjectPersona,
 } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -81,7 +82,7 @@ test('classifyPersonaTestError & formatPersonaTestStatusLabel produce crisp 2-wo
 
 test('ProjectPersonasTab renders full-width inline error callout with Edit account, Retry, Copy, and dismiss controls', () => {
   const tabSrc = readSrc('src/components/project/ProjectPersonasTab.tsx')
-  const modalSrc = readSrc('src/components/project/PersonaFormModal.tsx')
+  const modalSrc = readPersonaFormModalSource()
 
   assert.match(tabSrc, /data-slot="persona-error-callout"/)
   assert.match(tabSrc, /role="alert"/)
