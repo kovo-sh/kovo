@@ -144,8 +144,6 @@
     "src/server/surface-engine.ts::runSafeTemplates",
     "src/server/surface-engine.ts::templateLimitCeiling",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/tier3-approval.ts::bindBatchApprovalDecision",
-    "src/server/tier3-approval.ts::registerBatchStateChangeGrants",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
