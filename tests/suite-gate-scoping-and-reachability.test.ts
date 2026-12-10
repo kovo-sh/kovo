@@ -73,6 +73,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
     'check-test-shape.ts',
     'check-security-optional.ts',
     'check-empty-catch.ts',
+    'check-handle-teardown.ts',
     'check-exhaustive.ts',
     'check-kernel-purity.ts',
     'check-layer-boundaries.ts',
