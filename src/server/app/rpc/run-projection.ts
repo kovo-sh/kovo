@@ -4,6 +4,14 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
+import type {
+  CanonicalSeverity,
+  FindingDisposition,
+  FindingExclusionReason,
+  FindingsViewInputRow,
+  RunScopeInput,
+} from '../../../findings-view.ts'
 import {
   autoAdmitAnchorForOrigin,
   matchesAutoAdmitAnchor,
@@ -56,6 +64,48 @@ export interface SerializableRunEvent {
   message: string
   detail: Record<string, SerializableJsonValue>
   createdAt: number
+}
+
+/**
+ * Server-authoritative `projectRunFindings` placement of one persisted finding row, attached to every
+ * `runData` finding so headless clients (`kovo runs`, `kovo mcp`) never re-derive report/SARIF buckets.
+ * `merged_duplicate` marks a row folded into another row by chain dedupe or baseline-header collapse.
+ */
+export interface RunFindingProjection {
+  disposition: FindingDisposition
+  effectiveSeverity: CanonicalSeverity
+  excludedReason: FindingExclusionReason | 'merged_duplicate' | null
+}
+
+/** Attach the run-scoped `projectRunFindings` placement (same scope context as the UI headline + SARIF). */
+export function attachFindingProjections<T extends FindingsViewInputRow>(
+  findings: readonly T[],
+  run: RunScopeInput,
+  facts: Parameters<typeof runFindingsScopeContext>[1],
+): Array<T & { projection: RunFindingProjection }> {
+  const scope = runFindingsScopeContext(run, facts)
+  const placed = new Map<string, RunFindingProjection>()
+  for (const item of projectRunFindings(findings, scope).items) {
+    placed.set(item.finding.id, {
+      disposition: item.disposition,
+      effectiveSeverity: item.effectiveSeverity,
+      excludedReason: item.excludedReason ?? null,
+    })
+  }
+  return findings.map(f => {
+    const own = placed.get(f.id)
+    if (own) return { ...f, projection: own }
+    // Folded into a surviving row: keep the row's own placement, never list it on its own.
+    const solo = projectRunFindings([f], scope).items[0]!
+    return {
+      ...f,
+      projection: {
+        disposition: solo.disposition,
+        effectiveSeverity: solo.effectiveSeverity,
+        excludedReason: solo.excludedReason ?? 'merged_duplicate',
+      },
+    }
+  })
 }
 
 export interface RunProjectionQueryDeps extends ScopeRankingDeps {
@@ -157,6 +207,7 @@ export function buildBoundedRunProjection(
 
   return {
     ...detail,
+    findings: attachFindingProjections(detail.findings, detail.run, detail),
     subdomainDiscoveryPending,
     includeSubdomainOrigins,
     scopePersonaOrigins,

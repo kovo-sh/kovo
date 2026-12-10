@@ -41,6 +41,10 @@ const SECRETS = ['s3cr3tBearerValue123456', 'cookieSecretValue987654', SECRET_AP
 
 // --- Fixture run projection (shape of `runData` -> RunsRepository.runDetail) --------------------
 
+/** The `projection` server `runData` attaches per finding (`attachFindingProjections`; no approved scope). */
+const placed = (disposition: string, effectiveSeverity: string) =>
+  ({ projection: { disposition, effectiveSeverity, excludedReason: null } })
+
 function fixtureRun() {
   const findings = [
     {
@@ -48,7 +52,7 @@ function fixtureRun() {
       reason: `Kovo replayed GET /api/invoices/2 as user A and received user B's invoice (Authorization: ${SECRET_BEARER}).`,
       remediation: 'Check invoice ownership against the session tenant. Return 404 for foreign invoices.',
       impact: 'Any tenant can read any invoice.', evidenceIds: ['ev-1'], scopeRevision: 1, category: 'broken-access-control',
-      cwe: 'CWE-639', confidence: 'high', verificationTier: 'runtime_confirmed', replaySpecId: 'spec-bola',
+      cwe: 'CWE-639', confidence: 'high', verificationTier: 'runtime_confirmed', replaySpecId: 'spec-bola', ...placed('confirmed', 'high'),
       codeLocations: [{ repo: 'acme/app', file: 'src/routes/invoices.ts', startLine: 40, endLine: 52, label: 'missing tenant check', snippet: `const inv = await db.invoice(id) // token=${'tokenSecretValue777'}` }],
       evidence: {
         compositeReceipt: {
@@ -65,15 +69,22 @@ function fixtureRun() {
     {
       id: 'f-upload', origin: ORIGIN, title: 'Signed upload policy allows arbitrary key', status: 'confirmed', severity: 'critical',
       reason: 'Upload policy is not scoped.', remediation: 'Scope the policy to a fixed prefix.', evidenceIds: [], scopeRevision: 1,
-      category: 'upload-storage', cwe: 'CWE-434', replaySpecId: 'spec-upload',
+      category: 'upload-storage', cwe: 'CWE-434', replaySpecId: 'spec-upload', ...placed('confirmed', 'critical'),
     },
     {
       id: 'f-xff', origin: ORIGIN, title: 'Rate limit keyed on X-Forwarded-For', status: 'confirmed', severity: 'medium',
       reason: 'Spoofed XFF resets the quota.', remediation: '', evidenceIds: [], scopeRevision: 1, category: 'business-logic-race', cwe: 'CWE-770',
       replaySpecId: 'spec-xff', operatorTriage: { status: 'accepted_risk', severityOverride: 'low', notes: 'tracked in JIRA-1', updatedAt: 1_760_000_000_000 },
+      ...placed('suppressed', 'low'),
     },
-    { id: 'f-pending', origin: ORIGIN, title: 'Possible open redirect', status: 'pending', severity: 'low', reason: 'unverified', remediation: '', evidenceIds: [], scopeRevision: 1 },
-    { id: 'f-static', origin: ORIGIN, title: 'Missing HSTS', status: 'confirmed', severity: 'low', reason: 'No HSTS header.', remediation: 'Send HSTS.', evidenceIds: [], scopeRevision: 1, category: 'crypto-tls-transport' },
+    {
+      id: 'f-pending', origin: ORIGIN, title: 'Possible open redirect', status: 'pending', severity: 'low', reason: 'unverified',
+      remediation: '', evidenceIds: [], scopeRevision: 1, replaySpecId: 'spec-pending', ...placed('unverified', 'low'),
+    },
+    {
+      id: 'f-static', origin: ORIGIN, title: 'Missing HSTS', status: 'confirmed', severity: 'low', reason: 'No HSTS header.',
+      remediation: 'Send HSTS.', evidenceIds: [], scopeRevision: 1, category: 'crypto-tls-transport', ...placed('confirmed', 'low'),
+    },
   ]
   const replaySpecs = [
     {
@@ -453,6 +464,10 @@ test('mcp: kovo_verify_fix queues a retest_finding command and reports fixed vs 
   assert.equal(noSpec.isError, true)
   assert.match(allText(noSpec), /no declarative replay spec/)
   assert.equal(kovo.calls.filter(c => c.name === 'commandRun').length, 3, 'no retest is queued for a finding without a replay spec')
+  const lead = await client.call('kovo_verify_fix', { findingId: 'f-pending', runId: RUN_ID })
+  assert.equal(lead.isError, true)
+  assert.match(allText(lead), /is pending, not confirmed/)
+  assert.equal(kovo.calls.filter(c => c.name === 'commandRun').length, 3, 'the server only retests confirmed rows (retest_confirmed_only)')
   assert.equal(await client.close(), 0)
 })
 
