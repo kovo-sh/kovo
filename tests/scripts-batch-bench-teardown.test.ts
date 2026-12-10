@@ -5,20 +5,21 @@
  * processes whose grandchild records its pid, then proves that grandchild is gone after abort / exit.
  */
 import assert from 'node:assert/strict'
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { ProcessGroupSet } from '../scripts/lib/process-group-reaper.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const script = (rel: string): string => join(REPO_ROOT, 'scripts', rel)
 const BOUND_MS = 15_000
 const dirs: string[] = []
-const spawned = new Set<ChildProcess>()
-after(() => {
-  for (const c of spawned) if (c.pid && c.exitCode === null) process.kill(-c.pid, 'SIGKILL')
+const groups = new ProcessGroupSet(200)
+after(async () => {
+  await groups.reapAll()
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
@@ -71,13 +72,11 @@ interface Run {
 }
 
 function run(args: readonly string[], env: Record<string, string> = {}, cwd = REPO_ROOT): Run {
-  const child = spawn(process.execPath, args, {
+  const child = groups.spawn(process.execPath, args, {
     cwd,
     env: cleanEnv(env),
-    detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  spawned.add(child)
   let out = ''
   let err = ''
   child.stdout.on('data', c => (out += c))
