@@ -2,7 +2,8 @@
  * Single-profile stream implementation: pi-ai model + protocol stream wiring over the facade-owned
  * `makeFetch` (via `ProviderCoreHost`), and the `provider()` model registry.
  */
-import type { Api, Model, ProviderStreams } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessageEvent, Model, ProviderStreams } from '@earendil-works/pi-ai'
+import { lazyStream } from '@earendil-works/pi-ai'
 import {
   stream as messages,
   streamSimple as simpleMessages,
@@ -40,6 +41,7 @@ import {
   SseToolCallArgTracker,
   wrapStreamWithToolCallIntegrity,
 } from './provider-core-tool-args.ts'
+import { llmConcurrencyGovernorFor, type ReleaseLlmPermit } from './llm-concurrency-governor.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
 
@@ -277,6 +279,63 @@ export function buildSingleStreamImpl(
   return { model, implementation }
 }
 
+/**
+ * C26 W0 parity with `providerPool`: the single-profile path holds one permit of the profile's process-wide AIMD
+ * governor per logical call (released when the stream settles, any outcome). Every HTTP 429 — including the
+ * transient retries `makeFetch` absorbs in-fetch — and every proactive burst cooldown shrink the limit; a call that
+ * settles without an error and without a throttle in its window grows it.
+ */
+function governSingleProfileStreams(
+  settings: ProviderConfig,
+  options: ProviderOptions,
+): { options: ProviderOptions; govern: (implementation: ProviderStreams) => ProviderStreams } {
+  const governor = llmConcurrencyGovernorFor(settings.id ?? '')
+  let throttles = 0
+  const governedOptions: ProviderOptions = {
+    ...options,
+    onTelemetry: event => {
+      if (event.http429) {
+        throttles++
+        governor.noteThrottle('http_429')
+      }
+      options.onTelemetry?.(event)
+    },
+    onProfileFailure: (profileId, err, hard, meta) => {
+      if (meta?.burstExhausted) {
+        throttles++
+        governor.noteThrottle('burst_cooldown')
+      }
+      options.onProfileFailure?.(profileId, err, hard, meta)
+    },
+  }
+  const permitted = (
+    selected: Model<Api>,
+    start: () => AsyncIterable<AssistantMessageEvent>,
+  ): ReturnType<ProviderStreams['stream']> => {
+    let release: ReleaseLlmPermit | undefined
+    let throttlesAtGrant = 0
+    const setup = async () => {
+      release = await governor.acquire(options.signal)
+      throttlesAtGrant = throttles
+      return start()
+    }
+    const onResult = (result: { stopReason?: string } | undefined) => {
+      release?.()
+      const clean =
+        result !== undefined && result.stopReason !== 'error' && result.stopReason !== 'aborted'
+      if (release && clean && throttles === throttlesAtGrant) governor.noteSuccess()
+    }
+    return lazyStream(selected, setup, { onResult }, options.signal)
+  }
+  const govern = (implementation: ProviderStreams): ProviderStreams => ({
+    stream: (selected, transcript, sOpts) =>
+      permitted(selected, () => implementation.stream(selected, transcript, sOpts)),
+    streamSimple: (selected, transcript, sOpts) =>
+      permitted(selected, () => implementation.streamSimple(selected, transcript, sOpts)),
+  })
+  return { options: governedOptions, govern }
+}
+
 export function providerWithHost(
   host: ProviderCoreHost,
   settings: ProviderConfig,
@@ -285,11 +344,12 @@ export function providerWithHost(
   testSeams: ProviderTestSeams,
 ) {
   const callCounter = { count: 0, maxCalls: options.maxCalls ?? defaultMaxCalls }
+  const governed = governSingleProfileStreams(settings, options)
   const { model, implementation } = buildSingleStreamImpl(
     host,
     settings,
     scenario,
-    options,
+    governed.options,
     callCounter,
     settings.id,
     {
@@ -308,7 +368,7 @@ export function providerWithHost(
           resolve: async () => ({ auth: { apiKey: settings.key } }),
         },
       },
-      api: implementation,
+      api: governed.govern(implementation),
       models: [model],
     }),
   )

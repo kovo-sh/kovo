@@ -5,11 +5,10 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import { createRegistry, Harness } from "@earendil-works/pi-durable"
 import type { SubmissionDraft } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
-import { maxWorkerMaxTurns } from "../../../domain.ts"
 import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
 import type { ResolvedModelProfile } from "../llm/model-settings.ts"
-import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, defaultMaxCalls, provider, providerPool } from "../llm/provider.ts"
+import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, provider, providerPool } from "../llm/provider.ts"
 import type { CallRecorder, ProviderConfig, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
@@ -47,6 +46,7 @@ export interface AgentTurnJob {
   scenario: AgentScenario
   prompt: string
   signal: AbortSignal
+  /** Operator tool-round ceiling handed to the harness as-is; unset = no turn cage (deadline/budget/abort bound the turn). */
   maxTurns?: number
   /** Defaults to the role/profile thinking level (`defaultThinkingForRole`). */
   thinkingLevel?: ThinkingLevel
@@ -57,11 +57,6 @@ export interface AgentTurnJob {
   onUsage?: UsageCallback
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: (profileId: string, err: string, hard: boolean) => void
-}
-
-/** Tool-free coordinator turns: one model call (Anthropic messages may need a short continuation). */
-function defaultMaxTurnsFor(protocol: ProviderConfig['protocol']): number {
-  return protocol === 'messages' ? 3 : 1
 }
 
 /** Prepare the durable transcript file (`agent-sessions/<sessionId>.sqlite`, owner-only). */
@@ -139,7 +134,6 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
   const primarySettings = (profiles ? (profiles.find(p => isProfileHealthy(p, now)) ?? profiles[0]) : undefined) ?? job.settings
   if (!primarySettings) throw new Error('agentTurn requires either profiles or settings.')
 
-  const maxTurns = Math.max(1, Math.min(maxWorkerMaxTurns, Math.floor(job.maxTurns ?? defaultMaxTurnsFor(primarySettings.protocol))))
   const thinkingLevel = job.thinkingLevel ?? defaultThinkingForRole(role, primarySettings.thinkingLevel)
   const sessionPath = ensureSessionFile(job.directory, job.sessionId)
 
@@ -157,7 +151,6 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     signal: job.signal,
     record: job.record,
     secrets: liveSecrets,
-    maxCalls: Math.max(defaultMaxCalls, maxTurns + 40),
     thinkingLevel,
     roleAffinity: role,
     beforeCall: job.beforeCall,
@@ -188,12 +181,13 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     const agent = {
       model: { provider: model.provider, modelId: model.id },
       thinkingLevel,
-      maxTurns,
+      ...(job.maxTurns !== undefined ? { maxTurns: job.maxTurns } : {}),
       extensions: [],
       instructions: coordinatorInstructions,
     }
     const conversation = await harness.root(context, { agent })
-    await conversation.configure(agent, context)
+    // `null` clears a turn cage stored on this durable transcript by an earlier job (`undefined` would keep it).
+    await conversation.configure({ ...agent, maxTurns: job.maxTurns ?? null }, context)
     job.signal.throwIfAborted()
 
     // Durable submit + resume loop: interrupted/aborted submissions continue on the same transcript.
@@ -216,7 +210,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     if (result.status === 'unanswered' && result.reason === 'turn_limit') {
       const view = await conversation.context(context)
       const lastText = turnLimitFinalText(view.entries, inputEntry)
-      return scrubForDisplay(lastText || `Reached maxTurns (${maxTurns}) without a final answer.`)
+      return scrubForDisplay(lastText || `Reached maxTurns (${job.maxTurns}) without a final answer.`)
     }
 
     if (result.status !== 'done' || !result.answer) {
