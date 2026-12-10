@@ -420,6 +420,37 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     )
   })
 
+  it('run-wide issuer vs round hop: host fact-log order, never raw seq, orders the pair (C53-K1-PMR-85F73E46)', () => {
+    // Mirror of the round-1 case (corpus pin `c53-k1-pmr-r305-run-wide-issuer-round-hop-fp`): a sibling's run-log owner
+    // read (raw seq 9) lists the code, and a neutral round GET hop (raw seq 2) carries it. `factLogSeq` is produced by
+    // `prove-prior-run-grants.ts` (e6e8200c0); comparing the two raw seqs would call the hop earlier and confirm.
+    const issuer = (fl?: number) =>
+      ownerRead(
+        9,
+        { invites: [{ code: INVITE, status: 'accepted' }] },
+        fl === undefined ? {} : { factLogSeq: fl },
+      )
+    const hop = (fl?: number) =>
+      ex('hop', 2, 'member_a', {
+        path: `/api/links/${INVITE}`,
+        responseJson: { ok: true },
+        ...(fl === undefined ? {} : { factLogSeq: fl }),
+      })
+    const probe = { factLogSeq: 9 }
+    assertRejects(
+      { probe, transcript: [hop(3)], prior: [issuer(2)] },
+      'issuer earlier in the fact log',
+    )
+    assertRejects({ probe, transcript: [hop(2)], prior: [issuer(2)] }, 'tie')
+    assertRejects({ transcript: [hop()], prior: [issuer()] }, 'unstamped cross-timeline')
+    assertRejects({ probe, transcript: [hop(3)], prior: [issuer()] }, 'half-stamped')
+    assertConfirms(
+      { probe, transcript: [hop(1)], prior: [issuer(2)] },
+      'hop earlier in the fact log',
+    )
+    assertConfirms({ probe, transcript: [], prior: [issuer(2)] }, 'hop dropped (load-bearing)')
+  })
+
   it('clean_twin_negative_control: omitted factLogSeq falls back to the stricter legacy rule', () => {
     // The host-stamped shape is admitted (stamps prove order), and the same shape from a non-host fixture that omits the
     // stamp must reject (absence never weakens clean-twin rejection).

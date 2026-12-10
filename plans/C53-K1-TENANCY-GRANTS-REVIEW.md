@@ -79,3 +79,21 @@ Jar scoping can come back only with a live host stamp and a pin for the denied-h
 | ID               | Kernel surface                        | Defect                                                                                                                                                                                                                           | Guard                                                                                                                                                                                                |
 | ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | PMR-23F69465A817 | `canaryCore` entropy gate (`fmtSeed`) | `HostCanaryMintRecord.format` had no producer. `hostMintLedgerOf` drops formatted prove mints, which settle only as read-mode `victim_baseline_id`s, so the formatted `victim_seed` admission arm was reachable only from tests. | Field and `fmtSeed` deleted (tightening only). A stray `format` key never relaxes the 128-bit seed rule. Pin: `tests/kernel-tenancy-issued-handle.test.ts` (`formatted victim_seed never admitted`). |
+
+## Reconcile: post-merge seam review P0 `pmr-85f73e46df78` (2026-12-10)
+
+- **C53-K1-PMR-85F73E46** (`TenancyCanaryExchange.factLogSeq` / `mayFollow`). The review audited
+  `c53-w0-k1-tenancy-grants` before the host wiring landed and flagged `factLogSeq` as an unproduced stamp (R1 hollow
+  wiring). The superseded fix branch (`cdcc37b6b`) deleted it. `c53-w1-w1-tenancy-wiring` (`e6e8200c0`) now produces
+  it. `HostFactStamps` in `prove-prior-run-grants.ts:41` stamps every prior-run candidate and every fact-matched round
+  exchange with the host fact log's own `seq`.
+- Resolution: `factLogSeq` / `flOf` are kept unchanged and the stamp deletion is dropped. The finding is closed because
+  the stamp is live, not hollow.
+- The superseded branch's R3-05 bypass pin is carried over with real fact-log stamps:
+  `c53-k1-pmr-r305-run-wide-issuer-round-hop-fp`. A run-wide issuer (raw seq 9) is recorded before a round hop (raw
+  seq 2) in the fact log. It rejects with `intervening_share_or_grant`, and it confirms if `mayFollow` orders a stamped
+  pair by raw seq. Unit twin: `run-wide issuer vs round hop` in `tests/kernel-tenancy-issued-handle.test.ts` covers
+  tie, unstamped, half-stamped, and hop-dropped (load-bearing).
+- This supersedes the "No producer sets `factLogSeq`" residual above. `sessionId` jar scoping stays deleted
+  (pmr-719520888774). The "handle issued before the window, listed only after the hop" residual still applies under
+  fact-log order.

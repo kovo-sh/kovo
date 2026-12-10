@@ -204,7 +204,6 @@
     "tests/upper-bound-oob-relay.test.ts": 1,
     "tests/ux-github-install.test.ts": 1,
     "tests/ux-wave-settings-auth.test.ts": 1,
-    "tests/v11-autochoreograph-controls.test.ts": 1,
     "tests/v11-choreo-hardening.test.ts": 1,
     "tests/v2-upgrades.test.ts": 1,
     "tests/v3-boundaries.test.ts": 3,

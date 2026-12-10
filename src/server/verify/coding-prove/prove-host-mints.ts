@@ -496,6 +496,28 @@ export function mintMathChallenge(
   return rec
 }
 
+const BOOLEAN_PAIR_USAGE =
+  'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param?, ' +
+  'sqlBreakout?: { closeParens?: string, castType?: string, commentTail?: string } })'
+
+/** Shape-check the script's `sqlBreakout` frame; the kernel mint owns the frame grammar. */
+function booleanPairSqlBreakoutOf(raw: unknown): SqlBooleanBreakout | undefined {
+  if (raw === undefined) return undefined
+  const fields = ['closeParens', 'castType', 'commentTail'] as const
+  const obj = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
+  const known = new Set<string>(fields)
+  if (!obj || Object.entries(obj).some(([k, v]) => !known.has(k) || typeof v !== 'string')) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("booleanPair"): sqlBreakout must be an object of optional string closeParens/castType/commentTail',
+      BOOLEAN_PAIR_USAGE,
+    )
+  }
+  const o = obj as Record<string, string>
+  return Object.freeze(
+    Object.fromEntries(fields.filter(f => o[f] !== undefined).map(f => [f, o[f]!])),
+  )
+}
+
 function mintBooleanPairRecord(
   core: ProveHostCore,
   state: RoundState,
@@ -504,7 +526,11 @@ function mintBooleanPairRecord(
     baseValue: string
     style?: BooleanPairStyle
     param?: string | null
+<<<<<<< HEAD
     sqlBreakout: SqlBooleanBreakout | undefined
+=======
+    sqlBreakout?: SqlBooleanBreakout
+>>>>>>> main
   },
 ): BooleanMintRecord {
   const style: BooleanPairStyle = opts.style ?? 'numeric'
@@ -726,12 +752,31 @@ export function roundMintApi(
       )
     }
     const param = typeof mintOpts?.param === 'string' ? mintOpts.param : null
+<<<<<<< HEAD
     const rec = mintBooleanPairRecord(core, state, usedPlaintexts, {
       baseValue,
       style,
       param,
       sqlBreakout: sqlBreakoutOptOf(mintOpts?.sqlBreakout),
     })
+=======
+    const sqlBreakout = booleanPairSqlBreakoutOf(mintOpts?.sqlBreakout)
+    let rec: BooleanMintRecord
+    try {
+      rec = mintBooleanPairRecord(core, state, usedPlaintexts, {
+        baseValue,
+        style,
+        param,
+        ...(sqlBreakout !== undefined ? { sqlBreakout } : {}),
+      })
+    } catch (err) {
+      if (sqlBreakout === undefined) throw err
+      throw new ProveSandboxApiMisuseError(
+        `kovo.mint("booleanPair"): sqlBreakout rejected by the host mint (${(err as Error).message})`,
+        BOOLEAN_PAIR_USAGE,
+      )
+    }
+>>>>>>> main
     return structuredMint(
       kind,
       {

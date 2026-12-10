@@ -4,10 +4,10 @@
  *  2. Descriptive arm roles (`anon_control`, `before_readback`, `victim_setup`, ...) were strict-rejected by the
  *     verify RPC instead of normalizing onto the canonical `setup|control|probe|cleanup` groups. The host owns that
  *     mapping; the SDK never guesses — it canonicalizes only exact group names and forwards any other label raw.
- *  3. Signed host-transcript entries carry no origin, so transcript-adjudicated receipts carried `target.origin: ''`
+ *  3. Signed host-transcript entries carry no origin, so fact-log-replayed receipts carried `target.origin: ''`
  *     and failed schema validation before the kernel ever saw them.
  * (Signed entries still omit origin — populating it there wakes dormant kernel origin checks and needs kernel review — so
- * the transcript adjudicator backfills from an explicit host-recorded exchangeId -> origin map.)
+ * fact-log replay backfills from an explicit host-recorded exchangeId -> origin map.)
  * Everything runs against a real `VerifyRpcServer` + `RequestBroker` + staged SDK `VerifyContext` over loopback.
  */
 import assert from 'node:assert/strict'
@@ -19,7 +19,8 @@ import test, { type TestContext } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { adjudicateTranscript } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { buildRecordedExchangesFromFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   VERIFY_NONCE_ENV, VERIFY_RPC_CONTEXT_ENV, VERIFY_RPC_SOCKET_ENV, VERIFY_RPC_TOKEN_ENV, VerifyRpcServer,
 } from '../src/server/verify/rpc/verify-rpc.ts'
@@ -136,7 +137,7 @@ test('session group roles: host normalizer maps descriptive arm labels and fails
   assert.deepEqual(preflightHttpShape(opts({ role: 'banana' })), { sessionGroupRole: 'banana' }, 'unmapped labels reach the host, which rejects them')
 })
 
-test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and transcript receipts carry the probe origin', async t => {
+test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and fact-log replay carries the probe origin', async t => {
   const { origin, server, ctx } = await startFixture(t, 'run-rail2-sdk-receipt')
   assert.equal(typeof ctx.http, 'function')
   assert.equal(Object.hasOwn(ctx, 'http'), true, 'one HttpApi per context (own property; httpCall stays on the prototype)')
@@ -162,18 +163,16 @@ test('live SDK: ctx.http verb helpers + descriptive roles are host-recorded, and
   const arms = new Map((signed.entries ?? []).map(e => [e.exchangeId, e.step.arm]))
   assert.deepEqual([seed, anon, priv, before, patched, put, del, after].map(ex => arms.get(ex.exchangeId)),
     ['setup', 'control', 'control', 'setup', 'probe', 'probe', 'cleanup', 'control'])
-  // Signed entries carry no origin; the host transcript records do, so the adjudicator backfills from them.
+  // Signed entries carry no origin; the host transcript records do, so fact-log replay backfills from them.
   const records = server.transcript.list()
   assert.ok(records.every(r => r.request?.origin === origin), 'host transcript records carry the request origin')
 
-  // Direct adjudicator seam: an explicit exchangeId → origin map backfills; it never invents an origin it was not given.
-  const term = {
-    hostTranscript: signed, runId: 'run-rail2-sdk-receipt', personas: new Map(), vulnClassHint: 'sqli',
-    terminalExchangeId: patched.exchangeId,
-  }
-  const withMap = adjudicateTranscript({ ...term, exchangeOrigins: new Map([[patched.exchangeId, origin]]) })
-  assert.doesNotMatch(withMap.reason ?? '', /Receipt failed schema validation/)
+  // Fact-log replay: an explicit exchangeId → origin map backfills; it never invents an origin it was not given.
+  const replayed = (origins?: ReadonlyMap<string, string>) =>
+    buildRecordedExchangesFromFactLog(HostFactLog.fromTranscript(signed, { runId: 'run-rail2-sdk-receipt' }), origins)
+      .find(ex => ex.exchangeId === patched.exchangeId)
+  assert.equal(replayed(new Map([[patched.exchangeId, origin]]))?.origin, origin)
   if ((signed.entries ?? []).some(e => !e.origin)) {
-    assert.match(adjudicateTranscript(term).reason ?? '', /target\.origin/, 'without host origins the receipt still fails closed (no guessed origin)')
+    assert.equal(replayed()?.origin, '', 'without host origins the replayed exchange carries no guessed origin')
   }
 })

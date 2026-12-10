@@ -26,7 +26,6 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { bugClassFromVulnClassHint } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import {
   INJECTION_EXAMPLE_ARGS,
@@ -354,17 +353,6 @@ describe('compute_expr hints never teach an AuthZ helper', () => {
         assert.equal(hint.includes(authz), false, `${cls}: never ${authz}`)
       assert.ok(hint.length <= 320, `${cls}: ${hint.length} chars`)
     }
-  })
-
-  test('compute_expr classes and aliases map to the injection bug class', () => {
-    for (const cls of [
-      'code_eval',
-      'template_expression',
-      'expression_eval',
-      'ssti',
-      'template_injection',
-    ])
-      assert.equal(bugClassFromVulnClassHint(cls), 'injection_file_read', cls)
   })
 })
 

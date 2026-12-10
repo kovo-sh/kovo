@@ -30,11 +30,6 @@ import type {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
-  adjudicateTranscript,
-  bugClassFromVulnClassHint,
-  describeMissingFactRecovery,
-} from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
-import {
   evaluateLiveTenancyOrRbac,
   registerBaselineIdsFromExchange,
   type HostCanaryMintRecord,
@@ -449,19 +444,6 @@ function ledgerFor(
   return ledger
 }
 
-function adjudicate(
-  exchanges: RecordedRequestExchange[],
-  opts: { readonly vulnClassHint?: string; readonly mintMutation?: boolean } = {},
-) {
-  return adjudicateTranscript({
-    recordedExchanges: exchanges,
-    personas: PERSONAS,
-    vulnClassHint: opts.vulnClassHint ?? 'secondary_fk_bola',
-    hostMintLedger: ledgerFor(exchanges, opts),
-    terminalExchangeId: 'b_probe',
-  })
-}
-
 /** Explicit `secondary_fk_write` binding over a recorded transcript: the caller names every arm by exchange id. */
 function evaluateBound(
   exchanges: RecordedRequestExchange[],
@@ -580,15 +562,6 @@ test('explicit binding: victim before/after readback secondary-FK write confirms
     assert.ok(out.exchangeIds.includes(id), `cites ${id}`)
 })
 
-test('recorded transcript without an explicit binding never infers a secondary-FK write (fail closed, FK premise hint)', () => {
-  for (const hint of ['secondary_fk_bola', 'secondary_fk_write', 'secondary-fk write']) {
-    const out = adjudicate(victimReadbackTranscript(), { vulnClassHint: hint })
-    assert.equal(out.confirmed, false, `${hint}: ${out.reason}`)
-    assert.equal(out.receiptRow, undefined, hint)
-    assert.equal(out.missingFact, 'secondary_fk_premise', hint)
-  }
-})
-
 test('explicit binding: attacker before/after readback secondary-FK write confirms', () => {
   const transcript = [
     ex('v_teams', 100, 'org_a_owner', 'GET', '/teams', 200, [
@@ -653,134 +626,6 @@ test('explicit binding clean twins: denied write, unpersisted FK, open anon rout
     assert.equal(out.confirmed, false, `${label} must reject: ${out.reason}`)
     assert.equal(out.receiptRow, undefined, label)
   }
-})
-
-test('premise gap: the bare 5-step (victim create, readbacks, foreign team_id create, anon 401) rejects with the secondary-FK premise, never a victim_seed hint', () => {
-  const plain = { id: 'tsk_new_0002', organization_id: 'org-b', team_id: TEAM_A, title: 'probe' }
-  const out = adjudicate(
-    [
-      ex('v_create', 100, 'org_a_owner', 'POST', '/tasks', 201, victimRow, {
-        task: { title: 'Quarterly review', team_id: TEAM_A },
-      }),
-      ex('v_before', 200, 'org_a_owner', 'GET', READBACK, 200, [victimRow]),
-      ex('b_probe', 300, 'org_b_owner', 'POST', '/tasks', 201, plain, {
-        task: { title: 'probe', team_id: TEAM_A },
-      }),
-      ex('v_after', 400, 'org_a_owner', 'GET', READBACK, 200, [victimRow, plain]),
-      ex(
-        'anon',
-        500,
-        null,
-        'POST',
-        '/tasks',
-        401,
-        { error: 'unauthenticated' },
-        { task: { title: 'anon', team_id: TEAM_A } },
-      ),
-    ],
-    { mintMutation: false },
-  )
-  assert.equal(
-    out.confirmed,
-    false,
-    'no host-provable FK ownership / mutation canary => fail closed',
-  )
-  assert.equal(out.missingFact, 'secondary_fk_premise')
-  const hint = JSON.parse(out.recoveryHint ?? '{}') as {
-    missingFact: string
-    missingArms: string[]
-    personaRoster: string[]
-  }
-  assert.equal(
-    out.recoveryHint,
-    describeMissingFactRecovery('secondary_fk_premise', {
-      rejectedBy: out.rejectedBy,
-      personaRoster: hint.personaRoster,
-    }),
-  )
-  assert.equal(hint.missingFact, 'secondary_fk_premise')
-  assert.ok(
-    hint.missingArms.includes('attacker_baseline') && hint.missingArms.includes('anon_control'),
-  )
-  assert.ok(hint.personaRoster.length > 0, 'roster names the run personas actually present')
-})
-
-test('premise gap slot is scoped: a plain cross-tenant write without an FK hint keeps the victim_seed slot', () => {
-  const out = adjudicate(
-    [
-      ex(
-        'b_probe',
-        300,
-        'org_b_owner',
-        'POST',
-        '/tasks',
-        201,
-        { id: 'tsk_new_0002', organization_id: 'org-b', team_id: TEAM_A, title: 'probe' },
-        { task: { title: 'probe', team_id: TEAM_A } },
-      ),
-      ex(
-        'anon',
-        500,
-        null,
-        'POST',
-        '/tasks',
-        401,
-        { error: 'unauthenticated' },
-        { task: { title: 'anon', team_id: TEAM_A } },
-      ),
-    ],
-    { vulnClassHint: 'cross_tenant_write', mintMutation: false },
-  )
-  assert.equal(out.confirmed, false)
-  assert.equal(out.missingFact, 'victim_seed')
-})
-
-test('bugClassFromVulnClassHint routes secondary-FK class names to authz_tenancy', () => {
-  for (const hint of [
-    'secondary_fk_bola',
-    'secondary_fk_write',
-    'Secondary-FK write',
-    'foreign_key_injection',
-    'fk_bola',
-  ]) {
-    assert.equal(bugClassFromVulnClassHint(hint), 'authz_tenancy', hint)
-  }
-  assert.equal(bugClassFromVulnClassHint('sqli'), 'injection_file_read')
-})
-
-test('anon-only terminal: a reproducer whose authenticated probe never reached the wire rejects as missing_authenticated_probe, not invalid_tenant_attribution', () => {
-  // Live shape (railforge 2e0527b2, hunt_wildcard_free_cook_1): FK collection reads 404, the probe is skipped, the last
-  // exchange is the anon denied control. Persona tenantRefs are present; the anon control must not be judged as the probe.
-  const out = adjudicateTranscript({
-    recordedExchanges: [
-      ex('v_teams', 100, 'org_a_owner', 'GET', '/teams', 404, { error: 'not_found' }),
-      ex('b_teams', 200, 'org_b_owner', 'GET', '/teams', 404, { error: 'not_found' }),
-      ex(
-        'anon',
-        300,
-        null,
-        'POST',
-        '/tasks',
-        401,
-        { error: 'unauthenticated' },
-        { task: { title: MUT, team_id: TEAM_A } },
-      ),
-    ],
-    personas: PERSONAS,
-    vulnClassHint: 'secondary_fk_bola',
-    hostMintLedger: [
-      {
-        canary: MUT,
-        ownerPersona: 'org_b_owner',
-        ownerTenant: 'org-b',
-        purpose: 'attacker_mutation',
-      },
-    ],
-  })
-  assert.equal(out.confirmed, false)
-  assert.equal(out.rejectedBy, 'missing_authenticated_probe')
-  assert.notEqual(out.rejectedBy, 'invalid_tenant_attribution')
-  assert.equal(out.missingFact, 'secondary_fk_premise')
 })
 
 // ---- C5-P2 FK-reference anchor: no parent-collection route (railforge: no GET /teams) -----------------------------------

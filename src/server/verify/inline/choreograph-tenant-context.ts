@@ -4,7 +4,10 @@
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { BidirectionalSlotCodec, type SlotNode, type SlotTree } from '../../protocol/slot-codec.ts'
-import type { ExperimentArm, ExperimentArmRole } from '../adjudicator/transcript-adjudicator.ts'
+import type {
+  ExperimentArm,
+  ExperimentArmRole,
+} from '../adjudicator/transcript-adjudicator-types.ts'
 import {
   isNamedTenant,
   norm,
