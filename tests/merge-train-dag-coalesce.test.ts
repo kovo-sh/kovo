@@ -32,7 +32,6 @@ function fixture(t: TestContext) {
   const state = join(root, 'state')
   mkdirSync(repo)
   const gateTrace = join(root, 'gates')
-  const opusTrace = join(root, 'opus')
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: 'train-test',
@@ -50,10 +49,9 @@ function fixture(t: TestContext) {
     KOVO_MERGE_BATCH_GATE_CMD: '',
     KOVO_MERGE_REMOTE_GATE: 'local',
     KOVO_NO_OPUS_REVIEW: '0',
-    KOVO_OPUS_REVIEW_CMD: 'echo unexpected > "$OPUS_TRACE"; exit 1',
+    KOVO_OPUS_REVIEW_CMD: 'exit 0',
     GATE_TRACE: gateTrace,
     GATE_BARRIER: '',
-    OPUS_TRACE: opusTrace,
   }
   const git = (args: string[], input?: string) => {
     const r = spawnSync('git', args, { cwd: repo, env, input, encoding: 'utf8' })
@@ -119,6 +117,17 @@ test ! -f src/waves/bad.ts
   const drain = (expectedExit = 0): DrainSummary =>
     run('merge-queue-daemon.mjs', ['--once', '--json'], expectedExit)
   const gates = () => readFileSync(gateTrace, 'utf8').trimEnd().split('\n')
+  /** Branches of every post-merge review the train started (skipPreflightReview never skips it). */
+  const reviewedBranches = () => {
+    const ledger = join(state, 'post-merge-reviews.jsonl')
+    if (!existsSync(ledger)) return []
+    return readFileSync(ledger, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as { kind: string; landed: string[] })
+      .filter(r => r.kind === 'review_started')
+      .map(r => r.landed)
+  }
   const mainFiles = () => git(['ls-tree', '-r', '--name-only', 'main']).split('\n')
   return {
     root,
@@ -130,7 +139,7 @@ test ! -f src/waves/bad.ts
     gates,
     mainFiles,
     gateTrace,
-    opusTrace,
+    reviewedBranches,
     git,
     manifest,
   }
@@ -151,7 +160,7 @@ test('one real --once coalesces three DAG tickets with no review notes', { timeo
     Array(3).fill(['landed', 'MERGED', 1]),
   )
   assert.equal(f.git(['notes', '--ref=premerge-opus-review', 'list']), '')
-  assert.equal(existsSync(f.opusTrace), false)
+  assert.deepEqual(f.reviewedBranches(), [['agents/first', 'agents/second', 'agents/third']])
 })
 
 test(
@@ -180,7 +189,7 @@ test(
       f.mainFiles().filter(p => p.startsWith('src/waves/')),
       ['src/waves/first.ts', 'src/waves/third.ts'],
     )
-    assert.equal(existsSync(f.opusTrace), false)
+    assert.deepEqual(f.reviewedBranches(), [['agents/first', 'agents/third']])
   },
 )
 
@@ -231,7 +240,7 @@ test(
 )
 
 test(
-  'gate-only tickets for unreviewed kernel diffs fail closed before the gate',
+  'DAG tickets for unreviewed kernel diffs fail closed before the gate',
   { timeout: 5000 },
   t => {
     const f = fixture(t)
@@ -248,7 +257,7 @@ test(
       ],
     )
     assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
-    assert.equal(existsSync(f.opusTrace), false)
+    assert.deepEqual(f.reviewedBranches(), [['agents/healthy']])
   },
 )
 
