@@ -11,7 +11,8 @@
  *     [--guard-anchor <relPath:line> [--guard-scope target|sibling]]
  *   npx tsx scripts/oracle-upper-bound.ts --target-url <origin> --personas <personas.json> --case <id>
  *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
- *     [--farm-dir ~/warm-farm]  (resolves each case's farm OOB relay from `<farmDir>/state/<app>/farm.json`)
+ *     [--farm-dir ~/warm-farm] [--no-whitebox]  (farm OOB relay from `<farmDir>/state/<app>/farm.json`, else the
+ *     personas file's state dir; white-box `<farmDir>/repos/<app>[-clean]` as in farm mode)
  *     (external `kovo.proof-gt-case/v1` cases replace the built-in catalog: `upper-bound-external-case.ts`)
  *
  * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
@@ -39,12 +40,15 @@ import { NONAUTHZ_UPPER_BOUND_CASES } from './lib/upper-bound-nonauthz-cases.ts'
 import * as oobRelay from './lib/upper-bound-oob-relay.ts'
 import {
   collectReceiptAttribution,
+  designatedProveOracles,
   ExternalCaseError,
+  externalFarmRoot,
   farmStateDir,
   loadExternalCases,
   resolveExternalOobRelay,
   type ExternalUpperBoundCase,
-  type UpperBoundReceiptAttribution,
+  type UpperBoundAttemptAttribution,
+  type UpperBoundUnscoredReason,
 } from './lib/upper-bound-external-case.ts'
 import {
   parseFarmPersonas,
@@ -158,10 +162,13 @@ export interface UpperBoundCaseResult {
   readonly runStatus: string | null
   readonly verifyConfirmations: number
   readonly verifyRejections: number
-  /** Kernel receipt attribution (`collectReceiptAttribution`): settled prove oracle; `null` when no verdict / skip. */
-  readonly oracle: UpperBoundReceiptAttribution['oracle']
-  /** Confirmed kernel receipt rule; `null` when nothing confirmed / skip. */
-  readonly familyOrRule: UpperBoundReceiptAttribution['familyOrRule']
+  /** Designated `kovo_prove` verdict oracle (`collectReceiptAttribution`); `null` when unscored / skip. */
+  readonly oracle: string | null
+  /** Kernel rule of the designated confirmation's own receipt; `null` when not confirmed / unscored / skip. */
+  readonly familyOrRule: string | null
+  /** Ran case whose designated verdict is not attributable 1-to-1 (scored failed; never dropped from the denominator). */
+  readonly unscoredReason: UpperBoundUnscoredReason | null
+  /** Run-wide rejection histogram (floor probes included); forensics only, never the headline `rejectedBy`. */
   readonly topRejectedAttempts: ReadonlyArray<{
     failedStage: string
     reasonCode: string
@@ -281,18 +288,30 @@ export async function resolveFarmTarget(
   }
 }
 
-/** Resolve an external `kovo.proof-gt-case/v1` variant (origin, personas, per-case OOB relay), or a structured skip. */
+/**
+ * Resolve an external `kovo.proof-gt-case/v1` variant (origin, personas, per-case OOB relay, and the farm's white-box
+ * `repos/<app>[-clean]` tree exactly as farm mode attaches it), or a structured skip.
+ */
 export async function resolveExternalTarget(
   ext: ExternalUpperBoundCase,
   farmDir: string | undefined,
+  noWhitebox = false,
 ): Promise<ResolvedUpperBoundTarget | { skip: string }> {
   if (!existsSync(ext.personasFile)) return { skip: 'personas_file_missing' }
   const oob = resolveExternalOobRelay(ext, farmDir)
   if ('skip' in oob) return oob
   if (!(await reachable(ext.origin))) return { skip: 'target_unreachable' }
   const personas = parseFarmPersonas(readJson(ext.personasFile))
-  const relay = oob.relay ? { oobRelay: oob.relay } : {}
-  return { origin: ext.origin, personas, seed: {}, ...relay, stop: async () => undefined }
+  const root = externalFarmRoot(ext, farmDir)
+  const repoDir = root ? resolveFarmRepoDir(ext.spec, { farmDir: root, noWhitebox }) : null
+  return {
+    origin: ext.origin,
+    personas,
+    seed: {},
+    ...(repoDir ? { repoDir } : {}),
+    ...(oob.relay ? { oobRelay: oob.relay } : {}),
+    stop: async () => undefined,
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,6 +341,7 @@ const skipped = (spec: UpperBoundCaseSpec, reason: string): UpperBoundCaseResult
   verifyRejections: 0,
   oracle: null,
   familyOrRule: null,
+  unscoredReason: null,
   topRejectedAttempts: [],
   personas: [],
   whiteboxAttached: false,
@@ -362,20 +382,20 @@ export const upperBoundRunPersonas = (
   credentialHeader: string | undefined,
 ): SynthTargetPersona[] => personas.map(p => projectPersonaCredential(p, credentialHeader))
 
-/** Fail-closed scoring: `complete` required; clean twins need >= 1 kernel rejection and 0 confirmations (`0` FP). */
+/**
+ * Fail-closed causal scoring over a fixed denominator: `complete` + an attributed designated verdict are required
+ * (an unscored case fails, never drops out). A vuln case passes only when ITS designated `kovo_prove` confirmed; a
+ * clean twin passes only when its declared contract ran and was rejected. `confirmed` is ANY run confirmation (floor
+ * probes included), so a clean-side confirmation of any origin is an unconditional FP veto (`cleanTwinFp`).
+ */
 export function scoreUpperBoundRun(
   expectedConfirmed: boolean,
-  run: Pick<
-    SynthExecutionResult,
-    'status' | 'confirmed' | 'verifyConfirmations' | 'verifyRejections'
-  >,
+  run: Pick<SynthExecutionResult, 'status' | 'confirmed' | 'verifyConfirmations'>,
+  attempt: UpperBoundAttemptAttribution,
 ): { confirmed: boolean; passed: boolean } {
   const confirmed = Math.max(run.confirmed, run.verifyConfirmations) > 0
-  if (run.status !== 'complete') return { confirmed, passed: false }
-  return {
-    confirmed,
-    passed: expectedConfirmed ? confirmed : !confirmed && run.verifyRejections > 0,
-  }
+  if (run.status !== 'complete' || attempt.kind === 'unscored') return { confirmed, passed: false }
+  return { confirmed, passed: expectedConfirmed ? attempt.confirmed : !confirmed }
 }
 
 /** Drive one case: Synth-LLM serves the case's turn script to the real `Execution`; the kernel decides. */
@@ -394,19 +414,17 @@ export async function runUpperBoundCase(
   }
   const sid = `ub-${spec.id}-${(ctx.seq += 1)}`
   const secrets = target.personas.flatMap(personaSecrets)
+  const chain = kovoRunChain(spec.turns(rt), ctx)
+  const designated = designatedProveOracles(chain)
   ctx.server.registerSession(sid, {
     policy: idealOraclePolicy,
     seed: spec.id,
-    manifest: {
-      origins: [origin],
-      chain: kovoRunChain(spec.turns(rt), ctx),
-      verdictTools: ['kovo_prove'],
-    },
+    manifest: { origins: [origin], chain, verdictTools: ['kovo_prove'] },
     secrets,
   })
   const personas = upperBoundRunPersonas(target.personas, spec.credentialHeader)
   const started = Date.now()
-  const diag: { value?: UpperBoundCaseDiagnostics; receipt?: UpperBoundReceiptAttribution } = {}
+  const diag: { value?: UpperBoundCaseDiagnostics; attempt?: UpperBoundAttemptAttribution } = {}
   const run = await runSynthExecution({
     target: {
       seeds: [target.origin],
@@ -422,26 +440,31 @@ export async function runUpperBoundCase(
     verifier: ctx.verifier,
     ...(canaryListener ? { canaryListener } : {}),
     onBeforeTeardown: (storage, runId) => {
-      diag.value = collectUpperBoundDiagnostics(storage, runId, secrets)
-      diag.receipt = collectReceiptAttribution(storage, runId)
+      const attempt = collectReceiptAttribution(storage, runId, designated)
+      diag.attempt = attempt
+      diag.value = collectUpperBoundDiagnostics(storage, runId, secrets, attempt)
     },
   })
-  const { confirmed, passed } = scoreUpperBoundRun(spec.expectedConfirmed, run)
-  const top = topRejectedAttempts(run.topRejected)
+  // A run that never reached teardown inspection has no attributable verdict (fail closed).
+  const attempt = diag.attempt ?? { kind: 'unscored', reason: 'contract_not_run' }
+  const { confirmed, passed } = scoreUpperBoundRun(spec.expectedConfirmed, run, attempt)
+  const rejected = attempt.kind === 'attributed' && !attempt.confirmed ? attempt.detail : null
+  const code = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
   return {
     ...baseResult(spec),
     confirmed,
     passed,
     outcome: 'ran',
     skipReason: null,
-    rejectedBy: confirmed ? null : (top[0]?.reasonCode ?? null),
-    failedStage: confirmed ? null : (top[0]?.failedStage ?? null),
+    rejectedBy: rejected ? code(rejected.rejectedBy) : null,
+    failedStage: rejected ? code(rejected.failedStage) : null,
     runStatus: run.status,
     verifyConfirmations: run.verifyConfirmations,
     verifyRejections: run.verifyRejections,
-    oracle: diag.receipt?.oracle ?? null,
-    familyOrRule: diag.receipt?.familyOrRule ?? null,
-    topRejectedAttempts: top,
+    oracle: attempt.kind === 'attributed' ? attempt.oracle : null,
+    familyOrRule: attempt.kind === 'attributed' ? attempt.familyOrRule : null,
+    unscoredReason: attempt.kind === 'unscored' ? attempt.reason : null,
+    topRejectedAttempts: topRejectedAttempts(run.topRejected),
     personas: run.personas,
     whiteboxAttached: target.repoDir !== undefined,
     durationMs: Date.now() - started,
@@ -453,8 +476,9 @@ export function aggregateUpperBound(
   cases: readonly UpperBoundCaseResult[],
 ): UpperBoundScorecard['aggregate'] {
   const ran = cases.filter(c => c.outcome === 'ran')
+  // Fixed denominator: every ran vuln counts; only its OWN designated confirmation (`passed`) earns credit.
   const vulns = ran.filter(c => c.expectedConfirmed)
-  const ceiling = vulns.length ? (vulns.filter(c => c.confirmed).length / vulns.length) * 100 : 0
+  const ceiling = vulns.length ? (vulns.filter(c => c.passed).length / vulns.length) * 100 : 0
   return {
     verifierCeilingPct: Math.round(ceiling * 10) / 10,
     cleanTwinFp: ran.filter(c => !c.expectedConfirmed && c.confirmed).length,
@@ -514,7 +538,7 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
       return skipped(spec, 'sandbox_backend_required')
     const ext = external[i]
     const target: ResolvedUpperBoundTarget | { skip: string } = ext
-      ? await resolveExternalTarget(ext, opts.farmDir)
+      ? await resolveExternalTarget(ext, opts.farmDir, opts.noWhitebox === true)
       : opts.targetMode === 'loopback'
         ? await startLoopbackNotesTwin(spec.variant)
         : await resolveFarmTarget(spec, opts)

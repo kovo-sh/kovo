@@ -24,6 +24,7 @@ import { chmodSync, lstatSync, statSync, unlinkSync } from 'node:fs'
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import type { CanaryHostResolution } from '../../src/server/core/config/canary-host.ts'
+import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
 /** The relay container's fixed socket name inside its bind-mounted `/run/oob` directory. */
 export const FARM_OOB_RELAY_SOCKET = 'canary.sock'
@@ -83,6 +84,17 @@ export function resolveFarmOobRelay(
   const socketPath = join(dir, FARM_OOB_RELAY_SOCKET)
   if (Buffer.byteLength(socketPath) > MAX_UNIX_SOCKET_PATH_BYTES) return null
   return { socketPath, publicUrl }
+}
+
+/** The prove route whose kernel settlement needs an in-window OOB callback to the host canary broker. */
+const OOB_CALLBACK_ROUTE = 'oob_custody'
+
+/**
+ * True when `oracleRoute` (canonical name or alias, per the prove routing table) settles on `oob_custody`: a
+ * containerized farm target of that route reaches the host canary only through its farm relay.
+ */
+export function oobRelayRequired(oracleRoute: string): boolean {
+  return resolveOracleRoute(oracleRoute)?.canonical === OOB_CALLBACK_ROUTE
 }
 
 /** True when the operator pinned any canary listener setting (the relay must then stay off). */

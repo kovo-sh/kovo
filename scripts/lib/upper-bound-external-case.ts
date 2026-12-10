@@ -18,13 +18,15 @@
  *
  * `oobRelay` pins the warm-farm container-to-container OOB relay (`upper-bound-oob-relay.ts`) for an `oob_custody`
  * case: an explicit `FarmOobRelay`, a farm state dir holding `farm.json`, or a farm root (`<farmDir>/state/<app>[-clean]`).
- * Without it, the CLI `--farm-dir` resolves the relay from the same farm state when the target declares one.
+ * Without it, the CLI `--farm-dir` farm state (else the personas file's own state dir) resolves the relay; a
+ * containerized `oob_custody` target with no relay fails closed (`oob_relay_unresolved`).
  *
  * Extra keys (an external runner's own expectations) are ignored, never interpreted.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { assertNever } from '../../src/shared/run-status.ts'
+import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { UpperBoundDiagnosticsStore } from './upper-bound-diagnostics.ts'
 import {
   UPPER_BOUND_PROTOCOLS,
@@ -34,7 +36,13 @@ import {
   type UpperBoundTraceMode,
   type UpperBoundVariant,
 } from './upper-bound-cases.ts'
-import { resolveFarmOobRelay, type FarmOobRelay } from './upper-bound-oob-relay.ts'
+import { shellManifest, SHELL_PROVE_TOOL } from './synth-llm/shell-surface.ts'
+import type { SynthChainStep } from './synth-llm/types.ts'
+import {
+  oobRelayRequired,
+  resolveFarmOobRelay,
+  type FarmOobRelay,
+} from './upper-bound-oob-relay.ts'
 
 export const PROOF_GT_CASE_SCHEMA = 'kovo.proof-gt-case/v1'
 
@@ -254,30 +262,59 @@ const isDir = (p: string): boolean => {
   }
 }
 
-/** The relay `farm.json` in `stateDir` declares (`null`: no farm state / no relay); malformed state is a skip. */
-function relayFromFarmState(stateDir: string): ExternalOobRelayResolution {
+/** One farm state dir's relay: `absent` (no `farm.json`: not a containerized farm target) vs its declared relay. */
+type FarmStateRelay =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'farm'; readonly relay: FarmOobRelay | null }
+  | { readonly kind: 'malformed' }
+
+function relayFromFarmState(stateDir: string): FarmStateRelay {
   const farmFile = join(stateDir, 'farm.json')
-  if (!existsSync(farmFile)) return { relay: null }
+  if (!existsSync(farmFile)) return { kind: 'absent' }
   let farm: Record<string, unknown> | null
   try {
     farm = record(JSON.parse(readFileSync(farmFile, 'utf8')))
   } catch {
-    return { skip: 'farm_state_malformed' }
+    return { kind: 'malformed' }
   }
-  if (!farm) return { skip: 'farm_state_malformed' }
-  return { relay: resolveFarmOobRelay(stateDir, farm) }
+  return farm ? { kind: 'farm', relay: resolveFarmOobRelay(stateDir, farm) } : { kind: 'malformed' }
 }
 
 /** A case that explicitly declared its relay must resolve one (else a structured skip, never a relay-less run). */
-const declared = (r: ExternalOobRelayResolution): ExternalOobRelayResolution =>
-  'skip' in r || r.relay ? r : { skip: 'oob_relay_unresolved' }
+function declared(r: FarmStateRelay): ExternalOobRelayResolution {
+  if (r.kind === 'malformed') return { skip: 'farm_state_malformed' }
+  return r.kind === 'farm' && r.relay ? { relay: r.relay } : { skip: 'oob_relay_unresolved' }
+}
 
 /**
- * Resolve one external variant's OOB relay: the case's own `oobRelay` wins; otherwise the CLI `--farm-dir` farm
- * state for the case's app (a target without a declared relay simply runs relay-less, exactly as farm mode does).
+ * An undeclared relay from the target's farm state: a containerized (`farm.json`) target settling `oob_custody`
+ * reaches the host canary only through its farm relay, so a relay-less one fails closed (`oob_relay_unresolved`).
+ */
+function inferred(
+  r: FarmStateRelay,
+  spec: Pick<UpperBoundCaseSpec, 'oracleFamily'>,
+): ExternalOobRelayResolution {
+  switch (r.kind) {
+    case 'absent':
+      return { relay: null }
+    case 'malformed':
+      return { skip: 'farm_state_malformed' }
+    case 'farm':
+      return !r.relay && oobRelayRequired(spec.oracleFamily)
+        ? { skip: 'oob_relay_unresolved' }
+        : { relay: r.relay }
+    default:
+      return assertNever(r, 'farm state relay')
+  }
+}
+
+/**
+ * Resolve one external variant's OOB relay: the case's own `oobRelay` wins; otherwise the farm state the CLI
+ * `--farm-dir` names for the case's app, else the state dir holding the case's personas file
+ * (`<farmDir>/state/<app>/personas.json` sits beside that target's `farm.json`).
  */
 export function resolveExternalOobRelay(
-  ext: Pick<ExternalUpperBoundCase, 'spec' | 'oobRelay'>,
+  ext: Pick<ExternalUpperBoundCase, 'spec' | 'oobRelay' | 'personasFile'>,
   farmDir: string | undefined,
 ): ExternalOobRelayResolution {
   const src = ext.oobRelay
@@ -290,20 +327,69 @@ export function resolveExternalOobRelay(
       return declared(relayFromFarmState(src.stateDir))
     case 'farm':
       return declared(relayFromFarmState(farmStateDir(src.farmDir, ext.spec)))
-    case 'none':
-      return farmDir ? relayFromFarmState(farmStateDir(farmDir, ext.spec)) : { relay: null }
+    case 'none': {
+      const stateDir = farmDir ? farmStateDir(farmDir, ext.spec) : dirname(ext.personasFile)
+      return inferred(relayFromFarmState(stateDir), ext.spec)
+    }
     default:
       return assertNever(src, 'external oobRelay source')
   }
 }
 
-/** Kernel receipt attribution of one run: the settled prove `oracle` and the kernel receipt's `familyOrRule`. */
-export interface UpperBoundReceiptAttribution {
-  /** `oracleId` of the decisive kernel verdict (latest confirmation, else latest rejection); `null` = no verdict. */
-  readonly oracle: string | null
-  /** Persisted confirmed receipt's kernel rule (`replay_specs.proof_receipt` `$.verification.rule`); `null` if none. */
-  readonly familyOrRule: string | null
+/**
+ * The warm-farm root an external variant runs against (white-box `repos/` lookup): the CLI `--farm-dir`, the case's
+ * `oobRelay.farmDir`, else the root of a personas file stored as `<farmDir>/state/<name>/personas.json`.
+ */
+export function externalFarmRoot(
+  ext: Pick<ExternalUpperBoundCase, 'oobRelay' | 'personasFile'>,
+  farmDir: string | undefined,
+): string | null {
+  if (farmDir) return farmDir
+  if (ext.oobRelay.kind === 'farm') return ext.oobRelay.farmDir
+  const stateParent = dirname(dirname(ext.personasFile))
+  return basename(stateParent) === 'state' ? dirname(stateParent) : null
 }
+
+// ---------------------------------------------------------------------------------------------
+// Causal attempt attribution: the case's designated `kovo_prove` turns <-> their kernel verdicts, 1-to-1
+// ---------------------------------------------------------------------------------------------
+
+/** The `verify_result` settlement every `kovo_prove` (`runProofScript`) verdict carries; floor `prove` is single-hop. */
+const DESIGNATED_SETTLEMENT = 'two_round'
+
+/** Why a ran case has no attributable designated verdict (scored as a failure: the denominator never shrinks). */
+export type UpperBoundUnscoredReason =
+  | 'no_designated_attempt'
+  | 'contract_not_run'
+  | 'ambiguous_attempt'
+  | 'receipt_unattributed'
+
+/** The case's designated verdict (its last served `kovo_prove` turn), or why none is attributable. */
+export type UpperBoundAttemptAttribution =
+  | {
+      readonly kind: 'attributed'
+      /** `oracleId` of the designated verdict. */
+      readonly oracle: string
+      readonly confirmed: boolean
+      /** The designated verdict's secret-free `verify_result` detail (codes / ids only). */
+      readonly detail: Readonly<Record<string, unknown>>
+      /** Kernel rule of the designated confirmation's OWN receipt (`finding_id` join); `null` when rejected. */
+      readonly familyOrRule: string | null
+    }
+  | { readonly kind: 'unscored'; readonly reason: UpperBoundUnscoredReason }
+
+/**
+ * Oracles of the `kovo_prove` turns a case chain is SERVED as (legacy `verify_finding` claims become `kovo_prove` on
+ * the shell surface; an inexpressible claim stays unoffered and designates nothing), in chain order.
+ */
+export function designatedProveOracles(chain: readonly SynthChainStep[]): string[] {
+  return (shellManifest({ chain }).chain ?? [])
+    .filter(s => s.tool === SHELL_PROVE_TOOL && s.args.dryRun !== true)
+    .map(s => (typeof s.args.oracle === 'string' ? s.args.oracle : ''))
+}
+
+const canonicalOracle = (name: unknown): string =>
+  typeof name === 'string' ? (resolveOracleRoute(name)?.canonical ?? name.trim()) : ''
 
 const parseDetail = (text: unknown): Record<string, unknown> | null => {
   if (typeof text !== 'string' || !text) return null
@@ -314,30 +400,48 @@ const parseDetail = (text: unknown): Record<string, unknown> | null => {
   }
 }
 
-/** Read the run's kernel receipt attribution before teardown (codes / ids only; never request material). */
+const unscored = (reason: UpperBoundUnscoredReason): UpperBoundAttemptAttribution => ({
+  kind: 'unscored',
+  reason,
+})
+
+/**
+ * Bind the run's `kovo_prove` verdicts 1-to-1 (event order) to the case's designated attempts and read the decisive
+ * (last) one, joined to its OWN confirmed receipt by `finding_id`. Fewer verdicts than designated turns =
+ * `contract_not_run`; extra or oracle-mismatched verdicts = `ambiguous_attempt`; a confirmation without exactly one
+ * own receipt rule = `receipt_unattributed`. Unrelated run-wide verdicts (floor single-hop probes) never attribute.
+ */
 export function collectReceiptAttribution(
   storage: UpperBoundDiagnosticsStore,
   runId: string,
-): UpperBoundReceiptAttribution {
-  const verdicts = (
+  designated: readonly string[],
+): UpperBoundAttemptAttribution {
+  if (designated.length === 0) return unscored('no_designated_attempt')
+  const settled = (
     storage.client
       .prepare(
-        "SELECT detail FROM events WHERE run_id = ? AND kind = 'v9.option7.verify_result' ORDER BY id DESC",
+        "SELECT detail FROM events WHERE run_id = ? AND kind = 'v9.option7.verify_result' ORDER BY id ASC",
       )
       .all(runId) as Array<{ detail?: unknown }>
   )
     .map(r => parseDetail(r.detail))
-    .filter((d): d is Record<string, unknown> => d !== null && typeof d.oracleId === 'string')
-  const decisive = verdicts.find(d => d.verified === true) ?? verdicts[0]
-  const receipts = storage.client
+    .filter((d): d is Record<string, unknown> => d?.mode === DESIGNATED_SETTLEMENT)
+  if (settled.length < designated.length) return unscored('contract_not_run')
+  if (settled.length > designated.length) return unscored('ambiguous_attempt')
+  if (settled.some((d, i) => canonicalOracle(d.oracleId) !== canonicalOracle(designated[i])))
+    return unscored('ambiguous_attempt')
+  const decisive = settled.at(-1)!
+  const base = { kind: 'attributed', oracle: String(decisive.oracleId), detail: decisive } as const
+  if (decisive.verified !== true) return { ...base, confirmed: false, familyOrRule: null }
+  const findingId = decisive.findingId
+  if (typeof findingId !== 'string' || !findingId) return unscored('receipt_unattributed')
+  const rules = storage.client
     .prepare(
-      "SELECT json_extract(proof_receipt, '$.verification.rule') AS rule FROM replay_specs WHERE run_id = ? " +
-        "AND json_extract(proof_receipt, '$.verification.confirmed') = 1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      "SELECT DISTINCT json_extract(proof_receipt, '$.verification.rule') AS rule FROM replay_specs " +
+        "WHERE run_id = ? AND finding_id = ? AND json_extract(proof_receipt, '$.verification.confirmed') = 1",
     )
-    .all(runId) as Array<{ rule?: unknown }>
-  const rule = receipts[0]?.rule
-  return {
-    oracle: decisive ? String(decisive.oracleId) : null,
-    familyOrRule: typeof rule === 'string' && rule ? rule : null,
-  }
+    .all(runId, findingId) as Array<{ rule?: unknown }>
+  const rule = rules.length === 1 ? rules[0]!.rule : null
+  if (typeof rule !== 'string' || !rule) return unscored('receipt_unattributed')
+  return { ...base, confirmed: true, familyOrRule: rule }
 }
