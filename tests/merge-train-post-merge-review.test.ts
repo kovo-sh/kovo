@@ -17,6 +17,8 @@ import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import * as pmr from '../scripts/lib/post-merge-review.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// P0 fix-forward dispatch has its own suite (merge-train-post-merge-review-p0-dispatch.test.ts).
+process.env.KOVO_POST_MERGE_P0_AUTODISPATCH = '0'
 const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
 const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
 
