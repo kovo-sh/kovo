@@ -82,7 +82,10 @@ function setupRepo(t: TestContext, branches: string[]) {
 }
 
 /** Gate whose first (head) call enqueues `late` and holds until the speculative call has started. */
-function pipelineGate(onHead: () => void, verdicts: (call: number, req: GateReq) => Promise<object>) {
+function pipelineGate(
+  onHead: () => void,
+  verdicts: (call: number, req: GateReq) => Promise<object>,
+) {
   const calls: GateReq[] = []
   let specStarted: () => void = () => {}
   const started = new Promise<void>(res => (specStarted = res))
@@ -138,11 +141,16 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     assert.equal(calls[1].baseSha, cN, 'C_{N+1} is built on C_N')
     assert.deepEqual(calls[1].branches, ['agents/late'])
     assert.equal(env.head('main^1'), cN, 'N landed first; N+1 fast-forwarded C_N -> C_{N+1}')
-    assert.equal(env.git('rev-parse', 'main^{tree}'), env.git('rev-parse', `${calls[1].tipSha}^{tree}`))
+    assert.equal(
+      env.git('rev-parse', 'main^{tree}'),
+      env.git('rev-parse', `${calls[1].tipSha}^{tree}`),
+    )
     assert.equal(s.landings, 2)
     assert.equal(s.queue.dequeued, 3)
     assert.deepEqual(s.speculative, { passes: 2, reused: 1, discarded: [] })
-    assert.ok(logs.includes(`SPECULATIVE gate=2 on=${cN} tip=${calls[1].tipSha} branches=agents/late`))
+    assert.ok(
+      logs.includes(`SPECULATIVE gate=2 on=${cN} tip=${calls[1].tipSha} branches=agents/late`),
+    )
     assert.ok(logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=${cN} ok=true`)))
     assert.ok(env.tickets().every(e => e.state === 'landed' && e.attempts === 1))
   })
@@ -166,7 +174,11 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     assert.equal(env.head('main'), main0)
     assert.ok(logs.some(l => l.startsWith('SPECULATIVE_DISCARD reason=head_not_landed gate=2')))
     const late = env.tickets().find(e => e.branch === 'agents/late')
-    assert.deepEqual([late?.state, late?.attempts], ['queued', 0], 'released without charging an attempt')
+    assert.deepEqual(
+      [late?.state, late?.attempts],
+      ['queued', 0],
+      'released without charging an attempt',
+    )
 
     const again = await runCycle(env, { gate: pass }, logs)
     assert.deepEqual(again.merged, ['agents/late'])
@@ -207,7 +219,11 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     assert.deepEqual(s.merged, ['agents/a'])
     assert.equal(calls.length, 2)
     assert.equal(env.head('main'), external)
-    assert.ok(logs.some(l => l.startsWith(`SPECULATIVE_DISCARD reason=base_mismatch:main=${external.slice(0, 12)}`)))
+    assert.ok(
+      logs.some(l =>
+        l.startsWith(`SPECULATIVE_DISCARD reason=base_mismatch:main=${external.slice(0, 12)}`),
+      ),
+    )
     const late = env.tickets().find(e => e.branch === 'agents/late')
     assert.deepEqual([late?.state, late?.attempts], ['queued', 0])
   })
@@ -233,7 +249,11 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
       'agents/late': 'MERGED',
     })
     assert.deepEqual(calls[1].branches, ['agents/kern', 'agents/late'])
-    assert.equal(calls.length, 3, 'the shrunken group re-gates; the speculative tree is never reused')
+    assert.equal(
+      calls.length,
+      3,
+      'the shrunken group re-gates; the speculative tree is never reused',
+    )
     assert.ok(!logs.some(l => l.startsWith('SPECULATIVE_REUSE')))
     assert.equal(
       spawnSync('git', ['merge-base', '--is-ancestor', env.head('agents/kern'), 'main'], {
@@ -276,7 +296,10 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
     const parsed = parseMergeBatchResultV1(out)
     assert.ok(parsed.ok, out)
     assert.deepEqual(parsed.value.merged, ['agents/a', 'agents/late'])
-    assert.match(err, /^SPECULATIVE gate=2 on=[0-9a-f]{40} tip=[0-9a-f]{40} branches=agents\/late$/m)
+    assert.match(
+      err,
+      /^SPECULATIVE gate=2 on=[0-9a-f]{40} tip=[0-9a-f]{40} branches=agents\/late$/m,
+    )
     assert.match(err, /^SPECULATIVE_REUSE gate=2 on=[0-9a-f]{40} ok=true/m)
     assert.ok(env.tickets().every(e => e.state === 'landed'))
   })

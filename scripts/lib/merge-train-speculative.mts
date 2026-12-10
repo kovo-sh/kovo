@@ -181,7 +181,13 @@ export async function runSpeculativeBatches(
       const branches = built.included.map(b => b.name)
       log(`SPECULATIVE gate=${k} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
       const result = io
-        .gate({ baseSha: onSha, tipSha: built.tip, label: labelFor(branches), hint: 'any', branches })
+        .gate({
+          baseSha: onSha,
+          tipSha: built.tip,
+          label: labelFor(branches),
+          hint: 'any',
+          branches,
+        })
         .catch((err: unknown): GateResult => {
           const note = `speculative gate error: ${err instanceof Error ? err.message : String(err)}`
           log(`SPECULATIVE gate=${k} on=${onSha} ${note}`)
@@ -202,7 +208,9 @@ export async function runSpeculativeBatches(
       (inner: Gate): Gate =>
       req => {
         const spec =
-          reuse?.result && req.baseSha === reuse.onSha && io.treeOf(o.repo, req.tipSha) === reuse.tree
+          reuse?.result &&
+          req.baseSha === reuse.onSha &&
+          io.treeOf(o.repo, req.tipSha) === reuse.tree
             ? reuse
             : null
         if (spec) reuse = null // one exact-match reuse per speculative verdict
@@ -210,7 +218,9 @@ export async function runSpeculativeBatches(
           ? spec.result.then(r => {
               if (r.unavailable) return inner(req)
               reused += 1
-              log(`SPECULATIVE_REUSE gate=${spec.k} on=${req.baseSha} ok=${!!r.ok} tip=${req.tipSha}`)
+              log(
+                `SPECULATIVE_REUSE gate=${spec.k} on=${req.baseSha} ok=${!!r.ok} tip=${req.tipSha}`,
+              )
               return r
             })
           : inner(req)
@@ -227,7 +237,10 @@ export async function runSpeculativeBatches(
       if (pending) discard(pending, 'head_pass_error')
       throw err
     }
-    const settled = io.queue.applyBatchResults(head, s.results, { ...queueOpts, mainSha: s.baseSha })
+    const settled = io.queue.applyBatchResults(head, s.results, {
+      ...queueOpts,
+      mainSha: s.baseSha,
+    })
     passes.push({ s, claims: head, settled })
     const spec = await next
     if (!spec) break
