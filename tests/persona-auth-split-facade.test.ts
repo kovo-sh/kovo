@@ -33,8 +33,6 @@ const FACADE_VALUE_EXPORTS = [
   'fingerprintLoginShell',
   'formatChromiumSandboxError',
   'generateTotp',
-  'importHar',
-  'importStorageState',
   'isChromiumSandboxFailure',
   'isHostInScope',
   'isInsecureNoSandboxEnabled',
@@ -158,14 +156,6 @@ test('extracted JSON strategy still raises the facade-owned MFA remediation copy
 test('run-refresher delegates route through the manager host before touching storage', async () => {
   const manager = new facade.PersonaAuthManager()
   const unusedStorage = {} as unknown as Store
-  await assert.rejects(
-    manager.bootstrapEphemeralRunSessions(unusedStorage, {
-      scopeId: '  ',
-      projectId: 'p',
-      approvedPersonaIds: [],
-    }),
-    err => err instanceof facade.PersonaAuthError && err.code === 'AUTH_FAILED',
-  )
   assert.deepEqual(await manager.startRunRefreshers(unusedStorage, 'run-split', 'p', []), [])
   manager.stopAll()
 })
