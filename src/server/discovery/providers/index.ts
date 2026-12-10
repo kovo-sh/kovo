@@ -75,7 +75,8 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
     if (!endpointId || row.transport !== 'rest') continue
     for (const slot of row.bodyShape) {
       const location = ledgerParamLocation(row, slot)
-      if (location && upsertSurfaceParam(input.storage, { runId: input.runId, endpointId, name: slot.name, location, source: 'operation_ledger' })) params += 1
+      const param = location ? { runId: input.runId, endpointId, name: slot.name, location, source: 'operation_ledger' } : null
+      if (param && upsertSurfaceParam(input.storage, param)) params += 1
     }
   }
   return { rows: snapshot.rows.length, endpoints, params, truncated: snapshot.truncation !== null }
@@ -91,7 +92,8 @@ function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDe
   let params = 0
   for (const p of delta.params) {
     const endpointId = endpointIds.get(`${p.origin} ${p.method.toUpperCase()} ${normalizeRouteTemplate(p.routeTemplate)}`)
-    if (endpointId && upsertSurfaceParam(input.storage, { runId: input.runId, endpointId, name: p.name, location: p.location, source: p.source })) params += 1
+    const param = endpointId ? { runId: input.runId, endpointId, name: p.name, location: p.location, source: p.source } : null
+    if (param && upsertSurfaceParam(input.storage, param)) params += 1
   }
   return { endpoints: endpointIds.size, params }
 }

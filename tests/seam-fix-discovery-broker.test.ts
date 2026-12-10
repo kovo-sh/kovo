@@ -186,7 +186,8 @@ describe('discovery/broker seam wiring', () => {
     const ginUser = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === '/api/v1/users/:id')
     assert.ok(ginUser, 'code-routes endpoint persisted')
     assert.deepEqual({ repo: ginUser.codeLocation?.repo, file: ginUser.codeLocation?.file }, { repo: MOUNT, file: 'openapi.yaml' })
-    const idParam = storage.listEndpointParams(setup.runId).find(p => p.endpointId === ginUser.id && p.name === 'id' && p.location === 'path')
+    const idParam = storage.listEndpointParams(setup.runId)
+      .find(p => p.endpointId === ginUser.id && p.name === 'id' && p.location === 'path')
     assert.ok(idParam, 'repo-declared path param persisted')
     assert.equal(idParam.isObjectId, true, 'repo-declared path slot carries the same object-id fact as project OpenAPI specs')
 
