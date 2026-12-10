@@ -1,7 +1,7 @@
 /**
- * Chain / root-violation dedup drops "generic" hops from its keys, so the generic-endpoint predicate must cover
- * only exact shared auth/session/health endpoints. Data-bearing trees the transparent-proxy alias predicate treats
- * as utility (`/public/**`, `/static/**`, root, status) must stay distinct dedup keys.
+ * Chain / root-violation dedup drops "generic" hops from its keys. The generic-endpoint predicate reads the single
+ * shared `isSharedUtilityRoute` vocabulary (no dedup-local word list, R2) and structurally excludes resource-instance
+ * templates, so distinct data routes under a shared tree (`/api/public/invoices/:id`) stay distinct dedup keys.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -35,7 +35,7 @@ function twoHopSignature(chainId: string, terminal: { method: string; path: stri
   return sig
 }
 
-describe('root-violation chain dedup: generic endpoints are exact shared auth routes only', () => {
+describe('root-violation chain dedup: generic endpoints share one route vocabulary', () => {
   test('composites ending under distinct /public/** data routes stay two findings', () => {
     const invoices = twoHopSignature('chain-invoices', {
       method: 'GET',
@@ -56,39 +56,37 @@ describe('root-violation chain dedup: generic endpoints are exact shared auth ro
     assert.equal(classifyCompositeChainOverlap(token, oauth, OVERLAP_OPTS), 'collapse_in_place')
   })
 
-  test('dedup predicate is narrower than the transparent-proxy alias predicate', () => {
+  test('one shared route vocabulary: dedup never keeps a second, diverging route word list', () => {
+    // Non-instance routes: the dedup predicate IS the shared `isSharedUtilityRoute` vocabulary, in both directions.
     for (const path of [
-      '/api/public/invoices/:id',
-      '/static/reports/:id',
-      '/assets/exports',
-      '/.well-known/jwks.json',
       '/',
       '/api/status',
       '/oauth/authorize',
-    ]) {
-      assert.equal(isSharedUtilityRoute(path), true, path)
-      assert.equal(isGenericSharedAuthOrUtilityEndpoint(path), false, path)
-    }
-    for (const path of [
+      '/.well-known/jwks.json',
+      '/assets/exports',
       '/auth/token',
-      '/oauth/token',
       '/api/v1/me',
-      '/v2/healthz',
-      '/auth',
-      '/auth/callback/',
       '/API/SESSION',
-    ]) {
-      assert.equal(isGenericSharedAuthOrUtilityEndpoint(path), true, path)
-    }
-    for (const path of [
       '/auth/invites/redeem',
       '/api/login/history',
       '/api/users/me',
-      '/api',
-      '//login',
-      'GET /login',
+      '/api/orders',
+    ]) {
+      assert.equal(isGenericSharedAuthOrUtilityEndpoint(path), isSharedUtilityRoute(path), path)
+    }
+    // Resource-instance templates (structural `:id` after normalization) are never generic dedup endpoints.
+    for (const path of [
+      '/api/public/invoices/:id',
+      '/static/reports/:id',
+      '/api/public/users/7',
+      '/auth/:id',
     ]) {
       assert.equal(isGenericSharedAuthOrUtilityEndpoint(path), false, path)
     }
+    assert.equal(
+      isGenericSharedAuthOrUtilityEndpoint('   '),
+      false,
+      'blank endpoint is not a route',
+    )
   })
 })
