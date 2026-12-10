@@ -7,8 +7,9 @@
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
  *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the ONE run-shared host-written
  *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs,
- *                        the generated `kovo-sdk/kovo.d.ts` proof-script SDK declarations)
- *                        read-only at `/kovo-shared`, identical for the Coordinator and every worker. The container
+ *                        the generated `kovo-sdk/` docs `KOVO_SDK_DOCS`: `kovo.d.ts` types + oracle `recipes.md`)
+ *                        read-only at `/kovo-shared` (its `kovo-sdk/` also read-only at `/kovo-sdk`), identical
+ *                        for the Coordinator and every worker. The container
  *                        opens lazily on the
  *                        worker's first command; `release()` disposes it in `finally`. With a `runScratchDir` the
  *                        scratch lives under the run's persistent root (`<dataDir>/scratch/<runId>/ws-*`) and survives
@@ -33,10 +34,11 @@ import {
 import {
   prepareRunSharedDir,
   prepareStickyScratchDir,
+  RUN_SHARED_SDK_DIRNAME,
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
-import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
+import { KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
@@ -114,13 +116,11 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
     try {
       deps.seedSharedPlane(dir.sharedDir)
-      // Read-only proof-script SDK at `/kovo-shared/kovo-sdk/kovo.d.ts` in every workspace (both seam modes).
-      mkdirShared(join(dir.sharedDir, 'kovo-sdk'))
-      writeFileAtomic(
-        join(dir.sharedDir, 'kovo-sdk', 'kovo.d.ts'),
-        renderKovoSdkDts(),
-        SHARED_FILE_MODE,
-      )
+      // Read-only proof-script SDK (`kovo.d.ts` + oracle `recipes.md`) at `/kovo-sdk` and `/kovo-shared/kovo-sdk`.
+      const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)
+      mkdirShared(sdkDir)
+      for (const [file, render] of Object.entries(KOVO_SDK_DOCS))
+        writeFileAtomic(join(sdkDir, file), render(), SHARED_FILE_MODE)
     } catch (err) {
       dir.cleanup()
       throw err

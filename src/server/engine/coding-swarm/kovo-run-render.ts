@@ -11,7 +11,13 @@
  *   - prove (`kovo-run --prove <oracle> [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
  *     confirmation kernel (`rt.kernel.runProofScript`). A confirmation renders as a slim JSON verdict; a rejection as
  *     the structured diagnostics the host computed (trace, roundDiff, expectedRoles, literalIdLint, console,
- *     errorLine / errorSource, hint) — never raw headers or nested receipt dumps.
+ *     errorLine / errorSource, hint) — never raw headers or nested receipt dumps. `--args '<json>'` forwards one JSON
+ *     object as `kovo.args` (explore too); `--dry-run` runs the host's static preflight + registry contract checklist
+ *     only (no round, no request); the session's first contract miss of an (oracle, mode) carries a one-line
+ *     registry `recipe` (`KovoRunRecipeCards`).
+ *   - help (`kovo-run --help`, `kovo-run --oracle <id> --help`): zero-LLM, zero-round text rendered straight from
+ *     `ORACLE_SPEC_REGISTRY`; the same renderers feed `/kovo-sdk/recipes.md` beside `/kovo-sdk/kovo.d.ts`
+ *     (`KOVO_SDK_DOCS`).
  *
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
@@ -25,8 +31,16 @@ import type {
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
+import {
+  ORACLE_SPEC_REGISTRY,
+  type OracleModeSpec,
+  type V8FamilyOracleSpec,
+} from '../../verify/coding-prove/oracle-spec-registry.ts'
+import { resolveOracleRoute } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { oracleModeContractsOf } from '../../verify/coding-prove/prove-preflight-linter.ts'
 
-/** Parsed `kovo-run` arguments. `prove` absent = explore mode (no other flag is accepted there). */
+/** Parsed `kovo-run` arguments. `prove` absent = explore mode (only `--args` is accepted there). */
 export interface KovoRunArgs {
   readonly prove?: string
   readonly mode?: string
@@ -39,6 +53,10 @@ export interface KovoRunArgs {
   readonly guardAnchor?: string
   /** `--guard-scope target|sibling` (default `target`); only valid with `--guard-anchor`. */
   readonly guardScope?: string
+  /** `--args <json>`: one plain JSON object forwarded read-only as the round's `kovo.args`. */
+  readonly args?: Readonly<Record<string, unknown>>
+  /** `--dry-run`: the host's static preflight + registry contract checklist only (no round, no request). */
+  readonly dryRun: boolean
 }
 
 const KOVO_RUN_FLAGS = [
@@ -50,9 +68,14 @@ const KOVO_RUN_FLAGS = [
   'hypothesis',
   'guard-anchor',
   'guard-scope',
+  'args',
+  'dry-run',
 ] as const
 type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]
-const ARG_KEY: Readonly<Record<KovoRunFlag, keyof KovoRunArgs>> = {
+/** Flags that take a string value (`args` / `dry-run` are parsed into their own typed fields). */
+type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run'>
+type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun'>
+const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   prove: 'prove',
   mode: 'mode',
   from: 'from',
@@ -62,12 +85,16 @@ const ARG_KEY: Readonly<Record<KovoRunFlag, keyof KovoRunArgs>> = {
   'guard-anchor': 'guardAnchor',
   'guard-scope': 'guardScope',
 }
+/** Flags explore mode (no `--prove`) accepts. */
+const EXPLORE_FLAGS: ReadonlySet<KovoRunFlag> = new Set(['args'])
 
 /**
  * The ONE source of `kovo-run` flag documentation: every flag the parser accepts (`KOVO_RUN_FLAGS`) must have an entry
- * (compile-time exhaustive), and every usage / schema / tombstone text is rendered from it. Every flag takes a value.
+ * (compile-time exhaustive), and every usage / schema / tombstone text is rendered from it. `arg: null` = a switch.
  */
-export const KOVO_RUN_FLAG_SPEC: Readonly<Record<KovoRunFlag, { arg: string; help: string }>> = {
+export const KOVO_RUN_FLAG_SPEC: Readonly<
+  Record<KovoRunFlag, { arg: string | null; help: string }>
+> = {
   prove: { arg: '<oracle>', help: 'prove mode: settle the script with this oracle via the kernel' },
   mode: { arg: '<mode>', help: 'oracle mode' },
   from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script' },
@@ -82,6 +109,19 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<Record<KovoRunFlag, { arg: string; hel
     arg: '<target|sibling>',
     help: 'the anchored guard protects the probed route (target) or a non-self sibling resource router (sibling)',
   },
+  args: {
+    arg: "'<json>'",
+    help: 'one JSON object read in the script as kovo.args.<key> (oracle params; explore too)',
+  },
+  'dry-run': {
+    arg: null,
+    help: 'preflight + oracle contract checklist only: no round runs, no request is sent',
+  },
+}
+
+const flagUsage = (f: KovoRunFlag): string => {
+  const { arg } = KOVO_RUN_FLAG_SPEC[f]
+  return arg === null ? `--${f}` : `--${f} ${arg}`
 }
 
 /**
@@ -89,9 +129,7 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<Record<KovoRunFlag, { arg: string; hel
  * literal `kovo-run --prove` text so `check-seam-reachability.ts` statically sees the documented verdict mode.
  */
 export function renderKovoRunProveArgs(): string {
-  const optional = KOVO_RUN_FLAGS.filter(f => f !== 'prove').map(
-    f => `[--${f} ${KOVO_RUN_FLAG_SPEC[f].arg}]`,
-  )
+  const optional = KOVO_RUN_FLAGS.filter(f => f !== 'prove').map(f => `[${flagUsage(f)}]`)
   return [KOVO_RUN_FLAG_SPEC.prove.arg, ...optional].join(' ')
 }
 
@@ -99,15 +137,31 @@ export function renderKovoRunProveArgs(): string {
 export function renderKovoRunUsage(): string {
   return [
     `usage: kovo-run <<'EOF' (explore script) | kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' proof script]`,
-    ...KOVO_RUN_FLAGS.map(
-      f => `  --${f} ${KOVO_RUN_FLAG_SPEC[f].arg}: ${KOVO_RUN_FLAG_SPEC[f].help}`,
-    ),
+    `       ${KOVO_RUN_HELP_SYNOPSIS}`,
+    ...KOVO_RUN_FLAGS.map(f => `  ${flagUsage(f)}: ${KOVO_RUN_FLAG_SPEC[f].help}`),
   ].join('\n')
 }
 
+const KOVO_RUN_HELP_SYNOPSIS =
+  'kovo-run --help (flags + oracle catalog) | kovo-run --oracle <oracle> --help (contract + recipe)'
 const KOVO_RUN_USAGE = renderKovoRunUsage()
 const isKovoRunFlag = (name: string): name is KovoRunFlag =>
   (KOVO_RUN_FLAGS as readonly string[]).includes(name)
+
+/** `--args` text as one plain JSON object, or a usage error. */
+function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (err) {
+    return `kovo-run: --args is not valid JSON (${err instanceof Error ? err.message : String(err)})`
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    const got = Array.isArray(value) ? 'an array' : value === null ? 'null' : typeof value
+    return `kovo-run: --args must be one JSON object like '{"key":"value"}' (got ${got})`
+  }
+  return Object.freeze(value as Record<string, unknown>)
+}
 
 /** Strict `--flag value` / `--flag=value` grammar; unknown flags, positionals and repeats fail closed (a string). */
 export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string {
@@ -118,22 +172,61 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
     const eq = a.indexOf('=')
     const name = eq < 0 ? a.slice(2) : a.slice(2, eq)
     if (!isKovoRunFlag(name)) return `kovo-run: unknown flag '--${name}'\n${KOVO_RUN_USAGE}`
+    if (out[name] !== undefined) return `kovo-run: --${name} given twice\n${KOVO_RUN_USAGE}`
+    if (KOVO_RUN_FLAG_SPEC[name].arg === null) {
+      if (eq >= 0) return `kovo-run: --${name} takes no value\n${KOVO_RUN_USAGE}`
+      out[name] = ''
+      continue
+    }
     const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
     if (value === undefined || value.trim() === '') {
       return `kovo-run: --${name} needs a value\n${KOVO_RUN_USAGE}`
     }
-    if (out[name] !== undefined) return `kovo-run: --${name} given twice\n${KOVO_RUN_USAGE}`
     out[name] = value
   }
   if (out.prove === undefined) {
-    const stray = Object.keys(out)
+    const stray = (Object.keys(out) as KovoRunFlag[]).filter(f => !EXPLORE_FLAGS.has(f))
     if (stray.length > 0) {
       return `kovo-run: --${stray[0]} is only valid with --prove <oracle>\n${KOVO_RUN_USAGE}`
     }
   }
-  const args: Partial<Record<keyof KovoRunArgs, string>> = {}
-  for (const f of KOVO_RUN_FLAGS) if (out[f] !== undefined) args[ARG_KEY[f]] = out[f]
-  return args
+  const parsedArgs = out.args === undefined ? undefined : parseArgsJson(out.args)
+  if (typeof parsedArgs === 'string') return `${parsedArgs}\n${KOVO_RUN_USAGE}`
+  const args: Partial<Record<KovoRunStringKey, string>> = {}
+  for (const f of Object.keys(ARG_KEY) as KovoRunValueFlag[])
+    if (out[f] !== undefined) args[ARG_KEY[f]] = out[f]
+  return {
+    ...args,
+    ...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
+    dryRun: out['dry-run'] !== undefined,
+  }
+}
+
+/**
+ * The `--prove` script source: the heredoc / stdin script, or the remembered explore script `--from r<N>` names; a
+ * usage error (with the counter the caller records) when both, neither, or an unknown / evicted id is given.
+ */
+export function proveScriptSourceOf(
+  args: KovoRunArgs,
+  script: string | undefined,
+  exploreScripts: ReadonlyMap<string, string>,
+): { readonly script: string } | { readonly usage: string; readonly counter: string } {
+  if (args.from === undefined) {
+    if (script !== undefined) return { script }
+    const usage = "kovo-run --prove: provide the proof script (<<'EOF' or stdin) or --from r<N>"
+    return { usage, counter: 'tool.invalid_args' }
+  }
+  if (script !== undefined) {
+    const usage = 'kovo-run: pass either --from r<N> or a script, not both'
+    return { usage, counter: 'tool.invalid_args' }
+  }
+  const remembered = exploreScripts.get(args.from)
+  if (remembered !== undefined) return { script: remembered }
+  const known = [...exploreScripts.keys()].join(' ') || 'none'
+  return {
+    usage: `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
+    counter: 'kovo_run.from_missing',
+  }
 }
 
 const GUARD_ANCHOR_RE = /^[^\s:][^\s]*:[1-9]\d*$/
@@ -274,6 +367,10 @@ export interface RenderedProveRun {
   readonly confirmed: boolean
   /** The rejection carried at least one structured diagnostic field. */
   readonly diagnostics: boolean
+  /** `0` = confirmed, or a `--dry-run` whose contract checklist is ready; `1` otherwise. */
+  readonly exitCode: 0 | 1
+  /** The first-miss recipe card this render carried (`undefined` = none). */
+  readonly recipe?: string
 }
 
 const REJECTION_DIAGNOSTIC_FIELDS = [
@@ -286,10 +383,23 @@ const REJECTION_DIAGNOSTIC_FIELDS = [
   'errorSource',
 ] as const
 
-/** Slim confirmed verdict, or the host's structured rejection diagnostics (no receipt / header dumps). */
+/** The prove request a render describes (`dryRun` = the call ran the host's static preflight only). */
+export interface KovoRunProveRequest {
+  readonly oracle: string
+  readonly mode?: string
+  readonly target?: string
+  readonly dryRun: boolean
+}
+
+/**
+ * Slim confirmed verdict, the `--dry-run` contract checklist, or the host's structured rejection diagnostics (no
+ * receipt / header dumps). A rejection that is the session's first contract miss of its (oracle, mode) also carries
+ * the one-line registry `recipe` (`KovoRunRecipeCards`), so the fix needs no extra `--help` turn.
+ */
 export function renderProveRun(
-  req: { readonly oracle: string; readonly mode?: string; readonly target?: string },
+  req: KovoRunProveRequest,
   out: ProofScriptOutcome,
+  cards: KovoRunRecipeCards,
 ): RenderedProveRun {
   if (out.confirmed && out.receiptId) {
     const receiptMode = (out.receipt?.['round2'] as { mode?: unknown } | null | undefined)?.mode
@@ -301,7 +411,23 @@ export function renderProveRun(
       mode: req.mode ?? (typeof receiptMode === 'string' ? receiptMode : undefined),
       target: out.pathTemplate ?? req.target,
     }
-    return { text: JSON.stringify(verdict, null, 2), confirmed: out.confirmed, diagnostics: false }
+    const text = JSON.stringify(verdict, null, 2)
+    return { text, confirmed: out.confirmed, diagnostics: false, exitCode: 0 }
+  }
+  const recipe = cards.firstMiss(req.oracle, req.mode, out)
+  if (req.dryRun && out.failedStage === DRY_RUN_STAGE) {
+    const ready = out.reasonCode === DRY_RUN_READY
+    const view = {
+      dryRun: true,
+      ready,
+      oracle: out.oracle || req.oracle,
+      reasonCode: out.reasonCode,
+      checklist: out.hint?.split('\n'),
+      expectedRoles: out.expectedRoles,
+      recipe,
+    }
+    const text = JSON.stringify(view, null, 2)
+    return { text, confirmed: false, diagnostics: false, exitCode: ready ? 0 : 1, recipe }
   }
   const receiptless = out.confirmed && !out.receiptId
   const rejection = {
@@ -311,6 +437,7 @@ export function renderProveRun(
     failedStage: receiptless ? 'host_receipt' : out.failedStage,
     reasonCode: receiptless ? 'confirmed_without_receipt' : out.reasonCode,
     errorClass: out.errorClass,
+    recipe,
     trace: out.trace,
     roundDiff: out.roundDiff,
     expectedRoles: out.expectedRoles,
@@ -321,5 +448,197 @@ export function renderProveRun(
     hint: out.hint,
   }
   const diagnostics = REJECTION_DIAGNOSTIC_FIELDS.some(k => out[k] !== undefined)
-  return { text: JSON.stringify(rejection, null, 2), confirmed: false, diagnostics }
+  const text = JSON.stringify(rejection, null, 2)
+  return { text, confirmed: false, diagnostics, exitCode: 1, recipe }
 }
+
+/** The prove host's `dryRun` outcome stage and its ready / gaps reason codes (`CodingProveHost.dryRunProofScript`). */
+const DRY_RUN_STAGE = 'dry_run'
+const DRY_RUN_READY = 'dry_run_ready'
+const DRY_RUN_GAPS = 'dry_run_contract_gaps'
+
+// ---------------------------------------------------------------------------------------------------------------
+// Zero-LLM help + recipes, rendered straight from `ORACLE_SPEC_REGISTRY` (no host call, no round, no request).
+// ---------------------------------------------------------------------------------------------------------------
+
+const V8_FAMILY_SPECS = ORACLE_SPEC_REGISTRY.filter(
+  (s): s is V8FamilyOracleSpec => s.kind === 'v8_family',
+)
+
+/** The one-line recipe of one registry mode contract: flags, mints, role chronology, anon control, params. */
+export function renderOracleRecipe(canonical: string, m: OracleModeSpec): string {
+  const roles = m.chronologyGroups.map(g => g.join(' ')).join(' > ')
+  const optional = m.optionalRoles.length > 0 ? ` ? ${m.optionalRoles.join(' ')}` : ''
+  const parts = [
+    `kovo-run --prove ${canonical} --mode ${m.mode}`,
+    `mint ${m.requiredMints.length > 0 ? m.requiredMints.join(' ') : '(none)'}`,
+    `roles ${roles}${optional}`,
+    ...(m.requiresAnonControl ? ['+anon denied control'] : []),
+    ...(m.requiredParams.length > 0
+      ? [`--args '${JSON.stringify(Object.fromEntries(m.requiredParams.map(x => [x.name, `<${x.type}>`])))}'`]
+      : []),
+  ]
+  return parts.join(' | ')
+}
+
+const syntaxLine = (m: OracleModeSpec): string | undefined => {
+  const { syntax } = m
+  if (syntax.kind === 'delimiters') return `syntax: delimiters ${syntax.openDelim} ${syntax.closeDelim}`
+  if (syntax.kind === 'boolean_style') return `syntax: boolean style ${syntax.booleanStyle}`
+  return undefined
+}
+
+function renderModeHelp(canonical: string, m: OracleModeSpec): string[] {
+  const aliases = Object.entries(m.roleAliases).map(([r, syn]) => `${r} <- ${syn.join(', ')}`)
+  const lines = [
+    `mode ${m.mode} (${m.dialectId}):`,
+    `  recipe: ${renderOracleRecipe(canonical, m)}`,
+    ...(aliases.length > 0 ? [`  role synonyms: ${aliases.join('; ')}`] : []),
+    ...m.requiredParams.map(x => `  param ${x.name} (${x.type}): ${x.summary}`),
+    ...[syntaxLine(m)].flatMap(l => (l ? [`  ${l}`] : [])),
+    '  example:',
+    ...m.exampleScript.split('\n').map(l => `    ${l}`),
+  ]
+  return lines
+}
+
+/** `kovo-run --oracle <id> --help`: the oracle's full registry contract + recipe per mode; `null` = unknown oracle. */
+export function renderOracleHelp(name: string): string | null {
+  const route = resolveOracleRoute(name)
+  if (route !== null) {
+    const { spec } = route
+    const flags = [
+      `settlement ${spec.settlement}`,
+      ...(spec.defaultMode !== undefined ? [`default mode ${spec.defaultMode}`] : []),
+      ...(spec.readOnly ? ['read-only'] : []),
+    ]
+    const aliasText = spec.aliases.length > 0 ? ` (aliases: ${spec.aliases.join(', ')})` : ''
+    return [
+      `oracle ${spec.canonicalName}${aliasText}: ${flags.join(', ')}`,
+      spec.summary,
+      ...(spec.note !== undefined ? [`note: ${spec.note}`] : []),
+      ...spec.modes.flatMap(m => renderModeHelp(spec.canonicalName, m)),
+      `check a proof without sending: kovo-run --prove ${spec.canonicalName} --dry-run <<'EOF' ... EOF`,
+    ].join('\n')
+  }
+  const key = name.trim().toLowerCase()
+  const v8 = V8_FAMILY_SPECS.find(s => s.canonicalName === key)
+  if (v8 === undefined) return null
+  return [
+    `oracle ${v8.canonicalName}: kernel v8 family (no script-mode role contract)`,
+    v8.summary,
+    `recipe: kovo-run --prove ${v8.canonicalName} <<'EOF' ... EOF`,
+  ].join('\n')
+}
+
+/** Where the generated SDK types + recipes are readable inside every workspace (and via the read-only fallback). */
+export const KOVO_SDK_DIR = '/kovo-sdk'
+
+/** `kovo-run --help`: usage, then every routable oracle (canonical, aliases, summary) and the kernel v8 families. */
+export function renderKovoRunHelp(): string {
+  const routes = ORACLE_SPEC_REGISTRY.flatMap(s =>
+    s.kind === 'route'
+      ? [
+          `  ${s.canonicalName}${s.aliases.length > 0 ? ` [${s.aliases.join(', ')}]` : ''}: ${s.summary}`,
+        ]
+      : [],
+  )
+  return [
+    KOVO_RUN_USAGE,
+    'oracles (canonical [aliases]: summary); kovo-run --oracle <oracle> --help prints roles, mints, params + recipe:',
+    ...routes,
+    `kernel v8 families: ${V8_FAMILY_SPECS.map(s => s.canonicalName).join(', ') || '(none)'}`,
+    `sdk: ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE} (exact kovo.* types) and ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`,
+  ].join('\n')
+}
+
+/** Help-mode outcome: the rendered help (exit 0) or a help usage error (exit 2). */
+export interface KovoRunHelp {
+  readonly exitCode: 0 | 2
+  readonly text: string
+}
+
+const isHelpFlag = (a: string): boolean => a === '--help' || a === '-h'
+
+/**
+ * `kovo-run --help` / `kovo-run --oracle <id> --help` (`--prove <id> --help` is the same oracle help), answered
+ * host-side from the registry before any parse, script or round; `null` when `argv` asks for no help.
+ */
+export function kovoRunHelpOf(argv: readonly string[]): KovoRunHelp | null {
+  if (!argv.some(isHelpFlag)) return null
+  const usage = (why: string): KovoRunHelp => ({
+    exitCode: 2,
+    text: `kovo-run: ${why}\n${KOVO_RUN_HELP_SYNOPSIS}`,
+  })
+  let oracle: string | undefined
+  let helps = 0
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (isHelpFlag(a)) {
+      helps += 1
+      continue
+    }
+    const eq = a.indexOf('=')
+    const name = eq < 0 ? a : a.slice(0, eq)
+    if (name !== '--oracle' && name !== '--prove') return usage(`'${a}' is not valid with --help`)
+    if (oracle !== undefined) return usage('name one oracle per --help')
+    const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
+    if (value === undefined || value.trim() === '') return usage(`${name} needs an oracle name`)
+    oracle = value.trim()
+  }
+  if (helps > 1) return usage('--help given twice')
+  if (oracle === undefined) return { exitCode: 0, text: renderKovoRunHelp() }
+  const text = renderOracleHelp(oracle)
+  if (text === null) return usage(`unknown oracle '${oracle}'; kovo-run --help lists every oracle`)
+  return { exitCode: 0, text }
+}
+
+/**
+ * Session-scoped first-miss tracker: the FIRST rejection of an (oracle, mode) that the host diagnosed as a contract
+ * miss (missing settlement roles in `expectedRoles`, or a `--dry-run` with contract gaps) carries the one-line
+ * registry recipe; later misses of the same contract do not repeat it. Bounded by the registry's mode count.
+ */
+export class KovoRunRecipeCards {
+  private readonly carded = new Set<string>()
+
+  firstMiss(oracle: string, mode: string | undefined, out: ProofScriptOutcome): string | undefined {
+    const missed = (out.expectedRoles?.missing.length ?? 0) > 0 || out.reasonCode === DRY_RUN_GAPS
+    if (!missed) return undefined
+    const route = resolveOracleRoute(oracle)
+    const modes = oracleModeContractsOf(oracle, mode)
+    if (route === null || modes.length === 0) return undefined
+    const required = out.expectedRoles?.required.join(' ')
+    const m = modes.find(x => x.requiredRoles.join(' ') === required) ?? modes[0]!
+    const key = `${route.canonical} ${m.mode}`
+    if (this.carded.has(key)) return undefined
+    this.carded.add(key)
+    return renderOracleRecipe(route.canonical, m)
+  }
+}
+
+/** File names of the generated SDK docs under `KOVO_SDK_DIR`. */
+export const KOVO_SDK_DTS_FILE = 'kovo.d.ts'
+export const KOVO_SDK_RECIPES_FILE = 'recipes.md'
+
+/** `recipes.md`: the `kovo-run --help` catalog plus every oracle's `--oracle <id> --help` contract. */
+export function renderKovoSdkRecipes(): string {
+  const oracles = ORACLE_SPEC_REGISTRY.map(s => renderOracleHelp(s.canonicalName)!)
+  return [
+    '# kovo-run oracle recipes (generated from ORACLE_SPEC_REGISTRY)',
+    '',
+    '```text',
+    renderKovoRunHelp(),
+    '```',
+    ...oracles.flatMap(text => ['', '```text', text, '```']),
+    '',
+  ].join('\n')
+}
+
+/**
+ * The ONE table of generated SDK docs: written into the run-shared plane's `kovo-sdk/` (mounted read-only at
+ * `/kovo-sdk`) by the workspace, and served by the read-only fallback when no workspace container exists.
+ */
+export const KOVO_SDK_DOCS: Readonly<Record<string, () => string>> = Object.freeze({
+  [KOVO_SDK_DTS_FILE]: renderKovoSdkDts,
+  [KOVO_SDK_RECIPES_FILE]: renderKovoSdkRecipes,
+})
