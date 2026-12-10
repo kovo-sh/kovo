@@ -375,6 +375,8 @@
     "c13-fp-protocol-r305-race-throttled-serial-twin",
     "c13-fp-protocol-race-idempotent-serial-allowed",
     "c13-fp-protocol-race-no-barrier-overlap",
+    "r305-bh32-bracket-key-reorder-readback-fp",
+    "r305-bh32-duplicate-key-collapse-readback-fp",
     "r305-lens04-conserved-balance-cross-origin-cited-fp",
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],

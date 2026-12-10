@@ -114,7 +114,7 @@ test('conserved_balance still confirms a genuine under-debit when every readback
   assert.equal(v.evidence?.expectedBurstDebit, 20)
 })
 
-test('conserved_balance resource identity is decoded and order-insensitive but keeps duplicate query keys', () => {
+test('conserved_balance resource identity is decoded and key-order-insensitive, keeps duplicate-key values in order, and keeps path case', () => {
   const withBase = (base: string, post: string) =>
     verdict(
       cleanTwin(post, {
@@ -130,9 +130,30 @@ test('conserved_balance resource identity is decoded and order-insensitive but k
   )
   assert.equal(withBase('/api/balance?account=A', '/api/balance?account=%41#frag').confirmed, true)
   assert.equal(
-    withBase('/api/balance?account=A&account=B', '/api/balance?account=B&account=A').confirmed,
+    withBase('/api/balance?account=A&account=B&x=1', '/api/balance?x=1&account=A&account=B')
+      .confirmed,
     true,
   )
+  // R3-05 review: first-/last-value frameworks read different accounts when duplicate-key values reorder.
+  assert.equal(
+    withBase('/api/balance?account=A&account=B', '/api/balance?account=B&account=A').confirmed,
+    false,
+  )
+  // R3-05 round 2: parameters a common parser merges (bracket / dotted / case variants) keep their value order.
+  const merged = (a: string, b: string) =>
+    withBase(`/api/balance?${a}`, `/api/balance?${b}`).confirmed
+  assert.equal(merged('account=A&account[]=B', 'account[]=B&account=A'), false)
+  assert.equal(merged('account=A&account%5B%5D=B', 'account%5B%5D=B&account=A'), false)
+  assert.equal(merged('account_id=A&account.id=B', 'account.id=B&account_id=A'), false)
+  assert.equal(merged('Account=A&account=B', 'account=B&Account=A'), false)
+  // `;` is an alternate pair separator in some parsers: no reordering when present.
+  assert.equal(merged('account=A&z=1;account=B', 'z=1;account=B&account=A'), false)
+  // Lossy decoding (invalid UTF-8) keeps the raw segment, so distinct raw IDs stay distinct.
+  assert.equal(merged('account=%FF', 'account=%FE'), false)
+  assert.equal(merged('account=%FF&currency=usd', 'currency=usd&account=%FF'), true)
+  // Path segments carrying case-sensitive object IDs are not case-folded.
+  assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/aB/balance').confirmed, false)
+  assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/Ab/balance/').confirmed, true)
   assert.equal(
     withBase('/api/balance?account=A', '/api/balance?account=A&account=B').confirmed,
     false,

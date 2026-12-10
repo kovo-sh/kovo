@@ -5,7 +5,8 @@
   "description": "BH32 rejecting bypass (object binding): a host race batch of 2 acknowledged transfers of 10 on a correctly debiting server. The baseline readback selects account A by query (100) but the post-burst readback selects account B (95) under the same actor and path; the serial pre/post control reads stay on account A (80 -> 70, exact serial debit). Pre-BH32 C-5 compared readbacks with routeOf, which strips the query, so the two different accounts compared as one balance and actualBurstDebit 5 < 20 confirmed under_debit. verifyReceipt must reject: readbacks bind path + canonical query + actor. Clean twin: bh32-conserved-balance-same-query-under-debit-tp.",
   "covers": {
     "files": [
-      "src/server/proof-receipt.ts"
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/resource-identity.ts"
     ],
     "classes": [
       "race_double_spend",

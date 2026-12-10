@@ -16,6 +16,7 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { z } from 'zod'
 import { rawExpressionEchoExplainsOutput } from './kernel/oracles/compute-expr.ts'
 import { isHttp2xx as is2xxStatus } from './kernel/fact-graph/predicates.ts'
+import { exactResourceKey as resourceOf } from './kernel/support/resource-identity.ts'
 import {
   foldStatus,
   outcomeIsClientRejection,
@@ -997,12 +998,6 @@ function normalizePath(value: string | undefined): string {
 
 function routeOf(step: ImpactStep): string {
   return normalizePath(step.route ?? step.pathAndQuery ?? '')
-}
-
-/** BH32: exact resource identity = path + decoded, order-insensitive query multiset (duplicates kept). */
-function resourceOf(step: ImpactStep): string {
-  const q = new URLSearchParams(queryPartOf((step.pathAndQuery ?? step.route ?? '').split('#')[0]))
-  return `${routeOf(step)}?${JSON.stringify([...q].map(e => JSON.stringify(e)).sort())}`
 }
 
 /** Lens 04: reject cited exchanges whose host-stamped origin is not the receipt target. */
@@ -2944,14 +2939,11 @@ function verifyConservedBalanceReceipt(
   }
   const burstMethod = burstEntries[0]!.step.method.toUpperCase()
   const burstRoute = routeOf(burstEntries[0]!.step)
-  const burstResource = resourceOf(burstEntries[0]!.step)
+  const burstKey = resourceOf(burstEntries[0]!.step)
   const burstActor = (burstEntries[0]!.step.actor.handle ?? '').trim().toLowerCase()
   const burstOrigin = burstEntries[0]!.origin ? normalizeOrigin(burstEntries[0]!.origin) : null
   for (const entry of burstEntries) {
-    if (
-      entry.step.method.toUpperCase() !== burstMethod ||
-      resourceOf(entry.step) !== burstResource
-    ) {
+    if (entry.step.method.toUpperCase() !== burstMethod || resourceOf(entry.step) !== burstKey) {
       return reject(
         receipt,
         rule,
@@ -3207,7 +3199,7 @@ function verifyConservedBalanceReceipt(
   // C-5: Every serial control mutation MUST target the exact same method, route, origin, and actor
   // as the concurrent burst (rejecting unrelated 404/409 requests on other routes).
   for (const sm of serialMutations) {
-    if (sm.step.method.toUpperCase() !== burstMethod || resourceOf(sm.step) !== burstResource) {
+    if (sm.step.method.toUpperCase() !== burstMethod || resourceOf(sm.step) !== burstKey) {
       return reject(
         receipt,
         rule,
