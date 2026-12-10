@@ -240,7 +240,7 @@ To verify the full Docker Compose sibling-container stack locally:
 
 ```sh
 docker build -t kovo:local --build-arg KOVO_WORKER_IMAGE=kovo-worker:v4 .
-bash scripts/docker-compose-smoke.sh
+bash scripts/docker-prod-smoke.sh --kovo-image kovo:local --worker-image kovo-worker:v4
 ```
 
 After editing anything under `worker/`, rebuild the local image with `npm run worker:build`. See [docs/DOCKER.md](docs/DOCKER.md) for the human-approved container release process and [docs/SMOKE-BATTERY.md](docs/SMOKE-BATTERY.md) for the agentic inner-loop smoke battery.

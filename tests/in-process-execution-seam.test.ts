@@ -1,12 +1,11 @@
 /**
  * `runCell` over the production in-process seam against a loopback HTTP app —
  * `seam.in_process.cells_bound`, declared persona metadata (never handle-classified), the typed stop reason, the
- * canonical `LlmBudgetExceededError`, and the `scripts/run-cell.ts` CLI end to end in a real child process.
+ * canonical `LlmBudgetExceededError`.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -226,40 +225,5 @@ describe('runCell over createInProcessExecutionSeam', () => {
     const err = new PortLlmBudgetExceededError(2, 1)
     assert.ok(err instanceof LlmBudgetExceededError && err instanceof Error)
     assert.deepEqual([err.spendUsd, err.budgetUsd, err.name], [2, 1, 'LlmBudgetExceededError'])
-  })
-})
-
-describe('scripts/run-cell.ts (real process)', () => {
-  it('runs one cell end to end and prints a typed RunCellResult', async () => {
-    const { dir, storage } = await dataDirWithProfile()
-    storage.close()
-    const cellJson = join(dir, 'cell.json')
-    writeFileSync(
-      cellJson,
-      JSON.stringify({
-        target: origin,
-        environment: 'local-lab',
-        capabilityTier: 2,
-        personas: PERSONAS,
-      }),
-    )
-    const child = spawn(
-      process.execPath,
-      ['scripts/run-cell.ts', '--cell-json', cellJson, '--data-dir', dir, '--duration-sec', '3'],
-      { env: { ...process.env, KOVO_DATA_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (c: Buffer) => (stdout += c.toString()))
-    child.stderr.on('data', (c: Buffer) => (stderr += c.toString()))
-    const code = await new Promise<number | null>(r => child.on('close', r))
-    const result = JSON.parse(stdout) as Record<string, unknown>
-    // The production swarm's first LLM turn hits the refused inert profile: a typed engine error, exit 1.
-    assert.equal(result.stopReason, 'engine_error', stderr)
-    assert.equal(code, 1)
-    assert.match(String(result.error), /ECONNREFUSED/)
-    assert.equal(result.engineId, 'coding-swarm-coordinator')
-    const counters = result.hostCounters as Record<string, number>
-    assert.equal(counters['seam.in_process.cells_bound'], 1)
   })
 })

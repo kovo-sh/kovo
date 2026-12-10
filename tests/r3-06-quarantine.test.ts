@@ -12,8 +12,7 @@
  *  3. Real `tests/QUARANTINE.json` invariants: 0 provider-redaction quarantined entries,
  *     monotone lowered cap matching entry count, staggered kernel expiries (no >50% cliff),
  *     and 0 invalid backlog owners.
- *  4. `scripts/triage-quarantine.ts` deterministic classification, cliff reporting, and rendering.
- *  5. `scripts/check-test-shape.ts` AST detection and monotone downward baseline ratchet.
+ *  4. `scripts/check-test-shape.ts` AST detection and monotone downward baseline ratchet.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -37,12 +36,6 @@ import {
   isProviderRedactionTestFile,
   parseStreamBacklog,
 } from '../scripts/test-tiers.ts'
-import {
-  buildExpiryCliffSummary,
-  classifyTapFailure,
-  renderTriageMarkdown,
-  triageQuarantine,
-} from '../scripts/triage-quarantine.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const RUN_FAST_TESTS_SH = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
@@ -282,10 +275,10 @@ test('R3-06: run-fast-tests.sh rejects invented/completed kernel owners and kern
 })
 
 // ============================================================================
-// 3. Real repo QUARANTINE.json & triage-quarantine.ts verification
+// 3. Real repo QUARANTINE.json verification
 // ============================================================================
 
-test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt, staggers expiries, and passes triage + fast-check', () => {
+test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt and passes fast-check', () => {
   const qRaw = JSON.parse(readFileSync(join(REPO_ROOT, 'tests/QUARANTINE.json'), 'utf8')) as {
     version: number
     maxQuarantinedCases: number
@@ -304,90 +297,6 @@ test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt, s
   const checkRes = runFastCheck(['--quarantine', 'tests/QUARANTINE.json'])
   assert.equal(checkRes.status, 0, `checked-in QUARANTINE.json failed fast-check: ${checkRes.stdout} ${checkRes.stderr}`)
   assert.equal(checkRes.parsed?.ok, true)
-
-  // Deterministic triage report passes with 0 invalid owners, 0 expired, and unstaggered cliff eliminated.
-  const report1 = triageQuarantine({ rootDir: REPO_ROOT, nowDate: '2026-11-26' })
-  const report2 = triageQuarantine({ rootDir: REPO_ROOT, nowDate: '2026-11-26' })
-  assert.deepEqual(report1, report2, 'triageQuarantine must be deterministic')
-  assert.equal(report1.ok, true, `triage report had issues: ${report1.issues.join('; ')}`)
-  assert.equal(report1.invalidOwnerCount, 0)
-  assert.equal(report1.explicitVerdictCount, 0)
-  assert.equal(report1.expiryCliffAll.expiredCount, 0)
-  assert.equal(report1.expiryCliffKernel.concentrated, false, 'kernel expiries must be staggered (peak share <= 50%)')
-  assert.ok(
-    (report1.expiryCliffKernel.latestExpiry ?? '') <= '2026-12-10',
-    `no kernel expiry may exceed 2026-12-10, got ${report1.expiryCliffKernel.latestExpiry}`,
-  )
-
-  const md = renderTriageMarkdown(report1)
-  assert.ok(md.includes('# Quarantine Triage Report (2026-11-26)'))
-  assert.ok(md.includes('| `reason_only` |'))
-  assert.ok(md.includes('| `verdict_tp_loss` |'))
-})
-
-test('R3-06: classifyTapFailure and buildExpiryCliffSummary classify TP/FP/prose/harness and cliff concentration accurately', () => {
-  assert.equal(
-    classifyTapFailure('C-7: arbitrary two-value differences do not confirm', {
-      name: 'c7',
-      status: 'fail',
-      operator: 'match',
-      actual: "'different message'",
-      expected: '',
-      errorLine: 'The input did not match the regular expression /opposite/',
-    }),
-    'reason_only',
-  )
-  assert.equal(
-    classifyTapFailure('FP guard: benign payload must not confirm', {
-      name: 'fp',
-      status: 'fail',
-      operator: 'strictEqual',
-      actual: 'true',
-      expected: 'false',
-      errorLine: 'Expected values to be strictly equal',
-    }),
-    'verdict_fp_guard',
-  )
-  assert.equal(
-    classifyTapFailure('TP case: genuine BOLA confirms', {
-      name: 'tp',
-      status: 'fail',
-      operator: 'strictEqual',
-      actual: 'false',
-      expected: 'true',
-      errorLine: 'Expected values to be strictly equal',
-    }),
-    'verdict_tp_loss',
-  )
-  assert.equal(
-    classifyTapFailure('C1.1: agent-session.ts is decomposed below 4,000 LOC', {
-      name: 'loc',
-      status: 'fail',
-      operator: '==',
-      actual: 'false',
-      expected: 'true',
-      errorLine: 'agent-session.ts is 4734 LOC (must be <= 4,200)',
-    }),
-    'environment_or_harness',
-  )
-
-  const cliff = buildExpiryCliffSummary([
-    { expires: '2026-12-10', expired: false },
-    { expires: '2026-12-10', expired: false },
-    { expires: '2026-12-10', expired: false },
-    { expires: '2026-12-10', expired: false },
-  ])
-  assert.equal(cliff.concentrated, true)
-  assert.equal(cliff.peakShare, 1)
-
-  const staggered = buildExpiryCliffSummary([
-    { expires: '2026-12-03', expired: false },
-    { expires: '2026-12-05', expired: false },
-    { expires: '2026-12-07', expired: false },
-    { expires: '2026-12-09', expired: false },
-  ])
-  assert.equal(staggered.concentrated, false)
-  assert.equal(staggered.peakShare, 0.25)
 })
 
 // ============================================================================

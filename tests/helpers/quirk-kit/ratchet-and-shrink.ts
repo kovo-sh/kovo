@@ -34,7 +34,7 @@ export interface QuirkCounterexample {
   readonly knobs: Readonly<Record<string, number>>
 }
 
-/** A replayable matrix cell (the v2 matrix registers these; `scripts/replay-quirk-cell.mts` drives them). */
+/** A replayable matrix cell (the v2 matrix registers these). */
 export interface QuirkCellDefinition {
   readonly polarity: QuirkCellPolarity
   readonly quirks: readonly string[]

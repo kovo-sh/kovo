@@ -15,9 +15,10 @@
  * P0-free shard verdicts are cached content-addressed (unchanged subsystems skip review next round), and a round
  * that follows a BLOCK re-reviews only the delta diff plus the prior P0 list (stateful delta re-review).
  *
- * Review queue (shared with scripts/wave-post-review.mjs): `{ version: 1, entries: [...], waves: [...] }`. Both
- * tools read, normalize, and preserve BOTH arrays through updateReviewQueue (lock + atomic rename + bounded
- * history); legacy bare arrays and partial objects are normalized, corrupt files are never overwritten.
+ * Review queue: `{ version: 1, entries: [...], waves: [...] }` (`waves` is the legacy history written by the
+ * retired wave-post-review tool). This gate reads, normalizes, and preserves BOTH arrays through
+ * updateReviewQueue (lock + atomic rename + bounded history); legacy bare arrays and partial objects are
+ * normalized, corrupt files are never overwritten.
  *
  * Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>] [--timeout-sec 1800]
  *          [--model opus] [--stall-sec 300] [--queue-file <path>] [--json]
@@ -98,7 +99,7 @@ const VERDICT_SHAPE =
   '{"verdict":"PASS"|"BLOCK","findings":[{"severity":"P0"|"P1",' +
   `"ruleId":"${SEAM_RULE_IDS[0]}".."${SEAM_RULE_IDS.at(-1)}","file":"repo/relative/path","line":123,` +
   '"edge":"optional caller->callee edge","proof":"concise proof"}]}'
-/** Bounded audit history kept in the queue file (`entries` from this gate, `waves` from wave-post-review). */
+/** Bounded audit history kept in the queue file (`entries` from this gate, legacy `waves` history). */
 export const QUEUE_MAX_ENTRIES = 500
 export const QUEUE_MAX_WAVES = 200
 export const QUEUE_VERSION = 1
@@ -380,7 +381,7 @@ export class ReviewQueueFormatError extends Error {}
 
 /**
  * Normalize any on-disk review-queue value to the canonical `{ version: 1, entries, waves }` shape shared by
- * opus-diff-review (`entries`) and wave-post-review (`waves`). Legacy bare arrays are `entries`; a partial
+ * opus-diff-review (`entries`) and the legacy `waves` history. Legacy bare arrays are `entries`; a partial
  * `{ entries }` / `{ waves }` gains the missing array. Throws ReviewQueueFormatError for non-object values or
  * non-array `entries` / `waves` (never guessed into an empty history).
  */

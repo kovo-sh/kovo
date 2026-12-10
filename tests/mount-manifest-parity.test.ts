@@ -2,24 +2,15 @@
  * Rung-1 (<5 s, no Docker) parity for the ONE worker mount contract (`mount-manifest.ts`): the `MOUNTS` table, the
  * single `toMountArg` producer (plain bind / DooD host_bind / DooD volume-subpath, fail-closed outside the scratch
  * root), `normalizePermissions` (explicit modes under `umask 077`, throws on a failed chgrp), the umask-proof `/repos`
- * stager, DooD-safe lab sentinel binds, the daemon profile classifiers, and the real `docker-mount-contract-probe.mts`
- * CLI spawned against a PATH-shim `docker`.
+ * stager, DooD-safe lab sentinel binds, the daemon profile classifiers, and the `docker-mount-contract-probe.mts`
+ * inspect contract used by the prod smoke.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { workerMountContractViolations } from '../scripts/lib/docker-mount-contract-probe.mts'
 import {
   buildLabFsSentinelMountArgs,
   mintLabFsSentinel,
@@ -42,8 +33,6 @@ import {
   WORKER_SHARED_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PROBE = join(ROOT, 'scripts', 'lib', 'docker-mount-contract-probe.mts')
 const uid = process.getuid?.() ?? -1
 const sharedGroupHost = uid !== 0 && uid !== 10001
 
@@ -317,77 +306,28 @@ describe('daemon profile classifiers', () => {
   })
 })
 
-describe('docker-mount-contract-probe.mts (real process, PATH-shim docker)', () => {
-  const SHIM = `#!/usr/bin/env node
-const fs = require('node:fs')
-const args = process.argv.slice(2)
-const mode = process.env.SHIM_MODE
-if (args[0] === 'inspect') {
+describe('docker-mount-contract-probe.mts inspect contract', () => {
   const ipc = { Type: 'volume', Name: 'kovo_scratch', Destination: '/kovo-ipc', RW: true }
-  const repos = { Type: 'volume', Name: 'kovo_scratch', Destination: '/repos', RW: mode === 'rw-repos' }
-  const sock = { Type: 'bind', Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock', RW: false }
-  const mounts = mode === 'sock' ? [ipc, sock] : [ipc, repos]
-  process.stdout.write(JSON.stringify([{ Mounts: mounts }]))
-} else if (args[0] === 'info') {
-  process.stdout.write(JSON.stringify({ ServerVersion: '27.0.1', SecurityOptions: [] }))
-} else if (args[0] === 'run') {
-  const mount = args[args.indexOf('--mount') + 1]
-  const source = /source=([^,]+)/.exec(mount)[1]
-  if (mode === 'foreign') console.log('RE:ENOENT')
-  else console.log('R:' + fs.readFileSync(source + '/nonce', 'utf8'))
-  if (mode !== 'foreign') fs.writeFileSync(source + '/echo', args[args.length - 1])
-  console.log(mode === 'foreign' ? 'WE:ENOENT' : 'W:ok')
-} else process.exit(1)
-`
-  function runProbe(mode: string, probeArgs: string[]) {
-    const shimDir = tmp('kovo-mm-shim-')
-    try {
-      writeFileSync(join(shimDir, 'docker'), SHIM)
-      chmodSync(join(shimDir, 'docker'), 0o755)
-      const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        PATH: `${shimDir}:${process.env.PATH ?? ''}`,
-        SHIM_MODE: mode,
-      }
-      for (const k of ['DOCKER_HOST', 'KOVO_WORKER_SCRATCH_VOLUME', 'KOVO_HOST_SCRATCH_DIR'])
-        delete env[k]
-      return spawnSync(process.execPath, [PROBE, ...probeArgs], {
-        env,
-        encoding: 'utf8',
-        timeout: 4_000,
-      })
-    } finally {
-      rmSync(shimDir, { recursive: true, force: true })
-    }
+  const repos = { Type: 'volume', Name: 'kovo_scratch', Destination: '/repos', RW: false }
+  const sock = {
+    Type: 'bind',
+    Source: '/var/run/docker.sock',
+    Destination: '/var/run/docker.sock',
+    RW: false,
   }
+  const opts = { scratchVolume: 'kovo_scratch' }
 
-  test('--inspect accepts the manifest contract and rejects drift', () => {
-    const args = ['--inspect', 'kovo-w', '--scratch-volume', 'kovo_scratch']
-    const ok = runProbe('ok', args)
-    assert.equal(ok.status, 0, ok.stderr)
-    assert.equal(ok.stdout.trim(), 'MOUNT_CONTRACT_OK mounts=2')
-    const rw = runProbe('rw-repos', args)
-    assert.equal(rw.status, 1)
-    assert.match(rw.stdout, /^MOUNT_CONTRACT_FAIL \/repos must be read-only$/m)
-    const sock = runProbe('sock', args)
-    assert.equal(sock.status, 1)
-    assert.match(sock.stdout, /worker can see docker\.sock/)
-  })
-
-  test('--daemon-profile classifies the nonce read/write probe', () => {
-    const foreign = runProbe('foreign', ['--daemon-profile', '--image', 'kovo-worker:test'])
-    assert.equal(foreign.status, 1, foreign.stderr)
-    assert.equal(
-      foreign.stdout.trim(),
-      'DAEMON_MOUNT_PROFILE status=mismatch code=MOUNT_FS_FOREIGN',
+  test('accepts the manifest contract and rejects drift', () => {
+    assert.deepEqual(workerMountContractViolations({ Mounts: [ipc, repos] }, opts), [])
+    assert.deepEqual(
+      workerMountContractViolations({ Mounts: [ipc, { ...repos, RW: true }] }, opts),
+      ['/repos must be read-only'],
     )
-    // The shim writes as the host uid: anything but 10001 is exactly what a remapped daemon looks like.
-    const local = runProbe('ok', ['--daemon-profile', '--image', 'kovo-worker:test'])
-    if (uid === 10001) assert.equal(local.stdout.trim(), 'DAEMON_MOUNT_PROFILE status=ok')
-    else
-      assert.equal(
-        local.stdout.trim(),
-        'DAEMON_MOUNT_PROFILE status=mismatch code=MOUNT_IDMAP_REMAPPED',
-      )
+    assert.deepEqual(workerMountContractViolations({ Mounts: [ipc, sock] }, opts), [
+      'worker can see docker.sock',
+    ])
+    assert.deepEqual(workerMountContractViolations({ Mounts: [repos] }, opts), [
+      'missing /kovo-ipc mount',
+    ])
   })
 })

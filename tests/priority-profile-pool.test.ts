@@ -50,13 +50,6 @@ const topProfile = (dir: string, filter?: string) =>
   resolveEnabledProfilesFromDataDir(dir, filter)[0] ?? null
 const ROOT = resolve(import.meta.dirname, '..')
 const scriptUrl = (name: string) => pathToFileURL(join(ROOT, 'scripts', name)).href
-type PinLoopPlanFn = (
-  opts: Record<string, unknown>,
-  env: Record<string, string>,
-) => ReadonlyArray<{ benchCmd: string[] }>
-const { buildPlan } = (await import(scriptUrl('core3-pin-loop.mjs'))) as {
-  buildPlan: PinLoopPlanFn
-}
 const { liftCommands } = (await import(scriptUrl('recall-factory.mjs'))) as {
   liftCommands: (opts: Record<string, unknown>) => { record: string }
 }
@@ -848,19 +841,7 @@ describe('scripts default to the full enabled priority pool', () => {
     assert.deepEqual(cmd.slice(cmd.indexOf('--profile-filter')), ['--profile-filter', 'Azure'])
   })
 
-  test('core3-pin-loop and recall-factory no longer hardcode a provider filter', () => {
-    const target = { name: 'app-a', variant: 'vulnerable', url: 'http://127.0.0.1:1' }
-    const env = { KOVO_WARM_FARM: '/nonexistent' }
-    const plain = buildPlan({ targets: [target] }, env)[0]!.benchCmd
-    assert.ok(!plain.includes('--profile-filter'))
-    const narrowed = buildPlan({ targets: [target], profileFilter: 'Azure' }, env)[0]!.benchCmd
-    assert.deepEqual(
-      narrowed.slice(
-        narrowed.indexOf('--profile-filter'),
-        narrowed.indexOf('--profile-filter') + 2,
-      ),
-      ['--profile-filter', 'Azure'],
-    )
+  test('recall-factory no longer hardcodes a provider filter', () => {
     assert.doesNotMatch(liftCommands({}).record, /--profile-filter/)
   })
 

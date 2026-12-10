@@ -7,12 +7,10 @@
  *   3. A simulated 32K context window returns a realistic HTTP 400 overflow the product classifies as `context_overflow`.
  *   4. `check-no-arbitrary-caps.ts --audit-render-exemptions --json` inventories known blind spots while the default
  *      ratchet stays green.
- *   5. `bench-compaction-ab.ts --stage wire` emits one structured scorecard per arm.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { after, before, test } from 'node:test'
-import { runWireStage } from '../scripts/bench-compaction-ab.ts'
 import { scanRenderBlindSpotsSource } from '../scripts/check-no-arbitrary-caps.ts'
 import type { SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
@@ -189,22 +187,6 @@ test('contextWindowTokens = 32_000 returns HTTP 400 context overflow once exceed
   const t = server.getTelemetry(sid)
   assert.equal(t.kv!.overflowErrors, 1)
   assert.equal(t.faultsByKind['kv:context_overflow'], 1)
-})
-
-test('bench-compaction-ab wire stage emits a structured scorecard per arm', async () => {
-  const out = await runWireStage({ turns: 30, arms: ['legacy-24t', '32K', '400K'] })
-  assert.deepEqual(
-    out.arms.map(a => a.arm),
-    ['legacy-24t', '32K', '400K'],
-  )
-  for (const a of out.arms) {
-    for (const k of ['cacheHitRate', 'citationRetentionRate', 'crossingRate128k'] as const) {
-      assert.ok(a[k] >= 0 && a[k] <= 1, `${a.arm}.${k}=${a[k]}`)
-    }
-    assert.ok(a.inputTokens > 0 && a.cachedInputTokens <= a.inputTokens && a.estimatedUsd > 0)
-  }
-  const [, k32, k400] = out.arms
-  assert.ok(k32!.folds > k400!.folds, 'smaller window folds more')
 })
 
 const capsCheck = (...args: string[]) =>
