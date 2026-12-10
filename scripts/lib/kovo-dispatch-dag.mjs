@@ -58,6 +58,7 @@ import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
 import { isCodexModel } from './dispatch-codex.mjs'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
+import { preflightIndexLock } from './kovo-dispatch-stale-index-lock.mts'
 import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import {
@@ -370,6 +371,7 @@ export function rebaseStreamOntoMain({
   baseSha,
   env,
   git,
+  say,
   spawnSync = nodeSpawnSync,
 }) {
   if (!existsSync(worktree)) {
@@ -387,7 +389,11 @@ export function rebaseStreamOntoMain({
     const r = git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])
     return r.code === 0 ? String(r.stdout).trim() : null
   }
-  if (git(worktree, ['rebase', REPAIR_BASE_REF]).code === 0) {
+  // A stale index.lock (crashed git) fails the rebase; clear it only when provably dead, else stop loudly.
+  const lock = preflightIndexLock({ worktree, git, say })
+  if (!lock.ok) return { ok: false, conflict: false, note: `rebase not attempted: ${lock.reason}` }
+  const rebased = git(worktree, ['rebase', REPAIR_BASE_REF])
+  if (rebased.code === 0) {
     return { ok: true, conflict: false, note: `rebased onto ${REPAIR_BASE_REF}`, head: headOf() }
   }
   const unmerged = git(worktree, ['diff', '--name-only', '--diff-filter=U']).stdout
@@ -403,7 +409,7 @@ export function rebaseStreamOntoMain({
     : {
         ok: false,
         conflict: false,
-        note: `rebase onto ${REPAIR_BASE_REF} failed (dirty worktree?); aborted`,
+        note: `rebase onto ${REPAIR_BASE_REF} failed; aborted: ${String(rebased.stderr ?? '').slice(0, 300)}`,
       }
 }
 
@@ -445,6 +451,11 @@ export async function runAutoRepair(
     repaired = k
     if (opus) opusRepairs += 1
     const rb = await rebase(row)
+    if (!rb.ok && !rb.conflict) {
+      // Never repair, re-merge or re-gate on the pre-rebase tree: a non-conflict rebase failure is a hard stop.
+      say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=rebase-failed (${rb.note})`)
+      break
+    }
     const fmt = verdict.reason === FORMAT_REASON && rb.ok ? await reformat(row) : null
     if (fmt) {
       const why = fmt.reason ? ` reason=${fmt.reason}` : ''
@@ -528,6 +539,7 @@ export async function repairMergeFailedRow(row, deps) {
       baseSha,
       env,
       git,
+      say,
     })
     return lastRebase
   }
