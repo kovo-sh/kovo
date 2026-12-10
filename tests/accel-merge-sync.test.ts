@@ -72,10 +72,11 @@ function writeExec(path: string, body: string) {
 }
 
 describe('dispatch-worker: host-sized default MemoryMax', () => {
-  test('>= 64 GiB -> 18G, < 64 GiB / unknown -> 12G', () => {
+  test('>= 56 GiB (worker-memcap threshold, 60 GiB pool nodes) -> 18G, smaller / unknown -> 12G', () => {
     assert.equal(dw.resolveDefaultWorkerMemMax(92 * 1e9), '18G')
-    assert.equal(dw.resolveDefaultWorkerMemMax(64 * G), '18G')
-    assert.equal(dw.resolveDefaultWorkerMemMax(64 * G - 1), '12G')
+    assert.equal(dw.resolveDefaultWorkerMemMax(60 * G), '18G')
+    assert.equal(dw.resolveDefaultWorkerMemMax(56 * G), '18G')
+    assert.equal(dw.resolveDefaultWorkerMemMax(56 * G - 1), '12G')
     assert.equal(dw.resolveDefaultWorkerMemMax(32 * G), '12G')
     assert.equal(dw.resolveDefaultWorkerMemMax(undefined), '12G')
     assert.equal(dw.resolveDefaultWorkerMemMax(Number.NaN), '12G')
@@ -86,7 +87,7 @@ describe('dispatch-worker: host-sized default MemoryMax', () => {
     const def = dw.resolveDispatchMemCapConfig({}, {}, big)
     assert.equal(def.memMax, '18G')
     assert.equal(def.memMaxBytes, 18 * G)
-    assert.equal(def.source, 'default:host-ram>=64GiB')
+    assert.equal(def.source, 'default:host-ram>=56GiB')
     const small = dw.resolveDispatchMemCapConfig({}, {}, { totalMemBytes: 16 * G })
     assert.equal(small.memMax, '12G')
     assert.equal(small.source, 'default')
