@@ -95,15 +95,21 @@ function doctypeEnd(s: string, lt: number): number {
   }
   return -1
 }
-/** End (`>` index) of any `<!...>` markup declaration, internal-subset brackets balanced (structure-only walk). */
-function markupDeclEnd(s: string, lt: number): number {
-  for (let e = lt + 2, depth = 0; e < s.length; e++) {
+/**
+ * End (`>` index) of any `<!...>` markup declaration, internal-subset brackets balanced (structure-only walk). Quote-aware
+ * first so it ends every DOCTYPE {@link doctypeEnd} accepts at the same `>` (r305: quoted `>` / `[` in an external id);
+ * stray quotes in non-XML declarations fall back to a quote-blind scan.
+ */
+function markupDeclEnd(s: string, lt: number, quoted = true): number {
+  for (let e = lt + 2, depth = 0, q = ''; e < s.length; e++) {
     const c = s[e]!
-    if (c === '[') depth++
+    if (q) q = c === q ? '' : q
+    else if (quoted && (c === '"' || c === "'")) q = c
+    else if (c === '[') depth++
     else if (c === ']') depth--
     else if (c === '>' && depth <= 0) return e
   }
-  return -1
+  return quoted ? markupDeclEnd(s, lt, false) : -1
 }
 
 /**

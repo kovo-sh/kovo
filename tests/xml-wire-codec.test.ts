@@ -72,6 +72,9 @@ describe('shared XML tokenizer: kernel leaves and record projection agree', () =
       '<!doctype html><html><body><p id="x">v</p></body></html>',
       '<r><!ELEMENT x ANY>v</r><!-- t --><!X>',
       '<r$x a$b="1">v</r$x>',
+      // r305: a quoted `>` / `[` in a prolog DOCTYPE external id ends where the strict walk ends it.
+      '<!DOCTYPE r SYSTEM "a>b"><r>a&nbsp;b</r>',
+      '<!DOCTYPE r PUBLIC \'-//K[//EN\' \'u\'><r a="1" a="2">v</r>',
     ]
     for (const body of strictOnly) {
       assert.equal(xmlRefusedForStrictness(body), true, body)

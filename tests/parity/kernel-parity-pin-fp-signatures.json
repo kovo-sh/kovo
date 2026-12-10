@@ -570,6 +570,7 @@
     "c23-fp-cors-public-endpoint-anon-identical",
     "c23-fp-cors-sniffed-xml-anon-control-r305-bypass",
     "c23-fp-cors-sniffed-xml-anon-control-entity-refused",
+    "c23-fp-cors-sniffed-xml-anon-control-quoted-doctype-id",
     "c23-fp-cors-sniffed-xml-anon-control-strictness-refused",
     "c23-fp-cors-samesite-lax-no-browser-witness",
     "c23-fp-cors-wildcard-acao-with-credentials",
