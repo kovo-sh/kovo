@@ -23,6 +23,7 @@ import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
 import { createdObjectIdForProbe, createdParentSubresourceId } from './tenancy-created-id.ts'
 import { assessPeerIsolation, assessPeerTier, assessUnauthClaim, assessUnauthPrivateWitness } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
+import { foldStatus, outcomeIsOk, outcomeIsRedirect, type TypedOutcome } from '../support/typed-outcome.ts'
 import {
   canaryOwnershipVeto, deleteParentFk, hasQueryConflict, innermostCanaryObjectId, objectBoundCanary, responseLeaf, subtreeContainsCanary,
   tenantContextSwap, victimCanaryDeleted,
@@ -277,8 +278,9 @@ function victimIssuedHandle(
   // or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an exploratory leak). Tightening-only.
   const raw = (ex: TenancyCanaryExchange, f: FactExchange | undefined): string[] => !f ? [] : [...reqText(f), f.pathAndQuery, ex.path,
     f.requestBody ?? '', safeSerialize(f.requestJson), safeSerialize(ex.requestBody), ...Object.keys(f.requestHeaders)]
-  const vid = toks(bound[0]!)[0] ?? '', ok = (f: FactExchange) => f.method.toUpperCase() !== 'DELETE' && (f.status ?? 200) >= 200
-    && (f.status ?? 200) < 400 && !f.hasTypedDenialError && !isDeniedOrNotFoundFact(f)
+  const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
+  const vid = toks(bound[0]!)[0] ?? '', ok = (f: FactExchange) => f.method.toUpperCase() !== 'DELETE'
+    && (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) && !f.hasTypedDenialError && !isDeniedOrNotFoundFact(f)
   const redeems = (f: FactExchange): boolean => respToks(f, new Set()).has(vid) || Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
     || (ok(f) && ![safeSerialize(f.responseJson ?? f.responseBody), ...Object.values(f.responseHeaders)].flatMap(s => toks(s, true)).some(isIssued))
   // A hop redeems only handles issued before it: an issuer later in the SAME timeline (round / run log, raw seq) echoed the hop's own
