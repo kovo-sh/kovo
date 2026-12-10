@@ -25,5 +25,10 @@ export function bindLiveSeamBrowser(
   const port = createBrowserPort({
     openBrowser: async () => ({ browser, close: async () => undefined }),
   })
-  return bindScopedBrowserGrant({ port, grant, allowedOrigins: origins, onExchange: recordExchange })
+  return bindScopedBrowserGrant({
+    port,
+    grant,
+    allowedOrigins: origins,
+    onExchange: recordExchange,
+  })
 }

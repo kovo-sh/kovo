@@ -234,7 +234,12 @@ test('broker write exchanges persist a redacted request-body blob at insert; bod
   const persist = (ex: Parameters<typeof recordWireExchange>[1]['exchange']) =>
     store.getExchange(
       ctx.run.id,
-      recordWireExchange(store, { run: ctx.run, assignmentId: ctx.worker.id, exchange: ex, secrets }).id,
+      recordWireExchange(store, {
+        run: ctx.run,
+        assignmentId: ctx.worker.id,
+        exchange: ex,
+        secrets,
+      }).id,
     )!
   await withLabBroker(async (broker, grant) => {
     for (const method of ['POST', 'PATCH', 'PUT'] as const) {
@@ -251,18 +256,31 @@ test('broker write exchanges persist a redacted request-body blob at insert; bod
 
     for (const method of ['GET', 'DELETE'] as const) {
       const row = persist(await sendLab(broker, grant, method, '/items'))
-      assert.equal(row.reqBodyArtifactId, null, `${method} without a body keeps reqBodyArtifactId null`)
+      assert.equal(
+        row.reqBodyArtifactId,
+        null,
+        `${method} without a body keeps reqBodyArtifactId null`,
+      )
     }
 
     const leaky = JSON.stringify({ broker: CALLER_SECRET, run: RUN_SECRET, keep: 'visible-field' })
     const scrubbed = persist(await sendLab(broker, grant, 'POST', '/items', leaky))
     const stored = store.readBlob(scrubbed.reqBodyArtifactId!, ctx.run.id)
-    assert.ok(!stored.includes(CALLER_SECRET), 'broker-scrubbed caller secret never reaches the blob')
+    assert.ok(
+      !stored.includes(CALLER_SECRET),
+      'broker-scrubbed caller secret never reaches the blob',
+    )
     assert.ok(!stored.includes(RUN_SECRET), 'run secrets re-scrub the projection at write time')
     assert.ok(stored.includes('visible-field'))
   })
   // Synthesized / replayed exchanges without a projection stay bodyless.
-  const synthesized = persist({ origin: ORIGIN, method: 'POST', pathAndQuery: '/x', status: 200, body: '{}' })
+  const synthesized = persist({
+    origin: ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/x',
+    status: 200,
+    body: '{}',
+  })
   assert.equal(synthesized.reqBodyArtifactId, null)
 })
 
@@ -272,8 +290,21 @@ test('stored request-body blobs are GC-tracked: retained rows keep theirs, prune
   const ids: string[] = []
   await withLabBroker(async (broker, grant) => {
     for (const n of [1, 2]) {
-      const ex = await sendLab(broker, grant, 'POST', '/items', JSON.stringify({ unique: `req-${n}` }))
-      ids.push(recordWireExchange(store, { run: ctx.run, assignmentId: ctx.worker.id, exchange: ex, secrets: [] }).id)
+      const ex = await sendLab(
+        broker,
+        grant,
+        'POST',
+        '/items',
+        JSON.stringify({ unique: `req-${n}` }),
+      )
+      ids.push(
+        recordWireExchange(store, {
+          run: ctx.run,
+          assignmentId: ctx.worker.id,
+          exchange: ex,
+          secrets: [],
+        }).id,
+      )
     }
   })
   const [oldRow, keptRow] = ids.map(id => store.getExchange(ctx.run.id, id)!)
@@ -283,7 +314,10 @@ test('stored request-body blobs are GC-tracked: retained rows keep theirs, prune
   assert.ok(!readFileSync(keptFile).includes(CALLER_SECRET))
   store.pruneExchanges({ runId: ctx.run.id, keepLatest: 1 })
   assert.equal(existsSync(oldFile), false, 'pruned exchange request-body blob reclaimed')
-  assert.equal(store.readBlob(keptRow!.reqBodyArtifactId!, ctx.run.id), JSON.stringify({ unique: 'req-2' }))
+  assert.equal(
+    store.readBlob(keptRow!.reqBodyArtifactId!, ctx.run.id),
+    JSON.stringify({ unique: 'req-2' }),
+  )
 })
 
 test('live-seam browser onExchange persists visit write exchanges with their request-body artifact', async t => {
@@ -297,13 +331,20 @@ test('live-seam browser onExchange persists visit write exchanges with their req
       visitPage: async (req: BrowserVisitRequest, g: Grant): Promise<BrowserVisitResult> => {
         const write = await sendLab(broker, g, 'POST', '/items', formBody)
         const read = await sendLab(broker, g, 'GET', '/items')
-        visitExchangeIds = [write, read].map(ex => req.onExchange?.(ex)).filter(id => typeof id === 'string')
+        visitExchangeIds = [write, read]
+          .map(ex => req.onExchange?.(ex))
+          .filter(id => typeof id === 'string')
         return visitResult(req.origin)
       },
     } as unknown as ScopedBrowser
     const recorded: string[] = []
     const runtime = bindLiveSeamBrowser(browser, grant, [labOrigin], exchange => {
-      const id = recordWireExchange(store, { run: ctx.run, assignmentId: ctx.worker.id, exchange, secrets: [] }).id
+      const id = recordWireExchange(store, {
+        run: ctx.run,
+        assignmentId: ctx.worker.id,
+        exchange,
+        secrets: [],
+      }).id
       recorded.push(id)
       return id
     })
