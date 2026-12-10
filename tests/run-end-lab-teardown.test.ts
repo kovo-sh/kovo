@@ -37,7 +37,11 @@ function makeLabRunnerDouble() {
     },
   } as unknown as LabRunner
   const launch = (runId: string) => {
-    const handle = { runId, targetId: `${runId}:web`, origin: 'http://127.0.0.1:9' } as LabTargetHandle
+    const handle = {
+      runId,
+      targetId: `${runId}:web`,
+      origin: 'http://127.0.0.1:9',
+    } as LabTargetHandle
     targets.set(runId, handle)
     return handle
   }
