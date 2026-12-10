@@ -486,6 +486,9 @@ function hasLiveCookie(raw: string, name: string, ctrl: AntiAbuseExchange): bool
   const expires = attrs.get('expires')
   return expires === undefined || Date.parse(expires) > (ctrl.timestampMs ?? Infinity)
 }
+/** C51-W1-R5: flattened JSON leaf paths. A control carrying every burst path is the burst envelope, new values. */
+const leafPaths = (v: unknown, out: Fields = new Map()): string[] =>
+  v !== null && typeof v === 'object' && putJson(out, '', v, 0) ? [...out.keys()] : []
 /** The control repeats a burst-constant leaf (same path and value): a denial variant of the burst envelope. */
 function sharesBurstLeaf(vals: readonly unknown[], c: unknown, d = 0): boolean {
   if (c === null || typeof c !== 'object' || d > MAX_FIELD_DEPTH) return false
@@ -504,19 +507,16 @@ function controlLiveness(
   custody: ObservedAuthCustodyFacts | null,
 ): boolean {
   const ctrl = control.ex
-  if (
-    !custody?.verifiedLoginTargets.some(
-      route =>
-        route.origin === target.origin &&
-        route.method === target.method &&
-        route.path === target.path,
-    )
-  )
+  const routeKey = (route: typeof target) =>
+    JSON.stringify([route.origin, route.method, route.path])
+  if (!custody?.verifiedLoginTargets.some(route => routeKey(route) === routeKey(target)))
     return false
-  const document = responseDocument(ctrl)
+  const document = responseDocument(ctrl),
+    envelope = leafPaths(documents[0])
   if (
     isGraphqlFailure(ctrl, document) ||
     sharesBurstLeaf(documents, document) ||
+    (envelope.length > 0 && envelope.every(path => leafPaths(document).includes(path))) ||
     (document != null &&
       document !== '' &&
       homogeneousDocument([...documents, document], [...rows, control]))
