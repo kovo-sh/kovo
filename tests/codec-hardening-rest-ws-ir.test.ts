@@ -260,7 +260,8 @@ describe('JSON-RPC 2.0 codec (RJ-01, WD-04, RJ-13, RJ-14, RJ-15)', () => {
       'error',
     )
     const small = decodeProtocolRequest({ method: 'POST', path: '/rpc', body: batch(2) })
-    assert.equal(small.isReadOperation, true)
+    // Read-ness is the HTTP method's alone: a POST JSON-RPC batch is never a readback, whatever its method names.
+    assert.equal(small.isReadOperation, false)
     assert.equal(
       decodeProtocolResponse(small, { status: 200, json: okItems.slice(0, 2) }).outcome,
       'ok',

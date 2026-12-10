@@ -129,11 +129,12 @@ describe('safe_interactive browser request policy', () => {
     assert.equal(classify('DELETE', '/api/x', { tier: 3 }).allowed, true)
   })
 
-  test('JSON-RPC batch arrays classify read-only (Operation IR) only when every envelope is read-only', () => {
+  test('JSON-RPC POST batch arrays never classify read-only (Operation IR: read-ness is the HTTP method)', () => {
     const url = new URL('https://app.example/rpc')
     const rpc = (methods: string[]) =>
       JSON.stringify(methods.map((method, id) => ({ jsonrpc: '2.0', id, method, params: {} })))
-    assert.equal(isReadOnlyProtocolPost({ url, body: rpc(['user.get', 'project.list']) }), true)
+    // Accessor-named methods never make a POST a read (no method-name verb guessing, DA2 L04 P0-1).
+    assert.equal(isReadOnlyProtocolPost({ url, body: rpc(['user.get', 'project.list']) }), false)
     assert.equal(isReadOnlyProtocolPost({ url, body: rpc(['user.get', 'project.create']) }), false)
     assert.equal(isReadOnlyProtocolPost({ url, body: JSON.stringify(['arg-one', 2]) }), false)
   })

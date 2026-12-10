@@ -1195,7 +1195,8 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.equal(isReadOnlyGraphqlOperation('{"mutation":"DeleteUser","variables":{}}'), false)
       assert.equal(isReadOnlyGraphqlOperation('[{"query":"query A { a }"},{"query":"mutation B { b }"}]'), false)
       const rpcUrl = new URL('https://app.example/rpc')
-      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.list","params":{}}' }), true)
+      // A JSON-RPC POST is never read-only, whatever its method name (read-ness is the HTTP method).
+      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.list","params":{}}' }), false)
       assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.delete","params":{}}' }), false)
       assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"method":"billing.charge","id":1}' }), false)
     })
