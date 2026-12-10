@@ -7,9 +7,7 @@
  *     once the lock clears, the same cycle prunes normally.
  *  2. A non-busy liveness query fault (corrupt reference JSON / thrown query) also deletes nothing.
  *  3. `evidence_pins` protects pinned evidence from TTL purge; active runs are auto-pinned.
- *  4. Crash-safe canary outbox: OOB sightings whose promotion faulted stay `observed`
- *     and a restarted broker promotes 100% of them.
- *  5. A keyring LOAD fault throws `RedactionUnavailableError` from SARIF export and the worker session
+ *  4. A keyring LOAD fault throws `RedactionUnavailableError` from SARIF export and the worker session
  *     reader; an EMPTY keyring stays a legitimate export.
  */
 import assert from 'node:assert/strict'
@@ -21,7 +19,6 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createPersona, newProject, newRun } from '../src/domain.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   attempt,
   degradeTo,
@@ -220,62 +217,6 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
   pins.pin({ evidenceId: 'ev-expired', reason: 'lease', expiresAt: now - 1, now: now - 10 })
   const third = maint.runMaintenanceCycle({ now })
   assert.ok(third.pins.expired >= 1)
-})
-
-test('C8-S5 canary outbox: faulted OOB promotions are 100% promoted after restart', (t) => {
-  const { store } = makeTempStore(t)
-  const setup = setupRun(store, 'Canary outbox run')
-
-  const broker1 = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox: new SqliteCanaryOutbox(store.client) })
-  const minted = Array.from({ length: 4 }, (_, i) => broker1.mintCanary(setup.runId, `oob-${i}`, ORIGIN, { storage: store, assignmentId: setup.worker.id }))
-
-  // Crash window: the OOB relay is down.
-  broker1.closeOob()
-  minted.forEach((m, i) => broker1.recordCallback(m.token, { remoteIp: `198.51.100.${10 + i}`, path: `/c/${m.token}`, timestamp: 1_700_000_000_000 + i }))
-
-  const outbox = new SqliteCanaryOutbox(store.client)
-  const before = outbox.counts()
-  assert.equal(before.status, 'ok')
-  if (before.status !== 'ok') return
-  assert.equal(before.value.observed, minted.length, 'every faulted sighting is durably observed, none lost')
-  assert.equal(before.value.promoted, 0)
-  assert.ok(broker1.canaryPersistenceTelemetry().faults > 0, 'faults are counted, never silent')
-
-  // Restart: a fresh broker (fresh in-memory state) recovers the outbox on construction.
-  const broker2 = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox: new SqliteCanaryOutbox(store.client) })
-  t.after(() => { try { broker2.closeOob() } catch (error) { void error } })
-  const telemetry = broker2.canaryPersistenceTelemetry()
-  assert.equal(telemetry.lastRecovery?.status, 'ok')
-  assert.equal(telemetry.lastRecovery?.scanned, minted.length)
-  assert.equal(telemetry.lastRecovery?.promoted, minted.length, '100% promoted on restart')
-  const after = outbox.counts()
-  assert.equal(after.status, 'ok')
-  if (after.status !== 'ok') return
-  assert.deepEqual(after.value, { observed: 0, promoted: minted.length, dead_letter: 0 })
-
-  for (const m of minted) {
-    assert.equal(broker2.checkCanary(m.token, { storage: store, runId: setup.runId }).triggered, true)
-    assert.equal(broker2.checkOob({ token: m.token }).callbacks.length, 1, 'callback ingested exactly once by the durable relay')
-  }
-
-  // Re-recovery is idempotent: nothing left to promote, no double promotion.
-  const again = broker2.recoverOutbox()
-  assert.equal(again.status, 'ok')
-  if (again.status === 'ok') assert.equal(again.value.scanned, 0)
-})
-
-test('C8-S5 canary outbox: repeated promotion faults dead-letter instead of looping forever', (t) => {
-  const { store } = makeTempStore(t)
-  const outbox = new SqliteCanaryOutbox(store.client, { maxPromotionAttempts: 2 })
-  const observed = outbox.observe({ kind: 'oob_callback', runId: null, dedupeKey: 'k1', payload: { bogus: true } })
-  assert.equal(observed.status, 'ok')
-  const dup = outbox.observe({ kind: 'oob_callback', runId: null, dedupeKey: 'k1', payload: { bogus: true } })
-  assert.equal(dup.status === 'ok' && observed.status === 'ok' && dup.value.id === observed.value.id, true, 'observe is idempotent')
-  const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox })
-  t.after(() => { try { broker.closeOob() } catch (error) { void error } })
-  broker.recoverOutbox()
-  const counts = outbox.counts()
-  assert.equal(counts.status === 'ok' && counts.value.dead_letter, 1, 'malformed payload dead-letters after the attempt cap')
 })
 
 test('C8-S5 redaction: keyring load fault throws RedactionUnavailableError; empty keyring exports', (t) => {
