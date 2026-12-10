@@ -5,8 +5,8 @@
  * N ready branches -> ONE combined ephemeral merge tip -> ONE gate. PASS fast-forwards <base> in a
  * single CAS ref update. FAIL (not MAIN_RED) gates every member SOLO on the same base in parallel, one gate per
  * eligible pool node (headless workers ahead of `local`; legacy remote/local pair when no remote is eligible), the
- * rest queued as nodes free up (scripts/lib/merge-batch-solo-fanout.mts); all solo passers then land as ONE combined
- * candidate gated once, and only if that fails does the parallel O(log N) binary bisect run over the passers.
+ * rest queued as nodes free up (scripts/lib/merge-batch-solo-fanout.mts); solo passers land on a rolling basis as
+ * slots free up (base + waiting passers gated once), and a red rolling group bisects (O(log N)) only its passers.
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
@@ -68,7 +68,7 @@ import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.m
 import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
-import { formatSoloFanoutLine, partitionSolo, runSoloFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
+import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -81,8 +81,8 @@ export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
-(one gate per eligible pool node; local only when < 2 remotes are eligible), then lands all solo
-passers as one combined candidate (binary bisect over the passers if that combination fails).
+(one gate per eligible pool node; local only when < 2 remotes are eligible), landing solo passers
+in rolling groups as slots free up (binary bisect over a group's passers if that group fails).
 
   --base <ref>          branch to fast-forward (default: main)
   --remote-gate <mode>  auto (pool node, local fallback) | force (remote only) | off (local only)
@@ -601,22 +601,28 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
     return res.unavailable || res.group.length === 1 ? fail(res) : split(res.group, retries)
   }
-  /** Red batch: every member solo on this base (one gate per pool node), then ONE combined gate over the passers. */
+  /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
   async function soloFanout(group, retries) {
     const t = now()
+    const batchBase = state.base
     const slots = soloFanoutSlots(await soloHosts())
-    const solos = await runSoloFanout(group, slots, (b, slot) => test([b], slot.hint, slot.host))
+    const solos = await runRollingFanout(group, slots, { now, say, gateOne: (b, slot) => test([b], slot.hint, slot.host),
+      isPass: (res) => res.group.length > 0 && res.pass,
+      roll: (passers, slot) => rollPassers(passers, slot, { batchSize: group.length, batchBase, retries }),
+      isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
     const { passed, failed } = partitionSolo(solos)
     say(formatSoloFanoutLine({ batch: group.length, nodes: slots.length, passed: passed.length, failed: failed.length, wallMs: now() - t }))
-    const members = passed.flatMap((res) => res.group)
-    if (passed.length === 1) await land(passed[0], retries)
-    // Every member passed solo: the combination IS the batch that just failed on this base -> bisect it directly.
-    else if (members.length === group.length) await bisect(members, retries)
-    else if (passed.length) {
-      const combined = await test(members, 'any')
-      if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
-    }
     for (const res of failed) await settleFail(res, retries) // exact solo log (or MAIN_RED) per failure
+  }
+  /** One rolling group on a free slot: a lone passer gated on the current base lands as-is, else gate base + group. */
+  async function rollPassers(passers, slot, { batchSize, batchBase, retries }) {
+    if (passers.length === 1 && passers[0].baseSha === state.base) return land(passers[0], retries)
+    const members = passers.flatMap((res) => res.group)
+    // Every member passed solo on the unmoved batch base: the combination IS the batch that just failed -> bisect.
+    if (members.length === batchSize && state.base === batchBase) return bisect(members, retries)
+    const combined = await test(members, slot.hint, slot.host)
+    // A moved base re-gates the group on the new base inside land(); a red group bisects only its own passers.
+    if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
   async function bisect(group, retries) {
     const mid = Math.ceil(group.length / 2)
