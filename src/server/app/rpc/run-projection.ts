@@ -84,17 +84,22 @@ export function attachFindingProjections<T extends FindingsViewInputRow>(
   facts: Parameters<typeof runFindingsScopeContext>[1],
 ): Array<T & { projection: RunFindingProjection }> {
   const scope = runFindingsScopeContext(run, facts)
-  const placed = new Map<string, RunFindingProjection>()
+  // Surviving rows ship the projected (chain-merged / header-collapsed) row the projection describes, so
+  // status, replaySpecId and evidence always agree with the disposition and with the UI's view.
+  const placed = new Map<string, T & { projection: RunFindingProjection }>()
   for (const item of projectRunFindings(findings, scope).items) {
     placed.set(item.finding.id, {
-      disposition: item.disposition,
-      effectiveSeverity: item.effectiveSeverity,
-      excludedReason: item.excludedReason ?? null,
+      ...item.finding,
+      projection: {
+        disposition: item.disposition,
+        effectiveSeverity: item.effectiveSeverity,
+        excludedReason: item.excludedReason ?? null,
+      },
     })
   }
   return findings.map(f => {
     const own = placed.get(f.id)
-    if (own) return { ...f, projection: own }
+    if (own) return own
     // Folded into a surviving row: keep the row's own placement, never list it on its own.
     const solo = projectRunFindings([f], scope).items[0]!
     return {
