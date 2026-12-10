@@ -40,6 +40,7 @@
  * Usage:
  *   node scripts/check-unwired.ts                   # enforce ratchet (exit 0 PASS / exit 1 FAIL)
  *   node scripts/check-unwired.ts --json            # print machine-readable JSON summary
+ *   node scripts/check-unwired.ts --prod-only [--json] [--fail-on-test-only]  # report src/ exports/files imported ONLY by tests
  *   node scripts/check-unwired.ts --write-baseline  # removal-only prune of scripts/unwired-baseline.json
  *   node scripts/check-unwired.ts --write-baseline --allow-add-with-ticket --owner <o> --ticket <t> --expires <YYYY-MM-DD>
  */
@@ -276,6 +277,8 @@ interface ParsedFileInfo {
   namespaceReexports: Map<string, string>
   /** Local modules loaded via string-literal dynamic `import('./x')` (lazy RPC / worker entries; not cycle edges). */
   dynamicImportDeps: Set<string>
+  /** Local modules referenced only via type-only imports/re-exports (erased at runtime; prod-only file liveness). */
+  typeOnlyDeps: Set<string>
 }
 
 /** Exact-path production entrypoint files (resolved through move-ledger aliases). */
@@ -394,6 +397,7 @@ function parseFileInfo(rootDir: string, relPath: string, entryFiles: ReadonlySet
     moduleInitRefs: new Set(),
     namespaceReexports: new Map(),
     dynamicImportDeps: new Set(),
+    typeOnlyDeps: new Set(),
   }
 
   for (const stmt of sf.statements) {
@@ -406,7 +410,10 @@ function parseFileInfo(rootDir: string, relPath: string, entryFiles: ReadonlySet
         info.sideEffectImports.add(target)
         continue
       }
-      if (ic.isTypeOnly) continue
+      if (ic.isTypeOnly) {
+        info.typeOnlyDeps.add(target)
+        continue
+      }
       let hasRuntime = false
       if (ic.name) {
         hasRuntime = true
@@ -426,11 +433,17 @@ function parseFileInfo(rootDir: string, relPath: string, entryFiles: ReadonlySet
         }
       }
       if (hasRuntime) info.runtimeDeps.add(target)
+      else info.typeOnlyDeps.add(target)
       continue
     }
 
     if (ts.isExportDeclaration(stmt)) {
-      if (stmt.isTypeOnly) continue
+      if (stmt.isTypeOnly) {
+        const spec = stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier) ? stmt.moduleSpecifier.text : ''
+        const target = spec ? resolveLocalSpecifier(rootDir, relPath, spec) : null
+        if (target) info.typeOnlyDeps.add(target)
+        continue
+      }
       if (stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
         const target = resolveLocalSpecifier(rootDir, relPath, stmt.moduleSpecifier.text)
         if (!target) continue
@@ -451,6 +464,7 @@ function parseFileInfo(rootDir: string, relPath: string, entryFiles: ReadonlySet
             info.reexports.set(el.name.text, { from: target, importedName })
           }
           if (hasRuntime) info.runtimeDeps.add(target)
+          else info.typeOnlyDeps.add(target)
         }
       } else if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
         for (const el of stmt.exportClause.elements) {
@@ -726,7 +740,7 @@ export function findRuntimeImportCycles(files: Map<string, ParsedFileInfo>): str
   return [...canonicalCycles].sort()
 }
 
-function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>): {
+function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix = 'src/server/'): {
   totalServerValueExports: number
   wiredKeys: Set<string>
   ownModuleUsedKeys: Set<string>
@@ -843,7 +857,7 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>): {
   let totalServerValueExports = 0
 
   const serverFiles = [...files.values()]
-    .filter(f => f.relPath.startsWith('src/server/') && !f.isTest)
+    .filter(f => f.relPath.startsWith(scopePrefix) && !f.isTest)
     .sort((a, b) => a.relPath.localeCompare(b.relPath))
 
   for (const info of serverFiles) {
@@ -1591,12 +1605,108 @@ export function updateBaselineMonotone(opts: UpdateBaselineOptions): UpdateBasel
   }
 }
 
+export interface TestOnlyExport { key: string; file: string; symbol: string; loc: number; testImporters: string[] }
+export interface TestOnlyFile { file: string; loc: number; testImporters: string[] }
+export interface ProdOnlyReport {
+  mode: 'prod-only'
+  filesScanned: number
+  /** `src/**` value exports with no non-test consumer (tests excluded from reachability) but >=1 test importer. */
+  testOnlyExports: TestOnlyExport[]
+  /** `src/**` modules whose only importers (runtime, dynamic, or type-only) are test files. */
+  testOnlyFiles: TestOnlyFile[]
+  /** Sum of LOC over `testOnlyFiles` (the dead-module blindspot size). */
+  testOnlyFileLoc: number
+  durationMs: number
+}
+
+/**
+ * Prod-only reachability report (`--prod-only`): treats every test file as a non-consumer and lists `src/**`
+ * exports/modules kept alive solely by tests, sorted by file LOC descending. Report-only; the default
+ * ratchet in {@link runUnwiredCheck} is unaffected.
+ */
+export function runProdOnlyReport(options: { rootDir: string }): ProdOnlyReport {
+  const started = Date.now()
+  const rootDir = resolve(options.rootDir)
+  const entryFiles = aliasSetOf(PRODUCTION_ENTRYPOINT_FILES, loadRepoMoveLedger(rootDir))
+  const files = new Map<string, ParsedFileInfo>()
+  for (const rel of collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tests'])) {
+    files.set(rel, parseFileInfo(rootDir, rel, entryFiles))
+  }
+  const locCache = new Map<string, number>()
+  const locOf = (rel: string): number => {
+    let n = locCache.get(rel)
+    if (n === undefined) {
+      n = readFileSync(join(rootDir, rel), 'utf8').split('\n').length
+      locCache.set(rel, n)
+    }
+    return n
+  }
+
+  const testOnlyExports: TestOnlyExport[] = analyzeUnwiredExports(files, 'src/')
+    .unwired.filter(u => u.kind === 'test_only')
+    .map(u => ({ key: u.key, file: u.file, symbol: u.symbol, loc: locOf(u.file), testImporters: u.testImporters }))
+    .sort((a, b) => b.loc - a.loc || a.key.localeCompare(b.key))
+
+  const importers = new Map<string, { prod: boolean; tests: Set<string> }>()
+  for (const info of files.values()) {
+    const imported = [...info.namedImports.values()].map(i => i.from)
+    for (const target of new Set([...info.runtimeDeps, ...info.dynamicImportDeps, ...info.typeOnlyDeps, ...imported])) {
+      let entry = importers.get(target)
+      if (!entry) {
+        entry = { prod: false, tests: new Set() }
+        importers.set(target, entry)
+      }
+      if (info.isTest) entry.tests.add(info.relPath)
+      else if (target !== info.relPath) entry.prod = true
+    }
+  }
+  const testOnlyFiles: TestOnlyFile[] = []
+  for (const info of files.values()) {
+    if (!info.relPath.startsWith('src/') || info.isTest || info.isEntrypoint) continue
+    const entry = importers.get(info.relPath)
+    if (!entry || entry.prod || entry.tests.size === 0) continue
+    testOnlyFiles.push({ file: info.relPath, loc: locOf(info.relPath), testImporters: [...entry.tests].sort() })
+  }
+  testOnlyFiles.sort((a, b) => b.loc - a.loc || a.file.localeCompare(b.file))
+
+  return {
+    mode: 'prod-only',
+    filesScanned: files.size,
+    testOnlyExports,
+    testOnlyFiles,
+    testOnlyFileLoc: testOnlyFiles.reduce((sum, f) => sum + f.loc, 0),
+    durationMs: Date.now() - started,
+  }
+}
+
+function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean): never {
+  const report = runProdOnlyReport({ rootDir })
+  const found = report.testOnlyExports.length + report.testOnlyFiles.length
+  if (json) {
+    console.log(JSON.stringify(report, null, 2))
+  } else {
+    console.log(
+      `check-unwired --prod-only: testOnlyFiles=${report.testOnlyFiles.length} (${report.testOnlyFileLoc} LOC), `
+      + `testOnlyExports=${report.testOnlyExports.length} (files=${report.filesScanned}, ${report.durationMs}ms)`,
+    )
+    for (const f of report.testOnlyFiles) {
+      console.log(`  [test-only-file] ${f.file} (${f.loc} LOC; tests=[${f.testImporters.slice(0, 3).join(', ')}])`)
+    }
+    for (const e of report.testOnlyExports) {
+      console.log(`  [test-only-export] ${e.key} (${e.loc} LOC; tests=[${e.testImporters.slice(0, 3).join(', ')}])`)
+    }
+  }
+  process.exit(failOnTestOnly && found > 0 ? 1 : 0)
+}
+
 function main(argv: string[] = process.argv.slice(2)): void {
   let rootDir = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'))
   let baselinePath: string | null = null
   let writeBaseline = false
   let allowAddWithTicket = false
   let json = false
+  let prodOnly = false
+  let failOnTestOnly = false
   let nowDate: string | undefined
   let owner = ''
   let ticket = ''
@@ -1605,6 +1715,8 @@ function main(argv: string[] = process.argv.slice(2)): void {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     if (arg === '--json') { json = true; continue }
+    if (arg === '--prod-only') { prodOnly = true; continue }
+    if (arg === '--fail-on-test-only') { prodOnly = true; failOnTestOnly = true; continue }
     if (arg === '--write-baseline') { writeBaseline = true; continue }
     if (arg === '--allow-add-with-ticket') { allowAddWithTicket = true; continue }
     if (arg === '--root') { rootDir = resolve(argv[++i] ?? ''); continue }
@@ -1615,6 +1727,14 @@ function main(argv: string[] = process.argv.slice(2)): void {
     if (arg === '--expires') { expires = argv[++i] ?? ''; continue }
     console.error(`check-unwired: unknown argument '${arg}'`)
     process.exit(2)
+  }
+
+  if (prodOnly) {
+    if (writeBaseline) {
+      console.error('check-unwired: --prod-only is report-only and cannot be combined with --write-baseline')
+      process.exit(2)
+    }
+    mainProdOnly(rootDir, json, failOnTestOnly)
   }
 
   const resolvedBaselinePath = baselinePath ?? join(rootDir, 'scripts/unwired-baseline.json')
