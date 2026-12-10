@@ -46,12 +46,14 @@ import {
   KOVO_RUN_FLAGS,
   type KovoRunFlag,
   flagUsage,
+  kovoRunFlagAllowsMode,
+  renderKovoRunExploreArgs,
   renderKovoRunProveArgs,
   renderModeHelp,
   renderOracleRecipe,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
 
-/** Parsed `kovo-run` arguments. `prove` absent = explore mode (only `--args` is accepted there). */
+/** Parsed `kovo-run` arguments. An absent `prove` selects explore mode. */
 export interface KovoRunArgs {
   readonly prove?: string
   readonly mode?: string
@@ -68,11 +70,13 @@ export interface KovoRunArgs {
   readonly args?: Readonly<Record<string, unknown>>
   /** `--dry-run`: the host's static preflight + registry contract checklist only (no round, no request). */
   readonly dryRun: boolean
+  /** `--json` (explore only): the round as one JSON document instead of the `[r<N>]` table. */
+  readonly json: boolean
 }
 
-/** Flags that take a string value (`args` / `dry-run` are parsed into their own typed fields). */
-type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run'>
-type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun'>
+/** Flags whose values map directly to string fields on `KovoRunArgs`. */
+type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run' | 'json'>
+type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun' | 'json'>
 const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   prove: 'prove',
   mode: 'mode',
@@ -83,13 +87,12 @@ const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   'guard-anchor': 'guardAnchor',
   'guard-scope': 'guardScope',
 }
-/** Flags explore mode (no `--prove`) accepts. */
-const EXPLORE_FLAGS: ReadonlySet<KovoRunFlag> = new Set(['args'])
 
 /** Full `kovo-run` usage (synopsis + one help line per flag), generated from `KOVO_RUN_FLAG_SPEC`. */
 export function renderKovoRunUsage(): string {
   return [
-    `usage: kovo-run <<'EOF' (explore script) | kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' proof script]`,
+    `usage: kovo-run ${renderKovoRunExploreArgs()} <<'EOF' (explore script)`,
+    `     | kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' proof script]`,
     `       ${KOVO_RUN_HELP_SYNOPSIS}`,
     ...KOVO_RUN_FLAGS.map(f => `  ${flagUsage(f)}: ${KOVO_RUN_FLAG_SPEC[f].help}`),
   ].join('\n')
@@ -150,9 +153,14 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
     if (value.startsWith('--')) return flagShapedValueError(name, value)
     out[name] = value
   }
-  if (out.prove === undefined) {
-    const stray = (Object.keys(out) as KovoRunFlag[]).filter(f => !EXPLORE_FLAGS.has(f))
-    if (stray.length > 0) return usageError(`--${stray[0]} is only valid with --prove <oracle>`)
+  const mode = out.prove === undefined ? 'explore' : 'prove'
+  const stray = (Object.keys(out) as KovoRunFlag[]).find(f => !kovoRunFlagAllowsMode(f, mode))
+  if (stray !== undefined) {
+    return usageError(
+      mode === 'explore'
+        ? `--${stray} is only valid with --prove <oracle>`
+        : `--${stray} is only valid for explore runs (a prove verdict is already JSON)`,
+    )
   }
   const parsedArgs = out.args === undefined ? undefined : parseArgsJson(out.args)
   if (typeof parsedArgs === 'string') return `${parsedArgs}. ${KOVO_RUN_HELP_HINT}`
@@ -163,6 +171,7 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
     ...args,
     ...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
     dryRun: out['dry-run'] !== undefined,
+    json: out.json !== undefined,
   }
 }
 
@@ -331,8 +340,8 @@ export interface RenderedProveRun {
   readonly confirmed: boolean
   /** The rejection carried at least one structured diagnostic field. */
   readonly diagnostics: boolean
-  /** `0` = confirmed, or a `--dry-run` whose contract checklist is ready; `1` otherwise. */
-  readonly exitCode: 0 | 1
+  /** `0` confirmed / ready `--dry-run`; `2` a preflight refusal or `--dry-run` contract gaps (0 requests); `1` otherwise. */
+  readonly exitCode: 0 | 1 | 2
   /** The first-miss recipe card this render carried (`undefined` = none). */
   readonly recipe?: string
 }
@@ -391,7 +400,7 @@ export function renderProveRun(
       recipe,
     }
     const text = JSON.stringify(view, null, 2)
-    return { text, confirmed: false, diagnostics: false, exitCode: ready ? 0 : 1, recipe }
+    return { text, confirmed: false, diagnostics: false, exitCode: ready ? 0 : 2, recipe }
   }
   const receiptless = out.confirmed && !out.receiptId
   const rejection = {
@@ -413,7 +422,7 @@ export function renderProveRun(
   }
   const diagnostics = REJECTION_DIAGNOSTIC_FIELDS.some(k => out[k] !== undefined)
   const text = JSON.stringify(rejection, null, 2)
-  return { text, confirmed: false, diagnostics, exitCode: 1, recipe }
+  return { text, confirmed: false, diagnostics, exitCode: out.preflightRefused ? 2 : 1, recipe }
 }
 
 /** The prove host's `dryRun` outcome stage and its ready / gaps reason codes (`CodingProveHost.dryRunProofScript`). */
@@ -481,6 +490,28 @@ export function renderKovoRunHelp(): string {
     `kernel v8 families: ${V8_FAMILY_SPECS.map(s => s.canonicalName).join(', ') || '(none)'}`,
     `sdk: ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE} (exact kovo.* types) and ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`,
   ].join('\n')
+}
+
+/**
+ * The `kovo-run` exit-code taxonomy every mode returns: `0` confirmed / ready dry-run / help; `1` a settled rejection
+ * (or a failed explore round); `2` usage or preflight refusal (zero requests sent); `3` a retryable host / infra error.
+ */
+export const KOVO_RUN_EXIT = Object.freeze({
+  ok: 0,
+  rejected: 1,
+  refused: 2,
+  hostError: 3,
+} as const)
+
+/** The ONE generated `bash` schema line pointing at the zero-round discovery surface + the exit-code taxonomy. */
+export function renderKovoRunDiscoveryLine(): string {
+  const sdk = `${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}, ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`
+  const e = KOVO_RUN_EXIT
+  return (
+    `  discover (0 requests): kovo-run --help | kovo-run --oracle <o> --help | kovo-run --prove <o> --dry-run | ${sdk}; ` +
+    `exit ${e.ok} confirmed/dry-run ready/help, ${e.rejected} settled rejection, ${e.refused} usage/preflight refusal ` +
+    `(0 requests sent), ${e.hostError} retryable host error`
+  )
 }
 
 /** Help-mode outcome: the rendered help (exit 0) or a help usage error (exit 2). */

@@ -31,6 +31,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import type { ObservedSurfaceLine } from './coordinator-prompts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
 import { PROBE_COVERAGE_PLANE_MAX_BYTES } from '../../run-safety-budgets.ts'
 
 /** Plane file holding the raw observed runtime surface. */
@@ -185,7 +186,8 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     `Run-shared plane (read-only, the same for every worker): ${plane.mountedAt} — ` +
     `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' kovo.browser / ` +
     'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe; every kovo-run ' +
-    `explore round appends its (method, pathTemplate, persona, statusBucket) lines to ${PROBE_COVERAGE_FILE}.`
+    `explore round appends its (method, pathTemplate, persona, statusBucket) lines to ${PROBE_COVERAGE_FILE}; ` +
+    `${SHARED_PLANE_README_FILE} documents every file's schema with a jq one-liner.`
   )
 }
 

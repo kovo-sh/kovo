@@ -330,14 +330,14 @@ describe('kovo.state through the real CodingProveHost', () => {
     const h = host()
     const first = await h.runExploreScript({
       script: "kovo.state.set('cursor', { page: 3 }); return kovo.round",
-      archive: { scratchDir: dir, shared: sharedOf(dir) },
+      archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(first.ok, true, JSON.stringify(first.error))
     assert.equal(first.returnValue, 0)
     const second = await h.runExploreScript({
       script:
         "const c = kovo.state.get('cursor')\nreturn { c, realm: c instanceof Object, keys: kovo.state.keys() }",
-      archive: { scratchDir: dir, shared: sharedOf(dir) },
+      archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(second.ok, true, JSON.stringify(second.error))
     assert.deepEqual(second.returnValue, { c: { page: 3 }, realm: true, keys: ['cursor'] })
@@ -350,7 +350,7 @@ describe('kovo.state through the real CodingProveHost', () => {
     writeFileSync(join(corrupt, 'state.json'), 'not json')
     const bad = await h.runExploreScript({
       script: "kovo.state.get('k')",
-      archive: { scratchDir: corrupt, shared: sharedOf(corrupt) },
+      archive: { scratchDir: corrupt, shared: sharedOf(corrupt), runTag: 'r1' },
     })
     assert.equal(bad.ok, false)
     assert.equal(bad.error?.reasonCode, 'state_corrupt')
@@ -375,7 +375,7 @@ describe('kovo.state through the real CodingProveHost', () => {
     const dir = scratch()
     const out = await host().runExploreScript({
       script: "(await kovo.get('alice', '/api/health')).status",
-      archive: { scratchDir: dir, shared: sharedOf(dir) },
+      archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const ref = (out.exchanges[0] as ProveExploreExchange).archive

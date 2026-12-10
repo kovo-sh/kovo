@@ -10,7 +10,7 @@
  * its private mount mode (`prepareRunSharedDir`), so only the worker uid / shared group can reach these files.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 /** Host-created shared dirs: traversable by the container uid, writable only by the host. */
@@ -39,4 +39,13 @@ export function mkdirShared(dir: string): void {
     chmodSync(p, SHARED_DIR_MODE)
     if (p === first) break
   }
+}
+
+/**
+ * Append one JSONL line (a single `O_APPEND` write, so concurrent in-process appenders never interleave a line) and
+ * chmod the file to `SHARED_FILE_MODE` umask-independently.
+ */
+export function appendLineShared(path: string, line: string): void {
+  appendFileSync(path, `${line}\n`, { mode: SHARED_FILE_MODE })
+  chmodSync(path, SHARED_FILE_MODE)
 }

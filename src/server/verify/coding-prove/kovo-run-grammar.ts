@@ -17,38 +17,58 @@ export const KOVO_RUN_FLAGS = [
   'guard-scope',
   'args',
   'dry-run',
+  'json',
 ] as const
 export type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]
+type KovoRunMode = 'explore' | 'prove'
 
 /**
  * The ONE source of `kovo-run` flag documentation: every flag the parser accepts (`KOVO_RUN_FLAGS`) must have an entry
  * (compile-time exhaustive), and every usage / schema / tombstone text is rendered from it. `arg: null` = a switch.
  */
 export const KOVO_RUN_FLAG_SPEC: Readonly<
-  Record<KovoRunFlag, { arg: string | null; help: string }>
+  Record<KovoRunFlag, { arg: string | null; help: string; mode: KovoRunMode | 'both' }>
 > = {
-  prove: { arg: '<oracle>', help: 'prove mode: settle the script with this oracle via the kernel' },
-  mode: { arg: '<mode>', help: 'oracle mode' },
-  from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script' },
-  op: { arg: '<opId>', help: 'operation id the proof targets' },
-  path: { arg: '<targetPath>', help: 'target path the proof targets' },
-  hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict' },
+  prove: {
+    arg: '<oracle>',
+    help: 'prove mode: settle the script with this oracle via the kernel',
+    mode: 'prove',
+  },
+  mode: { arg: '<mode>', help: 'oracle mode', mode: 'prove' },
+  from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script', mode: 'prove' },
+  op: { arg: '<opId>', help: 'operation id the proof targets', mode: 'prove' },
+  path: { arg: '<targetPath>', help: 'target path the proof targets', mode: 'prove' },
+  hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict', mode: 'prove' },
   'guard-anchor': {
     arg: '<relPath:line>',
     help: 'intra_tenant_rbac: source role guard (decorator / middleware / role check) the host AST-verifies',
+    mode: 'prove',
   },
   'guard-scope': {
     arg: '<target|sibling>',
     help: 'the anchored guard protects the probed route (target) or a non-self sibling resource router (sibling)',
+    mode: 'prove',
   },
   args: {
     arg: "'<json>'",
     help: 'one JSON object read in the script as kovo.args.<key> (oracle params; explore too)',
+    mode: 'both',
   },
   'dry-run': {
     arg: null,
     help: 'preflight + oracle contract checklist only: no round runs, no request is sent',
+    mode: 'prove',
   },
+  json: {
+    arg: null,
+    help: 'explore only: print the round as one JSON document (pipe to jq)',
+    mode: 'explore',
+  },
+}
+
+export function kovoRunFlagAllowsMode(flag: KovoRunFlag, mode: KovoRunMode): boolean {
+  const allowed = KOVO_RUN_FLAG_SPEC[flag].mode
+  return allowed === 'both' || allowed === mode
 }
 
 export const flagUsage = (f: KovoRunFlag): string => {
@@ -61,8 +81,16 @@ export const flagUsage = (f: KovoRunFlag): string => {
  * literal `kovo-run --prove` text so `check-seam-reachability.ts` statically sees the documented verdict mode.
  */
 export function renderKovoRunProveArgs(): string {
-  const optional = KOVO_RUN_FLAGS.filter(f => f !== 'prove').map(f => `[${flagUsage(f)}]`)
+  const optional = KOVO_RUN_FLAGS.filter(
+    f => f !== 'prove' && kovoRunFlagAllowsMode(f, 'prove'),
+  ).map(f => `[${flagUsage(f)}]`)
   return [KOVO_RUN_FLAG_SPEC.prove.arg, ...optional].join(' ')
+}
+
+export function renderKovoRunExploreArgs(): string {
+  return KOVO_RUN_FLAGS.filter(f => kovoRunFlagAllowsMode(f, 'explore'))
+    .map(f => `[${flagUsage(f)}]`)
+    .join(' ')
 }
 
 /** The one-line recipe of one registry mode contract: flags, mints, role chronology, anon control, params. */

@@ -161,6 +161,8 @@ export interface ProofScriptOutcome {
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass
   readonly hint?: string
+  /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
+  readonly preflightRefused?: true
   readonly receipt?: Readonly<Record<string, unknown>>
   /** Host-minted id of the confirmed 2-round receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
@@ -219,6 +221,8 @@ export interface ExploreScriptInput {
     readonly scratchDir: string
     readonly containerDir?: string
     readonly shared: RuntimeSharedPlaneBinding
+    /** The worker's explore script id (`r<N>`): exchanges are archived as `exchanges/<runTag>-e<M>.body`. */
+    readonly runTag: string
   }
 }
 

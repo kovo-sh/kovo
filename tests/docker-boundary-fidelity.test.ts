@@ -265,7 +265,13 @@ describe(
           scrub: text => text,
           onCounter: undefined,
         })
-        bundlePath = archive.save('html', '<html><body>fidelity canary bundle</body></html>').path
+        bundlePath = archive.save({
+          kind: 'html',
+          body: '<html><body>fidelity canary bundle</body></html>',
+          url: '/',
+          persona: 'alice',
+          upstreamTruncated: false,
+        }).path
 
         backend = new LinuxWorkerBackend({ image: IMAGE, runId: fidelityRun })
         session = await backend.openSession(randomUUID(), ac.signal, { scratchDir, sharedDir })
