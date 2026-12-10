@@ -4,17 +4,26 @@
  * Remote gate worktrees are `--detach`ed, so the remote host's `main.tsbuildinfo` never advances, and its shared
  * `gate-tsc.tsbuildinfo` is clobbered by unrelated branches. Before a remote gate, the local host seeds
  * (`main.tsbuildinfo` + `strict.tsbuildinfo`, same resolution as worker-gate.sh / gate-strict-scope.sh) are staged
- * and shipped next to the remote worktree; the gate script points `KOVO_GATE_TSC_CACHE` / `KOVO_STRICT_CACHE_FILE`
- * at them, so worker-gate's own seed chain rebases them into `$WT/.kovo/` and the stale remote caches never win.
+ * and shipped (each WITH its `.origin.json` sidecar) next to the remote worktree; the gate script points
+ * `KOVO_GATE_TSC_CACHE` / `KOVO_STRICT_CACHE_FILE` at them, so worker-gate's own seed chain re-anchors them into
+ * `$WT/.kovo/` (scripts/lib/tsc-seed.mts install) and the stale remote caches never win.
  *
  * After a green gate whose typecheck PASS stamp (`$WT/.kovo/tsc.tsbuildinfo.sha`) equals the gated SHA, the remote
- * buildinfo is pulled back and promoted to the local main seed (merge-batch promoteTscSeed contract). Best-effort for
- * the gate (a missing / corrupt seed = a colder typecheck, never a failed gate); every skip is a reason string.
+ * buildinfo plus a POSIX-sh `.paths` file (realpaths of the remote `.kovo`, checkout, node_modules, worker/node_modules)
+ * is pulled back and promoted to the local main seed (tsc-seed promoteMainSeed). Best-effort for the gate (a missing /
+ * corrupt seed = a colder typecheck, never a failed gate); every skip is a reason string.
  */
 
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  ORIGIN_SUFFIX,
+  hostTscSeedFiles,
+  parseOriginPathLines,
+  promoteMainSeed,
+  readSeedPair,
+  type SeedPromotion,
+} from './tsc-seed.mts'
 
 type Env = Record<string, string | undefined>
 type SeedSlot = { slot: 'main' | 'strict'; stagedName: string; gateEnv: string }
@@ -25,7 +34,6 @@ type Exec = (cmd: string, args: string[], opts: { env: Env }) => Promise<ExecRes
 /** The caller's scp transport (pool-scheduler runRemoteGate: execFile port + batch-mode scp binary). */
 type SeedIoFields = Record<'host' | 'remoteTmp' | 'localTmp' | 'connectSec' | 'scpBin', string>
 export type SeedIo = SeedIoFields & { execCmd: Exec; env: Env }
-export type SeedPromotion = { promoted: boolean; reason: string; file: string }
 
 /** Seed slots: local cache file -> staged/remote file name -> gate env var that points worker-gate at it. */
 const slot = (name: SeedSlot['slot'], stagedName: string, gateEnv: string): SeedSlot =>
@@ -38,62 +46,28 @@ export const TSC_SEED_SLOTS = Object.freeze([
 export const REMOTE_TSC_OUT_NAME = 'out-tsc.tsbuildinfo'
 /** stderr marker the remote gate prints when REMOTE_TSC_OUT_NAME is ready (and its temp dir was kept). */
 export const REMOTE_TSC_OUT_MARKER = '__KOVO_REMOTE_TSC_OUT__='
+/** Suffix of the pulled-back realpath file (`key=value` lines, see remoteSeedPullBackLines). */
+const PATHS_SUFFIX = '.paths'
 
-/** Host seed files, resolved exactly like worker-gate.sh (main) and gate-strict-scope.sh (strict). */
-export function localTscSeedFiles(env: Env = process.env): Record<SeedSlot['slot'], string> {
-  const dir = env.KOVO_TSC_CACHE_DIR || join(homedir(), '.cache', 'kovo')
-  return {
-    main: env.KOVO_TSC_CACHE_FILE || join(dir, 'main.tsbuildinfo'),
-    strict: env.KOVO_STRICT_CACHE_FILE || join(dir, 'strict.tsbuildinfo'),
-  }
-}
-
-/**
- * Why `raw` is not a usable incremental buildinfo (null = usable): valid JSON with a TS `version` and a NON-EMPTY
- * `fileNames` (worker-gate.sh tsc_buildinfo_valid parity).
- */
-export function buildinfoDefect(raw: string): string | null {
-  let data: { version?: unknown; fileNames?: unknown } | null
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return 'invalid_json'
-  }
-  if (!data || typeof data !== 'object') return 'not_an_object'
-  if (typeof data.version !== 'string' || data.version.length === 0) return 'missing_version'
-  if (!Array.isArray(data.fileNames) || data.fileNames.length === 0) return 'empty_file_names'
-  return null
-}
-
-type SeedRead = { raw: string; error?: undefined } | { raw?: undefined; error: string }
-function readSeed(file: string): SeedRead {
-  try {
-    return { raw: readFileSync(file, 'utf8') }
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code
-    return { error: code === 'ENOENT' ? 'missing' : `unreadable:${code ?? 'error'}` }
-  }
-}
-
-/** Validate the host seeds and copy the usable ones into `stageDir` under their staged names. */
+/** Validate the host seed pairs (buildinfo + `.origin.json`) and copy the usable ones into `stageDir`. */
 export function stageTscSeeds(
   stageDir: string,
   env: Env = process.env,
 ): { staged: StagedSeed[]; skipped: SkippedSeed[] } {
-  const files = localTscSeedFiles(env)
+  const files = hostTscSeedFiles(env)
   const staged: StagedSeed[] = []
   const skipped: SkippedSeed[] = []
   for (const { slot, stagedName, gateEnv } of TSC_SEED_SLOTS) {
     const file = files[slot]
-    const read = readSeed(file)
-    const reason = read.error ?? buildinfoDefect(read.raw ?? '')
-    if (reason || read.raw === undefined) {
-      skipped.push({ slot, file, reason: reason ?? 'missing' })
+    const pair = readSeedPair(file)
+    if (!pair.ok) {
+      skipped.push({ slot, file, reason: pair.reason })
       continue
     }
     const path = join(stageDir, stagedName)
     try {
-      writeFileSync(path, read.raw, { mode: 0o600 })
+      writeFileSync(path, pair.value.raw, { mode: 0o600 })
+      writeFileSync(`${path}${ORIGIN_SUFFIX}`, pair.value.origin, { mode: 0o600 })
       staged.push({ slot, path, stagedName, gateEnv })
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code ?? 'error'
@@ -110,19 +84,26 @@ export function stageTscSeeds(
 export function remoteSeedExportLines(stagedNames: readonly string[]): string[] {
   return TSC_SEED_SLOTS.filter(s => stagedNames.includes(s.stagedName)).map(
     s =>
-      `if [ -s "$REMOTE_TMP/${s.stagedName}" ]; then export ${s.gateEnv}="$REMOTE_TMP/${s.stagedName}"; fi`,
+      `if [ -s "$REMOTE_TMP/${s.stagedName}" ] && [ -s "$REMOTE_TMP/${s.stagedName}${ORIGIN_SUFFIX}" ]; ` +
+      `then export ${s.gateEnv}="$REMOTE_TMP/${s.stagedName}"; fi`,
   )
 }
 
 /**
  * POSIX sh lines that run after a green gate: when the typecheck PASS stamp names the gated "$SHA", keep the temp dir
- * (KEEP_TMP=1), copy the buildinfo out of the worktree, and announce it on stderr for the pull-back.
+ * (KEEP_TMP=1), copy the buildinfo out of the worktree with a `.paths` file of the realpaths its `fileNames` are
+ * relative to (tsc-seed OriginPaths), and announce it on stderr for the pull-back.
  */
 export function remoteSeedPullBackLines(): string[] {
+  const out = `"$REMOTE_TMP/${REMOTE_TSC_OUT_NAME}"`
   return [
     'TSC_STAMP=$(head -n1 "$WT/.kovo/tsc.tsbuildinfo.sha" 2>/dev/null | tr -d \'[:space:]\' || true)',
     'if [ "$TSC_STAMP" = "$SHA" ] && [ -s "$WT/.kovo/tsc.tsbuildinfo" ]; then',
-    `  if cp "$WT/.kovo/tsc.tsbuildinfo" "$REMOTE_TMP/${REMOTE_TSC_OUT_NAME}"; then`,
+    `  if cp "$WT/.kovo/tsc.tsbuildinfo" ${out} && {`,
+    '    printf \'dir=%s\\n\' "$(cd "$WT/.kovo" && pwd -P)"; printf \'rootReal=%s\\n\' "$(cd "$WT" && pwd -P)"',
+    '    printf \'nmReal=%s\\n\' "$(cd "$WT/node_modules" 2>/dev/null && pwd -P)"',
+    '    printf \'wnmReal=%s\\n\' "$(cd "$WT/worker/node_modules" 2>/dev/null && pwd -P)"',
+    `  } > "$REMOTE_TMP/${REMOTE_TSC_OUT_NAME}${PATHS_SUFFIX}"; then`,
     '    KEEP_TMP=1',
     `    printf '\\n%s%s\\n' '${REMOTE_TSC_OUT_MARKER}' "$SHA" >&2`,
     '  fi',
@@ -130,34 +111,32 @@ export function remoteSeedPullBackLines(): string[] {
   ]
 }
 
-/** Promote a pulled-back remote buildinfo (`pulledFile`) to the local main seed with a `.sha` stamp of `tipSha`. */
+/**
+ * Promote a pulled-back remote buildinfo (`pulledFile` + its `.paths` realpaths) to the local main seed with a `.sha`
+ * stamp of `tipSha` (tsc-seed promoteMainSeed: main base only, degenerate buildinfo never promoted).
+ */
 export function promotePulledTscSeed(
   pulledFile: string,
   tipSha: string,
   baseRef: string,
   env: Env = process.env,
 ): SeedPromotion {
-  const file = localTscSeedFiles(env).main
-  if (baseRef !== 'main' && !env.KOVO_TSC_CACHE_FILE)
-    return { promoted: false, reason: 'non_main_base', file }
-  const read = readSeed(pulledFile)
-  const defect = read.error ?? buildinfoDefect(read.raw ?? '')
-  if (defect) return { promoted: false, reason: `degenerate_buildinfo:${defect}`, file }
-  const tmp = `${file}.tmp.${process.pid}`
+  const file = hostTscSeedFiles(env).main
+  let raw: string
+  let pathsText: string
   try {
-    mkdirSync(dirname(file), { recursive: true })
-    copyFileSync(pulledFile, tmp)
-    renameSync(tmp, file)
-    writeFileSync(`${tmp}.sha`, `${tipSha}\n`)
-    renameSync(`${tmp}.sha`, `${file}.sha`)
-    return { promoted: true, reason: '', file }
+    raw = readFileSync(pulledFile, 'utf8')
+    pathsText = readFileSync(`${pulledFile}${PATHS_SUFFIX}`, 'utf8')
   } catch (err) {
-    rmSync(tmp, { force: true })
-    rmSync(`${tmp}.sha`, { force: true })
-    const e = err as NodeJS.ErrnoException
-    const why = e?.code ?? e?.name ?? 'error'
-    return { promoted: false, reason: `promotion_failed:${why}`, file }
+    return {
+      promoted: false,
+      reason: `pulled_unreadable:${(err as NodeJS.ErrnoException)?.code ?? 'error'}`,
+      file,
+    }
   }
+  const paths = parseOriginPathLines(pathsText)
+  if (!paths.ok) return { promoted: false, reason: paths.reason, file }
+  return promoteMainSeed({ raw, paths: paths.value }, tipSha, baseRef, env)
 }
 
 /** One batch-mode scp through the caller's exec port: { host, connectSec, scpBin, execCmd, env } + src/dst. */
@@ -166,30 +145,38 @@ function scp(io: SeedIo, src: string, dst: string): Promise<ExecResult> {
   return io.execCmd(io.scpBin, [...opts, src, dst], { env: io.env })
 }
 
-/** Stage + scp the usable host seeds into the remote gate temp dir (one scp per seed; a failed copy drops only */
-/** that seed). `notes` = per-seed skip / failure reasons for the log. */
+/** Stage + scp the usable host seed pairs into the remote gate temp dir (buildinfo + `.origin.json`; a failed copy */
+/** drops only that seed). `notes` = per-seed skip / failure reasons for the log. */
 export async function shipTscSeeds(io: SeedIo): Promise<{ shipped: string[]; notes: string[] }> {
   const { staged, skipped } = stageTscSeeds(io.localTmp, io.env)
   const notes = skipped.map(s => `${s.slot}:${s.reason}`)
   const shipped: string[] = []
   for (const s of staged) {
-    const res = await scp(io, s.path, `${io.host}:${io.remoteTmp}/${s.stagedName}`)
+    const dst = `${io.host}:${io.remoteTmp}/${s.stagedName}`
+    const sidecar = await scp(io, `${s.path}${ORIGIN_SUFFIX}`, `${dst}${ORIGIN_SUFFIX}`)
+    const res = sidecar.code === 0 ? await scp(io, s.path, dst) : sidecar
     if (res.code === 0) shipped.push(s.stagedName)
     else notes.push(`${s.slot}:scp_failed`)
   }
   return { shipped, notes }
 }
 
-/** scp the green gate's buildinfo back from the remote temp dir and promote it (see promotePulledTscSeed). */
+/** scp the green gate's buildinfo + `.paths` back from the remote temp dir and promote it (promotePulledTscSeed). */
 export async function pullBackTscSeed(
   io: SeedIo,
   sha: string,
   baseRef: string,
 ): Promise<SeedPromotion> {
   const pulled = join(io.localTmp, REMOTE_TSC_OUT_NAME)
-  const res = await scp(io, `${io.host}:${io.remoteTmp}/${REMOTE_TSC_OUT_NAME}`, pulled)
-  if (res.code !== 0) {
-    return { promoted: false, reason: 'pull_back_scp_failed', file: localTscSeedFiles(io.env).main }
+  const remote = `${io.host}:${io.remoteTmp}/${REMOTE_TSC_OUT_NAME}`
+  for (const suffix of ['', PATHS_SUFFIX]) {
+    const res = await scp(io, `${remote}${suffix}`, `${pulled}${suffix}`)
+    if (res.code !== 0)
+      return {
+        promoted: false,
+        reason: 'pull_back_scp_failed',
+        file: hostTscSeedFiles(io.env).main,
+      }
   }
   return promotePulledTscSeed(pulled, sha, baseRef, io.env)
 }

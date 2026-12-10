@@ -18,6 +18,7 @@ import type { HeadroomSuggestReport } from '../scripts/check-function-growth.ts'
 import { evaluateCommitProvenance, parseLedgerRefreshTrailer } from '../scripts/check-fix-provenance.ts'
 import { computeDeclarationsAstFingerprint } from '../scripts/lib/path-aliases.ts'
 import { refreshLedgerFingerprints } from '../scripts/refresh-ledger-fingerprints.ts'
+import { publishRaw } from '../scripts/lib/tsc-seed.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const WT_NEW = join(REPO_ROOT, 'scripts', 'wt-new.sh')
@@ -117,25 +118,30 @@ describe('wt-new.sh seeded worktree bootstrap', () => {
   git(main, 'add', '.')
   git(main, 'commit', '-q', '-m', 'init')
   write(main, 'node_modules/typescript/lib/lib.d.ts', '// lib\n')
+  write(main, 'node_modules/typescript/package.json', '{"version":"5.9.3"}\n')
   write(main, 'worker/node_modules/dep/index.d.ts', '// dep\n')
-  // Seed recorded from some other worktree at a different depth.
+  // Seed published (with its .origin.json sidecar) from some other worktree at a different depth.
   const seedFile = join(cacheDir, 'main.tsbuildinfo')
-  writeFileSync(
-    seedFile,
+  const published = publishRaw(
     JSON.stringify({
+      version: '5.9.3',
       program: { x: 1 },
       fileNames: [
-        '../../../elsewhere/deep/node_modules/typescript/lib/lib.d.ts',
+        '../../deep/node_modules/typescript/lib/lib.d.ts',
         '../../elsewhere/worker/node_modules/dep/index.d.ts',
         '../src/a.ts',
         7,
       ],
     }),
+    seedFile,
+    { dir: '/o/wt/.kovo', rootReal: '/o/wt', nmReal: '/o/deep/node_modules', wnmReal: '/o/elsewhere/worker/node_modules' },
+    null,
   )
-  const env = { ...GIT_ENV, KOVO_TSC_CACHE_DIR: cacheDir, KOVO_TSC_CACHE_FILE: '' }
+  assert.ok(published.ok)
+  const env = { ...GIT_ENV, KOVO_TSC_CACHE_DIR: cacheDir, KOVO_TSC_CACHE_FILE: '', KOVO_GATE_TSC_CACHE: '' }
   const run = (...args: string[]) => spawnSync('bash', [WT_NEW, ...args], { cwd: main, env, encoding: 'utf8' })
 
-  it('creates the worktree, links node_modules (excluded, not untracked) and seeds a rebased tsbuildinfo', () => {
+  it('creates the worktree, links node_modules (excluded, not untracked) and seeds a re-anchored tsbuildinfo', () => {
     const wt = join(root, 'wt1')
     const r = run('agents/vel-a', wt, 'main')
     assert.equal(r.status, 0, r.stderr)
@@ -150,7 +156,8 @@ describe('wt-new.sh seeded worktree bootstrap', () => {
       assert.equal(realpathSync(join(wt, rel)), realpathSync(join(main, rel)))
     }
     const exclude = readFileSync(join(main, '.git', 'info', 'exclude'), 'utf8').split('\n')
-    assert.ok(exclude.includes('/node_modules') && exclude.includes('/worker/node_modules'))
+    for (const entry of ['/node_modules', '/worker/node_modules', '/.kovo/', '/.kovo-handoff.json'])
+      assert.ok(exclude.includes(entry), `info/exclude carries ${entry}`)
     assert.equal(git(wt, 'status', '--short'), '', 'symlinks never show up as untracked')
 
     const seeded = JSON.parse(readFileSync(join(wt, '.kovo', 'tsc.tsbuildinfo'), 'utf8')) as { fileNames: unknown[]; program: unknown }

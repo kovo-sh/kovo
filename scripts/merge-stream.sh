@@ -767,17 +767,10 @@ fi
 # Worktree helpers (warm slots + mktemp fallback)
 # ---------------------------------------------------------------------------------------------
 
-# Reuse node_modules when present in the repo checkout (gitignored; avoids slow npm ci).
+# Reuse node_modules when present in the repo checkout (gitignored; avoids slow npm ci) via the shared
+# scripts/lib/link-worktree-deps.mts (realpath links + info/exclude entries; a failed link fails the caller).
 link_node_modules() {
-  local wt="$1" target
-  if [[ -e "${REPO_ROOT}/node_modules" && ! -e "${wt}/node_modules" && ! -L "${wt}/node_modules" ]]; then
-    target="$(readlink -f "${REPO_ROOT}/node_modules" 2>/dev/null || echo "${REPO_ROOT}/node_modules")"
-    ln -s "$target" "${wt}/node_modules"
-  fi
-  if [[ -e "${REPO_ROOT}/worker/node_modules" && -d "${wt}/worker" && ! -e "${wt}/worker/node_modules" && ! -L "${wt}/worker/node_modules" ]]; then
-    target="$(readlink -f "${REPO_ROOT}/worker/node_modules" 2>/dev/null || echo "${REPO_ROOT}/worker/node_modules")"
-    ln -s "$target" "${wt}/worker/node_modules"
-  fi
+  node "${SCRIPT_DIR}/lib/link-worktree-deps.mts" --source "$REPO_ROOT" --wt "$1" >/dev/null
 }
 
 REPO_COMMON_DIR="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
@@ -1493,30 +1486,15 @@ acquire_landing_locks() {
   return 0
 }
 
-# Atomically update host incremental `tsc` seed cache AFTER PASS + fast-forward.
-# Only a real buildinfo (TS `version` + NON-EMPTY `fileNames`) is ever promoted: a degenerate stub
-# (e.g. a warm-slot test fixture) in the shared host seed made every later worktree typecheck cold.
+# Atomically update host incremental `tsc` seed cache (+ `.origin.json`, `.sha` = landed tip) AFTER PASS +
+# fast-forward via scripts/lib/tsc-seed.mts promote-main (same contract as merge-batch.mjs): a degenerate stub
+# (e.g. a warm-slot test fixture) is never promoted, and only a `main` base (or explicit KOVO_TSC_CACHE_FILE) is.
 refresh_tsc_seed() {
-  local tsc_cache_dir tsc_cache_file tsc_cache_tmp
   [[ -s "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" ]] || return 0
-  node -e '
-    const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-    if (!d || typeof d !== "object" || !Array.isArray(d.fileNames) || d.fileNames.length === 0
-        || typeof d.version !== "string" || d.version.length === 0) process.exit(1)
-  ' "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" 2>/dev/null || return 0
-  if [[ "$BASE_REF" == "main" || -n "${KOVO_TSC_CACHE_FILE:-}" ]]; then
-    tsc_cache_dir="${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}"
-    tsc_cache_file="${KOVO_TSC_CACHE_FILE:-${tsc_cache_dir}/main.tsbuildinfo}"
-    if mkdir -p "$(dirname "$tsc_cache_file")" 2>/dev/null; then
-      tsc_cache_tmp="${tsc_cache_file}.tmp.$$"
-      if cp "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" "$tsc_cache_tmp" 2>/dev/null \
-         && mv -f "$tsc_cache_tmp" "$tsc_cache_file" 2>/dev/null; then
-        :
-      else
-        rm -f "$tsc_cache_tmp" 2>/dev/null || true
-      fi
-    fi
-  fi
+  local tip
+  tip="$(git -C "$WORKTREE_DIR" rev-parse --verify HEAD 2>/dev/null)" || return 0
+  node "${SCRIPT_DIR}/lib/tsc-seed.mts" promote-main --root "$WORKTREE_DIR" \
+    --from "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" --sha "$tip" --base "$BASE_REF" >/dev/null || true
   return 0
 }
 
