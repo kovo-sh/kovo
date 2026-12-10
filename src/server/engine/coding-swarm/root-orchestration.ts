@@ -3,17 +3,20 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ mode, area, brief })`: `audit` (egress-denied code audit) or `verify` (live verification
- *     through the broker barrier) on a canonical path-prefix lease. When the topology grants no free sub-worker slot
- *     (`max_children === 0` included: the tool stays in the run-constant schema) or the area overlaps a held lease,
- *     the call is refused with ONE raw `[host facts]` line, never an error.
+ *   - `spawn_worker({ mode?, area, brief })`: `verify` (live verification through the broker barrier; the default
+ *     when `mode` is omitted) or an explicit opt-in `audit` (egress-denied code audit) on a canonical path-prefix
+ *     lease. When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant
+ *     schema) or the area overlaps a held lease, the call is refused with ONE raw `[host facts]` line, never an error.
+ *     `max_children` is live (Harness Law #2): the resolved topology, re-sized at every turn and spawn by the run's
+ *     realized USD per agent-second (`resolveBurnBoundMaxSubWorkers`), so an expensive model funds fewer, deeper lanes.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
  *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE non-blocking raw-fact reflection (never a
  *     loop or a cage) whenever budget and time remain, whatever `proves_run` / `confirmed` say (C49 Move 6B: zero
  *     class or budget-share thresholds); any later call with an explicit `TerminalDisposition` is accepted at once.
- *     The reflection inlines raw frontier facts (the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0 obligations, in
- *     the ledger's frontier order) and states that the next explicit-disposition call is accepted, with no nudge
+ *     The reflection inlines raw facts: the `kovo-board lead` hand-offs no worker was spawned on since they were
+ *     posted (`board_leads_unclaimed`, board order) ahead of the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0
+ *     obligations (the ledger's frontier order) and states that the next explicit-disposition call is accepted, with no nudge
  *     either way (C49 Move 6A).
  *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
  *     run's live, stall-credited deadline; `active_children` / `idle_worker_slots` / `max_children`; proves and
@@ -26,7 +29,10 @@
  * applies the same segment-prefix rule.
  */
 import {
+  resolveBurnBoundMaxSubWorkers,
   resolveMaxSubWorkers,
+  type LiveMaxSubWorkers,
+  type RealizedAgentBurn,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { KovoEngineConfig, TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
@@ -37,6 +43,7 @@ import {
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
+  DEFAULT_ROOT_WORKER_MODE,
   FINISH_SCAN_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   ROOT_TERMINAL_DISPOSITIONS,
@@ -45,7 +52,7 @@ import {
   WAIT_FOR_WORKERS_PI_TOOL,
   type RootWorkerMode,
 } from './coordinator-tool-surface.ts'
-import type { SwarmBoard } from './swarm-board.ts'
+import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 
 // ---- Canonical path-prefix leases ----
@@ -145,6 +152,63 @@ export interface SourceModulesProgress {
 // kovo-cap: render:lane=root_reflection — leads inlined in the one-shot reflection; the rest render as `(+N more)`
 // and count `root.reflection.<list>_truncated` (the full frontier stays on the host ledger).
 const ROOT_REFLECTION_TIER0_LEADS = 10
+// kovo-cap: render:lane=root_reflection — unclaimed board leads inlined in the one-shot reflection; the rest render as
+// `(+N more)` and count `root.reflection.board_leads_unclaimed_truncated` (every lead stays on the board).
+const ROOT_REFLECTION_BOARD_LEADS = 10
+
+/** A `kovo-board lead` note (the board's explicit `lead` audience). */
+type BoardLead = Extract<SwarmBoardEvent, { readonly kind: 'note'; readonly audience: 'lead' }>
+
+const renderBoardLead = (l: BoardLead): string =>
+  `#${l.seq} (${l.workerId}) -> ${l.targetArea}: ${l.text}`
+
+/**
+ * Lead hand-offs no worker has been spawned on since they were posted (no later `spawned` lifecycle event on an
+ * overlapping area), in board order: a structural board fact, never a text or keyword read.
+ */
+function unclaimedBoardLeads(events: readonly SwarmBoardEvent[]): BoardLead[] {
+  let open: BoardLead[] = []
+  for (const e of events) {
+    if (e.kind === 'note' && e.audience === 'lead') open.push(e)
+    else if (e.kind === 'lifecycle' && e.phase === 'spawned') {
+      const { area } = e
+      open = open.filter(l => !leaseAreasOverlap(l.targetArea, area))
+    }
+  }
+  return open
+}
+
+/**
+ * Realized USD per agent-second since the Root started (Harness Law #2 live burn): agent-seconds integrate
+ * `1 + active_children` over host-clock samples taken at every Root tool call and footer. Two numbers, no buffers.
+ */
+class AgentBurnMeter {
+  private readonly host: RootOrchestrationHost
+  private readonly spend0: number
+  private lastSec: number
+  private lastAgents = 1
+  private agentSec = 0
+
+  constructor(host: RootOrchestrationHost) {
+    this.host = host
+    this.spend0 = host.spendUsd()
+    this.lastSec = host.elapsedSec()
+  }
+
+  /** Fold the wall clock since the previous sample at the previous agent count, then re-read the agent count. */
+  sample(): void {
+    const sec = this.host.elapsedSec()
+    if (sec > this.lastSec) this.agentSec += (sec - this.lastSec) * this.lastAgents
+    this.lastSec = Math.max(this.lastSec, sec)
+    this.lastAgents = 1 + this.host.activeChildren()
+  }
+
+  burn(): RealizedAgentBurn {
+    const spent = this.host.spendUsd() - this.spend0
+    if (!(spent > 0) || !(this.agentSec > 0)) return { kind: 'unmeasured' }
+    return { kind: 'measured', usdPerAgentSec: spent / this.agentSec }
+  }
+}
 
 const renderLead = (l: RootFrontierLead): string =>
   `${l.method} ${l.pathTemplate} oracle=${l.oracleFamily}` +
@@ -206,6 +270,7 @@ const isDisposition = (v: unknown): v is TerminalDisposition =>
 export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
   private readonly topologyResolved: ResolvedMaxSubWorkers
+  private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private reflections = 0
   private finished: TerminalDisposition | null = null
@@ -224,9 +289,13 @@ export class RootOrchestrator {
         RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
       },
     )
+    this.burnMeter = new AgentBurnMeter(o.host)
   }
 
-  /** Resolved sub-worker topology (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses). */
+  /**
+   * Resolved sub-worker topology at boot (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses):
+   * the upper bound the live burn-rate sizing (`liveMaxChildren`) never exceeds.
+   */
   get topology(): ResolvedMaxSubWorkers {
     return this.topologyResolved
   }
@@ -240,6 +309,7 @@ export class RootOrchestrator {
   async dispatch(call: SwarmLlmToolCall): Promise<RootToolOutcome> {
     const name = call.function.name
     this.o.host.counter(`root.tool.${name}`)
+    this.burnMeter.sample()
     if (this.finished !== null)
       return output(`[host facts] finish_scan already accepted (disposition=${this.finished})`)
     const args = rootToolArgs(call)
@@ -263,7 +333,8 @@ export class RootOrchestrator {
   /** Raw sub-worker, prove and coverage facts the Root's `[host progress]` line carries every turn (never a gate). */
   hostFacts(): string {
     const { host } = this.o
-    const { maxChildren } = this.topologyResolved
+    this.burnMeter.sample()
+    const { maxChildren } = this.liveMaxChildren()
     const modules = host.sourceModulesProgress()
     const active = host.activeChildren()
     return [
@@ -284,7 +355,7 @@ export class RootOrchestrator {
     const notice = renderNarrationOnlyNotice(
       {
         activeWorkers: active,
-        idleSlots: Math.max(0, this.topologyResolved.maxChildren - active),
+        idleSlots: Math.max(0, this.liveMaxChildren().maxChildren - active),
         spendUsd: o.host.spendUsd(),
         budgetUsd: o.cfg.budgetUsd,
         elapsedSec,
@@ -304,16 +375,26 @@ export class RootOrchestrator {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
     const rawArea = nonEmpty(args.area)
-    if (!isWorkerMode(args.mode) || rawArea === null || brief === null)
-      return `spawn_worker: mode (${ROOT_WORKER_MODES.join(' | ')}), area and brief are required non-empty strings`
+    const mode = args.mode === undefined ? DEFAULT_ROOT_WORKER_MODE : args.mode
+    if (!isWorkerMode(mode) || rawArea === null || brief === null)
+      return (
+        `spawn_worker: mode (${ROOT_WORKER_MODES.join(' | ')}) is optional (default ${DEFAULT_ROOT_WORKER_MODE}); ` +
+        'area and brief are required non-empty strings'
+      )
     const area = canonicalLeaseArea(rawArea)
     if (area === null)
       return `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`
     const active = host.activeChildren()
-    const { maxChildren } = this.topologyResolved
+    const { maxChildren, bound } = this.liveMaxChildren()
     if (active >= maxChildren) {
       host.counter('root.spawn.refused_full')
-      return `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
+      if (bound === 'topology')
+        return `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
+      host.counter('root.spawn.refused_burn_rate')
+      return (
+        `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren} ` +
+        `(burn-rate sized: ${this.burnFact()} topology_max_children=${this.topologyResolved.maxChildren})`
+      )
     }
     const workerId = `w${this.spawned + 1}`
     const conflict = board.leaseConflict(workerId, area)
@@ -325,14 +406,14 @@ export class RootOrchestrator {
     this.spawned += 1
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     try {
-      host.launch({ workerId, mode: args.mode, area, brief })
+      host.launch({ workerId, mode, area, brief })
     } catch (err) {
       board.releaseArea(workerId, area)
       board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
       throw err
     }
-    host.counter(`root.spawn.${args.mode}`)
-    return `spawned ${workerId} mode=${args.mode} area='${area}'; active_children=${active + 1} max_children=${maxChildren}`
+    host.counter(`root.spawn.${mode}`)
+    return `spawned ${workerId} mode=${mode} area='${area}'; active_children=${active + 1} max_children=${maxChildren}`
   }
 
   private async wait(args: ToolArgs): Promise<string> {
@@ -365,6 +446,25 @@ export class RootOrchestrator {
     this.finished = args.disposition
     this.o.host.counter(`root.finish.${args.disposition}`)
     return { kind: 'finished', disposition: args.disposition, summary }
+  }
+
+  /** Live sub-worker ceiling: the resolved topology, re-sized by the realized per-agent burn over the live runway. */
+  private liveMaxChildren(): LiveMaxSubWorkers {
+    const budget = this.o.cfg.budgetUsd
+    const budgetLeftUsd =
+      budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - this.o.host.spendUsd()) : null
+    return resolveBurnBoundMaxSubWorkers(this.topologyResolved, this.burnMeter.burn(), {
+      budgetLeftUsd,
+      secondsLeft: this.secondsLeft(),
+    })
+  }
+
+  /** Raw realized-burn fact for a burn-rate-sized refusal. */
+  private burnFact(): string {
+    const burn = this.burnMeter.burn()
+    return burn.kind === 'measured'
+      ? `usd_per_agent_sec=${burn.usdPerAgentSec.toPrecision(3)}`
+      : 'usd_per_agent_sec=unmeasured'
   }
 
   /** Seconds to the run deadline (`null`: no deadline). */
@@ -416,11 +516,23 @@ export class RootOrchestrator {
       this.hostFacts(),
     ]
     const frontier = o.host.openFrontier()
+    const boardLeads = unclaimedBoardLeads(o.board.readDeltaSince(0).events)
     return [
       `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,
+      ...(boardLeads.length === 0 ? [] : [this.boardLeadsLine(boardLeads)]),
       this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
       '[host facts] the next finish_scan call with an explicit disposition is accepted.',
     ].join('\n')
+  }
+
+  /** `[host facts] board_leads_unclaimed=<n>: <lead>; <lead> (+N more)` (worker hand-offs, ahead of the frontier). */
+  private boardLeadsLine(leads: readonly BoardLead[]): string {
+    const label = 'board_leads_unclaimed'
+    const head = leads.slice(0, ROOT_REFLECTION_BOARD_LEADS).map(renderBoardLead).join('; ')
+    const omitted = leads.length - Math.min(ROOT_REFLECTION_BOARD_LEADS, leads.length)
+    if (omitted > 0) this.o.host.counter(`root.reflection.${label}_truncated`)
+    const more = omitted === 0 ? '' : ` (+${omitted} more)`
+    return `[host facts] ${label}=${leads.length}: ${head}${more}`
   }
 
   /** `[host facts] <label>: <lead>; <lead> (+N more)` over the first `shown` leads (`none` when empty). */

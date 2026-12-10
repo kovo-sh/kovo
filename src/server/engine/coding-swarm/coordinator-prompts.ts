@@ -81,13 +81,14 @@ function planePointersLine(whitebox: boolean): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target}: split the whole authorized target into disjoint leased areas ` +
-      'and fan them out at once — several spawn_worker calls in ONE turn launch concurrently (audit: source only, ' +
-      'no target egress; verify: live proof); their reports arrive through wait_for_workers, message_worker steers ' +
-      'a running worker.',
+      'and fan them out at once — several spawn_worker calls in ONE turn launch concurrently (verify, the default: ' +
+      'source reading plus live probes and kernel proofs; audit, opt-in only for a pure-static dive: source only, no target ' +
+      'egress, no proofs); their reports arrive through wait_for_workers, message_worker steers a running worker.',
     targetModeLine(f.targetMode),
     `Host deterministic floor (already ran): ${f.floorSummary}`,
-    `Sub-workers: max_children=${f.maxChildren} (idle worker slots = max_children - active_children; ` +
-      'spawn_worker is refused with raw host facts when no slot is free).',
+    `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
+      'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
+      'the remaining budget and window; spawn_worker is refused with raw host facts when no slot is free).',
     planePointersLine(f.repoTopology !== null),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
