@@ -44,10 +44,8 @@ import {
   classifyBoundaryClaim,
   classifyImpactDescriptor,
   injectionFamilyFromTyped,
-  matchStrippedInjectionFingerprint,
   type BoundaryClass,
   type ImpactClass,
-  type ImpactStep,
   type InjectionFamily,
 } from '../src/server/oracle-invariants.ts'
 import {
@@ -538,17 +536,6 @@ test('R2-15 floor specs: typed-first classifyImpactDescriptor and classifyBounda
 })
 
 test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, conflicting untyped prose fails closed (never widens to null)', () => {
-  const sqliErrorStep: ImpactStep = {
-    id: 'p1',
-    arm: 'probe',
-    method: 'GET',
-    route: '/api/diag',
-    pathAndQuery: '/api/diag?host=test',
-    status: 500,
-    actor: { handle: 'member', role: 'member', tenant: 'acme', auth: 'cookie', sameSite: null },
-    body: 'SQLITE_ERROR: near "test": syntax error',
-  }
-
   // 1. Explicit context.injectionFamily wins over conflicting prose (fails closed to cmdi).
   const explicitOverride = inferInjectionFamily({
     injectionFamily: 'cmdi',
@@ -556,11 +543,6 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     description: 'SQL syntax error triggered by query parameter',
   }, [])
   assert.equal(explicitOverride, 'cmdi')
-  assert.equal(
-    matchStrippedInjectionFingerprint(sqliErrorStep, explicitOverride),
-    null,
-    'cmdi family must reject unrelated SQLite error fingerprint',
-  )
 
   // 2. Typed CWE wins over conflicting prose (CWE-78 cmdi vs SQLi prose).
   const typedCweWins = inferInjectionFamily({
@@ -569,7 +551,6 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     description: 'Database SQL error observed',
   }, [])
   assert.equal(typedCweWins, 'cmdi')
-  assert.equal(matchStrippedInjectionFingerprint(sqliErrorStep, typedCweWins), null)
 
   // 3. Typed non-injection CWE (CWE-639 BOLA) is never hijacked into an injection family by prose.
   assert.equal(
@@ -586,18 +567,12 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     title: 'SQL injection in search filter',
   }, [])
   assert.equal(proseFallback, 'sqli')
-  assert.equal(matchStrippedInjectionFingerprint(sqliErrorStep, proseFallback)?.family, 'sqli')
 
   // 5. Conflicting untyped prose fails closed to 'ambiguous' (NEVER widens to null any-family search!).
   const ambiguousProse = inferInjectionFamily({
     title: 'SQL injection or command injection in diagnostics parameter',
   }, [])
   assert.equal(ambiguousProse, 'ambiguous')
-  assert.equal(
-    matchStrippedInjectionFingerprint(sqliErrorStep, ambiguousProse),
-    null,
-    'ambiguous injection family must fail closed and match zero fingerprints',
-  )
 })
 
 test('R2-15 severity derivation', () => {

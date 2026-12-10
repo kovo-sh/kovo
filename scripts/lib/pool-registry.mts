@@ -77,6 +77,44 @@ export function envLayoutPath(key: LayoutKey, env: Env = process.env): string {
   return expandHome(env[LAYOUT_ENV[key]]?.trim() || CANONICAL_LAYOUT[key], home)
 }
 type Env = Record<string, string | undefined>
+
+/** Named host merge/review/gate state locations (resolved by scripts/lib/kovo-state-dir.mts). */
+export type KovoStateLocation =
+  | 'gate'
+  | 'ciHeal'
+  | 'reviewQueue'
+  | 'recallQueue'
+  | 'warmFarmState'
+  | 'labState'
+
+export interface KovoStateLocationSpec {
+  /** Historical per-location override env. */
+  env: string
+  /** Path relative to the state root used when the override is unset (`.` = the root itself). */
+  rel: string
+}
+
+/**
+ * State-location table on this leaf (not kovo-state-dir.mts) so scripts/run-fast-tests.sh's suite sandbox needs no
+ * module beyond the layout leaf every run-fast-tests fixture already ships (GATE-HOST-ISOLATION).
+ */
+export const KOVO_STATE_LOCATIONS: Readonly<Record<KovoStateLocation, KovoStateLocationSpec>> =
+  Object.freeze({
+    gate: { env: 'KOVO_GATE_STATE_DIR', rel: '.' },
+    ciHeal: { env: 'KOVO_CI_HEAL_STATE_DIR', rel: '.' },
+    reviewQueue: { env: 'KOVO_REVIEW_QUEUE_FILE', rel: 'review-queue.json' },
+    recallQueue: { env: 'KOVO_RECALL_QUEUE_PATH', rel: 'recall-queue.json' },
+    warmFarmState: { env: 'KOVO_WARM_FARM_STATE_DIR', rel: 'warm-farm-state' },
+    labState: { env: 'KOVO_LAB_STATE_DIR', rel: 'lab-state' },
+  })
+
+/** Env that points the state root and every location override into `dir` (each at its fallback path). */
+export function suiteStateEnv(dir: string): Record<string, string> {
+  const root = resolve(dir)
+  const out: Record<string, string> = { [LAYOUT_ENV.state]: root }
+  for (const spec of Object.values(KOVO_STATE_LOCATIONS)) out[spec.env] = join(root, spec.rel)
+  return out
+}
 /** CPU architectures a node may declare (`kvm-cert` VM images are x86_64-only). */
 export const NODE_ARCHES = Object.freeze(['x86_64', 'aarch64'] as const)
 export type NodeArch = (typeof NODE_ARCHES)[number]

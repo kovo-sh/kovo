@@ -36,6 +36,9 @@ const ACCESS_UNAUTH_PATCHED_OUTCOMES: readonly RetestArmOutcome[] = ['unauthenti
 const REPLAYABLE_HEADER_RE = /^(?:accept|accept-language|content-type|x-requested-with|if-match|if-none-match|x-http-method-override|origin|referer)$/i
 const SECRET_KEY_RE = /authorization|cookie|api[-_]?key|token|secret|session|csrf|xsrf|signature|password|passwd|credential|bearer|jwt|private[-_]?key/i
 const SECRET_VALUE_RE = /\b(?:bearer|basic)\s+\S{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}/i
+/** User-agent / transport-managed request headers (Fetch forbidden names, HTTP/2 pseudo-headers): the broker regenerates them. */
+const TRANSPORT_HEADER_RE = /^(?::.+|host|content-length|connection|keep-alive|transfer-encoding|te|trailer|upgrade|expect|via|date|dnt|priority|user-agent|accept-encoding|accept-charset|access-control-request-(?:headers|method)|(?:proxy|sec)-.+)$/i
+const BODYLESS_METHOD_RE = /^(?:GET|HEAD|OPTIONS)$/i
 
 export type VerifyFixJsonValue = string | number | boolean | null | VerifyFixJsonValue[] | { [key: string]: VerifyFixJsonValue }
 const jsonValueSchema: z.ZodType<VerifyFixJsonValue> = z.lazy(() => z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]))
@@ -134,6 +137,22 @@ function hasSecretJson(value: unknown, depth = 0): boolean {
   return false
 }
 
+/**
+ * A step the retest cannot reproduce faithfully never compiles: replaying it without its non-JSON request body or
+ * without a dropped non-credential app header (e.g. a request-scoping header) can earn a refusal that reads as `fixed`.
+ * Credentials are exempt because the broker re-injects them per persona; transport headers are regenerated.
+ */
+function hasUnreplayableRequest(step: HostTranscriptEntry['step']): boolean {
+  const headers = Object.entries(step.requestHeaders ?? {})
+  if (step.requestJson === undefined) {
+    if (typeof step.requestBody === 'string' && step.requestBody.trim()) return true
+    const declaresBody = headers.some(([k, v]) => k.toLowerCase() === 'content-type' && String(v).trim())
+    if (declaresBody && !BODYLESS_METHOD_RE.test(step.method || 'GET')) return true
+  }
+  return headers.some(([k, v]) =>
+    !REPLAYABLE_HEADER_RE.test(k) && !TRANSPORT_HEADER_RE.test(k) && !SECRET_KEY_RE.test(k) && !SECRET_VALUE_RE.test(String(v)))
+}
+
 /** Semantic-classification view of a host-recorded exchange (request shape + response envelope). */
 function exchangeOf(entry: HostTranscriptEntry): RetestExchangeInput {
   const st = entry.step
@@ -147,6 +166,7 @@ function compileStep(entry: HostTranscriptEntry, role: CompiledVerifyFixStepRole
   const origin = entry.origin?.trim(), pathAndQuery = entry.step.pathAndQuery ?? entry.step.route
   if (!origin || !pathAndQuery || hasSecretQuery(pathAndQuery)) return null
   if (entry.step.requestJson !== undefined && hasSecretJson(entry.step.requestJson)) return null
+  if (hasUnreplayableRequest(entry.step)) return null
   const status = typeof entry.step.status === 'number' ? entry.step.status : null
   const actorPersona = entry.actorPersona ?? entry.step.actor?.handle ?? null
   const semantic = classifyRetestArmOutcome(exchangeOf(entry))

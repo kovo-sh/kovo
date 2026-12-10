@@ -183,7 +183,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
       const r = spawnSync(
         process.execPath,
         [LIB, 'enqueue', '--branch', 'agents/cli', '--repo', env.repo],
-        { encoding: 'utf8', env: { ...GIT_ENV, KOVO_STATE_DIR: env.stateDir } },
+        { encoding: 'utf8', env: { ...GIT_ENV, KOVO_STATE_DIR: env.stateDir, KOVO_POOL_OFF: '1' } },
       )
       assert.equal(r.status, 0, r.stderr)
       return JSON.parse(r.stdout)

@@ -120,13 +120,11 @@ export function collectRoutes<G>(
 
 /** One handler as the cohort pass sees it (projected by the policy extractor after guard resolution). */
 export interface SurfaceCohortUnit {
-  readonly name: string
   readonly file: string
   readonly line: number
   readonly resource: string
   readonly cls?: string
   readonly routeHint?: string
-  readonly nextActionId?: string
   readonly isServerAction: boolean
   readonly read: boolean
   readonly tier: GuardStrengthTier
@@ -187,25 +185,15 @@ export function surfaceCohortKey(u: CohortSurface, lines: readonly string[] = []
 // ---- advisory cohort leads ----------------------------------------------------------------------------------------
 
 export type SurfaceCohortLeadKind = 'privilege_lattice_amplification' | 'cohort_guard_divergence'
+/** One advisory cohort lead: the handler location the extractor joins / ranks into its weak-guard leads (never a premise). */
 export interface SurfaceCohortLead {
-  readonly id: string
   readonly kind: SurfaceCohortLeadKind
-  /** Structural cohort x operation class (`read|rest|/api/projects`, `mutation|graphql|project`). */
-  readonly cohort: string
   readonly file: string
   readonly line: number
-  readonly enclosingSymbol: string
-  readonly routeHint?: string
-  readonly nextActionId?: string
   readonly guardStrengthTier: GuardStrengthTier
   readonly read: boolean
-  /** `privilege_lattice_amplification`: roles this handler admits beyond its strictly narrower guarded siblings. */
-  readonly widerRoles?: readonly string[]
-  readonly guardedSiblings: readonly string[]
-  readonly summary: string
 }
 export interface SurfaceCohortTools {
-  readonly leadId: (seed: string) => string
   readonly linesOf: (rel: string) => readonly string[] | undefined
   readonly maxLeads: number
 }
@@ -234,62 +222,26 @@ export function extractSurfaceCohortLeads(
   tools: SurfaceCohortTools,
 ): { readonly leads: SurfaceCohortLead[]; readonly truncated: boolean } {
   const cohorts = new Map<string, SurfaceCohortUnit[]>()
-  const keyOf = new Map<SurfaceCohortUnit, string>()
   for (const u of units) {
     const key = `${u.read ? 'read' : 'mutation'}|${surfaceCohortKey(u, tools.linesOf(u.file))}`
-    keyOf.set(u, key)
     cohorts.set(key, [...(cohorts.get(key) ?? []), u])
   }
   const all: SurfaceCohortLead[] = []
-  const lead = (
-    u: SurfaceCohortUnit,
-    kind: SurfaceCohortLeadKind,
-    sibs: readonly SurfaceCohortUnit[],
-    why: string,
-    widerRoles?: readonly string[],
-  ) =>
-    all.push({
-      id: `cohort_${tools.leadId(`${kind}:${u.file}:${u.line}:${u.name}`)}`,
-      kind,
-      cohort: keyOf.get(u)!,
-      file: u.file,
-      line: u.line,
-      enclosingSymbol: u.name,
-      ...(u.routeHint ? { routeHint: u.routeHint } : {}),
-      ...(u.nextActionId ? { nextActionId: u.nextActionId } : {}),
-      guardStrengthTier: u.tier,
-      read: u.read,
-      ...(widerRoles ? { widerRoles } : {}),
-      guardedSiblings: sibs.map(s => s.name),
-      summary: why,
-    })
-  for (const [key, hs] of cohorts) {
+  const lead = (u: SurfaceCohortUnit, kind: SurfaceCohortLeadKind) =>
+    all.push({ kind, file: u.file, line: u.line, guardStrengthTier: u.tier, read: u.read })
+  for (const hs of cohorts.values()) {
     for (const u of hs) {
       const sibs = hs.filter(s => s !== u)
       if (!GUARDED_TIERS.has(u.tier)) {
         const guarded = sibs.filter(s => GUARDED_TIERS.has(s.tier))
-        if (!guarded.length || guarded.length * 2 < sibs.length) continue
-        const files = new Set(guarded.map(s => s.file)).size
-        const why = `${u.name} (${key}) enforces ${u.tier} while ${guarded.length}/${sibs.length} cohort sibling(s) in ${files} file(s) enforce a guard`
-        lead(u, 'cohort_guard_divergence', guarded, why)
+        if (guarded.length && guarded.length * 2 >= sibs.length) lead(u, 'cohort_guard_divergence')
         continue
       }
       const mine = admittedRoles(u)
-      const roleSibs = sibs.flatMap(s => {
-        const r = admittedRoles(s)
-        return r ? [{ s, r }] : []
-      })
-      const narrower = mine ? roleSibs.filter(x => strictSubset(x.r, mine)) : []
-      if (!mine || !narrower.length || narrower.length * 2 < roleSibs.length) continue
-      const wider = [...mine].filter(r => !narrower.some(x => x.r.has(r)))
-      const why = `${u.name} (${key}) admits {${[...mine].join(', ')}} while ${narrower.length}/${roleSibs.length} role-guarded cohort sibling(s) admit a strict subset`
-      lead(
-        u,
-        'privilege_lattice_amplification',
-        narrower.map(x => x.s),
-        why,
-        wider,
-      )
+      const roleSibs = sibs.flatMap(s => admittedRoles(s) ?? [])
+      const narrower = mine ? roleSibs.filter(r => strictSubset(r, mine)) : []
+      if (mine && narrower.length && narrower.length * 2 >= roleSibs.length)
+        lead(u, 'privilege_lattice_amplification')
     }
   }
   return { leads: all.slice(0, tools.maxLeads), truncated: all.length > tools.maxLeads }

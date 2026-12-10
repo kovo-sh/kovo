@@ -4,7 +4,7 @@
  *  - R2-C-5: markup / client-script oracle (browser attestation OR nonce + control + HTML + context)
  *  - R2-C-7 / C-6: business_logic invariant (peerDenial, resourceBound removal, repeatedTransition)
  *  - C-7: boolean differential oracle (no bare 1/0/true/false, full triangle, origin/persona/auth)
- *  - R2-H-10 / H-16: injection fingerprint oracle (no defensive strings, control parity, carrier echo-strip, family)
+ *  - R2-H-10 / H-16: rejection of error-only injection claims
  *  - R2-H-12 / H-17: cross-tenant publicness guard & structured victim-secret fingerprints
  *
  * Defensive QA framing: pure in-memory differential verification fixtures only.
@@ -25,8 +25,6 @@ import {
   findVictimDisclosedFingerprints,
   hasNonceInExecutableMarkupContext,
   isEligibleSecretFingerprint,
-  matchInjectionFingerprint,
-  matchStrippedInjectionFingerprint,
   type ActorIdentity,
   type BooleanDifferentialArm,
   type BooleanDifferentialRound,
@@ -513,10 +511,10 @@ describe('C-7: boolean differential oracle hardening', () => {
 })
 
 // ===========================================================================
-// 5. R2-H-10 / H-16: Injection fingerprint oracle
+// 5. R2-H-10 / H-16: Error-only injection evidence
 // ===========================================================================
 
-describe('R2-H-10 / H-16: injection fingerprint hardening', () => {
+describe('R2-H-10 / H-16: rejection of error-only injection evidence', () => {
   const cleanGetControl = makeStep({
     id: 'ctl', arm: 'control', method: 'GET', route: '/api/search', pathAndQuery: '/api/search?q=books',
     status: 200, json: { results: [] }, body: '{"results":[]}',
@@ -537,7 +535,8 @@ describe('R2-H-10 / H-16: injection fingerprint hardening', () => {
       'Rendered with Handlebars and Mustache templates',
     ]
     for (const body of defensiveBodies) {
-      assert.equal(matchInjectionFingerprint(body), null, `defensive string should not match: ${body}`)
+      const probe = makeStep({ id: 'defensive-refusal', arm: 'probe', status: 400, body })
+      assert.equal(assessInjectionImpact({ impactClass: 'injection', steps: [probe] }).satisfied, false)
     }
   })
 
@@ -609,9 +608,8 @@ describe('R2-H-10 / H-16: injection fingerprint hardening', () => {
     const escapeEcho = makeStep({ id: 's1', arm: 'probe', method: 'GET', route: '/api/search', pathAndQuery: "/api/search?q=unterminated%20quoted%20string%20'a'", status: 400, body: "Invalid: unterminated quoted string \\'a\\'" })
     const truncEcho = makeStep({ id: 't1', arm: 'probe', method: 'GET', route: '/api/search', pathAndQuery: '/api/search?q=prefix_SQLITE_ERROR_very_long_tail_123456', status: 400, body: 'Invalid: prefix_SQLITE_ERROR...' })
     for (const step of [upperEcho, entityEcho, escapeEcho, truncEcho]) {
-      assert.equal(matchStrippedInjectionFingerprint(step, 'sqli'), null, `echo should be stripped for ${step.id}`)
       assert.equal(assessInjectionImpact({ impactClass: 'injection', steps: [cleanGetControl, step], injection: { family: 'sqli' } }).satisfied, false)
-      assert.equal(assessStatusOnlyDivergence([cleanGetControl, step]).fingerprint, null)
+      assert.equal(assessStatusOnlyDivergence([cleanGetControl, step]).statusOnly, true)
     }
   })
 
@@ -635,7 +633,7 @@ describe('R2-H-10 / H-16: injection fingerprint hardening', () => {
       steps: [cleanGetControl, genuineProbe],
       injection: { family: 'sqli' },
     })
-    assert.equal(aligned.satisfied, true, aligned.reason)
+    assert.equal(aligned.satisfied, false, aligned.reason)
   })
 })
 
