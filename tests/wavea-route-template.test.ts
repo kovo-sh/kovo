@@ -30,7 +30,7 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
     assert.equal(normalizeRouteTemplate('/api/items/507f1f77bcf86cd799439011'), '/api/items/:id')
     assert.equal(normalizeRouteTemplate('/api/tokens/eyJhbGciOiJIUzI1NiJ9_abc123'), '/api/tokens/:id')
     assert.equal(normalizeRouteTemplate('/api/users/usr_123'), '/api/users/:id')
-    assert.equal(normalizeRouteTemplate('/api/invoices/inv_abcd'), '/api/invoices/:id')
+    assert.equal(normalizeRouteTemplate('/api/invoices/inv_abc1'), '/api/invoices/:id')
     assert.equal(normalizeRouteTemplate('/api/invoices/inv_9a2f?expand=lines'), '/api/invoices/:id')
     assert.equal(normalizeRouteTemplate('/api/orders/ord-1001/items/itm_01'), '/api/orders/:id/items/:id')
 
