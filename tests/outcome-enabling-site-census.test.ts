@@ -201,6 +201,8 @@ const PINNED_CALL_SITES: Counts = {
   'src/server/kernel/oracles/intra-tenant-rbac-premises.ts::resolveAlive::foldOutcome': 1,
   'src/server/kernel/oracles/intra-tenant-rbac-premises.ts::validateDynamicSiblingDenial::foldOutcome': 1,
   'src/server/kernel/oracles/intra-tenant-rbac-premises.ts::validateServerPageGate::foldOutcome': 1,
+  'src/server/kernel/oracles/intra-tenant-rbac-principal.ts::guarded401DenialGap::foldOutcome': 1,
+  'src/server/kernel/oracles/intra-tenant-rbac-principal.ts::isWire401Denial::foldOutcome': 1,
   'src/server/kernel/oracles/protocol-state.ts::readView::decodeProtocolResponse': 1,
   'src/server/kernel/oracles/query-differential.ts::outcomes::foldOutcome': 1,
   'src/server/kernel/oracles/rotated-artifact-replay.ts::isCleanOk::foldOutcome': 1,
