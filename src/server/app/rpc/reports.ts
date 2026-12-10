@@ -1,14 +1,17 @@
 /** RPC handlers for report exports and remediation patch generation (`src/actions.ts`). */
 import { exportReportMarkdown } from '../../report-export.ts'
 import { exportReportSarif } from '../../sarif-export.ts'
+import { isZdrModeEnabled } from '../../redact.ts'
 import type { ActionContext } from '../action-context.ts'
 
+// Both report download surfaces redact under the same explicit ZDR mode (`KOVO_ZDR_MODE`); the persona/model keyring
+// is loaded fail-closed inside each exporter (`loadExportRedactionPolicy`).
 function downloadReportMarkdown({ store }: ActionContext, data: { runId: string; reportId: string }) {
-  return exportReportMarkdown(store(), data.runId, data.reportId)
+  return exportReportMarkdown(store(), data.runId, data.reportId, { zdr: isZdrModeEnabled() })
 }
 
 function exportSarif({ store }: ActionContext, data: { runId: string; reportId?: string }) {
-  const res = exportReportSarif(store(), data.runId, data.reportId)
+  const res = exportReportSarif(store(), data.runId, data.reportId, [], { zdr: isZdrModeEnabled() })
   return { filename: res.filename, content: res.content }
 }
 
