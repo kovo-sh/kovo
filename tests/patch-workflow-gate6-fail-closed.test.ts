@@ -132,7 +132,11 @@ test('malformed composite receipt withholds before any lab rebuild (no single-sp
   )
   assert.equal(st.finalStatus, 'withheld')
   assert.equal(st.dynamicRetestVerdict, 'skipped')
-  assert.match(st.dynamicRetestSummary ?? '', /composite proof from Gate-6 context is malformed/)
+  assert.ok(
+    st.dynamicRetestSummary?.startsWith(
+      'Dynamic fix retest failed: Gate-6 composite proof from Gate-6 context is malformed',
+    ),
+  )
   assert.equal(lab.rebuilds.length, 0)
   assert.equal(readFileSync(join(dir, 'src/guard.ts'), 'utf8'), VULN)
 })
@@ -202,9 +206,12 @@ test('rollback desync withholds and quarantines the patched lab target', async t
   assert.equal(st.reasonCode, 'rollback_desync')
   assert.deepEqual(lab.stops, ['run-g6-fc'])
   assert.ok(events.includes('lab.patch_rollback_quarantined'))
-  assert.match(
-    st.gates[5]?.detail ?? '',
-    /rollback desync.*docker build aborted.*lab target stopped \(quarantined\)/,
+  assert.equal(st.gates[5]?.detail, st.dynamicRetestSummary)
+  assert.ok(
+    st.dynamicRetestSummary?.endsWith(
+      'Gate-6 rollback desync: failed to revert live container to pre-trial state (docker build aborted)' +
+        '; lab target stopped (quarantined)',
+    ),
   )
   assert.equal(readFileSync(join(dir, 'src/guard.ts'), 'utf8'), VULN)
 })
