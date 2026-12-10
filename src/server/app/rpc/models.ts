@@ -15,7 +15,6 @@ import {
   checkModelConnection,
   deleteModelProfile,
   listModelProfiles,
-  publicModelSettings,
   saveModelProfile,
   setModelProfileEnabled,
 } from '../../runtime/llm/model-settings.ts'
@@ -38,10 +37,6 @@ import type { ActionContext } from '../action-context.ts'
 
 /** Validated wire payload: auto-limit fields stay absent so the runtime derives them per model. */
 type ProviderSettingsInput = z.output<typeof providerSettingsInput>
-
-function modelData() {
-  return publicModelSettings()
-}
 
 function listModels() {
   return listModelProfiles()
@@ -166,7 +161,6 @@ async function testCliBridgeHealth(data: { bridgeAddr: string; provider: CodeAud
 
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const modelsRpc = Object.freeze({
-  modelData,
   listModels,
   testModel,
   saveModel,
