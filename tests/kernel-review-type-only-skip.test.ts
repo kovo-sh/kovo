@@ -116,6 +116,30 @@ type ReviewCase = {
 }
 const REVIEW_CASES: ReviewCase[] = [
   {
+    name: 'unreferenced export removed whose initializer runs a call at load',
+    base: `${BASE}export const REGISTERED = gate('probe')\n`,
+    head: BASE,
+    why: 'removed variable initializer is not provably side-effect free',
+  },
+  {
+    name: 'unreferenced export removed whose object literal spreads (getter side effect)',
+    base: `${BASE}export const MERGED = { ...{ id: 'x' } }\n`,
+    head: BASE,
+    why: 'removed variable initializer is not provably side-effect free',
+  },
+  {
+    name: 'unreferenced class export removed',
+    base: `${BASE}export class Dead {\n  static x = gate(1)\n}\n`,
+    head: BASE,
+    why: 'class removal is not provably side-effect free',
+  },
+  {
+    name: 'unreferenced enum export removed whose member initializer calls',
+    base: `${BASE}export enum Lvl {\n  A = gate(1) ? 1 : 0,\n}\n`,
+    head: BASE,
+    why: 'removed enum member initializer is not provably side-effect free',
+  },
+  {
     name: '`enum` member added',
     head: edit('export interface Probe', 'export enum Level { A, B }\nexport interface Probe'),
   },
@@ -242,6 +266,13 @@ describe('emit-equivalence exemption table', () => {
       if (c.kind === 'behavioral') assert.ok(c.reason.includes(why ?? 'emitted JS'), c.reason)
     })
   }
+  test('SKIP: unreferenced exports with load-time-pure initializers removed', () => {
+    const pure =
+      "export const LIMIT = -5 as const\nexport const TABLE = { a: [1, 'b'], f: () => gate(1) }\n"
+    const c = classify(`${BASE}${pure}export enum Mode {\n  A = 1,\n  B,\n}\n`, BASE)
+    assert.equal(c.kind, 'dead-export', c.kind === 'behavioral' ? c.reason : '')
+    if (c.kind === 'dead-export') assert.deepEqual(c.exports.sort(), ['LIMIT', 'Mode', 'TABLE'])
+  })
 })
 
 function tmp(t: TestContext): string {
@@ -288,7 +319,7 @@ describe('check-kernel-review CLI wiring (real git, real process)', () => {
     assert.equal(skip.status, 0, skip.stderr)
     const res = JSON.parse(skip.stdout)
     assert.deepEqual(res.typeOnlyEquivalentFiles, [K])
-    assert.deepEqual(res.deadExportDeletionFiles, [BETA])
+    assert.deepEqual(res.deadExportDeletions, [{ file: BETA, exports: ['unusedHelper'] }])
     assert.deepEqual(res.kernelFilesTouched, [])
     const text = spawnSync(
       process.execPath,
@@ -296,6 +327,7 @@ describe('check-kernel-review CLI wiring (real git, real process)', () => {
       { encoding: 'utf8' },
     )
     assert.match(text.stdout, /type-only emit-equivalent.*dead-export deletion.*no review required/)
+    assert.match(text.stdout, /beta\.ts \(unusedHelper\)/)
 
     write(GAMMA, 'export function gamma(n: number): boolean {\n  return n >= 0\n}\n')
     git('commit', '-qam', 'feat: widen gamma')
@@ -304,5 +336,17 @@ describe('check-kernel-review CLI wiring (real git, real process)', () => {
     const gated = JSON.parse(review.stdout)
     assert.deepEqual(gated.kernelFilesTouched, [GAMMA])
     assert.deepEqual(gated.typeOnlyEquivalentFiles, [K])
+    assert.equal(gated.emitEquivalenceFailures?.[0]?.file, GAMMA)
+    const failText = spawnSync(
+      process.execPath,
+      [KERNEL_REVIEW_CLI, '--root', repo, '--base', 'main'],
+      {
+        encoding: 'utf8',
+      },
+    )
+    assert.match(
+      failText.stderr,
+      /not emit-exempt, src\/server\/kernel\/gamma\.ts: type-only: emitted JS/,
+    )
   })
 })

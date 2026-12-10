@@ -164,7 +164,9 @@ export interface KernelReviewEvalResult {
   /** Touched kernel files whose emitted JS is token-identical (type-space-only edit); exempt from review. */
   typeOnlyEquivalentFiles?: string[]
   /** Touched kernel files that only drop exports with 0 TS-LS references and no dynamic access path; exempt. */
-  deadExportDeletionFiles?: string[]
+  deadExportDeletions?: Array<{ file: string; exports: string[] }>
+  /** Why each still-behavioral kernel file did not qualify for the emit-equivalence exemptions. */
+  emitEquivalenceFailures?: Array<{ file: string; reason: string }>
   kernelMove?: KernelMoveInfo | null
   /** Kernel-move verification failures (present when the trailer was given but did not verify). */
   kernelMoveFailures?: string[]
@@ -619,11 +621,11 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     kernelFiles: formatSplit.behavioral,
   })
   const kernelFilesTouched = emitSplit.behavioral
-  const deadFiles = emitSplit.deadExportDeletion.map(d => d.file)
   const fmtEq = {
     ...(formatSplit.formatEquivalent.length ? { formatEquivalentFiles: formatSplit.formatEquivalent } : {}),
     ...(emitSplit.typeOnlyEquivalent.length ? { typeOnlyEquivalentFiles: emitSplit.typeOnlyEquivalent } : {}),
-    ...(deadFiles.length ? { deadExportDeletionFiles: deadFiles } : {}),
+    ...(emitSplit.deadExportDeletion.length ? { deadExportDeletions: emitSplit.deadExportDeletion } : {}),
+    ...(emitSplit.failures.length ? { emitEquivalenceFailures: emitSplit.failures } : {}),
   }
   const sourceLabel = opts.sourceLabel ?? 'diff'
 
@@ -1309,7 +1311,7 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   const exempt = ([
     ['format-equivalent', fmtEqFiles, 'head === pinned oxfmt(base) + strict AST'],
     ['type-only emit-equivalent', result.typeOnlyEquivalentFiles ?? [], 'emitted JS token-identical'],
-    ['dead-export deletion', result.deadExportDeletionFiles ?? [], '0 TS-LS references, no dynamic access'],
+    ['dead-export deletion', (result.deadExportDeletions ?? []).map(d => `${d.file} (${d.exports.join(', ')})`), '0 TS-LS references, no dynamic access'],
   ] as const).filter(([, files]) => files.length > 0)
   if (!result.required && exempt.length > 0) {
     const proofs = exempt.map(([label, files, proof]) => `${files.length} kernel file(s) ${label}: ${proof}`).join('; ')
@@ -1340,6 +1342,7 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   const lines = [
     `check-kernel-review [${result.sourceLabel}]: FAIL (${result.kernelFilesTouched.length} confirmation-kernel file(s) touched: ${result.kernelFilesTouched.join(', ')}):`,
     ...exempt.map(([label, files]) => `  (exempt, ${label}: ${files.join(', ')})`),
+    ...(result.emitEquivalenceFailures ?? []).map(f => `  (not emit-exempt, ${f.file}: ${f.reason})`),
   ]
   for (const v of result.violations) {
     lines.push(`  - ${v}`)

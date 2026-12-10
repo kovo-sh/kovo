@@ -13,7 +13,8 @@
  *
  * Every doubt keeps the file BEHAVIORAL (normal review): no base ref, a non-`M` status, a non-TS file, a
  * `tsconfig.json` / kernel-manifest edit in range, any diagnostic on either side, an unsupported export shape,
- * or an incomplete reference resolution.
+ * a removed declaration that is not provably load-time pure (initializer calls, classes, ...), or an incomplete
+ * reference resolution.
  */
 import { spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
@@ -184,6 +185,82 @@ function topLevelNames(sf: ts.SourceFile): Set<string> {
   return names
 }
 
+/**
+ * Load-time purity of an expression: evaluating it runs no user code and cannot throw. Fail closed —
+ * identifiers (TDZ / ReferenceError / getters), calls, `new`, spreads, computed keys and template
+ * substitutions are all impure. Function / arrow bodies only run when called.
+ */
+function isPureExpression(e: ts.Expression): boolean {
+  if (
+    ts.isStringLiteral(e) ||
+    ts.isNumericLiteral(e) ||
+    ts.isBigIntLiteral(e) ||
+    ts.isNoSubstitutionTemplateLiteral(e) ||
+    ts.isRegularExpressionLiteral(e) ||
+    ts.isArrowFunction(e) ||
+    ts.isFunctionExpression(e)
+  ) {
+    return true
+  }
+  const k = e.kind
+  if (k === ts.SyntaxKind.TrueKeyword || k === ts.SyntaxKind.FalseKeyword) return true
+  if (k === ts.SyntaxKind.NullKeyword) return true
+  if (
+    ts.isParenthesizedExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isSatisfiesExpression(e) ||
+    ts.isNonNullExpression(e) ||
+    ts.isTypeAssertionExpression(e)
+  ) {
+    return isPureExpression(e.expression)
+  }
+  if (ts.isPrefixUnaryExpression(e)) {
+    const numeric = ts.isNumericLiteral(e.operand) || ts.isBigIntLiteral(e.operand)
+    return (
+      numeric && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)
+    )
+  }
+  if (ts.isArrayLiteralExpression(e)) {
+    return e.elements.every(
+      el => !ts.isSpreadElement(el) && !ts.isOmittedExpression(el) && isPureExpression(el),
+    )
+  }
+  if (ts.isObjectLiteralExpression(e)) {
+    return e.properties.every(p => {
+      if (!p.name || ts.isComputedPropertyName(p.name)) return false
+      if (ts.isPropertyAssignment(p)) return isPureExpression(p.initializer)
+      return (
+        ts.isMethodDeclaration(p) ||
+        ts.isGetAccessorDeclaration(p) ||
+        ts.isSetAccessorDeclaration(p)
+      )
+    })
+  }
+  return false
+}
+
+/**
+ * Removing a top-level statement is behavior-neutral only if it runs nothing at module load. `null` = pure;
+ * otherwise the reason it is not provably side-effect free (classes always fail closed: decorators, static
+ * blocks / initializers, computed keys and `extends` expressions all evaluate at load).
+ */
+function impureRemovalReason(s: ts.Statement): string | null {
+  if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s) || ts.isFunctionDeclaration(s))
+    return null
+  if (ts.isVariableStatement(s)) {
+    const pure = s.declarationList.declarations.every(
+      d => !d.initializer || isPureExpression(d.initializer),
+    )
+    return pure ? null : 'removed variable initializer is not provably side-effect free'
+  }
+  if (ts.isEnumDeclaration(s)) {
+    const pure = s.members.every(m => !m.initializer || isPureExpression(m.initializer))
+    return pure ? null : 'removed enum member initializer is not provably side-effect free'
+  }
+  if (ts.isClassDeclaration(s)) return 'class removal is not provably side-effect free'
+  return 'unsupported removed declaration shape'
+}
+
 const scriptKind = (file: string): ts.ScriptKind =>
   /\.tsx$/i.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
 
@@ -220,6 +297,8 @@ export function deadExportDeletionCandidate(
     if (hit.length === 0) continue
     if (hit.length !== names.length)
       return { ok: false, reason: 'partially removed variable statement' }
+    const impure = impureRemovalReason(s)
+    if (impure) return { ok: false, reason: impure }
     const span: [number, number] = [s.getStart(baseSf), s.end]
     cuts.push(span)
     for (const n of hit) {
