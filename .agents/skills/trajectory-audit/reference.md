@@ -33,16 +33,60 @@ Include this hard rule in every brief: _Do NOT propose another incremental seam 
 or reject-code fix on the current pipeline. Proposals that do are discarded._
 
 1. **Local optimum?** Are we hill-climbing a local optimum? What structural evidence proves/refutes it (recall slope vs. LOC slope, AuthZ vs. non-AuthZ divergence, `--no-llm` vs. `agentic` gap, `$/finding` trend)?
-2. **Clean-slate challenger.** Keeping ONLY the untouched R3-05 Confirmation Kernel (`src/server/kernel/`), `KovoScanRuntime` (`src/server/app/kovo-scan-runtime-adapter.ts`), and today's base models, what 10× simpler challenger architecture could leapfrog recall and cost?
+2. **Clean-slate challenger.** Keeping ONLY the untouched R3-05 Confirmation Kernel (`src/server/kernel/`), `KovoScanRuntime` (`src/server/core/ports/kovo-scan-runtime.ts`), and today's base models, what 10× simpler challenger architecture could leapfrog recall and cost?
 3. **Cheapest falsifying experiment.** What smallest quarantined experiment under `src/server/experiments/<name>/` (registered in `src/server/experiments/registry.ts`, running on `KovoScanRuntime`), gated by `scripts/experiment-smoke.ts` First-Contact Liveness smoke and raced head-to-head against `default` via `scripts/arena-race.ts` (strict clean-twin veto), would falsify the challenger? State pass/fail criterion on north-star.
 4. **Deletion plan.** If the challenger wins, which legacy middle-layer subsystems (`verify/`, `discovery/`, `engine/`, `orchestration/`) get deleted, and in what order?
+
+### 5-Seat, 4-Family Dispatch & Dual-Register Framing
+
+- **Dual-register framing ([`council-plan/reference.md` §3](../council-plan/reference.md#3-dual-register-framing-by-model-family)):** keep the Step 1 snapshot and 4 questions 100% byte-identical across all 5 seats. Gemini seats (`ta<N>-carbon`, `ta<N>-neon`) use security-researcher framing; Claude + Astra seats (`ta<N>-opus`, `ta<N>-fable`, `ta<N>-astra`) use neutral systems-engineering/QA framing with anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`) passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)) and end with _"print your complete 4-question markdown response as your final stdout answer"_.
+- **Claude + Mandatory Astra (`scratch/trajectory-audit-<slug>.jobs.json`):** dispatch all three in **ONE** `scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/trajectory-audit-<slug>.jobs.json" --pool remote --timeout-sec 3600` call (`--mode research` never merges; never pass `--fallback-model`). Mixed `--dag --pool remote` automatically splits `ta<N>-astra` into a sibling `local` (`serviceTier: "priority"`) batch while `ta<N>-opus` + `ta<N>-fable` run on `--pool remote`:
+
+```json
+[
+  {
+    "stream": "ta<N>-opus",
+    "model": "opus",
+    "mode": "research",
+    "promptFile": "trajectory-audit-<slug>-opus.prompt.md",
+    "out": "trajectory-audit-<slug>-opus.md"
+  },
+  {
+    "stream": "ta<N>-fable",
+    "model": "fable",
+    "mode": "research",
+    "promptFile": "trajectory-audit-<slug>-fable.prompt.md",
+    "out": "trajectory-audit-<slug>-fable.md"
+  },
+  {
+    "stream": "ta<N>-astra",
+    "model": "astra",
+    "mode": "research",
+    "promptFile": "trajectory-audit-<slug>-astra.prompt.md",
+    "out": "trajectory-audit-<slug>-astra.md"
+  }
+]
+```
+
+- **Gemini Parallel Spawns (always seated regardless of quota):** in the same turn, spawn both read-only seats (`workspace="inherit"`, zero repo edits):
+  - `swarm(action="add", workspace="inherit", name="ta<N>-carbon", model="gemini-4-carbon-high", ...)` → writes ONLY `scratch/trajectory-audit-<slug>-carbon.md`
+  - `swarm(action="add", workspace="inherit", name="ta<N>-neon", model="gemini-4-neon-xhigh", ...)` (fallback `gemini-4-neon-high`) → writes ONLY `scratch/trajectory-audit-<slug>-neon.md`
+  - Kill each via `swarm(action="kill", ...)` as soon as its file lands. Retry any failed seat once; only drop if the retry fails, and note honestly in provenance.
 
 ## 4. Step 3 — Artifact Template, Ledger Commands & Human-Gated Card
 
 Write `<artifactDir>/trajectory-audit-<slug>.md` with:
 
-- **Provenance header:** seat models, snapshot path, gate `trajectoryAudit.reasons` + `evidence`.
-- **Triangulation matrix:** rows Q1–Q4 × 3 seats + `Agreement` (`3/3`, `2/3`, `split`) + strongest structural evidence.
+- **Provenance header:** exact models and proposal links for all 5 seats — `ta<N>-opus` (`claude-opus-5-5`), `ta<N>-fable` (`claude-fable-5-2`), `ta<N>-astra` (`gpt-6.2-astra`, `local`, `priority`), `ta<N>-carbon` (`gemini-4-carbon-high`), `ta<N>-neon` (`gemini-4-neon-xhigh` / fallback `gemini-4-neon-high`) — any retry/fallback/missing seat, snapshot path, and gate `trajectoryAudit.reasons` + `evidence`.
+- **Triangulation matrix (5 seats across 4 families):** rows Q1–Q4 × all 5 seats (`Opus | Fable | Astra | Carbon | Neon`) + `Agreement` (`5/5`, `4/5`, `3/5`, `split`, noting same-family vs. cross-family agreement) + strongest structural evidence:
+
+| Question                    | Opus | Fable | Astra | Carbon | Neon | Agreement | Strongest Structural Evidence |
+| :-------------------------- | :--- | :---- | :---- | :----- | :--- | :-------- | :---------------------------- |
+| Q1 · Local optimum?         |      |       |       |        |      |           |                               |
+| Q2 · Clean-slate challenger |      |       |       |        |      |           |                               |
+| Q3 · Falsifying experiment  |      |       |       |        |      |           |                               |
+| Q4 · Deletion plan          |      |       |       |        |      |           |                               |
+
 - **Challenger shortlist:** experiment dir, smoke + arena gate, falsification criterion (`0.0%` clean-twin FP, `--no-llm` and `agentic`).
 - **Deletion map:** legacy subsystems retired if challenger wins.
 
