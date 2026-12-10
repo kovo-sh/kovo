@@ -62,9 +62,10 @@ describe('kovo-run --args / --dry-run grammar', () => {
     assert.deepEqual(parseKovoRunArgv(['--args', '{"base":"/v","n":2}']), {
       args: { base: '/v', n: 2 },
       dryRun: false,
+      json: false,
     })
     const prove = parseKovoRunArgv(['--prove', 'bola', '--dry-run', '--args={"k":[1]}'])
-    assert.deepEqual(prove, { prove: 'bola', args: { k: [1] }, dryRun: true })
+    assert.deepEqual(prove, { prove: 'bola', args: { k: [1] }, dryRun: true, json: false })
     for (const [argv, why] of [
       [['--args', '[1,2]'], /must be one JSON object.*an array/],
       [['--args', 'null'], /got null/],
@@ -162,7 +163,7 @@ describe('first-miss zero-turn recipe card', () => {
     assert.equal(ready.exitCode, 0)
     assert.equal((JSON.parse(ready.text) as { ready: boolean }).ready, true)
     const gaps = renderProveRun(req, out('dry_run_contract_gaps'), new KovoRunRecipeCards())
-    assert.equal(gaps.exitCode, 1)
+    assert.equal(gaps.exitCode, 2, 'contract gaps are a preflight refusal: 0 requests sent')
     assert.match(gaps.recipe ?? '', /--prove cross_tenant_read --mode read/)
   })
 })
@@ -248,7 +249,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       assert.match(exploreOut!, /return: "\/fixture-a"/)
       const sentByExplore = sends
       assert.equal(sentByExplore, 0, 'the explore script returned without a request')
-      assert.match(dryOut!, /^exit=[01]\n/)
+      assert.match(dryOut!, /^exit=[02]\n/)
       const dry = JSON.parse(dryOut!.slice(dryOut!.indexOf('\n') + 1)) as {
         dryRun: boolean
         checklist: string[]

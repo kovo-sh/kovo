@@ -301,6 +301,7 @@ export class CodingProveHost {
         failedStage: reasonCode,
         reasonCode,
         hint,
+        preflightRefused: true,
       },
     })
     if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {

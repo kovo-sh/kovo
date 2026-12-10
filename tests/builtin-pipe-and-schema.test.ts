@@ -144,18 +144,26 @@ for (const mounted of [false, true]) {
   })
 }
 
-test('preserves builtin errors without invoking the filter', async () => {
+test('pipefail: a failing builtin still feeds the filter and keeps its own exit', async () => {
   const failure = { exitCode: 2, text: 'builtin usage error' }
+  const filtered: string[] = []
   assert.deepEqual(
-    await bashCall('kovo-board list | rg foo', {
+    await bashCall('kovo-board list | rg usage', {
       kovoRun: async () => assert.fail('unexpected run call'),
       kovoBoard: () => failure,
-      shell: async () => assert.fail('unexpected filter call'),
-      pipeBuiltin: async () => assert.fail('unexpected filter call'),
+      shell: async () => assert.fail('a builtin pipe never reaches the shell handler'),
+      pipeBuiltin: async out => {
+        filtered.push(out)
+        return { exitCode: 0, text: out }
+      },
       counter: () => {},
     }),
-    failure,
+    {
+      exitCode: 2,
+      text: 'builtin usage error\n[pipefail] kovo-board exited 2; its full output is in last-run.out',
+    },
   )
+  assert.deepEqual(filtered, ['builtin usage error'])
 })
 
 test('the bash schema advertises the container analysis tools and live HTTP route', () => {

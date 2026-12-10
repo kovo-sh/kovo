@@ -16,7 +16,7 @@ import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
-import { renderKovoRunProveArgs } from './kovo-run-render.ts'
+import { renderKovoRunDiscoveryLine, renderKovoRunProveArgs } from './kovo-run-render.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
@@ -30,7 +30,7 @@ export interface CodingSwarmToolHandlers {
   kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
   /** Every non-builtin command (`argv` is the parsed `command`). */
   shell(command: string, argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
-  /** A successful builtin's exact output piped through one validated stdin-only filter (`parsed.pipeArgv`). */
+  /** A builtin's exact non-empty output (any exit) piped through one validated stdin-only filter (`pipeArgv`). */
   pipeBuiltin(output: string, filterArgv: readonly string[]): Promise<CodingSwarmToolOutput>
   counter(name: string): void
 }
@@ -47,8 +47,10 @@ const BASH_TOOL: SwarmLlmToolDef = {
       'Host builtins:',
       "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
       `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]   verdict (kernel-settled)`,
+      renderKovoRunDiscoveryLine(),
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
-      "Pipe successful builtin output to one stdin-only jq or rg filter in the workspace sandbox (for example `| rg '200'`).",
+      'Every kovo-run writes its full output to last-run.out; pipe builtin output to one stdin-only jq or rg filter',
+      "in the workspace sandbox (for example `| rg '200'`); pipefail: exit = builtin exit || filter exit.",
       'Builtin chaining, redirection and shell substitution are refused.',
       // Every tool named here is version-checked by worker/Dockerfile's final smoke RUN (static parity test).
       'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. ' +
@@ -121,14 +123,30 @@ async function dispatchBash(
       parsed.stdin,
       h,
     )
-    if (parsed.pipeTail === undefined || result.exitCode !== 0) return result
-    return h.pipeBuiltin(result.text, parsed.pipeArgv)
+    // pipefail: the filter runs whenever the builtin printed anything, a non-zero builtin exit included.
+    if (parsed.pipeTail === undefined || result.text.length === 0) return result
+    return pipefailOf(parsed.builtin, result, await h.pipeBuiltin(result.text, parsed.pipeArgv))
   }
   // Heredoc bodies are literal shell text (never argv): an apostrophe inside one is not an unbalanced quote.
   const argv = splitCommandLine(stripHeredocBodies(a.command.trim()))
   if (argv === null) return usageError('bash: unbalanced quotes')
   if (argv.length === 0) return usageError('bash: empty command')
   return h.shell(a.command, argv, a.stdin)
+}
+
+/**
+ * `set -o pipefail` over `builtin | filter`: exit = `builtinExit || filterExit`. A failing builtin's exit is named on
+ * one trailing line (the full output stays readable in `last-run.out`) so a filtered-away error is never silent.
+ */
+function pipefailOf(
+  builtin: string,
+  result: CodingSwarmToolOutput,
+  filtered: CodingSwarmToolOutput,
+): CodingSwarmToolOutput {
+  if (result.exitCode === 0) return filtered
+  const note = `[pipefail] ${builtin} exited ${result.exitCode}; its full output is in last-run.out`
+  const text = filtered.text.replace(/\n+$/, '')
+  return { exitCode: result.exitCode, text: text ? `${text}\n${note}` : note }
 }
 
 type BashArgs =

@@ -10,10 +10,11 @@
  *   - Run-shared plane: ONE host-written directory per run (`/kovo-shared` in every workspace, read-only) holding the
  *     browser wire index (`wire-index.jsonl`, appended by every worker's WireTap) and archived page bundles
  *     (`bundles/<sha12>.{js,html}`, written by `kovo.fetchPageBundles`), so any worker can `rg` every live client
- *     bundle the run fetched. Without a workspace it is host-only `<scratch>/shared` (host paths, like all scratch).
+ *     bundle the run fetched. Without a workspace it is host-only `<scratch>/shared` (host paths, like all scratch),
+ *     and the read-only fallback also serves the same `/kovo-shared/<file>` paths (incl. the generated `README.md`).
  *   - Generated SDK (`kovo.d.ts` + oracle `recipes.md`, `KOVO_SDK_DOCS`): read-only at `/kovo-sdk` in every workspace;
  *     without one the read-only fallback serves the same `/kovo-sdk/<file>` paths from the same table (mode parity).
- *   - Builtin pipes (`kovo-run ... | jq ...`): the builtin output lands in `last-run.out` and the filter reads it in the
+ *   - Builtin pipes (`kovo-run ... | jq ...`): EVERY builtin output lands in `last-run.out` and a filter reads it in the
  *     sandbox (`cat /kovo-scratch/last-run.out | <filter>`); without a mount it travels inline, bounded by the
  *     registered `MAX_SHELL_COMMAND_BYTES`.
  */
@@ -29,7 +30,8 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { ensureWorkerReadablePath } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
-import { KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
+import { KOVO_RUN_EXIT, KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
+import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import { renderSandboxResult, usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
 
 /** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
@@ -147,14 +149,16 @@ export class WorkerScratch {
   }
 
   /**
-   * Explore archive binding for `kernel.runExploreScript`: host write dir + rendered container dir, plus the run-shared
-   * plane (wire index + `bundles/`) the round's browser frames and fetched page bundles land in.
+   * Explore archive binding for `kernel.runExploreScript`: host write dir + rendered container dir, the run-shared
+   * plane (wire index + `bundles/`) the round's browser frames and fetched page bundles land in, and the script id
+   * (`r<N>`) the round's exchanges are archived under (`exchanges/r<N>-e<M>.body`).
    */
-  exploreArchive(): NonNullable<ExploreScriptInput['archive']> {
+  exploreArchive(runTag: string): NonNullable<ExploreScriptInput['archive']> {
     return {
       scratchDir: this.root,
       containerDir: this.shown(join(this.root, 'exchanges')),
       shared: { dir: this.shared.hostDir, containerDir: this.shared.mountedAt },
+      runTag,
     }
   }
 
@@ -167,12 +171,23 @@ export class WorkerScratch {
     return !this.mounted && isAbsolute(p) && within(KOVO_SDK_DIR, resolve(p))
   }
 
-  /** Paths only the host can serve (the read-only fallback): unmounted host scratch and the unmounted `/kovo-sdk`. */
+  /** Unmounted only: `/kovo-shared/<rel>` -> the host-only plane dir (`null` for any other path). */
+  private unmountedSharedHostPath(p: string): string | null {
+    if (this.mounted || !isAbsolute(p) || !within(KOVO_SHARED_DIR, resolve(p))) return null
+    return join(this.shared.hostDir, relative(KOVO_SHARED_DIR, resolve(p)))
+  }
+
+  /** Paths only the host can serve (the read-only fallback): unmounted scratch, `/kovo-sdk` and `/kovo-shared`. */
   servesHostSide(p: string): boolean {
-    return this.isHostPath(p) || this.isUnmountedSdkPath(p)
+    return this.isHostPath(p) || this.isUnmountedSdkPath(p) || this.unmountedSharedHostPath(p) !== null
   }
 
   private async readLines(p: string, start: number, end: number, repo: ReadOnlyRepo | null) {
+    const sharedPath = this.unmountedSharedHostPath(p)
+    if (sharedPath !== null) {
+      const text = await readSharedPlaneFile(this.shared.hostDir, sharedPath)
+      return text.split('\n').slice(start - 1, end).join('\n')
+    }
     if (this.isUnmountedSdkPath(p)) {
       const name = relative(KOVO_SDK_DIR, resolve(p))
       if (!Object.hasOwn(KOVO_SDK_DOCS, name)) throw new Error(`no such SDK doc: ${p}`)
@@ -226,6 +241,11 @@ export class WorkerScratch {
     }
     const listings: string[] = []
     for (const path of paths.length > 0 ? paths : ['.']) {
+      const sharedPath = this.unmountedSharedHostPath(path)
+      if (sharedPath !== null) {
+        listings.push((await listSharedPlaneDir(this.shared.hostDir, sharedPath)).join('\n'))
+        continue
+      }
       if (this.isUnmountedSdkPath(path)) {
         const name = relative(KOVO_SDK_DIR, resolve(path))
         if (name === '') listings.push(Object.keys(KOVO_SDK_DOCS).sort().join('\n'))
@@ -252,9 +272,35 @@ export class WorkerScratch {
   }
 
   /**
-   * Pipe a successful builtin's exact output through one stdin-only filter in the sandbox. The output is written to
-   * `last-run.out` first (readable afterwards); a mounted workspace reads it in place, otherwise it rides inline.
-   * `null` = no sandbox can run the filter.
+   * Stage a builtin's full output (any exit: confirmations, rejections, usage and host errors alike) as `last-run.out`,
+   * overwritten per call. Concurrent explore calls of one turn race last-writer-wins; a piped call runs alone
+   * (`codingSwarmCallScheduling`), so its filter always reads its own output.
+   */
+  async stageLastRun(output: string): Promise<void> {
+    const file = join(this.root, LAST_RUN_FILE)
+    await writeFile(file, output)
+    this.shareWithWorker(file)
+  }
+
+  /** Stage one `kovo-run` result (any exit) as `last-run.out`; an unwritable stage is a retryable host error (3). */
+  async stageKovoRun(
+    out: CodingSwarmToolOutput,
+    counter: (name: string) => void,
+  ): Promise<CodingSwarmToolOutput> {
+    try {
+      await this.stageLastRun(out.text)
+      return out
+    } catch (err) {
+      counter('kovo_run.last_run_stage_error')
+      const text = `${out.text}\nkovo-run: host error: ${errorSummary(err)}`
+      return { exitCode: KOVO_RUN_EXIT.hostError, text }
+    }
+  }
+
+  /**
+   * Pipe a builtin's exact output (any exit; the caller applies pipefail) through one stdin-only filter in the
+   * sandbox. The output is staged as `last-run.out` first (readable afterwards); a mounted workspace reads it in place,
+   * otherwise it rides inline. `null` = no sandbox can run the filter.
    */
   async pipeBuiltin(
     output: string,
@@ -264,8 +310,7 @@ export class WorkerScratch {
   ): Promise<CodingSwarmToolOutput | null> {
     if (!sandbox) return null
     const file = join(this.root, LAST_RUN_FILE)
-    await writeFile(file, output)
-    this.shareWithWorker(file)
+    await this.stageLastRun(output)
     const filter = filterArgv.map(quotePosixShellArg).join(' ')
     let source = `cat ${quotePosixShellArg(this.shown(file))}`
     if (!mounted) {
