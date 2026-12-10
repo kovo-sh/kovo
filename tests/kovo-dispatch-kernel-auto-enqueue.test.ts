@@ -164,16 +164,12 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
       assert.match(h.err.join(''), /MERGE_DEFERRED job=feat branch=agents\/feat/)
     })
 
-    test(`${label} -> pre-enqueue check, then the direct merge-stream call (no merge train)`, async t => {
+    test(`${label} -> pre-enqueue check, then fails closed without a merge train (deferMerge=false)`, async t => {
       const h = await jobDone(t, { review: () => review, autoMerge: true, deferMerge: false })
-      assert.equal(await h.run, 0)
-      const result = h.readResult()
-      assert.equal(result.exit, 0, h.err.join(''))
-      assert.equal(result.mergePending, undefined)
-      assert.equal(h.seen.length, 4, h.seen.join('\n'))
-      assert.deepEqual(h.seen.slice(0, 3), ['oxfmt', 'review', 'pre-enqueue'])
-      assert.equal(h.seen[3], `spawn:${rs.buildMergeCommand('agents/feat').join(' ')}`)
-      assert.equal(result.merge.exit, 0)
+      await assert.rejects(h.run, /no merge train/)
+      assert.equal(h.readResult(), null, 'no result file: settles as job-done-hook-failed')
+      assert.deepEqual(h.seen, ['oxfmt', 'review', 'pre-enqueue'])
+      assert.equal(enqueued(h.seen), false)
     })
   }
 
