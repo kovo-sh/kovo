@@ -143,7 +143,14 @@ function codeOperandSlot(prefix: string, suffix: string, clock: boolean): boolea
     return clock ? WORD_END_RE.test(lead) : commandPosition(lead)
   }
   if (lead.endsWith(',')) return insideCall(lead)
-  if (/[+-]$/u.test(lead)) return /[\p{L}\p{N}_)] *[+-]$/u.test(lead)
+  if (/[+-]$/u.test(lead)) {
+    // A numeral left operand (`[0-2]`, `(1-2)` ranges / intervals) is data unless inside a call (`sleep(1+2)`).
+    const left = lead.slice(0, -1).replace(/ +$/u, '')
+    let k = left.length
+    while (k > 0 && WORD_END_RE.test(left[k - 1]!)) k -= 1
+    const word = left.slice(k)
+    return left.endsWith(')') || (word !== '' && (/[\p{L}_]/u.test(word) || insideCall(lead)))
+  }
   if (lead.endsWith('(')) return WORD_END_RE.test(lead.slice(0, -1))
   return commandPosition(lead)
 }

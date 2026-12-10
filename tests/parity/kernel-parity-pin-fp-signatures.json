@@ -330,6 +330,7 @@
     "r3-05-bool-array-malformed-index-decoy-fp",
     "r3-05-bool-array-object-index-confusion-fp",
     "r3-05-bool-array-raw-body-bigint-collapse-fp",
+    "r305-review-timing-dose-numeral-range-slot",
     "r305-review-timing-dose-structured-frame-delay",
     "sqli-boolean-body-param-fp"
   ],

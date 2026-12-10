@@ -6,7 +6,7 @@
     "maxFileBytes": 45056
   },
   "totals": {
-    "totalBytes": 2959943,
+    "totalBytes": 2960283,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -413,7 +413,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/timing-dose.ts": {
-      "bytes": 21885,
+      "bytes": 22225,
       "longLines": 0,
       "maxLineLength": 114,
       "is2xxCopies": 0,

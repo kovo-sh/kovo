@@ -31,8 +31,12 @@ interface TimingCase {
   covers: { files: string[] }
   c13TimingPins: TimingPin[]
 }
-/** FP-03 case + the R3-05 reviewer's structured-frame bypass case (both rejecting `fp` corpus cases). */
-const CASES = ['c47-fp03-documented-wait-ms', 'r305-review-timing-dose-structured-frame-delay'].map(
+/** FP-03 case + the R3-05 reviewers' structured-frame and numeral-range bypass cases (rejecting `fp` cases). */
+const CASES = [
+  'c47-fp03-documented-wait-ms',
+  'r305-review-timing-dose-structured-frame-delay',
+  'r305-review-timing-dose-numeral-range-slot',
+].map(
   id =>
     JSON.parse(
       readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
