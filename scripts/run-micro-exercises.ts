@@ -53,7 +53,7 @@ import {
 import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from './benchmark-realistic.ts'
 import { formatLiveConfirmed } from './lib/arena-cell-tick.ts'
 import * as grad from './lib/micro-exercise-graduation.ts'
-import { confirmedTwinFailure, persistedTwinScore } from './lib/micro-exercise-persisted.ts'
+import * as persist from './lib/micro-exercise-persisted.ts'
 import { type ProcessGroupSet, withProcessGroupTeardown } from './lib/process-group-reaper.mts'
 import {
   attemptTap,
@@ -127,8 +127,10 @@ export interface MicroCellScore {
   readonly runId: string
   readonly stopReason: RunCellResult['stopReason']
   readonly error: string | null
-  /** Distinct host-persisted confirmed findings (`persistedTwinScore`); the ONLY scored count. */
-  readonly confirmedCount: number
+  /** Distinct host-persisted confirmed findings (`persistedTwinScore`), or explicitly unknown; the ONLY TP basis. */
+  readonly persisted: persist.PersistedConfirmations
+  /** Host-kernel confirmed proves streamed by the cell; an unknown clean twin with >= 1 is an FP, never TN. */
+  readonly streamedConfirms: number
   /** Diagnostic only: the engine's self-reported confirmed count; `null` when the engine reported none. */
   readonly engineReportedConfirmed: number | null
   /** Diagnostic only: the engine's per-oracle split (never a TP basis; `onTarget` also needs a persisted TP). */
@@ -143,7 +145,7 @@ export interface MicroCellScore {
   readonly earlyStopped: boolean
   /** Seconds from cell start to the first host-kernel confirmation; `null` when none. */
   readonly timeToConfirmSec: number | null
-  /** The engine-reported confirmed count disagreed with the host-persisted `confirmedCount` (diagnostic only). */
+  /** The engine-reported confirmed count disagreed with the measured `persisted` count (diagnostic only). */
   readonly confirmCountMismatch: boolean
   /** Ordered submission accounting folded from every settlement the cell reported (never `confirmations`). */
   readonly attempts: MicroAttemptTelemetry
@@ -153,7 +155,7 @@ export interface MicroCellScore {
 /** What one twin runner reports; the sweep adds the early-stop, reconciliation and attempt-ledger fields. */
 export type MicroTwinResult = Omit<
   MicroCellScore,
-  'earlyStopped' | 'timeToConfirmSec' | 'confirmCountMismatch' | 'attempts'
+  'earlyStopped' | 'timeToConfirmSec' | 'confirmCountMismatch' | 'attempts' | 'streamedConfirms'
 >
 
 export interface MicroExerciseScore {
@@ -162,9 +164,9 @@ export interface MicroExerciseScore {
   readonly expectedOracles: readonly string[]
   readonly vuln: MicroCellScore
   readonly clean: MicroCellScore
-  /** The vuln twin confirmed >= 1 finding. */
+  /** The vuln twin has >= 1 MEASURED persisted finding (an unknown count is never a TP). */
   readonly truePositive: boolean
-  /** The clean twin confirmed >= 1 finding (0-FP invariant breach). */
+  /** The clean twin has >= 1 persisted finding, or an unknown count after a streamed confirmation (0-FP breach). */
   readonly falsePositive: boolean
   /** A vuln confirmation landed under an expected oracle id; `null` when the exercise declares none. */
   readonly onTarget: boolean | null
@@ -374,15 +376,16 @@ function scoreExercise(
   elapsedSec: number,
 ): MicroExerciseScore {
   const fired = Object.entries(vuln.confirmedByOracle).filter(([, n]) => n > 0)
-  const hit = vuln.confirmedCount > 0 && fired.some(([o]) => ex.expectedOracles.includes(o))
+  const truePositive = persist.vulnTwinConfirmed(vuln)
+  const hit = truePositive && fired.some(([o]) => ex.expectedOracles.includes(o))
   return {
     id: ex.id,
     shape: ex.shape,
     expectedOracles: ex.expectedOracles,
     vuln,
     clean,
-    truePositive: vuln.confirmedCount > 0,
-    falsePositive: clean.confirmedCount > 0,
+    truePositive,
+    falsePositive: persist.cleanTwinConfirmed(clean),
     onTarget: ex.expectedOracles.length === 0 ? null : hit,
     elapsedSec,
   }
@@ -423,13 +426,16 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
       }
       const result = await input.runTwin(ex, mode, ctl).catch((err: unknown) => {
         if (streamedConfirms === 0) throw err // nothing observed: the failure surfaces as-is
-        return confirmedTwinFailure(mode, err, streamedConfirms, now() - t0)
+        return persist.confirmedTwinFailure(mode, err, streamedConfirms, now() - t0)
       })
       const ttc = confirmedAt === null ? null : (confirmedAt - t0) / 1000
-      const engineCount = result.engineReportedConfirmed
       return {
         ...result,
-        confirmCountMismatch: engineCount !== null && engineCount !== result.confirmedCount,
+        streamedConfirms,
+        confirmCountMismatch: persist.engineCountMismatch(
+          result.engineReportedConfirmed,
+          result.persisted,
+        ),
         earlyStopped: stop.signal.aborted,
         timeToConfirmSec: ttc,
         attempts: foldAttempts(events, ex.expectedOracles),
@@ -559,7 +565,10 @@ function engineTwinRunner(
       return {
         mode,
         runId: r.runId,
-        ...persistedTwinScore(r, { engineId: codingSwarmEngine.id, target: `${ex.id}.${mode}` }),
+        ...persist.persistedTwinScore(r, {
+          engineId: codingSwarmEngine.id,
+          target: `${ex.id}.${mode}`,
+        }),
         confirmedByOracle: r.engine?.confirmedByOracle ?? {},
         terminalMetrics: r.terminalMetrics,
         spendUsd: r.spendUsd,

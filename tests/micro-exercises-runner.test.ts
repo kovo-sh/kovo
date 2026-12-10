@@ -109,7 +109,7 @@ function stubResult(mode: ExerciseMode, confirmed: number, durationMs: number): 
     runId: `run-${randomUUID()}`,
     stopReason: 'completed',
     error: null,
-    confirmedCount: confirmed,
+    persisted: { kind: 'measured', count: confirmed },
     engineReportedConfirmed: confirmed,
     confirmedByOracle: confirmed > 0 ? { file_boundary: confirmed } : {},
     terminalMetrics: { kind: 'unavailable', reason: 'stub twin' },
@@ -299,7 +299,7 @@ describe('honest attempt-order telemetry (Rung 1)', () => {
       preflightRejectCount: 1,
       helpCallsCount: 1,
     })
-    assert.equal(score!.vuln.confirmedCount, 1)
+    assert.deepEqual(score!.vuln.persisted, { kind: 'measured', count: 1 })
     assert.equal(live.length, 1, 'only the confirmation streams a [LIVE_CONFIRMED] line')
     assert.equal(score!.clean.attempts.totalProveAttempts, 0)
     assert.equal(score!.clean.attempts.provesToFirstExpectedConfirm, null)
@@ -707,7 +707,7 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
     )
     assert.equal(
       attempts.totalProveAttempts - attempts.rejectedProveAttempts > 0,
-      card.exercises[0]!.vuln.confirmedCount > 0,
+      card.exercises[0]!.truePositive,
       'confirmations come out of the same ordered prove ledger',
     )
     assert.match(r.out, /^proves \d+ \(rejected \d+\) .* sandbox_api_misuse \d+ /m)

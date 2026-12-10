@@ -4,13 +4,17 @@
  * count, or `scorecard confirmed + surviving snapshot findings`. Unknown persisted counts fail closed (no credit).
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { RunCellResult } from '../src/server/app/run-cell.ts'
 import {
   CONFIRMED_FINDINGS_UNKNOWN,
   persistedTwinScore,
 } from '../scripts/lib/micro-exercise-persisted.ts'
-import { buildScorecard } from '../scripts/lib/micro-exercise-scorecard.ts'
+import { applyOutcome, readLedger } from '../scripts/lib/micro-exercise-graduation.ts'
+import { buildScorecard, renderScorecard } from '../scripts/lib/micro-exercise-scorecard.ts'
 import {
   microDoneRecord,
   runMicroSweep,
@@ -89,7 +93,7 @@ describe('micro cells score distinct persisted findings', () => {
         clean: { proves: 0, engine: 0, persisted: 0 },
       }),
     )
-    assert.equal(score.vuln.confirmedCount, 1)
+    assert.deepEqual(score.vuln.persisted, { kind: 'measured', count: 1 })
     assert.equal(score.vuln.engineReportedConfirmed, 2)
     assert.equal(score.vuln.confirmCountMismatch, true)
     assert.equal(score.truePositive, true)
@@ -103,7 +107,7 @@ describe('micro cells score distinct persisted findings', () => {
         clean: { proves: 0, engine: 0, persisted: 0 },
       }),
     )
-    assert.equal(score.vuln.confirmedCount, 1)
+    assert.deepEqual(score.vuln.persisted, { kind: 'measured', count: 1 })
     assert.equal(score.vuln.confirmCountMismatch, false)
     assert.equal(
       score.vuln.attempts.totalProveAttempts,
@@ -119,12 +123,12 @@ describe('micro cells score distinct persisted findings', () => {
         clean: { proves: 2, engine: 2, persisted: 2 },
       }),
     )
-    assert.equal(score.clean.confirmedCount, 2)
+    assert.deepEqual(score.clean.persisted, { kind: 'measured', count: 2 })
     assert.equal(score.falsePositive, true)
     assert.equal(microDoneRecord(score).cleanVerdict, 'FP')
   })
 
-  it('unavailable host metrics fail closed: engine_error, marker, no credit, not a completed clean twin', async () => {
+  it('unavailable host metrics fail closed: engine_error, marker, no TP credit, not a completed clean twin', async () => {
     const score = await sweepOne(async (ex, mode, ctl) => {
       ctl.settled(confirmedProve, 0)
       const run = {
@@ -147,7 +151,8 @@ describe('micro cells score distinct persisted findings', () => {
     })
     for (const cell of [score.vuln, score.clean]) {
       assert.equal(cell.stopReason, 'engine_error')
-      assert.equal(cell.confirmedCount, 0)
+      assert.equal(cell.persisted.kind, 'unknown')
+      assert.equal(cell.streamedConfirms, 1)
       assert.ok(cell.error?.startsWith(`${CONFIRMED_FINDINGS_UNKNOWN}: `), cell.error ?? '')
     }
     assert.equal(score.truePositive, false)
@@ -160,6 +165,104 @@ describe('micro cells score distinct persisted findings', () => {
     const opts = { noLlm: true, budgetUsd: 0.1, timeoutSec: 1, concurrency: 2 }
     const card = buildScorecard(opts, [score], 0)
     assert.equal(card.cleanTwins.completed, 0, 'a fail-closed clean twin proves nothing')
+    assert.equal(
+      score.falsePositive,
+      true,
+      'its streamed confirmation is an FP, never masked as TN',
+    )
+  })
+})
+
+/** Run one exercise whose twins stream `streamed` confirmations, then end in `end` (throw / unavailable / measured). */
+const settleTwins = (
+  plan: Record<ExerciseMode, { streamed: number; end: 'throws' | 'unavailable' | 'measured0' }>,
+) =>
+  sweepOne(async (ex, mode, ctl) => {
+    const p = plan[mode]
+    for (let i = 0; i < p.streamed; i += 1) ctl.settled(confirmedProve, 0)
+    if (p.end === 'throws') throw new Error(`${mode} twin crashed after confirming`)
+    const terminalMetrics: RunCellResult['terminalMetrics'] =
+      p.end === 'measured0' ? measured(0) : { kind: 'unavailable', reason: 'metrics port gone' }
+    const run = {
+      stopReason: 'completed',
+      error: null,
+      engine: { confirmedCount: p.streamed },
+      terminalMetrics,
+    } as const
+    return {
+      mode,
+      runId: `run-${mode}`,
+      ...persistedTwinScore(run, { engineId: 'stub', target: `${ex.id}.${mode}` }),
+      confirmedByOracle: {},
+      terminalMetrics: run.terminalMetrics,
+      spendUsd: 0,
+      durationMs: 1,
+      dbPath: '',
+      providerUsage: { kind: 'unreported', reason: 'stub twin' },
+    }
+  })
+
+/** A ledger in which the exercise already graduated (so an FP must demote it). */
+const graduatedLedger = (id: string): string => {
+  const path = join(mkdtempSync(join(tmpdir(), 'kovo-micro-grad-')), 'ledger.json')
+  const entry = {
+    id,
+    graduatedAtIso: 'x',
+    graduatedSha: 'abc',
+    elapsedSec: 1,
+    timeToConfirmSec: 1,
+    spendUsd: 0,
+  }
+  writeFileSync(path, JSON.stringify({ version: 1, entries: { [id]: entry } }))
+  return path
+}
+
+describe('clean-twin confirmations are never masked as TN', () => {
+  const quietVuln = { streamed: 0, end: 'measured0' } as const
+
+  it('a clean twin that streamed 1 confirmation then threw is an FP and demotes a graduated exercise', async () => {
+    const score = await settleTwins({ vuln: quietVuln, clean: { streamed: 1, end: 'throws' } })
+    assert.deepEqual(score.clean.persisted.kind, 'unknown')
+    assert.equal(score.falsePositive, true)
+    const rec = microDoneRecord(score)
+    assert.equal(rec.cleanVerdict, 'FP')
+    const ledger = graduatedLedger(rec.exercise)
+    assert.equal(applyOutcome(ledger, rec, 'def', 'now'), 'demoted')
+    assert.deepEqual(readLedger(ledger).entries, {})
+    const card = buildScorecard(
+      { noLlm: true, budgetUsd: 0.1, timeoutSec: 1, concurrency: 2 },
+      [score],
+      0,
+    )
+    assert.equal(card.totals.falsePositives, 1)
+    assert.match(renderScorecard(card), /FP \?\(1 streamed\) \[engine_error\]/)
+  })
+
+  it('a clean twin with unavailable metrics after streamed confirmations is an FP, never TN', async () => {
+    const score = await settleTwins({ vuln: quietVuln, clean: { streamed: 2, end: 'unavailable' } })
+    assert.equal(score.clean.stopReason, 'engine_error')
+    assert.equal(score.clean.persisted.kind, 'unknown')
+    assert.equal(microDoneRecord(score).cleanVerdict, 'FP')
+  })
+
+  it('a vuln twin in the same unknown states never scores a TP', async () => {
+    for (const end of ['throws', 'unavailable'] as const) {
+      const score = await settleTwins({ vuln: { streamed: 1, end }, clean: quietVuln })
+      assert.equal(score.vuln.persisted.kind, 'unknown', end)
+      assert.equal(score.truePositive, false, end)
+      assert.equal(score.onTarget, false, end)
+      const rec = microDoneRecord(score)
+      assert.equal(rec.vulnVerdict, 'FN', end)
+      assert.equal(rec.cleanVerdict, 'TN', end)
+    }
+  })
+
+  it('a clean twin with 0 streamed confirmations and a measured 0 stays TN', async () => {
+    const score = await settleTwins({ vuln: quietVuln, clean: quietVuln })
+    assert.deepEqual(score.clean.persisted, { kind: 'measured', count: 0 })
+    assert.equal(score.clean.streamedConfirms, 0)
+    assert.equal(score.falsePositive, false)
+    assert.equal(microDoneRecord(score).cleanVerdict, 'TN')
   })
 })
 

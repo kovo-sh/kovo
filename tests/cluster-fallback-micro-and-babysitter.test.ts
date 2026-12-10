@@ -261,7 +261,7 @@ describe('3. micro sweep confirmation reconciliation', () => {
     runId: `run-${mode}`,
     stopReason: 'completed',
     error: null,
-    confirmedCount: confirmed,
+    persisted: { kind: 'measured', count: confirmed },
     engineReportedConfirmed: engine,
     confirmedByOracle: confirmed > 0 ? { missing_authentication: confirmed } : {},
     terminalMetrics: { kind: 'unavailable', reason: 'stub twin' },
@@ -288,7 +288,7 @@ describe('3. micro sweep confirmation reconciliation', () => {
       ctl.settled(confirmedProve, 0)
       return twin(mode, mode === 'vuln' ? 1 : 0, 1)
     })
-    assert.equal(score!.clean.confirmedCount, 0)
+    assert.deepEqual(score!.clean.persisted, { kind: 'measured', count: 0 })
     assert.equal(score!.falsePositive, false)
     assert.equal(score!.vuln.confirmCountMismatch, false)
     const rec = microDoneRecord(score!)
@@ -300,7 +300,7 @@ describe('3. micro sweep confirmation reconciliation', () => {
     )
   })
 
-  it('a twin that throws after confirming is a fail-closed engine error, never credited', async () => {
+  it('a clean twin that throws after confirming is an engine error AND an FP, never TN', async () => {
     const [score] = await sweep(async (_ex, mode, ctl) => {
       if (mode === 'vuln') return twin(mode, 0)
       ctl.settled(confirmedProve, 0)
@@ -308,7 +308,8 @@ describe('3. micro sweep confirmation reconciliation', () => {
     })
     const rec = microDoneRecord(score!)
     assert.equal(score!.clean.stopReason, 'engine_error')
-    assert.equal(score!.clean.confirmedCount, 0)
+    assert.equal(score!.clean.persisted.kind, 'unknown')
+    assert.equal(rec.cleanVerdict, 'FP')
     assert.match(
       rec.engineErrors[0] ?? '',
       /^clean: confirmed_findings_unknown: .*getMetrics unavailable/,
