@@ -102,8 +102,9 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
     assert.equal(out.failedStage, 'probe_denied_by_target')
     assert.match(
       out.hint ?? '',
-      /probe=POST \/api\/settings\/:id status=403\. probe_denied_by_target/,
+      /^veto=probe_denied_by_target probe=POST \/api\/settings\/:id status=403 typedDenial=false$/,
     )
+    assert.doesNotMatch(out.hint ?? '', /stop retrying|pursue|cannot confirm/)
     assert.doesNotMatch(out.hint ?? '', /missing_role_restriction_premise/)
     // The only premise-order read is the relative privilege order; no live premise resolution / replay / kernel.
     assert.deepEqual(calls, { anon: 0, witnesses: 1, kernel: 0 })
@@ -123,7 +124,7 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
       mk('x2', 'reader', 2, denied, gql, 'probe'),
     ])
     assert.equal(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
-    assert.match(out.hint ?? '', /answered 200 with a typed denial error/)
+    assert.match(out.hint ?? '', /status=200 typedDenial=true/)
     assert.equal(calls.anon + calls.kernel, 0)
   })
 

@@ -167,10 +167,8 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   assert.ok(dts.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
   assert.ok(dts.includes('client-supplied identity header/cookie'))
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
-  const personaDescription = JSON.stringify(spawn?.parameters)
-  assert.ok(personaDescription.includes('zero accounts'))
-  assert.ok(personaDescription.includes('control_arm'))
-  assert.ok(personaDescription.includes('variant_arm'))
+  // The route lives in kovo.d.ts only: the spawn_worker schema carries no choreography recipe of its own.
+  assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
   assert.ok(nextHintFor('terminal_actor_unapproved', 0).includes('--prove auth_bypass'))
   assert.ok(nextHintFor('no_victim_setup', 0).includes('--prove auth_bypass'))
   assert.ok(!nextHintFor('no_victim_setup', 1).includes('--prove auth_bypass'))

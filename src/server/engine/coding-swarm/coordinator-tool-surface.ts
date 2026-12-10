@@ -47,10 +47,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       },
       brief: {
         type: 'string',
-        description:
-          'What the worker should verify or rule out, with concrete starting points and the persona pair or ' +
-          'role contrast; with zero accounts, compare an unauthenticated control_arm against a variant_arm ' +
-          'carrying an explicit identity header or cookie.',
+        description: 'What the worker should verify or rule out, with concrete starting points.',
       },
     },
     required: ['mode', 'area', 'brief'],
@@ -58,14 +55,15 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   },
 }
 
-/** `wait_for_workers`: next swarm event or a bounded host heartbeat with live worker facts. */
+/** `wait_for_workers`: next swarm event or a bounded host heartbeat (`SwarmWaitResult` JSON). */
 export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
-    'Return reports of workers finished since your last check (waits for the next one when none has finished yet) ' +
-    'plus new board events since your last cursor. Each report frees its slot for a follow-up worker. Returns at ' +
-    'once with wokeOn slot_unlocked while more worker slots are free than your previous call reported. A physical ' +
-    'host heartbeat also returns live worker facts; waitSec can request an earlier heartbeat.',
+    'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
+    '{wokeOn, reports, workers}. wokeOn lists what woke it since your previous call: worker_exit, board_post (a ' +
+    'worker board note), confirmed (a kernel confirmation) or heartbeat (bounded host timer). reports are workers ' +
+    'settled since your previous call (each frees its slot); workers are live facts of every running worker. ' +
+    'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',
     properties: {

@@ -97,12 +97,9 @@ export interface ProveRbacSettlementResult {
 
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
 
-/** Target statuses that mean the probe itself was refused: access control is enforced on it. */
-const PROBE_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
-
-const probeDeniedNote = (status: number, typed: boolean): string =>
-  ` probe_denied_by_target — access control enforced, stop retrying (the target answered ${status}` +
-  `${typed ? ' with a typed denial error' : ''}).`
+/** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
+const probeFacts = (method: string, template: string, status: number, typedDenial: boolean): string =>
+  `probe=${method.toUpperCase()} ${template} status=${status} typedDenial=${typedDenial}`
 
 /**
  * The target refused the probe itself: the kernel's own fact view of the probe is an auth denial (HTTP 401 / 403 or a
@@ -123,11 +120,7 @@ function probeDeniedByTarget(
     pathTemplate,
     failedStage: 'probe_denied_by_target',
     reasonCode: 'probe_not_ok',
-    hint:
-      `probe=${probe.method.toUpperCase()} ${pathTemplate} status=${probe.status}.` +
-      probeDeniedNote(probe.status, fact.hasTypedDenialError) +
-      ' The lower-role probe was refused, so no role premise or replay can confirm this operation for that persona;' +
-      ' probe a different operation or pursue a different oracle.',
+    hint: `veto=probe_denied_by_target ${probeFacts(probe.method, pathTemplate, probe.status, fact.hasTypedDenialError)}`,
   }
 }
 
@@ -257,12 +250,8 @@ function autoResolvedGuardPremise(
   }
 }
 
-/** Missing-premise suffix naming why the mounted repo auto-bound no route guard, and the guarded-sibling evidence route. */
-const autoGuardMissNote = (reason: string): string =>
-  ` auto_guard_anchor_unresolved=${reason}: neither the probe route nor a same-file sibling handler of the same` +
-  ' resource carries a host-verified role guard; bind the guard that protects this route with kovo.bind({ guardAnchor:' +
-  " '<file:line>' }) (a same-file middleware / role check with a deny exit), or record a guarded sibling witness" +
-  ' (an outranking persona 2xx and the probe persona 403 on one sibling route) before the probe.'
+/** Missing-premise suffix: why the mounted repo auto-bound no route guard (the resolver's unresolved reason). */
+const autoGuardMissNote = (reason: string): string => ` auto_guard_anchor_unresolved=${reason}`
 
 /** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
 export interface PremiseHintProbe {
@@ -272,11 +261,10 @@ export interface PremiseHintProbe {
 }
 
 /**
- * `missing_role_restriction_premise` diagnostic: the settled probe (`probe=<METHOD> <template> status=<n>`, plus
- * `probe_denied_by_target` when the target answered 401 / 403 / 404), the host-recorded denial witness count for the
- * probe's origin + tenant, the first structural check the live premise resolver failed (`unresolved=`), and the
- * witness shape the host derives a premise from. `kovo-run --prove` takes no script-declared premise, so the shape is
- * the only route.
+ * `missing_role_restriction_premise` diagnostic as raw host facts: the veto key, the settled probe
+ * (`probe=<METHOD> <template> status=<n> typedDenial=false` — a typed denial settles earlier as
+ * `probe_denied_by_target`), the host-recorded denial witness count for the probe's origin + tenant, and the first
+ * structural check the live premise resolver failed (`unresolved=`).
  */
 export function missingPremiseHint(
   reason: string,
@@ -284,26 +272,10 @@ export function missingPremiseHint(
   denialWitnessCount: number,
   unresolved: DynamicPremiseUnresolvedReason | null,
 ): string {
-  const facts =
-    `probe=${probe.method.toUpperCase()} ${probe.template} status=${probe.status} ` +
+  return (
+    `${reason} veto=${MISSING_ROLE_PREMISE_CODE} ${probeFacts(probe.method, probe.template, probe.status, false)} ` +
     `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}`
-  const denied = PROBE_DENIED_STATUSES.has(probe.status) ? probeDeniedNote(probe.status, false) : ''
-  const shape =
-    ' A live role premise is host-derived, never script-declared: record (1) an outranking same-tenant persona GET ' +
-    'of a sibling resource under the probe path prefix returning 2xx, (2) the probe persona on that same sibling GET ' +
-    "returning 403, and (3) a later UNTAGGED probe-persona 2xx GET naming its own user id (the member's active " +
-    'session liveness check: never role: "probe"), then run the mutating probe as the ONE role: "probe" step.'
-  const readProbe =
-    unresolved === 'probe_is_read_operation'
-      ? ' The probe is a read: live witnesses never license a read probe; that needs a white-box guard premise ' +
-        '(a source-declared role guard on the route), so probe a mutating operation or pursue a different oracle.'
-      : ''
-  const noWitness =
-    denialWitnessCount > 0
-      ? ''
-      : ' No host-recorded same-tenant denial witness exists (no persona was ever denied where another succeeded), ' +
-        'so retrying the same probe cannot confirm.'
-  return `${reason} ${facts}.${denied}${readProbe || shape}${noWitness}`
+  )
 }
 
 /**

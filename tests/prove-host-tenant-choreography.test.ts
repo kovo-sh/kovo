@@ -200,7 +200,7 @@ describe('prove-host tenant persona choreography', () => {
       await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
     `)
     assert.equal(out.confirmed, false)
-    assert.match(out.hint ?? '', /persona fix \(/)
+    assert.match(out.hint ?? '', /personas \(.*probeCredential=unauthenticated/)
     assert.match(out.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
     assert.doesNotMatch(out.hint ?? '', /retry:/, 'facts only, no canned recipe')
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
@@ -483,18 +483,22 @@ describe('prove-tenant-choreography selectors', () => {
     assert.deepEqual(exchanges, [anon, peer], 'no retag, no authenticated substitute')
   })
 
-  it('adds no persona hint to confirmed or unrelated rejections', () => {
+  it('adds no roster to a confirmed round; every rejected tenancy round gets the raw roster facts', () => {
     const personas = [{ id: 'org_a', tenant: 'tenant-a', authenticated: true }]
     const ok = { confirmed: true, reasonCode: 'kernel_confirmed' }
     assert.equal(withTenantPersonaHint(ok, [], personas), ok)
-    const other = { confirmed: false, reasonCode: 'probe_not_ok_or_empty_data' }
-    assert.equal(withTenantPersonaHint(other, [], personas), other)
-    const rejected: { confirmed: boolean; reasonCode: string; hint?: string } = {
-      confirmed: false,
-      reasonCode: 'missing_cross_tenant_probe',
+    for (const reasonCode of ['probe_not_ok_or_empty_data', 'missing_cross_tenant_probe']) {
+      const rejected: { confirmed: boolean; reasonCode: string; hint?: string } = {
+        confirmed: false,
+        reasonCode,
+        hint: 'kernel',
+      }
+      const out = withTenantPersonaHint(rejected, [], personas)
+      assert.equal(
+        out.hint,
+        `kernel\npersonas (${reasonCode}): authenticated=[org_a (tenant tenant-a)] distinctTenants=1 probeCredential=none`,
+      )
     }
-    const single = withTenantPersonaHint(rejected, [], personas)
-    assert.match(single.hint ?? '', /no two authenticated personas in distinct tenants/)
   })
 
   it('an untagged round never picks a probe: it lists authenticated non-slot candidates only', () => {
