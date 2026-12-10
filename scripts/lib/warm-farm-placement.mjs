@@ -38,7 +38,6 @@ import {
 import {
   assertNoRemoteDockerHost,
   headlessNodes,
-  homeNodeFor,
   loadWarmFarmTopology,
   standingContainerCaps,
 } from './warm-farm-topology.mjs'
@@ -71,25 +70,6 @@ export function scanEnvPairs(env = process.env) {
 /** Concurrent scans per node so `total` scans split evenly (4 over 2 nodes -> 2 each). */
 export function perNodeScanSlots(nodeCount, total = WARM_FARM_PARALLEL_SCANS) {
   return Math.max(1, Math.ceil(total / Math.max(1, Math.floor(nodeCount) || 1)))
-}
-
-/**
- * Topology lanes: each target goes to its home node when that node is a worker; an unpinned target (or one
- * whose home is not a worker) spills to the least-loaded worker (ties: worker order). One lane per worker
- * that ends up with targets; workers with nothing to run (e.g. an app-less node) get no lane.
- */
-export function planTopologyLanes(targets, workers, topology) {
-  const lanes = workers.map(worker => ({ worker, targets: [] }))
-  const byWorker = new Map(lanes.map(l => [l.worker, l]))
-  const spill = []
-  for (const t of targets) {
-    const home = byWorker.get(homeNodeFor(topology, t))
-    if (home) home.targets.push(t)
-    else spill.push(t)
-  }
-  for (const t of spill)
-    lanes.reduce((a, b) => (b.targets.length < a.targets.length ? b : a)).targets.push(t)
-  return lanes.filter(l => l.targets.length > 0)
 }
 
 /** The local machine's pool node (`KOVO_POOL_NODE`, else the hostname) when it is a topology node. */

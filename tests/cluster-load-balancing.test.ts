@@ -494,18 +494,6 @@ describe('LB-E3 standing warm-farm containers, topology caps, 2 + 2 Flash split'
     )
     assert.deepEqual(farm.scanEnvPairs({}), ['KOVO_DOCKER_VERIFY_CONCURRENCY=4'])
     const t = topology(24, 24)
-    const lanes = farm.planTopologyLanes(
-      ['formbricks', 'chatwoot', 'documenso-twin', 'grafana'],
-      FARM,
-      t,
-    )
-    assert.deepEqual(
-      lanes.map((l: AnyNode) => [l.worker, l.targets.length]),
-      [
-        ['kovo-worker-1', 2],
-        ['kovo-worker-2', 2],
-      ],
-    )
     const store = leases.createMemoryLeaseStore()
     const state = { nodes: FARM.map(n => resting(n)) }
     const got = [1, 2, 3, 4, 5].map(
