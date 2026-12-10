@@ -19,8 +19,8 @@ export class TransportConfigError extends Error {
 }
 
 export type EgressProxy = {
-  /** Scheme of the proxy listener. `socks5h` resolves the target name at the proxy. */
-  protocol: 'http:' | 'https:' | 'socks5:' | 'socks5h:'
+  /** Scheme of the proxy listener. `socks5h` is refused: it re-resolves the target name at the proxy (DNS rebind). */
+  protocol: 'http:' | 'https:' | 'socks5:'
   host: string
   port: number
   /** Base64 `Proxy-Authorization` value for HTTP proxies. */
@@ -161,9 +161,14 @@ export function normalizeProxy(raw: string): EgressProxy {
   } catch {
     throw new TransportConfigError('KOVO_EGRESS_PROXY is not a valid URL')
   }
-  if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(url.protocol)) {
+  if (url.protocol === 'socks5h:') {
     throw new TransportConfigError(
-      `KOVO_EGRESS_PROXY scheme ${url.protocol} is unsupported (http/https/socks5/socks5h only)`,
+      'KOVO_EGRESS_PROXY scheme socks5h: is refused (proxy-side DNS bypasses the pinned-IP egress check); use socks5:',
+    )
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'socks5:') {
+    throw new TransportConfigError(
+      `KOVO_EGRESS_PROXY scheme ${url.protocol} is unsupported (http/https/socks5 only)`,
     )
   }
   if (!url.hostname) throw new TransportConfigError('KOVO_EGRESS_PROXY is missing a host')

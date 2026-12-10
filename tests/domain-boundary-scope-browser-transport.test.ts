@@ -1348,8 +1348,9 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'ftp://proxy.example' }), TransportConfigError)
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'not a url' }), TransportConfigError)
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'http://' }), TransportConfigError)
-    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://user:pass@proxy.example:1081' })
-    assert.equal(proxy.proxy?.protocol, 'socks5h:')
+    assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://proxy.example:1081' }), TransportConfigError)
+    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5://user:pass@proxy.example:1081' })
+    assert.equal(proxy.proxy?.protocol, 'socks5:')
     assert.equal(proxy.proxy?.port, 1081)
     assert.ok(proxy.proxy?.authorization?.startsWith('Basic '))
 

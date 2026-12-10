@@ -1023,9 +1023,12 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     const apexOrigin = `http://apex-edge.test:${apexSrv.port}`
     const apexLoopbackOrigin = `http://127.0.0.1:${apexSrv.port}`
 
+    // B5: local-lab DNS names (apex + www sibling) reach loopback only as explicitly granted origins.
+    const labGrant = (origin: string) => origin === apexOrigin || origin === wwwOrigin
     // (a) EgressGateway.egressFetch default followRedirects=false returns 308 directly
     const noFollow = await EgressGateway.egressFetch(`${apexOrigin}/dashboard?tab=1`, { method: 'GET' }, {
       allowLocalLab: true,
+      allowLocalLabOrigin: labGrant,
       resolveHost: async () => ['127.0.0.1'],
     })
     assert.equal(noFollow.status, 308)
@@ -1038,6 +1041,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
       headers: { authorization: 'Bearer top-secret-apex-token' },
     }, {
       allowLocalLab: true,
+      allowLocalLabOrigin: labGrant,
       followRedirects: true,
       resolveHost: async () => ['127.0.0.1'],
     })
@@ -1055,6 +1059,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
       body: JSON.stringify({ probe: 'canary' }),
     }, {
       allowLocalLab: true,
+      allowLocalLabOrigin: labGrant,
       followRedirects: true,
       resolveHost: async () => ['127.0.0.1'],
     })

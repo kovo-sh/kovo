@@ -100,6 +100,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const denials: EgressDenialEvent[] = []
     const proxy = await createLoopbackProxy({
       allowLocalLab: true,
+      allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowConnectPort: port => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
@@ -138,6 +139,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const denials: EgressDenialEvent[] = []
     const proxy = await createLoopbackProxy({
       allowLocalLab: true,
+      allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
       onDenied: e => denials.push(e),
@@ -175,6 +177,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const proxy = await createLoopbackProxy({
       allowLocalLab: true,
+      allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowConnectPort: port => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
@@ -212,6 +215,7 @@ describe('loopback proxy per-binding socket isolation', () => {
     t.after(() => proxy.close())
     const ctxPolicy = {
       allowLocalLab: true,
+      allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowConnectPort: (port: number) => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
     }

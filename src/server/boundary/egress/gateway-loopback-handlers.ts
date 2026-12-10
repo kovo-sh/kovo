@@ -605,6 +605,13 @@ export async function handleLoopbackConnect(
     allowLocalLab && (policy.allowOrigin || policy.allowedOrigins)
       ? {
           ...policySansOrigins,
+          // B5 rebind guard: the dropped `allowedOrigins` (and its `http:` twin) still grant local-lab DNS names.
+          allowLocalLabOrigin: origin =>
+            [origin, origin.replace(/^https:/i, 'http:')].some(
+              o =>
+                matchesOriginList(o, policy.allowedOrigins) ||
+                policy.allowLocalLabOrigin?.(o) === true,
+            ),
           allowOrigin: (origin, method, url) => {
             const checkOne = (o: string): boolean => {
               // H10-egress: intersect allowedOrigins AND allowOrigin when both are set.
