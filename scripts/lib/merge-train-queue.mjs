@@ -14,8 +14,8 @@
  * Also hosts two merge-lane helpers that must stay fail-closed:
  *   - `verifyPremergeReview()`: a `refs/notes/premerge-opus-review` note lets merge-batch skip ONLY the
  *     redundant post-merge Opus seam review, and only when the note is a concrete PASS bound to the
- *     branch's exact tree SHA AND the exact base SHA being merged onto. A gate-only DAG claim may
- *     also skip that review after checking that the pinned diff is outside the kernel lane.
+ *     branch's exact tree SHA AND the exact base SHA being merged onto. `skipPreflightReview` tickets only
+ *     skip the PRE-merge review: without such a note they still get the post-merge Opus review.
  *     The merged-tree worker-gate and the R3-05 kernel review lane are never skipped.
  *   - `coalesceSingleTicket()`: a lone claimable ticket waits up to KOVO_MERGE_COALESCE_MS (default 15s; 0 under
  *     `node --test` unless set) while feeder leases (`coding-worker` / `worker-gate` in the pool-leases ledger)
@@ -68,7 +68,6 @@ const GH_TIMEOUT_MS = 4000
 const MAX_DIAG_ITEMS = 12
 const SHA_RE = /^[0-9a-f]{40}$/
 const PLACEHOLDER_REVIEWERS = new Set(['', 'self', 'tbd', 'none', 'claude', 'opus', 'unknown'])
-const DAG_GATE_ONLY = Symbol('DAG ticket uses the deterministic merge gate')
 const runFile = promisify(execFile)
 const COALESCE_MS = 50
 /** Lone-ticket coalesce window (KOVO_MERGE_COALESCE_MS overrides; a tunable, not a feature flag). */
@@ -260,12 +259,7 @@ export function dequeueReadyBatch({
         attempts: (e.attempts || 0) + 1,
       })
     }
-    return ready.map(e => {
-      // merge-batch forwards opusReviewSha to verifyPremergeReview for the exact pinned head.
-      // Keep this in-process marker out of the persisted ticket and preserve explicit preflight.
-      const skip = e.skipPreflightReview === true && !e.preflightVerified && !e.opusReviewSha
-      return { ...e, ...(skip ? { opusReviewSha: DAG_GATE_ONLY } : {}) }
-    })
+    return ready.map(e => ({ ...e }))
   })
 }
 
@@ -477,7 +471,7 @@ function isNonKernelBranch(repo, base, head) {
       return !changed.some(path => files.has(path))
     })
   } catch (err) {
-    log(`could not classify ${head.slice(0, 8)} for gate-only review: ${err.message}`)
+    log(`could not classify ${head.slice(0, 8)} as non-kernel: ${err.message}`)
     return false
   }
 }
@@ -503,11 +497,6 @@ export function parsePremergeReviewNote(text) {
 export function verifyPremergeReview({ repo, branchSha, baseSha, opusReviewSha = null }) {
   if (!SHA_RE.test(String(branchSha || '')) || !SHA_RE.test(String(baseSha || '')))
     return { ok: false, reason: 'non-sha input' }
-  if (opusReviewSha === DAG_GATE_ONLY) {
-    return isNonKernelBranch(repo, baseSha, branchSha)
-      ? { ok: true, reason: 'DAG ticket uses the deterministic merge gate' }
-      : { ok: false, reason: 'gate-only review requires a non-kernel diff' }
-  }
   if (opusReviewSha && opusReviewSha !== branchSha)
     return { ok: false, reason: `ticket reviewed ${opusReviewSha.slice(0, 8)}, head moved` }
   const note = gitOut(repo, ['notes', `--ref=${PREMERGE_NOTES_REF}`, 'show', branchSha])
