@@ -6,7 +6,7 @@
  * principal custody, grid principals + arm scope, grant, prior-quarantine breaker seeding, persona ledger + wire
  * catalog world state, coverage ledger, the run's ONE `FindingSink`, Phase-0 runtime catalogs/routes, SDL operations
  * and the ONE `SessionStaticSurface` (`session-static-surface.ts`: workspace scope, route IR, Server Actions, policy
- * model, obligations, sink hypotheses). The mode is ONLY the `TurnSource`: `createLlmTurnSource` (live Option 7
+ * model, disk SDL operations, sink hypotheses). The mode is ONLY the `TurnSource`: `createLlmTurnSource` (live Option 7
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
  */
@@ -91,7 +91,6 @@ interface RunSessionDigest {
   readonly sdlOperations: number
   readonly policyLeads: number
   readonly sinkHypotheses: number
-  readonly obligations: number
   readonly routeIrRecords: number
   readonly sourceOnlyServerActions: number
   readonly secrets: number
@@ -270,7 +269,7 @@ export function openRunSession(
     runtimeCatalogs,
     approvedOrigins,
   )
-  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, Server Actions, policy, obligations, sinks).
+  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, Server Actions, policy, disk SDL, sinks).
   const statics = buildSessionStaticSurface({
     graph,
     run,
@@ -349,7 +348,6 @@ export function openRunSession(
     routes,
     repoDir,
     runtimeServerActions,
-    obligations: statics.obligations,
     policyLeads: statics.policyLeads,
     hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
@@ -411,7 +409,6 @@ function digestSession(session: RunSession): RunSessionDigest {
     sdlOperations: session.sdlOperations.length,
     policyLeads: session.policyLeads.length,
     sinkHypotheses: session.sinkHypotheses.length,
-    obligations: session.obligations.length,
     routeIrRecords: session.staticSurface.routeIr.length,
     sourceOnlyServerActions: session.staticSurface.serverActions.sourceOnly.length,
     secrets: session.secrets.length,
