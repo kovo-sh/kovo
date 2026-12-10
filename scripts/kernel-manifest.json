@@ -160,7 +160,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -198,7 +198,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -260,7 +260,6 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -298,7 +297,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -336,7 +335,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -375,7 +374,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -468,7 +467,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -558,7 +557,7 @@
         "confirmation_entrypoint"
       ],
       "matchedExports": [
-        "evaluateFactGraphPredicate"
+        "hasPublicAccessVeto"
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
@@ -1405,7 +1404,6 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1641,7 +1639,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1679,7 +1677,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1717,7 +1715,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1755,7 +1753,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1793,7 +1791,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1831,7 +1829,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1890,7 +1888,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1928,7 +1926,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -1966,7 +1964,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",

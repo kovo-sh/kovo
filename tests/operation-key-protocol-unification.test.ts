@@ -12,10 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import {
-  buildEvidenceFactGraph,
-  verifyControlBeforeProbe,
-} from '../src/server/kernel/fact-graph/index.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/index.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
@@ -242,7 +239,7 @@ describe('C31-K1 rejecting FP pin: Socket.IO event denial never binds a distinct
     assert.equal(res.outcome, 'denied')
   })
 
-  test('verifyControlBeforeProbe rejects the distinct-event denial as an operation mismatch', () => {
+  test('fact graph keys the distinct-event denial to a different operation than the probe', () => {
     const raw = (e: PinExchange, seq: number, arm: 'control' | 'probe', actorPersona: string) => ({
       exchangeId: e.id,
       seq,
@@ -260,11 +257,9 @@ describe('C31-K1 rejecting FP pin: Socket.IO event denial never binds a distinct
     const graph = buildEvidenceFactGraph({
       exchanges: [raw(ctl, 1, 'control', 'anonymous'), raw(prb, 2, 'probe', 'user_b')],
     })
-    const res = verifyControlBeforeProbe(graph, {
-      controlExchangeId: 'anon_list',
-      probeExchangeId: 'hop2_prb',
-    })
-    assert.equal(res.ok, false)
-    if (!res.ok) assert.equal(res.rejectedBy, 'control_operation_mismatch')
+    const control = graph.exchangesById.get('anon_list')!
+    const probe = graph.exchangesById.get('hop2_prb')!
+    assert.equal(control.origin, probe.origin)
+    assert.notEqual(control.operationKey, probe.operationKey)
   })
 })
