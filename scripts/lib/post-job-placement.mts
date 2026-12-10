@@ -14,9 +14,12 @@
  * Local is used only when no remote is eligible: `--pool local` / KOVO_POOL_OFF=1 / CI, a pick that places no
  * remote node, or a remote reported unreachable before anything ran (`fallbackLocal`). A remote run that ran and
  * failed is never retried locally: its exit code is the result (fail closed).
- * Under `node --test` (this process or the env it was handed) placement is always local (`test-context`) so a
- * test never reaches real fleet nodes, unless the caller injected its own transport: a non-default `spawnSync`
- * (scripted scheduler) or an explicit KOVO_SSH_BIN shim + KOVO_COMPUTE_POOL registry.
+ * Only a repo the pool serves is ever placed remote: pool nodes hold a clone of this repo's history and
+ * remote-gate / remote-exec ship bundles on top of it, so a `repoRoot` without POOL_REPO_GENESIS (any temp fixture
+ * repo, whatever env the spawning test handed it) places local with `repo-not-pool-served` before any pick.
+ * Under `node --test` (this process or the env it was handed) placement is also local (`test-context`) for the real
+ * repo, unless the caller injected its own transport: a non-default `spawnSync` (scripted scheduler) or an explicit
+ * KOVO_SSH_BIN shim + KOVO_COMPUTE_POOL registry.
  */
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncOptions } from 'node:child_process'
@@ -44,6 +47,12 @@ export const ANTHROPIC_ENV_FILE = `${CANONICAL_LAYOUT.state.replace(/^~(?=\/)/, 
 /** The dispatcher checkout's scheduler (like the merge train), never the branch's possibly-edited copy. */
 const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 const SHA_RE = /^[0-9a-f]{40}$/
+/**
+ * The pool-served repo's identity: its root commit, present in every pool node's clone (layout.repo) and every
+ * checkout the dispatcher runs from. A constant, not the dispatcher checkout's own root, so a fixture that copied
+ * scripts/ into a fresh repo still never matches.
+ */
+export const POOL_REPO_GENESIS = 'b727e28ec17c509acbe87a6fa3d2717366137d44'
 /** Shell words bound on the executing node (never re-quoted): its worktree and the materialized prompt. */
 const REMOTE_WORKTREE = '"$PWD"'
 const REMOTE_PROMPT = '"$KOVO_POST_JOB_PROMPT"'
@@ -98,6 +107,15 @@ const ctxOf = (deps: PostJobDeps): Ctx => {
     injectedTransport: scripted || (!!env.KOVO_SSH_BIN && !!env.KOVO_COMPUTE_POOL),
   }
 }
+/**
+ * `repoRoot`'s object store holds POOL_REPO_GENESIS. Read with the real git (never the injected transport) and
+ * without inherited GIT_* repo overrides, so it is always the identity of `repoRoot` itself.
+ */
+function poolServesRepo(repoRoot: string, env: Env): boolean {
+  const gitEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('GIT_')))
+  const args = ['-C', repoRoot, 'cat-file', '-e', `${POOL_REPO_GENESIS}^{commit}`]
+  return nodeSpawnSync('git', args, { env: gitEnv, stdio: 'ignore' }).status === 0
+}
 /** `node --test` in this process or in the env handed to the placed children. */
 const inTestContext = (env: Env): boolean => underTestRunner() || underTestRunner(env, [])
 const text = (v: unknown): string => (v == null ? '' : String(v))
@@ -129,6 +147,7 @@ function placePostJob(
   if (pin) return { where: 'local', why: pin }
   if (job.postJobPool === 'local') return { where: 'local', why: 'dispatch --pool local' }
   if (poolOffByEnv(c.env)) return { where: 'local', why: 'KOVO_POOL_OFF=1 / CI' }
+  if (!poolServesRepo(c.repoRoot, c.env)) return { where: 'local', why: 'repo-not-pool-served' }
   if (!c.injectedTransport && inTestContext(c.env)) return { where: 'local', why: 'test-context' }
   const leasePid = String(process.pid)
   const r = scheduler(c, [

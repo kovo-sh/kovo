@@ -25,6 +25,7 @@ import { FAILING_TEST, preEnqueueRepo, REPO_ROOT } from './helpers/pre-enqueue-f
 type Rec = Record<string, any>
 const load = async (rel: string) => (await import(pathToFileURL(join(REPO_ROOT, rel)).href)) as Rec
 const pre = await load('scripts/lib/pre-enqueue-check.mts')
+const pjp = await load('scripts/lib/post-job-placement.mts')
 const results = await load('scripts/lib/kovo-dispatch-results.mjs')
 const QUEUE_SCRIPT = join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
 const NODE = 'kovo-worker-1'
@@ -71,6 +72,8 @@ function setup(t: TestContext) {
   }
   mkdirSync(repo)
   git('init', '-q', '-b', 'main')
+  // Opt in as a pool-served repo (the guard reads POOL_REPO_GENESIS from the object store).
+  git('fetch', '-q', '--no-tags', REPO_ROOT, pjp.POOL_REPO_GENESIS)
   commit({ 'README.md': 'base\n' })
   git('checkout', '-qb', 'agents/feat')
   const tip = commit({
@@ -240,6 +243,7 @@ describe('real pool-scheduler transport', () => {
   test('job-done: the node runs the check over an ssh shim; its failure is the merge-failed row', async t => {
     const fx = preEnqueueRepo()
     t.after(() => fx.dispose())
+    fx.git('fetch', '-q', '--no-tags', REPO_ROOT, pjp.POOL_REPO_GENESIS) // pool-served opt-in
     fx.git('checkout', '-q', '-b', 'agents/remote', 'main')
     fx.commit({ 'tests/pulled.test.ts': FAILING_TEST })
     fx.git('checkout', '-q', 'main')
