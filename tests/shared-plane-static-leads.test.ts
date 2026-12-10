@@ -1,5 +1,5 @@
 /**
- * Council #49 Move 5A: the hosted runtime republishes its already-projected `$0` static layers into the run-shared
+ * Shared-plane static leads (Council #49 Move 5A): the hosted runtime republishes its already-projected `$0` static layers into the run-shared
  * `/kovo-shared` plane as `sink-hypotheses.jsonl` + `source-modules.jsonl`, so the Coordinator and every worker read
  * non-AuthZ static sink leads in the container, and the same projection seeds `coverage.seeded.sink_hypotheses`.
  *
@@ -44,7 +44,7 @@ function tmp(prefix: string): string {
 
 /** Declared-spec repo whose route parameter flows into a filesystem read. */
 function specRepo(): string {
-  const root = tmp('kovo-c49-repo-')
+  const root = tmp('kovo-static-leads-repo-')
   const files: Record<string, string> = {
     'src/server/files.ts': [
       "import express from 'express'",
@@ -95,7 +95,10 @@ function bind(repoDir: string | null) {
   after(() => coverage.dispose())
   const project = async () =>
     coverage.seedFromProjection(
-      await surface.project({ outDir: join(tmp('kovo-c49-out-'), 'surface'), mode: 'accelerated' }),
+      await surface.project({
+        outDir: join(tmp('kovo-static-leads-out-'), 'surface'),
+        mode: 'accelerated',
+      }),
       surface.read(),
     )
   return { surface, project, counters }
@@ -103,7 +106,7 @@ function bind(repoDir: string | null) {
 
 /** The plane root as `prepareRunSharedDir` leaves it: created by the host before any seeding. */
 function plane(): string {
-  const shared = join(tmp('kovo-c49-plane-'), 'shared')
+  const shared = join(tmp('kovo-static-leads-plane-'), 'shared')
   mkdirSync(shared, { mode: 0o750 })
   return shared
 }
@@ -122,7 +125,7 @@ function jsonl(path: string): Record<string, unknown>[] {
     })
 }
 
-describe('C49 Move 5A: static leads in the run-shared plane', () => {
+describe('static leads in the run-shared plane', () => {
   it('project then seed: sink-hypotheses.jsonl + non-empty source-modules.jsonl, counters agree', async () => {
     const { surface, project, counters } = bind(specRepo())
     const res = await project()
