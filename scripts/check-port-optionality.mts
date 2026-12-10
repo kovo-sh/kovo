@@ -16,7 +16,7 @@
  * baseline or shrinks an existing one; it refuses (exit 1) while any new entry exists, so it never admits one.
  * A missing baseline (without `--write-baseline`) exits 2.
  *
- *   node scripts/check-port-optionality.mts [--json] [--root <dir>] [--baseline <path>] [--write-baseline]
+ *   node scripts/check-port-optionality.mts [--json] [--root <dir>] [--write-baseline]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -210,11 +210,10 @@ class PortOptionalityBaselineMissing extends Error {}
 
 export function runCheckPortOptionality(opts: {
   rootDir: string
-  baselinePath?: string
   writeBaseline?: boolean
 }): PortOptionalityReport {
   const rootDir = resolve(opts.rootDir)
-  const baselinePath = resolve(rootDir, opts.baselinePath ?? DEFAULT_BASELINE)
+  const baselinePath = resolve(rootDir, DEFAULT_BASELINE)
   const { files, violations } = scanRepo(rootDir)
   const currentKeys = uniqueSorted(violations.map(v => v.fingerprint))
   const initializing = opts.writeBaseline === true && !existsSync(baselinePath)
@@ -245,9 +244,8 @@ function parseArgs(argv: readonly string[]): {
   json: boolean
   writeBaseline: boolean
   root?: string
-  baseline?: string
 } {
-  const out: { json: boolean; writeBaseline: boolean; root?: string; baseline?: string } = {
+  const out: { json: boolean; writeBaseline: boolean; root?: string } = {
     json: false,
     writeBaseline: false,
   }
@@ -262,7 +260,6 @@ function parseArgs(argv: readonly string[]): {
     if (arg === '--json') out.json = true
     else if (arg === '--write-baseline' || arg === '--update-baseline') out.writeBaseline = true
     else if (arg === '--root') out.root = value()
-    else if (arg === '--baseline') out.baseline = value()
     else throw new Error(`unknown argument: ${arg}`)
   }
   return out
@@ -275,7 +272,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): void {
   } catch (err) {
     process.stderr.write(`${TAG}: ${(err as Error).message}\n`)
     process.stderr.write(
-      `Usage: node scripts/${TAG}.mts [--json] [--root <dir>] [--baseline <path>] [--write-baseline]\n`,
+      `Usage: node scripts/${TAG}.mts [--json] [--root <dir>] [--write-baseline]\n`,
     )
     process.exit(2)
   }
@@ -284,7 +281,6 @@ export function main(argv: readonly string[] = process.argv.slice(2)): void {
   try {
     report = runCheckPortOptionality({
       rootDir: opts.root ?? repoRoot,
-      baselinePath: opts.baseline,
       writeBaseline: opts.writeBaseline,
     })
   } catch (err) {

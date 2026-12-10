@@ -4,8 +4,8 @@
  *
  * Fast (<2s), AST-accurate (parser-only `ts.createSourceFile`, no typechecker) analyzer over
  * `src/server/**` that supports:
- *   - Default warn-only mode (backward-compatible, exit 0)
- *   - `--strict`: fail (exit 1) if any file > 2000L or function > 600L
+ *   - Default warn-only mode (backward-compatible, exit 0); programmatic `strict` fails on any file > 2000L
+ *     or function > 600L
  *   - `--baseline`: monotone shrink-only ratchet against `scripts/size-baseline.json`:
  *       * Fails on any NEW over-limit file/function or line-count growth above baseline,
  *         UNLESS the commit range carries a `Split-ticket: <id>` trailer.
@@ -15,10 +15,6 @@
  *     (bootstraps when absent; refuses to add entries or raise counts when baseline exists, unless the
  *     same growth would pass `--baseline`: a `Split-ticket:` trailer in the commit range, or a
  *     ledger-conserved move/split below).
- *   - `--tighten-baseline`: auto-tightening, never-raising rewrite of `scripts/size-baseline.json`: every
- *     entry becomes `min(current, baseline)` (entries no longer over the limit are dropped); grown entries keep
- *     their baseline value (still failing `--baseline`), ledger-linked entries stay untouched (their
- *     conserved-mass allowance belongs to the whole move/split group). Reports the reclaimed headroom.
  *   - Move ledger (`scripts/path-moves.json`, W0-A): baseline entries are re-keyed through
  *     `scripts/lib/path-aliases.ts` with a CONSERVED-MASS rule. For every ledger-linked group
  *     (source + all move/split targets), over-limit growth/shrink inside the group is accepted iff the
@@ -28,18 +24,15 @@
  *
  * Usage:
  *   node scripts/check-function-growth.ts                     # warn-only (exit 0)
- *   node scripts/check-function-growth.ts --strict            # fail if any limit exceeded
  *   node scripts/check-function-growth.ts --baseline          # enforce monotone size ratchet
- *   node scripts/check-function-growth.ts --baseline --base HEAD~1
  *   node scripts/check-function-growth.ts --write-baseline    # shrink-only baseline prune
- *   node scripts/check-function-growth.ts --tighten-baseline  # min(current, baseline) per entry, never raises
  *   node scripts/check-function-growth.ts --json              # machine-readable JSON output
  *   node scripts/check-function-growth.ts --baseline --current-wave W2   # also fail expired shims
  *   node scripts/check-function-growth.ts --suggest --json    # advisory headroom + extractable functions
  *   node scripts/check-function-growth.ts --suggest --files src/server/execution.ts --json
  *
  * `--suggest` (VELOCITY: c) is advisory-only (exit 0 unless it cannot run): for each file modified vs
- * `merge-base(--base, HEAD)` (default base `main`; working-tree + untracked included) under `--dir` —
+ * `merge-base(main, HEAD)` (; working-tree + untracked included) under `--dir` —
  * or the explicit `--files` list, or every baselined/oversized file when nothing is modified — it
  * reports `currentLines`, `allowance` (baseline entry, else `maxFileLines`), `headroom`, the ledger
  * conserved-mass group headroom when the file is ledger-linked, and the largest named functions
@@ -123,13 +116,9 @@ export interface FunctionGrowthOptions {
   rootDir?: string
   maxFileLines?: number
   maxFnLines?: number
-  top?: number
   strict?: boolean
   baseline?: boolean
-  baselineFile?: string
   writeBaseline?: boolean
-  /** Rewrite each baseline entry to `min(current, baseline)` (never raises, never adds). */
-  tightenBaseline?: boolean
   baseRef?: string | null
   /** Programmatic override for commit messages (used in hermetic tests). */
   commitMessages?: string[]
@@ -155,27 +144,8 @@ export interface FunctionGrowthReport {
   topFunctions: FunctionSpan[]
   baselineEval?: SizeBaselineEval
   wroteBaselinePath?: string
-  tighten?: SizeTightenResult
   error?: string
   durationMs: number
-}
-
-export interface SizeTightenRecord {
-  dimension: 'file' | 'function'
-  key: string
-  baselineLines: number
-  /** New allowance; null when the entry was dropped (no longer over the limit or gone). */
-  tightenedLines: number | null
-  /** Allowance reclaimed: `baselineLines − (tightenedLines ?? limit)`. */
-  headroomReclaimed: number
-}
-
-export interface SizeTightenResult {
-  baseline: SizeBaseline
-  tightened: SizeTightenRecord[]
-  /** Entries left untouched because their file is ledger-linked (conserved-mass group allowance). */
-  keptLedgerLinked: string[]
-  headroomReclaimed: number
 }
 
 export const DEFAULT_MAX_FILE_LINES = 2000
@@ -396,51 +366,6 @@ function fileOfSizeKey(key: string): string {
 }
 
 /**
- * Auto-tighten a size baseline: each entry becomes `min(currentOversized, baseline)`; entries no longer over the
- * limit are dropped. Never raises or adds an entry. Ledger-linked entries are kept verbatim because the
- * conserved-mass rule spends their allowance across the whole move/split group.
- */
-export function tightenSizeBaseline(input: {
-  baseline: SizeBaseline
-  currentOversizedFiles: ReadonlyMap<string, number>
-  currentOversizedFunctions: ReadonlyMap<string, number>
-  ledger: PathMoveLedger
-}): SizeTightenResult {
-  const { baseline, ledger } = input
-  const tightened: SizeTightenRecord[] = []
-  const keptLedgerLinked: string[] = []
-  const tightenDim = (
-    dimension: 'file' | 'function',
-    entries: Readonly<Record<string, number>>,
-    current: ReadonlyMap<string, number>,
-    limit: number,
-  ): Record<string, number> => {
-    const out: [string, number][] = []
-    for (const [key, base] of Object.entries(entries)) {
-      if (ledger.moves.length > 0 && ledgerLinkedGroup(fileOfSizeKey(key), ledger).length > 1) {
-        keptLedgerLinked.push(key)
-        out.push([key, base])
-        continue
-      }
-      const actual = current.get(key)
-      const next = actual === undefined ? null : Math.min(actual, base)
-      if (next !== null) out.push([key, next])
-      if (next === base) continue
-      tightened.push({ dimension, key, baselineLines: base, tightenedLines: next, headroomReclaimed: base - (next ?? limit) })
-    }
-    return sortedRecord(out)
-  }
-  const files = tightenDim('file', baseline.files, input.currentOversizedFiles, baseline.maxFileLines)
-  const functions = tightenDim('function', baseline.functions, input.currentOversizedFunctions, baseline.maxFnLines)
-  return {
-    baseline: { ...baseline, files, functions, filesOver4000Lines: Object.values(files).filter(n => n > 4000).length },
-    tightened,
-    keptLedgerLinked: keptLedgerLinked.sort(),
-    headroomReclaimed: tightened.reduce((sum, t) => sum + t.headroomReclaimed, 0),
-  }
-}
-
-/**
  * Conserved-mass move/split rule (W0-A). For each ledger-linked group (≥2 paths) touched by a
  * growth/shrink delta, accept every delta inside the group iff the group's current over-limit mass does
  * not exceed its baseline over-limit allowance. Mutates `grown`/`shrunk` in place (absorbed deltas removed).
@@ -621,7 +546,7 @@ function scanSourceTree(
   return { fileRecords, allFunctions, allFileLineMap }
 }
 
-/** Run the warn-only, `--strict`, `--baseline`, or `--write-baseline` function-length and file-growth ratchet. */
+/** Run the warn-only, `strict`, `--baseline`, or `--write-baseline` function-length and file-growth ratchet. */
 export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): FunctionGrowthReport {
   const t0 = Date.now()
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(import.meta.url), '../..'))
@@ -629,10 +554,9 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
   const relDir = relative(rootDir, targetDir).replace(/\\/g, '/') || '.'
   const maxFileLines = options.maxFileLines ?? DEFAULT_MAX_FILE_LINES
   const maxFnLines = options.maxFnLines ?? DEFAULT_MAX_FN_LINES
-  const top = Math.max(1, options.top ?? DEFAULT_TOP_N)
   const strict = Boolean(options.strict)
-  const baselineMode = Boolean(options.baseline || options.writeBaseline || options.tightenBaseline)
-  const baselinePath = resolve(rootDir, options.baselineFile ?? DEFAULT_BASELINE_FILE)
+  const baselineMode = Boolean(options.baseline || options.writeBaseline)
+  const baselinePath = resolve(rootDir, DEFAULT_BASELINE_FILE)
 
   const { fileRecords, allFunctions, allFileLineMap } = scanSourceTree(rootDir, targetDir)
 
@@ -660,12 +584,12 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
     filesOver4000Lines,
     oversizedFiles,
     oversizedFunctions,
-    topFiles: fileRecords.slice(0, top),
-    topFunctions: allFunctions.slice(0, top),
+    topFiles: fileRecords.slice(0, DEFAULT_TOP_N),
+    topFunctions: allFunctions.slice(0, DEFAULT_TOP_N),
   }
   const relBase = relative(rootDir, baselinePath).replace(/\\/g, '/')
 
-  if (options.writeBaseline || options.baseline || options.tightenBaseline) {
+  if (options.writeBaseline || options.baseline) {
     const { ledger, errors: ledgerErrors } = resolveMoveLedger(options, rootDir)
     const existing = loadSizeBaseline(baselinePath)
     const emptyEval = (): SizeBaselineEval => ({
@@ -688,27 +612,6 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
         baselineMode: true,
         baselineEval: emptyEval(),
         error: `Move ledger validation failed (${ledgerErrors.length}): ${ledgerErrors.join('; ')}`,
-        durationMs: Date.now() - t0,
-      }
-    }
-
-    if (options.tightenBaseline && !options.writeBaseline) {
-      if (!existing) {
-        return { ...scanReport, ok: false, baselineMode: true, error: `Size baseline not found at ${relBase}. Run --write-baseline to initialize.`, durationMs: Date.now() - t0 }
-      }
-      const tighten = tightenSizeBaseline({
-        baseline: existing,
-        currentOversizedFiles: new Map(oversizedFiles.map(f => [f.file, f.lines] as const)),
-        currentOversizedFunctions: new Map(oversizedFunctions.map(fn => [fn.key, fn.lines] as const)),
-        ledger,
-      })
-      if (tighten.tightened.length > 0) writeFileSync(baselinePath, `${JSON.stringify(tighten.baseline, null, 2)}\n`, 'utf8')
-      return {
-        ...scanReport,
-        ok: true,
-        baselineMode: true,
-        tighten,
-        ...(tighten.tightened.length > 0 ? { wroteBaselinePath: relBase } : {}),
         durationMs: Date.now() - t0,
       }
     }
@@ -832,13 +735,11 @@ export interface HeadroomFileSuggestion {
 export interface HeadroomSuggestOptions {
   rootDir?: string
   dir?: string
-  baselineFile?: string
   baseRef?: string | null
   /** Explicit repo-relative files (overrides modified-file detection). */
   files?: string[]
   /** Programmatic modified-file list (bypasses git in hermetic tests). */
   changedFiles?: string[]
-  top?: number
   moveLedger?: PathMoveLedger
 }
 
@@ -883,10 +784,9 @@ export function buildHeadroomSuggestions(options: HeadroomSuggestOptions = {}): 
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(import.meta.url), '../..'))
   const targetDir = resolve(rootDir, options.dir ?? 'src/server')
   const relDir = relative(rootDir, targetDir).replace(/\\/g, '/') || '.'
-  const baseline = loadSizeBaseline(resolve(rootDir, options.baselineFile ?? DEFAULT_BASELINE_FILE))
+  const baseline = loadSizeBaseline(resolve(rootDir, DEFAULT_BASELINE_FILE))
   const maxFileLines = baseline?.maxFileLines ?? DEFAULT_MAX_FILE_LINES
   const maxFnLines = baseline?.maxFnLines ?? DEFAULT_MAX_FN_LINES
-  const top = Math.max(1, options.top ?? DEFAULT_SUGGEST_TOP_N)
   const baseRef = options.baseRef ?? DEFAULT_SUGGEST_BASE_REF
   const base = {
     mode: 'suggest' as const,
@@ -951,7 +851,7 @@ export function buildHeadroomSuggestions(options: HeadroomSuggestOptions = {}): 
     const candidates = fns
       .filter(fn => fn.name !== '<anonymous>')
       .sort((a, b) => b.lines - a.lines || a.startLine - b.startLine)
-      .slice(0, top)
+      .slice(0, DEFAULT_SUGGEST_TOP_N)
       .map((fn): HeadroomFunctionCandidate => {
         const fnAllowance = baseline?.functions[fn.key] ?? null
         return {
@@ -1012,29 +912,8 @@ function parseArgs(argv: string[]): FunctionGrowthOptions & { json: boolean; sug
   const opts: FunctionGrowthOptions & { json: boolean; suggest: boolean; files?: string[] } = { json: false, suggest: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
-    if (arg === '--strict') opts.strict = true
-    else if (arg === '--baseline') {
-      opts.baseline = true
-      const next = argv[i + 1]
-      if (next && !next.startsWith('--') && next.endsWith('.json')) {
-        opts.baselineFile = argv[++i]!
-      }
-    } else if (arg === '--baseline-file' && argv[i + 1]) {
-      opts.baseline = true
-      opts.baselineFile = argv[++i]!
-    } else if (arg === '--write-baseline') {
-      opts.writeBaseline = true
-      const next = argv[i + 1]
-      if (next && !next.startsWith('--') && next.endsWith('.json')) {
-        opts.baselineFile = argv[++i]!
-      }
-    } else if (arg === '--tighten-baseline') {
-      opts.tightenBaseline = true
-      const next = argv[i + 1]
-      if (next && !next.startsWith('--') && next.endsWith('.json')) {
-        opts.baselineFile = argv[++i]!
-      }
-    } else if (arg === '--base' && argv[i + 1]) opts.baseRef = argv[++i]!
+    if (arg === '--baseline') opts.baseline = true
+    else if (arg === '--write-baseline') opts.writeBaseline = true
     else if (arg === '--root' && argv[i + 1]) opts.rootDir = argv[++i]!
     else if (arg === '--json') opts.json = true
     else if (arg === '--suggest') opts.suggest = true
@@ -1042,7 +921,6 @@ function parseArgs(argv: string[]): FunctionGrowthOptions & { json: boolean; sug
     else if (arg === '--dir' && argv[i + 1]) opts.dir = argv[++i]!
     else if (arg === '--max-file-lines' && argv[i + 1]) opts.maxFileLines = Number(argv[++i]!)
     else if (arg === '--max-fn-lines' && argv[i + 1]) opts.maxFnLines = Number(argv[++i]!)
-    else if (arg === '--top' && argv[i + 1]) opts.top = Number(argv[++i]!)
     else if (arg === '--current-wave' && argv[i + 1]) opts.currentWave = argv[++i]!
   }
   if (opts.currentWave === undefined && process.env.KOVO_CURRENT_WAVE?.trim()) {
@@ -1057,10 +935,7 @@ export function main(): void {
     const suggest = buildHeadroomSuggestions({
       rootDir: opts.rootDir,
       dir: opts.dir,
-      baselineFile: opts.baselineFile,
-      baseRef: opts.baseRef,
       files: opts.files,
-      top: opts.top,
     })
     if (opts.json) console.log(JSON.stringify(suggest, null, 2))
     else printSuggestReport(suggest)
@@ -1070,16 +945,6 @@ export function main(): void {
   const report = runFunctionGrowthCheck(opts)
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2))
-  } else if (report.tighten) {
-    const tg = report.tighten
-    console.log(
-      `check-function-growth [TIGHTEN-BASELINE] PASS (${report.durationMs}ms): ${tg.tightened.length} entr${tg.tightened.length === 1 ? 'y' : 'ies'} ` +
-        `tightened, ${tg.headroomReclaimed}L headroom reclaimed, ${tg.keptLedgerLinked.length} ledger-linked kept` +
-        `${report.wroteBaselinePath ? `; wrote ${report.wroteBaselinePath}` : '; baseline already tight'}`,
-    )
-    for (const t of tg.tightened) {
-      console.log(`  TIGHTEN  ${t.dimension} ${t.key}: ${t.baselineLines} -> ${t.tightenedLines ?? 'dropped'} (-${t.headroomReclaimed}L)`)
-    }
   } else if (report.wroteBaselinePath) {
     console.log(
       `check-function-growth [WRITE-BASELINE] PASS (${report.durationMs}ms): ` +
@@ -1144,13 +1009,13 @@ export function main(): void {
     )
     if (report.oversizedFiles.length > 0) {
       console.log(`\nTop oversized files (>${report.maxFileLines} lines):`)
-      for (const f of report.oversizedFiles.slice(0, opts.top ?? DEFAULT_TOP_N)) {
+      for (const f of report.oversizedFiles.slice(0, DEFAULT_TOP_N)) {
         console.log(`  WARN  ${String(f.lines).padStart(5)} lines  ${f.file}`)
       }
     }
     if (report.oversizedFunctions.length > 0) {
       console.log(`\nTop oversized functions (>${report.maxFnLines} lines):`)
-      for (const fn of report.oversizedFunctions.slice(0, opts.top ?? DEFAULT_TOP_N)) {
+      for (const fn of report.oversizedFunctions.slice(0, DEFAULT_TOP_N)) {
         console.log(`  WARN  ${String(fn.lines).padStart(5)} lines  ${fn.file}:${fn.startLine}-${fn.endLine}  ${fn.name}()`)
       }
     }

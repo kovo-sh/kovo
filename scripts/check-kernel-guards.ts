@@ -14,7 +14,6 @@
  *   node scripts/check-kernel-guards.ts                    # enforce (exit 0 PASS / exit 1 FAIL)
  *   node scripts/check-kernel-guards.ts --json             # machine-readable result
  *   node scripts/check-kernel-guards.ts --write-baseline   # tighten-only rewrite of the baseline
- *   node scripts/check-kernel-guards.ts --write-baseline --allow-loosen   # deliberate, reviewed loosening
  *
  * `runKernelGuards(opts)` is exported so `scripts/worker-gate.sh` / static-check runners can call it in-process.
  */
@@ -198,10 +197,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       return 1
     }
     const candidate = buildKernelGuardsBaseline(files, totals)
-    if (existsSync(baselinePath) && !argv.includes('--allow-loosen')) {
+    if (existsSync(baselinePath)) {
       const loosened = loosenedRatchets(loadBaseline(baselinePath), candidate)
       if (loosened.length > 0) {
-        console.error(`check-kernel-guards: --write-baseline is tighten-only; pass --allow-loosen to loosen:\n  ${loosened.join('\n  ')}`)
+        console.error(`check-kernel-guards: --write-baseline is tighten-only; refusing to loosen:\n  ${loosened.join('\n  ')}`)
         return 1
       }
     }

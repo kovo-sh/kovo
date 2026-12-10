@@ -26,7 +26,7 @@
  *   node scripts/check-kernel-purity.ts --strict        # any violation fails (Wave 4 target)
  *   node scripts/check-kernel-purity.ts --strict-verdict-core   # baseline ratchet + unwaivable zero async-in-verdict-core & disallowed-node-import
  *   node scripts/check-kernel-purity.ts --json          # structured report
- *   [--root <dir>] [--manifest <path>] [--baseline <path>]
+ *   [--root <dir>] [--manifest <path>]
  */
 import { builtinModules } from 'node:module'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -657,7 +657,7 @@ const usage = `Kovo Confirmation-Kernel Purity Ratchet (W0-B; D1=A, D6=B)
 
 Usage:
   node scripts/check-kernel-purity.ts [--strict | --strict-verdict-core | --write-baseline] [--json]
-                                      [--root <dir>] [--manifest <path>] [--baseline <path>]
+                                      [--root <dir>] [--manifest <path>]
 `
 
 export function main(argv: string[] = process.argv.slice(2)): number {
@@ -665,7 +665,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   let mode: PurityReport['mode'] = 'baseline'
   let json = false
   let manifestPath: string | null = null
-  let baselinePath: string | null = null
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     if (arg === '-h' || arg === '--help') { process.stdout.write(usage); return 0 }
@@ -673,21 +672,20 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     if (arg === '--strict') { mode = 'strict'; continue }
     if (arg === '--strict-verdict-core') { mode = 'strict-verdict-core'; continue }
     if (arg === '--write-baseline') { mode = 'write-baseline'; continue }
-    if (arg === '--root' || arg === '--manifest' || arg === '--baseline') {
+    if (arg === '--root' || arg === '--manifest') {
       const next = argv[i + 1]
       if (!next) { process.stderr.write(`error: ${arg} requires a value\n`); return 2 }
       if (arg === '--root') rootDir = resolve(next)
-      else if (arg === '--manifest') manifestPath = next
-      else baselinePath = next
+      else manifestPath = next
       i += 1
       continue
     }
     process.stderr.write(`error: unknown argument '${arg}'\n`)
     return 2
   }
-  const report = runKernelPurity({ rootDir, mode, manifestPath, baselinePath })
+  const report = runKernelPurity({ rootDir, mode, manifestPath })
   if (mode === 'write-baseline' && !report.error) {
-    const out = resolve(rootDir, baselinePath ?? DEFAULT_PURITY_BASELINE_FILE)
+    const out = resolve(rootDir, DEFAULT_PURITY_BASELINE_FILE)
     writeFileSync(out, serializePurityBaseline(report), 'utf8')
   }
   if (json) {

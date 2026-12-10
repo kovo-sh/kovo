@@ -43,9 +43,16 @@ function writeAt(root: string, rel: string, text: string): void {
   writeFileSync(abs, text)
 }
 
+// Scratch repos never contain the gate's base commit: an inherited KOVO_GATE_BASE_REF must not leak into the child.
+const { KOVO_GATE_BASE_REF: _inheritedGateBase, ...CLI_ENV } = process.env
+
 function cli(root: string, ...args: string[]): { code: number; out: string } {
   try {
-    const out = execFileSync(process.execPath, [SCRIPT, '--root', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const out = execFileSync(process.execPath, [SCRIPT, '--root', root, ...args], {
+      encoding: 'utf8',
+      env: CLI_ENV,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     return { code: 0, out }
   } catch (err) {
     const e = err as { status: number; stdout: string; stderr: string }

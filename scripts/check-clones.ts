@@ -101,9 +101,6 @@ export interface CloneBaseline {
 
 export interface CloneCheckOptions {
   rootDir?: string
-  dir?: string
-  minLines?: number
-  baselineFile?: string
   writeBaseline?: boolean
   /** Optional default ticketed debt entries used only when bootstrapping a new baseline. */
   bootstrapSafetyDebt?: TicketedSafetyPrimitiveDebt[]
@@ -431,10 +428,10 @@ function matchSafetyDebt(
 export function runCloneCheck(options: CloneCheckOptions = {}): CloneCheckReport {
   const t0 = Date.now()
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(import.meta.url), '../..'))
-  const targetDir = resolve(rootDir, options.dir ?? 'src/server')
+  const targetDir = resolve(rootDir, 'src/server')
   const relDir = relative(rootDir, targetDir).replace(/\\/g, '/') || '.'
-  const minLines = Math.max(1, options.minLines ?? DEFAULT_CLONE_MIN_LINES)
-  const baselineAbs = resolve(rootDir, options.baselineFile ?? DEFAULT_CLONE_BASELINE_FILE)
+  const minLines = DEFAULT_CLONE_MIN_LINES
+  const baselineAbs = resolve(rootDir, DEFAULT_CLONE_BASELINE_FILE)
   const baselineRel = relative(rootDir, baselineAbs).replace(/\\/g, '/')
   const ledger = options.moveLedger ?? loadRepoMoveLedger(rootDir)
   const isAuthorityFile = (rel: string): boolean => aliasMatches(rel, ledger, p => p === SAFETY_PRIMITIVE_AUTHORITY_FILE)
@@ -766,9 +763,6 @@ function parseArgs(argv: string[]): CloneCheckOptions & { json: boolean } {
     if (arg === '--write-baseline') opts.writeBaseline = true
     else if (arg === '--json') opts.json = true
     else if (arg === '--root' && argv[i + 1]) opts.rootDir = argv[++i]!
-    else if (arg === '--dir' && argv[i + 1]) opts.dir = argv[++i]!
-    else if (arg === '--baseline' && argv[i + 1]) opts.baselineFile = argv[++i]!
-    else if (arg === '--min-lines' && argv[i + 1]) opts.minLines = Number(argv[++i]!)
   }
   return opts
 }

@@ -15,8 +15,7 @@
  *      Requires BOTH `Kernel-change: <detail>` AND `Reviewed-by: <reviewer>` trailers.
  *
  * Usage:
- *   node scripts/check-verdict-flip.ts [--base <ref>] [--root <dir>] [--staged] [--check-head]
- *                                      [--commit-msg <text>] [--json] [-h|--help]
+ *   node scripts/check-verdict-flip.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -81,9 +80,6 @@ export interface VerdictFlipRepoResult {
 export interface CheckVerdictFlipRepoOptions {
   rootDir?: string
   baseRef?: string | null
-  stagedOnly?: boolean
-  checkHead?: boolean
-  commitMessageOverride?: string | null
 }
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -525,33 +521,7 @@ export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): Ve
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
 
-  if (opts.stagedOnly) {
-    const diffRes = runGit(rootDir, [
-      '-c', 'diff.mnemonicPrefix=false',
-      '-c', 'diff.noprefix=false',
-      'diff', '--no-ext-diff', '--cached', '--unified=3',
-    ])
-    const msg = opts.commitMessageOverride ?? ''
-    const subject = msg.split(/\r?\n/).find(l => l.trim().length > 0)?.trim() ?? '(staged)'
-    const commitRes = evaluateVerdictFlipCommit({
-      sha: 'STAGED',
-      subject,
-      commitMessage: msg,
-      diffText: diffRes.stdout,
-      rootDir,
-    })
-    return {
-      ok: commitRes.ok,
-      rootDir,
-      sourceLabel: 'staged (--cached)',
-      commits: [commitRes],
-      totalHits: commitRes.hits.length,
-      totalViolations: commitRes.violations.length,
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
-  }
-
-  const baseRef = resolveCommitBaseRef(rootDir, opts.baseRef, opts.checkHead)
+  const baseRef = resolveCommitBaseRef(rootDir, opts.baseRef)
   if (!baseRef) {
     return {
       ok: true,
@@ -581,10 +551,7 @@ export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): Ve
 
   const commits: VerdictFlipCommitResult[] = []
   for (const sha of targetShas) {
-    const msgRes =
-      opts.commitMessageOverride != null && targetShas.length === 1
-        ? { ok: true, stdout: opts.commitMessageOverride }
-        : runGit(rootDir, ['show', '-s', '--format=%B', sha])
+    const msgRes = runGit(rootDir, ['show', '-s', '--format=%B', sha])
     const commitMessage = msgRes.stdout
     const subject = commitMessage.split(/\r?\n/).find(l => l.trim().length > 0)?.trim() ?? ''
     const diffRes = runGit(rootDir, [
@@ -654,10 +621,6 @@ Usage:
 
 Options:
   --base <ref>             Check commits in merge-base(<ref>, HEAD)..HEAD (default: auto merge-base)
-  --check-head             Check HEAD~1..HEAD when at base ref
-  --staged                 Check staged diff (--cached)
-  --commit-msg <text>      Override commit message text (for hooks / tests)
-  --commit-msg-file <path> Read commit message text from file
   --root <dir>             Repository root directory (default: repo root)
   --json                   Emit structured JSON result
   -h, --help               Show this help
@@ -666,9 +629,6 @@ Options:
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT
   let baseRef: string | null = null
-  let stagedOnly = false
-  let checkHead = false
-  let commitMessageOverride: string | null = null
   let json = false
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -678,8 +638,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       return 0
     }
     if (arg === '--json') { json = true; continue }
-    if (arg === '--staged') { stagedOnly = true; continue }
-    if (arg === '--check-head') { checkHead = true; continue }
     if (arg === '--base') {
       const next = argv[i + 1]
       if (next === undefined) { process.stderr.write('error: --base requires a git ref\n'); return 2 }
@@ -690,27 +648,11 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       if (!next) { process.stderr.write('error: --root requires a directory\n'); return 2 }
       rootDir = resolve(next); i += 1; continue
     }
-    if (arg === '--commit-msg') {
-      const next = argv[i + 1]
-      if (next === undefined) { process.stderr.write('error: --commit-msg requires text\n'); return 2 }
-      commitMessageOverride = next; i += 1; continue
-    }
-    if (arg === '--commit-msg-file') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --commit-msg-file requires a file path\n'); return 2 }
-      commitMessageOverride = readFileSync(resolve(next), 'utf8'); i += 1; continue
-    }
     process.stderr.write(`error: unknown argument '${arg}'\n`)
     return 2
   }
 
-  const result = checkVerdictFlipRepo({
-    rootDir,
-    baseRef,
-    stagedOnly,
-    checkHead,
-    commitMessageOverride,
-  })
+  const result = checkVerdictFlipRepo({ rootDir, baseRef })
   if (json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   } else {

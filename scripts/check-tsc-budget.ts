@@ -8,7 +8,7 @@
  * and enforces generous monotone ceilings so CI heap OOM never sneaks back silently.
  *
  * Usage:
- *   node scripts/check-tsc-budget.ts [--from-file <path>] [--max-memory-kb <N>] [--max-time-sec <N>] [--heap-mb <N>] [--json]
+ *   node scripts/check-tsc-budget.ts [--from-file <path>] [--root <dir>] [--json]
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -108,6 +108,8 @@ export function evaluateTscBudget(
   return { ok: violations.length === 0, diagnostics, limits, violations }
 }
 
+const TSC_HEAP_MB = 6144
+
 function buildNodeOptionsWithHeap(existing: string | undefined, heapMb: number): string {
   const trimmed = (existing ?? '').trim()
   if (/--max-old-space-size=\d+/.test(trimmed)) return trimmed
@@ -117,9 +119,6 @@ function buildNodeOptionsWithHeap(existing: string | undefined, heapMb: number):
 function runCli(): void {
   const args = process.argv.slice(2)
   let fromFile: string | null = null
-  let maxMemoryKb = TSC_BUDGET_BASELINE.maxMemoryUsedKb
-  let maxTimeSec = TSC_BUDGET_BASELINE.maxTotalTimeSec
-  let heapMb = 6144
   let jsonOut = false
   let rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -127,18 +126,12 @@ function runCli(): void {
     const arg = args[i]
     if (arg === '--from-file') {
       fromFile = args[++i] ?? ''
-    } else if (arg === '--max-memory-kb') {
-      maxMemoryKb = Number.parseInt(args[++i] ?? '', 10)
-    } else if (arg === '--max-time-sec') {
-      maxTimeSec = Number.parseFloat(args[++i] ?? '')
-    } else if (arg === '--heap-mb') {
-      heapMb = Number.parseInt(args[++i] ?? '', 10)
     } else if (arg === '--root') {
       rootDir = resolve(args[++i] ?? rootDir)
     } else if (arg === '--json') {
       jsonOut = true
     } else if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node scripts/check-tsc-budget.ts [--from-file <path>] [--max-memory-kb <N>] [--max-time-sec <N>] [--heap-mb <N>] [--root <dir>] [--json]')
+      console.log('Usage: node scripts/check-tsc-budget.ts [--from-file <path>] [--root <dir>] [--json]')
       process.exit(0)
     } else {
       console.error(`check-tsc-budget: unknown option: ${arg}`)
@@ -164,7 +157,7 @@ function runCli(): void {
       encoding: 'utf8',
       env: {
         ...process.env,
-        NODE_OPTIONS: buildNodeOptionsWithHeap(process.env.NODE_OPTIONS, heapMb),
+        NODE_OPTIONS: buildNodeOptionsWithHeap(process.env.NODE_OPTIONS, TSC_HEAP_MB),
       },
       maxBuffer: 16 * 1024 * 1024,
     })
@@ -181,7 +174,7 @@ function runCli(): void {
   }
 
   const diagnostics = parseTscDiagnostics(output)
-  const result = evaluateTscBudget(diagnostics, { maxMemoryUsedKb: maxMemoryKb, maxTotalTimeSec: maxTimeSec })
+  const result = evaluateTscBudget(diagnostics)
 
   if (jsonOut) {
     console.log(JSON.stringify(result))

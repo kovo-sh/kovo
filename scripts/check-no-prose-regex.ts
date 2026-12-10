@@ -3,7 +3,7 @@
  * V9 Static Prose-Regex Ban Gate (Wave B, Option 7).
  *
  * Fast (<2s), parser-only (`ts.createSourceFile`, no typechecker) AST scan over
- * `src/server/engine/` (or an explicit `--dir <path>` target) enforcing two invariants:
+ * `src/server/engine/` enforcing two invariants:
  *
  *   - `NO-DYNAMIC-REGEXP` — zero `new RegExp(...)` / `RegExp(...)` calls (dynamic regex
  *     construction ban; mirrors the WS-20 spirit with an absolute per-file cap of 0).
@@ -14,7 +14,7 @@
  *     rendered output in v9 — never reverse-parsed.
  *
  * Usage:
- *   node scripts/check-no-prose-regex.ts [--dir <path>] [--json] [-h|--help]
+ *   node scripts/check-no-prose-regex.ts [--json] [-h|--help]
  *
  * Exit codes: 0 = PASS, 1 = violations (`file:line [INVARIANT] reason`), 2 = usage/IO error.
  */
@@ -27,7 +27,7 @@ export type ProseRegexInvariantId = 'NO-DYNAMIC-REGEXP' | 'NO-PROSE-REGEX'
 
 export interface ProseRegexViolation {
   readonly invariant: ProseRegexInvariantId
-  /** Repo-relative (or `--dir`-relative) POSIX path. */
+  /** Path relative to the scanned directory (POSIX). */
   readonly file: string
   readonly line: number
   readonly reason: string
@@ -131,19 +131,12 @@ export function runProseRegexCheck(dir: string): ProseRegexCheckReport {
 export function main(): number {
   const rawArgs = process.argv.slice(2)
   if (rawArgs.includes('-h') || rawArgs.includes('--help')) {
-    console.log('usage: node scripts/check-no-prose-regex.ts [--dir <path>] [--json]')
+    console.log('usage: node scripts/check-no-prose-regex.ts [--json]')
     return 0
   }
   const json = rawArgs.includes('--json')
-  let dir: string | undefined
-  for (let i = 0; i < rawArgs.length; i += 1) {
-    if (rawArgs[i] === '--dir' && i + 1 < rawArgs.length) {
-      dir = rawArgs[i + 1]!
-      i += 1
-    }
-  }
   const repoRoot = existsSync(join(process.cwd(), 'src', 'server', 'engine')) ? process.cwd() : join(process.cwd(), '..')
-  const targetDir = dir !== undefined ? resolve(dir) : join(repoRoot, 'src', 'server', 'engine')
+  const targetDir = join(repoRoot, 'src', 'server', 'engine')
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) {
     console.error(`check-no-prose-regex: target directory not found: ${targetDir}`)
     return 2

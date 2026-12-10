@@ -14,7 +14,7 @@
  *   2. the transitive static local (value) import closure of all of the above (e.g. `src/domain.ts`,
  *      `worker/analyzers.ts`);
  *   3. every `.js` / `.mjs` / `.cjs` file under `build/server/**` whenever that directory exists —
- *      catches bundler externals (skip with `--no-build`).
+ *      catches bundler externals.
  *
  * Checked edges: static value `import ... from 'pkg'`, side-effect `import 'pkg'`,
  * `export ... from 'pkg'`, `export * from 'pkg'`, and `import x = require('pkg')`. Statement-level
@@ -22,7 +22,7 @@
  * paths, and `#subpath` imports are ignored. NOTE: an `import { type A } from 'm'` / `export { type A }
  * from 'm'` whose bindings are ALL inline type-only is NOT erased by Node's type stripping — it still
  * evaluates `m` (verbatimModuleSyntax semantics: `import {} from 'm'`), so it counts as a runtime edge. Dynamic `import()` / `require()` with literal specifiers
- * are guarded-optional by convention and only reported informationally (`--verbose`, source files
+ * are guarded-optional by convention and only reported informationally (`--json`, source files
  * only). Bundled `build/server/**` JS is parsed with `ts.createSourceFile` but only its top-level
  * statements are visited (ESM static imports are always top-level), keeping the guard fast.
  *
@@ -41,9 +41,9 @@
  * the `runtime` stage (or the final stage when none is named `runtime`). Literal local dynamic
  * `import()` / `require()` targets are checked too: a missing repo file is a packaging bug, never an
  * optional dependency. Unmodelled sources (globs, `${VAR}`, `--exclude`, heredocs) cover nothing.
- * Skipped (with a note) only when the root has no `Dockerfile` or `--no-dockerfile` is passed.
+ * Skipped (with a note) only when the root has no `Dockerfile`.
  *
- * Usage: node scripts/check-prod-deps.ts [--root <dir>] [--no-build] [--no-dockerfile] [--json] [--verbose]
+ * Usage: node scripts/check-prod-deps.ts [--root <dir>] [--json]
  * Exit:  0 clean, 1 violations, 2 misconfiguration (missing package.json / package-lock.json).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -736,17 +736,11 @@ function readJson<T>(path: string): T {
 
 export function main(argv: readonly string[]): void {
   let root = process.cwd()
-  let includeBuild = true
   let json = false
-  let verbose = false
-  let includeDockerfile = true
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--root') root = resolve(argv[++i] ?? '.')
-    else if (arg === '--no-build') includeBuild = false
-    else if (arg === '--no-dockerfile') includeDockerfile = false
     else if (arg === '--json') json = true
-    else if (arg === '--verbose') verbose = true
     else {
       process.stderr.write(`check-prod-deps: unknown option ${arg}\n`)
       process.exit(2)
@@ -755,10 +749,10 @@ export function main(argv: readonly string[]): void {
   const t0 = performance.now()
   const packageJson = readJson<PackageJsonLike>(join(root, 'package.json'))
   const lock = readJson<PackageLockLike>(join(root, 'package-lock.json'))
-  const scan = collectScanSources(root, { includeBuild })
+  const scan = collectScanSources(root, { includeBuild: true })
   const { sources, buildScanned } = scan
   const report = checkProdDeps({ sources, packageJson, lock })
-  const dockerfile = includeDockerfile ? checkRepoDockerfileCopies(root, scan) : null
+  const dockerfile = checkRepoDockerfileCopies(root, scan)
   const failures = report.violations.length + (dockerfile?.violations.length ?? 0)
   const ms = Math.round(performance.now() - t0)
 
@@ -767,25 +761,19 @@ export function main(argv: readonly string[]): void {
   } else {
     const scope = buildScanned
       ? 'serve.ts + cli.ts + src/server/** closure + build/server/**'
-      : 'serve.ts + cli.ts + src/server/** closure (build/server absent or --no-build)'
+      : 'serve.ts + cli.ts + src/server/** closure (build/server absent)'
     process.stdout.write(`check-prod-deps: scanned ${report.scannedFiles} files (${scope}) in ${ms}ms; ${report.packages.length} runtime packages\n`)
     if (report.transitivePackages.length > 0) {
       process.stdout.write(`  note: relying on transitive prod deps (prefer direct "dependencies"): ${report.transitivePackages.join(', ')}\n`)
-    }
-    if (verbose) {
-      for (const d of report.optionalDynamic) process.stdout.write(`  info: optional dynamic import '${d.pkg}' at ${d.file}:${d.line}\n`)
     }
     for (const v of report.violations) {
       process.stdout.write(`  FAIL ${v.file}:${v.line} imports '${v.specifier}' [${v.reason}] — ${v.detail}\n`)
     }
     if (dockerfile) {
       process.stdout.write(`  dockerfile: ${dockerfile.checkedFiles} repo-local runtime files checked against stage "${dockerfile.stage}" (WORKDIR ${dockerfile.appRoot})\n`)
-      if (verbose) {
-        for (const u of dockerfile.unmodelled) process.stdout.write(`  info: Dockerfile:${u.line} unmodelled source '${u.source}' (${u.reason}) covers nothing\n`)
-      }
       for (const v of dockerfile.violations) process.stdout.write(`  FAIL Dockerfile [${v.reason}] ${v.detail}\n`)
     } else {
-      process.stdout.write(`  dockerfile: skipped (${includeDockerfile ? 'no Dockerfile at root' : '--no-dockerfile'})\n`)
+      process.stdout.write('  dockerfile: skipped (no Dockerfile at root)\n')
     }
     const parts = [
       report.violations.length > 0 ? `${report.violations.length} unreachable production import(s)` : '',

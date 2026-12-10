@@ -40,7 +40,7 @@
  * Baseline lists only move DOWN: entries no longer present are reported as lowerable (PASS) and
  * `--update-baseline` rewrites them away; it refuses (exit 1) while any current entry is missing from the baseline.
  *
- *   node scripts/check-seam-reachability.ts [--json] [--root <repo>] [--baseline <file>] [--update-baseline]
+ *   node scripts/check-seam-reachability.ts [--json] [--root <repo>] [--update-baseline]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -526,9 +526,9 @@ function argValue(argv: readonly string[], flag: string): string | undefined {
 
 /** CLI entry; exported so `scripts/run-static-checks.ts` runs it in-process (returns the exit code, never exits). */
 export function main(argv: string[] = process.argv.slice(2)): number {
-  if (argv.includes('--help')) { console.log(`usage: node scripts/${TAG}.ts [--json] [--root <repo>] [--baseline <file>] [--update-baseline]`); return 0 }
+  if (argv.includes('--help')) { console.log(`usage: node scripts/${TAG}.ts [--json] [--root <repo>] [--update-baseline]`); return 0 }
   const root = resolve(argValue(argv, '--root') ?? REPO_ROOT)
-  const baselinePath = resolve(root, argValue(argv, '--baseline') ?? BASELINE_REL)
+  const baselinePath = resolve(root, BASELINE_REL)
   if (!existsSync(baselinePath)) { console.error(`${TAG}: FAIL — baseline ${baselinePath} missing`); return 1 }
   const report = checkSeamReachability(root, readBaseline(baselinePath))
   if (argv.includes('--update-baseline')) {

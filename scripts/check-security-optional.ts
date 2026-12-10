@@ -626,7 +626,7 @@ export function scanSecurityOptional(
 
 export function writeRemovalOnlyBaseline(
   rootDir: string,
-  options: { baselinePath?: string; init?: boolean; moveLedger?: PathMoveLedger } = {},
+  options: { baselinePath?: string; moveLedger?: PathMoveLedger } = {},
 ): { writtenKeys: string[]; prunedCount: number } {
   const baselinePath = options.baselinePath ?? join(rootDir, BASELINE_REL_PATH)
   const ledger = options.moveLedger ?? loadRepoMoveLedger(rootDir)
@@ -645,22 +645,17 @@ export function writeRemovalOnlyBaseline(
     .sort()
 
   const existing = loadBaseline(rootDir, baselinePath)
-  let nextKeys: string[]
-  if (options.init && !existsSync(baselinePath)) {
-    nextKeys = [...new Set(currentBaselinedCandidates)].sort()
-  } else {
-    // Strictly removal-only: refuse to add keys not already present in the baseline (a ledger-aliased
-    // match re-keys its consumed entry onto the current path; allowances never multiply).
-    const matches = matchBaselinedKeys(currentBaselinedCandidates, existing, ledger)
-    const additions = currentBaselinedCandidates.filter(k => !matches.has(k))
-    if (additions.length > 0) {
-      throw new Error(
-        `Refusing to add ${additions.length} new optional security input(s) to removal-only baseline:\n`
-        + additions.map(k => `  - ${k}`).join('\n'),
-      )
-    }
-    nextKeys = [...new Set(currentBaselinedCandidates)].sort()
+  // Strictly removal-only: refuse to add keys not already present in the baseline (a ledger-aliased
+  // match re-keys its consumed entry onto the current path; allowances never multiply).
+  const matches = matchBaselinedKeys(currentBaselinedCandidates, existing, ledger)
+  const additions = currentBaselinedCandidates.filter(k => !matches.has(k))
+  if (additions.length > 0) {
+    throw new Error(
+      `Refusing to add ${additions.length} new optional security input(s) to removal-only baseline:\n`
+      + additions.map(k => `  - ${k}`).join('\n'),
+    )
   }
+  const nextKeys = [...new Set(currentBaselinedCandidates)].sort()
 
   const prunedCount = Math.max(0, existing.size - nextKeys.length)
   const payload: SecurityOptionalBaseline = {
@@ -676,12 +671,11 @@ export function main(): void {
   const args = process.argv.slice(2)
   const jsonMode = args.includes('--json')
   const writeBaseline = args.includes('--write-baseline')
-  const initBaseline = args.includes('--init-baseline')
   const rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-  if (writeBaseline || initBaseline) {
+  if (writeBaseline) {
     try {
-      const res = writeRemovalOnlyBaseline(rootDir, { init: initBaseline })
+      const res = writeRemovalOnlyBaseline(rootDir)
       process.stdout.write(
         `Wrote ${BASELINE_REL_PATH}: ${res.writtenKeys.length} baselined key(s) (${res.prunedCount} pruned)\n`,
       )

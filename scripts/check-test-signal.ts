@@ -12,8 +12,6 @@
  *
  * Usage:
  *   node scripts/check-test-signal.ts                 # structured JSON summary; exit 0 only when caught == total
- *   node scripts/check-test-signal.ts --only <id>     # run a single exhibit (repeatable)
- *   node scripts/check-test-signal.ts --concurrency 4 # bound parallel child processes (default: min(cpus, 8))
  *
  * $0 LLM, loopback-only, `<15s`. Output is structured metrics only (exhibit ids, row ids, counts) — never raw bodies.
  */
@@ -162,10 +160,10 @@ export function classifyFaultRun(fault: BugMuseumFault, run: LedgerChildOutput):
   return { ...base, verdict: failedRows.some(id => fault.expectedRows.includes(id)) ? 'caught' : 'escaped' }
 }
 
-export async function runTestSignalCanary(opts: { readonly faults?: readonly BugMuseumFault[]; readonly concurrency?: number } = {}): Promise<TestSignalSummary> {
+export async function runTestSignalCanary(opts: { readonly faults?: readonly BugMuseumFault[] } = {}): Promise<TestSignalSummary> {
   const started = Date.now()
   const faults = opts.faults ?? BUG_MUSEUM_FAULTS
-  const concurrency = opts.concurrency ?? Math.min(8, Math.max(2, availableParallelism()))
+  const concurrency = Math.min(8, Math.max(2, availableParallelism()))
   const jobs: Array<BugMuseumFault | null> = [null, ...faults]
   const results = await mapBounded(jobs, concurrency, async job => {
     const t0 = Date.now()
@@ -192,26 +190,15 @@ export async function runTestSignalCanary(opts: { readonly faults?: readonly Bug
   }
 }
 
-function parseArgs(argv: readonly string[]): { only: string[]; concurrency?: number } {
-  const only: string[] = []
-  let concurrency: number | undefined
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]!
-    if (arg === '--only') { only.push(argv[++i] ?? ''); continue }
-    if (arg === '--concurrency') { concurrency = Number.parseInt(argv[++i] ?? '', 10); continue }
-    if (arg === '--json') continue
-    throw new Error(`check-test-signal: unknown argument '${arg}'`)
+function assertKnownArgs(argv: readonly string[]): void {
+  for (const arg of argv) {
+    if (arg !== '--json') throw new Error(`check-test-signal: unknown argument '${arg}'`)
   }
-  if (concurrency !== undefined && (!Number.isFinite(concurrency) || concurrency < 1)) throw new Error('check-test-signal: --concurrency must be a positive integer')
-  return { only, ...(concurrency !== undefined ? { concurrency } : {}) }
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
-  const args = parseArgs(argv)
-  const unknown = args.only.filter(id => !BUG_MUSEUM_FAULTS.some(f => f.id === id))
-  if (unknown.length > 0) throw new Error(`check-test-signal: unknown exhibit id(s): ${unknown.join(', ')}`)
-  const faults = args.only.length > 0 ? BUG_MUSEUM_FAULTS.filter(f => args.only.includes(f.id)) : BUG_MUSEUM_FAULTS
-  const summary = await runTestSignalCanary({ faults, ...(args.concurrency !== undefined ? { concurrency: args.concurrency } : {}) })
+  assertKnownArgs(argv)
+  const summary = await runTestSignalCanary()
   console.log(JSON.stringify(summary, null, 2))
   if (!summary.ok) {
     if (!summary.baseline.ok) console.error(`check-test-signal: FAIL — un-faulted ledger baseline is not green (${summary.baseline.failedRows.join(', ') || summary.baseline.error || 'unknown'})`)
