@@ -4,7 +4,6 @@
  * fresh `AgentScriptProofResult` onto broker exchanges + retest-health verdicts.
  */
 import { createHash } from 'node:crypto'
-import { agentScriptProofEnvelopeSchema } from '../../../replay-spec.ts'
 import type { AgentScriptProofEnvelope } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
 import {
@@ -45,15 +44,8 @@ export function verifyPersistedScriptIntegrity(
   return { ok: true, actualSha256 }
 }
 
-export function persistedAgentScriptOf(
-  spec: unknown,
-): { envelope: AgentScriptProofEnvelope; origin: string } | null {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return null
-  const record = spec as Record<string, unknown>
-  const parsed = agentScriptProofEnvelopeSchema.safeParse(record.agentScript)
-  if (!parsed.success) return null
-  return { envelope: parsed.data, origin: typeof record.origin === 'string' ? record.origin : '' }
-}
+// Single definition lives with its live reader (`verify/replay/replay-verifier.ts`).
+export { persistedAgentScriptOf } from '../replay/replay-verifier.ts'
 
 export const LEGACY_PYTHON_PROOF_REASON =
   "Legacy Python agent_script proof is no longer supported; re-verify with TypeScript (runtime='ts')."

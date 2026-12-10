@@ -155,9 +155,12 @@
     "src/server/verify/script/trace-proof-unique-fresh.ts::UNIQUE_FRESH_NONCE_VAR",
     "src/server/verify/script/trace-proof-unique-fresh.ts::UniqueFreshRegistry",
     "src/server/verify/script/trace-proof-unique-fresh.ts::isCreateShapedExchange",
+    "src/server/verify/script/verify-support.ts::bindScopedBrowserToGrant",
     "src/server/verify/script/verify-support.ts::getRunAsyncPollBudgetUsage",
     "src/server/verify/script/verify-support.ts::openCanarySession",
-    "src/server/verify/script/verify-support.ts::structuralSimilarity"
+    "src/server/verify/script/verify-support.ts::registerScopedBrowserForRun",
+    "src/server/verify/script/verify-support.ts::structuralSimilarity",
+    "src/server/verify/script/verify-support.ts::unregisterScopedBrowserForRun"
   ],
   "ticketedAdditions": [
     {
@@ -671,10 +674,28 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/verify/script/verify-support.ts::bindScopedBrowserToGrant",
+      "owner": "dlv-w0-extract-scoped-browser-and-sdk",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/verify/script/verify-support.ts::openCanarySession",
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/verify-support.ts::registerScopedBrowserForRun",
+      "owner": "dlv-w0-extract-scoped-browser-and-sdk",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/script/verify-support.ts::unregisterScopedBrowserForRun",
+      "owner": "dlv-w0-extract-scoped-browser-and-sdk",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-31"
     }
   ]
 }
