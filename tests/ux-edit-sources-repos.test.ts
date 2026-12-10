@@ -210,6 +210,19 @@ test('updateProjectSpecInStore updates name, kind, origin, content in place with
   assert.equal(fetched.origin, null)
   assert.equal(fetched.content, '# Updated routes\nGET /v2/health\n')
 
+  // Spec edits redact values structurally: JSON stays parseable and path keys survive.
+  updateProjectSpecInStore(store, {
+    requestId: randomUUID(),
+    projectId: project.id,
+    specId: imported.id,
+    name: 'renamed-routes.md',
+    kind: 'openapi',
+    origin: null,
+    content: '{"paths":{"/v1/secret":{"get":{"x":"api_key=AKIAIOSFODNN7EXAMPLE"}}}}',
+  })
+  const editedSpec = JSON.parse(store.getProjectSpec(project.id, imported.id).content)
+  assert.deepEqual(editedSpec, { paths: { '/v1/secret': { get: { x: '[redacted]' } } } })
+
   // Reject colliding rename against another spec in the same project
   assert.throws(
     () => updateProjectSpecInStore(store, {
