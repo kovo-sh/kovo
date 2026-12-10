@@ -248,7 +248,8 @@
   "edge_binding/-": [
     "mk-c5l-composite-dup-header-digest-binding-fp",
     "r305-bh31-ws-decoy-frame-type-opkey-alias-fp",
-    "r305-bh31-ws-graphql-distinct-subscription-fp"
+    "r305-bh31-ws-graphql-distinct-subscription-fp",
+    "r305-c51-ws-compound-frame-type-dead-session-control-fp"
   ],
   "field_scope_rls/anon_public_veto": [
     "k2a-field-scope-rls-anon-veto-fp"

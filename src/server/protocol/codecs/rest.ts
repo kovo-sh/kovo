@@ -199,25 +199,43 @@ function normalizeErrorCode(code: string): string {
 
 /** Codec denial reasons carrying an HTTP status (`http_401`, `status_403`, `code_401`). */
 const STATUS_DENIAL_REASON_RE = /^(?:http|status|code)_(\d{3})$/
-const TRPC_DENIAL_REASON_PREFIX = 'trpc_'
 const AUTH_REDIRECT_DENIAL_REASON = 'auth_redirect'
+const CODE_SEGMENT_SPLIT_RE = /[^A-Z0-9]+/
+/** Widest {@link DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
+const DENIAL_CODE_SEGMENT_SPAN = Math.max(
+  ...Object.keys(DENIAL_CODE_KINDS).map(k => k.split('_').length),
+)
+
+/**
+ * Kind of the denial-table keys spelled by whole, adjacent segments of a normalized code (`TRPC_UNAUTHORIZED`,
+ * a WS frame type `ERROR:UNAUTHORIZED` / `SESSION_EXPIRED_ERROR`): `unauthenticated` wins over `forbidden` (a dead-session
+ * reply never reads as an authorization refusal control); `null` when no segment run is a table key.
+ */
+function segmentDenialKind(code: string): AuthDenialKind | null {
+  const segs = code.split(CODE_SEGMENT_SPLIT_RE).filter(s => s.length > 0)
+  let kind: AuthDenialKind | null = null
+  for (let i = 0; i < segs.length; i += 1)
+    for (let n = 1; n <= DENIAL_CODE_SEGMENT_SPAN && i + n <= segs.length; n += 1) {
+      const key = segs.slice(i, i + n).join('_')
+      if (!Object.hasOwn(DENIAL_CODE_KINDS, key)) continue
+      if (DENIAL_CODE_KINDS[key] === 'unauthenticated') return 'unauthenticated'
+      kind = 'forbidden'
+    }
+  return kind
+}
 
 /**
  * Structured kind of a codec `denialReason`, read off the reason grammar the codecs mint: an auth-redirect is
- * `unauthenticated`; a status reason partitions on its HTTP status; a (tRPC-named) error code partitions on
- * {@link DENIAL_CODES}. Anything else (`rsc_auth_denial`, `message`, envelope labels, unknown codes) is `forbidden`.
+ * `unauthenticated`; a status reason partitions on its HTTP status; an error code (tRPC-named, or a WS frame `type`
+ * carried verbatim) partitions on the {@link DENIAL_CODES} keys its whole segments spell. Anything else
+ * (`rsc_auth_denial`, `message`, envelope labels, unknown codes) is `forbidden`.
  */
 export function denialKindOfReason(reason: string | null | undefined): AuthDenialKind {
   if (typeof reason !== 'string') return 'forbidden'
   if (reason === AUTH_REDIRECT_DENIAL_REASON) return 'unauthenticated'
   const status = STATUS_DENIAL_REASON_RE.exec(reason)
   if (status) return httpAuthDenialKind(Number(status[1])) ?? 'forbidden'
-  const code = normalizeErrorCode(
-    reason.startsWith(TRPC_DENIAL_REASON_PREFIX)
-      ? reason.slice(TRPC_DENIAL_REASON_PREFIX.length)
-      : reason,
-  )
-  return Object.hasOwn(DENIAL_CODE_KINDS, code) ? DENIAL_CODE_KINDS[code]! : 'forbidden'
+  return segmentDenialKind(normalizeErrorCode(reason)) ?? 'forbidden'
 }
 
 /** Map an error message onto an outcome by explicit denial / not-found / validation phrasing; `null` if unknown. */

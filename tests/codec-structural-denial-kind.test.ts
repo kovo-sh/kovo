@@ -20,6 +20,7 @@ import {
   parseJsonLoose,
 } from '../src/server/protocol/codecs/rest.ts'
 import { isUnauthenticatedDenialReason } from '../src/server/protocol/operation-ir.ts'
+import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
 const UNAUTH = new Set([
   'UNAUTHENTICATED',
@@ -74,7 +75,8 @@ describe('structural denial kind', () => {
       'status_401 ',
       'trpc_error',
       'trpc_FORBIDDEN',
-      'error:unauthorized',
+      'error:forbidden',
+      'access_denied_error',
       'NOT_LOGGED_IN',
       '',
       undefined,
@@ -83,6 +85,47 @@ describe('structural denial kind', () => {
       assert.equal(denialKindOfReason(reason), 'forbidden', String(reason))
       assert.equal(isUnauthenticatedDenialReason(reason), false, String(reason))
     }
+  })
+
+  test('R3-05: compound WS frame-type reasons read the whole table segments they spell; unauthenticated wins', () => {
+    for (const reason of [
+      'error:unauthorized',
+      'unauthorized_error',
+      'session.unauthorized',
+      'auth/unauthenticated',
+      'sessionExpired:error',
+      'notAuthenticatedError',
+      'loginRequiredError',
+      'forbidden:unauthorized',
+    ])
+      assert.equal(denialKindOfReason(reason), 'unauthenticated', reason)
+    for (const reason of [
+      'error:forbidden',
+      'notAuthorizedError',
+      'insufficient-permissions:error',
+    ])
+      assert.equal(denialKindOfReason(reason), 'forbidden', reason)
+  })
+
+  test('R3-05: a 2xx WS dead-session reply frame folds unauthenticated, never a forbidden refusal control', () => {
+    const wsFold = (type: string) => {
+      const body = JSON.stringify({ id: '2', type, message: 'x' })
+      return foldOutcome({
+        status: 200,
+        method: 'WS',
+        pathAndQuery: '/ws',
+        origin: 'http://ws.test',
+        requestBody: '{"id":"2","type":"subscribe"}',
+        responseBody: body,
+        responseJson: JSON.parse(body),
+      })
+    }
+    for (const type of ['error:unauthorized', 'unauthorized_error', 'session.unauthorized']) {
+      const o = wsFold(type)
+      assert.equal(o.kind, 'unauthenticated', type)
+      assert.equal(outcomeIsRefusalControl(o), false, type)
+    }
+    assert.equal(wsFold('error:forbidden').kind, 'forbidden')
   })
 
   test('the REST codec mints reasons the partition reads back (envelope code, status, prose message)', () => {

@@ -41,9 +41,29 @@
 - **Pin:** `tests/codec-structural-denial-kind.test.ts` (implementation identity, framer bound, private helper, header
   differential twins), `tests/flight-framer-parity.test.ts`.
 
+### C51-W1-R305-01 — compound WS frame-type reasons read forbidden (independent R3-05 review)
+
+- **Surface:** `denialKindOfReason` (`rest.ts`). The WS reply-frame codec (`jsonrpc-ws.ts` `decodeWsReplyFrame`) mints the
+  frame `type` verbatim as the denial reason (`error:unauthorized`, `unauthorized_error`, `session.unauthorized`).
+- **Defect:** the exact whole-reason table lookup read those dead-session reasons as `forbidden`. The retired token scan
+  read them as `unauthenticated`. In the kernel a `forbidden` envelope fold is a refusal control (`outcomeIsRefusalControl`)
+  and an effective 403 (`effectiveProtocolControlStatus`), and it skips the same-credential 401 guards (composite
+  `ctrlValid401`). A dead-session 2xx WS reply could therefore stand in as an authorization-boundary control.
+- **Fix:** the kind is read from the denial-table keys spelled by whole, adjacent `_` segments of the normalized reason.
+  The span is derived from the table. `unauthenticated` wins over `forbidden`. No new wordlist: bare `LOGIN` prose
+  stays `forbidden`, and such reasons are never classified `denied` in the first place.
+- **Pin:** `tests/parity/corpus/r305-c51-ws-compound-frame-type-dead-session-control-fp.json`,
+  `tests/codec-structural-denial-kind.test.ts` (compound reasons + 2xx WS `foldOutcome` never a refusal control; both
+  fail on the pre-fix lookup).
+
 ## Residuals
 
 - `IGNORED_DIFF_HEADERS` (`next-flight.ts`) stays a local set: sharing `core/http/hop-by-hop.ts` `HOP_BY_HOP_HEADERS`
   is an external value import into a kernel file (`check-kernel-purity --strict-verdict-core`), and `hop-by-hop.ts` is
   not call-graph reachable so the generator will not admit it to the manifest. Folding it needs either a kernel-side
   home for the transport-managed header set or a purity allowance (separate lease).
+- Pre-existing (not a regression): GraphQL `extensions.classification` is upper-cased raw (`graphql.ts`), so a camelCase
+  classification (`sessionExpired`) loses its segment boundary and reads `forbidden`. A WS frame type that is
+  classified `denied` only by `DENIAL_TEXT_RE` prose outside the table (`session_invalid_error`, `sign_in_required_error`)
+  reads `forbidden` both before and after this change. Fixing these is a codec-side reason-minting change in
+  `graphql.ts` / `jsonrpc-ws.ts` (separate lease).
