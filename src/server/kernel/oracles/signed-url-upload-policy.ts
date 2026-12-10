@@ -489,7 +489,7 @@ function parseUploadTarget(
       `${cfg.prefix}-Signature`,
       sig,
       signedHeaders,
-      classifySignedWriteIntent(signedHeaders, sp),
+      classifySignedWriteIntent(provider, signedHeaders, sp),
       null,
       dateMs,
       dateMs + expSec * 1000,
@@ -534,7 +534,7 @@ function parseUploadTarget(
           'high_entropy_signature',
           'GCS V2 Signature low entropy.',
         )
-      const write = classifySignedWriteIntent([], sp)
+      const write = classifySignedWriteIntent(provider, [], sp)
       return okT('gcs_v2', 'Signature', v2Sig, [], write, null, null, Number(v2Exp) * 1000, null)
     }
     return (
@@ -828,13 +828,23 @@ export function evaluateSignedUrlUploadPolicy(
     )
   }
 
+  // A query-hoisted x-* write header named in the mint request may be client-forwarded, not upload intent.
+  const reqText = `${carrier.raw}\n${carrier.combinedDecoded}`.toLowerCase()
+  const urlWrite =
+    target.urlWriteSignal &&
+    (target.provider === 'azure_blob' ||
+      classifySignedWriteIntent(
+        target.provider,
+        target.signedHeaders,
+        new URLSearchParams(
+          [...parsedUrl.searchParams].filter(([k]) => {
+            const nk = k.trim().toLowerCase()
+            return !nk.startsWith('x-') || !reqText.includes(nk)
+          }),
+        ),
+      ))
   if (
-    !(
-      mintedMethod === 'PUT' ||
-      mintedMethod === 'POST' ||
-      target.urlWriteSignal ||
-      policyCandidates.length > 0
-    )
+    !(mintedMethod === 'PUT' || mintedMethod === 'POST' || urlWrite || policyCandidates.length > 0)
   ) {
     return rej(
       'missing_upload_intent',

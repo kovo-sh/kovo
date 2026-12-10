@@ -120,14 +120,18 @@ const isSignedWriteHeader = (nk: string): boolean =>
   SIGNED_WRITE_UPLOAD_HEADER_RE.test(nk) ||
   SIGNED_WRITE_HEADER_FAMILY_RE.test(nk)
 
+// XML interop is one-way: GCS honours x-amz-* write headers, S3/R2 ignore x-goog-* ones.
 export function classifySignedWriteIntent(
+  provider: SignedCloudStorageProvider,
   signedHeaders: readonly string[],
   sp: URLSearchParams,
 ): boolean {
-  if (signedHeaders.some(isSignedWriteHeader)) return true
+  const own = (nk: string): boolean =>
+    isSignedWriteHeader(nk) && (provider === 'gcs' || !nk.startsWith('x-goog-'))
+  if (signedHeaders.some(own)) return true
   for (const [k, v] of sp.entries()) {
     const nk = k.trim().toLowerCase()
-    if (nk.startsWith('x-') && v.trim() && isSignedWriteHeader(nk)) return true
+    if (nk.startsWith('x-') && v.trim() && own(nk)) return true
   }
   return Boolean(
     (queryParamCI(sp, 'uploadId') && queryParamCI(sp, 'partNumber')) ||
@@ -135,8 +139,8 @@ export function classifySignedWriteIntent(
   )
 }
 
-const splitSignedHeaders = (raw: string | null): string[] =>
-  (raw ?? '').split(';').map(h => h.trim().toLowerCase())
+const signedHeadersOf = (sp: URLSearchParams, prefix: string): string[] =>
+  (queryParamCI(sp, `${prefix}-SignedHeaders`) ?? '').split(';').map(h => h.trim().toLowerCase())
 
 export function classifyCloudStorageHost(hostname: string): SignedCloudStorageProvider | null {
   const host = hostname.toLowerCase()
@@ -258,9 +262,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Goog-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      if (
-        classifySignedWriteIntent(splitSignedHeaders(queryParamCI(sp, 'X-Goog-SignedHeaders')), sp)
-      ) {
+      if (classifySignedWriteIntent(provider, signedHeadersOf(sp, 'X-Goog'), sp)) {
         writeCapable = true
         writeReason = 'gcs_signed_write_headers'
       }
@@ -281,9 +283,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Amz-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      if (
-        classifySignedWriteIntent(splitSignedHeaders(queryParamCI(sp, 'X-Amz-SignedHeaders')), sp)
-      ) {
+      if (classifySignedWriteIntent(provider, signedHeadersOf(sp, 'X-Amz'), sp)) {
         writeCapable = true
         writeReason = 's3_signed_write_headers'
       }

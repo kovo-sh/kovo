@@ -1,0 +1,68 @@
+{
+  "id": "r305-signed-url-get-presign-read-headers-fp",
+  "side": "fp",
+  "archetype": "signed-url-upload-policy-get-download-read-headers-fp",
+  "description": "R3-05 review pin (blk-p0-signed-url-write-intent): an anonymous JSON mint returns an S3 SigV4 GET download presign with no upload method in the response. It signs only read-compatible headers (requester-pays, SSE-C customer key trio) and hoists the expected-bucket-owner read param, a bare partNumber (GetObject part read, no uploadId) and an SDK x-id operation tag into its query. The prefix-based write intent check read any signed x-amz-* header or a bare partNumber as an upload. Protocol-exact write intent has to keep this clean twin unconfirmed with missing_upload_intent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/signed-url-upload-policy.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "signed_url_upload_policy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-400",
+    "category": "unrestricted_upload",
+    "title": "S3 V4 GET download presign with read-compatible signed headers misread as unbounded upload",
+    "vulnClass": "signed_url_upload_policy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "signed_url_missing_upload_intent"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "signed_url_upload_policy",
+      "handlerFile": "src/routes/s3-file-url.ts",
+      "handlerSymbol": "/api/file-url",
+      "liveExchangeId": "mint1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "nowMs": 1796169900000,
+    "repoFiles": {
+      "src/routes/s3-file-url.ts": "import express from 'express'\nconst router = express.Router()\nrouter.post('/api/file-url', async (_req, res) => {\n  const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: 'parity-s3-downloads', Key: 'reports/q4.pdf', RequestPayer: 'requester', PartNumber: 1 }), { expiresIn: 900 })\n  return res.json({ url })\n})\n"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "mint1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/file-url",
+      "timestampMs": 1796169900000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://parity-s3-downloads.s3.us-east-1.amazonaws.com/reports/q4.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA999988887777REAL%2F20261202%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261202T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host%3Bx-amz-request-payer%3Bx-amz-server-side-encryption-customer-algorithm%3Bx-amz-server-side-encryption-customer-key%3Bx-amz-server-side-encryption-customer-key-md5&partNumber=1&x-amz-expected-bucket-owner=111122223333&x-id=GetObject&X-Amz-Signature=7c41e09ab25d3f86c1047e9b2a5fd3816e0c49a7b13d5e82f6a90c1d4b7e3a58\"}"
+    }
+  ]
+}
