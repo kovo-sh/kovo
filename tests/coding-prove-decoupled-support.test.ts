@@ -15,7 +15,6 @@ import { hasDuplicateJsonKey } from '../src/server/core/ports/recorded-exchange.
 import { buildRepoTopologyDigest } from '../src/server/discovery/repo-topology.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../src/server/run-safety-budgets.ts'
-import { hasDuplicateJsonKey as facadeHasDuplicateJsonKey } from '../src/server/trace-proof-compiler.ts'
 import * as legacyOobAssembly from '../src/server/verify/compiler/oob-custody-trace-assembly.ts'
 import * as legacyPrimitives from '../src/server/verify/compiler/non-authz-choreo-primitives.ts'
 import { tryParseJson as legacyTryParseJson } from '../src/server/verify/compiler/trace-proof-compiler-constants.ts'
@@ -81,8 +80,7 @@ describe('coding-prove decoupled support leaves', () => {
     }
   })
 
-  test('duplicate-JSON-key scanner is one binding behind the compiler facade', () => {
-    assert.equal(facadeHasDuplicateJsonKey, hasDuplicateJsonKey)
+  test('duplicate-JSON-key scanner (core recorded-exchange port)', () => {
     assert.equal(hasDuplicateJsonKey('{"role":"a","role":"b"}'), true)
     assert.equal(hasDuplicateJsonKey('{"a":{"k":1},"b":{"k":2}}'), false)
     assert.equal(hasDuplicateJsonKey('{"s":"\\"x\\":1","x":1}'), false)

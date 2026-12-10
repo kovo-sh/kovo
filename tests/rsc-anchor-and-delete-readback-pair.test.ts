@@ -17,7 +17,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import { RSC_FLIGHT_PROJECTION_BUDGETS } from '../src/server/run-safety-budgets.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { TracePlan, TraceStep } from '../src/server/verify/compiler/trace-witness-plan.ts'
 import {
   isSynthesizedRscReadback,

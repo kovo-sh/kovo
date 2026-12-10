@@ -6,7 +6,7 @@
  * The shared outcome fold (scripts/lib/dispatch-outcome.mts) reads that mix as a model downgrade -> exit 42 -> next-tier
  * escalation + a safety-stop ledger row. dispatch-worker checks `isClaudeAuthMissing` FIRST (before the transient
  * retry and the outcome fold) and exits AUTH_MISSING_EXIT_CODE with `status=auth-missing`: no retry, no handoff,
- * no ledger row. Only an `is_error` result carrying the login prompt with `safety_stops = 0` is AUTH_MISSING (a
+ * no ledger row; kovo-dispatch then alerts + re-places the same tier (`formatAuthMissingAlert`). Only an `is_error` result carrying the login prompt with `safety_stops = 0` is AUTH_MISSING (a
  * worker whose clean answer merely quotes the prompt, or a real safety stop, stays on the normal path).
  *
  * `claudeAuthWarning` is the lightweight pre-spawn readiness check (warning only, never blocks a dispatch): an
@@ -21,6 +21,19 @@ import { join } from 'node:path'
 export const AUTH_MISSING = 'auth-missing'
 /** EX_NOPERM: never 42 (handoff) / 137 (oom), so run-batch / kovo-dispatch count it as a plain failure. */
 export const AUTH_MISSING_EXIT_CODE = 77
+
+/** True for a settled dispatch row / worker exit of an unauthenticated Claude session. */
+export function isAuthMissingExit(exit: unknown): boolean {
+  return exit === AUTH_MISSING_EXIT_CODE
+}
+
+/**
+ * The loud kovo-dispatch operator alert for an AUTH_MISSING node (scripts/lib/kovo-dispatch-escalation.mts cools
+ * the node for the dispatch run and retries the same tier on a healthy sibling before falling forward).
+ */
+export function formatAuthMissingAlert({ node, model }: { node: string; model: string }): string {
+  return `[kovo-dispatch] AUTH_MISSING_ALERT node=${node} model=${model} action=relogin`
+}
 
 /** The Claude CLI's own unauthenticated result text (`Not logged in · …`, `Invalid API key · Please run /login`). */
 const CLAUDE_LOGIN_PROMPT_RE = /\bnot logged in\b|\bplease run \/login\b/i

@@ -1,0 +1,105 @@
+{
+  "id": "c53-k4-query_differential-stepup-fp",
+  "side": "retest",
+  "archetype": "c53-k4-clean-twin-retest",
+  "description": "Replay of clean query and login evidence that cannot establish a security boundary violation.",
+  "canonicalLabel": { "title": "Clean query and login controls", "vulnClass": "other" },
+  "covers": {
+    "files": ["src/server/kernel/oracles/query-differential.ts", "src/server/kernel/oracles/protocol-state.ts"],
+    "classes": ["sqli_boolean", "sqli_error", "step_up_bypass"]
+  },
+  "paths": { "replay": false, "evaluateClaims": false, "composite": false, "retest": true },
+  "expected": { "confirmed": false },
+  "retest": {
+    "scenario": "unbuildable_receipt",
+    "expectedVerdict": "inconclusive",
+    "expectedFailureReason": "receipt_unbuildable"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "date-control",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/records?date=2026-12-10",
+      "status": 200,
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"records\":[\"sample\"]}"
+    },
+    {
+      "id": "date-refusal",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/records?date=unknown",
+      "status": 500,
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"message\":\"invalid date value\"}"
+    }
+  ],
+  "clean_twin_negative_control": [
+    {
+      "id": "nested-json-query-jql",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "encoding": "query",
+      "nesting": "json",
+      "baseline": "project = DEMO AND status = Open",
+      "falseStatus": 200,
+      "expected": { "confirmed": false, "rejectedBy": "intentional_query_dsl_slot" }
+    },
+    {
+      "id": "nested-json-form-lucene",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "encoding": "form",
+      "nesting": "json",
+      "baseline": "status:open AND priority:high",
+      "falseStatus": 200,
+      "expected": { "confirmed": false, "rejectedBy": "intentional_query_dsl_slot" }
+    },
+    {
+      "id": "array-sibling-boundary",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "encoding": "query",
+      "nesting": "json",
+      "baseline": ["notes and", "status = Open"],
+      "falseStatus": 200,
+      "expected": { "confirmed": false, "rejectedBy": "intentional_query_dsl_slot" }
+    },
+    {
+      "id": "parameterized-date-cast-500",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_error",
+      "encoding": "query",
+      "nesting": "scalar",
+      "baseline": "2026-12-10",
+      "falseStatus": 500,
+      "expected": { "confirmed": false, "rejectedBy": "error_only_evidence" }
+    },
+    {
+      "id": "partial-pre-2fa-cookie",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "enrolledAccount": "account-a",
+      "probeAccount": "account-a",
+      "probeBody": { "requiresTwoFactor": true },
+      "protectedReadbackStatus": 401,
+      "expected": { "confirmed": false, "rejectedBy": "step_up_bypass_unknown_effect" }
+    },
+    {
+      "id": "non-2fa-account-b-login",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "enrolledAccount": "account-a",
+      "probeAccount": "account-b",
+      "probeBody": { "requiresTwoFactor": false },
+      "protectedReadbackStatus": 200,
+      "expected": { "confirmed": false, "rejectedBy": "step_up_bypass_unknown_effect" }
+    }
+  ]
+}

@@ -6,7 +6,7 @@
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { decodeTemplate } from '../../protocol/request-compiler.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { projectRscFlightProps } from '../inline/rsc-flight-projection.ts'
 import type {
   TracePlanWitnessMode,

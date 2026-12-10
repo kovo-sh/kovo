@@ -1,0 +1,334 @@
+{
+  "id": "c13-fp-compute-query-r305-c53-json-carrier-reserialized-true-arm",
+  "side": "fp",
+  "archetype": "c13-compute-query-json-carrier-reserialized-fp",
+  "description": "R3-05 C53 independent-review rejecting FP (query_differential): once the DSL-carrier guard unwraps JSON-in-string args to their concrete leaves, the fresh-operand precondition must read the same concrete groups. Otherwise true arms that only re-serialize the baseline JSON filter (insignificant whitespace) are wire-fresh yet rewrite no concrete leaf, so the guard checks nothing, while the false arms send an ordinary different filter value. A clean filter endpoint then shows baseline ≈ true ≠ false by design. The kernel must reject this as same_request_repeats; a JSON carrier whose leaf literal is genuinely rewritten with fresh per-arm operands still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean differential from re-serialized JSON filter carrier",
+    "impact": "Differential evidence reflects an ordinary filter value change; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": "Boolean differential from re-serialized JSON filter carrier",
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Re-serialized JSON filter arms matched the baseline while a different filter value did not.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22open%22%7D"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22open%22%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?filter=%7B+%22status%22%3A%22open%22%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22closed%22%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A+%22open%22%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22closed%22+%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 200), confirmed: false, observed: .steps.f2.status, expected: \"true arms must freshly rewrite a concrete baseline literal, not re-serialize the baseline JSON carrier\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "r305-c53-qd-json-carrier-reserialized-true-arm",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "JSON-in-string filter carrier; true arms re-serialize the baseline object with whitespace only, false arms send a different status value.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22open%22%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B+%22status%22%3A%22open%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22closed%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A+%22open%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22status%22%3A%22closed%22+%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "same_request_repeats"
+      }
+    },
+    {
+      "id": "r305-c53-qd-nested-json-carrier-reserialized-true-arm",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Same re-serialization one JSON-in-string level deeper (JSON string inside a JSON string carrier).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/search?filter=%7B%22where%22%3A%22%7B%5C%22status%5C%22%3A%5C%22open%5C%22%7D%22%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22where%22%3A%22%7B+%5C%22status%5C%22%3A%5C%22open%5C%22%7D%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22where%22%3A%22%7B%5C%22status%5C%22%3A%5C%22closed%5C%22%7D%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22where%22%3A%22%7B%5C%22status%5C%22%3A+%5C%22open%5C%22%7D%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22where%22%3A%22%7B%5C%22status%5C%22%3A%5C%22closed%5C%22+%7D%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "same_request_repeats"
+      }
+    },
+    {
+      "id": "r305-c53-qd-json-carrier-fresh-leaf-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Vulnerable twin: JSON-in-string carrier whose scalar leaf literal is rewritten with fresh per-arm operands still confirms.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/search?filter=%7B%22id%22%3A%221%22%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22id%22%3A%221-kovo-true-1%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22id%22%3A%221-kovo-false-1%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22id%22%3A%221-kovo-true-2%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?filter=%7B%22id%22%3A%221-kovo-false-2%22%7D",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}
