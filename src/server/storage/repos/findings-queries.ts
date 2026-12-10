@@ -65,9 +65,9 @@ export interface PruneExchangesWithProtectionOptions extends PruneExchangesOptio
   protectedExchangeIds?: ReadonlySet<string>
 }
 
-const EXCHANGE_ID_KEY_RE = /(?:^|_)exchange_?ids?$|ExchangeIds?$/i
-
-const MAX_EXCHANGE_JSON_WALK_DEPTH = 12
+// kovo-cap: physical:EXCHANGE_CITATION_JSON_WALK_DEPTH — recursion / stack bound on persisted citation JSON. Never
+// silent: a deeper document throws `corrupt_reference`, aborting retention with zero deletions.
+const MAX_EXCHANGE_JSON_WALK_DEPTH = 32
 
 export function addNonEmptyString(out: Set<string>, value: unknown): void {
   if (typeof value === 'string') {
@@ -76,75 +76,70 @@ export function addNonEmptyString(out: Set<string>, value: unknown): void {
   }
 }
 
-function addStringArray(out: Set<string>, value: unknown): void {
-  if (!Array.isArray(value)) return
-  for (const item of value) addNonEmptyString(out, item)
-}
-
-function collectExchangeIdsFromJson(value: unknown, out: Set<string>, depth = 0): void {
-  if (depth > MAX_EXCHANGE_JSON_WALK_DEPTH || value == null || typeof value !== 'object') return
-  if (Array.isArray(value)) {
-    for (const item of value) collectExchangeIdsFromJson(item, out, depth + 1)
+/**
+ * Value-membership citation walk: every non-empty string leaf is a candidate exchange reference, regardless of the
+ * JSON key that holds it (`exchangeRef`, `steps[].ref`, ...). Candidates are later intersected with the run's real
+ * `broker_exchanges.id` set, so no key-name guessing decides what retention may delete. Fail-closed: nesting past the
+ * walk ceiling is a `corrupt_reference` fault, never a silently skipped (and therefore prunable) citation.
+ */
+function collectStringLeaves(value: unknown, out: Set<string>, source: string, depth = 0): void {
+  if (typeof value === 'string') {
+    addNonEmptyString(out, value)
     return
   }
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (entry == null) continue
-    if (EXCHANGE_ID_KEY_RE.test(key)) {
-      if (typeof entry === 'string') {
-        addNonEmptyString(out, entry)
-        continue
-      }
-      if (Array.isArray(entry)) {
-        addStringArray(out, entry)
-        continue
-      }
-    }
-    if (typeof entry === 'object') {
-      collectExchangeIdsFromJson(entry, out, depth + 1)
-    }
+  if (value == null || typeof value !== 'object') return
+  if (depth >= MAX_EXCHANGE_JSON_WALK_DEPTH) {
+    throw new StageError(
+      'corrupt_reference',
+      `Exchange citation JSON in ${source} exceeds walk depth ${MAX_EXCHANGE_JSON_WALK_DEPTH}.`,
+    )
   }
+  const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>)
+  for (const entry of entries) collectStringLeaves(entry, out, source, depth + 1)
 }
 
 /**
  * Fail-closed: corrupt citation JSON is a `corrupt_reference` fault, never "cites nothing" (which would let retention
- * delete the cited evidence).
+ * delete the cited evidence). Non-JSON plain-text columns contribute their raw value as a candidate id.
  */
-function parseJsonAndCollectExchangeIds(
+function parseJsonAndCollectStringLeaves(
   raw: unknown,
   out: Set<string>,
   source: string,
-  topLevelArray = false,
+  plainId: boolean,
 ): void {
   if (raw == null) return
-  let parsed: unknown = raw
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed) return
-    try {
-      parsed = JSON.parse(trimmed)
-    } catch {
-      throw new StageError('corrupt_reference', `Corrupt exchange citation JSON in ${source}.`)
-    }
-  }
-  if (topLevelArray && Array.isArray(parsed)) {
-    addStringArray(out, parsed)
+  if (typeof raw !== 'string') {
+    collectStringLeaves(raw, out, source)
     return
   }
-  collectExchangeIdsFromJson(parsed, out)
+  const trimmed = raw.trim()
+  if (!trimmed) return
+  if (plainId) {
+    out.add(trimmed)
+    return
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw new StageError('corrupt_reference', `Corrupt exchange citation JSON in ${source}.`)
+  }
+  collectStringLeaves(parsed, out, source)
 }
 
 /** Citation sources: optional tables/columns are detected via `PRAGMA table_info`; absent ones cite nothing. */
 const PROTECTED_EXCHANGE_SOURCES: ReadonlyArray<{
   table: string
-  columns: ReadonlyArray<{ name: string; topLevelArray?: true; plainId?: true }>
+  columns: ReadonlyArray<{ name: string; plainId?: true }>
 }> = [
   { table: 'findings', columns: [{ name: 'finding' }] },
   {
     table: 'replay_specs',
     columns: [{ name: 'spec' }, { name: 'proof_receipt' }, { name: 'last_verification_diff' }],
   },
-  { table: 'retest_runs', columns: [{ name: 'exchange_ids', topLevelArray: true }] },
-  { table: 'facts', columns: [{ name: 'exchange_ids', topLevelArray: true }, { name: 'data' }] },
+  { table: 'retest_runs', columns: [{ name: 'exchange_ids' }] },
+  { table: 'facts', columns: [{ name: 'exchange_ids' }, { name: 'data' }] },
   { table: 'second_order_canaries', columns: [{ name: 'surfaced_exchange_id', plainId: true }] },
 ]
 
@@ -154,12 +149,16 @@ const PROTECTED_EXCHANGE_SOURCES: ReadonlyArray<{
  * `second_order_canaries`) so retention pruning never destroys evidence referenced by findings,
  * receipts, retests, or facts.
  *
+ * Value membership, not key names: every string leaf of those columns is intersected with the run's real
+ * `broker_exchanges.id` set, so an id cited under any key (`exchangeRef`, `steps[].ref`, ...) stays protected.
+ *
  * Fail-closed: a missing optional table/column (minimal or legacy schema) is the only "nothing cited" case. Any SQLite
  * error or corrupt citation JSON throws a `StageError` (`sqlite_busy` / `corrupt_reference` / `exception`) so callers
  * (`pruneExchangeRows`, artifact TTL) abort with zero deletions instead of pruning cited evidence.
  */
 export function listProtectedExchangeIdsForRun(client: DatabaseSync, runId: string): Set<string> {
   const protectedIds = new Set<string>()
+  const candidates = new Set<string>()
   try {
     for (const source of PROTECTED_EXCHANGE_SOURCES) {
       const present = tableColumns(client, source.table)
@@ -173,8 +172,18 @@ export function listProtectedExchangeIdsForRun(client: DatabaseSync, runId: stri
       for (const row of rows) {
         for (const col of columns) {
           const where = `${source.table}.${col.name}`
-          if (col.plainId) addNonEmptyString(protectedIds, row[col.name])
-          else parseJsonAndCollectExchangeIds(row[col.name], protectedIds, where, col.topLevelArray)
+          parseJsonAndCollectStringLeaves(row[col.name], candidates, where, col.plainId === true)
+        }
+      }
+    }
+    if (candidates.size > 0) {
+      const exchangeColumns = tableColumns(client, 'broker_exchanges')
+      if (exchangeColumns.has('id') && exchangeColumns.has('run_id')) {
+        const idRows = client
+          .prepare('SELECT id FROM broker_exchanges WHERE run_id = ?')
+          .all(runId) as Array<{ id: unknown }>
+        for (const { id } of idRows) {
+          if (typeof id === 'string' && candidates.has(id)) protectedIds.add(id)
         }
       }
     }

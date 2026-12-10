@@ -518,7 +518,7 @@ describe('run-scoped baseline persona SessionJar', () => {
 })
 
 describe('persona header hydration', () => {
-  test('tenant headers hydrate plain, credential custom headers as origin-scoped placeholders', async () => {
+  test('every non-context persona header hydrates as an origin-scoped placeholder', async () => {
     const vault = new BrowserWirePlaceholderVault()
     let extra: Record<string, string> = {}
     const context = {
@@ -541,7 +541,7 @@ describe('persona header hydration', () => {
       [APP],
     )
     assert.match(extra.Authorization ?? '', /^Bearer kovo_ph_auth_/)
-    assert.equal(extra['x-team-id'], 'team_7')
+    assert.match(extra['x-team-id'] ?? '', /^kovo_ph_hdr_/)
     assert.match(extra['x-api-key'] ?? '', /^kovo_ph_hdr_/)
     assert.equal(extra.cookie, undefined)
     const onOrigin = vault.substituteWireHeaders(new URL(`${APP}/x`), {
