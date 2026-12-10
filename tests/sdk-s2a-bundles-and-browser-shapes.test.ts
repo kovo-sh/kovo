@@ -74,7 +74,6 @@ describe('browser grant result shape', () => {
               ...result,
             }) as unknown as BrowserVisitResult,
           visitPages: async () => [],
-          runBrowserSession: async () => [],
         },
         close: async () => undefined,
       }),

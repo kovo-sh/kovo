@@ -7,16 +7,13 @@
  *       byte-identical across completion-order permutations;
  *   (d) tool-bearing provider payloads opt into `parallel_tool_calls`.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import {
-  buildChatCompletionsPayload,
-  buildResponsesPayload,
-} from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   codingSwarmCallScheduling,
@@ -164,6 +161,7 @@ describe('codingSwarmCallScheduling', () => {
 
 function workerRuntime(delays: Readonly<Record<string, number>>): MinimalSwarmRuntime {
   return {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -260,25 +258,5 @@ describe('minimal worker parallel tool batch', () => {
       'the opening cites the run-shared plane path',
     )
     assert.equal(norm(a), norm(b))
-  })
-})
-
-describe('provider payloads opt into parallel tool calls', () => {
-  const profile = { model: 'm', apiKey: 'k', endpoint: 'https://llm.test/v1' }
-  const tool = {
-    type: 'function' as const,
-    function: { name: 'bash', description: 'd', parameters: { type: 'object' } },
-  }
-  const messages = [{ role: 'user' as const, content: 'go' }]
-
-  test('Chat Completions and Responses set parallel_tool_calls only when tools are offered', () => {
-    const cfg = profile as unknown as Parameters<typeof buildChatCompletionsPayload>[0]
-    assert.equal(
-      buildChatCompletionsPayload(cfg, { messages, tools: [tool] }).parallel_tool_calls,
-      true,
-    )
-    assert.equal(buildResponsesPayload(cfg, { messages, tools: [tool] }).parallel_tool_calls, true)
-    assert.equal('parallel_tool_calls' in buildChatCompletionsPayload(cfg, { messages }), false)
-    assert.equal('parallel_tool_calls' in buildResponsesPayload(cfg, { messages }), false)
   })
 })

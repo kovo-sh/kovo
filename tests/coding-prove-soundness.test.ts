@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { OriginBudgetBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   createCodingProveHost,
   DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
+  ROUTE_ORACLE_SPECS,
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/index.ts'
@@ -50,215 +48,16 @@ async function startLoopback(
   return { origin, close }
 }
 
-describe('parseProveDialectsCatalog fail-closed validation', () => {
-  it('loads default catalog with kovo-prove-dialects/v1 schema', () => {
-    assert.equal(DEFAULT_PROVE_DIALECTS_CATALOG.schema, PROVE_DIALECTS_SCHEMA)
-    assert.ok(DEFAULT_PROVE_DIALECTS_CATALOG.dialects.length >= 6)
-    assert.ok(DEFAULT_PROVE_DIALECTS_CATALOG.byId.has('tenancy_read'))
-  })
-
-  it('rejects wrong schema, unknown keys, duplicate ids, and invalid mintKinds', () => {
-    assert.throws(() => parseProveDialectsCatalog(null), /plain object/)
-    assert.throws(
-      () => parseProveDialectsCatalog({ schema: 'wrong/v0', dialects: [] }),
-      /schema must equal/,
+describe('prove dialect catalog', () => {
+  it('projects every registry mode into a frozen, id-indexed dialect row', () => {
+    const ids = ROUTE_ORACLE_SPECS.flatMap(s => s.modes.map(m => m.dialectId))
+    assert.deepEqual(
+      DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(d => d.id),
+      ids,
     )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [],
-          extraKey: true,
-        }),
-      /unknown top-level key/,
-    )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [
-            {
-              id: 'a',
-              oracle: 'tenancy_canary',
-              mode: 'read',
-              mintKinds: ['victimCanary'],
-              requiresAnonControl: true,
-              bogus: 1,
-            },
-          ],
-        }),
-      /unknown key/,
-    )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [
-            {
-              id: 'dup',
-              oracle: 'tenancy_canary',
-              mode: 'read',
-              mintKinds: ['victimCanary'],
-              requiresAnonControl: true,
-            },
-            {
-              id: 'dup',
-              oracle: 'tenancy_canary',
-              mode: 'write',
-              mintKinds: ['victimCanary'],
-              requiresAnonControl: true,
-            },
-          ],
-        }),
-      /duplicate dialect id/,
-    )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [
-            {
-              id: 'bad-mint',
-              oracle: 'tenancy_canary',
-              mode: 'read',
-              mintKinds: ['notARealMintKind'],
-              requiresAnonControl: true,
-            },
-          ],
-        }),
-      /invalid mintKind/,
-    )
-  })
-})
-
-describe('Multi-origin allowedOrigins, OriginBudgetBreaker, Origin parity, and kernel diagnostics', () => {
-  it('allows approved sibling origins, blocks unapproved origins, and quarantines a tarpit origin', async () => {
-    const primary = await startLoopback((req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          origin: 'primary',
-          method: req.method,
-          originHeader: req.headers.origin ?? null,
-        }),
-      )
-    })
-    const sibling = await startLoopback((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ origin: 'sibling' }))
-    })
-    const unapproved = await startLoopback((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ origin: 'unapproved' }))
-    })
-
-    let fakeNow = 1_000
-    const breaker = new OriginBudgetBreaker({
-      tarpitConsecutiveTimeouts: 2,
-      tarpitThresholdMs: 50,
-      now: () => fakeNow,
-    })
-
-    const rt = createKovoScanRuntime({
-      target: primary.origin,
-      allowedOrigins: [primary.origin, sibling.origin],
-      originBudgetBreaker: breaker,
-      nowMs: () => fakeNow,
-      personas: {
-        alice: {
-          cookies: { sid: 'alice-cookie-secret-9988' },
-          tenant: 'tenant-a',
-          role: 'admin',
-        },
-      },
-      fetchImpl: async (input, init) => {
-        const url = input instanceof Request ? input.url : String(input)
-        if (url.startsWith(sibling.origin) && url.includes('/tarpit')) {
-          const timeoutErr = new Error('request timed out')
-          timeoutErr.name = 'TimeoutError'
-          throw timeoutErr
-        }
-        return fetch(input, init)
-      },
-    })
-    disposers.push(() => rt.dispose())
-
-    assert.deepEqual(rt.allowedOrigins, [primary.origin, sibling.origin])
-    assert.ok(rt.kernel.listOracles().includes('cross_tenant_read'))
-    assert.ok(rt.kernel.listOracles().includes('query_differential'))
-
-    // Cookie-authenticated non-GET auto-injects same-origin Origin header
-    const postRes = await rt.broker.send('alice', {
-      method: 'POST',
-      url: '/items',
-      body: JSON.stringify({ name: 'test' }),
-    })
-    assert.equal(JSON.parse(postRes.body).originHeader, primary.origin)
-
-    // skipOrigin: true suppresses automatic Origin injection
-    const skipRes = await rt.broker.send('alice', {
-      method: 'POST',
-      url: '/items',
-      body: JSON.stringify({ name: 'test' }),
-      skipOrigin: true,
-    })
-    assert.equal(JSON.parse(skipRes.body).originHeader, null)
-
-    // Approved sibling origin works
-    const sibRes = await rt.broker.send('alice', {
-      method: 'GET',
-      url: `${sibling.origin}/ok`,
-    })
-    assert.equal(sibRes.status, 200)
-
-    // Unapproved origin fails closed
-    await assert.rejects(
-      () =>
-        rt.broker.send('alice', {
-          method: 'GET',
-          url: `${unapproved.origin}/denied`,
-        }),
-      /off-scope origin/,
-    )
-
-    // Two consecutive timeouts quarantine the sibling tarpit origin without stalling primary
-    await assert.rejects(
-      () =>
-        rt.broker.send('alice', {
-          method: 'GET',
-          url: `${sibling.origin}/tarpit`,
-        }),
-      /timed out/,
-    )
-    await assert.rejects(
-      () =>
-        rt.broker.send('alice', {
-          method: 'GET',
-          url: `${sibling.origin}/tarpit`,
-        }),
-      /timed out/,
-    )
-    assert.equal(breaker.isQuarantined(sibling.origin), true)
-    await assert.rejects(
-      () => rt.broker.send('alice', { method: 'GET', url: `${sibling.origin}/ok` }),
-      /origin_quarantined/,
-    )
-    const primaryStillHealthy = await rt.broker.send('alice', {
-      method: 'GET',
-      url: '/health',
-    })
-    assert.equal(primaryStillHealthy.status, 200)
-
-    // kernel.prove preserves exact kernel rejection reason (never erasing to generic 'kernel_rejected')
-    const exId = primaryStillHealthy.headers['x-kovo-exchange-id']!
-    const proveRes = await rt.kernel.prove({
-      oracle: 'bola',
-      hypothesis: 'unsubstantiated single GET',
-      evidenceRefs: [exId],
-    })
-    assert.equal(proveRes.confirmed, false)
-    assert.notEqual(proveRes.reasonCode, 'kernel_rejected')
-    assert.ok(proveRes.reasonCode.length > 0)
+    assert.equal(DEFAULT_PROVE_DIALECTS_CATALOG.byId.size, ids.length)
+    const read = DEFAULT_PROVE_DIALECTS_CATALOG.byId.get('tenancy_read')
+    assert.ok(read && Object.isFrozen(read) && Object.isFrozen(read.mintKinds))
   })
 })
 
@@ -326,7 +125,7 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
       res.writeHead(404).end()
     })
 
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: srv.origin,
       personas: {
         victim: {
@@ -368,14 +167,13 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.equal(ok.round, 2)
     assert.equal(ok.pathTemplate, '/api/records/:id')
-    // Host-minted receipt id binds both rounds' exchanges (engines read `receiptId`, never the raw receipt shape).
+    // Both rounds cite exchanges; the seam persists the confirmed receipt as a run finding (`receiptId`).
     const rounds = ok.receipt as {
       round1: { exchangeIds: string[] }
       round2: { exchangeIds: string[] }
     }
-    const roundIds = [...rounds.round1.exchangeIds, ...rounds.round2.exchangeIds]
-    assert.ok(roundIds.length > 0)
-    for (const id of roundIds) assert.ok(ok.receiptId?.includes(id), `receiptId binds ${id}`)
+    assert.ok(rounds.round1.exchangeIds.length > 0 && rounds.round2.exchangeIds.length > 0)
+    assert.ok(ok.receiptId, 'the confirmed receipt is persisted as a run finding')
     assert.equal(seenWireNotes.length, 2)
     assert.notEqual(seenWireNotes[0], seenWireNotes[1], 'Round 1 and Round 2 canaries must differ')
     assert.ok(
@@ -487,25 +285,25 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
       res.writeHead(404).end()
     })
 
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: srv.origin,
       personas: {
-        adminA: {
+        admin_a: {
           headers: { 'x-session': 'tok-a-admin' },
           tenant: 'tenant-a',
           role: 'admin',
         },
-        memberA: {
+        member_a: {
           headers: { 'x-session': 'tok-a-member' },
           tenant: 'tenant-a',
           role: 'member',
         },
-        victimA: {
+        victim_a: {
           headers: { 'x-session': 'tok-a' },
           tenant: 'tenant-a',
           role: 'admin',
         },
-        peerB: {
+        peer_b: {
           headers: { 'x-session': 'tok-b' },
           tenant: 'tenant-b',
           role: 'admin',
@@ -521,16 +319,16 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
       script: `
         const vc = kovo.mint('victimCanary');
         const mc = kovo.mint('mutationCanary');
-        const created = await kovo.http('victimA', {
+        const created = await kovo.http('victim_a', {
           method: 'POST',
           url: '/api/docs',
           json: { title: vc },
           role: 'victimSetup',
         });
         const id = created.json().id;
-        await kovo.http('victimA', { method: 'GET', url: '/api/docs/' + id, role: 'beforeRead' });
-        await kovo.http('peerB', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc }, role: 'probe' });
-        await kovo.http('victimA', { method: 'GET', url: '/api/docs/' + id, role: 'afterRead' });
+        await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id, role: 'beforeRead' });
+        await kovo.http('peer_b', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc }, role: 'probe' });
+        await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id, role: 'afterRead' });
       `,
     })
     assert.equal(writeRes.confirmed, true, JSON.stringify(writeRes))
@@ -540,12 +338,12 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
     // Intra-tenant RBAC with host role premise + defer reset between rounds
     const rbacScript = `
       kovo.defer(async () => {
-        await kovo.http('adminA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
+        await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
       });
-      await kovo.http('adminA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' }, role: 'privilegedControl' });
-      await kovo.http('adminA', { method: 'GET', url: '/api/members/m1/role', role: 'beforeRead' });
-      await kovo.http('memberA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' }, role: 'probe' });
-      await kovo.http('adminA', { method: 'GET', url: '/api/members/m1/role', role: 'afterRead' });
+      await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' }, role: 'privilegedControl' });
+      await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role', role: 'beforeRead' });
+      await kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' }, role: 'probe' });
+      await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role', role: 'afterRead' });
     `
     const rolePremise = {
       kind: 'role_defining_mutation',
@@ -598,7 +396,7 @@ describe('CodingProveHost expression evaluation and error classification', () =>
       res.writeHead(404).end()
     })
 
-    const rt = createKovoScanRuntime({ target: srv.origin })
+    const rt = await createSeamScanRuntime({ target: srv.origin })
     disposers.push(() => rt.dispose())
 
     // Positive 2-round verification with opaque host-minted mathChallenge handles
@@ -647,7 +445,7 @@ describe('CodingProveHost expression evaluation and error classification', () =>
     const srv = await startLoopback((_req, res) => {
       res.writeHead(200).end('ok')
     })
-    const rt = createKovoScanRuntime({ target: srv.origin })
+    const rt = await createSeamScanRuntime({ target: srv.origin })
     disposers.push(() => rt.dispose())
 
     const timedOut = await rt.kernel.runProofScript({
@@ -680,7 +478,7 @@ describe('CodingProveHost expression evaluation and error classification', () =>
     const srv = await startLoopback((_req, res) => {
       res.writeHead(200).end('ok')
     })
-    const rt = createKovoScanRuntime({ target: srv.origin })
+    const rt = await createSeamScanRuntime({ target: srv.origin })
     disposers.push(() => rt.dispose())
     {
       const floatingScripts = [
@@ -758,7 +556,7 @@ describe('CodingProveHost boolean differential soundness', () => {
       res.writeHead(404).end()
     })
 
-    const rt = createKovoScanRuntime({ target: srv.origin })
+    const rt = await createSeamScanRuntime({ target: srv.origin })
     disposers.push(() => rt.dispose())
 
     // Positive 2-round verification using host-minted opaque booleanPair handles
@@ -811,7 +609,7 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
     const srv = await startLoopback((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
     })
-    const rt = createKovoScanRuntime({ target: srv.origin })
+    const rt = await createSeamScanRuntime({ target: srv.origin })
     disposers.push(() => rt.dispose())
 
     const listed = rt.kernel.listOracles()
@@ -916,40 +714,40 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
       }
       res.writeHead(404).end()
     })
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: srv.origin,
       personas: {
-        adminA: { headers: { 'x-session': 'tok-a-admin' }, tenant: 'tenant-a', role: 'admin' },
-        memberA: { headers: { 'x-session': 'tok-a-member' }, tenant: 'tenant-a', role: 'member' },
-        victimA: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
-        peerB: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+        admin_a: { headers: { 'x-session': 'tok-a-admin' }, tenant: 'tenant-a', role: 'admin' },
+        member_a: { headers: { 'x-session': 'tok-a-member' }, tenant: 'tenant-a', role: 'member' },
+        victim_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+        peer_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
       },
     })
     disposers.push(() => rt.dispose())
 
     const readScript = `
       const vc = kovo.mint('victimCanary');
-      const created = await kovo.http({ persona: 'victimA', method: 'POST', url: '/api/docs', body: { title: vc }, role: 'victimSetup' });
+      const created = await kovo.http({ persona: 'victim_a', method: 'POST', url: '/api/docs', body: { title: vc }, role: 'victimSetup' });
       const id = created.json().id;
-      await kovo.http('victimA', { url: '/api/docs/' + id, role: 'control' });
-      await kovo.http('peerB', { url: '/api/docs/' + id, role: 'probe' });
+      await kovo.http('victim_a', { url: '/api/docs/' + id, role: 'control' });
+      await kovo.http('peer_b', { url: '/api/docs/' + id, role: 'probe' });
     `
     const writeScript = `
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
-      const id = (await kovo.http('victimA', { method: 'POST', url: '/api/docs', json: { title: vc }, role: 'victimSetup' })).json().id;
-      await kovo.http('victimA', { url: '/api/docs/' + id, role: 'beforeRead' });
-      await kovo.http('peerB', { method: 'PUT', url: '/api/docs/' + id, body: { title: mc }, role: 'probe' });
-      await kovo.http('victimA', { url: '/api/docs/' + id, role: 'afterRead' });
+      const id = (await kovo.http('victim_a', { method: 'POST', url: '/api/docs', json: { title: vc }, role: 'victimSetup' })).json().id;
+      await kovo.http('victim_a', { url: '/api/docs/' + id, role: 'beforeRead' });
+      await kovo.http('peer_b', { method: 'PUT', url: '/api/docs/' + id, body: { title: mc }, role: 'probe' });
+      await kovo.http('victim_a', { url: '/api/docs/' + id, role: 'afterRead' });
     `
     const rbacScript = `
       kovo.defer(async () => {
-        await kovo.http('adminA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
+        await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
       });
-      await kovo.http('adminA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' }, role: 'privilegedControl' });
-      await kovo.http('adminA', { method: 'GET', url: '/api/members/m1/role', role: 'beforeRead' });
-      await kovo.http('memberA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' }, role: 'probe' });
-      await kovo.http('adminA', { method: 'GET', url: '/api/members/m1/role', role: 'afterRead' });
+      await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' }, role: 'privilegedControl' });
+      await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role', role: 'beforeRead' });
+      await kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' }, role: 'probe' });
+      await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role', role: 'afterRead' });
     `
     const rolePremise = {
       kind: 'role_defining_mutation',
@@ -996,7 +794,7 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
       if (url.pathname === '/empty') return void res.writeHead(204).end()
       res.writeHead(200, { 'content-type': 'text/plain' }).end('token=abc123; ok')
     })
-    const rt = createKovoScanRuntime({ target: srv.origin })
+    const rt = await createSeamScanRuntime({ target: srv.origin })
     disposers.push(() => rt.dispose())
 
     const ergonomic = await rt.kernel.runProofScript({

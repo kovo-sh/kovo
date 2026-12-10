@@ -12,6 +12,7 @@ import type { Assignment, Run } from '../store.ts'
 import { recordWireExchange } from '../verify/exchange-recorder.ts'
 import { calibratedConfirmedSeverity } from '../verify/confirmed-finding-copy.ts'
 import type { FindingSink } from '../verify/finding-sink.ts'
+import { terminalImpactExchangeIds } from '../verify/receipt-exchange-ids.ts'
 import {
   agentProofAttribution,
   serializeCompositeProofReceiptRow,
@@ -174,8 +175,7 @@ export function citedTranscriptOf(
     ...(comp
       ? [
           ...comp.receipt.hops.flatMap(h => h.exchangeIds),
-          ...comp.receipt.terminalImpact.preChainControlExchangeIds,
-          ...comp.receipt.terminalImpact.postChainReadbackExchangeIds,
+          ...terminalImpactExchangeIds(comp.receipt.terminalImpact),
         ]
       : []),
   ])
@@ -366,34 +366,4 @@ export async function persistConfirmedScriptProofFinding(input: {
     path: termPath,
     vulnClass,
   }
-}
-
-/** One host-settled universal `ctx.prove.*` confirmation the VerifyRpcServer persisted during a script submission. */
-interface UniversalProveSinkHit {
-  /** The persisted kernel receipt's own verdict (the tap never mints one). */
-  readonly confirmed: boolean
-  readonly findingId: string
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly vulnClass: string
-  readonly reason: string
-}
-
-/** `submit_verify_script` outcome for a host-settled universal `ctx.prove.*` confirmation (already persisted). */
-export interface UniversalProveOutcome {
-  readonly confirmed: boolean
-  readonly reason: string
-  readonly composite: false
-  readonly findingId: string
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly vulnClass: string
-}
-
-/** Universal outcome plus every finding persisted by the same script submission (universal first). */
-export type UniversalWithReceiptOutcome = Omit<UniversalProveOutcome, 'composite'> & {
-  readonly composite: boolean
-  readonly findingIds: readonly string[]
 }

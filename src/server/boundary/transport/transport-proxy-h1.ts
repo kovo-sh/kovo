@@ -6,14 +6,13 @@
 import type { IncomingMessage } from 'node:http'
 import type { Socket as NetSocket } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
-import { pipeline } from 'node:stream'
 import type { Duplex } from 'node:stream'
 import type { PublicAddress, RawHttpResponse, TlsMetadata } from './broker.ts'
-import { cloneNullProtoHeaders, parseRawHeadersNullProto } from '../egress/gateway.ts'
+import { parseRawHeadersNullProto } from '../egress/gateway.ts'
 import { rawWirePathOf } from '../egress/gateway-http1.ts'
 import { applyHeaderProfile, defaultUserAgent, TransportConfigError } from './transport-config.ts'
 import type { EgressProxy, MtlsMaterial, TransportConfig } from './transport-config.ts'
-import { decompressStream } from './transport-h2.ts'
+import { readCappedResponseBody } from './transport-h2.ts'
 import {
   connectTcp,
   destroyOnHandshakeFailure,
@@ -143,81 +142,19 @@ export function readProxiedHttp1Response(
     res.destroy()
     return
   }
-  const decomp = decompressStream(parsedHeaders)
-  ctx.trackDecomp(decomp.stream)
-  const source: NodeJS.ReadableStream = decomp.stream ?? res
-  const chunks: Buffer[] = []
-  let total = 0
-  let truncated = false
-  const finish = () => {
-    try {
-      if (ctx.isDone()) return
+  readCappedResponseBody({
+    wire: res,
+    headers: parsedHeaders,
+    cap,
+    label: 'Proxied HTTP/1.1 response',
+    isDone: () => ctx.isDone(),
+    wireComplete: () => res.complete,
+    cancelWire: () => res.destroy(),
+    trackDecomp: stream => ctx.trackDecomp(stream),
+    settle: read => {
       ctx.markDone()
-      const outHeaders = cloneNullProtoHeaders(parsedHeaders)
-      if (decomp.decompressed) {
-        delete outHeaders['content-encoding']
-        delete outHeaders['content-length']
-      }
-      resolve({
-        status: res.statusCode ?? 0,
-        headers: outHeaders,
-        body: Buffer.concat(chunks).toString('utf8'),
-        bodyBytes: total,
-        bodyTruncated: truncated,
-        tls,
-        ...(egressIp ? { egressIp } : {}),
-      })
-    } catch (err) {
-      fail(err)
-    }
-  }
-  if (decomp.stream) {
-    pipeline(res, decomp.stream, err => {
-      if (ctx.isDone()) return
-      if (err) {
-        if (truncated) finish()
-        else fail(err)
-      }
-    })
-  }
-  source.on('data', (chunk: Buffer) => {
-    try {
-      if (ctx.isDone()) return
-      if (total + chunk.length > cap) {
-        const remaining = cap - total
-        if (remaining > 0) chunks.push(chunk.subarray(0, remaining))
-        total = cap
-        truncated = true
-        try {
-          decomp.stream?.destroy()
-        } catch {
-          /* ignore */
-        }
-        res.destroy()
-        finish()
-        return
-      }
-      chunks.push(chunk)
-      total += chunk.length
-    } catch (err) {
-      fail(err)
-    }
-  })
-  source.once('end', finish)
-  source.once('error', err => {
-    if (ctx.isDone()) return
-    if (truncated) finish()
-    else fail(err)
-  })
-  res.once('aborted', () => {
-    if (ctx.isDone()) return
-    if (truncated) finish()
-    else fail(new Error('Proxied HTTP/1.1 response aborted mid-body.'))
-  })
-  res.once('close', () => {
-    if (ctx.isDone()) return
-    if (truncated) finish()
-    else if (!res.complete)
-      fail(new Error('Proxied HTTP/1.1 response closed prematurely mid-body.'))
+      resolve({ status: res.statusCode ?? 0, ...read, tls, ...(egressIp ? { egressIp } : {}) })
+    },
+    fail,
   })
 }

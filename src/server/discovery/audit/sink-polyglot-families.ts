@@ -6,7 +6,8 @@
  * hop into a class the body instantiates or calls (Rails/Zeitwerk constant -> file, Java type -> `Type.java`):
  *   - `dynamic_sql_query`: string-interpolated / concatenated SQL or HQL reaching a query API;
  *   - `template_expression_eval`: caller data reaching an expression / template evaluator;
- *   - outbound SSRF, tenant-context header and step-up omission (the original single-hop pass).
+ *   - outbound SSRF and tenant-context header reads (the original single-hop pass). Second-factor writes are left to
+ *     the structural TS family and the agent: a lexical callee-name wordlist cannot tell a step-up check apart.
  * Sink detection is never re-tabled here: query calls come from `sink-family-sql-polyglot.ts` (`sqlQueryCall`, the
  * same name sets as its line classifier) and evaluator / outbound-fetch lines from the ONE authoritative
  * `classifySinkLine` (`sink-high-impact-families.ts`), which also emits route-bound `high_impact` leads over every
@@ -16,6 +17,7 @@
  */
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import * as dao from './data-access-obligations.ts'
+import { goRequestRead } from './sink-go-request-reads.ts'
 import * as gh from './sink-go-helper-hops.ts'
 import * as sql from './sink-family-sql-polyglot.ts'
 import * as hi from './sink-high-impact-families.ts'
@@ -23,7 +25,6 @@ import * as hi from './sink-high-impact-families.ts'
 export type PolyglotSinkKind =
   | 'outbound_ssrf_sink'
   | 'unchecked_tenant_header'
-  | 'step_up_factor_omission'
   | 'dynamic_sql_query'
   | 'template_expression_eval'
   | hi.HighImpactSinkKind
@@ -41,8 +42,8 @@ export type PolyEmit = (
 
 /** Token matching + the outbound host-guard grammar are shared with the high-impact classifier (one definition). */
 export { has, hostGuardIn, norm } from './sink-high-impact-families.ts'
-const { has, hostGuardIn, norm } = hi
-/** Matched against CALLEE names only (a `totpSecret: null` data key is the sink, never the check). */
+const { has, hostGuardIn } = hi
+/** Second-factor callee names for the TS compiler's step-up evidence (matched against CALLEE names only). */
 export const STEP_UP_CALL =
   'totp otp authenticator verifytwofactor verify2fa verifycode reauthenticat'
     .split(' ')
@@ -51,10 +52,6 @@ export const STEP_UP_CALL =
         ' ',
       ),
     )
-export const FACTOR_KEYS =
-  'twofactorenabled mfaenabled totpenabled otpenabled twofactorsecret totpsecret'
-    .split(' ')
-    .concat('mfasecret otpsecret'.split(' '))
 export const isTenantHeader = (name: string, extra: ReadonlySet<string>): boolean => {
   const n = name.toLowerCase()
   const stems = n
@@ -65,8 +62,8 @@ export const isTenantHeader = (name: string, extra: ReadonlySet<string>): boolea
   return extra.has(n) || (n.startsWith('x-') && stems.length > 0 && stems.length <= 2 && tenant)
 }
 
-/** Line-based polyglot membership grammar; every JS/TS path uses the structural deny-gate shapes instead. */
-const POLY_MEMBER = 'member access belong assert ensure verify check authoriz can'.split(' ')
+/** A deny-capable line (conditional / assertion / comparison): where a consumed value can gate the request. */
+export const CHECK_SHAPE = /^\s*(?:if|elif|assert|unless|raise)\b|[!=]=/
 export const POLY_OUTBOUND =
   'requests.get( requests.post( requests.put( requests.head( requests.request('
     .split(' ')
@@ -84,12 +81,15 @@ export const POLY_REQUEST =
   'request.args request.GET request.json request.data request.form request.body params['
     .split(' ')
     .concat('request.POST request.FILES request.query_params'.split(' '))
+    .concat('request.values self.kwargs kwargs[ kwargs.get('.split(' '))
     .concat('$_GET[ $_POST[ $_REQUEST[ $request->input( $request->get( $request->query('.split(' '))
-    .concat(
-      'r.URL.Query c.Query( c.PostForm( FormValue( @RequestParam req.query req.body'.split(' '),
-    )
-    .concat('r.URL.Path c.Param('.split(' '))
-    .concat('chi.URLParam( mux.Vars( c.QueryParam( c.Params( .PathValue('.split(' '))
+    .concat('@RequestParam req.query req.body'.split(' '))
+/**
+ * The ONE polyglot request-read predicate: Go handlers use the shared `sink-go-request-reads.ts` accessor grammar,
+ * every other stack the `POLY_REQUEST` accessor tokens.
+ */
+export const requestRead = (text: string, lang: string): boolean =>
+  lang === 'go' ? goRequestRead(text) : has(text, POLY_REQUEST)
 /** Sanitizing conversions inside an interpolation (`#{id.to_i}`, `quote(x)`): the value is no longer SQL text. */
 const SQL_SANITIZE = '.to_i .to_f .to_d .to_r Integer( Float( quote sanitize'.split(' ')
 
@@ -239,7 +239,7 @@ function scopeSites(
     const pieces = builds(l)
     const fromBuilt = dao.identifiersIn(l).flatMap(id => built.get(id) ?? [])
     if (v && !doc && (pieces.length || fromBuilt.length)) built.set(v, [...pieces, ...fromBuilt])
-    if (v && (has(l, POLY_REQUEST) || dao.identifiersIn(l).some(id => caller.has(id))))
+    if (v && (requestRead(l, lang) || dao.identifiersIn(l).some(id => caller.has(id))))
       caller.add(v)
     const fragment =
       lang === 'ruby' && SQL_FRAGMENT.some(re => re.test(l)) ? rubyInterpolated(l) : []
@@ -264,7 +264,7 @@ function scopeSites(
       // The evaluated operand is the line's right-hand side (an assigned local is the result, never the input).
       const rhs = v ? l.slice(l.indexOf(v) + v.length) : l
       const names = dao.identifiersIn(rhs).filter(id => caller.has(id))
-      const req = has(rhs, POLY_REQUEST) || (lang === 'ruby' && rhs.includes('params'))
+      const req = requestRead(rhs, lang) || (lang === 'ruby' && rhs.includes('params'))
       const sink = /([A-Za-z_][\w.:]*)\s*\(/.exec(rhs.trim())?.[1] ?? 'evaluator'
       if (names.length || req)
         out.push({
@@ -349,7 +349,7 @@ function rubyLineage(rel: string, files: ReadonlyMap<string, string>): string[] 
 }
 
 /**
- * Lexical pass over a polyglot entrypoint (handler body + one class hop): outbound SSRF, tenant header, step-up,
+ * Lexical pass over a polyglot entrypoint (handler body + one class hop): outbound SSRF, tenant header,
  * dynamic SQL and expression evaluation. Returns false when the handler body is not in the index (unresolved).
  */
 export function polyglotEntry(
@@ -368,21 +368,18 @@ export function polyglotEntry(
   const at = { file, depth: 0 }
   const lang = langOf(file)
   const bodyText = body.join('\n')
-  const lower = norm(bodyText)
+  const reads = (l: string): boolean => requestRead(l, lang)
   const assigned = /^\s*(?:var\s+|let\s+|final\s+)?(\$?[A-Za-z_]\w*)\s*:?=/
-  const reqVars = new Set(
-    body.filter(l => has(l, POLY_REQUEST)).map(l => assigned.exec(l)?.[1] ?? ''),
-  )
+  const reqVars = new Set(body.filter(reads).map(l => assigned.exec(l)?.[1] ?? ''))
   // Go: receiver-skipping params, multi-return (`v, err :=`) / bind-target taint and injected-carrier reads.
   const params = lang === 'go' ? gh.goSignatureParams(body) : signatureParams(body)
-  const goTaint =
-    lang === 'go' ? gh.goEntryTaint(body, params, l => has(l, POLY_REQUEST)) : undefined
+  const goTaint = lang === 'go' ? gh.goEntryTaint(body, params, reads) : undefined
   for (const v of goTaint?.requested ?? []) reqVars.add(v)
   body.forEach((l, k) => {
     const sink = POLY_OUTBOUND.find(s => outboundAt(l, s) >= 0)
     const arg = sink ? outboundArgs(statementAt(body, k), outboundAt(l, sink), sink) : ''
     const bound = dao.identifiersIn(arg).filter(id => reqVars.has(id))
-    if (sink && !hostGuardIn(bodyText, bound) && (bound.length || has(arg, POLY_REQUEST))) {
+    if (sink && !hostGuardIn(bodyText, bound) && (bound.length || reads(arg))) {
       const why = `${sink.slice(0, -1)} in ${name} fetches a caller-supplied URL without a host allowlist`
       emit('outbound_ssrf_sink', at, start + k + 1, bound.length ? bound : ['request'], why)
     }
@@ -390,7 +387,9 @@ export function polyglotEntry(
       const v = assigned.exec(l)?.[1]
       const h = m[1]!.toLowerCase()
       if (!isTenantHeader(h, extra) || !/header/i.test(l)) continue
-      if (v && body.slice(k + 1).some(x => x.includes(v) && has(norm(x), POLY_MEMBER))) continue
+      // Suppressed only when a later deny-capable line consumes the header value (identifier match, not substring).
+      if (v && body.slice(k + 1).some(x => CHECK_SHAPE.test(x) && dao.identifiersIn(x).includes(v)))
+        continue
       const why = `${name} reads tenant-context header ${h} without a membership predicate`
       emit('unchecked_tenant_header', at, start + k + 1, [h], why)
     }
@@ -427,12 +426,7 @@ export function polyglotEntry(
   hi.scopeHighImpact(scope, lines, range, { caller, guardText: body.join('\n') }, emit)
   if (goTaint) {
     const entry = { file, line: start, end: start + body.length - 1, name }
-    gh.goHelperHops(entry, files, caller, l => has(l, POLY_REQUEST), emit)
+    gh.goHelperHops(entry, files, caller, reads, emit)
   }
-  const checks = body.filter(l => l.includes('(') && !has(norm(l), FACTOR_KEYS)).map(norm)
-  if (!has(lower, FACTOR_KEYS) || !/false|nil|none|null/i.test(lower)) return true
-  if (checks.some(l => has(l, STEP_UP_CALL))) return true
-  const why = `${name} disables a second factor without a step-up (TOTP / re-auth) check`
-  emit('step_up_factor_omission', at, rec.line, [], why)
   return true
 }

@@ -31,6 +31,8 @@
  *   node scripts/merge-queue-daemon.mjs --daemon [--interval 60] [--push|--no-push] [--json]
  *   node scripts/merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
  *   node scripts/merge-queue-daemon.mjs --status [--json]
+ *   node scripts/merge-queue-daemon.mjs --fast-lane b1,b2 [--push]   (operator: land b1, b2 in order under the
+ *             consumer flock; lib/merge-train-stall.mts. --status also reports a `stall` / TRAIN_STALL line.)
  *
  * Options:
  *   --base <ref>          Base branch (default: main)
@@ -61,11 +63,15 @@ import { fileURLToPath } from 'node:url'
 import { MERGE_STATUS } from './lib/merge-status.mts'
 import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
+import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
+import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
+import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
 export { acquireQueueLock }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const BRIEF_SCHEMA = 'kovo.merge-queue.rework-brief/v1'
 const STATE_SCHEMA = 'kovo.merge-queue.state/v1'
+const STATUS_SCHEMA = 'kovo.merge-queue.status/v2' // v2: silent-failure categories + silentFailureCount
 const MAX_ERROR_LINES = 40
 const MAX_LINE_CHARS = 300
 const MAX_TRAIN_LOGS = 30
@@ -81,6 +87,7 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --daemon [--interval 60] [--push|--no-push] [--json]   (standing queued-only consumer)
   merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
   merge-queue-daemon.mjs --status [--json]
+  merge-queue-daemon.mjs --fast-lane b1,b2 [--push]   (land in order under the consumer flock)
 options: --base <ref> --repo <dir> --merge-cmd <cmd> --coalesce-ms <ms>
          --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
 
@@ -115,6 +122,7 @@ export function parseArgs(argv) {
       case '--daemon': setMode('daemon'); break
       case '--status': setMode('status'); break
       case '--drain': setMode('drain'); break
+      case '--fast-lane': setMode('fast-lane'); opts.branches = parseFastLaneBranches(need(i, a)); i++; break
       case '--push': opts.push = true; break
       case '--no-push': opts.push = false; break
       case '--cleanup-worktrees': opts.cleanupWorktrees = true; break
@@ -859,8 +867,15 @@ export function collectStatus(opts) {
   const probe = acquireQueueLock(p.queueLock, 0)
   if (probe) probe.release()
   else lockHolder = existsSync(`${p.queueLock}.owner`) ? readFileSync(`${p.queueLock}.owner`, 'utf8').trim() : 'unknown'
+  const ownerPid = Number(/^pid=(\d+)$/m.exec(lockHolder ?? '')?.[1]) || null
+  const queueLock = { held: lockHolder !== null, ownerPid }
+  const entries = readQueue().entries
+  const silent = collectSilentFailures(defaultSilentFailureDeps({
+    stateDir: p.dir, repo: opts.repo, base: opts.base, entries, queueLock, acquireLock: acquireQueueLock,
+  }))
+  const stall = collectTrainStall(opts.repo, entries)
   return {
-    schema: STATE_SCHEMA,
+    schema: STATUS_SCHEMA,
     base: opts.base,
     redLock: existsSync(p.redLock),
     queueLockHeld: lockHolder !== null,
@@ -872,7 +887,12 @@ export function collectStatus(opts) {
     skipped_kernel: [...new Set([...(state.skipped_kernel ?? []), ...found.kernel.map((e) => e.branch)])],
     failed_rework: listBriefs(opts.repo),
     last_train: state.last_train ?? null,
-    last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt } : null,
+    last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt,
+      ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
+    postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
+    ...silent,
+    stall,
+    silentFailureCount: silent.silentFailureCount + stall.silentCount,
   }
 }
 
@@ -890,6 +910,9 @@ function printStatus(s) {
   lines.push(t
     ? `  last_train:          ${t.finishedAt} status=${t.status} merged=${names(t.merged)} failed=${names(t.failed)} conflict=${names(t.conflict)}`
     : '  last_train:          -')
+  lines.push(...p0StatusLines(s.postMergeP0), `  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
+  const stallLine = trainStallLine(s.stall)
+  if (stallLine) lines.push(stallLine)
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
@@ -935,6 +958,11 @@ export async function main(argv) {
     return 0
   }
   const p = paths()
+  if (opts.mode === 'fast-lane') {
+    const persist = (record) => persistState(opts, readJson(p.state) || {}, { last_pass: record })
+    const io = { lockPath: p.queueLock, redLock: p.redLock, acquireQueueLock, log, persist }
+    return runFastLane(opts.branches, defaultFastLaneDeps(opts, io))
+  }
   if (opts.mode === 'daemon') return runQueuedDaemon(opts, { lockPath: p.queueLock, redLock: p.redLock, log })
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }

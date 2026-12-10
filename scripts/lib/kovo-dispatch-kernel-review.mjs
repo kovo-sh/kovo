@@ -10,13 +10,21 @@
  *   2. A fresh independent Claude Opus 5.5 session (`scripts/dispatch-worker.mjs`, pinned
  *      `--expected-model claude-opus-5-5`, no fallback) reviews the raw diff + oracle spec on the
  *      branch worktree, authors >= 1 rejecting FP corpus pin and commits the `Reviewed-by:` trailers.
+ *      It runs on a pool node (`post-job-placement.mts`: remote-exec + pull-back onto the branch), on the
+ *      dispatcher host only when no remote is eligible; step 3 always runs here on the pulled head.
  *   3. `check-kernel-review.ts --base main` (range) AND `--fail-on-pending` (backlog) must both pass.
+ *   Memoization (`scripts/lib/kernel-review-memo.mts`): a PASS records the kernel-diff fingerprint; a re-run
+ *   whose fingerprint (current head vs CURRENT main merge-base) matches a memo record for the same branch
+ *   re-runs both step-3 gates and, only when they pass, logs `KERNEL_REVIEW_MEMO_HIT` without re-spawning
+ *   the reviewer. Any fingerprint difference, git error, unreadable memo, or failing gate -> fresh review.
  * Any failure returns `{ ok: false }`: the caller fails the job closed and never merges it.
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
+import { runPostJobSession } from './post-job-placement.mts'
 import { join } from 'node:path'
 
 export const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
@@ -170,6 +178,31 @@ function ensureWorktree(job, { repoRoot, env, spawnSync, exists }) {
   )
 }
 
+/** Both post-review gates in the branch worktree; returns the first failure detail, or null when both pass. */
+function kernelGatesFailure(job, { spawnSync, opts }) {
+  for (const cmd of buildKernelCheckCommands()) {
+    const r = spawnSync(cmd[0], cmd.slice(1), { ...opts, cwd: job.localWorktree })
+    if (r.status !== 0) return `${cmd.slice(1).join(' ')} exit=${r.status ?? 'signal'}: ${tail(r)}`
+  }
+  return null
+}
+
+/** Reuse a passing review whose kernel-diff fingerprint is byte-identical; true = memo hit, gates re-passed. */
+function kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts }) {
+  const memo = lookupKernelReviewMemo(memoCtx)
+  const gateFailure = memo.kind === 'hit' ? kernelGatesFailure(job, { spawnSync, opts }) : null
+  if (memo.kind === 'hit' && gateFailure === null) {
+    const { fingerprint, reviewerId } = memo.record
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_MEMO_HIT job=${job.stream} fingerprint=${fingerprint} reviewer=${reviewerId}`,
+    )
+    return true
+  }
+  const why = memo.kind === 'hit' ? `gate failed: ${gateFailure}` : memo.reason
+  say(`[kovo-dispatch] KERNEL_REVIEW_MEMO_MISS job=${job.stream} (${why}); running a fresh review`)
+  return false
+}
+
 /**
  * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles? }`.
  * `deps`: { repoRoot, env, say, spawnSync, exists, readFile }.
@@ -206,29 +239,39 @@ export function runKernelReviewChain(job, deps) {
     )
     return { ok: true, skipped: true, kernelFiles }
   }
+  const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync, kernel }
+  if (kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })) return { ok: true, kernelFiles }
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
   try {
     const promptFile = join(tmp, 'review.md')
-    writeFileSync(
-      promptFile,
-      buildKernelReviewPrompt({ stream: job.stream, branch: job.branch, kernelFiles }),
-      { mode: 0o600 },
-    )
+    const prompt = buildKernelReviewPrompt({ stream: job.stream, branch: job.branch, kernelFiles })
+    writeFileSync(promptFile, prompt, { mode: 0o600 })
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${job.stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL}`,
     )
-    const rev = spawnSync(
-      process.execPath,
-      buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
-      opts,
-    )
-    if (rev.status !== 0) return fail(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
-    for (const cmd of buildKernelCheckCommands()) {
-      const r = spawnSync(cmd[0], cmd.slice(1), { ...opts, cwd: job.localWorktree })
-      if (r.status !== 0)
-        return fail(`${cmd.slice(1).join(' ')} exit=${r.status ?? 'signal'}: ${tail(r)}`)
+    // Placed like a coding worker (POST-JOB-PLACEMENT): a remote reviewer's commits are pulled back onto the
+    // branch before the gates below run on the pulled head; local only when no remote is eligible.
+    const session = {
+      prompt,
+      argv: buildReviewerArgv,
+      runLocal: () =>
+        spawnSync(
+          process.execPath,
+          buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
+          opts,
+        ),
     }
+    const rev = runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync })
+    if (rev.status !== 0) return fail(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
+    const gateFailure = kernelGatesFailure(job, { spawnSync, opts })
+    if (gateFailure) return fail(gateFailure)
     say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)
+    const memo = recordKernelReviewPass(memoCtx)
+    say(
+      memo.kind === 'recorded'
+        ? `[kovo-dispatch] KERNEL_REVIEW_MEMO_RECORDED job=${job.stream} fingerprint=${memo.record.fingerprint}`
+        : `[kovo-dispatch] KERNEL_REVIEW_MEMO_SKIPPED job=${job.stream} (${memo.reason})`,
+    )
     return { ok: true, kernelFiles }
   } finally {
     rmSync(tmp, { recursive: true, force: true })

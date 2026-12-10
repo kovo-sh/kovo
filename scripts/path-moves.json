@@ -78,7 +78,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "cd32730c131f91ffa2680922536b7d973ccf8351faacd97ff13a79a9201584aa"
+      "astFingerprint": "279a987c2731c3a84587e0e98141150e0c937c007dabc00cdb836bce1cfbf1e9"
     },
     {
       "from": "src/server/scoped-browser.ts",
@@ -86,7 +86,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "caf2fd9f96bafee3ff9842e1544b0afb9c25b1d9c2a643ea7d17fe9e14089f8c"
+      "astFingerprint": "877bc0b18ac2e58a628333cc030d4a8be5087cea5e536b81995e6dd882fdcff5"
     },
     {
       "from": "src/server/route-template.ts",
@@ -94,7 +94,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "f850d5dd3d27e1479af071690757d03cea8eed026a57f75f8620056e8f83ea15"
+      "astFingerprint": "74d7aded8859cdf6aa076774f510a592d7759f7afc7f45eb9b557c3217d59c24"
     },
     {
       "from": "src/passive-dns.ts",
@@ -250,7 +250,7 @@
       "wave": "W2",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "bfea543365868c5d035d2deb1064479ad5cb5c620f282d70101e721d87dfe8f9"
+      "astFingerprint": "6a57342131042e231516bab055c8f47eeeb7ef4b93f53a0f0c65a0946ed6bd89"
     },
     {
       "from": "src/server/request-admission.ts",
@@ -426,7 +426,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "5559da04f72e2251a6d384b5314dbae8ee97ea3392c1e83d0ee358eb17c7d43f"
+      "astFingerprint": "0540ced5a14de186c17a638f8626be85aefcc1704160b328adaeb9913fa7c452"
     },
     {
       "from": "src/server/verify-rpc.ts",
@@ -434,7 +434,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "3f272139da1bd2849cac530882064bb70cc2210a29822dff096c6f3496892c4f"
+      "astFingerprint": "8fea2a3074f36303b6440888adea0a84dd2bfc8e347b9d7f71d193f5513299e0"
     },
     {
       "from": "src/server/verify-support.ts",
@@ -450,7 +450,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "9f03337b46e0d3775da6187c7ad1d86f825bb2d187d545eaf6ff10c1b8d3265f"
+      "astFingerprint": "435cafac9a083a44e5e8957dada936365d2aa29ff436ac5dbb17dbf7b3c41891"
     },
     {
       "from": "src/server/agent-script-proof.ts",

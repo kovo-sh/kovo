@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -35,12 +35,24 @@ async function listen(
   return `http://127.0.0.1:${addr.port}`
 }
 
+/** C50: a vault-attested JWT bearer whose RFC 7519 `sub` is the persona's app user id (its custody anchor). */
+const subjectJwt = (sub: string): string =>
+  [{ alg: 'none', typ: 'JWT' }, { sub }]
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .concat('kovo-fixture-signature')
+    .join('.')
+const BEARER = {
+  owner: `Bearer ${subjectJwt('u_owner7')}`,
+  member: `Bearer ${subjectJwt('u_member7')}`,
+  viewer: `Bearer ${subjectJwt('u_viewer7')}`,
+} as const
+
 /** One-tenant projects app: only the owner reads a project; anyone in the tenant may PUT its settings (vulnerable). */
 async function rbacHarness() {
   const sessions: Readonly<Record<string, string>> = {
-    'Bearer tok-owner': 'owner',
-    'Bearer tok-member': 'member',
-    'Bearer tok-viewer': 'viewer',
+    [BEARER.owner]: 'owner',
+    [BEARER.member]: 'member',
+    [BEARER.viewer]: 'viewer',
   }
   const project = { id: 'p_owner_99', title: 'seed' }
   let enforce = false
@@ -60,18 +72,19 @@ async function rbacHarness() {
     }
     json(res, 404, { error: 'not_found' })
   })
-  // A credential header, so the live denial ledger's non-credential header parity pairs the personas.
-  const persona = (tok: string, role: string) => ({
-    headers: { authorization: `Bearer ${tok}` },
+  // A credential header, so the live denial ledger's non-credential header parity pairs the personas; its JWT `sub`
+  // is the custody anchor that attests the member's `/api/me` self read (C50: no key-name self-identity).
+  const persona = (bearer: string, role: string) => ({
+    headers: { authorization: bearer },
     tenant: 'tenant-a',
     role,
   })
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: origin,
     personas: {
-      owner: persona('tok-owner', 'owner'),
-      member: persona('tok-member', 'member'),
-      viewer: persona('tok-viewer', 'member'),
+      owner: persona(BEARER.owner, 'owner'),
+      member: persona(BEARER.member, 'member'),
+      viewer: persona(BEARER.viewer, 'member'),
     },
   })
   disposers.push(() => rt.dispose())
@@ -162,7 +175,7 @@ async function tenancyHarness() {
     }
     json(res, 404, { error: 'not_found' })
   })
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: origin,
     personas: {
       principal_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

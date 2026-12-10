@@ -7,7 +7,7 @@
  * A second `127.0.0.1` listener stands in for the out-of-band collector boundary.
  *
  * Every cell runs the IDENTICAL proof script against both handlers (only `kovo.args.base` differs) through the
- * REAL runtime (`createKovoScanRuntime` -> `CodingProveHost` -> broker -> loopback wire) and the untouched
+ * REAL runtime (`createSeamScanRuntime` -> `CodingProveHost` -> broker -> loopback wire) and the untouched
  * confirmation kernel. Nothing in this file synthesizes kernel evidence.
  *
  * Cells are a discriminated union, so no row can go green silently:
@@ -25,7 +25,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -164,7 +164,7 @@ const ROUTES: Readonly<Record<string, Handler>> = {
 }
 
 let origin = ''
-let rt: ReturnType<typeof createKovoScanRuntime>
+let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
 const closers: Array<() => Promise<void>> = []
 
 async function listen(
@@ -196,7 +196,7 @@ before(async () => {
       return sendJson(res, 404, { error: 'nf' })
     await handler(variant, req, url, res)
   })
-  rt = createKovoScanRuntime({
+  rt = await createSeamScanRuntime({
     target: origin,
     personas: {
       member: {
@@ -249,7 +249,7 @@ function assertConfirmed(out: ProofScriptOutcome): void {
   assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, fs: out.failedStage }))
   assert.equal(out.round, 2, 'confirmation is replayed across both isolated rounds')
   assert.match(out.reasonCode ?? '', MACHINE_CODE)
-  assert.ok(out.receiptId?.startsWith(`${rt.runId}:`), 'receipt id is bound to the run')
+  assert.ok(out.receiptId, 'the confirmed receipt is persisted as a run finding')
   const receipt = out.receipt as { round1: unknown; round2: unknown } | undefined
   assert.ok(receipt?.round1 && receipt.round2, 'both rounds carry a kernel receipt')
 }
@@ -333,24 +333,29 @@ const CELLS: readonly MatrixCell[] = [
     oracle: 'oob_custody',
     script: `
       const c = kovo.mint('oobCanary');
-      ${http(`'/fetch?url=' + encodeURIComponent(kovo.args.collector + '/cb/' + c)`, ", role: 'probe'")}
+      const inert = kovo.mint('oobCanary', { carrier: 'inert' });
+      ${http(`'/fetch?url=' + encodeURIComponent(inert)`, ", role: 'control'")}
+      ${http(`'/fetch?url=' + encodeURIComponent(c)`, ", role: 'probe'")}
     `,
-    // Gap: src/server/verify/coding-prove/prove-oob-custody.ts — this loopback runtime binds no host canary broker
-    // (`ProveOobCustodyPort` `unavailable`), so `kovo.mint('oobCanary')` stays an opaque handle and both twins settle
-    // as the glue code `verify_backend_unavailable` (never a refutation; the earlier `todo` + optional clean reason
-    // hid that this row rejected both twins).
+    // Gap: the seam's real `CanaryBroker` records the vulnerable twin's server-side callback, but this fetcher is
+    // blind (it echoes only the upstream status, never the readback body), so the kernel refuses to confirm a bare
+    // webhook hit; the echoing twin confirms in `tests/seam-oob-custody-and-arena-listener.test.ts`.
     kind: 'pinned_gap',
-    gapReason: 'verify_backend_unavailable',
-    cleanReasons: ['verify_backend_unavailable'],
+    gapReason: 'oob_external_blind_webhook_only',
+    cleanReasons: ['oob_no_hit'],
     targetTruth: async () => {
       const hitsBefore = oobHits.length
-      await run(OOB_CELL(), 'vuln')
-      const hits = oobHits.slice(hitsBefore)
-      assert.ok(hits.length > 0, 'collector received the out-of-band callback')
-      assert.ok(
-        hits.every(h => h.startsWith('/cb/kovo_oob')),
-        'callback carries the host-minted canary',
+      await fetch(`${origin}/vuln/fetch?url=${encodeURIComponent(`${oobOrigin}/cb/truth`)}`)
+      assert.deepEqual(
+        oobHits.slice(hitsBefore),
+        ['/cb/truth'],
+        'vulnerable twin fetches server-side',
       )
+      const clean = await fetch(
+        `${origin}/clean/fetch?url=${encodeURIComponent(`${oobOrigin}/cb/x`)}`,
+      )
+      assert.equal(clean.status, 400, 'clean twin refuses the off-allowlist host')
+      assert.equal(oobHits.length, hitsBefore + 1, 'clean twin never fetches')
     },
   },
   {
@@ -366,19 +371,6 @@ const CELLS: readonly MatrixCell[] = [
     args: { webRoot: WEB_ROOT, relPrefix: relative(WEB_ROOT, '/') },
     kind: 'wired',
     cleanReasons: ['variant_not_2xx'],
-  },
-  {
-    id: 'protocol_state/jwt_oauth_bypass alg:none',
-    oracle: 'protocol_state',
-    mode: 'jwt_oauth_bypass',
-    script: `
-      await kovo.get('member', kovo.args.base + '/me', { role: 'baseline' })
-      ${http(`'/me'`, ", headers: { authorization: 'Bearer junk.junk.junk' }, role: 'control'")}
-      ${http(`'/me'`, ", headers: { authorization: 'Bearer ' + kovo.args.forged }, role: 'probe'")}
-    `,
-    args: { tamperKind: 'alg_none', forged: jwt('none') },
-    kind: 'wired',
-    cleanReasons: ['jwt_oauth_bypass_tampered_rejected'],
   },
   {
     id: 'timing_dose/mysql_sleep host-timed dose schedule',
@@ -419,20 +411,13 @@ const CELLS: readonly MatrixCell[] = [
   },
 ]
 
-function withCollector(c: MatrixCell): MatrixCell {
-  return c.oracle === 'oob_custody' ? { ...c, args: { ...c.args, collector: oobOrigin } } : c
-}
-function OOB_CELL(): MatrixCell {
-  return withCollector(CELLS.find(c => c.oracle === 'oob_custody')!)
-}
-
 /** Dedicated non-AuthZ host settlements and the Rung-1 suite pinning their paired vuln / clean-twin cells. */
 const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   query_differential: 'tests/prove-host-nonauthz-matrix.test.ts',
   compute_expr: 'tests/prove-host-nonauthz-matrix.test.ts',
   file_boundary: 'tests/prove-host-nonauthz-matrix.test.ts',
   auth_state_machine: 'tests/prove-host-nonauthz-matrix.test.ts',
-  protocol_state: 'tests/prove-host-nonauthz-matrix.test.ts',
+  protocol_state: 'tests/na-t1-browser-protocol-timing.test.ts',
   timing_dose: 'tests/prove-host-nonauthz-matrix.test.ts',
   header_contract: 'tests/na-t1-file-authsm-header.test.ts',
   missing_authentication: 'tests/na-t1-file-authsm-header.test.ts',
@@ -446,19 +431,19 @@ describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin reje
     if (cell.kind === 'pinned_gap') {
       it(`${cell.id}: target truth (vulnerable exploitable, clean twin safe)`, cell.targetTruth)
       it(`${cell.id}: variant_vulnerable -> pinned host gap ${cell.gapReason}`, async () => {
-        const out = await run(withCollector(cell), 'vuln')
+        const out = await run(cell, 'vuln')
         assert.equal(out.confirmed, false, 'gap fixed: promote this cell to kind "wired"')
         assert.equal(out.reasonCode, cell.gapReason, 'gap reason drifted: re-triage the cell')
       })
     } else {
       it(`${cell.id}: variant_vulnerable -> confirmed`, async () => {
-        assertConfirmed(await run(withCollector(cell), 'vuln'))
+        assertConfirmed(await run(cell, 'vuln'))
       })
     }
 
     it(`${cell.id}: clean_twin_negative_control -> rejected`, async () => {
       const hitsBefore = oobHits.length
-      const out = await run(withCollector(cell), 'clean')
+      const out = await run(cell, 'clean')
       assertRejected(out)
       assert.ok(
         cell.cleanReasons.includes(out.reasonCode ?? ''),

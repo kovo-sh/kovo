@@ -216,8 +216,8 @@ test('auto_review still escalates external GitHub mutations and credential/token
     assert.equal(res.stage, 'safety_judge')
   }
 
-  // Unauthenticated POST /api/emails matches domain HIGH_RISK_PATH_TOKENS (`emails`),
-  // so R2-01's host risk floor keeps it escalated even when Judge returns medium risk.
+  // Unauthenticated POST /api/emails: path words never lift the host floor (B5-1), so the
+  // Judge's medium-risk escalation is honored as-is and still reaches the operator.
   const highRiskEmailsRoute = await evaluateTier3Approval({
     policy: 'auto_review',
     origin: APP_ORIGIN,
@@ -234,8 +234,8 @@ test('auto_review still escalates external GitHub mutations and credential/token
   })
   assert.equal(highRiskEmailsRoute.decision, 'escalate_human')
   assert.equal(highRiskEmailsRoute.decidedBy, 'operator')
-  assert.equal(highRiskEmailsRoute.riskLevel, 'high')
-  assert.equal(highRiskEmailsRoute.hostFloor, 'high')
+  assert.equal(highRiskEmailsRoute.riskLevel, 'medium')
+  assert.equal(highRiskEmailsRoute.hostFloor, 'low')
   assert.equal(highRiskEmailsRoute.originalJudgeDecision, 'escalate_human')
   assert.equal(highRiskEmailsRoute.originalRiskLevel, 'medium')
 

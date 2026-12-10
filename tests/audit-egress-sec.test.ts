@@ -13,7 +13,7 @@
  *         and ReDoS + binary-search oracle hardening for `capability.seal` regexes.
  *   - H9: `createLoopbackProxy` `allowConnectPort` / `scopePolicy` / `maxResponseBytes`,
  *         `egressHttp2` gzip/deflate/br decompression, `ScopedBrowser` origin-scoped pool key,
- *         origin-filtered cookie hydration, `runBrowserSession` `ScopePolicy` enforcement, and
+ *         origin-filtered cookie hydration, isolated `visitPage` `ScopePolicy` enforcement, and
  *         `installWebSocketGuard` `allowConnectPort` + `scopePolicy` enforcement.
  *   - H10-egress: `resolveAndValidateHost` intersects `allowedOrigins` AND `allowOrigin` (never OR).
  */
@@ -590,7 +590,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
 })
 
 // ---------------------------------------------------------------------------
-// 3. C5 & H9: ScopedBrowser Isolation, Cookie Filtering, runBrowserSession, WS Guard, Persona Form Proxy
+// 3. C5 & H9: ScopedBrowser Isolation, Cookie Filtering, visitPage ScopePolicy, WS Guard, Persona Form Proxy
 // ---------------------------------------------------------------------------
 
 describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS guard & persona-auth form proxy', () => {
@@ -713,7 +713,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.deepEqual(httpFiltered.map(c => c.name), ['plain_on_http'])
   })
 
-  test('H9: runBrowserSession routes through classifyBrowserHttpRequest enforcing ScopePolicy (prod_readonly & staging_denylist)', async t => {
+  test('H9: isolated visitPage routes through classifyBrowserHttpRequest enforcing ScopePolicy (prod_readonly & staging_denylist)', async t => {
     const abortedUrls: string[] = []
     const fulfilledUrls: string[] = []
     const fakeBrowser: PlaywrightBrowserLike = {
@@ -785,16 +785,16 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     const scoped = new ScopedBrowser(makeFakeBroker(), { launchBrowser: async () => fakeBrowser })
     t.after(() => scoped.close())
 
-    await scoped.runBrowserSession(
-      [{ id: 's1', role: 'probe', origin: 'https://target.example', pathAndQuery: '/app' }],
+    await scoped.visitPage(
+      { origin: 'https://target.example', pathAndQuery: '/app' },
       grant,
       AbortSignal.timeout(10_000),
     )
 
     assert.ok(fulfilledUrls.includes('GET https://target.example/app'))
-    assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'ScopePolicy must block POST /admin in runBrowserSession')
-    assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'prod_readonly must block POST mutation in runBrowserSession')
-    assert.ok(abortedUrls.includes('POST https://auth.example/api/probe'), 'ScopePolicy must block active POST on auth origin in runBrowserSession')
+    assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'ScopePolicy must block POST /admin in visitPage')
+    assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'prod_readonly must block POST mutation in visitPage')
+    assert.ok(abortedUrls.includes('POST https://auth.example/api/probe'), 'ScopePolicy must block active POST on auth origin in visitPage')
   })
 
   test('H9: installScopedBrowserEgressGuards enforces connect ports, allowedPorts, and ScopePolicy', async () => {

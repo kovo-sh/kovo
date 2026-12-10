@@ -146,7 +146,8 @@ describe('kovo-dispatch --dry-run plans', () => {
     assert.match(j.runBatchJob.cmd, /KOVO_DISPATCH_CLAUDE_BIN/)
     assert.ok(j.worker.argv.includes('--expected-model') && j.worker.argv.includes('claude-opus-5-5'))
     assert.deepEqual(j.worker.argv.slice(0, 6), ['--tier', 'standard', '--fallback', 'handoff', '--auto-fallback', 'none'])
-    assert.equal(j.autoMerge, null)
+    // AUTO-MERGE-DEFAULT: a plain implement job lands through the merge train without --auto-merge.
+    assert.deepEqual(j.autoMerge.cmd, ['bash', 'scripts/merge-stream.sh', 'agents/feat-x', '--remote-gate', 'auto'])
   })
 
   it('single research job (fable): read-only, no branch, result relayed to --out', () => {
@@ -239,7 +240,7 @@ describe('kovo-dispatch --dry-run plans', () => {
       null,
       ['bash', 'scripts/merge-stream.sh', 'agents/i2', '--remote-gate', 'auto'],
     ])
-    assert.deepEqual(dryRun(['--dag', two], repo).jobs.map((j: any) => j.autoMerge), [null, null, null])
+    assert.deepEqual(dryRun(['--dag', two, '--hold'], repo).jobs.map((j: any) => j.autoMerge), [null, null, null])
   })
 
   it('an existing clean agents/<stream> branch resumes remote-eligible from its tip; --pool local keeps it local', () => {
@@ -596,13 +597,15 @@ process.stdin.on('end', () => {
   it('local implement: wt-new worktree at <worktrees>/<stream>, commits land on agents/<stream>', async () => {
     const { root, repo, head, brief } = makeRepo({ linkScripts: true })
     const env = fakeEnv(root)
-    const { code, stdout, stderr } = await dispatch(['--stream', 'impl-z', '--prompt-file', brief, '--pool', 'local'], env, repo)
+    const { code, stdout, stderr } = await dispatch(['--stream', 'impl-z', '--prompt-file', brief, '--pool', 'local', '--hold'], env, repo)
     assert.equal(code, 0, `${stdout}\n${stderr}`)
     const wt = join(root, 'worktrees', 'impl-z')
     assert.ok(existsSync(join(wt, 'feature.txt')))
     assert.equal(git(repo, 'rev-parse', 'agents/impl-z~1'), head)
     assert.equal(git(repo, 'log', '-1', '--format=%s', 'agents/impl-z'), 'feat: worker commit')
     assert.match(stdout, /impl-z \| implement \| opus \| local \| 0 \| clean/)
+    assert.match(stderr, /\[kovo-dispatch\] start jobs=1 pool=local base=\w+ auto_merge=0 hold=1 /, '--hold: never enqueued')
+    assert.doesNotMatch(stderr, /MERGE_(DEFERRED|ENQUEUED)/)
   })
 
   for (const { flag, wrapped } of [

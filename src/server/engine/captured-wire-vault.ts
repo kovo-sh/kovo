@@ -12,6 +12,7 @@
  * `SENSITIVE_HTTP_HEADER_RE` header are dropped; CSRF header VALUES are dropped while the header NAME is kept in
  * `csrfHeaderName`. Frames never leave the host: prompts read the Plane-2 `WireTemplateCatalog` projection.
  */
+import { createHash } from 'node:crypto'
 import {
   CAPTURED_WIRE_SECRET_FIELD_KEY_RE as SECRET_FIELD_KEY_RE,
   type CapturedWireFilter,
@@ -210,6 +211,25 @@ function captureBody(
   const input = clipUtf8(raw, MAX_SCRUB_INPUT_BYTES)
   const clipped = clipUtf8(scrubWireBody(input.text, mediaType, matcher), maxBytes)
   return { text: clipped.text, truncated: input.truncated || clipped.truncated }
+}
+
+/**
+ * C49 Move 1: replace each broker/vault-attested custom auth header VALUE (canonical lowercase names) with a stable
+ * SHA-256 digest: witness snapshots keep per-credential identity (equal values stay equal, distinct stay distinct)
+ * without ever carrying the custom secret. Every other header is returned unchanged.
+ */
+export function scrubAttestedAuthHeaders(
+  headers: Readonly<Record<string, string>>,
+  attested: readonly string[],
+): Record<string, string> {
+  const names = new Set(attested),
+    out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(headers)) {
+    out[k] = names.has(k.trim().toLowerCase())
+      ? `attested-sha256:${createHash('sha256').update(v.trim()).digest('hex').slice(0, 32)}`
+      : v
+  }
+  return out
 }
 
 /** Keep every non-credential request header (tenant-context + protocol verbatim); record the CSRF header NAME only. */

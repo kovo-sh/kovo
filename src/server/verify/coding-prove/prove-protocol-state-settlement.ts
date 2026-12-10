@@ -38,7 +38,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { machineCode } from './prove-terminal-evidence.ts'
+import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-evidence.ts'
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { firstRoleArm } from './prove-preflight-linter.ts'
@@ -591,22 +591,14 @@ export function settleProtocolState(
 ): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const oracle = subOracleOf(input)
+  const reject = (reasonCode: string, hint: string): RoundExecutionResult =>
+    rejectedSettlement(pathTemplate, reasonCode, hint, 'protocol_state')
   if (oracle === null) {
-    return {
-      confirmed: false,
-      pathTemplate,
-      failedStage: 'protocol_state',
-      reasonCode: 'missing_protocol_state_oracle',
-      hint: `Name the sub-oracle as the oracle or mode: one of [${[...SUB_ORACLES].join(', ')}].`,
-    }
+    return reject(
+      'missing_protocol_state_oracle',
+      `Name the sub-oracle as the oracle or mode: one of [${[...SUB_ORACLES].join(', ')}].`,
+    )
   }
-  const reject = (reasonCode: string, hint: string): RoundExecutionResult => ({
-    confirmed: false,
-    pathTemplate,
-    failedStage: 'protocol_state',
-    reasonCode,
-    hint,
-  })
   let shaped: ShapeOutcome
   try {
     shaped = shapeRequest(core, state, oracle)
@@ -631,25 +623,13 @@ export function settleProtocolState(
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
   const probe = cited.find(e => e.roleTag === 'probe') ?? cited.at(-1)
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
-  if (!out.confirmed) {
-    const reasonCode = machineCode('custody_oracle_rejected', out.reasonCode)
-    return {
-      confirmed: false,
-      pathTemplate: resolvedPath,
-      failedStage: reasonCode,
-      reasonCode,
-      hint: `${armGapHint(oracle, state)}${out.reason} ${armHintOf(oracle)}`,
-    }
+  const receipt = {
+    mode: oracle,
+    vulnClass: shaped.vulnClass,
+    exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
   }
-  return {
-    confirmed: out.confirmed,
-    pathTemplate: resolvedPath,
-    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
-    receipt: {
-      oracle: out.oracle,
-      mode: oracle,
-      vulnClass: shaped.vulnClass,
-      exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
-    },
-  }
+  const rejectionHint = out.confirmed
+    ? out.reason
+    : `${armGapHint(oracle, state)}${out.reason} ${armHintOf(oracle)}`
+  return relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint)
 }

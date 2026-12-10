@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -58,7 +58,7 @@ async function startApp(): Promise<string> {
 }
 
 async function harness() {
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: await startApp(),
     personas: {
       org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

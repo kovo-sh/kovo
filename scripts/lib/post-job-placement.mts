@@ -1,0 +1,347 @@
+/**
+ * Post-job placement (POST-JOB-PLACEMENT: a). Everything kovo-dispatch runs AFTER a worker exits — the R3-05
+ * reviewer session, the pre-merge self-repair session, the preflight gate — is placed on the compute pool
+ * the way coding workers are, never by default on the dispatcher host (whose load starves the merge gates):
+ *   - `withPostJobPlacement`: ONE `pool-scheduler.mjs pick --job <kind> --exclude-node local` lease transaction
+ *     (the load-aware `selectNode`), a `POST_JOB_PLACEMENT` log line, then the lease release.
+ *   - Sessions (`runPostJobSession`): `pool-scheduler.mjs remote-exec` ships the branch head (git bundle), runs
+ *     the SAME dispatch-worker argv + prompt in the isolated remote worktree, and REMOTE_PULLs any commit into a
+ *     scratch branch that is fast-forwarded onto agents/<stream> in the local worktree, so every later
+ *     dispatcher check (check-kernel-review, resolveRange, the note) runs on the pulled head.
+ *   - Gates (`postJobGateSpec`): `pool-scheduler.mjs remote-gate` (head + merge-base shipped, the merge-base bound
+ *     to KOVO_GATE_BASE_REF remotely) as a spawn spec the caller may run beside other children.
+ * Local is used only when no remote is eligible: `--pool local` / KOVO_POOL_OFF=1 / CI, a pick that places no
+ * remote node, or a remote reported unreachable before anything ran (`fallbackLocal`). A remote run that ran and
+ * failed is never retried locally: its exit code is the result (fail closed).
+ */
+
+import { spawnSync as nodeSpawnSync, type SpawnSyncOptions } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
+
+const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
+  poolOffByEnv: (env: Env) => boolean
+}
+
+/** Pool job kinds (scripts/lib/pool-profiles.mjs): pinned-Opus sessions vs the preflight gate. */
+export const POST_JOB_KIND = Object.freeze({
+  session: 'kernel-review',
+  gate: 'preflight-review',
+} as const)
+export type PostJobKind = (typeof POST_JOB_KIND)[keyof typeof POST_JOB_KIND]
+/** Sourced by remote Claude sessions on a pool node (kovo-dispatch buildJobCommand shares it). */
+export const ANTHROPIC_ENV_FILE = '$HOME/.config/kovo/anthropic-env.sh'
+/** The dispatcher checkout's scheduler (like the merge train), never the branch's possibly-edited copy. */
+const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
+const SHA_RE = /^[0-9a-f]{40}$/
+/** Shell words bound on the executing node (never re-quoted): its worktree and the materialized prompt. */
+const REMOTE_WORKTREE = '"$PWD"'
+const REMOTE_PROMPT = '"$KOVO_POST_JOB_PROMPT"'
+const MAX_BUFFER = 64 << 20
+
+type Env = Record<string, string | undefined>
+export interface SpawnResult {
+  readonly status: number | null
+  readonly stdout?: unknown
+  readonly stderr?: unknown
+}
+export type SpawnFn = (cmd: string, args: readonly string[], opts: SpawnSyncOptions) => SpawnResult
+export interface PostJobDeps {
+  readonly repoRoot: string
+  readonly env?: Env
+  readonly say?: (line: string) => void
+  readonly spawnSync?: SpawnFn
+}
+/** The job-done ctx fields placement reads (`postJobPool` is the dispatch `--pool`; absent = auto). */
+export interface PostJobRef {
+  readonly stream: string
+  readonly branch: string
+  readonly localWorktree: string
+  readonly postJobPool?: string
+}
+export type PostJobPlacement =
+  | {
+      readonly where: 'remote'
+      readonly node: string
+      readonly host: string
+      readonly leaseId: string | null
+    }
+  | { readonly where: 'local'; readonly why: string }
+
+interface Ctx {
+  readonly repoRoot: string
+  readonly env: Env
+  readonly say: (line: string) => void
+  readonly spawn: SpawnFn
+}
+const defaultSpawn: SpawnFn = (cmd, args, opts) => nodeSpawnSync(cmd, args, opts)
+const ctxOf = (deps: PostJobDeps): Ctx => ({
+  repoRoot: deps.repoRoot,
+  env: deps.env ?? process.env,
+  say: deps.say ?? (() => {}),
+  spawn: deps.spawnSync ?? defaultSpawn,
+})
+const text = (v: unknown): string => (v == null ? '' : String(v))
+const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
+
+/** Last stdout line as a JSON object (the pool-scheduler `--json` result), else null. */
+function lastJsonLine(stdout: unknown): Record<string, unknown> | null {
+  const last = text(stdout).trim().split('\n').pop() ?? ''
+  try {
+    const v: unknown = JSON.parse(last)
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    return null // no / partial JSON: the caller reads it as "no decision" (local) or a failed run
+  }
+}
+
+function scheduler(c: Ctx, args: readonly string[]): SpawnResult {
+  const opts = { cwd: c.repoRoot, env: c.env, encoding: 'utf8' as const, maxBuffer: MAX_BUFFER }
+  return c.spawn(process.execPath, [POOL_SCHEDULER, ...args], opts)
+}
+
+/** One lease-recording pick that never selects the dispatcher host; `pin` (a reason) skips the pool entirely. */
+function placePostJob(
+  job: PostJobRef,
+  kind: PostJobKind,
+  c: Ctx,
+  pin: string | null,
+): PostJobPlacement {
+  if (pin) return { where: 'local', why: pin }
+  if (job.postJobPool === 'local') return { where: 'local', why: 'dispatch --pool local' }
+  if (poolOffByEnv(c.env)) return { where: 'local', why: 'KOVO_POOL_OFF=1 / CI' }
+  const leasePid = String(process.pid)
+  const r = scheduler(c, [
+    'pick',
+    '--job',
+    kind,
+    '--exclude-node',
+    'local',
+    '--lease-pid',
+    leasePid,
+    '--json',
+  ])
+  const d = lastJsonLine(r.stdout)
+  if (d?.action === 'place' && d.local !== true && typeof d.node === 'string') {
+    const host = typeof d.host === 'string' ? d.host : d.node
+    return {
+      where: 'remote',
+      node: d.node,
+      host,
+      leaseId: typeof d.leaseId === 'string' ? d.leaseId : null,
+    }
+  }
+  const reason =
+    typeof d?.reason === 'string' ? d.reason : `no decision exit=${r.status ?? 'signal'}`
+  return { where: 'local', why: `pick: ${reason}` }
+}
+
+function logPlacement(
+  job: PostJobRef,
+  kind: PostJobKind,
+  p: PostJobPlacement,
+  say: Ctx['say'],
+): void {
+  const at =
+    p.where === 'remote'
+      ? `host=${p.host} reason=placed`
+      : `host=local reason=no_remote_eligible (${p.why})`
+  say(`[kovo-dispatch] POST_JOB_PLACEMENT job=${job.stream} kind=${kind} ${at}`)
+}
+
+/** A remote that was unreachable before it ran: logged as the local fallback the caller then takes. */
+export function logPostJobFallback(
+  job: PostJobRef,
+  kind: PostJobKind,
+  p: PostJobPlacement,
+  why: string,
+  deps: PostJobDeps,
+): void {
+  const from = p.where === 'remote' ? p.host : 'local'
+  logPlacement(job, kind, { where: 'local', why: `remote ${from} ${why}` }, ctxOf(deps).say)
+}
+
+function release(p: PostJobPlacement, c: Ctx): void {
+  if (p.where !== 'remote' || !p.leaseId) return
+  const r = scheduler(c, ['release', '--lease-id', p.leaseId, '--json'])
+  if (r.status !== 0) {
+    c.say(
+      `[kovo-dispatch] POST_JOB_LEASE_RELEASE_FAILED lease=${p.leaseId} exit=${r.status ?? 'signal'} (expires by TTL)`,
+    )
+  }
+}
+
+/** Place one post-job step (`pin` = why it must stay local), run it, and always release the placement lease. */
+export function withPostJobPlacement<T>(
+  job: PostJobRef,
+  kind: PostJobKind,
+  deps: PostJobDeps,
+  run: (p: PostJobPlacement) => T,
+  pin: string | null = null,
+): T {
+  const c = ctxOf(deps)
+  const p = placePostJob(job, kind, c, pin)
+  logPlacement(job, kind, p, c.say)
+  try {
+    return run(p)
+  } finally {
+    release(p, c)
+  }
+}
+
+/** `fallbackLocal` reason of a pool-scheduler remote-exec / remote-gate `--json` result, else null. */
+export function remoteFallbackReason(r: SpawnResult): string | null {
+  const res = lastJsonLine(r.stdout)
+  return res?.fallbackLocal === true ? text(res.reason) || 'unreachable' : null
+}
+
+export interface PostJobGateRange {
+  readonly head: string
+  readonly base: string
+  /** The integration ref the stream diffs against (exported as KOVO_MERGE_STREAM_BASE remotely). */
+  readonly baseRef: string
+  readonly gateCmd: string
+  readonly timeoutMs: number
+}
+
+/** `{ cmd, args, opts }` of `pool-scheduler.mjs remote-gate` running `gateCmd` on `head` at the placed node. */
+export function postJobGateSpec(
+  p: Extract<PostJobPlacement, { where: 'remote' }>,
+  range: PostJobGateRange,
+  deps: PostJobDeps,
+): { cmd: string; args: string[]; opts: SpawnSyncOptions } {
+  const c = ctxOf(deps)
+  const args = [
+    POOL_SCHEDULER,
+    'remote-gate',
+    '--host',
+    p.host,
+    '--node-name',
+    p.node,
+    '--repo',
+    c.repoRoot,
+  ]
+  args.push('--sha', range.head, '--base-sha', range.base, '--base-ref', range.baseRef)
+  args.push('--gate-cmd', range.gateCmd, '--json')
+  const opts = {
+    cwd: c.repoRoot,
+    env: c.env,
+    encoding: 'utf8' as const,
+    maxBuffer: MAX_BUFFER,
+    timeout: range.timeoutMs,
+  }
+  return { cmd: process.execPath, args, opts }
+}
+
+export interface PostJobSessionSpec {
+  readonly prompt: string
+  /** dispatch-worker argv (script path first) for a worktree + prompt file: identical locally and remotely. */
+  readonly argv: (at: { worktree: string; promptFile: string }) => string[]
+  /** The same session on the dispatcher host (only when no remote is eligible). */
+  readonly runLocal: () => SpawnResult
+}
+
+/** The `bash -c` command a pool node runs: prompt materialized under its KOVO_TMPDIR, worker in its worktree. */
+function remoteSessionCommand(spec: Pick<PostJobSessionSpec, 'prompt' | 'argv'>): string {
+  const argv = spec.argv({ worktree: REMOTE_WORKTREE, promptFile: REMOTE_PROMPT })
+  const words = argv.map(a => (a === REMOTE_WORKTREE || a === REMOTE_PROMPT ? a : shellQuote(a)))
+  const b64 = Buffer.from(spec.prompt, 'utf8').toString('base64')
+  return [
+    KOVO_TMPDIR_SHELL_PRELUDE,
+    `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`,
+    'KOVO_POST_JOB_PROMPT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-XXXXXX")"',
+    `trap 'rm -f "$KOVO_POST_JOB_PROMPT"' EXIT`,
+    `printf '%s' ${shellQuote(b64)} | base64 -d > "$KOVO_POST_JOB_PROMPT"`,
+    `node ${words.join(' ')}`,
+  ].join('\n')
+}
+
+function git(
+  c: Ctx,
+  cwd: string,
+  args: readonly string[],
+): { ok: boolean; out: string; err: string } {
+  const r = c.spawn('git', ['-C', cwd, ...args], { env: c.env, encoding: 'utf8' })
+  return { ok: r.status === 0, out: text(r.stdout).trim(), err: text(r.stderr).trim() }
+}
+
+/** Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done. */
+function fastForwardPulled(job: PostJobRef, sha: string, scratch: string, c: Ctx): string | null {
+  const on = git(c, job.localWorktree, ['symbolic-ref', '-q', 'HEAD'])
+  if (on.out !== `refs/heads/${job.branch}`)
+    return `worktree ${job.localWorktree} is not on ${job.branch}`
+  const ff = git(c, job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
+  if (!ff.ok)
+    return `git merge --ff-only ${sha.slice(0, 12)}: ${ff.err.split('\n').pop()} (kept on ${scratch})`
+  git(c, c.repoRoot, ['branch', '-D', scratch])
+  return null
+}
+
+type RemoteSession = { readonly fellBack: string } | { readonly result: SpawnResult }
+
+function runRemoteSession(
+  job: PostJobRef,
+  spec: PostJobSessionSpec,
+  p: Extract<PostJobPlacement, { where: 'remote' }>,
+  c: Ctx,
+): RemoteSession {
+  const head = git(c, c.repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${job.branch}^{commit}`,
+  ]).out
+  if (!SHA_RE.test(head))
+    return { result: { status: 1, stdout: '', stderr: `cannot resolve ${job.branch}` } }
+  const scratch = `kovo-post-job/${job.stream}`
+  const args = [
+    'remote-exec',
+    '--host',
+    p.host,
+    '--node-name',
+    p.node,
+    '--repo',
+    c.repoRoot,
+    '--base-ref',
+    head,
+  ]
+  args.push(
+    '--job-name',
+    `post-job-${job.stream}`,
+    '--job-kind',
+    POST_JOB_KIND.session,
+    '--branch',
+    scratch,
+  )
+  args.push('--cmd', remoteSessionCommand(spec), '--json')
+  const r = scheduler(c, args)
+  const fellBack = remoteFallbackReason(r)
+  if (fellBack !== null) return { fellBack }
+  const res = lastJsonLine(r.stdout)
+  const pulled =
+    typeof res?.resultSha === 'string' && SHA_RE.test(res.resultSha) ? res.resultSha : null
+  // A failed run's pulled-back commits land too (as a failed local session's would); its exit still fails closed.
+  const ffError = pulled ? fastForwardPulled(job, pulled, scratch, c) : null
+  if (ffError === null) return { result: r }
+  return {
+    result: { status: 1, stdout: r.stdout, stderr: `${text(r.stderr)}\npull-back: ${ffError}` },
+  }
+}
+
+/**
+ * Run one pinned dispatch-worker session for `job` on a placed pool node (remote-exec + pull-back), else
+ * locally via `spec.runLocal`. Returns the spawnSync-shaped result of whichever host ran it.
+ */
+export function runPostJobSession(
+  job: PostJobRef,
+  spec: PostJobSessionSpec,
+  deps: PostJobDeps,
+): SpawnResult {
+  return withPostJobPlacement(job, POST_JOB_KIND.session, deps, p => {
+    if (p.where === 'local') return spec.runLocal()
+    const remote = runRemoteSession(job, spec, p, ctxOf(deps))
+    if ('result' in remote) return remote.result
+    logPostJobFallback(job, POST_JOB_KIND.session, p, remote.fellBack, deps)
+    return spec.runLocal()
+  })
+}

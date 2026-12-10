@@ -14,7 +14,8 @@ import type { BrokerHttpRequest, Grant, RequestBroker } from '../src/server/boun
 import { resolveRunOriginBudgetBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { extractCodeRoutesDelta, repoQualifiedPath, repoRelativeCodeLocation } from '../src/server/discovery/providers/code-routes.ts'
-import { foldOperationLedgerIntoSurface, type Phase0SurfaceClassifier } from '../src/server/discovery/providers/index.ts'
+import { foldOperationLedgerIntoSurface } from '../src/server/discovery/providers/index.ts'
+import { NEUTRAL_ENDPOINT_RISK } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { createBroker } from '../src/server/execution.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
@@ -58,8 +59,6 @@ function grantFor(origins: readonly string[]): Grant {
     canRead: (origin: string) => allowed.has(origin), canWrite: () => false, canUseAuth: () => false, audit: () => undefined,
   } as unknown as Grant
 }
-
-const CLASSIFY: Phase0SurfaceClassifier = { riskOf: () => 50, isCsrf: () => false, isObjectId: n => /id$/i.test(n), isUseful: n => n.length > 0 }
 
 function writeTree(root: string, files: Record<string, string>): void {
   for (const [rel, content] of Object.entries(files)) {
@@ -124,14 +123,14 @@ describe('discovery/broker seam wiring', () => {
       event: () => undefined,
     } as unknown as Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
     const fold = foldOperationLedgerIntoSurface({
-      storage, runId, origins: [ORIGIN, API], grant: grantFor([ORIGIN, API]), signal: new AbortController().signal, classify: CLASSIFY,
+      storage, runId, origins: [ORIGIN, API], grant: grantFor([ORIGIN, API]), signal: new AbortController().signal,
     })
     assert.deepEqual(endpoints.sort(), [
       `${API} GET /v2/invoices/:id spa_crawl`,
       `${ORIGIN} POST /api/admin/users spa_crawl`,
       `${ORIGIN} POST /graphql spa_crawl`,
     ])
-    assert.deepEqual(params.sort(), ['json:email:operation_ledger:false', 'json:roleId:operation_ledger:true', 'query:expand:operation_ledger:false'], 'GraphQL variables never become top-level params')
+    assert.deepEqual(params.sort(), ['json:email:operation_ledger:false', 'json:roleId:operation_ledger:false', 'query:expand:operation_ledger:false'], 'GraphQL variables never become top-level params')
     assert.deepEqual(fold, { rows: 5, endpoints: 3, params: 3, truncated: false })
   })
 
@@ -187,7 +186,10 @@ describe('discovery/broker seam wiring', () => {
     const ginUser = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === '/api/v1/users/:id')
     assert.ok(ginUser, 'code-routes endpoint persisted')
     assert.deepEqual({ repo: ginUser.codeLocation?.repo, file: ginUser.codeLocation?.file }, { repo: MOUNT, file: 'openapi.yaml' })
-    assert.ok(storage.listEndpointParams(setup.runId).some(p => p.endpointId === ginUser.id && p.name === 'id' && p.location === 'path'))
+    const idParam = storage.listEndpointParams(setup.runId)
+      .find(p => p.endpointId === ginUser.id && p.name === 'id' && p.location === 'path')
+    assert.ok(idParam, 'repo-declared path param persisted')
+    assert.equal(idParam.isObjectId, true, 'repo-declared path slot carries the same object-id fact as project OpenAPI specs')
 
     // (2) Every recorded codeLocation is repo-relative (declared spec via code-routes), never `local/<hash>/...`;
     // framework source files are never crawled for routes (agents read source with rg / ast-grep instead).
@@ -198,6 +200,9 @@ describe('discovery/broker seam wiring', () => {
       assert.equal(ep.codeLocation!.repo, MOUNT, `${ep.method} ${ep.pathTemplate}`)
       assert.ok(!ep.codeLocation!.file.startsWith('local/'), `${ep.method} ${ep.pathTemplate}: ${ep.codeLocation!.file}`)
     }
+
+    // (3) Phase-0 rows carry no magic rank (ordering is the reasoning layer's job).
+    assert.deepEqual([...new Set(endpoints.map(ep => ep.riskScore))], [NEUTRAL_ENDPOINT_RISK])
 
     // (4) The operation ledger folds into endpoints (true origin, denied intent included).
     assert.ok(endpoints.some(ep => ep.method === 'PATCH' && ep.pathTemplate === '/api/ledger-only/:id' && ep.source === 'spa_crawl'))

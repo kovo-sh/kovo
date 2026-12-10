@@ -128,32 +128,6 @@ export interface V4BrokerContract {
   purgeSessionJars?(runId?: string, origin?: string): void
 }
 
-export interface V4BrowserSessionStep {
-  id: string
-  role: 'setup' | 'control' | 'probe' | 'cleanup'
-  description: string
-  origin: string
-  pathAndQuery?: string
-  persona?: string
-  action?: string
-  selector?: string
-  value?: string
-  builtinCheck?: string
-  urlPattern?: string
-  enableSinkHook?: boolean
-  reusePage?: boolean
-  resetContext?: boolean
-  waitAfterLoadMs?: number
-}
-
-export interface V4ScopedBrowserContract {
-  runBrowserSession(
-    steps: readonly V4BrowserSessionStep[],
-    grant: Grant,
-    signal: AbortSignal,
-  ): Promise<Array<Record<string, unknown>>>
-}
-
 export interface V4StoreContract {
   initV4Schema(): void
   upsertEndpoint(input: {

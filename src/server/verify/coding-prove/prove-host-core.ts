@@ -14,10 +14,7 @@ import type {
   IntraTenantRbacVerdict,
 } from '../../kernel/index.ts'
 import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
-import type {
-  OriginQuiesceBarrier,
-  OriginQuiesceLeaseSnapshot,
-} from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { OriginQuiesceLeaseSnapshot } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
@@ -130,21 +127,6 @@ export type ProveOriginQuiescePort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** The prove port over an in-process run barrier; `workerId` is the barrier identity the transport enters hops as. */
-export function barrierQuiescePort(
-  barrier: OriginQuiesceBarrier,
-  workerId: string,
-): ProveOriginQuiescePort {
-  return {
-    kind: 'bound',
-    acquire: (origin, signal) => barrier.acquireExclusiveLease({ origin, workerId, signal }),
-    release: leaseToken => {
-      barrier.retireUncertainEpoch(leaseToken)
-      return barrier.releaseLease(leaseToken)
-    },
-  }
-}
-
 export interface CodingProveHostOptions {
   readonly runId: string
   readonly targetOrigin: string
@@ -170,7 +152,6 @@ export interface CodingProveHostOptions {
   readonly getRoleDenialWitnesses: ProveRoleWitnessPort
   /** The run's bound confirmation kernel (never a silently minted private instance). */
   readonly kernel: BoundKernel
-  readonly catalog?: ProveDialectsCatalog
   readonly defaultRoundTimeoutMs?: number
   readonly onCounter?: (name: string, delta?: number) => void
   /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
@@ -215,6 +196,7 @@ export interface ProveHostCore {
   readonly evidence: ProveEvidenceBinding
   readonly roleWitnesses: ProveRoleWitnessPort
   readonly kernel: BoundKernel
+  /** The registry-derived dialect catalog (`DEFAULT_PROVE_DIALECTS_CATALOG`). */
   readonly catalog: ProveDialectsCatalog
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
   readonly originQuiesce: ProveOriginQuiescePort
@@ -255,7 +237,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     evidence: opts.evidence,
     roleWitnesses: opts.getRoleDenialWitnesses,
     kernel: opts.kernel,
-    catalog: opts.catalog ?? DEFAULT_PROVE_DIALECTS_CATALOG,
+    catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
     onCounter: opts.onCounter,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),

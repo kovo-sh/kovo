@@ -3,9 +3,10 @@
  * Speculative batch merge train (Bors / GitHub-Merge-Queue style).
  *
  * N ready branches -> ONE combined ephemeral merge tip -> ONE gate. PASS fast-forwards <base> in a
- * single CAS ref update. FAIL runs a parallel O(log N) binary bisect (the two halves on the top-2
- * distinct eligible pool nodes, headless workers ahead of `local`; legacy left=remote/right=local when
- * < 1 remote is eligible) so innocent branches still land and the guilty branch(es) are isolated.
+ * single CAS ref update. FAIL (not MAIN_RED) gates every member SOLO on the same base in parallel, one gate per
+ * eligible pool node (headless workers ahead of `local`; legacy remote/local pair when no remote is eligible), the
+ * rest queued as nodes free up (scripts/lib/merge-batch-solo-fanout.mts); solo passers land on a rolling basis as
+ * slots free up (base + waiting passers gated once), and a red rolling group bisects (O(log N)) only its passers.
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
@@ -61,12 +62,15 @@ import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
 import { startPostMergeReview } from './lib/post-merge-review.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
+import { formatGatePlacementLine, planGatePlacement } from './lib/merge-gate-load-placement.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
 import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
+import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './lib/gate-shard-balance.mts'
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
+import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -78,9 +82,9 @@ export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...
          [--no-opus-review] [--review-model opus] [--integration] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
-runs ONE gate, fast-forwards <base> on PASS, and on FAIL bisects both halves in parallel
-(top-2 pool nodes, e.g. kovo-worker-1 + kovo-worker-2; local only when < 2 remotes are eligible)
-until the guilty branch(es) are isolated.
+runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
+(one gate per eligible pool node; local only when < 2 remotes are eligible), landing solo passers
+in rolling groups as slots free up (binary bisect over a group's passers if that group fails).
 
   --base <ref>          branch to fast-forward (default: main)
   --remote-gate <mode>  auto (pool node, local fallback) | force (remote only) | off (local only)
@@ -208,19 +212,27 @@ export function releasePoolLease(repo, leaseId, run = spawnSync) {
 }
 
 /**
- * Pure bisect placement over probePool() state: the top-2 distinct eligible nodes for a merge gate,
- * headless remote workers first (by headroom, then pool order); `local` fills the second slot only when
- * < 2 remotes are eligible. null when no remote is eligible (the gate's own remote/local placement applies).
+ * Fan-out placement over probePool() state: EVERY eligible headless remote for a merge gate; `local` is a candidate
+ * only when < 2 remotes are eligible. Load-aware (lib/merge-gate-load-placement.mts): ranked by load per core, then
+ * headroom; a node above 1.0 load per core is skipped while a less-loaded one exists; `local` pads last. One
+ * GATE_PLACEMENT stderr line per candidate. null when no remote is eligible (the gate's own placement applies).
+ * Solo fan-out uses all picks; the bisect pins its two halves to the top-2 (one pick: both halves on it).
  */
-export function pickBisectNodes(poolState, { jobKind = 'merge-gate' } = {}) {
+export function pickSoloFanoutNodes(poolState, { jobKind = 'merge-gate' } = {}) {
   const nodes = Array.isArray(poolState) ? poolState : poolState?.nodes ?? []
-  const remotes = nodes
-    .map((node, order) => ({ node, order, d: node.local ? null : selectNode([node], jobKind) }))
-    .filter((x) => x.d?.action === 'place')
-    .sort((a, b) => b.d.effectiveFreeRatio - a.d.effectiveFreeRatio || a.order - b.order)
-    .map((x) => x.node.name)
+  const cand = (n, d) => ({ name: n.local ? 'local' : n.name, local: !!n.local, load1: n.load1, nproc: n.nproc,
+    freeRatio: d?.effectiveFreeRatio ?? 0 })
+  const remotes = nodes.filter((n) => !n.local).map((n) => [n, selectNode([n], jobKind)])
+    .filter(([, d]) => d?.action === 'place').map(([n, d]) => cand(n, d))
   if (!remotes.length) return null
-  return remotes.length >= 2 ? remotes.slice(0, 2) : [remotes[0], 'local']
+  const pad = remotes.length >= 2 ? [] : [cand(nodes.find((n) => n.local) ?? { local: true }, null)]
+  const plan = planGatePlacement([...remotes, ...pad])
+  for (const d of plan.decisions) process.stderr.write(`merge-batch: ${formatGatePlacementLine(d)}\n`)
+  return [...plan.hosts]
+}
+export const pickBisectNodes = (poolState, o = {}) => {
+  const p = pickSoloFanoutNodes(poolState, o)
+  return p && (p.length >= 2 ? p.slice(0, 2) : [p[0], p[0]])
 }
 
 /** Pure: map picked pool node names to SSH host aliases (`local` stays `local`; unknown names pass through). */
@@ -231,21 +243,23 @@ export function resolveBisectHosts(picked, nodes) {
 }
 
 /**
- * Bisect placement: probe the pool once per bisect round and pin the two halves to the top-2 nodes.
- * null (no eligible remote, or a config/probe error) leaves both halves on the gate's own remote/local
- * placement; an error is reported on stderr so it is never confused with "no eligible node".
+ * Fan-out / bisect placement: probe the pool once per round and resolve `pick`'s nodes to hosts. null (no eligible
+ * remote, or a config/probe error) leaves gates on the gate's own remote/local placement; an error is reported on
+ * stderr so it is never confused with "no eligible node".
  */
-export async function defaultBisectHosts() {
+async function probeHosts(pick, what) {
   try {
     const nodes = loadPoolConfig()
-    return resolveBisectHosts(pickBisectNodes(await probePool({ nodes })), nodes)
+    return resolveBisectHosts(pick(await probePool({ nodes })), nodes)
   } catch (err) {
     const kind = err?.name || 'Error'
     const msg = String(err?.message ?? err).split('\n')[0].slice(0, 200)
-    process.stderr.write(`merge-batch: bisect placement failed (${kind}: ${msg}); using the gate's remote/local placement\n`)
+    process.stderr.write(`merge-batch: ${what} placement failed (${kind}: ${msg}); using the gate's remote/local placement\n`)
     return null
   }
 }
+export const defaultBisectHosts = () => probeHosts(pickBisectNodes, 'bisect')
+export const defaultSoloFanoutHosts = () => probeHosts(pickSoloFanoutNodes, 'solo fan-out')
 
 /**
  * Default gate: remote via pool-scheduler remote-gate (exit 75 => unreachable: one sibling headless node via
@@ -293,6 +307,7 @@ export function makeDefaultGate(opts, io = {}) {
     }
   }
   const idEnv = identityEnv(opts.repo)
+  const timingsPath = join(opts.stateDir, GATE_TIMINGS_FILE)
   return async function gate(req) {
     const key = gateCacheKey(git, opts.repo, { baseSha: req.baseSha, tipSha: req.tipSha, gateCmd })
     const cached = lookupGateCache(git, opts.repo, key)
@@ -301,6 +316,7 @@ export function makeDefaultGate(opts, io = {}) {
       return { ok: true, host: 'cache', cached: true, rc: 0, logPath: '' }
     }
     const r = await placedGate(req)
+    harvestGateLogTimings(r.logPath, timingsPath) // per-file GATE_FILE_MS -> shard balancing (placement only)
     if (r.ok && !opts.dryRun) recordGatePass(git, opts.repo, key, { host: r.host, env: idEnv })
     return r
   }
@@ -318,7 +334,7 @@ export function makeDefaultGate(opts, io = {}) {
     }
     const drop = (id) => { if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync) }
     const sharded = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local'
-      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd }) : null
+      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd, timingsPath }) : null
     if (sharded) return sharded
     let host = ''
     let pick = null
@@ -406,6 +422,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
  *   wrapGate(gate) => gate (speculative train: reuse an exact base+tree speculative verdict, observe the head tip)
+ *   pickBisectHosts() / pickSoloFanoutHosts() => Promise<string[] | null> (bisect pair / solo fan-out pool hosts)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
@@ -438,6 +455,7 @@ async function runBatch(rawOpts, deps, buildCache) {
   const remotePlacement = !process.env.KOVO_MERGE_BATCH_GATE_CMD && opts.remoteGate !== 'off'
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())
+  const soloHosts = deps.pickSoloFanoutHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultSoloFanoutHosts())
   const kernelReview = deps.kernelReview || defaultKernelReview
   const say = (m) => process.stderr.write(`${m}\n`)
   const mainRed = createMainRedClassifier({ repo, rerunOnBase: deps.rerunOnBase || rerunTestsOnBase, say })
@@ -588,11 +606,30 @@ async function runBatch(rawOpts, deps, buildCache) {
       : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
     for (const b of res.group) set(b.name, status, b.sha, note, res.logPath)
   }
-  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/bisect. */
-  async function settleFail(res, retries) {
+  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/`split`. */
+  async function settleFail(res, retries, split = soloFanout) {
     const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
-    return res.unavailable || res.group.length === 1 ? fail(res) : bisect(res.group, retries)
+    return res.unavailable || res.group.length === 1 ? fail(res) : split(res.group, retries)
+  }
+  /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
+  async function soloFanout(group, retries) {
+    const t = now()
+    const slots = soloFanoutSlots(await soloHosts())
+    const solos = await runRollingFanout(group, slots, { now, say, gateOne: (b, slot) => test([b], slot.hint, slot.host),
+      isPass: (res) => res.group.length > 0 && res.pass,
+      roll: (passers, slot) => rollPassers(passers, slot, retries),
+      isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
+    const { passed, failed } = partitionSolo(solos)
+    say(formatSoloFanoutLine({ batch: group.length, nodes: slots.length, passed: passed.length, failed: failed.length, wallMs: now() - t }))
+    for (const res of failed) await settleFail(res, retries) // exact solo log (or MAIN_RED) per failure
+  }
+  /** One rolling group on a free slot: a lone passer gated on the current base lands as-is, else gate base + group. */
+  async function rollPassers(passers, slot, retries) {
+    if (passers.length === 1 && passers[0].baseSha === state.base) return land(passers[0], retries)
+    const combined = await test(passers.flatMap((res) => res.group), slot.hint, slot.host)
+    // A moved base re-gates the group on the new base inside land(); a red group bisects only its own passers.
+    if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
   async function bisect(group, retries) {
     const mid = Math.ceil(group.length / 2)
@@ -602,7 +639,7 @@ async function runBatch(rawOpts, deps, buildCache) {
     const [l, r] = await Promise.all([test(halves[0], 'remote', hosts?.[0]), test(halves[1], 'local', hosts?.[1])])
     for (const res of [l, r]) if (res.group.length && res.pass) await land(res, retries)
     for (const res of [l, r]) {
-      if (res.group.length && !res.pass) await settleFail(res, retries)
+      if (res.group.length && !res.pass) await settleFail(res, retries, bisect)
     }
   }
   async function solve(group, retries) {

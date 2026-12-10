@@ -1,8 +1,7 @@
 /**
- * Binary bodies, round-isolated session jars and the polyglot response view, end to end through BOTH production
- * runtimes against one real loopback HTTP target:
- *   - the live seam (`buildCodingSwarmRuntimeFromSeam` over a real `RequestBroker` via `createV9BrokerTransport`);
- *   - the hosted adapter (`createKovoScanRuntime`, real egress).
+ * Binary bodies, round-isolated session jars and the polyglot response view, end to end through the production live
+ * seam (`buildCodingSwarmRuntimeFromSeam` over a real `RequestBroker` via `createV9BrokerTransport`) against one real
+ * loopback HTTP target.
  *
  * Proves:
  *   1. an in-memory PNG (`0x89 0x50 0x4E 0x47 ...`, non-UTF-8) sent as a `multipart` part, as `bodyBase64`, and as a
@@ -21,7 +20,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -122,7 +120,7 @@ const roundSid = (cookie: string): string | null => /round_sid=(s\d+)/.exec(cook
 
 interface RuntimeUnderTest {
   readonly runtime: KovoScanRuntime
-  /** Wire requests the seam handed the broker (`null` for the hosted adapter, which owns the wire itself). */
+  /** Wire requests the seam handed the broker. */
   readonly sent: EngineHttpRequest[] | null
   close(): Promise<void>
 }
@@ -233,26 +231,6 @@ function seamRuntime(): RuntimeUnderTest {
   return { runtime: bridge.runtime, sent, close: async () => void (await bridge.close()) }
 }
 
-/** The hosted adapter (`kovo-bench` / `arena-race`), owning its own egress and persona jars. */
-function hostedRuntime(): RuntimeUnderTest {
-  const rt = createKovoScanRuntime({
-    target: origin,
-    personas: {
-      victim: {
-        headers: { authorization: 'Bearer tok-victim-5c1e9a' },
-        tenant: 'tenant-a',
-        role: 'admin',
-      },
-      peer: {
-        headers: { authorization: 'Bearer tok-peer-8d2f4b' },
-        tenant: 'tenant-b',
-        role: 'admin',
-      },
-    },
-  })
-  return { runtime: rt, sent: null, close: async () => rt.dispose() }
-}
-
 const EXPLORE_UPLOAD = `
   const login = await kovo.get('victim', '/login')
   const form = await kovo.post('victim', '/upload/form', { multipart: [
@@ -298,10 +276,7 @@ function pngPartOf(body: Buffer): Buffer {
   return body.subarray(start, end)
 }
 
-for (const [name, make] of [
-  ['live seam (RequestBroker)', seamRuntime],
-  ['hosted adapter', hostedRuntime],
-] as const) {
+for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const) {
   describe(`binary bodies + round-isolated session jars: ${name}`, () => {
     test('in-memory PNG bytes arrive byte-identical; the response view helpers work live', async () => {
       const rut = make()

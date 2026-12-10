@@ -1,0 +1,191 @@
+/**
+ * Contract: a `prod_readonly` scope-policy refusal travels the REAL path — request admission → broker
+ * `auditDenied` → grant audit sink (execution grant + v9 live-seam grant) → persisted `broker.denied` event with a
+ * structured `reasonCode` → `buildCoverageGapReport` → exactly one `prod_readonly_skipped` gap. A non-readonly denial
+ * (out-of-scope host) persists its own `reasonCode` and yields no `prod_readonly_skipped` gap.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { runCommand } from '../src/domain.ts'
+import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { buildCoverageGapReport } from '../src/server/discovery/audit/coverage-gaps.ts'
+import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
+import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
+import { Execution } from '../src/server/execution.ts'
+import { Store } from '../src/server/store.ts'
+
+const APP_ORIGIN = 'https://app.example.test'
+const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
+
+type Ctx = { after(fn: () => void): void }
+
+function makeBroker(): RequestBroker {
+  return new RequestBroker({
+    resolve: async () => [PUBLIC_ADDRESS],
+    transport: async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{"ok":true}',
+    }),
+  })
+}
+
+function seedRun(
+  t: Ctx,
+  mode: 'prod_readonly' | 'staging_isolated',
+): { storage: Store; runId: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-prod-readonly-gap-'))
+  const storage = new Store(dir)
+  t.after(() => {
+    try {
+      storage.close()
+    } catch {
+      /* already closed */
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const project = storage.createProject({
+    requestId: randomUUID(),
+    name: `Readonly gap ${randomUUID().slice(0, 6)}`,
+    seeds: [APP_ORIGIN],
+    environment: 'public',
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(),
+    projectId: project.id,
+    goal: 'Coverage-honesty contract for prod_readonly refusals',
+    sourceMode: 'public',
+    capabilityTier: 2,
+  } as Parameters<Store['createRun']>[0])
+  storage.command(
+    runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }),
+  )
+  const discovered = storage.run(runId)
+  storage.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'scope',
+      assetIds: discovered.candidates.map(c => c.id),
+      expectedScopeRevision: discovered.scopeRevision,
+      consent: true,
+    }),
+  )
+  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  storage.setEnvironmentMode(storage.run(runId), mode)
+  return { storage, runId }
+}
+
+function workerFor(storage: Store, runId: string) {
+  const run = storage.run(runId)
+  const created = storage.makeWorker(
+    run,
+    'investigation',
+    run.candidates[0],
+    'Gap worker',
+    'Readonly gap contract',
+    {
+      sourceOrigins: [APP_ORIGIN],
+    },
+  )
+  return storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+}
+
+type Sink = {
+  name: string
+  build(t: Ctx, storage: Store, runId: string): { grant: Grant; broker: RequestBroker }
+}
+
+const SINKS: readonly Sink[] = [
+  {
+    name: 'execution grant audit hook',
+    build(t, storage, runId) {
+      const execution = new Execution(storage, { broker: makeBroker() })
+      t.after(() => execution.stop())
+      const assignment = workerFor(storage, runId)
+      const job = { assignment, origins: new Set([APP_ORIGIN]), controller: new AbortController() }
+      const priv = execution as unknown as {
+        buildGrant(job: unknown, run: unknown, origins: Set<string>): { grant: Grant }
+      }
+      return {
+        grant: priv.buildGrant(job, storage.run(runId), new Set([APP_ORIGIN])).grant,
+        broker: execution.broker,
+      }
+    },
+  },
+  {
+    name: 'v9 live-seam grant audit',
+    build(_t, storage, runId) {
+      const assignment = workerFor(storage, runId)
+      const host = {
+        storage,
+        canaryBroker: {},
+        signal: new AbortController().signal,
+        permitted: () => true,
+      } as unknown as LiveRunGraph
+      return {
+        grant: buildV9Grant(host, storage.run(runId), assignment.id, new Map(), []),
+        broker: makeBroker(),
+      }
+    },
+  },
+]
+
+function deniedEvents(storage: Store, runId: string) {
+  storage.flushNow()
+  return storage.eventsAfter(runId, 0).filter(e => e.kind === 'broker.denied')
+}
+
+describe('prod_readonly refusal → broker.denied reasonCode → coverage gap (real path)', () => {
+  for (const sink of SINKS) {
+    test(`${sink.name}: prod_readonly mutation yields one prod_readonly_skipped gap`, async t => {
+      const { storage, runId } = seedRun(t, 'prod_readonly')
+      const { grant, broker } = sink.build(t, storage, runId)
+      await assert.rejects(
+        broker.executeHttp(
+          {
+            origin: APP_ORIGIN,
+            method: 'POST',
+            pathAndQuery: '/api/items',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{"name":"benign-canary"}',
+          },
+          grant,
+          AbortSignal.timeout(5_000),
+        ),
+        BrokerDenied,
+      )
+      const denied = deniedEvents(storage, runId)
+      assert.equal(denied.length, 1)
+      assert.equal(denied[0]!.detail?.reasonCode, 'readonly_environment')
+      assert.equal(denied[0]!.detail?.method, 'POST')
+      assert.equal(denied[0]!.detail?.path, '/api/items')
+      const report = buildCoverageGapReport(storage, runId)
+      assert.equal(report.countsByKind.prod_readonly_skipped, 1)
+      const gap = report.gaps.find(g => g.kind === 'prod_readonly_skipped')
+      assert.deepEqual([gap?.origin, gap?.eventIds], [APP_ORIGIN, [denied[0]!.id]])
+    })
+
+    test(`${sink.name}: out-of-scope denial persists its own reasonCode and yields no readonly gap`, async t => {
+      const { storage, runId } = seedRun(t, 'prod_readonly')
+      const { grant, broker } = sink.build(t, storage, runId)
+      await assert.rejects(
+        broker.executeHttp(
+          { origin: 'https://elsewhere.example.test', method: 'GET', pathAndQuery: '/' },
+          grant,
+          AbortSignal.timeout(5_000),
+        ),
+        BrokerDenied,
+      )
+      const denied = deniedEvents(storage, runId)
+      assert.equal(denied.length, 1)
+      assert.equal(typeof denied[0]!.detail?.reasonCode, 'string')
+      assert.notEqual(denied[0]!.detail?.reasonCode, 'readonly_environment')
+      assert.equal(buildCoverageGapReport(storage, runId).countsByKind.prod_readonly_skipped, 0)
+    })
+  }
+})

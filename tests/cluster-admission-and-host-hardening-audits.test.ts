@@ -293,42 +293,32 @@ describe('admission, broker, and transport audit fixes', () => {
     assert.equal(accepted.allowed, true)
 
     await assert.rejects(WebSocketSession.connect(new URL(`${APP_ORIGIN}/socket`), PUBLIC_ADDRESS, {
+      egress: { proxy: null, mtls: null },
       subprotocols: ['chat\r\nInjected: yes'],
     }), TransportConfigError)
   })
 
-  test('H6: WebSocket turn payloads cannot bypass the destructive denylist in either session mode', async () => {
+  test('H6: WebSocket script and subscription payloads cannot bypass the destructive denylist', async () => {
     const deniedPayload = 'mkfs /dev/audit-canary'
     let transportCalled = false
     const broker = new RequestBroker({
       resolve: async () => [PUBLIC_ADDRESS],
       wsTransport: async () => {
         transportCalled = true
-        return {
-          connected: true, upgradeStatus: 101, upgradeHeaders: {}, subprotocol: null,
-          frames: [], closeCode: null, closeReason: null, error: null,
-        }
+        throw new Error('must not be called')
       },
     })
     try {
-      for (const wsSessionEnabled of [false, true]) {
-        const scoped = new RequestBroker({
-          resolve: async () => [PUBLIC_ADDRESS],
-          wsSessionEnabled,
-          wsTransport: async () => {
-            transportCalled = true
-            throw new Error('must not be called')
-          },
-        })
-        try {
-          await assert.rejects(scoped.probeWebsocket({
-            origin: APP_ORIGIN,
-            pathAndQuery: '/socket',
-            turns: [{ send: 'benign greeting' }, { send: deniedPayload, awaitMessages: 0 }],
-          }, brokerGrant(), AbortSignal.timeout(2_000)), BrokerDenied)
-        } finally {
-          scoped.closeTransport()
-        }
+      const requests = [
+        { origin: APP_ORIGIN, pathAndQuery: '/socket', sendMessages: ['benign greeting', deniedPayload] },
+        {
+          origin: APP_ORIGIN,
+          pathAndQuery: '/socket',
+          graphqlSubscription: { dialect: 'graphql-ws' as const, query: `subscription { ${deniedPayload} }` },
+        },
+      ]
+      for (const req of requests) {
+        await assert.rejects(broker.probeWebsocket(req, brokerGrant(), AbortSignal.timeout(2_000)), BrokerDenied)
       }
       assert.equal(transportCalled, false)
     } finally {
@@ -553,41 +543,8 @@ describe('admission, broker, and transport audit fixes', () => {
   })
 
   // ---------------------------------------------------------------------------
-  // M11: offline DNS, proxy host validation, and SOCKS5 IPv6 serialization
+  // M11: proxy host validation and SOCKS5 IPv6 serialization
   // ---------------------------------------------------------------------------
-
-  test('M11: inspectDns refuses external DNS offline while literal inspection remains available', async () => {
-    await withEnv({ KOVO_OFFLINE: '1' }, async () => {
-      let dnsCalls = 0
-      const broker = new RequestBroker({
-        dnsResolver: async () => {
-          dnsCalls += 1
-          return { a: [], aaaa: [], cname: ['ghost-app.github.io'], txt: [], ns: [], nxdomain: false }
-        },
-      })
-      try {
-        const grant = brokerGrant()
-        await assert.rejects(broker.inspectDns(APP_ORIGIN, grant, AbortSignal.timeout(2_000)), BrokerDenied)
-        assert.equal(dnsCalls, 0)
-        const literal = await broker.inspectDns('https://93.184.216.34', brokerGrant({ canRead: () => true }), AbortSignal.timeout(2_000))
-        assert.equal(literal.hostname, '93.184.216.34')
-        assert.equal(dnsCalls, 1)
-        // Raw DNS records only: no host-side provider/takeover hints, even for a provider-shaped CNAME.
-        const { durationMs, ...raw } = literal
-        assert.equal(typeof durationMs, 'number')
-        assert.deepEqual(raw, {
-          origin: 'https://93.184.216.34', hostname: '93.184.216.34', a: [], aaaa: [], cname: ['ghost-app.github.io'],
-          txt: [], ns: [], nxdomain: false, danglingNoIp: true,
-        })
-        await assert.rejects(broker.inspectDns('http://169.254.169.254', {
-          ...grant, allowLocalLab: true,
-        }, AbortSignal.timeout(2_000)), BrokerDenied)
-        assert.equal(dnsCalls, 1)
-      } finally {
-        broker.closeTransport()
-      }
-    })
-  })
 
   test('M11: egress proxy configuration rejects metadata and malformed hosts and accepts valid IPv6', () => {
     for (const raw of [
@@ -694,7 +651,7 @@ describe('admission, broker, and transport audit fixes', () => {
     try {
       await assert.rejects(WebSocketSession.connect(new URL(`http://127.0.0.1:${port}/socket`), {
         address: '127.0.0.1', family: 4,
-      }, { subprotocols: ['chat\r\nX-Injected: yes'] }), TransportConfigError)
+      }, { egress: { proxy: null, mtls: null }, subprotocols: ['chat\r\nX-Injected: yes'] }), TransportConfigError)
       await new Promise(resolve => setImmediate(resolve))
       assert.equal(sockets.size, 0)
     } finally {

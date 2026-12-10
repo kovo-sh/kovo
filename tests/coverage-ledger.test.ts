@@ -1,17 +1,16 @@
 /**
  * C39 clean-twin non-convergence regression: real `CodingProveHost` kernel rejections settle their exact obligation
  * (terminal `enforced_control` / `not_applicable`), and worker-explored attempt shapes that stay open never advance
- * the ledger epoch, so the completion gate reaches a structural fixed point instead of re-dispatching tested rows.
+ * the ledger epoch, so `yieldDecision()` reaches a structural fixed point instead of re-dispatching tested rows.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
-  HostCompletionGate,
   HostCoverageLedger,
   paramShapeHash,
-  type CompletionDirective,
   type CoverageActor,
+  type CoverageWorkItem,
   type RouteSurfaceSeed,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
@@ -62,10 +61,9 @@ const seeded = (ledger: HostCoverageLedger) => {
 }
 
 /** Signature of a handed obligation (what the worker's decisive probe exchange resolves to). */
-const sigOf = (d: CompletionDirective): CoverageObligationSignature => {
-  if (d.decision !== 'continue' || d.work.kind !== 'obligation')
-    throw new Error('expected obligation')
-  const o = d.work.obligation
+const sigOf = (w: CoverageWorkItem): CoverageObligationSignature => {
+  if (w.kind !== 'obligation') throw new Error('expected obligation')
+  const o = w.obligation
   return {
     origin: o.origin,
     method: o.method,
@@ -150,10 +148,13 @@ describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
   })
 })
 
-describe('clean-twin convergence through the host completion gate', () => {
+/** Best claimable work item while the ledger still says `continue`; `undefined` once it reaches a terminal decision. */
+const nextWork = (ledger: HostCoverageLedger): CoverageWorkItem | undefined =>
+  ledger.yieldDecision() === 'continue' ? ledger.openWork()[0] : undefined
+
+describe('clean-twin convergence through the ledger yield decision', () => {
   test('real kernel enforcement rejections close every obligation and converge with zero re-dispatch', () => {
     const ledger = seeded(newLedger())
-    const gate = new HostCompletionGate(ledger)
     const codes = [
       'probe_not_ok_or_empty_data',
       'same_tenant_not_cross_tenant',
@@ -161,10 +162,9 @@ describe('clean-twin convergence through the host completion gate', () => {
       'probe_not_ok',
     ]
     const handed: string[] = []
-    let d = gate.requestYieldOrComplete('w1')
-    while (d.decision === 'continue') {
-      assert.equal(d.work.kind, 'obligation')
-      const sig = sigOf(d)
+    for (let w = nextWork(ledger); w !== undefined; w = nextWork(ledger)) {
+      assert.equal(w.kind, 'obligation')
+      const sig = sigOf(w)
       assert.ok(!handed.includes(JSON.stringify(sig)), 'no obligation is handed out twice')
       handed.push(JSON.stringify(sig))
       const settled = ledger.recordProveAttempt(
@@ -179,37 +179,34 @@ describe('clean-twin convergence through the host completion gate', () => {
         explored(handed.length % 2),
         kernelReject('probe_not_ok_or_empty_data'),
       )
-      d = gate.requestYieldOrComplete('w1')
     }
-    assert.equal(d.decision, 'coverage_converged')
+    assert.equal(ledger.yieldDecision(), 'coverage_converged')
     assert.equal(
       handed.length,
       4,
       'every seeded obligation (2 routes x 2 actors) handed exactly once',
     )
-    const summary = ledger.exportSummary(d.decision)
+    const summary = ledger.exportSummary()
+    assert.equal(summary.yieldDecision, 'coverage_converged')
     assert.equal(summary.byOutcome.open, 0)
     assert.equal(summary.byOutcome.transient_error, 0)
     assert.equal(
       summary.byOutcome.enforced_control + summary.byOutcome.not_applicable,
       summary.obligations,
     )
-    gate.dispose()
     ledger.dispose()
   })
 
-  test('worker-explored open shapes never advance the epoch; the gate reaches a blocked fixed point', () => {
+  test('worker-explored open shapes never advance the epoch; the ledger reaches a blocked fixed point', () => {
     const ledger = seeded(newLedger())
-    const gate = new HostCompletionGate(ledger)
     const epoch = ledger.epoch
     const handed = new Map<string, number>()
     let n = 0
-    let d = gate.requestYieldOrComplete('w1')
-    while (d.decision === 'continue') {
-      const key = d.work.kind === 'obligation' ? d.work.obligation.key : d.work.kind
-      if (d.work.kind === 'obligation') {
+    for (let w = nextWork(ledger); w !== undefined; w = nextWork(ledger)) {
+      const key = w.kind === 'obligation' ? w.obligation.key : w.kind
+      if (w.kind === 'obligation') {
         assert.notEqual(
-          d.work.obligation.kind,
+          w.obligation.kind,
           'attempt',
           'an attempted explored shape is never re-dispatched',
         )
@@ -224,19 +221,18 @@ describe('clean-twin convergence through the host completion gate', () => {
         reasonCode: 'sandbox_api_misuse',
         errorClass: 'script_error',
       })
-      ledger.recordProveAttempt(sigOf(d), {
+      ledger.recordProveAttempt(sigOf(w), {
         confirmed: false,
         reasonCode: 'http_error',
         errorClass: 'http_error',
       })
-      d = gate.requestYieldOrComplete('w1')
     }
     assert.equal(
       ledger.epoch,
       epoch,
       'attempt shapes and open / transient retries are not progress',
     )
-    assert.equal(d.decision, 'blocked_fixed_point')
+    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point')
     assert.equal(
       handed.size,
       4,
@@ -245,11 +241,11 @@ describe('clean-twin convergence through the host completion gate', () => {
     // Non-terminal attempts are never prematurely closed.
     const explore = ledger.witnessFor(explored(1))
     assert.equal(explore, null, 'a sandbox_api_misuse attempt is not a terminal witness')
-    const summary = ledger.exportSummary(d.decision)
+    const summary = ledger.exportSummary()
+    assert.equal(summary.yieldDecision, 'blocked_fixed_point')
     assert.equal(summary.byOutcome.open, n)
     assert.equal(summary.byOutcome.transient_error, 4)
     assert.equal(summary.byOutcome.enforced_control + summary.byOutcome.not_applicable, 0)
-    gate.dispose()
     ledger.dispose()
   })
 

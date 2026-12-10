@@ -8,6 +8,7 @@
  *   - upstream run cancellation (`cfg.signal`, the seam's run signal) aborts every lane, pre-aborted or mid-run;
  *   - the unused per-run `RetryGovernor` is gone from `retry-backoff.ts`.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -143,6 +144,7 @@ function swarmRuntime(llm: SwarmLlmPort) {
   const counters = new Map<string, number>()
   let sends = 0
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     llm,
     personas: [

@@ -140,7 +140,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     }
   })
 
-  test('R2-01 hostFloor derivation: classifyRequestMutation signals & domain HIGH_RISK tokens lift floor to high/medium', async () => {
+  test('R2-01 hostFloor derivation: classifyRequestMutation signals lift floor to high/medium; path words never do', async () => {
     // 1. jsonrpc_destructive -> hostFloor 'high' (even when Judge returns approve + low)
     const jsonRpcBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'users.deleteAll', params: {} })
     const rpcClass = classifyRequestMutation({
@@ -210,7 +210,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     assert.equal(seenHostFloor, 'high')
     assert.equal(decision.approvalContext?.hostFloor, 'high')
 
-    // 3. Domain HIGH_RISK_PATH_TOKENS (e.g. /api/admin/settings, /api/billing/plan, /api/emails) -> hostFloor 'high'
+    // 3. Path vocabulary never lifts the host floor (B5-1); the Judge's escalation is still honored.
     for (const path of ['/api/admin/settings', '/api/billing/plan', '/api/emails', '/api/password/reset']) {
       const res = await evaluateTier3Approval({
         policy: 'auto_review',
@@ -222,9 +222,8 @@ describe('fail-closed approval judge, breaker, and admission', () => {
         offline: false,
         llmCall: async () => JSON.stringify({ decision: 'escalate_human', riskLevel: 'low', reason: 'Unauth probe' }),
       })
-      assert.equal(res.decision, 'escalate_human', `${path} must escalate under domain HIGH_RISK floor`)
-      assert.equal(res.hostFloor, 'high', `${path} must derive hostFloor='high'`)
-      assert.equal(res.riskLevel, 'high')
+      assert.equal(res.decision, 'escalate_human', `${path} must honor the Judge escalation`)
+      assert.equal(res.hostFloor, 'low', `${path} must not derive a path-word floor`)
     }
   })
 

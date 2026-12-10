@@ -9,7 +9,6 @@ import {
   autoAdmitAnchorForOrigin,
   classifyThirdPartyCname,
   isMultiTenantSaasHost,
-  isSharedPaasHost,
 } from '../src/server/discovery/surface/subdomain-discovery-hosts.ts'
 import { isMultiTenantPublicSuffix } from '../src/server/public-suffix.ts'
 
@@ -114,7 +113,6 @@ describe('subdomain shared-tenant classification uses one PSL-backed predicate',
     }
     for (const host of pslPrivateTenants) {
       assert.equal(isMultiTenantPublicSuffix(host), true, host)
-      assert.equal(isSharedPaasHost(host), true, host)
     }
   })
 

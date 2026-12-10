@@ -434,14 +434,15 @@ const MAX_STORAGE_SCAN_DEPTH = 3
 /** Storage values larger than this are never parsed for tokens. */
 const MAX_STORAGE_VALUE_BYTES = 65_536
 
-function isJwtShaped(value: string): boolean {
+/** One JWT-shape predicate (storage scan, wire bearer, login-body discovery): JSON header + decodable object payload. */
+export function isJwtShaped(value: string): boolean {
   if (value.length <= 40 || value.length >= 8192 || !value.startsWith('eyJ')) return false
   const parts = value.split('.')
   if (parts.length !== 3 || parts[0]!.length < 8 || parts[1]!.length < 8) return false
   for (let index = 0; index < value.length; index += 1) {
     if (!isJwtTokenCharCode(value.charCodeAt(index))) return false
   }
-  return true
+  return decodeJwtPayloadObject(value) !== null
 }
 
 const bearerTokenOf = (value: string): string | null => /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1] ?? null

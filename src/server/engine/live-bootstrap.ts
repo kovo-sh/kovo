@@ -8,14 +8,12 @@ import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
-import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
 import type {
   DataAccessObligation,
   GraphqlSdlOperation,
 } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
-import { normalizeAuthScheme } from '../boundary/transport/route-binding.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
@@ -87,7 +85,6 @@ export type LiveRunGraph = RunGraph<{
   readonly quarantine: V9PriorQuarantine
   readonly coverageRecorder: V9CoverageRecorder
   readonly canaryRegistry: RunCanaryRegistry
-  readonly credentialProvenance: CredentialProvenanceStore
   readonly originBudgetBreaker: OriginBudgetBreaker
   readonly personaLedger: PersonaObjectLedger
   readonly frontierStore: AssetFrontierStoreOptions
@@ -498,8 +495,8 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
         origin,
         method,
         pathTemplate: ep.pathTemplate,
-        // Phase-0 auth requirement -> grid auth schemes (none persisted -> none invented).
-        authSchemes: normalizeAuthScheme(ep.authRequirement)?.split('|') ?? [],
+        // Phase-0 auth requirement projected verbatim (none persisted -> none invented; no host relabeling).
+        authSchemes: ep.authRequirement?.trim() ? [ep.authRequirement.trim()] : [],
         isMutation: MUTATION_METHODS.has(method),
         isAuthInfra: false,
         authoritative: true,

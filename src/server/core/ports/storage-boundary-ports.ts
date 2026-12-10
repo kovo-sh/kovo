@@ -15,6 +15,7 @@
  *   no type-level import from the consuming layer.
  */
 import type { PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
+import { defineLatePort } from './late-port.ts'
 
 /**
  * Concrete storage types, filled in by declaration merging from the registering storage modules
@@ -119,42 +120,27 @@ interface MountedRepoReaderPort {
   listMountedRepos(baseDir: string): string[]
 }
 
-let oobRelayModule: OobRelayModulePort | undefined
-let defaultStoreAccessor: (() => RegisteredStore) | undefined
-let mountedRepoReader: MountedRepoReaderPort | undefined
-
-function unregistered(port: string, owner: string): Error {
-  return new Error(`${port} is not registered: load ${owner} in the composition root first.`)
-}
+const oobRelayModule = defineLatePort<OobRelayModulePort>(
+  'The OOB relay module',
+  'storage/oob-relay.ts',
+)
+const defaultStoreAccessor = defineLatePort<() => RegisteredStore>(
+  'The default store accessor',
+  'store.ts',
+)
+const mountedRepoReader = defineLatePort<MountedRepoReaderPort>(
+  'The mounted repository reader',
+  'remediation/github-connector.ts',
+)
 
 /** Installed by `storage/oob-relay.ts` at load time. */
-export function registerOobRelayModule(port: OobRelayModulePort): void {
-  oobRelayModule = port
-}
-
-export function oobRelayModulePort(): OobRelayModulePort {
-  if (!oobRelayModule) throw unregistered('The OOB relay module', 'storage/oob-relay.ts')
-  return oobRelayModule
-}
+export const registerOobRelayModule = oobRelayModule.register
+export const oobRelayModulePort = oobRelayModule.get
 
 /** Installed by `store.ts` at load time (the per-data-directory `store()` singleton). */
-export function registerDefaultStoreAccessor(accessor: () => RegisteredStore): void {
-  defaultStoreAccessor = accessor
-}
-
-export function defaultStore(): RegisteredStore {
-  if (!defaultStoreAccessor) throw unregistered('The default store accessor', 'store.ts')
-  return defaultStoreAccessor()
-}
+export const registerDefaultStoreAccessor = defaultStoreAccessor.register
+export const defaultStore = (): RegisteredStore => defaultStoreAccessor.get()()
 
 /** Installed by `remediation/github-connector.ts` at load time. */
-export function registerMountedRepoReader(port: MountedRepoReaderPort): void {
-  mountedRepoReader = port
-}
-
-export function mountedRepoReaderPort(): MountedRepoReaderPort {
-  if (!mountedRepoReader) {
-    throw unregistered('The mounted repository reader', 'remediation/github-connector.ts')
-  }
-  return mountedRepoReader
-}
+export const registerMountedRepoReader = mountedRepoReader.register
+export const mountedRepoReaderPort = mountedRepoReader.get

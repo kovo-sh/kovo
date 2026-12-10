@@ -16,7 +16,6 @@ import * as visitValidation from '../src/server/boundary/browser/scoped-browser-
 import * as interactive from '../src/server/boundary/browser/scoped-browser-interactive.ts'
 import * as probeSnapshot from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import * as isolatedVisit from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import * as isolatedSession from '../src/server/boundary/browser/scoped-browser-isolated-session.ts'
 import * as pooledVisits from '../src/server/boundary/browser/scoped-browser-pooled-visits.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -62,7 +61,6 @@ const SUB_MODULES: ReadonlyArray<Record<string, unknown>> = [
   interactive,
   probeSnapshot,
   isolatedVisit,
-  isolatedSession,
   pooledVisits,
 ]
 
@@ -182,28 +180,21 @@ function fakeGrant(tier: number, audits: string[] = []): Grant {
 }
 
 describe('ScopedBrowser entry points validate before any Chromium launch', () => {
-  test('Tier 0 refuses pooled, isolated and session entry points', async () => {
+  test('Tier 0 refuses pooled and isolated entry points', async () => {
     const browser = new facade.ScopedBrowser(fakeBroker, {
       launchBrowser: async () => assert.fail('must not launch in Tier 0'),
     })
     const signal = new AbortController().signal
     const req = { origin: 'https://app.example', pathAndQuery: '/' }
-    const step = {
-      id: 's1',
-      role: 'setup' as const,
-      origin: 'https://app.example',
-      pathAndQuery: '/',
-    }
     for (const run of [
       () => browser.visitPages([req], fakeGrant(0), signal),
       () => browser.visitPage(req, fakeGrant(0), signal),
-      () => browser.runBrowserSession([step], fakeGrant(0), signal),
     ]) {
       await assert.rejects(run(), /disabled in Tier 0/)
     }
   })
 
-  test('isolated visit and session reject unsafe input with an audit and no launch', async () => {
+  test('isolated visit rejects unsafe input with an audit and no launch', async () => {
     const browser = new facade.ScopedBrowser(fakeBroker, {
       launchBrowser: async () => assert.fail('must not launch for rejected input'),
     })
@@ -225,19 +216,20 @@ describe('ScopedBrowser entry points validate before any Chromium launch', () =>
       ),
       /outside the current assignment scope/,
     )
-    const fetchStep = {
-      id: 's1',
-      role: 'probe' as const,
-      origin: 'https://app.example',
-      pathAndQuery: '/',
-      fetchTarget: {
-        origin: 'https://app.example',
-        pathAndQuery: '/x',
-        method: 'POST' as unknown as 'GET',
-      },
-    }
     await assert.rejects(
-      browser.runBrowserSession([fetchStep], fakeGrant(1, audits), signal),
+      browser.visitPage(
+        {
+          origin: 'https://app.example',
+          pathAndQuery: '/',
+          sameSiteFetch: {
+            origin: 'https://app.example',
+            pathAndQuery: '/x',
+            method: 'POST' as unknown as 'GET',
+          },
+        },
+        fakeGrant(1, audits),
+        signal,
+      ),
       /read-only GET\/HEAD\/OPTIONS/,
     )
     assert.deepEqual(audits, [
@@ -245,29 +237,9 @@ describe('ScopedBrowser entry points validate before any Chromium launch', () =>
       'denied:https://other.example',
       'denied:https://app.example',
     ])
-    assert.deepEqual(await browser.runBrowserSession([], fakeGrant(1), signal), [])
   })
 
-  test('session steps expand the legacy single-action shorthand and bound the action list', () => {
-    const [validated] = visitValidation.validateSessionSteps(
-      [
-        {
-          id: 's1',
-          role: 'probe',
-          origin: 'https://app.example',
-          pathAndQuery: '/',
-          action: 'click',
-          selector: '#go',
-          builtinCheck: 'dom_sinks',
-        },
-      ],
-      fakeGrant(1),
-      () => false,
-    )
-    assert.deepEqual(validated!.actions, [
-      { type: 'click', selector: '#go' },
-      { type: 'evaluate_builtin', builtinCheck: 'dom_sinks' },
-    ])
+  test('visit actions are bounded and visit timeouts clamped', () => {
     const many = Array.from({ length: visitValidation.maxInteractiveActions + 5 }, () => ({
       type: 'dom_xss_sink_hook' as const,
     }))
@@ -299,13 +271,14 @@ describe('shared interactive action runner', () => {
       resourceType: 'xhr',
       status: 200,
     }
-    const { actionResults, builtinResults } = await interactive.runInteractiveActions(
+    const { actionResults } = await interactive.runInteractiveActions(
       page,
       [
         { type: 'fill', selector: '#q', value: 'hello' },
         { type: 'wait_for_xhr', urlPattern: '/api/items' },
         { type: 'click', selector: '#go' },
         { type: 'dom_xss_sink_hook' },
+        { type: 'evaluate_builtin', builtinCheck: 'dom_sinks' },
       ],
       {
         deadline: new AbortController().signal,
@@ -325,10 +298,13 @@ describe('shared interactive action runner', () => {
         ['wait_for_xhr', true],
         ['click', false],
         ['dom_xss_sink_hook', true],
+        ['evaluate_builtin', false],
       ],
     )
     assert.equal(actionResults[1]!.detail, 'Matched XHR GET https://app.example/api/items')
     assert.equal(actionResults[2]!.detail?.includes('sekret-token'), false)
-    assert.deepEqual(builtinResults, {})
+    // The retired builtin inspector fails closed: no in-page evaluate, no result payload.
+    assert.equal(actionResults[4]!.data, undefined)
+    assert.match(actionResults[4]!.detail ?? '', /evaluate_builtin is retired/)
   })
 })

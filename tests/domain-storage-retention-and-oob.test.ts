@@ -1072,9 +1072,6 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         assert.equal(info.running, true)
         assert.equal(info.host, '127.0.0.1')
         assert.ok(info.localBaseUrl?.startsWith('http://127.0.0.1:'))
-        assert.equal(info.publicProfileActive, false)
-        assert.equal(info.httpsRunning, false)
-        assert.equal(info.dnsTcpRunning, false)
         assert.equal(broker.relayProfile().mode, 'loopback')
 
         const canary = broker.mintCanary('run-local', 'ssrf-probe', 'https://target.example')
@@ -1087,7 +1084,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         const status = broker.relayStatus()
         assert.equal(status.mode, 'loopback')
         assert.equal(status.delivered, 1)
-        assert.equal(status.listener.publicProfileActive, false)
+        assert.deepEqual(Object.keys(status.listener).sort(), ['dns', 'http'])
       } finally {
         await broker.stopListener()
         broker.closeOob()
@@ -1102,7 +1099,6 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         assert.equal(defaults.mode, 'loopback')
         assert.equal(defaults.publicEnabled, false)
         assert.throws(() => assertPublicProfileStartable(defaults), OobProfileError)
-        await assert.rejects(broker.startPublicProfile(), OobProfileError)
 
         // Explicitly requested but incomplete: stays in public mode but fails closed.
         const incomplete = resolveOobRelayProfile(
@@ -1137,8 +1133,6 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
       try {
         const info = await broker.startListener({ host: '127.0.0.1', port: 0, publicBaseUrl: 'https://oob.example' })
-        assert.equal(info.publicProfileActive, false)
-        assert.equal(info.httpsRunning, false)
         assert.doesNotMatch(info.localBaseUrl ?? '', /oob\.example/)
       } finally {
         await broker.stopListener()
@@ -1146,52 +1140,6 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       }
     })
 
-    test('explicit operator config activates the public profile and serves the ACME hook', async () => {
-      const acmeCalls: string[] = []
-      const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
-      try {
-        const info = await broker.startPublicProfile({ https: false, dnsTcp: false }, {
-          enabled: true,
-          publicBaseUrl: 'https://oob.example',
-          http: { host: '127.0.0.1', port: 0 },
-          https: {
-            port: 0,
-            acme: {
-              loadCertificate: async () => ({ cert: 'unused', key: 'unused' }),
-              answerHttpChallenge: path => {
-                acmeCalls.push(path)
-                return { body: 'acme-token-value' }
-              },
-            },
-          },
-          dns: {
-            domain: 'oob.example',
-            host: '127.0.0.1',
-            udpPort: 0,
-            tcpPort: 0,
-            provider: { resolve: () => null },
-          },
-        })
-        assert.equal(info.publicProfileActive, true)
-        assert.ok(info.localBaseUrl)
-
-        const challenge = await fetch(`${info.localBaseUrl}/.well-known/acme-challenge/token`, {
-          signal: AbortSignal.timeout(5_000),
-        })
-        assert.equal(challenge.status, 200)
-        assert.equal(await challenge.text(), 'acme-token-value')
-        assert.deepEqual(acmeCalls, ['/.well-known/acme-challenge/token'])
-
-        const canary = broker.mintCanary('run-public', 'oob-probe', 'https://target.example')
-        const callback = await fetch(`${info.localBaseUrl}/c/${canary.token}`, { signal: AbortSignal.timeout(5_000) })
-        assert.equal(await callback.text(), 'kovo-canary-ok')
-        assert.equal(broker.checkCanary(canary.token).hit, true)
-        assert.equal(broker.relayStatus().publicEnabled, true)
-      } finally {
-        await broker.stopListener()
-        broker.closeOob()
-      }
-    })
   })
 
   // ============================================================================

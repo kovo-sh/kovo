@@ -10,26 +10,16 @@
  *   - the ONE `SwarmBoard` owns area leases (a spawn overlapping a running child's lease is refused in the live run);
  *   - Law 1: every conversation (Root + each child) is append-only — each request's messages extend the previous
  *     request's messages byte-for-byte;
- *   - prod/arena parity: `wait_for_workers` forwards `waitSec` to `pool.wait`; arena workspaces mount a
- *     `/kovo-shared` plane seeded with the repo topology docs; the arena prove host binds `kovo.browser` to the real
- *     `ScopedBrowser`; the production provider transport sends `parallel_tool_calls: true` on tool-bearing requests.
+ *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
+ *     `parallel_tool_calls: true` on tool-bearing requests.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type {
   KovoEngineConfig,
   ProofScriptInput,
@@ -124,6 +114,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
   const repoRoot = mkdtempSync(join(tmpdir(), 'kovo-cutover-repo-'))
   roots.push(repoRoot)
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c44-cutover',
     allowedOrigins: [ORIGIN],
     llm,
@@ -245,7 +236,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
     const children = seen.filter(s => !isRoot(s.id))
     assert.deepEqual([...new Set(children.map(s => s.id))], ['w1'], 'one child served')
-    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child')
+    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_verify')
     for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
       assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)
@@ -282,37 +273,6 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     assertAppendOnly(seen)
   })
 })
-
-/** One hosted (arena) runtime over fake dedicated workspace sessions: no Docker, no network, no LLM. */
-async function arenaWorkspacePlane(repoDir: string | null) {
-  const counters = new Map<string, number>()
-  const rt = createKovoScanRuntime({
-    target: TARGET,
-    repoDir,
-    llm: null,
-    workspaceSessions: {
-      open: async () => ({
-        shellExec: async () => assert.fail('no shell in this contract'),
-        close: async () => {},
-      }),
-    },
-  })
-  try {
-    const ws = await rt.openWorkspace!('w1', new AbortController().signal)
-    assert.equal(ws.shared.mountedAt, '/kovo-shared')
-    const docs = readdirSync(ws.shared.hostDir)
-      .filter(f => f.startsWith('repo-'))
-      .sort()
-    const tree = docs.includes('repo-tree.md')
-      ? readFileSync(join(ws.shared.hostDir, 'repo-tree.md'), 'utf8')
-      : ''
-    for (const [k, v] of Object.entries(rt.counters())) counters.set(k, v)
-    await ws.release()
-    return { docs, tree, counters }
-  } finally {
-    rt.dispose()
-  }
-}
 
 /** One production provider-transport request (chat-completions), returning the egressed JSON body. */
 async function productionOutboundBody(withTools: boolean): Promise<Record<string, unknown>> {
@@ -361,41 +321,7 @@ async function productionOutboundBody(withTools: boolean): Promise<Record<string
   return bodies[0]!
 }
 
-describe('coding-swarm cutover prod/arena seam parity', () => {
-  it('arena white-box workspaces mount a /kovo-shared plane seeded with repo-tree.md + repo-files.txt', async () => {
-    const repoDir = mkdtempSync(join(tmpdir(), 'kovo-cutover-arena-repo-'))
-    roots.push(repoDir)
-    mkdirSync(join(repoDir, 'src'))
-    writeFileSync(join(repoDir, 'src', 'app.ts'), 'export const x = 1\n')
-    const wb = await arenaWorkspacePlane(repoDir)
-    assert.deepEqual(wb.docs, ['repo-files.txt', 'repo-tree.md'])
-    assert.match(wb.tree, /src\//)
-    assert.equal(wb.counters.get('surface.mounted'), 1)
-    // Black-box: no repo, nothing seeded (production parity: `seam-surface.ts` writes nothing either).
-    const bb = await arenaWorkspacePlane(null)
-    assert.deepEqual(bb.docs, [])
-    assert.equal(bb.counters.get('surface.mounted'), undefined)
-  })
-
-  it('arena prove host binds kovo.browser to the real ScopedBrowser (no browser_unavailable)', async () => {
-    const rt = createKovoScanRuntime({
-      target: TARGET,
-      llm: null,
-      personas: { alice: { headers: { authorization: 'Bearer cutover-fixture' } } },
-    })
-    try {
-      assert.deepEqual(rt.browserBinding, { kind: 'bound' })
-      assert.equal(typeof rt.browser.visitPage, 'function', 'rt.browser shares the bound browser')
-      // Off-scope never launches Chromium: the bound port's scope gate refuses before any lease opens.
-      const script = "return await kovo.browser.visit('alice', 'https://off-scope.invalid/x')"
-      const out = await rt.kernel.runExploreScript({ script })
-      assert.equal(out.error?.reasonCode, 'browser_origin_denied')
-      assert.equal(rt.counters()['coding_prove.browser.unavailable'], undefined)
-    } finally {
-      rt.dispose()
-    }
-  })
-
+describe('coding-swarm cutover production provider transport', () => {
   it('production provider transport sends parallel_tool_calls: true on tool-bearing requests only', async () => {
     const prev = process.env.KOVO_ALLOW_LOCAL_MODEL
     process.env.KOVO_ALLOW_LOCAL_MODEL = '1' // the loopback model fixture endpoint
@@ -440,7 +366,7 @@ describe('coding-swarm cutover static guards (src/)', () => {
     const worker = files.find(f => f.p.endsWith('engine/coding-swarm/worker-loop.ts'))!
     assert.match(
       worker.body,
-      /this\.systemPrompt = buildWorkerSystemPrompt\(o\.rt, o\.target, o\.role\.kind\)/,
+      /this\.systemPrompt = buildWorkerSystemPrompt\(o\.rt, o\.target, sessionKindOf\(o\.role\)\)/,
     )
     const isCode = (line: string): boolean => !/^\s*(\*|\/\/|\/\*)/.test(line)
     const callers = files

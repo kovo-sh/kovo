@@ -602,7 +602,10 @@ export type TextExportKind = 'foreign_rows' | 'identical' | 'slug_echo' | 'heade
 export interface TextExportCase {
   kind: TextExportKind
   term: HostTranscriptEntry
+  /** Upstream entries: the own-tenant baseline (when included) only. */
   baselines: HostTranscriptEntry[]
+  /** Dedicated corroboration channel: the foreign-owner readback of the terminal path (never an upstream baseline). */
+  corroboration: HostTranscriptEntry[]
   own: string
   foreign: string
   /** Whether the differential must admit (true) or fail closed (false). */
@@ -668,8 +671,16 @@ export function textExportCase(rng: Rng, kind: TextExportKind): TextExportCase {
     case 'baseline_non_own_segment': baselinePath = pathFor(rng.pick(['org-d', 'tenant-dusk'])); break
   }
   const term = mk('term', pathFor(foreign), termBody)
+  // Foreign-owner persona reads back the exact terminal bytes on the same path (principal-bound corroboration);
+  // FP kinds must still fail closed for their own reason. Draws no rng so existing seeds stay stable. The owner's own
+  // URL names its own tenant: replaying the attacker's tenant-binding query is a request-determined read, not corroboration.
+  const owner: PersonaSpec = { handle: 'member_z', role: 'member', tenant: foreign, label: `member (${foreign})` }
+  const ownerPath = pathFor(foreign).replace(sig, `${sig}_owner`).replace(`tenant=${own}&`, `tenant=${foreign}&`)
+  const ownerRead = buildEntry({
+    id: 'owner-readback', arm: 'setup', method: 'GET', status: 200, path: ownerPath, body: termBody, mediaType, persona: owner, ts: 15,
+  })
   const baselines = includeBaseline ? [mk('own-baseline', baselinePath, baseBody, baseMethod)] : []
-  return { kind, term, baselines, own, foreign, expectAdmit }
+  return { kind, term, baselines, corroboration: [ownerRead], own, foreign, expectAdmit }
 }
 
 // =====================================================================================================================

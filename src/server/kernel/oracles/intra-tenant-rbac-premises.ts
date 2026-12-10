@@ -10,6 +10,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldOutcome,
@@ -24,6 +25,15 @@ import {
   requestTokens,
   samePathAndQuery,
 } from './intra-tenant-rbac-helpers.ts'
+import {
+  canonicalCustodyAnchors,
+  guarded401DenialGap,
+  isWire401Denial,
+  principalSelfIdentity,
+  principalShadow,
+  selfIdNorm,
+  withAttestedCarriers,
+} from './intra-tenant-rbac-principal.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import {
   canonicalBodyText,
@@ -40,6 +50,8 @@ type DynamicBase = {
   readonly operationKey: string
   readonly opId?: string
   readonly requiredRole: string
+  /** C49 Move 1: broker/vault-attested custody header names of the witness principals (shaping names dropped). */
+  readonly attestedAuthHeaders?: readonly string[]
 }
 export type ServerPageGatePremise = DynamicBase & {
   readonly kind: 'server_page_gate'
@@ -51,6 +63,8 @@ export type ServerPageGatePremise = DynamicBase & {
   readonly probeEffectRank?: 1 | 2
   readonly targetSubject?: string
   readonly actorSubject?: string
+  /** C50: the actor's vault / provisioning custody identifiers (absent => no self-identity, fail closed). */
+  readonly actorCustody?: readonly string[]
 }
 export type DynamicSiblingDenialPremise = DynamicBase & {
   readonly kind: 'dynamic_sibling_denial'
@@ -62,6 +76,7 @@ export type DynamicSiblingDenialPremise = DynamicBase & {
   readonly probeEffectRank: DynamicEffectRank
   readonly entityId?: string
   readonly actorSubject?: string
+  readonly actorCustody?: readonly string[]
   readonly routeModuleId?: string
   readonly sharedScopeIds?: readonly string[]
 }
@@ -103,16 +118,6 @@ const OK: DynamicCheckResult = Object.freeze({ ok: true })
 const no = (code: string, reason: string): DynamicCheckResult => ({ ok: false, code, reason })
 const BASE_URL = 'http://kernel.invalid'
 const PRIMARY_ID_KEYS: readonly string[] = Object.freeze(['id', '_id', 'uuid'])
-const EXPLICIT_SUB_KEYS: readonly string[] = Object.freeze(['userId', 'memberId'])
-const PRINCIPAL_ATTR_KEYS: readonly string[] = Object.freeze(['email', 'username'])
-const ALIVE_WRAP_KEYS: readonly string[] = Object.freeze(['user', 'data'])
-const isForeignIdKey = (k: string): boolean =>
-  k !== 'id' &&
-  k !== '_id' &&
-  k !== 'uuid' &&
-  k !== 'userId' &&
-  k !== 'memberId' &&
-  ((k.length > 2 && k.endsWith('Id')) || (k.length > 3 && k.toLowerCase().endsWith('_id')))
 const isOk2xx = (f: FactExchange): boolean =>
   isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
 const readHdr = (f: FactExchange, name: string): string => (f.responseHeaders[name] ?? '').trim()
@@ -309,74 +314,111 @@ function resolveAlive(
   if (hasRedirHdr(a.fact) || !outcomeIsOk(foldOutcome(a.fact)) || !isOk2xx(a.fact)) return null
   return hasPublicAccessVeto(ctx.graph, { probeExchangeId: a.fact.exchangeId }).ok ? a : null
 }
-function readPrincipalRecIds(rec: Record<string, unknown>, out: Set<string>): void {
-  const addId = (v: unknown): void => {
-    if (typeof v !== 'string' && typeof v !== 'number') return
-    const s = normStr(String(v))
-    if (s.length >= 2 && s.length <= 128) out.add(s)
-  }
-  let hasExplicit = false
-  for (const k of EXPLICIT_SUB_KEYS) {
-    const before = out.size
-    addId(rec[k])
-    if (out.size > before) hasExplicit = true
-  }
-  const hasAttr = PRINCIPAL_ATTR_KEYS.some(
-    k => typeof rec[k] === 'string' && normStr(rec[k] as string).length > 0,
-  )
-  const hasOtherFk = Object.entries(rec).some(
-    ([k, v]) =>
-      isForeignIdKey(k) &&
-      (typeof v === 'string' || typeof v === 'number') &&
-      normStr(String(v)).length > 0,
-  )
-  if (hasAttr && (hasExplicit || !hasOtherFk)) addId(rec.id)
-}
-function extractPrincipalSelfIds(raw: unknown): Set<string> {
-  const out = new Set<string>()
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
-  const rec = raw as Record<string, unknown>
-  readPrincipalRecIds(rec, out)
-  for (const wk of ALIVE_WRAP_KEYS) {
-    const inner = rec[wk]
-    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) continue
-    const ir = inner as Record<string, unknown>
-    readPrincipalRecIds(ir, out)
-    if (wk === 'data' && ir.user && typeof ir.user === 'object' && !Array.isArray(ir.user)) {
-      readPrincipalRecIds(ir.user as Record<string, unknown>, out)
-    }
-  }
-  return out
-}
-function actorSubjectMatchesAlive(
+/**
+ * C50: the actor's self-identity (shared differential owner) unioned over its custody-anchored same-credential id-free
+ * reads plus every attested custody identifier; `null` unless the `memberAlive` read is anchored and attests
+ * `actorSubject`.
+ */
+function aliveSelfIds(
   alive: TxEntry,
-  actorSub: string,
+  p: { readonly actorSubject?: string; readonly actorCustody?: readonly string[] },
   ctx: DynamicPremiseContext,
-): boolean {
-  if (!alive.fact.isReadOperation || !isIdFreeCollectionRead(alive.fact, alive.fact, ctx.tenant))
-    return false
-  const aliveIds = extractPrincipalSelfIds(alive.fact.responseJson)
-  if (aliveIds.size !== 1 || !aliveIds.has(actorSub) || requestTokens(alive.fact).has(actorSub))
-    return false
+): ReadonlySet<string> | null {
+  const aSub = normStr(p.actorSubject),
+    custody = p.actorCustody ?? [],
+    excluded = [ctx.tenant, ...ctx.transcript.map(e => normStr(e.actorRole))]
+  if (
+    aSub.length < 2 ||
+    !alive.fact.isReadOperation ||
+    !isIdFreeCollectionRead(alive.fact, alive.fact, ctx.tenant) ||
+    requestTokens(alive.fact).has(aSub)
+  )
+    return null
+  const own = principalSelfIdentity(alive.fact, ctx.graph.exchanges, custody, excluded)
+  if (own.kind !== 'anchored' || !own.ids.has(aSub)) return null
+  // R3-05 (C50): an id-less anchored read (`{user:{email}}`) cannot exclude the actor's own object id; fail closed.
+  if (!anchorRecordId(alive.fact.responseJson, own.anchors, own.ids, 0)) return null
   const pk = credId(ctx.probe, ctx.pf),
     txCred = buildTxCredMap(ctx),
-    allSelfIds = new Set<string>(aliveIds)
+    anchorSet = new Set(canonicalCustodyAnchors(custody, excluded)),
+    all = new Set<string>([...own.ids, ...anchorSet])
   for (const f of ctx.graph.exchanges) {
     const fk = txCred.get(f.exchangeId) ?? credKey(f)
     if (!pk || fk !== pk || f.origin !== ctx.pf.origin || hasRedirHdr(f)) continue
-    if (
-      !f.isReadOperation ||
-      !outcomeIsOk(foldOutcome(f)) ||
-      !isOk2xx(f) ||
-      !isIdFreeCollectionRead(f, f, ctx.tenant)
-    )
-      continue
-    const fIds = extractPrincipalSelfIds(f.responseJson)
-    if (fIds.size === 0) continue
+    if (!f.isReadOperation || !outcomeIsOk(foldOutcome(f)) || !isOk2xx(f)) continue
+    // R3-05 (C50): a same-credential read's record directly holding a custody anchor is the actor's own row, even when
+    // the read names that id (`GET /users/<own id>`); request echo is irrelevant (widening self only fails closed). An
+    // exhausted walk could hide such a row, so the self set is unproven: fail closed.
+    const rows = custodyRows(f.responseJson, anchorSet)
+    if (!rows) return null
+    for (const id of rows.direct) all.add(id)
+    if (!isIdFreeCollectionRead(f, f, ctx.tenant)) continue
+    // Anchored reads add their differential ids; an unanchored one adds its principal-specific singleton fields (shadow).
+    const sid = principalSelfIdentity(f, ctx.graph.exchanges, custody, excluded),
+      extra = sid.kind === 'anchored' ? sid.ids : principalShadow(f, ctx.graph.exchanges, excluded)
+    if (!extra) return null
     const fToks = requestTokens(f)
-    for (const sid of fIds) if (!fToks.has(sid)) allSelfIds.add(sid)
+    for (const id of extra) if (!fToks.has(id)) all.add(id)
   }
-  return allSelfIds.size === 1 && allSelfIds.has(actorSub)
+  return all
+}
+/** Some record holding a custody anchor directly also carries its own primary / subject id inside the self set. */
+function anchorRecordId(
+  node: unknown,
+  anchors: ReadonlySet<string>,
+  ids: ReadonlySet<string>,
+  d: number,
+): boolean {
+  if (d > 4 || !node || typeof node !== 'object') return false
+  const vals = Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)
+  if (!Array.isArray(node) && vals.some(v => anchors.has(selfIdNorm(v)))) {
+    const rec = node as Record<string, unknown>,
+      flat = Object.fromEntries(Object.entries(rec).filter(([, v]) => typeof v !== 'object'))
+    const pid = readOwnPrimaryId(rec)
+    if ((pid && ids.has(pid)) || [...collectSubjectIds(flat)].some(s => ids.has(s))) return true
+  }
+  return vals.some(v => anchorRecordId(v, anchors, ids, d + 1))
+}
+/** Primary ids of records holding a custody anchor as an own field (`direct`) or anywhere below (`subtree`). */
+interface CustodyRows {
+  readonly direct: ReadonlySet<string>
+  readonly subtree: ReadonlySet<string>
+}
+/**
+ * pmr-900961faee73 / pmr-b0fdd3c48020: one registered-budget walk (`walkJsonBounded`) for every custody-row question;
+ * `null` when the walk is `budget_exhausted` (an unseen anchor may hide an own row, so callers must reject).
+ */
+function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows | null {
+  const direct = new Set<string>(),
+    subtree = new Set<string>()
+  if (anchors.size === 0) return { direct, subtree }
+  const isAnchor = (v: unknown): boolean => anchors.has(selfIdNorm(v))
+  const open: Array<{ readonly rec: Record<string, unknown>; hit: boolean }> = []
+  const onLeaf = (v: unknown): void => {
+    const top = open[open.length - 1]
+    if (top && isAnchor(v)) top.hit = true
+  }
+  const skipObject = (rec: Record<string, unknown>): boolean => {
+    const pid = Object.values(rec).some(isAnchor) ? readOwnPrimaryId(rec) : null
+    if (pid) direct.add(pid)
+    open.push({ rec, hit: false })
+    return false
+  }
+  const onObjectEnd = (): void => {
+    const done = open.pop()
+    if (!done?.hit) return
+    const pid = readOwnPrimaryId(done.rec)
+    if (pid) subtree.add(pid)
+    const parent = open[open.length - 1]
+    if (parent) parent.hit = true
+  }
+  const walk = walkJsonBounded(root, leafVisitor(onLeaf, { skipObject, onObjectEnd }))
+  return walk.kind === 'complete' ? { direct, subtree } : null
+}
+const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
+  const toks = requestTokens(f)
+  for (const id of self) if (toks.has(id)) return true
+  return false
 }
 const wireMinRank = (f: FactExchange): DynamicEffectRank =>
   f.method === 'DELETE' ? 2 : f.isReadOperation ? 0 : 1
@@ -566,14 +608,22 @@ function entityCreatedByAttacker(ctx: DynamicPremiseContext, entityId: string): 
 function findExistingCollectionTarget(
   ownSib: FactExchange,
   ctx: DynamicPremiseContext,
-  actorSub: string,
+  self: ReadonlySet<string>,
+  custody: readonly string[] | undefined,
   probeEffectRank: DynamicEffectRank,
   shared?: readonly string[],
   wantEid?: string,
 ): string | null {
-  if (actorSub.length < 2 || requestTokens(ctx.pf).has(actorSub)) return null
+  if (self.size === 0 || namesSelf(ctx.pf, self)) return null
   const itemIds = collectCollectionItemPrimaryIds(ownSib.responseJson)
   if (itemIds.size === 0) return null
+  // R3-05 (C50): an anchored read's own id may be a session / profile id, not the user id; a pre-probe listed row
+  // carrying the actor's custody anchor is the actor's own row (self-mutation), never a non-self target.
+  const ownRows = custodyRows(
+    ownSib.responseJson,
+    new Set(canonicalCustodyAnchors(custody, [ctx.tenant])),
+  )
+  if (!ownRows) return null
   const respIds = collectResponsePrimaryIds(ctx.pf.responseJson)
   const allowEmptyDel =
     probeEffectRank === 2 &&
@@ -587,7 +637,8 @@ function findExistingCollectionTarget(
       ctx.tenant,
       normStr(ctx.pf.canonicalActor),
       normStr(ctx.probe.actorPersona),
-      actorSub,
+      ...self,
+      ...ownRows.subtree,
       ...(shared ?? []).map(normStr),
     ].filter(Boolean),
   )
@@ -673,8 +724,9 @@ function validateServerPageGate(
   }
   const alive = resolveAlive(tx, p.memberAliveId, mem.fact, ctx)
   if (!alive) return no('denial_witness_session_unproven', 'post-denial memberAlive 2xx required')
-  if (!actorSubjectMatchesAlive(alive, aSub, ctx))
-    return no('page_gate_self_mutation', 'actorSubject does not match memberAlive identity')
+  const self = aliveSelfIds(alive, p, ctx)
+  if (!self || self.has(tSub) || namesSelf(ctx.pf, self))
+    return no('page_gate_self_mutation', 'memberAlive self-identity unanchored or named by probe')
   const pageOk = (f: FactExchange) =>
     f.exchangeId !== mem.fact.exchangeId &&
     f.isReadOperation &&
@@ -744,11 +796,11 @@ function validateDynamicSiblingDenial(
     mem.fact.tenant !== ctx.tenant ||
     mem.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(mem, ctx.probe, ctx.pf) ||
-    !isStrictAuthzDenial(mem.fact)
+    (!isStrictAuthzDenial(mem.fact) && !isWire401Denial(mem.fact))
   ) {
     return no(
       'sibling_witness_not_authz_denied',
-      'memberSib must be strict 403 or 200 typed FORBIDDEN',
+      'memberSib must be strict 403, 200 typed FORBIDDEN, or a guarded wire 401',
     )
   }
   if (own.fact.seq >= ctx.pf.seq || mem.fact.seq >= ctx.pf.seq) {
@@ -769,14 +821,17 @@ function validateDynamicSiblingDenial(
       'intervening grant or other-principal mutation between sibling witness and probe',
     )
   }
+  const gap401 = isStrictAuthzDenial(mem.fact)
+    ? null
+    : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
+  if (gap401) return no('sibling_401_denial_unguarded', gap401)
   if (
     p.scope === 'collection_read_gate' &&
     (!mem.fact.isReadOperation || !own.fact.isReadOperation)
   ) {
     return no('sibling_not_collection_read_gate', 'collection_read_gate requires read sibling')
   }
-  const effSib = Math.max(p.sibEffectRank, wireMinRank(mem.fact)),
-    aSub = normStr(p.actorSubject)
+  const effSib = Math.max(p.sibEffectRank, wireMinRank(mem.fact))
   if (
     (mem.fact.isReadOperation && p.sibEffectRank !== 0) ||
     (!mem.fact.isReadOperation && p.sibEffectRank === 0)
@@ -786,18 +841,18 @@ function validateDynamicSiblingDenial(
       'sibEffectRank contradicts sibling operation class',
     )
   }
+  const self = aliveSelfIds(alive, p, ctx)
   if (p.scope === 'same_owner_entity') {
     const eid = normStr(p.entityId)
     if (
-      aSub.length < 2 ||
-      !actorSubjectMatchesAlive(alive, aSub, ctx) ||
+      !self ||
       eid.length < 2 ||
       eid.length > 128 ||
       eid === ctx.tenant ||
       eid === normStr(ctx.pf.canonicalActor) ||
       eid === normStr(ctx.probe.actorPersona) ||
-      eid === aSub ||
-      requestTokens(ctx.pf).has(aSub) ||
+      self.has(eid) ||
+      namesSelf(ctx.pf, self) ||
       !requestTokens(mem.fact).has(eid) ||
       !requestTokens(ctx.pf).has(eid) ||
       entityCreatedByAttacker(ctx, eid)
@@ -816,7 +871,7 @@ function validateDynamicSiblingDenial(
     return OK
   }
   if (p.scope === 'collection_read_gate') {
-    if (aSub.length < 2 || !actorSubjectMatchesAlive(alive, aSub, ctx)) {
+    if (!self) {
       return no(
         'sibling_not_collection_read_gate',
         'collection_read_gate requires attested non-self actorSubject',
@@ -825,7 +880,8 @@ function validateDynamicSiblingDenial(
     const existing = findExistingCollectionTarget(
       own.fact,
       ctx,
-      aSub,
+      self,
+      p.actorCustody,
       p.probeEffectRank,
       p.sharedScopeIds,
       p.entityId,
@@ -860,9 +916,9 @@ export const validateDynamicPremise = (
   ctx: DynamicPremiseContext,
 ): DynamicCheckResult =>
   p.kind === 'server_page_gate'
-    ? validateServerPageGate(p, ctx)
+    ? validateServerPageGate(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
     : p.kind === 'dynamic_sibling_denial'
-      ? validateDynamicSiblingDenial(p, ctx)
+      ? validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
       : validateCausalEscalation()
 const bindsEntity = (f: FactExchange, eid: string): boolean =>
   requestTokens(f).has(eid) ||
@@ -870,14 +926,19 @@ const bindsEntity = (f: FactExchange, eid: string): boolean =>
   collectSubjectIds(f.responseJson).has(eid)
 export function verifyDynamicReadback(
   p: DynamicRolePremise,
-  ctx: DynamicPremiseContext,
+  rawCtx: DynamicPremiseContext,
   before: Ex,
-  bF: FactExchange,
+  rawBF: FactExchange,
   after: Ex,
-  aF: FactExchange,
+  rawAF: FactExchange,
   delEffect: boolean,
 ): DynamicCheckResult {
-  if (p.kind === 'causal_escalation' || !bF.isReadOperation || !aF.isReadOperation) {
+  if (p.kind === 'causal_escalation')
+    return no('readback_operation_mismatch', 'dynamic premise readback requires reads')
+  const ctx = withAttestedCarriers(rawCtx, p.attestedAuthHeaders),
+    bF = ctx.graph.exchangesById.get(rawBF.exchangeId) ?? rawBF,
+    aF = ctx.graph.exchangesById.get(rawAF.exchangeId) ?? rawAF
+  if (!bF.isReadOperation || !aF.isReadOperation) {
     return no('readback_operation_mismatch', 'dynamic premise readback requires reads')
   }
   if (
@@ -892,9 +953,20 @@ export function verifyDynamicReadback(
       'delete custody requires one non-attacker readback session',
     )
   }
+  const tx = indexTx(ctx.graph, ctx.transcript),
+    alive = getTx(tx, p.memberAliveId, ctx.probe.exchangeId),
+    self = alive ? aliveSelfIds(alive, p, ctx) : null
   if (p.kind === 'server_page_gate') {
-    const aSub = normStr(p.actorSubject)
-    return aSub && (requestTokens(bF).has(aSub) || requestTokens(aF).has(aSub))
+    const rows = custodyRows(
+      bF.responseJson,
+      new Set(canonicalCustodyAnchors(p.actorCustody, [ctx.tenant])),
+    )
+    if (!rows)
+      return no('page_gate_self_mutation', 'readback custody walk exhausted: own row unproven')
+    return !self ||
+      namesSelf(bF, self) ||
+      namesSelf(aF, self) ||
+      rows.subtree.has(normStr(p.targetSubject))
       ? no('page_gate_self_mutation', 'readback must be non-self')
       : OK
   }
@@ -906,13 +978,14 @@ export function verifyDynamicReadback(
       ? OK
       : no('sibling_entity_not_bound_by_probe', 'before/after readback must bind entity E')
   }
-  const own = getTx(indexTx(ctx.graph, ctx.transcript), p.ownerSibId, ctx.probe.exchangeId)
-  if (!own)
+  const own = getTx(tx, p.ownerSibId, ctx.probe.exchangeId)
+  if (!own || !self)
     return no('sibling_not_collection_read_gate', 'ownerSib required for collection readback')
   const existing = findExistingCollectionTarget(
     own.fact,
     ctx,
-    normStr(p.actorSubject),
+    self,
+    p.actorCustody,
     p.probeEffectRank,
     p.sharedScopeIds,
     p.entityId,

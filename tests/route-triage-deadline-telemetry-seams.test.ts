@@ -1,12 +1,11 @@
 /**
  * R12 hop-3 hollow-seam guards (Rung-1, <5s):
- *   (a) the hosted coverage port (`createRuntimeCoverageBinding`) accepts a model route-family ranking via
- *       `setFamilyPriorityRanks`, and the claim order follows it over the structural demotion;
  *   (b) an armed arena cell hands the engine its real abort signal and absolute deadline (`engineStop`), so adaptive
  *       lane ramping and `[host progress]` see the cell's wall clock instead of `/none`;
  *   (c) executed workspace shell commands (source reads) count toward `explores_since_prove` in the append-only
  *       `[host progress]` line, without rewriting any prior message.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,8 +14,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { createArenaRaceStop } from '../scripts/lib/arena-graceful-stop.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   createSwarmRunLedger,
@@ -26,8 +24,6 @@ import {
   type SwarmLlmRequest,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-coverage-binding.ts'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const ORIGIN = 'http://app.test'
@@ -41,89 +37,11 @@ const fresh = (prefix: string): string => {
   return d
 }
 
-// ---- (a) model route-family ranks reach the hosted claim order ----------------------------------------------------
-
-const rec = (method: string, path: string, guardChain: string[]) => ({
-  opKey: `http:${method} ${path}`,
-  method,
-  pathTemplate: path,
-  sourceFile: `app${path.replaceAll(':', '_')}.ts`,
-  guardChain,
-})
-const MANAGEMENT = '/api/v1/management/responses'
-const ROUTE_IR = [
-  rec('GET', '/api/v1/client/:environmentId/environment', []),
-  rec('POST', '/api/v1/client/:environmentId/displays', []),
-  rec('GET', MANAGEMENT, ['apiKey']),
-  rec('DELETE', `${MANAGEMENT}/:responseId`, ['apiKey']),
-]
-
-/** The floor's host-recorded probe on the authenticated family. */
-const FLOOR_TOUCH = {
-  url: `${ORIGIN}${MANAGEMENT}`,
-  origin: ORIGIN,
-  method: 'GET',
-  requestHeaders: {},
-  rawRequestBody: null,
-  actor: 'alice',
-}
-
-function seededBinding() {
-  const dir = fresh('triage-seam-surface-')
-  writeFileSync(join(dir, 'route-ir.json'), JSON.stringify({ records: ROUTE_IR }))
-  writeFileSync(join(dir, 'sink-hypotheses.json'), JSON.stringify({ hypotheses: [] }))
-  const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
-    personas: [
-      { id: 'alice', authenticated: true },
-      { id: 'anonymous', authenticated: false },
-    ],
-    whiteBox: true,
-    factLog: {
-      getExchange: () => FLOOR_TOUCH,
-      orderedExchanges: () => [],
-    } as unknown as HostFactLog,
-    bump: () => {},
-  })
-  binding.seedFromProjection({ dir, routeIr: {}, sourceModules: null }, { templates: [] })
-  // The deterministic floor already spent one rejected attempt on the authenticated family (structural demotion).
-  const rejected = {
-    confirmed: false,
-    oracle: 'intra_tenant_rbac',
-    round: 1 as const,
-    reasonCode: 'no_diff',
-  }
-  binding.observeProofScript(rejected, 'floor-1')
-  after(() => binding.dispose())
-  return binding
-}
-
-const claimedFamily = (binding: ReturnType<typeof seededBinding>, workerId: string) => {
-  const item = binding.port.claimNextObligation(workerId)
-  assert.ok(item?.kind === 'obligation', 'a claimable route obligation')
-  return extractRouteFamily(item.obligation.pathTemplate, undefined)
-}
-
-describe('hosted coverage port accepts a model route-family ranking', () => {
-  test('setFamilyPriorityRanks is wired and the ranked authenticated family is claimed first', () => {
-    const baseline = seededBinding()
-    assert.notEqual(
-      claimedFamily(baseline, 'w0'),
-      MANAGEMENT,
-      'the floor touch demotes it structurally',
-    )
-
-    const binding = seededBinding()
-    binding.port.setFamilyPriorityRanks(new Map([[MANAGEMENT, 0]]))
-    assert.equal(claimedFamily(binding, 'w1'), MANAGEMENT)
-  })
-})
-
 // ---- (b) arena cell deadline + signal reach engine.run ------------------------------------------------------------
 
 describe('arena cell threads its stop into the engine config', () => {
-  test('--timeout-sec 180 arms a finite absolute deadline and the live cell signal', t => {
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:1', llm: null })
+  test('--timeout-sec 180 arms a finite absolute deadline and the live cell signal', async t => {
+    const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:1' })
     t.after(() => rt.dispose())
     const race = createArenaRaceStop(new EventEmitter())
     t.after(() => race.dispose())
@@ -140,9 +58,9 @@ describe('arena cell threads its stop into the engine config', () => {
     assert.equal(signal.aborted, false)
   })
 
-  test('the engine signal aborts on a race stop; an unarmed cell carries no deadline', t => {
+  test('the engine signal aborts on a race stop; an unarmed cell carries no deadline', async t => {
     const proc = new EventEmitter()
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:1', llm: null })
+    const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:1' })
     t.after(() => rt.dispose())
     const race = createArenaRaceStop(proc)
     t.after(() => race.dispose())
@@ -193,6 +111,7 @@ describe('non-prove shell turns advance explores_since_prove', () => {
     }
     const counters = new Map<string, number>()
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: [ORIGIN],
       llm,
       personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],

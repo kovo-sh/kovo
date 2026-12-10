@@ -275,7 +275,11 @@ export interface ShardSpec {
    * blocks the request path it needs). A row never selects both sides.
    */
   readonly conflicts: readonly (readonly [LevelRef, LevelRef])[]
-  /** Wall-clock ceiling for the whole shard (planning + every cell). */
+  /**
+   * CPU-time ceiling (user + system) for the whole shard (planning + every cell). CPU, not wall clock: a saturated
+   * host stretches wall time without any matrix regression, and intentional waits (OOB drains) burn no CPU. Real hangs
+   * stay caught by the test timeout.
+   */
   readonly budgetMs: number
 }
 
@@ -534,7 +538,43 @@ interface ShardReport {
   readonly cells: readonly MatrixCellResult[]
   readonly invalid: readonly string[]
   readonly ratchet: OpenFnRatchetReport
+  readonly cost: ShardCost
+}
+
+/** What a shard run spent: process CPU (user + system) and wall clock, both in milliseconds. */
+export interface ShardCost {
+  readonly cpuMs: number
   readonly wallMs: number
+}
+
+/**
+ * Run `work` and measure its process CPU and wall time. Every cell runs in this process (the seam pool, fixtures and
+ * kernel spawn no child processes or worker threads), so `process.cpuUsage()` — which covers all threads of the
+ * process — is the complete CPU cost of the shard.
+ */
+export async function measureShardCost<T>(
+  work: () => Promise<T>,
+): Promise<{ result: T; cost: ShardCost }> {
+  const wallStart = performance.now()
+  const cpuStart = process.cpuUsage()
+  const result = await work()
+  const cpu = process.cpuUsage(cpuStart)
+  return {
+    result,
+    cost: { cpuMs: (cpu.user + cpu.system) / 1000, wallMs: performance.now() - wallStart },
+  }
+}
+
+/** The shard budget gate: CPU time against `budgetMs`; wall time is reported, never asserted. */
+export function checkShardBudget(
+  cost: ShardCost,
+  budgetMs: number,
+): { readonly ok: boolean; readonly message: string } {
+  const ok = cost.cpuMs <= budgetMs
+  const message =
+    `cpu ${Math.round(cost.cpuMs)}ms ${ok ? '<=' : '>'} ${budgetMs}ms budget ` +
+    `(wall ${Math.round(cost.wallMs)}ms, not asserted)`
+  return { ok, message }
 }
 
 function loadKnownOpenFn(shard: string) {
@@ -543,7 +583,11 @@ function loadKnownOpenFn(shard: string) {
 }
 
 async function runShard(pool: SeamPool, spec: ShardSpec): Promise<ShardReport> {
-  const started = performance.now()
+  const { result, cost } = await measureShardCost(() => runShardWork(pool, spec))
+  return { ...result, cost }
+}
+
+async function runShardWork(pool: SeamPool, spec: ShardSpec): Promise<Omit<ShardReport, 'cost'>> {
   const plan = planShard(spec)
   const invalid: string[] = []
   const jobs = plan.rows.flatMap(row =>
@@ -559,7 +603,7 @@ async function runShard(pool: SeamPool, spec: ShardSpec): Promise<ShardReport> {
     loadKnownOpenFn(spec.name),
     cells.map(c => c.outcome),
   )
-  return { plan, cells, invalid, ratchet, wallMs: performance.now() - started }
+  return { plan, cells, invalid, ratchet }
 }
 
 /** One line per cell for failure messages. */
@@ -597,7 +641,7 @@ function applyMatrixEnv(): void {
 /**
  * Register a shard's suite: one seam pool, ONE run of every twin, then the gates — coverage certificate, zero invalid
  * cells, non-vacuous 0-FP clean twins (zero waivers), host-persisted confirmations agree with the prove verdict, the
- * exact-set open-FN ratchet, the wall-clock budget, and no TCP handle outliving the pool.
+ * exact-set open-FN ratchet, the CPU-time budget, and no TCP handle outliving the pool.
  */
 export function defineShardSuite(spec: ShardSpec): void {
   let pool: SeamPool
@@ -657,16 +701,14 @@ export function defineShardSuite(spec: ShardSpec): void {
       assert.equal(report.ratchet.ok, true, `${msg}\n${describeCells(report.cells)}`)
     })
 
-    it(`finishes inside its ${spec.budgetMs}ms budget`, t => {
+    it(`finishes inside its ${spec.budgetMs}ms CPU-time budget`, t => {
       const confirmed = report.cells.filter(c => c.outcome.confirmed).length
+      const budget = checkShardBudget(report.cost, spec.budgetMs)
       t.diagnostic(
         `${spec.name}: ${report.plan.rows.length} rows / ${report.cells.length} cells, ` +
-          `${confirmed} confirmed, ${report.ratchet.knownOpen} known-open FN, ${Math.round(report.wallMs)}ms`,
+          `${confirmed} confirmed, ${report.ratchet.knownOpen} known-open FN, ${budget.message}`,
       )
-      assert.ok(
-        report.wallMs <= spec.budgetMs,
-        `${Math.round(report.wallMs)}ms > ${spec.budgetMs}ms`,
-      )
+      assert.ok(budget.ok, budget.message)
     })
   })
 }

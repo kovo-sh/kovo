@@ -680,7 +680,7 @@ test('R4-H-2: VerifyRpcServer getKernelSecrets scrubs weak operator primary cred
   const dictPassword = 'password'
   const genericHexCookie = 'a1b2c3d4e5f6'
   const protocolCookieVal = 'response.output_text.delta'
-  const benignPrefVal = 'dark_mode_enabled'
+  const benignPrefVal = '%2Fsettings%2Fappearance'
 
   const srv = await startStubServer(() => ({
     status: 200,

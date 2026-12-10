@@ -6,6 +6,7 @@
  *   - `PassiveRunFactsLedger`: counts kernel requests through a forwarding decorator + board events by cursor, and
  *     emits a verified host summary (`telemetry.host_summary_emitted`) or, when inconsistent, the violations instead.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -214,6 +215,7 @@ describe('production coding swarm emits the passive host summary', () => {
   function engineRuntime(llm: SwarmLlmPort | null) {
     const tel = telemetry(0, 2)
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: ['http://127.0.0.1:9'],
       llm,
       personas: [],

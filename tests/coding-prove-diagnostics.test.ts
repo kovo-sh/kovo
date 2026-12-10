@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -25,8 +25,11 @@ import {
   traceOf,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { barrierQuiescePort } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { enterBarrierLikeTransport, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  barrierQuiescePort,
+  enterBarrierLikeTransport,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
@@ -234,7 +237,7 @@ async function startRecordsFixture() {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${addr.port}`,
     personas: {
       victim: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
@@ -363,7 +366,7 @@ async function startServerActionFixture(publicAction: boolean) {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${addr.port}`,
     personas: {
       victim: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
@@ -461,7 +464,7 @@ async function startAuthStateFixture() {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${addr.port}`,
     personas: {
       owner: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
@@ -569,7 +572,7 @@ async function startValidationFixture() {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${addr.port}`,
     personas: {
       victim: {

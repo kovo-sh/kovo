@@ -71,7 +71,7 @@ test('an unregistered compute pool fails closed as an abort instead of degrading
     ),
     (err: unknown) =>
       err instanceof UntrustedComputeAbortedError &&
-      /No untrusted compute pool registered/.test(err.message),
+      /untrusted compute pool is not registered/.test(err.message),
   )
 })
 
@@ -94,4 +94,17 @@ test('the runtime pool serves discovery tasks from the discovery worker entry an
       /Refusing untrusted compute worker entry/,
     )
   }
+})
+
+test('the discovery worker entry serves document parsing only: the retired grep_source scan kind is refused', async () => {
+  await import('../src/server/runtime/sandbox/untrusted-compute-pool.ts')
+  await assert.rejects(
+    runComputeTask(
+      'grep_source',
+      { canonicalRoot: REPO_ROOT, start: REPO_ROOT, query: 'x' },
+      { timeoutMs: 5_000 },
+      { lane: 'host-compute', workerEntry: DISCOVERY_ENTRY },
+    ),
+    /Unsupported discovery compute task kind: grep_source/,
+  )
 })

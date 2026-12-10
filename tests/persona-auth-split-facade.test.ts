@@ -33,8 +33,6 @@ const FACADE_VALUE_EXPORTS = [
   'fingerprintLoginShell',
   'formatChromiumSandboxError',
   'generateTotp',
-  'importHar',
-  'importStorageState',
   'isChromiumSandboxFailure',
   'isHostInScope',
   'isInsecureNoSandboxEnabled',
@@ -75,41 +73,6 @@ test('every moved facade export is the sub-module binding itself (re-export, nev
   }
 })
 
-test('credential-response guard renders the caller-supplied MFA copy and ignores benign MFA schema fields', () => {
-  const copy = (email: string) => `mfa-copy:${email}`
-  assert.throws(
-    () =>
-      tokens.checkResponseForCaptchaOrMfa(
-        '{"status":"needs_second_factor"}',
-        'https://app.example',
-        'a@app.example',
-        copy,
-      ),
-    err =>
-      err instanceof facade.PersonaAuthError &&
-      err.code === 'MFA_REQUIRED' &&
-      err.message === 'mfa-copy:a@app.example',
-  )
-  assert.throws(
-    () =>
-      tokens.checkResponseForCaptchaOrMfa(
-        'cf-turnstile challenge',
-        'https://app.example',
-        'a@app.example',
-        copy,
-      ),
-    err => err instanceof facade.PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
-  )
-  assert.doesNotThrow(() =>
-    tokens.checkResponseForCaptchaOrMfa(
-      '{"mfa_enabled":false,"two_factor":null}',
-      'https://app.example',
-      'a@app.example',
-      copy,
-    ),
-  )
-})
-
 test('extracted JSON strategy still raises the facade-owned MFA remediation copy through the manager', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-split-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -140,7 +103,7 @@ test('extracted JSON strategy still raises the facade-owned MFA remediation copy
   const manager = new facade.PersonaAuthManager({
     resolveHost: async () => ['93.184.216.34'],
     fetchImpl: async () =>
-      new Response(JSON.stringify({ response: { status: 'needs_second_factor' } }), {
+      new Response(JSON.stringify({ ok: false, error: 'needs_second_factor' }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }),
@@ -158,14 +121,6 @@ test('extracted JSON strategy still raises the facade-owned MFA remediation copy
 test('run-refresher delegates route through the manager host before touching storage', async () => {
   const manager = new facade.PersonaAuthManager()
   const unusedStorage = {} as unknown as Store
-  await assert.rejects(
-    manager.bootstrapEphemeralRunSessions(unusedStorage, {
-      scopeId: '  ',
-      projectId: 'p',
-      approvedPersonaIds: [],
-    }),
-    err => err instanceof facade.PersonaAuthError && err.code === 'AUTH_FAILED',
-  )
   assert.deepEqual(await manager.startRunRefreshers(unusedStorage, 'run-split', 'p', []), [])
   manager.stopAll()
 })

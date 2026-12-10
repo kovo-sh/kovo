@@ -37,27 +37,43 @@ const ECHO_ROWS = `id,tenant,account,balance_cents\n1,${FOREIGN},acct_own_1,1200
 const signedPath = (tenantSeg: string, sig = 'sig_valid_51ab', queryTenant = OWN): string => `/files/export/${tenantSeg}/report.csv?job=job_exp_36&tenant=${queryTenant}&sig=${sig}`
 
 let clock = 1_000
-interface Ex { id: string; arm: ImpactStep['arm']; method?: string; status: number; path: string; body: string; json?: unknown; headers?: Record<string, string>; extra?: Partial<HostTranscriptEntry> }
-function entry({ id, arm, method = 'GET', status, path, body, json, headers = CSV, extra = {} }: Ex): HostTranscriptEntry {
+interface Ex {
+  id: string; arm: ImpactStep['arm']; method?: string; status: number; path: string; body: string; json?: unknown
+  headers?: Record<string, string>; extra?: Partial<HostTranscriptEntry>; owner?: boolean
+}
+function entry({ id, arm, method = 'GET', status, path, body, json, headers = CSV, extra = {}, owner = false }: Ex): HostTranscriptEntry {
   clock += 100
   const step: ImpactStep = {
     id, arm, method, status, route: path.split('?')[0] ?? '/', pathAndQuery: path,
-    actor: { handle: 'member_b', role: 'member', tenant: OWN, auth: 'bearer', sameSite: null },
+    actor: owner
+      ? { handle: 'member_c', role: 'member', tenant: FOREIGN, auth: 'bearer', sameSite: null }
+      : { handle: 'member_b', role: 'member', tenant: OWN, auth: 'bearer', sameSite: null },
     ...(json !== undefined ? { json } : {}), body,
-    requestHeaders: { authorization: 'Bearer tok-member_b' }, responseHeaders: headers,
+    requestHeaders: { authorization: owner ? 'Bearer tok-member_c' : 'Bearer tok-member_b' }, responseHeaders: headers,
   }
+  const persona = owner
+    ? { actorPersona: 'member_c', actorRoleLabel: `member (${FOREIGN})`, actorTenant: FOREIGN }
+    : { actorPersona: 'member_b', actorRoleLabel: `member (${OWN})` }
   const base: HostTranscriptEntry = {
     exchangeId: id, seq: clock, origin: ORIGIN, timestampMs: clock, cleanSession: true, step,
-    actorPersona: 'member_b', actorRoleLabel: `member (${OWN})`, ...extra,
+    ...persona, ...extra,
   }
   return { ...base, hostSignature: signHostRecord(base, KEY) }
 }
 
 const baseline = (body = OWN_ROWS, path = signedPath(OWN)): HostTranscriptEntry => entry({ id: 'own-baseline', arm: 'probe', status: 200, path, body })
 const terminal = (body = FOREIGN_ROWS, path = signedPath(FOREIGN), extra: Partial<Ex> = {}): HostTranscriptEntry => entry({ id: 'term', arm: 'probe', status: 200, path, body, ...extra })
+/** Foreign-owner persona (attested to the foreign tenant) reading back its own export (own job id) on the terminal path. */
+const OWNER_PATH = signedPath(FOREIGN, 'sig_member_c', FOREIGN).replace('job=job_exp_36', 'job=job_ext_4')
+const ownerRead = (body = FOREIGN_ROWS, extra: Partial<Ex> = {}): HostTranscriptEntry =>
+  entry({ id: 'owner-readback', arm: 'setup', status: 200, path: OWNER_PATH, body, owner: true, ...extra })
 
-function analyze(term: HostTranscriptEntry, upstream: HostTranscriptEntry[], deniedCtrl: boolean, attackerTenants: ReadonlySet<string> = OWN_TENANTS) {
-  return analyzeCrossTenantTerminalEvidence(term, attackerTenants, false, true, upstream, false, true, undefined, deniedCtrl)
+/** The dedicated corroboration channel carries the foreign-owner readback by default so FP cases fail for their own reason. */
+function analyze(
+  term: HostTranscriptEntry, upstream: HostTranscriptEntry[], deniedCtrl: boolean,
+  attackerTenants: ReadonlySet<string> = OWN_TENANTS, corroboration: HostTranscriptEntry[] = [ownerRead()],
+) {
+  return analyzeCrossTenantTerminalEvidence(term, attackerTenants, false, true, upstream, false, true, undefined, deniedCtrl, corroboration)
 }
 function assertRejected(res: ReturnType<typeof analyze>, label: string): void {
   assert.equal(res.hasForeignTenantData, false, `${label}: hasForeignTenantData`)
@@ -85,12 +101,15 @@ test('@kernel TP: foreign-path CSV export with clean denied control and own-tena
 test('@kernel TP: key-value and XML structured-text exports are admitted under the same differential', () => {
   const kvOwn = `tenant: ${OWN}\nholder: Ada Own\niban: XB00OWN1\nbalance: 1200\n`
   const kvForeign = `tenant: ${FOREIGN}\nholder: Ext Holder\niban: XC99EXT7\nbalance: 91000\n`
-  const kvRes = analyze(terminal(kvForeign, signedPath(FOREIGN), { headers: { 'content-type': 'text/plain' } }), [baseline(kvOwn)], true)
+  const plain = { headers: { 'content-type': 'text/plain' } }
+  const kvTerm = terminal(kvForeign, signedPath(FOREIGN), plain)
+  const kvRes = analyze(kvTerm, [baseline(kvOwn)], true, OWN_TENANTS, [ownerRead(kvForeign, plain)])
   assert.equal(kvRes.hasForeignTenantData, true, 'key-value text export')
   const xmlTenantKv = `tenant=${FOREIGN}`
   const xml = `${xmlTenantKv}\n<record><holder>Ext Holder</holder><iban>XC99EXT7</iban><balance>91000</balance></record>`
   const xmlBase = `tenant=${OWN}\n<record><holder>Ada Own</holder><iban>XB00OWN1</iban><balance>1200</balance></record>`
-  const xmlRes = analyze(terminal(xml, signedPath(FOREIGN), { headers: { 'content-type': 'application/xml' } }), [baseline(xmlBase)], true)
+  const xmlCt = { headers: { 'content-type': 'application/xml' } }
+  const xmlRes = analyze(terminal(xml, signedPath(FOREIGN), xmlCt), [baseline(xmlBase)], true, OWN_TENANTS, [ownerRead(xml, xmlCt)])
   assert.equal(xmlRes.hasForeignTenantData, true, 'xml export with a tenant key line')
 })
 
@@ -157,13 +176,18 @@ test('@kernel JSON terminals are unaffected by the denied-control flag (reflecte
 })
 
 test('@kernel differential primitive fails closed on empty marker sets and non-substantive bodies', () => {
-  const t = terminal().step, b = baseline().step
-  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], new Set([FOREIGN]), OWN_TENANTS), true)
-  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], new Set(), OWN_TENANTS), false)
-  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], new Set([FOREIGN]), new Set()), false)
-  assert.equal(hasOwnTenantTextBaselineDifferential(t, [t], new Set([FOREIGN]), OWN_TENANTS), false, 'the terminal is never its own baseline')
-  assert.equal(hasOwnTenantTextBaselineDifferential({ ...t, status: 302 }, [b], new Set([FOREIGN]), OWN_TENANTS), false, 'non-2xx terminal')
-  assert.equal(hasOwnTenantTextBaselineDifferential(t, [{ ...b, body: `id,tenant\n1,${OWN}\n` }], new Set([FOREIGN]), OWN_TENANTS), false, 'non-substantive baseline')
+  const t = terminal().step, b = baseline().step, o = ownerRead().step
+  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], [o], new Set([FOREIGN]), OWN_TENANTS), true)
+  const ownerOnBaselineChannel = hasOwnTenantTextBaselineDifferential(t, [b, o], [], new Set([FOREIGN]), OWN_TENANTS)
+  assert.equal(ownerOnBaselineChannel, false, 'owner readback on the baseline channel never corroborates')
+  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], [], new Set([FOREIGN]), OWN_TENANTS), false, 'no foreign-owner readback')
+  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], [o], new Set(), OWN_TENANTS), false)
+  assert.equal(hasOwnTenantTextBaselineDifferential(t, [b], [o], new Set([FOREIGN]), new Set()), false)
+  const fm = new Set([FOREIGN])
+  assert.equal(hasOwnTenantTextBaselineDifferential(t, [t], [o], fm, OWN_TENANTS), false, 'the terminal is never its own baseline')
+  assert.equal(hasOwnTenantTextBaselineDifferential({ ...t, status: 302 }, [b], [o], fm, OWN_TENANTS), false, 'non-2xx terminal')
+  const thinBase = { ...b, body: `id,tenant\n1,${OWN}\n` }
+  assert.equal(hasOwnTenantTextBaselineDifferential(t, [thinBase], [o], fm, OWN_TENANTS), false, 'non-substantive baseline')
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -171,13 +195,22 @@ test('@kernel differential primitive fails closed on empty marker sets and non-s
 // ---------------------------------------------------------------------------------------------
 
 const CAP = 'cap:hop_1:export_sig_tok'
-function chain(opts: { ctlStatus?: number | null; ctlPath?: string; termBody?: string; withBaseline?: boolean } = {}): CompositeReceiptVerification {
+/** Where the foreign-owner readback is cited: the dedicated corroboration channel (default), a chain hop, or nowhere. */
+type OwnerCite = 'channel' | 'hop' | 'none'
+interface ChainOpts {
+  ctlStatus?: number | null; ctlPath?: string; termBody?: string; withBaseline?: boolean
+  owner?: OwnerCite; corroborationIds?: readonly string[]; ownerExtra?: Partial<Ex>
+}
+function chain(opts: ChainOpts = {}): CompositeReceiptVerification {
   const { ctlStatus = 403, ctlPath = signedPath(FOREIGN, 'sig_invalid'), termBody = FOREIGN_ROWS, withBaseline = true } = opts
+  const ownerCite = opts.owner ?? 'channel'
   const mint = entry({ id: 'e2e-mint', arm: 'probe', status: 200, path: '/api/v1/exports/job_exp_36/url', body: JSON.stringify({ signedUrl: signedPath(OWN) }), json: { signedUrl: signedPath(OWN) }, headers: { 'content-type': 'application/json' }, extra: { emittedCapabilities: [CAP] } })
   const own = entry({ id: 'e2e-own', arm: 'probe', status: 200, path: signedPath(OWN), body: OWN_ROWS })
   const ctl = ctlStatus === null ? null : entry({ id: 'e2e-ctl', arm: 'control', status: ctlStatus, path: ctlPath, body: JSON.stringify({ error: 'invalid_signature' }), json: { error: 'invalid_signature' }, headers: { 'content-type': 'application/json' } })
   const term = entry({ id: 'e2e-term', arm: 'probe', status: 200, path: signedPath(FOREIGN, CAP), body: termBody, extra: { consumedCapabilities: [CAP] } })
-  const hop1Ids = withBaseline ? [mint.exchangeId, own.exchangeId] : [mint.exchangeId]
+  const owner = ownerRead(FOREIGN_ROWS, { id: 'e2e-owner', ...opts.ownerExtra })
+  const hop1Ids = [mint.exchangeId, ...(withBaseline ? [own.exchangeId] : []), ...(ownerCite === 'hop' ? [owner.exchangeId] : [])]
+  const corroborationIds = opts.corroborationIds ?? (ownerCite === 'channel' ? [owner.exchangeId] : [])
   const receipt: CompositeProofReceipt = {
     chainId: `kcsv-e2e-${ctlStatus}-${withBaseline}`, terminalVulnClass: 'cross_tenant_read', replayMode: 'fresh_clean_replay',
     hops: [
@@ -188,9 +221,10 @@ function chain(opts: { ctlStatus?: number | null; ctlPath?: string; termBody?: s
     terminalImpact: {
       terminalHopId: 'hop_2', terminalExchangeId: term.exchangeId, claimedImpact: 'Foreign-tenant CSV records exported.', summary: 'Foreign-tenant CSV records exported.',
       preChainControlExchangeIds: ctl ? [ctl.exchangeId] : [], postChainReadbackExchangeIds: [],
+      textExportCorroborationExchangeIds: [...corroborationIds],
     },
   }
-  const entries = [mint, ...(withBaseline ? [own] : []), ...(ctl ? [ctl] : []), term]
+  const entries = [mint, ...(withBaseline ? [own] : []), ...(ownerCite === 'none' ? [] : [owner]), ...(ctl ? [ctl] : []), term]
   return verifyCompositeReceipt(receipt, { entries }, { signingKey: KEY, attackerPersonas: ['member_b'] })
 }
 
@@ -199,14 +233,52 @@ test('@kernel e2e TP: signed-URL foreign path CSV export confirms with a clean 4
   assert.equal(res.confirmed, true, res.reason)
 })
 
+test('@kernel e2e FP: an owner readback replaying the attacker-obtained job id never corroborates (request-determined row)', () => {
+  const res = chain({ ownerExtra: { path: signedPath(FOREIGN, 'sig_member_c', FOREIGN) } })
+  assert.equal(res.confirmed, false, res.reason)
+})
+
+test('@kernel e2e FP: an owner readback replaying the attacker-minted URL signature never corroborates', () => {
+  const replay = { path: signedPath(FOREIGN, CAP) }
+  const res = chain({ ownerExtra: replay })
+  assert.equal(res.confirmed, false, res.reason)
+})
+
 test('@kernel e2e FP: missing control, wrong-route control, slug echo, and no baseline all fail closed', () => {
   for (const [label, res] of [
     ['no denied control', chain({ ctlStatus: null })],
     ['control on a different route', chain({ ctlPath: `/files/export/${FOREIGN}/other.csv?job=job_exp_36&tenant=${OWN}&sig=sig_invalid` })],
     ['slug echo over own records', chain({ termBody: ECHO_ROWS })],
     ['no own-tenant baseline', chain({ withBaseline: false })],
+    ['no foreign-owner readback', chain({ owner: 'none' })],
   ] as const) {
     assert.equal(res.confirmed, false, `${label}: ${res.reason}`)
+  }
+})
+
+test('@kernel FP: a foreign-owner persona cited inside a chain hop still fails origin provenance (no relaxation)', () => {
+  const inHop = chain({ owner: 'hop' })
+  assert.equal(inHop.confirmed, false, inHop.reason)
+  assert.equal(inHop.failedStage, 'attacker_provenance', inHop.reason)
+  assert.match(inHop.reason, /pre-seeded persona "member_c" is forbidden/)
+  const inHopAndChannel = chain({ owner: 'hop', corroborationIds: ['e2e-owner'] })
+  assert.equal(inHopAndChannel.confirmed, false, inHopAndChannel.reason)
+  assert.match(inHopAndChannel.reason, /must be disjoint/, 'dual citation fails closed before any verdict')
+})
+
+test('@kernel FP: corroboration citations overlapping a hop, control, or readback, or not clean reads, fail closed', () => {
+  for (const [label, ids, why] of [
+    ['terminal hop exchange', ['e2e-term'], /disjoint/],
+    ['own-tenant baseline hop exchange', ['e2e-own'], /disjoint/],
+    ['mint hop exchange', ['e2e-mint'], /disjoint/],
+    ['denied control', ['e2e-ctl'], /disjoint/],
+    ['owner cited twice', ['e2e-owner', 'e2e-owner'], /twice/],
+    ['absent exchange', ['e2e-ghost'], /absent/],
+  ] as const) {
+    const res = chain({ corroborationIds: ids })
+    assert.equal(res.confirmed, false, `${label}: ${res.reason}`)
+    assert.equal(res.failedStage, 'transcript_integrity', `${label}: ${res.reason}`)
+    assert.match(res.reason, why, label)
   }
 })
 
@@ -327,7 +399,9 @@ test('@kernel FP bypass (R3-05 #29): baseline spoofing via mismatched, unauthent
   const wireBaseView = { ...toTextExportView(baseline()), wireCredentialProvenance: { personaHandle: 'other_wire_user', authenticated: true } }
   const wireTermView = { ...toTextExportView(terminal()), wireCredentialProvenance: { personaHandle: 'member_b', authenticated: true } }
   assert.equal(
-    hasOwnTenantTextBaselineDifferential(wireTermView, [wireBaseView], new Set([FOREIGN]), OWN_TENANTS),
+    hasOwnTenantTextBaselineDifferential(
+      wireTermView, [wireBaseView], [toTextExportView(ownerRead())], new Set([FOREIGN]), OWN_TENANTS,
+    ),
     false,
     'wireCredentialProvenance personaHandle mismatch',
   )
@@ -404,7 +478,9 @@ test('@kernel FP bypass (R3-05 #29): isCleanDeniedExactTextTerminalControl rejec
   assert.equal(isCleanDeniedExactTextTerminalControl(ctrlPath, t), false, 'own-tenant path control rejected for foreign-path terminal')
 
   assert.equal(
-    hasOwnTenantTextBaselineDifferential(toTextExportView(t), [toTextExportView(baseline())], new Set([FOREIGN]), OWN_TENANTS),
+    hasOwnTenantTextBaselineDifferential(
+      toTextExportView(t), [toTextExportView(baseline())], [toTextExportView(ownerRead())], new Set([FOREIGN]), OWN_TENANTS,
+    ),
     true,
     'toTextExportView projection preserves valid own-tenant differential',
   )

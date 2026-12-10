@@ -3,7 +3,7 @@
  *   1. sandbox `kovo.ws` carries a script-composed `graphql-transport-ws` conversation through the real
  *      `RequestBroker.probeWebsocket` (vault persona auth, same-origin Origin, script-offered subprotocol),
  *      substitutes mint handles on egress and scrubs minted secrets + persona credentials on ingress;
- *   2. the production `createKovoScanRuntime` wiring serves `kovo.ws` end to end (persona auth from the
+ *   2. the production `createSeamScanRuntime` wiring serves `kovo.ws` end to end (persona auth from the
  *      runtime jar, pinned egress, credential scrubbing); off-scope / malformed requests and a missing
  *      port fail closed before any dial. The host never synthesizes GraphQL frames: a dialect name is just a
  *      raw subprotocol offer.
@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
@@ -270,12 +270,11 @@ test('kovo.ws carries a script-composed graphql-transport-ws conversation with p
   }
 })
 
-test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and portless requests fail closed', async () => {
+test('the in-process seam wires kovo.ws end to end; off-scope, malformed and portless requests fail closed', async () => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const lb = await startGraphqlWsLoopback()
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: lb.origin,
-    runId: 'run-c38-runtime',
     personas: {
       alice: { headers: { Authorization: `Bearer ${BEARER}` }, tenant: 't1', role: 'user' },
     },
@@ -313,17 +312,15 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
       offScope: 'off_scope',
       badSubprotocol: 'refused',
     })
-    // Persona auth comes from the runtime persona wire; Origin is host-pinned same-origin.
+    // Persona auth comes from the seam's vault persona; Origin is host-pinned same-origin.
     assert.equal(lb.upgrades[0]?.authorization, `Bearer ${BEARER}`)
     assert.equal(lb.upgrades[0]?.origin, lb.origin)
     assert.equal(lb.upgrades.length, 1, 'the off-scope / invalid-subprotocol requests never dialed')
     const counters = rt.counters()
-    assert.equal(counters['broker.ws_exchanges'], 1)
-    // The broker pipeline's subprotocol validation refuses (and audits) before the dial.
-    assert.equal(counters['broker.ws_denied'], 1)
+    assert.equal(counters['coding_prove.ws.calls'], 3)
     assert.equal(counters['coding_prove.ws.off_scope'], 1)
   } finally {
-    rt.dispose()
+    await rt.dispose()
     await lb.close()
   }
 

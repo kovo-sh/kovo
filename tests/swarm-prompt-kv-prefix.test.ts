@@ -107,7 +107,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
     ]
     for (const [field, make] of drops) {
       assert.throws(
-        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target, 'child'),
+        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target, 'child_verify'),
         new RegExp(`missing required worker facts: ${field.replace('.', '\\.')}$`),
         field,
       )
@@ -129,7 +129,7 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
   const child = buildWorkerSystemPrompt(
     runtime('http://a.test', 'pa', ['bola'], true),
     'http://a.test/',
-    'child',
+    'child_verify',
   )
 
   test('the byte-identical static head includes the Script API and Root progress fields', () => {

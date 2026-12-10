@@ -5,7 +5,6 @@ import type { CanaryHit } from './canary-broker-types.ts'
 
 export const tokenPattern = /kovo-canary-[a-f0-9]{24}/i
 export const secondOrderPattern = /gn2o_[a-f0-9]{8,16}/i
-export const secondOrderGlobalPattern = /gn2o_[a-f0-9]{8,16}/gi
 
 export function normalizeIncomingHeaders(headers: IncomingHttpHeaders): Record<string, string> {
   const out: Record<string, string> = {}

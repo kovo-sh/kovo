@@ -646,13 +646,14 @@ describe('M4 operational hardening (formerly v7-m4-ops)', () => {
         body: 'Rate limited by Cloudflare WAF',
         durationMs: 22,
       })
-      // 3. prod_readonly_skipped event
-      storage.event(gappy.runId, 'scope.denied', 'Mutation refused by prod_readonly environment policy.', {
+      // 3. prod_readonly_skipped: the persisted broker.denied audit shape (real path pinned in
+      // tests/prod-readonly-coverage-gap-contract.test.ts)
+      storage.event(gappy.runId, 'broker.denied', 'Mutation refused by prod_readonly environment policy.', {
         origin: appOrigin,
-        code: 'readonly_environment',
+        reasonCode: 'readonly_environment',
       })
-      // 4. oob_unreachable event
-      storage.event(gappy.runId, 'oob.relay_failed', 'OOB canary relay unreachable from target network.', {
+      // 4. oob_unreachable: canary relay stage fault
+      storage.event(gappy.runId, 'canary.stage_degraded', 'OOB canary relay unreachable from target network.', {
         origin: appOrigin,
       })
       // 5. uncovered_routes: discovered endpoint with zero exchanges
