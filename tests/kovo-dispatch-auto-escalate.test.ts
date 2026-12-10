@@ -126,6 +126,9 @@ function makeRepo(behavior: { claude: string; codex: string }) {
     FAKE_CODEX_LOG: join(root, 'codex.log'),
     FAKE_AGY_LOG: join(root, 'agy.log'),
     KOVO_COMPUTE_POOL: 'local',
+    // --test-isolation=none sets no NODE_TEST_CONTEXT: never share the operator's pool-leases ledger (a saturated
+    // host's live leases + each hop's own POOL_COOLDOWN lease would stall every escalation hop at POOL_FLOOR).
+    KOVO_POOL_LEASES_OFF: '1',
     KOVO_STATE_DIR: state,
     KOVO_DISPATCH_LOG_DIR: join(state, 'logs'),
     KOVO_DISPATCH_TRANSIENT_RETRY_MS: '0',
