@@ -10,6 +10,7 @@
  *   review_started { reviewId, base, head, landed }   (merge-batch parent, before the detached spawn)
  *   review_done    { reviewId, verdict, findings, openP0 }
  *   review_error   { reviewId, reason }               (crash, timeout, unparsable/degraded review, spawn failure)
+ *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -58,7 +59,18 @@ export interface ReviewEventRecord {
   findings?: number
   openP0?: number
 }
-export type LedgerRecord = FindingRecord | CloseRecord | ReviewEventRecord
+/** Every intentional post-merge review skip path (merge-batch + startPostMergeReview). */
+export type ReviewSkipReason = 'premerge_notes' | 'opus_disabled' | 'no_prod_files'
+export interface ReviewSkippedRecord {
+  kind: 'review_skipped'
+  reviewId: string
+  base: string
+  head: string
+  landed: string[]
+  reason: ReviewSkipReason
+  ts: string
+}
+export type LedgerRecord = FindingRecord | CloseRecord | ReviewEventRecord | ReviewSkippedRecord
 
 export const resolveStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
   env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
@@ -123,6 +135,8 @@ export function foldLedger(records: readonly LedgerRecord[]): {
     } else if (r.kind === 'close') {
       const f = findings.get(r.id)
       if (f) Object.assign(f, { status: 'closed', closedBy: r.by, closedAt: r.ts })
+    } else if (r.kind === 'review_skipped') {
+      continue // no review ran: coverage only (findReviewGaps), never a pending/done/error review
     } else {
       const cur = reviews.get(r.reviewId) ?? {
         reviewId: r.reviewId,

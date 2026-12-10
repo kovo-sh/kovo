@@ -15,10 +15,15 @@ import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import * as pmr from '../scripts/lib/post-merge-review.mts'
+import { collectSilentFailures } from '../scripts/lib/merge-queue-silent-failures.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
-const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
+const MERGE_BATCH = join(ROOT, 'scripts', 'merge-batch.mjs')
+const mb = await import(pathToFileURL(MERGE_BATCH).href)
+const queue = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+)
 
 const GIT_ENV = {
   ...process.env,
@@ -250,6 +255,93 @@ describe('post-merge review: failures are review_error records', () => {
     )
     const docs = setup(t, { 'agents/x': { 'docs/x.md': '# x\n' } })
     assert.equal(pmr.startPostMergeReview(range(docs)).skipped, 'no_prod_files')
+    const [skip] = ledger.readLedger(ledger.ledgerPath(docs.stateDir)).records
+    assert.deepEqual(skip?.kind === 'review_skipped' && [skip.reason, skip.landed], [
+      'no_prod_files',
+      ['agents/x'],
+    ])
+  })
+})
+
+/** Every intentional skip is ledgered `review_skipped`, so `--status` never reports it as a silent gap. */
+describe('post-merge review: intentional skips are ledgered, not silent gaps', () => {
+  const skips = (stateDir: string) =>
+    ledger
+      .readLedger(ledger.ledgerPath(stateDir))
+      .records.flatMap(r => (r.kind === 'review_skipped' ? [[r.reason, r.landed]] : []))
+  const gapsFor = (stateDir: string, branches: string[]) =>
+    collectSilentFailures({
+      stateDir,
+      repo: '/nonexistent',
+      base: 'main',
+      entries: branches.map(branch => ({
+        branch,
+        sha: 'a'.repeat(40),
+        state: 'landed',
+        status: 'MERGED',
+        reason: '',
+        updatedAt: new Date().toISOString(),
+      })),
+      queueLock: { held: false, ownerPid: null },
+      nowMs: Date.now(),
+      git: args => ({ ok: true, out: args[0] === 'rev-list' ? '0' : '', err: '' }),
+      consumerTable: () => [],
+      dispatchTable: () => [],
+      claimHeld: () => false,
+    }).postMergeReviewGaps.map(g => g.branch)
+
+  test('premerge-notes landing: review_skipped written, no review started, no gap', async t => {
+    const env = setup(t, { 'agents/feat': { 'src/feature.ts': 'export const f = 1\n' } })
+    const sha = env.git('rev-parse', 'agents/feat')
+    const note = queue.formatPremergeReviewNote({
+      verdict: 'PASS',
+      tree: env.git('rev-parse', 'agents/feat^{tree}'),
+      base: env.git('rev-parse', 'main'),
+      reviewer: 'claude-opus-5-5',
+    })
+    env.git('notes', `--ref=${queue.PREMERGE_NOTES_REF}`, 'add', '-f', '-m', note, sha)
+    const { s, starts } = await batch(env, ['agents/feat'], async () => ({ verdict: 'PASS' }))
+    assert.deepEqual(
+      [s.merged, starts, s.postMergeReview?.skipped],
+      [['agents/feat'], 0, 'premerge_notes'],
+    )
+    assert.deepEqual(skips(env.stateDir), [['premerge_notes', ['agents/feat']]])
+    assert.deepEqual(gapsFor(env.stateDir, ['agents/feat', 'agents/unrecorded']), [
+      'agents/unrecorded',
+    ])
+  })
+
+  test('opus disabled (real merge-batch process): review_skipped opus_disabled, no gap', t => {
+    const env = setup(t, { 'agents/feat': { 'src/feature.ts': 'export const f = 1\n' } })
+    const r = spawnSync(
+      process.execPath,
+      [MERGE_BATCH, 'agents/feat', '--remote-gate', 'off', '--json'],
+      {
+        cwd: env.repo,
+        encoding: 'utf8',
+        timeout: 15_000, // hang ceiling only; typical run ~2.5s
+        env: {
+          ...GIT_ENV,
+          KOVO_TMPDIR: env.stateDir,
+          KOVO_GATE_STATE_DIR: env.stateDir,
+          KOVO_STATE_DIR: env.stateDir,
+          KOVO_GATE_CACHE_BYPASS: '1',
+          KOVO_MERGE_BATCH_GATE_CMD: 'true',
+          KOVO_NO_OPUS_REVIEW: '1',
+          KOVO_MERGE_AUTO_PUSH: '0',
+          KOVO_MERGE_AUTO_SYNC_FARM: '0',
+        },
+      },
+    )
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(env.git('rev-parse', 'main'), env.git('rev-parse', 'agents/feat'))
+    assert.deepEqual(skips(env.stateDir), [['opus_disabled', ['agents/feat']]])
+    assert.deepEqual(gapsFor(env.stateDir, ['agents/feat']), [])
+  })
+
+  test('a landing with no ledger record at all stays a gap', t => {
+    const env = setup(t, {})
+    assert.deepEqual(gapsFor(env.stateDir, ['agents/feat']), ['agents/feat'])
   })
 })
 
