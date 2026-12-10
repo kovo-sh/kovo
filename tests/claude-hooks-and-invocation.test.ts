@@ -70,7 +70,7 @@ describe('claude-hooks PreToolUse (Bash) in a linked worker worktree', () => {
       'x=$(cd . && git checkout main)',
       'eval "git push"',
       'cat <<EOF\n$(git push)\nEOF',
-      "cat <<'EOF' && echo \"$(git stash)\"\nliteral\nEOF",
+      'cat <<\'EOF\' && echo "$(git stash)"\nliteral\nEOF',
     ]) {
       const r = bash(command)
       assert.equal(r.code, 2, command)
@@ -96,7 +96,7 @@ describe('claude-hooks PreToolUse (Bash) in a linked worker worktree', () => {
       'git --git-dir=.git log -1',
       'echo "$(git rev-parse HEAD)"',
       "python3 - <<'EOF'\nprint('echo \"$(git stash)\" `git push`')\nEOF",
-      "cat <<-\"EOF\" > f.txt\n\techo \"$(git push)\"\n\tEOF\ngit status",
+      'cat <<-"EOF" > f.txt\n\techo "$(git push)"\n\tEOF\ngit status',
       'cat <<< "git push"',
     ]) {
       const r = bash(command)
@@ -106,7 +106,11 @@ describe('claude-hooks PreToolUse (Bash) in a linked worker worktree', () => {
 
   it('never blocks the unmarked main checkout (orchestrator owns push/merge) and fails open on malformed stdin', () => {
     assert.equal(bash('git push origin main', mainRepo).code, 0)
-    assert.equal(bash('git push origin main', mainRepo, '0').code, 0, 'only KOVO_WORKER_GUARD=1 arms it')
+    assert.equal(
+      bash('git push origin main', mainRepo, '0').code,
+      0,
+      'only KOVO_WORKER_GUARD=1 arms it',
+    )
     const r = spawnSync(process.execPath, [HOOKS, 'PreToolUse'], {
       input: '{not json',
       encoding: 'utf8',

@@ -186,7 +186,7 @@ function heredocAt(command: string, at: number): Heredoc | null {
   if (!m || nl < 0) return null
   const delim = m[2].replace(/['"\\]/g, '')
   const doc = { tail: command.slice(at + m[0].length, nl), quoted: delim !== m[2] }
-  for (let start = nl + 1; start <= command.length; ) {
+  for (let start = nl + 1; start <= command.length;) {
     const lineEnd = command.indexOf('\n', start) < 0 ? command.length : command.indexOf('\n', start)
     const line = command.slice(start, lineEnd)
     if ((m[1] ? line.replace(/^\t+/, '') : line) === delim)
@@ -312,7 +312,8 @@ export function preToolUse(
   const command = input.tool_input?.command
   if (typeof command !== 'string' || !command.trim()) return { exitCode: 0 }
   const reason = classifyCommand(command, git)
-  if (!reason || (env[WORKER_GUARD_ENV] !== '1' && !git().isLinkedWorktree())) return { exitCode: 0 }
+  if (!reason || (env[WORKER_GUARD_ENV] !== '1' && !git().isLinkedWorktree()))
+    return { exitCode: 0 }
   return { exitCode: BLOCK_EXIT_CODE, stderr: `[kovo-hooks] blocked: ${reason}\n` }
 }
 
