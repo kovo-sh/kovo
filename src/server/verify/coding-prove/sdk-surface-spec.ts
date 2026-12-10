@@ -237,6 +237,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
       'Promise<Array<KovoMatrixCell<P, V, Awaited<R>>>>',
     'fn(persona, value) for every combination, started at once; one settled cell each (never rejects per cell).',
   ),
+  storedCompute: member(
+    '<C>(opts: KovoStoredComputeOptions<C>) => Promise<KovoStoredComputeResult>',
+    '`compute_expr` stored mode in kernel order (submit with `--mode stored`): mints two host math challenges, then',
+    'baseline render (`baselineRead()`, else `read(undefined)`) > `store(benign)` + `read` > `store(exprA)` + `read`',
+    '> `store(exprB)` + `read`. `read(created)` gets what `store` returned (id-allocating routes work); every `read` /',
+    "`baselineRead` request is tagged `role: 'afterRead'`. `read` must await exactly one request.",
+  ),
   state: {
     type: 'KovoState',
     doc: ['Absent in explore rounds without a scratch dir.'],
@@ -404,6 +411,20 @@ type KovoMatrixCell<P, V, R> =
 interface KovoState {
   get(key: string): unknown; set(key: string, value: unknown): void; del(key: string): boolean
   keys(): string[]; all(): Record<string, unknown>
+}
+
+/** \`kovo.storedCompute\` callbacks: \`store\` sends the host handle \`value\` and returns what \`read\` needs. */
+interface KovoStoredComputeOptions<C> {
+  store: (value: KovoMintHandle) => C | Promise<C>
+  read: (created: C | undefined) => unknown
+  /** Baseline render before any store (id-allocating routes: read an existing object). */
+  baselineRead?: () => unknown
+  openDelim?: string; closeDelim?: string; mode?: KovoProveMode
+}
+
+/** Each render callback's own return value, in kernel order. */
+interface KovoStoredComputeResult {
+  readonly baseline: unknown; readonly control: unknown; readonly challengeA: unknown; readonly challengeB: unknown
 }
 
 /** An exchangeId or a \`kovo.http\` response of this round. */

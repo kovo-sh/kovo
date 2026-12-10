@@ -40,7 +40,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
-import { roundMintApi } from './prove-host-mints.ts'
+import { mintMathChallenge, roundMintApi } from './prove-host-mints.ts'
+import { activeStoredComputePhase, kovoStoredComputeApi } from './prove-stored-compute.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
@@ -95,13 +96,11 @@ export function openRoundSandbox(
   const http = (...args: unknown[]) =>
     callGate(async () => {
       const call = normalize(...args)
-      const recorded = await dispatchExchange(
-        core,
-        state,
-        call.persona,
-        call.req,
-        call.followRedirects,
-      )
+      // Inside a `kovo.storedCompute` phase: the phase's role tag wins and the exchange is recorded on the phase.
+      const phase = activeStoredComputePhase()
+      const req = phase?.role ? { ...call.req, role: phase.role } : call.req
+      const recorded = await dispatchExchange(core, state, call.persona, req, call.followRedirects)
+      phase?.recorded.push(recorded)
       // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
       const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
       return frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
@@ -139,6 +138,12 @@ export function openRoundSandbox(
       custody: roundBrowserCustody(state, core.targetOrigin),
     }),
     matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
+    storedCompute: kovoStoredComputeApi({
+      gate: op => callGate(op),
+      mintMath: opts =>
+        mintMathChallenge(core, state, usedPlaintexts, { ...opts, mode: opts.mode ?? input.mode }),
+      onCounter: core.onCounter,
+    }),
     ...roundStateApi(round, io, {
       snapshot: input.stateSnapshot ?? EMPTY_STATE_SNAPSHOT,
       // The realm exists before any script (and so any `kovo.state` call) runs.
