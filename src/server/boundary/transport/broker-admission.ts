@@ -387,6 +387,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         grant,
         origin,
         {
+          reasonCode: decision.reasonCode,
           reason: decision.reason,
           method: decision.normalizedMethod,
           path: req.pathAndQuery,
@@ -521,6 +522,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           grant,
           originForAudit,
           {
+            reasonCode: err.code,
             reason,
             ...(auditContext?.method ? { method: auditContext.method } : {}),
             ...(auditContext?.path ? { path: auditContext.path } : {}),

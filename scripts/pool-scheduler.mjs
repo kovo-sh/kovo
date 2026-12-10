@@ -362,7 +362,7 @@ export function resolveProfile(jobKind) {
 /** gates alone may admit into (down to 8%), so finished work drains to main instead of queueing behind new coders. */
 export const STANDARD_ADMISSION_RATIO = 0.22
 export const GATE_PRIORITY_ADMISSION_RATIO = 0.08
-export const GATE_PRIORITY_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate'])
+export const GATE_PRIORITY_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate', 'preflight-review'])
 
 /** The admission floor of one job kind (a resolved profile object has no kind: standard tier). */
 export function admissionFloor(jobKind) {

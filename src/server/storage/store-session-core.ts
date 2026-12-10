@@ -9,6 +9,7 @@ import { and, eq } from 'drizzle-orm'
 import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
+import { RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { DbContext } from './db-context.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
@@ -229,7 +230,7 @@ export abstract class StoreSessionCore {
       .from(tables.runs)
       .where(and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.workspace.id)))
       .get()
-    if (!run) throw new Error('Run not found.')
+    if (!run) throw new RunNotFoundError()
     return run
   }
 

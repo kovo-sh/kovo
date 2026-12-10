@@ -187,6 +187,7 @@ function makePageGateInput(
     routeExclusiveVerified: true,
     targetSubject: 'org_set_1',
     actorSubject: 'u_member3',
+    actorCustody: ['member@example.test'],
     ...opts.premiseOverrides,
   }
   return {
@@ -325,6 +326,7 @@ function makeSiblingEntityInput(
     probeEffectRank: 1,
     entityId: 'p_owner_99',
     actorSubject: 'u_member3',
+    actorCustody: ['member@example.test'],
     ...opts.premiseOverrides,
   }
   return {
@@ -943,8 +945,9 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope A: canonical read covers write
   assert.equal(sibContradict.confirmed, false)
   assert.equal(sibContradict.rejectedBy, 'sibling_witness_not_authz_denied')
 
-  // Non-403 statuses MUST all fail closed with sibling_witness_not_authz_denied.
-  for (const status of [400, 401, 404, 405, 409, 422, 429, 500]) {
+  // Non-403 statuses MUST all fail closed with sibling_witness_not_authz_denied. A wire 401 is a denial witness only
+  // under the five C49 guards (pinned in tests/rbac-401-denial-witness-kernel.test.ts).
+  for (const status of [400, 404, 405, 409, 422, 429, 500]) {
     const r = evaluateIntraTenantRbac(
       makeSiblingEntityInput({
         memberSib: ex({
@@ -1009,6 +1012,7 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       probeEffectRank: 1,
       sharedScopeIds: ['env_1'],
       actorSubject: 'u_member3',
+      actorCustody: ['member@example.test'],
     },
     privilegedControlExchange: ownerEx({
       exchangeId: 'priv',
@@ -1110,6 +1114,7 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       sibEffectRank: 0,
       probeEffectRank: 1,
       actorSubject: 'u_member3',
+      actorCustody: ['member@example.test'],
       ...(routeModuleId !== undefined ? { routeModuleId } : {}),
     },
     privilegedControlExchange: ownerEx({
@@ -1243,6 +1248,7 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       probeEffectRank: 1,
       routeModuleId: 'ById',
       actorSubject: 'u_member3',
+      actorCustody: ['member@example.test'],
     },
     transcript: [
       ownerEx({
@@ -1308,6 +1314,7 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       sibEffectRank: 0,
       probeEffectRank: 1,
       actorSubject: 'u_member3',
+      actorCustody: ['member@example.test'],
     },
     privilegedControlExchange: ownerEx({
       exchangeId: 'priv',
@@ -1491,6 +1498,8 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
         status: 200,
         responseJson: { data: { userId: 'u_member3' } },
       }),
+      // C50: an email-less session read binds via the provisioning owner-id custody anchor (never key names).
+      premiseOverrides: { actorCustody: ['u_member3'] },
     }),
   )
   assert.equal(
@@ -1530,8 +1539,25 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
       ],
     }),
   )
-  assert.equal(conflictingSelfSweep.confirmed, false)
-  assert.equal(conflictingSelfSweep.rejectedBy, 'sibling_entity_not_bound_by_probe')
+  // C50: an unanchored same-credential read is no identity conflict; its singleton fields join the self set instead, so
+  // a probe naming one fails closed while a probe on the owner entity still confirms.
+  assert.equal(conflictingSelfSweep.confirmed, true, `${conflictingSelfSweep.rejectedBy}`)
+  const shadowSelfProbe = evaluateIntraTenantRbac(
+    makeSiblingEntityInput({
+      extraTranscript: [
+        ex({
+          exchangeId: 'member_profile_conflict',
+          seq: 10,
+          method: 'GET',
+          path: '/api/account',
+          status: 200,
+          responseJson: { userId: 'p_owner_99' },
+        }),
+      ],
+    }),
+  )
+  assert.equal(shadowSelfProbe.confirmed, false)
+  assert.equal(shadowSelfProbe.rejectedBy, 'sibling_entity_not_bound_by_probe')
 
   // P1: Scope B sub-resource create POST /api/projects/prj_1/tickets fails closed (non-canonical item route + multi-key minted ID + ID-less body).
   const makeScopeB = (opts: {
@@ -1573,6 +1599,7 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
         sibEffectRank: 0,
         probeEffectRank: opts.probeEffectRank ?? 1,
         actorSubject: 'u_member3',
+        actorCustody: ['member@example.test'],
       },
       privilegedControlExchange: ownerEx({
         exchangeId: 'priv',

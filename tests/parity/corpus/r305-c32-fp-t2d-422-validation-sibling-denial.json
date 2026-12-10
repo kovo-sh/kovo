@@ -164,7 +164,8 @@
           "sibEffectRank": 1,
           "probeEffectRank": 1,
           "entityId": "p_owner_99",
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",
@@ -300,7 +301,8 @@
           "sibEffectRank": 0,
           "probeEffectRank": 1,
           "entityId": "p_owner_99",
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",

@@ -1,48 +1,29 @@
 /**
- * Bounded Docker Compose YAML parser (v6 Phase 4, LabRunner cleanup).
+ * Docker Compose document parser (v6 Phase 4, LabRunner cleanup).
  *
- * The v5 LabRunner parsed Compose with indentation-sensitive regexes that silently mis-parsed
- * anchors, aliases, flow collections, merge keys, block scalars and `${VAR}` interpolation. This
- * module replaces that with a real, dependency-free parser for a deliberately bounded YAML subset:
+ * YAML structure (anchors, aliases, merge keys, flow collections, block scalars, quoting) is delegated to the
+ * YAML 1.2 engine via `core/compose/compose-parse-yaml.ts`, which bounds size, depth and alias expansion and fails
+ * closed with `ComposeParseError`. This module owns `${VAR}` interpolation (explicit env maps only, never host
+ * `process.env`) and the top-level Compose shape. Security decisions (privileged, host ports, bind mounts,
+ * non-root user, env keys) stay in `lab-runner.ts`; this module is purely structural and never emits container argv.
  *
- *   - block mappings / block sequences (spaces only, no tab indentation)
- *   - flow sequences `[a, b]` and flow mappings `{a: b}`
- *   - single/double quoted scalars with escapes
- *   - block scalars (`|`, `>`, with `-`/`+` chomping)
- *   - anchors (`&name`), aliases (`*name`) and merge keys (`<<`)
- *   - `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?err}`, `${VAR?err}` interpolation
- *
- * Anything outside that subset is rejected with an explicit `ComposeParseError` instead of being
- * guessed at. Security decisions (privileged, host ports, bind mounts, non-root user, env keys)
- * stay in `lab-runner.ts`; this module is purely structural and never emits container argv.
- *
- * Defensive QA note: this parser is used to sanitize *local-lab* fixture stacks only. It is
- * intentionally strict so an unsupported construct fails closed rather than launching a
- * mis-modelled stack.
+ * Defensive QA note: this parser is used to sanitize *local-lab* fixture stacks only. It is intentionally strict
+ * so an unsupported construct fails closed rather than launching a mis-modelled stack.
  */
 
 import { createHash } from 'node:crypto'
 import type { ComposeParseOptions, ParsedComposeDocument } from './core/compose/compose-parse-types.ts'
 import { ComposeParseError } from './core/compose/compose-parse-types.ts'
-import { isPlainMapping, prepareLines } from './core/compose/compose-parse-lines.ts'
 import {
-  MAX_ANCHORS,
+  MAX_COLLECTION_ITEMS,
   MAX_COMPOSE_LINES,
   MAX_EXPANDED_NODES,
-  MAX_FLOW_ITEMS,
   MAX_SCALAR_LENGTH,
   MAX_SERVICE_COUNT,
   MAX_YAML_DEPTH,
 } from './core/compose/compose-parse-limits.ts'
-import { YamlSubsetParser } from './core/compose/compose-parse-yaml.ts'
-import {
-  ensureStringScalar,
-  normalizeService,
-  REJECTED_TOP_LEVEL_KEYS,
-  TOP_LEVEL_KEYS,
-} from './core/compose/compose-parse-normalize.ts'
-
-import { validateOciImageReference } from './core/compose/compose-parse-oci.ts'
+import { isPlainMapping, loadComposeYaml } from './core/compose/compose-parse-yaml.ts'
+import { ensureStringScalar, normalizeService, TOP_LEVEL_KEYS } from './core/compose/compose-parse-normalize.ts'
 
 export { ComposeParseError } from './core/compose/compose-parse-types.ts'
 export { validateOciImageReference } from './core/compose/compose-parse-oci.ts'
@@ -59,10 +40,6 @@ export type {
 
 const MAX_COMPOSE_BYTES = 262_144
 const MAX_INTERPOLATION_DEPTH = 16
-
-export function isValidOciImageReference(image: unknown): boolean {
-  return validateOciImageReference(image).ok
-}
 
 // ---------------------------------------------------------------------------
 // `${VAR}` interpolation
@@ -228,24 +205,11 @@ export function synthesizeComposeEnv(input: {
   return { env, fromExample, synthesized }
 }
 
-function interpolateTree(value: unknown, env: Record<string, string | undefined>): unknown {
-  if (typeof value === 'string') return interpolateComposeString(value, env)
-  if (Array.isArray(value)) return value.map(entry => interpolateTree(entry, env))
-  if (isPlainMapping(value)) {
-    const out: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(value)) out[key] = interpolateTree(entry, env)
-    return out
-  }
-  return value
-}
-
-/** Parse the bounded YAML subset into plain JS values (exported for parser tests). */
+/** Load one Compose YAML document into plain JS values with `${VAR}` interpolation applied to string values. */
 export function parseYamlSubset(yamlText: string, options: { env?: Record<string, string | undefined>; maxBytes?: number } = {}): unknown {
-  const lines = prepareLines(yamlText, options.maxBytes ?? MAX_COMPOSE_BYTES)
-  const parsed = new YamlSubsetParser(lines).parseRoot()
   const explicitEnv: Record<string, string | undefined> =
     options.env && options.env !== process.env ? options.env : {}
-  return interpolateTree(parsed, explicitEnv)
+  return loadComposeYaml(yamlText, options.maxBytes ?? MAX_COMPOSE_BYTES, text => interpolateComposeString(text, explicitEnv))
 }
 
 /**
@@ -259,9 +223,6 @@ export function parseComposeDocument(yamlText: string, options: ComposeParseOpti
 
   for (const key of Object.keys(root)) {
     if (key.startsWith('x-')) continue
-    if (REJECTED_TOP_LEVEL_KEYS.has(key)) {
-      throw new ComposeParseError(`unsupported top-level compose key "${key}"`)
-    }
     if (!TOP_LEVEL_KEYS.has(key)) {
       throw new ComposeParseError(`unsupported top-level compose key "${key}"`)
     }
@@ -304,15 +265,11 @@ export function parseComposeDocument(yamlText: string, options: ComposeParseOpti
   return document
 }
 
-/** Synchronous alias for `parseComposeDocument`; untrusted ingestion should prefer `parseComposeInWorker`. */
-export const parseCompose = parseComposeDocument
-
 export const COMPOSE_PARSER_LIMITS = {
   maxBytes: MAX_COMPOSE_BYTES,
   maxLines: MAX_COMPOSE_LINES,
   maxDepth: MAX_YAML_DEPTH,
-  maxAnchors: MAX_ANCHORS,
-  maxFlowItems: MAX_FLOW_ITEMS,
+  maxCollectionItems: MAX_COLLECTION_ITEMS,
   maxScalarLength: MAX_SCALAR_LENGTH,
   maxExpandedNodes: MAX_EXPANDED_NODES,
 } as const

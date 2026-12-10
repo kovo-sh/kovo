@@ -106,11 +106,11 @@ const skippedDirNames = new Set([
 
 /** Lowercased basenames `parseDependenciesFromFile` dispatches to an authoritative SCA parser. */
 const dependencyFileParsers: ReadonlyMap<string, (text: string, warnings: string[], label: string) => RepoDependency[]> = new Map([
-  ['package.json', (text, warnings, label) => toRepoDeps('npm', parsePackageJson(text, warnings, label)?.exact ?? [], label)],
+  ['package.json', (text, warnings, label) => toRepoDeps('npm', parsePackageJson(text, warnings, label), label)],
   ['package-lock.json', (text, warnings, label) => toRepoDeps('npm', parsePackageLock(text, warnings, label), label)],
-  ['pnpm-lock.yaml', (text, _warnings, label) => toRepoDeps('npm', parsePnpmLock(text, '.'), label)],
+  ['pnpm-lock.yaml', (text, _warnings, label) => toRepoDeps('npm', parsePnpmLock(text), label)],
   ['yarn.lock', (text, _warnings, label) => toRepoDeps('npm', parseYarnLock(text), label)],
-  ['requirements.txt', (text, _warnings, label) => toRepoDeps('PyPI', parseRequirements(text, false), label)],
+  ['requirements.txt', (text, _warnings, label) => toRepoDeps('PyPI', parseRequirements(text), label)],
   ['pyproject.toml', (text, _warnings, label) => toRepoDeps('PyPI', parsePyproject(text), label)],
   ['poetry.lock', (text, _warnings, label) => toRepoDeps('PyPI', parsePoetryLock(text), label)],
   ['uv.lock', (text, _warnings, label) => toRepoDeps('PyPI', parsePoetryLock(text), label)],

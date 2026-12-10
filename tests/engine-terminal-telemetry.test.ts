@@ -8,6 +8,7 @@
  *   - `PassiveRunFactsLedger` always emits stop reason, spend, workers stopped and the terminal facts;
  *   - the funnel ledger reports PK collisions and real SQLite `changes`.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -213,6 +214,7 @@ describe('coordinator host summary survives every exit', () => {
   function coordinatorRuntime(flush: () => Promise<void>, runId: string) {
     const counters: Record<string, number> = {}
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       runId,
       allowedOrigins: ['http://127.0.0.1:9'],
       llm: null,

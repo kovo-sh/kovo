@@ -13,6 +13,7 @@
  *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
  *     `parallel_tool_calls: true` on tool-bearing requests.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -113,6 +114,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
   const repoRoot = mkdtempSync(join(tmpdir(), 'kovo-cutover-repo-'))
   roots.push(repoRoot)
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c44-cutover',
     allowedOrigins: [ORIGIN],
     llm,
@@ -234,7 +236,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
     const children = seen.filter(s => !isRoot(s.id))
     assert.deepEqual([...new Set(children.map(s => s.id))], ['w1'], 'one child served')
-    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child')
+    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_verify')
     for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
       assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)
@@ -364,7 +366,7 @@ describe('coding-swarm cutover static guards (src/)', () => {
     const worker = files.find(f => f.p.endsWith('engine/coding-swarm/worker-loop.ts'))!
     assert.match(
       worker.body,
-      /this\.systemPrompt = buildWorkerSystemPrompt\(o\.rt, o\.target, o\.role\.kind\)/,
+      /this\.systemPrompt = buildWorkerSystemPrompt\(o\.rt, o\.target, sessionKindOf\(o\.role\)\)/,
     )
     const isCode = (line: string): boolean => !/^\s*(\*|\/\/|\/\*)/.test(line)
     const callers = files

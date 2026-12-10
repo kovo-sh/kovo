@@ -1,8 +1,8 @@
 /**
  * Zero-flag mode parity (Council 15 C15-2A): `agentic` and `--no-llm` open the SAME `RunSession` over a composed
  * `RunGraph` — identical personas, principal custody, route catalogs, SDL/policy seams, the ONE `FindingSink` and the
- * graph's `ExchangeRecorder` — and differ only by `TurnSource`. Each mode composes exactly one graph with one
- * credential-provenance store, never detaches its canary registry, and closes its session exactly once.
+ * graph's `ExchangeRecorder` — and differ only by `TurnSource`. Each mode composes exactly one graph,
+ * never detaches its canary registry, and closes its session exactly once.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -31,6 +31,16 @@ import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { Store } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
+
+/** C50: a vault-attested JWT bearer whose RFC 7519 `sub` is the persona's app user id (its custody anchor). */
+const subjectJwt = (sub: string): string =>
+  [
+    { alg: 'none', typ: 'JWT' },
+    { sub, jti: randomUUID() },
+  ]
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .concat('kovo-fixture-signature')
+    .join('.')
 
 const ORIGIN = 'https://parity.example.test'
 
@@ -179,11 +189,6 @@ test('agentic and --no-llm open an identical RunSession and each composes/closes
       0,
       `${mode}: canary registry never detached`,
     )
-    assert.equal(
-      graph.trace.get('seam.credprov.instances'),
-      1,
-      `${mode}: one credential-provenance store`,
-    )
     assert.equal(graph.trace.get('seam.session.closed'), 1, `${mode}: session closed exactly once`)
     assert.equal(
       graph.trace.get('seam.scope.disposed'),
@@ -201,7 +206,7 @@ test('agentic and --no-llm open an identical RunSession and each composes/closes
     1,
     "session close counts the run's durable frontier rows",
   )
-  assert.notEqual(nullGraph.credentialProvenance, agenticGraph.credentialProvenance)
+  assert.notEqual(nullGraph.personaLedger, agenticGraph.personaLedger)
 })
 
 test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, and shared $0 Autorize stage preserve mode parity', async t => {
@@ -635,7 +640,7 @@ test('C32-E6: --no-llm and agentic preserve dynamic RBAC premise confirmation pa
             tenantRef: 'org-a',
             privilege: 'owner',
             authKind: 'bearer',
-            secret: `tok_c32_owner_${randomUUID().replace(/-/g, '')}`,
+            secret: subjectJwt('u_owner_1'),
           },
           {
             handle: 'org_a_member',
@@ -643,7 +648,7 @@ test('C32-E6: --no-llm and agentic preserve dynamic RBAC premise confirmation pa
             tenantRef: 'org-a',
             privilege: 'member',
             authKind: 'bearer',
-            secret: `tok_c32_member_${randomUUID().replace(/-/g, '')}`,
+            secret: subjectJwt('u_member_3'),
           },
         ],
       })

@@ -40,20 +40,13 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { machineCode } from './prove-terminal-evidence.ts'
+import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
 const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
-
-const rejectRound = (
-  pathTemplate: string | undefined,
-  failedStage: string,
-  reasonCode: string,
-  hint: string,
-): RoundExecutionResult => ({ confirmed: false, pathTemplate, failedStage, reasonCode, hint })
 
 /** Seal one host-recorded round exchange into a Plane-1 `WitnessedWireExchange` (hydrated from fact log when bound). */
 function sealRoundExchange(core: ProveHostCore, ex: RecordedRoundExchange): WitnessedWireExchange {
@@ -119,16 +112,16 @@ export function settleFileBoundary(
   // No target-reachable sentinel mount: refused even when the script swallowed the mint's own refusal (fail closed).
   if (core.fsSentinels.kind === 'unavailable') {
     const why = `no target-reachable FS sentinel mount backs this prove host (${core.fsSentinels.reason})`
-    return rejectRound(pathTemplate, 'file_boundary', FS_SENTINEL_UNAVAILABLE, why)
+    return rejectedSettlement(pathTemplate, FS_SENTINEL_UNAVAILABLE, why, 'file_boundary')
   }
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   if (!rec) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'file_boundary',
       'missing_fs_sentinel',
       `Mint the host out-of-root sentinel BEFORE the arms: ${FS_SENTINEL_MINT}; role:'variant' then targets s.path ` +
         "(read: enough '../' segments or absolute) or s.dir (write modes).",
+      'file_boundary',
     )
   }
   const benignControl = roleArmOf(state, input, 'benignControl')
@@ -142,11 +135,11 @@ export function settleFileBoundary(
       !variant ||
       new Set([baseline, benignControl, variant]).size !== 3
     ) {
-      return rejectRound(
+      return rejectedSettlement(
         pathTemplate,
-        'file_boundary',
         'missing_file_boundary_arms',
         'out_of_root_read needs distinct role:"baseline", role:"benignControl", and role:"variant" exchanges.',
+        'file_boundary',
       )
     }
     const sentinel = attestFileBoundarySentinel({
@@ -173,22 +166,22 @@ export function settleFileBoundary(
   }
 
   if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'file_boundary',
       'missing_file_boundary_arms',
       `${mode} needs distinct role:"benignControl" and role:"variant" exchanges.`,
+      'file_boundary',
     )
   }
   const snapBefore = rec.snapshots.filter(s => s.seq < benignControl.seq).at(-1)
   const snapAfterCtl = rec.snapshots.find(s => s.seq > benignControl.seq && s.seq < variant.seq)
   const snapAfterProbe = rec.snapshots.find(s => s.seq > variant.seq)
   if (!snapBefore || !snapAfterCtl || !snapAfterProbe) {
-    return rejectRound(
+    return rejectedSettlement(
       normalizePathTemplate(variant.path),
-      'file_boundary',
       'missing_fs_snapshots',
       'Call kovo.mint("fsSnapshot") before role:"benignControl", between benignControl and variant, and after variant.',
+      'file_boundary',
     )
   }
   const attestSnap = (s: (typeof rec.snapshots)[number]) =>
@@ -226,25 +219,20 @@ function relayFileBoundary(
 ): RoundExecutionResult {
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'file_boundary',
       machineCode('file_boundary_rejected', v.rejectedBy, v.reasonCode),
       `${(v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) || routeNote('file_boundary')} (${v.reason})`,
+      'file_boundary',
     )
   }
-  return {
-    confirmed: v.confirmed,
-    pathTemplate,
-    reasonCode: machineCode('kernel_confirmed', v.reasonCode),
-    receipt: {
-      oracle: v.oracleId,
-      mode: v.mode,
-      vulnClass: 'path_traversal',
-      evidence: v.evidence,
-      exchangeIds: [...exchangeIds],
-    },
-  }
+  return confirmedSettlement(v.confirmed, pathTemplate, v.reasonCode, {
+    oracle: v.oracleId,
+    mode: v.mode,
+    vulnClass: 'path_traversal',
+    evidence: v.evidence,
+    exchangeIds: [...exchangeIds],
+  })
 }
 
 /**
@@ -278,25 +266,25 @@ export function settleAuthStateMachine(
     !readback ||
     new Set([baseline, control, transition, readback]).size !== 4
   ) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'auth_state_machine',
       'missing_auth_state_machine_steps',
       'auth_state_machine needs 4 distinct steps under one attacker persona: role:"baseline" (denied), ' +
         'role:"control" (denied transition without flawed parameter), role:"probe" (transition with it), ' +
         'and role:"afterRead" (baseline shape, now 2xx).',
+      'auth_state_machine',
     )
   }
 
   // The flawed parameter is the script's explicit claim; the host never guesses it from a request diff.
   const flawedParameter = typeof declared === 'string' ? declared.trim() : ''
   if (flawedParameter === '') {
-    return rejectRound(
+    return rejectedSettlement(
       normalizePathTemplate(transition.path),
-      'auth_state_machine',
       'missing_flawed_parameter',
       'Name the parameter the role:"probe" transition adds over role:"control": ' +
         "kovo.bind({ params: { flawedParameter: '<name>' } }) or --args flawedParameter.",
+      'auth_state_machine',
     )
   }
   const factLog = evidenceFactLog(core.evidence)
@@ -329,30 +317,25 @@ export function settleAuthStateMachine(
   })
   const resolvedPath = normalizePathTemplate(transition.path)
   if (!verdict.confirmed) {
-    return rejectRound(
+    return rejectedSettlement(
       resolvedPath,
-      'auth_state_machine',
       machineCode('auth_state_machine_rejected', verdict.rejectedBy),
       verdict.reason,
+      'auth_state_machine',
     )
   }
-  return {
-    confirmed: verdict.confirmed,
-    pathTemplate: resolvedPath,
-    reasonCode: machineCode('kernel_confirmed', 'confirmed'),
-    receipt: {
-      oracle: verdict.oracleId,
-      mechanism: verdict.mechanism,
-      vulnClass: 'auth_bypass',
-      evidence: verdict.evidence,
-      exchangeIds: [
-        baseline.exchangeId,
-        control.exchangeId,
-        transition.exchangeId,
-        readback.exchangeId,
-      ],
-    },
-  }
+  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+    oracle: verdict.oracleId,
+    mechanism: verdict.mechanism,
+    vulnClass: 'auth_bypass',
+    evidence: verdict.evidence,
+    exchangeIds: [
+      baseline.exchangeId,
+      control.exchangeId,
+      transition.exchangeId,
+      readback.exchangeId,
+    ],
+  })
 }
 
 /** `header_contract` (`cors_credentialed_read` | `open_redirect`) -> `evaluateHeaderContract`. */
@@ -380,21 +363,21 @@ export async function settleHeaderContract(
   if (mode === 'open_redirect') {
     const canary = ledger.redirectCanaries.at(-1)
     if (!canary) {
-      return rejectRound(
+      return rejectedSettlement(
         pathTemplate,
-        'header_contract',
         'missing_redirect_canary',
         'Mint an external redirect canary via kovo.mint("redirectCanary"), send a benign role:"control" ' +
           'and a role:"variant" carrying the canary.',
+        'header_contract',
       )
     }
     const control = roleArmOf(state, input, 'control')
     if (!variant || !control || variant.exchangeId === control.exchangeId) {
-      return rejectRound(
+      return rejectedSettlement(
         pathTemplate,
-        'header_contract',
         'missing_header_contract_arms',
         'open_redirect needs distinct role:"control" (benign) and role:"variant" (canary) exchanges on one path.',
+        'header_contract',
       )
     }
     const v = evaluateHeaderContract({
@@ -411,20 +394,20 @@ export async function settleHeaderContract(
 
   const canary = ledger.corsCanaryOrigins.at(-1)
   if (!canary) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'header_contract',
       'missing_cors_canary_origin',
       'Mint an external origin via kovo.mint("corsCanaryOrigin"), send an authenticated role:"variant" ' +
         'with Origin set to the canary and an anonymous role:"control" on the same surface.',
+      'header_contract',
     )
   }
   if (!variant) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'header_contract',
       'missing_header_contract_arms',
       'cors_credentialed_read needs an authenticated role:"variant" and an anonymous role:"control".',
+      'header_contract',
     )
   }
   let control =
@@ -435,11 +418,11 @@ export async function settleHeaderContract(
     control = state.exchanges.find(e => e.roleTag === 'anon' && e.actorPersona === 'anonymous')
   }
   if (!control || control.exchangeId === variant.exchangeId) {
-    return rejectRound(
+    return rejectedSettlement(
       normalizePathTemplate(variant.path),
-      'header_contract',
       'missing_header_contract_arms',
       'cors_credentialed_read needs an anonymous role:"control" distinct from the credentialed role:"variant".',
+      'header_contract',
     )
   }
   const v = evaluateHeaderContract({
@@ -463,25 +446,20 @@ function relayHeaderContract(
 ): RoundExecutionResult {
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'header_contract',
       machineCode('header_contract_rejected', v.rejectedBy),
       v.reason,
+      'header_contract',
     )
   }
-  return {
-    confirmed: v.confirmed,
-    pathTemplate,
-    reasonCode: machineCode('kernel_confirmed', 'confirmed'),
-    receipt: {
-      oracle: v.oracleId,
-      mode: v.subRule,
-      vulnClass,
-      evidence: v.evidence,
-      exchangeIds: [...exchangeIds],
-    },
-  }
+  return confirmedSettlement(v.confirmed, pathTemplate, 'confirmed', {
+    oracle: v.oracleId,
+    mode: v.subRule,
+    vulnClass,
+    evidence: v.evidence,
+    exchangeIds: [...exchangeIds],
+  })
 }
 
 /** `missing_authentication` (CWE-306) -> `assessMissingAuthenticationDifferential` over round fact-log entries. */
@@ -495,11 +473,11 @@ export function settleMissingAuthentication(
     case 'recorded':
       break
     case 'unbound':
-      return rejectRound(
+      return rejectedSettlement(
         pathTemplate,
         FACT_LOG_UNBOUND,
-        FACT_LOG_UNBOUND,
         `Oracle "missing_authentication" requires a bound host fact log (${core.evidence.reason}).`,
+        FACT_LOG_UNBOUND,
       )
     default:
       return assertNever(core.evidence, 'ProveEvidenceBinding')
@@ -507,11 +485,11 @@ export function settleMissingAuthentication(
   const { factLog, recordedIds } = core.evidence
   const recorded = state.exchanges.filter(e => recordedIds.has(e.exchangeId))
   if (recorded.length === 0) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
       'evidence_not_in_fact_log',
-      'evidence_not_in_fact_log',
       'Oracle "missing_authentication" requires recorded fact-log evidence.',
+      'evidence_not_in_fact_log',
     )
   }
   const control =
@@ -535,24 +513,19 @@ export function settleMissingAuthentication(
   })
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   if (!res.confirmed) {
-    return rejectRound(
+    return rejectedSettlement(
       resolvedPath,
-      'missing_authentication',
       machineCode('missing_authentication_rejected', res.rejectedBy),
       res.reason,
+      'missing_authentication',
     )
   }
-  return {
-    confirmed: res.confirmed,
-    pathTemplate: resolvedPath,
-    reasonCode: machineCode('kernel_confirmed', 'confirmed'),
-    receipt: {
-      oracle: 'missing_authentication',
-      vulnClass: 'missing_authentication',
-      evidence: res.evidence,
-      exchangeIds: recorded.map(e => e.exchangeId),
-    },
-  }
+  return confirmedSettlement(res.confirmed, resolvedPath, 'confirmed', {
+    oracle: 'missing_authentication',
+    vulnClass: 'missing_authentication',
+    evidence: res.evidence,
+    exchangeIds: recorded.map(e => e.exchangeId),
+  })
 }
 
 function firstHttpsUrlLeaf(node: unknown, depth = 0): string | null {
@@ -610,31 +583,31 @@ export function settleSignedUrlUploadPolicy(
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const probe = roleArmOf(state, input, 'probe')
   if (!probe) {
-    return rejectRound(
+    return rejectedSettlement(
       pathTemplate,
-      'signed_url_upload_policy',
       'missing_probe_exchange',
       'Send the upload-URL mint request tagged role:"probe".',
+      'signed_url_upload_policy',
     )
   }
   if (core.evidence.kind === 'recorded' && !core.evidence.recordedIds.has(probe.exchangeId)) {
-    return rejectRound(
+    return rejectedSettlement(
       normalizePathTemplate(probe.path),
       'evidence_not_in_fact_log',
-      'evidence_not_in_fact_log',
       'The signed-URL mint probe must be recorded in the host fact log.',
+      'evidence_not_in_fact_log',
     )
   }
   const args = effectiveProveArgs(state.bindings)
   const handler = parseSignedUrlHandler(args['handler'])
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!handler) {
-    return rejectRound(
+    return rejectedSettlement(
       resolvedPath,
-      'signed_url_upload_policy',
       'signed_url_policy_malformed_input',
       'Supply kovo.args.handler ({ handlerFile, handlerSymbol, missingSizeBoundInSource, allowedBuckets }) ' +
         'and kovo.args.mintedUrl (or return the https:// upload URL in the 2xx JSON response).',
+      'signed_url_upload_policy',
     )
   }
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
@@ -684,22 +657,17 @@ export function settleSignedUrlUploadPolicy(
     nowMs,
   })
   if (!verdict.confirmed) {
-    return rejectRound(
+    return rejectedSettlement(
       resolvedPath,
-      'signed_url_upload_policy',
       machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
       `${verdict.reason} ${routeNote('signed_url_upload_policy')}`,
+      'signed_url_upload_policy',
     )
   }
-  return {
-    confirmed: verdict.confirmed,
-    pathTemplate: resolvedPath,
-    reasonCode: machineCode('kernel_confirmed', 'confirmed'),
-    receipt: {
-      oracle: verdict.oracleId,
-      vulnClass: 'signed_url_upload_policy',
-      evidence: verdict.evidence,
-      exchangeIds: [probe.exchangeId],
-    },
-  }
+  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+    oracle: verdict.oracleId,
+    vulnClass: 'signed_url_upload_policy',
+    evidence: verdict.evidence,
+    exchangeIds: [probe.exchangeId],
+  })
 }

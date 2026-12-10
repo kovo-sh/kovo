@@ -5,8 +5,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   createCodingProveHost,
   DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
+  ROUTE_ORACLE_SPECS,
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/index.ts'
@@ -49,84 +48,16 @@ async function startLoopback(
   return { origin, close }
 }
 
-describe('parseProveDialectsCatalog fail-closed validation', () => {
-  it('loads default catalog with kovo-prove-dialects/v1 schema', () => {
-    assert.equal(DEFAULT_PROVE_DIALECTS_CATALOG.schema, PROVE_DIALECTS_SCHEMA)
-    assert.ok(DEFAULT_PROVE_DIALECTS_CATALOG.dialects.length >= 6)
-    assert.ok(DEFAULT_PROVE_DIALECTS_CATALOG.byId.has('tenancy_read'))
-  })
-
-  it('rejects wrong schema, unknown keys, duplicate ids, and invalid mintKinds', () => {
-    assert.throws(() => parseProveDialectsCatalog(null), /plain object/)
-    assert.throws(
-      () => parseProveDialectsCatalog({ schema: 'wrong/v0', dialects: [] }),
-      /schema must equal/,
+describe('prove dialect catalog', () => {
+  it('projects every registry mode into a frozen, id-indexed dialect row', () => {
+    const ids = ROUTE_ORACLE_SPECS.flatMap(s => s.modes.map(m => m.dialectId))
+    assert.deepEqual(
+      DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(d => d.id),
+      ids,
     )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [],
-          extraKey: true,
-        }),
-      /unknown top-level key/,
-    )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [
-            {
-              id: 'a',
-              oracle: 'tenancy_canary',
-              mode: 'read',
-              mintKinds: ['victimCanary'],
-              requiresAnonControl: true,
-              bogus: 1,
-            },
-          ],
-        }),
-      /unknown key/,
-    )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [
-            {
-              id: 'dup',
-              oracle: 'tenancy_canary',
-              mode: 'read',
-              mintKinds: ['victimCanary'],
-              requiresAnonControl: true,
-            },
-            {
-              id: 'dup',
-              oracle: 'tenancy_canary',
-              mode: 'write',
-              mintKinds: ['victimCanary'],
-              requiresAnonControl: true,
-            },
-          ],
-        }),
-      /duplicate dialect id/,
-    )
-    assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [
-            {
-              id: 'bad-mint',
-              oracle: 'tenancy_canary',
-              mode: 'read',
-              mintKinds: ['notARealMintKind'],
-              requiresAnonControl: true,
-            },
-          ],
-        }),
-      /invalid mintKind/,
-    )
+    assert.equal(DEFAULT_PROVE_DIALECTS_CATALOG.byId.size, ids.length)
+    const read = DEFAULT_PROVE_DIALECTS_CATALOG.byId.get('tenancy_read')
+    assert.ok(read && Object.isFrozen(read) && Object.isFrozen(read.mintKinds))
   })
 })
 

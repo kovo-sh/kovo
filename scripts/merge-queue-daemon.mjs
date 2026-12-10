@@ -62,6 +62,7 @@ import { MERGE_STATUS } from './lib/merge-status.mts'
 import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
+import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
 export { acquireQueueLock }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -880,6 +881,7 @@ export function collectStatus(opts) {
     failed_rework: listBriefs(opts.repo),
     last_train: state.last_train ?? null,
     last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt } : null,
+    postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
     ...silent,
   }
 }
@@ -898,7 +900,7 @@ function printStatus(s) {
   lines.push(t
     ? `  last_train:          ${t.finishedAt} status=${t.status} merged=${names(t.merged)} failed=${names(t.failed)} conflict=${names(t.conflict)}`
     : '  last_train:          -')
-  lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
+  lines.push(...p0StatusLines(s.postMergeP0), `  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 

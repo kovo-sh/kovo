@@ -469,7 +469,6 @@ describe('run-scoped baseline persona SessionJar', () => {
       signal,
     )
     assert.ok(seen.at(-1)!.cookie.includes('XSRF-TOKEN=xsrf_rot_1'))
-    assert.ok(broker.runScopedJarHits >= 1)
 
     assert.deepEqual(
       broker.sessionCookiesForBrowser(

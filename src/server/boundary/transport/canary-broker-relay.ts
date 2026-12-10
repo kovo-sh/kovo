@@ -4,8 +4,6 @@
  * it loads, so the boundary layer never imports `storage/**`. The `Oob*` aliases below are
  * re-derived from the registered relay's public signatures.
  */
-import { readFileSync } from 'node:fs'
-import { oobRelayModulePort } from '../../core/ports/storage-boundary-ports.ts'
 import type {
   RegisteredOobRelay as OobRelay,
   RegisteredOobRelayOptions,
@@ -91,21 +89,4 @@ export function canaryOobRelayOptions(
       }
     },
   }
-}
-
-/** Public HTTPS certificate source: operator ACME hooks, else cert/key files; fails closed otherwise. */
-export async function loadCanaryTlsMaterial(
-  profile: OobRelayProfile,
-): Promise<{ cert: string; key: string }> {
-  if (profile.https.acme) return await profile.https.acme.loadCertificate()
-  if (profile.https.certPath && profile.https.keyPath) {
-    return {
-      cert: readFileSync(profile.https.certPath, 'utf8'),
-      key: readFileSync(profile.https.keyPath, 'utf8'),
-    }
-  }
-  throw new (oobRelayModulePort().OobProfileError)(
-    'Public HTTPS profile has no certificate source; configure ACME hooks or cert/key files.',
-    profile.problems,
-  )
 }
