@@ -181,7 +181,11 @@ describe('request-admission facade split', () => {
     assert.equal(map('invalid_path'), 'malformed_path')
     assert.equal(map('out_of_scope'), 'out_of_scope')
     assert.equal(map('invalid_scope_manifest'), 'out_of_scope')
-    for (const code of ['auth_origin_active_probe', 'asset_origin_active_probe', 'staging_denylist'] as const) {
+    for (const code of [
+      'auth_origin_active_probe',
+      'asset_origin_active_probe',
+      'staging_denylist',
+    ] as const) {
       assert.equal(map(code), code)
     }
     assert.equal(map('readonly_environment'), 'readonly_environment')

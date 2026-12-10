@@ -443,8 +443,7 @@ function admitTargetUrl(
     isOriginInGrantScope(grant, o, effectiveScopePolicy),
   )
   const plaintextAllowed = localLab || grantedLoopback
-  const validProtocol =
-    url.protocol === 'https:' || (plaintextAllowed && url.protocol === 'http:')
+  const validProtocol = url.protocol === 'https:' || (plaintextAllowed && url.protocol === 'http:')
   if (!validProtocol || url.username || url.password) {
     return build(
       'deny',
@@ -596,12 +595,9 @@ function admitCallerHeaders(
       )
     }
     const wsMessages = [...(request.wsSendMessages ?? []), ...wsSubprotocols]
-    const wsText = [
-      canonical,
-      request.wsOriginHeader ?? '',
-      serializedHeaders,
-      ...wsMessages,
-    ].join('\n')
+    const wsText = [canonical, request.wsOriginHeader ?? '', serializedHeaders, ...wsMessages].join(
+      '\n',
+    )
     if (hasDestructiveContent(wsText)) {
       return build(
         'deny',
@@ -633,7 +629,7 @@ function admitCallerHeaders(
       )
     }
     const hookDenial = evaluateBudgetAndRateHooks(
-    core.options,
+      core.options,
       request,
       grant,
       initialOrigin,
@@ -645,19 +641,13 @@ function admitCallerHeaders(
       internalOptions.budgetWeight ?? 1,
     )
     if (hookDenial) return { ...hookDenial, normalizedHeaders, localLab, parsedUrl: url }
-    return build(
-      'allow',
-      'allowed',
-      'websocket_scope',
-      'WebSocket probe permitted within scope.',
-      {
-        normalizedOrigin: initialOrigin,
-        normalizedPath,
-        localLab,
-        parsedUrl: url,
-        normalizedHeaders,
-      },
-    )
+    return build('allow', 'allowed', 'websocket_scope', 'WebSocket probe permitted within scope.', {
+      normalizedOrigin: initialOrigin,
+      normalizedPath,
+      localLab,
+      parsedUrl: url,
+      normalizedHeaders,
+    })
   }
   return { ...ctx, normalizedHeaders, ephemeralObservedAuth, serializedHeaders }
 }
@@ -702,7 +692,7 @@ function admitClassification(
   // 8. Budget / rate-limit admission hooks (before consuming any single-use approval grants)
   if (internalOptions.evaluateConsumingHooks !== false) {
     const hookDenial = evaluateBudgetAndRateHooks(
-    core.options,
+      core.options,
       request,
       grant,
       initialOrigin,

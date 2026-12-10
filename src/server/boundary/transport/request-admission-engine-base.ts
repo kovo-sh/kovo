@@ -139,7 +139,12 @@ export function admitOrigin(
     normalizedPath: '/',
   })
   if (!grant) {
-    return deny('missing_grant', 'grant_required', 'No admission grant is configured for this request.', null)
+    return deny(
+      'missing_grant',
+      'grant_required',
+      'No admission grant is configured for this request.',
+      null,
+    )
   }
   let url: URL
   try {
@@ -155,7 +160,12 @@ export function admitOrigin(
   if (denied) return deny('explicit_denylist', denied.matchedRule, denied.reason, url.origin)
   const effectiveScopePolicy = effectiveScopePolicyFor(grant, resolveGrantApprovalContext(grant))
   if (!isOriginInGrantScope(grant, url.origin, effectiveScopePolicy)) {
-    return deny('out_of_scope', 'grant_scope', 'Destination is outside the current assignment scope.', url.origin)
+    return deny(
+      'out_of_scope',
+      'grant_scope',
+      'Destination is outside the current assignment scope.',
+      url.origin,
+    )
   }
   return {
     outcome: 'allow',
