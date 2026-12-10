@@ -106,7 +106,7 @@ export function queryParamCI(params: URLSearchParams, name: string): string | nu
 /**
  * Protocol-exact SigV4/GOOG4 write intent: write-scoped only when the URL signs (or hoists into its query) a header
  * S3/GCS define solely for object writes (PutObject/UploadPart/CopyObject, XML/resumable uploads; GCS XML interop
- * accepts both prefixes), or names the UploadPart sub-resource (`uploadId` + `partNumber`) or a GCS JSON `uploadType`.
+ * accepts both prefixes), or names the UploadPart sub-resource (`uploadId` + `partNumber`) or (GCS only) a JSON-API `uploadType`.
  * Read-compatible headers such as `x-amz-request-payer`, `x-goog-user-project`, SSE-C keys and `x-amz-checksum-mode` never count.
  */
 const SIGNED_WRITE_HEADER_RE =
@@ -135,7 +135,7 @@ export function classifySignedWriteIntent(
   }
   return Boolean(
     (queryParamCI(sp, 'uploadId') && queryParamCI(sp, 'partNumber')) ||
-    queryParamCI(sp, 'uploadType'),
+    (provider === 'gcs' && queryParamCI(sp, 'uploadType')),
   )
 }
 

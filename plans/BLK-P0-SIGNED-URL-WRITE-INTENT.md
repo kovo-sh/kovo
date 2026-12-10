@@ -33,3 +33,10 @@ Kernel stream `blk-p0-signed-url-write-intent` (R3-05 review lane). Oracles: `si
 - **Pin.** `r305-signed-url-get-presign-forwarded-hoist-fp`.
 - **Open residual.** This was already true on `main`. `parseSignedCloudUrl` has no request carrier, so in
   `signed_url_mint` a request-forwarded hoisted `x-amz-*` write header still counts as write intent.
+
+## BLK-P0-SUWI-03 (independent R3-05 review): GCS-only `uploadType` counted for S3/R2
+
+- **Problem.** `classifySignedWriteIntent` counted a bare `uploadType` query param for every provider. `main` never did
+  for S3/R2, so an S3 GET download presign carrying a client-forwarded `uploadType` confirmed as an unbounded upload.
+- **Fix.** `uploadType` counts only when the provider is `gcs`.
+- **Pin.** `r305-signed-url-s3-get-presign-uploadtype-fp`.

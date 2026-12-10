@@ -496,6 +496,7 @@ test('Clean-twin FP: unauthenticated GET download presigns signing read-compatib
     s3('host%3Bx-amz-request-payer'),
     s3('host%3Bx-amz-server-side-encryption-customer-algorithm'),
     s3('host', '&partNumber=3'),
+    s3('host', '&uploadType=media'),
     gcs('host%3Bx-goog-user-project'),
   ]) {
     const res = assess(url)
