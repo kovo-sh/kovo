@@ -1,0 +1,113 @@
+{
+  "id": "v10-tenancy-canary-transport-header-percent-encoded-reflection-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-reflection-bypass",
+  "description": "Independent R3-05 review pin (near-miss). Probe carries the victim canary only in its User-Agent transport-plane header, fully percent-encoded (every byte escaped), with a clean path and query, so no literal canary appears anywhere in the raw request. Only the shared reflection predicate's transport-header scan plus percent canonicalization sees the echo; the stage/rejecter pin requires canary_reflected_from_request. On main the predicate skipped transport-plane header values and only a later stage (missing_same_object_anon_control) rejected this shape, so this pins the predicate's fail-closed rejection rather than a main-confirmed bypass.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/fact-graph/text-codecs.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Percent-encoded canary in a transport header is still a request echo",
+    "impact": "The attacker supplied the canary in the request; the matching response is a reflection, not a leak.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Percent-encoded canary in a transport header is still a request echo"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a3\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a3\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestHeaders": {
+        "user-agent": "parity-client/1.0 (%6B%6F%76%6F%5F%74%63%5F%37%66%33%61%39%63%31%65%35%62%38%64%32%66%34%61%36%63%30%65%39%62%37%64%33%61%35%66%31%63%38%65)"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.request.pathAndQuery | contains(\"kovo_tc_\") | not) and .steps.prb.json.secret == .steps.entitled.json.secret), observed: .steps.prb.request.pathAndQuery, expected: \"canary never supplied by the attacker request (path only)\" }"
+  }
+}

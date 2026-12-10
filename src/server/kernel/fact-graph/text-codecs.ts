@@ -3,16 +3,39 @@
  *
  * Pure leaf helper for `hasReflectionInRequest`: recursive URL percent decoding (fail-closed on
  * malformed escapes), JSON `\uXXXX`/backslash unescaping, HTML named & numeric entity decoding,
- * zero-width stripping, and 3-alignment Base64 / Base64URL encoding & decoding.
+ * zero-width stripping, and 3-alignment Base64 / Base64URL encoding & decoding. Decoded byte runs
+ * (percent escapes, Base64 payloads) are read as UTF-8 by default (a run that is not valid UTF-8
+ * keeps the byte-wise Latin-1 reading); the `'latin1'` reading is the legacy byte-wise decode, kept
+ * so reflection vetoes can scan both readings (a server may decode escapes either way).
  *
  * Strictly pure: zero I/O, zero Date.now(), zero Math.random(), zero module-level mutable state,
  * static regex literals only (WS-20), lines <= 160 chars.
  */
 
-const MAX_SCAN_CHARS = 65_536
 const FROM_CHAR_CODE_CHUNK = 0x8000
 const B64_STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const ZERO_WIDTH_RE = /[\u200B-\u200F\u2060\uFEFF\u00AD]/g
+
+/** How a decoded byte run (percent escapes, Base64 payload) becomes text. */
+export type ByteReading = 'utf8' | 'latin1'
+
+/** `'utf8'`: strict UTF-8, falling back to Latin-1 for a run that is not valid UTF-8. `'latin1'`: byte-wise. */
+function decodeBytes(bytes: readonly number[], reading: ByteReading): string {
+  if (bytes.length === 0) return ''
+  if (reading === 'utf8')
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        Uint8Array.from(bytes),
+      )
+    } catch {
+      // Not valid UTF-8: fall through to the byte-wise Latin-1 reading.
+    }
+  let out = ''
+  // Chunked (0x8000) so a large base64 / data-URL upload never throws `RangeError` (spread arity) out of the graph build.
+  for (let i = 0; i < bytes.length; i += FROM_CHAR_CODE_CHUNK)
+    out += String.fromCharCode(...bytes.slice(i, i + FROM_CHAR_CODE_CHUNK))
+  return out
+}
 
 function encodeBase64Bytes(bytes: Uint8Array | readonly number[]): string {
   let out = ''
@@ -27,8 +50,12 @@ function encodeBase64Bytes(bytes: Uint8Array | readonly number[]): string {
   return out
 }
 
-/** Pure Base64 / Base64URL ASCII decoder (zero Node `Buffer` dependency). */
-export function decodeBase64Ascii(raw: string, minLen = 8): string | null {
+/** Pure Base64 / Base64URL decoder to text in the given byte reading (zero Node `Buffer` dependency). */
+export function decodeBase64Ascii(
+  raw: string,
+  minLen = 8,
+  reading: ByteReading = 'utf8',
+): string | null {
   const norm = raw.replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '')
   if (norm.length < minLen || norm.length % 4 === 1) return null
   const pad = norm.length % 4 === 0 ? norm : norm + '='.repeat(4 - (norm.length % 4))
@@ -44,11 +71,7 @@ export function decodeBase64Ascii(raw: string, minLen = 8): string | null {
     if (c >= 0) bytes.push(((b & 15) << 4) | (c >> 2))
     if (d >= 0) bytes.push(((c & 3) << 6) | d)
   }
-  // Chunked (0x8000) so a large base64 / data-URL upload never throws `RangeError` (spread arity) out of the graph build.
-  let out = ''
-  for (let i = 0; i < bytes.length; i += FROM_CHAR_CODE_CHUNK)
-    out += String.fromCharCode(...bytes.slice(i, i + FROM_CHAR_CODE_CHUNK))
-  return out
+  return decodeBytes(bytes, reading)
 }
 
 /** Compute all 3 byte-alignment-invariant Base64 & Base64URL core substrings for `needle`. */
@@ -72,37 +95,58 @@ export function threeAlignmentBase64Cores(needle: string): string[] {
   return cores
 }
 
-function decodePercentRecursive(raw: string): { text: string; malformed: boolean } {
-  let cur = raw.slice(0, MAX_SCAN_CHARS).replace(/\+/g, ' ')
+function decodePercentRecursive(
+  raw: string,
+  reading: ByteReading,
+): { text: string; malformed: boolean } {
+  // Whole input, never a prefix: a truncated decode would let an encoded needle hide past the cut.
+  let cur = raw.replace(/\+/g, ' ')
   for (let p = 0; p < 3 && cur.includes('%'); p += 1) {
-    let next = ''
+    const out: string[] = []
     let changed = false
-    for (let i = 0; i < cur.length; i += 1) {
-      if (cur[i] !== '%') {
-        next += cur[i]!
-        continue
+    let i = 0
+    while (i < cur.length) {
+      const pct = cur.indexOf('%', i)
+      if (pct < 0) {
+        out.push(cur.slice(i))
+        break
       }
-      if (i + 1 >= cur.length) return { text: cur, malformed: true }
-      const hex = i + 2 < cur.length ? cur.slice(i + 1, i + 3) : ''
-      if (hex.length === 2 && /^[0-9a-fA-F]{2}$/.test(hex)) {
-        next += String.fromCharCode(Number.parseInt(hex, 16))
-        i += 2
+      if (pct > i) out.push(cur.slice(i, pct))
+      // Consecutive `%XX` escapes form one byte run (`'utf8'`: `%C3%A9` -> U+00E9; `'latin1'`: two Latin-1 chars).
+      const run: number[] = []
+      let j = pct
+      while (j < cur.length && cur[j] === '%') {
+        if (j + 1 >= cur.length) return { text: cur, malformed: true }
+        const hex = j + 2 < cur.length ? cur.slice(j + 1, j + 3) : ''
+        if (hex.length === 2 && /^[0-9a-fA-F]{2}$/.test(hex)) {
+          run.push(Number.parseInt(hex, 16))
+          j += 3
+          continue
+        }
+        if (/[0-9a-zA-Z]/.test(cur[j + 1]!)) return { text: cur, malformed: true }
+        break
+      }
+      if (run.length > 0) {
+        out.push(decodeBytes(run, reading))
         changed = true
-      } else if (/[0-9a-zA-Z]/.test(cur[i + 1]!)) {
-        return { text: cur, malformed: true }
+        i = j
       } else {
-        next += '%'
+        out.push('%')
+        i = j + 1
       }
     }
     if (!changed) break
-    cur = next
+    cur = out.join('')
   }
   return { text: cur, malformed: false }
 }
 
-/** Recursively canonicalize URI percent, JSON `\uXXXX`/escapes, HTML entities, and zero-width chars. */
-export function canonicalizeReflectionText(raw: string): { text: string; malformed: boolean } {
-  const pct = decodePercentRecursive(raw)
+/** Recursively canonicalize URI percent, JSON `\uXXXX`/escapes, HTML entities, and zero-width chars (whole input). */
+export function canonicalizeReflectionText(
+  raw: string,
+  reading: ByteReading = 'utf8',
+): { text: string; malformed: boolean } {
+  const pct = decodePercentRecursive(raw, reading)
   let cur = pct.text
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(Number.parseInt(h, 16)))
     .replace(/\\(["\\/nrt])/g, (_, ch: string) =>

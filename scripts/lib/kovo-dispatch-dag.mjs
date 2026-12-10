@@ -54,8 +54,13 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
-import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
+import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
 import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
+import {
+  UNRELATED_GATE_FLAKE,
+  branchFilesFrom,
+  remergeUnrelatedFlake,
+} from './kovo-dispatch-unrelated-flake.mts'
 import { isLocalCliModel } from './dispatch-agy.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
@@ -422,10 +427,11 @@ export function rebaseStreamOntoMain({
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, reformat, kernelScope, say = () => {} },
+  { attempts, rebase, remerge, redispatch, reformat, kernelScope, branchFiles, say = () => {} },
 ) {
   let current = row
   let repaired = 0
+  let flakeRemerged = false
   let opusRepairs = 0
   // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
   let tier = { model: row.model ?? null, effort: row.effort ?? null }
@@ -433,7 +439,15 @@ export async function runAutoRepair(
   let fingerprint = escalate.repairFailureFingerprint(row)
   for (let k = 1; k <= attempts; k++) {
     const text = current.merge?.summary || current.merge?.line || ''
-    const verdict = classifyMergeResult(current.merge, kernelScope)
+    const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
+    if (verdict.reason === UNRELATED_GATE_FLAKE) {
+      const next = await remergeUnrelatedFlake(row, verdict, { again: flakeRemerged, remerge, say })
+      flakeRemerged = true
+      current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
+      if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
+      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerged bounds it to once
+      continue
+    }
     const p0 = verdict.reason === OPUS_REVIEW_REASON ? p0Findings(opusFindingsOf(current)) : []
     const opus = p0.length > 0 && opusRepairs < Math.min(attempts, MAX_OPUS_REVIEW_REPAIRS)
     if (!verdict.repairable && !opus) {
@@ -627,6 +641,7 @@ export async function repairMergeFailedRow(row, deps) {
   try {
     const start = { ...row, effort: row.effort ?? job?.effort ?? null }
     const kernelScope = branchKernelScope({ repoRoot, branch: row.branch, baseSha, say })
+    const touched = () => branchTouchedFiles({ repoRoot, baseSha, branch: row.branch })
     return await runAutoRepair(start, {
       attempts,
       rebase,
@@ -634,6 +649,7 @@ export async function repairMergeFailedRow(row, deps) {
       redispatch,
       reformat,
       kernelScope,
+      branchFiles: () => branchFilesFrom(touched()),
       say,
     })
   } finally {
