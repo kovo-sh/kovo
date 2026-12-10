@@ -12,12 +12,15 @@
  */
 
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
-import { KERNEL_REVIEW_BASE, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
+import {
+  KERNEL_DIR_PREFIX,
+  KERNEL_REVIEW_BASE,
+  loadKernelManifest,
+} from './kovo-dispatch-kernel-review.mjs'
 import { kernelReviewRequiredDetail } from './kovo-dispatch-auto-merge.mts'
 
 const KERNEL_MANIFEST_VIOLATION = 'KERNEL_MANIFEST_VIOLATION'
 const KERNEL_MANIFEST_GUARD_FAILED = 'KERNEL_MANIFEST_GUARD_FAILED'
-const KERNEL_DIR_PREFIX = 'src/server/kernel/'
 
 /** Sorted changed paths that are kernel-manifest files or live under `src/server/kernel/`. */
 function kernelGuardHits(changed, kernel) {
