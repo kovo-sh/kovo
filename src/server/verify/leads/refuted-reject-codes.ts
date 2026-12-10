@@ -113,6 +113,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   conflicting_ratelimit_policy_quota: true,
   conservation_leaf_missing_or_non_numeric: true,
   control_before_spoof: true,
+  control_cadence_mismatch: true,
   control_carries_canary: true,
   control_fixed_field_mismatch: true,
   control_inside_window: true,
