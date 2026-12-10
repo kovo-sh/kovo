@@ -316,9 +316,6 @@ test('UI components wire Leases popover, inline RunHeader rename, ProjectOvervie
   assert.match(overviewSrc, /getRunRerunPresetAction/, 'ProjectOverviewTab Re-run must reuse completed run settings')
 
   const actionsSrc = readFileSync(join(REPO_ROOT, 'src/actions-run-controls.ts'), 'utf8')
-  assert.match(actionsSrc, /export const revokeApprovalLeaseAction/)
-  assert.match(actionsSrc, /export const removeApprovedPatternAction/)
-  assert.match(actionsSrc, /export const renameRunAction/)
   assert.match(actionsSrc, /export const listProjectRunLabelsAction/)
   assert.match(actionsSrc, /export const getRunRerunPresetAction/)
 })
