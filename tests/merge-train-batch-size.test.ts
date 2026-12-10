@@ -70,7 +70,9 @@ function dequeue(file: string, opts: Record<string, unknown> = {}) {
     return true
   }) as typeof process.stderr.write
   try {
-    const claims = q.dequeueReadyBatch({ file, now: () => NOW, soloSlots: 4, ...opts }) as { branch: string }[]
+    const claims = q.dequeueReadyBatch({ file, now: () => NOW, soloSlots: 4, ...opts }) as {
+      branch: string
+    }[]
     return { branches: claims.map(c => c.branch), stderr: lines.join('') }
   } finally {
     process.stderr.write = write
@@ -140,7 +142,10 @@ describe('pass-rate-sized merge-train batches', () => {
       Array.from({ length: 6 }, (_, i) => queued(i).branch),
       'oldest six',
     )
-    assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=18 ceiling=8 slots=4$/m)
+    assert.match(
+      stderr,
+      /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=18 ceiling=8 slots=4$/m,
+    )
     // An explicit caller max still bounds the claim.
     const next = dequeue(file, { max: 2 })
     assert.equal(next.branches.length, 2)
@@ -179,6 +184,9 @@ console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}
     )
     assert.equal(r.status, 0, r.stderr)
     assert.equal(JSON.parse(r.stdout).length, 6)
-    assert.match(r.stderr, /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=8 ceiling=8 slots=4$/m)
+    assert.match(
+      r.stderr,
+      /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=8 ceiling=8 slots=4$/m,
+    )
   })
 })

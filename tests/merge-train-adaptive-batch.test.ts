@@ -105,7 +105,10 @@ describe('adaptive normal-lane merge-train batch size', () => {
       value.map(c => c.branch),
       backlog(8).map(e => e.branch),
     )
-    assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=8 adaptive=8 passRate=none queued=72 ceiling=32 slots=16$/m)
+    assert.match(
+      stderr,
+      /^merge-train-queue: BATCH_SIZE n=8 adaptive=8 passRate=none queued=72 ceiling=32 slots=16$/m,
+    )
   })
 
   test('a first-try combined pass doubles N (next claim 16); a split halves it (next claim 4)', t => {
@@ -162,7 +165,11 @@ describe('adaptive normal-lane merge-train batch size', () => {
   test('the ceiling tracks solo fan-out capacity: 2 rounds x eligible solo slots', t => {
     assert.deepEqual(adaptiveCeiling(4), { slots: 4, ceiling: 8 })
     assert.deepEqual(adaptiveCeiling(6), { slots: 6, ceiling: 12 })
-    assert.deepEqual(adaptiveCeiling(null), { slots: 2, ceiling: 4 }, 'probe unavailable: default 2 slots')
+    assert.deepEqual(
+      adaptiveCeiling(null),
+      { slots: 2, ceiling: 4 },
+      'probe unavailable: default 2 slots',
+    )
 
     // 4 slots: 8 -> pass -> stays 8 (doubling stops at the ceiling).
     const four = queueFile(t, backlog(72))
