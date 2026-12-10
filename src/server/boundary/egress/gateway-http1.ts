@@ -2,7 +2,7 @@
  * `EgressGateway` pinned-IP HTTP/1.1 dialers: the buffered single-hop dial behind `egressFetch`
  * and the `RequestBroker` raw transport hook behind `egressRawHttp1`.
  */
-import type { IncomingMessage } from 'node:http'
+import type { ClientRequest, IncomingMessage } from 'node:http'
 import { isAbsolute } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { pipeline } from 'node:stream'
@@ -19,12 +19,13 @@ import {
   createResponseDecompressor,
   killSwitchAwareEgressError,
   DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_TIMEOUT_MS,
   parseRawHeadersNullProto,
   responseHeadersFromRawHeaders,
 } from './gateway-headers.ts'
 import { EgressDeniedError, socketEgressIp } from './gateway-types.ts'
 import type { EgressGatewayHost, EgressRawHttp1Response, PinnedAddress } from './gateway-types.ts'
-import type { EgressRawHttp1Options } from './gateway.ts'
+import type { EgressPolicy, EgressRawHttp1Options } from './gateway.ts'
 
 const RAW_WIRE_PATH_BY_URL = new WeakMap<URL, string>()
 
@@ -53,124 +54,160 @@ export function rawWirePathOf(url: URL): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
+// Shared Pinned-Dial Primitives (every `EgressGateway` transport)
+// ---------------------------------------------------------------------------
+
+/** One pinned HTTP/1.1 dial: a `resolveAndValidateHost` target plus the request line, headers, and floors. */
+export interface PinnedHttp1Dial {
+  url: URL
+  hostname: string
+  addresses: readonly PinnedAddress[]
+  method: string
+  headers: Record<string, string>
+  body: Buffer | undefined
+  timeoutMs: number
+  rejectUnauthorized: boolean
+}
+
+/** Per-request timeout + response-size floors and TLS verification resolved from an `EgressPolicy`. */
+export function resolveEgressDialFloors(policy: EgressPolicy): {
+  timeoutMs: number
+  maxResponseBytes: number
+  rejectUnauthorized: boolean
+} {
+  return {
+    timeoutMs: Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    maxResponseBytes: Math.max(1024, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES),
+    rejectUnauthorized: policy.rejectUnauthorized ?? true,
+  }
+}
+
+/** Audit the validated pinned address via `policy.onAllow` right before dialing it. */
+export function announcePinnedDial(policy: EgressPolicy, url: URL, pinned: PinnedAddress): void {
+  policy.onAllow?.({ url: url.href, origin: url.origin, pinnedAddress: pinned.address })
+}
+
+/** Explicit or scheme-default TCP port of `url`. */
+export function urlDialPort(url: URL): number {
+  return url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80
+}
+
+/** Copy of `headers` with `host` (from `url`) and `content-length` (from `body`) filled in when absent. */
+function withHostAndContentLength(
+  headers: Record<string, string>,
+  url: URL,
+  body: Buffer | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = { ...headers }
+  const has = (name: string) => Object.keys(out).some(k => k.toLowerCase() === name)
+  if (!has('host')) out.host = url.host
+  if (body && !has('content-length')) out['content-length'] = String(body.byteLength)
+  return out
+}
+
+/**
+ * Dial `target` over HTTP/1.1 through the pinned DNS lookup with preserved `Host` + TLS SNI.
+ * `timeout` arms pre-connect; `req.setTimeout` only arms after 'connect' (blackholed SYNs hung >80s).
+ */
+export function requestPinnedHttp1(
+  host: EgressGatewayHost,
+  dial: PinnedHttp1Dial,
+  onResponse: (res: IncomingMessage) => void,
+): ClientRequest {
+  const { url, hostname } = dial
+  const isHttps = url.protocol === 'https:'
+  return (isHttps ? host.httpsRequest : host.httpRequest)(
+    {
+      protocol: url.protocol,
+      hostname,
+      port: url.port || undefined,
+      path: `${url.pathname}${url.search}`,
+      method: dial.method,
+      headers: withHostAndContentLength(dial.headers, url, dial.body),
+      agent: false,
+      timeout: dial.timeoutMs,
+      lookup: createPinnedLookup(hostname, dial.addresses) as never,
+      ...(isHttps
+        ? {
+            servername: !isIpLiteralHost(hostname) ? hostname : undefined,
+            rejectUnauthorized: dial.rejectUnauthorized,
+          }
+        : {}),
+    },
+    onResponse,
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Buffered Single-Hop Dial (`egressFetch`)
 // ---------------------------------------------------------------------------
 
 export async function dialSinglePinnedHttp1(
   host: EgressGatewayHost,
-  params: {
-    url: URL
-    hostname: string
-    addresses: readonly PinnedAddress[]
-    method: string
-    headers: Record<string, string>
-    body: Buffer | undefined
-    timeoutMs: number
-    maxResponseBytes: number
-    rejectUnauthorized: boolean
-    signal?: AbortSignal
-  },
+  params: PinnedHttp1Dial & { maxResponseBytes: number; signal: AbortSignal },
 ): Promise<Response> {
-  const {
-    url,
-    hostname,
-    addresses,
-    method,
-    headers,
-    body,
-    timeoutMs,
-    maxResponseBytes,
-    rejectUnauthorized,
-    signal,
-  } = params
-  const reqHeaders: Record<string, string> = { ...headers }
-  const hasHostHeader = Object.keys(reqHeaders).some(k => k.toLowerCase() === 'host')
-  if (!hasHostHeader) reqHeaders.host = url.host
-  if (body && !Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-length')) {
-    reqHeaders['content-length'] = String(body.byteLength)
-  }
-
-  const requestFn = url.protocol === 'https:' ? host.httpsRequest : host.httpRequest
+  const { body, timeoutMs, maxResponseBytes, signal } = params
   return await new Promise<Response>((resolve, reject) => {
     let settled = false
     const finish = (err: unknown, value?: Response) => {
       if (settled) return
       settled = true
-      signal?.removeEventListener('abort', onAbort)
+      signal.removeEventListener('abort', onAbort)
       if (err) reject(err)
       else resolve(value!)
     }
 
-    const req = requestFn(
-      {
-        protocol: url.protocol,
-        hostname,
-        port: url.port || undefined,
-        path: `${url.pathname}${url.search}`,
-        method,
-        headers: reqHeaders,
-        agent: false,
-        timeout: timeoutMs, // `timeout` arms pre-connect; req.setTimeout only arms after 'connect' (blackholed SYNs hung >80s)
-        lookup: createPinnedLookup(hostname, addresses) as never,
-        ...(url.protocol === 'https:'
-          ? {
-              servername: !isIpLiteralHost(hostname) ? hostname : undefined,
-              rejectUnauthorized,
-            }
-          : {}),
-      },
-      res => {
-        try {
-          const chunks: Buffer[] = []
-          let total = 0
-          res.on('data', (chunk: Buffer) => {
-            try {
-              total += chunk.byteLength
-              if (total > maxResponseBytes) {
-                const err = new EgressDeniedError(
-                  'response_too_large',
-                  `Egress response exceeded the ${maxResponseBytes}-byte size limit.`,
-                )
-                req.destroy(err)
-                finish(err)
-                return
-              }
-              chunks.push(chunk)
-            } catch (err) {
-              req.destroy()
-              finish(err)
-            }
-          })
-          res.on('end', () => {
-            try {
-              const status = res.statusCode ?? 0
-              const responseBody = status === 204 || status === 304 ? null : Buffer.concat(chunks)
-              finish(
-                null,
-                new Response(responseBody, {
-                  status,
-                  statusText: res.statusMessage ?? '',
-                  headers: responseHeadersFromRawHeaders(res.rawHeaders),
-                }),
+    const req = requestPinnedHttp1(host, params, res => {
+      try {
+        const chunks: Buffer[] = []
+        let total = 0
+        res.on('data', (chunk: Buffer) => {
+          try {
+            total += chunk.byteLength
+            if (total > maxResponseBytes) {
+              const err = new EgressDeniedError(
+                'response_too_large',
+                `Egress response exceeded the ${maxResponseBytes}-byte size limit.`,
               )
-            } catch (err) {
-              req.destroy()
+              req.destroy(err)
               finish(err)
+              return
             }
-          })
-          res.on('error', err => finish(err))
-          res.once('aborted', () => finish(new Error('Egress HTTP/1.1 response aborted mid-body.')))
-          res.once('close', () => {
-            if (!settled && !res.complete) {
-              finish(new Error('Egress HTTP/1.1 response closed prematurely mid-body.'))
-            }
-          })
-        } catch (err) {
-          req.destroy()
-          finish(err)
-        }
-      },
-    )
+            chunks.push(chunk)
+          } catch (err) {
+            req.destroy()
+            finish(err)
+          }
+        })
+        res.on('end', () => {
+          try {
+            const status = res.statusCode ?? 0
+            const responseBody = status === 204 || status === 304 ? null : Buffer.concat(chunks)
+            finish(
+              null,
+              new Response(responseBody, {
+                status,
+                statusText: res.statusMessage ?? '',
+                headers: responseHeadersFromRawHeaders(res.rawHeaders),
+              }),
+            )
+          } catch (err) {
+            req.destroy()
+            finish(err)
+          }
+        })
+        res.on('error', err => finish(err))
+        res.once('aborted', () => finish(new Error('Egress HTTP/1.1 response aborted mid-body.')))
+        res.once('close', () => {
+          if (!settled && !res.complete) {
+            finish(new Error('Egress HTTP/1.1 response closed prematurely mid-body.'))
+          }
+        })
+      } catch (err) {
+        req.destroy()
+        finish(err)
+      }
+    })
 
     req.setTimeout(timeoutMs, () => {
       const err = new Error(`Egress request timed out after ${timeoutMs}ms.`)
@@ -181,16 +218,16 @@ export async function dialSinglePinnedHttp1(
 
     const onAbort = () => {
       const reason =
-        signal?.reason instanceof Error ? signal.reason : new Error('Egress request aborted.')
+        signal.reason instanceof Error ? signal.reason : new Error('Egress request aborted.')
       req.destroy(reason)
       finish(reason)
     }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       onAbort()
       return
     }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    req.on('close', () => signal?.removeEventListener('abort', onAbort))
+    signal.addEventListener('abort', onAbort, { once: true })
+    req.on('close', () => signal.removeEventListener('abort', onAbort))
 
     if (body) req.write(body)
     req.end()
@@ -234,7 +271,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
   try {
     return await new Promise<EgressRawHttp1Response<TTls>>((resolve, reject) => {
       const isHttps = url.protocol === 'https:'
-      const port = url.port ? Number(url.port) : isHttps ? 443 : 80
+      const port = urlDialPort(url)
       const method = options.method ?? 'GET'
       const readBody = options.readBody ?? false
       const cap = Math.max(1, options.maxBodyBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
