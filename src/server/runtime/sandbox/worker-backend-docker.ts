@@ -347,36 +347,31 @@ export const DEFAULT_WORKER_PULL_TIMEOUT_MS = 300_000
 const inflightImagePulls = new WeakMap<DockerRunner, Map<string, Promise<void>>>()
 
 function workerPullTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEnv): number {
-  if (explicit !== undefined && Number.isFinite(explicit)) {
-    return clamp(explicit, DEFAULT_WORKER_PULL_TIMEOUT_MS, 1_000, 900_000)
-  }
   const fromEnv = Number(env.KOVO_WORKER_PULL_TIMEOUT_MS)
-  if (Number.isFinite(fromEnv) && fromEnv > 0) {
-    return clamp(fromEnv, DEFAULT_WORKER_PULL_TIMEOUT_MS, 1_000, 900_000)
-  }
-  return DEFAULT_WORKER_PULL_TIMEOUT_MS
+  const raw =
+    explicit !== undefined && Number.isFinite(explicit)
+      ? explicit
+      : fromEnv > 0
+        ? fromEnv
+        : undefined
+  return clamp(raw, DEFAULT_WORKER_PULL_TIMEOUT_MS, 1_000, 900_000)
 }
 
-function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
-    }
+const abortError = (signal: AbortSignal): Error =>
+  signal.reason instanceof Error ? signal.reason : new Error('Aborted')
+
+async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw abortError(signal)
+  let onAbort = () => {}
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(abortError(signal))
     signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      value => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(value)
-      },
-      err => {
-        signal.removeEventListener('abort', onAbort)
-        reject(err)
-      },
-    )
   })
+  try {
+    return await Promise.race([promise, aborted])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
 }
 
 /** Bounded, de-duplicated worker image pull when the image is missing locally (auto-pull already opted in). */
@@ -452,8 +447,7 @@ export function formatWorkerFailure(stderr: string, exitCode: number | null): st
  * or when no positive non-root GID is available (never emits `--group-add 0`).
  */
 export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv): number | null {
-  if (isContainerUid10001()) return null
-  if (typeof process.getuid === 'function' && process.getuid() === 0) return null
+  if (isContainerUid10001() || process.getuid?.() === 0) return null
   const override = env.KOVO_WORKER_SHARED_GID?.trim()
   if (override) {
     const parsed = Number(override)
