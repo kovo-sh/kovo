@@ -134,8 +134,6 @@ describe('CI gate parity + merge-batch landing guard', { concurrency: true }, ()
         'scripts/lib/kovo-paths.mts',
         'scripts/lib/pool-registry.mts',
         'scripts/lib/pool-profiles.mjs',
-        // run-fast-tests.sh suite state sandbox (GATE-HOST-ISOLATION).
-        'scripts/lib/kovo-state-dir.mts',
       ]) {
         copyFileSync(join(REPO_ROOT, rel), join(env.repo, rel))
       }

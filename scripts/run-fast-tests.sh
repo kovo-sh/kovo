@@ -351,8 +351,9 @@ const repoRoot = resolve('.')
 const tiersMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/test-tiers.ts')).href)
 const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime-profile.ts')).href)
 // GATE-HOST-ISOLATION: every suite child gets a fresh dir under this per-run root for the state root and every state
-// override env (scripts/lib/kovo-state-dir.mts); the runner's own bookkeeping (flake ledger) keeps the real state dir.
-const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/kovo-state-dir.mts')).href)
+// override env (table on the layout leaf scripts/lib/pool-registry.mts, resolved by scripts/lib/kovo-state-dir.mts);
+// the runner's own bookkeeping (flake ledger) keeps the real state dir.
+const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
 const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
 mkdirSync(suiteStateRoot, { recursive: true, mode: 0o700 })
 if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => rmSync(suiteStateRoot, { recursive: true, force: true }))

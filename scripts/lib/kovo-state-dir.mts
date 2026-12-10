@@ -18,34 +18,13 @@
  * Dependency-light on purpose (node builtins + the layout table): the post-merge backstop imports it.
  */
 import { join, resolve } from 'node:path'
-import { LAYOUT_ENV, envLayoutPath } from './pool-registry.mts'
+import { KOVO_STATE_LOCATIONS, envLayoutPath, type KovoStateLocation } from './pool-registry.mts'
+
+// The location table + suiteStateEnv live on the dependency-free layout leaf (shipped by every run-fast-tests fixture).
+export { KOVO_STATE_LOCATIONS, suiteStateEnv } from './pool-registry.mts'
+export type { KovoStateLocation, KovoStateLocationSpec } from './pool-registry.mts'
 
 type Env = Record<string, string | undefined>
-
-export type KovoStateLocation =
-  | 'gate'
-  | 'ciHeal'
-  | 'reviewQueue'
-  | 'recallQueue'
-  | 'warmFarmState'
-  | 'labState'
-
-export interface KovoStateLocationSpec {
-  /** Historical per-location override env. */
-  env: string
-  /** Path relative to the state root used when the override is unset (`.` = the root itself). */
-  rel: string
-}
-
-export const KOVO_STATE_LOCATIONS: Readonly<Record<KovoStateLocation, KovoStateLocationSpec>> =
-  Object.freeze({
-    gate: { env: 'KOVO_GATE_STATE_DIR', rel: '.' },
-    ciHeal: { env: 'KOVO_CI_HEAL_STATE_DIR', rel: '.' },
-    reviewQueue: { env: 'KOVO_REVIEW_QUEUE_FILE', rel: 'review-queue.json' },
-    recallQueue: { env: 'KOVO_RECALL_QUEUE_PATH', rel: 'recall-queue.json' },
-    warmFarmState: { env: 'KOVO_WARM_FARM_STATE_DIR', rel: 'warm-farm-state' },
-    labState: { env: 'KOVO_LAB_STATE_DIR', rel: 'lab-state' },
-  })
 
 const nonEmpty = (v: string | undefined): string | null => (v?.trim() ? v.trim() : null)
 
@@ -59,12 +38,4 @@ export function resolveKovoStatePath(location: KovoStateLocation, env: Env = pro
   const spec = KOVO_STATE_LOCATIONS[location]
   const override = nonEmpty(env[spec.env])
   return override ? resolve(override) : join(resolveKovoStateDir(env), spec.rel)
-}
-
-/** Env that points the state root and every location override into `dir` (each at its fallback path). */
-export function suiteStateEnv(dir: string): Record<string, string> {
-  const root = resolve(dir)
-  const out: Record<string, string> = { [LAYOUT_ENV.state]: root }
-  for (const spec of Object.values(KOVO_STATE_LOCATIONS)) out[spec.env] = join(root, spec.rel)
-  return out
 }
