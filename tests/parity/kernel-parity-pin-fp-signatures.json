@@ -736,6 +736,7 @@
     "kcsv-foreign-path-attacker-capability-owner-label-denial-row-fp",
     "kcsv-foreign-path-lower-role-owner-denial-row-fp",
     "kcsv-foreign-path-owner-own-credential-request-replay-denial-row-fp",
+    "kcsv-foreign-path-owner-replays-attacker-object-id-denial-row-fp",
     "kcsv-foreign-path-query-mismatch-baseline-fp",
     "kcsv-foreign-path-same-role-owner-url-replay-denial-row-fp",
     "kcsv-foreign-path-slug-echo-own-baseline-fp",
