@@ -23,7 +23,7 @@ test('execTool reports { truncated, totalBytes, outputPath } and spills the full
   const res = await execTool(process.execPath, writer(5000, 10), {
     timeoutMs: 10_000,
     maxBytes: 1024,
-    spillDir,
+    spill: { dir: spillDir, secretNeedles: [] },
   })
   assert.equal(res.exitCode, 0)
   assert.equal(res.stdout.length, 1024, 'inline head stays within the budget')
@@ -51,15 +51,18 @@ test('boundedStreamText appends a shown/total notice within the cap', () => {
     totalBytes: 9000,
     outputPath: '/tmp/kovo-scratch/outputs/tool-x-stdout.txt',
   }
-  const text = boundedStreamText('stdout', 'x'.repeat(2048), capture, 1024)
+  const text = boundedStreamText('stdout', 'x'.repeat(2048), capture, 1024, [])
   assert.ok(text.length <= 1024)
   assert.match(
     text,
     /\[kovo: stdout truncated — showing \d+ of 9000 bytes; full masked output: \/tmp\/kovo-scratch\/outputs\/tool-x-stdout\.txt\]\n$/,
   )
-  assert.equal(boundedStreamText('stderr', 'ok', { truncated: false, totalBytes: 2 }, 1024), 'ok')
+  assert.equal(
+    boundedStreamText('stderr', 'ok', { truncated: false, totalBytes: 2 }, 1024, []),
+    'ok',
+  )
   assert.match(
-    boundedStreamText('stderr', 'y'.repeat(50), { truncated: true, totalBytes: 80 }, 1024),
+    boundedStreamText('stderr', 'y'.repeat(50), { truncated: true, totalBytes: 80 }, 1024, []),
     /showing 50 of 80 bytes; no spill file/,
   )
 })

@@ -17,9 +17,9 @@ import {
   ProviderRequestMutationError,
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
-  failureFromKind,
-  failureFromStatusRule,
-  isQuotaBody,
+  KOVO_PROVIDER_FAILURE_MESSAGES as KOVO_MSG,
+  classifyUntypedProviderError,
+  failureFromHttpStatus,
   isQuotaResponseBody,
   notifyUsageObserver,
   parseRetryAfterMs,
@@ -75,7 +75,7 @@ export { orderProfiles, type PoolAffinityState } from './model-pool.ts'
 
 export type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 export { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT } from './provider-core-tool-args.ts'
-export { BudgetExceededError, ProviderFailureError, QuotaExhaustedError, isQuotaBody } from './provider-core-errors.ts'
+export { BudgetExceededError, ProviderFailureError, QuotaExhaustedError } from './provider-core-errors.ts'
 export {
   defaultFirstEventTimeoutMs,
   defaultIdleTimeoutMs,
@@ -91,10 +91,6 @@ export {
   type ProviderTimeouts,
   type TelemetryCallback,
 } from './provider-core-options.ts'
-
-const CONTEXT_OVERFLOW_RE = /(?:context[_\s-]?(?:length|window|limit)|maximum context|too many tokens|token[\s_-]?limit|prompt is too long|exceeds the context)/i
-const NON_PROVIDER_ABORT_OR_LOCAL_RE = /(?:aborted|cancelled|canceled|budget|exceeded Kovo’s size limit|Unexpected model endpoint|Local provider request|refused by SSRF policy|never permitted|Plaintext HTTP egress|without local-lab or explicit loopback|Egress (?:host|origin|destination|URL|redirect)|KOVO_ALLOW_LOCAL_MODEL)/i
-const INFRA_ONLY_ERROR_RE = /\b(?:docker|container|sandbox|epipe|openSession|spawn)\b/i
 
 /**
  * Single authoritative provider failure classifier across `makeFetch`, `providerPool`,
@@ -148,49 +144,8 @@ export function classifyProviderFailure(
   const cause = error instanceof Error ? error : undefined
 
   const ctx: FailureContext = { emitted, profileId, cause, retryAfterMs }
-
-  if (status !== undefined) {
-    const effectiveStatus = status === 429 && opts.body && isQuotaResponseBody(opts.body) ? 402 : status
-    const rule = resolveStatusFailureRule(effectiveStatus)
-    if (rule) return failureFromStatusRule(rule, effectiveStatus, msg, ctx)
-    if (effectiveStatus === 400 && (CONTEXT_OVERFLOW_RE.test(opts.body ?? '') || CONTEXT_OVERFLOW_RE.test(msg))) {
-      return failureFromKind('context_overflow', msg || 'The model provider rejected the request due to context length.', ctx, { status: 400 })
-    }
-    return null
-  }
-
-  if (!msg) return null
-  if (/aborted due to timeout/i.test(msg)) return failureFromKind('stall', msg, ctx)
-  if (INFRA_ONLY_ERROR_RE.test(msg)) return null
-  if (NON_PROVIDER_ABORT_OR_LOCAL_RE.test(msg)) return null
-
-  if (/\b402\b/.test(msg) || isQuotaBody(msg) || /quota or credit balance was exhausted/i.test(msg)) {
-    return failureFromStatusRule(resolveStatusFailureRule(402)!, 402, msg, ctx)
-  }
-  if (/rejected the API key|\b401\b|\b403\b|invalid[_\s]?api[_\s]?key|unauthorized|authentication failed/i.test(msg)) {
-    const authStatus = /\b403\b/.test(msg) ? 403 : 401
-    return failureFromStatusRule(resolveStatusFailureRule(authStatus)!, authStatus, msg, ctx)
-  }
-  if (/rate[\s_-]?limit|\b429\b|too many requests/i.test(msg)) {
-    return failureFromStatusRule(resolveStatusFailureRule(429)!, 429, msg, ctx)
-  }
-  if (CONTEXT_OVERFLOW_RE.test(msg)) return failureFromKind('context_overflow', msg, ctx)
-  if (/endpoint or model was not found|\b404\b.*(?:model|provider|endpoint)|(?:model|provider|endpoint).*\b404\b/i.test(msg)) {
-    return failureFromStatusRule(resolveStatusFailureRule(404)!, 404, msg, ctx)
-  }
-  if (/timed?\s*out|timeout|stream\s+stalled|no token/i.test(msg)) return failureFromKind('stall', msg, ctx)
-  if (/stream\s+(?:dropped|ended unexpectedly|interrupted|closed)|socket\s+hang\s+up|ECONNRESET|premature\s+close|did not return a streaming response/i.test(msg)) {
-    return failureFromKind('stream_drop', msg, ctx)
-  }
-  const serverStatusMatch = msg.match(/\bHTTP\s*(5\d\d)\b/i) ?? msg.match(/\b(50[0234])\b/)
-  if (serverStatusMatch || /bad gateway|service unavailable|gateway timeout|fetch failed|ETIMEDOUT/i.test(msg)) {
-    const serverStatus = serverStatusMatch ? Number(serverStatusMatch[1]) : undefined
-    return failureFromKind('server', msg, ctx, { status: serverStatus || undefined, retryAfterMs })
-  }
-  if (/\b(?:model|provider|openrouter|anthropic|openai|llm)\b/i.test(msg) && /(?:ECONNREFUSED|socket|invalid[\s_-]?json|failed|error)/i.test(msg)) {
-    return failureFromKind('stream_drop', msg, ctx)
-  }
-  return null
+  if (status !== undefined) return failureFromHttpStatus(status, opts.body, msg, ctx)
+  return classifyUntypedProviderError(error, msg, ctx)
 }
 
 function makeFetch(
@@ -297,7 +252,7 @@ function makeFetch(
       const firstEventController = new AbortController()
       const streamAbortController = new AbortController()
       const firstEventTimeoutError = () => new ProviderFailureError(
-        'The model provider timed out before returning the first event.',
+        KOVO_MSG.firstEventTimeout,
         { kind: 'stall', emitted: false, retryable: true, hard: false, profileId },
       )
       let firstEventCleared = false
@@ -420,7 +375,7 @@ function makeFetch(
           clearFirstEventTimer()
           await response.body?.cancel()
           const dropErr = new ProviderFailureError(
-            'The provider did not return a streaming response.',
+            KOVO_MSG.notStreaming,
             { kind: 'stream_drop', emitted: false, retryable: true, hard: false, profileId },
           )
           if (internal.attemptFailureState) internal.attemptFailureState.error = dropErr
@@ -562,7 +517,7 @@ function makeFetch(
           idleTimer = setTimeout(() => {
             idleTimer = undefined
             const err = new ProviderFailureError(
-              'The model stream timed out while waiting for data.',
+              KOVO_MSG.idleTimeout,
               { kind: 'stall', emitted: emittedAnyChunk, retryable: true, hard: false, profileId },
             )
             if (internal.attemptFailureState) internal.attemptFailureState.error = err
@@ -626,7 +581,7 @@ function makeFetch(
                       ? (data.error as { message: string }).message
                       : typeof ((data.response as { error?: { message?: unknown } } | undefined)?.error?.message) === 'string'
                         ? (data.response as { error: { message: string } }).error.message
-                        : 'The model stream failed before completion.'
+                        : KOVO_MSG.streamFailed
                   internal.attemptFailureState.error =
                     classifyProviderFailure(frameMsg, { emitted: emittedAnyChunk, profileId, ...structuredFrameFailure(data) })
                     ?? new ProviderFailureError(frameMsg, {
@@ -681,12 +636,12 @@ function makeFetch(
         const monitor = new TransformStream<Uint8Array, Uint8Array>(monitorTransformer as Transformer<Uint8Array, Uint8Array>)
 
         handoffToStream = true
-        void sanitized.pipeTo(monitor.writable)
+        void sanitized.pipeTo(monitor.writable, { preventAbort: true }) // source errors become a typed drop via failStream
           .catch((pipeErr: unknown) => {
             if (!errored && !stalled && !streamAborted) {
               const dropErr = pipeErr instanceof ProviderFailureError
                 ? withProviderFailureContext(pipeErr, { emitted: emittedAnyChunk, profileId })
-                : new ProviderFailureError('The model stream dropped before completion.', {
+                : new ProviderFailureError(KOVO_MSG.streamDropped, {
                     kind: 'stream_drop',
                     emitted: emittedAnyChunk,
                     retryable: true,

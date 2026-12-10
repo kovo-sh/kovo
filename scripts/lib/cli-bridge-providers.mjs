@@ -23,7 +23,46 @@ const STRIPPED_ENV_NAMES = new Set([
 const STRIPPED_ENV_PREFIXES = ['KOVO_', 'OPENROUTER_']
 /** Fixed stub `-p` value for gemini; the real (system + user) prompt always travels on stdin. */
 const GEMINI_STDIN_PROMPT = 'Follow the instructions provided on stdin.'
-const RATE_LIMIT_RE = /\b(rate[ _-]?limit(ed)?|quota|usage limit|too many requests|429)\b/i
+/**
+ * Structured rate-limit signal of a CLI error envelope: an HTTP status of 429 (`api_error_status` on the `claude`
+ * result, numeric `code`/`status` on `gemini`/`codex` errors) or one of the vendor wire codes below. HTTP status alone
+ * cannot tell a quota/usage cap from a 429 when the CLI reports no status, so this minimal enum is kept:
+ * OpenAI `rate_limit_exceeded` / `insufficient_quota`, codex `usage_limit_reached`, Anthropic `rate_limit_error`,
+ * Google RPC `RESOURCE_EXHAUSTED`. Free-form message/stderr prose is never matched.
+ */
+const RATE_LIMIT_WIRE_CODES = new Set([
+  'rate_limit_exceeded',
+  'insufficient_quota',
+  'usage_limit_reached',
+  'rate_limit_error',
+  'RESOURCE_EXHAUSTED',
+])
+const RATE_LIMIT_STATUS = 429
+
+/** @param {unknown} value */
+function isRateLimitSignal(value) {
+  if (typeof value === 'number') return value === RATE_LIMIT_STATUS
+  if (typeof value === 'string')
+    return RATE_LIMIT_WIRE_CODES.has(value) || value === String(RATE_LIMIT_STATUS)
+  return false
+}
+
+/**
+ * `true` when a CLI error object carries a structured rate-limit status/code (`status`, `statusCode`, `code`, `type`,
+ * one level of nested `error`).
+ * @param {unknown} err
+ */
+function isStructuredRateLimit(err) {
+  if (!err || typeof err !== 'object') return false
+  const rec = /** @type {Record<string, unknown>} */ (err)
+  const nested =
+    rec.error && typeof rec.error === 'object'
+      ? /** @type {Record<string, unknown>} */ (rec.error)
+      : {}
+  return ['status', 'statusCode', 'code', 'type'].some(
+    key => isRateLimitSignal(rec[key]) || isRateLimitSignal(nested[key]),
+  )
+}
 
 /** @param {unknown} value @param {{ min: number, max: number, fallback: number }} range */
 export function clampInt(value, range) {
@@ -139,7 +178,8 @@ function parseProviderOutput(provider, stdout) {
   if (provider === 'codex') {
     let text = ''
     let isError = false
-    let errorText = ''
+    /** @type {unknown} */
+    let errorObj
     /** @type {{ inputTokens?: number, outputTokens?: number }} */
     const usage = {}
     for (const line of stdout.split('\n')) {
@@ -159,14 +199,14 @@ function parseProviderOutput(provider, stdout) {
       }
       if (e.type === 'turn.failed' || e.type === 'error') {
         isError = true
-        errorText = String(e.error?.message ?? e.message ?? '')
+        errorObj = e
       }
     }
     return {
       text,
       usage,
       refusal: false,
-      rateLimited: RATE_LIMIT_RE.test(errorText),
+      rateLimited: isStructuredRateLimit(errorObj),
       isError,
       structured: undefined,
     }
@@ -187,12 +227,11 @@ function parseProviderOutput(provider, stdout) {
         costUsd: numOr(v.total_cost_usd),
       },
       refusal: v.stop_reason === 'refusal',
-      rateLimited: isError && RATE_LIMIT_RE.test(text),
+      rateLimited: isError && isRateLimitSignal(v.api_error_status),
       isError,
     }
   }
   const text = typeof v.response === 'string' ? v.response : ''
-  const errText = v.error ? String(v.error.message ?? v.error) : ''
   let inputTokens = 0
   let outputTokens = 0
   for (const m of Object.values(v.stats?.models ?? {})) {
@@ -204,7 +243,7 @@ function parseProviderOutput(provider, stdout) {
     structured: undefined,
     usage: { inputTokens, outputTokens },
     refusal: false,
-    rateLimited: RATE_LIMIT_RE.test(errText),
+    rateLimited: isStructuredRateLimit(v.error),
     isError: Boolean(v.error),
   }
 }
@@ -224,7 +263,6 @@ export function runProviderMission(spec, ctl) {
     /** @type {Buffer[]} */
     const out = []
     let outBytes = 0
-    let errTail = ''
     let timedOut = false
     let overflow = false
     let settled = false
@@ -265,9 +303,8 @@ export function runProviderMission(spec, ctl) {
       }
       out.push(chunk)
     })
-    child.stderr?.on('data', chunk => {
-      errTail = (errTail + chunk.toString('utf8')).slice(-4096)
-    })
+    // stderr is drained (never classified: rate limits come only from structured stdout envelopes).
+    child.stderr?.resume()
     // EPIPE when the CLI exits before draining stdin is classified by the exit code below.
     child.stdin?.on('error', () => undefined)
     child.on('error', err => {
@@ -281,21 +318,21 @@ export function runProviderMission(spec, ctl) {
       if (overflow) return finish({ status: 'error', error: 'cli_output_too_large' })
       if (exitCode === 42) return finish({ status: 'fallback', fallbackReason: 'safety_stop' })
       const stdout = Buffer.concat(out).toString('utf8')
-      finish(classifyOutput(spec.provider, stdout, errTail, exitCode, signal, ctl.hasSchema))
+      finish(classifyOutput(spec.provider, stdout, exitCode, signal, ctl.hasSchema))
     })
     child.stdin?.end(spec.stdin)
   })
 }
 
 /**
- * @param {string} provider @param {string} stdout @param {string} stderrTail
+ * @param {string} provider @param {string} stdout
  * @param {number | null} exitCode @param {NodeJS.Signals | null} signal @param {boolean} hasSchema
  */
-function classifyOutput(provider, stdout, stderrTail, exitCode, signal, hasSchema) {
+function classifyOutput(provider, stdout, exitCode, signal, hasSchema) {
   const parsed = stdout.trim() ? parseProviderOutput(provider, stdout) : null
   if (parsed?.refusal)
     return { status: 'fallback', fallbackReason: 'safety_stop', usage: parsed.usage }
-  if (parsed?.rateLimited || (exitCode !== 0 && RATE_LIMIT_RE.test(stderrTail))) {
+  if (parsed?.rateLimited) {
     return { status: 'fallback', fallbackReason: 'rate_limited', usage: parsed?.usage }
   }
   if (exitCode !== 0 || parsed?.isError) {

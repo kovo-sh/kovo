@@ -81,9 +81,49 @@ const SECRET_TOKEN_PATTERNS: RegExp[] = [
   /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]+/g,
 ]
 
-export function secretMask(input: string): string {
-  if (!input) return input
+/**
+ * Custody secret values registered for one runner invocation (the per-attempt RPC / PTC bearer tokens the worker holds).
+ * Masking is value-based: every literal occurrence is redacted whatever key, header, or log line carries it, and benign
+ * fields are never redacted by their name.
+ */
+export type CustodySecretNeedles = readonly string[]
+
+/** A custody value shorter than this is not a credential (and would false-redact ordinary text), so it is not a needle. */
+const MIN_CUSTODY_NEEDLE_CHARS = 8
+
+function maskCustodyNeedles(input: string, needles: CustodySecretNeedles): string {
   let out = input
+  for (const raw of needles) {
+    const needle = raw.trim()
+    if (needle.length < MIN_CUSTODY_NEEDLE_CHARS) continue
+    for (const form of new Set([needle, encodeURIComponent(needle), Buffer.from(needle).toString('base64')])) {
+      if (out.includes(form)) out = out.split(form).join(`[masked:custody:${needle.length}]`)
+    }
+  }
+  return out
+}
+
+/** Reads the custody bearer token files a runner hands its child; an absent/unreadable file contributes no needle. */
+async function readCustodyNeedles(tokenFiles: readonly string[]): Promise<CustodySecretNeedles> {
+  const needles: string[] = []
+  for (const file of tokenFiles) {
+    try {
+      needles.push((await readFile(file, 'utf8')).trim())
+    } catch (error) {
+      if (!['ENOENT', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    }
+  }
+  return needles.filter(Boolean)
+}
+
+/**
+ * Secret-masks runner output: registered custody values first (value-based), then well-known credential value shapes
+ * (provider token prefixes, PEM blocks, JWTs) and the credential slots of fixed wire grammars (URL userinfo password,
+ * HTTP `Authorization` scheme token). No key/variable-name wordlist decides what is a secret.
+ */
+export function secretMask(input: string, needles: CustodySecretNeedles): string {
+  if (!input) return input
+  let out = maskCustodyNeedles(input, needles)
   for (const re of SECRET_TOKEN_PATTERNS) {
     out = out.replace(re, match => {
       if (match.startsWith('-----BEGIN')) return '[masked:private-key]'
@@ -97,10 +137,6 @@ export function secretMask(input: string): string {
   out = out.replace(
     /(\b(?:Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Basic|Token)\s+)([A-Za-z0-9._~+/=-]{8,})/gi,
     (_m, pre: string, tok: string) => `${pre}${maskSecretValue(tok)}`,
-  )
-  out = out.replace(
-    /(\b(?:SERVICE_ROLE_KEY|SUPABASE_SERVICE_ROLE|OPENAI_API_KEY|ANTHROPIC_API_KEY|DATABASE_URL|POSTGRES_URL|JWT_SECRET|NEXTAUTH_SECRET|API_KEY|API_SECRET|SECRET_KEY|PRIVATE_KEY|ACCESS_KEY|AUTH_TOKEN|CLIENT_SECRET|SIGNING_SECRET|WEBHOOK_SECRET|STRIPE_SECRET|DB_PASSWORD|PASSWORD)\s*[:=]\s*["'`])([^"'`\r\n]{6,})(["'`])/gi,
-    (_m, pre: string, val: string, quote: string) => `${pre}${maskSecretValue(val)}${quote}`,
   )
   return out
 }
@@ -169,7 +205,7 @@ export interface ToolStreamCapture {
   truncated: boolean
   /** Bytes the child wrote to the stream, including bytes beyond every in-memory/spill ceiling. */
   totalBytes: number
-  /** Secret-masked full capture (up to `maxToolCaptureBytes`) when truncated and the caller supplied a `spillDir`. */
+  /** Secret-masked full capture (up to `maxToolCaptureBytes`) when truncated and the caller supplied a `spill`. */
   outputPath?: string
 }
 
@@ -188,6 +224,12 @@ function runnerSpillDir(): string {
   return join(process.env.KOVO_SCRATCH?.trim() || '/tmp/kovo-scratch', 'outputs')
 }
 
+/** Where an over-budget stream's full capture is spilled, masked against the invocation's custody needles. */
+export interface ToolSpill {
+  dir: string
+  secretNeedles: CustodySecretNeedles
+}
+
 /** Bounded in-memory capture of one stream (hard ceiling `maxToolCaptureBytes`) that still counts every byte. */
 class ToolStream {
   private readonly chunks: Buffer[] = []
@@ -203,15 +245,15 @@ class ToolStream {
     this.keptBytes += slice.length
   }
 
-  /** Inline head + capture accounting; the masked full capture is spilled to `spillDir` when over budget. */
-  settle(label: string, maxBytes: number, spillDir: string | undefined): { text: string; capture: ToolStreamCapture } {
+  /** Inline head + capture accounting; the masked full capture is spilled to `spill.dir` when over budget. */
+  settle(label: string, maxBytes: number, spill: ToolSpill | undefined): { text: string; capture: ToolStreamCapture } {
     const all = Buffer.concat(this.chunks)
     if (this.totalBytes <= maxBytes) return { text: all.toString('utf8'), capture: { truncated: false, totalBytes: this.totalBytes } }
     const text = all.subarray(0, maxBytes).toString('utf8')
-    if (spillDir === undefined) return { text, capture: { truncated: true, totalBytes: this.totalBytes } }
-    mkdirSync(spillDir, { recursive: true, mode: 0o700 })
-    const outputPath = join(spillDir, `tool-${randomUUID()}-${label}.txt`)
-    writeFileSync(outputPath, secretMask(all.toString('utf8')), { mode: 0o600 })
+    if (spill === undefined) return { text, capture: { truncated: true, totalBytes: this.totalBytes } }
+    mkdirSync(spill.dir, { recursive: true, mode: 0o700 })
+    const outputPath = join(spill.dir, `tool-${randomUUID()}-${label}.txt`)
+    writeFileSync(outputPath, secretMask(all.toString('utf8'), spill.secretNeedles), { mode: 0o600 })
     return { text, capture: { truncated: true, totalBytes: this.totalBytes, outputPath } }
   }
 }
@@ -220,8 +262,14 @@ class ToolStream {
  * Inline-bounded, secret-masked stream text for a runner result. Truncation is never silent: the kept head is followed by
  * a `[kovo: ... truncated ...]` notice (shown/total bytes + spill path) and the whole string stays within `cap` chars.
  */
-export function boundedStreamText(label: 'stdout' | 'stderr', text: string, capture: ToolStreamCapture, cap: number): string {
-  const masked = secretMask(text)
+export function boundedStreamText(
+  label: 'stdout' | 'stderr',
+  text: string,
+  capture: ToolStreamCapture,
+  cap: number,
+  needles: CustodySecretNeedles,
+): string {
+  const masked = secretMask(text, needles)
   if (!capture.truncated && masked.length <= cap) return masked
   const where = capture.outputPath ? `; full masked output: ${capture.outputPath}` : '; no spill file'
   const notice = (shown: number) =>
@@ -269,8 +317,8 @@ export function execTool(
   args: string[],
   opts: {
     cwd?: string; timeoutMs: number; maxBytes?: number; env?: Record<string, string>; signal?: AbortSignal
-    /** Directory for the masked full capture of an over-budget stream (omit: truncation is still flagged). */
-    spillDir?: string
+    /** Masked full capture of an over-budget stream (omit: truncation is still flagged, nothing is written). */
+    spill?: ToolSpill
   },
 ): Promise<ToolExecResult> {
   ensureRuntimeDirs()
@@ -297,8 +345,8 @@ export function execTool(
       opts.signal?.removeEventListener('abort', onAbort)
       clearTimeout(timer)
       if (killTimer) clearTimeout(killTimer)
-      const o = out.settle('stdout', maxBytes, opts.spillDir)
-      const e = err.settle('stderr', maxBytes, opts.spillDir)
+      const o = out.settle('stdout', maxBytes, opts.spill)
+      const e = err.settle('stderr', maxBytes, opts.spill)
       resolve({
         exitCode,
         stdout: o.text,
@@ -459,7 +507,8 @@ async function runOfflineScript(req: OfflineScriptRequest, inputDirectory: strin
       cwd: existsSync(REPOS_ROOT) ? REPOS_ROOT : tmpdir(),
       timeoutMs,
       maxBytes: maxOutputBytes,
-      spillDir: runnerSpillDir(),
+      // The offline child holds no custody token, so there is no needle to register.
+      spill: { dir: runnerSpillDir(), secretNeedles: [] },
       env: {
         KOVO_REPOS: REPOS_ROOT,
         KOVO_EVIDENCE: inputDirectory,
@@ -468,8 +517,8 @@ async function runOfflineScript(req: OfflineScriptRequest, inputDirectory: strin
     return {
       runtime: req.runtime,
       exitCode: res.exitCode,
-      stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes),
-      stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes),
+      stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes, []),
+      stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes, []),
       durationMs: res.durationMs,
       timedOut: res.timedOut,
     }
@@ -549,11 +598,12 @@ export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyS
       if (sdkBytes > 512 * 1024) throw new Error('Verification SDK files exceed the size limit.')
       await writeFile(join(dir, file.name), file.content, { mode: 0o600 })
     }
+    const secretNeedles = await readCustodyNeedles([rpcTokenFile])
     const res = await execTool(process.execPath, ['--max-old-space-size=256', scriptPath], {
       cwd: dir,
       timeoutMs,
       maxBytes: maxOutputBytes,
-      spillDir: runnerSpillDir(),
+      spill: { dir: runnerSpillDir(), secretNeedles },
       env: {
         TMPDIR: attemptTmp,
         HOME: attemptTmp,
@@ -568,8 +618,8 @@ export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyS
       runtime: 'ts',
       exitCode: res.exitCode,
       result: await readProofResultFile(resultPath),
-      stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes),
-      stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes),
+      stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes, secretNeedles),
+      stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes, secretNeedles),
       durationMs: res.durationMs,
       timedOut: res.timedOut,
     }
@@ -614,21 +664,23 @@ export async function runPtcScript(
       '',
     ].join('\n')
     await writeFile(entryPath, entrySource, { mode: 0o600 })
+    const ptcTokenFile = envOverrides?.KOVO_PTC_TOKEN_FILE ?? process.env.KOVO_PTC_TOKEN_FILE ?? '/kovo-ptc/token'
+    const secretNeedles = await readCustodyNeedles([ptcTokenFile])
     const res = await execTool(process.execPath, ['--max-old-space-size=256', entryPath], {
       cwd: existsSync(REPOS_ROOT) ? REPOS_ROOT : dir,
       timeoutMs,
       maxBytes: outCap,
-      spillDir: runnerSpillDir(),
+      spill: { dir: runnerSpillDir(), secretNeedles },
       env: {
         KOVO_PTC_SOCKET: envOverrides?.KOVO_PTC_SOCKET ?? process.env.KOVO_PTC_SOCKET ?? '/kovo-ptc/ptc.sock',
-        KOVO_PTC_TOKEN_FILE: envOverrides?.KOVO_PTC_TOKEN_FILE ?? process.env.KOVO_PTC_TOKEN_FILE ?? '/kovo-ptc/token',
+        KOVO_PTC_TOKEN_FILE: ptcTokenFile,
         KOVO_PTC_RESULT_FILE: resultPath,
         KOVO_REPOS: REPOS_ROOT,
         KOVO_EVIDENCE: inputDirectory,
       },
     })
-    const stdout = boundedStreamText('stdout', res.stdout, res.stdoutCapture, outCap)
-    const stderr = boundedStreamText('stderr', res.stderr, res.stderrCapture, outCap)
+    const stdout = boundedStreamText('stdout', res.stdout, res.stdoutCapture, outCap, secretNeedles)
+    const stderr = boundedStreamText('stderr', res.stderr, res.stderrCapture, outCap, secretNeedles)
     let result: unknown = null
     let error: string | undefined
     if (res.timedOut) {
@@ -725,7 +777,8 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
     }
   }
   const clampedEnd = Math.min(req.endLine, fileLines.length)
-  const codeExcerpt = secretMask(fileLines.slice(req.startLine - 1, clampedEnd).join('\n')).slice(0, 4096)
+  // Repository source excerpt: no custody token is in scope, so only value-shape masking applies.
+  const codeExcerpt = secretMask(fileLines.slice(req.startLine - 1, clampedEnd).join('\n'), []).slice(0, 4096)
   const timeoutMs = Math.max(5_000, Math.min(req.timeoutMs ?? 30_000, 60_000))
   const trimmedRule = req.ruleOrPattern.trim()
   const matchedSpans: Array<{ start: number; end: number }> = []

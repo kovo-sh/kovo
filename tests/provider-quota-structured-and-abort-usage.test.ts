@@ -1,13 +1,13 @@
 /**
  * FO-1: an HTTP 429 is reclassified as quota (402, hard-open) from structured `error.code`/`error.type`/`code`/`type`
- * fields first; free-form `message` prose only matters when the body has no structured field.
+ * fields only; free-form `message` prose (or a plain-text body) never decides it.
  * $-1: an attempt stalled/aborted before any streamed chunk still records its prompt spend exactly once as an
  * `abort_delta_estimate` usage event, while a non-abort network failure records none (stub `options.fetch`, no network).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { isQuotaBody, isQuotaResponseBody } from '../src/server/runtime/llm/provider-core-errors.ts'
+import { isQuotaResponseBody } from '../src/server/runtime/llm/provider-core-errors.ts'
 import {
   classifyProviderFailure,
   provider,
@@ -33,12 +33,7 @@ const rateLimitWithBillingProse = JSON.stringify({
   },
 })
 
-test('isQuotaResponseBody decides from structured code/type and falls back to prose only without them', () => {
-  assert.equal(
-    isQuotaBody(rateLimitWithBillingProse),
-    true,
-    'legacy whole-body scan is fooled by message prose',
-  )
+test('isQuotaResponseBody decides from structured code/type only, never from prose', () => {
   assert.equal(isQuotaResponseBody(rateLimitWithBillingProse), false)
   assert.equal(
     isQuotaResponseBody(
@@ -63,12 +58,12 @@ test('isQuotaResponseBody decides from structured code/type and falls back to pr
   )
   assert.equal(
     isQuotaResponseBody('You have insufficient credits to continue.'),
-    true,
-    'plain-text fallback',
+    false,
+    'plain-text body carries no structured signal',
   )
   assert.equal(
     isQuotaResponseBody(JSON.stringify({ error: { message: 'insufficient_quota' } })),
-    true,
+    false,
     'JSON without code/type',
   )
   assert.equal(isQuotaResponseBody('Too many requests per minute, retry later.'), false)
