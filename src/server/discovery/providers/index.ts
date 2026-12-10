@@ -51,7 +51,9 @@ function upsertSurfaceEndpoint(input: Phase0SurfaceFinalizeInput, origin: string
   if (!input.grant.canRead(origin) || !pathTemplate.startsWith('/')) return null
   const codeLocation = code ? { ...repoRelativeCodeLocation(code.file, input.mountedRepos ?? []), startLine: Math.max(1, code.line), endLine: Math.max(1, code.line) + 3 } : null
   const upper = method.toUpperCase()
-  return input.storage.upsertEndpoint({ runId: input.runId, scopeRevision: input.scopeRevision, origin, method: upper, pathTemplate, source, riskScore: NEUTRAL_ENDPOINT_RISK, ...(codeLocation ? { codeLocation } : {}) }).id
+  const { runId, scopeRevision } = input
+  const row = { runId, scopeRevision, origin, method: upper, pathTemplate, source, riskScore: NEUTRAL_ENDPOINT_RISK }
+  return input.storage.upsertEndpoint({ ...row, ...(codeLocation ? { codeLocation } : {}) }).id
 }
 
 /**

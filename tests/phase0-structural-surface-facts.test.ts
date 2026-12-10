@@ -54,12 +54,17 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
 })
 
 /** Facts the shared param write persists for one (name, location) slot. */
-function persistedFacts(name: string, location: ParamLocation): { isCsrf?: boolean; isObjectId?: boolean } | null {
+function persistedFacts(
+  name: string,
+  location: ParamLocation,
+): { isCsrf?: boolean; isObjectId?: boolean } | null {
   let row: { isCsrf?: boolean; isObjectId?: boolean } | null = null
-  const storage = { upsertEndpointParam: ({ isCsrf, isObjectId }: { isCsrf?: boolean; isObjectId?: boolean }) => {
-    row = { isCsrf, isObjectId }
-    return undefined as never
-  } }
+  const storage = {
+    upsertEndpointParam: ({ isCsrf, isObjectId }: { isCsrf?: boolean; isObjectId?: boolean }) => {
+      row = { isCsrf, isObjectId }
+      return undefined as never
+    },
+  }
   upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
   return row
 }
@@ -68,7 +73,11 @@ describe('the shared surface param write stores structural facts only', () => {
   test('non-path names are never object ids or anti-forgery tokens', () => {
     for (const name of ['valid', 'paid', 'android', 'id', 'userId', '_csrf'])
       for (const location of ['query', 'json', 'form', 'header', 'cookie'] as const)
-        assert.deepEqual(persistedFacts(name, location), { isCsrf: false, isObjectId: false }, `${location}:${name}`)
+        assert.deepEqual(
+          persistedFacts(name, location),
+          { isCsrf: false, isObjectId: false },
+          `${location}:${name}`,
+        )
   })
 
   test('a declared path slot is the identifier fact for any name; it never implies a CSRF token', () => {

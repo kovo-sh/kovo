@@ -56,7 +56,10 @@ export interface SurfaceParamRow {
  * Upsert one wire-safe surface parameter (returns `false` when the name is rejected). A declared path-template slot
  * is the object-identifier fact; a bare name (`valid`, `paid`, `userId`) never is, and no name implies a CSRF token.
  */
-export function upsertSurfaceParam(storage: Pick<Store, 'upsertEndpointParam'>, row: SurfaceParamRow): boolean {
+export function upsertSurfaceParam(
+  storage: Pick<Store, 'upsertEndpointParam'>,
+  row: SurfaceParamRow,
+): boolean {
   if (!isUsefulParamForLocation(row.name, row.location)) return false
   storage.upsertEndpointParam({ ...row, isCsrf: false, isObjectId: row.location === 'path' })
   return true

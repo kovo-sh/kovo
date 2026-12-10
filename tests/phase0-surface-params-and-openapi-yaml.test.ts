@@ -20,7 +20,13 @@ import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declare
 /** Wire-safety verdict of the ONE Phase-0 param write (a recording store; `true` = the row was persisted). */
 function isUseful(name: string, location: ParamLocation): boolean {
   const storage = { upsertEndpointParam: () => undefined as never }
-  return upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
+  return upsertSurfaceParam(storage, {
+    runId: 'r',
+    endpointId: 'e',
+    name,
+    location,
+    source: 'test',
+  })
 }
 
 describe('surface classifier: structural parameter-name check', () => {
