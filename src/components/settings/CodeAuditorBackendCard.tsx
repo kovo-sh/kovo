@@ -5,6 +5,7 @@ import {
 } from '../../actions-code-auditor.ts'
 import {
   CODE_AUDITOR_CLI_PROVIDER_LABELS,
+  codeAuditorBackendSettings,
   type CodeAuditorBackendKind,
   type CodeAuditorBackendSettings,
   type CodeAuditorBackendState,
@@ -98,12 +99,10 @@ export function CodeAuditorBackendCard({
     draft.kind === 'profile' &&
     draft.profileId !== '' &&
     !enabledProfiles.some(p => p.id === draft.profileId)
-  const canSave =
-    meta.dirty &&
-    !save.pending &&
-    (draft.kind === 'default' ||
-      (draft.kind === 'profile' && draft.profileId !== '' && !profileMissing) ||
-      (draft.kind === 'cli_bridge' && draft.bridgeAddr.trim() !== ''))
+  // The shared schema (same one the server-function validator uses) decides validity; only the
+  // live enabled-profile membership check is UI-side, since the schema cannot see the profile pool.
+  const parsedDraft = codeAuditorBackendSettings.safeParse(toAuditorSettings(draft))
+  const canSave = meta.dirty && !save.pending && parsedDraft.success && !profileMissing
 
   function edit(patch: Partial<AuditorDraft>) {
     setNotice('')
@@ -228,8 +227,9 @@ export function CodeAuditorBackendCard({
             disabled={!canSave}
             data-testid="code-auditor-save"
             onClick={() => {
+              if (!parsedDraft.success) return
               setNotice('')
-              const settings = toAuditorSettings(draft)
+              const settings = parsedDraft.data
               void save.submit(
                 () => saveCodeAuditorBackendAction({ data: settings }),
                 () => setNotice(`Code Auditor backend saved: ${savedLabel(settings)}.`),
