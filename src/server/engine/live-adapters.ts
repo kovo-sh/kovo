@@ -19,12 +19,15 @@ import {
 } from '../runtime/llm/model-settings.ts'
 import type { Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
-import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
+import {
+  createHostFactLog,
+  createSessionLeadTap,
+  seedHostMintLedgerFromGrant,
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { deriveVaultAuthCustodyFacts } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { bindLiveSeamBrowser } from './live-seam-browser.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
-import { seedHostMintLedgerFromGrant } from '../verify/inline/live-tenancy-verifier.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
 import type { V9Option7ExecutionSeam } from './index.ts'
 import {
@@ -73,7 +76,6 @@ import type { GridPrincipal } from './proxy-grid.ts'
 import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
-import { createSessionLeadTap } from './verify-reject-leads.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
 import { createStallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'

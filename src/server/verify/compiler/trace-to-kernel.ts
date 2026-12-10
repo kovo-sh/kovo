@@ -5,7 +5,7 @@
  * confirmation kernel. Confirmed findings persist via `FindingSink`; rejections are structured non-fatal diagnostics.
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
-import { HostFactLog, type HostFactLogOptions } from '../../host-fact-log.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import {
   createKernel,
   type BoundKernel,
@@ -55,12 +55,7 @@ import type {
   WitnessReplaySuccess,
 } from './trace-witness-replayer.ts'
 
-/**
- * Create an empty run/session `HostFactLog` (verify-layer factory so engine modules avoid direct kernel value imports).
- * The live run log binds the run's vault auth custody (`deriveVaultAuthCustodyFacts`); scratch logs bind none.
- */
-export const createHostFactLog = (options: HostFactLogOptions = {}): HostFactLog =>
-  new HostFactLog(options)
+export { createHostFactLog } from '../coding-prove/support/host-tenancy-helpers.ts'
 
 // kovo-cap: render:investigator-facing rejection preview
 const RESPONSE_PREVIEW_CHARS = 240

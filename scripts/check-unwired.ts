@@ -304,7 +304,10 @@ export const ACTIVE_ENGINE_PRODUCT_SCRIPTS: readonly string[] = ['scripts/cli.ts
  * legacy module, tests, or scripts). A NEW unreachable active-zone module fails the check; once one of these is wired
  * (or deleted) the check prints a prune NOTE — remove it here in the same change.
  */
-export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = []
+export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = [
+  // DEL-LEGACY-VERIFY-52K Wave 0A cut the last live edge (session lead tap -> host-tenancy-helpers); Wave 1A deletes it.
+  'src/server/engine/verify-reject-leads.ts',
+]
 /** Proof-kernel files that must never share a runtime import cycle (resolved through ledger aliases). */
 export const PROOF_KERNEL_CYCLE_PIN: readonly [string, string] = [
   'src/server/composite-receipt.ts',

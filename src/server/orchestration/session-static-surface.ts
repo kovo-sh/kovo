@@ -49,7 +49,7 @@ import type { Run } from '../store.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type IntraTenantRolePremise,
-} from '../verify/inline/live-tenancy-verifier.ts'
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   buildPolicyOperationIndex,
   type PolicyOperationIndex,

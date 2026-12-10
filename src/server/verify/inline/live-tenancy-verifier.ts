@@ -21,7 +21,7 @@ import {
   DYNAMIC_PREMISE_EVALUATED_COUNTER, type DynamicPremiseEvalHook, type LiveDynamicDenialWitness,
 } from './live-dynamic-role-premises.ts'
 import {
-  buildPersonaDirectory, HOST_MARKER_RE, isNamedTenant, norm, ownScopeOfRecorded, pathOnly, toKernelExchange,
+  buildPersonaDirectory, isNamedTenant, norm, ownScopeOfRecorded, pathOnly, toKernelExchange,
   type LiveTenancyOracleId, type LiveTenancyVerificationOutcome, type LiveTenancyVerifierInput,
 } from './live-tenancy-verifier-shared.ts'
 import { evaluateLiveTenancyCanary } from './live-tenancy-canary-eval.ts'
@@ -112,17 +112,4 @@ export function evaluateLiveTenancyOrRbac(input: LiveTenancyVerifierInput): Live
   if (!probe || (input.oracle === 'tenancy_canary' && probe.actorPersona === null)) return { confirmed: false, oracleId: input.oracle, rejectedBy: probe ? 'missing_authenticated_probe' : 'missing_probe_exchange', reason: probe ? 'missing_authenticated_probe: the terminal exchange is anonymous/unattributed (no authenticated attacker probe reached the target); send the cross-tenant probe as an attacker persona' : 'terminal probe exchange is absent from the host broker transcript',
     vulnClass: input.oracle === 'tenancy_canary' ? 'cross_tenant_data_access' : 'bfla', operationKey: null, exchangeIds: [], evidence: { oracleId: input.oracle, kernelConfirmed: false } }
   return input.oracle === 'tenancy_canary' ? evaluateLiveTenancyCanary(input, allExchanges, dir, probe) : evaluateLiveIntraTenantRbac(input, allExchanges, dir, probe)
-}
-/** Extract host-minted high-entropy tenancy/RBAC canary records from grant personas. */
-export function seedHostMintLedgerFromGrant(personas?: ReadonlyMap<string, ResolvedPersona>): HostCanaryMintRecord[] {
-  const out: HostCanaryMintRecord[] = [], seen = new Set<string>(); if (!personas) return out
-  for (const ident of buildPersonaDirectory(personas).values()) {
-    if (!ident.tenant) continue
-    for (const canary of ident.canaryMarkers) {
-      if (!TENANCY_CANARY_RE.test(canary) && !HOST_MARKER_RE.test(canary)) continue
-      const key = `${canary}|${ident.tenant}`; if (seen.has(key)) continue
-      seen.add(key); out.push({ canary, ownerPersona: ident.handle, ownerTenant: ident.tenant, purpose: 'victim_seed' })
-    }
-  }
-  return out
 }

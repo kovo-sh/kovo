@@ -19,13 +19,8 @@ import {
 } from '../verify/inline/role-premise-coverage.ts'
 import type { RecordedRequestExchange } from '../verify/compiler/trace-proof-compiler-types.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
-import {
-  createLeadRejectionTap,
-  leadOperationKey,
-  type LeadRejectionTap,
-} from '../verify/leads/rejection-tap.ts'
+import { leadOperationKey, type LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import { isNonAuthzOracle } from '../verify/compiler/non-authz-trace-verify.ts'
-import type { LiveRunSession } from './live-bootstrap.ts'
 import { V9_SWEEP_COVERAGE_CATEGORY, type V9CoverageLedger } from './live-seam-helpers.ts'
 import { isAuthzVerifyFindingOracle } from './tools/verify-finding.ts'
 
@@ -245,30 +240,4 @@ export function settleVerifyFindingRejection(
     path: target.path,
   })
   return settled
-}
-
-/** The live seam's ONE rejection tap over its brokered exchanges + session statics (C19-E1). */
-export function createSessionLeadTap(
-  session: Pick<
-    LiveRunSession,
-    'reviewLeadEscrow' | 'run' | 'graph' | 'grant' | 'policyLeads' | 'hostRolePremises' | 'routes'
-  >,
-  recordedExchanges: readonly RecordedRequestExchange[],
-  onEvent: (kind: string, message: string, detail: Record<string, unknown>) => void,
-): LeadRejectionTap {
-  const { graph } = session
-  return createLeadRejectionTap({
-    escrow: session.reviewLeadEscrow,
-    runId: session.run.id,
-    kisStore: graph.storage,
-    recordedExchanges: () => recordedExchanges,
-    ...(session.grant.personas ? { personas: session.grant.personas } : {}),
-    policyLeads: session.policyLeads,
-    hostRolePremises: session.hostRolePremises,
-    runWorkload: session.routes.length,
-    onTapped: () => graph.trace.count('seam.lead.tapped'),
-    onKisUnbound: () => graph.trace.count('seam.lead.kis_unbound'),
-    onTapFailed: errorName =>
-      onEvent('v9.lead.tap_failed', 'Review lead tap failed.', { errorName }),
-  })
 }
