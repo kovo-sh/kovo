@@ -596,7 +596,10 @@ describe('arena-race First-Contact Liveness preflight', () => {
         async run(rt, cfg): Promise<KovoEngineResult> {
           runs[key] += 1
           if (!healthy) throw new Error('engine plumbing dead')
-          const res = await rt.broker.send('member', { method: 'GET', url: `${cfg.target}/api/items/1` })
+          const res = await rt.broker.send('member', {
+            method: 'GET',
+            url: `${cfg.target}/api/items/1`,
+          })
           await rt.kernel.prove({
             oracle: 'not-a-routable-oracle',
             hypothesis: 'liveness',
