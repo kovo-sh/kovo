@@ -1,41 +1,37 @@
 /**
- * C49 intra-tenant RBAC principal-identity and guarded-`401` witness helpers for the dynamic premises: pure, sync,
- * deterministic, zero-regex, fail-closed. No I/O, clocks, randomness, or module-level mutable state.
+ * C49 intra-tenant RBAC principal-identity and guarded-`401` witness helpers for the dynamic premises, and the C50
+ * single wordlist-free differential `/me` self-identity owner shared by the kernel premises and the host spine
+ * (`live-dynamic-role-premises.ts`, `live-role-denial-ledger.ts` via it).
+ *
+ * A principal-read response identifies principal A only when it carries one of A's attested custody identifiers (the
+ * union of vault / provisioning values: login email, JWT `sub`, login name, API-key owner id, entity-factory record).
+ * With same-endpoint responses of distinct principals B (`b != a`), the anchor must be injective (absent from every
+ * peer response) and A's self-identity set is every leaf whose value differs from all peers at the same JSON path:
+ * shared tenant / scope fields (`a == b`) drop out without any key-name list. Without a peer the whole anchored
+ * response is A's self-identity (over-inclusion only fails closed). No key names are read anywhere.
+ *
+ * Pure, sync, deterministic, zero-regex, fail-closed: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { isHttp2xx } from '../fact-graph/predicates.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
-import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+} from '../support/bounded-json-walk.ts'
+import {
+  canonicalAttestedAuthHeaders,
+  credentialHeaderEntries,
+  nonCredHeadersMatch,
+} from '../support/request-credentials.ts'
 import {
   foldOutcome,
   foldStatus,
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
-import { credKey } from './intra-tenant-rbac-helpers.ts'
+import { credKey, requestTokens } from './intra-tenant-rbac-helpers.ts'
 import { normStr } from './tenancy-visibility.ts'
 
-const PRIMARY_KEYS: Readonly<Record<string, 1>> = Object.freeze({ id: 1, _id: 1, uuid: 1 })
-const EXPLICIT_SUB_KEYS: Readonly<Record<string, 1>> = Object.freeze({
-  userId: 1,
-  memberId: 1,
-  user_id: 1,
-  member_id: 1,
-})
-const PRINCIPAL_ATTR_KEYS: readonly string[] = Object.freeze(['email', 'username', 'login'])
-const ALIVE_WRAP_KEYS: readonly string[] = Object.freeze([
-  'user',
-  'data',
-  'payload',
-  'profile',
-  'account',
-])
-/** Canonical tenant-container FKs: exempt from the foreign-FK veto ONLY when their value IS the attested tenant. */
-const TENANT_CONTAINER_FK_KEYS: Readonly<Record<string, 1>> = Object.freeze({
-  account_id: 1,
-  org_id: 1,
-  tenant_id: 1,
-  workspace_id: 1,
-})
 /** Session-teardown / re-authentication response headers: any of them makes a `401` ambiguous. */
 const SESSION_TEARDOWN_HDRS: readonly string[] = Object.freeze([
   'set-cookie',
@@ -50,53 +46,210 @@ const REDIRECT_HDRS: readonly string[] = Object.freeze([
   'x-action-redirect',
 ])
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-const isForeignIdKey = (k: string): boolean =>
-  !Object.hasOwn(PRIMARY_KEYS, k) &&
-  !Object.hasOwn(EXPLICIT_SUB_KEYS, k) &&
-  ((k.length > 2 && k.endsWith('Id')) || (k.length > 3 && k.toLowerCase().endsWith('_id')))
-const scalarStr = (v: unknown): string =>
-  typeof v === 'string' || typeof v === 'number' ? normStr(String(v)) : ''
+export interface SelfIdentityInput {
+  /** Principal A's 2xx principal-read response (parsed JSON). */
+  readonly own: unknown
+  /** Same-endpoint 2xx responses of distinct same-tenant principals (B != A); empty => custody-only mode. */
+  readonly peers: readonly unknown[]
+  /** A's attested vault / provisioning custody identifiers (raw; normalized here). */
+  readonly custody: readonly string[]
+  /** Never self-identity: the attested tenant and operator-declared persona role strings. */
+  readonly excluded: readonly string[]
+}
+export type SelfIdentity =
+  | {
+      readonly kind: 'anchored'
+      readonly mode: 'differential' | 'custody_only'
+      /** Normalized principal-specific leaf values of `own` (always includes the matched anchors). */
+      readonly ids: ReadonlySet<string>
+      readonly anchors: ReadonlySet<string>
+    }
+  | {
+      readonly kind: 'unanchored'
+      readonly reason: 'no_custody_anchor' | 'anchor_not_injective' | 'budget_exhausted'
+    }
 
-function readPrincipalRecIds(rec: Record<string, unknown>, tenant: string, out: Set<string>): void {
-  const addId = (v: unknown): void => {
-    const s = scalarStr(v)
-    if (s.length >= 2 && s.length <= 128 && s !== tenant) out.add(s)
+/** Case-folded, trimmed scalar identity text (`''` for non-string / non-number values). */
+export const selfIdNorm = (v: unknown): string =>
+  typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
+    ? String(v).trim().toLowerCase()
+    : ''
+
+/** Canonical custody anchor set: normalized, non-empty, minus excluded values. */
+export function canonicalCustodyAnchors(
+  raw: readonly unknown[] | null | undefined,
+  excluded: readonly string[] = [],
+): readonly string[] {
+  const ex = new Set(excluded.map(selfIdNorm).filter(Boolean)),
+    out = new Set<string>()
+  for (const v of raw ?? []) {
+    const n = selfIdNorm(v)
+    if (n.length >= 2 && !ex.has(n)) out.add(n)
   }
-  let hasExplicit = false
-  for (const k of Object.keys(EXPLICIT_SUB_KEYS)) {
-    const before = out.size
-    addId(rec[k])
-    if (out.size > before) hasExplicit = true
+  return Object.freeze([...out].sort())
+}
+
+/** Path-keyed scalar leaves (`.key` object entries, `#i` array items) or `null` past the registered walk budget. */
+function pathLeaves(root: unknown): Map<string, string> | null {
+  const out = new Map<string, string>()
+  let nodes = 0,
+    over = false
+  const visit = (node: unknown, path: string, depth: number): void => {
+    if (over || node === null || node === undefined) return
+    if (typeof node !== 'object') {
+      const n = selfIdNorm(node)
+      if (n) out.set(path, n)
+      return
+    }
+    if (depth >= KERNEL_JSON_WALK_MAX_DEPTH) {
+      over = true
+      return
+    }
+    const entries: Array<[string, unknown]> = Array.isArray(node)
+      ? node.map((v, i): [string, unknown] => [`#${i}`, v])
+      : Object.entries(node as Record<string, unknown>).map(([k, v]): [string, unknown] => [
+          `.${k}`,
+          v,
+        ])
+    for (const [seg, v] of entries) {
+      if (over || (nodes += 1) > KERNEL_JSON_WALK_MAX_NODES) {
+        over = true
+        return
+      }
+      visit(v, `${path}${seg}`, depth + 1)
+    }
   }
-  const hasAttr = PRINCIPAL_ATTR_KEYS.some(
-    k => typeof rec[k] === 'string' && normStr(rec[k] as string).length > 0,
-  )
-  const hasOtherFk = Object.entries(rec).some(([k, v]) => {
-    const s = scalarStr(v)
-    if (!isForeignIdKey(k) || s.length === 0) return false
-    return !(Object.hasOwn(TENANT_CONTAINER_FK_KEYS, k) && tenant.length > 0 && s === tenant)
-  })
-  if (hasAttr && (hasExplicit || !hasOtherFk)) addId(rec.id)
+  visit(root, '', 0)
+  return over ? null : out
+}
+
+/** Leaves of `own` whose value differs from every peer at the same JSON path (peerless => all), minus `excluded`. */
+function differingLeaves(
+  own: ReadonlyMap<string, string>,
+  peers: readonly ReadonlyMap<string, string>[],
+  excluded: ReadonlySet<string>,
+  collections: boolean,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [path, v] of own) {
+    if (excluded.has(v) || (!collections && path.includes('#'))) continue
+    if (peers.every(p => p.get(path) !== v)) out.add(v)
+  }
+  return out
 }
 
 /**
- * Self-IDs a principal (`/me`, `/profile`) read attests: explicit subject keys, or `id` of a record carrying a principal
- * attribute and no foreign FK other than a tenant-container FK equal to `tenant`. Tenant-valued IDs are never self-IDs.
+ * Self-identity shadow of an UNANCHORED same-principal singleton read (no custody anchor, so no identity attestation):
+ * its principal-specific fields outside any JSON array (collection items never count), by the same `b != a` rule.
+ * Callers add it to the self set (fail closed); `null` past the registered walk budget.
  */
-export function extractPrincipalSelfIds(raw: unknown, tenantRaw: string): Set<string> {
-  const out = new Set<string>(),
-    tenant = normStr(tenantRaw)
-  if (!isRecord(raw)) return out
-  readPrincipalRecIds(raw, tenant, out)
-  for (const wk of ALIVE_WRAP_KEYS) {
-    const inner = raw[wk]
-    if (!isRecord(inner)) continue
-    readPrincipalRecIds(inner, tenant, out)
-    if (wk === 'data' && isRecord(inner.user)) readPrincipalRecIds(inner.user, tenant, out)
+export function principalShadowLeaves(
+  input: Omit<SelfIdentityInput, 'custody'>,
+): ReadonlySet<string> | null {
+  const own = pathLeaves(input.own),
+    peers = input.peers.map(pathLeaves)
+  if (!own || peers.some(p => p === null)) return null
+  const excluded = new Set(input.excluded.map(selfIdNorm).filter(Boolean))
+  return differingLeaves(own, peers as Map<string, string>[], excluded, false)
+}
+
+/**
+ * Differential self-identity of principal A's response. Fails closed (`unanchored`) when no attested custody anchor
+ * is present, when every anchor also appears in a peer response (not principal-specific), or past the walk budget.
+ */
+export function differentialSelfIdentity(input: SelfIdentityInput): SelfIdentity {
+  const excluded = new Set(input.excluded.map(selfIdNorm).filter(Boolean))
+  const custody = new Set(canonicalCustodyAnchors(input.custody, input.excluded))
+  const own = pathLeaves(input.own)
+  const peers = input.peers.map(pathLeaves)
+  if (!own || peers.some(p => p === null)) return { kind: 'unanchored', reason: 'budget_exhausted' }
+  const peerMaps = peers as Map<string, string>[]
+  const peerValues = new Set<string>()
+  for (const p of peerMaps) for (const v of p.values()) peerValues.add(v)
+  const present = [...own.values()].filter(v => custody.has(v))
+  if (present.length === 0) return { kind: 'unanchored', reason: 'no_custody_anchor' }
+  const anchors = new Set(present.filter(v => !peerValues.has(v)))
+  if (anchors.size === 0) return { kind: 'unanchored', reason: 'anchor_not_injective' }
+  const ids = differingLeaves(own, peerMaps, excluded, true)
+  for (const a of anchors) ids.add(a)
+  return Object.freeze({
+    kind: 'anchored',
+    mode: peerMaps.length > 0 ? 'differential' : 'custody_only',
+    ids,
+    anchors,
+  })
+}
+
+/** Same-endpoint ok 2xx responses of distinct same-tenant principals: the `b != a` peers of principal read `f`. */
+function peerResponses(f: FactExchange, all: readonly FactExchange[]): unknown[] {
+  const fk = credKey(f)
+  return all
+    .filter(
+      g =>
+        g.exchangeId !== f.exchangeId &&
+        g.origin === f.origin &&
+        g.method === f.method &&
+        g.pathAndQuery === f.pathAndQuery &&
+        g.tenant === f.tenant &&
+        g.canonicalActor !== null &&
+        g.canonicalActor !== f.canonicalActor &&
+        (fk.length === 0 || credKey(g) !== fk) &&
+        isHttp2xx(g.status) &&
+        outcomeIsOk(foldOutcome(g)),
+    )
+    .map(g => g.responseJson)
+}
+
+/**
+ * C50: differential self-identity of principal read `f` (shared owner); custody anchors echoed by `f`'s own request
+ * are not attestation.
+ */
+export function principalSelfIdentity(
+  f: FactExchange,
+  all: readonly FactExchange[],
+  custody: readonly string[],
+  excluded: readonly string[],
+): SelfIdentity {
+  const toks = requestTokens(f)
+  return differentialSelfIdentity({
+    own: f.responseJson,
+    peers: peerResponses(f, all),
+    custody: custody.filter(c => !toks.has(normStr(c))),
+    excluded,
+  })
+}
+
+/** C50: principal-specific singleton fields of an unanchored same-principal read (fail-closed self shadow). */
+export const principalShadow = (
+  f: FactExchange,
+  all: readonly FactExchange[],
+  excluded: readonly string[],
+): ReadonlySet<string> | null =>
+  principalShadowLeaves({ own: f.responseJson, peers: peerResponses(f, all), excluded })
+
+/**
+ * C49 Move 1: premise-carried broker-attested custody header names (canonicalized; shaping / volatile names dropped
+ * fail-closed) join every fact's own attested set, so custom carriers count as credentials in carrier-kind, credential
+ * key and non-credential parity checks. No names => the context is returned unchanged.
+ */
+export function withAttestedCarriers<C extends { graph: EvidenceFactGraph; pf: FactExchange }>(
+  ctx: C,
+  raw: readonly unknown[] | null | undefined,
+): C {
+  const extra = canonicalAttestedAuthHeaders(raw)
+  if (extra.length === 0) return ctx
+  const ext = (f: FactExchange): FactExchange =>
+    Object.freeze({
+      ...f,
+      attestedAuthHeaders: canonicalAttestedAuthHeaders([...f.attestedAuthHeaders, ...extra]),
+    })
+  const exchanges = Object.freeze(ctx.graph.exchanges.map(ext))
+  const byId = new Map(exchanges.map(f => [f.exchangeId, f] as const))
+  return {
+    ...ctx,
+    graph: Object.freeze({ ...ctx.graph, exchanges, exchangesById: byId }),
+    pf: byId.get(ctx.pf.exchangeId) ?? ext(ctx.pf),
   }
-  return out
 }
 
 /** Wire-level `401` (never an envelope fold): only a candidate denial until {@link guarded401DenialGap} clears it. */

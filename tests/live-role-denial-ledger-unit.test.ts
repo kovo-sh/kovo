@@ -163,29 +163,34 @@ test('page denial: GET owner 200 vs member 302 to a different path; self-redirec
   assert.equal(ledger.pairs()[0]?.memberStatus, 302)
 })
 
-test('memberAlive: the first principal-shaped GET 2xx by the member after its denial back-fills its pairs', () => {
-  const { ledger } = withCounter()
+test('memberAlive: the first custody-anchored GET 2xx by the member after its denial back-fills its pairs', () => {
+  const ledger = new LiveRoleDenialLedger({ custodyOf: k => (k === 'member' ? ['m@x.test'] : []) })
   ledger.recordExchange(ex({}))
   ledger.recordExchange(member())
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
-  // Not principal-shaped (no identity field pair): ignored.
+  // C50: no custody anchor in the body (any key names): ignored.
   ledger.recordExchange(
-    ex({ credKey: 'member', pathAndQuery: '/api/me', responseBody: JSON.stringify({ id: 7 }) }),
+    ex({
+      credKey: 'member',
+      pathAndQuery: '/api/me',
+      responseBody: JSON.stringify({ id: 7, email: 'other@x.test' }),
+    }),
   )
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
   const alive = ex({
     credKey: 'member',
     pathAndQuery: '/api/me',
-    responseBody: JSON.stringify({ user: { id: 7, email: 'm@x.test' } }),
+    responseBody: JSON.stringify({ user: { id: 7, contact: 'm@x.test' } }),
   })
   ledger.recordExchange(alive)
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)
-  // A later principal-shaped read never overwrites the first one.
+  assert.deepEqual(ledger.witnesses()[0]?.memberCustody, ['m@x.test'])
+  // A later anchored read never overwrites the first one.
   ledger.recordExchange(
     ex({
       credKey: 'member',
       pathAndQuery: '/api/me',
-      responseBody: JSON.stringify({ userId: 'u7', username: 'm' }),
+      responseBody: JSON.stringify({ userId: 'u7', username: 'm@x.test' }),
     }),
   )
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)

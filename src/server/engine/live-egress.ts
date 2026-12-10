@@ -22,6 +22,7 @@ import {
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
+import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
@@ -497,6 +498,38 @@ function ingestV9RedirectIds(
   })
 }
 
+/** Auth teardown / challenge headers: a 401 carrying any of them is session loss, never a role denial. */
+const SESSION_TEARDOWN_HEADERS: readonly string[] = [
+  'www-authenticate',
+  'set-cookie',
+  'clear-site-data',
+]
+
+/**
+ * Audit #1 P0-2 session-liveness expiry verdict of one persona hop: a superseded-generation expiry, a 401 auth
+ * challenge / teardown, or any non-bare-401 dead verdict of the shared liveness classifier (login redirect, login
+ * shell, protocol unauthenticated). A bare 401 stays a candidate the ledger bridges only within one generation.
+ */
+function sessionExpiredOf(
+  res: BrokerExchangeResult,
+  headers: Readonly<Record<string, string>>,
+  body: string,
+  loginUrl: string | null,
+): boolean {
+  if (res.evidenceInvalid === 'stale_generation') return true
+  const lower = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v.trim()]))
+  if (res.status === 401 && SESSION_TEARDOWN_HEADERS.some(h => Boolean(lower.get(h)))) return true
+  const sig = detectSessionExpiry({
+    status: res.status,
+    headers,
+    body,
+    requestOrigin: res.origin,
+    loginUrl,
+    request: { method: res.method, pathAndQuery: res.pathAndQuery },
+  })
+  return sig.expired && sig.reason !== 'http_401'
+}
+
 function recordV9Exchange(
   e: V9EgressCtx,
   req: V9EngineHttpRequest,
@@ -601,6 +634,14 @@ function recordV9Exchange(
     requestBody: sentBody ?? null,
     responseHeaders: traceHeaders,
     responseBody: traceBody,
+    attestedAuthHeaders: res.wireCredentialProvenance?.vaultHeaderNames ?? [],
+    sessionGeneration: actorPersona ? (res.credentialFingerprint ?? null) : null,
+    sessionExpired: sessionExpiredOf(
+      res,
+      traceHeaders,
+      traceBody,
+      pRec?.loginConfig?.loginUrl ?? null,
+    ),
   })
   if (res.status >= 200 && res.status < 400) {
     const ownerPersona = res.personaHandle ?? req.principalId ?? 'anon',

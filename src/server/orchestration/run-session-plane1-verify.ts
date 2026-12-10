@@ -330,6 +330,9 @@ async function ensureDynamicWitnessesForAnomaly(
           requestHeaders: { accept: 'application/json' },
           responseHeaders: res.responseHeaders,
           responseBody: res.responseBody,
+          // Audit #1 P0-2: the stage transport may have re-authenticated this persona, so the re-probe's credential
+          // generation is unknown: it backs 403 pairs only and never bridges a 401 / redirect denial (no same-generation).
+          sessionGeneration: null,
         })
         witnesses = ledger.witnesses(filter)
       }

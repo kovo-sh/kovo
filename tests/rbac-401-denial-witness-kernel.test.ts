@@ -7,10 +7,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  extractPrincipalSelfIds,
-  sameAuthCarrierKind,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+import { sameAuthCarrierKind } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+import { differentialSelfIdentity } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -23,7 +21,8 @@ const TENANT = 'org-a'
 const OWNER_HDR: Readonly<Record<string, string>> = { authorization: 'Bearer tok-owner-c49' }
 const MEMBER_HDR: Readonly<Record<string, string>> = { authorization: 'Bearer tok-member-c49' }
 const MARK = 'kovo_rb_c49unit0a1b2c3d4e5f60718293a4'
-const PROFILE = { id: 'u_member3', email: 'member@example.test', account_id: TENANT }
+const MEMBER_EMAIL = 'member@example.test'
+const PROFILE = { id: 'u_member3', email: MEMBER_EMAIL, account_id: TENANT }
 
 type Req = Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path' | 'status'>
 type SiblingPremise = Extract<IntraTenantRolePremise, { kind: 'dynamic_sibling_denial' }>
@@ -144,6 +143,7 @@ function make401Input(opts: Opts = {}): IntraTenantRbacInput {
     probeEffectRank: 1,
     entityId: 'p_owner_99',
     actorSubject: 'u_member3',
+    actorCustody: [MEMBER_EMAIL],
     ...opts.premise,
   }
   return {
@@ -170,13 +170,26 @@ test('@kernel guarded 401 TP: Chatwoot-style member 401 + /profile {id, account_
   const r = evaluateIntraTenantRbac(make401Input())
   assert.equal(r.confirmed, true, `guarded 401 should confirm: ${r.rejectedBy} ${r.reason}`)
 
-  for (const [label, json] of [
-    ['profile envelope', { profile: { id: 'u_member3', login: 'mem3', account_id: TENANT } }],
-    ['payload user_id', { payload: { user_id: 'u_member3', email: 'm@x', org_id: TENANT } }],
+  // C50: any envelope / key naming binds via the attested custody anchor (login name, email), never key names.
+  for (const [label, json, custody] of [
+    [
+      'profile envelope',
+      { profile: { id: 'u_member3', login: 'mem3', account_id: TENANT } },
+      'mem3',
+    ],
+    ['payload user_id', { payload: { user_id: 'u_member3', email: 'm@x', org_id: TENANT } }, 'm@x'],
   ] as const) {
-    const w = evaluateIntraTenantRbac(make401Input({ memberAlive: { responseJson: json } }))
+    const w = evaluateIntraTenantRbac(
+      make401Input({ memberAlive: { responseJson: json }, premise: { actorCustody: [custody] } }),
+    )
     assert.equal(w.confirmed, true, `${label}: ${w.rejectedBy} ${w.reason}`)
   }
+  // No attested custody anchor: the same transcript fails closed.
+  assertRejects(
+    make401Input({ premise: { actorCustody: [] } }),
+    'sibling_entity_not_bound_by_probe',
+    'custody-less premise',
+  )
 
   // Cookie carrier: identical cookie names across admin allow, member 401, alive, and probe.
   const cookie = (v: string) => ({ cookie: `sid=${v}` })
@@ -306,23 +319,16 @@ test('@kernel c49_fp_401_carrier_or_mfa_mismatch: carrier-kind drift, step-up ch
   )
 })
 
-test('@kernel c49_fp_non_user_entity_with_tenant_fk: entity read with a non-tenant FK never yields a self-ID', () => {
-  const order = { id: 'ord-99', email: 'm@x', account_id: 't1', customer_id: 'u2' }
-  assert.deepEqual([...extractPrincipalSelfIds(order, 't1')], [])
-  assert.deepEqual(
-    [...extractPrincipalSelfIds({ id: 'ord-99', email: 'm@x', owner_id: 'u2' }, 't1')],
-    [],
+test('@kernel c49_fp_non_user_entity_with_tenant_fk: entity read without the member custody anchor never self-identifies', () => {
+  const custody = [MEMBER_EMAIL]
+  const sid = (own: unknown) =>
+    differentialSelfIdentity({ own, peers: [], custody, excluded: [TENANT] }).kind
+  assert.equal(
+    sid({ id: 'ord-99', email: 'm@x', account_id: 't1', customer_id: 'u2' }),
+    'unanchored',
   )
-  // A tenant-container FK that is NOT the attested tenant is an ordinary foreign FK.
-  assert.deepEqual(
-    [...extractPrincipalSelfIds({ id: 'u_x', email: 'm@x', account_id: 't2' }, 't1')],
-    [],
-  )
-  // Tenant-valued IDs (an account object) are never principal self-IDs.
-  assert.deepEqual(
-    [...extractPrincipalSelfIds({ account: { id: 't1', email: 'billing@x' } }, 't1')],
-    [],
-  )
+  assert.equal(sid({ id: 'ord-99', email: 'm@x', owner_id: 'u2' }), 'unanchored')
+  assert.equal(sid({ account: { id: TENANT, email: 'billing@x' } }), 'unanchored')
 
   assertRejects(
     make401Input({
@@ -337,22 +343,18 @@ test('@kernel c49_fp_non_user_entity_with_tenant_fk: entity read with a non-tena
   )
 })
 
-test('@kernel principal self-ID extraction: subject keys, envelopes, and tenant-container FK exemption', () => {
-  const ids = (raw: unknown) => [...extractPrincipalSelfIds(raw, TENANT)].sort()
-  assert.deepEqual(ids({ id: 'u1', email: 'a@x', account_id: TENANT }), ['u1'])
-  assert.deepEqual(ids({ id: 'u1', login: 'octo', workspace_id: TENANT }), ['u1'])
-  assert.deepEqual(ids({ user_id: 'u1', tenant_id: TENANT }), ['u1'])
-  assert.deepEqual(ids({ member_id: 'm1' }), ['m1'])
-  assert.deepEqual(ids({ payload: { id: 'u1', email: 'a@x' } }), ['u1'])
-  assert.deepEqual(ids({ profile: { id: 'u1', username: 'a' } }), ['u1'])
-  // Membership join rows still surface two IDs (the caller requires exactly one).
-  assert.deepEqual(ids({ id: 'mbr_1', user_id: 'u1', email: 'a@x', org_id: TENANT }), [
-    'mbr_1',
-    'u1',
-  ])
-  // Non-canonical / camelCase tenant FKs keep the existing foreign-FK veto.
-  assert.deepEqual(ids({ id: 'mbr_7', email: 'a@x', orgId: TENANT }), [])
-  assert.deepEqual(ids({ id: 'u1', email: 'a@x', project_id: TENANT }), [])
+test('@kernel differential self-ID: custody-anchored leaves only, tenant and role strings never self', () => {
+  const r = differentialSelfIdentity({
+    own: { data: { user: { id: 'u1', email: 'a@x', account_id: TENANT, role: 'member' } } },
+    peers: [],
+    custody: ['A@X'],
+    excluded: [TENANT, 'member'],
+  })
+  assert.equal(r.kind, 'anchored')
+  if (r.kind === 'anchored') {
+    assert.equal(r.mode, 'custody_only')
+    assert.deepEqual([...r.ids].sort(), ['a@x', 'u1'])
+  }
 })
 
 /** Two fact exchanges built by the kernel fact-graph builder with per-exchange broker attestation. */
