@@ -21,20 +21,23 @@
  *   --telemetry-json <path>  evaluate a structured `ExperimentSmokeTelemetry` JSON file (exit 0 ok / 1 failed);
  *   --dry-run                resolve the engine (`default` or a registered experiment) and print the smoke plan
  *                            (`schema: "kovo-experiment-smoke-plan/v1"`); runs nothing;
- *   --target <url>           live single-target micro-run: `createKovoScanRuntime` + the registered engine, with the
- *                            broker / kernel ports instrumented; `--twin <url>` adds the clean-twin micro-run.
+ *   --target <url>           live single-target micro-run: the registered engine over the production `Execution`
+ *                            spine (`runCell` -> in-process seam), with the broker / kernel ports observed;
+ *                            `--twin <url>` adds the clean-twin micro-run (its own cell Store + vault).
  * The live window (`--window-ms`, default 60s) bounds the whole gate; overrunning it is a hang (exit code 124).
- * LLM liveness is read from the runtime counters `llm.calls` / `llm.tool_arg_parse_errors` the engine records.
+ * LLM liveness is read from the cell's engine counters `llm.calls` / `llm.tool_arg_parse_errors`.
  *
- * Surface projection (`rt.projectSurface`): `--surface-dir` (any mode) or a live run writes the secret-free
- * `/surface/` directory through the runtime host. `--surface-mode accelerated` with `--repo-dir` adds the repo route-IR,
- * sink-hypothesis, and source-module layers; without `--repo-dir` the projection is black-box. The engine reads the
- * projection back through `rt.surface`. Live
- * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`. `--variant-leads`
- * projects a pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
+ * Cells (`runCell`): each micro-run owns a cell data dir (`--transcript-dir/<cell>`, else ephemeral) holding its Store:
+ * an isolated copy of `--data-dir`'s enabled model profiles (`prepareIsolatedDataDir`), else an empty Store. `--no-llm`
+ * binds `disabled_no_llm`; `--repo-dir` mounts the repo white-box (`whitebox`), else black-box.
+ *
+ * Surface projection (shared `projectCodingSurface`): `--dry-run --surface-dir` projects with `--surface-mode`; a live
+ * cell projects through `runCell`'s `surfaceOutDir` (mode follows the repo binding: `accelerated` with `--repo-dir`,
+ * else `minimal`). `--variant-leads` projects a pre-computed `ghsa-variant-leads.json` (default:
+ * `KOVO_VARIANT_LEADS_PATH`, which a live cell reads).
  *
  * `--coverage-dir <dir>` resumes each cell's earned-completion coverage ledger from `<dir>/<cell>.coverage.json` when
- * present and writes the cell's `rt.coverage.exportSnapshot()` back there after a non-aborted run (`--resume-run`).
+ * present (`coverageResume`) and writes the cell's `coverageSnapshot` back there after a non-aborted run.
  *
  * Personas (shared with `arena-race.ts` via `scripts/lib/arena-cell-runtime.ts`): `--personas-json` accepts legacy
  * wire maps and warm-farm `personas.json` (`{ origin, personas: { <id>: { authKind, secret, headerName, ... } } }`),
@@ -43,9 +46,9 @@
  * `personas.json` whose `origin` matches `--twin` under `--personas-dir` (default `KOVO_WARM_FARM_STATE_DIR`, else
  * the state root beside a warm-farm `--personas-json`); a credentialed target with no twin persona source, or a twin
  * persona that repeats a target credential value, is a usage error.
- * Transcripts: each micro-run binds a durable `RuntimeTranscriptPort` (`agent-sessions/<session>.sqlite`, persisted
- * under `--transcript-dir`, else ephemeral) closed in `finally`; the JSON result carries per-cell
- * `durableTranscriptTurns` / `cachedInputTokens` telemetry (`cells`) plus their target totals.
+ * Transcripts: each cell's seam writes its durable transcript under the cell data dir (`agent-sessions/*.sqlite`); the
+ * JSON result carries per-cell `durableTranscriptTurns` / `cachedInputTokens` telemetry (`cells`) from the cell's
+ * terminal report plus their target totals.
  * Fairness (ARENA-FAIRNESS-GATE a): each micro-run records `{ stopReason, spendUsd, budgetUsd }` (`stops`) and
  * transport `ECONNREFUSED` counts; a `PREMATURE_NON_BUDGET_STOP` is surfaced at once (stderr + `fairness`).
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
@@ -62,38 +65,43 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import type {
-  ProjectCodingSurfaceResult,
-  SurfaceMode,
+import { getAppRuntime } from '../src/server/app-runtime.ts'
+import {
+  projectCodingSurface,
+  type ProjectCodingSurfaceResult,
+  type SurfaceMode,
 } from '../src/server/app/coding-surface-projector.ts'
+import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
+import { runCell, type CellRuntime, type RunCellResult } from '../src/server/app/run-cell.ts'
+import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createBroker } from '../src/server/execution.ts'
 import {
   ExperimentRegistryError,
   listExperimentEngines,
   resolveExperimentEngine,
 } from '../src/server/experiments/registry.ts'
+import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../src/server/store.ts'
 import { DEFAULT_ENGINE_ID, loadExperimentEngines } from './arena-race.ts'
+import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from './benchmark-realistic.ts'
 import {
   ArenaUsageError,
-  buildArenaCellTelemetry,
-  createArenaTranscriptSink,
   loadArenaPersonas,
   personaSecrets,
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
 import { settleAfterAbort, untilAborted } from './lib/abort-bounds.ts'
-import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import {
   formatPrematureStop,
   isConnRefusedError,
   summarizeCellFairness,
   type CellFairnessSummary,
   isPrematureNonBudgetStop,
-  stopReasonFromCounters,
   type CellStopAccounting,
 } from './lib/arena-fairness.ts'
+
+/** One persona's wire credentials as the shared arena loader parses them. */
+type PersonaWire = ReturnType<typeof loadArenaPersonas>[string]
 
 export const SMOKE_PLAN_SCHEMA = 'kovo-experiment-smoke-plan/v1'
 export const SMOKE_RESULT_SCHEMA = 'kovo-experiment-smoke-result/v1'
@@ -384,7 +392,7 @@ export function buildSmokePlan(opts: SmokeOptions): Record<string, unknown> {
     runner:
       engineKind === 'default'
         ? 'kovo-bench --out <json> => --telemetry-json'
-        : 'createKovoScanRuntime + KovoEngine.run',
+        : 'runCell (in-process Execution seam) + KovoEngine.run',
     target: opts.target,
     twin: opts.twin,
     requiresLlm: opts.requiresLlm,
@@ -406,7 +414,8 @@ export function buildSmokePlan(opts: SmokeOptions): Record<string, unknown> {
 }
 
 type MicroRunResult = MicroRunObservation & {
-  surface: ProjectCodingSurfaceResult
+  /** The cell's `/surface/` projection; `null` when the cell failed before projecting. */
+  surface: ProjectCodingSurfaceResult | null
   /** Secret-free durable-transcript + LLM token / KV-cache telemetry (shared arena cell shape). */
   cell: ArenaCellTelemetry
   /** Stop accounting of this micro-run (`PREMATURE_NON_BUDGET_STOP` input). */
@@ -432,10 +441,7 @@ interface MicroRunObservation {
 }
 
 /** Persona wire map from one file (legacy wire map or warm-farm `{ origin, personas }`), origin-checked vs `url`. */
-function loadPersonaFile(
-  path: string | null,
-  url: string | null,
-): Record<string, RuntimePersonaWire> {
+function loadPersonaFile(path: string | null, url: string | null): Record<string, PersonaWire> {
   if (path === null) return {}
   // The cell URL is the arena target label: no per-target slice or meta file can shadow this explicit file.
   return loadArenaPersonas(url ?? path, {
@@ -444,12 +450,6 @@ function loadPersonaFile(
     isTwin: false,
     targetUrl: url,
   })
-}
-
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
-const originKey = (raw: string): string => {
-  const u = new URL(raw)
-  return `${u.protocol}//${LOOPBACK.has(u.hostname) ? 'loopback' : u.hostname}:${u.port}`
 }
 
 /** Twin search root: `--personas-dir`, env, else the state root beside a warm-farm `--personas-json`. */
@@ -483,8 +483,8 @@ function discoverTwinPersonaName(stateDir: string, twinUrl: string): string | nu
 }
 
 export interface SmokePersonaSet {
-  readonly target: Record<string, RuntimePersonaWire>
-  readonly twin: Record<string, RuntimePersonaWire>
+  readonly target: Record<string, PersonaWire>
+  readonly twin: Record<string, PersonaWire>
 }
 
 /**
@@ -495,7 +495,7 @@ export interface SmokePersonaSet {
 export function loadSmokePersonas(opts: SmokeOptions): SmokePersonaSet {
   const target = loadPersonaFile(opts.personasJson, opts.target)
   if (opts.twin === null) return { target, twin: {} }
-  let twin: Record<string, RuntimePersonaWire> = {}
+  let twin: Record<string, PersonaWire> = {}
   if (opts.twinPersonasJson !== null) twin = loadPersonaFile(opts.twinPersonasJson, opts.twin)
   else {
     const stateDir = warmFarmStateDir(opts)
@@ -523,7 +523,7 @@ export function loadSmokePersonas(opts: SmokeOptions): SmokePersonaSet {
   return { target, twin }
 }
 
-/** Temp `/surface/` dir for a runtime without an explicit `--surface-dir` (twins always); `null` = use `--surface-dir`. */
+/** Temp `/surface/` dir for a cell without an explicit `--surface-dir` (twins always); `null` = use `--surface-dir`. */
 const autoSurfaceDir = (opts: Pick<SmokeOptions, 'surfaceDir'>, twin: boolean): string | null =>
   opts.surfaceDir !== null && !twin ? null : mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-'))
 
@@ -538,64 +538,187 @@ export function removeSurfaceDir(dir: string, label = 'surface'): void {
   }
 }
 
-/** Durable transcript root for one micro-run: `--transcript-dir/<cell>` (persisted), else an ephemeral temp dir. */
-function cellTranscriptDir(
+/** Cell data dir (Store + `agent-sessions/`): `--transcript-dir/<cell>` (persisted), else an ephemeral temp dir. */
+function cellDataDir(
   transcriptDir: string | null,
   cellId: string,
 ): { dir: string; persisted: boolean } {
   if (transcriptDir === null)
-    return { dir: mkdtempSync(join(tmpdir(), 'kovo-smoke-transcript-')), persisted: false }
-  return { dir: join(transcriptDir, cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
+    return { dir: mkdtempSync(join(tmpdir(), 'kovo-smoke-cell-')), persisted: false }
+  const dir = join(transcriptDir, cellId.replace(/[^A-Za-z0-9._-]/g, '_'))
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  return { dir, persisted: true }
 }
 
-/** Priority-hint input of `rt.projectSurface` (`--variant-leads`); unset keeps the default. */
-function priorityHintSpec(opts: Pick<SmokeOptions, 'variantLeadsPath'>): {
-  variantLeadsPath?: string
-} {
-  return opts.variantLeadsPath !== null ? { variantLeadsPath: opts.variantLeadsPath } : {}
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const isLoopback = (url: string): boolean => LOOPBACK.has(new URL(url).hostname)
+const originKey = (raw: string): string => {
+  const u = new URL(raw)
+  return `${u.protocol}//${isLoopback(raw) ? 'loopback' : u.hostname}:${u.port}`
 }
 
-/** Dry-run projection (no engine): only when `--surface-dir` is set. */
+/**
+ * Declared cell personas from the shared wire maps: cookies are the primary credential (`cookie`, every header an
+ * extra header), else `Authorization` (or the first header by name) is the primary `header` credential. A wire map
+ * carries no privilege attestation, so every persona is declared `low` in its own tenant unless the file names one;
+ * a credential-less entry is the seam's built-in anonymous principal and is not declared.
+ */
+export function declaredSmokePersonas(
+  wires: Readonly<Record<string, PersonaWire>>,
+): InProcessPersonaConfig[] {
+  const out: InProcessPersonaConfig[] = []
+  for (const [id, wire] of Object.entries(wires)) {
+    const headers = { ...wire.headers }
+    const cookies = Object.entries(wire.cookies ?? {})
+    const meta = { id, tenantId: wire.tenant ?? `tenant-${id}`, role: wire.role ?? 'member' }
+    if (cookies.length > 0) {
+      const secret = cookies.map(([k, v]) => `${k}=${v}`).join('; ')
+      out.push({ ...meta, privilegeTier: 'low', authKind: 'cookie', secret, extraHeaders: headers })
+      continue
+    }
+    const names = Object.keys(headers).sort()
+    const primary = names.find(n => n.toLowerCase() === 'authorization') ?? names[0]
+    if (primary === undefined) continue
+    const secret = headers[primary]!
+    delete headers[primary]
+    out.push({
+      ...meta,
+      privilegeTier: 'low',
+      authKind: 'header',
+      headerName: primary,
+      secret,
+      extraHeaders: headers,
+    })
+  }
+  return out
+}
+
+/** Dry-run projection (no engine, no run): only when `--surface-dir` is set, through the shared projector. */
 async function projectDryRunSurface(
   opts: SmokeOptions,
-  personas: Readonly<Record<string, RuntimePersonaWire>>,
+  personas: Readonly<Record<string, PersonaWire>>,
 ): Promise<ProjectCodingSurfaceResult | null> {
   if (opts.target === null || opts.surfaceDir === null) return null
-  const rt = createKovoScanRuntime({ target: opts.target, personas, repoDir: opts.repoDir })
-  try {
-    return await rt.projectSurface({
-      outDir: opts.surfaceDir,
-      mode: opts.surfaceMode,
-      ...priorityHintSpec(opts),
-    })
-  } finally {
-    rt.dispose()
-  }
+  return projectCodingSurface({
+    outDir: opts.surfaceDir,
+    targetUrl: opts.target,
+    allowedOrigins: [new URL(opts.target).origin],
+    // Credential values only redact projected strings; they are never written.
+    personas: Object.entries(personas).map(([name, w]) => ({
+      name,
+      tenant: w.tenant ?? null,
+      role: w.role ?? null,
+      ...(w.headers ? { headers: w.headers } : {}),
+      ...(w.cookies ? { cookies: w.cookies } : {}),
+    })),
+    repoDir: opts.repoDir,
+    mode: opts.surfaceMode,
+    capturedWireTemplates: [],
+    readRoleDenials: () => [],
+    ...(opts.variantLeadsPath !== null ? { variantLeadsPath: opts.variantLeadsPath } : {}),
+  })
 }
 
 /** `--coverage-dir` snapshot file of one cell (`<engine>@<target|twin>`, filename-safe). */
 const coverageSnapshotPath = (dir: string, cellId: string): string =>
   join(dir, `${cellId.replace(/[^A-Za-z0-9_.@-]/g, '_')}.coverage.json`)
 
-const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
+const hasCredentials = (wire: PersonaWire | undefined): boolean =>
   Object.keys(wire?.headers ?? {}).length + Object.keys(wire?.cookies ?? {}).length > 0
 
-/** One instrumented single-target micro-run of a registered experiment engine (runtime always disposed). */
+/** Process env overrides for the cell's lifetime (restored in reverse); `undefined` values are left untouched. */
+function scopedEnv(vars: Readonly<Record<string, string | undefined>>): () => void {
+  const prev: [string, string | undefined][] = []
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === undefined) continue
+    prev.push([k, process.env[k]])
+    process.env[k] = v
+  }
+  return () => {
+    for (const [k, v] of prev.reverse())
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+  }
+}
+
+/** Run every teardown step (newest first); the first failure is rethrown after all of them ran. */
+async function teardown(steps: readonly (() => unknown)[]): Promise<void> {
+  const errors: unknown[] = []
+  for (const step of steps)
+    try {
+      await step()
+    } catch (err) {
+      errors.push(err)
+    }
+  if (errors.length > 0) throw errors[0]
+}
+
+/** Secret-free per-cell telemetry from the cell's terminal report (durable transcript) and engine counters. */
+export function smokeCellTelemetry(
+  result: Pick<RunCellResult, 'engineCounters' | 'terminal'>,
+  turnsUsed: number,
+  transcriptDir: string | null,
+): ArenaCellTelemetry {
+  const c = (k: string): number => result.engineCounters[k] ?? 0
+  const transcript = result.terminal.kind === 'reported' ? result.terminal.transcript : null
+  const durability = transcript?.kind === 'durable' ? transcript.durability : null
+  const durable = durability?.committed ?? 0
+  const transcriptErrors =
+    durability === null ? 0 : (durability.error !== null ? 1 : 0) + durability.dropped
+  const inputTokens = c('llm.input_tokens')
+  const cachedInputTokens = c('llm.cached_input_tokens')
+  return {
+    durableTranscriptTurns: durable,
+    transcriptInvariantOk: transcriptErrors === 0 && (turnsUsed <= 0 || durable > 0),
+    transcriptErrors,
+    transcriptDir,
+    llmCalls: c('llm.calls'),
+    inputTokens,
+    cachedInputTokens,
+    outputTokens: c('llm.output_tokens'),
+    cacheHitRatio: inputTokens > 0 ? cachedInputTokens / inputTokens : 0,
+  }
+}
+
+/**
+ * The production seam requires an enabled tactical model profile (`assertV9ModelConfigured`). A cell without
+ * `--data-dir` declares this inert, unreachable loopback profile (discard port): every LLM call it serves fails closed,
+ * so `llm_multi_turn_roundtrip` still fails unless `--no-llm` (which binds `disabled_no_llm`) is passed.
+ */
+const NO_MODEL_PROFILE = {
+  name: 'experiment-smoke-no-model',
+  endpoint: 'http://127.0.0.1:9/v1',
+  model: 'experiment-smoke-no-model',
+  protocol: 'responses' as const,
+  key: 'experiment-smoke-no-model',
+  priority: 0,
+  enabled: true,
+  contextWindow: 128_000,
+  maxTokens: 4096,
+  thinkingLevel: 'medium' as const,
+  roleAffinity: 'tactical' as const,
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+}
+
+/** One observed single-target micro-run of a registered experiment engine over `runCell` (cell always disposed). */
 async function microRun(
   engineId: string,
   target: string,
-  personas: Readonly<Record<string, RuntimePersonaWire>>,
+  personas: Readonly<Record<string, PersonaWire>>,
   opts: Pick<
     SmokeOptions,
     | 'budgetUsd'
     | 'dataDir'
     | 'repoDir'
     | 'surfaceDir'
-    | 'surfaceMode'
     | 'variantLeadsPath'
     | 'transcriptDir'
     | 'coverageDir'
     | 'profileFilter'
+    | 'requiresLlm'
+    | 'windowMs'
   >,
   twin: boolean,
   signal: AbortSignal,
@@ -604,42 +727,19 @@ async function microRun(
   const budgetUsd = opts.budgetUsd
   const { engine } = resolveExperimentEngine(engineId)
   const cellId = `${engineId}@${twin ? 'twin' : 'target'}`
-  const transcriptRoot = cellTranscriptDir(opts.transcriptDir, cellId)
   const coverageFile =
     opts.coverageDir === null ? null : coverageSnapshotPath(opts.coverageDir, cellId)
-  // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
-  const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId, signal })
-  const transcript = createArenaTranscriptSink({
-    directory: transcriptRoot.dir,
-    cellId,
-    secrets: personaSecrets(personas),
-  })
-  const rt = createKovoScanRuntime({
-    target,
-    personas,
-    budgetUsd,
-    dataDir: opts.dataDir,
-    repoDir: opts.repoDir,
-    ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
-    ...(repoShell.workspaceSessions ? { workspaceSessions: repoShell.workspaceSessions } : {}),
-    ...(opts.profileFilter !== null ? { profileFilter: opts.profileFilter } : {}),
-    transcript,
-    ...(coverageFile !== null && existsSync(coverageFile)
-      ? { coverageResume: JSON.parse(readFileSync(coverageFile, 'utf8')) as unknown }
-      : {}),
-  })
+  const declared = declaredSmokePersonas(personas)
+  const cellRoot = cellDataDir(opts.transcriptDir, cellId)
   const tempSurfaceDir = autoSurfaceDir(opts, twin)
+  const local = isLoopback(target)
+  const steps: (() => unknown)[] = [] // teardown, newest first
+  if (!cellRoot.persisted) steps.unshift(() => removeSurfaceDir(cellRoot.dir, 'cell'))
+  // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
+  if (tempSurfaceDir !== null) steps.unshift(() => removeSurfaceDir(tempSurfaceDir))
   const authed2xx = new Set<string>()
   const obs = { proveCallsAttempted: 0, sandboxErrors: 0, connRefused: 0 }
-  // An aborted run disposes its runtime at once (stops new broker traffic) and every effectful port fails closed.
-  const onAbort = (): void => rt.dispose()
-  signal.addEventListener('abort', onAbort, { once: true })
-  const gate =
-    <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
-    async (...args: A): Promise<R> => {
-      signal.throwIfAborted()
-      return untilAborted(fn(...args), signal)
-    }
+  // Aborted cells fail every observed effectful port closed with the abort reason (no further traffic).
   const attemptProve = async <R>(run: () => Promise<R>): Promise<R> => {
     signal.throwIfAborted()
     obs.proveCallsAttempted += 1
@@ -650,13 +750,10 @@ async function microRun(
       throw err
     }
   }
-  const instrumented: KovoScanRuntime = {
+  const observe = (rt: CellRuntime): CellRuntime => ({
     ...rt,
-    browser: { navigate: gate(rt.browser.navigate.bind(rt.browser)) },
-    ...(rt.sandbox ? { sandbox: { execBash: gate(rt.sandbox.execBash.bind(rt.sandbox)) } } : {}),
-    ...(rt.llm ? { llm: { ...rt.llm, complete: gate(rt.llm.complete.bind(rt.llm)) } } : {}),
     broker: {
-      factLogCount: rt.broker.factLogCount,
+      ...rt.broker,
       async send(persona, req) {
         signal.throwIfAborted()
         const res = await untilAborted(rt.broker.send(persona, req), signal).catch(
@@ -672,71 +769,97 @@ async function microRun(
         return res
       },
     },
-    // Spread the whole kernel port (`listOracles`, `runProofScript`, ...): only the proving calls are instrumented.
+    // Spread the whole kernel port (`listOracles`, `runProofScript`, ...): only the proving calls are observed.
     kernel: {
       ...rt.kernel,
       prove: input => attemptProve(() => rt.kernel.prove(input)),
       runProofScript: input => attemptProve(() => rt.kernel.runProofScript(input)),
     },
+  })
+  // A hung engine past the window must not pin the cell: its run settles with the abort reason.
+  const bounded: KovoEngine = {
+    ...engine,
+    run: (rt, cfg) => untilAborted(engine.run(rt, cfg), signal),
   }
-  let observed: MicroRunObservation & { surface: ProjectCodingSurfaceResult }
-  let turnsUsed: number
-  let counters: Readonly<Record<string, number>>
-  let stop: CellStopAccounting
+  let result: RunCellResult
   try {
-    const surface = await untilAborted(
-      rt.projectSurface({
-        outDir: tempSurfaceDir ?? opts.surfaceDir!,
-        mode: opts.surfaceMode,
-        ...priorityHintSpec(opts),
+    steps.unshift(
+      scopedEnv({
+        KOVO_ALLOW_LOCAL_LAB: local ? '1' : undefined,
+        KOVO_VARIANT_LEADS_PATH: opts.variantLeadsPath ?? undefined,
       }),
-      signal,
     )
-    const result = await untilAborted(engine.run(instrumented, { target, budgetUsd }), signal)
-    counters = rt.counters()
-    turnsUsed = result.turnsUsed
-    const stopReason = stopReasonFromCounters(counters)
-    const spendUsd = rt.telemetry.spendUsd()
-    stop = {
-      engineId,
-      target,
-      stopReason,
-      spendUsd,
-      budgetUsd,
-      confirmedCount: result.confirmedCount,
+    if (opts.dataDir !== null) {
+      const iso = prepareIsolatedDataDir({ sourceDataDir: opts.dataDir, targetDir: cellRoot.dir })
+      steps.unshift(acquireCredentialsDirEnv(iso.credentialsDir))
     }
-    if (isPrematureNonBudgetStop(stop))
-      console.error(`[experiment-smoke] ${formatPrematureStop(stop)}`)
-    observed = {
-      authenticated2xxOps: authed2xx.size,
-      llmCalls: counters[LLM_CALLS_COUNTER] ?? 0,
-      toolArgParseErrors: counters[TOOL_ARG_PARSE_ERRORS_COUNTER] ?? 0,
-      ...obs,
-      confirmedCount: result.confirmedCount,
-      surface,
+    const storage = new Store(cellRoot.dir)
+    steps.unshift(() => storage.close())
+    if (opts.dataDir === null)
+      await saveModelProfile(NO_MODEL_PROFILE, storage, { skipConnectionCheck: true })
+    const runtime = getAppRuntime({ dataDir: cellRoot.dir, store: storage })
+    steps.unshift(() => runtime.dispose())
+    const services = runtime.composeExecutionServices(storage, {}, createBroker)
+    steps.unshift(async () => (services.ownsBrowser ? services.browser.close() : undefined))
+    result = await runCell({
+      storage,
+      repo:
+        opts.repoDir !== null ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
+      llm: opts.requiresLlm ? { kind: 'live' } : { kind: 'disabled_no_llm' },
+      services,
+      engine: bounded,
+      target,
+      environment: local ? 'local-lab' : 'public',
+      capabilityTier: 2,
+      goal: `experiment-smoke first-contact liveness (${cellId})`,
+      personas: declared,
+      ...(opts.profileFilter !== null && opts.requiresLlm
+        ? { profileFilter: opts.profileFilter }
+        : {}),
+      budgetUsd,
+      maxDurationMs: opts.windowMs,
+      signal,
+      observe,
+      surfaceOutDir: tempSurfaceDir ?? opts.surfaceDir!,
+      ...(coverageFile !== null && existsSync(coverageFile)
+        ? { coverageResume: JSON.parse(readFileSync(coverageFile, 'utf8')) as unknown }
+        : {}),
+    })
+    // An aborted cell's ledger is partial: never overwrite a resumable snapshot with it.
+    if (coverageFile !== null && !signal.aborted && result.coverageSnapshot !== null) {
+      mkdirSync(dirname(coverageFile), { recursive: true })
+      writeFileSync(coverageFile, `${JSON.stringify(result.coverageSnapshot)}\n`)
     }
   } finally {
-    signal.removeEventListener('abort', onAbort)
-    // An aborted run already disposed (emptied) its ledger: never overwrite a resumable snapshot with it.
-    if (coverageFile !== null && !signal.aborted) {
-      mkdirSync(dirname(coverageFile), { recursive: true })
-      writeFileSync(coverageFile, `${JSON.stringify(rt.coverage.exportSnapshot())}\n`)
-    }
-    rt.dispose()
-    await repoShell.close()
-    // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
-    if (tempSurfaceDir !== null) removeSurfaceDir(tempSurfaceDir)
-    // Durable transcript sessions are flushed + closed on every path; an ephemeral root is removed afterwards.
-    await transcript.close()
-    if (!transcriptRoot.persisted) removeSurfaceDir(transcriptRoot.dir, 'transcript')
+    await teardown(steps)
   }
-  const cell = buildArenaCellTelemetry({
-    counters,
-    turnsUsed,
-    sink: transcript,
-    persisted: transcriptRoot.persisted,
-  })
-  return { ...observed, cell, stop }
+  signal.throwIfAborted()
+  if (result.engine === null) throw new Error(result.error ?? `engine ${engineId} failed`)
+  const stop: CellStopAccounting = {
+    engineId,
+    target,
+    stopReason: result.stopReason,
+    spendUsd: result.spendUsd,
+    budgetUsd,
+    confirmedCount: result.engine.confirmedCount,
+  }
+  if (isPrematureNonBudgetStop(stop))
+    console.error(`[experiment-smoke] ${formatPrematureStop(stop)}`)
+  const counters = result.engineCounters
+  return {
+    authenticated2xxOps: authed2xx.size,
+    llmCalls: counters[LLM_CALLS_COUNTER] ?? 0,
+    toolArgParseErrors: counters[TOOL_ARG_PARSE_ERRORS_COUNTER] ?? 0,
+    ...obs,
+    confirmedCount: result.engine.confirmedCount,
+    surface: result.surface.kind === 'projected' ? result.surface.projection : null,
+    cell: smokeCellTelemetry(
+      result,
+      result.engine.turnsUsed,
+      cellRoot.persisted ? cellRoot.dir : null,
+    ),
+    stop,
+  }
 }
 
 /** Live gate: target (+ optional clean twin) inside one first-contact window; crashes and hangs become telemetry. */
