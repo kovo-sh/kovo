@@ -9,6 +9,11 @@
  * directory/file the worktree owns), `absent` (no source tree, or no parent dir in the worktree), `conflict`
  * (a symlink to some other tree; left untouched). A failing symlink/exclude write throws (callers fail loudly).
  *
+ * Self-heal: a `<source>/<dep>/node_modules` SYMLINK is always poison (a past `ln -s` into an already-linked dir
+ * plants it; it loops or dangles into a dead `/tmp/kovo-remote-*` tree and ELOOPs every recursive walker), so it is
+ * unlinked with a one-line stderr warning before linking. Real directories are never touched. A `<wt>/<rel>` that
+ * resolves to (or inside) the source tree itself (same checkout) is `present` and never gets a link.
+ *
  * CLI: node scripts/lib/link-worktree-deps.mts --source <checkout> --wt <worktree> [<rel>...]
  *      prints `<rel>=<state>` pairs on one line.
  */
@@ -19,10 +24,12 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   symlinkSync,
+  unlinkSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const WORKTREE_DEP_LINKS = Object.freeze(['node_modules', 'worker/node_modules'])
@@ -44,15 +51,30 @@ function realOrEmpty(p: string): string {
   }
 }
 
+/** Unlink a poisoned `<depReal>/node_modules` symlink (self-loop or dangling); real directories stay untouched. */
+function pruneNestedDepLink(depReal: string): void {
+  const nested = join(depReal, 'node_modules')
+  if (!lstatSync(nested, { throwIfNoEntry: false })?.isSymbolicLink()) return
+  const target = readlinkSync(nested)
+  unlinkSync(nested)
+  process.stderr.write(
+    `link-worktree-deps: pruned poisoned nested symlink ${nested} -> ${target}\n`,
+  )
+}
+
 function linkOne(source: string, wt: string, rel: string): LinkState {
   const src = join(source, rel)
   const dst = join(wt, rel)
   if (!existsSync(src)) return 'absent'
   const srcReal = realpathSync(src)
+  if (basename(rel) === 'node_modules') pruneNestedDepLink(srcReal)
+  const dstParentReal = realOrEmpty(dirname(dst))
+  if (!dstParentReal) return 'absent'
+  const dstResolved = join(dstParentReal, basename(dst))
+  if (dstResolved === srcReal || dstResolved.startsWith(srcReal + sep)) return 'present'
   const st = lstatSync(dst, { throwIfNoEntry: false })
   if (st?.isSymbolicLink()) return realOrEmpty(dst) === srcReal ? 'linked' : 'conflict'
   if (st) return 'present'
-  if (!existsSync(dirname(dst))) return 'absent'
   symlinkSync(srcReal, dst)
   return 'linked'
 }
