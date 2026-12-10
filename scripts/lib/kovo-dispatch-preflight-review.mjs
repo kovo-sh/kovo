@@ -28,7 +28,7 @@ import { buildReviewerArgv, runKernelReviewChain } from './kovo-dispatch-kernel-
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
-import { appendDispatchRejection } from './merge-queue-silent-failures.mts'
+import { recordDispatchRejection } from './dispatch-rejections.mts'
 import {
   POST_JOB_KIND,
   logPostJobFallback,
@@ -464,23 +464,20 @@ export function runPreflightReviewChain(job, deps) {
   let last = { head: null, gateOk: null, verdict: null, findings: [] }
   const fail = reason => {
     say(`[kovo-dispatch] PREFLIGHT_REVIEW_FAILED job=${job.stream} ${reason}`)
-    const record = {
-      stream: job.stream,
+    // THE dispatch-rejection writer (dir 0700 / file 0600, DISPATCH_REJECTED line, write failure reported, never thrown).
+    const findings = ledgerFindings(last.findings)
+    const preflight = { detail: reason, branch: job.branch, base: reviewBase, ...last, findings }
+    const input = {
       reason: PREFLIGHT_REVIEW_FAILED,
-      detail: reason,
-      branch: job.branch,
-      base: reviewBase,
-      ...last,
-      findings: ledgerFindings(last.findings),
+      streams: [job.stream],
+      promptFiles: [],
+      ruleIds: findings.map(f => f.ruleId),
+      message: reason,
+      argv: [],
+      preflight,
     }
-    try {
-      const file = appendDispatchRejection(record, env)
-      say(`[kovo-dispatch] PREFLIGHT_REJECTION_RECORDED job=${job.stream} ledger=${file}`)
-    } catch (err) {
-      say(
-        `[kovo-dispatch] PREFLIGHT_REJECTION_LEDGER_ERROR job=${job.stream} ${err?.message ?? err}`,
-      )
-    }
+    const stderr = { write: line => say(String(line).replace(/\n$/, '')) }
+    recordDispatchRejection(input, { env, cwd: repoRoot, stderr, now: () => new Date() })
     return { ok: false, detail: PREFLIGHT_REVIEW_FAILED, reason }
   }
   if (!ensureWorktree(job, { repoRoot, env, spawnSync, exists: deps.exists ?? existsSync }))
