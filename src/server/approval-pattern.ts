@@ -27,6 +27,9 @@ import {
   parseStrictJsonObject,
 } from './core/scope/policy.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
+import { scanLeaseBodyForDestructiveMutation } from './approval-lease-body-scan.ts'
+import { LEASE_BODY_SCAN_MAX_CHARS } from './run-safety-budgets.ts'
+import { assertNever } from '../shared/run-status.ts'
 
 export {
   HOST_NONDESTRUCTIVE_LEASE_METHOD,
@@ -134,7 +137,8 @@ export function normalizeOriginKey(origin: string): string {
 
 /**
  * Canonicalize request headers into a deterministically ordered, lowercased record for approval
- * fingerprinting and batch target grouping (`H-4`).
+ * fingerprinting and batch target grouping (`H-4`). HTTP/2 pseudo-headers (`:authority`, `:path`,
+ * ...) are transport-volatile (stripped by admission, already bound via origin/method/path) and excluded.
  */
 export function canonicalizeApprovalHeaders(
   headers?: Record<string, string | string[] | undefined>,
@@ -144,7 +148,7 @@ export function canonicalizeApprovalHeaders(
   for (const [rawKey, rawValue] of Object.entries(headers)) {
     if (rawValue === undefined) continue
     const key = rawKey.trim().toLowerCase()
-    if (!key) continue
+    if (!key || key.startsWith(':')) continue
     const value = Array.isArray(rawValue)
       ? rawValue.map(v => v.trim()).join(', ')
       : String(rawValue).trim()
@@ -227,31 +231,10 @@ export function deriveOperatorPrefixPattern(pathAndQuery: string): string | null
 // Queue UI so enforcement and operator consent copy can never drift apart.
 // ---------------------------------------------------------------------------
 
-const LEASE_BODY_SCAN_CHARS = 64 * 1024
-
 const LEASE_JSONRPC_READ_METHOD_RE =
   /^(?:[a-z][a-z0-9_-]*[./:])?(?:get|list|read|find|fetch|query|search|describe|inspect|show|view|check|ping|health|status|version|info|echo)(?:[A-Z_].*)?$/
 const LEASE_JSONRPC_DESTRUCTIVE_METHOD_RE =
   /(?:^|[./:_-])(?:delete|destroy|drop|purge|wipe|truncate|remove|revoke|reset|exec|eval|shell|shutdown|kill|nuke)(?:$|[./:_-]|[A-Z])/i
-
-const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS = new Set([
-  'action', 'op', 'operation', 'command', 'cmd', 'method', 'type', 'intent', 'event', 'task', 'mutation',
-])
-
-const LEASE_HIGH_RISK_BODY_KEYS = new Set([
-  'isadmin', 'is_admin', 'superadmin', 'role', 'roles', 'permission', 'permissions', 'privilege', 'privileges',
-  'grantrole', 'grant_role', 'setrole', 'set_role', 'refundamount', 'refund_amount', 'payoutamount', 'payout_amount',
-  'wiretransfer', 'wire_transfer', 'deleteaccount', 'delete_account', 'closeaccount', 'close_account',
-  'cancelsubscription', 'cancel_subscription', 'revoketoken', 'revoke_token', 'rotatekey', 'rotate_key',
-  'webhookurl', 'webhook_url',
-])
-
-const LEASE_DESTRUCTIVE_ACTION_TOKENS = new Set([
-  'delete', 'destroy', 'drop', 'purge', 'wipe', 'truncate', 'terminate', 'deactivate', 'unregister',
-  'unsubscribe', 'remove', 'cancel', 'close', 'reset', 'revoke', 'rotate', 'reissue', 'regenerate',
-  'refund', 'charge', 'payout', 'transfer', 'withdraw', 'wire', 'impersonate', 'escalate',
-  'broadcast', 'exec', 'eval', 'shell', 'deploy', 'nuke', 'kill', 'shutdown',
-])
 
 export type LeaseEligibilityScope = ApprovalLeaseScope | 'any'
 
@@ -301,6 +284,7 @@ export type LeaseEligibilityCode =
   | 'graphql_mutation'
   | 'jsonrpc_mutation'
   | 'body_destructive_mutation'
+  | 'body_unscannable'
 
 export interface LeaseEligibilityResult {
   eligible: boolean
@@ -324,7 +308,7 @@ function detectLeaseMultipartKind(input: {
 }): 'none' | 'multipart' | 'malformed_multipart' {
   const contentType = leaseHeaderLookup(input.headers, 'content-type').trim()
   const declared = /^multipart\//i.test(contentType)
-  const head = (input.body ?? '').slice(0, LEASE_BODY_SCAN_CHARS)
+  const head = (input.body ?? '').slice(0, LEASE_BODY_SCAN_MAX_CHARS)
   const boundaryBody =
     /(?:^|\r?\n)--[-A-Za-z0-9'()+_,./:=?]{1,70}\r?\n/i.test(head) ||
     /content-disposition:\s*form-data/i.test(head)
@@ -350,7 +334,7 @@ function isGraphqlMutationBodyForLease(
   if (isGraphqlPathForLease(pathAndQuery)) {
     return !isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options)
   }
-  if (!trimmed || trimmed.length > LEASE_BODY_SCAN_CHARS) return false
+  if (!trimmed || trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return false
   if (contentType.includes('application/graphql')) {
     return !isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options)
   }
@@ -382,7 +366,7 @@ function classifyJsonRpcForLease(
   headers?: Record<string, string>,
 ): 'none' | 'read' | 'mutation' | 'destructive' | 'malformed' {
   const trimmed = (body ?? '').trim()
-  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[') || trimmed.length > LEASE_BODY_SCAN_CHARS) return 'none'
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[') || trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'none'
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
   if (contentType && !contentType.includes('json')) return 'none'
   if (!/"jsonrpc"|"\\u006a/i.test(trimmed)) return 'none'
@@ -408,67 +392,6 @@ function classifyJsonRpcForLease(
     if (!LEASE_JSONRPC_READ_METHOD_RE.test(rpcMethod)) hasMutation = true
   }
   return hasMutation ? 'mutation' : 'read'
-}
-
-function splitIdentifierTokens(value: string): string[] {
-  return value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-}
-
-function inspectJsonForDestructiveMutation(value: unknown, depth = 0, budget = { steps: 0 }): boolean {
-  if (depth > 16 || budget.steps > 512 || value === null || value === undefined) return false
-  budget.steps += 1
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (inspectJsonForDestructiveMutation(item, depth + 1, budget)) return true
-    }
-    return false
-  }
-  if (typeof value === 'object') {
-    for (const [rawKey, rawVal] of Object.entries(value as Record<string, unknown>)) {
-      const keyNorm = rawKey.trim().toLowerCase()
-      if (LEASE_HIGH_RISK_BODY_KEYS.has(keyNorm)) return true
-      if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(keyNorm) && typeof rawVal === 'string') {
-        const tokens = splitIdentifierTokens(rawVal)
-        if (tokens.some(t => LEASE_DESTRUCTIVE_ACTION_TOKENS.has(t))) return true
-      }
-      if (inspectJsonForDestructiveMutation(rawVal, depth + 1, budget)) return true
-    }
-  }
-  return false
-}
-
-function hasDestructiveBodyMutationForLease(
-  body: string | null | undefined,
-  headers?: Record<string, string>,
-): boolean {
-  const trimmed = (body ?? '').trim()
-  if (!trimmed || trimmed.length > LEASE_BODY_SCAN_CHARS) return false
-  const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
-  if (trimmed[0] === '{' || trimmed[0] === '[') {
-    try {
-      const parsed = trimmed[0] === '{' ? parseStrictJsonObject(trimmed) : JSON.parse(trimmed)
-      if (parsed && inspectJsonForDestructiveMutation(parsed)) return true
-    } catch {
-      // Fall through to form/key-value scan only when non-JSON.
-    }
-    return false
-  }
-  if (contentType.includes('application/x-www-form-urlencoded') || trimmed.includes('=')) {
-    let params: URLSearchParams
-    try {
-      params = new URLSearchParams(trimmed)
-    } catch {
-      return false
-    }
-    for (const [rawKey, rawVal] of params.entries()) {
-      const keyNorm = rawKey.trim().toLowerCase()
-      if (LEASE_HIGH_RISK_BODY_KEYS.has(keyNorm)) return true
-      if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(keyNorm)) {
-        if (splitIdentifierTokens(rawVal).some(t => LEASE_DESTRUCTIVE_ACTION_TOKENS.has(t))) return true
-      }
-    }
-  }
-  return false
 }
 
 /**
@@ -516,7 +439,10 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
   const effectiveMethod = (input.effectiveMethod ?? override.effectiveMethod).trim().toUpperCase()
   const contentEncoding = leaseHeaderLookup(input.headers, 'content-encoding').trim()
   const hasCompressed = Boolean(input.hasCompressedBody) || (contentEncoding !== '' && !/^identity$/i.test(contentEncoding))
-  const hasOverCap = Boolean(input.hasOverCapBody) || override.bodyExceedsScanWindow || (input.body?.length ?? 0) > LEASE_BODY_SCAN_CHARS
+  const hasOverCap =
+    Boolean(input.hasOverCapBody) ||
+    override.bodyExceedsScanWindow ||
+    (input.body?.length ?? 0) > LEASE_BODY_SCAN_MAX_CHARS
   const scanIncomplete = Boolean(input.overrideScanIncomplete) || override.scanIncomplete
   const hasOverride = Boolean(input.hasMethodOverride) || override.hasOverride
   const hasOverrideRisk = Boolean(input.hasOverrideRisk) || hasOverride || hasOverCap || scanIncomplete || override.hasOverrideRisk || hasCompressed
@@ -625,12 +551,27 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
       reason: 'JSON-RPC mutations and destructive methods are ineligible for prefix and host leases.',
     }
   }
-  if (hasDestructiveBodyMutationForLease(input.body ?? null, input.headers)) {
-    return {
-      eligible: false,
-      code: 'body_destructive_mutation',
-      reason: 'Body-level destructive or privilege-changing payloads are ineligible for prefix and host leases.',
-    }
+  // Fail closed (R2 L01 P0-1): only a fully scanned `safe` body is lease-eligible; strict-JSON
+  // rejections (`ambiguous`) and budget-exhausted walks (`unscannable`) escalate like destructive ones.
+  const bodyScan = scanLeaseBodyForDestructiveMutation(input.body ?? null, leaseHeaderLookup(input.headers, 'content-type'))
+  switch (bodyScan.kind) {
+    case 'safe':
+      break
+    case 'destructive':
+      return {
+        eligible: false,
+        code: 'body_destructive_mutation',
+        reason: `Body-level destructive or privilege-changing payloads are ineligible for prefix and host leases (${bodyScan.reason}).`,
+      }
+    case 'ambiguous':
+    case 'unscannable':
+      return {
+        eligible: false,
+        code: 'body_unscannable',
+        reason: `Ambiguous or unscannable request bodies are never lease-authorized (${bodyScan.kind}: ${bodyScan.reason}).`,
+      }
+    default:
+      return assertNever(bodyScan)
   }
 
   return { eligible: true }

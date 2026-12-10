@@ -462,18 +462,19 @@ test('H-4: headers digest & multipartKind bind fingerprints/groups, and batch bi
   registerStateChangeGrant(ledger, burst, run, {
     origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
     headers: { 'x-role': 'viewer' }, bodyPreview: '{"a":1}',
+    headersDigest: computeApprovalHeadersDigest({ 'x-role': 'viewer' }), assignmentId: 'asg-1',
   })
   assert.equal(
     ledger.consume({
       runId: run.id, origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
-      scopeRevision: run.scopeRevision, headers: { 'x-role': 'admin' }, body: '{"a":1}',
+      scopeRevision: run.scopeRevision, headers: { 'x-role': 'admin' }, body: '{"a":1}', assignmentId: 'asg-1',
     }),
     false,
   )
   assert.equal(
     ledger.consume({
       runId: run.id, origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
-      scopeRevision: run.scopeRevision, headers: { 'X-Role': 'viewer' }, body: '{"a":1}',
+      scopeRevision: run.scopeRevision, headers: { 'X-Role': 'viewer' }, body: '{"a":1}', assignmentId: 'asg-1',
     }),
     true,
   )
