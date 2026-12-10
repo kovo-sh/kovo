@@ -42,8 +42,6 @@ function tmp(): string {
   tmpRoots.push(d)
   return d
 }
-// kovo-dispatch rejection ledger for spawned CLIs: never the operator's ~/.config/kovo.
-const REJECTION_STATE_DIR = tmp()
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -79,7 +77,7 @@ function cli(args: string[], cwd: string) {
   const r = spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, KOVO_POOL_OFF: '', CI: '', KOVO_GATE_STATE_DIR: REJECTION_STATE_DIR },
+    env: { ...process.env, KOVO_POOL_OFF: '', CI: '' },
   })
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
 }

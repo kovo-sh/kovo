@@ -30,7 +30,6 @@ function fixture(t: TestContext) {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     KOVO_TMPDIR: join(cwd, '.kovo'),
-    KOVO_GATE_STATE_DIR: join(cwd, '.kovo', 'state'), // dispatch rejection ledger stays in the fixture
   }
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()

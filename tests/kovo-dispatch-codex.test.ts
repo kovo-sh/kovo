@@ -37,8 +37,6 @@ function tmp(): string {
   tmpRoots.push(d)
   return d
 }
-// kovo-dispatch rejection ledger for spawned CLIs: never the operator's ~/.config/kovo.
-const REJECTION_STATE_DIR = tmp()
 // Hermetic state for the whole file (and every child inheriting process.env): never ~/.config/kovo/pool-events.jsonl.
 process.env.KOVO_STATE_DIR = join(tmp(), 'state')
 const git = (cwd: string, ...args: string[]) =>
@@ -120,13 +118,7 @@ function cli(script: string, args: string[], cwd: string, env: Record<string, st
   const r = spawnSync(process.execPath, [script, ...args], {
     cwd,
     encoding: 'utf8',
-    env: {
-      ...process.env,
-      KOVO_POOL_OFF: '',
-      CI: '',
-      KOVO_GATE_STATE_DIR: REJECTION_STATE_DIR,
-      ...env,
-    },
+    env: { ...process.env, KOVO_POOL_OFF: '', CI: '', ...env },
     timeout: 15_000,
   })
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
