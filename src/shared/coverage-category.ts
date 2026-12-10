@@ -140,15 +140,27 @@ const CLASS_TO_OWASP: Readonly<Record<string, OwaspCategory>> = {
 }
 
 const PREFIX_FALLBACKS: ReadonlyArray<readonly [RegExp, OwaspCategory]> = [
-  [/^(?:sqli|sql|nosql|cmdi|command|ssti|xxe|ldap|xpath|crlf|deser|proto|smuggl|cache)/, 'injection-input'],
-  [/^(?:bola|bfla|idor|authz|access|priv|cross-tenant|mass-assign|graphql|path-travers|dir-travers|lfi)/, 'broken-access-control'],
+  [
+    /^(?:sqli|sql|nosql|cmdi|command|ssti|xxe|ldap|xpath|crlf|deser|proto|smuggl|cache)/,
+    'injection-input',
+  ],
+  [
+    /^(?:bola|bfla|idor|authz|access|priv|cross-tenant|mass-assign|graphql|path-travers|dir-travers|lfi)/,
+    'broken-access-control',
+  ],
   [/^(?:jwt|auth|session|oauth|oidc|saml|mfa|sso|password|webhook|token)/, 'auth-identity'],
   [/^(?:xss|csrf|xsrf|cors|clickjack|dom-|postmessage)/, 'cors-client-side'],
   [/^(?:ssrf|redirect|open-redirect|oob)/, 'ssrf-redirects'],
-  [/^(?:race|double-spend|price-|workflow|business-logic|toctou|coupon|quota)/, 'business-logic-race'],
+  [
+    /^(?:race|double-spend|price-|workflow|business-logic|toctou|coupon|quota)/,
+    'business-logic-race',
+  ],
   [/^(?:upload|file-upload|zip-slip|storage|bucket|s3)/, 'upload-storage'],
   [/^(?:crypto|tls|ssl|hsts|cipher|cookie)/, 'crypto-tls-transport'],
-  [/^(?:info|secret|misconfig|debug|swagger|env-|backup|pii|data-expos|sensitive-data)/, 'misconfig-exposure'],
+  [
+    /^(?:info|secret|misconfig|debug|swagger|env-|backup|pii|data-expos|sensitive-data)/,
+    'misconfig-exposure',
+  ],
   [/^(?:dns|subdomain|host-header|imds|k8s|kube|infra)/, 'dns-takeover-infra'],
   [/^(?:llm|prompt-|rag-|ai-)/, 'llm-ai-security'],
 ]
@@ -157,12 +169,17 @@ const PREFIX_FALLBACKS: ReadonlyArray<readonly [RegExp, OwaspCategory]> = [
  * Project any floor or agentic finding category / vulnClass / intent string
  * onto its canonical OWASP coverage cell without mutating `Finding.category`.
  */
-export function categoryToOwaspCoverageCategory(category: string | null | undefined): OwaspCategory | null {
+export function categoryToOwaspCoverageCategory(
+  category: string | null | undefined,
+): OwaspCategory | null {
   if (!category || typeof category !== 'string') return null
   const trimmed = category.trim().toLowerCase()
   if (!trimmed) return null
   if (OWASP_SET.has(trimmed)) return trimmed as OwaspCategory
-  const normalized = trimmed.replace(/[\s_/]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+  const normalized = trimmed
+    .replace(/[\s_/]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
   if (!normalized) return null
   if (OWASP_SET.has(normalized)) return normalized as OwaspCategory
   const canonical = CANONICAL_CLASS_TO_OWASP[normalized]
