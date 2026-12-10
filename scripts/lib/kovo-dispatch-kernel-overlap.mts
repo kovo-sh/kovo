@@ -55,8 +55,17 @@ const PRE_ENQUEUE_CHILD_FLAG = '--pre-enqueue-child'
 const OVERLAP_SCRIPT = fileURLToPath(import.meta.url)
 const STDERR_TAIL_CHARS = 2000
 const TSC_BUILDINFO = join('.kovo', 'tsc.tsbuildinfo')
-/** Pre-enqueue skips caused by transient worktree state a concurrently running reviewer can produce. */
-const WORKTREE_STATE_SKIPS = new Set(['dirty', 'not-on-branch', 'no-worktree', 'diff-failed'])
+/**
+ * Pre-enqueue skips caused by transient worktree state while the review chain runs (a reviewer edit, or a
+ * remote job's worktree + warm buildinfo the chain has not re-attached yet): re-run after the review.
+ */
+const RERUN_SKIPS = new Set([
+  'dirty',
+  'not-on-branch',
+  'no-worktree',
+  'diff-failed',
+  'tsc-cold-cache',
+])
 
 export function defaultGit(cwd: string, args: string[], timeout?: number): GitResult {
   const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
@@ -74,10 +83,13 @@ export function branchHead(git: Git, repoRoot: string, branch: string): string |
 }
 
 /**
- * The pre-enqueue check bracketed by the branch head it ran against. With a local worktree the check runs in a
- * private detached snapshot of `headStart` (warm tsc buildinfo copied in), never in the worktree the reviewer
- * edits and commits in: the checked bytes are exactly that commit, and no git probe takes its index.lock.
- * An unresolvable branch head throws (fail closed) instead of checking whatever the worktree holds.
+ * The pre-enqueue check bracketed by the branch head it ran against. A job with a worktree path ALWAYS runs
+ * the warm tsc + touched-test check in a private detached snapshot of `headStart`, never in the worktree the
+ * reviewer edits and commits in: the checked bytes are exactly that commit, and no git probe takes its
+ * index.lock. The mode never depends on whether the worktree exists yet (a remote job's worktree only appears
+ * once the review chain re-attaches it): a missing worktree just means no warm buildinfo -> `tsc-cold-cache`,
+ * which job-done re-runs after the review (`RERUN_SKIPS`). Only a job without a worktree path takes the
+ * remote-tip / `no-worktree` path. An unresolvable branch head throws (fail closed).
  */
 export function preEnqueueWithHeads(job: OverlapJob, deps: PreEnqueueDeps): PreEnqueueRun {
   const { git, repoRoot } = deps
@@ -86,10 +98,9 @@ export function preEnqueueWithHeads(job: OverlapJob, deps: PreEnqueueDeps): PreE
   if (!headStart)
     throw new Error(`pre-enqueue check for ${job.stream}: unresolvable ${job.branch} head`)
   const wt = job.localWorktree
-  const pre =
-    !wt || !existsSync(wt)
-      ? preEnqueueCheckJob(job, deps) // no local worktree: `no-worktree` / the remote tip's own scratch checkout
-      : snapshotCheck({ ...job, localWorktree: wt }, headStart, deps)
+  const pre = !wt
+    ? preEnqueueCheckJob(job, deps) // no worktree path: `no-worktree` / the remote tip's own scratch checkout
+    : snapshotCheck({ ...job, localWorktree: wt }, headStart, deps)
   const headEnd = branchHead(git, repoRoot, job.branch)
   return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
 }
@@ -230,7 +241,7 @@ export async function runKernelReviewOverlap(
   const stable =
     head0 !== null && [headReview, headFinal, headStart, headEnd].every(h => h === head0)
   const skipped = pre.ok ? (pre.skipped ?? '') : ''
-  if (stable && !WORKTREE_STATE_SKIPS.has(skipped)) return { review, pre }
+  if (stable && !RERUN_SKIPS.has(skipped)) return { review, pre }
   // A head the review chain attests (its own fix / Reviewed-by commit) only stales the concurrent check; any
   // third head observed by the check (or a head that left and came back) is foreign movement -> serial.
   const attested =

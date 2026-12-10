@@ -96,6 +96,8 @@ async function jobDone(
     review: (n: number) => Promise<Review> | Review
     pre?: (n: number) => Promise<Pre> | Pre
     real?: boolean
+    /** Remote job (`JOB_NODE`) whose worktree path may not exist yet (default: local, the repo checkout). */
+    remote?: { localWorktree: string }
   },
 ) {
   const dir = tmp(t, 'kovo-ov-ctx-')
@@ -106,7 +108,7 @@ async function jobDone(
     mode: 'implement',
     branch: BRANCH,
     baseSha: s.base,
-    localWorktree: s.repo,
+    localWorktree: opts.remote?.localWorktree ?? s.repo,
     out: null,
     autoMerge: true,
     deferMerge: false,
@@ -133,7 +135,12 @@ async function jobDone(
     return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
   }
   const code = await rs.runJobDone(['--ctx', ctxFile], {
-    env: { ...GIT_ENV, JOB_NAME: 'feat', JOB_EXIT: '0' },
+    env: {
+      ...GIT_ENV,
+      JOB_NAME: 'feat',
+      JOB_EXIT: '0',
+      ...(opts.remote ? { JOB_NODE: 'w1' } : {}),
+    },
     stderr: { write: (l: string) => err.push(l) },
     preGateOxfmt: () => events.push('oxfmt'),
     runKernelReview: async () => {
@@ -374,6 +381,29 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
       Number(m[3]) >= 500,
       `saved_ms=${m[3]}: the child check ran during the blocking review`,
     )
+  })
+
+  test('remote job: a worktree the review chain attaches mid-review still gets the warm tsc check', async t => {
+    const marker = join(tmp(t, 'kovo-ov-marker-'), 'tsc-started')
+    const s = realFixture(t, "test('ok', () => {})", marker)
+    const wt = join(tmp(t, 'kovo-ov-remote-wt-'), 'wt')
+    const h = await jobDone(t, s, {
+      real: true,
+      remote: { localWorktree: wt },
+      // Like ensureWorktree: the remote job's worktree (+ warm buildinfo) appears only during the review.
+      review: () => {
+        block(1200)
+        s.git('checkout', '-q', '--detach')
+        s.git('worktree', 'add', '-q', wt, BRANCH)
+        mkdirSync(join(wt, '.kovo'))
+        writeFileSync(join(wt, '.kovo/tsc.tsbuildinfo'), '{}\n')
+        return { ok: true }
+      },
+    })
+    assert.equal(h.result.exit, 0, h.log)
+    assert.equal(h.merges, 1)
+    assert.ok(existsSync(marker), `tsc never ran on the remote job: ${h.log}`)
+    assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 elapsed_ms=\d+ tests=1\n?$/m)
   })
 
   test('reviewer worktree edits never reach the concurrent check: it checks the committed head bytes', async t => {
