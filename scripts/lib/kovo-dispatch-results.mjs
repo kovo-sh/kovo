@@ -19,6 +19,11 @@ import { HANDOFF_EXIT_CODE, HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
+import {
+  defaultGit,
+  runKernelReviewOverlap,
+  startPreEnqueueChild,
+} from './kovo-dispatch-kernel-overlap.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withMergeLock } from './kovo-dispatch-merge-lock.mjs'
 import {
@@ -47,14 +52,7 @@ export {
   withMergeLockReleased,
 } from './kovo-dispatch-merge-lock.mjs'
 
-export function defaultGit(cwd, args, timeout) {
-  const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8',
-    timeout,
-    killSignal: 'SIGKILL',
-  })
-  return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() }
-}
+export { defaultGit }
 
 export const readOr = (path, fallback) => {
   try {
@@ -645,8 +643,9 @@ export async function runJobDone(argv, deps = {}) {
     isEmptyImplementBranch(job, ctx, deps)
   if (branchMissing) Object.assign(result, { exit: 1, detail: 'no-commits' })
 
-  // Pre-merge gates on a clean exit-0 implement branch: oxfmt + R3-05 kernel review (fail closed). On the
-  // R3-05 kernel lane oxfmt runs FIRST so the reviewed bytes are exactly the merged bytes.
+  // Pre-merge gates on a clean exit-0 implement branch: oxfmt + review chain (fail closed) + pre-enqueue check.
+  // R3-05 kernel lane with auto-merge: oxfmt runs FIRST (reviewed bytes === merged bytes), then the review chain
+  // and the pre-enqueue check run concurrently on that head and BOTH must pass (kovo-dispatch-kernel-overlap).
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
     const gateDeps = {
       repoRoot: ctx.repoRoot,
@@ -657,28 +656,34 @@ export async function runJobDone(argv, deps = {}) {
     }
     const git = deps.git ?? defaultGit
     const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
-    const formatFirst = Boolean(job.autoMerge && job.kernelLane)
-    if (formatFirst) preGate()
-    const review = job.kernelReview
-      ? (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
-      : null
-    if (review && !review.ok) {
-      result.exit = 1
-      result.detail = review.detail
-    } else if (job.autoMerge) {
-      if (!formatFirst) preGate()
-      // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
-      const pre = preEnqueueCheckJob(job, {
-        repoRoot: ctx.repoRoot,
-        remote: node !== 'local',
+    const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
+    const preDeps = { repoRoot: ctx.repoRoot, remote: node !== 'local', git, say, env }
+    // A failing pre-enqueue check (tsc / touched tests) becomes a merge-failed row for --auto-repair.
+    const failPre = pre => {
+      if (!pre || pre.ok) return
+      const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
+      const line = `pre-enqueue: FAIL reason=${pre.reason} elapsed_ms=${pre.elapsedMs}`
+      Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge: { exit: 1, line, summary } })
+    }
+    const failReview = review => Object.assign(result, { exit: 1, detail: review.detail })
+    if (job.kernelReview && job.autoMerge && job.kernelLane) {
+      preGate()
+      const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
+      const both = await runKernelReviewOverlap(job, {
+        runReview,
+        startPreEnqueue: () => startPre(job, preDeps),
         git,
+        repoRoot: ctx.repoRoot,
         say,
-        env,
       })
-      if (!pre.ok) {
-        const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
-        const line = `pre-enqueue: FAIL reason=${pre.reason} elapsed_ms=${pre.elapsedMs}`
-        Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge: { exit: 1, line, summary } })
+      failPre(both.pre)
+      if (!both.review.ok) failReview(both.review) // the review detail wins when both fail
+    } else {
+      const review = job.kernelReview ? await runReview() : null
+      if (review && !review.ok) failReview(review)
+      else if (job.autoMerge) {
+        preGate()
+        failPre(preEnqueueCheckJob(job, preDeps))
       }
     }
   }

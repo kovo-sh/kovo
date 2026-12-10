@@ -200,8 +200,18 @@ function kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts }) {
   return false
 }
 
+/** The branch head the post-review gates run against (after any reviewer commit), or null when git fails. */
+function reviewedHead(repoRoot, branch, spawnSync) {
+  const args = ['-C', repoRoot, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`]
+  const r = spawnSync('git', args, { encoding: 'utf8' })
+  const sha = String(r.stdout ?? '').trim()
+  return r.status === 0 && sha ? sha : null
+}
+
 /**
- * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles? }`.
+ * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; `head` (fresh
+ * review only) is the head both gates passed on, so job-done can tell the reviewer's own commit from any
+ * other head movement while the pre-enqueue check overlapped the review.
  * `deps`: { repoRoot, env, say, spawnSync, exists, readFile }.
  */
 export function runKernelReviewChain(job, deps) {
@@ -255,6 +265,7 @@ export function runKernelReviewChain(job, deps) {
       opts,
     )
     if (rev.status !== 0) return fail(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
+    const head = reviewedHead(repoRoot, job.branch, spawnSync)
     const gateFailure = kernelGatesFailure(job, { spawnSync, opts })
     if (gateFailure) return fail(gateFailure)
     say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)
@@ -264,7 +275,7 @@ export function runKernelReviewChain(job, deps) {
         ? `[kovo-dispatch] KERNEL_REVIEW_MEMO_RECORDED job=${job.stream} fingerprint=${memo.record.fingerprint}`
         : `[kovo-dispatch] KERNEL_REVIEW_MEMO_SKIPPED job=${job.stream} (${memo.reason})`,
     )
-    return { ok: true, kernelFiles }
+    return { ok: true, kernelFiles, head }
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
