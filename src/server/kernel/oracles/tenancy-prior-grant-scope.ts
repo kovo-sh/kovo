@@ -10,6 +10,7 @@
  *   exchange whose path carries `G` or `P` also carries the other. Run-wide prober traffic alone never links a
  *   container. A linked sibling grant is still exempt when every recipient value is attested by a pre-grant
  *   owner roster read of the grant path and unlinked to the prober (foreign prober only; opaque recipients veto).
+ *   Any sibling grant whose recipient is prober-linked seats the prober in the owner tenant and always vetoes.
  * - Public intent or a share / invite / publish / visibility path: always vetoes.
  * - Entity update (`<collection>/<id>`): exempt only as a PUT/PATCH with a flat, identifier-free body on an id the
  *   proof / prober side never saw (the updated principal pre-existed in the owner tenant and is not the prober).
@@ -123,14 +124,17 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
   segs.forEach((s, i) => { if (idSeg(s)) j = i })
   const r = requestLeaves(g, f), ids = r === null ? [] : [...r].filter(idValue)
   const openGrant = publicIntent || segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId)
+  /** The grant's recipient carries the prober: it seats the prober in the owner tenant, so it is never a mere sibling. */
+  const proberSeat = r !== null && ((ctx.prober.length > 0 && r.has(ctx.prober)) || ids.some(v => linked(ctx.proberSide, v)))
   /** Recipients are not a roster-attested, prober-unlinked owner-tenant member set (needs a foreign prober). */
-  const recipientUnattested = (): boolean => r === null || !ctx.proberForeign || (ctx.prober.length > 0 && r.has(ctx.prober))
-    || ids.some(v => linked(ctx.proberSide, v)) || !rosterAttests(g, r, ctx)
+  const recipientUnattested = (): boolean => r === null || !ctx.proberForeign || proberSeat || !rosterAttests(g, r, ctx)
   if (j >= 0 && j < segs.length - 1) {
     const prefix = segs.slice(0, j + 1)
     if (relation(prefix, ctx.probeSegs) !== 'sibling') return true
-    const reaches = prefix.some((s, i) => i < ctx.probeSegs.length && s !== ctx.probeSegs[i]
-      && (linked(ctx.proofSide, s) || coLinked(ctx.run, s, ctx.probeSegs[i]!)))
+    const differs = (s: string, i: number): boolean => i < ctx.probeSegs.length && s !== ctx.probeSegs[i]
+    // R3-05 review: a prober seat, or an opaque recipient on a sibling id the prober side carried, vetoes unlinked too.
+    if (proberSeat || (r === null && prefix.some((s, i) => differs(s, i) && linked(ctx.proberSide, s)))) return true
+    const reaches = prefix.some((s, i) => differs(s, i) && (linked(ctx.proofSide, s) || coLinked(ctx.run, s, ctx.probeSegs[i]!)))
     return reaches && (openGrant || ids.length === 0 || recipientUnattested())
   }
   if (openGrant || !ctx.proberForeign || r === null) return true

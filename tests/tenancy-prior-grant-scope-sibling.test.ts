@@ -241,6 +241,28 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
     })
   }
 
+  const proberMe = prober('me', 1, 'GET', '/api/user', undefined, { id: 9, email: PROBER_EMAIL })
+  const proberSeat = owner(
+    'g',
+    2,
+    'POST',
+    '/api/teams/4/members',
+    { userId: 9 },
+    { message: 'Team member added' },
+  )
+  const SEATED: ReadonlyArray<[string, readonly Ex[]]> = [
+    [
+      'the prober then reads team 4',
+      [proberMe, proberSeat, prober('peek', 3, 'GET', '/api/teams/4', undefined, { id: 4 })],
+    ],
+    ['the prober never touches team 4', [proberMe, proberSeat]],
+  ]
+  for (const [label, run] of SEATED) {
+    it(`FP R3-05 review: an unlinked sibling grant seating the prober (${label}) still vetoes`, () => {
+      assertVeto(evaluateTenancyCanary(writeInput(run)), label)
+    })
+  }
+
   it('FP #3 org-wide grant: owner adds the prober at org scope still vetoes', () => {
     const g = owner('g', 2, 'POST', '/api/org/users', { loginOrEmail: PROBER_EMAIL, role: 'Admin' })
     assertVeto(evaluateTenancyCanary(writeInput([g, ...proberExplore])), 'org-wide')
