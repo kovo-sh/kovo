@@ -146,7 +146,6 @@ async function withKisStore<T>(
     const sink: V11KisSink = {
       store: storage,
       runId,
-      attemptIndex: 0,
       onResult: r => {
         results.push(r)
       },

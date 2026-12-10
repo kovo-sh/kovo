@@ -429,6 +429,8 @@ export function evaluateLeadAdmission(input: LeadAdmissionInput): LeadAdmissionD
     reasonCode: c.reasonCode,
     probeExchangeId: probe.exchangeId,
     witnesses,
+    kisSnapshotId: c.kisSnapshotId ?? null,
+    missingFact: c.missingFact ?? null,
   })
   return { admitted: true, rejectClass: admitClass, lead }
 }

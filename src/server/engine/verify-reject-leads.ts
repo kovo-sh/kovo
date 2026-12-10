@@ -267,6 +267,7 @@ export function createSessionLeadTap(
     hostRolePremises: session.hostRolePremises,
     runWorkload: session.routes.length,
     onTapped: () => graph.trace.count('seam.lead.tapped'),
+    onKisUnbound: () => graph.trace.count('seam.lead.kis_unbound'),
     onTapFailed: errorName =>
       onEvent('v9.lead.tap_failed', 'Review lead tap failed.', { errorName }),
   })

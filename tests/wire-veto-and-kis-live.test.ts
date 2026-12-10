@@ -1,7 +1,7 @@
 /**
- * Live KIS wiring (strictly outside the confirmation kernel): `liveKisSink` yields a `kisSink { store, runId,
- * attemptIndex, opId }` only for a run store that can insert `kernel_input_snapshots`; attempt indices are monotone per
- * run, and persist failures surface as a structured event.
+ * Live KIS wiring (strictly outside the confirmation kernel): `liveKisSink` yields a `kisSink { store, runId, opId }`
+ * only for a run store that can insert `kernel_input_snapshots` (the store allocates per-run attempt indices in SQL),
+ * and persist failures surface as a structured event.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -14,8 +14,8 @@ test('KIS: liveKisSink needs a store with insertKernelInputSnapshot; persist fai
   const store = { insertKernelInputSnapshot: () => { throw new Error('closed') }, event: (_r: string, kind: string, _m: string, detail?: Record<string, unknown>) => { events.push({ kind, ...(detail ? { detail } : {}) }) } }
   const a = liveKisSink(store, 'run_kis_unit', 'GET /api/x/{id}')!, b = liveKisSink(store, 'run_kis_unit')!
   assert.equal(a.opId, 'GET /api/x/{id}')
-  assert.equal(b.attemptIndex, a.attemptIndex + 1)
-  assert.equal(liveKisSink(store, 'run_kis_other')!.attemptIndex, 0, 'counters are per run')
+  assert.equal(b.opId, undefined)
+  assert.ok(!('attemptIndex' in a), 'attempt indices are allocated by the store insert, never a process-memory counter')
   a.onResult!({ saved: false, oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' })
   a.onResult!({ saved: true, oracle: 'flow_canary', snapshotId: 's1' })
   assert.deepEqual(events, [

@@ -2,7 +2,7 @@
 /**
  * kovo-why: offline "why was this attempt rejected, and what would have converted it?" for one kovo.sqlite.
  *
- *   node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>]
+ *   node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>] [--max-snapshots <n>]
  *
  * Two modes, chosen automatically:
  *   1. Native KIS mode: `kernel_input_snapshots` has rows -> each rejected Kernel-Input Snapshot is re-evaluated
@@ -32,7 +32,7 @@ import {
 import { parseKernelInputSnapshot, type KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 
 export const KOVO_WHY_SCHEMA = 'kovo.why/v1'
-export const USAGE = 'Usage: node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>]'
+export const USAGE = 'Usage: node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>] [--max-snapshots <n>]'
 const DEFAULT_TOP = 10
 /** Finite snapshot scan ceiling (OOM guard); hitting it is reported as `truncated`, never silent. */
 const MAX_SNAPSHOTS = 200_000
@@ -40,10 +40,15 @@ const MAX_SNAPSHOTS = 200_000
 export class KovoWhyUsageError extends Error {
   constructor(message: string) { super(message); this.name = 'KovoWhyUsageError' }
 }
-export interface KovoWhyOptions { readonly db: string; readonly json: boolean; readonly top: number; readonly runId?: string }
+export interface KovoWhyOptions {
+  readonly db: string; readonly json: boolean; readonly top: number; readonly runId?: string
+  /** Bound on rejected snapshots counterfactually analyzed per invocation (`--max-snapshots`; skipped ones are counted). */
+  readonly maxSnapshots?: number
+}
 
 export function parseArgs(argv: readonly string[]): KovoWhyOptions & { help: boolean } {
   let db: string | undefined, json = false, top = DEFAULT_TOP, runId: string | undefined, help = false
+  let maxSnapshots: number | undefined
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     const value = (): string => {
@@ -59,10 +64,14 @@ export function parseArgs(argv: readonly string[]): KovoWhyOptions & { help: boo
       const raw = value()
       if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new KovoWhyUsageError('--top must be a positive integer')
       top = Number(raw)
+    } else if (a === '--max-snapshots') {
+      const raw = value()
+      if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new KovoWhyUsageError('--max-snapshots must be a positive integer')
+      maxSnapshots = Number(raw)
     } else throw new KovoWhyUsageError(`unknown argument: ${a}`)
   }
   if (!help && !db) throw new KovoWhyUsageError('--db <path/to/kovo.sqlite> is required')
-  return { db: db ?? '', json, top, ...(runId ? { runId } : {}), help }
+  return { db: db ?? '', json, top, ...(runId ? { runId } : {}), ...(maxSnapshots ? { maxSnapshots } : {}), help }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -123,9 +132,11 @@ function readSnapshots(db: DatabaseSync, runId: string | undefined): { snapshots
   }
   return { snapshots, invalid, truncated }
 }
-export function kisModeReport(snapshots: readonly KernelInputSnapshotV1[], top: number, extra: { invalid?: number; truncated?: boolean } = {}): KisModeReport {
+export function kisModeReport(
+  snapshots: readonly KernelInputSnapshotV1[], top: number, extra: { invalid?: number; truncated?: boolean; maxSnapshots?: number } = {},
+): KisModeReport {
   let analysis: CounterfactualStats | undefined
-  const summaries = analyzeCounterfactuals(snapshots, s => { analysis = s })
+  const summaries = analyzeCounterfactuals(snapshots, s => { analysis = s }, extra.maxSnapshots ? { maxSnapshots: extra.maxSnapshots } : {})
   const scrub = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
     ({ ...s, oracle: safeCode(s.oracle), opId: safeOpId(s.opId), reasonCode: safeCode(s.reasonCode),
       failedStage: s.failedStage ? safeCode(s.failedStage) : null })
@@ -333,7 +344,8 @@ export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
     } as const
     if (native) {
       const { snapshots, invalid, truncated } = readSnapshots(db, opts.runId)
-      const kis = kisModeReport(snapshots, opts.top, { invalid, truncated })
+      const kis = kisModeReport(snapshots, opts.top,
+        { invalid, truncated, ...(opts.maxSnapshots ? { maxSnapshots: opts.maxSnapshots } : {}) })
       return { ...base, mode: 'kis', elapsedMs: Math.round(performance.now() - t0), kis }
     }
     const legacy = await legacyModeReport(opts.db, db, opts.top, opts.runId)
@@ -350,6 +362,7 @@ export function renderText(r: KovoWhyReport): string {
     const a = r.kis.analysis
     out.push(`snapshots ${r.kis.snapshots} (invalid ${r.kis.invalidSnapshots}${r.kis.truncated ? ', TRUNCATED' : ''}) | rejected ${a.totalRejected}`
       + ` | unexplained ${a.unexplained} | unsupported ${a.unsupported} | replayDrift ${a.replayDrift} | nowConfirmed ${a.nowConfirmed}`
+      + (a.skippedOverBudget ? ` | skippedOverBudget ${a.skippedOverBudget}` : '')
       + ` | ${a.kernelEvaluations} kernel evals in ${a.elapsedMs}ms`)
     out.push('', 'TOP COUNTERFACTUAL UNLOCKS (kernel-verified, offline, $0):')
     if (r.kis.topUnlocks.length === 0) out.push('  (none: no single/pair edit converts any rejected snapshot)')
