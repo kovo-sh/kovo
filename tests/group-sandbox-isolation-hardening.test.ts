@@ -58,7 +58,6 @@ import {
 } from '../src/server/boundary/transport/broker.ts'
 import {
   ComposeParseError,
-  isValidOciImageReference,
   parseComposeDocument,
   type ParsedComposeDocument,
   validateOciImageReference,
@@ -560,7 +559,6 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     for (const valid of VALID_IMAGE_STRINGS) {
       const res = validateOciImageReference(valid)
       assert.equal(res.ok, true, `expected valid OCI image "${valid}" to pass, got: ${!res.ok ? res.reason : ''}`)
-      assert.equal(isValidOciImageReference(valid), true)
       assert.equal(assertSafeLabImageReference(valid), valid)
     }
   })
@@ -569,7 +567,6 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     for (const bad of MALICIOUS_IMAGE_STRINGS) {
       const res = validateOciImageReference(bad)
       assert.equal(res.ok, false, `expected malicious/malformed image ${JSON.stringify(bad)} to be rejected`)
-      assert.equal(isValidOciImageReference(bad), false)
       assert.throws(
         () => assertSafeLabImageReference(bad),
         /Unsafe .* image reference .* rejected/i,
@@ -917,7 +914,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
         const sepIdx = call.args.indexOf('--')
         assert.ok(call.args.includes('--pull=never'), `${call.name} must pass --pull=never`)
         assert.ok(sepIdx > call.args.indexOf('--pull=never'), `${call.name} must place "--" before image`)
-        assert.equal(isValidOciImageReference(call.args[sepIdx + 1]), true, `${call.name} image after "--" must be valid OCI ref`)
+        assert.equal(validateOciImageReference(call.args[sepIdx + 1]).ok, true, `${call.name} image after "--" must be valid OCI ref`)
       }
       for (const call of serviceRuns) {
         assert.equal(

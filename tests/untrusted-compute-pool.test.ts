@@ -3,7 +3,7 @@
  *
  * Covers:
  *   1. `parseComposeInWorker` & `runUntrustedTask` inside bounded V8 `resourceLimits` workers
- *   2. Synchronous `parseCompose` compatibility & `ComposeParseError` preservation across IPC
+ *   2. Synchronous `parseComposeDocument` compatibility & `ComposeParseError` preservation across IPC
  *   3. Hard wall-clock `timeoutMs` -> `worker.terminate()` on infinite loops while main event loop
  *      remains responsive, plus bounded concurrency & queue-full backpressure
  *   4. `ContainerSupervisor` owner-PID labeling, live-PID protection, `recoverAll()` orphan Docker
@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { ComposeParseError, parseCompose, parseComposeDocument } from '../src/server/compose-parse.ts'
+import { ComposeParseError, parseComposeDocument } from '../src/server/compose-parse.ts'
 import {
   ContainerSupervisor,
   LAB_OWNER_PID_LABEL,
@@ -60,7 +60,7 @@ test('parseComposeInWorker parses valid compose YAML in worker_threads and prese
     '      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/healthz"]',
   ].join('\n')
 
-  const syncDoc = parseCompose(yaml, { env: {} })
+  const syncDoc = parseComposeDocument(yaml, { env: {} })
   const workerDoc = await parseComposeInWorker(yaml, { env: {}, timeoutMs: 5_000 })
   assert.deepEqual(workerDoc, syncDoc)
   assert.equal(workerDoc.services.length, 2)

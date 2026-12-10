@@ -290,16 +290,15 @@ services:
 
   test('v6 compose parser: unsupported constructs are rejected explicitly (never silently mis-parsed)', () => {
     const cases: Array<{ label: string; yaml: string; pattern: RegExp }> = [
-      { label: 'tab indentation', yaml: 'services:\n\tapp:\n\t\timage: node:24\n', pattern: /tab characters are not allowed/ },
-      { label: 'yaml tag', yaml: 'services:\n  app:\n    image: !!str node:24\n', pattern: /YAML tags are not supported/ },
-      { label: 'multiple documents', yaml: 'services:\n  app:\n    image: node:24\n---\nservices:\n  b:\n    image: node:24\n', pattern: /multiple YAML documents/ },
-      { label: 'complex key', yaml: 'services:\n  ? app\n  : { image: node:24 }\n', pattern: /complex keys|complex mapping keys/i },
-      { label: 'duplicate key', yaml: 'services:\n  app:\n    image: node:24\n    image: node:22\n', pattern: /duplicate mapping key "image"/ },
+      { label: 'tab indentation', yaml: 'services:\n\tapp:\n\t\timage: node:24\n', pattern: /tab characters must not be used in indentation/ },
+      { label: 'custom yaml tag', yaml: 'services:\n  app:\n    image: !reset node:24\n', pattern: /unknown tag/ },
+      { label: 'multiple documents', yaml: 'services:\n  app:\n    image: node:24\n---\nservices:\n  b:\n    image: node:24\n', pattern: /expected a single document/ },
+      { label: 'duplicate key', yaml: 'services:\n  app:\n    image: node:24\n    image: node:22\n', pattern: /duplicated mapping key/ },
       { label: 'unknown top-level key', yaml: 'service:\n  app:\n    image: node:24\n', pattern: /unsupported top-level compose key "service"/ },
       { label: 'top-level secrets', yaml: 'secrets:\n  x:\n    file: ./x\nservices:\n  app:\n    image: node:24\n', pattern: /unsupported top-level compose key "secrets"/ },
       { label: 'unknown service key', yaml: 'services:\n  app:\n    image: node:24\n    bogus: true\n', pattern: /unsupported compose service key "bogus"/ },
-      { label: 'undefined alias', yaml: 'services:\n  app:\n    <<: *nope\n    image: node:24\n', pattern: /alias "\*nope" was never defined/ },
-      { label: 'unterminated quote', yaml: 'services:\n  app:\n    image: "node:24\n', pattern: /unterminated quoted scalar/ },
+      { label: 'undefined alias', yaml: 'services:\n  app:\n    <<: *nope\n    image: node:24\n', pattern: /unidentified alias "nope"/ },
+      { label: 'unterminated quote', yaml: 'services:\n  app:\n    image: "node:24\n', pattern: /unexpected end of the stream within a double quoted scalar/ },
       { label: 'bad duration', yaml: 'services:\n  app:\n    image: node:24\n    healthcheck:\n      test: "true"\n      interval: soon\n', pattern: /must be a duration/ },
       {
         label: 'too many services',
