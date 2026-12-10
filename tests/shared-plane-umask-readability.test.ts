@@ -7,7 +7,7 @@
  * primitive: each host-created directory below the plane root ends `0o755`, each host-written file `0o644`. The root
  * itself keeps its private mount mode (`prepareRunSharedDir`: other bits cleared), so the test leaves it untouched.
  *
- * Writers driven: the app-runtime seeder (`createRuntimeSharedPlaneSeeder` -> `writeRepoTopologyDigest`), the live seam
+ * Writers driven: the app-runtime seeder (`createRuntimeSurfaceBinding().seedSharedPlane` -> `writeRepoTopologyDigest`), the live seam
  * topology writer (`writeRepoTopologyDocs`), `publishObservedSurface` / `publishRepoTree`, the page-bundle archive
  * (`bundles/<sha12>.{html,js}`) and the browser wire index (`wire-index.jsonl`, into a not-yet-existing nested plane).
  *
@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
-import { createRuntimeSharedPlaneSeeder } from '../src/server/app/kovo-scan-runtime-surface.ts'
+import { createRuntimeSurfaceBinding } from '../src/server/app/kovo-scan-runtime-surface.ts'
 import { openBrowserScratchVisit } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import {
   buildRepoTopologyDigest,
@@ -61,7 +61,15 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     const plane = { hostDir: shared, mountedAt: '/kovo-shared' }
 
     assert.equal(publishRepoTree(plane, '# canary tree\n'), '/kovo-shared/repo-tree.md')
-    createRuntimeSharedPlaneSeeder(repo, () => {})(shared)
+    createRuntimeSurfaceBinding({
+      origin: 'http://127.0.0.1:1',
+      targetUrl: 'http://127.0.0.1:1/',
+      repoDir: repo,
+      personas: [],
+      listTemplates: () => [],
+      rolePairs: () => [],
+      bump: () => {},
+    }).seedSharedPlane(shared)
     writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // live seam reseed overwrites in place
     publishObservedSurface(plane, [
       { protocol: 'rest', record: { method: 'GET', path: '/canary' } },

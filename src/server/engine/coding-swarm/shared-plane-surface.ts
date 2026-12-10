@@ -11,6 +11,8 @@
  *   - `repo-tree.md` (+ `repo-files.txt` when the live seam seeded it): the `$0` repo topology digest
  *     (`discovery/repo-topology.ts`) the surface port serves; published into the plane when absent so both runtimes
  *     cite one path;
+ *   - `sink-hypotheses.jsonl` + `source-modules.jsonl`: the hosted runtime's already-projected `$0` static layers
+ *     (route-bound sink leads, ranked source modules), one record per line (`publishPlaneJsonl`);
  *   - `probe-coverage.jsonl`: deduplicated `(method, pathTemplate, persona, statusBucket)` lines appended after every
  *     worker's `kovo-run` explore round (`appendProbeCoverage`), bounded by `PROBE_COVERAGE_PLANE_MAX_BYTES`.
  *
@@ -77,6 +79,21 @@ export function publishRepoTree(plane: RunSharedPlane, repoTree: string): string
     writeFileAtomic(host, repoTree, SHARED_FILE_MODE)
   }
   return planePath(plane, REPO_TREE_DOC)
+}
+
+/**
+ * Atomically publish one host-computed JSONL doc (one JSON object per line) into the plane's host dir, so the
+ * Coordinator and every worker read the same `/kovo-shared/<file>` (read-only mount). Returns the line count.
+ */
+export function publishPlaneJsonl(
+  sharedHostDir: string,
+  file: string,
+  records: readonly unknown[],
+): number {
+  mkdirShared(sharedHostDir)
+  const body = records.map(r => `${JSON.stringify(r)}\n`).join('')
+  writeFileAtomic(join(sharedHostDir, file), body, SHARED_FILE_MODE)
+  return records.length
 }
 
 /** Plane file holding the run's deduplicated explore probe coverage. */

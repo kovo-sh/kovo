@@ -57,7 +57,6 @@ import {
   type RuntimeWorkspaceSessions,
 } from './kovo-scan-runtime-sandbox.ts'
 import {
-  createRuntimeSharedPlaneSeeder,
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceDeps,
   type RuntimeSurfaceSpec,
@@ -431,7 +430,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const shell = createRuntimeSandboxBinding(
     opts.shellSession,
     bump,
-    createRuntimeSharedPlaneSeeder(opts.repoDir ?? null, bump), // `/kovo-shared` topology docs (production parity)
+    sharedDir => surface.seedSharedPlane(sharedDir), // `/kovo-shared` topology + static-lead JSONL (prod parity)
     opts.workspaceSessions,
   )
   const coverage = createRuntimeCoverageBinding({
