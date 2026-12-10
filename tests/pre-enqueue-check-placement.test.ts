@@ -176,7 +176,12 @@ describe('pre-enqueue check placement', () => {
 
   test('a remote FAIL is the verdict (never rerun locally); a verdict-less remote run throws', t => {
     const s = setup(t)
-    const fail = { ok: false, reason: 'fast-test', detail: 'not ok 1 - a\nboom', ...STATS }
+    const failure = {
+      detail: 'not ok 1 - a\nboom',
+      failedFiles: ['tests/a.test.ts'],
+      firstError: 'boom',
+    }
+    const fail = { ok: false, reason: 'fast-test', ...failure, ...STATS }
     const f = fakeSpawn(s, { status: 1, stdout: '{}\n', stderr: `${verdict(fail)}\n` })
     const r = f.run()
     assert.deepEqual([r.ok, r.reason, r.detail], [false, 'fast-test', 'not ok 1 - a\nboom'])

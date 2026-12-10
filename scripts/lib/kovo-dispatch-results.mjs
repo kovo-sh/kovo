@@ -29,7 +29,7 @@ import {
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { classifyGatePhases } from './merge-gate-phases.mts'
+import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 
@@ -160,18 +160,35 @@ const MECHANICAL = [
   ['fast-test', /first-failing-test|not ok \d+|✖|tests\/\S+\.test\.(?:ts|mjs|js)/],
 ]
 
+/** Unknown kernel scope: assume the branch touches kernel files (R3-05 hard stops stay armed). */
+const KERNEL_SCOPE_UNKNOWN = Object.freeze({ touchesKernel: true })
+
 /**
  * -> { repairable, reason }: only mechanical gate/rebase failures are hot-resumed by --auto-repair. Hard
  * stops win; then the authoritative `worker-gate: FAILED_PHASES=` phases (merge-gate-phases.mts); only a
  * log without that line (rebase / merge-stream bounce) falls back to the MECHANICAL signal regexes.
+ * `scope.touchesKernel === false` (the branch's own diff touches no kernel-manifest file) never yields
+ * `kernel-review`.
  */
-export function classifyMergeFailure(text) {
+export function classifyMergeFailure(text, scope = KERNEL_SCOPE_UNKNOWN) {
   const s = String(text ?? '')
-  for (const [reason, re] of HARD_STOPS) if (re.test(s)) return { repairable: false, reason }
-  const gate = classifyGatePhases(s)
+  for (const [reason, re] of HARD_STOPS) {
+    if (reason === KERNEL_REVIEW && !scope.touchesKernel) continue
+    if (re.test(s)) return { repairable: false, reason }
+  }
+  const gate = classifyGatePhases(s, scope)
   if (gate) return gate
   for (const [reason, re] of MECHANICAL) if (re.test(s)) return { repairable: true, reason }
   return { repairable: false, reason: 'unknown' }
+}
+
+/**
+ * Verdict of a merge-failed row's `merge` result: a pre-enqueue bounce from its structured
+ * `preEnqueueReason`, any other bounce from its gate / merge text (`classifyMergeFailure`).
+ */
+export function classifyMergeResult(merge, scope) {
+  if (merge?.preEnqueueReason !== undefined) return preEnqueueVerdict(merge.preEnqueueReason)
+  return classifyMergeFailure(merge?.summary || merge?.line || '', scope)
 }
 
 function mergeOutcome(r, prefix) {
@@ -684,9 +701,13 @@ export async function runJobDone(argv, deps = {}) {
         env,
       })
       if (!pre.ok) {
-        const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
+        const text = formatPreEnqueueFailure(job.stream, pre)
+        const head = text.split('\n', 1)[0] // the PRE_ENQUEUE_FAIL line: failed=<files> first_error=...
+        const [body, safeHead] = [extractMergeErrorSummary(text), extractMergeErrorSummary(head)]
+        const summary = body.split('\n').includes(safeHead) ? body : `${safeHead}\n${body}`
         const line = `pre-enqueue: FAIL reason=${pre.reason} elapsed_ms=${pre.elapsedMs}`
-        Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge: { exit: 1, line, summary } })
+        const merge = { exit: 1, line, summary, preEnqueueReason: pre.reason }
+        Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge })
       }
     }
   }
